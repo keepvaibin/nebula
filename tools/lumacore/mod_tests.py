@@ -330,7 +330,7 @@ def run_units(args, units, work):
         if unit["tag"]:
             continue
         for name in unit["tests"]:
-            result, _ = read_result(unit["run_root"], unit["suite"].name, name, args.renderer)
+            result, _ = read_result(unit["run_root"], unit["suite"], name, args.renderer)
             if result is not None and isinstance(result.get("seconds"), (int, float)):
                 times["%s%s/%s" % (unit["origin"], unit["suite"].name, name)] = result["seconds"]
     times_file.write_text(json.dumps(times, indent=1, sort_keys=True), encoding="utf-8")
@@ -338,10 +338,21 @@ def run_units(args, units, work):
 
 
 def read_result(run_root, suite, name, renderer):
-    for leaf in (renderer, "-"):
-        path = run_root / "runs" / suite / name / leaf / "result.json"
-        if path.exists():
-            return json.loads(path.read_text(encoding="utf-8")), path.parent
+    """A test's result.json and its folder, or (None, None). The runner files a run under the test's own "name" (an
+    example's test may name itself apart from its folder: docs/modding/get-started/quickstart.md's jump-counter in
+    tests/jump); the folder's name is tried first."""
+    names = [name]
+    try:
+        declared = json.loads((suite / name / "test.json").read_text(encoding="utf-8")).get("name")
+    except (OSError, ValueError):
+        declared = None
+    if isinstance(declared, str) and declared and declared != name:
+        names.append(declared)
+    for run in names:
+        for leaf in (renderer, "-"):
+            path = run_root / "runs" / suite.name / run / leaf / "result.json"
+            if path.exists():
+                return json.loads(path.read_text(encoding="utf-8")), path.parent
     return None, None
 
 
@@ -448,7 +459,7 @@ def judge(args, judged, run_root, logs_by_suite):
     rows = []
     second = run_root / "second"
     for label, suite, name, expected, twice in judged:
-        result, folder = read_result(run_root, suite.name, name, args.renderer)
+        result, folder = read_result(run_root, suite, name, args.renderer)
         if result is None:
             rows.append((label, name, "no-result", "the runner left no result.json (log: %s)" % logs_by_suite.get(suite, "?")))
             continue
@@ -459,7 +470,7 @@ def judge(args, judged, run_root, logs_by_suite):
         if twice:
             twin = expected["twice_same_facts"]
             ignored = set(twin.get("except", [])) if isinstance(twin, dict) else set()
-            again, folder2 = read_result(second, suite.name, name, args.renderer)
+            again, folder2 = read_result(second, suite, name, args.renderer)
             if again is None or facts_lines(folder2) is None:
                 problems.append("the second run left no facts")
             elif facts_lines(folder, ignored) != facts_lines(folder2, ignored):
