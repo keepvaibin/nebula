@@ -63,8 +63,8 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 
 ## Credits and how Nebula was made
 
-- **Icons and art:** All Nebula icons and brand artwork were created by [laihco](https://github.com/laihco). No AI was
-  used to generate or create any icons or artwork in this project.
+- **Icons, art and website:** [laihco](https://github.com/laihco) created the Nebula icons, brand artwork and website.
+  No AI was used to generate or create any icons or artwork in this project.
 - **Code:** AI tools were used to help write and maintain parts of Nebula's host, renderer, installer, tests and
   documentation, directed, reviewed and tested by the project's author.
 - **Game decompilation:** The game's own logic, including Mario's physics, comes from the
