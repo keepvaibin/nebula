@@ -1244,7 +1244,7 @@ mod tests {
         let table = parse(Table::Stages, &stages_out, "the pack's", false).unwrap();
         let cell = |name: &str, column: &str| table.cell(table.find(name).unwrap(), column).to_string();
         assert_eq!(cell("SurfingLv1Galaxy", "water clear"), "1200", "the later layer stands over the earlier");
-        assert_eq!(cell("SurfingLv1Galaxy", "air"), "0.000001", "its empty cell keeps the game's value");
+        assert_eq!(cell("SurfingLv1Galaxy", "air"), "0.00003", "its empty cell keeps the game's value");
         assert_eq!(cell("OceanRingGalaxy", "water clear"), "800", "the earlier layer's row stands where the later has none");
         assert_eq!((cell("MyGalaxy", "water clear"), cell("MyGalaxy", "air")), ("60".to_string(), "0.002".to_string()), "a new stage");
         // Every other line is the game's: three lines changed, one added.
@@ -1265,7 +1265,7 @@ mod tests {
         let (alone, failed) = cooked_rt_tables(None, &[("RtStages.tsv", "stage\twater clear\nSurfingLv1Galaxy\t900\n")], none.path());
         assert!(failed.is_empty(), "{failed:?}");
         let text = String::from_utf8(store::read_file(&alone, "NebulaData/RtStages.tsv").unwrap()).unwrap();
-        assert!(text.contains("\nSurfingLv1Galaxy\t\t\t\t\t\t\t\t0.000001\t900\t\tair: Loopdeeloop"), "{text}");
+        assert!(text.contains("\nSurfingLv1Galaxy\tauto\t1\t0.0175\t1\t1\t40\t150\t0.00003\t900\t\t\tair 0.00003: Loopdeeloop"), "{text}");
     }
 
     /// A pack without the tables writes neither (the game's stay as they are, the renderer reads them from the game's

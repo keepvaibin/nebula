@@ -49,6 +49,12 @@ pub const HIT2_PAINTED_LIT: u8 = 1 << 0;
 /// FallBackFaceMat). The tracer leaves the twin out of its scene so the pair is one air-to-water surface, the front
 /// sheet's; the front twin never has the bit.
 pub const HIT2_TWIN_BACKFACE: u8 = 1 << 1;
+/// Bit 2 of flags 2: a black hole's core (rt_materials.tsv `traced` lens, Reading::traced_lens; hidden as well): the
+/// runtime takes its draw's bound as a lens (rt_glue.cpp) that bends the rays passing near it.
+pub const HIT2_LENS: u8 = 1 << 2;
+/// Bit 3 of flags 2: a stand-in the tracer replaces (rt_materials.tsv `traced` hidden or lens, a `ray`'s traced
+/// "hidden"; Reading::traced_hidden): a blended draw of it is neither in the tracer's scene nor drawn while it traces.
+pub const HIT2_HIDDEN: u8 = 1 << 3;
 
 /// Where the record keeps a water surface's wave scale (data/rt_water.tsv `wave_scale`): byte 102, the record's second
 /// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a flat surface. Every
@@ -305,15 +311,32 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<
     w.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-/// The classifier's audit (RT-SELF-AUDIT-RUBRIC: every material's class): with NEBULA_RT_CLASS_AUDIT naming a file,
-/// each finished reading appends its row there (the model, the material, the class, roughness, metal, base colour,
-/// the rule that chose it). Nothing is written without it.
-/// The class audit's file, written a row at a time by the cook's threads.
+/// Where the cook's material reports go (`nebula-import rt-census`): the classifier's audit (RT-SELF-AUDIT-RUBRIC: each
+/// finished reading's model, material, class, roughness, metal, base colour and rule, and a painted reflection's row)
+/// and the full census (each record as the renderer reads it). Nothing is written where none is set.
+#[derive(Clone, Debug, Default)]
+pub struct Reports {
+    pub class_audit: Option<std::path::PathBuf>,
+    pub census: Option<std::path::PathBuf>,
+}
+
+static REPORTS: std::sync::RwLock<Option<Reports>> = std::sync::RwLock::new(None);
+
+/// Sets where the cook's material reports go for the cooks that follow (None: none written).
+pub fn set_reports(reports: Option<Reports>) {
+    *REPORTS.write().unwrap_or_else(std::sync::PoisonError::into_inner) = reports;
+}
+
+fn report_path(which: fn(&Reports) -> &Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    REPORTS.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|r| which(r).clone())
+}
+
+/// The reports' files, written a row at a time by the cook's threads.
 static AUDIT_WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn audit_row(stem: &str, name: &str, r: &Reading) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("NEBULA_RT_CLASS_AUDIT") else { return };
+    let Some(path) = report_path(|r| &r.class_audit) else { return };
     let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(
@@ -324,11 +347,58 @@ fn audit_row(stem: &str, name: &str, r: &Reading) {
     }
 }
 
-/// The class audit's row of a material with a painted reflection (NEBULA_RT_CLASS_AUDIT, after its class row): whether
+/// The columns of the full census (Reports::census): a row a material record as the renderer reads it.
+pub const CENSUS_HEAD: &str = "model\tmaterial\tclass\troughness\tmetal\tior\ttransmission\ttint keep\tbase\temission\tenvironment share\t\
+lit\tblend\thidden\tlens\tdrawn sheen\tdrawn shadow\ttwin backface\tglow\tglow strength\tglow rule\tmetal kind\tthrough\twave scale\trule";
+
+/// The full census's row of one record (Reports::census): what the record says, its hit flags read back into words,
+/// its glow and the rule that chose its class. Nothing is written without it.
+fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4], glow_rule: u8) {
+    use std::io::Write;
+    let Some(path) = report_path(|r| &r.census) else { return };
+    let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else { return };
+    let on = |f: u8, bit: u8| u8::from(f & bit != 0);
+    let tint_keep = if r.tint_keep < 0.0 { "class".to_string() } else { format!("{:.2}", r.tint_keep) };
+    let _ = writeln!(
+        file,
+        "{stem}\t{name}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{tint_keep}\t{:.2} {:.2} {:.2}\t{:.2} {:.2} {:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2} {:.2} {:.2}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{}",
+        r.class.name(),
+        r.roughness,
+        r.metal,
+        r.ior,
+        r.transmission,
+        r.base[0],
+        r.base[1],
+        r.base[2],
+        r.emission[0],
+        r.emission[1],
+        r.emission[2],
+        r.signals.environment_share,
+        on(flags[0], HIT_LIT),
+        r.signals.blend,
+        on(flags[1], HIT2_HIDDEN),
+        on(flags[1], HIT2_LENS),
+        on(flags[0], HIT_DRAWN_SHEEN),
+        on(flags[0], HIT_DRAWN_SHADOW),
+        on(flags[1], HIT2_TWIN_BACKFACE),
+        glow[0],
+        glow[1],
+        glow[2],
+        glow[3],
+        ["none", "row", "name", "class", "bloom"].get(usize::from(glow_rule)).unwrap_or(&"?"),
+        r.metal_kind,
+        r.through,
+        r.wave_scale,
+        r.rule
+    );
+}
+
+/// The class audit's row of a material with a painted reflection (Reports::class_audit, after its class row): whether
 /// its colour is the record's alone and why, its colour map's mean luminance, the reflection's share, and its coordinate.
 fn audit_environment(stem: &str, name: &str, r: &Reading, read_base: [f32; 3], colour_mean: Option<[f32; 4]>, env: [u8; 2]) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("NEBULA_RT_CLASS_AUDIT") else { return };
+    let Some(path) = report_path(|r| &r.class_audit) else { return };
     let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let luma = colour_mean.map_or(-1.0, |m| 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]);
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
@@ -363,10 +433,13 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
     map_means(ir, m).get(usize::from(slot)).copied().flatten()
 }
 
-/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE).
+/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN).
 pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
     let painted_lit = r.class == Class::Painted && (super::debake::debakes(m) || super::debake_map::debakes_map(m));
-    (if painted_lit { HIT2_PAINTED_LIT } else { 0 }) | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
+    (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
+        | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
+        | (if r.traced_lens { HIT2_LENS } else { 0 })
+        | (if r.traced_hidden { HIT2_HIDDEN } else { 0 })
 }
 
 /// One material's record (RTMT_BYTES): nebula_model.h's old NebulaModelHit, field for field.
@@ -514,6 +587,9 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             Some(g) => (hit_record::ray_glow(&r, g), hit_record::GLOW_NONE),
             None => hit_record::glow_with_rule(stem, &m.name, &r),
         };
+        // A layer the tracer leaves out (a painted sheen or highlight shell, a black hole's core) is no light: its
+        // brightness was paint over the body the tracer draws (crystalbox HiLightMat, the pull-star bubble's halo).
+        let (glow, rule) = if r.traced_hidden || r.traced_lens { ([0.0; 4], hit_record::GLOW_NONE) } else { (glow, rule) };
         // Its colour program (program), where the colour is its stages' as read.
         let count = if r.base == read_base { count } else { 0 };
         let stages_at = if count == 0 { 0 } else { (after_records + stages.len()) as u32 };
@@ -522,7 +598,9 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
         let env = env_coordinate(m, r.env_map);
         let coords = [env[0], env[1], base_coordinate(m)];
-        records.extend_from_slice(&record(&r, [flags, flags2(m, &r)], count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
+        let flags = [flags, flags2(m, &r)];
+        census_row(stem, &m.name, &r, flags, glow, rule);
+        records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
     records.extend_from_slice(&stages);
     Some(records)
@@ -561,7 +639,7 @@ mod tests {
         assert_eq!(bytes.len(), RTMT_PROGRAM_HEAD_BYTES + 2 * RTMT_STAGE_BYTES);
         let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!(w(0), 2 | 0 << 8 | 1 << 16 | RTMT_PROGRAM_MARK << 24, "two stages, map 0 sampled, one colour channel, the mark");
-        assert_eq!(w(2), u32::from_le_bytes([0, 0, 0, 1]), "swap table 1");
+        assert_eq!(w(2), u32::from_le_bytes([0, 0, 0, 1]), "channel order 1");
         assert_eq!((w(5) & 0xFFFF) as u16 as i16, -3, "a register's signed channel");
         assert_eq!(w(5) >> 16, 255);
         assert_eq!((w(7), w(8)), (230 | 198 << 16, 76 | 255 << 16), "C1");
@@ -718,6 +796,20 @@ mod tests {
         assert_eq!((fall[0], fall[101] & HIT2_TWIN_BACKFACE), (Class::WaterFoam as u8, HIT2_TWIN_BACKFACE));
         // Any other material: no bit.
         assert_eq!(record_of("testmodel", "Rock_v")[101], 0);
+    }
+
+    /// A black hole's core (rt_materials.tsv `traced` lens) is a lens and hidden; a stand-in the review hides (the cup's
+    /// waterfall's back-face twin, a screen-warp layer) is hidden and no lens; an ordinary material is neither.
+    #[test]
+    fn a_black_holes_core_is_a_lens_and_a_hidden_row_is_hidden() {
+        assert_eq!((HIT2_LENS, HIT2_HIDDEN), (4, 8));
+        let core = record_of("blackhole", "BKMat");
+        assert_eq!(core[101] & (HIT2_LENS | HIT2_HIDDEN), HIT2_LENS | HIT2_HIDDEN);
+        for (stem, name) in [("heavenlybeachplanetwater", "AxCupFallMatBackFace_v_x"), ("foresthomeplanetindirect", "FallBackFaceMat_v")] {
+            let twin = record_of(stem, name);
+            assert_eq!(twin[101] & (HIT2_LENS | HIT2_HIDDEN), HIT2_HIDDEN, "{stem} {name}");
+        }
+        assert_eq!(record_of("blackholerange", "DustMat_v_x")[101] & (HIT2_LENS | HIT2_HIDDEN), 0);
     }
 
     /// A water row's wave_scale is one byte of the record (HIT_WAVE_SCALE_AT), the value x 255 within 1/255; an empty cell

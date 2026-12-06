@@ -144,6 +144,9 @@ pub struct Reading {
     /// The review's `traced` "hidden": a stand-in the tracer replaces (an opaque painted inside behind clear
     /// glass, a painted rim): hit flag 7, neither drawn nor met by a ray while tracing reflections.
     pub traced_hidden: bool,
+    /// The review's `traced` "lens": a black hole's core (hidden as well, HIT2_LENS): the tracer bends the rays that pass
+    /// near it about its centre and darkens those it swallows, in place of its painted warp (rt_apply.hlsl rt_lens).
+    pub traced_lens: bool,
     /// A metal's kind (METAL_KINDS' place + 1), 0 not yet chosen, 255 the review's `art` (its colour as it is).
     pub metal_kind: u8,
     /// The share of the sun its far side takes (a crown of leaves, a cloud), 0 none.
@@ -300,10 +303,17 @@ pub fn twin_of(stem: &str, material: &str, by_name: bool) -> Option<(String, Str
     near.iter().find(|(_, r)| r.class == most).map(|(n, r)| (base.to_string(), n.clone(), r.clone()))
 }
 
-/// A far twin's material takes its near model's class and numbers (twin_of), unless a review row chose
-/// its own. Its colour, maps and emission stay its own.
+/// The rules that read a material's own row or name and stand over its near twin's class: a review row, a water row
+/// (still or falling) and lava or a sun by its name. A far twin's water (cocotwinalow water_low_v) stays water and its
+/// magma (koopavs3cylinderinsideplanetlow magma_lod_v) a hot body, where the near model's most common class would
+/// have made each an opaque dielectric.
+pub const OWN_ROW_RULES: [&str; 4] =
+    ["the review (rt_materials.tsv)", "water (rt_water.tsv)", "falling water or foam (rt_water.tsv)", "lava or a sun, by its name"];
+
+/// A far twin's material takes its near model's class and numbers (twin_of), unless its own row or name chose its class
+/// (OWN_ROW_RULES). Its colour, maps and emission stay its own.
 pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
-    if r.rule == "the review (rt_materials.tsv)" {
+    if OWN_ROW_RULES.contains(&r.rule) {
         return;
     }
     let Some((_, _, near)) = twin_of(stem, material, false) else { return };
@@ -357,7 +367,7 @@ pub fn drawn_shadow(stem: &str, material: &str, class: Class) -> bool {
 /// Whether a material is lava or a sun's surface by its name: lava (Lava_v, LavaMat_v, Lava_m_v, Lava2_v, not
 /// LavaRock_v), magma, yougan ("lava"), sunmat, sun_mat; not on a bloom copy, an Observatory miniature or a sky.
 /// `stem` and `material` lower case.
-fn lava_or_sun(stem: &str, material: &str) -> bool {
+pub(super) fn lava_or_sun(stem: &str, material: &str) -> bool {
     if stem.ends_with("bloom") || stem.starts_with("mini") || stem.starts_with("vr") {
         return false;
     }
@@ -990,6 +1000,7 @@ pub fn pbr_reading(p: &PbrMaterial, means: &PbrMeans) -> Reading {
         shine: -1.0,
         tint_keep: -1.0,
         traced_hidden: false,
+        traced_lens: false,
         metal_kind: 255, // its colour as the file gives it
         through: 0.0,
         twin_backface: false,
@@ -1066,7 +1077,7 @@ fn falling_water(name: &str) -> bool {
 }
 
 /// Falling water by its name (falling_water), or foam.
-fn foam_or_fall(name: &str) -> bool {
+pub(super) fn foam_or_fall(name: &str) -> bool {
     falling_water(name) || name.to_ascii_lowercase().contains("foam")
 }
 
@@ -1109,6 +1120,7 @@ pub fn read(m: &MaterialIr) -> Reading {
         shine: -1.0,
         tint_keep: -1.0,
         traced_hidden: false,
+        traced_lens: false,
         metal_kind: 0,
         through: 0.0,
         twin_backface: false,
@@ -1482,20 +1494,21 @@ fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str
 /// it says; None: its cell is empty and the cook's number stays.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReviewRow {
-    model: String,
-    material: String,
-    class: Option<Class>,
-    roughness: Option<f32>,
-    metal: Option<f32>,
-    ior: Option<f32>,
-    thickness: Option<f32>,
-    tint_keep: Option<f32>,
-    body: Option<f32>,
-    shine: Option<f32>,
-    emission: Option<[f32; 3]>,
-    traced_hidden: Option<bool>,
-    through: Option<f32>,
-    metal_kind: Option<u8>,
+    pub(super) model: String,
+    pub(super) material: String,
+    pub(super) class: Option<Class>,
+    pub(super) roughness: Option<f32>,
+    pub(super) metal: Option<f32>,
+    pub(super) ior: Option<f32>,
+    pub(super) thickness: Option<f32>,
+    pub(super) tint_keep: Option<f32>,
+    pub(super) body: Option<f32>,
+    pub(super) shine: Option<f32>,
+    pub(super) emission: Option<[f32; 3]>,
+    pub(super) traced_hidden: Option<bool>,
+    pub(super) traced_lens: bool,
+    pub(super) through: Option<f32>,
+    pub(super) metal_kind: Option<u8>,
 }
 
 /// The review's overrides: data/rt_materials.tsv, or a pack's RtMaterials.tsv. Its `debake` column is read by debake.rs.
@@ -1503,7 +1516,7 @@ pub struct ReviewRow {
 pub struct ReviewTable(Vec<ReviewRow>);
 
 /// The columns of a review table (a name's `_` may be a space).
-const REVIEW_COLUMNS: [&str; 16] = [
+pub(super) const REVIEW_COLUMNS: [&str; 16] = [
     "model", "material", "class", "roughness", "metal", "ior", "thickness", "tint keep", "body", "shine", "emission", "note", "traced", "kind",
     "through", "debake",
 ];
@@ -1514,7 +1527,7 @@ pub(super) const CLASS_LIST: &str = "dielectric, gloss, metal, glass, cutout, ra
 impl ReviewTable {
     /// The table as its text says it; `#` lines and empty lines are skipped, a row may be shorter than the header (the
     /// cells it leaves out are empty). A column that is not REVIEW_COLUMNS, a row without a model or a material, a class
-    /// that is none, a number that is not one, an emission that is not three numbers, a `traced` that is not hidden and
+    /// that is none, a number that is not one, an emission that is not three numbers, a `traced` that is not hidden or lens and
     /// a `kind` that is neither art nor a metal are refused, naming `label`, the line and its row.
     pub fn parse(text: &str, label: &str) -> anyhow::Result<ReviewTable> {
         use anyhow::{anyhow, bail};
@@ -1569,10 +1582,11 @@ impl ReviewTable {
                     Some([numbers[0], numbers[1], numbers[2]])
                 }
             };
+            let traced_lens = cell("traced").eq_ignore_ascii_case("lens");
             let traced_hidden = match cell("traced") {
                 "" => None,
-                v if v.eq_ignore_ascii_case("hidden") => Some(true),
-                v => bail!("{at}: traced {v:?} is not hidden"),
+                v if v.eq_ignore_ascii_case("hidden") || traced_lens => Some(true),
+                v => bail!("{at}: traced {v:?} is not hidden or lens"),
             };
             let metal_kind = match cell("kind").to_ascii_lowercase().as_str() {
                 "" => None,
@@ -1594,6 +1608,7 @@ impl ReviewTable {
                 shine: number_of("shine")?,
                 emission,
                 traced_hidden,
+                traced_lens,
                 through: number_of("through")?,
                 metal_kind,
             });
@@ -1602,6 +1617,30 @@ impl ReviewTable {
             bail!("{label}: no header row");
         }
         Ok(ReviewTable(rows))
+    }
+
+    /// What the table's rows say of the material `name` of the model `stem`, merged in the table's order (a later row's
+    /// cell over an earlier one's, as apply lays them); None: no row is for it. The census's tests read the tables so.
+    #[cfg(test)]
+    pub(super) fn merged(&self, stem: &str, name: &str) -> Option<ReviewRow> {
+        let mut out: Option<ReviewRow> = None;
+        for row in self.0.iter().filter(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name)) {
+            let m = out.get_or_insert_with(|| ReviewRow { model: row.model.clone(), material: name.to_string(), ..Default::default() });
+            m.class = row.class.or(m.class);
+            m.roughness = row.roughness.or(m.roughness);
+            m.metal = row.metal.or(m.metal);
+            m.ior = row.ior.or(m.ior);
+            m.thickness = row.thickness.or(m.thickness);
+            m.tint_keep = row.tint_keep.or(m.tint_keep);
+            m.body = row.body.or(m.body);
+            m.shine = row.shine.or(m.shine);
+            m.emission = row.emission.or(m.emission);
+            m.traced_hidden = row.traced_hidden.or(m.traced_hidden);
+            m.traced_lens |= row.traced_lens;
+            m.through = row.through.or(m.through);
+            m.metal_kind = row.metal_kind.or(m.metal_kind);
+        }
+        out
     }
 
     /// The table this cooker ships (data/rt_materials.tsv).
@@ -1647,6 +1686,9 @@ impl ReviewTable {
             }
             if let Some(v) = row.traced_hidden {
                 r.traced_hidden = v;
+            }
+            if row.traced_lens {
+                r.traced_lens = true;
             }
             if let Some(v) = row.through {
                 r.through = v.clamp(0.0, 1.0);
@@ -2158,6 +2200,14 @@ mod tests {
         none.class = Class::Metal;
         follow_twin("othermodellow", "Road_v", &mut none);
         assert_eq!(none.class, Class::Metal);
+        // A far twin's own water row or lava name keeps its class over the near model's most common one.
+        for (rule, class) in [("water (rt_water.tsv)", Class::Water), ("falling water or foam (rt_water.tsv)", Class::WaterFoam),
+                              ("lava or a sun, by its name", Class::Emissive)] {
+            let mut own = read(&painted());
+            (own.class, own.rule) = (class, rule);
+            follow_twin("testtwinlow", "Water_low_v", &mut own);
+            assert!(own.class == class && own.rule == rule, "{rule}: {:?}", own.class);
+        }
         assert_eq!(glow_with_rule("testtwin", "Grass_v", &plain).1, GLOW_BLOOM);
         assert_eq!(glow_with_rule("testtwinlow", "Grass_v", &plain).1, GLOW_BLOOM, "the near one's glow");
         assert_eq!(glow_with_rule("testtwin", "Rock_v", &plain).1, GLOW_NONE);
@@ -2370,7 +2420,7 @@ mod tests {
         for row in table.0.iter().filter(|r| r.wave_scale < 1.0) {
             assert!((0.25..=0.45).contains(&row.wave_scale), "{} {}: {}", row.model, row.material, row.wave_scale);
         }
-        assert!(table.0.iter().any(|r| r.wave_scale < 1.0) && table.0.iter().filter(|r| r.twin_backface).count() == 8);
+        assert!(table.0.iter().any(|r| r.wave_scale < 1.0) && table.0.iter().filter(|r| r.twin_backface).count() == 9, "eight water and fall twins, and the cup fall's");
     }
 
     #[test]

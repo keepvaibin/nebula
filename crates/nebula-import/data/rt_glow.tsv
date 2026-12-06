@@ -211,6 +211,46 @@ hellballguidepartsa/light_v	own	60
 assemblyblockpartstimera/crystal_v	own	40
 tripodbossbodya/arrow_v	own	60
 tripodbossfoot/arrow	own	60
-tripodbossleg2a/arrow_v	own	60
+tripodbossleg2a/arrow	own	60
 ufokinoko/cockpitmeter_v	own	30
 ufokinokolanding/cockpitmeter_v	own	30
+# The full-game census's lights (rt_census.rs): lamps the art shows lit that gave no light, each a row of its own material.
+reversegravityroomplanet/blue_lamp_v	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(2)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(3)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(4)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(5)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(6)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(7)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(8)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(9)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(10)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(11)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(12)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(13)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(14)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(15)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(16)	0.35 0.55 1.0	60
+reversegravityroomplanet/blue_lamp_v(17)	0.35 0.55 1.0	60
+reversegravityroomplanet/red_lamp_v	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(2)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(3)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(4)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(5)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(6)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(7)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(8)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(9)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(10)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(11)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(12)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(13)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(14)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(15)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(16)	1.0 0.25 0.20	60
+reversegravityroomplanet/red_lamp_v(17)	1.0 0.25 0.20	60
+quarterrollgravityroomarrow/sankakulamp_v	own	60
+mirrormodelpeachcastle/madolight_v	own	150
+lavabegomanplanet/glowlightline	own	60
+lavabegomanplanetmiddle/glowlightline	own	60
+nearfire	1.0 0.50 0.15	400
