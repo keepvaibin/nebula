@@ -186,6 +186,12 @@ namespace {
         return pNew;
     }
 
+    void heapFree(void* pData) {
+        if (pData != nullptr) {
+            host()->heap_free(host()->user, pData);
+        }
+    }
+
     template < class T >
     struct Grown {
         T* mData;
@@ -217,6 +223,13 @@ namespace {
             mData = static_cast< T* >(heapRealloc(mData, static_cast< size_t >(room) * sizeof(T), "a frame's list"));
             mRoom = room;
         }
+
+        void release() {
+            heapFree(mData);
+            mData = nullptr;
+            mCount = 0;
+            mRoom = 0;
+        }
     };
 
     // A row of NEBULA_ITEM_INSTANCES draws' instances.
@@ -226,9 +239,20 @@ namespace {
         Page* mNext;
         u32 mRoom;
         u32 mUsed;
+        u32 mTouched;  // the frame (sFrame) of the last list that wrote in it
+        u32 mBig;      // a page past cPageBytes: the frame of the last block it was made that long for
     };
 
+    // A store's pages: the first small (most chunk stores hold a few joints' matrices), each next one twice the one before
+    // up to cPageBytes, or a block's own length past that.
+    const u32 cFirstPageBytes = 64u << 10;
     const u32 cPageBytes = 1u << 20;
+
+    // P-343: what a store holds goes back to the host once no list has needed it for this many frames: the pages past the
+    // last one a list wrote in, and a store the renderer let go of and nobody took again (the pool grows to its peak while
+    // the renderer is held up: up to eight lists queued, each with its chunk stores). Five seconds at 60 a second.
+    const u32 cIdleFrames = 300;
+    u32 sFrame = 0;  // one more at every list begun (Frame::begin), on the game thread
 
     // The offset in the page of its next free byte aligned to `align` (a power of two): aligned by address, as a page is
     // only as aligned as the host's heap.
@@ -313,6 +337,7 @@ namespace {
         u32 mRingRoom;
         Page* mFirstPage;
         Page* mPage;
+        u32 mFrame;  // the frame (sFrame) it was last taken for writing
     };
 
     Store* sStores;
@@ -575,13 +600,88 @@ namespace {
         }
         pStore->mChunks = nullptr;
         pStore->mRingBytes = 0;
+        // A list writes its pages in order from the first, so the ones no list wrote in for cIdleFrames are the chain's
+        // end: they go back to the host (P-343).
+        // A page made longer than cPageBytes for one block goes back too once no block that long came for cIdleFrames,
+        // though shorter ones were written in it.
+        Page** ppLink = &pStore->mFirstPage;
+        while (*ppLink != nullptr && sFrame - (*ppLink)->mTouched <= cIdleFrames) {
+            Page* const p = *ppLink;
+            if (p->mRoom > cPageBytes && sFrame - p->mBig > cIdleFrames) {
+                *ppLink = p->mNext;
+                heapFree(p);
+                continue;
+            }
+            p->mUsed = sizeof(Page);
+            ppLink = &p->mNext;
+        }
+        for (Page* p = *ppLink; p != nullptr;) {
+            Page* const pNext = p->mNext;
+            heapFree(p);
+            p = pNext;
+        }
+        *ppLink = nullptr;
         pStore->mPage = pStore->mFirstPage;
-        if (pStore->mPage != nullptr) {
-            for (Page* p = pStore->mFirstPage; p != nullptr; p = p->mNext) {
-                p->mUsed = sizeof(Page);
+        memset(&pStore->mList, 0, sizeof(pStore->mList));
+    }
+
+    // Everything a store holds back to the host, its chunk stores let go of (free for any list to take). Only a store the
+    // renderer let go of: nothing reads its memory.
+    void freeStore(Store* pStore) {
+        for (Store* p = pStore->mChunks; p != nullptr; p = p->mNextChunk) {
+            nebula_frame_list_release(&p->mList);
+        }
+        pStore->mPasses.release();
+        pStore->mItems.release();
+        pStore->mViews.release();
+        pStore->mViewRecords.release();
+        pStore->mCameras.release();
+        pStore->mBlocks.release();
+        pStore->mLightSets.release();
+        pStore->mLights.release();
+        pStore->mLightFollow.release();
+        pStore->mListedSets.release();
+        pStore->mSetStamps.release();
+        pStore->mCategories.release();
+        pStore->mConstants.release();
+        pStore->mRingIndices.release();
+        pStore->mInstanceRows.release();
+        pStore->mNativeCalls.release();
+        pStore->mMoves.release();
+        pStore->mPassKeys.release();
+        pStore->mSortEntries.release();
+        pStore->mSortRuns.release();
+        pStore->mSources.release();
+        pStore->mSourceValues.release();
+        pStore->mAmbients.release();
+        pStore->mContinued.release();
+        pStore->mMarks.release();
+        pStore->mJoinPasses.release();
+        pStore->mJoinItems.release();
+        pStore->mJoinCategories.release();
+        pStore->mJoinCameras.release();
+        pStore->mJoinRuns.release();
+        heapFree(pStore->mRingVertices);
+        for (Page* p = pStore->mFirstPage; p != nullptr;) {
+            Page* const pNext = p->mNext;
+            heapFree(p);
+            p = pNext;
+        }
+        heapFree(pStore);
+    }
+
+    // P-343: the stores the renderer let go of and no list took for cIdleFrames go back to the host. A main store's chunk
+    // stores are let go of with it and follow once they too have been idle that long. At each list begun.
+    void freeIdleStores() {
+        for (Store** ppLink = &sStores; *ppLink != nullptr;) {
+            Store* const p = *ppLink;
+            if (nebula_frame_list_released(&p->mList) != 0 && sFrame - p->mFrame > cIdleFrames) {
+                *ppLink = p->mNext;
+                freeStore(p);
+            } else {
+                ppLink = &p->mNext;
             }
         }
-        memset(&pStore->mList, 0, sizeof(pStore->mList));
     }
 
     Store* store() {
@@ -603,6 +703,7 @@ namespace {
             sStores = pFree;
         }
         resetStore(pFree);
+        pFree->mFrame = sFrame;
         pFree->mId = ++sListIds;
         R.mCurrent = pFree;
         R.mOpenDraw = -1;
@@ -1228,6 +1329,8 @@ namespace Frame {
     }
 
     void begin() {
+        ++sFrame;
+        freeIdleStores();
         store();
         sChunkCount = 0;
         sPixelLit = host()->option(host()->user, NEBULA_OPTION_PIXEL_LIT) != 0;
@@ -1336,11 +1439,16 @@ namespace Frame {
             at = alignedOffset(pPage, align);
         }
         while (pPage == nullptr || at + bytes > pPage->mRoom) {
-            Page* pNext = pPage != nullptr ? pPage->mNext : nullptr;
+            Page* pNext = nullptr;
+            if (pPage != nullptr) {
+                pPage->mTouched = pStore->mFrame;  // passed over: the pages a list reached stay the chain's start
+                pNext = pPage->mNext;
+            }
             if (pNext == nullptr) {
                 // Room for the block after the header at any address the heap gives.
                 const u32 need = bytes + static_cast< u32 >(sizeof(Page)) + align;
-                const u32 room = need > cPageBytes ? need : cPageBytes;
+                const u32 grown = pPage == nullptr ? cFirstPageBytes : pPage->mRoom >= cPageBytes / 2 ? cPageBytes : pPage->mRoom * 2;
+                const u32 room = need > grown ? need : grown;
                 pNext = static_cast< Page* >(heapRealloc(nullptr, room, "a frame's memory"));
                 pNext->mNext = nullptr;
                 pNext->mRoom = room;
@@ -1355,6 +1463,10 @@ namespace Frame {
             at = alignedOffset(pPage, align);
         }
         pPage->mUsed = at + bytes;
+        pPage->mTouched = pStore->mFrame;
+        if (bytes + static_cast< u32 >(sizeof(Page)) + align > cPageBytes) {
+            pPage->mBig = pStore->mFrame;
+        }
         pStore->mPage = pPage;
         return reinterpret_cast< u8* >(pPage) + at;
     }
