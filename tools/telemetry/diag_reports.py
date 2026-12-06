@@ -99,7 +99,7 @@ def open_folder(folder, out, opener):
     return counts
 
 
-SCHEMA = 3  # benchmark_stats.h kResultSchema: reports of another schema are counted and left out
+SCHEMA = 4  # benchmark_stats.h kResultSchema: reports of another schema are counted and left out
 
 
 def load_reports(folder):

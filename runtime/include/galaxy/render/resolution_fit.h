@@ -54,6 +54,16 @@ struct GpuTimeFit {
     return fit.a_ms + fit.b_ms_per_pixel * pixels;
 }
 
+// Video memory: a scene size (a new internal resolution, the benchmark's choice) may bring the device's usage to this share
+// of its budget, no further (the rest: the driver, the compositor, other programs).
+inline constexpr double kFitMemoryShare = 0.9;
+// The video memory a scene of `pixels` keeps that scales with its size: colour (4 bytes) and depth (`depth_bytes`: 4 for
+// D24S8, 8 for D32F with stencil, as drivers pad it) for each of its `samples`, and at most the display picture pair plus
+// one full-picture copy (12 bytes).
+[[nodiscard]] inline double scene_resident_bytes(double pixels, unsigned samples, double depth_bytes) noexcept {
+    return ((4.0 + depth_bytes) * static_cast<double>(samples != 0u ? samples : 1u) + 12.0) * pixels;
+}
+
 // The 3D scene's pixels at internal height `height` (0: match display) on a `width` x `lines` output, as the renderer sizes
 // it (internal_extent).
 [[nodiscard]] inline double scene_pixels(unsigned height, unsigned width, unsigned lines, unsigned max_dimension = 16384u) {

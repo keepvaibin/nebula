@@ -45,7 +45,7 @@ std::string hex_of(const std::array<std::uint8_t, N>& b) {
     return diag::hex(b.data(), N);
 }
 
-// A result as benchmark.cpp writes it (schema 3, from a real run): tools/telemetry/testdata/benchmark.json, which the
+// A result as benchmark.cpp writes it (schema 4, from a real run; 4 added the recommendation's predicted_vram_mb and memory_fits, worked out from the run's figures): tools/telemetry/testdata/benchmark.json, which the
 // telemetry tool's tests read too. Read by main before the tests run.
 std::string kBenchmark;
 
@@ -212,7 +212,7 @@ void schema() {
     check(!diag::schema_error(replaced(kBenchmark, stage_part, "\"render_parts\":{\"C:/x\":{\"average\":0.1},\"frame wait\":{"))
                .empty(),
           "a stage's render part that is not one is refused");
-    check(!diag::schema_error(replaced(kBenchmark, "\"schema\":3", "\"schema\":1")).empty(), "another schema version");
+    check(!diag::schema_error(replaced(kBenchmark, "\"schema\":4", "\"schema\":1")).empty(), "another schema version");
     check(!diag::schema_error(replaced(kBenchmark, "\"logical_cores\":32", "\"logical_cores\":\"32\"")).empty(), "a wrong type");
     check(!diag::schema_error(replaced(kBenchmark, "\"logical_cores\":32", "\"logical_cores\":32.5")).empty(), "a fraction");
     check(!diag::schema_error(replaced(kBenchmark, "\"status\":\"complete\"", "\"status\":\"other\"")).empty(),
@@ -364,7 +364,7 @@ int main() {
             check(diag::report_preview(file, false, preview).exit == diag::kOk &&
                       preview == diag::make_report(kBenchmark, {}, false),
                   "the preview is the report that would be sealed");
-            { std::ofstream(file, std::ios::binary) << replaced(kBenchmark, "\"schema\":3", "\"schema\":3,\"x\":1"); }
+            { std::ofstream(file, std::ios::binary) << replaced(kBenchmark, "\"schema\":4", "\"schema\":4,\"x\":1"); }
             check(diag::report_preview(file, false, preview).exit == diag::kInvalid && preview.empty(),
                   "a refused result has no preview");
             std::filesystem::remove(file);

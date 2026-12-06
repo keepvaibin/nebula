@@ -34,6 +34,7 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/windows_power.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/resolution_fit.h"
 #include "render/core/present_gate.h"
 #include "render/core/sampler_renewal.h"
 
@@ -1855,11 +1856,14 @@ bool RendererD3D12::scene_fits_memory(const FrameMap& map) const {
     if (!memory_.read_now(usage, budget)) {
         return true;
     }
-    // Size-dependent residency: scene colour (4 bytes per pixel) and depth (kSceneDepthBytes) and at most the display
-    // picture pair plus one full-picture copy (12 bytes per pixel).
-    const auto bytes = [](const FrameMap& m) { return (4.0 + kSceneDepthBytes + 12.0) * m.width * m.height; };
+    // Size-dependent residency (scene_resident_bytes, the benchmark's rule too): scene colour and depth
+    // (kSceneDepthBytes) for each MSAA sample, and at most the display picture pair plus one full-picture copy.
+    const unsigned samples = live_->msaa.samples;
+    const auto bytes = [samples](const FrameMap& m) {
+        return scene_resident_bytes(static_cast<double>(m.width) * m.height, samples, kSceneDepthBytes);
+    };
     const double needed = bytes(map) - bytes(scene_extent_);
-    return static_cast<double>(usage) + needed <= 0.9 * static_cast<double>(budget);
+    return static_cast<double>(usage) + needed <= kFitMemoryShare * static_cast<double>(budget);
 }
 
 void RendererD3D12::probe_occlusion() {

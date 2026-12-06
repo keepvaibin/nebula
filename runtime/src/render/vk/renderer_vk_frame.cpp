@@ -22,6 +22,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/resolution_fit.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/crash_report.h"
@@ -408,9 +409,10 @@ void RendererVk::log_video_memory(const VideoMemoryOutside& outside) {
                  static_cast<unsigned long long>(outside.pipelines));
 }
 
-// The scale-dependent memory a new internal resolution adds must fit 90% of the device's budget (RendererD3D12's
-// rule): scene target colour (4 bytes per pixel) and depth (4 for D24S8; D32F with stencil counted at 8, as drivers pad
-// it) and, at most, the display picture pair plus one full-picture copy (12 bytes per pixel of the picture).
+// The scale-dependent memory a new internal resolution adds must fit kFitMemoryShare of the device's budget
+// (scene_resident_bytes, RendererD3D12's and the benchmark's rule): scene target colour and depth (4 for D24S8; D32F with
+// stencil counted at 8, as drivers pad it) for each MSAA sample and, at most, the display picture pair plus one
+// full-picture copy.
 bool RendererVk::scene_fits_memory(const FrameMap& map) const {
     std::uint64_t usage = 0u;
     std::uint64_t budget = 0u;
@@ -418,9 +420,12 @@ bool RendererVk::scene_fits_memory(const FrameMap& map) const {
         return true;
     }
     const double depth_bytes = depth_format_ == VK_FORMAT_D24_UNORM_S8_UINT ? 4.0 : 8.0;
-    const auto bytes = [depth_bytes](const FrameMap& m) { return (4.0 + depth_bytes + 12.0) * m.width * m.height; };
+    const unsigned samples = live_->samples;
+    const auto bytes = [depth_bytes, samples](const FrameMap& m) {
+        return scene_resident_bytes(static_cast<double>(m.width) * m.height, samples, depth_bytes);
+    };
     const double needed = bytes(map) - bytes(scene_extent_);
-    return static_cast<double>(usage) + needed <= 0.9 * static_cast<double>(budget);
+    return static_cast<double>(usage) + needed <= kFitMemoryShare * static_cast<double>(budget);
 }
 
 // A changed internal resolution, between frames: the GPU finishes with the old targets and every scaled copy.

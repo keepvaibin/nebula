@@ -21,7 +21,7 @@ namespace galaxy::bench {
 
 // The result file's schema (benchmark.cpp write_result; benchmark_results.h, benchmark_recommend.h and diag_report.cpp
 // read it).
-inline constexpr unsigned kResultSchema = 3u;
+inline constexpr unsigned kResultSchema = 4u;  // 4: the recommendation's predicted_vram_mb and memory_fits (2D)
 
 inline constexpr double kStutterMs = 25.0;
 
