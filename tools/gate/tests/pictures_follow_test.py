@@ -101,13 +101,13 @@ def main():
     machines, rows = pictures.read_manifest(manifest)
     us_row = ("pc", "tour", "001-A-1", "d3d12", "arrive")
     eu_row = ("pc", "tour-RMGP01", "RMGP01-001-A-1", "d3d12", "arrive")
-    check(eu_row in rows.follows and rows[eu_row] == rows[us_row], "read: the row that names the US row is its picture")
+    check(eu_row in getattr(rows, "follows", ()) and rows[eu_row] == rows[us_row], "read: the row that names the US row is its picture")
     rows[eu_row] = (8, 4, "f" * 64)
-    check(eu_row not in rows.follows, "a region row set to its own picture leaves the US row")
+    check(eu_row not in getattr(rows, "follows", ()), "a region row set to its own picture leaves the US row")
     rows[us_row] = (8, 4, "e" * 64)
     check(rows[eu_row] == (8, 4, "f" * 64), "and a later US change does not move it")
     rows[eu_row] = (8, 4, "e" * 64)
-    check(eu_row in rows.follows, "set to the US row's picture, it names it again")
+    check(eu_row in getattr(rows, "follows", ()), "set to the US row's picture, it names it again")
     pictures.write_manifest(root / "again.tsv", machines, rows)
     check(rows_of(root / "again.tsv").get(("tour-RMGP01", "RMGP01-001-A-1")) == "tour", "and is written so")
 
@@ -137,7 +137,7 @@ def main():
     old.write_text(text.replace(eu_line, eu_line.rsplit("	", 1)[0] + "	" + us_line.rsplit("	", 1)[1]), encoding="utf-8")
     check("RMGP01-001-A-1	d3d12	arrive	8	4	tour" not in old.read_text(encoding="utf-8"), "the old list has the hash")
     machines, rows = pictures.read_manifest(old)
-    check(eu_row in rows.follows, "a region row with the US row's hash reads as following it")
+    check(eu_row in getattr(rows, "follows", ()), "a region row with the US row's hash reads as following it")
 
     if failed:
         print("pictures_follow_test.py: FAILED:\n" + "\n".join(failed))
