@@ -148,7 +148,7 @@ wstring FileSystemName(const wstring& path) {
 
 std::vector<wstring> InstallEngine::CheckRequirements(const wstring& installRoot) {
     std::vector<wstring> problems;
-    if (!IsWindows10OrGreater()) problems.push_back(Of(L"Nebula needs Windows 10 or 11."));
+    if (!IsWindows7SP1OrGreater()) problems.push_back(Of(L"Nebula needs Windows 7 SP1 or later."));
     // The lowest CPU level the package is built for, x86-64-v2 (SSE4.2): without it the game would stop at its first
     // such instruction, not here.
     if (!IsProcessorFeaturePresent(PF_SSE4_2_INSTRUCTIONS_AVAILABLE)) problems.push_back(Of(L"Nebula requires a CPU with SSE4.2."));

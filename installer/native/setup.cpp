@@ -268,7 +268,7 @@ void SetupForm::BuildChoosePage() {
         y += 28;
     }
 
-    Add(choose_, Label(form, Of(L"Requires Windows 10 or 11 (64-bit), 8 GB of RAM and {0} of free space.",
+    Add(choose_, Label(form, Of(L"Requires Windows 7 SP1 or later (64-bit), 8 GB of RAM and {0} of free space.",
                                 {FormatBytes(InstallEngine::kRequiredFreeBytes)}),
                        20, y, 720, std::max(40, 590 - y)));
     start_ = Add(choose_, Button(form, Of(L"Install"), 530, 596, 100, 32, [this] { OnStart(); }));
