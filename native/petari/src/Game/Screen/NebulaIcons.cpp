@@ -1560,6 +1560,8 @@ namespace {
     MR::GrowBuffer< bool > sHdWanted;
     MR::GrowBuffer< bool > sHdDone;
     s32 sHdSheetNum = 0;
+    // NebulaHostServices::texture_hd_lost as last seen: the renderer keeps no copy of a larger painting.
+    u32 sHdLost = 0;
 
     // The picture font gains our sheets, glyphs and codes, once it is loaded: larger copies of its tables (its own
     // first), handed to it. A font whose sheets are not RGBA8 records with cells of a usual size (a mod's, or one not
@@ -1817,6 +1819,11 @@ namespace {
                 }
             }
             if (sHd.mSheet < 0) {
+                // None waits: the painting's memory goes back (the renderer read each painting when it was handed over).
+                free(sHd.mRecord);
+                free(sHd.mBand);
+                sHd.mRecord = nullptr;
+                sHd.mBand = nullptr;
                 return false;
             }
             if (sHd.mRecord == nullptr &&
@@ -1855,6 +1862,8 @@ namespace {
         }
         makeHdLevels(sHd.mRecord, width, height);
         NebulaHost::textureHd(RenderTexture::idOf(sFont.mSheets + sHd.mSheet * sFont.mSheetBytes), sHd.mRecord);
+        nebula_log("NebulaIcons: sheet %d painted large and handed over (device restarts %u)\n", static_cast< int >(sHd.mSheet),
+                   static_cast< unsigned >(sHdLost));
         sHdDone[sHd.mSheet] = true;
         sHd.mSheet = -1;
         return true;
@@ -2058,6 +2067,11 @@ namespace {
                 NebulaHost::textureHd(RenderTexture::idOf(sPictures[k].mRecord), rHd.mRecord);
                 rHd.mDone = true;
                 rHd.mRow = -1;
+                // Read by the renderer as it was handed over: its memory goes back.
+                free(rHd.mRecord);
+                free(rHd.mBand);
+                rHd.mRecord = nullptr;
+                rHd.mBand = nullptr;
             }
             return;
         }
@@ -2405,6 +2419,22 @@ namespace NebulaIcons {
         NebulaButtonIcons now;
         memset(&now, 0, sizeof(now));
         NebulaHost::buttonIcons(&now);
+        // A device restart dropped the larger paintings: each sheet is painted again once it is drawn from, each picture
+        // shown at once.
+        const u32 lost = NebulaHost::textureHdLost();
+        if (lost != sHdLost) {
+            sHdLost = lost;
+            nebula_log("NebulaIcons: a device restart dropped the larger paintings; each is painted again\n");
+            for (s32 sheet = 0; sheet < sHdSheetNum; sheet++) {
+                sHdDone[sheet] = false;
+            }
+            for (s32 k = 0; k < 2; k++) {
+                if (sHdPictures[k].mDone) {
+                    sHdPictures[k].mDone = false;
+                    sHdPictures[k].mRow = 0;
+                }
+            }
+        }
         // The Wii Remote's pictures follow the remote even when the icons cannot be drawn.
         sShown.wii_remote = now.wii_remote;
         if (sFontState == FontReady && !paintHdBand()) {
