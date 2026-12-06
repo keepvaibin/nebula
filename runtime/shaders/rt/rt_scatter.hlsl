@@ -14,7 +14,9 @@
 //   L += T source (1 - e^(-sigma d)),  T *= e^(-sigma d)
 // Stored (Rgba16f 3D, as the volume) rgb L in the unit traced_scatter adds it in (white air under the
 // stage's full light, every way alike: 1), a T. sigma: g_pass_value[0].x (the stage's air, per unit), A and K
-// the stage's (the shading frame).
+// the stage's (the shading frame). The source times the air's colour, g_pass_value[0].yzw (the stage's air colour:
+// the share of each colour its particles scatter, the rest taken in: a desert's dust takes blue, its haze golden;
+// white air 1 1 1); what it lets through stays grey (its extinction).
 // Binds: t4 the shading frame, t9 this frame's volume, t10 its lights' part, u0 the integral. Dispatch: 12 x 7 groups
 // of 8 x 8.
 #include "rt_shade.hlsli"
@@ -25,8 +27,7 @@ Texture3D<float4> g_air_lamps : register(t10);
 RT_FORMAT(rgba16f) RWTexture3D<float4> g_scatter : register(u0);
 
 static const float kForward = 0.6f;  // Henyey-Greenstein's g for the sun: air scatters forward
-static const float kAirReach = 6000.0f;  // how far the air goes (a volumetric fog's view distance): the sky behind
-                                         // everything takes no more than this much air
+static const float kAirReach = 6000.0f;  // how far the air goes (a volumetric fog's view distance)
 
 // Henyey-Greenstein times 4 pi: 1 for light that goes every way alike.
 float hg4pi(float cosine, float g) {
@@ -52,6 +53,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float stage = (g_more.z & 128u) == 0u ? 1.0f : 0.0f;
     const float3 sky_share = rt_air_share(1.0f, float3(0.0f, 0.0f, 0.0f)) * stage;  // the sky's part at s = 1
     const float3 sun_share = rt_air_sun() * (0.25f * (sun ? phase : 1.0f)) * stage;  // the sun's at V = 1, by pi p
+    const float3 colour = saturate(g_pass_value[0].yzw);  // the air's colour (rt_stages.tsv "air colour")
     float3 light = float3(0.0f, 0.0f, 0.0f);
     float through = 1.0f, from = 0.0f;
     for (uint z = 0u; z < kAirCells.z; ++z) {
@@ -60,7 +62,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float d = max(to - from, 0.0f) / max(-look.z, 0.05f);
         const float air_v = g_air.Load(int4(id.xy, z, 0)).a;
         const float4 lamps = g_air_lamps.Load(int4(id.xy, z, 0));
-        const float3 source = sky_share * lamps.a + sun_share * air_v + 0.25f * lamps.rgb;  // a lamp's quarter
+        const float3 source = (sky_share * lamps.a + sun_share * air_v + 0.25f * lamps.rgb) * colour;  // a lamp's quarter
         const float kept = exp(-sigma * d);
         light += through * source * (1.0f - kept);
         through *= kept;

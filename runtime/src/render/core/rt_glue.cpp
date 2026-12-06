@@ -758,6 +758,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         {
             const core::RtStage& stage_row = core::rt_stage_row(stage_now);
             in.air = stage_row.air;  // the light in the air (rt_volume.hlsl, rt_scatter.hlsl): none where the stage has none
+            std::memcpy(in.air_colour, stage_row.air_colour, sizeof(in.air_colour));
             constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
             float art[3]{}, dome_luma = 0.0f, art_luma = 0.0f;
             for (unsigned c = 0; c < 3u; ++c) {

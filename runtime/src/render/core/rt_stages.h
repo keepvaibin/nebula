@@ -13,6 +13,8 @@
 //   sky gain       multiplies the sky dome as light (0 to 4)
 //   exposure low, exposure high   the stage's exposure's limits, lux (the lamps' strength against the scene)
 //   air            the extinction of the air that scatters light toward the eye, per unit (0 to 0.01; none: space)
+//   air colour     three numbers 0 to 1: the share of red, green and blue its particles scatter, the rest they take
+//                  in (a desert's dust takes blue: its haze golden); empty white, 1 1 1
 //   water clear    green's 1/e way under water, units
 //   shadow sets    keep: the light sets' own shadows stay drawn
 #pragma once
@@ -36,6 +38,7 @@ struct RtStage {
     float exposure_low = 40.0f;
     float exposure_high = 150.0f;
     float air = 0.0f;
+    float air_colour[3] = {1.0f, 1.0f, 1.0f};
     float water_clear = 1770.0f;
     // The code-drawn water's waves (OceanBowl, OceanRing, OceanSphere: no material row in rt_water.tsv), 0.01 to 1 of the
     // open sea's (rt_waves.hlsli sea_calm_from).

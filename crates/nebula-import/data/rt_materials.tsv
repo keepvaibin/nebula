@@ -1108,17 +1108,17 @@ waterbazookacapsule	WBCapsuleFrame_Mat_v(2)														0.5
 # reads, by family, against what the family must be. Rows below are the census's findings; a later row wins field by field.
 # Crystal cages: the body and its facets one clear crystal (index 1.78, roughness 0.015, 0.05 of the art's tint through
 # it); the painted highlight and dust layers (environment maps added over the body) left out while tracing.
-crystalcagel	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
-crystalcages	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
-crystalcagem	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
-crystalcagemoving	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
-crystalcagestick	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
-crystalcagelbreak	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
-crystalcagesbreak	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalcagel	IndTex*	glass	0.015	0	1.78	0	0.35				census: a crystal cage's body: the game draws it opaque over a copy of the frame (IndDummy) barely warped, by its cyan: a crystal shell (thickness 0: walls that bend nothing), 0.35 of its art's cyan through it; as a solid of index 1.78 its facets bent the coin and the ice into a kaleidoscope with rainbow edges (Freezeflame, e13)	
+crystalcages	IndTex*	glass	0.015	0	1.78	0	0.35				census: a crystal cage's body: the game draws it opaque over a copy of the frame (IndDummy) barely warped, by its cyan: a crystal shell (thickness 0: walls that bend nothing), 0.35 of its art's cyan through it; as a solid of index 1.78 its facets bent the coin and the ice into a kaleidoscope with rainbow edges (Freezeflame, e13)	
+crystalcagem	IndTex*	glass	0.015	0	1.78	0	0.35				census: a crystal cage's body: the game draws it opaque over a copy of the frame (IndDummy) barely warped, by its cyan: a crystal shell (thickness 0: walls that bend nothing), 0.35 of its art's cyan through it; as a solid of index 1.78 its facets bent the coin and the ice into a kaleidoscope with rainbow edges (Freezeflame, e13)	
+crystalcagemoving	IndTex*	glass	0.015	0	1.78	0	0.35				census: a crystal cage's body: the game draws it opaque over a copy of the frame (IndDummy) barely warped, by its cyan: a crystal shell (thickness 0: walls that bend nothing), 0.35 of its art's cyan through it; as a solid of index 1.78 its facets bent the coin and the ice into a kaleidoscope with rainbow edges (Freezeflame, e13)	
+crystalcagestick	IndTex*	glass	0.015	0	1.78	0	0.35				census: a crystal cage's body: the game draws it opaque over a copy of the frame (IndDummy) barely warped, by its cyan: a crystal shell (thickness 0: walls that bend nothing), 0.35 of its art's cyan through it; as a solid of index 1.78 its facets bent the coin and the ice into a kaleidoscope with rainbow edges (Freezeflame, e13)	
+crystalcagelbreak	IndTex*	glass	0.015	0	1.78	0	0.35				census: a crystal cage's body: the game draws it opaque over a copy of the frame (IndDummy) barely warped, by its cyan: a crystal shell (thickness 0: walls that bend nothing), 0.35 of its art's cyan through it; as a solid of index 1.78 its facets bent the coin and the ice into a kaleidoscope with rainbow edges (Freezeflame, e13)	
+crystalcagesbreak	IndTex*	glass	0.015	0	1.78	0	0.35				census: a crystal cage's body: the game draws it opaque over a copy of the frame (IndDummy) barely warped, by its cyan: a crystal shell (thickness 0: walls that bend nothing), 0.35 of its art's cyan through it; as a solid of index 1.78 its facets bent the coin and the ice into a kaleidoscope with rainbow edges (Freezeflame, e13)	
 crystalbox	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
 crystalboxbreak	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
-crystalcagel	CrackMat*	glass	0.015	0	1.78		0.05				census: the cage's cyan facets: the same crystal as its body (0.35 of their tint read as cyan paint)	
-crystalcagelbreak	CrackMat*	glass	0.015	0	1.78		0.05				census: the cage's cyan facets: the same crystal as its body (0.35 of their tint read as cyan paint)	
+crystalcagel	CrackMat*	glass	0.015	0	1.78	0	0.05				census: the cage's cyan facets: a crystal shell as its body (0.35 of their tint read as cyan paint; as a solid they bent what is behind into a kaleidoscope)	
+crystalcagelbreak	CrackMat*	glass	0.015	0	1.78	0	0.05				census: the cage's cyan facets: a crystal shell as its body (0.35 of their tint read as cyan paint; as a solid they bent what is behind into a kaleidoscope)	
 crystalcagelbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
 crystalcagesbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
 crystalboxbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
@@ -1131,7 +1131,7 @@ starduststartplanet	CryA_v	glass	0.015	0	1.78		0.05				census: a Space Junk crys
 starduststartplanet	CryB_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
 # Ice: planets' ice index 1.31, roughness 0.03, 0.06 of its tint; ice beings 0.04 and 0.12 (a cyan body, its glow a
 # rt_glow row); Mario frozen in a block 0.06 so he reads through it; the block's and a rock's painted highlights left out.
-iceringiceplanet	FaceMat	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+iceringiceplanet	FaceMat	glass	0.06	0	1.31		0.06	0.7			census: planet ice, index 1.31, 0.06 of its tint; frosted: its painted art (the game's reflection map over the frame's copy, by its alpha) a body over 0.7 of it, roughness 0.06. Clear, the lake showed the green aurora under the planet through it and mirrored it crisp: Freezeflame's whole floor read teal where the game's ice is blue-white (e13)	
 iceringfireplanet	Ice_01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
 iceringfireplanet	MeltIce_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
 icemountainplanet	Ice01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	

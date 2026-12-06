@@ -503,6 +503,7 @@ struct RtFrameInput {
     // Black holes' cores the rays bend about (rt_apply.hlsl rt_lens): centre in the eye's space, radius; radius 0 none.
     float lens[4][4]{};                // the anchor world_from_eye is taken from (g_look.xyz: the waves' world)
     float air = 0.0f;                      // the stage's air: its extinction per unit (the stage's row; 0 none: no light in the air)
+    float air_colour[3] = {1.0f, 1.0f, 1.0f};  // the share of each colour its particles scatter (the stage's row)
     bool clear = false;                    // the scene holds water or glass of the second layer (the clear layer's nodes)
     // The radiance cache's world (rt_sharc.hlsli): `world_from_eye` from the anchor near the camera; the camera in it,
     // w the near cells' size; the key of the stage and the anchor (a new one: the cache is cleared).

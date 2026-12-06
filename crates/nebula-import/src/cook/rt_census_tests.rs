@@ -121,7 +121,8 @@ fn fire_and_lava_are_never_metal() {
 }
 
 /// 3. Crystal cages: their painted highlight and dust layers are left out while tracing; clear crystal and ice keep
-/// 0.15 of their art's tint at most (the Ice Flower's forms excepted: ICE_FORMS).
+/// 0.15 of their art's tint at most (the Ice Flower's forms excepted: ICE_FORMS), a shell (thickness 0: its two walls
+/// take the colour once, not along a body's way) 0.35.
 #[test]
 fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     let (families, models) = census();
@@ -138,7 +139,8 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
         let Some(row) = review.merged(model, material) else { continue };
         let clear = row.class == Some(Class::Glass) || row.ior.is_some_and(|i| i >= 1.7 || (1.30..=1.32).contains(&i));
         if clear && !ICE_FORMS.contains(&model.as_str()) {
-            assert!(row.tint_keep.is_none_or(|t| t <= 0.15), "{model} {material}: clear glass keeps {:?} of its tint", row.tint_keep);
+            let most = if row.thickness == Some(0.0) { 0.35 } else { 0.15 };
+            assert!(row.tint_keep.is_none_or(|t| t <= most), "{model} {material}: clear glass keeps {:?} of its tint", row.tint_keep);
         }
     }
 }

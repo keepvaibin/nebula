@@ -1012,6 +1012,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[2] = history && volume_before_ ? 1u : 0u;
             } else if (node.shader == RtShader::Scatter) {
                 pc.value[0][0] = in.air;
+                pc.value[0][1] = in.air_colour[0];  // the air's colour (rt_scatter.hlsl)
+                pc.value[0][2] = in.air_colour[1];
+                pc.value[0][3] = in.air_colour[2];
             }
             if (node.shader == RtShader::Apply && in.landing_cue) {
                 std::memcpy(pc.value, in.cue, sizeof(pc.value));  // the landing cue's line (rt_apply.hlsl)

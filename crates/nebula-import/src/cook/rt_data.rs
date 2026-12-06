@@ -27,9 +27,9 @@ pub enum Table {
 }
 
 /// The columns of a stage table (the `note` says what a picture showed; the renderer does not read it).
-const STAGE_COLUMNS: [&str; 13] = [
-    "stage", "sun", "sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "water clear", "wave scale",
-    "shadow sets", "note",
+const STAGE_COLUMNS: [&str; 14] = [
+    "stage", "sun", "sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "air colour", "water clear",
+    "wave scale", "shadow sets", "note",
 ];
 /// The columns of an effect table.
 const EFFECT_COLUMNS: [&str; 4] = ["effect", "class", "luminance", "behaviour"];
@@ -167,6 +167,14 @@ fn check_stage(parsed: &Parsed, row: &Row, at: &str) -> Result<()> {
     ] {
         if !cell(name).is_empty() {
             number(at, &name.replace(' ', "_"), cell(name), low, high)?;
+        }
+    }
+    let air_colour = cell("air colour");
+    if !air_colour.is_empty() {
+        // The share of red, green and blue the air's particles scatter: three numbers 0 to 1, one space between.
+        let parts: Vec<Option<f32>> = air_colour.split(' ').map(|p| p.parse::<f32>().ok().filter(|v| v.is_finite() && (0.0..=1.0).contains(v))).collect();
+        if parts.len() != 3 || parts.iter().any(Option::is_none) {
+            bail!("{at}: air_colour {air_colour:?} is not three numbers from 0 to 1 (the share of red, green and blue the air scatters)");
         }
     }
     let (exposure_low, exposure_high) = (cell("exposure low"), cell("exposure high"));
@@ -339,7 +347,9 @@ mod tests {
         assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "air") == "0"));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));
         assert!(stages.find("OceanRingGalaxy").is_some_and(|r| stages.cell(r, "sun") == "0.002 0.819 0.574"));
-        assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.00008"));
+        assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.00006" && stages.cell(r, "air colour") == "1 0.8 0.55"));
+        assert!(stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "air") == "0"));
+        assert!(stages.rows.iter().all(|r| !stages.cell(r, "air colour").is_empty()), "every stage's air colour given");
         assert!(stages.find("HeavenlyBeachGalaxy").is_some_and(|r| stages.cell(r, "wave scale") == "0.45"));
         let effects = parse(Table::Effects, EFFECTS, "rt_effects.tsv", false).unwrap();
         assert_eq!(effects.rows.len(), 3327, "the effects of data/rt_effects.tsv");
@@ -370,6 +380,11 @@ mod tests {
     /// A table of the cooker's with a fault is not cooked: the cook says its file and line.
     #[test]
     fn a_shipped_table_with_a_fault_is_not_cooked() {
+        for bad in ["1 1", "1 1 1 1", "1 2 1", "1 -0.1 1", "golden", "1  1 1"] {
+            let got = format!("{:#}", Table::Stages.checked_bytes(&format!("stage\tair colour\nA\t{bad}\n")).unwrap_err());
+            assert!(got.contains("air_colour") && got.contains("is not three numbers from 0 to 1"), "{bad}: {got}");
+        }
+        assert!(Table::Stages.checked_bytes("stage\tair colour\nA\t1 0.8 0.55\n").is_ok());
         let got = format!("{:#}", Table::Stages.checked_bytes("stage\tair\nA\t7\n").unwrap_err());
         assert!(got.starts_with("the cooker's data for RtStages.tsv line 2 (A): air \"7\""), "{got}");
         let got = format!("{:#}", Table::Effects.checked_bytes("effect\tluminance\nA\t7\nA\t8\n").unwrap_err());

@@ -23,8 +23,10 @@
 // About a black hole's core (g_lens) the rays bend (rt_lens): the sky, the stars and what stands behind it are seen
 // warped about its black horizon, and the faces near it take its disc's warm and violet light.
 // Between the eye and what it sees, the air (a stage with air: rt_scatter.hlsl): the light it scatters toward the eye
-// added, what it lets through of the surface's (Beer-Lambert), the sky behind everything too: distance haze, a
-// desert's golden air, shafts of sun between trees.
+// added, what it lets through of the surface's (Beer-Lambert): distance haze, a desert's golden air, shafts of sun
+// between trees. Not over the sky: the game's sky is a picture with its own air painted in (the volume's reach of air
+// over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
+// Dusty Dune's blue).
 // Pass constants: g_pass.w bit 0 the near field is bound (t13), bit 1 the lamps' D (t14), bit 2 I (t16), bit 3 the
 // specular picture (t17), bit 4 the air's scatter (t18).
 #include "rt_common.hlsli"
@@ -176,12 +178,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (guide.a == 0.0f) {
-        // The sky (the raster's) behind all the air the volume holds: let through by its share, the air's light added.
-        float4 sky_air = float4(0.0f, 0.0f, 0.0f, 1.0f);
-        if ((g_pass.w & 16u) != 0u && view == 0u) {
-            sky_air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, kAirFar);
-        }
-        apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(sky_air.aaa, 1.0f), float4(rt_tone(max(sky_air.rgb, 0.0f)), 0.0f));
+        // The sky (the raster's) as the game draws it: its picture holds its own air.
+        apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
         g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }

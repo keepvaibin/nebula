@@ -170,6 +170,16 @@ std::size_t RtStageTable::read(std::string_view text) {
         if (number(cell("exposure high"), v)) stage.exposure_high = std::clamp(v, 1.0f, 10000.0f);
         stage.exposure_high = std::max(stage.exposure_high, stage.exposure_low);
         if (number(cell("air"), v)) stage.air = std::clamp(v, 0.0f, 0.01f);
+        const std::string air_colour = cell("air colour");
+        const std::vector<std::string_view> colour_parts = split(air_colour, ' ');
+        float c[3]{};
+        bool coloured = colour_parts.size() == 3u;
+        for (std::size_t i = 0; i < 3u && coloured; ++i) {
+            coloured = number(std::string(colour_parts[i]), c[i]);
+        }
+        for (std::size_t i = 0; i < 3u && coloured; ++i) {
+            stage.air_colour[i] = std::clamp(c[i], 0.0f, 1.0f);
+        }
         if (number(cell("water clear"), v)) stage.water_clear = std::clamp(v, 1.0f, 100000.0f);
         if (number(cell("wave scale"), v)) stage.wave_scale = std::clamp(v, 0.01f, 1.0f);
         stage.shadow_sets_kept = cell("shadow sets") == "keep";

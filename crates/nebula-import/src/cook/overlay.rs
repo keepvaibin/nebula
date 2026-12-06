@@ -1265,7 +1265,7 @@ mod tests {
         let (alone, failed) = cooked_rt_tables(None, &[("RtStages.tsv", "stage\twater clear\nSurfingLv1Galaxy\t900\n")], none.path());
         assert!(failed.is_empty(), "{failed:?}");
         let text = String::from_utf8(store::read_file(&alone, "NebulaData/RtStages.tsv").unwrap()).unwrap();
-        assert!(text.contains("\nSurfingLv1Galaxy\tauto\t1\t0.0175\t1\t1\t40\t150\t0.00003\t900\t\t\tair 0.00003: Loopdeeloop"), "{text}");
+        assert!(text.contains("\nSurfingLv1Galaxy\tauto\t1\t0.0175\t1\t1\t40\t150\t0.00003\t1 1 1\t900\t\t\tair 0.00003: Loopdeeloop"), "{text}");
     }
 
     /// A pack without the tables writes neither (the game's stay as they are, the renderer reads them from the game's
