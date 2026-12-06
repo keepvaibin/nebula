@@ -138,6 +138,54 @@ std::optional<HeapBytes> process_heap_bytes() {
 #endif
 }
 
+std::optional<std::string> process_vm_census() {
+#if defined(_WIN32)
+    struct Bucket {
+        std::uint64_t reservations = 0;
+        std::uint64_t committed = 0;
+    };
+    Bucket buckets[48]{};
+    const auto add = [&buckets](std::uint64_t reserved, std::uint64_t committed) {
+        if (reserved == 0u) return;
+        unsigned bucket = 0;
+        while (bucket + 1u < 48u && (std::uint64_t{1} << (bucket + 1u)) <= reserved) ++bucket;
+        buckets[bucket].reservations++;
+        buckets[bucket].committed += committed;
+    };
+    const void* base = nullptr;  // the reservation being added up
+    std::uint64_t reserved = 0, committed = 0;
+    bool is_private = false;
+    MEMORY_BASIC_INFORMATION info{};
+    for (auto* at = static_cast<const std::uint8_t*>(nullptr);
+         VirtualQuery(at, &info, sizeof(info)) == sizeof(info); at = static_cast<const std::uint8_t*>(info.BaseAddress) + info.RegionSize) {
+        if (info.State == MEM_FREE) {
+            continue;
+        }
+        if (info.AllocationBase != base) {
+            if (is_private) add(reserved, committed);
+            base = info.AllocationBase;
+            reserved = committed = 0;
+            is_private = info.Type == MEM_PRIVATE;
+        }
+        reserved += info.RegionSize;
+        if (info.State == MEM_COMMIT) committed += info.RegionSize;
+        if (static_cast<const std::uint8_t*>(info.BaseAddress) + info.RegionSize < static_cast<const std::uint8_t*>(info.BaseAddress)) break;
+    }
+    if (is_private) add(reserved, committed);
+    std::string out = "[";
+    bool comma = false;
+    for (unsigned b = 0; b < 48u; ++b) {
+        if (buckets[b].reservations == 0u) continue;
+        out += std::string(comma ? ",[" : "[") + std::to_string(b) + "," + std::to_string(buckets[b].reservations) + "," +
+               std::to_string(buckets[b].committed) + "]";
+        comma = true;
+    }
+    return out + "]";
+#else
+    return std::nullopt;
+#endif
+}
+
 std::optional<std::string> process_heap_census() {
 #if defined(_WIN32)
     // The loaded modules' image ranges, to tell a first word that points into code or constant data.
