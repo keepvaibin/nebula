@@ -624,11 +624,10 @@ def read_setup(t, bare, seed, language, classes):
         lines.append("setup language %s" % language)
     if "stage" in t:
         st = t["stage"]
-        keys_known(st, "stage", {"name", "scenario", "ready"})
+        keys_known(st, "stage", {"name", "scenario"})
         if "name" not in st or "scenario" not in st:
             raise HarnessError("stage needs name and scenario")
-        lines.append("setup stage %s %d%s" % (plain(st["name"], "stage.name"), whole(st, "scenario", "stage", 0),
-                                              stage_ready_word(st, "stage")))
+        lines.append("setup stage %s %d" % (plain(st["name"], "stage.name"), whole(st, "scenario", "stage", 0)))
     if "player" in t:
         if "stage" not in t:
             raise HarnessError("player needs stage")
@@ -944,11 +943,10 @@ def read_steps(t, bare, classes, rate=None):
             step["line"] = "game hash %s" % v
         elif action == "stage":
             st = v
-            keys_known(st, path + ".stage", {"name", "scenario", "ready"})
+            keys_known(st, path + ".stage", {"name", "scenario"})
             if "name" not in st or "scenario" not in st:
                 raise HarnessError("%s.stage needs name and scenario" % path)
-            step["line"] = "game stage %s %d%s" % (plain(st["name"], path + ".stage.name"), whole(st, "scenario", path + ".stage", 0),
-                                                   stage_ready_word(st, path + ".stage"))
+            step["line"] = "game stage %s %d" % (plain(st["name"], path + ".stage.name"), whole(st, "scenario", path + ".stage", 0))
         out.append(step)
     if ends != 1:
         raise HarnessError("the test has %d end steps; it needs exactly one" % ends)
@@ -1659,15 +1657,6 @@ def place_mods(test, settings, previous, frozen, ports=None):
         code = b"1" if test["safe_start"] == "crash-code" else b"0"
         (settings / "mods" / ".crash").write_bytes(b"nebula crash 1\nphase play\ncode " + code + b"\n")
     return mod_ids, imports
-
-
-def stage_ready_word(st, path):
-    """A stage's "ready": "player" (the default: the player takes input) or "loaded" (the stage is the asked one and scenario,
-    for a stage with no player: the file select, a movie's stage; N-1017). The line's last word for "loaded", else nothing."""
-    ready = st.get("ready", "player")
-    if ready not in ("player", "loaded"):
-        raise HarnessError("%s.ready is \"player\" or \"loaded\"" % path)
-    return " loaded" if ready == "loaded" else ""
 
 
 def write_run_settings(test, settings):
@@ -2755,13 +2744,6 @@ LOSS_CHECK = "nothing the game asked for was lost"
 NO_LOSS_REPORT = "no [loss] report at the exit"
 
 
-def ref_renderer(renderer, platform):
-    """What "{renderer}" names in a picture reference's path: the renderer on a PC (refs/vulkan), the system and the
-    renderer on a device (refs/android-vulkan): a device draws at its own screen's size and its own GPU, so its pictures
-    are its own references, as the gate keeps the tablet's apart from the PC's (tools/gate/pictures.py)."""
-    return ("android-" + renderer) if str(platform).startswith("android") else renderer
-
-
 def evaluate(test, renderer, run_folder, ran):
     """The verdict and every check, from the run's files."""
     facts = read_facts(run_folder)
@@ -2867,13 +2849,8 @@ def evaluate(test, renderer, run_folder, ran):
             add("the run reached its end step", bool(end) and (end_step["at"] is None or frame == end_step["at"]), frame)
             add("the game crashed while it stopped, after its end step", crashed and bool(end),
                 crash_lines[:1] or dumps or ran.get("code"))
-        # By the platform the game ran on (HOST: luma_test_android.py sets a device's), not this computer's.
-        if HOST["platform"].startswith("windows"):
+        if platform.system() == "Windows":
             add("a crash dump was written", bool(dumps), dumps)
-        elif HOST["platform"].startswith("android"):
-            # Android writes no dump of ours either: its exit record gives a signal's end as 128 + the signal
-            # (luma_test_android.py exit_record).
-            add("the game ended by a signal", isinstance(ran.get("code"), int) and 128 < ran["code"] < 160, ran.get("code"))
         else:
             # Linux and macOS write no dump of their own: the crash lines, then the signal's default action ends the
             # game, which the process's code gives as the signal's negative number.
@@ -3006,7 +2983,7 @@ def evaluate(test, renderer, run_folder, ran):
                 add("picture %s box %s mean %s within %s" % (c["picture"], box, c["rgb"], c["within"]), distance <= c["within"],
                     [round(m, 2) for m in mean])
                 continue
-            ref = test["folder"] / c["ref"].replace("{renderer}", ref_renderer(renderer, HOST["platform"]))
+            ref = test["folder"] / c["ref"].replace("{renderer}", renderer)
             if not ref.is_file():
                 raise HarnessError("the reference %s is missing (luma_test.py refs writes it after you look)" % ref)
             rw, rh, rrgb = read_png(ref)
@@ -3406,9 +3383,7 @@ def write_refs(args):
         raise SystemExit("refs writes references only after you have looked at the pictures: add --looked")
     test = read_test(args.target)
     run_folder = pathlib.Path(args.run).resolve()
-    result = run_folder / "result.json"
-    platform = json.loads(result.read_text(encoding="utf-8")).get("platform", "") if result.is_file() else ""
-    renderer = ref_renderer(run_folder.name, platform)
+    renderer = run_folder.name
     written = set()
     for c in test["expect"]:
         if c["kind"] in ("like", "unlike"):

@@ -213,15 +213,9 @@ class Device:
         r = self.adb("exec-out", "run-as %s sh -c 'head -c 64 files/game/game.pak 2>/dev/null'" % PACKAGE)
         return r.stdout if r.returncode == 0 else b""
 
-    def pid(self, following=""):
-        """The game process's pid, "" when there is none. pidof can name two: one still ending (a crash whose deep stack
-        is being dumped, or the one restartGame replaces) beside a newer one. The one the run follows is kept while it is
-        there, else the newest."""
+    def pid(self):
         code, out = self.shell("pidof " + GAME_PROCESS)
-        found = [word for word in out.split() if word.isdigit()] if code == 0 else []
-        if not found:
-            return ""
-        return following if following in found else max(found, key=int)
+        return out.strip() if code == 0 else ""
 
     def log_tail(self, pid):
         """The last lines the game process `pid` wrote to the device's log under its tag, the host's step lines among them
@@ -270,23 +264,10 @@ class Device:
             pause = min(1.0, pause * 1.5)
 
 
-def end_before_replaced(device, old_pid, clock=time.time, sleep=time.sleep):
-    """Another game process has taken the place of the run's `old_pid`: restartGame's new one (restartGame ends the old
-    one with SIGKILL, 137, after starting it), or one Android started while the run's was still ending after a crash.
-    The old one's record says which: the code it ended with when that was not restartGame's (the run's end), else None
-    (the new process is the run's)."""
-    found, code = device.exit_record(old_pid, clock, sleep)
-    return code if found and code is not None and code != 137 else None
-
-
 # What a start check that ended without the game's end shows: the system's lines about starting the app and the
 # app's own, from the log since the check's am start.
 START_LOG_TAGS = ("ActivityManager", "ActivityTaskManager", "Zygote", "linker", "nativeloader") + LOG_TAGS
 START_LOG_LINES = 150
-# The system's record of the activity's life and the process's end (logcat's events buffer), for a start check whose
-# process ended other than by its own exit: am_* and wm_* lines naming the test app, and every kill and process death.
-LIFE_EVENT_KILLS = ("am_kill", "am_proc_died", "am_low_memory", "am_anr", "am_crash")
-LIFE_LINES = 80
 
 
 def device_state(device):
@@ -303,17 +284,6 @@ def device_state(device):
                "; ".join(resumed) or "none", len(log.strip().splitlines()), len(lines), "\n".join(lines)))
 
 
-def life_events(device):
-    """What the system did to the test app since the start check's am start (logcat -b events): which activity was
-    paused, stopped, finished or made again, and who ended the process (a kill names its reason), so a start check ended
-    by a signal says whether the system or the game ended it."""
-    log = device.adb("logcat", "-d", "-b", "events", "-v", "brief").stdout.decode("utf-8", "replace")
-    lines = [line for line in log.strip().splitlines()
-             if PACKAGE in line or any(kill in line for kill in LIFE_EVENT_KILLS)]
-    return ("the activity's life and the process's end (logcat events, %d lines, the last %d):\n%s"
-            % (len(lines), min(len(lines), LIFE_LINES), "\n".join(lines[-LIFE_LINES:]) or "none"))
-
-
 def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
     """The start check on the device (start-check above): (code, what was seen). code is the game process's exit code
     from Android's record (0 passes), None when no end was read: the test app missing, a start refused, a process that
@@ -326,7 +296,6 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
         return None, "the start check's folder could not be made: %s" % out.strip()[:200]
     device.shell("am force-stop " + PACKAGE)
     device.adb("logcat", "-c")
-    device.adb("logcat", "-b", "events", "-c")
     began = clock()
     code, out = device.shell("am start -W -n %s --es nebula.harness %s --ei nebula.start_check %d"
                              % (ACTIVITY, START_CHECK, frames))
@@ -334,15 +303,13 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
         return None, "am start: %s" % out.strip()[:300]
     game_pid = ""
     while clock() < began + limit:
-        now_pid = device.pid(game_pid)
+        now_pid = device.pid()
         if now_pid:
             game_pid = now_pid
         elif game_pid:
             found, ended = device.exit_record(game_pid)
-            if not found and device.pid(game_pid) == game_pid:
+            if not found and device.pid() == game_pid:
                 continue  # pidof's answer lost, not the process
-            if ended is not None and ended > 128:
-                return ended, device.exit_seen + "\n" + life_events(device)
             return ended, device.exit_seen
         elif clock() > began + START_SECONDS:
             return None, "the game process %s never appeared in %d seconds\n%s" % (GAME_PROCESS, START_SECONDS,
@@ -511,16 +478,8 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
         past = clock() >= deadline
         if past and not game_pid:
             break  # the game never appeared
-        now_pid = device.pid(game_pid)
+        now_pid = device.pid()
         if now_pid and game_pid and now_pid != game_pid:
-            old_end = end_before_replaced(device, game_pid, clock, sleep)
-            if old_end is not None:
-                # The run's process ended (a crash) and another started in its place before this look: the run ended
-                # there, and the other is stopped before the run's folder is read back.
-                (run_folder / "exit-info.txt").write_text(device.exit_seen, encoding="utf-8")
-                device.shell("am force-stop " + PACKAGE)
-                ended, gone = old_end, True
-                break
             # The game started again (GameActivity.restartGame) between two looks: the new process is the run's.
             starts += 1
             deadline = clock() + limit
@@ -546,7 +505,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
         elif game_pid:
             found, ended = device.exit_record(game_pid, clock, sleep)
             (run_folder / "exit-info.txt").write_text(device.exit_seen, encoding="utf-8")
-            if not found and device.pid(game_pid) == game_pid:
+            if not found and device.pid() == game_pid:
                 # pidof answered nothing for a process that is still there (adb's answer lost, not the process):
                 # still running.
                 continue
@@ -582,37 +541,25 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     if r.returncode != 0 or not r.stdout:
         raise lt.SetupFailed("the run's folder could not be read back from the device")
     back.write_bytes(r.stdout)
-    take_back(back, run_folder, name)
-    back.unlink()
-    device.run_as("rm -rf %s/harness/%s" % (app_files, name))
-    log = device.adb("logcat", "-d", "-v", "raw", "-s", *LOG_TAGS).stdout
-    (run_folder / "run.log").write_bytes(log.replace(b"\r\n", b"\n"))
-    return {"code": ended, "seconds": seconds, "frozen": frozen, "mods": placed, "exe": "GameActivity", "starts": starts,
-            "no_exit_record": no_record, **dict(progress.snapshot(), hung=hung, limit_hit=limit_hit)}
-
-
-def take_back(back, run_folder, name):
-    """The run's folder as the device left it, from the tar `back` (its files under `name`): the saves and settings the
-    tar holds replace the run folder's whole, so a file the game removed stays removed (a crash record it took, M-031:
-    kept, a test continued from this one started with it again). Only the run's own files (no absolute path, no "..")."""
     with tarfile.open(back) as tar:
-        members = []
         for member in tar.getmembers():
+            # Only the run's own files, under its own name (no absolute path, no "..").
             parts = pathlib.PurePosixPath(member.name).parts
             if not parts or parts[0] != name or ".." in parts or not (member.isfile() or member.isdir()):
                 continue
-            members.append((member, parts[1:]))
-        for sub in ("saves", "settings"):
-            if any(rest[:1] == (sub,) for _, rest in members) and (run_folder / sub).exists():
-                shutil.rmtree(run_folder / sub)
-        for member, rest in members:
-            target = run_folder.joinpath(*rest)
+            target = run_folder.joinpath(*parts[1:])
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with tar.extractfile(member) as source, open(target, "wb") as out_file:
                     shutil.copyfileobj(source, out_file)
+    back.unlink()
+    device.run_as("rm -rf %s/harness/%s" % (app_files, name))
+    log = device.adb("logcat", "-d", "-v", "raw", "-s", *LOG_TAGS).stdout
+    (run_folder / "run.log").write_bytes(log.replace(b"\r\n", b"\n"))
+    return {"code": ended, "seconds": seconds, "frozen": frozen, "mods": placed, "exe": "GameActivity", "starts": starts,
+            "no_exit_record": no_record, **dict(progress.snapshot(), hung=hung, limit_hit=limit_hit)}
 
 
 def prepare(args):

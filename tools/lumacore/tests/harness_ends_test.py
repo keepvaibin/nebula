@@ -10,9 +10,6 @@ Judges run folders written here (run.log, facts.jsonl, a dump) with luma_test.ev
 - crash-at-stop without a "crash: " log expectation, or an unknown ends: refused when the test is read;
 - ends "end" with a crash after the end step: still "crashed";
 - ends "crash": a crash before the end step passes its checks, as before.
-- ends "crash" on an Android device (HOST android-arm64, whatever computer runs the harness): no dump asked for, a signal's
-  end (128 + the signal) passes and a code of 0 does not.
-- a picture reference's "{renderer}" on an Android run names android-<renderer>; on a PC the renderer alone.
 Exit 0 when every case holds.
 """
 import json
@@ -81,17 +78,6 @@ def main():
     check(verdict == "pass" and checks.get("the game ended in a crash before its end step") == "pass",
           "ends crash: passes as before: %s %s" % (verdict, checks))
 
-    kept = luma_test.HOST
-    luma_test.HOST = dict(kept, platform="android-arm64")
-    try:
-        verdict, checks = judge(work, "android_crash", "crash", ["host: started", CRASH], None, 128 + 11, False)
-        check(verdict == "pass" and checks.get("the game ended by a signal") == "pass" and "a crash dump was written" not in checks,
-              "ends crash on Android: a SIGSEGV's end passes with no dump: %s %s" % (verdict, checks))
-        verdict, checks = judge(work, "android_zero", "crash", ["host: started", CRASH], None, 0, False)
-        check(checks.get("the game ended by a signal") == "fail", "ends crash on Android: code 0 is no signal: %s" % checks)
-    finally:
-        luma_test.HOST = kept
-
     for name, ends, expect_crash in (("no_line", "crash-at-stop", False), ("unknown", "crash-later", True)):
         folder = work / name
         write_test(folder, ends, expect_crash)
@@ -100,11 +86,6 @@ def main():
             check(False, "read_test took ends %s (crash expectation %s)" % (ends, expect_crash))
         except luma_test.HarnessError:
             pass
-
-    # A picture reference on a device names the system with the renderer (its screen and GPU are its own).
-    check(luma_test.ref_renderer("vulkan", "android-arm64") == "android-vulkan", "an Android run's references are refs/android-vulkan")
-    check(luma_test.ref_renderer("vulkan", "windows-x64") == "vulkan" and luma_test.ref_renderer("d3d12", "") == "d3d12",
-          "a PC run's references stay refs/<renderer>")
 
     print("\n".join(failed) if failed else "harness ends: every case holds")
     return 1 if failed else 0
