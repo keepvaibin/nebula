@@ -61,6 +61,42 @@ int main() {
     publish(Picture{});
     ok &= expect(take(1, seen) && seen.version == 2 && seen.pieces.empty(), "an empty publication hides the overlay");
 
+    // The sheet: every piece inside it, none overlapping another, the area not much over the pieces'.
+    {
+        std::vector<Piece> pieces;
+        const int sizes[][2] = {{700, 650}, {500, 420}, {160, 160}, {160, 160}, {300, 90}, {1, 1}};
+        double area = 0.0;
+        for (const auto& s : sizes) {
+            Piece piece;
+            piece.width = s[0];
+            piece.height = s[1];
+            pieces.push_back(piece);
+            area += static_cast<double>(s[0]) * s[1];
+        }
+        const Sheet packed = pack(pieces);
+        bool inside = packed.places.size() == pieces.size();
+        bool apart = true;
+        for (std::size_t i = 0; i < pieces.size() && inside; ++i) {
+            const Place& a = packed.places[i];
+            inside &= a.x >= 0 && a.y >= 0 && a.x + pieces[i].width <= packed.width && a.y + pieces[i].height <= packed.height;
+            for (std::size_t j = i + 1; j < pieces.size(); ++j) {
+                const Place& b = packed.places[j];
+                apart &= a.x + pieces[i].width <= b.x || b.x + pieces[j].width <= a.x || a.y + pieces[i].height <= b.y ||
+                         b.y + pieces[j].height <= a.y;
+            }
+        }
+        ok &= expect(inside, "every piece inside the sheet");
+        ok &= expect(apart, "no two pieces overlap in the sheet");
+        ok &= expect(static_cast<double>(packed.width) * packed.height <= 2.0 * area, "the sheet at most twice the pieces' area");
+        ok &= expect(pack({}).width == 0 && pack({}).places.empty(), "no pieces: an empty sheet");
+        ok &= expect(sheet_fits(sheet_side(packed.width), sheet_side(packed.height), packed), "a texture of the rounded sides fits");
+        ok &= expect(!sheet_fits(packed.width - 1, packed.height, packed), "a narrower texture does not");
+        Sheet small;
+        small.width = 64;
+        small.height = 64;
+        ok &= expect(!sheet_fits(256, 256, small), "a texture over four times the sheet goes");
+    }
+
     std::printf("touch_overlay_tests: %s\n", ok ? "pass" : "FAIL");
     return ok ? 0 : 1;
 }
