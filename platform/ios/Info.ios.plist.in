@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>Nebula</string>
+    <!-- The same identifier as the Mac app's (Info.macos.plist.in): one game, one store record. -->
+    <key>CFBundleIdentifier</key>
+    <string>dev.nebula.galaxy</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Nebula</string>
+    <key>CFBundleDisplayName</key>
+    <string>Nebula</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@NEBULA_VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@NEBULA_VERSION@</string>
+    <!-- The platform the app was built for (build_ios.sh fills it: iPhoneOS or iPhoneSimulator). -->
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>@NEBULA_IOS_PLATFORM@</string>
+    </array>
+    <!-- iOS 16: the app's Metal libraries are compiled for it (platform/apple/toolchain.cmake). -->
+    <key>MinimumOSVersion</key>
+    <string>16.0</string>
+    <!-- iPhone and iPad. -->
+    <key>UIDeviceFamily</key>
+    <array>
+        <integer>1</integer>
+        <integer>2</integer>
+    </array>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array>
+        <string>arm64</string>
+        <string>metal</string>
+    </array>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>AppIcon60x60</string>
+            </array>
+        </dict>
+    </dict>
+    <key>CFBundleIcons~ipad</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>AppIcon60x60</string>
+                <string>AppIcon76x76</string>
+                <string>AppIcon83.5x83.5</string>
+            </array>
+        </dict>
+    </dict>
+    <!-- The system's launch screen: the background colour alone, until the game's first picture
+         (host_window_sdl.cpp kShownWithFirstPicture). -->
+    <key>UILaunchScreen</key>
+    <dict/>
+    <!-- The game is played in landscape, on the whole screen: iPad's Split View and Slide Over are not offered. -->
+    <key>UIRequiresFullScreen</key>
+    <true/>
+    <key>UIStatusBarHidden</key>
+    <true/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <!-- The app's Documents folder in the Files app and in the Finder's device page: where the player puts a disc image
+         to set the game up, and takes saves and logs from. -->
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.action-games</string>
+    <!-- iOS 18's Game Mode follows the app. -->
+    <key>LSSupportsGameMode</key>
+    <true/>
+    <!-- Controllers reach the game through Game Controller. -->
+    <key>GCSupportsControllerUserInteraction</key>
+    <true/>
+    <key>GCSupportedGameControllers</key>
+    <array>
+        <dict>
+            <key>ProfileName</key>
+            <string>ExtendedGamepad</string>
+        </dict>
+    </array>
+    <!-- mods:begin (build_ios.sh -n takes everything to mods:end out: a build with no mod support) -->
+    <!-- .luma mods: "Open in Nebula" from Files or a share sheet imports them (the game's Mods page shows the result). -->
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>dev.nebula.luma</string>
+            <key>UTTypeDescription</key>
+            <string>Nebula mod</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>luma</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Nebula mod</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>dev.nebula.luma</string>
+            </array>
+        </dict>
+    </array>
+    <!-- nebula:// links (6.1's import by link). -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>dev.nebula.galaxy.link</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>nebula</string>
+            </array>
+        </dict>
+    </array>
+    <!-- Plan 2.9: the system's questions before a mod first uses the microphone (capture.audio), the camera
+         (capture.video) or the local network (net.local), as the Mac app has them (Info.macos.plist.in). Asked only
+         then, never at the start. English here; every language's in <lang>.lproj/InfoPlist.strings
+         (tools/package_text.py, localization/PackageText.tsv). -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>A mod you allowed asks to use the microphone.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>A mod you allowed asks to use the camera.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>A mod you allowed asks to connect to devices on your local network.</string>
+    <!-- mods:end -->
+    <key>NSHumanReadableCopyright</key>
+    <string>Nebula is free software under the GNU General Public License, version 3. Not affiliated with Nintendo.</string>
+</dict>
+</plist>

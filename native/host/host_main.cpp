@@ -7552,10 +7552,11 @@ int main(int argc, char** argv) {
         next_report += std::chrono::seconds(1);
         const uint32_t frames = gGameFrames.load(std::memory_order_relaxed);
         // A start that has stopped is said, never silent: the game thread that makes no frame, and (on a Mac, where the window is
-        // transparent until its first picture) a window that shows none.
+        // transparent until its first picture) a window that shows none. The window and its messages are Apple's own host's
+        // (host_window_apple.mm); the SDL host on Apple (the iPhone and iPad app) has the system's launch screen instead.
         {
             bool picture_shown = true;
-#if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
+#if defined(NEBULA_HOST_NATIVE_APPLE)
             picture_shown = ::galaxy::launch_args().started_hidden || galaxy::apple::window_has_picture();
 #endif
             const galaxy::StartWatch::Notice notice = start_watch.tick(
@@ -7572,7 +7573,7 @@ int main(int argc, char** argv) {
                 std::snprintf(text, sizeof(text), "no picture has been shown after %.0f s (frame %u); the game thread is inside: %s",
                               galaxy::StartWatch::kNoPictureS, frames, inside != nullptr ? inside : "the game's own code, or a wait not named here");
                 log_line("host:", text);
-#if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
+#if defined(NEBULA_HOST_NATIVE_APPLE)
                 const std::string language = galaxy::host_text_language();
                 const std::string body =
                     std::string(galaxy::crash::translated("The start is taking longer than it should, or has stopped. You can wait, or close the window and start Nebula again. The log says where it stopped.", language)) +
@@ -7581,7 +7582,7 @@ int main(int argc, char** argv) {
                                                   body.c_str());
 #endif
             }
-#if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
+#if defined(NEBULA_HOST_NATIVE_APPLE)
             // P-364: a first start's own choice of the 3D resolution, told once, on the first frame whose picture shows.
             if (galaxy::g_first_start_note.tell(picture_shown)) {
                 const std::string language = galaxy::host_text_language();

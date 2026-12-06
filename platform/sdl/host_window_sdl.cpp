@@ -3308,11 +3308,28 @@ bool is_mod_archive(const std::filesystem::path&) {
 }
 
 ImportResult import_mod(const std::filesystem::path&, const std::filesystem::path&, const std::function<void(const ImportProgress&)>&,
-                        const std::atomic<bool>*) {
+                        const std::atomic<bool>*, const ImportCheck&, bool) {
     ImportResult result;
     result.message = "MODS ARE ADDED FROM THE APP ON THIS SYSTEM";
     return result;
 }
+
+// Nothing was imported here, so nothing is read, installed, waits or is removed: mod_import.h's other calls, as the
+// start and the Mods page make them.
+ImportPeek peek_import(const std::filesystem::path&, const std::filesystem::path&) {
+    return {};
+}
+
+std::vector<ShippedMod> install_shipped_mods(const std::filesystem::path&, const std::filesystem::path&) {
+    return {};
+}
+
+bool remove_mod(const std::filesystem::path&, const std::string& id, std::string* message) {
+    if (message != nullptr) *message = "MODS ARE REMOVED FROM THE APP ON THIS SYSTEM: " + id;
+    return false;
+}
+
+void apply_pending_updates(const std::filesystem::path&) {}
 
 }  // namespace galaxy::mods
 #endif

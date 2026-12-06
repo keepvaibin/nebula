@@ -824,6 +824,9 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
                                               static_cast<double>(galaxy::qpc_frequency());
                 }
             }
+            // The iOS Simulator's drawables say nothing of their present (its SDK has no addPresentedHandler or
+            // presentedTime): there no picture is followed to the screen, and the line of pictures stays empty.
+#if !TARGET_OS_SIMULATOR
             if (trace_present_stats_enabled()) {
                 // When the picture reaches the screen (the display's own time).
                 const std::shared_ptr<Shown> shown = shown_;
@@ -846,8 +849,10 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
                     ++shown->count;
                 }];
             }
+#endif
             // The pacing recorder: when the drawable reached the display, or that it never did.
             const std::uint64_t pacing_id = ++pacing_present_id_;
+#if !TARGET_OS_SIMULATOR
             {
                 const std::int64_t refresh_qpc =
                     display_refresh_hz_ > 1.0 ? static_cast<std::int64_t>(std::llround(1e9 / static_cast<double>(display_refresh_hz_))) : 0;
@@ -872,6 +877,7 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
                     out->fetch_sub(1, std::memory_order_acq_rel);
                 }];
             }
+#endif
             // A drawable of the Metal display link is shown at its update's targetPresentationTimestamp by the link
             // itself (I-012, Apple's half: a present at a requested time); a timed present of it is refused (Core
             // Animation raises CAMetalDrawableInvalidOperation, "-presentAtTime should not be called when using

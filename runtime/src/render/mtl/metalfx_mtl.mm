@@ -8,7 +8,14 @@
 // (motionVectorScale 1), the jitter as the offset that returns to the unjittered frame (the projection's offset, as
 // sgsr2.hlsl adds it), and a reversed depth.
 #import <Metal/Metal.h>
+// The iOS Simulator's SDK has no MetalFX: there the makers below give none, and the renderer takes FSR 1 and its own
+// temporal upscalers, as on a device whose GPU has no MetalFX (DeviceCaps::metalfx_spatial, metalfx_temporal false).
+#if __has_include(<MetalFX/MetalFX.h>)
+#define NEBULA_METALFX 1
 #import <MetalFX/MetalFX.h>
+#else
+#define NEBULA_METALFX 0
+#endif
 
 #include "galaxy/render/halton.h"
 #include "galaxy/render/mtl/metalfx_mtl.h"
@@ -22,6 +29,7 @@
 
 namespace galaxy::render::mtl {
 
+#if NEBULA_METALFX
 namespace {
 
 [[nodiscard]] id<MTLDevice> device() noexcept {
@@ -260,12 +268,14 @@ private:
 };
 
 }  // namespace
+#endif
 
 std::unique_ptr<SpatialScaler> create_spatial_scaler(unsigned input_width, unsigned input_height, unsigned output_width,
                                                      unsigned output_height, Format color_format, Format output_format) {
-    if (!Context::get().caps().metalfx_spatial) {
+    if (!NEBULA_METALFX || !Context::get().caps().metalfx_spatial) {
         return nullptr;
     }
+#if NEBULA_METALFX
     if (@available(macOS 13.0, iOS 16.0, *)) {
         auto scaler = std::make_unique<MetalFxSpatial>();
         if (scaler->create(input_width, input_height, output_width, output_height, color_format, output_format)) {
@@ -274,14 +284,18 @@ std::unique_ptr<SpatialScaler> create_spatial_scaler(unsigned input_width, unsig
         std::fprintf(stderr, "[metalfx] no spatial scaler for %ux%u -> %ux%u\n", input_width, input_height, output_width,
                      output_height);
     }
+#else
+    (void)input_width, (void)input_height, (void)output_width, (void)output_height, (void)color_format, (void)output_format;
+#endif
     return nullptr;
 }
 
 std::unique_ptr<TemporalUpscaler> create_metalfx_upscaler(unsigned render_width, unsigned render_height, unsigned output_width,
                                                           unsigned output_height, Format color_format, Format output_format) {
-    if (!Context::get().caps().metalfx_temporal) {
+    if (!NEBULA_METALFX || !Context::get().caps().metalfx_temporal) {
         return nullptr;
     }
+#if NEBULA_METALFX
     if (@available(macOS 13.0, iOS 16.0, *)) {
         auto scaler = std::make_unique<MetalFxTemporal>();
         if (scaler->create(render_width, render_height, output_width, output_height, color_format, output_format)) {
@@ -290,6 +304,9 @@ std::unique_ptr<TemporalUpscaler> create_metalfx_upscaler(unsigned render_width,
         std::fprintf(stderr, "[metalfx] no temporal scaler for %ux%u -> %ux%u\n", render_width, render_height, output_width,
                      output_height);
     }
+#else
+    (void)render_width, (void)render_height, (void)output_width, (void)output_height, (void)color_format, (void)output_format;
+#endif
     return nullptr;
 }
 

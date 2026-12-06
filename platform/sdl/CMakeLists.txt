@@ -288,8 +288,12 @@ if(TARGET nebula_fidelityfx_vk)
 endif()
 
 # SDL3: the window, Vulkan surface, audio, gamepads and touch. Android loads libSDL3.so from SDL's Java activity.
-set(SDL_SHARED ON CACHE BOOL "" FORCE)
-set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+# Apple's build (platform/apple) asks for the static library instead (NEBULA_SDL_STATIC): an iPhone app carries no loose
+# dylib, and SDL3::SDL3 is then the static one.
+if(NOT NEBULA_SDL_STATIC)
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+endif()
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory("${NEBULA_SDL_DIR}" SDL3 EXCLUDE_FROM_ALL)

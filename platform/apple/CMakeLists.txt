@@ -43,9 +43,14 @@ if(NOT NEBULA_FFX_VK_SHADERS)
     set(NEBULA_FSR3 OFF CACHE BOOL "" FORCE)
 endif()
 
-# SDL is part of the app: a static library, so an iPhone app has no loose dylib and a Mac app one file less.
+# SDL is part of the app: a static library, so an iPhone app has no loose dylib and a Mac app one file less. The SDL
+# folder keeps its shared library unless NEBULA_SDL_STATIC asks; an iPhone or iPad build asks (its program is the SDL
+# host, platform/ios/build_ios.sh), a Mac build's SDL programs are development builds and keep the shared one.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(NEBULA_SDL_STATIC ON)
+endif()
 
 add_subdirectory("${nebula_root}/platform/sdl" sdl)
 

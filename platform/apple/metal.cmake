@@ -108,8 +108,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 target_link_libraries(galaxy_render_mtl PUBLIC "-framework Metal" "-framework QuartzCore" "-framework Foundation"
     "-framework CoreGraphics" "-framework IOSurface")
-# MetalFX is asked for at run time (macOS 13, iOS 16): the program starts without it.
-target_link_libraries(galaxy_render_mtl PUBLIC "-weak_framework MetalFX")
+# MetalFX is asked for at run time (macOS 13, iOS 16): the program starts without it. The iOS Simulator's SDK has none
+# (metalfx_mtl.mm makes no scaler there).
+if(EXISTS "${CMAKE_OSX_SYSROOT}/System/Library/Frameworks/MetalFX.framework")
+    target_link_libraries(galaxy_render_mtl PUBLIC "-weak_framework MetalFX")
+endif()
 # AV1 movies (a mod's movie, NMOV codec 1), as the other renderers decode them (P-116): the SDL folder's dav1d.
 if(NEBULA_AV1 AND TARGET nebula_dav1d)
     target_link_libraries(galaxy_render_mtl PRIVATE nebula_dav1d)
@@ -131,8 +134,17 @@ target_include_directories(nebula_metal PRIVATE "${nebula_root}/native/include" 
     "${nebula_root}/platform/sdl" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(nebula_metal PRIVATE NEBULA_HOST_RENDERER=1 NEBULA_HOST_SDL=1 NEBULA_HOST_APPLE=1)
 set_source_files_properties(${nebula_apple_host_sources} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-target_link_libraries(nebula_metal PRIVATE galaxy_render_mtl SDL3::SDL3
-    "-framework AppKit" "-framework CoreAudio" "-framework CoreVideo")
+target_link_libraries(nebula_metal PRIVATE galaxy_render_mtl SDL3::SDL3 "-framework CoreVideo")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    target_link_libraries(nebula_metal PRIVATE "-framework AppKit" "-framework CoreAudio")
+else()
+    # The iPhone and iPad app (platform/ios/build_ios.sh): SDL's UIKit window and lifecycle. The game module is in the
+    # app's Frameworks folder, the program at the bundle's top.
+    target_link_libraries(nebula_metal PRIVATE "-framework UIKit")
+    # The program alone (CMake makes an iOS program an app bundle of its own by default): build_ios.sh packs the app.
+    set_target_properties(nebula_metal PROPERTIES MACOSX_BUNDLE OFF
+        BUILD_RPATH "@executable_path;@executable_path/Frameworks")
+endif()
 
 # The game as Apple's systems run it: the Metal renderer and Apple's own host (host_window_apple.mm,
 # audio_device_apple.mm, display_clock_apple.mm): AppKit, Game Controller, Core Haptics, Core Audio. No SDL.
@@ -158,7 +170,10 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/host_window_apple.mm" "
 # The importer (crates/nebula-import), linked into each program for the first start's setup, the mods' cooker and
 # the refusals' words: its static library for this processor, made by cargo (the crate's own manifest builds a shared
 # library for the launcher; this asks for the archive without touching it).
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(NEBULA_APPLE_PLATFORM STREQUAL "ios-simulator")
+    # The Simulator's own target: its objects name the Simulator's platform, which the linker checks.
+    set(nebula_apple_rust_triple "aarch64-apple-ios-sim")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(nebula_apple_rust_triple "aarch64-apple-ios")
 elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
     set(nebula_apple_rust_triple "aarch64-apple-darwin")
@@ -170,6 +185,7 @@ set(nebula_apple_importer "${nebula_root}/target/${nebula_apple_rust_triple}/dis
 file(GLOB_RECURSE nebula_apple_importer_sources CONFIGURE_DEPENDS "${nebula_root}/crates/nebula-import/src/*.rs")
 add_custom_command(OUTPUT "${nebula_apple_importer}"
     COMMAND "${CMAKE_COMMAND}" -E env "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
+            "IPHONEOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
             "${NEBULA_CARGO}" rustc --profile dist --target "${nebula_apple_rust_triple}" -p nebula-import --lib --crate-type staticlib
     WORKING_DIRECTORY "${nebula_root}"
     DEPENDS ${nebula_apple_importer_sources} "${nebula_root}/crates/nebula-import/Cargo.toml"
