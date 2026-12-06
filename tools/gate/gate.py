@@ -2155,6 +2155,14 @@ PACE_QUIET_MINUTES = 30.0            # minutes a PC run waits for a quiet machin
 # be played three times; the tablet's two tests of 80 s of play with the boot, the install and the removal. The waits come on top.
 PACE_PC_MINUTES = 12
 PACE_TABLET_MINUTES = 15
+# measure/full, the final check's full measures (file 00 4.3; file 04 3.4 and 10, N-1043): the PC's whole pace suite (the display's own
+# rate, 60, 120, 144 and unlimited) on every renderer, each played three times where a row fails, and the tablet's (60 and 120 Hz)
+# against its stored figures. Its minutes: the five tests of about a minute each, three plays, three renderers.
+MEASURE_FULL_CHECK = "measure/full"
+MEASURE_FULL_TABLET_CHECK = "measure/full/tablet"
+MEASURE_FULL_SUITE = TREE / "tests" / "pace" / "suite.json"
+MEASURE_FULL_RENDERERS = ("d3d12", "vulkan", "d3d11")
+MEASURE_FULL_MINUTES = 60
 
 
 def pace_fault_args(g):
@@ -2303,6 +2311,53 @@ def pace_tablet_command(g, work, apk):
             "--history", str(pathlib.Path(g.args.work) / PACE_HISTORY), "--lock-wait", "%g" % PACE_LOCK_WAIT,
             "--paks", g.paks_text(), "--trace-processor", PACE_TRACE_PROCESSOR] + (
             ["--baseline", str(PACE_TABLET_BASE)] if PACE_TABLET_BASE.is_file() else []) + pace_fault_args(g) + pace_quarantine_args(g.args)
+
+
+def measure_full_command(g, work):
+    """The command measure/full runs on this PC: pace/pc's, with the whole suite on every renderer."""
+    return [sys.executable, "-X", "utf8", "-I", str(PACE), "run", "--bin", str(g.bin), "--work", str(work),
+            "--suite", str(MEASURE_FULL_SUITE), "--renderers", ",".join(MEASURE_FULL_RENDERERS), "--again",
+            "--history", str(pathlib.Path(g.args.work) / PACE_HISTORY), "--lock-wait", "%g" % PACE_LOCK_WAIT,
+            "--quiet-minutes", "%g" % PACE_QUIET_MINUTES, "--paks", g.paks_text()] + pace_fault_args(g) + pace_quarantine_args(g.args)
+
+
+def measure_full(g):
+    """measure/full and measure/full/tablet, the final check's last checks, once every lane, the soak and the speed anchor have
+    ended: every measure of file 00 4.3 that pace.py reads, on every PC renderer at every rate of the suite (a FAIL row refuses),
+    and on the tablet at 60 and 120 Hz against its stored figures (as pace/tablet judges). The tablet away, or no test app built:
+    the tablet's check is owed."""
+    if g.level != "final":
+        return
+    if g.wanted(MEASURE_FULL_CHECK, DATA) and not g.dry:
+        def pc(log):
+            work = g.work / "measure-full-pc"
+            code = run(measure_full_command(g, work), log,
+                       timeout=int(60 * (MEASURE_FULL_MINUTES + PACE_LOCK_WAIT + 9 * PACE_QUIET_MINUTES)))
+            return pace_reading(work, code, MEASURE_FULL_RENDERERS)
+        g.check(MEASURE_FULL_CHECK, pc, DATA)
+    needs = ("build/android",) + DATA
+    if not g.wanted(MEASURE_FULL_TABLET_CHECK, needs) or g.dry:
+        return
+    if not g.android_built:
+        g.missing(MEASURE_FULL_TABLET_CHECK, "the run built no Android test app", needs)
+        return
+    if not g.args.tablet:
+        g.owe(MEASURE_FULL_TABLET_CHECK, "no tablet is named (--tablet): the tablet's full measures are owed", needs)
+        return
+    machine.ensure_adb_server(android_module().Device("").adb_path)
+    if not android_module().Device(g.args.tablet).answers():
+        g.owe(MEASURE_FULL_TABLET_CHECK, "%s does not answer adb: the tablet's full measures are owed" % g.args.tablet, needs)
+        return
+
+    def tablet(log):
+        work = g.work / "measure-full-tablet"
+        apk = test_apk(g.args)
+        if not apk.is_file():
+            return False, "the test app %s is not there" % apk, None, "tool"
+        cmd = pace_tablet_command(g, work, apk)
+        code = run(cmd, log, timeout=int(60 * (PACE_TABLET_MINUTES + PACE_LOCK_WAIT + g.args.tablet_wait)))
+        return pace_tablet_reading(work, code, "--baseline" in cmd)
+    g.check(MEASURE_FULL_TABLET_CHECK, tablet, needs)
 
 
 def pace_step(g):
@@ -5564,6 +5619,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
     replay_part(g, renderers)
     if level == "final":
         anchor_nightly(g)    # the long run's speed/anchor, which the final check has too: here once the soak and every lane have ended
+        measure_full(g)      # and then the full measures (N-1043), with the machine alone
     if level in MEASURE_LEVELS:
         pc_measures(g)
         harness_self_last(g)

@@ -17,6 +17,11 @@ into result.json as "test_path"), or for a test that is written into the run's f
 "tour-RMGP01", "tour-RMGJ01", and "tour@WxH" for a tour played in a window of that size). A picture approved by any passing
 run counts in every level and under any suite name. Rows written before this ("tour-tablet") are read as "tour".
 
+A region disc's tour picture that is the US tour's (the same place, stop, renderer and picture) names the US row: its
+sha256 column is "tour" (N-1063). It is that row's picture, so an approval of the US tour, as a landing makes on the stops it
+plays, carries over to the discs; only a picture that differs, the disc's own text, keeps its own hash. A row set to its US
+row's picture names it, one set to another picture keeps its own hash.
+
 The machine is part of the key: the place says where the runs were drawn (the PC, or the tablet: taken from the run's
 platform unless --place says), and each place and renderer names one adapter and driver (the "machine" rows). The PC's and
 the tablet's Vulkan pictures are two sets of rows. A run on another adapter or driver is not judged against them: it is a
@@ -83,7 +88,8 @@ STORE = os.environ.get("NEBULA_PICTURES", "D:/NebulaWork/pictures")
 HEADER = ("# The approved pictures of the harness's tests (tools/gate/pictures.py). Each picture row names the SHA-256 of\n"
           "# its pixels; the pixels are in the picture store (NEBULA_PICTURES), outside the repository.\n"
           "# machine  place  renderer  adapter  driver\n"
-          "# picture  place  suite  test  renderer  picture  width  height  sha256\n")
+          "# picture  place  suite  test  renderer  picture  width  height  sha256\n"
+          "# A region disc's tour picture that is the US tour's names its row: sha256 \"tour\".\n")
 # A tour's tests are written into the run's folder by gate_tour.py: [DISC-]NNN-Stage-N.
 TOUR_NAME = re.compile(r"^(?:(RMGP01|RMGJ01)-)?\d{3}-[A-Za-z0-9_]+-\d+$")
 # Suite names of rows written before the key was the test's own place: read as the tour they are.
@@ -120,9 +126,66 @@ def maker_of(adapter):
 
 # --- The manifest -------------------------------------------------------------------------------------------------------
 
+# The sha256 of a region disc's tour row that is the US tour's picture (N-1063): the row is the US tour's row of the same
+# place, stop, renderer and picture, so an approval of the US tour (a renderer's change, approved on the US stops a landing
+# plays) carries over to the discs' pictures that were the same. Only the pictures that differ (the disc's own text) keep
+# their own hash.
+FOLLOW = "tour"
+
+
+def us_key(key):
+    """The US tour's row that the row `key` of a region disc's tour would name, or None (a US or engine row)."""
+    place, suite, test, renderer, picture = key
+    base, at, window = suite.partition("@")
+    if not DISC_SUFFIX.search(base) or not DISC_PREFIX.match(test):
+        return None
+    return (place, DISC_SUFFIX.sub("", base) + at + window, DISC_PREFIX.sub("", test), renderer, picture)
+
+
+def region_keys(key):
+    """The rows of the region discs' tours that could name the US tour's row `key`."""
+    place, suite, test, renderer, picture = key
+    base, at, window = suite.partition("@")
+    if base != "tour" or not TOUR_NAME.match(test) or DISC_PREFIX.match(test):
+        return []
+    return [(place, "tour-%s%s%s" % (disc, at, window), "%s-%s" % (disc, test), renderer, picture) for disc in ("RMGP01", "RMGJ01")]
+
+
+class Pictures(dict):
+    """The approved rows, {(place, suite, test, renderer, picture): (width, height, sha256)}, each a picture's own values (a
+    row that names the US tour's row reads as that row's). `follows`: the region rows that name the US row. Setting a row
+    keeps it so: a region row set to its US row's picture follows it, one set to another picture has its own; a US row set
+    to a new picture moves the rows that follow it, and takes in a region row that is already that picture."""
+
+    def __init__(self):
+        super().__init__()
+        self.follows = set()
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        us = us_key(key)
+        if us is not None:
+            if self.get(us) == value:
+                self.follows.add(key)
+            else:
+                self.follows.discard(key)
+            return
+        for region in region_keys(key):
+            if region in self.follows or self.get(region) == value:
+                super().__setitem__(region, value)
+                self.follows.add(region)
+
+    def __delitem__(self, key):
+        super().__delitem__(key)
+        self.follows.discard(key)
+
+    def pop(self, key, *default):
+        self.follows.discard(key)
+        return super().pop(key, *default)
+
 
 def read_manifest(path):
-    machines, pictures = {}, {}
+    machines, pictures, named = {}, Pictures(), []
     if path.exists():
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip() or line.startswith("#"):
@@ -135,15 +198,33 @@ def read_manifest(path):
                 machines[(cols[1], cols[2])] = (cols[3], cols[4])
             elif cols[0] == "picture" and len(cols) == 9:
                 key = (cols[1], LEGACY_SUITES.get(cols[2], cols[2])) + tuple(cols[3:6])
-                pictures[key] = (int(cols[6]), int(cols[7]), cols[8])
+                if cols[8] == FOLLOW:
+                    if us_key(key) is None:
+                        raise SystemExit("%s line %d: only a region disc's tour row can name the US tour's row" % (path, n))
+                    named.append((n, key))
+                else:
+                    pictures[key] = (int(cols[6]), int(cols[7]), cols[8])
             else:
                 raise SystemExit("%s line %d: not a machine or picture row" % (path, n))
+    for n, key in named:
+        if us_key(key) not in pictures:
+            raise SystemExit("%s line %d: names the US tour's row %s, which the list does not have" % (
+                path, n, "/".join(us_key(key)[1:])))
+        pictures[key] = pictures[us_key(key)]
+    # A region row written with its own hash that is the US row's picture follows it as well (rows approved before this).
+    pictures.follows = {k for k in pictures if us_key(k) is not None and pictures.get(us_key(k)) == pictures[k]}
     return machines, pictures
 
 
 def write_manifest(path, machines, pictures):
+    """The rows written; a region disc's tour row that is its US row's picture names that row (FOLLOW), whether it came as a
+    Pictures or a plain dict."""
     rows = ["machine\t%s\t%s\t%s\t%s" % (k + v) for k, v in sorted(machines.items())]
-    rows += ["picture\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s" % (k + v) for k, v in sorted(pictures.items())]
+    for k, v in sorted(pictures.items()):
+        us = us_key(k)
+        if us is not None and pictures.get(us) == v:
+            v = (v[0], v[1], FOLLOW)
+        rows.append("picture\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s" % (k + v))
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\r\n") as f:
         f.write(HEADER + "\n".join(rows) + "\n")
