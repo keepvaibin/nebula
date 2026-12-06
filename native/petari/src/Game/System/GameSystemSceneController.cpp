@@ -29,11 +29,48 @@
 #include "Game/System/LumaClasses.hpp"
 #include "Game/System/LumaEvents.hpp"
 #include "Game/Mii/MiiHead.hpp"
+#include <nebula_format.h>
+#include <nebula_module.h>
 
 
 namespace {
     AudSystemWrapper* getAudioSystemWrapper() {
         return SingletonHolder< GameSystem >::get()->mObjHolder->mAudioSystem;
+    }
+
+    // Each arena's use as each scene is ready, with --diagnostics scene-loads: over a long play, what grows (P-343).
+    void logArenaUse() {
+        if (NebulaHost::option(NEBULA_OPTION_DIAGNOSE_SCENE_LOADS) == 0) {
+            return;
+        }
+        NebulaArena::Use uses[16];
+        const s32 count = NebulaArena::getUses(uses, 16);
+        for (s32 i = 0; i < count && i < 16; i++) {
+            const NebulaArena::Use& rUse = uses[i];
+            nebula_log("arena: %s: handed %llu KB, in use %llu KB, in free lists %llu KB, in memory %llu KB\n",
+                       rUse.mName != nullptr ? rUse.mName : "unnamed", static_cast< unsigned long long >(rUse.mHanded >> 10),
+                       static_cast< unsigned long long >(rUse.mInUse >> 10),
+                       static_cast< unsigned long long >((rUse.mHanded - rUse.mInUse) >> 10),
+                       static_cast< unsigned long long >(rUse.mInMemory >> 10));
+            // Its blocks by size, `bytes:in use/made`, for each size it ever cut from new memory: a size whose blocks in
+            // use rise scene after scene is what grows, one whose made blocks rise with few in use waits in a free list.
+            char text[768];
+            u32 length = 0;
+            for (s32 c = 0; c < NebulaArena::cClasses; c++) {
+                if (rUse.mMadeBlocks[c] == 0) {
+                    continue;
+                }
+                if (length > sizeof(text) - 40) {
+                    nebula_log("arena: %s: blocks%s\n", rUse.mName != nullptr ? rUse.mName : "unnamed", text);
+                    length = 0;
+                }
+                length += static_cast< u32 >(nebula_snprintf(text + length, sizeof(text) - length, " %u:%u/%u",
+                                                             NebulaArena::getClassSize(c), rUse.mLiveBlocks[c], rUse.mMadeBlocks[c]));
+            }
+            if (length != 0) {
+                nebula_log("arena: %s: blocks%s\n", rUse.mName != nullptr ? rUse.mName : "unnamed", text);
+            }
+        }
     }
 };  // namespace
 
@@ -413,6 +450,7 @@ void GameSystemSceneController::exeInitializeScene() {
         (NebulaHost::option(NEBULA_OPTION_SCENE_TEXTURES) | NebulaHost::option(NEBULA_OPTION_SCENE_PIPELINES)) == 0) {
         mSceneInitializeState = SceneInitializeState_End;
         mIntermissionScene->setCurrentSceneControllerState("[scene ready]");
+        logArenaUse();
 
         requestChangeNerve(GET_NERVE(GameSystemSceneController, GameSystemSceneControllerInvalidateSystemWipe));
     }

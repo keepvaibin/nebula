@@ -284,6 +284,56 @@ int main() {
         expect(pScene->alloc(200, 16) == q, "the static free finds the block's arena");
     }
 
+    // What an arena reports of its use (getUses, P-343): a block in use counts its whole class (its 16-byte header and data,
+    // rounded up: 100 bytes are a 128-byte block, 5000 a 5120-byte one); a freed block leaves "in use" and stays handed out;
+    // a block taken again from a free list hands out nothing new; memory is whole steps.
+    {
+        NebulaArena* const pUse = NebulaArena::create(pRoot);
+        pUse->setName("use");
+        const auto useOf = [](const char* pName) {
+            static NebulaArena::Use sUses[64];
+            const s32 count = NebulaArena::getUses(sUses, 64);
+            for (s32 i = 0; i < count && i < 64; i++) {
+                if (sUses[i].mName != nullptr && strcmp(sUses[i].mName, pName) == 0) {
+                    return sUses[i];
+                }
+            }
+            return NebulaArena::Use{nullptr, ~0ull, ~0ull, ~0ull};
+        };
+        // The size classes of a 128-byte and a 5120-byte block.
+        s32 c128 = -1;
+        s32 c5120 = -1;
+        for (s32 c = 0; c < NebulaArena::cClasses; c++) {
+            c128 = NebulaArena::getClassSize(c) == 128 ? c : c128;
+            c5120 = NebulaArena::getClassSize(c) == 5120 ? c : c5120;
+        }
+        expect(c128 >= 0 && c5120 >= 0, "classes of 128 and 5120 bytes");
+        NebulaArena::Use use = useOf("use");
+        expect(use.mName != nullptr && use.mHanded == 0 && use.mInUse == 0 && use.mInMemory == 0, "a new arena has used nothing");
+        void* const pSmall = pUse->alloc(100, 16);
+        void* const pLarge = pUse->alloc(5000, 16);
+        use = useOf("use");
+        expect(use.mInUse == 128 + 5120 && use.mHanded == 128 + 5120, "blocks in use count their whole classes");
+        expect(use.mInMemory == (1u << 20), "a whole step in memory");
+        pUse->free(pSmall);
+        use = useOf("use");
+        expect(use.mInUse == 5120 && use.mHanded == 128 + 5120, "a freed block leaves in use and stays handed out");
+        expect(use.mLiveBlocks[c128] == 0 && use.mMadeBlocks[c128] == 1 && use.mLiveBlocks[c5120] == 1 && use.mMadeBlocks[c5120] == 1,
+               "a freed block leaves its class's blocks in use, not its made ones");
+        void* const pAgain = pUse->alloc(100, 16);
+        use = useOf("use");
+        expect(pAgain == pSmall && use.mInUse == 128 + 5120 && use.mHanded == 128 + 5120, "a block taken again hands out nothing new");
+        (void)pUse->alloc(100, 16);
+        use = useOf("use");
+        expect(use.mInUse == 2 * 128 + 5120 && use.mHanded == 2 * 128 + 5120, "a new block of a size with none free is handed out");
+        expect(use.mLiveBlocks[c128] == 2 && use.mMadeBlocks[c128] == 2, "a block taken again is not made again; a new one is");
+        NebulaArena::free(pLarge, nullptr);
+        use = useOf("use");
+        expect(use.mInUse == 2 * 128 && use.mLiveBlocks[c5120] == 0 && use.mMadeBlocks[c5120] == 1, "the static free counts too");
+        NebulaArena::destroy(pUse);
+        expect(useOf("use").mName == nullptr, "a destroyed arena is not reported");
+    }
+
 #ifdef NEBULA_ASAN_HEAPS
     // What the sanitizer sees (NebulaArena.cpp, NEBULA_ASAN_HEAPS): the sizes include ones that fill their class exactly (a
     // block is 16 bytes of header and the data: 0, 112, 1008, 1264 and 2032 leave no byte over) and ones that do not, each

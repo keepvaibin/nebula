@@ -57,6 +57,7 @@ AudSystem* AudNewAudSystem(NebulaArena* pArena, AssetFolder* pSeqArchive, AssetF
                            AssetFolder* pRemixArchive) {
     NebulaArena* previous = NebulaArena::current();
     NebulaArena* soundArena = NebulaArena::create(pArena);
+    soundArena->setName("sound");
     SoundSystem::create(soundArena, AudParams::outputGain);
     SoundArchive* audioData = new (soundArena, 0) SoundArchive(soundArena);
     soundArena->makeCurrent();

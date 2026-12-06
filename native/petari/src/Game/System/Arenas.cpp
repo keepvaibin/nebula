@@ -18,7 +18,9 @@ namespace {
 namespace Arenas {
     void create() {
         sPermanent = NebulaArena::create(NebulaArena::root());
+        sPermanent->setName("permanent");
         sGame = NebulaArena::create(NebulaArena::root());
+        sGame->setName("game");
     }
 
     NebulaArena* permanent() {
@@ -39,10 +41,12 @@ namespace Arenas {
 
     void createSceneFiles() {
         sSceneFiles = NebulaArena::create(sGame);
+        sSceneFiles->setName("scene files");
     }
 
     void createScene() {
         sScene = NebulaArena::create(sGame);
+        sScene->setName("scene");
     }
 
     void destroyScene() {
@@ -54,5 +58,6 @@ namespace Arenas {
         destroyArena(&sSceneFiles);
         destroyArena(&sGame);
         sGame = NebulaArena::create(NebulaArena::root());
+        sGame->setName("game");
     }
 }  // namespace Arenas
