@@ -6,6 +6,14 @@
 #include <nebula_format.h>
 #include <atomic>
 #include <string.h>
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) && !defined(_WIN32)
+// The leak checker scans the heap, stacks and globals, not addresses the host reserved: the frame pages' span is given
+// to it, so a heap block only a page points to (a page past cPageBytes, chained from one) is not reported as lost.
+#include <sanitizer/lsan_interface.h>
+#define NEBULA_FRAME_PAGES_LSAN 1
+#endif
+#endif
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/Array.hpp"
 
@@ -253,6 +261,91 @@ namespace {
     // the renderer is held up: up to eight lists queued, each with its chunk stores). Five seconds at 60 a second.
     const u32 cIdleFrames = 300;
     u32 sFrame = 0;  // one more at every list begun (Frame::begin), on the game thread
+
+    // P-343: a store's pages of up to cPageBytes in addresses of their own (the host's memory services, as the game's
+    // arenas), not the host's heap. They come and go with the lists in flight, tens of MB within seconds, which in the heap
+    // moved its size with what the renderer was doing and hid what the heap keeps. A page given back is decommitted and
+    // its addresses kept for the next page of its size. A page past cPageBytes (one block's own length) stays the heap's.
+    // Pages are taken by the writers of the category runs on the workers too (G3.6 part 2c-3): a spin, each holding short.
+    const u32 cPageClasses = 5;        // 64 KB, 128 KB, 256 KB, 512 KB, 1 MB
+    const u64 cPageSpan = 1ull << 36;  // 64 GB of addresses, reserved at the first page
+    bool sPagesLocked = false;
+    u8* sPageBase = nullptr;
+    u64 sPageUsed = 0;  // of the span, the addresses a page has had
+    Grown< u8* > sPagesFree[cPageClasses];
+
+    struct PagesHeld {
+        PagesHeld() {
+            while (__atomic_exchange_n(&sPagesLocked, true, __ATOMIC_ACQUIRE)) {
+                while (__atomic_load_n(&sPagesLocked, __ATOMIC_RELAXED)) {
+                }
+            }
+        }
+        ~PagesHeld() {
+            __atomic_store_n(&sPagesLocked, false, __ATOMIC_RELEASE);
+        }
+    };
+
+    // The class of a page of `bytes` (at most cPageBytes): the smallest of cFirstPageBytes doubled that holds it.
+    u32 pageClass(u32 bytes, u32* pRoom) {
+        u32 k = 0;
+        u32 room = cFirstPageBytes;
+        while (room < bytes) {
+            room *= 2;
+            k++;
+        }
+        *pRoom = room;
+        return k;
+    }
+
+    // A page of at least `bytes`, its length in *pRoom.
+    Page* takePage(u32 bytes, u32* pRoom) {
+        if (bytes > cPageBytes) {
+            *pRoom = bytes;
+            return static_cast< Page* >(heapRealloc(nullptr, bytes, "a frame's memory"));
+        }
+        u32 room;
+        const u32 k = pageClass(bytes, &room);
+        u8* pPage;
+        {
+            const PagesHeld held;
+            if (sPagesFree[k].mCount != 0) {
+                pPage = sPagesFree[k].mData[--sPagesFree[k].mCount];
+            } else {
+                if (sPageBase == nullptr) {
+                    sPageBase = static_cast< u8* >(host()->memory_reserve(host()->user, cPageSpan));
+                    if (sPageBase == nullptr) {
+                        NEBULA_PANIC("no addresses left for a frame's memory");
+                    }
+#ifdef NEBULA_FRAME_PAGES_LSAN
+                    __lsan_register_root_region(sPageBase, cPageSpan);
+#endif
+                }
+                if (sPageUsed + room > cPageSpan) {
+                    NEBULA_PANIC("a frame's memory used all of its %llu bytes of addresses", static_cast< unsigned long long >(cPageSpan));
+                }
+                pPage = sPageBase + sPageUsed;
+                sPageUsed += room;
+            }
+        }
+        if (!host()->memory_commit(host()->user, pPage, room)) {
+            NEBULA_PANIC("out of memory: %u bytes for a frame's memory", static_cast< unsigned >(room));
+        }
+        *pRoom = room;
+        return reinterpret_cast< Page* >(pPage);
+    }
+
+    void givePage(Page* pPage) {
+        if (pPage->mRoom > cPageBytes) {
+            heapFree(pPage);
+            return;
+        }
+        u32 room;
+        const u32 k = pageClass(pPage->mRoom, &room);
+        host()->memory_decommit(host()->user, pPage, room);
+        const PagesHeld held;
+        sPagesFree[k].add() = reinterpret_cast< u8* >(pPage);
+    }
 
     // The offset in the page of its next free byte aligned to `align` (a power of two): aligned by address, as a page is
     // only as aligned as the host's heap.
@@ -609,7 +702,7 @@ namespace {
             Page* const p = *ppLink;
             if (p->mRoom > cPageBytes && sFrame - p->mBig > cIdleFrames) {
                 *ppLink = p->mNext;
-                heapFree(p);
+                givePage(p);
                 continue;
             }
             p->mUsed = sizeof(Page);
@@ -617,7 +710,7 @@ namespace {
         }
         for (Page* p = *ppLink; p != nullptr;) {
             Page* const pNext = p->mNext;
-            heapFree(p);
+            givePage(p);
             p = pNext;
         }
         *ppLink = nullptr;
@@ -664,7 +757,7 @@ namespace {
         heapFree(pStore->mRingVertices);
         for (Page* p = pStore->mFirstPage; p != nullptr;) {
             Page* const pNext = p->mNext;
-            heapFree(p);
+            givePage(p);
             p = pNext;
         }
         heapFree(pStore);
@@ -1448,8 +1541,8 @@ namespace Frame {
                 // Room for the block after the header at any address the heap gives.
                 const u32 need = bytes + static_cast< u32 >(sizeof(Page)) + align;
                 const u32 grown = pPage == nullptr ? cFirstPageBytes : pPage->mRoom >= cPageBytes / 2 ? cPageBytes : pPage->mRoom * 2;
-                const u32 room = need > grown ? need : grown;
-                pNext = static_cast< Page* >(heapRealloc(nullptr, room, "a frame's memory"));
+                u32 room;
+                pNext = takePage(need > grown ? need : grown, &room);
                 pNext->mNext = nullptr;
                 pNext->mRoom = room;
                 pNext->mUsed = sizeof(Page);

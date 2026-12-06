@@ -13,6 +13,7 @@
 #include "Game/Util/StringUtil.hpp"
 
 #include "test_support.h"
+#include "frame_pages_host.hpp"
 
 #include <atomic>
 #include <stdarg.h>
@@ -699,6 +700,7 @@ int main() {
     sHost.heap_alloc = heapAlloc;
     sHost.heap_realloc = heapRealloc;
     sHost.heap_free = heapFree;
+    frame_pages_host::install(sHost);
     sHost.log = log;
     sHost.option = option;
     sHost.game_stage = gameStage;
