@@ -239,6 +239,15 @@ public:
     };
     // `device_local`: the largest device-local heap (device_memory_budget's); `other`: every other heap, summed. False: no allocator.
     bool heap_stats(HeapStats& device_local, HeapStats& other) const noexcept;
+    // The allocation's name for allocator_map, under --diagnostics memory only.
+    void name_allocation(VmaAllocation_T* allocation, const char* name) const noexcept;
+    // --diagnostics memory (2A): each memory type the allocator holds blocks in, as "t<type>/h<heap> blocks=<n> <MB>
+    // used=<MB> allocations=<n> free-ranges=<n> largest-free=<MB>" joined by " | ": where the blocks' unused bytes lie (a
+    // largest free range a whole block long is the empty block the allocator keeps). Empty with no allocator.
+    [[nodiscard]] std::string memory_type_stats() const;
+    // --diagnostics memory (2A): the allocator's detailed map (vmaBuildStatsString: every block and allocation with its
+    // name, type and size) as one line of JSON. Empty with no allocator.
+    [[nodiscard]] std::string allocator_map() const;
 
     // Submits command buffers in order (waiting on `wait_semaphore` at `wait_stage` and signalling `signal_semaphore`
     // when given; `transfer_wait`, when not 0, also waits for the transfer queue to pass that value before the fragment
