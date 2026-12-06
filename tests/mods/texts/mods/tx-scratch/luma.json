@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "tx-scratch",
+  "name": "tx-scratch",
+  "version": "1.0.0",
+  "summary": "N-1093's test mod: made texts each frame to parameters the game only reads.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

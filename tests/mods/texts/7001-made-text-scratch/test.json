@@ -1,0 +1,38 @@
+{
+  "harness": 1,
+  "name": "7001-made-text-scratch",
+  "about": "tx-scratch gives GameAssets::find a new 2 KB text each frame for 10,000 frames (N-1093): the game only reads it, so it goes to the frame's scratch and the process's memory does not grow with it (kept, it would grow 20 MB)",
+  "proves": [
+    "script.text.scratch"
+  ],
+  "mods": [
+    "../mods/tx-scratch"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "memory": 10,
+  "steps": [
+    {
+      "at": 10600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.tx-scratch.frames",
+      "at_least": 10000,
+      "when": "last"
+    },
+    {
+      "fact": "process.memory",
+      "field": "bytes",
+      "frames": [
+        600,
+        10600
+      ],
+      "rises_at_most": 8388608
+    }
+  ]
+}

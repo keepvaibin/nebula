@@ -3,6 +3,8 @@
 #pragma once
 #include <cstdarg>
 #include <cstdio>
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include "nebula_format.h"
 
@@ -126,3 +128,16 @@ public:
 };
 
 int txShow(TxShown* pShown, const char* pText);
+
+// N-1093: host tables named as the game's are (nebula_game_api.h, luma_service_provider.h): a function pointer the proof
+// knows reads its text (asset_find, copy_text), and one it does not (asset_keep).
+struct NebulaHostServices {
+    void* user;
+    int (*asset_find)(void* user, const char* path, void* entry);
+    int (*asset_keep)(void* user, const char* path);
+};
+struct LumaServiceKernel {
+    int (*copy_text)(const void* mod, const char* text, char* out, unsigned long long cap, unsigned long long* length);
+    void (*report)(const void* mod, const char* where, unsigned code, const char* const* args, unsigned arg_count);
+    void (*unknown_mod)(const char* where);
+};
