@@ -695,8 +695,9 @@ void test_judged_once(Gpu& gpu) {
 }
 
 // P-216: the game paints each larger picture of its icon sheets in one buffer and hands it over (set_built_in) before
-// painting the next in the same memory. The store keeps its own copy: after a device restart each texture shows its own
-// painting, not what the buffer holds last.
+// painting the next in the same memory: each texture shows its own painting. P-343: the store keeps no copy (one was
+// 5.3 MB an icon sheet for as long as the game ran): a device restart drops the paintings and counts in built_ins_lost,
+// and the game hands them again.
 void test_built_in_restart(Gpu& gpu) {
     const auto record = [](std::uint32_t side) {
         std::vector<std::byte> bytes(NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(side, side, 1u, NEBULA_TEXTURE_RGBA8));
@@ -747,25 +748,36 @@ void test_built_in_restart(Gpu& gpu) {
         return handle.resource != nullptr ? static_cast<std::uint32_t>(handle.resource->GetDesc().Width) : 0u;
     };
     expect(shown_width(first_id) == 64u && shown_width(second_id) == 32u, "each texture shows its own painting");
+    expect(store.built_ins_lost() == 0u, "no painting lost before a restart");
     gpu.run();
     store.backend().set_upload_list(nullptr);
     store.shutdown();
     store.restart(gpu.device.Get());
     frame = 0u;
     next_frame();
-    expect(shown_width(first_id) == 64u && shown_width(second_id) == 32u,
-           "after a device restart each texture shows its own painting again");
-    // Taken back: the game's own texture again, after a restart too.
+    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u,
+           "after a device restart each texture shows the game's own until its painting is handed again");
+    expect(store.built_ins_lost() == 1u, "a restart that dropped paintings is counted");
+    // Handed again, as the game does when the count changes: each its own painting.
+    paint(64u);
+    store.set_built_in(first_id, painting.data());
+    paint(32u);
+    store.set_built_in(second_id, painting.data());
+    next_frame();
+    expect(shown_width(first_id) == 64u && shown_width(second_id) == 32u, "paintings handed again after a restart show");
+    // Taken back: the game's own texture again.
     store.set_built_in(first_id, nullptr);
+    store.set_built_in(second_id, nullptr);
     next_frame();
-    expect(shown_width(first_id) == 16u, "a painting taken back: the game's texture");
+    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u, "a painting taken back: the game's texture");
     gpu.run();
     store.backend().set_upload_list(nullptr);
     store.shutdown();
     store.restart(gpu.device.Get());
     frame = 0u;
     next_frame();
-    expect(shown_width(first_id) == 16u && shown_width(second_id) == 32u, "a painting taken back stays gone after a restart");
+    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u, "no painting after a restart once taken back");
+    expect(store.built_ins_lost() == 1u, "a restart that dropped none is not counted");
     gpu.run();
     store.backend().set_upload_list(nullptr);
     store.shutdown();

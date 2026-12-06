@@ -99,8 +99,12 @@ public:
     void free_image(std::uint32_t id);
     [[nodiscard]] std::uint32_t new_target();
     // `record`, the game's larger painting of texture `id` (an RGBA8 record), shown unless a pack names it; null: that one
-    // goes. The store keeps its own copy, staged again after a device restart; a record of another kind is ignored.
+    // goes. Staged before this returns, no copy kept: a device restart drops every painting and counts in
+    // built_ins_lost, and the game hands them again. A record of another kind is ignored.
     void set_built_in(std::uint32_t id, const void* record);
+    [[nodiscard]] std::uint32_t built_ins_lost() const noexcept {
+        return built_ins_lost_.load(std::memory_order_acquire);
+    }
     // What was queued since the last call: the render thread applies it when the list after it first walks.
     [[nodiscard]] std::shared_ptr<Ops> take_ops();
 
@@ -304,7 +308,8 @@ private:
     std::unordered_map<std::uint32_t, Source> sources_;
     // register_image's stages that the load workers write, by id, until applied, freed or updated.
     std::unordered_map<std::uint32_t, std::shared_ptr<Pending>> pending_;
-    std::unordered_map<std::uint32_t, std::vector<std::uint8_t>> built_ins_;  // set_built_in's copies, by id
+    std::unordered_set<std::uint32_t> built_ins_;  // the ids shown with a painting (set_built_in)
+    std::atomic<std::uint32_t> built_ins_lost_{0u};  // the device restarts that dropped any
     std::vector<ResizeRequest> resize_requests_;  // the budget's: staged by the next take_ops
     DeviceGate* gate_ = nullptr;
     ChunkRef arena_chunk_;

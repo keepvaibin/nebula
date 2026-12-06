@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 176u
+#define NEBULA_GAME_API_VERSION 177u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1082,8 +1082,9 @@ typedef struct NebulaHostServices {
     void (*galaxy_select_name)(void* user, uint32_t index, uint32_t star, const uint16_t* name);
     /* `hd`: a texture record, the image handed over at `image` as the game painted it larger; the renderer draws it in
        that image's place while the image's texels are what they are now (a texture pack's name for them wins). NULL:
-       what was handed over for `texture` goes. The renderer takes a copy before this returns (and stages it again after
-       a device restart): the game may write `hd` again at once. */
+       what was handed over for `texture` goes. The renderer reads it before this returns and keeps no copy: the game may
+       write `hd` again at once, and after a device restart the image is drawn as it is until it is handed over again
+       (texture_hd_lost). */
     void (*texture_hd)(void* user, uint32_t texture, const void* hd);
     /* The Miis in the player's Mii library (any number; nebula_game_mii_changed says when it changed). */
     uint32_t (*mii_count)(void* user);
@@ -1178,6 +1179,9 @@ typedef struct NebulaHostServices {
        returns at once, so the later asset_map, asset_map_private or asset_read of it does not wait for the drive. It
        changes nothing the game reads; a file that is not there is passed over. Any thread. */
     void (*asset_read_ahead)(void* user, int32_t file);
+    /* How many device restarts have dropped what texture_hd handed over: when it changes, the game hands its larger
+       paintings again. Game thread. */
+    uint32_t (*texture_hd_lost)(void* user);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

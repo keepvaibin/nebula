@@ -3099,6 +3099,9 @@ uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc* desc, const Nebu
 void svc_texture_hd(void*, uint32_t texture, const void* hd) {
     galaxy::render::textures().set_built_in(texture, hd);
 }
+uint32_t svc_texture_hd_lost(void*) {
+    return galaxy::render::textures().built_ins_lost();
+}
 void svc_submit_frame(void*, NebulaFrameList* list) {
     if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u) {
         // The first 3D scene (the title's, or a test's galaxy) is where the game first shows a menu: one the boot's
@@ -3160,6 +3163,9 @@ uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc*, const NebulaLay
     return 0u;
 }
 void svc_texture_hd(void*, uint32_t, const void*) {}
+uint32_t svc_texture_hd_lost(void*) {
+    return 0;
+}
 void svc_submit_frame(void*, NebulaFrameList* list) {
     if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u) {
         gSceneBegins.fetch_add(1, std::memory_order_relaxed);
@@ -7161,6 +7167,7 @@ int main(int argc, char** argv) {
     galaxy::mods::set_screen_pause([] { gPauseRequest.store(true, std::memory_order_release); });
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;
     services.texture_hd = svc_texture_hd;
+    services.texture_hd_lost = svc_texture_hd_lost;
     services.model_register = svc_model_register;
     services.model_free = svc_model_free;
     services.mesh_register = svc_mesh_register;

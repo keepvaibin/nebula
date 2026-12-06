@@ -404,8 +404,11 @@ void TextureStore::restart(gpu::Device* device) {
             queued_->list.push_back(std::move(op));
         }
     }
-    for (const auto& [id, record] : built_ins_) {
-        queue_built_in(id, nebula_texture_record(record.data()));
+    // The game's larger paintings are not kept (a copy was 5.3 MB an icon sheet for as long as the game ran, P-343): the
+    // images are drawn as they are, and the game, seeing built_ins_lost change, hands the paintings again.
+    if (!built_ins_.empty()) {
+        built_ins_.clear();
+        built_ins_lost_.fetch_add(1u, std::memory_order_release);
     }
 }
 
@@ -733,28 +736,24 @@ void TextureStore::set_built_in(std::uint32_t id, const void* record_bytes) {
         return;
     }
     gate_->use([&] {
-        // The store's own copy, as the game's API says (texture_hd): the game paints its next sheet in the same memory at
-        // once, and a device restart stages every painting again from what is kept here (P-216).
-        std::vector<std::uint8_t> copy;
+        // Staged here, from the game's memory, as the game's API says (texture_hd): the game paints its next sheet in the
+        // same memory at once (P-216). No copy is kept: a device restart drops the painting (restart).
+        const NebulaTexture* record = nullptr;
         if (record_bytes != nullptr) {
-            const NebulaTexture* const record = nebula_texture_record(record_bytes);
+            record = nebula_texture_record(record_bytes);
             if (record == nullptr || record->layout != NEBULA_TEXTURE_RGBA8 || record->levels == 0u ||
                 record->levels > NEBULA_TEXTURE_MAX_LEVELS ||
                 NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(record->width, record->height, record->levels, record->layout) >
                     record->size) {
                 return;
             }
-            const auto* const first = reinterpret_cast<const std::uint8_t*>(record);
-            copy.assign(first, first + NEBULA_TEXTURE_HEADER +
-                                   nebula_texture_level_bytes(record->width, record->height, record->levels, record->layout));
-            reinterpret_cast<NebulaTexture*>(copy.data())->size = static_cast<std::uint32_t>(copy.size());
         }
-        queue_built_in(id, copy.empty() ? nullptr : nebula_texture_record(copy.data()));
+        queue_built_in(id, record);
         const std::lock_guard guard(lock_);
-        if (copy.empty()) {
+        if (record == nullptr) {
             built_ins_.erase(id);
         } else {
-            built_ins_[id] = std::move(copy);
+            built_ins_.insert(id);
         }
     });
 }
