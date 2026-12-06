@@ -84,6 +84,22 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"lamps-seen-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reference Mean A", ImageFormat::Rgba32f, RtSize::Reference, false},
     {"Nebula RT Reference Mean B", ImageFormat::Rgba32f, RtSize::Reference, false},
+    {"Nebula RT Paths V", ImageFormat::Rgba32f, RtSize::Reference, true},
+    {"paths-v-before", ImageFormat::Rgba32f, RtSize::Reference, false},
+    {"Nebula RT Paths D", ImageFormat::Rgba32f, RtSize::Reference, true},
+    {"paths-d-before", ImageFormat::Rgba32f, RtSize::Reference, false},
+    {"Nebula RT Paths I", ImageFormat::Rgba32f, RtSize::Reference, true},
+    {"paths-i-before", ImageFormat::Rgba32f, RtSize::Reference, false},
+    {"Nebula RT Paths R", ImageFormat::Rgba32f, RtSize::Reference, true},
+    {"paths-r-before", ImageFormat::Rgba32f, RtSize::Reference, false},
+    {"Nebula RT Paths T", ImageFormat::Rgba32f, RtSize::Reference, true},
+    {"paths-t-before", ImageFormat::Rgba32f, RtSize::Reference, false},
+    {"Nebula RT Guide Diffuse", ImageFormat::Rgba8, RtSize::Guides, false},
+    {"Nebula RT Guide Specular", ImageFormat::Rgba8, RtSize::Guides, false},
+    {"Nebula RT Guide Normal Roughness", ImageFormat::Rgba16f, RtSize::Guides, false},
+    {"Nebula RT Guide Hit", ImageFormat::R16f, RtSize::Guides, false},
+    {"Nebula RT Guide Diffuse Hit", ImageFormat::R16f, RtSize::Guides, false},
+    {"Nebula RT Guide Specular Motion", ImageFormat::Rg16f, RtSize::Guides, false},
     {"Nebula RT Clear Item Map", ImageFormat::Rg32ui, RtSize::Full, false},
     {"Nebula RT Clear Guide", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Normal", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -146,6 +162,16 @@ constexpr bool in_reference(const RtNode& node) noexcept {
            (!node.clear && (node.shader == RtShader::PrimaryVis || node.shader == RtShader::Surface || node.shader == RtShader::Sun));
 }
 
+// A node of the path-traced reference's plan: its own, the surfaces before them and the real-time composite after (the
+// specular picture, the lit apply: the means stand in for every filter's image); the clear layer's sun and colour,
+// and the radiance cache its colour's mirror ray ends in (rt_plan takes the clear layer's only with water or glass).
+constexpr bool in_paths(const RtNode& node) noexcept {
+    return node.paths || (!node.reference && (node.shader == RtShader::PrimaryVis || node.shader == RtShader::Surface)) ||
+           (node.clear && (node.shader == RtShader::Sun || node.shader == RtShader::Clear)) || node.shader == RtShader::SharcClear ||
+           node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve || node.shader == RtShader::ReflectOut ||
+           (node.shader == RtShader::Apply && !node.reference && node.reads[5] == RtRes::LightsOut);
+}
+
 // A node the game's lamps need (rt_lights.hlsl, its filters, the apply that adds their light): planned on a frame with
 // emitters alone; the plain apply on a frame without.
 constexpr bool for_lamps(const RtNode& node) noexcept {
@@ -175,6 +201,34 @@ struct SkinConstants {
 
 const RtResInfo& rt_res_info(RtRes res) noexcept { return kInfo[static_cast<std::size_t>(res)]; }
 
+bool RtWalk::reactive(const RtReactiveInput& in) {
+    if (!rt::rt_active() || !backend_.started() || in.frame_index != reactive_frame_ || in.commands == nullptr ||
+        in.mask.texture == nullptr || !in.allocate) {
+        return false;
+    }
+    reactive_frame_ = ~std::uint64_t{0};
+    const RtUpload pass = in.allocate(256u, 256u);
+    if (pass.cpu == nullptr) {
+        return false;
+    }
+    RtPassConstants pc{};
+    pc.pass[3] = reactive_bits_;
+    std::memcpy(pass.cpu, &pc, sizeof(pc));
+    rt::PassBinds binds = reactive_binds_;
+    binds.pass_constants = {pass.gpu, 256u};
+    binds.write_texture = in.mask;
+    backend_.begin(in.commands, in.frame_slot, in.descriptors);
+    const bool done = backend_.dispatch(RtShader::Reactive, binds, ceil_div(reactive_size_[0], 8u), ceil_div(reactive_size_[1], 8u));
+    backend_.end();
+    if (done && !reactive_told_) {
+        reactive_told_ = true;
+        std::fprintf(stderr, "[rt] frame %llu: the reactive mask takes the traced light's changes (lamps %u, reflections %u, falling water %u)\n",
+                     static_cast<unsigned long long>(in.frame_index), (reactive_bits_ & 4u) != 0u ? 1u : 0u, reactive_bits_ & 1u,
+                     (reactive_bits_ & 2u) != 0u ? 1u : 0u);
+    }
+    return done;
+}
+
 RtPlan rt_plan(const RtPlanInput& in) noexcept {
     RtPlan plan;
     if (!rt::rt_active()) {
@@ -191,18 +245,32 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     if (plan.why != nullptr) {
         return plan;
     }
+    if (in.paths) {
+        plan.paths = true;
+        plan.clear = in.clear;
+        for (std::size_t i = 0; i < kRtNodeCount; ++i) {
+            if (in_paths(kRtNodes[i]) && (!kRtNodes[i].clear || plan.clear)) {
+                plan.nodes[plan.count++] = static_cast<std::uint8_t>(i);
+            }
+        }
+        return plan;
+    }
     plan.reference = in.reference;
     plan.lamps = in.lamps && !in.reference;
     plan.indirect = in.indirect && !in.reference;
     plan.reflect = in.reflect && plan.indirect;
     plan.clear = in.clear && plan.indirect;
     plan.volume = in.volume && plan.indirect;
+    plan.guides = in.guides && !in.reference;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
         if (!in.reference && (plan.lamps ? without_lamps(kRtNodes[i]) : for_lamps(kRtNodes[i]))) {
             continue;
         }
         if ((kRtNodes[i].indirect && !plan.indirect) || (kRtNodes[i].reflect && !plan.reflect) || (kRtNodes[i].clear && !plan.clear) ||
             (kRtNodes[i].volume && !plan.volume)) {
+            continue;
+        }
+        if (kRtNodes[i].paths || (kRtNodes[i].guides && !plan.guides)) {
             continue;
         }
         if (in.reference ? in_reference(kRtNodes[i]) : !kRtNodes[i].reference) {
@@ -317,15 +385,15 @@ void RtWalk::free_images(std::uint64_t frame_index) noexcept {
 }
 
 // Every image the graph names, at this size (all of them or none). The noise is made with the rest and filled once.
-bool RtWalk::ensure_images(unsigned width, unsigned height, bool reference) {
-    if (width == images_width_ && height == images_height_ && reference == images_reference_) {
+bool RtWalk::ensure_images(unsigned width, unsigned height, bool reference, bool guides) {
+    if (width == images_width_ && height == images_height_ && reference == images_reference_ && guides == images_guides_) {
         return true;
     }
     free_images(last_frame_);
     bool all = true;
     for (std::size_t r = 1; r < kRtResCount && all; ++r) {
         const RtResInfo& info = kInfo[r];
-        if (is_before(static_cast<RtRes>(r)) || (info.size == RtSize::Reference && !reference)) {
+        if (is_before(static_cast<RtRes>(r)) || (info.size == RtSize::Reference && !reference) || (info.size == RtSize::Guides && !guides)) {
             continue;
         }
         const bool froxel = info.size == RtSize::Froxel;
@@ -360,6 +428,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, bool reference) {
     images_width_ = width;
     images_height_ = height;
     images_reference_ = reference;
+    images_guides_ = guides;
     return true;
 }
 
@@ -620,6 +689,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.depth = in.depth.texture != nullptr;
     plan_in.rows = rows;
     plan_in.reference = in.reference;
+    plan_in.paths = in.paths;
+    plan_in.guides = in.guides;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty();
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
@@ -631,7 +702,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         finish();
         return report;
     }
-    if (!ensure_images(in.width, in.height, plan.reference)) {
+    if (!ensure_images(in.width, in.height, plan.reference || plan.paths, plan.guides)) {
         image_failures_ += 1u;
         tell("the device has no memory for the tracer's images");
         finish();
@@ -670,7 +741,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // the world light grid after the tiles' entries in t4, at `shade_at` (g_pass.w).
     const RtEmitterList* const lamps = in.emitters != nullptr && !in.emitters->emitters().empty() ? in.emitters : nullptr;
     std::uint32_t drops_at = 0u, tiles_at = 0u, remap_at = 0u, entries_at = 0u, shade_at = 0u;
-    const bool shades = plan.indirect;
+    const bool shades = plan.indirect || plan.paths;
     const std::size_t lamp_tile_bytes = lamps != nullptr ? lamps->tiles().size_bytes() + lamps->entries().size_bytes() : 0u;
     const std::size_t shade_from = (lamp_tile_bytes + 255u) & ~std::size_t{255u};
     const std::size_t grid_bytes = shades && lamps != nullptr ? lamps->grid_words().size_bytes() : 0u;
@@ -834,6 +905,15 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
     std::array<std::uint8_t, kRtResCount> written{};
     const bool indirect_history = history && indirect_before_;
+    // The path tracer's means go on where the frame before ran it from the same view (the eye's move from the frame
+    // before none, to a part in ten thousand): else they start again.
+    bool view_held = true;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            view_held = view_held && std::fabs(in.eye_from_before[r][c] - (r == c ? 1.0f : 0.0f)) <= 1e-4f;
+        }
+    }
+    const bool paths_history = history && paths_before_ && view_held;
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
@@ -853,7 +933,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // The cache's passes, the gather, the reflections and the clear layer's light shade hits: they need the shading
         // frame in t4.
         if (node.shader == RtShader::SharcUpdate || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect ||
-            node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.volume) {
+            node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.volume || node.shader == RtShader::Reference ||
+            node.shader == RtShader::TransmitReference) {
             ready = ready && shading_frame;
         }
         rt::PassBinds binds = common;
@@ -886,16 +967,30 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             const bool lights_spec = written[static_cast<std::size_t>(RtRes::LightsSpec)] != 0u;
             const bool mirror_ran = written[static_cast<std::size_t>(RtRes::Mirror)] != 0u;
             const bool scatter_ran = written[static_cast<std::size_t>(RtRes::Scatter)] != 0u;
+            const bool near_ran = written[static_cast<std::size_t>(RtRes::NearAverage)] != 0u;
             // The apply: bit 4 the air's scatter is bound (t18, rt_scatter.hlsl).
             pc.pass[3] = node.shader == RtShader::NearTime                    ? (history ? 1u : 0u)
-                         : node.shader == RtShader::Apply && !node.reference ? 1u | (node.reads[5] == RtRes::LightsOut ? 2u : 0u) |
+                         : node.shader == RtShader::Apply && !node.reference ? (near_ran ? 1u : 0u) | (node.reads[5] == RtRes::LightsOut ? 2u : 0u) |
                                                                                    (indirect_ran ? 4u : 0u) | (mirror_ran ? 8u : 0u) |
                                                                                    (scatter_ran ? 16u : 0u)
                          : node.shader == RtShader::SharcUpdate || node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
                                  node.volume
                              ? shade_at
                              : 0u;
-            if (node.shader == RtShader::NearRays) {
+            if (node.shader == RtShader::Reference) {
+                // g_pass.z bit 0 the means start again (no history, or the view moved), bit 2 the dome's counts; w the shading
+                // frame; the paths a pixel this frame and the most the means keep.
+                pc.pass[2] = (paths_history ? 0u : 1u) | 4u;
+                pc.pass[3] = shade_at;
+                pc.value[0][0] = static_cast<float>(kRtPathsEach);
+                pc.value[0][1] = static_cast<float>(kRtPathsMost);
+            } else if (node.shader == RtShader::TransmitReference) {
+                // The same restart, the shading frame, the paths a pixel and the most kept (rt_transmit.hlsl's reference).
+                pc.pass[2] = paths_history ? 0u : 1u;
+                pc.pass[3] = shade_at;
+                pc.value[0][0] = static_cast<float>(kRtPathsEach);
+                pc.value[0][1] = static_cast<float>(kRtPathsMost);
+            } else if (node.shader == RtShader::NearRays) {
                 // g_pass.z 1: the shading frame is there (t4 at g_pass.w): the near rays' hits are shaded, else V_near alone.
                 pc.pass[2] = shading_frame ? 1u : 0u;
                 pc.pass[3] = shading_frame ? shade_at : 0u;
@@ -934,9 +1029,19 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = history && reflect_before_ ? 1u : 0u;  // the walk before's average and frames are its own
             } else if (node.shader == RtShader::ReflectSpace) {
                 pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
+            } else if (node.shader == RtShader::RrGuides) {
+                // g_pass.w bit 0 R raw holds this frame's reflection rays, 1 the shading normals are bound, 2 I raw the
+                // bounce rays'; the values' rows the world's turn from the eye's.
+                pc.pass[3] = (written[static_cast<std::size_t>(RtRes::ReflectRaw)] != 0u ? 1u : 0u) | 2u |
+                             (written[static_cast<std::size_t>(RtRes::IndirectRaw)] != 0u ? 4u : 0u);
+                for (int row = 0; row < 3; ++row) {
+                    for (int col = 0; col < 3; ++col) {
+                        pc.value[row][col] = in.world_from_eye[row][col];
+                    }
+                }
             } else if (node.shader == RtShader::ReflectOut) {
-                // g_pass.w bit 1 the lamps' highlights, 2 I, 3 R.
-                pc.pass[3] = (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
+                // g_pass.w bit 0 R is the path tracer's mean, 1 the lamps' highlights, 2 I, 3 R.
+                pc.pass[3] = (plan.paths ? 1u : 0u) | (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
                              (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u);
             }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
@@ -1081,6 +1186,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     if (report.factor && written[static_cast<std::size_t>(RtRes::Added)] != 0u) {
         report.added_texture = backend_.image_to_sample(image(RtRes::Added));
     }
+    if (written[static_cast<std::size_t>(RtRes::RrDiffuse)] != 0u) {
+        const RtRes guides[4] = {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit};
+        report.guides = true;
+        for (int g = 0; g < 4; ++g) {
+            report.guide_textures[g] = backend_.image_to_sample(image(guides[g]));
+            report.guides = report.guides && report.guide_textures[g] != nullptr;
+        }
+    }
     if (report.factor && written[static_cast<std::size_t>(RtRes::Clear)] != 0u) {
         report.clear_texture = backend_.image_to_sample(image(RtRes::Clear));
     }
@@ -1091,6 +1204,32 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     reflect_before_ = written[static_cast<std::size_t>(RtRes::ReflectAverage)] != 0u;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
     volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;
+    paths_before_ = written[static_cast<std::size_t>(RtRes::PathV)] != 0u;
+    // The reactive pass's reads, for the scene's end (reactive()): what changed this frame, where it ran.
+    reactive_frame_ = ~std::uint64_t{0};
+    reactive_binds_ = rt::PassBinds{};
+    reactive_bits_ = 0u;
+    if (report.recorded != 0u && !plan.reference && !plan.paths) {
+        reactive_binds_.constants = common.constants;
+        reactive_binds_.buffers[0] = common.buffers[0];
+        if (written[static_cast<std::size_t>(RtRes::Moments)] != 0u) {
+            reactive_binds_.reads[0] = image(RtRes::Moments);
+            reactive_bits_ |= 4u;
+        }
+        if (written[static_cast<std::size_t>(RtRes::ReflectMoved)] != 0u) {
+            reactive_binds_.reads[1] = image(RtRes::ReflectMoved);
+            reactive_bits_ |= 1u;
+        }
+        if (written[static_cast<std::size_t>(RtRes::ItemMap2)] != 0u && clear_items.texture != nullptr) {
+            reactive_binds_.textures[1] = clear_items;
+            reactive_bits_ |= 2u;
+        }
+        if (reactive_bits_ != 0u) {
+            reactive_frame_ = in.frame_index;
+            reactive_size_[0] = in.width;
+            reactive_size_[1] = in.height;
+        }
+    }
     last_frame_ = in.frame_index;
     if (report.recorded == 0u) {
         tell("no pass could be recorded (this build holds no tracer shaders, or the driver refused them)");

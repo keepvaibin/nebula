@@ -1265,7 +1265,13 @@ bool RendererVk::ensure_motion_targets() {
     const VkImageUsageFlags usage =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     gpu::TextureRef motion = context.create_texture(width, height, 1u, VK_FORMAT_R16G16_SFLOAT, usage, true, "motion vectors");
-    gpu::TextureRef reactive = context.create_texture(width, height, 1u, VK_FORMAT_R8_UNORM, usage, true, "reactive mask");
+    // A device that traces writes the mask from the tracer's reactive pass too (rt_reactive_begin): a storage image where
+    // the format allows it.
+    VkFormatProperties r8{};
+    vkGetPhysicalDeviceFormatProperties(context.physical_device(), VK_FORMAT_R8_UNORM, &r8);
+    reactive_storable_ = context.rt_caps().enabled && (r8.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0u;
+    gpu::TextureRef reactive = context.create_texture(width, height, 1u, VK_FORMAT_R8_UNORM,
+                                                      usage | (reactive_storable_ ? VK_IMAGE_USAGE_STORAGE_BIT : 0u), true, "reactive mask");
     if (!motion || !reactive) {
         std::cerr << "[Renderer] motion targets " << width << 'x' << height << " allocation failed\n";
         return false;
@@ -1948,6 +1954,19 @@ RendererVk::RtCommands RendererVk::rt_commands_begin() {
     rt_textures_.set = bindless_images_;
     rt_textures_.layout = bindless_images_ != VK_NULL_HANDLE ? draw_layout_.sets[1] : VK_NULL_HANDLE;
     return {commands_, &rt_textures_};
+}
+
+bool RendererVk::rt_reactive_begin(rt::TextureView& reactive) {
+    if (!reactive_scene_ || !motion_.reactive || !reactive_storable_) {
+        return false;
+    }
+    image_barrier(commands_, motion_.reactive->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
+    reactive = {motion_.reactive->view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_GENERAL)};
+    return true;
+}
+
+void RendererVk::rt_reactive_end() {
+    image_barrier(commands_, motion_.reactive->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ComputeWrite, gpu::Use::ColorWrite);
 }
 
 void RendererVk::rt_commands_end() {

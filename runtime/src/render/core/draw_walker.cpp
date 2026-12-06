@@ -2257,6 +2257,7 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
 
 void RenderCore::walk_scene_end() {
     rt_clear_over();  // a clear layer whose draws the walk never reached (all culled): over the scene as it ends
+    rt_reactive();    // the blended draws wrote their alpha into the reactive mask: the traced light's changes join it
     pipelines_.scene_drawn();
     scene_phase_ = false;
     temporal_scene_ = false;

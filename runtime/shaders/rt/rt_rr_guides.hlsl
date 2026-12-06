@@ -12,7 +12,7 @@
 //     packed mode);
 //   the reflection ray's length (R raw's a; 0 where nothing reflects or the reflections pass did not run: g_pass.w
 //     bit 0 says it ran; 65504 where it met nothing and where no surface is, the guide's sky value);
-//   the bounce ray's length (I raw's g, rt_indirect.hlsl, where g_pass.w bit 2 says it ran and is bound at t14;
+//   the bounce ray's length (I raw's g at half size, rt_indirect.hlsl, where g_pass.w bit 2 says it ran and is bound at t14;
 //     65504 where none and at the sky): DLSS-RR's diffuse hit distance;
 //   the reflection's motion (rg: where the reflected point, seen at the surface's distance plus the reflection ray's
 //     length along the eye's ray, stood in the picture before, less where it stands: the mirror's own image moves as
@@ -92,7 +92,9 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
     // A miss is kNoOccluder in R raw (rt_reflect.hlsl), FP16_MAX: the guide's own sky value (DLSS-RR 3.4.9).
     g_hit[id.xy] = min(hit, kNoOccluder);
-    g_diffuse_hit[id.xy] = (g_pass.w & 4u) != 0u ? min(max(g_indirect_raw.Load(here).g, 0.0f), kNoOccluder) : kNoOccluder;
+    // I raw is at half size (rt_indirect.hlsl): the pixel's own half-size pixel.
+    g_diffuse_hit[id.xy] =
+        (g_pass.w & 4u) != 0u ? min(max(g_indirect_raw.Load(int3(id.xy / 2u, 0)).g, 0.0f), kNoOccluder) : kNoOccluder;
     // The reflected point's motion: the virtual image of what the mirror shows stands along the eye's ray at the
     // surface's distance plus the ray's length; where it stood the frame before (the camera's move, g_before), less
     // where it stands. None where nothing reflects or the reflection met nothing.

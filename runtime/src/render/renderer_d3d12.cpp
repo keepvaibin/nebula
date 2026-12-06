@@ -4818,6 +4818,10 @@ bool RendererD3D12::ensure_motion_target() {
     }
     rd.Format = kReactiveMaskFormat;
     cv.Format = kReactiveMaskFormat;
+    // A device that traces writes the mask from the tracer's reactive pass too (rt_reactive_begin).
+    if (rt_capable(rt_caps())) {
+        rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    }
     if (FAILED(create_texture(device_.Get(), &hp, D3D12_HEAP_FLAG_NONE, &rd, gpu::Use::ColorWrite,
             &cv, IID_PPV_ARGS(&reactive_target_)))) {
         motion_target_.Reset();
@@ -6149,6 +6153,24 @@ void RendererD3D12::end_layer_2d() {
 // Ray tracing's hooks (core/rt_walk.h): the frame's commands and descriptors for the tracer's passes, and the scene's depth as
 // a pass reads it. The tracer's passes leave their own pipeline bound: the next draw binds the scene's again.
 RendererD3D12::RtCommands RendererD3D12::rt_commands_begin() { return {command_list_.Get(), &srv_ring_}; }
+
+bool RendererD3D12::rt_reactive_begin(rt::TextureView& reactive) {
+    if (!reactive_scene_ || !reactive_target_ ||
+        (reactive_target_->GetDesc().Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == D3D12_RESOURCE_FLAG_NONE) {
+        return false;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(reactive_target_.Get(), gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
+    uses.issue();
+    reactive = {reactive_target_.Get(), static_cast<std::uint32_t>(kReactiveMaskFormat)};
+    return true;
+}
+
+void RendererD3D12::rt_reactive_end() {
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(reactive_target_.Get(), gpu::Use::ComputeWrite, gpu::Use::ColorWrite);
+    uses.issue();
+}
 
 void RendererD3D12::rt_commands_end() {
     command_list_->SetGraphicsRootSignature(root_signature_.Get());

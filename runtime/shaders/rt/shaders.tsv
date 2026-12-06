@@ -13,7 +13,6 @@ sun_blur	rt_sun_blur.hlsl	main	table
 reactive	rt_reactive.hlsl	main	table
 reference	rt_reference.hlsl	main	table
 reference_out	rt_reference_out.hlsl	main	table
-signal	rt_signal.hlsl	main	table
 indirect	rt_indirect.hlsl	main	table
 indirect_up	rt_indirect_up.hlsl	main	table
 reflect	rt_reflect.hlsl	main	table

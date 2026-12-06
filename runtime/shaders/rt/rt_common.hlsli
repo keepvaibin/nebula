@@ -226,7 +226,7 @@ float4 rt_rgba8(uint w) {
     return float4(float(w & 255u), float(w >> 8u & 255u), float(w >> 16u & 255u), float(w >> 24u)) / 255.0f;
 }
 
-// A swap table (a byte a channel: which channel it takes).
+// A channel order (a byte a channel: which channel it takes).
 float4 rt_swapped(float4 v, uint table) {
     return float4(v[table & 3u], v[table >> 8u & 3u], v[table >> 16u & 3u], v[table >> 24u & 3u]);
 }
@@ -351,7 +351,7 @@ float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint li
         const uint lo = regs[r * 2u], hi = regs[r * 2u + 1u];
         reg[r + 1u] = float4(float(int(lo << 16u) >> 16), float(int(lo) >> 16), float(int(hi << 16u) >> 16), float(int(hi) >> 16)) / 255.0f;
     }
-    const float4 konst[4] = {rt_rgba8(h2.w), rt_rgba8(h3.x), rt_rgba8(h3.y), rt_rgba8(h3.z)};
+    const float4 fixed_colours[4] = {rt_rgba8(h2.w), rt_rgba8(h3.x), rt_rgba8(h3.y), rt_rgba8(h3.z)};
     float4 material[2] = {rt_rgba8(h3.w), rt_rgba8(h4.x)};
     float4 ambient[2] = {rt_rgba8(h4.y), rt_rgba8(h4.z)};
     const uint bits = h4.w;
@@ -373,11 +373,11 @@ float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint li
         if (kc < 8u) {
             k = kRtFraction[kc].xxx;
         } else if (kc >= 0x0Cu && kc <= 0x0Fu) {
-            k = konst[kc - 0x0Cu].rgb;
+            k = fixed_colours[kc - 0x0Cu].rgb;
         } else if (kc >= 0x10u && kc <= 0x1Fu) {
-            k = konst[(kc - 0x10u) % 4u][(kc - 0x10u) / 4u].xxx;
+            k = fixed_colours[(kc - 0x10u) % 4u][(kc - 0x10u) / 4u].xxx;
         }
-        const float k_alpha = ka < 8u ? kRtFraction[ka] : (ka >= 0x10u && ka <= 0x1Fu) ? konst[(ka - 0x10u) % 4u][(ka - 0x10u) / 4u] : 0.0f;
+        const float k_alpha = ka < 8u ? kRtFraction[ka] : (ka >= 0x10u && ka <= 0x1Fu) ? fixed_colours[(ka - 0x10u) % 4u][(ka - 0x10u) / 4u] : 0.0f;
         // Colour.
         const float3 a = rt_program_input(s.y & 255u, true, reg, t, ras, k), b = rt_program_input(s.y >> 8u & 255u, true, reg, t, ras, k),
                      c = rt_program_input(s.y >> 16u & 255u, true, reg, t, ras, k), d = rt_program_input(s.y >> 24u, false, reg, t, ras, k);

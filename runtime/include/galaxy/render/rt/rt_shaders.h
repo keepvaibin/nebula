@@ -19,13 +19,13 @@ namespace galaxy::render {
 enum class RtShader : unsigned {
     Probe, Skin, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
     SunBlur, Reactive,
-    Reference, ReferenceOut, Signal, Indirect, IndirectUp, Reflect, ReflectTime,
+    Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, Omm, NearRays, NearTime,
     SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, Count
 };
 
-// The reference path tracer's passes (rt_bounce.cpp: dispatched only where rt_fb_reference(), the Reference preset or
-// the reference picture): a developer's ground truth, not play. The back ends make their pipelines at their first
+// The reference path tracer's passes (core/rt_walk.cpp: dispatched only under --diagnostics rt-paths): a developer's
+// ground truth, not play. The back ends make their pipelines at their first
 // dispatch, not at the start, so the player's start never waits on the driver's compile of the largest modules.
 [[nodiscard]] constexpr bool rt_shader_made_on_first_use(RtShader shader) noexcept {
     return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference;

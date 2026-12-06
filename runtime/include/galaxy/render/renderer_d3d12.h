@@ -453,6 +453,10 @@ public:
     };
     [[nodiscard]] RtCommands rt_commands_begin();
     void rt_commands_end();
+    // The reactive mask as the tracer writes it, at the scene's end (RenderCore::rt_reactive): false without one this
+    // scene (no temporal upscaler) or where it was made without unordered access. Until rt_reactive_end.
+    [[nodiscard]] bool rt_reactive_begin(rt::TextureView& reactive);
+    void rt_reactive_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
     // The colour of the target `key` drew (the tracer's sky picture) as a pass reads it, until rt_target_read_end. False

@@ -25,6 +25,12 @@
 //   Sun pass kRtReferenceSamples times, each with the next sample of its sequence, added into a running mean with no
 //   filter (rt_accumulate.hlsl), and Apply from that mean: the same model at 1024 samples a pixel, the truth the
 //   real-time filter is measured against (tools/rt_verify).
+//   or, for the path-traced reference (--diagnostics rt-paths, RtFrameInput::paths), PrimaryVis and Surface, then the
+//   path tracer once a frame, kRtPathsEach paths a pixel added into running means of V, D, I and R kept over the frames
+//   while the view holds (rt_reference.hlsl; up to kRtPathsMost paths), those means as the images the filters leave
+//   (rt_reference_out.hlsl), and the real-time composite over them (ReflectOut, the lit Apply); with water or glass in
+//   the frame, the clear layer with T the path tracer's too (rt_transmit_ref.hlsl), its mirror ray ending in the
+//   radiance cache kept up as in real time.
 // The bindings of each node are the shaders' own registers, by position (rt_bindings.hlsli: t9 up read, u0 up written),
 // as the ray-tracing branch's walk bound the same shaders (51ccb7646 rt_walk.cpp rt_pass_surface, rt_pass_sun,
 // rt_sun_filter). The radiance cache's buffers (SHaRC, spec 2.2) are made at the start; its passes join the graph with
@@ -81,6 +87,14 @@ enum class RtRes : std::uint8_t {
     Added,                                             // what the renderer adds to the scene's colour: the traced colour
     LampsSeen, LampsSeenBefore,                        // the lamps' light D in light units, for the next frame's hits
     MeanA, MeanB,                                      // the reference's running mean, by turns (rgb the mean, a samples)
+    // The path-traced reference's running means (rt_reference.hlsl), this frame's and the frame before's: V (a its
+    // paths), D (a the facing), I (a 1 on a surface), R (a 1 where the pixel mirrors).
+    PathV, PathVBefore, PathD, PathDBefore, PathI, PathIBefore, PathR, PathRBefore,
+    PathT, PathTBefore,  // the clear layer's T, the path tracer's (rt_transmit_ref.hlsl): rgb the mean, a its paths
+    // The guides of an outside denoiser that takes the composited picture (DLSS Ray Reconstruction: rt_rr_guides.hlsl),
+    // made only while one asks (RtFrameInput::guides): the diffuse and specular albedos, the world normal and
+    // roughness, the reflection ray's length, the bounce ray's length, the reflection's motion.
+    RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit, RrSpecularMotion,
     // The clear layer (water, glass, ice: the nearest such blended surface in front of the opaque depth): its visibility
     // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it, T
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
@@ -126,6 +140,8 @@ struct RtNode {
     bool reflect = false;    // a node of the reflections (planned where their part and the sky and bounce light's are on)
     bool clear = false;      // a node of the clear layer: t6 is its visibility buffer, g_pass.x 1 (planned with RtPlan::clear)
     bool volume = false;     // a node of the light in the air (planned with RtPlan::volume)
+    bool paths = false;      // a node of the path-traced reference's frame alone (RtPlan::paths)
+    bool guides = false;     // a node of an outside denoiser's guides (RtPlan::guides)
 };
 
 // The frame graph in its order. A resource read must be written by an earlier node, be a `Before`, or be the blue noise
@@ -197,12 +213,25 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::ReflectSpace, "reflect-space-2",
      {RtRes::ReflectBlur, RtRes::None, RtRes::Guide, RtRes::Material, RtRes::Normals, RtRes::ReflectFrames}, {RtRes::Reflect},
      RtCache::None, RtGrid::Pixels, 2u, 1u, false, false, true},
+    // The path-traced reference (RtPlan::paths): the path tracer adds this frame's paths to the frame before's means
+    // (none where the view moved or the frame before was not the reference's); its means as the filters' images. The
+    // real-time ReflectOut and lit Apply follow.
+    {RtShader::Reference, "paths",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::PathVBefore, RtRes::PathDBefore, RtRes::PathIBefore, RtRes::PathRBefore},
+     {RtRes::PathV, RtRes::PathD, RtRes::PathI, RtRes::PathR}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, true},
+    {RtShader::ReferenceOut, "paths-out", {RtRes::PathV, RtRes::PathD, RtRes::PathI, RtRes::PathR, RtRes::Guide},
+     {RtRes::SunOut, RtRes::LightsOut, RtRes::Indirect, RtRes::Reflect}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, true},
     // The opaque layer's specular picture, every frame: R where it was traced (t9), else I's (or the open sky's) over
     // the specular albedo with the lamps' highlights; the sun's highlight; the diffuse share in alpha. R, the lamps'
     // highlights and I where they ran (rt_optional_read).
     {RtShader::ReflectOut, "reflect-out",
      {RtRes::Reflect, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LightsSpec, RtRes::SunOut, RtRes::Indirect},
      {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
+    // and bounce rays' lengths where those ran this frame (rt_optional_read): rt_rr_guides.hlsl.
+    {RtShader::RrGuides, "rr-guides", {RtRes::Material, RtRes::Base, RtRes::Guide, RtRes::ReflectRaw, RtRes::Normals, RtRes::IndirectRaw},
+     {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion},
+     RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The clear layer, where its part is on and the frame holds water or glass (RtPlan::clear): its visibility buffer
     // (rt_primary_vis.hlsl's second layer), its surfaces with the waves' normals (rt_surface.hlsl's), the sun on it
     // (rt_sun.hlsl's), T refracted and absorbed through it (rt_transmit.hlsl: the shading frame and the radiance cache),
@@ -222,6 +251,10 @@ inline constexpr RtNode kRtNodes[] = {
      RtGrid::Pixels, 0u, 0u, false, false, false, true},
     {RtShader::Transmit, "transmit", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::None, RtRes::SunRaw2}, {RtRes::Transmit},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+    // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
+    // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
+    {RtShader::TransmitReference, "transmit-paths", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2},
+     {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::None, RtRes::None, RtRes::None,
       RtRes::Scatter},
@@ -253,21 +286,29 @@ inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
 // without it.
 [[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
     const bool traced = node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut;
-    return (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter)) ||
+    return (node.shader == RtShader::Apply &&
+            (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter || res == RtRes::NearAverage)) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
-           (node.shader == RtShader::ReflectOut && res == RtRes::Reflect);
+           (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
+           (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw));
 }
 // The reference picture's samples a pixel (even: the last mean is in MeanB).
 inline constexpr std::uint32_t kRtReferenceSamples = 1024u;
 static_assert(kRtReferenceSamples % 2u == 0u);
+// The path-traced reference's paths a pixel each frame, and the most its means keep: a held view reaches kRtPathsMost
+// in kRtPathsMost / kRtPathsEach frames, then stays.
+inline constexpr std::uint32_t kRtPathsEach = 16u;
+inline constexpr std::uint32_t kRtPathsMost = 4096u;
+static_assert(kRtPathsMost % kRtPathsEach == 0u);
 
 // An image the graph makes: its format, its size, and whether it is a pair (this frame's and the frame before's, by the
 // frame's parity).
 // Reference: full size, made only while the reference picture is asked for.
 // Half: (size + 1) / 2 a side (the sky and bounce light's).
 // Froxel: kRtFroxels, a volume.
-enum class RtSize : std::uint8_t { Full, Tiles, Noise, Reference, Half, Froxel };
+// Guides: full size, made only while an outside denoiser asks for its guides.
+enum class RtSize : std::uint8_t { Full, Tiles, Noise, Reference, Half, Froxel, Guides };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
@@ -282,6 +323,11 @@ struct RtResInfo {
            : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
            : res == RtRes::NearAverageBefore ? RtRes::NearAverage
            : res == RtRes::NearLightBefore   ? RtRes::NearLight
+           : res == RtRes::PathVBefore       ? RtRes::PathV
+           : res == RtRes::PathDBefore       ? RtRes::PathD
+           : res == RtRes::PathIBefore       ? RtRes::PathI
+           : res == RtRes::PathRBefore       ? RtRes::PathR
+           : res == RtRes::PathTBefore       ? RtRes::PathT
            : res == RtRes::ReservoirsBefore    ? RtRes::Reservoirs
            : res == RtRes::LightsAverageBefore ? RtRes::LightsAverage
            : res == RtRes::MomentsBefore       ? RtRes::Moments
@@ -401,6 +447,17 @@ inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays;
     return quality == 0u ? kRtPartsLow : quality == 1u ? kRtPartsMedium : quality >= 3u ? kRtPartsUltra : kRtPartsHigh;
 }
 
+// The reactive pass's call (RtWalk::reactive), at the scene's end: the frame's commands and the renderer's reactive
+// mask in the tracer's write use (u7: Direct3D 12 its resource and format; Vulkan a storage view, general layout).
+struct RtReactiveInput {
+    void* commands = nullptr;
+    void* descriptors = nullptr;
+    unsigned frame_slot = 0u;
+    std::uint64_t frame_index = 0u;
+    rt::TextureView mask{};
+    RtAllocate allocate;
+};
+
 // Everything one frame hands the walk.
 struct RtFrameInput {
     void* commands = nullptr;      // ID3D12GraphicsCommandList* or VkCommandBuffer, no pass open
@@ -435,6 +492,8 @@ struct RtFrameInput {
     bool cut = false;                      // the camera cut or the stage changed: no history
     bool no_history = false;               // no history whatever the camera did (--diagnostics rt-no-history)
     bool reference = false;                // the reference picture: kRtReferenceSamples of the sun, no filter
+    bool paths = false;                    // the path-traced reference (--diagnostics rt-paths): every signal traced
+    bool guides = false;                   // an outside denoiser asks for its guides (rt_denoiser.h: DLSS Ray Reconstruction)
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
@@ -479,6 +538,10 @@ struct RtFrameReport {
     void* clear_texture = nullptr;   // with `factor`: the clear layer's colour (RtRes::Clear: rgb the display's, a 1 where it
                                      // covers) in the use the draws' programs sample, which the renderer draws over the scene
                                      // where the game's first water or glass was (null: no clear layer this frame)
+    // With `guides`: an outside denoiser's guides (RtRes::RrDiffuse, RrSpecular, RrNormalRoughness, RrHit), in the use
+    // the draws' programs sample (rt_denoiser.h DenoiseGuides).
+    bool guides = false;
+    void* guide_textures[4]{};
     const char* why = nullptr;       // the frame recorded no pass: why (null: it did)
     std::array<std::uint8_t, kRtNodeCount> ran{};  // per node: 1 recorded
 };
@@ -507,6 +570,11 @@ public:
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
     // is false. The back end's commands are ended when it returns.
     RtFrameReport frame(const RtFrameInput& in);
+    // Once a frame, at the scene's end where a temporal upscaler reads the reactive mask (after the blended draws wrote
+    // their alpha into it): raises it where this frame's lamps' light or reflections moved by more than a quarter from
+    // their history, and on falling water's foam (rt_reactive.hlsl). False where this frame's walk left none of that
+    // (frame_index another frame's, or none of the three ran) or the pass was not recorded.
+    bool reactive(const RtReactiveInput& in);
 
     [[nodiscard]] rt::Backend& backend() noexcept { return backend_; }
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
@@ -616,7 +684,7 @@ public:
     static constexpr std::uint32_t kGiveUpAfter = 30u;
 
 private:
-    bool ensure_images(unsigned width, unsigned height, bool reference);
+    bool ensure_images(unsigned width, unsigned height, bool reference, bool guides);
     bool ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_index);
     bool ensure_skin_buffer(std::uint64_t bytes, std::uint64_t frame_index);
     // The skinned draws posed into the skin buffer and named to the geometry as moving meshes; false when none could be.
@@ -637,6 +705,7 @@ private:
     std::array<std::uint32_t, kRtResCount> images_[2];
     unsigned images_width_ = 0u, images_height_ = 0u;
     bool images_reference_ = false;
+    bool images_guides_ = false;
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights passes: their histories are its
@@ -644,6 +713,14 @@ private:
     bool reflect_before_ = false;     // the frame before ran the reflections: their average and its frames are its
     bool indirect_before_ = false;  // the frame before ran the sky and bounce light: its reservoirs, filters and I are its
     bool volume_before_ = false;    // the frame before ran the light volume: its volumes are its history
+    bool paths_before_ = false;     // the frame before ran the path tracer: its means are its history
+    // What the reactive pass reads, from the walk of frame reactive_frame_ (none: ~0): the frame's constants and item
+    // table, the lamps' moments (t9), the reflections' change (t10), the clear layer's items (t6); g_pass.w its bits.
+    rt::PassBinds reactive_binds_{};
+    std::uint64_t reactive_frame_ = ~std::uint64_t{0};
+    std::uint32_t reactive_bits_ = 0u;
+    unsigned reactive_size_[2]{};
+    bool reactive_told_ = false;  // the log has said once what the reactive pass takes
     bool sharc_clear_ = true;       // the radiance cache is cleared before its next update (new, or a new stage or anchor)
     std::uint32_t sharc_key_ = 0u;
     bool noise_filled_ = false;
@@ -664,6 +741,8 @@ struct RtPlanInput {
     bool depth = false;
     bool rows = false;
     bool reference = false;
+    bool paths = false;  // the path-traced reference (over `reference`)
+    bool guides = false;  // an outside denoiser's guides (the real-time graph alone)
     bool lamps = false;  // the frame has emitters: the lights passes and the apply that adds their light
     bool indirect = false;  // the sky and bounce light's part is on: the cache, the gather, its filters, I
     bool reflect = false;   // the reflections' part is on: R traced and filtered (with the sky and bounce light alone)
@@ -674,6 +753,8 @@ struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
     std::uint32_t count = 0u;
     bool reference = false;
+    bool paths = false;
+    bool guides = false;
     bool lamps = false;
     bool indirect = false;
     bool reflect = false;

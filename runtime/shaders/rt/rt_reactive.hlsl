@@ -4,8 +4,9 @@
 // frame's colour (0.9: as much as AMD's guide gives a mask), so a flickering or flashing light leaves no trail behind
 // it. Run at the scene's end, after the blended draws wrote their alpha into the mask; elsewhere it is left alone.
 // A waterfall's or foam's pixel (the second layer's item, class kClassWaterFoam or the old cook's falling water) takes
-// kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. g_pass.w bit 1: the second layer's item map
-// is bound at t6 (and the items at t1).
+// kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. g_pass.w bit 0: the reflections' change is
+// bound (t10); bit 1: the second layer's item map is bound at t6 (and the items at t1); bit 2: the lamps' moments (t9).
+// Dispatched by the walk at the scene's end (core/rt_walk.h RtWalk::reactive, RenderCore::rt_reactive).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 
@@ -25,7 +26,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= width || id.y >= height) {
         return;
     }
-    if (g_lights_moments.Load(int3(id.xy, 0)).a > 0.5f || ((g_pass.w & 1u) != 0u && g_reflect_moved.Load(int3(id.xy, 0)) > 0.5f)) {
+    const bool lamps_changed = (g_pass.w & 4u) != 0u && g_lights_moments.Load(int3(id.xy, 0)).a > 0.5f;
+    if (lamps_changed || ((g_pass.w & 1u) != 0u && g_reflect_moved.Load(int3(id.xy, 0)) > 0.5f)) {
         g_reactive[id.xy] = 0.9f;
     } else if ((g_pass.w & 2u) != 0u) {
         const uint item = g_item_map.Load(int3(id.xy, 0)).x;

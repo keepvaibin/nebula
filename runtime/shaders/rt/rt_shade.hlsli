@@ -5,7 +5,7 @@
 // through water and in a bounce, and a difference between a pass and the reference is one of sampling, never of model.
 //
 // Built on rt_common.hlsli (the frame's bindings, b0, the mesh readers, the surface images). A pass that shades hits
-// binds the shading frame in t4 (rt_bounce.cpp rt_shade_binds): sixteen float4 of the stage and the model's tunables,
+// binds the shading frame in t4 (core/rt_walk.cpp RtWalk::frame): sixteen float4 of the stage and the model's tunables,
 // then the world light grid; it calls rt_shade_begin() first. Everything is in the scene camera's eye space.
 #ifndef NEBULA_RT_SHADE_HLSLI
 #define NEBULA_RT_SHADE_HLSLI
@@ -13,7 +13,7 @@
 #include "rt_common.hlsli"
 #include "shade_core.hlsli"  // the shading model (materials/)
 
-// The shading frame (rt_bounce.cpp RtShadeFrame, field for field), at the head of t4.
+// The shading frame (core/rt_walk.h RtShadeFrame, field for field), at the head of t4.
 struct RtShadeFrame {
     float4 ambient;   // free
     float4 key;       // free
@@ -546,7 +546,7 @@ float3 rt_sky_lighting(float3 dome) {
 }
 
 // The dome's luminance into the counters (fixed point, kDomeUnit a unit, each direction held to 8: the 4096 directions
-// of rt_count_dome_directions sum inside 32 bits) for the host's running mean (11.1; rt_bounce.cpp kDomeUnit).
+// of rt_count_dome_directions sum inside 32 bits) for the host's running mean (11.1; core/rt_walk.cpp).
 static const float kDomeUnit = 65536.0f;  // a dark dome (linear 0.01) to 1/655
 void rt_count_dome(float3 dome) {
     // Rounded: a dark dome's linear values are small.

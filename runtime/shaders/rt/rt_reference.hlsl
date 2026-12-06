@@ -11,13 +11,14 @@
 //      tracing (rt_reference_paths.hlsli ref_irradiance), each gathered ray as the real-time gather's;
 //   R  what every lit pixel's specular lobe sees: the radiance along the GGX-sampled direction (a mirror's own under
 //      roughness 0.03; water's 0), the same path tracing where it lands, demodulated as the reflections pass's R raw;
-//      a 1 where the pixel has a lobe, 0 elsewhere. rt_reflect_out.hlsl composites the mean as it does a preset's R
-//      (rt_bounce.cpp rt_reference_publish), at every roughness.
-// The host starts the count again whenever anything differs (another list, the camera, a cut, the size) and keeps
-// adding, up to 4,096 samples, while the same list is walked again (--diagnostics rt-reference holds each picture
-// that is taken). rt_reference_out.hlsl turns the means into the images the programs read, after the filters.
-// Pass constants: g_pass.z bit 0 start again, bit 2 the host reads the dome's counts; g_pass.w the shading frame's first byte in t4; g_pass_value[0].x paths
-// a frame, .y the most samples kept.
+//      a 1 where the pixel has a lobe, 0 elsewhere. rt_reflect_out.hlsl composites the mean as it does a preset's R,
+//      at every roughness.
+// The walk (--diagnostics rt-paths, core/rt_walk.h kRtPathsEach) runs it once a frame: this frame's paths go into the
+// frame before's means (the pair), started again where the view moved or there is no history, up to kRtPathsMost;
+// rt_reference_out.hlsl turns the means into the images the real-time composite reads.
+// Pass constants: g_pass.z bit 0 start again, bit 2 the host reads the dome's counts; g_pass.w the shading frame's
+// first byte in t4; g_pass_value[0].x paths a pixel this frame, .y the most the means keep. g_more.y the frame (rt_seed's
+// stream: each frame's paths are new ones).
 #include "rt_shade.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
@@ -81,7 +82,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // What the pixel's lobe sees (R), as the reflections pass's R raw, for every class that takes light;
     // rt_reflect_out.hlsl composites the mean.
     const uint class_ = look & 255u;
-    const bool mirrors = class_ != kClassEmissive && class_ != kRtPainted;
+    const bool mirrors = class_ != kClassEmissive && (g_items.Load(at + 60u) & kLookShowsItself) == 0u;  // a lit painted one mirrors
     const float rough = class_ == kClassWater ? 0.0f : float(look >> 16u & 255u) / 255.0f;
     const float3 look_along = normalize(s.at);
     const float3 mirror_n = dot(s.smooth_, look_along) < 0.0f ? s.smooth_ : s.normal;

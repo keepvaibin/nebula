@@ -173,6 +173,10 @@ public:
     };
     [[nodiscard]] RtCommands rt_commands_begin();
     void rt_commands_end();
+    // The reactive mask as the tracer writes it, at the scene's end (RenderCore::rt_reactive): false without one this
+    // scene or where it cannot be a storage image. Until rt_reactive_end.
+    [[nodiscard]] bool rt_reactive_begin(rt::TextureView& reactive);
+    void rt_reactive_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
     // The colour of the target `key` drew (the tracer's sky picture) as a pass reads it, until rt_target_read_end. False
@@ -1044,6 +1048,7 @@ private:
     bool layer_targets_ok_ = false;  // create_layouts: the format and the attachment count are there
     bool layer_window_ = false;
     bool reactive_scene_ = false;  // this scene's blended draws write the reactive mask (begin_motion_scene)
+    bool reactive_storable_ = false;  // the reactive mask is a storage image too (a device that traces: rt_reactive_begin)
     void destroy_motion_framebuffers();
     [[nodiscard]] VkFramebuffer motion_framebuffer(unsigned aux);
     void prepare_temporal_upscaler();

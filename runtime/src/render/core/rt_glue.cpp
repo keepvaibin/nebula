@@ -50,54 +50,9 @@ bool rt_has_curved(const core::GpuMesh& mesh) noexcept {
 // plain form, with curved surfaces on).
 constexpr std::uint64_t kRtPlainForm = std::uint64_t{1} << 40u;
 
-// A developer's view of the composite (core::RtFrameInput::view), from NEBULA_RT_VIEW once a run.
+// A developer's view of the composite (core::RtFrameInput::view): --diagnostics rt-view-* (launch_args.h).
 std::uint32_t rt_view() {
-    static const std::uint32_t view = [] {
-#if defined(_MSC_VER)
-        char given[8]{};
-        std::size_t length = 0u;
-        if (getenv_s(&length, given, sizeof(given), "NEBULA_RT_VIEW") != 0) {
-            given[0] = '\0';
-        }
-#else
-        const char* found = std::getenv("NEBULA_RT_VIEW");
-        const char* given = found != nullptr ? found : "";
-#endif
-        return given[0] >= '0' && given[0] <= '7' ? static_cast<std::uint32_t>(given[0] - '0') : 0u;
-    }();
-    return view;
-}
-
-// A developer's ray tracing parts (core::RtFrameInput::parts), from NEBULA_RT_PARTS (hex, two bits a part, as
-// rt_frame.hlsli rt_part; a fourth digit 1 for two reflection rays) once a run; unset or not hex: 0 (the setting's).
-std::uint32_t rt_parts_given() {
-    static const std::uint32_t parts = [] {
-#if defined(_MSC_VER)
-        char given[8]{};
-        std::size_t length = 0u;
-        if (getenv_s(&length, given, sizeof(given), "NEBULA_RT_PARTS") != 0) {
-            given[0] = '\0';
-        }
-#else
-        const char* found = std::getenv("NEBULA_RT_PARTS");
-        const char* given = found != nullptr ? found : "";
-#endif
-        std::uint32_t value = 0u;
-        unsigned digits = 0u;
-        for (const char* c = given; *c != '\0' && digits < 4u; ++c, ++digits) {
-            const int d = *c >= '0' && *c <= '9' ? *c - '0' : *c >= 'a' && *c <= 'f' ? *c - 'a' + 10 : *c >= 'A' && *c <= 'F' ? *c - 'A' + 10 : -1;
-            if (d < 0) {
-                return 0u;
-            }
-            value = value << 4u | static_cast<std::uint32_t>(d);
-        }
-        if (digits < 3u || value == 0u) {
-            return 0u;
-        }
-        std::fprintf(stderr, "[rt] the developer's parts (NEBULA_RT_PARTS): %03X\n", value);
-        return value;
-    }();
-    return parts;
+    return static_cast<std::uint32_t>((::galaxy::launch_args().diagnostics & ::galaxy::kDiagnoseRtView) >> ::galaxy::kDiagnoseRtViewShift);
 }
 
 // Triangles of structures the tracer builds in one frame (rt::Geometry::frame): the builds spread over frames rather than
@@ -564,6 +519,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             std::fprintf(stderr, "[rt] camera cut at game frame %u\n", static_cast<unsigned>(list.game_frame));
         }
         in.reference = ::galaxy::diagnosing(::galaxy::kDiagnoseRtReference);
+        in.paths = ::galaxy::diagnosing(::galaxy::kDiagnoseRtPaths);
+        const rt::Denoiser* const outside = renderer_.rt_denoiser();
+        in.guides = outside != nullptr && outside->raw_signals() != 0u;
         in.no_history = ::galaxy::diagnosing(::galaxy::kDiagnoseRtNoHistory);
         in.budget_triangles = kRtBuildBudget;
         if (list.sky_up_known != 0u) {
@@ -745,8 +703,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             }
         }
         in.view = rt_view();
-        const std::uint32_t given_parts = rt_parts_given();
-        in.parts = given_parts != 0u ? given_parts : core::rt_parts_of_quality(get_render_config().ray_tracing_quality);
+        in.parts = core::rt_parts_of_quality(get_render_config().ray_tracing_quality);
         in.wide = wide_scene_;
         in.clear = !rt_->frame_clear_draws.empty();
         report = rt_->frame(in);
@@ -821,10 +778,19 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
                          rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u);
         }
-        // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed) evaluates as
-        // DLSS alone: this graph makes no guides for it yet.
+        // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed): this frame's
+        // guides where the graph made them; none, and it evaluates as DLSS alone.
         if (rt::Denoiser* denoiser = renderer_.rt_denoiser(); denoiser != nullptr) {
-            denoiser->guides(rt::DenoiseGuides{});
+            rt::DenoiseGuides guides{};
+            if (report.guides) {
+                guides.diffuse_albedo = report.guide_textures[0];
+                guides.specular_albedo = report.guide_textures[1];
+                guides.normal_roughness = report.guide_textures[2];
+                guides.hit_distance = report.guide_textures[3];
+                std::memcpy(guides.world_to_view, in.eye_from_world, sizeof(guides.world_to_view));
+                guides.valid = true;
+            }
+            denoiser->guides(guides);
         }
     }
     if (sky_read) {
@@ -1012,6 +978,29 @@ void RenderCore::rt_clear_over() {
     void* const picture = rt_->frame_clear_picture;
     rt_->frame_clear_picture = nullptr;
     renderer_.rt_over(picture, rt_->frame_clear_size[0], rt_->frame_clear_size[1]);
+}
+
+void RenderCore::rt_reactive() {
+    if (rt_ == nullptr || !temporal_scene_) {
+        return;
+    }
+    const Renderer::RtCommands commands = renderer_.rt_commands_begin();
+    rt::TextureView mask{};
+    if (renderer_.rt_reactive_begin(mask)) {
+        core::RtReactiveInput in;
+        in.commands = commands.commands;
+        in.descriptors = commands.descriptors;
+        in.frame_slot = renderer_.frame_slot();
+        in.frame_index = frame_index_;
+        in.mask = mask;
+        in.allocate = [this](std::size_t bytes, std::size_t alignment) {
+            const UploadRing::Allocation at = renderer_.constant_ring().allocate(bytes, alignment);
+            return core::RtUpload{at.cpu, at.gpu};
+        };
+        (void)rt_->reactive(in);
+        renderer_.rt_reactive_end();
+    }
+    renderer_.rt_commands_end();
 }
 
 bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {

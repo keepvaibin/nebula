@@ -140,7 +140,18 @@ enum Diagnostic : std::uint64_t {
     // no history, as the first frame after a camera cut must be; a separate input to the walk from its cut, so a walk
     // that keeps its history across a cut still differs from this run
     kDiagnoseRtNoHistory = std::uint64_t{1} << 55u,
+    // rt-paths (the ray tracer's ground truth, not a setting): with ray tracing on, every frame's sun, lamps, sky and
+    // bounce light and reflections are the path tracer's (rt_reference.hlsl, kRtPathsEach paths a pixel a frame kept
+    // over the frames while the view holds, every bounce traced, no cache, no filter), composed by the real-time
+    // composite (core/rt_walk.h)
+    kDiagnoseRtPaths = std::uint64_t{1} << 56u,
+    // rt-view-* (a developer's view of the traced composite, not a setting): three bits, the view's number
+    // (core::RtFrameInput::view, rt_apply.hlsl): source 1 what each pixel is shaded from, colour 2, light 3, sun 4,
+    // specular 5 the specular picture, bounce 6 I as traced, bounce-own 7 I with no neighbour's reservoir
+    kDiagnoseRtView = std::uint64_t{7} << 57u,
 };
+inline constexpr unsigned kDiagnoseRtViewShift = 57u;  // kDiagnoseRtView's lowest bit
+
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
 inline constexpr double kGpuRampMostMs = 24.0;
@@ -206,6 +217,14 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"replay-check", kDiagnoseReplayCheck},
     {"rt-reference", kDiagnoseRtReference},
     {"rt-no-history", kDiagnoseRtNoHistory},
+    {"rt-paths", kDiagnoseRtPaths},
+    {"rt-view-source", std::uint64_t{1} << kDiagnoseRtViewShift},
+    {"rt-view-colour", std::uint64_t{2} << kDiagnoseRtViewShift},
+    {"rt-view-light", std::uint64_t{3} << kDiagnoseRtViewShift},
+    {"rt-view-sun", std::uint64_t{4} << kDiagnoseRtViewShift},
+    {"rt-view-specular", std::uint64_t{5} << kDiagnoseRtViewShift},
+    {"rt-view-bounce", std::uint64_t{6} << kDiagnoseRtViewShift},
+    {"rt-view-bounce-own", std::uint64_t{7} << kDiagnoseRtViewShift},
     {"no-dxgi14", kDiagnoseNoDxgi14},
     {"fail-swap-create", kDiagnoseFailSwapCreate},
     {"fail-swap-query", kDiagnoseFailSwapQuery},

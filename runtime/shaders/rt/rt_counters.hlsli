@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The passes' counters (rt_backend.h kCounters, read back by the host a frame slot later: rt_walk.cpp rt_report, the
-// exposure's meter; rt_bounce.cpp rt_dome_read): u8, bound where a pass's binds ask for it (PassBinds::counters).
+// exposure's meter, the dome's mean): u8, bound where a pass's binds ask for it (PassBinds::counters).
 #ifndef NEBULA_RT_COUNTERS_HLSLI
 #define NEBULA_RT_COUNTERS_HLSLI
 
