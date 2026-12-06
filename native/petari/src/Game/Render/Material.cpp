@@ -4,6 +4,7 @@
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Render/GameTexture.hpp"
+#include "Game/System/NebulaArena.hpp"
 #include <nebula_format.h>
 #include <string.h>
 
@@ -235,7 +236,9 @@ u32 Material::instanceOf() {
                 if (count == 0) {
                     break;
                 }
-                pSources = new InstanceSource[count];
+                // In the material's arena, as the material: made at its first draw, while the arena that lasts
+                // the game is the current one (P-343).
+                pSources = new (NebulaArena::findFromRoot(this), 0) InstanceSource[count];
             }
         }
         mInstance.mSources = pSources;
@@ -297,7 +300,9 @@ const NebulaModelFormEntry* Material::getForm(s32 index) const {
 
 Material::FormState* Material::formState(s32 index) {
     if (mForms == nullptr) {
-        mForms = new FormState[mFile->form_count];
+        // In the material's arena: made at its first draw, while the arena that lasts the game is the current one, a
+        // scene's materials left theirs there scene after scene (P-343).
+        mForms = new (NebulaArena::findFromRoot(this), 0) FormState[mFile->form_count];
         memset(mForms, 0, sizeof(FormState) * mFile->form_count);
         for (u32 i = 0; i < mFile->form_count; i++) {
             mForms[i].mTable = NEBULA_NONE32;
@@ -536,7 +541,7 @@ namespace {
                 if (next == 0) {
                     break;
                 }
-                pState->mCoordRows = new u32[next];
+                pState->mCoordRows = new (NebulaArena::findFromRoot(pState), 0) u32[next];  // the material's arena
             }
         }
     }

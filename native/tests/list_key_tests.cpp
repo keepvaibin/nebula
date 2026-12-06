@@ -150,6 +150,9 @@ NebulaArena* NebulaArena::findFromRoot(void*) {
 void* operator new[](size_t size, NebulaArena*, int) {
     return ::operator new[](size);
 }
+void* operator new(size_t size, NebulaArena*, int) {
+    return ::operator new(size);
+}
 
 namespace {
     // A material as startCopy leaves it, its sources as the file gave them (nothing written yet).

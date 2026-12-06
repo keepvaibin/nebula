@@ -1,5 +1,6 @@
 #include "Game/Render/MaterialSources.hpp"
 #include "Game/Render/Transform.hpp"
+#include "Game/System/NebulaArena.hpp"
 #include <string.h>
 
 namespace {
@@ -163,13 +164,16 @@ void CoordMatrix::make() {
     }
 }
 
+// A material's slots and matrices are made in its arena (the one holding this), whichever arena is the current one: a
+// material copied or set at a draw or a step, while the arena that lasts the game is current, left them there (P-343).
 MaterialSlots::MaterialSlots(const MaterialSlots& rOther) : mSlots(nullptr), mCount(0) {
     if (rOther.mCount != 0) {
-        mSlots = new MaterialSlot[rOther.mCount];
+        NebulaArena* const pArena = NebulaArena::findFromRoot(this);
+        mSlots = new (pArena, 0) MaterialSlot[rOther.mCount];
         mCount = rOther.mCount;
         for (u32 i = 0; i < mCount; i++) {
             mSlots[i] = rOther.mSlots[i];
-            mSlots[i].mMatrix = rOther.mSlots[i].mMatrix != nullptr ? new CoordMatrix(*rOther.mSlots[i].mMatrix) : nullptr;
+            mSlots[i].mMatrix = rOther.mSlots[i].mMatrix != nullptr ? new (pArena, 0) CoordMatrix(*rOther.mSlots[i].mMatrix) : nullptr;
         }
     }
 }
@@ -185,7 +189,7 @@ void MaterialSlots::grow(u32 count) {
     if (count <= mCount) {
         return;
     }
-    MaterialSlot* pSlots = new MaterialSlot[count];
+    MaterialSlot* pSlots = new (NebulaArena::findFromRoot(this), 0) MaterialSlot[count];
     for (u32 i = 0; i < count; i++) {
         if (i < mCount) {
             pSlots[i] = mSlots[i];
@@ -271,7 +275,7 @@ void MaterialSources::setCoordMatrixPlace(u32 coord, u32 matrix) {
 void MaterialSources::setCoordMatrix(u32 slot, const CoordMatrix& rMatrix) {
     MaterialSlot& rSlot = mSlots.at(slot);
     if (rSlot.mMatrix == nullptr) {
-        rSlot.mMatrix = new CoordMatrix();
+        rSlot.mMatrix = new (NebulaArena::findFromRoot(this), 0) CoordMatrix();
         rSlot.mMatrix->copyFrom(rMatrix);
         mark();
         return;

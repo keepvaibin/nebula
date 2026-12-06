@@ -75,8 +75,10 @@ native_test(native_render_texture_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/rende
 native_test(native_once_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/once_tests.cpp")
 # A material's sources (R3.2c, FRAME-MODEL 2.11): each setter marks a change, reads and the same value mark nothing, a
 # coordinate matrix's calc reports whether it made the matrix again.
+# On the game's arenas: a material's slots and matrices lie in its own arena (P-343).
 native_test(native_material_sources_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/material_sources_tests.cpp"
-    "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+    "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp" "${game_src}/System/NebulaArena.cpp")
 # The plain module's sensor pairs: the sweep keeps every pair and its order (P-039), and is timed against the walk.
 native_test(native_sensor_hit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sensor_hit_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
@@ -115,8 +117,8 @@ target_compile_definitions(native_collision_index_tests PRIVATE NEBULA_PLAIN_MOD
 # the sanitizers: on Windows the sanitizer runtime's own operators give way (N-1062); on Linux the address sanitizer's
 # are weak and give way by themselves, the thread sanitizer's are not (its C++ runtime, tsan_new_delete.cpp), so the
 # program is linked without that runtime and the arena's operators are the program's, as in the module (P-012).
-foreach(arena_test native_arena_tests native_sensor_hit_tests native_binder_tests native_binder_plain_tests
-        native_gravity_bound_tests native_collision_index_tests)
+foreach(arena_test native_arena_tests native_material_sources_tests native_sensor_hit_tests native_binder_tests
+        native_binder_plain_tests native_gravity_bound_tests native_collision_index_tests)
     if(NEBULA_SANITIZE AND WIN32)
         target_link_options(${arena_test} PRIVATE LINKER:/force:multiple)
     elseif(NEBULA_SANITIZE MATCHES "thread")

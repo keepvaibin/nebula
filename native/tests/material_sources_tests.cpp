@@ -2,8 +2,10 @@
 // stamp moves), a write of the same value and every read mark nothing, and a coordinate matrix's calc reports whether it
 // made the matrix again. Every kind of value is written once with another value and once with the same: registers,
 // constants, material and ambient colours, the fog, a map's texture, a coordinate and its matrix place, a coordinate
-// matrix and each of the matrix's own setters. A setter planted not to mark fails here.
+// matrix and each of the matrix's own setters. A setter planted not to mark fails here. On the game's arenas: a
+// material's slots and matrices lie in its own arena whichever arena is current when they are made or copied (P-343).
 #include "Game/Render/MaterialSources.hpp"
+#include "Game/System/NebulaArena.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -65,6 +67,8 @@ namespace {
 }  // namespace
 
 int main() {
+    NebulaArena* const pRoot = NebulaArena::create(nullptr);
+
     // The console's forms convert exactly both ways.
     bool bytesExact = true;
     for (u32 v = 0; v < 256; v++) {
@@ -253,6 +257,26 @@ int main() {
         const f32 value[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         own.setConstant(1, value);
         expect(sources.getStamp() == stamp && !same4(sources.getConstant(1), value), "a copy's write marks the copy only");
+    }
+
+    // P-343: a material made in a scene's arena grows its slots, makes a matrix and is copied while the arena that lasts
+    // the game is current (as at a draw or a step): all of it lies in the scene's arena, so it goes with the scene.
+    {
+        NebulaArena* const pScene = NebulaArena::create(pRoot);
+        NebulaArena* const pLasting = NebulaArena::create(pRoot);
+        MaterialSources* const pMade = new (pScene, 0) MaterialSources();
+        pLasting->makeCurrent();
+        pMade->growSlots(2);
+        CoordMatrix matrix;
+        pMade->setCoordMatrix(5, matrix);
+        expect(NebulaArena::findFromRoot(const_cast< MaterialCoord* >(pMade->findCoord(5))) == pScene,
+               "slots grown while another arena is current lie in the material's arena");
+        expect(NebulaArena::findFromRoot(pMade->getCoordMatrix(5)) == pScene, "a matrix made then lies in the material's arena");
+        MaterialSources* const pCopy = new (pScene, 0) MaterialSources(*pMade);
+        expect(NebulaArena::findFromRoot(const_cast< MaterialCoord* >(pCopy->findCoord(5))) == pScene &&
+                   NebulaArena::findFromRoot(pCopy->getCoordMatrix(5)) == pScene,
+               "a copy's slots and matrices lie in its arena too");
+        pRoot->makeCurrent();
     }
 
     if (sFailures == 0) {
