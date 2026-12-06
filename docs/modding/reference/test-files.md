@@ -248,6 +248,7 @@ The runner checks `expect` after the run, from the files the run left.
 | `exists` | Was written at all (VALUE is `true`). |
 | `absent` | Was never written (VALUE is `true`). |
 | `count` | Was written exactly VALUE times. |
+| `rises_at_most` | A number written again and again grew by at most VALUE: the lowest of its last three writes less the lowest of its first three. Needs six writes; not with `when`, not in `after`. |
 
 For `near` and `far`, a value that is not a number or `[x, y, z]` is neither near nor far, so the check fails.
 

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace harness {
 
@@ -25,10 +26,19 @@ std::optional<std::uint64_t> process_video_bytes();
 // default heap, which the C runtime's allocations (the game's, the host's, the harness's) take; `other`, every other heap
 // of the process (a graphics driver's own, a system library's). Private bytes less both is memory committed outside any
 // heap (VirtualAlloc: a driver's pools, thread stacks, mapped copies). Windows only; elsewhere none.
+// `own_allocated`: the bytes of the default heap's blocks in use (HeapSummary's allocated): committed bytes that grow while
+// these stay are the heap's free space (fragmentation), not memory a structure keeps.
 struct HeapBytes {
     std::uint64_t own = 0;
     std::uint64_t other = 0;
+    std::uint64_t own_allocated = 0;
 };
 std::optional<HeapBytes> process_heap_bytes();
+
+// The default heap's blocks in use, walked (HeapWalk, the heap locked meanwhile: seconds on a large heap, so only where a run
+// asks for it), as a JSON object: "blocks" and "bytes"; "sizes", by power of two of the block's size, [count, bytes]; and
+// "firsts", the 48 first words that most bytes of blocks start with and that point into a loaded module (a C++ object's
+// virtual table, so its class): [module, rva in hex, count, bytes]. Windows only; elsewhere none.
+std::optional<std::string> process_heap_census();
 
 }  // namespace harness
