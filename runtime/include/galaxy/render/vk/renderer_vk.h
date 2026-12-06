@@ -1125,11 +1125,13 @@ private:
     VkPipeline depth_resolve_pipeline_ = VK_NULL_HANDLE;
     VkPipeline blit_pipeline_ = VK_NULL_HANDLE;
     // The platform overlay over the picture (render/touch_overlay.h, G10.12): its pipeline (PresentVs, OverlayPs, blended), the
-    // texture of the view's size its pieces are written into, the publication last taken, and a staging buffer per frame slot.
+    // texture its pieces are packed into (touch_overlay::pack), the publication last taken and its sheet, and a staging buffer
+    // per frame slot.
     VkPipeline overlay_pipeline_ = VK_NULL_HANDLE;  // made on Android only
 #if defined(__ANDROID__)
     std::shared_ptr<vk::Texture> overlay_texture_;
     touch_overlay::Picture overlay_picture_;
+    touch_overlay::Sheet overlay_sheet_;
     std::array<std::shared_ptr<vk::Buffer>, kFramesInFlight> overlay_staging_{};
     void upload_touch_overlay(VkCommandBuffer commands);
     void draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h);

@@ -1830,6 +1830,7 @@ void RendererVk::shutdown() {
         overlay_texture_.reset();
         overlay_staging_ = {};
         overlay_picture_ = {};  // a new device takes the overlay again from its newest publication
+        overlay_sheet_ = {};
 #endif
         turn_source_ = VK_NULL_HANDLE;
         zero_vertices_.reset();
@@ -3594,18 +3595,20 @@ bool RendererVk::capture_sdr_picture(VkCommandBuffer commands, const vk::Texture
 
 #if defined(__ANDROID__)
 // The platform overlay's newest publication (render/touch_overlay.h, G10.12) into its texture, before the present pass:
-// each piece at its place, from this frame slot's staging buffer (the slot's last frame is past on the GPU when it comes
-// round). A hidden overlay (no pieces) uploads nothing; its draw reads nothing.
+// each piece at its place in the sheet (touch_overlay::pack), from this frame slot's staging buffer (the slot's last frame
+// is past on the GPU when it comes round). A hidden overlay (no pieces) uploads nothing; its draw reads nothing.
 void RendererVk::upload_touch_overlay(VkCommandBuffer commands) {
     if (!touch_overlay::take(overlay_picture_.version, overlay_picture_) || overlay_picture_.pieces.empty()) {
         return;
     }
     vk::Context& context = vk::Context::get();
     const touch_overlay::Picture& picture = overlay_picture_;
-    const auto width = static_cast<std::uint32_t>(picture.view_width);
-    const auto height = static_cast<std::uint32_t>(picture.view_height);
+    overlay_sheet_ = touch_overlay::pack(picture.pieces);
     bool made = false;
-    if (!overlay_texture_ || overlay_texture_->width != width || overlay_texture_->height != height) {
+    if (!overlay_texture_ || !touch_overlay::sheet_fits(static_cast<int>(overlay_texture_->width),
+                                                        static_cast<int>(overlay_texture_->height), overlay_sheet_)) {
+        const auto width = static_cast<std::uint32_t>(touch_overlay::sheet_side(overlay_sheet_.width));
+        const auto height = static_cast<std::uint32_t>(touch_overlay::sheet_side(overlay_sheet_.height));
         overlay_texture_ = context.create_texture(width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
                                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false,
                                                   "touch overlay");
@@ -3624,11 +3627,12 @@ void RendererVk::upload_touch_overlay(VkCommandBuffer commands) {
     std::memcpy(staging->mapped, picture.pixels.data(), bytes);
     std::vector<VkBufferImageCopy> copies;
     copies.reserve(picture.pieces.size());
-    for (const touch_overlay::Piece& piece : picture.pieces) {
+    for (std::size_t i = 0; i < picture.pieces.size(); ++i) {
+        const touch_overlay::Piece& piece = picture.pieces[i];
         VkBufferImageCopy copy{};
         copy.bufferOffset = piece.offset;
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageOffset = {piece.x, piece.y, 0};
+        copy.imageOffset = {overlay_sheet_.places[i].x, overlay_sheet_.places[i].y, 0};
         copy.imageExtent = {static_cast<std::uint32_t>(piece.width), static_cast<std::uint32_t>(piece.height), 1u};
         copies.push_back(copy);
     }
@@ -3646,9 +3650,10 @@ void RendererVk::upload_touch_overlay(VkCommandBuffer commands) {
                   gpu::Contents::Keep, 1u);
 }
 
-// The platform overlay over the picture, inside the present pass: its texture spread over the whole swap chain image and
-// turned as the picture is (PresentVs), each piece's rectangle alone drawn (the scissor), blended source-over. The view's
-// pixels map to the image's by its size; a piece's edges are rounded, so pieces that touch in the view still do not overlap.
+// The platform overlay over the picture, inside the present pass: the view spread over the whole swap chain image and
+// turned as the picture is (PresentVs), each piece's rectangle alone drawn (the scissor) from its place in the sheet,
+// blended source-over. The view's pixels map to the image's by its size; a piece's edges are rounded, so pieces that touch
+// in the view still do not overlap.
 void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h) {
     const touch_overlay::Picture& picture = overlay_picture_;
     if (picture.pieces.empty() || !overlay_texture_ || overlay_pipeline_ == VK_NULL_HANDLE || present_black_ ||
@@ -3671,15 +3676,28 @@ void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h
     vkUpdateDescriptorSets(vk::Context::get().device(), 1, &write, 0, nullptr);
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_pipeline_);
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &set, 0, nullptr);
+    // OverlayPs's constants (utility_spirv_sources.h): 48 of the 64 bytes pushed.
     struct {
         std::uint32_t transform;
         float paper_white;
+        float view[2];
+        float shift[2];
+        float lo[2];
+        float hi[2];
+        float texel[2];
     } constants{static_cast<std::uint32_t>(swapchain_.transform),
-                swapchain_.hdr ? static_cast<float>(hdr_output_.paper_white_nits) : 0.0f};
-    vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
+                swapchain_.hdr ? static_cast<float>(hdr_output_.paper_white_nits) : 0.0f,
+                {static_cast<float>(picture.view_width), static_cast<float>(picture.view_height)},
+                {},
+                {},
+                {},
+                {1.0f / static_cast<float>(overlay_texture_->width), 1.0f / static_cast<float>(overlay_texture_->height)}};
+    static_assert(sizeof(constants) <= kPushConstantBytes);
     const double sx = static_cast<double>(bb_w) / picture.view_width;
     const double sy = static_cast<double>(bb_h) / picture.view_height;
-    for (const touch_overlay::Piece& piece : picture.pieces) {
+    for (std::size_t i = 0; i < picture.pieces.size() && i < overlay_sheet_.places.size(); ++i) {
+        const touch_overlay::Piece& piece = picture.pieces[i];
+        const touch_overlay::Place& place = overlay_sheet_.places[i];
         const int left = static_cast<int>(std::lround(piece.x * sx));
         const int top = static_cast<int>(std::lround(piece.y * sy));
         const int right = std::min(bb_w, static_cast<int>(std::lround((piece.x + piece.width) * sx)));
@@ -3689,6 +3707,13 @@ void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h
         }
         const VkRect2D scissor = turned_rect(swapchain_.transform, bb_w, bb_h, left, top, right - left, bottom - top);
         vkCmdSetScissor(commands, 0, 1, &scissor);
+        constants.shift[0] = static_cast<float>(place.x - piece.x);
+        constants.shift[1] = static_cast<float>(place.y - piece.y);
+        constants.lo[0] = static_cast<float>(place.x) + 0.5f;
+        constants.lo[1] = static_cast<float>(place.y) + 0.5f;
+        constants.hi[0] = static_cast<float>(place.x + piece.width) - 0.5f;
+        constants.hi[1] = static_cast<float>(place.y + piece.height) - 0.5f;
+        vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
         vkCmdDraw(commands, 3, 1, 0, 0);
     }
 }
