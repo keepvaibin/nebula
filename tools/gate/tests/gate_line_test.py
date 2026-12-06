@@ -1286,7 +1286,8 @@ class Also(unittest.TestCase):
     def test_they_run_after_the_needed_checks_and_before_the_measure_one_after_another(self):
         slow = {"engine/vulkan": 0.6, "pictures/engine/d3d12": 0.2}
         g, w = self.run_also(["sanitizer/tour", "soak"], setup=lambda w: w.slow.update(slow), paths=ENGINE_ONLY)
-        also_names = ("build/windows-asan", "unit/game-asan", "tour-asan/d3d12", "soak", "soak-process")
+        # The sanitizer part runs the mod tests on its build too (N-1041, mods on since 12-05): mods-asan/d3d12 is the part's.
+        also_names = ("build/windows-asan", "unit/game-asan", "tour-asan/d3d12", "mods-asan/d3d12", "soak", "soak-process")
         needed = [e for n, b, e in w.times if n not in also_names]
         first_also = min(b for n, b, e in w.times if n in also_names)
         self.assertGreaterEqual(first_also, max(needed), "after every needed check ended")
