@@ -93,6 +93,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
+      - name: Save the program stages
+        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/program-stages
+          key: ${{ steps.cache.outputs.stages-key }}
       # Each program starts without game data: its window and renderer on the runner's software adapter, 300 frames
       # drawn and shown (the action: Mesa's lavapipe and the Vulkan loader for NebulaVk).
       - name: Start check (Direct3D 12, Vulkan and Direct3D 11)
@@ -331,6 +337,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
+      - name: Save the program stages
+        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/program-stages
+          key: ${{ steps.cache.outputs.stages-key }}
       - name: Start check (Vulkan on Mesa's software renderer, on a virtual display, with the validation layer)
         shell: bash
         run: |
@@ -620,6 +632,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
+      - name: Save the program stages
+        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/program-stages
+          key: ${{ steps.cache.outputs.stages-key }}
       - uses: actions/upload-artifact@v7
         if: matrix.abi == 'x86_64'
         with:

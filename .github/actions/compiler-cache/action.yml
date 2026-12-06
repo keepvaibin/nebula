@@ -5,7 +5,9 @@ description: >-
   main. The job saves it again with actions/cache/save at its end (key: this step's output `key`). What sccache stores
   is keyed by the content of what is compiled, so a hit is the object the compiler would make. Its size is limited by
   `size` (the least recently used entries leave first), so the saved entries cannot grow past GitHub's 10 GB for the
-  whole repository.
+  whole repository. The compiled program stages (tools/dev/compile_programs.py) are kept the same way in an entry of
+  their own (NEBULA_PROGRAM_STAGES, output `stages-key`), keyed by content as well; a stage no program of the build has
+  any more leaves the folder at the build's end, so it holds one build's set (N-1045).
 inputs:
   name:
     description: The cache's name, one per job (and matrix leg).
@@ -18,6 +20,9 @@ outputs:
   key:
     description: The key the job saves the cache under.
     value: ${{ steps.key.outputs.key }}
+  stages-key:
+    description: The key the job saves the program stages under (a job that compiles programs).
+    value: ${{ steps.key.outputs.stages-key }}
 runs:
   using: composite
   steps:
@@ -29,6 +34,8 @@ runs:
         name="$(printf '%s' '${{ inputs.name }}' | tr ',' '-')"
         echo "prefix=sccache-$name-${{ runner.os }}-" >> "$GITHUB_OUTPUT"
         echo "key=sccache-$name-${{ runner.os }}-${{ github.sha }}" >> "$GITHUB_OUTPUT"
+        echo "stages-prefix=program-stages-$name-${{ runner.os }}-" >> "$GITHUB_OUTPUT"
+        echo "stages-key=program-stages-$name-${{ runner.os }}-${{ github.sha }}" >> "$GITHUB_OUTPUT"
         dir="$(cd "$RUNNER_TEMP" && pwd -W 2>/dev/null || pwd)/sccache"
         {
           echo "SCCACHE_DIR=$dir"
@@ -36,9 +43,15 @@ runs:
           echo "CMAKE_C_COMPILER_LAUNCHER=sccache"
           echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
           echo "RUSTC_WRAPPER=sccache"
+          echo "NEBULA_PROGRAM_STAGES=$(cd "$RUNNER_TEMP" && pwd -W 2>/dev/null || pwd)/program-stages"
         } >> "$GITHUB_ENV"
     - uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/sccache
         key: ${{ steps.key.outputs.key }}
         restore-keys: ${{ steps.key.outputs.prefix }}
+    - uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/program-stages
+        key: ${{ steps.key.outputs.stages-key }}
+        restore-keys: ${{ steps.key.outputs.stages-prefix }}

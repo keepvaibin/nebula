@@ -3,7 +3,9 @@ compile_programs.py record: records the program set at the store version (store_
 
 The generated programs are runtime/src/render/programs/ (build_programs.py); table.tsv maps every text's hash to the program
 that compiled the same. The written shaders are `WRITTEN` in NebulaShaderId order, from 1. Compiled stages are kept by
-content in OUT's folder, so a rebuild compiles what changed. Format: core/program_table.cpp."""
+content in OUT's folder, so a rebuild compiles what changed; NEBULA_PROGRAM_STAGES names another folder for them (one
+folder of stages per backend in it), which GitHub's jobs keep between runs with the compiler cache (N-1045). Format:
+core/program_table.cpp."""
 import hashlib
 import os
 import re
@@ -187,13 +189,19 @@ def main():
     backend, out = sys.argv[1], sys.argv[2]
     args = sys.argv[3:]
     spirv_tool = args[0] if args else None
-    cache = out + ".stages"
+    stages = os.environ.get("NEBULA_PROGRAM_STAGES", "")
+    cache = os.path.join(stages, backend) if stages else out + ".stages"
     os.makedirs(cache, exist_ok=True)
     headers = "".join(read(os.path.join(MATERIALS, n)) for n in sorted(os.listdir(MATERIALS)) if n.endswith(".hlsli"))
     # A stage's key: the compiler, every .hlsli of the materials folder, the source with the .hlsl it includes, the stage,
-    # entry and defines; the compiler's options are fixed here (compile_job) or in its sources (spirv_tool_id).
-    tool_id = backend + (DXC if backend == "dxil" else FXC if backend == "dxbc" else
-                         hashlib.sha256(spirv_tool_id().encode()).hexdigest())
+    # entry and defines; the compiler's options are fixed here (compile_job) or in its sources (spirv_tool_id). DXC by its
+    # path and its own version line (a stage folder kept between builds, NEBULA_PROGRAM_STAGES, outlives a compiler); fxc
+    # by its path, which names the Windows SDK's version.
+    if backend == "dxil":
+        version = subprocess.run([DXC, "--version"], capture_output=True, text=True)
+        tool_id = backend + DXC + version.stdout.strip()
+    else:
+        tool_id = backend + (FXC if backend == "dxbc" else hashlib.sha256(spirv_tool_id().encode()).hexdigest())
 
     # (stage, id) -> {variant index: job}
     jobs = {}
