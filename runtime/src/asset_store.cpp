@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 
@@ -262,8 +263,13 @@ bool AssetStore::open(const std::filesystem::path& path) {
     view_ = mapped != MAP_FAILED ? static_cast<const std::uint8_t*>(mapped) : nullptr;
     // --diagnostics cold-store: the file's pages leave the system's cache before anything is read from the view (the
     // header and index read above are copies), so the run's loads meet the drive as after a restart.
+    // Where the system has no call to drop a file's cached pages (Apple's), the run says so and loads as it finds them.
     if (view_ != nullptr && ::galaxy::diagnosing(::galaxy::kDiagnoseColdStore)) {
+#if defined(POSIX_FADV_DONTNEED)
         (void)posix_fadvise(file_, 0, 0, POSIX_FADV_DONTNEED);
+#else
+        std::fprintf(stderr, "[store] cold-store: this system has no call to drop the file's cached pages; loads read them as they are\n");
+#endif
     }
 #endif
     if (view_ == nullptr) {
