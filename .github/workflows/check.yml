@@ -214,6 +214,10 @@ jobs:
           for check in console_census cast_check byte_order_check; do
             python3 -X utf8 -I "tools/verify/$check.py" . || exit 1
           done
+      # The game's text table (NebulaTextTable.inc, crash_text_table.inc) against localization/NebulaText.tsv: a row the
+      # .inc lacks shows its key (R:...) to the player.
+      - name: Text table
+        run: python3 -X utf8 -I tools/nebula_text.py --check
       - name: LLVM
         run: |
           sudo apt-get update
