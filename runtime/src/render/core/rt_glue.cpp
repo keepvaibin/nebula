@@ -510,6 +510,7 @@ void RenderCore::rt_follow_setting() {
                         !(::galaxy::diagnosing(::galaxy::kDiagnoseRtToggle) && frame_index_ / ::galaxy::kRtToggleFrames % 2u == 1u);
     rt::set_rt_wanted(wanted);
     if (rt_ != nullptr) {
+        rt_ready_told();
         if (!wanted || rt_->gave_up()) {
             std::fprintf(stderr, "[rt] ray tracing is off%s\n", wanted ? " until the setting is turned on again (the tracer gave up)" : "");
             renderer_.rt_wait_idle();  // nothing the GPU still reads goes before it has finished
@@ -548,7 +549,24 @@ void RenderCore::rt_start() {
     // Meshes placed before it started want their structures too.
     rt_curved_ = curved_refine_;
     registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
-    std::fprintf(stderr, "[rt] ray tracing started\n");
+    // Its pipelines are made on threads of their own while the raster draws (a cold driver cache held the game 19 to 21 s
+    // here); a test's start waits for them, so its pictures are traced from the scene's first frame.
+    rt_ready_ = false;
+    if (::galaxy::launch_args().started_hidden) {
+        rt_->wait_ready();
+    }
+    rt_ready_told();
+    if (!rt_ready_) {
+        std::fprintf(stderr, "[rt] the tracer's pipelines are being made: the raster draws until they are\n");
+    }
+}
+
+// The tracer's start told once its pipelines are all made (RtWalk::ready): it runs from this frame.
+void RenderCore::rt_ready_told() {
+    if (!rt_ready_ && rt_ != nullptr && rt_->ready()) {
+        rt_ready_ = true;
+        std::fprintf(stderr, "[rt] ray tracing started\n");
+    }
 }
 
 void RenderCore::rt_stop() noexcept {

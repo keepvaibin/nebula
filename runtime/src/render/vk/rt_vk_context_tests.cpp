@@ -113,7 +113,9 @@ bool start_with_the_setting_on(vk::Context& context) {
         // A build with the tracer's SPIR-V: start succeeds on this device and the gate opens.
         rt::Backend backend;
         ok &= expect(backend.start(context.device(), images), "the Vulkan back end starts on a device with ray queries");
-        ok &= expect(backend.started() && rt::rt_active(), "and the gate opens");
+        ok &= expect(backend.started() && !rt::rt_active(), "the gate stays shut while its passes' pipelines are made");
+        backend.wait();
+        ok &= expect(backend.poll() && !backend.failed() && rt::rt_active(), "and opens once they are all made");
         backend.stop();
         ok &= expect(!rt::rt_active(), "stopping closes it");
     } else {
@@ -124,14 +126,17 @@ bool start_with_the_setting_on(vk::Context& context) {
             ok &= expect(std::strstr(rt_refusal(rt_caps()), "shaders") != nullptr, "and the refusal names the shaders");
         }
         // The same record with the shaders taken as present: every check in start() before the pipelines passes on this
-        // device (limits, formats, wave features, query pools, the passes' set layout), and the pipelines are what fail.
+        // device (limits, formats, wave features, query pools, the passes' set layout), and the pipelines (made on threads
+        // of their own after it) are what fail.
         RtCaps with_shaders = real;
         with_shaders.shaders = true;
         set_rt_caps(with_shaders);
         {
             rt::Backend backend;
-            ok &= expect(!backend.start(context.device(), images) && !backend.started() && !rt::rt_active(),
-                         "without shader bytes the passes' pipelines are refused and no tracer runs");
+            const bool began = backend.start(context.device(), images);
+            backend.wait();
+            ok &= expect(began && !backend.poll() && backend.failed() && !rt::rt_active(),
+                         "without shader bytes the passes' pipelines are refused: the tracer fails and never runs");
         }
         set_rt_caps(real);
     }

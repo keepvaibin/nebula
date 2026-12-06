@@ -65,6 +65,37 @@ template <typename Make>
     return all.load();
 }
 
+// A start's pipelines made on a thread of their own (rt_make_each there) while the frames go on: a player's start,
+// where a cold driver cache held the game 19 to 21 s at the tracer's first frame; the raster draws until they are all
+// made. `result`: 1 every one made (or none asked), -1 one refused, 0 still making. `wait`: until the thread is done,
+// before anything it writes goes (the back end's stop) or where a start waits for it (a test's).
+class RtMaking {
+public:
+    RtMaking() = default;
+    RtMaking(const RtMaking&) = delete;
+    RtMaking& operator=(const RtMaking&) = delete;
+    ~RtMaking() { wait(); }
+    template <typename Make>
+    void begin(std::vector<unsigned> passes, Make make) {
+        wait();
+        result_.store(0, std::memory_order_relaxed);
+        thread_ = std::thread([this, passes = std::move(passes), make]() mutable {
+            const bool all = rt_make_each(passes, make);
+            result_.store(all ? 1 : -1, std::memory_order_release);
+        });
+    }
+    [[nodiscard]] int result() const noexcept { return result_.load(std::memory_order_acquire); }
+    void wait() noexcept {
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+
+private:
+    std::thread thread_;
+    std::atomic<int> result_{1};
+};
+
 struct RtShaderBytes {
     const void* data = nullptr;
     std::size_t size = 0u;

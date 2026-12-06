@@ -564,6 +564,10 @@ public:
     [[nodiscard]] bool started() const noexcept { return backend_.started(); }
     // The tracer cannot go on: the back end failed, or its images could not be made for kGiveUpAfter frames in a row.
     [[nodiscard]] bool gave_up() const noexcept { return backend_.failed() || image_failures_ >= kGiveUpAfter; }
+    // The back end's start's pipelines all made (rt::Backend::poll): the tracer runs from then. `wait_ready`: until
+    // they are made or refused.
+    [[nodiscard]] bool ready() noexcept { return backend_.poll(); }
+    void wait_ready() noexcept { backend_.wait(); }
 
     // A mesh of the renderer's wants a structure of its vertices as they lie, and goes (RenderCore's registry). Cheap and
     // harmless while not started.

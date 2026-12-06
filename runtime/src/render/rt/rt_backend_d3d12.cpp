@@ -90,6 +90,12 @@ struct Backend::State {
     ComPtr<ID3D12PipelineState> pipelines[static_cast<unsigned>(RtShader::Count)];
     bool refused[static_cast<unsigned>(RtShader::Count)]{};
     [[nodiscard]] bool make_pipeline(unsigned index);  // false: refused (remembered)
+    // The start's pipelines, made on threads of their own (Backend::poll); `counted`: all made, note_backend_started
+    // called for it.
+    RtMaking maker;
+    bool counted = false;
+    std::chrono::steady_clock::time_point making_since{};
+    unsigned making_count = 0u, making_later = 0u;
     // Counters: the GPU adds to `counters`; `counters_zero` clears it; a frame slot's copy is read a frame later.
     ComPtr<ID3D12Resource> counters, counters_zero;
     ComPtr<ID3D12Resource> counters_read[kFramesInFlight];
@@ -237,7 +243,30 @@ Backend::~Backend() { stop(); }
 
 bool Backend::started() const noexcept { return state_ != nullptr; }
 
-bool Backend::failed() const noexcept { return false; }  // (every pass is made at the start, or the start fails)
+bool Backend::failed() const noexcept { return state_ != nullptr && state_->maker.result() < 0; }
+
+bool Backend::poll() noexcept {
+    if (state_ == nullptr || state_->counted) {
+        return state_ != nullptr;
+    }
+    const int result = state_->maker.result();
+    if (result <= 0) {
+        return false;  // still making, or refused (failed)
+    }
+    state_->maker.wait();
+    std::fprintf(stderr, "[rt] passes: %u pipelines made after the start in %.1f ms, %u at their first use\n", state_->making_count,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count(),
+                 state_->making_later);
+    state_->counted = true;
+    note_backend_started();
+    return true;
+}
+
+void Backend::wait() noexcept {
+    if (state_ != nullptr) {
+        state_->maker.wait();
+    }
+}
 
 bool Backend::State::make_pipeline(unsigned index) {
     if (refused[index]) {
@@ -306,8 +335,9 @@ bool Backend::start(gpu::Device* device, void*) {
                  static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u);
     // Every pass's pipeline now, the micromaps' opt-in settled (a pass's first use in a frame never waits on
     // the driver's compile), but the reference's (rt_shader_made_on_first_use): those at their first dispatch. A pass
-    // the driver refuses here leaves no tracer to run: the start fails, as on a device that cannot trace. Made side
-    // by side (rt_make_each).
+    // the driver refuses leaves no tracer to run: the tracer fails (Backend::failed), as on a device that cannot trace.
+    // Made side by side on threads of their own (RtMaking) while the frames go on; no pass runs until poll finds them
+    // all made.
     const auto making = std::chrono::steady_clock::now();
     unsigned later = 0u;
     std::vector<unsigned> passes;
@@ -323,13 +353,10 @@ bool Backend::start(gpu::Device* device, void*) {
             passes.push_back(index);
         }
     }
-    const auto made = static_cast<unsigned>(passes.size());
-    if (!rt_make_each(passes, [state](unsigned index) { return state->make_pipeline(index); })) {
-        delete state;  // (make_pipeline named the pass)
-        return false;
-    }
-    std::fprintf(stderr, "[rt] passes: %u pipelines made at the start in %.1f ms, %u at their first use\n", made,
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - making).count(), later);
+    state->making_since = making;
+    state->making_count = static_cast<unsigned>(passes.size());
+    state->making_later = later;
+    state->maker.begin(std::move(passes), [state](unsigned index) { return state->make_pipeline(index); });
     D3D12_QUERY_HEAP_DESC times_desc{};
     times_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
     times_desc.Count = 2u * kTimedStretches * kFramesInFlight;
@@ -350,7 +377,6 @@ bool Backend::start(gpu::Device* device, void*) {
         state->adapter.Reset();  // no budget known: the structures keep their fixed ceiling
     }
     state_ = state;
-    note_backend_started();
     return true;
 }
 
@@ -444,7 +470,10 @@ bool Backend::State::make_passes() {
 
 void Backend::stop() noexcept {
     if (state_ != nullptr) {
-        note_backend_stopped();
+        state_->maker.wait();  // nothing it writes goes before it is done
+        if (state_->counted) {
+            note_backend_stopped();
+        }
     }
     delete state_;
     state_ = nullptr;
@@ -727,8 +756,9 @@ TextureView Backend::image_to_read(std::uint32_t image) {
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y) {
     State& s = *state_;
     const auto index = static_cast<unsigned>(shader);
-    if (index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || s.descriptors == nullptr || groups_x == 0u || groups_y == 0u) {
-        return false;
+    if (!s.counted || index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || s.descriptors == nullptr || groups_x == 0u ||
+        groups_y == 0u) {
+        return false;  // (no pass before the start's pipelines are all made: poll)
     }
     if (s.pipelines[index] == nullptr && !s.make_pipeline(index)) {
         return false;  // made at the start, or here at the first use (rt_shader_made_on_first_use); false: refused

@@ -449,6 +449,8 @@ void Backend::stop() noexcept {
 
 bool Backend::started() const noexcept { return state_ != nullptr; }
 bool Backend::failed() const noexcept { return false; }
+bool Backend::poll() noexcept { return started(); }  // (its start makes every pass at once)
+void Backend::wait() noexcept {}
 
 BuildSizes Backend::sizes(const TriangleInput& input, BuildKind kind) const {
     if (state_ == nullptr) {
@@ -1067,6 +1069,8 @@ bool Backend::start(gpu::Device*, void*) {
 void Backend::stop() noexcept {}
 bool Backend::started() const noexcept { return false; }
 bool Backend::failed() const noexcept { return false; }
+bool Backend::poll() noexcept { return false; }
+void Backend::wait() noexcept {}
 BuildSizes Backend::sizes(const TriangleInput&, BuildKind) const { return {}; }
 std::uint32_t Backend::make_page(std::uint64_t, bool) { return ~0u; }
 void Backend::free_page(std::uint32_t) noexcept {}

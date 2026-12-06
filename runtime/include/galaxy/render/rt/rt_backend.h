@@ -154,9 +154,9 @@ public:
     Backend& operator=(const Backend&) = delete;
     ~Backend();
 
-    // Every pass's pipeline is made here, but the reference's (rt_shader_made_on_first_use). False when the device cannot
-    // build (the caller checked rt_caps first: then it can) or the driver refuses a pass made here: a tracer missing a
-    // pass is no tracer. `texture_layout`: Vulkan's image array set layout (TextureTable::layout, the renderer's for the
+    // Every pass's pipeline is begun here, but the reference's (rt_shader_made_on_first_use), on threads of their own
+    // (poll). False when the device cannot build (the caller checked rt_caps first: then it can); a pass the driver
+    // refuses makes `failed` true once poll finds it: a tracer missing a pass is no tracer. `texture_layout`: Vulkan's image array set layout (TextureTable::layout, the renderer's for the
     // device's life), which the passes' pipeline layout names; none there, no tracer. The other APIs ignore it.
     [[nodiscard]] bool start(gpu::Device* device, void* texture_layout = nullptr);
     void stop() noexcept;
@@ -164,6 +164,11 @@ public:
     // The tracer can no longer run (Vulkan: a pass the driver refused when begin brought another texture layout): the
     // caller stops it. False on the other APIs, whose passes are all made at the start.
     [[nodiscard]] bool failed() const noexcept;
+    // The start's pipelines all made: from then (and only then) the tracer counts as started (rt_active.h) and its
+    // passes run. False while they are being made, or when one was refused (`failed`). `wait`: until they are made or
+    // refused (a test's start: its pictures traced from the scene's first frame, as when the start made them).
+    [[nodiscard]] bool poll() noexcept;
+    void wait() noexcept;
 
     [[nodiscard]] BuildSizes sizes(const TriangleInput& input, BuildKind kind) const;
 

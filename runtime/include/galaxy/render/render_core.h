@@ -234,6 +234,7 @@ private:
     // config.ini flag off, on a device that cannot trace, or after the device gave it up nothing of it is made and no pass is
     // scheduled (spec row 14).
     core::RtWalk* rt_ = nullptr;
+    bool rt_ready_ = false;       // the tracer's start's pipelines all made: it runs (told once a start)
     bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
     bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
     bool rt_refusal_told_ = false;
@@ -258,6 +259,7 @@ private:
     void rt_sky_capture(const NebulaFramePass& begin);  // the scene's begin, before its first draw
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
     void rt_start();
+    void rt_ready_told();       // tells the start once its pipelines are all made
     void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
     void rt_meshes(const core::RegistryOps& ops);  // a list's new and freed meshes, before they are applied
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
