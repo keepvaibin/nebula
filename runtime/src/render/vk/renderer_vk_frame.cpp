@@ -1153,33 +1153,25 @@ void RendererVk::prepare_temporal_upscaler() {
         return;
     }
 #endif
-    if (kind == 5u) {
-        // Two pipelines and three images: made here, as the frame begins.
-        temporal_ = vk::create_sgsr2_upscaler(rw, rh, ow, oh, wide ? VK_FORMAT_R16G16B16A16_SFLOAT : vk::kSceneColorFormat);
-        if (temporal_) {
-            std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh << "\n";
-        }
-        return;
-    }
     const vk::Context& context = vk::Context::get();
-    // Until it is ready the scene renders at the render scale without the upscale.
+    // Until it is ready the scene renders at the render scale without the upscale. SGSR 2 (two pipelines, three images, its
+    // own samplers and pool; P-057) is made there too: nothing it makes is shared with the render thread but the pipeline
+    // cache, which Vulkan synchronizes.
     temporal_pending_ = std::async(std::launch::async, [instance = context.instance(), device = context.device(),
                                                         physical = context.physical_device(), rw, rh, ow, oh, kind, quality,
-                                                        wide] {
+                                                        wide]() -> std::unique_ptr<vk::TemporalUpscaler> {
+        if (kind == 5u) {
+            return vk::create_sgsr2_upscaler(rw, rh, ow, oh, wide ? VK_FORMAT_R16G16B16A16_SFLOAT : vk::kSceneColorFormat);
+        }
         return kind == 4u ? vk::create_xess_upscaler(instance, physical, device, ow, oh, quality, wide)
                           : vk::create_fsr3_upscaler(device, physical, rw, rh, ow, oh, wide);
     });
 }
 
-// DLSS frees its resources by viewport, and every DLSS context has viewport 0: an old one destroyed after the new one is
-// made would free the new one's. It goes after a wait for the GPU until each context has its own viewport (P-049).
+// Every kind goes to the retire ring: DLSS's contexts each have their own viewport (P-049, P-057), so freeing an old
+// one's resources leaves its replacement's alone, and no frame waits for the GPU.
 void RendererVk::retire_upscaler() {
     if (!temporal_) {
-        return;
-    }
-    if (temporal_kind_ == 3u) {
-        wait_for_gpu_idle();
-        temporal_.reset();
         return;
     }
     retire_ring_.retire(frame_slot_, std::move(temporal_));

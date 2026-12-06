@@ -452,7 +452,8 @@ public:
         : mode_(streamline_common::dlss_mode(quality)), wide_(wide), smallest_width_(smallest_width) {}
 
     ~DlssUpscaler() override {
-        // The renderer waits for the GPU before it replaces an upscaler.
+        // Destroyed by the renderer's retire ring once the last frame that evaluated it has passed its fence; its own
+        // viewport leaves the context that replaced it untouched.
         if (g_api.dlss && g_api.free_resources != nullptr) {
             (void)g_api.free_resources(sl::kFeatureDLSS, viewport_);
         }
@@ -477,6 +478,10 @@ public:
         streamline_common::fill_constants(constants, in);
         if (g_api.set_constants(constants, *token, viewport_) != sl::Result::eOk) {
             return failed("constants");
+        }
+        // Frame generation reads the camera from its own viewport (0): the same constants, under the same token.
+        if (streamline::frame_generation_supported()) {
+            (void)g_api.set_constants(constants, *token, sl::ViewportHandle{0u});
         }
         if (options_.outputWidth != in.output_width || options_.outputHeight != in.output_height) {
             options_.mode = mode_;
@@ -550,7 +555,7 @@ private:
         return false;
     }
 
-    sl::ViewportHandle viewport_{0u};
+    sl::ViewportHandle viewport_{streamline_common::next_dlss_viewport()};
     sl::DLSSMode mode_;
     sl::DLSSOptions options_{};
     const char* reported_[16] = {};

@@ -2965,10 +2965,12 @@ void RendererD3D12::shutdown() {
         debug_log_backbuffer_readback();
         wait_picture_files();
     });
-    // Streamline shuts down before the swap chain and device it wraps go.
+    // Streamline shuts down before the swap chain and device it wraps go; a retired DLSS context (in the retire ring,
+    // the GPU drained above) frees its viewport's resources first.
     retain_shutdown_failure("Streamline", [&] {
         temporal_.reset();
         temporal_pending_ = {};
+        retire_ring_.release_all();
         streamline::shutdown();
     });
     if (fence_event_) { CloseHandle(fence_event_); fence_event_ = nullptr; }
@@ -4913,15 +4915,10 @@ void RendererD3D12::prepare_temporal_upscaler() {
     }
 }
 
-// DLSS frees its resources by viewport, and every DLSS context has viewport 0: an old one destroyed after the new one is
-// made would free the new one's. It goes after a wait for the GPU until each context has its own viewport (P-049).
+// Every kind goes to the retire ring: DLSS's contexts each have their own viewport (P-049), so freeing an old one's
+// resources leaves its replacement's alone, and no frame waits for the GPU.
 void RendererD3D12::retire_upscaler() {
     if (!temporal_) {
-        return;
-    }
-    if (temporal_kind_ == 3u) {
-        wait_for_gpu();
-        temporal_.reset();
         return;
     }
     retire_ring_.retire(frame_slot_, std::move(temporal_));
