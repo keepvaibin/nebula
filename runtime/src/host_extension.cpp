@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/host_extension.h"
+#include "galaxy/path_text.h"
 
 #include <algorithm>
 #include <array>
@@ -74,7 +75,7 @@ NebulaExtensionAttach find_attach(void* library) {
 
 bool attach(std::span<const std::filesystem::path> files, const NebulaHostForExtension& host, std::string& error) {
     for (const std::filesystem::path& file : files) {
-        const std::string name = file.filename().string();
+        const std::string name = galaxy::path_text(file.filename());
         if (g_count == kMostExtensions) {
             error = name + ": more than " + std::to_string(kMostExtensions) + " extensions";
             return false;

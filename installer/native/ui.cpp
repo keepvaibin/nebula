@@ -603,6 +603,9 @@ LRESULT Form::Handle(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
             if (*handler) (*handler)();
             return 0;
         }
+        case WM_QUERYENDSESSION:
+            if (onEndSession && !onEndSession()) return FALSE;
+            break;
         case WM_CLOSE:
             if (onClosing && !onClosing()) return 0;
             DestroyWindow(hwnd);

@@ -55,6 +55,11 @@ void unlocked(std::string_view id, std::string_view when);
 // The "catalog" event's line: achievements_state.json's object on one line with "event":"catalog".
 [[nodiscard]] std::string catalog_event();
 
+// The game's end: events still waiting are dropped, a line being sent is given up (its wait ends at once), and the
+// thread is waited for at most `limit`. True when it ended within it; else it is left to end by itself (each wait it
+// makes is bounded) and the game's end goes on. A listener that stopped reading never holds the quit (INST-03).
+bool shutdown(std::chrono::milliseconds limit);
+
 // Tests: waits until no event is waiting to be sent (an event held counts as waiting only while Quiet is not Hold), up
 // to `limit`; true when it came.
 bool drain_for_tests(std::chrono::milliseconds limit);

@@ -4,6 +4,7 @@
 // its package read through fs).
 
 #include "galaxy/luma_mods_service.h"
+#include "galaxy/path_text.h"
 #include "galaxy/luma_mod_memory.h"
 
 #include "galaxy/atomic_file.h"
@@ -1334,7 +1335,7 @@ std::int32_t kit_names(const LumaMod* mod, std::uint64_t of, const char* module_
             if (!it->is_regular_file(error) || file.extension() != ".json") {
                 continue;
             }
-            const std::string stem = file.stem().string();
+            const std::string stem = galaxy::path_text(file.stem());
             if (valid_kit_part(stem.c_str())) {
                 names.push_back(stem);  // a name kit_read cannot take is not listed
             }

@@ -1538,7 +1538,7 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
                         for (auto walk = fs::recursive_directory_iterator(*merge, walk_error);
                              !walk_error && walk != fs::recursive_directory_iterator(); walk.increment(walk_error)) {
                             if (!walk->is_regular_file(status_error)) continue;
-                            const std::string under = galaxy::path_text(walk->path().lexically_relative(*merge).generic_string());
+                            const std::string under = galaxy::generic_path_text(walk->path().lexically_relative(*merge));
                             for (std::string& key : luma::merge_keys(under, read_text(walk->path()))) settings_set.insert(std::move(key));
                         }
                     }
@@ -2342,7 +2342,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                     if (walk_error) note(layer.path + "/merge: the folder could not be read in full");
                     std::sort(found.begin(), found.end());
                     for (const fs::path& file : found) {
-                        plan.merges.push_back({galaxy::path_text(file.lexically_relative(*merge).generic_string()), file, mod.id});
+                        plan.merges.push_back({galaxy::generic_path_text(file.lexically_relative(*merge)), file, mod.id});
                     }
                 }
                 // A layer's assets/ goes into the mod's own store at Luma/<id>/<path> (luma.md 5): one plan line a
@@ -2360,7 +2360,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                     std::sort(found.begin(), found.end());
                     const std::string own = "Luma/" + mod.luma->id + "/";
                     for (const fs::path& file : found) {
-                        const std::string under = galaxy::path_text(file.lexically_relative(*assets).generic_string());
+                        const std::string under = galaxy::generic_path_text(file.lexically_relative(*assets));
                         if (under == "effects.json") {
                             plan.merges.push_back({own + under, file, mod.id});
                         } else {
@@ -2380,7 +2380,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                     if (walk_error) note(layer.path + "/patches: the folder could not be read in full");
                     std::sort(found.begin(), found.end());
                     for (const fs::path& file : found) {
-                        const std::string relative = galaxy::path_text(file.lexically_relative(*patches).generic_string());
+                        const std::string relative = galaxy::generic_path_text(file.lexically_relative(*patches));
                         const std::string entry = layer.path + "/" + utf8_name(*patches) + "/" + relative;
                         if (relative.size() <= 5u || lower(relative.substr(relative.size() - 5u)) != ".json") {
                             // The validator refuses it (L306's place); a mod that got here anyway is named, not misread.
@@ -2409,7 +2409,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                     for (const fs::path& file : found) {
                         const std::string ending = lower(utf8_name(file.extension()));
                         if ((ending != ".png" && ending != ".dds") || galaxy::textures::is_dolphin_pack_name(utf8_name(file.stem()))) continue;
-                        const std::string relative = galaxy::path_text(file.lexically_relative(*textures).generic_string());
+                        const std::string relative = galaxy::generic_path_text(file.lexically_relative(*textures));
                         plan.textures.push_back({mod.id, layer.path + "/" + utf8_name(*textures) + "/" + relative, std::string(), file});
                     }
                 }

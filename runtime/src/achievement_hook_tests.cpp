@@ -4,6 +4,7 @@
 #include "galaxy/achievement_hook.h"
 
 #include "galaxy/achievements.h"
+#include "galaxy/path_text.h"
 #include "galaxy/test_temp.h"
 
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -23,8 +25,11 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
 #pragma comment(lib, "ws2_32.lib")
 #else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/select.h>
@@ -146,7 +151,7 @@ int main() {
     hook::set_quiet(quiet_now);
     hook::set_extension_sink({[](const char* line) { g_heard_unlocked.emplace_back(line); },
                               [](const char* line) { g_heard_catalog.emplace_back(line); }});
-    expect(hook::start(hook::parse("jsonl:" + file.string(), error)), "started toward a file");
+    expect(hook::start(hook::parse("jsonl:" + galaxy::path_text(file), error)), "started toward a file");
     expect(ach::unlock("comets"), "an unlock");
     expect(hook::drain_for_tests(10s), "sent");
     std::vector<std::string> lines = lines_of(file);
@@ -204,6 +209,53 @@ int main() {
         hook::stop_for_tests();
     }
     if (listener != kNoSocket) close_socket(listener);
+
+    // A file under a name no code page holds (an account named in Japanese, Korean or with an emoji): the catalog is
+    // written there, not to a name made from the system's code page (INST-03).
+    const std::filesystem::path wide = galaxy::test_temp_path("nebula_hook") / std::filesystem::path(u8"山田_한국어_🎮.jsonl");
+    std::filesystem::remove_all(wide.parent_path());
+    std::filesystem::create_directories(wide.parent_path());
+    expect(hook::start(hook::parse("jsonl:" + galaxy::path_text(wide), error)), "started toward a file of a Unicode name");
+    expect(hook::drain_for_tests(10s), "its catalog sent");
+    const std::vector<std::string> wide_lines = lines_of(wide);
+    expect(wide_lines.size() == 1u && wide_lines[0].starts_with("{\"schema\":1,\"event\":\"catalog\""),
+           "the catalog is in the file of that name");
+    hook::stop_for_tests();
+    std::filesystem::remove_all(wide.parent_path());
+
+    // A listener that stopped reading: the hook's write waits on it, and the game's end (shutdown) still takes no more
+    // than its limit: the write is given up at once (INST-03). Before, WriteFile on a synchronous pipe waited for ever and
+    // the quit with it.
+#if defined(_WIN32)
+    const std::string stall_name = "nebula-hook-stall-" + std::to_string(GetCurrentProcessId());
+    const std::wstring stall_path = L"\\\\.\\pipe\\" + std::wstring(stall_name.begin(), stall_name.end());
+    // No buffer and never read: a write of more than nothing waits for the reader.
+    const HANDLE stalled = CreateNamedPipeW(stall_path.c_str(), PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 0, 0, 0, nullptr);
+    expect(stalled != INVALID_HANDLE_VALUE, "a pipe whose reader never reads");
+    if (stalled != INVALID_HANDLE_VALUE) {
+        expect(hook::start(hook::parse("pipe:" + stall_name, error)), "started toward the pipe");
+        std::this_thread::sleep_for(30ms);
+        expect(!hook::drain_for_tests(100ms), "the catalog's write waits on the reader");
+        const auto before = std::chrono::steady_clock::now();
+        const bool ended = hook::shutdown(500ms);
+        const auto took = std::chrono::steady_clock::now() - before;
+        expect(ended && took < 500ms, "shutdown ends the hook within its limit while the write waits");
+        CloseHandle(stalled);
+    }
+#else
+    const std::filesystem::path fifo = galaxy::test_temp_path("nebula_hook_stall.fifo");
+    std::filesystem::remove(fifo);
+    expect(mkfifo(fifo.c_str(), 0600) == 0, "a FIFO");
+    const int reader = open(fifo.c_str(), O_RDONLY | O_NONBLOCK);  // open, never read
+    expect(reader >= 0, "a reader that never reads");
+    expect(hook::start(hook::parse("pipe:" + fifo.string(), error)), "started toward the FIFO");
+    std::this_thread::sleep_for(30ms);
+    const auto before = std::chrono::steady_clock::now();
+    const bool ended = hook::shutdown(500ms);
+    expect(ended && std::chrono::steady_clock::now() - before < 500ms, "shutdown ends the hook within its limit");
+    if (reader >= 0) close(reader);
+    std::filesystem::remove(fifo);
+#endif
 
     ach::set_unlock_listener(nullptr);
     ach::flush();

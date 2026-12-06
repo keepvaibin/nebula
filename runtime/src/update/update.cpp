@@ -2,6 +2,7 @@
 // The update check's rules and its service (update.h). The platform's transport and install step are in
 // update_transport_*.cpp and update_install_*.cpp.
 #include "update_internal.h"
+#include "galaxy/path_text.h"
 
 #include "galaxy/atomic_file.h"
 #include "galaxy/platform_paths.h"
@@ -1075,7 +1076,7 @@ bool install_versioned(const std::filesystem::path& root, const std::filesystem:
     }
     // install.sh keeps only the new version; the running one stays too, for the game now running and for rollback.
     for (const fs::directory_entry& entry : fs::directory_iterator(versions, failure)) {
-        const std::string name = entry.path().filename().string();
+        const std::string name = galaxy::path_text(entry.path().filename());
         if (name != version && name != running) fs::remove_all(entry.path(), failure);
     }
     return true;

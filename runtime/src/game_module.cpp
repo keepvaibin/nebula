@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The choice between the two game modules at start (game_module.h).
 #include "galaxy/game_module.h"
+#include "galaxy/path_text.h"
 
 #include "galaxy/mod_support.h"
 #include "galaxy/mods.h"
@@ -99,7 +100,7 @@ std::filesystem::path choose_with(bool with_mods, const std::filesystem::path& r
             if (why != nullptr) *why = safe ? "plain (safe start: no mod's code starts)" : "plain (no mod with code on)";
             return plain;
         }
-        if (why != nullptr) *why = "rows (no mod with code on, but " + plain.filename().string() + " is not there)";
+        if (why != nullptr) *why = "rows (no mod with code on, but " + galaxy::path_text(plain.filename()) + " is not there)";
         return rows_module;
     }
     if (why != nullptr) *why = "rows (" + reason + ")";

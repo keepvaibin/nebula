@@ -3,6 +3,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/path_text.h"
 #endif
 
 #include "galaxy/mod_import.h"
@@ -742,7 +743,7 @@ std::vector<ShippedMod> install_shipped_mods(const fs::path& shipped, const fs::
     std::vector<fs::path> files;
     for (fs::directory_iterator it(shipped, error), end; !error && it != end; it.increment(error)) {
         std::error_code kind;
-        if (it->is_regular_file(kind) && lower(it->path().extension().string()) == ".luma") files.push_back(it->path());
+        if (it->is_regular_file(kind) && lower(galaxy::path_text(it->path().extension())) == ".luma") files.push_back(it->path());
     }
     std::sort(files.begin(), files.end());
     std::vector<std::string> installed;
@@ -753,7 +754,7 @@ std::vector<ShippedMod> install_shipped_mods(const fs::path& shipped, const fs::
         if (!peek.id.empty() && !peek.installed.empty() && galaxy::luma::compare_versions(peek.installed, peek.version) >= 0) {
             continue;  // the player has this version or a later one
         }
-        ShippedMod mod{file.filename().string(), peek.id, peek.version, false, {}};
+        ShippedMod mod{galaxy::path_text(file.filename()), peek.id, peek.version, false, {}};
         const ImportResult result = import_mod(file, mods_folder);
         mod.ok = result.ok;
         if (result.ok) {
@@ -782,7 +783,7 @@ void note_shipped_mods(const fs::path& shipped, const fs::path& mods_folder) {
     if (!shipped.empty() && fs::is_directory(shipped, error)) {
         for (fs::directory_iterator it(shipped, error), end; !error && it != end; it.increment(error)) {
             std::error_code kind;
-            if (!it->is_regular_file(kind) || lower(it->path().extension().string()) != ".luma") continue;
+            if (!it->is_regular_file(kind) || lower(galaxy::path_text(it->path().extension())) != ".luma") continue;
             const ImportPeek peek = peek_import(it->path(), mods_folder);
             if (!peek.id.empty()) shipped_ids.insert(peek.id);
         }

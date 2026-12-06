@@ -559,7 +559,7 @@ void write_module_counts() {
         const fs::path settings = galaxy::runtime_settings_folder();
         const fs::path counts = settings.empty() ? fs::path() : settings / "counts";
         const bool made = !counts.empty() && (fs::create_directories(counts, error) || fs::is_directory(counts, error));
-        reinterpret_cast<int (*)(const char*)>(write)(made ? counts.string().c_str() : nullptr);
+        reinterpret_cast<int (*)(const char*)>(write)(made ? galaxy::path_text(counts).c_str() : nullptr);
 #else
         reinterpret_cast<int (*)(const char*)>(write)(nullptr);
 #endif
@@ -1530,10 +1530,16 @@ void report_thread_cpu(double tsc_hz) {
             if (query != nullptr && query(thread, 9, &start, sizeof(start), nullptr) == 0 &&
                 GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                    static_cast<LPCWSTR>(start), &owner)) {
-                char path[MAX_PATH];
-                const DWORD length = GetModuleFileNameA(owner, path, sizeof(path));
-                const char* file = length != 0 ? std::strrchr(path, '\\') : nullptr;
-                std::snprintf(where, sizeof(where), "%s+0x%llx", file != nullptr ? file + 1 : "?",
+                // The module's file name as UTF-8: an ANSI name (GetModuleFileNameA) loses what the code page lacks.
+                wchar_t wide[MAX_PATH];
+                const DWORD length = GetModuleFileNameW(owner, wide, MAX_PATH);
+                const wchar_t* slash = length != 0 && length < MAX_PATH ? std::wcsrchr(wide, L'\\') : nullptr;
+                char file[MAX_PATH * 3] = "?";
+                if (slash != nullptr &&
+                    WideCharToMultiByte(CP_UTF8, 0, slash + 1, -1, file, static_cast<int>(sizeof(file)), nullptr, nullptr) == 0) {
+                    std::strcpy(file, "?");
+                }
+                std::snprintf(where, sizeof(where), "%s+0x%llx", file,
                               (unsigned long long)(static_cast<char*>(start) - reinterpret_cast<char*>(owner)));
             }
             name = "tid " + std::to_string(thread_id) + " " + where;
@@ -5470,6 +5476,10 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
 #if defined(NEBULA_HOST_RENDERER)
     galaxy::achievements::flush();
     galaxy::stats::flush();
+    // The achievements' event stream: a listener that stopped reading is given up, never waited for (INST-03).
+    if (!galaxy::achievement_hook::shutdown(std::chrono::milliseconds(500))) {
+        log_line("host:", "the achievements' event stream did not end in 0.5 s: left to end by itself");
+    }
     // The settings menu's threads: its save waited for (at most 5 s), its workers joined (P-306).
     galaxy::ui::finish_settings_threads(5000u);
 #endif

@@ -51,6 +51,16 @@ bool IsKind(const std::exception& error, ErrorKind kind) {
 
 bool BlockedByAntivirus(DWORD code) { return code == 225 || code == 226; }
 
+bool WaitForWorkEnd(const std::atomic<int>& threads, CancelToken& token, unsigned long long stopMs) {
+    token.Cancel();
+    const ULONGLONG started = GetTickCount64();
+    while (threads.load() > 0) {
+        if (!token.InCriticalPart() && GetTickCount64() - started > stopMs) return false;
+        Sleep(10);
+    }
+    return true;
+}
+
 void CancelToken::ThrowIfCanceled() const {
     if (IsCanceled()) throw Error(ErrorKind::Canceled, L"The operation was canceled.");
 }

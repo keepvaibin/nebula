@@ -11,6 +11,12 @@ namespace galaxy {
     return std::string(reinterpret_cast<const char*>(text.data()), text.size());
 }
 
+// The same with '/' between the parts on every host (generic_string() throws on Windows as string() does).
+[[nodiscard]] inline std::string generic_path_text(const std::filesystem::path& path) {
+    const std::u8string text = path.generic_u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+
 [[nodiscard]] inline std::filesystem::path text_path(const std::string& text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }

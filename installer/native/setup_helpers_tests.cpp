@@ -5,8 +5,11 @@
 #include "archive.h"
 #include "common.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace nebula;
@@ -29,7 +32,51 @@ DWORD Handles() {
 
 }  // namespace
 
+// INST-04: Setup's end never cuts a part that must end (the switch of versions, its undoing, an uninstall), and a part that
+// can stop is cancelled and waited for only so long.
+void WorkEnd() {
+    using namespace std::chrono_literals;
+    {
+        // A switch of versions longer than the limit: waited for whole.
+        CancelToken token;
+        std::atomic<int> threads{1};
+        std::atomic<bool> switched{false};
+        std::thread work([&] {
+            {
+                const CriticalPart critical(token);
+                std::this_thread::sleep_for(300ms);
+                switched = true;
+            }
+            --threads;
+        });
+        std::this_thread::sleep_for(20ms);
+        const bool ended = WaitForWorkEnd(threads, token, 50);
+        expect(ended && switched, "a part that must end is waited for past the limit");
+        expect(token.IsCanceled(), "the work is asked to stop");
+        work.join();
+    }
+    {
+        // A conversion that stops when cancelled: waited for until it stops.
+        CancelToken token;
+        std::atomic<int> threads{1};
+        std::thread work([&] {
+            while (!token.IsCanceled()) std::this_thread::sleep_for(5ms);
+            --threads;
+        });
+        expect(WaitForWorkEnd(threads, token, 5000), "cancelable work stops and is waited for");
+        work.join();
+    }
+    {
+        // Work that does not stop and is in no part that must end: the end goes on after the limit.
+        CancelToken token;
+        std::atomic<int> threads{1};
+        const ULONGLONG before = GetTickCount64();
+        expect(!WaitForWorkEnd(threads, token, 100) && GetTickCount64() - before < 2000, "stuck work is left after the limit");
+    }
+}
+
 int main() {
+    WorkEnd();
     const wstring root = PathCombine(TempDirectory(), L"nebula-setup-helpers-" + std::to_wstring(GetCurrentProcessId()));
     CreateDirs(root);
 

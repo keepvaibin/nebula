@@ -3,6 +3,7 @@
 #include "galaxy/achievement_hook.h"
 
 #include "galaxy/achievements.h"
+#include "galaxy/path_text.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -32,6 +33,7 @@
 #include <csignal>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -42,6 +44,17 @@ namespace {
 
 // A held event is asked about again this often.
 constexpr std::chrono::milliseconds kHoldRecheck{100};
+// The longest a connection or one line's write may take: a listener that stopped reading loses the line (the state file
+// has the whole picture) and the connection, and never holds the hook's thread, nor so the game's end (INST-03).
+constexpr int kSendWaitMs = 250;
+
+#if defined(_WIN32)
+// Set while the hook stops: a pipe write waiting for its reader ends at once.
+HANDLE stop_event() {
+    static const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    return event;
+}
+#endif
 
 void put_json_string(std::string& out, std::string_view text) {
     out += '"';
@@ -75,7 +88,12 @@ public:
     explicit Link(Target target) : target_(std::move(target)) {}
     Link(const Link&) = delete;
     Link& operator=(const Link&) = delete;
-    ~Link() { close(); }
+    ~Link() {
+        close();
+#if defined(_WIN32)
+        if (io_event_ != nullptr) CloseHandle(io_event_);
+#endif
+    }
 
     [[nodiscard]] bool connected() const {
         switch (target_.transport) {
@@ -96,7 +114,9 @@ public:
         close();
         switch (target_.transport) {
         case Transport::Jsonl:
-            file_.open(target_.where, std::ios::binary | std::ios::app);
+            // The file's name is UTF-8 (an account named in Japanese, Korean or with an emoji): a path from it, not the
+            // system's code page.
+            file_.open(galaxy::text_path(target_.where), std::ios::binary | std::ios::app);
             return file_.is_open();
         case Transport::Pipe: return open_pipe();
         case Transport::Socket: return open_socket();
@@ -116,7 +136,7 @@ public:
 #if defined(_WIN32)
             if (target_.transport == Transport::Pipe) {
                 DWORD wrote = 0;
-                if (!WriteFile(pipe_, line.data() + done, static_cast<DWORD>(left), &wrote, nullptr) || wrote == 0) return false;
+                if (!write_pipe(line.data() + done, static_cast<DWORD>(left), wrote)) return false;
                 done += wrote;
             } else {
                 const int sent = ::send(socket_, line.data() + done, static_cast<int>(left), 0);
@@ -158,6 +178,27 @@ public:
     }
 
 private:
+#if defined(_WIN32)
+    // One write to the pipe, waited for at most kSendWaitMs and never past the hook's stop: a reader that stopped reading
+    // keeps a write to a full pipe waiting, which is cancelled. False: the line is dropped.
+    bool write_pipe(const char* data, DWORD size, DWORD& wrote) {
+        wrote = 0;
+        if (io_event_ == nullptr) io_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (io_event_ == nullptr) return false;
+        ResetEvent(io_event_);
+        OVERLAPPED overlapped{};
+        overlapped.hEvent = io_event_;
+        if (!WriteFile(pipe_, data, size, nullptr, &overlapped) && GetLastError() != ERROR_IO_PENDING) return false;
+        const HANDLE waits[2] = {io_event_, stop_event()};
+        if (WaitForMultipleObjects(2, waits, FALSE, static_cast<DWORD>(kSendWaitMs)) != WAIT_OBJECT_0) {
+            CancelIoEx(pipe_, &overlapped);
+            (void)GetOverlappedResult(pipe_, &overlapped, &wrote, TRUE);  // the cancel's end: the buffer is ours again
+            return false;
+        }
+        return GetOverlappedResult(pipe_, &overlapped, &wrote, FALSE) && wrote != 0;
+    }
+#endif
+
     bool open_pipe() {
 #if defined(_WIN32)
         const std::string name = "\\\\.\\pipe\\" + target_.where;
@@ -166,7 +207,8 @@ private:
         std::wstring wide(static_cast<std::size_t>(wide_size), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, wide.data(), wide_size);
         // No listener (no pipe of that name, or every instance busy): nothing is waited for.
-        pipe_ = CreateFileW(wide.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        // Overlapped, so a write is waited for with a limit (write_pipe).
+        pipe_ = CreateFileW(wide.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
         return pipe_ != INVALID_HANDLE_VALUE;
 #else
         // A named pipe with no reader refuses a non-blocking open (ENXIO): nothing is waited for.
@@ -198,11 +240,51 @@ private:
         address.sin_family = AF_INET;
         address.sin_port = htons(target_.port);
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        // The connection is waited for at most kSendWaitMs (a listener that never accepts), and each send at most as long.
 #if defined(_WIN32)
-        if (::connect(socket_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        u_long nonblocking = 1u;
+        bool made = ioctlsocket(socket_, FIONBIO, &nonblocking) == 0;
+        if (made && ::connect(socket_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+            made = WSAGetLastError() == WSAEWOULDBLOCK;
+            if (made) {
+                fd_set writable, failed;
+                FD_ZERO(&writable);
+                FD_ZERO(&failed);
+                FD_SET(socket_, &writable);
+                FD_SET(socket_, &failed);
+                timeval wait{0, kSendWaitMs * 1000};
+                int error = 0;
+                int size = sizeof(error);
+                made = ::select(0, nullptr, &writable, &failed, &wait) == 1 && FD_ISSET(socket_, &writable) &&
+                       getsockopt(socket_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size) == 0 && error == 0;
+            }
+        }
+        nonblocking = 0u;
+        const DWORD send_wait = static_cast<DWORD>(kSendWaitMs);
+        made = made && ioctlsocket(socket_, FIONBIO, &nonblocking) == 0 &&
+               setsockopt(socket_, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&send_wait), sizeof(send_wait)) == 0;
 #else
-        if (::connect(fd_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        const int flags = fcntl(fd_, F_GETFL, 0);
+        bool made = flags >= 0 && fcntl(fd_, F_SETFL, flags | O_NONBLOCK) == 0;
+        if (made && ::connect(fd_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+            made = errno == EINPROGRESS;
+            if (made) {
+                pollfd wait{fd_, POLLOUT, 0};
+                int polled = 0;
+                do {
+                    polled = ::poll(&wait, 1, kSendWaitMs);
+                } while (polled < 0 && errno == EINTR);
+                int error = 0;
+                socklen_t size = sizeof(error);
+                made = polled == 1 && (wait.revents & POLLOUT) != 0 && getsockopt(fd_, SOL_SOCKET, SO_ERROR, &error, &size) == 0 &&
+                       error == 0;
+            }
+        }
+        const timeval send_wait{0, kSendWaitMs * 1000};
+        made = made && fcntl(fd_, F_SETFL, flags) == 0 &&
+               setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO, &send_wait, sizeof(send_wait)) == 0;
 #endif
+        if (!made) {
             close();
             return false;
         }
@@ -213,6 +295,7 @@ private:
     std::ofstream file_;
 #if defined(_WIN32)
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
+    HANDLE io_event_ = nullptr;
     SOCKET socket_ = INVALID_SOCKET;
 #else
     int fd_ = -1;
@@ -234,6 +317,8 @@ struct State {
     std::thread thread;
     bool running = false;
     bool stop = false;
+    bool ended = true;     // the thread has returned (shutdown waits for it with a limit)
+    std::condition_variable gone;
     bool sending = false;  // an event taken from the queue and not yet sent
     bool holding = false;  // the first event waits for the HDR calibration
     bool down_logged = false;
@@ -272,7 +357,19 @@ void deliver(State& s, const std::string& line, bool is_catalog) {
     if (!link->write(line + '\n')) link->close();
 }
 
+void hook_loop();
+
 void hook_main() {
+    hook_loop();
+    State& s = state();
+    {
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        s.ended = true;
+    }
+    s.gone.notify_all();
+}
+
+void hook_loop() {
 #if !defined(_WIN32)
     // A reader that leaves makes a write raise SIGPIPE: blocked on this thread, so the write fails instead.
     sigset_t pipe_signal;
@@ -403,7 +500,11 @@ bool start(const std::optional<Target>& target) {
         s.link = target ? std::make_unique<Link>(*target) : nullptr;
         s.stop = false;
         s.running = true;
+        s.ended = false;
         s.down_logged = false;
+#if defined(_WIN32)
+        ResetEvent(stop_event());
+#endif
         s.thread = std::thread(hook_main);
     }
     enqueue(Event{true, {}});
@@ -446,6 +547,35 @@ std::string catalog_event() {
     return head + "\"event\":\"catalog\"," + state.substr(head.size());
 }
 
+bool shutdown(std::chrono::milliseconds limit) {
+    State& s = state();
+    std::thread thread;
+    {
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        if (!s.running && !s.thread.joinable()) return true;
+        s.stop = true;
+        s.running = false;
+        s.queue.clear();
+        thread = std::move(s.thread);
+    }
+#if defined(_WIN32)
+    SetEvent(stop_event());
+#endif
+    s.wake.notify_all();
+    bool ended = false;
+    {
+        std::unique_lock<std::mutex> lock(s.mutex);
+        ended = s.gone.wait_for(lock, limit, [&s] { return s.ended; });
+    }
+    if (ended) {
+        if (thread.joinable()) thread.join();
+    } else if (thread.joinable()) {
+        // Its write ends within kSendWaitMs and touches only the state, which is never destroyed.
+        thread.detach();
+    }
+    return ended;
+}
+
 bool drain_for_tests(std::chrono::milliseconds limit) {
     State& s = state();
     std::unique_lock<std::mutex> lock(s.mutex);
@@ -466,6 +596,9 @@ void stop_for_tests() {
         s.running = false;
         thread = std::move(s.thread);
     }
+#if defined(_WIN32)
+    SetEvent(stop_event());
+#endif
     s.wake.notify_all();
     if (thread.joinable()) thread.join();
     const std::lock_guard<std::mutex> lock(s.mutex);

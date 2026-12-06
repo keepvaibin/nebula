@@ -660,6 +660,8 @@ struct InstallEngine::Impl {
 
     // Switches to the new version and returns the one kept for rollback. Nothing old is deleted here.
     std::optional<wstring> Commit(const wstring& app, const std::optional<InstalledInfo>& current, const std::optional<wstring>& keptContent) {
+        // From the first move to the record (or the undoing), Setup's end waits: an install is never left half switched.
+        const CriticalPart critical(cancel);
         const wstring versionDir = layout.VersionDir(build::kVersion);
         const wstring newContent = keptContent.value_or(PathCombine(staging, L"content"));
         const bool swapContent = DirExists(newContent);

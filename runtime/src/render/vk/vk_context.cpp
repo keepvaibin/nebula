@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The shared Vulkan device, its submissions and deferred destruction (vk_context.h).
 #include "galaxy/render/vk/vk_context.h"
+#include "galaxy/path_text.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/render_config.h"
@@ -250,7 +251,7 @@ VkResult load_vulkan() {
 #if defined(NEBULA_ADRENOTOOLS)
     const LaunchArgs& args = launch_args();
     if (!args.gpu_driver.empty() && !args.gpu_driver_library.empty() && !args.gpu_driver_hooks.empty()) {
-        const std::string folder = args.gpu_driver.string() + "/";
+        const std::string folder = galaxy::path_text(args.gpu_driver) + "/";
         void* vulkan = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL, ADRENOTOOLS_DRIVER_CUSTOM, nullptr,
                                                   args.gpu_driver_hooks.c_str(), folder.c_str(),
                                                   args.gpu_driver_library.c_str(), nullptr, nullptr);
@@ -1936,7 +1937,7 @@ void Context::report_device_fault(const char* where) noexcept {
             if (out) {
                 out.write(reinterpret_cast<const char*>(binary.data()), static_cast<std::streamsize>(sizes.vendorBinarySize));
                 std::fprintf(stderr, "[vulkan] device fault vendor binary: %llu bytes, %s\n",
-                             static_cast<unsigned long long>(sizes.vendorBinarySize), file.string().c_str());
+                             static_cast<unsigned long long>(sizes.vendorBinarySize), galaxy::path_text(file).c_str());
             }
         }
     } catch (...) {

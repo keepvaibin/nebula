@@ -15,6 +15,7 @@
 #include "galaxy/path_text.h"
 #include "galaxy/ui/settings_save_model.h"
 #include "galaxy/ui/settings_threads.h"
+#include "galaxy/ui/background_writers.h"
 #include "galaxy/windows_power.h"
 #include "galaxy/controller_hid.h"
 
@@ -2339,8 +2340,15 @@ void finish_saves_import(const galaxy::save_transfer::ImportResult& result) {
     s_saves_step.store(ui::SavesStep::Idle, std::memory_order_release);
 }
 
+// The writers started off the game thread (a save import's commit, a save export, a mod import): counted while they
+// write, so the game's end and its restart wait for them (finish_background_writes) and a quit right after an import
+// never cuts its write midway (INST-05). One is made on the starting thread, before its thread, and ends when its files
+// are written (before it asks for a restart, which waits for it). Never destroyed: a writer left past the limit may
+// still end after main returns.
+galaxy::ui::BackgroundWriters& s_writers = *new galaxy::ui::BackgroundWriters;
+
 // Off the game thread: the chosen files put together with the save as the game read it at the write, then placed.
-void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice) {
+void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice, std::shared_ptr<galaxy::ui::BackgroundWriters::Run> run) {
     galaxy::save_transfer::ImportResult result;
     std::vector<std::byte> merged;
     result.error = galaxy::save_transfer::merge_saves(current, choice.imported, choice.targets, &merged);
@@ -2351,6 +2359,7 @@ void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice) {
                      ? galaxy::save_transfer::commit_import(plan, galaxy::save_transfer::game_save_root())
                      : galaxy::save_transfer::ImportResult{plan.error, {}, 0};
     }
+    run->end();
     finish_saves_import(result);
 }
 
@@ -2405,7 +2414,9 @@ void saves_read_done(void* context, std::int32_t status, const std::uint8_t* imp
                 return;
             }
         }
-        std::thread(write_saves_by_file, saves_bytes(current, current_length), std::move(*s_saves_by_file)).detach();
+        std::thread(write_saves_by_file, saves_bytes(current, current_length), std::move(*s_saves_by_file),
+                    s_writers.begin())
+            .detach();
         s_saves_by_file.reset();
         s_saves_plan.reset();
     } catch (...) {
@@ -2515,7 +2526,7 @@ void confirm_saves_import(bool whole) {
         s_saves_step.store(ui::SavesStep::Idle, std::memory_order_release);
         return;
     }
-    std::thread([plan] {
+    std::thread([plan, run = s_writers.begin()] {
         const galaxy::save_transfer::ImportResult result =
             galaxy::save_transfer::commit_import(*plan, galaxy::save_transfer::game_save_root());
         if (result.error == galaxy::save_transfer::Error::kNone) {
@@ -2524,6 +2535,7 @@ void confirm_saves_import(bool whole) {
             const unsigned counters = galaxy::stats::merge(plan->stats);
             std::cerr << "[settings] save import: " << unlocks << " achievements and " << counters << " stats merged\n";
         }
+        run->end();
         finish_saves_import(result);
     }).detach();
 }
@@ -2532,13 +2544,14 @@ void start_saves_export() {
     if (!opens_on_desktop("the save dialog")) return;
     ui::SavesStep idle = ui::SavesStep::Idle;
     if (!s_saves_step.compare_exchange_strong(idle, ui::SavesStep::Exporting, std::memory_order_acq_rel)) return;
-    std::thread([] {
+    std::thread([run = s_writers.begin()] {
         const std::filesystem::path folder = galaxy::runtime_settings_folder() / ".export";
         std::error_code error;
         std::filesystem::remove_all(folder, error);
         const galaxy::save_transfer::ExportResult made = galaxy::save_transfer::export_saves(
             galaxy::save_transfer::game_save_root(), folder, NEBULA_VERSION,
             galaxy::save_transfer::Progress{galaxy::achievements::text(), galaxy::stats::text()});
+        run->end();
         if (made.error != galaxy::save_transfer::Error::kNone) {
             {
                 const std::lock_guard<std::mutex> lock(s_saves_mutex);
@@ -2737,7 +2750,7 @@ std::shared_ptr<const NativeSettingsPicture> read_menu_picture(const std::filesy
         picture->width = std::max(1u, width / factor);
         picture->height = std::max(1u, height / factor);
         picture->rgba = shrink_picture(pixels.levels[level], width, height, factor, picture->width, picture->height);
-        std::cerr << "[mods] picture " << file.filename().string() << " (" << width << " by " << height << ") shown at "
+        std::cerr << "[mods] picture " << galaxy::path_text(file.filename()) << " (" << width << " by " << height << ") shown at "
                   << picture->width << " by " << picture->height << '\n';
         return picture;
     }
@@ -3513,7 +3526,7 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
         s_mod_import_message = "AN IMPORT IS RUNNING: TRY AGAIN WHEN IT ENDS";
         return false;
     }
-    std::thread([sources = std::move(sources), problem = std::move(problem), allow_older] {
+    std::thread([sources = std::move(sources), problem = std::move(problem), allow_older, run = s_writers.begin()] {
         const std::filesystem::path folder = galaxy::mods::mods_folder();
         std::string message;
         unsigned imported = 0;
@@ -7021,6 +7034,9 @@ std::int32_t take_pointer_wheel() noexcept {
 }  // namespace galaxy::render
 
 void galaxy::ui::finish_settings_threads(unsigned save_wait_ms) noexcept {
+    if (!galaxy::render::finish_background_writes(save_wait_ms)) {
+        std::cerr << "[settings] an import or export still writes at the end: its thread is left to it\n";
+    }
     galaxy::render::finish_settings_save(save_wait_ms);
     galaxy::render::finish_drop_worker();
     benchmark_menu::finish();
@@ -7043,6 +7059,14 @@ void finish_settings_save(unsigned save_wait_ms) noexcept {
 
 void finish_drop_worker() noexcept {
     stop_drop_worker();
+}
+
+bool finish_background_writes(unsigned wait_ms) noexcept {
+    try {
+        return s_writers.finish(std::chrono::milliseconds(wait_ms));
+    } catch (...) {
+        return false;
+    }
 }
 
 }  // namespace galaxy::render}

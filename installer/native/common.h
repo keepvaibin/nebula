@@ -54,9 +54,30 @@ bool BlockedByAntivirus(DWORD code);
 // The user canceled; thrown by long operations at their next check.
 struct CancelToken {
     std::atomic<bool> requested{false};
+    // Parts that must run to their end once begun (the switch to a new version and its undoing, an uninstall): Setup's
+    // end waits for them, never cuts them (INST-04).
+    std::atomic<int> critical{0};
     void Cancel() { requested = true; }
     bool IsCanceled() const { return requested.load(); }
+    bool InCriticalPart() const { return critical.load() > 0; }
     void ThrowIfCanceled() const;
+};
+
+// Setup's end while work threads run (`threads`, each counted out at its end): the work is cancelled where it can stop,
+// then waited for, without a limit while the token is in a part that must end, else at most `stopMs` in all. True when
+// every thread ended (INST-04).
+bool WaitForWorkEnd(const std::atomic<int>& threads, CancelToken& token, unsigned long long stopMs);
+
+// A part that must run to its end: counted in the token while it runs.
+class CriticalPart {
+public:
+    explicit CriticalPart(CancelToken& token) : token_(token) { ++token_.critical; }
+    CriticalPart(const CriticalPart&) = delete;
+    CriticalPart& operator=(const CriticalPart&) = delete;
+    ~CriticalPart() { --token_.critical; }
+
+private:
+    CancelToken& token_;
 };
 
 // ---- strings -----------------------------------------------------------------------------------------------------

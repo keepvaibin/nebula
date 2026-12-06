@@ -3,6 +3,7 @@
 // and copies are renderer_vk_frame.cpp.
 
 #include "renderer_vk_internal.h"
+#include "galaxy/path_text.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/frame_timeline.h"
@@ -2336,8 +2337,12 @@ std::FILE* present_records() {
             if (!folder.empty()) {
                 const std::filesystem::path path =
                     folder / ("present-records-" + std::to_string(::galaxy::current_process_id()) + ".txt");
-                g_present_records = std::fopen(path.string().c_str(), "w");
-                std::fprintf(stderr, "[present-records] %s: %s\n", path.string().c_str(),
+                #if defined(_WIN32)
+                g_present_records = _wfopen(path.c_str(), L"w");
+#else
+                g_present_records = std::fopen(path.c_str(), "w");
+#endif
+                std::fprintf(stderr, "[present-records] %s: %s\n", galaxy::path_text(path).c_str(),
                              g_present_records != nullptr ? "open" : "not opened");
                 if (g_present_records != nullptr) {
                     // "C wall monotonic": the system's wall clock and the records' clock read together, so samples taken
