@@ -109,6 +109,15 @@ static const uint kItemClipped = 64u, kItemAlphaTested = 128u;
 // strong, weak or coin set; the planet set): the share's tint bound a ray takes (rt_shade.hlsli rt_tint_bound). The
 // set's number (bits 8 up) stays under bit 28.
 static const uint kItemSetCharacter = 1u << 28u, kItemSetPlanet = 1u << 29u;
+// How far a planet's drawn (curved) face may stand in front of its traced (plain) triangles, of the depth
+// (rt_primary_vis.hlsl, rt_surface.hlsl).
+static const float kPlanetBulge = 0.03f;
+// A leaf: a cut-out card drawn from both sides (a leaf, a petal, a grass card), never a character's: the sun passes
+// part of itself through it to the side the eye sees. A solid draw with its culling off (Mario's sleeves and cuffs,
+// a cape) is lit as any solid, from the side the eye sees alone: taken as a leaf, his sleeves glowed red in shade.
+bool rt_item_leaf(uint item_flags) {
+    return (item_flags & (kItemThin | kItemAlphaTested)) == (kItemThin | kItemAlphaTested) && (item_flags & kItemSetCharacter) == 0u;
+}
 // A two-sided cutout (a leaf, a petal, a flower card; D5): its sun ray starts this far out, so the cards of one clump do
 // not black each other out, and its far side takes this share of the sun (light through a petal or a leaf: a green
 // leaf passes some 0.05 to 0.2 of visible light, hit_record.rs FOLIAGE_THROUGH).

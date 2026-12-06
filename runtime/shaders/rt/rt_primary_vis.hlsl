@@ -122,6 +122,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     bool met = nearest_on_ray(float3(0.0f, 0.0f, 0.0f), direction, drawn_at * 1.05f + 4.0f, kMaskOpaque | kMaskCutout, false,
                                     0xFFFFFFFFu, item, triangle_, where_, met_at, RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
     const float slack = max(0.005f * drawn_at, 1.0f);
+    // A planet's drawn face stands in front of the traced one by up to kPlanetBulge of the depth: the raster draws its
+    // curved form, the tracer holds its plain triangles, and the gap between them grows and shrinks across each
+    // triangle. Held to the slack, the pixels where it passed it read as no surface in rings over a far planet:
+    // dotted contour lines. The nearest hit, on a planet (item word 1 kItemSetPlanet), up to that far behind is it.
+    const bool planet_behind = met && met_at > drawn_at && met_at - drawn_at <= kPlanetBulge * drawn_at &&
+                               (g_items.Load(g_at.x + item * kItemBytes + 4u) & kItemSetPlanet) != 0u;
+    if (planet_behind) {
+        met_at = drawn_at;
+    }
     if ((!met || abs(met_at - drawn_at) > slack) && second_on_depth(direction, drawn_at, slack, item, triangle_)) {
         met = true;
         met_at = drawn_at;

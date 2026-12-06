@@ -651,9 +651,10 @@ float3 rt_hit_sun(RtHit h, bool disc, float2 u) {
         return float3(1.0f, 1.0f, 1.0f);  // no sun traced: the key is the authored light
     }
     const float3 toward = disc ? rt_within(g_sun.xyz, g_sun.w, u) : g_sun.xyz;
-    const bool thin = (h.item_flags & kItemThin) != 0u;
-    const bool clump = h.through > 0.0f;  // a crown's, a cloud's, a card's ray passes its own item
-    const float3 n = (thin || clump) && dot(h.ng, g_sun.xyz) < 0.0f ? -h.ng : h.ng;
+    // h.ng faces the ray that met it: a solid sheet's ray leaves from the side seen; a crown's, a cloud's, a card's
+    // from the sun's side (the far side lit through it, rt_hit_facing), its ray passing its own item.
+    const bool clump = h.through > 0.0f;
+    const float3 n = clump && dot(h.ng, g_sun.xyz) < 0.0f ? -h.ng : h.ng;
     const float3 from = rt_off(h.at, n);
     float3 v = rt_through_of(from, toward, kRtFarAway, clump ? h.slot : 0xFFFFFFFFu, rt_sun_mask((h.item_flags & kItemLit) != 0u));
     // What the blended things let through, at High as the sun pass (a hit under water takes the sun through it).
@@ -669,7 +670,8 @@ float rt_hit_facing(RtHit h) {
     if (turned < 0.0f && h.through > 0.0f) {
         return -h.through * turned;  // the far side of a crown, a cloud, a card by its share
     }
-    return max((h.item_flags & kItemThin) != 0u ? abs(turned) : turned, 0.0f);
+    // h.ns faces the ray: a solid sheet drawn from both sides (Mario's sleeves) is lit from the side seen alone.
+    return max(turned, 0.0f);
 }
 
 // ---- The world light grid: for hits off the screen, the lights whose reach touches the hit's cell.
@@ -857,7 +859,7 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
         return m.emit;
     }
     const float turned = dot(h.ns, toward);
-    const float facing = max((h.item_flags & kItemThin) != 0u ? abs(turned) : turned, 0.0f);
+    const float facing = turned < 0.0f && h.through > 0.0f ? -h.through * turned : max(turned, 0.0f);  // as rt_hit_facing
     const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
     const float3 sun = rt_sun_light() * own.sun * v;
     const float3 d = rt_item_sky(own, rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, (options & kRtShadeLightRay) != 0u, seed),

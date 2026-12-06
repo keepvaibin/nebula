@@ -54,13 +54,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         r1 = asuint(float4(0.0f, 1.0f, 0.0f, 0.0f));
         r2 = asuint(float4(0.0f, 0.0f, 1.0f, 0.0f));
         id_mask &= 0x00FFFFFFu;
-    } else if (head.w != 0u) {
-        // A one-sided draw: the faces it shows are its triangles' front where the matrix keeps their turn, their back
-        // where it mirrors them (rt_scene.cpp Scene::add, the same test on the CPU's rows before).
+    } else {
+        // The faces it shows are its triangles' front where the matrix keeps their turn, their back where it mirrors
+        // them (rt_scene.cpp Scene::add, the same test on the CPU's rows before). A draw of both faces keeps
+        // kInstanceNoCull, its front the draw's front all the same (a character's own-body test reads it).
         const float3 a = asfloat(r0.xyz), b = asfloat(r1.xyz), c = asfloat(r2.xyz);
         const float det = a.x * (b.y * c.z - b.z * c.y) - a.y * (b.x * c.z - b.z * c.x) + a.z * (b.x * c.y - b.y * c.x);
-        const uint turn = (det > 0.0f) == (head.w == 1u) ? kInstanceFlip : 0u;
-        flags = (flags & ~(kInstanceNoCull << 24u)) | turn << 24u;
+        const uint turn = (det > 0.0f) == (head.w != 2u) ? kInstanceFlip : 0u;
+        flags = head.w != 0u ? (flags & ~(kInstanceNoCull << 24u)) | turn << 24u : flags | turn << 24u;
     }
     const uint out_at = g_count.w + id.x * 64u;
     g_out.Store4(out_at, r0);

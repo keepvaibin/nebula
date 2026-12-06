@@ -67,7 +67,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float4 v_mean = g_v_before.Load(here), d_mean = g_d_before.Load(here), i_mean = g_i_before.Load(here), r_mean = g_r_before.Load(here);
     const float count = (g_pass.z & 1u) != 0u ? 0.0f : v_mean.a;
     const bool lit = (item_flags & kItemLit) != 0u;  // the sun's mask (rt_sun_mask)
-    const bool thin = (item_flags & kItemThin) != 0u;
+    const bool thin = rt_item_leaf(item_flags);  // lit from both sides: a leaf alone (rt_frame.hlsli)
     const float turned = dot(s.smooth_, g_sun.xyz);
     const float facing = thin ? abs(turned) : turned;
     if (count >= g_pass_value[0].y) {

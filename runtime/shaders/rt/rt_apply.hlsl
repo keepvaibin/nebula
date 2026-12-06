@@ -54,20 +54,25 @@ static const float kLandingCue = 0.30f;
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
 
-// A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within 5R
-// of its centre is bent toward it, by the angle a mass whose horizon is R turns light passing at b (2R / b, Einstein's
-// law for a ray far from it), held under kLensBendMost; the whole bend inside 3R, none from 5R. A ray passing inside R is
-// swallowed: black. The bent ray goes on from its nearest point to the centre and shows what it meets (the reflections'
-// walk, rt_mirror_seen: the stars and the nebula of the sky picture, the geometry behind the hole), and the light that
-// circles the hole once before it leaves, the photon ring, shows as a thin bright rim at 1.5R. `far_`: how far the
-// pixel's own surface is along the ray (0: none, the sky): a surface nearer than the hole's middle is not bent. False:
-// no lens bends the ray.
-static const uint kLensesMost = 4u;                           // g_lens: rt_glue.cpp kRtLensesMost
-static const float kLensBendMost = 1.4f;                      // radians
-static const float3 kLensRim = float3(0.55f, 0.42f, 0.30f);   // the photon ring's own light, warm, in light units
-static const float kLensRimWidth = 0.12f;                     // of R
-bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen) {
+// A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within
+// kLensReach R of its centre is bent toward it, kLensBendMost at the horizon falling as (R / b)^2, eased by (1 - x^2)^3
+// (x: where b stands from R to kLensReach R) to exactly none at kLensReach R with no step in it or its first two slopes.
+// The bent ray goes on from its nearest point to the centre and shows what it meets (the reflections' walk,
+// rt_mirror_seen: the stars and the nebula of the sky picture, the geometry behind the hole), over the game's own
+// pixel by the same ease (`share`): whole at the horizon, none where the bend ends, so no edge shows where the lens
+// stops and the scene's own light carries on. A ray passing inside R is swallowed: black, its edge eased over a tenth
+// of R. The photon ring (the light circling the hole once before it leaves) a faint sheen on what is seen at 1.5R, no
+// light of its own. At 1.4 rad over 5R, replacing the scene with its own warm rim, the lens read as a cartoon eye with a
+// hard round seam. `far_`: how far the pixel's own surface is along the ray (0: none, the sky): a surface nearer than
+// the hole's middle is not bent. False: no lens bends the ray.
+static const uint kLensesMost = 4u;          // g_lens: rt_glue.cpp kRtLensesMost
+static const float kLensBendMost = 0.3f;     // radians, at the horizon
+static const float kLensReach = 4.0f;        // of R
+static const float kLensRimSheen = 0.12f;    // the photon ring's lift of what is seen
+static const float kLensRimWidth = 0.12f;    // of R
+bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float share) {
     seen = float3(0.0f, 0.0f, 0.0f);
+    share = 0.0f;
     [loop] for (uint n = 0u; n < kLensesMost; ++n) {
         const float4 lens = g_lens[n];
         if (!(lens.w > 0.0f)) {
@@ -80,21 +85,24 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen) {
         const float3 off = lens.xyz - t * dir;
         const float b = length(off);
         const float r = lens.w;
-        if (b >= 5.0f * r) {
+        if (b >= kLensReach * r) {
             continue;
         }
         rt_count_sum(39u, 1u);  // pixels a black hole bends or swallows
+        share = 1.0f;
         if (b < r) {
             return true;  // past its horizon: no light comes back
         }
-        const float bend = min(2.0f * r / b, kLensBendMost) * (1.0f - smoothstep(3.0f * r, 5.0f * r, b));
+        const float x = saturate((b - r) / ((kLensReach - 1.0f) * r));
+        const float ease = (1.0f - x * x) * (1.0f - x * x) * (1.0f - x * x);
+        const float bend = kLensBendMost * (r / b) * (r / b) * ease;
         const float3 toward = off / b;
         const float3 bent = normalize(dir * cos(bend) + toward * sin(bend));
         uint seed = rt_seed(pixel, g_more.y, 71u);
         const float3 behind = rt_mirror_seen(dir * t, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed);
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
-        const float ring = exp(-rim * rim);
-        seen = behind * (1.0f + ring) + kLensRim * ring;
+        seen = behind * (1.0f + kLensRimSheen * exp(-rim * rim)) * smoothstep(r, 1.1f * r, b);
+        share = ease;
         return true;
     }
     return false;
@@ -125,9 +133,17 @@ float3 rt_accretion(float3 place, float3 normal) {
     return light;
 }
 
-// The pixel's factor and added colour. The clear layer (rt_clear.hlsl) is drawn over them by the renderer where the
-// game drew its first water or glass (RenderCore::rt_clear_over).
+// A black hole's lens over this pixel (rt_lens): its share and what it shows, in the display's units.
+static float g_lens_share = 0.0f;
+static float3 g_lens_seen = float3(0.0f, 0.0f, 0.0f);
+
+// The pixel's factor and added colour, the lens's view over them by its share. The clear layer (rt_clear.hlsl) is drawn
+// over them by the renderer where the game drew its first water or glass (RenderCore::rt_clear_over).
 void apply_put(uint2 id, float4 factor, float4 added) {
+    if (g_lens_share > 0.0f) {
+        factor.rgb *= 1.0f - g_lens_share;
+        added.rgb = lerp(added.rgb, g_lens_seen, g_lens_share);
+    }
     g_factor[id] = rt_finite(factor);
     g_added[id] = rt_finite(added);
 }
@@ -165,16 +181,22 @@ void main(uint3 id : SV_DispatchThreadID) {
     // sun's, 5 the specular picture, 6 I as traced (before its limits), 7 I with no neighbour's reservoir
     // (rt_indirect.hlsl).
     const uint view = g_more.z >> 16u & 7u;
-    // Through a black hole's lens: the bent ray's light in place of the scene's (the sky's too).
+    // Through a black hole's lens: the bent ray's light over the scene's (the sky's too) by its share (apply_put); in
+    // place of it where whole.
     if (view == 0u && g_lens[0].w > 0.0f) {
         const float3 place = guide.a == 0.0f ? float3(0.0f, 0.0f, 0.0f) : place_at(pixel.xy);
         const float far_ = length(place);
         const float3 dir = far_ > 0.0f ? place / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f));
         float3 seen;
-        if (rt_lens(dir, far_, id.xy, seen)) {
-            apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_tone(seen), 0.0f));
-            g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            return;
+        float share;
+        if (rt_lens(dir, far_, id.xy, seen, share)) {
+            g_lens_share = share;
+            g_lens_seen = rt_tone(seen);
+            if (share >= 1.0f) {
+                apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
+                g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+                return;
+            }
         }
     }
     if (guide.a == 0.0f) {
@@ -226,11 +248,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         rt_count_sum(33u, cue < 1.0f ? 1u : 0u);  // pixels under the landing cue
     }
     const float3 colour = rt_lin(base.rgb);
-    // The sun through a leaf takes the leaf's hue on the way (half of it, the brightness kept).
+    // The sun through a leaf takes the leaf's hue on the way (half of it), no channel past the light that met it: by
+    // its colour over its luminance (up to 3x) a red or a deep green leaf shone brighter backlit than sunlit.
     float3 sun_tint = float3(1.0f, 1.0f, 1.0f);
     if (turned < 0.0f && back_share > 0.0f) {
-        const float leaf = dot(colour, kLuminance);
-        sun_tint = leaf > 1e-4f ? lerp(sun_tint, min(colour / leaf, 3.0f), 0.5f) : sun_tint;
+        const float most = max(colour.r, max(colour.g, colour.b));
+        sun_tint = most > 1e-4f ? lerp(sun_tint, colour / most, 0.5f) : sun_tint;
     }
     const float3 sun = sun_frame * own.sun;
     float3 light = sun * sun_tint * facing * v + sky_seen;

@@ -397,6 +397,16 @@ void main(uint3 id : SV_DispatchThreadID) {
         } else if (way_kind == kWayWalls) {
             face = fall ? float3(1.0f, 1.0f, 1.0f) : pow(colour, 0.5f * kGlassTint);
             factor = pow(face, 1.0f / transmit_cos_inside(c_ior, saturate(-dot(n, look))));
+            if (fall) {
+                // A fall's sheet: in by its rippled face (n: its foam's relief, rt_surface.hlsl), out by the sheet's own
+                // (s.normal), so the rock behind shifts with the ripples as they run down; straight on, it showed
+                // through as through a still pane.
+                const float3 in_ = refract(look, n, 1.0f / c_ior);
+                const float3 out_ = dot(in_, in_) > 0.5f ? refract(in_, s.normal, c_ior) : float3(0.0f, 0.0f, 0.0f);
+                if (dot(out_, out_) > 0.5f) {
+                    dir = normalize(out_);
+                }
+            }
         } else {
             dir = refract(look, n, 1.0f / c_ior);
             from = s.at - n * s.skin;

@@ -621,10 +621,12 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
 // in one pose and form while the draw shows it in its own (the curved or the plain mesh, a pass's pose), a few units
 // apart, so a ray leaving the drawn skin starts inside the traced one and meets it at once (Mario read as in shadow
 // whole, his cap's top too). Hits on that slot nearer than g_ray_own_reach are passed over; past it the body shadows
-// itself (an arm over the chest).
+// itself (an arm over the chest). Within that reach only the faces a ray leaves the body by (back faces: it started
+// inside the traced body) are passed over, and the faces it meets from outside nearer than kCharacterSkinFront: a
+// 12-unit hole passed through a whole arm (thinner than that), and a backlit arm shaded nothing of itself.
 static uint g_ray_own_slot = 0xFFFFFFFFu;
 static float g_ray_own_reach = 0.0f;
-static const float kCharacterSkin = 12.0f;
+static const float kCharacterSkin = 12.0f, kCharacterSkinFront = 3.0f;
 // The one walk of every ray that wants what it meets (occluder_at_but here, rt_closest in rt_shade.hlsli): the item,
 // triangle, the weights of its second and third corners and the distance of the hit it keeps; false where none.
 // `cull`: RAY_FLAG_CULL_BACK_FACING_TRIANGLES for a ray that sees what the raster draws (the eye's, rt_primary_vis.hlsl):
@@ -653,6 +655,7 @@ bool nearest_on_ray(float3 origin, float3 direction, float reach, uint mask, boo
             continue;  // the billboard's own sun card; its own clump
         }
         if (g_ray_own_slot != 0xFFFFFFFFu && query.CandidateTriangleRayT() < g_ray_own_reach &&
+            (!query.CandidateTriangleFrontFace() || query.CandidateTriangleRayT() < kCharacterSkinFront) &&
             g_items.Load(g_at.x + rt_hit_item(id) * kItemBytes) == g_ray_own_slot) {
             continue;  // a character's own body at the ray's start
         }

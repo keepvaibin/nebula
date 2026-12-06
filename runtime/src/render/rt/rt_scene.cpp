@@ -119,12 +119,14 @@ void Scene::add(const float (*rows)[4], std::uint32_t id, std::uint32_t mask, st
     }
     fits_ = fits_ && id < kItemsMost;
     instance.id_mask = (id & (kItemsMost - 1u)) | (kind & (kKindCutout | kKindCard | kKindClipped)) << kItemBits | mask << 24u;
-    std::uint32_t flags = kInstanceNoCull;
-    if (faces != Faces::Both) {
-        const float (*m)[4] = instance.transform;
-        const float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
-                          m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-        flags = (det > 0.0f) == (faces == Faces::Front) ? kInstanceFlip : 0u;
+    // The ray's front is the draw's front: a draw of both faces is met from both sides (kInstanceNoCull) and its front
+    // still the side its art faces out of (a character's own-body test, rt_common.hlsli g_ray_own_slot, reads it).
+    const float (*m)[4] = instance.transform;
+    const float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                      m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    std::uint32_t flags = (det > 0.0f) == (faces != Faces::Back) ? kInstanceFlip : 0u;
+    if (faces == Faces::Both) {
+        flags |= kInstanceNoCull;
     }
     if (((kind & kKindCutout) != 0u && micromapped != Micromapped::Own) || (kind & kKindCard) != 0u) {
         flags |= kInstanceNotOpaque;  // a ray that does not force hits opaque reads its alpha at each one (a card)

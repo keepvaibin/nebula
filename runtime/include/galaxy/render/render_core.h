@@ -241,7 +241,9 @@ private:
     // side by side in one picture: three across, two down), every program and map of the sky's as drawn. What a ray that
     // leaves the scene shows and the lighting sky's colour are read from it along the ray (rt_shade.hlsli rt_sky_picture).
     static constexpr std::uint64_t kRtSkyPicture = 1ull << 62u | 1ull << 32u;  // its target's key (no game target's)
-    static constexpr std::uint32_t kRtSkyFace = 512u;                         // a face's size in pixels
+    // A face's size in pixels: 1024 holds some 650 pixels a radian (the screen some 1100 at 1280 wide); at 512 (326) a
+    // space sky's stars, a pixel or two on the screen, fell under a texel and Space Junk's glass mirrored them black.
+    static constexpr std::uint32_t kRtSkyFace = 1024u;
     // Each face's forward and up in the eye's space (its right is forward x up), in the picture's order: +x, -x, +y, -y,
     // +z, -z; face n at column n % 3, row n / 3. rt_sky.hlsli rt_sky_picture_by reads them the same way.
     static constexpr float kRtSkyFaces[6][2][3] = {

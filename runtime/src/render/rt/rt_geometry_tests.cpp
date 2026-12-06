@@ -320,11 +320,14 @@ bool a_scene_is_built_over_its_instances() {
     scene.add(rows, 8u, kMaskOpaque, 0x1234u, Faces::Front);
     scene.add(rows, 9u, kMaskOpaque, 0x1234u, Faces::Back);
     scene.add(mirrored, 10u, kMaskOpaque, 0x1234u, Faces::Front);
-    ok &= expect(scene.instances()[0].flags == kInstanceNoCull << 24u, "a draw of both faces is met from both sides");
+    scene.add(mirrored, 11u, kMaskOpaque, 0x1234u, Faces::Both);
+    ok &= expect(scene.instances()[0].flags == (kInstanceNoCull | kInstanceFlip) << 24u,
+                 "a draw of both faces is met from both sides, its front the draw's front");
+    ok &= expect(scene.instances()[4].flags == kInstanceNoCull << 24u, "and mirrored, its front the other way");
     ok &= expect(scene.instances()[1].flags == kInstanceFlip << 24u && scene.instances()[2].flags == 0u,
                  "a draw of its front faces turns the ray's facing over, one of its back faces does not");
     ok &= expect(scene.instances()[3].flags == 0u, "and a mirrored instance's facing is the other way");
-    ok &= expect(scene.build(0x4000u, 1u) && scene.name() != 0u && log.scenes == 1u && log.scene_instances == 4u,
+    ok &= expect(scene.build(0x4000u, 1u) && scene.name() != 0u && log.scenes == 1u && log.scene_instances == 5u,
                  "the instances are built into a scene");
     ok &= expect(scene.capacity() == Scene::kLeastCapacity, "with room for the scenes after it");
     const std::uint64_t first = scene.name();

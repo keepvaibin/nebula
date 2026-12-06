@@ -226,6 +226,10 @@ static const float kLagoonDepth = 400.0f, kOpenDepth = 1600.0f;
 static const float kSlopeMost = 1.7320508f;  // tan 60 degrees: the steepest a wave tilts the normal
 // A fall's sheet (main): its foam's density by how white it shows, its clear streaks' roughness, its streaks' relief.
 static const float kFoamClear = 0.55f, kFoamWhite = 0.9f, kFoamRelief = 6.0f;
+// A fall's foam by its art: white water over the whole of a stretch (the lip, the splash) at most kFoamSolid of the
+// sheet (a veil, the rock behind it through its gaps); a streak (the map brighter than its own neighbourhood, its
+// level kFoamNear coarser, by kFoamStreakLow to kFoamStreakHigh of luminance) whole wherever it runs.
+static const float kFoamSolid = 0.6f, kFoamNear = 3.0f, kFoamStreakLow = 0.03f, kFoamStreakHigh = 0.18f;
 float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, float3 place, float3 smooth_, float calm_body,
                     out float wave_variance) {
     wave_variance = 0.0f;
@@ -321,8 +325,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         // colour, gains and lifted place are the triangle's at the pixel (a strip one or two pixels wide took its
         // neighbour's or none from the depth's: dotted and dashed).
         float3 on_facet, facet;
+        // A planet's facet as far as its curved form stands off it (kPlanetBulge): by the depth's normal its rings
+        // showed in steps.
+        const float facet_slack = (words4.y & kItemSetPlanet) != 0u ? kPlanetBulge + 0.01f : 0.02f;
         if (triangle_ != kItemNoTriangle && triangle_place(shaded, mesh, third.z, triangle_, rt_eye_ray(g_ray, centre), on_facet, facet) &&
-            abs(-on_facet.z - away) < 0.02f * away + 1.0f) {
+            abs(-on_facet.z - away) < facet_slack * away + 1.0f) {
             normal = facet;
             at = on_facet;
             away = -on_facet.z;
@@ -373,7 +380,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // It shows itself: an emissive class, or a painted one whose light is painted into its art (kLookShowsItself).
     const bool shows_itself = class_ == kClassEmissive || (g_items.Load(at_item + 60u) & kLookShowsItself) != 0u;
     const uint flags = ((words4.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (shows_itself ? kSurfaceEmissive : 0u) |
-                       ((hit_flags & 16u) != 0u ? kSurfaceEnvironment : 0u) | ((words4.y & kItemThin) != 0u ? kSurfaceTwoSided : 0u);
+                       ((hit_flags & 16u) != 0u ? kSurfaceEnvironment : 0u) | (rt_item_leaf(words4.y) ? kSurfaceTwoSided : 0u);
     // Water's roughness is its waves' (Toksvig): alpha^2 the slope variance the level's filter took away,
     // written as sqrt(alpha) as every pass squares it; 0 where nothing was lost (a mirror, as before).
     const float rough_byte = class_ == kClassWater ? saturate(sqrt(sqrt(saturate(wave_variance)))) * 255.0f
@@ -450,10 +457,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         // program draws it. By the map's luminance alone Beach Bowl's fall read foam nowhere: a smooth cyan sheet.
         // Where the streaks are in the map's alpha (white art the game blends by it: Honeyhive's fall), the foam is
         // only where that alpha (the map's by the vertex's: a fall's fading edge) covers: by whiteness alone the whole
-        // sheet read foam, a grey slab; a map without alpha reads 1.
+        // sheet read foam, a grey slab; a map without alpha reads 1. Whiteness alone gave nothing down Beach Bowl's cyan
+        // middle (its white-water streaks gone) and all of its lip and splash (solid white walls): it gives the stretch's
+        // veil (kFoamSolid), the streaks (the map over its neighbourhood) give the rest.
         const float white = (program & kRtProgramFlag) != 0u && shaded.z < kMeshNone ? min(base.r, min(base.g, base.b))
                                                                                       : dot(sample_.rgb, luma);
-        const float foam = smoothstep(kFoamClear, kFoamWhite, white) * saturate(base.a);
+        const float fine = dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate, level).rgb, luma);
+        const float near_ = dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate, level + kFoamNear).rgb, luma);
+        const float streak = smoothstep(kFoamStreakLow, kFoamStreakHigh, fine - near_);
+        const float foam = saturate(kFoamSolid * smoothstep(kFoamClear, kFoamWhite, white) + streak) * saturate(base.a);
         g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                              float(fourth.x >> 24u)) / 255.0f);
     }
