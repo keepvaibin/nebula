@@ -1997,7 +1997,10 @@ void Context::collect() {
 
 std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint32_t height, std::uint32_t levels,
                                                  VkFormat format, VkImageUsageFlags usage, bool render_target,
-                                                 const char* name, VkSampleCountFlagBits samples) {
+                                                 const char* name, VkSampleCountFlagBits samples, bool* no_memory) {
+    if (no_memory != nullptr) {
+        *no_memory = false;
+    }
     auto texture = std::make_shared<Texture>();
     VkImageCreateInfo image_info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     image_info.imageType = VK_IMAGE_TYPE_2D;
@@ -2013,8 +2016,12 @@ std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint3
     VmaAllocationCreateInfo alloc_info{};
     alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     VmaAllocationInfo allocated{};
-    if (vmaCreateImage(allocator_, &image_info, &alloc_info, &texture->image, &texture->allocation, &allocated) !=
-        VK_SUCCESS) {
+    if (const VkResult result =
+            vmaCreateImage(allocator_, &image_info, &alloc_info, &texture->image, &texture->allocation, &allocated);
+        result != VK_SUCCESS) {
+        if (no_memory != nullptr) {
+            *no_memory = result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         return {};
     }
     texture->format = format;

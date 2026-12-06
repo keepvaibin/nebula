@@ -1,0 +1,33 @@
+{
+  "harness": 1,
+  "name": "low-vram-budget",
+  "about": "A card with little video memory (GALAXY_TEST_VRAM_BUDGET_MB=96, under what the stage holds on every renderer: D3D11 on the RTX 5090 counts the least of its own memory for it, 134 MB): the textures no frame names leave out their top levels until the memory in use is back under the budget, and none is drawn blank; the device is never lost and the game goes on (TextureStore::enforce_budget, 2D).",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "BattleShipGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 1200,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[vram\\] budget 96 MB used [0-9]+ MB evicted [1-9][0-9]* MB \\([1-9][0-9]* textures reduced of [0-9]+\\)"
+    },
+    {
+      "no_log": "\\[texture\\] no image for texture"
+    },
+    {
+      "no_log": "the graphics card was reset"
+    }
+  ],
+  "settings": [
+    "GALAXY_TEST_VRAM_BUDGET_MB=96"
+  ]
+}

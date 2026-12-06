@@ -205,11 +205,13 @@ public:
     static constexpr unsigned kQuerySleepUs = 100u;      // the event queries' wait, between reads
 
     // A texture of `levels` levels with the views `bind` asks for (D3D11_BIND_*); `samples` above one: a multisampled
-    // target. `initial`: its levels' contents, one entry a level. Null when the device refuses it.
+    // target. `initial`: its levels' contents, one entry a level. Null when the device refuses it; `no_memory`, when given,
+    // says whether it refused it for want of memory (E_OUTOFMEMORY).
     [[nodiscard]] std::shared_ptr<Texture> create_texture(std::uint32_t width, std::uint32_t height, std::uint32_t levels,
                                                           DXGI_FORMAT format, std::uint32_t bind, const char* name,
                                                           std::uint32_t samples = 1u,
-                                                          const D3D11_SUBRESOURCE_DATA* initial = nullptr);
+                                                          const D3D11_SUBRESOURCE_DATA* initial = nullptr,
+                                                          bool* no_memory = nullptr);
     // Upload memory of `size` bytes (zeroed), with its address range. Null when the memory cannot be had. `use`: its video
     // memory copy for that use made now (Buffer::bound), before upload_written sees the buffer: any thread may call it.
     [[nodiscard]] std::shared_ptr<Buffer> create_buffer(std::uint64_t size, const char* name,

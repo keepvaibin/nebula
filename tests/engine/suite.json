@@ -4,6 +4,7 @@
     "boot",
     "device-lost",
     "device-lost-building",
+    "low-vram-budget",
     "window-small",
     "window-wide",
     "window-ultrawide",

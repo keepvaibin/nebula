@@ -139,6 +139,19 @@ int main() {
     memory.kind = Facts::Kind::Exception;
     memory.text = "class std::bad_alloc";
     expect(code_of(memory) == "NEB-R01", "out of memory");
+    // Video memory, in each renderer's words; a Vulkan code that only starts like one is not memory.
+    for (const char* text : {"[vulkan] vmaCreateImage failed: VkResult -2", "[vulkan] vkAllocateMemory failed: VkResult -1",
+                             "VK_ERROR_OUT_OF_DEVICE_MEMORY", "UploadRing 'frame' out of upload memory for a chunk of 4096",
+                             "no memory for meshes", "out of memory: the device refused a 2048x2048 texture (E_OUTOFMEMORY)"}) {
+        Facts video;
+        video.kind = Facts::Kind::Exception;
+        video.text = text;
+        expect(code_of(video) == "NEB-R01", text);
+    }
+    Facts stale;
+    stale.kind = Facts::Kind::Exception;
+    stale.text = "[vulkan] vkQueuePresentKHR failed: VkResult -1000001004";
+    expect(code_of(stale) != "NEB-R01", "VK_ERROR_OUT_OF_DATE_KHR is not out of memory");
     Facts exception;
     exception.kind = Facts::Kind::Exception;
     exception.text = "map/set too long";

@@ -71,8 +71,10 @@ int main() {
     ok &= expect(parses("vk10-min", kDiagnoseVulkan10Min) && (LaunchArgs{}.diagnostics & kDiagnoseVulkan10Min) == 0u,
                  "the Vulkan 1.0 path's test has its name and is off by default");
     // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
-    // line is every == (kDiagnoseVulkan10Min << 1u) - 1u.
-    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseVulkan10Min << 1u) - 1u, "every diagnostic has a name");
+    // line is every == (kDiagnoseTextureRefuse << 1u) - 1u.
+    ok &= expect(parses("texture-refuse", kDiagnoseTextureRefuse) && (LaunchArgs{}.diagnostics & kDiagnoseTextureRefuse) == 0u,
+                 "the out-of-memory degrade's planted refusal has its name and is off by default");
+    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseTextureRefuse << 1u) - 1u, "every diagnostic has a name");
     ok &= expect(parses("overlay-probe", kDiagnoseOverlayProbe) && (LaunchArgs{}.diagnostics & kDiagnoseOverlayProbe) == 0u,
                  "the touch controls' probe has its name and is off by default");
     // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.
