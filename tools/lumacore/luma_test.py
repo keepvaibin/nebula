@@ -99,7 +99,12 @@ LINE_WORDS = 16
 VEC_TYPES = {"const Vec3f &", "const TVec3f &", "Vec3f *", "const Vec3f *", "Vec3f", "TVec3f"}
 OBJECT_TYPES = {"LiveActor *", "const LiveActor *", "NameObj *", "const NameObj *", "MarioActor *"}
 READ_TYPES = {"f32", "s32", "u32", "u16", "s16", "u8", "bool", "TVec3f", "Vec3f", "const char *"}
-FACT_OPS = {"is", "is_not", "less", "at_most", "more", "at_least", "near", "far", "exists", "absent", "has", "count"}
+FACT_OPS = {"is", "is_not", "less", "at_most", "more", "at_least", "near", "far", "exists", "absent", "has", "count",
+            "rises_at_most"}
+# rises_at_most: how much a number a run writes again and again (process.memory's bytes, a counter) grew, the lowest of
+# its last RISE_WRITES writes less the lowest of its first RISE_WRITES (the lowest: a sample taken in a passing peak counts
+# for nothing), at most VALUE. A check of the whole run (expect); it needs 2 * RISE_WRITES writes.
+RISE_WRITES = 3
 # Revision 6: the host's Settings pages by name, lower case, as the Settings screen's own list keeps
 # them (runtime/src/ui/native_settings.cpp kNativeSettingsTabNames), and the number the host opens each by. "advanced"
 # is shown in test builds and dev mode only; elsewhere the host opens "display" for it.
@@ -332,7 +337,7 @@ def read_test(folder, types=None):
     keys_known(t, "", {"harness", "name", "about", "proves", "mods", "code", "language", "seed", "continue_from",
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
-                       "time", "visible", "settings", "diagnostics", "disc", "memory", "saves", "clock", "rate", "paths",
+                       "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "saves", "clock", "rate", "paths",
                        "systems"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
@@ -381,6 +386,11 @@ def read_test(folder, types=None):
     memory = whole(t, "memory", "", 1) if "memory" in t else None
     if memory is not None and memory > 3600:
         raise HarnessError("memory is 1 to 3600 seconds")
+    # "census": seconds (60 to 3600), with "memory": the default heap walked at frame 0 and each that many seconds after
+    # (process.heap_census: its blocks by size and by the module address they start with, P-343). Windows only.
+    census = whole(t, "census", "", 60) if "census" in t else None
+    if census is not None and (census > 3600 or memory is None):
+        raise HarnessError("census is 60 to 3600 seconds, with memory")
     # "rate": the world clock's rate from the run's first step, in thousandths of real time, a whole number of steps a frame
     # (1000, 2000 ... 16000); the plan then counts world steps (read_rate, read_steps).
     rate = read_rate(t, bare)
@@ -576,7 +586,7 @@ def read_test(folder, types=None):
             "expect": expect,
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
             "time": clock, "clock": clock_from, "visible": visible, "settings": run_settings, "diagnostics": diagnostics,
-            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "rate": rate, "systems": systems,
+            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "rate": rate, "systems": systems,
             "paths": paths}
 
 
@@ -684,8 +694,13 @@ def read_check(c, path, keys):
             raise HarnessError("%s.count must be a whole number of at least 0" % path)
         if "when" in c:
             raise HarnessError("%s: count counts every write; when does not go with it" % path)
-    if op in ("less", "at_most", "more", "at_least"):
+    if op in ("less", "at_most", "more", "at_least", "rises_at_most"):
         number(c, op, path)
+    if op == "rises_at_most":
+        if "rises" not in keys:
+            raise HarnessError("%s: rises_at_most is a check of the whole run (expect), not of one fact" % path)
+        if "when" in c:
+            raise HarnessError("%s: rises_at_most reads the first and the last writes; when does not go with it" % path)
     if op == "near":
         if "within" not in c:
             raise HarnessError("%s: near needs within" % path)
@@ -1063,7 +1078,7 @@ def read_expect(t, bare, steps, folder):
             scope_of(c, path)
             if bare:
                 raise HarnessError("%s: a bare test checks only the log, pictures and sound" % path)
-            op, value, within = read_check(c, path, {"within", "count", "far"})
+            op, value, within = read_check(c, path, {"within", "count", "far", "rises"})
             # `matching`: only the writes whose value has it (as `has` reads) are checked, so `count`, `absent`
             # and the rest speak of one mod's or one word's writes of a key many write ("modlog", "fx.*").
             matching = None
@@ -1569,7 +1584,7 @@ def plan_text(test, out):
     if test.get("time", "steps") == "real":
         lines.append("time real")
     if test.get("memory"):
-        lines.append("memory %d" % test["memory"])
+        lines.append("memory %d" % test["memory"] + (" census %d" % test["census"] if test.get("census") else ""))
     if test.get("paths"):
         lines.append("paths %s" % test["paths"])
     lines += test["setup"]
@@ -2990,6 +3005,14 @@ def evaluate(test, renderer, run_folder, ran):
             if c.get("field") is not None:
                 values = [member(v, c["field"]) for v in values]
                 name += " field %s" % c["field"]
+            if c["op"] == "rises_at_most":
+                numbers = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                if len(numbers) < 2 * RISE_WRITES or len(numbers) != len(values):
+                    add(name, False, "%d of %d writes are numbers; %d needed" % (len(numbers), len(values), 2 * RISE_WRITES))
+                    continue
+                rise = min(numbers[-RISE_WRITES:]) - min(numbers[:RISE_WRITES])
+                add(name, rise <= c["value"], rise)
+                continue
             results = [v is not NO_MEMBER and check_value(v, c["op"], c["value"], c["within"]) for v in values]
             values = [None if v is NO_MEMBER else v for v in values]
             pick = {"last": results[-1:], "first": results[:1], "any": [any(results)], "all": [all(results)]}[c["when"]]

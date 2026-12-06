@@ -9,10 +9,12 @@
 //   device pad                     the controls are a controller's (NEBULA_EXT_CONTROLS_PAD); its motor is the fact
 //                                  input.motor (0 to 255) at each change
 //   time real|steps                the host's own clocks, or fixed steps (the default)
-//   memory <seconds>               the fact process.memory {"seconds", "bytes", "video", "heap", "heaps_other"} at
-//                                  frame 0 and each <seconds> (1 to 3600) of wall time after it: the process's own
-//                                  memory (process_memory.h), what a soak run (tools/gate/soak.py) watches for growth,
-//                                  with its video memory and its heaps' (null where the system does not say)
+//   memory <seconds> [census <s>]  the fact process.memory {"seconds", "bytes", "video", "heap", "heaps_other",
+//                                  "heap_allocated"} at frame 0 and each <seconds> (1 to 3600) of wall time after it: the
+//                                  process's own memory (process_memory.h), what a soak run (tools/gate/soak.py) watches
+//                                  for growth, with its video memory and its heaps' (null where the system does not
+//                                  say); with census, also process.heap_census (process_heap_census) at frame 0 and each
+//                                  <s> (60 to 3600) after it, the default heap walked (P-343: whose blocks it holds)
 //   setup <item ...>               given to the game half in order ("setup save.spin 1", ..., "setup done")
 //   step <at|after> <action ...>   a step; `at` a frame of the test clock, or `after` with the cond lines below it
 //   cond fact <key> <op> <within|-> <JSON>   the step above waits for this fact (its newest value) to hold
@@ -433,6 +435,8 @@ struct State {
     bool as_pad = false;          // `device pad`
     bool real_time = false;       // `time real`: the host's own clocks, not fixed steps
     double memory_every = 0.0;    // `memory <seconds>`; 0: no process.memory facts
+    double census_every = 0.0;    // `memory <seconds> census <s>`; 0: no process.heap_census facts
+    double census_next = 0.0;     // the seconds after frame 0 of the next census
     std::optional<std::chrono::steady_clock::time_point> memory_start;  // frame 0's wall time
     double memory_next = 0.0;     // the seconds after frame 0 of the next process.memory fact
     std::uint32_t paths = NEBULA_EXT_PATHS_DEFAULT;  // `paths old|new [group ...]` (FRAME-MODEL 2.7.3, 2.7.4)
@@ -631,11 +635,14 @@ bool read_line(const std::string& line, std::string& why) {
         return true;
     }
     if (w[0] == "memory") {
-        if (w.size() != 2u || !number(w[1], value) || !(value >= 1.0 && value <= 3600.0)) {
-            why = "a memory line is `memory <seconds>`, 1 to 3600";
+        double census = 0.0;
+        if ((w.size() != 2u && w.size() != 4u) || !number(w[1], value) || !(value >= 1.0 && value <= 3600.0) ||
+            (w.size() == 4u && (w[2] != "census" || !number(w[3], census) || !(census >= 60.0 && census <= 3600.0)))) {
+            why = "a memory line is `memory <seconds>`, 1 to 3600, then optionally `census <seconds>`, 60 to 3600";
             return false;
         }
         g.memory_every = value;
+        g.census_every = census;
         return true;
     }
     if (w[0] == "paths") {
@@ -1286,7 +1293,16 @@ static void sample_memory() {
                                      (bytes ? std::to_string(*bytes) : std::string("null")) + ",\"video\":" +
                                      (video ? std::to_string(*video) : std::string("null")) + ",\"heap\":" +
                                      (heaps ? std::to_string(heaps->own) : std::string("null")) + ",\"heaps_other\":" +
-                                     (heaps ? std::to_string(heaps->other) : std::string("null")) + "}");
+                                     (heaps ? std::to_string(heaps->other) : std::string("null")) + ",\"heap_allocated\":" +
+                                     (heaps ? std::to_string(heaps->own_allocated) : std::string("null")) + "}");
+    if (g.census_every > 0.0 && seconds >= g.census_next) {
+        while (g.census_next <= seconds) {
+            g.census_next += g.census_every;
+        }
+        if (const std::optional<std::string> census = process_heap_census()) {
+            write_fact("process.heap_census", "{\"seconds\":" + std::string(at) + ",\"heap\":" + *census + "}");
+        }
+    }
 }
 
 void frame(std::uint64_t game_frames) {
