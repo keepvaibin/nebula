@@ -485,11 +485,14 @@ public:
     std::uint64_t teleports = 0u, flips = 0u, camera_cuts = 0u, game_cuts = 0u;
 
 private:
+    // The last list's blocks by slot: the first of each, `next_in_slot_` chaining the rest.
     struct SlotEntry {
-        std::uint32_t list = 0u;
+        std::uint32_t stamp = 0u;
+        std::uint32_t slot = 0u;
         std::uint32_t first = NEBULA_NONE32;
     };
     std::vector<SlotEntry> slots_;
+    std::uint32_t slot_stamp_ = 0u;
     std::vector<std::uint32_t> next_in_slot_;
     std::vector<std::uint8_t> used_;
     std::vector<std::uint32_t> next_item_;
