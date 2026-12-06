@@ -634,9 +634,17 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         fragment_key.add(u(depth.depthTestEnable) | u(depth.depthWriteEnable) << 1u | u(depth.depthCompareOp) << 4u |
                          u(depth.stencilTestEnable) << 8u | u(depth.front.compareOp) << 12u | u(depth.front.passOp) << 16u |
                          u(multisample.rasterizationSamples) << 24u | u(depth.back.passOp) << 32u);
+        // The rest of the depth and stencil state the part is made with: two pipelines whose stencil differs only in a fail
+        // operation, a mask or the reference must never share a fragment part.
+        fragment_key.add(u(depth.front.failOp) | u(depth.front.depthFailOp) << 4u | u(depth.back.failOp) << 8u |
+                         u(depth.back.depthFailOp) << 12u | u(depth.back.compareOp) << 16u | u(depth.depthBoundsTestEnable) << 20u |
+                         u(multisample.sampleShadingEnable) << 21u | u(multisample.alphaToCoverageEnable) << 22u);
+        fragment_key.add(u(depth.front.compareMask) | u(depth.front.writeMask) << 32u);
+        fragment_key.add(u(depth.front.reference) | u(depth.back.compareMask) << 32u);
+        fragment_key.add(u(depth.back.writeMask) | u(depth.back.reference) << 32u);
         PartKey output_key;
         output_key.handle(info.renderPass);
-        output_key.add(u(blend.attachmentCount) | u(multisample.rasterizationSamples) << 8u);
+        output_key.add(u(blend.attachmentCount) | u(multisample.rasterizationSamples) << 8u | u(multisample.alphaToCoverageEnable) << 16u);
         for (std::uint32_t i = 0; i < blend.attachmentCount; ++i) {
             const VkPipelineColorBlendAttachmentState& a = targets[i];
             output_key.add(u(a.blendEnable) | u(a.srcColorBlendFactor) << 4u | u(a.dstColorBlendFactor) << 9u | u(a.colorBlendOp) << 14u |
@@ -716,10 +724,14 @@ void Pipelines::destroy_all() noexcept {
     // A simulated loss leaves the queue alive; complete its references before destroying pipelines.
     // On a real loss this returns VK_ERROR_DEVICE_LOST and teardown can continue.
     if (device != VK_NULL_HANDLE) (void)vkDeviceWaitIdle(device);
-    for (const VkPipeline pipeline : owned_) {
-        vkDestroyPipeline(device, pipeline, nullptr);
+    {
+        // The workers are joined before this (Pipelines::shutdown); the lock keeps the list's rule the same everywhere.
+        std::lock_guard guard(lock_);
+        for (const VkPipeline pipeline : owned_) {
+            vkDestroyPipeline(device, pipeline, nullptr);
+        }
+        owned_.clear();
     }
-    owned_.clear();
     {
         std::lock_guard parts(gParts.lock);
         for (auto* map : {&gParts.input, &gParts.pre_raster, &gParts.fragment, &gParts.output}) {

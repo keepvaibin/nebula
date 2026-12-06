@@ -88,6 +88,15 @@ bool quirks_follow_the_driver() {
         ok &= expect(!q.clear_with_draw && !q.coherent_readback && !q.clear_by_command && !q.depth_d24,
                      "no workaround on another driver");
     }
+    // SwiftShader reads an image array to its layout's bound at each draw (N-1075): bound tables there, and only there.
+    ok &= expect(with(DriverKind::SwiftShader, 5u, 0u, 0u).bound_tables, "SwiftShader: bound tables");
+    ok &= expect(galaxy::render::vk::describe(with(DriverKind::SwiftShader, 5u, 0u, 0u)).find("bound-tables") != std::string::npos,
+                 "the log names the bound tables");
+    for (const DriverKind other : {DriverKind::NvidiaProprietary, DriverKind::AmdProprietary, DriverKind::IntelProprietary,
+                                   DriverKind::MesaTurnip, DriverKind::MesaOther, DriverKind::QualcommProprietary,
+                                   DriverKind::ArmProprietary, DriverKind::MoltenVK, DriverKind::Unknown}) {
+        ok &= expect(!with(other, 1u, 0u, 0u).bound_tables, "every other driver keeps the image array");
+    }
     return ok;
 }
 

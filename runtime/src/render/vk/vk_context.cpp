@@ -761,11 +761,12 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         const bool room = images >= kBindlessTextureSlotsMin &&
                           limits.maxDescriptorSetUpdateAfterBindSamplers >= kBindlessSamplerSlots &&
                           limits.maxPerStageDescriptorUpdateAfterBindSamplers >= kBindlessSamplerSlots;
-        bindless_ = bits && room;
+        bindless_ = bits && room && !quirks_.bound_tables;
         texture_array_max_ = bindless_ ? static_cast<std::uint32_t>(images) : 0u;
-        indexing_note = bindless_ ? "descriptor indexing"
-                        : !bits   ? "descriptor indexing lacks a needed feature"
-                                  : "descriptor indexing limits below the texture and sampler arrays";
+        indexing_note = bindless_               ? "descriptor indexing"
+                        : !bits                 ? "descriptor indexing lacks a needed feature"
+                        : !room                 ? "descriptor indexing limits below the texture and sampler arrays"
+                                                : "the driver reads an image array to its layout's bound at each draw";
     }
     {
         // A bound table's maps: the per-stage image and sampler limits, and what maxPerStageResources leaves in the fragment
