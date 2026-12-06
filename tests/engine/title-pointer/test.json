@@ -1,0 +1,63 @@
+{
+  "harness": 1,
+  "name": "title-pointer",
+  "about": "The pointer over the menus at the title: the settings opened there (as title-reset-benchmark opens them) and then the HOME Menu, each with the remote pointed at the screen. The hand shows over both (requestOverlayMode comes before the title's own pointer mode, which hid it there).",
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 400,
+      "settings": "display"
+    },
+    {
+      "at": 430,
+      "pointer": [
+        0.62,
+        0.45
+      ],
+      "frames": 90
+    },
+    {
+      "at": 500,
+      "picture": "settings"
+    },
+    {
+      "at": 540,
+      "key": "esc"
+    },
+    {
+      "at": 600,
+      "hold": [
+        "HOME"
+      ],
+      "frames": 5
+    },
+    {
+      "at": 640,
+      "pointer": [
+        0.62,
+        0.45
+      ],
+      "frames": 90
+    },
+    {
+      "at": 710,
+      "picture": "home"
+    },
+    {
+      "at": 740,
+      "hold": [
+        "HOME"
+      ],
+      "frames": 5
+    },
+    {
+      "at": 800,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[settings\\] overlay open"
+    }
+  ]
+}

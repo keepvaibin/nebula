@@ -24,12 +24,13 @@ cbuffer PostConstants : register(b0) {
     // from its top left, in pixels (dynamic resolution draws the scene in a part of its targets); 0 the whole input.
     float4 g_params;
     // xy: viewport origin in render-target pixels. z: 0 an intermediate picture, 1 the last write into an 8-bit window
-    // (dithered), 2 the last write as HDR10 (FinalWriteHdr). w: with z = 2, the paper white (bits 0-8) and the display's
+    // (triangular noise), 2 the last write as HDR10 (FinalWriteHdr), 3 the last write into a 10-bit SDR window (the same
+    // noise at 1023 levels). w: with z = 2, the paper white (bits 0-8) and the display's
     // peak (bits 9-22) in nits, its black level's step (bits 23-29) and the HDR calibration's pattern (bits 30-31)
     // (post_process_settings.h post_output_word).
     int4 g_origin;
     // x: the target turned by 0-3 quarter turns clockwise; yz: the picture's width and height (PostConstants.turn; every
-    // last write's).
+    // last write's); w: 1 where the last write draws the HDR calibration's still (HdrStill).
     int4 g_turn;
 };
 
@@ -160,6 +161,39 @@ float HdrPatternCode(uint pattern, int2 p, float display_peak, float display_bla
     }
     return lit ? PqEncode(display_black) : 0.0;
 }
+// The HDR calibration's still (post_process_settings.h hdr_still_picture, the same on the CPU): its picture at `p`, or
+// `color` outside it. A sky over grass, a white card at the paper white, 18% grey and skin tone cards, a grey ramp, a disc
+// at twice the paper white and a star at six times it, display-referred as the game's picture.
+float3 HdrStill(float3 color, int2 p) {
+    const int2 size = g_turn.yz;
+    const int side = int(0.34 * float(min(size.x, size.y)) + 0.5);
+    const int wide = min(int(16.0 / 9.0 * float(side) + 0.5), size.x);
+    const int2 at = p - int2((size.x - wide) / 2, int(0.30 * float(size.y) + 0.5) - side / 2);
+    if (side <= 0 || wide <= 0 || any(at < 0) || at.x >= wide || at.y >= side) {
+        return color;
+    }
+    const float u = (float(at.x) + 0.5) / float(wide);
+    const float v = (float(at.y) + 0.5) / float(side);
+    const float across = float(wide) / float(side);
+    float3 still = v < 0.70 ? lerp(float3(0.20, 0.38, 0.78), float3(0.72, 0.84, 0.96), v / 0.70)
+                            : lerp(float3(0.30, 0.62, 0.22), float3(0.14, 0.36, 0.12), (v - 0.70) / 0.30);
+    if (u >= 0.06 && u < 0.30 && v >= 0.16 && v < 0.62) {
+        still = float3(1.0, 1.0, 1.0);
+    } else if (u >= 0.34 && u < 0.46 && v >= 0.40 && v < 0.62) {
+        still = float3(1.0, 1.0, 1.0) * pow(0.18, 1.0 / 2.2);
+    } else if (u >= 0.50 && u < 0.62 && v >= 0.40 && v < 0.62) {
+        still = float3(0.87, 0.67, 0.55);
+    } else if (u >= 0.06 && u < 0.94 && v >= 0.80 && v < 0.92) {
+        still = float3(1.0, 1.0, 1.0) * (floor(min((u - 0.06) / 0.88 * 11.0, 10.0)) / 10.0);
+    }
+    const float2 disc = float2((u - 0.84) * across, v - 0.24);
+    if (HdrStar(float2((u - 0.66) * across, 0.24 - v) / 0.10)) {
+        still = float3(1.0, 1.0, 1.0) * pow(6.0, 1.0 / 2.2);
+    } else if (dot(disc, disc) <= 0.08 * 0.08) {
+        still = float3(1.0, 1.0, 1.0) * pow(2.0, 1.0 / 2.2);
+    }
+    return still;
+}
 // The last write as HDR10: the code values PQ stores, a triangular noise of a level either way at 10 bits.
 float3 FinalWriteHdr(float3 color, int2 p) {
     const uint word = uint(g_origin.w);
@@ -173,6 +207,9 @@ float3 FinalWriteHdr(float3 color, int2 p) {
     if (pattern >= 0.0) {
         const float level = round(pattern * 1023.0) / 1023.0;
         return float3(level, level, level);
+    }
+    if (g_turn.w != 0) {
+        color = HdrStill(color, p);
     }
     const float3 linear709 = pow(max(color, 0.0), 2.2);
     const float3 linear2020 = float3(dot(linear709, float3(0.627404, 0.329283, 0.043313)),
@@ -192,6 +229,10 @@ float3 FinalWrite(float3 color, int2 p) {
     }
     if (g_origin.z == 2) {
         return FinalWriteHdr(color, p);
+    }
+    if (g_turn.w != 0) {
+        // A capture of the calibration's still (capture_output): its light past white held at white.
+        color = saturate(HdrStill(color, p));
     }
     if (g_origin.w != 0 && (uint(g_origin.w) >> 30u) == 3u) {
         // A capture's view of the light past white (HdrPattern::Highlights): the picture in grey at half its light, and
@@ -216,12 +257,16 @@ float3 FinalWrite(float3 color, int2 p) {
             return float3(grey, grey, grey);
         }
     }
-    const float3 level = color * 255.0;
+    // 255 levels a channel, or 1023 into a 10-bit window (z = 3). Each divides by its own constant: a divide by a value
+    // read at run time compiles otherwise and moves a few 8-bit pixels by a level.
+    const bool ten = g_origin.z == 3;
+    const float3 level = color * (ten ? 1023.0 : 255.0);
     const float3 between = step(0.02, abs(level - round(level)));
     // A real branch, not a select: a group of pixels all on levels (black, flat 8-bit colours) skips the two hashes.
     float3 written = color;
     [branch] if (max(between.r, max(between.g, between.b)) != 0.0) {
-        written = saturate((level + TriangularNoise(p) * between) / 255.0);
+        const float3 noisy = level + TriangularNoise(p) * between;
+        written = saturate(ten ? noisy / 1023.0 : noisy / 255.0);
     }
     return written;
 }

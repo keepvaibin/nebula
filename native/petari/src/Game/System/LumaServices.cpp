@@ -51,7 +51,7 @@ namespace luma {
             const CatalogRow cCatalog[] = {
                 {"time", 1, 0, nullptr, "services-time"},
                 {"events", 1, 0, nullptr, "services-events"},
-                {"system", 1, 0, nullptr, "services-system"},
+                {"system", 1, 1, nullptr, "services-system"},
                 {"system.clipboard", 1, 0, LUMA_SYSTEM_CLIPBOARD_PERMISSION, "services-system"},
                 {"system.links", 1, 0, LUMA_SYSTEM_LINKS_PERMISSION, "services-system"},
                 {"mods", 1, 1, nullptr, "services-mods"},

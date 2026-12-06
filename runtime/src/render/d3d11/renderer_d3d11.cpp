@@ -161,6 +161,10 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
             std::cerr << "[frame-generation] not offered on Direct3D 11 (setting " << generation
                       << "): each picture drawn is presented\n";
         }
+        // 10-bit output too (Direct3D 12 and Vulkan): named here, and the window stays 8-bit.
+        if (get_render_config().ten_bit_output) {
+            std::cerr << "[output] 10-bit SDR not offered on Direct3D 11: 8-bit\n";
+        }
     } catch (const std::exception& error) {
         std::cerr << "[Renderer] Direct3D 11 initialize failed: " << error.what() << '\n';
         init_error_ = error.what();
@@ -273,6 +277,7 @@ void RendererD3D11::report_adapter() {
                                            msaa ? "the scene target is multisampled" : "the GPU has no multisampled scene target formats");
     caps.msaa_max_samples = std::max(draw_layout_.max_samples, 1u);
     caps.hdr_output = make_render_feature_status(false, false, false, false, "HDR output runs on Direct3D 12 and Vulkan");
+    caps.ten_bit_output = make_render_feature_status(false, false, false, false, "10-bit output runs on Direct3D 12 and Vulkan");
     caps.taa = make_render_feature_status(false, false, false, false, "temporal upscaling runs on Direct3D 12 and Vulkan");
     caps.streamline_bridge_built = false;
     caps.streamline = make_render_feature_status(false, false, false, false, "NVIDIA Streamline runs on Direct3D 12");

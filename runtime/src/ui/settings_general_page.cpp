@@ -190,6 +190,15 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                         },
                         "WHEN ANOTHER PROGRAM COMES IN FRONT. PAUSE USES THE GAME'S OWN PAUSE MENU. MINIMISING ALWAYS HOLDS THE GAME"});
     }
+    {
+        static constexpr const char* kShown[] = {"OFF", "FPS", "FPS + FRAME TIME"};
+        rows.push_back({"SHOW FPS", kShown[std::min<std::size_t>(static_cast<std::size_t>(runtime.show_fps), 2u)],
+                        [&draft_runtime](RenderConfig&, int delta) {
+                            draft_runtime.show_fps = static_cast<ShowFps>(
+                                settings_step(static_cast<unsigned>(draft_runtime.show_fps), 3u, delta));
+                        },
+                        "THE FRAME RATE IN THE PICTURE'S TOP RIGHT CORNER. FRAME TIME ADDS HOW LONG EACH PICTURE TOOK"});
+    }
     if (state.discord_offered) {
         rows.push_back({"DISCORD STATUS", runtime.discord_status ? std::string("ON") : std::string("OFF"),
                         [&draft_runtime, &host](RenderConfig&, int delta) {

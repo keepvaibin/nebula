@@ -26,7 +26,8 @@ RENDER = [
     ("GALAXY_AA", "aa"), ("GALAXY_SMAA_QUALITY", "smaa_quality"), ("GALAXY_UPSCALER", "upscaler"),
     ("GALAXY_FRAME_GENERATION", "frame_generation"), ("GALAXY_TEMPORAL_QUALITY", "temporal_quality"),
     ("GALAXY_SPATIAL_QUALITY", "spatial_quality"), ("GALAXY_SHARPNESS", "sharpness"), ("GALAXY_HDR", "hdr"),
-    ("GALAXY_PAPER_WHITE", "paper_white"), ("GALAXY_TEXTURE_PACKS", "texture_packs"),
+    ("GALAXY_PAPER_WHITE", "paper_white"), ("GALAXY_TEN_BIT_OUTPUT", "ten_bit_output"),
+    ("GALAXY_TEXTURE_PACKS", "texture_packs"),
     ("GALAXY_TEXTURE_PACK_PRELOAD", "texture_pack_preload"), ("GALAXY_TEXTURE_DUMP", "texture_dump"),
     ("GALAXY_TEXTURE_PACK_BUDGET_MB", "texture_pack_budget_mb"), ("GALAXY_WINDOW_WIDTH", "window_width"),
     ("GALAXY_WINDOW_HEIGHT", "window_height"), ("GALAXY_DISPLAY_MODE", "display_mode"),
@@ -38,7 +39,7 @@ RUNTIME = [
     ("GALAXY_AUDIO_SFX_GAIN", "audio_sfx_gain"), ("GALAXY_AUDIO_VOICE_GAIN", "audio_voice_gain"),
     ("GALAXY_AUDIO_AMBIENCE_GAIN", "audio_ambience_gain"), ("GALAXY_AUDIO_CUTSCENE_GAIN", "audio_cutscene_gain"),
     ("GALAXY_AUDIO_WIIMOTE_SPEAKER_GAIN", "audio_wiimote_speaker_gain"), ("GALAXY_TEXT_SPEED", "text_speed"),
-    ("GALAXY_LANGUAGE", "language"),
+    ("GALAXY_LANGUAGE", "language"), ("GALAXY_SHOW_FPS", "show_fps"),
 ]
 FILES = {"config.ini": RENDER, "runtime_settings.ini": RUNTIME}
 SIDECAR = ".run_settings.json"

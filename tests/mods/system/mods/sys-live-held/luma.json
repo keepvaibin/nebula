@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "sys-live-held",
+  "name": "sys-live-held",
+  "summary": "sys-live-held (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

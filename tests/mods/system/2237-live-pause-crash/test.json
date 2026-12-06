@@ -1,0 +1,95 @@
+{
+  "harness": 1,
+  "name": "2237-live-pause-crash",
+  "about": "set_live_pause 1.1: on a stage a mod holds the live pause, then faults (access) in its hook; the guard turns it off, the host takes it out, and its hold ends with it: the settings menu holds the scene again (sys-live-held counts no MarioActor::control under it)",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-live-crash",
+    "../mods/sys-live-held"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 80,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4245
+      ]
+    },
+    {
+      "at": 120,
+      "settings": "display"
+    },
+    {
+      "at": 170,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4244
+      ]
+    },
+    {
+      "at": 250,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 260,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-live-crash.held",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live-crash.entered",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-live-crash.survived",
+      "absent": true
+    },
+    {
+      "log": "LumaCore: sys-live-crash holds a live pause"
+    },
+    {
+      "log": "LumaCore: sys-live-crash's live pause ends with it"
+    },
+    {
+      "fact": "takeout.sys-live-crash",
+      "exists": true
+    },
+    {
+      "fact": "mod.sys-live-held.under_menu",
+      "is": 0
+    }
+  ],
+  "faults": [
+    {
+      "mod": "sys-live-crash"
+    }
+  ]
+}

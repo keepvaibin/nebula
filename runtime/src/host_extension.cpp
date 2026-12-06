@@ -207,6 +207,35 @@ std::uint32_t flags() noexcept {
     return g_flags;
 }
 
+bool attached() noexcept {
+    return g_count != 0u;
+}
+
+bool takes_achievements() noexcept {
+    for (std::size_t i = 0; i < g_count; ++i) {
+        if (g_extensions[i].on_achievement_unlocked != nullptr || g_extensions[i].on_achievements_catalog != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void achievement_unlocked(const char* event_json) noexcept {
+    for (std::size_t i = 0; i < g_count; ++i) {
+        if (g_extensions[i].on_achievement_unlocked != nullptr) {
+            g_extensions[i].on_achievement_unlocked(g_extensions[i].user, event_json);
+        }
+    }
+}
+
+void achievements_catalog(const char* catalog_json) noexcept {
+    for (std::size_t i = 0; i < g_count; ++i) {
+        if (g_extensions[i].on_achievements_catalog != nullptr) {
+            g_extensions[i].on_achievements_catalog(g_extensions[i].user, catalog_json);
+        }
+    }
+}
+
 void frame(const NebulaExtensionFrame& frame) noexcept {
     for (std::size_t i = 0; i < g_count; ++i) {
         if (g_extensions[i].frame != nullptr) {

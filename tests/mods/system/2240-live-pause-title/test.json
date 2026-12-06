@@ -1,0 +1,29 @@
+{
+  "harness": 1,
+  "name": "2240-live-pause-title",
+  "about": "set_live_pause 1.1: a mod holds the live pause from its start (at boot); the title screen ends every hold",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-live-title"
+  ],
+  "steps": [
+    {
+      "at": 30,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-live-title.held",
+      "is": 0
+    },
+    {
+      "log": "LumaCore: sys-live-title holds a live pause"
+    },
+    {
+      "log": "mods: the live pause ends at the title"
+    }
+  ]
+}

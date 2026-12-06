@@ -51,6 +51,8 @@ namespace MR {
     void tryShowTimeoutedStarPointerGuidance();
     bool isExistStarPointerTarget(const LiveActor*);
     void setStarPointerTargetRadius3d(LiveActor*, f32);
+    // The actor's pointer sphere is an area, not a body: the pointer's depth never stops at it (StarPointerTarget::mGivesDepth).
+    void setStarPointerTargetArea(LiveActor*);
     bool isStarPointerPointing(const Vec3f&, f32, s32, bool);
     MtxPtr getStarPointerViewMtx();
     Mtx44Ptr getStarPointerProjMtx();
@@ -108,6 +110,8 @@ namespace MR {
     void updateStarPointerModeWhileSceneHeld();
     void requestStarPointerModePictureBook(void*);
     void requestStarPointerModePauseMenu(void*);
+    // Nebula's settings and HOME Menu: the pause menu's finger pointer over every scene's mode (the title's hides it).
+    void requestStarPointerModeOverlay(void*);
     void requestStarPointerModeBlueStarReady(void*);
     // Each frame `pActor` can be grabbed: a finger landing on it grabs it (NEBULA_CONTEXT_TOUCH_TARGET).
     void reportStarPointerGrabTarget(const LiveActor* pActor);

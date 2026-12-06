@@ -154,6 +154,14 @@
                   <td>Wide brightness range on an HDR display.</td>
                   <td>Shown when the display is in HDR mode.</td>
                 </tr>
+                <tr>
+                  <th scope="row">10-bit output</th>
+                  <td>
+                    On the DISPLAY page: the picture is sent at 10 bits a channel instead of 8, for
+                    smoother skies and fades. Direct3D 12 and Vulkan.
+                  </td>
+                  <td>Turn it on if your display takes 10-bit input. HDR is 10-bit already.</td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -176,6 +184,10 @@
             <li>Choose a lower interpolation target, such as 120 instead of 240.</li>
             <li>Turn off ambient occlusion or lower MSAA.</li>
             <li>On a laptop, connect power. Nebula uses the high-performance GPU by default.</li>
+            <li>
+              To see the frame rate, set SHOW FPS on the GENERAL page. It shows in the top right
+              corner, with the frame time if you choose FPS + frame time.
+            </li>
           </ul>
           <p>Benchmark on the home screen recommends settings for your computer.</p>
         </div>

@@ -459,6 +459,15 @@ enum {
        shadow's drop, P-140) again and logs "[kept-steps] differ" where the two disagree, with counts of the kept and the
        made. Read once. */
     NEBULA_OPTION_CHECK_KEPT_STEPS,
+    /* The frame counter (runtime settings SHOW FPS, NebulaFrameCounter): 0 off, 1 the frame rate, 2 with the frame time.
+       0 while a benchmark runs and while a test's extension is attached, so no measured or kept picture has it. */
+    NEBULA_OPTION_SHOW_FPS,
+    /* The pictures the window showed a second over the last second (every present), as the renderer measured it, in
+       hundredths; 0 not known yet. */
+    NEBULA_OPTION_PRESENT_RATE,
+    /* The window's safe area (notches, rounded corners, system bars) at its top right: the top inset in thousandths of
+       the window's height in the low 16 bits, the right inset in thousandths of its width in the high 16; 0 none. */
+    NEBULA_OPTION_SAFE_TOP_RIGHT,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */
@@ -728,8 +737,7 @@ enum {
     NEBULA_BENCHMARK_SEND_NOT_MADE = 5,      /* no report could be made from the result */
 };
 /* NEBULA_SETTINGS_STATUS_HDR_CALIBRATION's `status_number`: the step in the low bits, the slider's place and its last
-   place (0 to last) above them, and NEBULA_HDR_SCENE_WAIT while the paper white's reference stage is not yet ready (the
-   screen stays black as at the test box's steps). */
+   place (0 to last) above them. */
 enum {
     NEBULA_HDR_STEP_PEAK = 1,        /* raise until the squares vanish into the box around them */
     NEBULA_HDR_STEP_BLACK = 2,       /* raise until just before the squares show on the black */
@@ -738,7 +746,6 @@ enum {
     NEBULA_HDR_PLACE_SHIFT = 4,
     NEBULA_HDR_LAST_SHIFT = 16,
     NEBULA_HDR_FIELD_MASK = 0xFFF,
-    NEBULA_HDR_SCENE_WAIT = 0x10000000,
 };
 /* The test box: a square of this share of the picture's shorter side, centred across the picture, its middle this share
    of the picture's height from its top. The window goes below it. */
@@ -826,8 +833,8 @@ typedef struct NebulaSettingsView {
     float graph_step_fps;
     uint32_t graph_stage_count;
     const uint32_t* graph_stage_starts;
-    /* 1: the scene plays under the menu (the HDR calibration's reference stage, visited from the title: the game resets,
-       travels and settles there, given no controls), so the menu does not hold it; it holds it again at 0. */
+    /* 1: the scene plays under the menu (a mod's live pause), given no controls, so the menu does not hold it; it holds
+       it again at 0. */
     uint32_t scene_live;
 } NebulaSettingsView;
 
@@ -1205,8 +1212,7 @@ enum {
                                              top corners (the save select's Quit and Settings), for each: its bottom edge, 0..4095
                                              down the screen. The on-screen controls keep their HOME under them */
     NEBULA_CONTEXT_SCENE_PLAY,            /* each frame: 1 while the scene shows play (its opening tour and Mario's arrival
-                                             over, no movie), whatever is over it: the HDR calibration's reference stage is
-                                             ready */
+                                             over, no movie), whatever is over it */
     NEBULA_CONTEXT_SCENE_LOADING,         /* each frame: 1 while the scene controller loads a scene (from the old scene's end
                                              to the new one's start, the title to galaxy load among them), 0 while a scene
                                              plays: the host's display lead moves only then (render/present_clock.h) */

@@ -13,7 +13,6 @@
 #include "Game/Demo/DemoTimeKeeper.hpp"
 #include "Game/Scene/GameSceneFunction.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
-#include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Screen/SysInfoWindow.hpp"
 #include "Game/System/GameSequenceFunction.hpp"
 #include "Game/System/GameSystem.hpp"
@@ -259,15 +258,15 @@ namespace NebulaCutsceneSkip {
 
         switch (sState) {
         case State_Idle: {
-            // The HDR calibration's reference stage plays under the settings menu, a benchmark's stage under the run's
-            // cover: their opening tours are skipped unasked (the screen is black meanwhile).
-            const bool covered = NebulaSettingsMenu::isSceneLive() || isRunCovered();
+            // A benchmark's stage plays under the run's cover: its opening tours are skipped unasked (the screen is black
+            // meanwhile). A scene playing under the settings (a mod's live pause) is the player's own: nothing skipped.
+            const bool covered = isRunCovered();
             if (covered && isSkippableNow()) {
                 sState = State_FadeOut;
                 sFadeFrames = 0;
                 mute(true);
                 MR::closeSystemWipeFade();
-                report(NebulaSettingsMenu::isSceneLive() ? "skipping under the HDR calibration" : "skipping under the benchmark's cover");
+                report("skipping under the benchmark's cover");
                 break;
             }
             if (!MR::isHeldPause(PLAYER_1)) {

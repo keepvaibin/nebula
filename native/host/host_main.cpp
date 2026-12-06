@@ -39,6 +39,8 @@
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
 #include "galaxy/luma_guard_host.h"
+#include "galaxy/luma_system_platform.h"
+#include "galaxy/live_pause.h"
 #include "message_text.h"
 #if defined(_WIN32)
 #include "crash_watch.h"
@@ -72,7 +74,6 @@
 #include "galaxy/display_aspect.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
-#include "galaxy/calibration_scene.h"
 #include "galaxy/ui/benchmark_menu.h"
 #include "galaxy/ui/hdr_calibration.h"
 #include "galaxy/ui/settings_benchmark_page.h"
@@ -102,6 +103,7 @@
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/wiimote_motion.h"
 #include "galaxy/achievements.h"
+#include "galaxy/achievement_hook.h"
 #include "galaxy/stats.h"
 #if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__)
 // A real Wii Remote (wiimote_hid.h): over Windows HID, or on a DolphinBar through Android's USB host.
@@ -2473,14 +2475,15 @@ constexpr uint32_t kResultsAfterTitleFrames = 30u;
 
 // What the player is doing, for Discord: the galaxy (or the file select) and the star, else the Power Stars.
 void svc_presence(void*, const uint16_t* galaxy, const uint16_t* star, int32_t power_stars) {
+    // The title or the file select: every mod's live pause ends (luma_system.h set_live_pause).
+    if ((power_stars < 0 || galaxy == nullptr || galaxy[0] == 0) && ::galaxy::live_pause::end_all()) {
+        log_line("mods:", "the live pause ends at the title");
+    }
 #if defined(NEBULA_HOST_RENDERER)
     if (power_stars >= 0) {  // GameScene::start (the file select reports -1)
         galaxy::bench::scene_started();
-        galaxy::calibration_scene::scene_started();
         galaxy::host::perf_hint_workload_spike("scene start");  // the hint session's spike (Android, API 36)
     }
-    // The HDR calibration's reference stage is not the player's: neither play nor what Discord shows.
-    if (galaxy::calibration_scene::live()) return;
     // A file is in play on a stage (the title's stage has no galaxy name): the benchmark's question says what it loses.
     const bool title = power_stars >= 0 && (galaxy == nullptr || galaxy[0] == 0);
     gInPlay.store(power_stars >= 0 && !title, std::memory_order_relaxed);
@@ -2533,8 +2536,8 @@ int svc_achievement(void*, const char* id, uint16_t* name, uint32_t capacity) {
     (void)id, (void)name, (void)capacity;
     return 0;
 #else
-    // A benchmark and the HDR calibration's reference stage unlock nothing.
-    if (galaxy::bench::running() || galaxy::calibration_scene::live()) return 0;
+    // A benchmark unlocks nothing.
+    if (galaxy::bench::running()) return 0;
     const galaxy::achievements::Info* info = id != nullptr ? galaxy::achievements::find(id) : nullptr;
     if (info == nullptr || !galaxy::achievements::unlock(id)) return 0;
     uint32_t i = 0;
@@ -2595,8 +2598,8 @@ int32_t svc_mod_achievement_unlocked(void*) {
 // The all-time counters the achievement board shows (stats.ini). The headless host keeps none.
 void svc_stat_add(void*, const char* name, uint64_t delta) {
 #if defined(NEBULA_HOST_RENDERER)
-    // A benchmark and the HDR calibration's reference stage count nothing.
-    if (name != nullptr && !galaxy::bench::running() && !galaxy::calibration_scene::live()) galaxy::stats::add(name, delta);
+    // A benchmark counts nothing.
+    if (name != nullptr && !galaxy::bench::running()) galaxy::stats::add(name, delta);
 #else
     (void)name, (void)delta;
 #endif
@@ -2659,6 +2662,7 @@ SettingsViewStorage g_settings_view;
 // The game's reads of the menu's view in a row that found it open (svc_settings_view; 0 once one finds it closed): at 1
 // the game has not yet drawn it, so a close then is the game's, not a press on it (svc_settings_input).
 std::uint32_t g_settings_open_views = 0;
+std::atomic<bool> gSettingsViewOpen{false};  // the menu is open (svc_settings_view): a live pause's controls go to it
 #endif
 
 #if defined(NEBULA_HOST_RENDERER)
@@ -2690,7 +2694,6 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Prepar
               galaxy::ui::hdr_calibration::kPlaceShift == NEBULA_HDR_PLACE_SHIFT &&
               galaxy::ui::hdr_calibration::kLastShift == NEBULA_HDR_LAST_SHIFT &&
               galaxy::ui::hdr_calibration::kFieldMask == NEBULA_HDR_FIELD_MASK &&
-              galaxy::ui::hdr_calibration::kSceneWaitBit == NEBULA_HDR_SCENE_WAIT &&
               galaxy::render::kHdrBoxSide == NEBULA_HDR_BOX_SIDE &&
               galaxy::render::kHdrBoxCentreY == NEBULA_HDR_BOX_CENTRE_Y &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Leave) == NEBULA_SETTINGS_STATUS_LEAVE &&
@@ -2726,6 +2729,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     SettingsContent next;
     next.open = source.open ? 1u : 0u;
     g_settings_open_views = source.open ? g_settings_open_views + 1u : 0u;
+    gSettingsViewOpen.store(source.open, std::memory_order_relaxed);
     next.page = source.page;
     next.pages = source.pages;
     next.controls_page = source.controls_page;
@@ -2762,7 +2766,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.long_text = source.long_text;
     next.picture = source.picture;
     next.graph = source.picture != nullptr ? source.graph : galaxy::render::NativeSettingsGraph{};
-    next.scene_live = galaxy::calibration_scene::live() ? 1u : 0u;
+    next.scene_live = galaxy::live_pause::active() ? 1u : 0u;  // a mod's live pause: the scene plays under the menu
 
     SettingsViewStorage& held = g_settings_view;
     if (!held.built || !(next == held.content)) {
@@ -3318,7 +3322,6 @@ void svc_game_context(void*, uint32_t what, int32_t value) {
 #endif
     } else if (what == NEBULA_CONTEXT_SCENE_PLAY) {
 #if defined(NEBULA_HOST_RENDERER)
-        galaxy::calibration_scene::note_play(value != 0);
         galaxy::bench::note_play(value != 0);
 #endif
     } else if (what == NEBULA_CONTEXT_SCENE_LOADING) {
@@ -3936,6 +3939,33 @@ uint32_t svc_option(void*, uint32_t what) {
 #else
         return 0u;
 #endif
+    case NEBULA_OPTION_SHOW_FPS:
+        // Never in a benchmark's measured pictures or a test's kept ones; the plain host (no renderer) has no counter.
+#if defined(NEBULA_HOST_RENDERER)
+        if (galaxy::bench::running() || galaxy::extensions::attached()) {
+            return 0u;
+        }
+        return static_cast<uint32_t>(galaxy::get_runtime_settings().show_fps);
+#else
+        return 0u;
+#endif
+    case NEBULA_OPTION_PRESENT_RATE: {
+#if defined(NEBULA_HOST_RENDERER)
+        const double hz = galaxy::render::host_window::measured_present_hz.load(std::memory_order_relaxed);
+        return hz > 0.0 && hz < 1.0e6 ? static_cast<uint32_t>(hz * 100.0 + 0.5) : 0u;
+#else
+        return 0u;
+#endif
+    }
+    case NEBULA_OPTION_SAFE_TOP_RIGHT: {
+        const LumaSystemDisplay display = galaxy::luma_system::current_display();
+        if (display.width == 0u || display.height == 0u) {
+            return 0u;
+        }
+        const uint64_t top = uint64_t{display.safe_top} * 1000u / display.height;
+        const uint64_t right = uint64_t{display.safe_right} * 1000u / display.width;
+        return static_cast<uint32_t>(std::min<uint64_t>(top, 0xFFFFu) | (std::min<uint64_t>(right, 0xFFFFu) << 16));
+    }
     default:
         return 0;
     }
@@ -4008,12 +4038,6 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
     if (galaxy::bench::running()) {  // a benchmark's blank save, in memory: the player's files are not opened
         *request->status = galaxy::bench::save_request(static_cast<int>(request->op), request->name != nullptr ? request->name : "",
                                                        request->buffer, request->size, request->length);
-        return;
-    }
-    if (galaxy::calibration_scene::saves_in_memory()) {  // the HDR calibration's reference stage: as a benchmark's
-        *request->status = galaxy::calibration_scene::save_request(
-            static_cast<int>(request->op), request->name != nullptr ? request->name : "", request->buffer, request->size,
-            request->length);
         return;
     }
 #endif
@@ -4318,11 +4342,18 @@ uint32_t svc_input_players(void*) {
     return kHostPlayers;
 }
 
+#if defined(NEBULA_HOST_RENDERER)
+// A mod's live pause with the settings menu open: the scene plays on, and the menu takes the player's controls, so the
+// game is given them at rest; a mod's injected input (luma_input game_read) still reaches it.
+bool local_input_held() noexcept {
+    return galaxy::live_pause::active() && gSettingsViewOpen.load(std::memory_order_relaxed);
+}
+#endif
+
 uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, NebulaInputSample* sample) {
 #if defined(NEBULA_HOST_RENDERER)
-    // A benchmark, and the HDR calibration's reference stage under the menu, play nothing: player 1's remote connected
-    // and at rest.
-    if (galaxy::bench::running() || galaxy::calibration_scene::live()) {
+    // A benchmark plays nothing: player 1's remote connected and at rest.
+    if (galaxy::bench::running()) {
         if (device != nullptr) {
             *device = {};
             device->connected = player == kHostPlayerMain ? 1 : 0;
@@ -4352,7 +4383,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
                 device->connected = 1;
                 device->battery = 4;
                 if (sample != nullptr) {
-                    *sample = input_sample(co_star);
+                    *sample = local_input_held() ? rest_input_sample() : input_sample(co_star);
                     // Player 2 is always a controller (the last one attached); the worker drives no motor for it.
                     galaxy::luma_input::game_read(1u, sample, LUMA_INPUT_DEVICE_PAD, false);
                     return 1;
@@ -4384,6 +4415,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         const galaxy::input::PlayerInput input = controls_input();
         *sample = input_sample(input);
         gControlsMotion.apply(input, *sample);
+        if (local_input_held()) *sample = rest_input_sample();
         const bool missing = input_device_missing(gRemoteConnected.load(std::memory_order_relaxed));
         galaxy::host::set_input_missing_shown(missing);
         gInputConnected.store(missing ? 0u : 1u, std::memory_order_relaxed);
@@ -4400,6 +4432,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         }
         sample->spin_presses = frame.spin_presses;
         sample->sub_spin_presses = frame.sub_spin_presses;
+        if (local_input_held()) *sample = rest_input_sample();
         galaxy::luma_input::game_read(0u, sample, LUMA_INPUT_DEVICE_MOTION, main_motor(LUMA_INPUT_DEVICE_MOTION));
 #if defined(NEBULA_REAL_WIIMOTE)
         // Its motor is on or off: a strength is how often it is on (the game's, or a mod's when stronger).
@@ -4679,11 +4712,55 @@ void svc_audio_control(void*, uint32_t what, uint32_t value) {
 }
 
 #if defined(NEBULA_HOST_RENDERER)
+// The achievements' events for other programs (achievement_hook.h, docs/achievements-hook.md): --achievement-hook, else
+// NEBULA_ACHIEVEMENT_HOOK, and the host extensions that take them. None in a test run (a hidden, timed or start-check
+// start, or one with extensions that take none), during a benchmark (dropped) or under the HDR calibration (held).
+void start_achievement_hook() {
+    const galaxy::LaunchArgs& args = galaxy::launch_args();
+    std::string spec = args.achievement_hook;
+    if (spec.empty()) {
+        if (const char* value = std::getenv(galaxy::achievement_hook::kEnvironmentName)) spec = value;
+    }
+    const bool extensions = galaxy::extensions::takes_achievements();
+    if (spec.empty() && !extensions) return;
+    const bool test_run = args.started_hidden || args.timed || args.start_check != 0u || (!args.extensions.empty() && !extensions);
+    if (test_run && !extensions) {
+        log_line("achievements:", "hook: off in a test run");
+        return;
+    }
+    std::optional<galaxy::achievement_hook::Target> target;
+    if (!spec.empty()) {
+        std::string error;
+        target = galaxy::achievement_hook::parse(spec, error);
+        if (!target) {
+            const std::string line = "hook: " + spec + " is not taken: " + error;
+            log_line("achievements:", line.c_str());
+            if (!extensions) return;
+        }
+    }
+    galaxy::achievement_hook::set_quiet([]() {
+        if (galaxy::bench::running()) return galaxy::achievement_hook::Quiet::Drop;
+        if (galaxy::ui::hdr_calibration::up_any_thread()) return galaxy::achievement_hook::Quiet::Hold;
+        return galaxy::achievement_hook::Quiet::No;
+    });
+    if (extensions) {
+        galaxy::achievement_hook::set_extension_sink(
+            {galaxy::extensions::achievement_unlocked, galaxy::extensions::achievements_catalog});
+    }
+    galaxy::achievements::set_unlock_listener(galaxy::achievement_hook::unlocked);
+    (void)galaxy::achievement_hook::start(target);
+}
+
 // The benchmark in the running game (bench::Options::here), from the settings menu's Run benchmark or the home screen's
 // Benchmark: the game goes back to its title for it (NEBULA_HOME_MENU_RESET) and again at its end, then the settings
 // menu opens on its result.
 std::filesystem::path gPakFolder;
 bool start_benchmark_here() {
+    // A mod's live pause holds: the benchmark would measure a game the mod keeps playing (luma_system.h set_live_pause).
+    if (galaxy::live_pause::active()) {
+        log_line("host:", "a mod's live pause holds: the benchmark does not start");
+        return false;
+    }
     galaxy::bench::Options options;
     options.pak_folder = gPakFolder;
     options.here = true;
@@ -4770,10 +4847,9 @@ int svc_home_menu(void*, uint32_t what, uint32_t value) {
     case NEBULA_HOME_MENU_LAUNCHER_TEXT:
         return static_cast<int>(galaxy::ui::launcher_text(value >> 16, value & 0xFFFFu));
     case NEBULA_HOME_MENU_RESET:
-        return galaxy::bench::take_reset() || galaxy::calibration_scene::take_reset() ? 1 : 0;
+        return galaxy::bench::take_reset() ? 1 : 0;
     case NEBULA_HOME_MENU_RESET_DONE:
         galaxy::bench::reset_done();
-        galaxy::calibration_scene::reset_done();
         return 0;
     default:
         break;
@@ -4953,7 +5029,6 @@ void attach_extensions() {
 int svc_galaxy_travel(void*, char* stage, uint32_t capacity, int32_t* star) {
 #if defined(NEBULA_HOST_RENDERER)
     if (galaxy::bench::running()) return galaxy::bench::scene_frame(gSceneStage, stage, capacity, star);
-    if (galaxy::calibration_scene::live()) return galaxy::calibration_scene::scene_frame(gSceneStage, stage, capacity, star);
     std::size_t index = 0u;
     std::uint32_t chosen = 0u;
     if (galaxy::render::take_galaxy_travel(index, chosen)) {
@@ -6406,6 +6481,8 @@ void read_launch_args(int argc, char** argv) {
             args.timeline = path_at(i + 1);
         } else if (key == "--extension") {
             args.extensions.push_back(path_at(i + 1));
+        } else if (key == "--achievement-hook") {
+            args.achievement_hook = argv[i + 1];
         } else if (key == "--import") {
             args.imports.push_back(path_at(i + 1));
         } else if (key == "--imports-taken") {
@@ -6743,7 +6820,8 @@ int main(int argc, char** argv) {
             module = arg_path(i + 1);
         } else if (key == "--diagnostics" || key == "--timeline" || key == "--data" || key == "--settings" ||
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
-                   key == "--gpu-start-retry" || key == "--extension" || key == "--import" || key == "--imports-taken" ||
+                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
+                   key == "--imports-taken" ||
                    key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
                    key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
@@ -6869,6 +6947,8 @@ int main(int argc, char** argv) {
     // P-283: the achievement and stat stores read now, off the game's thread; the game's unlocks, counts and reads
     // find them in memory (the Mii library is read below, before the game starts). A call that comes before the read
     // ends waits for it on the store's lock and reads no file of its own.
+    galaxy::live_pause::set_benchmark_check([]() { return galaxy::bench::running(); });
+    start_achievement_hook();
     std::thread([] {
         galaxy::achievements::load();
         galaxy::stats::load();
@@ -7213,13 +7293,11 @@ int main(int argc, char** argv) {
     galaxy::ui::launcher_offer_benchmark(!benchmark);
     if (!benchmark) {
         galaxy::ui::benchmark_menu::set_runner(
-            {start_benchmark_here, []() { return gInPlay.load(std::memory_order_relaxed); }});
-        // The HDR calibration's reference stage, from the title or the save select: nothing of the player's is in play
-        // there, and the game's reset works once the title has shown (not at the boot, nor under the home screen).
-        galaxy::calibration_scene::set_gate([]() {
-            return gTitleShown.load(std::memory_order_relaxed) && !gInPlay.load(std::memory_order_relaxed) &&
-                   !galaxy::bench::running() && !galaxy::ui::launcher_visible();
-        });
+            {start_benchmark_here, []() { return gInPlay.load(std::memory_order_relaxed); },
+             []() { return galaxy::live_pause::active(); }});
+        // The HDR calibration's paper white step: the player's own scene, held still, where a file is in play; else
+        // (the boot, the title, the save select, the home screen: no Mario to look at) its synthetic still.
+        galaxy::ui::hdr_calibration::set_scene_check([]() { return gInPlay.load(std::memory_order_relaxed); });
     }
 #if defined(NEBULA_DIAG_REPORTS)
     // Send to developer, where the build has the developer's endpoint; What is sent where the system has a viewer.

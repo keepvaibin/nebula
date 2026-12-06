@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // Nebula's achievements. The game checks them against its save data (NebulaAchievements) and asks the host to unlock
 // them; they are kept across save files in achievements.ini next to the settings.
@@ -32,6 +33,22 @@ bool unlock_mod(std::string_view key);
 
 // Writes what is not written yet, now (before the process ends).
 void flush();
+
+// achievements_state.json beside achievements.ini, for other programs (docs/achievements-hook.md): schema 1, written
+// with the file and as atomically (a reader never sees half of it), and at the first read when it is missing. Every
+// achievement of the catalogue in its order with its group, English name and unlock time (UTC, ISO 8601; null while
+// locked), then the mods' unlocks. `one_line`: the same object on one line (the hook's catalog event).
+inline constexpr std::string_view kStateFileName = "achievements_state.json";
+inline constexpr int kStateSchema = 1;
+[[nodiscard]] std::string state_json(bool one_line = false);
+// The catalogue's unlocked count and its size.
+[[nodiscard]] std::pair<unsigned, unsigned> counts();
+// "story", "challenge" or "extra".
+[[nodiscard]] const char* group_name(Group group) noexcept;
+// Told of each new unlock (its id and its time as the file keeps it), once, on the unlocking thread after the store's
+// lock is let go (achievement_hook.h). Null: none.
+using UnlockListener = void (*)(std::string_view id, std::string_view when);
+void set_unlock_listener(UnlockListener listener) noexcept;
 // Reads the file (and merges a handed-over import) now, if not read yet: the host calls it at start off the game's
 // thread, so an unlock or a read from the game's step finds the unlocks in memory (P-283).
 void load();

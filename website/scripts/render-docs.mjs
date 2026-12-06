@@ -88,7 +88,12 @@ function parseFrontMatter(source, file) {
     if (/^(['"]).*\1$/.test(value)) value = value.slice(1, -1);
     data[key] = value;
   }
-  return { data, body: source.slice(match[0].length) };
+  // LumaLink's doc check reads its marks (<!-- sample: S0075 -->, <!-- sample file: source/grow.c -->) from the
+  // source; the published page leaves them out.
+  const body = source
+    .slice(match[0].length)
+    .replace(/^<!-- sample(?: file)?: [^\r\n]*? -->\r?\n/gm, '');
+  return { data, body };
 }
 
 const readDoc = (key) => parseFrontMatter(readFileSync(resolve(docsDir, key), 'utf8'), key);

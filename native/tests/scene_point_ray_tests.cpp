@@ -97,10 +97,49 @@ namespace {
     }
 }  // namespace
 
+namespace {
+    // StarPointerTarget::isPointing's depth rule: a target farther than the pointer's depth, its radius and 60 is not
+    // pointed at.
+    bool passesDepth(f32 pointerDepth, f32 targetRadius, f32 targetDepth) {
+        return !(pointerDepth + targetRadius + 60.0f < targetDepth);
+    }
+
+    // Good Egg's flower beds (PlantGroup): the bed's sphere covers every flower and is pointed at as a whole. A Star Bit
+    // among its flowers, behind the sphere's near surface, is pointable: the bed's sphere gives no depth, as the
+    // console's peek saw between the drawn flowers. A body's sphere in front (an enemy, a Star Bit) still hides it.
+    void testAreaSpheres() {
+        const Vec3f dir(0.0f, 0.0f, -1.0f);
+        const Vec3f bed(0.0f, 0.0f, -1000.0f);
+        const f32 bedRadius = 400.0f;
+        const Vec3f bit(0.0f, 0.0f, -1150.0f);
+        const f32 bitRadius = 40.0f;
+        const f32 far = 100000.0f;
+
+        f32 nearest = far;
+        ScenePointRay::takeNearerSphere(dir, bed, bedRadius, false, &nearest);
+        ScenePointRay::takeNearerSphere(dir, bit, bitRadius, true, &nearest);
+        expect(isNear(nearest, 1110.0f, 1e-5f), "flower bed: the depth is the Star Bit's near surface");
+        expect(passesDepth(nearest, bitRadius, 1150.0f), "flower bed: the Star Bit among the flowers is pointable");
+
+        // The same bed as a body (the rule before): its near surface hides the Star Bit.
+        f32 asBody = far;
+        ScenePointRay::takeNearerSphere(dir, bed, bedRadius, true, &asBody);
+        ScenePointRay::takeNearerSphere(dir, bit, bitRadius, true, &asBody);
+        expect(isNear(asBody, 600.0f, 1e-5f) && !passesDepth(asBody, bitRadius, 1150.0f),
+               "a body's sphere in front still hides what is behind it");
+
+        // Nothing else on the ray: an area alone leaves the far distance (then the map's collision answers).
+        f32 alone = far;
+        ScenePointRay::takeNearerSphere(dir, bed, bedRadius, false, &alone);
+        expect(alone == far, "an area alone never stops the ray");
+    }
+}  // namespace
+
 int main() {
     testRoundTrip();
     testEveryResolution();
     testSpheres();
+    testAreaSpheres();
     if (sFailures != 0) {
         printf("%d failed\n", sFailures);
         return 1;

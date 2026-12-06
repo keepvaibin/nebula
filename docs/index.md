@@ -11,3 +11,4 @@ contentType: landing
 |---|---|
 | [Using Nebula](using-nebula/index.md) | Install Nebula, controls, command-line arguments, diagnostics and error codes. |
 | [Modding Nebula](modding/index.md) | Make, test and share mods. |
+| [Achievements hook](achievements-hook.md) | Follow Nebula's achievements from another program: a state file and an event stream. |

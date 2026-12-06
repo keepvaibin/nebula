@@ -310,6 +310,8 @@ struct LaunchArgs {
     // hand_off_to). A renderer given here never falls back to another when no card runs it.
     unsigned renderer = 0u;  // 1 d3d12, 2 d3d11, 3 vulkan (render::RendererKind)
     std::vector<std::filesystem::path> extensions;  // --extension, each time given: host extensions (host_extension.h)
+    // --achievement-hook jsonl:<file>|pipe:<name>|socket:<port> (achievement_hook.h); empty: NEBULA_ACHIEVEMENT_HOOK's.
+    std::string achievement_hook;
     // --import, each time given: mod files or folders imported as a drop on the window imports them, the result page
     // after. "Open with" and the .luma association start the game with it; a game already running for the
     // same folder takes them (show_existing_instance).

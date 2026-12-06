@@ -1667,6 +1667,7 @@ void pump_events(int timeout_ms) noexcept {
         bool down;
         bool repeat;
         int position = 0;  // the US letter at the key's place (set_key)
+        bool shift = false;  // a Shift key held (Shift+Tab: the settings page before)
     };
     // The virtual key each place went down as: it comes up as that one, though the layout changed meanwhile.
     static std::array<int, SDL_SCANCODE_COUNT> s_down_as{};
@@ -1885,7 +1886,8 @@ void pump_events(int timeout_ms) noexcept {
                         was = 0;
                     }
                 }
-                menu_keys.push_back({vk, down, event.key.repeat, place >= 'A' && place <= 'Z' ? place : 0});
+                menu_keys.push_back({vk, down, event.key.repeat, place >= 'A' && place <= 'Z' ? place : 0,
+                                     (event.key.mod & SDL_KMOD_SHIFT) != 0});
             }
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
@@ -1955,7 +1957,7 @@ void pump_events(int timeout_ms) noexcept {
         galaxy::render::host_window::pointer_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
     }
     for (const MenuKey& key : menu_keys) {
-        const bool taken = key.down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key.key), key.repeat, static_cast<std::uint32_t>(key.key));
+        const bool taken = key.down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key.key), key.repeat, static_cast<std::uint32_t>(key.key), key.shift);
         if (!taken) {
             std::lock_guard<std::mutex> lock(g_input_mutex);
             set_key(key.key, key.position, key.down);
@@ -3063,6 +3065,15 @@ input::ButtonIconStyle button_icons_auto_style() noexcept {
 
 void note_keyboard_input() noexcept {
     galaxy::sdl::g_last_input.store(galaxy::sdl::kLastKeyboard, std::memory_order_relaxed);
+}
+
+// SDL's virtual keys are physical places (a letter key is the letter at its place on a US keyboard), so a letter
+// place is its own key.
+bool key_opens_home(std::uintptr_t virtual_key) noexcept {
+    if (virtual_key == 0u || virtual_key > 0xFFu) return false;
+    const input::BindingTable keys = input::key_position_labels(
+        input::get_controls_config().table(input::ControlScheme::Keyboard), input::KeyPositionMap{});
+    return input::bindings_take_key(keys[input::GameInput::Home], static_cast<std::uint8_t>(virtual_key));
 }
 
 namespace {

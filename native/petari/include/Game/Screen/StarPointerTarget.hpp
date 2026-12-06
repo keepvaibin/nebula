@@ -21,6 +21,10 @@ public:
     s32 mLastPointedChannel;
     const Vec3f* mPosition;
     MtxPtr mMtx;
+    // The pointer's depth may stop at this sphere (MR::calcScenePointUnderScreen): true for a body the sphere fits; false
+    // for an area pointed at as a whole, mostly empty space, such as a flower bed (PlantGroup), whose sphere would hide
+    // what is behind its flowers where the console's peek at the drawn picture saw between them.
+    bool mGivesDepth = true;
 };
 
 class StarPointerLayoutTarget {

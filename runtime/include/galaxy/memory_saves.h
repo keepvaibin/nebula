@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// Save files held in memory, for a run that plays the game on blank saves: the benchmark (benchmark.h) and the HDR
-// calibration's scene (calibration_scene.h) answer the game's save requests (svc_save_request) from here, and the
-// player's files are never opened.
+// Save files held in memory, for a run that plays the game on blank saves: the benchmark (benchmark.h) answers the
+// game's save requests (svc_save_request) from here, and the player's files are never opened.
 
 #include "nebula_game_api.h"
 

@@ -245,6 +245,24 @@ void host_controls_and_device_motion() {
           "turned back, the pointer is where the controller points");
 }
 }
+// A resting mouse pointer hides in play after kMouseHideSeconds, and never over the host's menus: the game under them may
+// report no mode (-1, read as play), and the player points at the menu with it.
+void resting_mouse_over_host_menu() {
+    auto config = default_controls_config();
+    for (const bool menu : {false, true}) {
+        LiveControlsEngine engine; Host host;
+        LiveControlsFrame frame{config}; frame.use_keyboard = true; frame.allow_absolute_pointer = true;
+        frame.window_focused = true; frame.host_menu = menu;
+        host.state.polled = true; host.state.absolute_valid = true; host.state.inside_client = true;
+        host.state.raw_motion = true; host.state.projected = {0.2f, 0.1f, true};
+        auto result = engine.sample(frame, host);
+        check(result.input.pointer_on && result.pointer_owner == PointerSource::Mouse, "the moved mouse has the pointer");
+        host.state.raw_motion = false;
+        for (int i = 0; i < 6 * 60; ++i) { host.advance(); result = engine.sample(frame, host); }
+        check(result.input.pointer_on == menu,
+              menu ? "a resting mouse pointer stays over the host's menu" : "a resting mouse pointer hides in play");
+    }
+}
 // No mod's look, no host look work (M-069): the host's look motion is never asked (on Windows it took the raw mouse's
 // lock; on SDL hosts it projected the finger), however many reads.
 void no_look_no_host_work() {
@@ -258,7 +276,7 @@ void no_look_no_host_work() {
 int main() {
     try {
         families_and_keyboard(); mouse_samples(); motion_context_and_instances(); host_controls_and_device_motion();
-        no_look_no_host_work();
+        no_look_no_host_work(); resting_mouse_over_host_menu();
         std::cout << "live controls families, mouse, motion, context, host controls and independent state passed\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

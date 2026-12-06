@@ -38,6 +38,42 @@ std::uint8_t speaker_kinds(std::span<const Speaker> speakers) noexcept {
     return kinds;
 }
 
+std::size_t speakers_of_channel_mask(std::uint32_t mask, std::span<Speaker> out) noexcept {
+    // Windows' bit order (ksmedia.h): FL FR FC LFE BL BR FLC FRC BC SL SR TC TFL TFC TFR TBL TBC TBR.
+    constexpr Speaker kByBit[18] = {Speaker::Left,      Speaker::Right,     Speaker::Center,  Speaker::LowFrequency,
+                                    Speaker::BackLeft,  Speaker::BackRight, Speaker::Other,   Speaker::Other,
+                                    Speaker::Other,     Speaker::SideLeft,  Speaker::SideRight, Speaker::Other,
+                                    Speaker::Other,     Speaker::Other,     Speaker::Other,   Speaker::Other,
+                                    Speaker::Other,     Speaker::Other};
+    mask &= kNamedChannelMask;
+    std::size_t count = 0u;
+    for (std::uint32_t bit = 0u; bit < 18u && count < out.size(); ++bit) {
+        if ((mask & (1u << bit)) != 0u) {
+            out[count++] = kByBit[bit];
+        }
+    }
+    return count;
+}
+
+std::span<const Speaker> sdl_channel_order(int channels) noexcept {
+    constexpr Speaker kL = Speaker::Left, kR = Speaker::Right, kC = Speaker::Center, kLfe = Speaker::LowFrequency,
+                      kBL = Speaker::BackLeft, kBR = Speaker::BackRight, kSL = Speaker::SideLeft,
+                      kSR = Speaker::SideRight, kBC = Speaker::Other;
+    static constexpr std::array<std::array<Speaker, 8>, 9> kOrder{{
+        {kL, kR},
+        {kL, kR},
+        {kL, kR},
+        {kL, kR, kLfe},
+        {kL, kR, kBL, kBR},
+        {kL, kR, kLfe, kBL, kBR},
+        {kL, kR, kC, kLfe, kBL, kBR},
+        {kL, kR, kC, kLfe, kBC, kSL, kSR},
+        {kL, kR, kC, kLfe, kBL, kBR, kSL, kSR},
+    }};
+    const int count = std::clamp(channels, 2, 8);
+    return std::span<const Speaker>(kOrder[static_cast<std::size_t>(count)].data(), static_cast<std::size_t>(count));
+}
+
 bool speakers_offered(SpeakerChoice choice, std::uint8_t kinds) noexcept {
     constexpr std::uint8_t k31 = kSpeakersFront | kSpeakersCentre | kSpeakersLowFrequency;
     switch (choice) {

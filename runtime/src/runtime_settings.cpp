@@ -173,6 +173,12 @@ void apply_kv(RuntimeSettings& settings, const char* key, const char* value) {
                 settings.focus_loss = static_cast<FocusLoss>(i);
             }
         }
+    } else if (std::strcmp(key, "show_fps") == 0) {
+        for (unsigned i = 0; i <= static_cast<unsigned>(ShowFps::RateAndTime); ++i) {
+            if (::galaxy::text_iequal(value, show_fps_key(static_cast<ShowFps>(i)))) {
+                settings.show_fps = static_cast<ShowFps>(i);
+            }
+        }
     } else if (std::strcmp(key, "menu_text_size") == 0) {
         settings.menu_text_size = static_cast<unsigned>(std::strtoul(value, nullptr, 10));
     } else if (std::strcmp(key, "audio_speakers") == 0) {
@@ -596,6 +602,11 @@ const char* focus_loss_key(FocusLoss focus_loss) noexcept {
     return kKeys[std::min<std::size_t>(static_cast<std::size_t>(focus_loss), std::size(kKeys) - 1u)];
 }
 
+const char* show_fps_key(ShowFps show_fps) noexcept {
+    static constexpr const char* kKeys[] = {"off", "fps", "fps_frame_time"};
+    return kKeys[std::min<std::size_t>(static_cast<std::size_t>(show_fps), std::size(kKeys) - 1u)];
+}
+
 namespace {
 std::atomic<bool> s_background_muted{false};
 }  // namespace
@@ -704,6 +715,7 @@ bool save_runtime_settings_to_file() {
                  << "button_icons=" << button_icons_key(settings.button_icons) << '\n'
                  << "menu_text_size=" << settings.menu_text_size << '\n'
                  << "focus_loss=" << focus_loss_key(settings.focus_loss) << '\n'
+                 << "show_fps=" << show_fps_key(settings.show_fps) << '\n'
                  << "co_star=" << (settings.co_star ? 1 : 0) << '\n'
                  << input::format_controls_settings(input::get_controls_config())
                  << input::mod_actions::format_settings();

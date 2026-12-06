@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "sys-live-scene",
+  "name": "sys-live-scene",
+  "summary": "sys-live-scene (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

@@ -409,6 +409,7 @@ void RendererVk::report_adapter() {
                                                                   : "the GPU has no multisampled scene target formats");
     caps.msaa_max_samples = std::max(msaa_max_samples_, 1u);
     caps.hdr_output = make_render_feature_status(true, true, true, true, "HDR10 to a display in HDR");
+    caps.ten_bit_output = make_render_feature_status(true, true, true, true, "10-bit SDR where the surface lists it");
     caps.taa = make_render_feature_status(false, false, false, false,
                                           "motion vectors, jitter, and history resources are not built");
 #if defined(_WIN32)
@@ -877,6 +878,17 @@ std::optional<VkSurfaceFormatKHR> hdr10_format_of(const std::vector<VkSurfaceFor
     }
     return std::nullopt;
 }
+// A 10-bit format in the sRGB colour space (SDR), A2B10G10R10 first as above.
+std::optional<VkSurfaceFormatKHR> ten_bit_format_of(const std::vector<VkSurfaceFormatKHR>& formats) {
+    for (const VkFormat wanted : {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32}) {
+        for (const VkSurfaceFormatKHR& candidate : formats) {
+            if (candidate.format == wanted && candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                return candidate;
+            }
+        }
+    }
+    return std::nullopt;
+}
 }  // namespace
 
 bool RendererVk::create_swapchain() {
@@ -948,6 +960,17 @@ bool RendererVk::create_swapchain() {
         if (const std::optional<VkSurfaceFormatKHR> hdr_format = hdr10_format_of(formats)) {
             format = *hdr_format;
             hdr_made = true;
+        }
+    }
+    // 10-bit SDR where it is asked for and the surface lists it; else the 8-bit format above.
+    const bool ten_bit_asked = !hdr_made && wants_ten_bit();
+    bool ten_bit_made = false;
+    if (ten_bit_asked) {
+        if (const std::optional<VkSurfaceFormatKHR> ten_bit_format = ten_bit_format_of(formats)) {
+            format = *ten_bit_format;
+            ten_bit_made = true;
+        } else {
+            std::fprintf(stderr, "[output] the surface lists no 10-bit SDR format: 8-bit\n");
         }
     }
 
@@ -1191,6 +1214,8 @@ bool RendererVk::create_swapchain() {
     display_model_.reset();  // a new swap chain's hold is learnt again
     swapchain_.hdr_asked = hdr_asked;
     swapchain_.hdr = hdr_made;
+    swapchain_.ten_bit_asked = ten_bit_asked;
+    swapchain_.ten_bit = ten_bit_made;
     last_present_id_ = 0u;  // present ids belong to a swap chain: nothing to wait for on the new one
     present_id_before_last_ = 0u;
     relaxed_present_id_ = 0u;
@@ -1344,8 +1369,12 @@ bool RendererVk::create_swapchain() {
     }
     {
         DisplayHdr published = get_display_hdr();
-        if (published.active != hdr_made) {
+        if (published.active != hdr_made || published.ten_bit != ten_bit_made) {
+            if (published.ten_bit != ten_bit_made) {
+                std::fprintf(stderr, ten_bit_made ? "[output] 10-bit SDR\n" : "[output] 8-bit SDR\n");  // as Direct3D 12 says it
+            }
             published.active = hdr_made;
+            published.ten_bit = ten_bit_made;
             set_display_hdr(published);
         }
     }
@@ -1359,6 +1388,11 @@ bool RendererVk::create_swapchain() {
 // present-pass pipelines; AMD's frame generation swap chain and DLSS frame generation take the picture as SDR.
 bool RendererVk::wants_hdr() const {
     return hdr_output_wanted(get_render_config(), get_display_hdr()) && post_.ready() && post_.present_ready() &&
+           !fsr_generation_wanted() && !frame_generation_running();
+}
+
+bool RendererVk::wants_ten_bit() const {
+    return get_render_config().ten_bit_output && !wants_hdr() && post_.ready() && post_.present_ready() &&
            !fsr_generation_wanted() && !frame_generation_running();
 }
 
@@ -1405,6 +1439,7 @@ void RendererVk::read_display_hdr() {
 #endif
     hdr.available = offered && display_is_hdr && post_.ready() && post_.present_ready();
     hdr.active = swapchain_.hdr;
+    hdr.ten_bit = swapchain_.ten_bit;
     hdr.held_sdr = get_display_hdr().held_sdr;
     set_display_hdr(hdr);
 }
@@ -3443,7 +3478,7 @@ void RendererVk::follow_window_and_resize() {
         }
 #endif
     }
-    if (wants_hdr() != swapchain_.hdr_asked) {
+    if (wants_hdr() != swapchain_.hdr_asked || (!swapchain_.hdr && wants_ten_bit() != swapchain_.ten_bit_asked)) {
         swapchain_dirty_ = true;
     } else if (swapchain_.hdr) {
         // A level changed (the paper white, the peak, the black, the calibration's pattern): the last write's constants and
@@ -3797,8 +3832,9 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &scissor);
     if (step.pipeline != VK_NULL_HANDLE) {
-        post_.finish_present(commands, step, scissor, allocate, swapchain_.hdr ? hdr_output_ : PostOutput{},
-                             quarter_turns(swapchain_.transform));
+        PostOutput shown = swapchain_.hdr ? hdr_output_ : PostOutput{};
+        shown.ten_bit = swapchain_.ten_bit;
+        post_.finish_present(commands, step, scissor, allocate, shown, quarter_turns(swapchain_.transform));
     } else {
         const VkDescriptorSet set = allocate_frame_set(utility_set_layout_);
         const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, shown->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -3839,13 +3875,15 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
         }
     };
 
-    // Screenshots and test pictures stay SDR: an HDR10 image is not one the gates compare, so the SDR picture is drawn again.
-    if (capture_backbuffer && swapchain_.hdr && !backbuffer_capture_path_.empty() &&
+    // Screenshots and test pictures stay 8-bit SDR: neither an HDR10 image nor a 10-bit one is one the gates compare, so the
+    // SDR picture is drawn again.
+    const bool wide_images = swapchain_.hdr || swapchain_.ten_bit;
+    if (capture_backbuffer && wide_images && !backbuffer_capture_path_.empty() &&
         capture_sdr_picture(commands, *shown, content, allocate)) {
         hand_to_amd();
         return true;
     }
-    if (capture_backbuffer && swapchain_.copyable && !swapchain_.hdr && !backbuffer_capture_path_.empty()) {
+    if (capture_backbuffer && swapchain_.copyable && !wide_images && !backbuffer_capture_path_.empty()) {
         // The finished image, copied out for a test snapshot (PRESENT_SRC -> TRANSFER_SRC and back).
         std::shared_ptr<vk::Buffer> readback =
             capture_buffer(static_cast<std::uint64_t>(swapchain_.image.width) * swapchain_.image.height * 4u, "backbuffer capture");

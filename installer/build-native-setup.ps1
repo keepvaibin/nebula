@@ -34,6 +34,11 @@ saves and the settings and installs this version (installer\native\setup_engine.
   -ShippedMods  a folder of the .luma files that come with the game (LumaKit, from LumaLink's `lumalink build` and
           `lumalink pack` of its lumakit folder): installed as luma\mods, where the game installs them into the
           player's mods folder at start
+  -AuthenticodeCert  the SHA-1 thumbprint of a code-signing certificate in this PC's store (installer\authenticode.ps1):
+          every program and library in the payload that has no valid signature yet, the install root's Nebula.exe and
+          Setup itself are signed with it, before the payload is packed and before the release-key signature, so
+          Windows Smart App Control runs them (it refuses unsigned ones it does not know: error 4551)
+  -TimestampServer  the RFC 3161 time-stamp server the Authenticode signatures use (the certificate authority's)
 
 Requires Git, Python, Rust (stable, MSVC target) and Visual Studio 2022 with the C++ tools. Cargo builds into
 CARGO_TARGET_DIR when it is set, else target\ in this tree.
@@ -53,7 +58,9 @@ param(
     [switch]$UiSnapshots,
     # The release key's private half (RSA XML). Updates run only a Setup it signed; the default is the release key's
     # usual place. -SigningKey '' builds an unsigned Setup.
-    [string]$SigningKey = (Join-Path $env:USERPROFILE '.nebula-release-key\nebula-release-private.xml')
+    [string]$SigningKey = (Join-Path $env:USERPROFILE '.nebula-release-key\nebula-release-private.xml'),
+    [string]$AuthenticodeCert = '',
+    [string]$TimestampServer = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($env:NEBULA_MODS -eq 'OFF') { $NoMods = $true }
@@ -61,6 +68,8 @@ if (-not $NoMods -and (-not $Names -or -not $ShippedMods)) { throw '-Names and -
 $installer = Split-Path -Parent $PSCommandPath
 $repo = Split-Path -Parent $installer
 $native = Join-Path $installer 'native'
+. (Join-Path $installer 'authenticode.ps1')
+if ($AuthenticodeCert) { [void](Get-AuthenticodeCertificate $AuthenticodeCert); [void](Find-SignTool) }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo 'dist' }
 if (-not $SetupName) { $SetupName = if ($Version -match '-beta\.') { 'Nebula-Beta-Setup.exe' } else { 'Nebula-Setup.exe' } }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw "The version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N: $Version" }
@@ -269,6 +278,12 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
     New-Item -ItemType Directory -Force (Split-Path -Parent $start) | Out-Null
     Invoke-Checked link.exe ($linkFlags + @("/OUT:$start", $startRes, $objects['start'], $objects['text'], $objects['common']))
 
+    if ($AuthenticodeCert) {
+        $binaries = @(Get-ChildItem -LiteralPath (Join-Path $work 'payload') -Recurse -File |
+            Where-Object { $_.Extension -in '.exe', '.dll' } | ForEach-Object { $_.FullName })
+        Invoke-Authenticode $binaries $AuthenticodeCert $TimestampServer
+    }
+
     # The payload: one zip, entries named with '/', stored as they are where packing gains nothing.
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $payloadRoot = Join-Path $work 'payload'
@@ -291,6 +306,8 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
     $setup = Join-Path $OutputDirectory $SetupName
     Invoke-Checked link.exe ($linkFlags + @("/OUT:$setup", $setupRes, $objects['setup'], $objects['setup_engine'], $objects['text'], $objects['common'], $objects['archive'], $objects['ui'], $objects['miniz']))
 
+    # Setup's Authenticode signature comes before its hash and the release-key signature, which cover the signed file.
+    if ($AuthenticodeCert) { Invoke-Authenticode @($setup) $AuthenticodeCert $TimestampServer }
     $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Host "$SetupName $Version ($commit) $hash"
     if ($SigningKey -and (Test-Path -LiteralPath $SigningKey)) {

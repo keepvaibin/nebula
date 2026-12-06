@@ -1301,6 +1301,7 @@ public:
     void endFitCheck(const NebulaSettingsView& rView);
     bool isOpenFully() const { return mOpen >= 1.0f && !mClosing; }
     bool isHome() const { return mHome; }
+    bool isPointerHidden() const { return mPointerHidden; }
 
 private:
     bool build();
@@ -1563,6 +1564,10 @@ private:
     f32 mScrollTarget;
     f32 mHighlightY;
     bool mPointerMode;  // the pointer moved last: the row under it is the selected one
+    // The keys or a controller moved the selection last: the pointer is not drawn until it moves, presses or a finger
+    // touches (the mouse, a remote, the gyro or a touch screen point again at once).
+    bool mPointerHidden = false;
+    s32 mHomePointed = -1;  // the HOME Menu's answer the pointer asked for last; -1 none
     f32 mPointerX;
     f32 mPointerY;
     s32 mPointerRow;  // the row the pointer asked for
@@ -1648,6 +1653,7 @@ namespace {
     NebulaSettingsScreen* sScreen = nullptr;
     NebulaSettingsView sView;
     bool sFreezing = false;     // the scene waits: the menu open, dropping in or rising away
+    bool sSoundHeld = false;    // its sound is held (sFreezing, and no mod's live pause)
     bool sMusicPaused = false;  // the music stopped once faded, as under the pause menu
 };  // namespace
 
@@ -3123,9 +3129,8 @@ void NebulaSettingsScreen::placeHdr(const NebulaSettingsView& rView, f32 panelWi
     const s32 last = rView.status_number >> NEBULA_HDR_LAST_SHIFT & NEBULA_HDR_FIELD_MASK;
     mQuestion->mTranslate = Vec3f(mHdrX, mHdrY, 0.0f);
     mQuestion->mScale = Vec2f(mHdrScale, mHdrScale);
-    const bool box = step == NEBULA_HDR_STEP_PEAK || step == NEBULA_HDR_STEP_BLACK;
-    // Black at the test box's steps, and at the paper white's until its reference stage is ready (it loads under them).
-    const bool black = box || (rView.status_number & NEBULA_HDR_SCENE_WAIT) != 0;
+    // Black at the test box's steps; at the paper white's, the game held still under it (or the last write's still).
+    const bool black = step == NEBULA_HDR_STEP_PEAK || step == NEBULA_HDR_STEP_BLACK;
     mHdrBlack->SetVisible(black);
     if (black) {
         // As large as the screen three times over wherever the window is: its corners never show.
@@ -3863,6 +3868,10 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
     // A mouse or a remote moving takes the selection; a finger only by what it presses.
     if (mTouch ? mPressed : (__builtin_fabsf(x - mPointerX) > 0.5f || __builtin_fabsf(y - mPointerY) > 0.5f)) {
         mPointerMode = true;
+        mPointerHidden = false;
+    }
+    if (mPressed) {
+        mPointerHidden = false;
     }
     mPointerX = x;
     mPointerY = y;
@@ -4349,6 +4358,7 @@ void NebulaSettingsScreen::readHomePointer(f32 x, f32 y) {
     }
     if (!mTouch && mPointerMode && hovered != (mHomeView & 0xFF)) {
         NebulaHomeMenu::point(hovered);
+        mHomePointed = hovered;
     }
     if (mTapped) {
         NebulaHomeMenu::choose(hovered);
@@ -5365,6 +5375,8 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             mScroll = 0.0f;
             mScrollTarget = 0.0f;
             mPointerMode = false;
+            mPointerHidden = false;
+            mHomePointed = -1;
             mPointerRow = -1;
             mPressing = false;
             mScrollDrag = false;
@@ -5464,6 +5476,11 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
     }
     if (mHome) {
         if (homeView >= 0 && homeView != mHomeView) {
+            // Another answer chosen that the pointer did not ask for: the keys or a controller moved it.
+            if (mHomeView >= 0 && (homeView & 0xFF) != (mHomeView & 0xFF) && (homeView & 0xFF) != mHomePointed) {
+                mPointerHidden = true;
+                mPointerMode = false;
+            }
             fillHome(homeView);
         }
     } else if (view.open && (view.open != mShown.open || view.revision != mShown.revision)) {
@@ -5491,6 +5508,7 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             // Moving through the rows is silent; a change or a press sounds.
             if (static_cast< s32 >(rView.selected) != mPointerRow) {
                 mPointerMode = false;  // the keys or a controller moved it: the pointer waits until it moves
+                mPointerHidden = true;
                 mGlide = 0.0f;         // and the list follows the selection, not a flick
                 mModGlide[0] = 0.0f;
                 mModGlide[1] = 0.0f;
@@ -5561,20 +5579,27 @@ namespace NebulaSettingsMenu {
         sScreen->initWithoutIter();
     }
 
-    // The scene waits (and its sound with it) or goes on: on each change only.
-    void setFreezing(bool freezing) {
-        if (freezing == sFreezing) {
+    // The scene's sound is held while the scene waits under the menu, not while it plays there (a mod's live pause):
+    // on each change only.
+    void setSoundHeld(bool held) {
+        if (held == sSoundHeld) {
             return;
         }
-        sFreezing = freezing;
+        sSoundHeld = held;
         AudSystem* pAudio = AudWrap::getSystem();
         if (pAudio != nullptr) {
-            pAudio->holdForSettingsMenu(freezing, NebulaCutsceneSkip::isFreezingScene() || NebulaCutsceneSkip::isSkipping());
-            if (!freezing && sMusicPaused) {
+            pAudio->holdForSettingsMenu(held, NebulaCutsceneSkip::isFreezingScene() || NebulaCutsceneSkip::isSkipping());
+            if (!held && sMusicPaused) {
                 pAudio->unpause();
             }
         }
         sMusicPaused = false;
+    }
+
+    // The menu is up (dropping in, open or rising away), and the scene waits with its sound unless a live pause holds.
+    void setFreezing(bool freezing) {
+        sFreezing = freezing;
+        setSoundHeld(isFreezingScene());
     }
 
     void update() {
@@ -5601,23 +5626,25 @@ namespace NebulaSettingsMenu {
         }
         sScreen->step(sView, NebulaHomeMenu::view());
         // The whole game waits from the first frame of the drop to the last of the rise. Its sound fades and the music
-        // stops as under the pause menu, and both come back as they were. The HOME Menu holds the game itself
-        // (HomeButtonLayout).
+        // stops as under the pause menu, and both come back as they were. Under a mod's live pause (scene_live) the
+        // scene and its sound play on, and the host gives the game none of the player's controls. The HOME Menu holds
+        // the game itself (HomeButtonLayout).
         const bool freezing = sView.open || (sScreen->isShown() && !sScreen->isHome());
         setFreezing(freezing);
         AudSystem* pAudio = AudWrap::getSystem();
-        // Again whenever it plays under the open menu: a scene there (the HDR calibration's reference stage) lets its
-        // music go at each start (AudSystem::initSceneVolume).
-        if (freezing && sScreen->isOpenFully() && pAudio != nullptr && !pAudio->mIsPaused && !pAudio->isPauseMenuActive() &&
+        // Again whenever a scene starts under the open menu: it lets its music go at each start
+        // (AudSystem::initSceneVolume).
+        if (sSoundHeld && sScreen->isOpenFully() && pAudio != nullptr && !pAudio->mIsPaused && !pAudio->isPauseMenuActive() &&
             !pAudio->isHomeButtonMenuActive()) {
             pAudio->pause();
             sMusicPaused = true;
         }
         setSharp(SharpSettings, sScreen->isShown());
         if (sScreen->isShown()) {
-            MR::requestStarPointerModePauseMenu(sScreen);
-            // A scene playing under the menu updates the pointer's mode itself.
-            if (isFreezingScene()) {
+            MR::requestStarPointerModeOverlay(sScreen);
+            // A scene playing under the menu updates the pointer's mode itself; one the menu holds, or the HOME Menu
+            // holds (HomeButtonLayout, at the title too), does not, so the menu does.
+            if (isFreezingScene() || (pAudio != nullptr && pAudio->isHomeButtonMenuActive())) {
                 MR::updateStarPointerModeWhileSceneHeld();
             }
             sScreen->calcAnim();
@@ -5644,6 +5671,10 @@ namespace NebulaSettingsMenu {
 
     bool isShown() {
         return sScreen != nullptr && sScreen->isShown();
+    }
+
+    bool isPointerShown() {
+        return isShown() && !sScreen->isPointerHidden();
     }
 
     void requestOpen() {

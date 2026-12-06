@@ -183,6 +183,7 @@ static void apply_kv(RenderConfig& cfg, const char* key, const char* val) {
     else if (std::strcmp(key, "paper_white") == 0) cfg.paper_white = std::clamp(parse_uint(val, cfg.paper_white), 80u, 500u);
     else if (std::strcmp(key, "hdr_peak") == 0) cfg.hdr_peak = normalized_hdr_peak(parse_uint(val, cfg.hdr_peak));
     else if (std::strcmp(key, "hdr_black") == 0) cfg.hdr_black = std::min(parse_uint(val, cfg.hdr_black), kHdrBlackSteps);
+    else if (std::strcmp(key, "ten_bit_output") == 0) cfg.ten_bit_output = parse_bool(val, cfg.ten_bit_output);
     else if (std::strcmp(key, "aa") == 0) {
         static constexpr const char* kNames[] = {"off", "smaa", "auto", "fxaa"};
         cfg.aa_mode = parse_choice(val, kNames, cfg.aa_mode);
@@ -317,6 +318,7 @@ static void clamp_feature_caps(RenderFeatureCaps& caps) {
 
     sanitize_feature_status(caps.msaa);
     sanitize_feature_status(caps.hdr_output);
+    sanitize_feature_status(caps.ten_bit_output);
     sanitize_feature_status(caps.taa);
     sanitize_feature_status(caps.streamline);
     sanitize_feature_status(caps.reflex);
@@ -653,6 +655,7 @@ bool save_render_config_to_file() {
              << "paper_white=" << cfg.paper_white << '\n'
              << "hdr_peak=" << cfg.hdr_peak << '\n'
              << "hdr_black=" << cfg.hdr_black << '\n'
+             << "ten_bit_output=" << (cfg.ten_bit_output ? 1u : 0u) << '\n'
              << "hud_output_resolution="
              << (cfg.hud_output_resolution ? 1u : 0u) << '\n'
              << "hud_internal_resolution="

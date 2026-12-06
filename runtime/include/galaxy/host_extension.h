@@ -18,6 +18,9 @@ namespace galaxy::extensions {
 
 // Every extension's NEBULA_EXT_* flags together.
 [[nodiscard]] std::uint32_t flags() noexcept;
+// Whether any extension is attached (a test's harness): the game shows nothing of the player's own then (the frame
+// counter).
+[[nodiscard]] bool attached() noexcept;
 
 // Game thread, once a game frame.
 void frame(const NebulaExtensionFrame& frame) noexcept;
@@ -61,6 +64,11 @@ void ending(bool again) noexcept;
 [[nodiscard]] std::uint32_t device_rebuild_delay_ms() noexcept;
 // Each line the host logs, to every extension that listens ("<tag> <text>").
 void log_line(const char* tag, const char* text) noexcept;
+// Whether any extension takes the achievements' events (on_achievement_unlocked, on_achievements_catalog), and each
+// event's line to every one that does (achievement_hook.h's thread).
+[[nodiscard]] bool takes_achievements() noexcept;
+void achievement_unlocked(const char* event_json) noexcept;
+void achievements_catalog(const char* catalog_json) noexcept;
 // A service an extension offers to mods by name, or null.
 [[nodiscard]] const void* service(const char* name, std::uint32_t major, std::uint32_t minor) noexcept;
 // The extensions' LumaCore service providers ("test." services, checked at attach), in attach order: `give` is called

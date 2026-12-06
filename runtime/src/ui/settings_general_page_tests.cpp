@@ -102,6 +102,19 @@ int main() {
         check(runtime.focus_loss == galaxy::FocusLoss::Mute, "focus row ends at mute");
         row(rows, "ON LOSING FOCUS").change(render, -9);
         check(runtime.focus_loss == galaxy::FocusLoss::KeepRunning, "focus row ends at keep running");
+        check(row(rows, "SHOW FPS").value == "OFF", "the frame counter's row is off by default");
+        row(rows, "SHOW FPS").change(render, 1);
+        check(runtime.show_fps == galaxy::ShowFps::Rate, "SHOW FPS steps to FPS");
+        rows = galaxy::ui::general_page(runtime, runtime, host);
+        check(row(rows, "SHOW FPS").value == "FPS", "SHOW FPS shows FPS");
+        row(rows, "SHOW FPS").change(render, 1);
+        rows = galaxy::ui::general_page(runtime, runtime, host);
+        check(runtime.show_fps == galaxy::ShowFps::RateAndTime && row(rows, "SHOW FPS").value == "FPS + FRAME TIME",
+              "SHOW FPS steps to FPS + FRAME TIME");
+        row(rows, "SHOW FPS").change(render, 5);
+        check(runtime.show_fps == galaxy::ShowFps::RateAndTime, "SHOW FPS ends at FPS + FRAME TIME");
+        row(rows, "SHOW FPS").change(render, -9);
+        check(runtime.show_fps == galaxy::ShowFps::Off, "SHOW FPS ends at OFF");
         row(rows, "IMPORT MIIS").press(render, 0);
         check(host.action == static_cast<int>(galaxy::ui::GeneralPageAction::ImportMiis), "import action");
         row(rows, "MIIS FOLDER").press(render, 0);

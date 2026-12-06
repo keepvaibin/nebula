@@ -20,6 +20,7 @@ inline constexpr std::uint16_t kLeft = 0x0004u;
 inline constexpr std::uint16_t kRight = 0x0008u;
 inline constexpr std::uint16_t kStart = 0x0010u;
 inline constexpr std::uint16_t kBack = 0x0020u;
+inline constexpr std::uint16_t kHome = 0x0400u;  // Guide, Home, PS button (input_bindings.h kHomeBit)
 inline constexpr std::uint16_t kShoulderLeft = 0x0100u;
 inline constexpr std::uint16_t kShoulderRight = 0x0200u;
 inline constexpr std::uint16_t kA = 0x1000u;
@@ -42,6 +43,8 @@ inline constexpr std::uint8_t kKeyDown = 0x28u;
 // A: no keyboard key has it (VK_EXECUTE). The settings menu reads it as Right (it changes the setting); the HOME
 // Menu's question as choosing, while the D-pad's left and right move between its answers.
 inline constexpr std::uint8_t kKeyAccept = 0x2Bu;
+// The controller's own home button while a menu shows: VK_HOME, which closes the HOME Menu it opened.
+inline constexpr std::uint8_t kKeyHome = 0x24u;
 
 inline constexpr std::uint64_t kRepeatDelayMs = 400u;
 inline constexpr std::uint64_t kRepeatIntervalMs = 110u;
@@ -106,7 +109,10 @@ struct NativeSettingsPadStep {
         return step;
     }
     if (overlay_visible) {
-        if ((pressed & (kB | kStart)) != 0u) {
+        if ((pressed & kHome) != 0u) {
+            emit(kKeyHome);
+            state.repeat = 0u;
+        } else if ((pressed & (kB | kStart)) != 0u) {
             emit(kKeyClose);
             state.repeat = 0u;
         } else {

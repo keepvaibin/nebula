@@ -34,4 +34,13 @@ namespace ScenePointRay {
         *pDepth = (along - NebulaSqrt(disc)) / dirDot;
         return true;
     }
+
+    // A pointer target's sphere along the ray: *pNearest becomes its depth when the ray meets it nearer. A sphere that
+    // gives no depth (an area pointed at as a whole, StarPointerTarget::mGivesDepth) never stops the ray.
+    inline void takeNearerSphere(const Vec3f& rDir, const Vec3f& rCenter, f32 radius, bool givesDepth, f32* pNearest) {
+        f32 depth;
+        if (givesDepth && calcDepthToSphere(rDir, rCenter, radius, &depth) && depth < *pNearest) {
+            *pNearest = depth;
+        }
+    }
 };  // namespace ScenePointRay

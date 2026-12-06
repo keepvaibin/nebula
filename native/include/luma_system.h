@@ -12,7 +12,7 @@ extern "C" {
 
 #define LUMA_SYSTEM_NAME "system"
 #define LUMA_SYSTEM_MAJOR 1u
-#define LUMA_SYSTEM_MINOR 0u
+#define LUMA_SYSTEM_MINOR 1u
 #define LUMA_SYSTEM_CLIPBOARD_NAME "system.clipboard"
 #define LUMA_SYSTEM_CLIPBOARD_MAJOR 1u
 #define LUMA_SYSTEM_CLIPBOARD_MINOR 0u
@@ -75,6 +75,13 @@ typedef struct LumaSystemService {
        an iOS build gives none), the game counted as in front. A null out, or a size below 1.0's (56): LUMA_E_ARGUMENT,
        reported (Service.Argument "out", Service.StructSize). */
     int32_t (*display)(const LumaMod* mod, LumaSystemDisplay* out);
+    /* 1.1. Game thread. The live pause: `on` 1 asks that the settings menu not hold the game while it is open, 0 lets
+       go. While any mod holds it the scene, its sound and the mods' input go on under the menu, and the player's own
+       controls give the game nothing while the menu is open (the menu takes them). Off at start; a mod's hold ends with
+       the mod (its stop, a crash, its take-out), and every hold ends at the title or the file select. The HOME Menu
+       still holds the game. LUMA_OK. LUMA_E_BUSY while a benchmark runs (an answer, not reported); a benchmark does not
+       start while any mod holds it. `on` other than 0 or 1: LUMA_E_ARGUMENT, reported (Service.Argument "on"). */
+    int32_t (*set_live_pause)(const LumaMod* mod, uint32_t on);
 } LumaSystemService;
 
 /* Events of system.clipboard (LumaEvent.kind); `handle` is the request's (services-registry 3's form). */

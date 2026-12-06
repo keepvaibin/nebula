@@ -26,11 +26,13 @@ struct Reports {
 };
 void set_reports(const Reports& reports) noexcept;
 // The host's run in the running game (bench::Options::here): `start` starts it (false when it did not), `in_play` says
-// whether a file is in play, whose unsaved progress the run's reset to the title loses. Set once, before the menu
-// opens; without `start` there is no Run benchmark.
+// whether a file is in play, whose unsaved progress the run's reset to the title loses, `held` whether a mod's live pause
+// holds (luma_system.h set_live_pause): then Run benchmark is refused with that reason and `start` is not called. Set
+// once, before the menu opens; without `start` there is no Run benchmark.
 struct Runner {
     bool (*start)() = nullptr;
     bool (*in_play)() = nullptr;
+    bool (*held)() = nullptr;
 };
 void set_runner(const Runner& runner) noexcept;
 // How a send ended (nebula_game_api.h NEBULA_BENCHMARK_SEND_*, checked alike in host_main.cpp).
