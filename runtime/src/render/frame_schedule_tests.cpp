@@ -2062,6 +2062,53 @@ void test_capped_frames_keep_their_refresh() {
     check(display.suspended > 0u, "none fits: the generated pictures' temporal upscaling suspended");
 }
 
+// 2D (low-end GPUs): held at 95 % to 150 % of its budget, the scene's GPU time moves the detail and then the resolution
+// down and they settle; they never hunt (a level or a step back up and down again) while the load stays. Near a level's
+// 90 % line the noise may take one more level down late (three pictures over it in a row), never one back up. The two are
+// driven as DynamicResolution::choose drives them: the detail first, with room to rise only at the resolution's ceiling,
+// the resolution only once the detail is at its last level. The scene's cost: a fixed quarter and three quarters that
+// scale with the step's pixels, each detail level a further 6 % less; every picture's time off by up to 5 % either way.
+void test_governors_sustained_load() {
+    constexpr double kBudget = 1000.0 / 60.0;
+    for (const double load : {0.95, 1.0, 1.05, 1.2, 1.5}) {
+        DetailGovernor detail;
+        ResolutionGovernor resolution;
+        std::uint32_t noise = 0x2545f491u;
+        int last_direction = 0;  // +1 the picture got cheaper (down a level or step), -1 dearer
+        unsigned reversals = 0u, changes = 0u, last_change = 0u;
+        unsigned level = 0u, step = 0u;
+        constexpr unsigned kPictures = 60u * 600u;      // ten minutes at 60 a second
+        constexpr unsigned kSettledBy = kPictures / 2u;  // no change in the last five minutes
+        for (unsigned f = 0u; f < kPictures; ++f) {
+            noise = noise * 1664525u + 1013904223u;
+            const double jitter = 0.95 + 0.10 * static_cast<double>(noise >> 8) / 16777216.0;
+            const double side = static_cast<double>(resolution.sixteenths()) / 16.0;
+            const double cost = (0.25 + 0.75 * side * side) * (1.0 - 0.06 * static_cast<double>(level));
+            const double gpu_ms = load * kBudget * cost * jitter;
+            const bool at_ceiling = resolution.step() == resolution.highest_step();
+            const unsigned new_level = detail.update(gpu_ms, kBudget, kBudget, at_ceiling);
+            if (detail.lowest()) {
+                (void)resolution.update(gpu_ms, kBudget, kBudget);
+            }
+            const unsigned new_step = resolution.step();
+            const int direction = new_level > level || new_step > step ? 1 : (new_level < level || new_step < step ? -1 : 0);
+            if (direction != 0) {
+                ++changes;
+                last_change = f;
+                reversals += last_direction != 0 && direction != last_direction ? 1u : 0u;
+                last_direction = direction;
+            }
+            level = new_level;
+            step = new_step;
+        }
+        char what[192];
+        std::snprintf(what, sizeof(what),
+                      "governors at %.0f %% of the budget: %u changes, the last at %.1f s, %u reversals (level %u, %u/16)",
+                      load * 100.0, changes, static_cast<double>(last_change) / 60.0, reversals, level, resolution.sixteenths());
+        check(reversals == 0u && changes > 0u && last_change < kSettledBy, what);
+    }
+}
+
 // The detail Nebula adds past the console's picture (detail_governor.h): spent a level at a time while the GPU's time stays
 // over its budget, down to the console's picture and no further; back a level at a time once the time, with what the level
 // above was measured to cost, leaves room, and only where the resolution is whole.
@@ -2242,6 +2289,7 @@ int main() {
     test_game_mode_ceiling();
     test_capped_frames_keep_their_refresh();
     test_detail_governor();
+    test_governors_sustained_load();
     test_fade_stencil();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
