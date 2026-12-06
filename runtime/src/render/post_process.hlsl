@@ -257,14 +257,16 @@ float3 FinalWrite(float3 color, int2 p) {
             return float3(grey, grey, grey);
         }
     }
-    // 255 levels a channel, or 1023 into a 10-bit window (z = 3).
-    const float levels = g_origin.z == 3 ? 1023.0 : 255.0;
-    const float3 level = color * levels;
+    // 255 levels a channel, or 1023 into a 10-bit window (z = 3). Each divides by its own constant: a divide by a value
+    // read at run time compiles otherwise and moves a few 8-bit pixels by a level.
+    const bool ten = g_origin.z == 3;
+    const float3 level = color * (ten ? 1023.0 : 255.0);
     const float3 between = step(0.02, abs(level - round(level)));
     // A real branch, not a select: a group of pixels all on levels (black, flat 8-bit colours) skips the two hashes.
     float3 written = color;
     [branch] if (max(between.r, max(between.g, between.b)) != 0.0) {
-        written = saturate((level + TriangularNoise(p) * between) / levels);
+        const float3 noisy = level + TriangularNoise(p) * between;
+        written = saturate(ten ? noisy / 1023.0 : noisy / 255.0);
     }
     return written;
 }

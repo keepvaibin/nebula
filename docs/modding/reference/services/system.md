@@ -68,7 +68,7 @@ While any mod holds it:
 * The settings menu does not hold the game. The scene, its sound and its music go on under the menu.
 * While the menu is open, the player's own controls go to the menu and give the game nothing (the controller at rest). Input your mod injects with the `input` service still reaches the game.
 * The HOME Menu still holds the game.
-* A benchmark does not start. The settings menu's **Run benchmark** and the home screen's **Benchmark** are refused, and the log says why.
+* A benchmark does not start. The settings menu's **Run benchmark** is refused, and the menu says that a mod keeps the game running.
 
 Your mod's hold ends when your mod stops, crashes or is taken out, and every mod's hold ends when the game returns to the title screen or the file select. Call it again when your mod needs it once more, such as when a file is in play again.
 

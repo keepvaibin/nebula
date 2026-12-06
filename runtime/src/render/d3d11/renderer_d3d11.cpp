@@ -161,6 +161,10 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
             std::cerr << "[frame-generation] not offered on Direct3D 11 (setting " << generation
                       << "): each picture drawn is presented\n";
         }
+        // 10-bit output too (Direct3D 12 and Vulkan): named here, and the window stays 8-bit.
+        if (get_render_config().ten_bit_output) {
+            std::cerr << "[output] 10-bit SDR not offered on Direct3D 11: 8-bit\n";
+        }
     } catch (const std::exception& error) {
         std::cerr << "[Renderer] Direct3D 11 initialize failed: " << error.what() << '\n';
         init_error_ = error.what();

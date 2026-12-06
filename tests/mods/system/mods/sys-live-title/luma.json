@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "sys-live-title",
+  "name": "sys-live-title",
+  "summary": "sys-live-title (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

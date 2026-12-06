@@ -662,6 +662,8 @@ endif()
 galaxy_test(galaxy_inflate_chunk_tests SOURCES ${rt}/inflate_chunk_tests.cpp LIBS nebula_zinflate)
 # The settings menu's view per page: the same rows on every ask, and an ask's time (P-088).
 galaxy_test(galaxy_native_settings_view_tests SOURCES ${rt}/ui/native_settings_view_tests.cpp LIBS galaxy_render)
+# Run benchmark: started from its question, refused with its reason under a mod's live pause.
+galaxy_test(galaxy_benchmark_menu_tests SOURCES ${rt}/ui/benchmark_menu_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_picked_files_tests SOURCES ${rt}/ui/picked_files_tests.cpp)
 galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphics_page_tests.cpp
     ${rt}/ui/settings_graphics_page.cpp ${rt}/ui/settings_model.cpp LIBS galaxy_render)

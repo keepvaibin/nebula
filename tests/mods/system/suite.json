@@ -19,6 +19,11 @@
     "2233-read-noted",
     "2234-taken-out",
     "2235-bad-pointers",
-    "2236-live-pause"
+    "2236-live-pause",
+    "2237-live-pause-crash",
+    "2238-live-pause-scene",
+    "2239-live-pause-off-held",
+    "2240-live-pause-title",
+    "2241-live-pause-benchmark"
   ]
 }

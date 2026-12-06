@@ -1370,6 +1370,9 @@ bool RendererVk::create_swapchain() {
     {
         DisplayHdr published = get_display_hdr();
         if (published.active != hdr_made || published.ten_bit != ten_bit_made) {
+            if (published.ten_bit != ten_bit_made) {
+                std::fprintf(stderr, ten_bit_made ? "[output] 10-bit SDR\n" : "[output] 8-bit SDR\n");  // as Direct3D 12 says it
+            }
             published.active = hdr_made;
             published.ten_bit = ten_bit_made;
             set_display_hdr(published);

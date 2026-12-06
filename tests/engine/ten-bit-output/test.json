@@ -1,0 +1,40 @@
+{
+  "harness": 1,
+  "name": "ten-bit-output",
+  "about": "10-BIT OUTPUT on (config.ini ten_bit_output, GALAXY_TEN_BIT_OUTPUT=1) in HoneyBeeKingdomGalaxy 1: Direct3D 12 and Vulkan present SDR at 10 bits a channel and say so (\"[output] 10-bit SDR\"); Direct3D 11 does not offer it and says so once. The kept pictures are drawn again into an 8-bit target, so frames 450 and 600 are the pictures the scene has at 8 bits (on every renderer, the same pixels as a run with the setting off).",
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "stage": {
+    "name": "HoneyBeeKingdomGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "settings": [
+    "GALAXY_TEN_BIT_OUTPUT=1"
+  ],
+  "steps": [
+    {
+      "at": 450,
+      "picture": "arrive"
+    },
+    {
+      "at": 600,
+      "picture": "later"
+    },
+    {
+      "at": 660,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[output\\] 10-bit SDR"
+    },
+    {
+      "no_log": "no 10-bit SDR format|cannot present 10-bit SDR"
+    }
+  ]
+}

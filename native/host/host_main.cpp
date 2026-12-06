@@ -7273,7 +7273,8 @@ int main(int argc, char** argv) {
     galaxy::ui::launcher_offer_benchmark(!benchmark);
     if (!benchmark) {
         galaxy::ui::benchmark_menu::set_runner(
-            {start_benchmark_here, []() { return gInPlay.load(std::memory_order_relaxed); }});
+            {start_benchmark_here, []() { return gInPlay.load(std::memory_order_relaxed); },
+             []() { return galaxy::live_pause::active(); }});
         // The HDR calibration's paper white step: the player's own scene, held still, where a file is in play; else
         // (the boot, the title, the save select, the home screen: no Mario to look at) its synthetic still.
         galaxy::ui::hdr_calibration::set_scene_check([]() { return gInPlay.load(std::memory_order_relaxed); });

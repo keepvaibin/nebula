@@ -79,6 +79,7 @@ std::atomic<void (*)(const std::filesystem::path&)> s_send{nullptr};
 std::atomic<void (*)(const std::filesystem::path&)> s_show{nullptr};
 std::atomic<bool (*)()> s_start{nullptr};
 std::atomic<bool (*)()> s_in_play{nullptr};
+std::atomic<bool (*)()> s_held{nullptr};
 
 bool file_exists(const std::filesystem::path& file) {
     std::error_code error;
@@ -288,6 +289,7 @@ void set_reports(const Reports& reports) noexcept {
 void set_runner(const Runner& runner) noexcept {
     s_start.store(runner.start, std::memory_order_release);
     s_in_play.store(runner.in_play, std::memory_order_release);
+    s_held.store(runner.held, std::memory_order_release);
 }
 
 void report_sent(SendOutcome outcome, std::string_view detail) noexcept {
@@ -459,7 +461,12 @@ bool key(std::uintptr_t key, bool was_down, const std::function<void(const char*
     if (show != nullptr && !file.empty()) show(file);
     if (run) {
         bool (*const start)() = s_start.load(std::memory_order_acquire);
-        if (start != nullptr && start()) {
+        bool (*const held)() = s_held.load(std::memory_order_acquire);
+        if (held != nullptr && held()) {
+            // A mod keeps the game playing under the menu: the run would measure a game the mod plays.
+            std::fprintf(stderr, "[settings] Run benchmark refused: a mod's live pause holds\n");
+            if (message) message("A MOD KEEPS THE GAME RUNNING");
+        } else if (start != nullptr && start()) {
             std::fprintf(stderr, "[settings] the benchmark starts: the game goes back to its title\n");
         } else if (message) {
             message("COULD NOT START");

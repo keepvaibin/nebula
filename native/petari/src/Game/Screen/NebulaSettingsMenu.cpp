@@ -5642,8 +5642,9 @@ namespace NebulaSettingsMenu {
         setSharp(SharpSettings, sScreen->isShown());
         if (sScreen->isShown()) {
             MR::requestStarPointerModeOverlay(sScreen);
-            // A scene playing under the menu updates the pointer's mode itself.
-            if (isFreezingScene()) {
+            // A scene playing under the menu updates the pointer's mode itself; one the menu holds, or the HOME Menu
+            // holds (HomeButtonLayout, at the title too), does not, so the menu does.
+            if (isFreezingScene() || (pAudio != nullptr && pAudio->isHomeButtonMenuActive())) {
                 MR::updateStarPointerModeWhileSceneHeld();
             }
             sScreen->calcAnim();
