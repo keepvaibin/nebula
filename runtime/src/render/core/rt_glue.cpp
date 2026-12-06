@@ -231,6 +231,7 @@ struct DrawMap {
     bool cutout = false;
     std::uint32_t environment = kRtNoMap;
     std::uint32_t environment_wrap = 0u;  // its map's addressing as the draw samples it: s | t << 2 (TexWrap: 0 clamp, 1 repeat, 2 mirror)
+    bool map_target = false;  // its colour map is a target's picture (the frame's copy a crystal's IndTex warps)
 };
 
 // Whether one of the mesh's forms (its material's, core::FormMap) is drawn by these programs.
@@ -461,6 +462,9 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
             out.environment_wrap = (static_cast<std::uint32_t>(t.wrap_s) & 3u) | (static_cast<std::uint32_t>(t.wrap_t) & 3u) << 2u;
         }
         out.map = slot(form.map);
+        const std::size_t map_at = std::size_t{form.map} * 2u;
+        out.map_target = form.map != 0xFFu && form.map < table.count && map_at + 1u < table.list_pairs.size() &&
+                         (table.list_pairs[map_at] & core::kTargetMap) != 0u;
         if (out.map != kRtNoMap && (form.alpha == NEBULA_FORM_ALPHA_GREATER || form.alpha == NEBULA_FORM_ALPHA_GEQUAL)) {
             out.cutout = true;
             out.from = form.alpha == NEBULA_FORM_ALPHA_GREATER ? std::nextafter(form.cutoff, 2.0f) : form.cutoff;
@@ -908,13 +912,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          rt_->frame_own_light[2], static_cast<double>(rt_->frame_own_sun));
             std::fprintf(stderr,
                          "[rt] frame %llu: %u instances (%u skinned posed, %u wait for structures), scene %s, %u passes (%u refused), "
-                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer (%u code-drawn water), %u code-drawn solid, %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u\n",
+                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer (%u code-drawn water, %u glass over the frame's copy), %u code-drawn solid, %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u\n",
                          static_cast<unsigned long long>(frame_index_), report.instances, report.skinned, report.waiting,
                          report.scene ? "built" : "none",
                          report.recorded, report.refused, report.factor ? "applied" : "none",
                          in.reference ? " (the reference: 1024 samples, no filter)" : "", counts ? counted[30] : 0u,
                          counts ? counted[31] : 0u, counts ? counted[32] : 0u, counts ? counted[34] : 0u,
-                         rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_blended, rt_->frame_site_water, rt_->frame_site_solid, rt_->frame_looks,
+                         rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_blended, rt_->frame_site_water, rt_->frame_framed_glass, rt_->frame_site_solid, rt_->frame_looks,
                          rt_->frame_painted[0], rt_->frame_painted[1], rt_->frame_painted[2],
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
                          rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u);
@@ -1426,6 +1430,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_blended = 0u;
     rt_->frame_site_water = 0u;
     rt_->frame_site_solid = 0u;
+    rt_->frame_framed_glass = 0u;
     rt_->frame_water_words.clear();
     rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
@@ -1560,8 +1565,15 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // the tracer's point, Beach Bowl's): a ray passes through water, never stops on it as on ground. Where the
             // depth holds such a sheet the visibility pass names it as the second layer's (rt_primary_vis.hlsl
             // second_on_depth) and the clear layer covers it.
-            const bool water_body = (registries_.mesh(item.mesh).look.look & 255u) == kRtClassWater;
-            const bool second = (blended || water_body) && !dome;
+            const core::GpuMesh& drawn_mesh = registries_.mesh(item.mesh);
+            const bool water_body = (drawn_mesh.look.look & 255u) == kRtClassWater;
+            // Glass the game draws opaque over a copy of the frame (its colour map a target's picture: a crystal cage's
+            // IndTex lays the warped frame copy under its constant by the vertex's colour) shows what is behind it, so it
+            // is the second layer's as water drawn opaque is: met as a solid, Freezeflame's crystals read as mauve stone.
+            // Its program takes the copy as white (rt_program_colour: no map), so its colour is the glass's tint.
+            const bool framed_glass = !blended && !dome && (drawn_mesh.look.look & 255u) == kRtClassGlass &&
+                                      draw_map_of(registries_, item, drawn_mesh).map_target;
+            const bool second = (blended || water_body || framed_glass) && !dome;
             if (later && !second) {
                 continue;  // the sky's dome drawn again after the point: it stands once, from before it
             }
@@ -1974,6 +1986,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // screen does.
                 skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskSolid;
                 rt_->frame_blended += second ? 1u : 0u;
+                rt_->frame_framed_glass += framed_glass ? 1u : 0u;
                 rt_->frame_skins.push_back(skin);
                 count_set(item);
                 continue;
@@ -2000,6 +2013,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             instance.kind = cut.cutout && !dome && !second ? rt::kKindCutout : 0u;
             rt_->frame_cutouts += cut.cutout && !dome && !second ? 1u : 0u;
             rt_->frame_blended += second ? 1u : 0u;
+            rt_->frame_framed_glass += framed_glass ? 1u : 0u;
             rt_->frame_domes += dome ? 1u : 0u;
             instances.push_back(instance);
             count_set(item);

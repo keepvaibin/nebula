@@ -31,7 +31,7 @@ HeavensDoorGalaxy	auto	1	0.0175	1	1	40	150	0	1770			air 0: Gateway in space (VRO
 HellProminenceGalaxy	auto	1	0.0175	1	1	40	150	0.00003	1770			air 0.00003: Melty Molten under its sun (VRSandwichSun): heat and ash, light haze
 HoneyBeeExGalaxy	auto	1	0.0175	1	1	40	150	0.00003	1770			air 0.00003: Honeyclimb (CloudSky): a cloud sky, light day haze
 HoneyBeeKingdomGalaxy	auto	1	0.0175	1	1	40	150	0.00002	1770			air 0.00002: Honeyhive (HalfGalaxySky): a day sky over the forest, faint haze for the sun shafts
-IceVolcanoGalaxy	auto	1	0.0175	1	1	40	150	0.00001	1770			air 0.00001: Freezeflame under an aurora (AuroraSky): cold night air, a trace of haze
+IceVolcanoGalaxy	auto	1	0.0175	1	1	40	150	0	1770			air 0: Freezeflame under an aurora (AuroraSky): a stage in space under a painted aurora, no air (a trace of haze over the sky's picture lifted its black 1 to 24 of 255, the aurora washed)
 KoopaBattleVs1Galaxy	auto	1	0.0175	1	1	40	150	0	1770			air 0: Bowser's Star Reactor (KoopaVS1Sky): space, no air
 KoopaBattleVs2Galaxy	auto	1	0.0175	1	1	40	150	0	1770			air 0: Bowser's Dark Matter Plant (KoopaVS2Sky): space, no air
 KoopaBattleVs3Galaxy	auto	1	0.0175	1	1	40	150	0	1770			air 0: Bowser's Galaxy Reactor (GalaxySky): space, no air
@@ -46,7 +46,7 @@ PhantomGalaxy	auto	1	0.0175	1	1	40	150	0.00003	1770			air 0.00003: Ghostly (Phan
 ReverseKingdomGalaxy	auto	1	0.0175	1	1	40	150	0.00002	1770			air 0.00002: Gold Leaf (HalfGalaxySky): an autumn day sky, faint haze
 SandClockGalaxy	auto	1	0.0175	1	1	40	150	0.00008	1770			air 0.00008: Dusty Dune (DesertSky): sand in the air under a desert sky, the strongest haze
 SkullSharkGalaxy	auto	1	0.0175	1	1	40	150	0.00002	1200			air 0.00002: Bonefin (PhantomSky): a dark sea, faint haze over it; its water murky (1200)
-SnowCapsuleGalaxy	auto	1	0.0175	1	1	40	150	0.00001	1770			air 0.00001: a snow stage under an aurora (AuroraSky): cold night air, a trace of haze
+SnowCapsuleGalaxy	auto	1	0.0175	1	1	40	150	0	1770			air 0: a snow stage under an aurora (AuroraSky): a stage in space under a painted aurora, no air (a trace of haze over the sky's picture lifted its black 1 to 24 of 255, the aurora washed)
 StarDustGalaxy	auto	1	0.0175	1	1	40	150	0	1770			air 0: Space Junk (MilkyWaySky): space, no air
 SurfingLv1Galaxy	auto	1	0.0175	1	1	40	150	0.00003	2200			air 0.00003: Loopdeeloop: a water slide over a tropical sea under a day sky, light sea haze
 SurfingLv2Galaxy	auto	1	0.0175	1	1	40	150	0.00003	2200			air 0.00003: Loopdeeswoop (SummerSky): a water slide under a day sky, light sea haze
