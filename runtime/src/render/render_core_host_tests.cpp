@@ -11,8 +11,34 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <deque>
+#include <new>
 #include <vector>
+
+// The largest single allocation while `g_watch_allocations` is set (P-343: the block table's size is checked by it).
+namespace {
+bool g_watch_allocations = false;
+std::size_t g_largest_allocation = 0;
+}  // namespace
+
+void* operator new(std::size_t bytes) {
+    if (g_watch_allocations && bytes > g_largest_allocation) {
+        g_largest_allocation = bytes;
+    }
+    if (void* const block = std::malloc(bytes != 0u ? bytes : 1u)) {
+        return block;
+    }
+    throw std::bad_alloc();
+}
+
+void operator delete(void* block) noexcept {
+    std::free(block);
+}
+
+void operator delete(void* block, std::size_t) noexcept {
+    std::free(block);
+}
 
 using namespace galaxy::render;
 using namespace galaxy::render::core;
@@ -265,6 +291,60 @@ void test_pairing_by_identity() {
     check(now.data.camera_before[0] == 0u, "cameras pair by role");
 }
 
+// P-343: a slot is an id a model takes once (Frame::newSlot), so slots run into the billions over a session; the block
+// table holds the last list's blocks, not one entry a slot (indexed by slot, slot 4,000,000,000 asked for 32 GB).
+void test_blocks_pair_by_slots_of_any_size() {
+    ListStore before, now;
+    before.joints = {rotation_y(0.0f, 0.0f, 0.0f, 0.0f), rotation_y(0.0f, 1.0f, 0.0f, 0.0f), rotation_y(0.0f, 2.0f, 0.0f, 0.0f)};
+    now.joints = before.joints;
+    const Rows view = rotation_y(0.0f, 0.0f, 0.0f, -1000.0f);
+    fill_camera(before, view);
+    fill_camera(now, view);
+    before.blocks = {block_of(before.joints[0], &before.scale_free, 4000000000u, 1u),
+                     block_of(before.joints[1], &before.scale_free, 9u, 1u),
+                     block_of(before.joints[2], &before.scale_free, 4000000000u, 1u)};
+    now.blocks = {block_of(now.joints[0], &now.scale_free, 9u, 1u), block_of(now.joints[1], &now.scale_free, 4000000000u, 1u),
+                  block_of(now.joints[2], &now.scale_free, 4000000000u, 1u)};
+    before.items = {item_of(0u, 9u, 1u, 0u)};
+    now.items = {item_of(0u, 9u, 1u, 0u)};
+    before.finish();
+    now.finish();
+    before.data.serial = 1u;
+    now.data.serial = 2u;
+    Pairing pairing;
+    g_largest_allocation = 0u;
+    g_watch_allocations = true;
+    pairing.pair(now.data, &before.data);
+    g_watch_allocations = false;
+    check(g_largest_allocation < (std::size_t{1} << 20u), "pairing three blocks takes no allocation of 1 MB, whatever their slots");
+    check(now.data.block_before[0] == 1u, "a block of a small slot pairs beside slot 4,000,000,000");
+    check(now.data.block_before[1] == 0u && now.data.block_before[2] == 2u, "blocks of slot 4,000,000,000 pair nth with nth");
+
+    // A session's run of lists, models new in every one (slots ever higher, as stage after stage makes them, to
+    // 3,500,000,000): each pairs with the one before and with nothing of an earlier list (the table's stamp).
+    std::uint32_t slot = 1u;
+    ListStore lists[2];
+    for (std::uint32_t n = 0; n < 70000u; ++n) {
+        ListStore& next = lists[n % 2u];
+        ListStore& last = lists[(n + 1u) % 2u];
+        next = ListStore{};
+        next.joints = {rotation_y(0.0f, 0.0f, 0.0f, 0.0f), rotation_y(0.0f, 1.0f, 0.0f, 0.0f)};
+        fill_camera(next, view);
+        const std::uint32_t kept = slot;
+        slot += 50000u;
+        next.blocks = {block_of(next.joints[0], &next.scale_free, kept, 1u), block_of(next.joints[1], &next.scale_free, slot, 1u)};
+        next.items = {item_of(0u, kept, 1u, 0u)};
+        next.finish();
+        next.data.serial = n + 1u;
+        pairing.pair(next.data, n == 0u ? nullptr : &last.data);
+        if (n != 0u && (next.data.block_before[0] != 1u || next.data.block_before[1] != NEBULA_NONE32)) {
+            check(false, "a run of lists of new slots pairs each with the one before only");
+            return;
+        }
+    }
+    check(true, "a run of lists of new slots pairs each with the one before only");
+}
+
 void test_wide_identity_parts_do_not_alias_generations() {
     ListStore before, now;
     before.joints = {rotation_y(0.0f,0.0f,0.0f,0.0f)};now.joints=before.joints;
@@ -385,6 +465,7 @@ int main() {
     test_compose_envelope_and_billboard();
     test_compose_envelope_products_shared();
     test_pairing_by_identity();
+    test_blocks_pair_by_slots_of_any_size();
     test_wide_identity_parts_do_not_alias_generations();
     test_joints_between_frames();
     test_teleport_shows_this_frame();
