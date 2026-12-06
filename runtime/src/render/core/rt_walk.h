@@ -376,7 +376,7 @@ struct RtSkinIn {
 };
 
 // The item table's row (t1, rt_frame.hlsli kItemBytes): 23 words an item.
-inline constexpr std::size_t kRtItemWords = 23u;
+inline constexpr std::size_t kRtItemWords = 25u;
 
 // Upload memory of this frame (the renderer's constant ring): written by the CPU, read by the GPU.
 struct RtUpload {
@@ -404,7 +404,7 @@ struct RtFrameConstants {
     float sharc_anchor[4];
     std::uint32_t sharc[4];
     float water[4];
-    float lens[2][4];  // g_lens: black holes' cores, centre in the eye's space and radius (0: none)
+    float lens[4][4];  // g_lens: black holes' cores, centre in the eye's space and radius (0: none), the nearest first
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -420,7 +420,9 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 32u * 16u);  // the walk uploads 512 bytes
+static_assert(sizeof(RtFrameConstants) == 34u * 16u);
+// What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
+inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
 // b1: a pass's own (rt_frame.hlsli PassConstants).
 struct RtPassConstants {
@@ -499,7 +501,7 @@ struct RtFrameInput {
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
     float wave_origin[3]{};
     // Black holes' cores the rays bend about (rt_apply.hlsl rt_lens): centre in the eye's space, radius; radius 0 none.
-    float lens[2][4]{};                // the anchor world_from_eye is taken from (g_look.xyz: the waves' world)
+    float lens[4][4]{};                // the anchor world_from_eye is taken from (g_look.xyz: the waves' world)
     float air = 0.0f;                      // the stage's air: its extinction per unit (the stage's row; 0 none: no light in the air)
     bool clear = false;                    // the scene holds water or glass of the second layer (the clear layer's nodes)
     // The radiance cache's world (rt_sharc.hlsli): `world_from_eye` from the anchor near the camera; the camera in it,
@@ -655,6 +657,15 @@ public:
     // (RtEffects.tsv), and the glowing parts with a bound (their candela by the exposure, once it is known); with
     // how many of each the scene drew and how many the list took (the audit's G6).
     std::vector<RtLamp> frame_effect_lamps, frame_glow_lamps;
+    // The glowing parts that may be lamps, before the frame keeps the kRtGlowLampsMost that light the view most
+    // (rt_glue.cpp rt_keep_glow_lamps): each with its item and its light at the eye.
+    struct GlowCandidate {
+        RtLamp lamp;
+        std::uint32_t item = 0u;
+        float score = 0.0f;
+    };
+    std::vector<GlowCandidate> frame_glow_candidates;
+    std::uint32_t frame_glow_left = 0u;  // candidates past kRtGlowLampsMost, made area lights
     // The placed meshes by their forms' programs (core::FormMap vertex and pixel hashes, mixed: rt_glue.cpp
     // rt_material_mesh), built again when the count of meshes changes or an entry no longer holds; and each pipeline
     // drawn with another model's material, to the mesh it was told as taking it from.
@@ -662,6 +673,14 @@ public:
     std::size_t material_forms_meshes = 0u;
     bool material_forms_stale = true;
     std::unordered_map<std::uint32_t, std::uint32_t> material_told;
+    // Each model's resource hash (ModelData.cpp setResourceName), by its id, from its draws of its own materials: sure
+    // once two of its materials give the same; `model_check` its material count and first name hash, so an id given
+    // to another model starts afresh (rt_glue.cpp rt_learn_resource).
+    struct ModelResource {
+        std::uint32_t hash = 0u, from_material = 0xFFFFFFFFu, model_check = 0u;  // from_material: none yet
+        bool sure = false;
+    };
+    std::vector<ModelResource> model_resource;
     std::uint32_t frame_own_light[3]{};  // lit draws with their own light (item word 22), of those a brighter ambient; lit with one
     float frame_own_sun = 0.0f;          // the frame's key share the draws' own light is measured against
     std::uint32_t frame_own_named = 0u;  // draws whose ambient the game names (the list's pair), not their material's

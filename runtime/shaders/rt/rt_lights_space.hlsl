@@ -87,5 +87,5 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float3 now = sum / weight;
-    g_out[id.xy] = g_pass.z != 0u ? float4(now.x, now.y, now.z, 1.0f) : float4(now.x, frames, now.y, now.z);
+    g_out[id.xy] = rt_finite(g_pass.z != 0u ? float4(now.x, now.y, now.z, 1.0f) : float4(now.x, frames, now.y, now.z));
 }

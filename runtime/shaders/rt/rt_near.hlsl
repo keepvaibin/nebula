@@ -81,5 +81,5 @@ void main(uint3 id : SV_DispatchThreadID) {
         light += sent;
         g_ray_own_slot = own_item != 0u && (g_items.Load(own_at + 4u) & kItemSetCharacter) != 0u ? g_items.Load(own_at) : 0xFFFFFFFFu;
     }
-    g_raw[id.xy] = float4(0.5f * light, 0.5f * open_);
+    g_raw[id.xy] = rt_finite(float4(0.5f * light, 0.5f * open_));
 }

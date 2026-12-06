@@ -152,7 +152,7 @@ bool gi_hidden(float3 origin, float3 sample_at, float skip) {
 void write_nothing(uint2 half_pixel, float4 guide) {
     g_reservoirs[half_pixel] = uint4(0u, 0u, 0u, 0u);
     g_weights[half_pixel] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    g_half_guide[half_pixel] = guide;
+    g_half_guide[half_pixel] = rt_finite(guide);
     g_half_motion[half_pixel] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     g_raw[half_pixel] = float4(1.0f, 0.0f, 1.0f, 1.0f);
 }
@@ -189,8 +189,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const RtSurface s = rt_surface(pixel, guide, g_normals.Load(here), motion.w);
     const float3 n = s.smooth_;
     const float3 x = s.at;
-    g_half_guide[id.xy] = float4(s.away, guide.gba);  // the distance `x` is placed by, not the guide's half float
-    g_half_motion[id.xy] = float4(motion.xy * 0.5f, motion.z, 0.0f);
+    g_half_guide[id.xy] = rt_finite(float4(s.away, guide.gba));  // the distance `x` is placed by, not the guide's half float
+    g_half_motion[id.xy] = rt_finite(float4(motion.xy * 0.5f, motion.z, 0.0f));
     uint seed = rt_seed(id.xy, g_more.y, 29u);
     const uint mode = g_pass.y;
     // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash.
@@ -211,7 +211,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_reservoirs[id.xy] = uint4(0u, 0u, 0u, 0u);
         g_weights[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         // g: the ray's length (kNoOccluder: open sky), the denoisers' diffuse hit distance.
-        g_raw[id.xy] = float4(light.r, hit ? min(far_, kNoOccluder) : kNoOccluder, light.g, light.b);
+        g_raw[id.xy] = rt_finite(float4(light.r, hit ? min(far_, kNoOccluder) : kNoOccluder, light.g, light.b));
         return;
     }
 
@@ -356,9 +356,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Whole: the guard is the mean's clamp after the filters (rt_indirect_up); a half float's range only.
     const float3 ratio = target > 0.0f && r.m > 0.0f ? min(r.light * (r.sum / (r.m * rt_lum(r.light) * kRtPi)), kMostWeight)
                                                      : float3(0.0f, 0.0f, 0.0f);
-    g_reservoirs[id.xy] = uint4(asuint(r.at), gi_pack(r.n, min(r.m, kMostM * fb_history_scale())));
-    g_weights[id.xy] = float4(r.light, min(r.w, kMostWeight));
+    g_reservoirs[id.xy] = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(min(r.m, kMostM * fb_history_scale()))));
+    g_weights[id.xy] = rt_finite(float4(r.light, min(r.w, kMostWeight)));
     // g: the kept sample's way from the surface (kNoOccluder: none), the denoisers' diffuse hit distance.
     const float way = r.m > 0.0f && target > 0.0f ? min(length(r.at - x), kNoOccluder) : kNoOccluder;
-    g_raw[id.xy] = float4(ratio.r, way, ratio.g, ratio.b);
+    g_raw[id.xy] = rt_finite(float4(ratio.r, way, ratio.g, ratio.b));
 }

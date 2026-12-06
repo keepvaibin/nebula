@@ -91,8 +91,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((g_more.z & 2048u) != 0u) {
         // Raw signals for an outside denoiser: this frame's value as traced (Low's fill and the boiling
         // filter done), one frame, no history.
-        g_out[id.xy] = float4(raw.x, 1.0f / most_frames(), raw.y, raw.z);
-        g_moments[id.xy] = float4(bright, bright * bright, 0.0f, 0.0f);
+        g_out[id.xy] = rt_finite(float4(raw.x, 1.0f / most_frames(), raw.y, raw.z));
+        g_moments[id.xy] = rt_finite(float4(bright, bright * bright, 0.0f, 0.0f));
         return;
     }
     // What this frame's rays saw around the pixel on the same object: the history may not leave their mean by more
@@ -153,8 +153,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (weight < 0.01f) {
-        g_out[id.xy] = float4(raw.x, 1.0f / most_frames(), raw.y, raw.z);
-        g_moments[id.xy] = float4(bright, bright * bright, around, 0.0f);
+        g_out[id.xy] = rt_finite(float4(raw.x, 1.0f / most_frames(), raw.y, raw.z));
+        g_moments[id.xy] = rt_finite(float4(bright, bright * bright, around, 0.0f));
         return;
     }
     const float3 history = clamp(sum / weight, low, high);
@@ -167,11 +167,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float step_ = max(1.0f / count, 0.06f / rt_history_scale());
     const float3 now = lerp(history, raw, step_);
-    g_out[id.xy] = float4(now.x, count / most_frames(), now.y, now.z);
+    g_out[id.xy] = rt_finite(float4(now.x, count / most_frames(), now.y, now.z));
     const float2 both = lerp(moments / weight, float2(bright, bright * bright), step_);
     const float over_time = max(both.y - both.x * both.x, 0.0f);
     // The upscaler's history lags a light that changed: its reactive mask takes this frame there. The
     // averages are compared, not this frame's rays (their noise is no change), and the history before its clamp.
     const float changed = abs(dot(now, kLuminance) - dot(sum / weight, kLuminance)) > 0.25f ? 1.0f : 0.0f;
-    g_moments[id.xy] = float4(both, (count < 4.0f ? max(over_time, around) : over_time) / min(count, 16.0f), changed);
+    g_moments[id.xy] = rt_finite(float4(both, (count < 4.0f ? max(over_time, around) : over_time) / min(count, 16.0f), changed));
 }

@@ -99,14 +99,14 @@ void nrd_pack(uint3 id : SV_DispatchThreadID) {
     const uint bits = uint(material.b * 255.0f + 0.5f);
     const float3 n = normalize(nrd_world(rt_unoct(g_normals.Load(here).rg)));
     const float4 motion = g_motion.Load(here);
-    g_view_z[id.xy] = view_z;
-    g_normal_roughness[id.xy] = nrd_pack_normal_roughness(n, material.r, nrd_material(bits));
-    g_mv[id.xy] = float4(motion.xy / float2(width, height), motion.z > 1.0f ? motion.z - view_z : 0.0f, 0.0f);
+    g_view_z[id.xy] = rt_finite(view_z);
+    g_normal_roughness[id.xy] = rt_finite(nrd_pack_normal_roughness(n, material.r, nrd_material(bits)));
+    g_mv[id.xy] = rt_finite(float4(motion.xy / float2(width, height), motion.z > 1.0f ? motion.z - view_z : 0.0f, 0.0f));
     const float occluder = g_sun_raw.Load(here).a;
-    g_penumbra[id.xy] = occluder >= kNoOccluder ? kNrdNone : min(occluder * g_sun.w, 32768.0f);
+    g_penumbra[id.xy] = rt_finite(occluder >= kNoOccluder ? kNrdNone : min(occluder * g_sun.w, 32768.0f));
     const float4 d = g_lights_raw.Load(here);
-    g_diff_hit[id.xy] = float4(max(float3(d.r, d.b, d.a), 0.0f), 0.0f);
-    g_spec_hit[id.xy] = float4(max(g_lights_spec.Load(here).rgb, 0.0f), 0.0f);
+    g_diff_hit[id.xy] = rt_finite(float4(max(float3(d.r, d.b, d.a), 0.0f), 0.0f));
+    g_spec_hit[id.xy] = rt_finite(float4(max(g_lights_spec.Load(here).rgb, 0.0f), 0.0f));
 }
 
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_diff_sh0 : register(u0);

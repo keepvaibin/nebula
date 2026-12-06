@@ -82,19 +82,19 @@ void main(uint3 id : SV_DispatchThreadID) {
         hit = max(g_reflect_raw.Load(here).a, 0.0f);
     }
     // In linear light, as the specular guide and the radiance they divide (S.base holds the colour encoded).
-    g_diffuse[id.xy] = float4(lit ? saturate(lobes.diffuse) : float3(1.0f, 1.0f, 1.0f), 1.0f);
-    g_specular[id.xy] = float4(lit ? saturate(lobes.mirror) : float3(0.0f, 0.0f, 0.0f), 1.0f);
+    g_diffuse[id.xy] = rt_finite(float4(lit ? saturate(lobes.diffuse) : float3(1.0f, 1.0f, 1.0f), 1.0f));
+    g_specular[id.xy] = rt_finite(float4(lit ? saturate(lobes.mirror) : float3(0.0f, 0.0f, 0.0f), 1.0f));
 #if RT_GUIDES_METALFX
-    g_normal_roughness[id.xy] = float4(world_normal, 0.0f);
-    g_roughness[id.xy] = roughness;
+    g_normal_roughness[id.xy] = rt_finite(float4(world_normal, 0.0f));
+    g_roughness[id.xy] = rt_finite(roughness);
 #else
-    g_normal_roughness[id.xy] = float4(world_normal, roughness);
+    g_normal_roughness[id.xy] = rt_finite(float4(world_normal, roughness));
 #endif
     // A miss is kNoOccluder in R raw (rt_reflect.hlsl), FP16_MAX: the guide's own sky value (DLSS-RR 3.4.9).
-    g_hit[id.xy] = min(hit, kNoOccluder);
+    g_hit[id.xy] = rt_finite(min(hit, kNoOccluder));
     // I raw is at half size (rt_indirect.hlsl): the pixel's own half-size pixel.
     g_diffuse_hit[id.xy] =
-        (g_pass.w & 4u) != 0u ? min(max(g_indirect_raw.Load(int3(id.xy / 2u, 0)).g, 0.0f), kNoOccluder) : kNoOccluder;
+        rt_finite((g_pass.w & 4u) != 0u ? min(max(g_indirect_raw.Load(int3(id.xy / 2u, 0)).g, 0.0f), kNoOccluder) : kNoOccluder);
     // The reflected point's motion: the virtual image of what the mirror shows stands along the eye's ray at the
     // surface's distance plus the ray's length; where it stood the frame before (the camera's move, g_before), less
     // where it stands. None where nothing reflects or the reflection met nothing.
@@ -110,5 +110,5 @@ void main(uint3 id : SV_DispatchThreadID) {
             specular_motion = was - (float2(id.xy) + 0.5f);
         }
     }
-    g_specular_motion[id.xy] = specular_motion;
+    g_specular_motion[id.xy] = rt_finite(specular_motion);
 }

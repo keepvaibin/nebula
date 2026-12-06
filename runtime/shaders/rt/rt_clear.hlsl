@@ -9,7 +9,9 @@
 //     the slope its waves' filter took away, rt_surface.hlsl), at least a small one that stands for the ripples and the
 //     scratches no mesh holds, by the sun's light and its visibility at the surface;
 //   T, what comes through toward the eye (rt_transmit.hlsl: refracted, absorbed, a water's own scattered light);
-// out = F R + glint + (1 - F) T, by the display's key into the display's range (rt_tone.hlsli). Under
+//   glass's optics (rt_optics, RTMT): its clear share c = transmission x (1 - body), the rest its painted art lit by
+//     the sun (its visibility) and the sky, and its glint times its shine;
+// out = F R + glint + (1 - F) (c T + (1 - c) art lit), by the display's key into the display's range (rt_tone.hlsli). Under
 // water the surface is seen from inside: T alone (rt_transmit.hlsl's Snell window and total internal reflection).
 // Where T was not traced the pixel is left to the opaque layer (a 0). In the developer's view 1 the pixel shows how T's walk
 // ended (rt_transmit.hlsl transmit_why); in view 2 (1 - F) T alone, in view 5 (the specular picture) F R and the glint
@@ -71,11 +73,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     if (view == 1u) {
-        g_out[id.xy] = float4(rt_display(t * 0.25f), 1.0f);  // a developer's view: T's walk (rt_transmit.hlsl transmit_why)
+        g_out[id.xy] = rt_finite(float4(rt_display(t * 0.25f), 1.0f));  // a developer's view: T's walk (rt_transmit.hlsl transmit_why)
         return;
     }
     if (water && (g_more.z & 4096u) != 0u) {
-        g_out[id.xy] = float4(rt_tone(t), 1.0f);
+        g_out[id.xy] = rt_finite(float4(rt_tone(t), 1.0f));
         return;
     }
     rt_shade_begin(g_pass.w);
@@ -105,7 +107,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                                            float3(0.0f, 0.0f, 0.0f), 0u);
     const ShadeLobes lobes = shade_lobes(m, max(c, kShadeNvLeast));
     const float3 v = sun_traced ? saturate(g_sun_seen.Load(here).rgb) : float3(1.0f, 1.0f, 1.0f);
-    const float3 glint = shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * sun * v;
+    const RtOptics optics = rt_optics(at);
+    const bool glass = !water && !foam;
+    const float3 glint = shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * sun * v * (glass ? optics.shine : 1.0f);
     // A fall's sheet: its foam white water lit by the sun (its visibility; through the sheet from behind, a share) and
     // the sky, over what its clear streaks let through (T: the rock behind, the pool).
     float3 under = t;
@@ -114,11 +118,17 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float facing = dot(n, g_sun.xyz);
         const float3 lit = sun * v * (max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) + max(g_sky_light.rgb, 0.0f);
         under = lerp(t, kFoamAlbedo * lit, density);
+    } else if (glass) {
+        const float clear_ = saturate(optics.clear_ * (1.0f - optics.body));
+        if (clear_ < 1.0f) {
+            const float3 lit = sun * v * max(dot(n, g_sun.xyz), 0.0f) + sky;
+            under = lerp(rt_clear_art(at) * lit, t, clear_);
+        }
     }
     float3 colour = view == 2u ? (1.0f - f) * under : view == 5u ? f * r + glint : f * r + glint + (1.0f - f) * under;
     if ((g_pass.z & 2u) != 0u && view == 0u) {
         const float4 air = rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z);
         colour = colour * saturate(air.a) + max(air.rgb, 0.0f);
     }
-    g_out[id.xy] = float4(rt_tone(colour), saturate(through.a));  // over the opaque layer by its share (a shore's edge)
+    g_out[id.xy] = rt_finite(float4(rt_tone(colour), saturate(through.a)));  // over the opaque layer by its share (a shore's edge)
 }

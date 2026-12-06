@@ -13,14 +13,15 @@
 #include "rt_sky.hlsli"
 
 RaytracingAccelerationStructure g_scene : register(t0);
-// Twenty-three uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
+// Twenty-five uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
 // triangle: the arena bound (8 up: none), its attributes' and indices' first bytes there, an index's bytes, its
 // positions' first byte, its matrix's first row; for an alpha-tested material its first map among the textures (all
 // ones: none) and the alpha from which it is there; its matrix stream's first byte from 1 (0: the one row places every
 // vertex; else a uint a vertex names the matrix, six rows each from the item's first row); what a ray that meets it
 // shows: its material's class, flags, roughness and metal, a byte each; its colour under full light, a byte a channel,
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
-// word 22 its own light (rt_item_light).
+// word 22 its own light (rt_item_light); word 23 its optics (rt_optics) and word 24 its painted reflection's colour
+// (rt_env_tint), rt_record.h.
 ByteAddressBuffer g_items : register(t1);
 // The waves' world (rt_waves.hlsli): a point of the eye's space in the world's, g_world_from_eye from its anchor plus
 // the anchor (g_look.xyz), so every body of water shares one field whatever its model's matrix; a direction each way
@@ -731,6 +732,37 @@ float rt_clear_ior(uint at) {
 // word 15's index bits 33, word 11's roughness byte 8, as code-drawn water's); a bubble's film is 0.02.
 bool rt_clear_fall(uint at) {
     return (g_items.Load(at + 60u) >> 12u & 255u) == 33u && (g_items.Load(at + 44u) >> 16u & 255u) == 8u;
+}
+// A clear thing's optics (item word 23, rt_record.h rt_look_of_record, from RTMT transmission, body and shine): the share
+// of its face that is clear (transmission); the share of that its painted body covers, lit as a plain surface (body: 0
+// the class's own, all clear: a jewel, a pane; the Ice Basa Basa 0.5, half clear); the gain on its sun's glint (shine,
+// 0 to 16: 1 the class's own; a cage's panes 2, whose painted sheen showed against dark space).
+struct RtOptics {
+    float clear_;
+    float body;
+    float shine;
+};
+RtOptics rt_optics(uint at) {
+    const uint word = g_items.Load(at + 92u);
+    const uint body = word >> 8u & 255u, shine = word >> 16u & 255u;
+    RtOptics o;
+    o.clear_ = float(word & 255u) / 255.0f;
+    o.body = body != 0u ? float(body - 1u) / 254.0f : 0.0f;
+    o.shine = shine != 0u ? float(shine - 1u) / 254.0f * 16.0f : 1.0f;
+    return o;
+}
+// Its painted reflection's colour (item word 24, RTMT env_tint, largest channel 1) in linear light, as the draw's stage
+// multiplies its reflection map by it; white where the record gives none (bit 24 clear).
+float3 rt_env_tint(uint at) {
+    const uint word = g_items.Load(at + 96u);
+    return (word & 0x1000000u) != 0u ? rt_lin(float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) / 255.0f)
+                                     : float3(1.0f, 1.0f, 1.0f);
+}
+// A clear thing's art under full light (item word 12) in linear light, held under 0.9 a channel as the hit shading holds
+// an albedo.
+float3 rt_clear_art(uint at) {
+    const uint colour = g_items.Load(at + 48u);
+    return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
 }
 float3 rt_clear_through(uint at) {
     const uint colour = g_items.Load(at + 48u);

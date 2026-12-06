@@ -4,6 +4,8 @@
 #ifndef NEBULA_RT_FRAME_HLSLI
 #define NEBULA_RT_FRAME_HLSLI
 
+#include "rt_safe.hlsli"
+
 cbuffer FrameConstants : register(b0) {
     float4 g_ray;       // rt_eye_ray
     float4 g_depth;     // rt_eye_z
@@ -56,12 +58,12 @@ cbuffer FrameConstants : register(b0) {
     float4 g_sharc_anchor;  // xyz: the camera in the anchor's world space (the cells' size grows with the distance
                             // from it); w: the near cells' size in units (kSharcNearCell, 15 by default)
     uint4 g_sharc;          // x: the stage's hash (a new one: the cache was cleared); y: bit 0 the cache is there,
-                            // bit 1 static points may write it this frame; z: the update rays' stride (one pixel in
+                            // bit 1 static points may write it this frame, bit 2 its cells age (the view moved); z: the update rays' stride (one pixel in
                             // z by z, 4: a sixteenth); w: the most samples a cell's mean holds (32)
     float4 g_water;         // x: the stage's calm (rt_water.tsv wave_scale: 1 the open sea, 0.25 to 0.45 a spring or
                             // a pool; 0: 1); y free; z w: its current, units a second along the level plane (a river,
                             // a ring of water: WaterRoad, OceanRing; 0 still water)
-    float4 g_lens[2];       // the two nearest black holes' cores, the nearer first (rt_apply.hlsl rt_lens): xyz the centre in the eye's
+    float4 g_lens[4];       // the four nearest black holes' cores, the nearest first (rt_apply.hlsl rt_lens): xyz the centre in the eye's
                             // space, w the radius (0: none)
 };
 
@@ -93,10 +95,10 @@ cbuffer PassConstants : register(b1) {
     float4 g_pass_value[3];  // free for the pass
 };
 
-// The item table (rt_walk.cpp rt_tables: twenty-three uints an item, kItemBytes; word 22 its own light (rt_item_light); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
+// The item table (rt_walk.cpp rt_tables: twenty-five uints an item, kItemBytes; word 22 its own light (rt_item_light); words 23 and 24 its optics and reflection tint (rt_common.hlsli rt_optics, rt_env_tint); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
 // at the pixel), 1 takes the game's drop shadows, 2 a surface of the scene, 3 a sheet drawn from both sides, 4 the sky
 // (shown as it is); bits 8 up its light set from 1.
-static const uint kItemBytes = 92u;  // rt_walk.h kRtItemWords
+static const uint kItemBytes = 100u;  // rt_walk.h kRtItemWords
 // Item word 15 bit 28 (rt_record.h kRtLookShowsItself): a painted material whose light is painted in, not de-baked.
 static const uint kLookShowsItself = 1u << 28u;
 static const uint kItemLit = 1u, kItemGround = 2u, kItemSurface = 4u, kItemThin = 8u, kItemSky = 16u;

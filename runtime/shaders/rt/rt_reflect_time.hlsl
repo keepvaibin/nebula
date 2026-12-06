@@ -105,9 +105,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     if ((g_more.z & 2048u) != 0u) {  // raw signals for an outside denoiser: this frame's as traced
-        g_out[id.xy] = raw;
+        g_out[id.xy] = rt_finite(raw);
         g_moved[id.xy] = 0.0f;
-        g_frames[id.xy] = raw.a > 0.0f ? 1.0f : 0.0f;
+        g_frames[id.xy] = rt_finite(raw.a > 0.0f ? 1.0f : 0.0f);
         return;
     }
     // What this frame's rays saw around the pixel on the same object.
@@ -196,7 +196,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_frames[id.xy] = 0.0f;
         return;
     }
-    g_out[id.xy] = float4(now, ray_length);
-    g_moved[id.xy] = moved;
-    g_frames[id.xy] = n;
+    g_out[id.xy] = rt_finite(float4(now, ray_length));
+    g_moved[id.xy] = rt_finite(moved);
+    g_frames[id.xy] = rt_finite(n);
 }

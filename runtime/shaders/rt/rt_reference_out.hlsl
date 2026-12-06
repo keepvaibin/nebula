@@ -31,13 +31,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (g_guide.Load(here).a == 0.0f || i.a == 0.0f) {
         g_sun_out[id.xy] = float4(1.0f, 1.0f, 1.0f, 1.0f);
         g_lamps[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        g_indirect[id.xy] = float4(g_sky_light.rgb, 1.0f);
+        g_indirect[id.xy] = rt_finite(float4(g_sky_light.rgb, 1.0f));
         g_reflect[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
     const float4 r = g_r.Load(here);
-    g_sun_out[id.xy] = float4(saturate(g_v.Load(here).rgb), 1.0f);
-    g_lamps[id.xy] = float4(max(g_d.Load(here).rgb, 0.0f), 0.0f);
-    g_indirect[id.xy] = float4(max(i.rgb, 0.0f), 1.0f);
-    g_reflect[id.xy] = r.a > 0.0f ? float4(max(r.rgb, 0.0f), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    g_sun_out[id.xy] = rt_finite(float4(saturate(g_v.Load(here).rgb), 1.0f));
+    g_lamps[id.xy] = rt_finite(float4(max(g_d.Load(here).rgb, 0.0f), 0.0f));
+    g_indirect[id.xy] = rt_finite(float4(max(i.rgb, 0.0f), 1.0f));
+    g_reflect[id.xy] = rt_finite(r.a > 0.0f ? float4(max(r.rgb, 0.0f), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f));
 }

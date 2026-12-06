@@ -8,7 +8,10 @@
 // (16 pixels a tile; past eight, the tile's four strongest first), and for the reservoirs the frame before's emitters
 // by what they are. No GPU, no Windows: tested offline (rt_walk_tests.cpp).
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -43,6 +46,50 @@ struct RtLamp {
     std::uint32_t kind = 0u;            // RtEmitter::kind
     std::uint32_t slot = 0xFFFFFFFFu;   // the body it is (a glowing mesh's object): it never lights that body
 };
+
+// How much a lamp lights the view: its brightest channel by its candela (or its reach squared, the game's falloff,
+// where it gives none) over its distance squared from the eye (`world_from_eye`'s last column), its own size added so
+// a lamp at the eye stays finite. 0 for a lamp that is not a number.
+inline float rt_lamp_score(const RtLamp& lamp, const float world_from_eye[3][4]) noexcept {
+    double d2 = 0.0;
+    for (unsigned c = 0; c < 3u; ++c) {
+        const double d = double{lamp.position[c]} - world_from_eye[c][3];
+        d2 += d * d;
+    }
+    const double bright = std::max({lamp.colour[0], lamp.colour[1], lamp.colour[2], 0.0f}) *
+                          (lamp.candela > 0.0f ? double{lamp.candela} : double{lamp.reach} * lamp.reach);
+    const double score = bright / (d2 + double{lamp.radius} * lamp.radius + 1.0);
+    return std::isfinite(score) ? static_cast<float>(std::min(score, 3.0e38)) : 0.0f;
+}
+
+// The lamps of `lamps` the list takes when it has room for `room`: all of them, else the `room` that light the view
+// most (rt_lamp_score), in their own order. The rest are left out (the emitter list's cap), never the strongest.
+template <class Lamp, class Score>
+void rt_keep_strongest(std::vector<Lamp>& lamps, std::size_t room, Score score) {
+    if (lamps.size() <= room) {
+        return;
+    }
+    std::vector<float> scores(lamps.size());
+    for (std::size_t n = 0; n < lamps.size(); ++n) {
+        scores[n] = score(lamps[n]);
+    }
+    std::vector<float> sorted = scores;
+    std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(room), sorted.end(), std::greater<float>());
+    const float bar = room != 0u ? *std::min_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(room)) : 3.4e38f;
+    std::size_t above = 0u;  // those over the bar all stay, then those at it until the room is full
+    for (const float s : scores) {
+        above += s > bar ? 1u : 0u;
+    }
+    std::size_t at_bar = room - std::min(room, above), kept = 0u;
+    for (std::size_t n = 0; n < lamps.size(); ++n) {
+        const bool keep = scores[n] > bar || (scores[n] == bar && at_bar != 0u);
+        at_bar -= keep && !(scores[n] > bar) ? 1u : 0u;
+        if (keep) {
+            lamps[kept++] = std::move(lamps[n]);
+        }
+    }
+    lamps.resize(kept);
+}
 
 // The stage's exposure, lux: the light a fully lit surface of it stands in, from its ambient and key brightness
 // (0 to 1 each): 40 in the dark of space, where a glow carries far, to 150 on a bright day; or between a stage's own

@@ -43,7 +43,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);
     if (guide.a == 0.0f || (g_more.z & 1u) == 0u) {
-        g_sun_raw[id.xy] = v;
+        g_sun_raw[id.xy] = rt_finite(v);
         return;
     }
     const float2 centre = float2(id.xy) + 0.5f;
@@ -123,5 +123,5 @@ void main(uint3 id : SV_DispatchThreadID) {
     } else {
         rt_count_occluder(on_water, kOccluderTurned);
     }
-    g_sun_raw[id.xy] = v;
+    g_sun_raw[id.xy] = rt_finite(v);
 }

@@ -58,7 +58,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 centre = g_in.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
     if (guide.a == 0.0f || !in_penumbra(id.xy) || (g_more.z & 2048u) != 0u) {  // raw signals: copied through
-        g_out[id.xy] = centre;
+        g_out[id.xy] = rt_finite(centre);
         return;
     }
     const float away = guide.r;
@@ -104,5 +104,5 @@ void main(uint3 id : SV_DispatchThreadID) {
         sum += g_in.Load(int3(at, 0)).rgb * w;
         weight += w;
     }
-    g_out[id.xy] = float4(sum / weight, centre.a);
+    g_out[id.xy] = rt_finite(float4(sum / weight, centre.a));
 }

@@ -60,12 +60,13 @@ static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
 // circles the hole once before it leaves, the photon ring, shows as a thin bright rim at 1.5R. `far_`: how far the
 // pixel's own surface is along the ray (0: none, the sky): a surface nearer than the hole's middle is not bent. False:
 // no lens bends the ray.
+static const uint kLensesMost = 4u;                           // g_lens: rt_glue.cpp kRtLensesMost
 static const float kLensBendMost = 1.4f;                      // radians
 static const float3 kLensRim = float3(0.55f, 0.42f, 0.30f);   // the photon ring's own light, warm, in light units
 static const float kLensRimWidth = 0.12f;                     // of R
 bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen) {
     seen = float3(0.0f, 0.0f, 0.0f);
-    [loop] for (uint n = 0u; n < 2u; ++n) {
+    [loop] for (uint n = 0u; n < kLensesMost; ++n) {
         const float4 lens = g_lens[n];
         if (!(lens.w > 0.0f)) {
             break;  // the nearest first; none past the first empty
@@ -104,7 +105,7 @@ static const float kAccretion = 0.6f;
 static const float3 kAccretionWarm = float3(1.0f, 0.48f, 0.16f), kAccretionViolet = float3(0.52f, 0.30f, 1.0f);
 float3 rt_accretion(float3 place, float3 normal) {
     float3 light = float3(0.0f, 0.0f, 0.0f);
-    [loop] for (uint n = 0u; n < 2u; ++n) {
+    [loop] for (uint n = 0u; n < kLensesMost; ++n) {
         const float4 lens = g_lens[n];
         if (!(lens.w > 0.0f)) {
             break;
@@ -125,8 +126,8 @@ float3 rt_accretion(float3 place, float3 normal) {
 // The pixel's factor and added colour. The clear layer (rt_clear.hlsl) is drawn over them by the renderer where the
 // game drew its first water or glass (RenderCore::rt_clear_over).
 void apply_put(uint2 id, float4 factor, float4 added) {
-    g_factor[id] = factor;
-    g_added[id] = added;
+    g_factor[id] = rt_finite(factor);
+    g_added[id] = rt_finite(added);
 }
 
 // The landing cue (g_more.z bit 13; its line in g_pass_value, core::RtFrameInput::cue): on a face looking up against the
@@ -239,7 +240,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
     }
     // The lamps' light, for the next frame's hits the screen shows.
-    g_lamps_seen[id.xy] = float4(lamps, 0.0f);
+    g_lamps_seen[id.xy] = rt_finite(float4(lamps, 0.0f));
     const float4 mirror = (g_pass.w & 8u) != 0u ? g_mirror.Load(pixel) : float4(0.0f, 0.0f, 0.0f, 1.0f);
     if (view != 0u) {
         const float3 shown = view == 1u ? (base.a > 0.5f ? float3(0.2f, 0.9f, 0.2f) : float3(0.2f, 0.3f, 1.0f)) * (0.4f + 0.6f * facing)
@@ -252,7 +253,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_display(shown), 0.0f));  // the clear layer's walk shown
         } else {
             g_factor[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
-            g_added[id.xy] = float4(rt_display(shown), 0.0f);
+            g_added[id.xy] = rt_finite(float4(rt_display(shown), 0.0f));
         }
         return;
     }

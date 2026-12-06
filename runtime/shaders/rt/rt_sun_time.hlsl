@@ -56,8 +56,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 raw = g_raw.Load(int3(pixel, 0));
     const float own_distance = raw.a < kNoOccluder ? raw.a : 0.0f;
     if (guide.a == 0.0f || !in_penumbra(id.xy) || (g_more.z & 2048u) != 0u) {  // raw signals: copied through
-        g_out[id.xy] = float4(raw.rgb, 1.0f);
-        g_distance[id.xy] = own_distance;
+        g_out[id.xy] = rt_finite(float4(raw.rgb, 1.0f));
+        g_distance[id.xy] = rt_finite(own_distance);
         return;
     }
     // This frame's rays around the pixel, on the same object.
@@ -114,14 +114,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (weight < 0.01f) {
-        g_out[id.xy] = float4(raw.rgb, 1.0f / most_frames());
-        g_distance[id.xy] = distance_now;
+        g_out[id.xy] = rt_finite(float4(raw.rgb, 1.0f / most_frames()));
+        g_distance[id.xy] = rt_finite(distance_now);
         return;
     }
     const float count = min(frames / weight * most_frames() + 1.0f, most_frames());
     const float share = max(1.0f / count, 1.0f / most_frames());
     const float3 now = lerp(clamp(sum / weight, low, high), raw.rgb, share);
-    g_out[id.xy] = float4(now, count / most_frames());
+    g_out[id.xy] = rt_finite(float4(now, count / most_frames()));
     const float before = distance_weight > 0.01f ? distance_was / distance_weight : 0.0f;
-    g_distance[id.xy] = before > 0.0f && distance_now > 0.0f ? lerp(before, distance_now, max(share, 0.2f)) : max(before, distance_now);
+    g_distance[id.xy] = rt_finite(before > 0.0f && distance_now > 0.0f ? lerp(before, distance_now, max(share, 0.2f)) : max(before, distance_now));
 }

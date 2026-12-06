@@ -70,6 +70,28 @@ std::atomic<std::uint32_t> g_stage{0u};
 
 }  // namespace
 
+namespace {
+constexpr std::uint32_t kFnvPrime = 16777619u, kFnvPrimeInverse = 0x359C449Bu;  // kFnvPrime * kFnvPrimeInverse == 1 mod 2^32
+static_assert(kFnvPrime * kFnvPrimeInverse == 1u);
+constexpr std::uint8_t lower(char c) noexcept {
+    return static_cast<std::uint8_t>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+}
+}  // namespace
+
+std::uint32_t rt_name_hash_on(std::uint32_t hash, std::string_view name) noexcept {
+    for (const char c : name) {
+        hash = (hash ^ lower(c)) * kFnvPrime;
+    }
+    return hash;
+}
+
+std::uint32_t rt_name_hash_before(std::uint32_t hash, std::string_view name) noexcept {
+    for (auto c = name.rbegin(); c != name.rend(); ++c) {
+        hash = (hash * kFnvPrimeInverse) ^ lower(*c);
+    }
+    return hash;
+}
+
 std::uint32_t rt_stage_hash(std::string_view name) noexcept {
     if (name.empty()) {
         return 0u;

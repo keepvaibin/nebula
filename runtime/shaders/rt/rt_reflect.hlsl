@@ -124,8 +124,8 @@ bool environment_seen(int3 here, float3 n, float roughness, out float3 seen) {
         }
     }
     const float level = roughness * log2(float(max(max(map_width, map_height), 1u)));
-    seen = rt_lin(g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, uv, level).rgb);
-    return all(isfinite(seen));
+    seen = rt_lin(g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, uv, level).rgb) * rt_env_tint(at);
+    return rt_is_finite(seen);
 }
 
 [numthreads(8, 8, 1)]
@@ -242,5 +242,5 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
     // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.
-    g_raw[id.xy] = float4(min(seen, 64.0f), clamp(far_, 1.0f, kNoOccluder));
+    g_raw[id.xy] = rt_finite(float4(min(seen, 64.0f), clamp(far_, 1.0f, kNoOccluder)));
 }

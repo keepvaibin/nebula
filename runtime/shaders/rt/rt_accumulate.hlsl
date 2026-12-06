@@ -20,5 +20,5 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float count = float(g_pass.y);
     const float3 raw = g_raw.Load(pixel).rgb;
     const float3 before = count > 0.0f ? g_mean_before.Load(pixel).rgb : float3(0.0f, 0.0f, 0.0f);
-    g_mean[id.xy] = float4((before * count + raw) / (count + 1.0f), count + 1.0f);
+    g_mean[id.xy] = rt_finite(float4((before * count + raw) / (count + 1.0f), count + 1.0f));
 }

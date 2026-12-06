@@ -69,8 +69,8 @@ float transmit_fresnel(float ior, float c) {
 // The cosine of the refracted angle inside a face of index `ior` met at cosine `c` from air (Snell): never 0 for an
 // index over 1, so a slab's way thickness / cos_t stays finite at any slant.
 float transmit_cos_inside(float ior, float c) {
-    const float s = saturate(1.0f - c * c) / (ior * ior);
-    return sqrt(1.0f - s);
+    const float s = saturate(1.0f - c * c) / max(ior * ior, 1.0f);
+    return max(sqrt(max(1.0f - s, 0.0f)), 1e-4f);
 }
 
 // One look of the walk below: what a ray from `from` along `dir` meets. `solid`: the nearest solid or cut-out thing
@@ -266,7 +266,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint klass = look_word & 255u;
     const bool water = klass == kClassWater;
     const bool foam = klass == kClassWaterFoam;
-    const float thickness = asfloat(g_items.Load(at + 68u));
+    const float thickness = max(rt_finite(asfloat(g_items.Load(at + 68u))), 0.0f);  // a record's word: finite, never under 0
     if (!(water || foam || klass == kClassGlass)) {
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
@@ -300,7 +300,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     rt_water_scattered(way, under_sun.xxx);
         }
         rt_count(24u);
-        g_out[id.xy] = float4(min(under, 64.0f), 1.0f);
+        g_out[id.xy] = float4(rt_radiance(under, 64.0f), 1.0f);
         return;
     }
     const RtSurface s = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
@@ -332,7 +332,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 n = dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
     // The filter's colour in linear light at its own thickness: its class's through-colour
     // (lerp(white, art, k), rt_common.hlsli), not the art's whole colour.
-    const float3 colour = rt_clear_through(at);
+    // Held off black: the body's absorption is -ln(colour) and the walls take colour's powers, so a black texel or a
+    // record of 0 would make an infinite absorption and, times a way of 0, a NaN.
+    const float3 colour = max(rt_clear_through(at), 1e-4f);
     // The index (item word 15: bits 12-19 as (ior - 1) x 100; 0: the class's own).
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
     const float ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (water ? 1.33f : 1.5f);
@@ -386,7 +388,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             dir = refract(look, n, 1.0f / c_ior);
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;
-            to_surface = s.skin / -dot(dir, n);
+            to_surface = s.skin / max(-dot(dir, n), 1e-4f);
         } else if (way_kind == kWayWalls) {
             face = fall ? float3(1.0f, 1.0f, 1.0f) : pow(colour, 0.5f * kGlassTint);
             factor = pow(face, 1.0f / transmit_cos_inside(c_ior, saturate(-dot(n, look))));
@@ -565,7 +567,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 t = t * rt_water_absorb(sheet) + rt_water_scattered(sheet, sun_v);
             }
         } else {
-            const float3 sigma = -log(colour) / thickness * kGlassTint;
+            const float3 sigma = -log(colour) / max(thickness, 1e-4f) * kGlassTint;
             if (colours == 3u) {
                 t[c] = seen[c] * exp(-sigma[c] * inside);
             } else {
@@ -606,12 +608,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float paths = float(max(uint(g_pass_value[0].x), 1u));
         if (count >= g_pass_value[0].y) {
             t = before.rgb;
-            g_t_mean[id.xy] = before;
+            g_t_mean[id.xy] = rt_finite(before);
         } else {
             t = (before.rgb * count + t * paths) / (count + paths);
-            g_t_mean[id.xy] = float4(t, count + paths);
+            g_t_mean[id.xy] = rt_finite(float4(t, count + paths));
         }
     }
 #endif
-    g_out[id.xy] = float4(min(t, 64.0f), share);
+    g_out[id.xy] = float4(rt_radiance(t, 64.0f), rt_finite(share));
 }

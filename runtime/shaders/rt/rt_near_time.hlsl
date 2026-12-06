@@ -40,8 +40,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float raw = raw_both.a;
     const float3 raw_light = raw_both.rgb;
     if (guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // raw signals: copied through
-        g_out[id.xy] = float2(raw, 1.0f / most_frames());
-        g_light[id.xy] = float4(raw_light, 1.0f);
+        g_out[id.xy] = rt_finite(float2(raw, 1.0f / most_frames()));
+        g_light[id.xy] = rt_finite(float4(raw_light, 1.0f));
         return;
     }
     float first = 0.0f, square = 0.0f, taps = 0.0f;
@@ -95,12 +95,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (weight < 0.01f) {
-        g_out[id.xy] = float2(raw, 1.0f / most_frames());
-        g_light[id.xy] = float4(raw_light, 1.0f);
+        g_out[id.xy] = rt_finite(float2(raw, 1.0f / most_frames()));
+        g_light[id.xy] = rt_finite(float4(raw_light, 1.0f));
         return;
     }
     const float count = min(frames / weight * most_frames() + 1.0f, most_frames());
     const float share = max(1.0f / count, 1.0f / most_frames());
-    g_out[id.xy] = float2(lerp(clamp(sum / weight, low, high), raw, share), count / most_frames());
-    g_light[id.xy] = float4(lerp(clamp(light_sum / weight, light_low, light_high), raw_light, share), 1.0f);
+    g_out[id.xy] = rt_finite(float2(lerp(clamp(sum / weight, low, high), raw, share), count / most_frames()));
+    g_light[id.xy] = rt_finite(float4(lerp(clamp(light_sum / weight, light_low, light_high), raw_light, share), 1.0f));
 }

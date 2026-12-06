@@ -77,7 +77,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 if (was_index != 0u && was_index <= g_kept.y) {
                     const uint index = g_drops.Load(g_kept.x + (was_index - 1u) * 4u);
                     if (index < g_glow.w) {
-                        g_reservoirs[id.xy] = float4(float((index + 1u) & 1023u), float((index + 1u) >> 10u), theirs.b, theirs.a);
+                        g_reservoirs[id.xy] = rt_finite(float4(float((index + 1u) & 1023u), float((index + 1u) >> 10u), theirs.b, theirs.a));
                     }
                 }
             }
@@ -325,11 +325,11 @@ void main(uint3 id : SV_DispatchThreadID) {
                     const ShadeLobes lobes = shade_lobes(m, max(dot(s.smooth_, v), kShadeNvLeast));
                     const float3 spec = shade_highlight(m, lobes, s.smooth_, v, l, kept_at.w / max(far_, 1e-3f)) *
                                         (kept_light / facing_l) * (weight * lamp_share);
-                    g_lights_spec[id.xy] = float4(min(spec, float3(32.0f, 32.0f, 32.0f)), 0.0f);
+                    g_lights_spec[id.xy] = rt_finite(float4(min(spec, float3(32.0f, 32.0f, 32.0f)), 0.0f));
                 }
             }
-            g_reservoirs[id.xy] = float4(float((kept + 1u) & 1023u), float((kept + 1u) >> 10u), weight, min(counted, kMostLightM * rt_history_scale()));
+            g_reservoirs[id.xy] = rt_finite(float4(float((kept + 1u) & 1023u), float((kept + 1u) >> 10u), weight, min(counted, kMostLightM * rt_history_scale())));
         }
     }
-    g_lights[id.xy] = float4(added.r, 0.0f, added.g, added.b);
+    g_lights[id.xy] = rt_finite(float4(added.r, 0.0f, added.g, added.b));
 }

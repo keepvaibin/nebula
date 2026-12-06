@@ -65,6 +65,6 @@ void main(uint3 id : SV_DispatchThreadID) {
         light += through * source * (1.0f - kept);
         through *= kept;
         from = to;
-        g_scatter[uint3(id.xy, z)] = float4(light, through);
+        g_scatter[uint3(id.xy, z)] = rt_finite(float4(light, through));
     }
 }

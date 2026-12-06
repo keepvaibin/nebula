@@ -116,6 +116,7 @@ struct GpuMesh {
     RtLook look{};
     std::uint32_t arena = 0u;
     std::uint32_t model = 0u;
+    std::uint32_t material = NEBULA_MODEL_NONE;  // its model's material (NebulaModelMesh.material); none on its own
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
     // meshes, whose place is the model's.
     std::size_t arena_offset = 0u, arena_size = 0u;
@@ -129,6 +130,10 @@ struct GpuModel {
     std::vector<NebulaModelJoint> joints;
     std::vector<ao::ObjectSlot> object_slots;
     std::vector<FormMap> form_maps;
+    // Each material's name, lower case (NAME at NebulaModelMatl.name_at; empty where it is not whole), and its hash
+    // (name_hash): what a draw names its material by (Material.cpp mSourceHash, rt_glue.cpp rt_material_mesh).
+    std::vector<std::string> material_names;
+    std::vector<std::uint32_t> material_hashes;
     ModelTables tables{};
     std::uint32_t first_mesh = 0u, mesh_count = 0u;
     std::uint32_t arena = 0u;

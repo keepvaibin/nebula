@@ -157,6 +157,6 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             }
         }
     }
-    g_volume[froxel] = now;
-    g_lights[froxel] = now_lamps;
+    g_volume[froxel] = rt_finite(now);
+    g_lights[froxel] = rt_finite(now_lamps);
 }

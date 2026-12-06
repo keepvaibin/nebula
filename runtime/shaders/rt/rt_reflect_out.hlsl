@@ -98,5 +98,5 @@ void main(uint3 id : SV_DispatchThreadID) {
         spec = lobes.mirror * i + highlight_near(pixel, guide, width, height);
     }
     const float keep = (1.0f - m.metal) * (1.0f - dot(lobes.mirror, float3(0.2126f, 0.7152f, 0.0722f)));
-    g_mirror[id.xy] = float4(spec + sun, saturate(keep));
+    g_mirror[id.xy] = rt_finite(float4(spec + sun, saturate(keep)));
 }

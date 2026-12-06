@@ -45,7 +45,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 guide = g_guide.Load(int3(pixel, 0));
     const float roughness = g_material.Load(int3(pixel, 0)).r;
     if (centre.a == 0.0f || guide.a == 0.0f || roughness < 0.05f) {
-        g_out[id.xy] = centre;
+        g_out[id.xy] = rt_finite(centre);
         return;
     }
     static const float kTap[3] = {6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
@@ -122,5 +122,5 @@ void main(uint3 id : SV_DispatchThreadID) {
             weight += w;
         }
     }
-    g_out[id.xy] = float4(sum / weight, centre.a);
+    g_out[id.xy] = rt_finite(float4(sum / weight, centre.a));
 }

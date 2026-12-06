@@ -72,10 +72,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float facing = thin ? abs(turned) : turned;
     if (count >= g_pass_value[0].y) {
         // Converged: the means stay.
-        g_v[id.xy] = v_mean;
-        g_d[id.xy] = d_mean;
-        g_i[id.xy] = i_mean;
-        g_r[id.xy] = r_mean;
+        g_v[id.xy] = rt_finite(v_mean);
+        g_d[id.xy] = rt_finite(d_mean);
+        g_i[id.xy] = rt_finite(i_mean);
+        g_r[id.xy] = rt_finite(r_mean);
         return;
     }
     uint seed = rt_seed(id.xy, g_more.y, 17u);
@@ -126,8 +126,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float total = count + float(paths);
     const float before = count / total, now = 1.0f / total;
-    g_v[id.xy] = float4(v_mean.rgb * before + v_sum * now, total);
-    g_d[id.xy] = float4(d_mean.rgb * before + d_sum * now, facing);
-    g_i[id.xy] = float4(i_mean.rgb * before + i_sum * now, 1.0f);
-    g_r[id.xy] = float4(r_mean.rgb * before + r_sum * now, mirrors ? 1.0f : 0.0f);
+    g_v[id.xy] = rt_finite(float4(v_mean.rgb * before + v_sum * now, total));
+    g_d[id.xy] = rt_finite(float4(d_mean.rgb * before + d_sum * now, facing));
+    g_i[id.xy] = rt_finite(float4(i_mean.rgb * before + i_sum * now, 1.0f));
+    g_r[id.xy] = rt_finite(float4(r_mean.rgb * before + r_sum * now, mirrors ? 1.0f : 0.0f));
 }

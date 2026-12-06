@@ -48,7 +48,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float4 guide = g_guide.Load(int3(id.xy, 0));
     if (guide.a == 0.0f) {
-        g_out[id.xy] = float4(g_sky_light.rgb, 1.0f);
+        g_out[id.xy] = rt_finite(float4(g_sky_light.rgb, 1.0f));
         return;
     }
     const float3 normal = rt_unpack_normal(guide.a);
@@ -82,5 +82,5 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 near = near_seen(int2(id.xy), guide, width, height);
         light = light * saturate(near.x) + max(near.yzw, 0.0f);  // I_far * V_near + the near light
     }
-    g_out[id.xy] = float4(light, 1.0f);
+    g_out[id.xy] = rt_finite(float4(light, 1.0f));
 }

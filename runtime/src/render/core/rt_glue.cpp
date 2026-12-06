@@ -22,6 +22,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <type_traits>
 
 namespace galaxy::render {
 
@@ -122,6 +124,33 @@ constexpr float kRtGlowMostRadius = 400.0f, kRtGlowShare = 0.25f, kRtParticlePoi
 // character's, or skinned: a Luma, a Tico): lit as its material, its glow over that. A hot body (lava, a sun: the
 // record's glow rule GLOW_NAME): it shows its own colour whatever light reaches it.
 constexpr std::uint32_t kRtItemArea = 32u, kRtItemBeing = 1u << 30u, kRtItemHot = 1u << 31u;
+
+// The glowing parts that are lamps this frame: the kRtGlowLampsMost candidates that light the view most, each listed
+// on its item (word 14 bits 24-25); every other candidate an area light (kRtItemArea), lit by the rays that meet it.
+void rt_keep_glow_lamps(core::RtWalk& rt, std::vector<std::uint32_t>& items) {
+    std::vector<core::RtWalk::GlowCandidate>& candidates = rt.frame_glow_candidates;
+    const std::size_t all = candidates.size();
+    std::vector<std::uint32_t> every;
+    every.reserve(all);
+    for (const core::RtWalk::GlowCandidate& c : candidates) {
+        every.push_back(c.item);
+    }
+    core::rt_keep_strongest(candidates, kRtGlowLampsMost, [](const core::RtWalk::GlowCandidate& c) { return c.score; });
+    std::vector<bool> lamp(items.size() / core::kRtItemWords, false);
+    for (const core::RtWalk::GlowCandidate& c : candidates) {
+        if (c.item < lamp.size()) {
+            lamp[c.item] = true;
+            items[std::size_t{c.item} * core::kRtItemWords + 14u] |= 3u << 24u;
+            rt.frame_glow_lamps.push_back(c.lamp);
+        }
+    }
+    for (const std::uint32_t item : every) {
+        if (item < lamp.size() && !lamp[item]) {
+            items[std::size_t{item} * core::kRtItemWords + 1u] |= kRtItemArea;
+        }
+    }
+    rt.frame_glow_left = static_cast<std::uint32_t>(all - candidates.size());
+}
 // rt_sharc.hlsli kItemDynamic: a thing that moves on its own (a skinned body, a character) reads the radiance cache and
 // never writes it, so it leaves no light behind it in the air. The light set's number keeps bits 8 to 25.
 constexpr std::uint32_t kRtItemDynamic = 1u << 26u, kRtLightSetsMost = (1u << 18u) - 1u;
@@ -139,7 +168,7 @@ constexpr float kRtAmbientGamma = 2.2f;
 // The share of the game's ambient the lighting sky holds at least: the console's ambient stands for the sky and the
 // bounce together, and the bounce is traced.
 constexpr float kRtAmbientShare = 0.5f;
-// The black holes' cores kept a frame (the frame constants bend rays about the nearest two: rt_frame.hlsli g_lens).
+// The black holes' cores kept a frame (the frame constants bend rays about all four, the nearest first: rt_frame.hlsli g_lens).
 constexpr std::size_t kRtLensesMost = 4u;
 // A black hole core mesh's radius over its horizon's: the warp sphere ends where the whole bend does, 3R.
 constexpr float kRtLensWarpReach = 3.0f;
@@ -261,17 +290,79 @@ std::uint32_t rt_item_light(const NebulaFrameList& list, std::uint32_t packed, s
     return word | static_cast<std::uint32_t>(std::clamp(sun / frame_sun * 32.0f + 0.5f, 0.0f, 127.0f)) << 24u;
 }
 
+// A model's resource hash from a draw of its own material (the draw's programs name its mesh's forms): the draw's
+// source hash with the material's name undone. A model the game loaded with no resource name draws its materials'
+// own name hashes and has none. Sure when a second material gives the same hash: one draw showing another material
+// of its model by the same programs gives a different one.
+std::uint32_t rt_model_check(const core::GpuModel& model) noexcept {
+    return static_cast<std::uint32_t>(model.material_hashes.size()) * 2654435761u ^ (model.material_hashes.empty() ? 0u : model.material_hashes[0]);
+}
+
+void rt_learn_resource(const core::Registries& registries, core::RtWalk& rt, const NebulaFrameItem& item, const core::GpuMesh& mesh) {
+    if (item.source_hash == 0u || mesh.material == NEBULA_MODEL_NONE) {
+        return;
+    }
+    const core::GpuModel& model = registries.model(mesh.model);
+    if (mesh.material >= model.material_hashes.size() || model.material_names[mesh.material].empty() ||
+        model.material_hashes[mesh.material] == item.source_hash) {
+        return;
+    }
+    if (rt.model_resource.size() <= mesh.model) {
+        rt.model_resource.resize(std::size_t{mesh.model} + 1u);
+    }
+    core::RtWalk::ModelResource& known = rt.model_resource[mesh.model];
+    const std::uint32_t check = rt_model_check(model);
+    if (known.model_check != check) {
+        known = {};
+        known.model_check = check;
+    }
+    const std::uint32_t hash = core::rt_name_hash_before(item.source_hash, model.material_names[mesh.material]);
+    if (known.sure) {
+        return;
+    }
+    if (known.hash == hash && known.from_material != mesh.material) {
+        known.sure = true;
+    } else if (known.hash != hash) {
+        known.hash = hash;
+        known.from_material = mesh.material;
+    }
+}
+
+// The draw names `mesh`'s material by its source hash: the material file's own name hash, or its model's resource hash
+// carried on over its name.
+bool rt_names_material(const core::Registries& registries, const core::RtWalk& rt, const NebulaFrameItem& item, const core::GpuMesh& mesh) {
+    if (item.source_hash == 0u || mesh.material == NEBULA_MODEL_NONE) {
+        return false;
+    }
+    const core::GpuModel& model = registries.model(mesh.model);
+    if (mesh.material >= model.material_hashes.size()) {
+        return false;
+    }
+    if (model.material_hashes[mesh.material] == item.source_hash) {
+        return true;
+    }
+    if (mesh.model >= rt.model_resource.size() || model.material_names[mesh.material].empty()) {
+        return false;
+    }
+    const core::RtWalk::ModelResource& known = rt.model_resource[mesh.model];
+    return known.sure && known.model_check == rt_model_check(model) &&
+           core::rt_name_hash_on(known.hash, model.material_names[mesh.material]) == item.source_hash;
+}
+
 // The mesh whose material a draw shows: its own, unless the game drew it with another model's material (J3D's
 // copyMaterial and useTexturesOf: Mario's face and hands draw MarioFace.bdl's, LuigiFace.bdl's and MarioHand*.bdl's
 // geometry with Mario.bdl's Face0, HandL0 and HandR0 and their maps, the files' own material a flat grey stand-in, and
 // Mario.bdl's own Face0 joint hidden). Then the draw's programs name none of its own forms, and the placed mesh whose
 // form they name is the material's: its record (class, colour, roughness) and its colour map's entry in the draw's
 // table. Programs are known by their hashes, so two materials may share them: each swap is told once with the count of
-// placed meshes the programs name and of those whose records differ from the one taken (the first by id).
+// placed meshes the programs name and of those whose records differ from the one taken. The one taken is the mesh whose
+// material the draw names (item.source_hash: Material.cpp mSourceHash, which copyMaterial keeps; rt_names_material),
+// the first by id where none is named.
 const core::GpuMesh& rt_material_mesh(const core::Registries& registries, core::RtWalk& rt, const NebulaFrameItem& item,
                                       std::uint32_t mesh_id, const core::GpuMesh& mesh) {
     const NebulaPipelineDesc& desc = registries.pipeline(item.pipeline).desc;
     if (rt_mesh_names(registries, mesh, desc)) {
+        rt_learn_resource(registries, rt, item, mesh);
         return mesh;
     }
     if (rt.material_forms_stale || rt.material_forms_meshes != registries.mesh_count()) {
@@ -289,7 +380,7 @@ const core::GpuMesh& rt_material_mesh(const core::Registries& registries, core::
         rt.material_forms_stale = false;
     }
     const auto [first, last] = rt.material_forms.equal_range(rt_form_key(desc.vertex, desc.pixel));
-    std::uint32_t source = NEBULA_NONE32, named = 0u, differing = 0u;
+    std::uint32_t source = NEBULA_NONE32, lowest = NEBULA_NONE32, named = 0u, differing = 0u;
     const auto holds = [&](std::uint32_t id) {
         return id < registries.mesh_count() && registries.mesh(id).positions != 0u && registries.mesh(id).look.known &&
                rt_mesh_names(registries, registries.mesh(id), desc);
@@ -299,9 +390,14 @@ const core::GpuMesh& rt_material_mesh(const core::Registries& registries, core::
             rt.material_forms_stale = true;  // a mesh retired or its id given again: built afresh at the next swap
         } else if (at->second != mesh_id) {
             ++named;
-            source = std::min(source, at->second);
+            lowest = std::min(lowest, at->second);
+            if (rt_names_material(registries, rt, item, registries.mesh(at->second))) {
+                source = std::min(source, at->second);
+            }
         }
     }
+    const bool by_name = source != NEBULA_NONE32;
+    source = by_name ? source : lowest;
     for (auto at = first; at != last && source != NEBULA_NONE32; ++at) {
         if (at->second != source && at->second != mesh_id && holds(at->second)) {
             const core::RtLook& was = registries.mesh(source).look;
@@ -317,8 +413,9 @@ const core::GpuMesh& rt_material_mesh(const core::Registries& registries, core::
         rt.material_told[item.pipeline] = source;
         std::fprintf(stderr,
                      "[rt] a draw shows another model's material: mesh %u (model %u) takes mesh %u's (model %u; %u meshes named, %u "
-                     "differing)\n",
-                     mesh_id, mesh.model, source, registries.mesh(source).model, named, differing);
+                     "differing; %s)\n",
+                     mesh_id, mesh.model, source, registries.mesh(source).model, named, differing,
+                     by_name ? "the material its draw names" : "the first: the draw names none of them");
     }
     return registries.mesh(source);
 }
@@ -559,6 +656,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const float exposure = core::rt_stage_exposure(luma(in.sky_light), luma(in.sun_light), stage.exposure_low, stage.exposure_high);
         rt_->frame_lamps.begin();
         rt_->frame_lamps_game = rt_->frame_lamps_glows = rt_->frame_lamps_effects = 0u;
+        // Past the list's room the game's lamps and the effects' that light the view most are kept, never the first
+        // drawn: a heavy stage (a reactor's hundreds of glows and sparks) keeps the lamps beside the player.
+        const auto score = [&](const core::RtLamp& lamp) { return core::rt_lamp_score(lamp, in.world_from_eye); };
+        const std::size_t after_glows = core::kRtMostEmitters - std::min(core::kRtMostEmitters, rt_->frame_glow_lamps.size());
+        core::rt_keep_strongest(rt_->frame_lamp_input, after_glows, score);
+        core::rt_keep_strongest(rt_->frame_effect_lamps, after_glows - std::min(after_glows, rt_->frame_lamp_input.size()), score);
         for (const core::RtLamp& lamp : rt_->frame_glow_lamps) {
             rt_->frame_lamps_glows += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
@@ -654,7 +757,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 }
                 return da < db;
             });
-            for (std::size_t n = 0; n < rt_->frame_lenses.size() && n < 2u; ++n) {
+            static_assert(kRtLensesMost == std::extent_v<decltype(in.lens)>);
+            for (std::size_t n = 0; n < rt_->frame_lenses.size() && n < kRtLensesMost; ++n) {
                 const std::array<float, 4>& hole = rt_->frame_lenses[n];
                 for (unsigned r = 0; r < 3u; ++r) {
                     float in_eye = 0.0f;
@@ -747,10 +851,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(rt_->dome_colour[1]), static_cast<double>(rt_->dome_colour[2]), rt_->frame_domes,
                          static_cast<double>(art_fill));
             std::fprintf(stderr,
-                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws), %u "
+                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws; %u past the cap made area lights), %u "
                          "particle effects as lamps (of %u draws of a lit effect, %u particles)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
-                         rt_->frame_glow_draws, rt_->frame_lamps_effects, rt_->frame_effect_draws, rt_->frame_effect_particles);
+                         rt_->frame_glow_draws, rt_->frame_glow_left, rt_->frame_lamps_effects, rt_->frame_effect_draws,
+                         rt_->frame_effect_particles);
             std::fprintf(stderr,
                          "[rt] frame %llu: %zu draws the review hides while tracing; %zu black hole lenses of %u cores drawn (bound bits %u; the nearest at %.0f %.0f "
                          "%.0f in the eye's space, radius %.1f; %u pixels it bends or swallows)\n",
@@ -1291,6 +1396,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     std::fill(std::begin(rt_->frame_left), std::end(rt_->frame_left), 0u);
     rt_->frame_domes = 0u;
     rt_->frame_glow_lamps.clear();
+    rt_->frame_glow_candidates.clear();
     rt_->frame_effect_lamps.clear();
     rt_->frame_glow_draws = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
     rt_->frame_looks = 0u;
@@ -1536,6 +1642,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 words[12] = 0x00FFFFFFu;  // white, no painted reflection
                 words[13] = walk_previous_[item.block];
                 words[20] = words[8];
+                words[23] = 255u;  // all passes, the class's own body and shine; no painted reflection
                 items.insert(items.end(), std::begin(words), std::end(words));
                 core::RtSkinIn skin;
                 // Named by the draw (its object's slot and part), not the mesh, which the game sends again as the waves move.
@@ -1703,6 +1810,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             words[15] = look.index;
             std::memcpy(&words[17], &look.thickness, sizeof(float));
             words[20] = words[8];
+            words[23] = look.optics;    // its transmission, body and shine (rt_record.h)
+            words[24] = look.env_tint;  // its painted reflection's colour
             // Its coordinates (rt_coordinates: its painted reflection's, its colour map's where a matrix moves it): word
             // 21 names its block from 1, a byte offset after the items.
             rt_->frame_painted[0] += look.environment != 0xFFu ? 1u : 0u;
@@ -1767,7 +1876,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 float colour[3];
                 const float strength = core::rt_live_glow(look, live_glow, colour);
                 const bool lamp_fits = bound[3] > 0.0f && bound[3] <= kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
-                if (strength != 0.0f && lamp_fits && rt_->frame_glow_lamps.size() < kRtGlowLampsMost) {
+                if (strength != 0.0f && lamp_fits) {
                     core::RtLamp lamp;
                     lamp.id = std::uint64_t{1} << 63u | std::uint64_t{item.block} << 32u | item.mesh;
                     std::copy_n(bound.data(), 3u, lamp.position);
@@ -1777,8 +1886,10 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * metres * metres * kRtGlowShare;
                     lamp.kind = 1u;
                     lamp.slot = item.block;
-                    rt_->frame_glow_lamps.push_back(lamp);
-                    words[14] |= 3u << 24u;
+                    // A lamp or an area light once the frame has seen every candidate (rt_keep_glow_lamps): word 14's
+                    // listed bits, or kRtItemArea, set on this item then.
+                    rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
+                                                          core::rt_lamp_score(lamp, in.world_from_eye)});
                 } else if (strength != 0.0f) {
                     words[1] |= kRtItemArea;
                 }
@@ -1865,6 +1976,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             rt_->frame_site_water = 0u;
         }
     }
+    rt_keep_glow_lamps(*rt_, items);
     const std::size_t item_count = items.size() / core::kRtItemWords;  // before the blocks join them
     if (!live.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes

@@ -15,8 +15,10 @@ namespace galaxy::render::core {
 // The record's bytes (rt_measure.rs RTMT_BYTES) and the fields this reader takes.
 constexpr std::uint32_t kRtmtBytes = 120u;
 constexpr std::uint32_t kRtmtGlowSourceAt = 3u;   // glow_source: low 5 bits its row (1 + NEBULA_ROW_*, 16 vertex), bits 5-7 GLOW_*
+constexpr std::uint32_t kRtmtTransmissionAt = 16u;  // f32 transmission: the share of a clear face's light that passes (0 to 1)
 constexpr std::uint32_t kRtmtEmissionAt = 32u;    // f32 emission[3]: what it shows with no light, in the base's convention
 constexpr std::uint32_t kRtmtGlowAt = 72u;        // f32 glow[4]: colour, then candela (below 0 a luminance; 0 no light)
+constexpr std::uint32_t kRtmtEnvTintAt = 88u;     // f32 env_tint[3]: its painted reflection's colour, largest channel 1
 constexpr std::uint32_t kRtmtEnvMapAt = 100u;     // env_map (255 none)
 constexpr std::uint32_t kRtmtFlags2At = 101u;     // flags 2 (rt_measure.rs HIT2_*)
 constexpr std::uint8_t kRtmtPaintedLit2 = 1u << 0u;  // HIT2_PAINTED_LIT: a painted material de-baked, lit as any surface
@@ -25,6 +27,8 @@ constexpr std::uint8_t kRtmtLens2 = 1u << 2u;     // HIT2_LENS: a black hole's c
 constexpr std::uint8_t kRtmtHidden2 = 1u << 3u;   // HIT2_HIDDEN: a stand-in the tracer replaces
 constexpr std::uint32_t kRtmtWaveScaleAt = 102u;  // HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
 constexpr std::uint32_t kRtmtThroughAt = 103u;    // the sun's share on its far side x 255
+constexpr std::uint32_t kRtmtBodyAt = 104u;       // f32 body: a clear thing's painted body over what passes (0 to 1); below 0 the class's own
+constexpr std::uint32_t kRtmtShineAt = 108u;      // f32 shine: its highlight's gain (0 to 16); below 0 the class's own
 constexpr std::uint32_t kRtmtTintKeepAt = 112u;   // f32 tint_keep: below 0 the class's own
 constexpr std::uint32_t kRtmtEnvCoordAt = 116u;   // env_coord (from 1, 0 none), then env_space
 constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the mesh's own first)
@@ -39,6 +43,11 @@ constexpr std::uint8_t kRtmtGlowName = 2u;
 // The emission's bytes (item word 14 bits 0-23): a channel's square root over kRtEmissionMost, so a dim glow keeps its
 // steps (rt_shade.hlsli rt_hit_read squares it back).
 constexpr float kRtEmissionMost = 4.0f;
+// Item word 23 (rt_frame.hlsli kOptics*): bits 0-7 the transmission x 255; bits 8-15 the body, 0 the class's own, else
+// 1 + body x 254; bits 16-23 the shine, 0 the class's own, else 1 + shine / 16 x 254. Item word 24: its painted
+// reflection's colour (env_tint) a byte a channel, bit 24 set where the record gives one.
+constexpr float kRtShineMost = 16.0f;
+constexpr std::uint32_t kRtEnvTintKnown = 1u << 24u;
 
 // Item words 11 to 15 and 17 of a mesh (rt_glue.cpp): word 11 its class, flags, roughness and metal, a byte each; word 12
 // its colour under full light, a byte a channel, and the share of its look a painted reflection carries; word 14 its
@@ -53,6 +62,8 @@ struct RtLook {
     std::uint32_t through = 0u;
     std::uint32_t index = 0u;
     float thickness = 0.0f;
+    std::uint32_t optics = 255u;           // item word 23: all passes, the class's own body and shine
+    std::uint32_t env_tint = 0u;           // item word 24: none given (the reflection untinted)
     std::uint32_t program_at = 0u;        // its colour program's first byte in the model's file (RTMT, rt_measure.rs program); 0 none
     bool known = false;
     bool drawn_shadow = false;  // a shadow drawn by hand (the record's HIT_DRAWN_SHADOW): never traced, never casts
@@ -132,6 +143,24 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.index |= clear ? rt_tint_keep_byte(number(kRtmtTintKeepAt)) : 0u;
     look.index |= klass == kRtmtPainted && (record[kRtmtFlags2At] & kRtmtPaintedLit2) == 0u ? kRtLookShowsItself : 0u;
     look.thickness = std::max(number(68u), 0.0f);
+    // A review's number below 0 is the class's own (0 in the word); every other is held to its range.
+    const auto own_or = [&](std::uint32_t offset, float most) -> std::uint32_t {
+        float v = 0.0f;
+        std::memcpy(&v, record + offset, sizeof(float));
+        if (!std::isfinite(v) || v < 0.0f) {
+            return 0u;
+        }
+        return 1u + static_cast<std::uint32_t>(std::lround(std::min(v, most) / most * 254.0f));
+    };
+    // A clear class that the record says passes nothing (a review row that made it glass but gave no transmission) passes
+    // all: the class is what makes it clear.
+    const float passes = number(kRtmtTransmissionAt);
+    look.optics = byte(clear && !(passes > 0.0f) ? 1.0f : passes) | own_or(kRtmtBodyAt, 1.0f) << 8u | own_or(kRtmtShineAt, kRtShineMost) << 16u;
+    const float tint[3] = {number(kRtmtEnvTintAt), number(kRtmtEnvTintAt + 4u), number(kRtmtEnvTintAt + 8u)};
+    const float tint_top = std::max({tint[0], tint[1], tint[2]});
+    look.env_tint = tint_top > 0.0f ? byte(tint[0] / tint_top) | byte(tint[1] / tint_top) << 8u | byte(tint[2] / tint_top) << 16u |
+                                          kRtEnvTintKnown
+                                    : 0u;
     look.known = true;
     look.drawn_shadow = (flags & kRtmtDrawnShadow) != 0u;
     look.twin = (record[kRtmtFlags2At] & kRtmtTwin2) != 0u;

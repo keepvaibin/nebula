@@ -7,7 +7,7 @@
 //                 it from the next one (its indirect light), and the last reads the cache itself, so the cache holds
 //                 many bounces over time. Pass constants: g_pass.w the shading frame's first byte in t4.
 //   sharc_resolve each cell's mean held to g_sharc.w samples (a new sample weighs 1 / min(samples, 32)), and a cell no
-//                 sample reached for kSharcStaleSeconds let go. One thread a slot.
+//                 sample reached for kSharcStaleSeconds of a moving view let go (g_sharc.y bit 2). One thread a slot.
 // Bindings: the cache in write use (u10 the keys, u11 the cells); sharc_update reads the scene as the bounce passes do.
 #define NEBULA_RT_SHARC 1
 #define NEBULA_RT_SHARC_WRITE 1
@@ -37,7 +37,9 @@ void sharc_resolve(uint3 id : SV_DispatchThreadID) {
     }
     uint4 cell = g_sharc_data_rw.Load4(id.x * 16u);
     uint samples = cell.w & kSharcSampleBits;
-    const uint age = min((cell.w >> 16u) + 1u, 0xFFFFu);
+    // g_sharc.y bit 2: the cells age this frame (the view moved, or the histories start again); while the eye holds
+    // still (a paused game, a calibration picture held, a still camera) a cell no ray met keeps its light.
+    const uint age = min((cell.w >> 16u) + ((g_sharc.y & 4u) != 0u ? 1u : 0u), 0xFFFFu);
     const uint stale = max(uint(kSharcStaleSeconds * 60.0f * rt_history_scale() + 0.5f), 1u);
     if (age > stale || samples == 0u) {
         g_sharc_hash_rw.Store2(id.x * 8u, uint2(0u, 0u));

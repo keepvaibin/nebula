@@ -197,6 +197,19 @@ struct SkinConstants {
     float root[3][4];      // the root's space from the eye's: here the world's, so the posed vertices are the world's
 };
 
+// The eye stands where it stood the frame before: its move from there none, to a part in ten thousand (the path
+// tracer's means go on; the radiance cache's cells do not age).
+bool rt_view_held(const RtFrameInput& in) noexcept {
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            if (!(std::fabs(in.eye_from_before[r][c] - (r == c ? 1.0f : 0.0f)) <= 1e-4f)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 const RtResInfo& rt_res_info(RtRes res) noexcept { return kInfo[static_cast<std::size_t>(res)]; }
@@ -643,7 +656,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const std::span<const rt::PlacedInstance> placed = scene_.placed();
     report.instances = static_cast<std::uint32_t>(placed.size());
     const bool rows = in.mesh[rt::kPassMeshArenas].at != 0u && in.mesh[rt::kPassMeshArenas].bytes != 0u;
-    const RtUpload frame_constants = in.allocate(512u, 256u);
+    const RtUpload frame_constants = in.allocate(kRtFrameConstantBytes, 256u);
     if (frame_constants.cpu == nullptr) {
         tell("the frame's upload memory is full");
         finish();
@@ -888,12 +901,15 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             fc.sharc_anchor[3] = kSharcNearCell;
         }
         fc.sharc[0] = sharc_key_;
-        fc.sharc[1] = shading_frame ? 3u : 0u;
+        // Bit 2: the cells age this frame. They age only while the view moves (or after a cut): a cell no ray met
+        // while the eye stood still is one out of sight of a scene that did not change for it, not a stale one, so a
+        // paused game, a held calibration picture or a still camera keeps every cell (rt_sharc.hlsl sharc_resolve).
+        fc.sharc[1] = (shading_frame ? 3u : 0u) | (rt_view_held(in) && history ? 0u : 4u);
         fc.sharc[2] = kRtSharcStride;
         fc.sharc[3] = kRtSharcMostSamples;
     }
     std::memcpy(frame_constants.cpu, &fc, sizeof(fc));
-    common.constants = {frame_constants.gpu, 512u};
+    common.constants = {frame_constants.gpu, kRtFrameConstantBytes};
     common.reads[rt::kPassReads - 1u] = image(RtRes::BlueNoise);  // t20, every pass that samples
 
     if (!noise_filled_) {
@@ -907,12 +923,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool indirect_history = history && indirect_before_;
     // The path tracer's means go on where the frame before ran it from the same view (the eye's move from the frame
     // before none, to a part in ten thousand): else they start again.
-    bool view_held = true;
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            view_held = view_held && std::fabs(in.eye_from_before[r][c] - (r == c ? 1.0f : 0.0f)) <= 1e-4f;
-        }
-    }
+    const bool view_held = rt_view_held(in);
     const bool paths_history = history && paths_before_ && view_held;
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
@@ -1095,7 +1106,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // size read the eye's terms for a half-size pixel (each twice a pixel's step, the viewport's corner halved).
     auto half_constants = common.constants;
     if (plan.indirect) {
-        const RtUpload half = in.allocate(512u, 256u);
+        const RtUpload half = in.allocate(kRtFrameConstantBytes, 256u);
         if (half.cpu != nullptr) {
             RtFrameConstants half_fc = fc;
             half_fc.ray[0] *= 2.0f;
@@ -1108,20 +1119,20 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             half_fc.viewport[3] = static_cast<float>(ceil_div(in.height, 2u));
             half_fc.kept[2] = indirect_history ? 1u : 0u;
             std::memcpy(half.cpu, &half_fc, sizeof(half_fc));
-            half_constants = {half.gpu, 512u};
+            half_constants = {half.gpu, kRtFrameConstantBytes};
         }
     }
     // The lamps' passes read their histories (the reservoirs, the average, the moments) only where the frame before ran
     // them too: else their own constants say there is none.
     auto lamp_constants = common.constants;
     if (plan.lamps && history && !lamps_before_) {
-        const RtUpload fresh = in.allocate(512u, 256u);
+        const RtUpload fresh = in.allocate(kRtFrameConstantBytes, 256u);
         if (fresh.cpu != nullptr) {
             RtFrameConstants lamp_fc = fc;
             lamp_fc.kept[1] = 0u;
             lamp_fc.kept[2] = 0u;
             std::memcpy(fresh.cpu, &lamp_fc, sizeof(lamp_fc));
-            lamp_constants = {fresh.gpu, 512u};
+            lamp_constants = {fresh.gpu, kRtFrameConstantBytes};
         }
     }
     bool reference_whole = true;  // every sample of the reference went into its mean
@@ -1155,7 +1166,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         RtFrameConstants sample_fc = fc;
         for (std::uint32_t sample = 0; sample < kRtReferenceSamples; ++sample) {
-            const RtUpload sample_constants = in.allocate(512u, 256u);
+            const RtUpload sample_constants = in.allocate(kRtFrameConstantBytes, 256u);
             if (sample_constants.cpu == nullptr) {
                 reference_whole = false;
                 break;
@@ -1164,7 +1175,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             std::memcpy(sample_constants.cpu, &sample_fc, sizeof(sample_fc));
             written[static_cast<std::size_t>(RtRes::SunRaw)] = 0u;
             const std::uint32_t recorded = report.recorded;
-            run(kNodeSun, 0u, {sample_constants.gpu, 512u});
+            run(kNodeSun, 0u, {sample_constants.gpu, kRtFrameConstantBytes});
             run(sample == 0u ? kNodeAccumulateFirst : (sample & 1u) != 0u ? kNodeAccumulate : kNodeAccumulateBack, sample,
                 common.constants);
             if (report.recorded != recorded + 2u) {

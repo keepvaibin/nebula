@@ -532,6 +532,25 @@ void fill_gains(std::byte* cpu, const void* file, const NebulaModelView& view) n
     }
 }
 
+// A name of the file's NAME section, lower case as the game hashes it (ModelData.cpp hashName); empty where the offset
+// is outside the section or the name runs past its end.
+std::string lower_name_at(const void* file, const NebulaModelView& view, std::uint32_t name_at) {
+    if (name_at < view.names_at || name_at - view.names_at >= view.names_size) {
+        return {};
+    }
+    const char* from = at<char>(file, name_at);
+    const std::size_t most = view.names_size - (name_at - view.names_at);
+    const std::size_t length = static_cast<std::size_t>(std::find(from, from + most, '\0') - from);
+    if (length == most) {
+        return {};
+    }
+    std::string out(from, length);
+    for (char& c : out) {
+        c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return out;
+}
+
 // What a model's file says, with no device involved.
 void read_model(const void* file, const NebulaModelView& view, GpuModel& model, std::vector<GpuMesh>& meshes) {
     const auto& header = *static_cast<const NebulaModelHeader*>(file);
@@ -558,6 +577,13 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
     model.tables.has_weighted = std::any_of(model.draw_matrices.begin(), model.draw_matrices.end(),
                                             [](const NebulaModelDrawMatrix& matrix) { return matrix.weighted != 0u; });
     model.mesh_count = view.mesh_count;
+    model.material_names.resize(view.material_count);
+    model.material_hashes.resize(view.material_count);
+    for (std::uint32_t m = 0; m < view.material_count; ++m) {
+        const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, m);
+        model.material_hashes[m] = matl.name_hash;
+        model.material_names[m] = lower_name_at(file, view, matl.name_at);
+    }
 
     std::vector<RtLook> looks;
     rt_looks_of(file, view, looks);
@@ -582,6 +608,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         if (mesh.material < looks.size()) {
             gpu_mesh.look = looks[mesh.material];
         }
+        gpu_mesh.material = mesh.material < view.material_count ? mesh.material : NEBULA_MODEL_NONE;
     }
 }
 

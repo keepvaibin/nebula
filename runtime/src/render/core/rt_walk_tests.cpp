@@ -777,8 +777,39 @@ bool the_record_round_trips() {
                  "the painted reflection's map and coordinate, the colour map's coordinate");
     ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == 300.0f && look.glow_source == 0x45u,
                  "the glow and its source");
+    // The optics (transmission 16, body 104, shine 108) and the painted reflection's colour (env_tint 88).
+    ok &= expect(look.optics == (255u | 1u << 8u | 1u << 16u) && look.env_tint == 0u,
+                 "glass with a transmission of 0 passes all; a body and shine of 0 are given (1), no tint");
+    put(kRtmtTransmissionAt, 0.6f);
+    put(kRtmtBodyAt, 0.5f);
+    put(kRtmtShineAt, 2.0f);
+    put(kRtmtEnvTintAt, 0.5f), put(kRtmtEnvTintAt + 4u, 1.0f), put(kRtmtEnvTintAt + 8u, 0.25f);
+    rt_look_of_record(r, look);
+    ok &= expect(look.optics == (153u | 128u << 8u | 33u << 16u), "transmission x 255, 1 + body x 254, 1 + shine / 16 x 254");
+    ok &= expect(look.env_tint == (128u | 255u << 8u | 64u << 16u | kRtEnvTintKnown), "the reflection's tint a byte a channel, known");
+    put(kRtmtBodyAt, 3.0f);
+    put(kRtmtShineAt, 100.0f);
+    put(kRtmtEnvTintAt, 2.0f), put(kRtmtEnvTintAt + 4u, 4.0f), put(kRtmtEnvTintAt + 8u, 0.0f);
+    rt_look_of_record(r, look);
+    ok &= expect((look.optics >> 8u & 255u) == 255u && (look.optics >> 16u & 255u) == 255u, "body and shine past their most: held to it");
+    ok &= expect(look.env_tint == (128u | 255u << 8u | kRtEnvTintKnown), "a tint over 1: by its largest channel");
+    put(kRtmtTransmissionAt, 0.0f);
+    put(kRtmtBodyAt, -1.0f);
+    put(kRtmtShineAt, std::numeric_limits<float>::quiet_NaN());
+    put(kRtmtEnvTintAt, std::numeric_limits<float>::infinity()), put(kRtmtEnvTintAt + 4u, 0.0f), put(kRtmtEnvTintAt + 8u, -1.0f);
+    rt_look_of_record(r, look);
+    ok &= expect(look.optics == 255u && look.env_tint == 0u, "below 0 and not finite: the class's own; glass that passes nothing passes all");
+    put(kRtmtTransmissionAt, 0.5f);
+    put(kRtmtBodyAt, 0.0f);
+    r[0] = 0u;  // a dielectric
+    rt_look_of_record(r, look);
+    ok &= expect(look.optics == (128u | 1u << 8u), "a body of 0 is its own (1), apart from none (0); half passes");
+    put(kRtmtTransmissionAt, 0.0f);
+    rt_look_of_record(r, look);
+    ok &= expect((look.optics & 255u) == 0u, "an opaque class that passes nothing keeps 0");
     r[0] = kRtmtWater;
     rt_look_of_record(r, look);
+    ok &= expect((look.optics & 255u) == 255u, "water that the record says passes nothing passes all");
     ok &= expect((look.index >> 20u & 255u) == 77u && (look.index >> 12u & 255u) == 50u, "water: its waves' scale beside its index");
     r[0] = kRtmtPainted;
     r[kRtmtFlags2At] = 0u;
@@ -791,6 +822,106 @@ bool the_record_round_trips() {
     r[kRtmtEnvCoordAt] = 0u;
     rt_look_of_record(r, look);
     ok &= expect(look.environment == 0xFFu && look.env_coord == 0u, "a painted reflection with no coordinate is none");
+    return ok;
+}
+
+// A material's draw name (ModelData.cpp setResourceName: FNV-1a over the file's stem, "/" and the material's name, lower
+// case) carried on from its model's resource hash and undone back to it, for any resource hash.
+bool the_material_names_undo() {
+    bool ok = true;
+    const std::uint32_t resource = rt_name_hash_on(rt_name_hash_on(2166136261u, "Mario"), "/");
+    const std::uint32_t face = rt_name_hash_on(resource, "Face0");
+    ok &= expect(face == rt_stage_hash("mario/face0"), "carried on as one name over the file's stem, a slash and the material's");
+    ok &= expect(rt_name_hash_before(face, "face0") == resource, "undone to the model's resource hash");
+    ok &= expect(rt_name_hash_before(face, "hand0") != resource, "another name undoes to another hash");
+    for (std::uint32_t seed = 1u; seed < 4000000000u; seed += 397000001u) {
+        ok &= expect(rt_name_hash_before(rt_name_hash_on(seed, "BodyMat_v1"), "bodymat_v1") == seed, "undone from any hash");
+    }
+    return ok;
+}
+
+// Past the emitter list's room the lamps that light the view most are kept, in their own order, never the first drawn:
+// a near bright lamp drawn last stays, a far dim one drawn first goes; ties at the bar fill the room exactly.
+bool the_strongest_lamps_are_kept() {
+    bool ok = true;
+    const float eye[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    const auto lamp = [](float x, float candela, std::uint64_t id) {
+        RtLamp l;
+        l.position[0] = x;
+        l.colour[0] = l.colour[1] = l.colour[2] = 1.0f;
+        l.candela = candela;
+        l.radius = 10.0f;
+        l.id = id;
+        return l;
+    };
+    std::vector<RtLamp> lamps;
+    for (std::uint64_t n = 0; n < 600u; ++n) {
+        lamps.push_back(lamp(5000.0f + float(n), 10.0f, n));  // far and dim, drawn first
+    }
+    lamps.push_back(lamp(50.0f, 1000.0f, 9999u));  // near and bright, drawn last
+    const auto score = [&](const RtLamp& l) { return rt_lamp_score(l, eye); };
+    ok &= expect(score(lamps.back()) > score(lamps.front()), "the near bright lamp lights the view more");
+    rt_keep_strongest(lamps, kRtMostEmitters, score);
+    ok &= expect(lamps.size() == kRtMostEmitters, "the list's room, exactly");
+    ok &= expect(lamps.back().id == 9999u, "the near bright lamp drawn last is kept, last in its own order");
+    ok &= expect(std::is_sorted(lamps.begin(), lamps.end() - 1, [](const RtLamp& a, const RtLamp& b) { return a.id < b.id; }),
+                 "the kept far lamps in their own order");
+    ok &= expect(lamps[kRtMostEmitters - 2u].id < 600u && lamps.front().id == 0u, "of the far ones the nearest kept");
+    std::vector<RtLamp> few{lamp(1.0f, 1.0f, 1u), lamp(2.0f, 1.0f, 2u)};
+    rt_keep_strongest(few, 8u, score);
+    ok &= expect(few.size() == 2u, "under the room every lamp stays");
+    std::vector<RtLamp> ties(10u, lamp(100.0f, 5.0f, 7u));
+    rt_keep_strongest(ties, 4u, score);
+    ok &= expect(ties.size() == 4u, "ties at the bar fill the room, no more");
+    RtLamp broken = lamp(0.0f, 1.0f, 3u);
+    broken.position[1] = std::numeric_limits<float>::quiet_NaN();
+    ok &= expect(score(broken) == 0.0f, "a lamp that is not a number scores nothing");
+    return ok;
+}
+
+// The radiance cache's cells age only while the view moves (frame constants g_sharc.y bit 2, rt_sharc.hlsl
+// sharc_resolve): a paused game, a held calibration picture or a still camera keeps every cell a second on; a moving
+// view, a cut or the first frame ages them.
+bool the_cache_ages_only_while_the_view_moves() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto frame = [&](bool held, bool cut) -> std::uint32_t {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        const RtAllocate inner = in.allocate;
+        RtFrameConstants* constants = nullptr;
+        in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+            const RtUpload up = inner(bytes, alignment);
+            if (constants == nullptr && bytes == kRtFrameConstantBytes) {
+                constants = static_cast<RtFrameConstants*>(up.cpu);  // the frame's own, the walk's first of that size
+            }
+            return up;
+        };
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                in.eye_from_before[r][c] = (r == c ? 1.0f : 0.0f) + (!held && r == 0 && c == 3 ? 5.0f : 0.0f);
+            }
+        }
+        in.cut = cut;
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.factor && constants != nullptr, "a frame with its constants");
+        return constants != nullptr ? constants->sharc[1] : 0u;
+    };
+    const std::uint32_t first = frame(true, false);
+    ok &= expect((first & 1u) != 0u, "the cache is there");
+    ok &= expect((first & 4u) != 0u, "the first frame (no history) ages the cells");
+    ok &= expect((frame(true, false) & 4u) == 0u, "a held view does not age them");
+    ok &= expect((frame(true, false) & 4u) == 0u, "nor the next held frame (a paused game)");
+    ok &= expect((frame(false, false) & 4u) != 0u, "a moving view ages them");
+    ok &= expect((frame(true, true) & 4u) != 0u, "a cut ages them, the view held or not");
+    ok &= expect((frame(true, false) & 4u) == 0u, "held again: they keep");
+    walk.stop();
     return ok;
 }
 
@@ -1120,6 +1251,9 @@ int main() {
     ok &= the_paths_trace_once_a_frame();
     ok &= the_guides_are_made_when_asked();
     ok &= the_record_round_trips();
+    ok &= the_material_names_undo();
+    ok &= the_cache_ages_only_while_the_view_moves();
+    ok &= the_strongest_lamps_are_kept();
     ok &= the_lamps_plan_their_passes();
     ok &= the_indirect_light_plans_its_passes();
     ok &= the_air_plans_its_passes();

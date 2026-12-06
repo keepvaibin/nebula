@@ -269,7 +269,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint item = named.x;
     const bool second = rt_second_layer();
     if (second) {
-        g_layer_item[id.xy] = float2(float(item & 1023u), float(item >> 10u));
+        g_layer_item[id.xy] = rt_finite(float2(float(item & 1023u), float(item >> 10u)));
     }
     if (second && item == 0u) {
         g_guide[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no blended surface here: its filters leave the pixel
@@ -349,16 +349,16 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float2 was = float2((before.x / away_before - g_ray_before.y) / g_ray_before.x, (before.y / away_before - g_ray_before.w) / g_ray_before.z);
             move = was - centre;
         }
-        g_motion[id.xy] = float4(move, away_before, dot(lifted - at, normal));  // xy, z: both layers
+        g_motion[id.xy] = rt_finite(float4(move, away_before, dot(lifted - at, normal)));  // xy, z: both layers
     }
-    g_guide[id.xy] = float4(away, float(words4.x & 1023u), float(words4.x >> 10u), rt_pack_normal(smooth_));
+    g_guide[id.xy] = rt_finite(float4(away, float(words4.x & 1023u), float(words4.x >> 10u), rt_pack_normal(smooth_)));
     // Water shades by its rippled normal; the guide keeps the smooth one for the filters. `shaded` and the
     // resolved `triangle_`: with no triangle found its slot is kMeshNone and the ripple stays out.
     float wave_variance = 0.0f;  // the slope variance the waves' filter took away
     const float3 shading = (third.w & 255u) == kClassWater
                                ? water_ripple(shaded, mesh, third.z, triangle_, at, smooth_, sea_calm(g_items.Load(at_item + 60u)), wave_variance)
                                : smooth_;
-    g_normals[id.xy] = float4(rt_oct(shading), rt_oct(normal));
+    g_normals[id.xy] = rt_finite(float4(rt_oct(shading), rt_oct(normal)));
     // The material: the hit record's numbers as the item table carries them.
     const uint look = third.w;
     const uint class_ = look & 255u, hit_flags = look >> 8u & 255u;
@@ -370,7 +370,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // written as sqrt(alpha) as every pass squares it; 0 where nothing was lost (a mirror, as before).
     const float rough_byte = class_ == kClassWater ? saturate(sqrt(sqrt(saturate(wave_variance)))) * 255.0f
                                                    : float(look >> 16u & 255u);
-    g_material[id.xy] = float4(rough_byte, float(look >> 24u), float((class_ & 15u) | flags), float(fourth.x >> 24u)) / 255.0f;
+    g_material[id.xy] = rt_finite(float4(rough_byte, float(look >> 24u), float((class_ & 15u) | flags), float(fourth.x >> 24u)) / 255.0f);
     // Its colour: the record's under its first map at the pixel (the map's level by the pixel's footprint on it), by
     // the vertex's colour where the material takes it.
     float4 base = float4(float(fourth.x & 255u), float(fourth.x >> 8u & 255u), float(fourth.x >> 16u & 255u), 255.0f) / 255.0f;
@@ -436,18 +436,18 @@ void main(uint3 id : SV_DispatchThreadID) {
                          dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate - float2(0.0f, texel.y), level).rgb, luma);
         const float3 relief = smooth_ - kFoamRelief * 0.5f * (hu * along_u + hv * along_v);
         const float3 bumped = dot(relief, relief) > 1e-12f ? normalize(relief) : smooth_;
-        g_normals[id.xy] = float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal));
+        g_normals[id.xy] = rt_finite(float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal)));
         // Its foam where the fall shows white: the colour its program gives (the raster's) by its least channel, as
         // white water is white in every channel and the clear streaks' cyan is not; the map's luminance where no
         // program draws it. By the map's luminance alone Beach Bowl's fall read foam nowhere: a smooth cyan sheet.
         const float white = (program & kRtProgramFlag) != 0u && shaded.z < kMeshNone ? min(base.r, min(base.g, base.b))
                                                                                       : dot(sample_.rgb, luma);
         const float foam = smoothstep(kFoamClear, kFoamWhite, white);
-        g_material[id.xy] = float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
-                                   float(fourth.x >> 24u)) / 255.0f;
+        g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
+                                             float(fourth.x >> 24u)) / 255.0f);
     }
     rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked
     // a: 1 where the colour is the mesh's own (its maps and vertices read at the pixel), 0 where only the record's is
     // known (no triangle, or a skinned draw: rt_apply.hlsl).
-    g_base[id.xy] = float4(saturate(base.rgb), shaded.z < kMeshNone ? 1.0f : 0.0f);
+    g_base[id.xy] = rt_finite(float4(saturate(base.rgb), shaded.z < kMeshNone ? 1.0f : 0.0f));
 }

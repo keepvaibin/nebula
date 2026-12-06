@@ -152,7 +152,7 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light) {
     if (!rt_sharc_take(rt_sharc_key(eye_at, eye_n), slot)) {
         return;
     }
-    const uint3 fixed_ = uint3(min(max(light, 0.0f), kSharcLightMost) * kSharcScale + 0.5f);
+    const uint3 fixed_ = uint3(rt_radiance(light, kSharcLightMost) * kSharcScale + 0.5f);  // a NaN's uint is any value
     const uint at = slot * 16u;
     g_sharc_data_rw.InterlockedAdd(at, fixed_.x);
     g_sharc_data_rw.InterlockedAdd(at + 4u, fixed_.y);

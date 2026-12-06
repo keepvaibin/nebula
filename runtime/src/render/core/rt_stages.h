@@ -81,6 +81,13 @@ private:
 // The effect's row from the pak's table (set_rt_effect_table), or null: an effect that gives no light.
 [[nodiscard]] const RtEffect* rt_effect_row(std::uint32_t hash) noexcept;
 
+// A material's name as the game names its draws (ModelData.cpp setResourceName): FNV-1a over its letters in lower case,
+// carried on from `hash` (its model's resource hash: the file's stem and "/").
+[[nodiscard]] std::uint32_t rt_name_hash_on(std::uint32_t hash, std::string_view name) noexcept;
+// The hash rt_name_hash_on carried on from, given its answer and the name: FNV-1a undone (its prime is odd, so it has an
+// inverse modulo 2^32).
+[[nodiscard]] std::uint32_t rt_name_hash_before(std::uint32_t hash, std::string_view name) noexcept;
+
 // A stage's name as the rows are found by: FNV-1a over its letters in lower case, 32 bits; 0 for no name.
 [[nodiscard]] std::uint32_t rt_stage_hash(std::string_view name) noexcept;
 
