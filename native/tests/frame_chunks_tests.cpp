@@ -36,14 +36,37 @@ namespace {
 
     NebulaFrameList* sLast;
 
+    // The host's heap, counting the bytes it holds for the game (P-343: what the frame's lists keep): each block's length
+    // in a header before it.
+    std::atomic< long long > sHeldBytes{0};
+    constexpr size_t cHeader = 16;
+
     void* heapAlloc(void*, size_t size) {
-        return malloc(size);
+        auto* const pBlock = static_cast< unsigned char* >(malloc(size + cHeader));
+        memcpy(pBlock, &size, sizeof(size));
+        sHeldBytes += static_cast< long long >(size);
+        return pBlock + cHeader;
     }
     void* heapRealloc(void*, void* p, size_t size) {
-        return realloc(p, size);
+        if (p == nullptr) {
+            return heapAlloc(nullptr, size);
+        }
+        auto* pBlock = static_cast< unsigned char* >(p) - cHeader;
+        size_t old = 0;
+        memcpy(&old, pBlock, sizeof(old));
+        pBlock = static_cast< unsigned char* >(realloc(pBlock, size + cHeader));
+        memcpy(pBlock, &size, sizeof(size));
+        sHeldBytes += static_cast< long long >(size) - static_cast< long long >(old);
+        return pBlock + cHeader;
     }
     void heapFree(void*, void* p) {
-        free(p);
+        if (p != nullptr) {
+            auto* const pBlock = static_cast< unsigned char* >(p) - cHeader;
+            size_t old = 0;
+            memcpy(&old, pBlock, sizeof(old));
+            sHeldBytes -= static_cast< long long >(old);
+            free(pBlock);
+        }
     }
     void log(void*, const char*) {
     }
@@ -761,6 +784,53 @@ int main() {
         nebula_frame_list_release(pThreaded);
     }
     expect(sPasses.load() == 3 && sThreadRanges.load() == 9, "each round's four groups: three on threads of their own");
+
+    // P-343: what the lists hold goes back to the host once nothing needs it. Steadily, the renderer holds two lists; held
+    // up, it holds eleven (eight queued, two walked, one written), one with a block of 3 MiB; let go again, after six
+    // seconds of steady frames the lists hold what they held before, give or take one first page.
+    sHost.parallel_for = nullptr;
+    NebulaFrameList* held[16] = {};
+    u32 heldCount = 0;
+    const auto steady = [&held, &heldCount](u32 frames) {
+        for (u32 f = 0; f < frames; f++) {
+            recordFrame(true);
+            if (heldCount == 2) {
+                nebula_frame_list_release(held[0]);
+                held[0] = held[1];
+                heldCount = 1;
+            }
+            held[heldCount++] = sLast;
+        }
+    };
+    steady(400);
+    const long long before = sHeldBytes.load();
+    for (u32 f = 0; f < 9; f++) {
+        recordFrame(true);
+        held[heldCount++] = sLast;
+    }
+    Frame::begin();
+    Frame::setPaths(RenderPath::groupBit(RenderPath::Group_FrameChunks));
+    memset(Frame::arena(3u << 20, 16), 0x5A, 3u << 20);
+    Frame::end();
+    held[heldCount++] = sLast;
+    const long long stalled = sHeldBytes.load();
+    while (heldCount > 2) {
+        nebula_frame_list_release(held[0]);
+        for (u32 i = 1; i < heldCount; i++) {
+            held[i - 1] = held[i];
+        }
+        heldCount--;
+    }
+    steady(360);
+    const long long after = sHeldBytes.load();
+    char said[160];
+    snprintf(said, sizeof(said), "the lists' memory back after a stall: %lld bytes before, %lld held up, %lld after", before,
+             stalled, after);
+    expect(stalled > before + (3 << 20) && after <= before + (64 << 10), said);
+    printf("%s\n", said);
+    while (heldCount > 0) {
+        nebula_frame_list_release(held[--heldCount]);
+    }
 
     if (sFailures == 0) {
         printf("frame chunks tests: all pass\n");
