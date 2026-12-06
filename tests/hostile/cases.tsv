@@ -4,6 +4,8 @@ case	row	path	file	refusal
 m143-zip-ratio	M-143	import	Ratio.zip	THE ARCHIVE UNPACKS TO TOO MUCH DATA
 m143-zip-twice	M-143	import	Twice.zip	TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM
 m143-zip-case	M-143	import	Case.zip	TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM (where the disk folds case)
+m143-zip-escape	M-143	import	Escape.zip	imported; no name that leaves the folder, a device or a link is written
+m143-zip-cut	M-143	import	Cut.zip	CANNOT READ: big.arc (the archive's data ends inside it)
 m145-gltf-accessor	M-145	StageData/Hostile/Hostile.kcl.gltf	Hostile.kcl.gltf	Cook.Budget
 m146-brstm-blocks	M-146	AudioRes/Stream/Hostile.brstm	Hostile.brstm	Cook.Failed: blocks are 0 bytes
 m151-flac-long	M-151	Luma/hostile/sounds/Long.sound.json	Long.sound.json	Cook.Sound.TooLong
