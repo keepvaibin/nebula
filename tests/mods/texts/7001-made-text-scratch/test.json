@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "7001-made-text-scratch",
-  "about": "tx-scratch gives GameAssets::find a new 2 KB text each frame for 10,000 frames (N-1093): the game only reads it, so it goes to the frame's scratch and the process's memory does not grow with it (kept, it would grow 20 MB)",
+  "about": "tx-scratch gives GameAssets::find a new 2 KB text each frame for 30,000 frames (N-1093): the game only reads it, so it goes to the frame's scratch and the C heap's blocks in use do not grow with it (kept, they would grow 60 MB; 30,000 frames give six or more memory writes at any frame rate). The figure is the heap's allocated bytes, not the process's: the process's bytes also hold the frame pages and the frame lists, which come and go with the lists the renderer holds (on Intel D3D12 they grew 68 MB over this run with no text kept, until P-343's list trim). The bar, 16 MB, is above the heap's own swing from one write to the next (7.7 MB the most seen)",
   "proves": [
     "script.text.scratch"
   ],
@@ -12,27 +12,27 @@
     "name": "EggStarGalaxy",
     "scenario": 1
   },
-  "memory": 10,
+  "memory": 1,
   "steps": [
     {
-      "at": 10600,
+      "at": 30600,
       "end": true
     }
   ],
   "expect": [
     {
       "fact": "mod.tx-scratch.frames",
-      "at_least": 10000,
+      "at_least": 30000,
       "when": "last"
     },
     {
       "fact": "process.memory",
-      "field": "bytes",
+      "field": "heap_allocated",
       "frames": [
         600,
-        10600
+        30600
       ],
-      "rises_at_most": 8388608
+      "rises_at_most": 16777216
     }
   ]
 }
