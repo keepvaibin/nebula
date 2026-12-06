@@ -19,7 +19,7 @@ import tempfile
 
 TREE = pathlib.Path(__file__).resolve().parents[3]
 SOURCES = [TREE / "tools/test_driver/extension/harness.cpp", TREE / "tools/test_driver/extension/harness_selftest.cpp",
-           TREE / "tools/test_driver/extension/process_memory.cpp"]
+           TREE / "tools/test_driver/extension/process_memory.cpp", TREE / "tools/test_driver/extension/heap_callers.cpp"]
 # native/petari/include: the game's switch (Game/Render/RenderPath.hpp), whose group names a `paths` line takes.
 INCLUDES = [TREE / "native/include", TREE / "runtime/include", TREE / "tools/test_driver/extension", TREE / "native/petari/include"]
 
