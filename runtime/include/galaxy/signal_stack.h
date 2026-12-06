@@ -90,7 +90,7 @@ inline void enter() noexcept {
     detail::Owned& owned = detail::t_owned;
     owned.bounds = detail::read_bounds();
     stack_t now{};
-    if (sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0 && now.ss_size >= kBytes) return;  // one already
+    if (sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0) return;  // one already
     // Only a stack that is given back when the thread ends is taken.
     (void)pthread_once(&detail::g_stack_key_once, detail::make_stack_key);
     if (!detail::g_stack_key_made) return;
@@ -113,7 +113,7 @@ inline Bounds bounds() noexcept {
 // Whether the calling thread has an alternate stack of kBytes or more now.
 inline bool has_one() noexcept {
     stack_t now{};
-    return sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0 && now.ss_size >= kBytes;
+    return sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0;
 }
 
 #else
