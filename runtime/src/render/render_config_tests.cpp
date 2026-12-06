@@ -337,6 +337,31 @@ int main() {
                 "the file's settings apply over the live ones, and a setting it does not name keeps its value");
             passed &= expect(galaxy::render::save_render_config_to_file() && !galaxy::render::reload_render_config_if_changed(),
                 "the game's own save is not read back");
+            // The settings' thread looks at config.ini twice a second for as long as the game runs (P-343): a look keeps
+            // nothing, with a --settings folder and with none (a player's start: the data folder, a portable copy's
+            // looked for). MSVC 14.44 left a temporary of `return folder.empty() ? folder : folder / "config.ini";`
+            // undestroyed, 32 bytes a look, and two of portable_data_directory's, 64 more.
+            const auto heap_bytes = [] {
+                HEAP_SUMMARY summary{};
+                summary.cb = sizeof(summary);
+                return HeapSummary(GetProcessHeap(), 0, &summary) ? static_cast<long long>(summary.cbAllocated) : -1ll;
+            };
+            // With no --settings the data folder is %LOCALAPPDATA%\Nebula: the test's own folder for these looks.
+            wchar_t local_before[32768]{};
+            const DWORD had_local = GetEnvironmentVariableW(L"LOCALAPPDATA", local_before, 32768u);
+            SetEnvironmentVariableW(L"LOCALAPPDATA", root.c_str());
+            for (const bool named : {true, false}) {
+                const ScopedSettingsFolder folder(named ? galaxy::g_launch_args.settings : std::filesystem::path{});
+                for (int i = 0; i < 100; ++i) (void)galaxy::render::reload_render_config_if_changed();
+                const long long before = heap_bytes();
+                for (int i = 0; i < 10000; ++i) (void)galaxy::render::reload_render_config_if_changed();
+                const long long grew = heap_bytes() - before;
+                std::cerr << "config.ini looked at 10000 times (" << (named ? "--settings" : "the data folder") << "): the heap "
+                          << (grew >= 0 ? "+" : "") << grew << " bytes\n";
+                passed &= expect(before >= 0 && grew < 4096, named ? "a look at config.ini keeps nothing (--settings)"
+                                                                   : "a look at config.ini keeps nothing (the data folder)");
+            }
+            SetEnvironmentVariableW(L"LOCALAPPDATA", had_local != 0u ? local_before : nullptr);
         }
         std::filesystem::remove_all(root);
     }

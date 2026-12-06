@@ -342,7 +342,10 @@ static void clamp_feature_caps(RenderFeatureCaps& caps) {
 static std::filesystem::path config_path() {
     const std::filesystem::path& named = galaxy::launch_args().settings;
     const std::filesystem::path folder = named.empty() ? galaxy::nebula_data_directory() : named;
-    return folder.empty() ? folder : folder / "config.ini";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / "config.ini";
 }
 
 }  // namespace
@@ -875,7 +878,10 @@ std::filesystem::path render_config_path() {
 
 std::filesystem::path shader_cache_directory() {
     const std::filesystem::path data = galaxy::nebula_data_directory();
-    return data.empty() ? std::filesystem::path("generated") / "shadercache" : data / "shadercache" / "RMGE01";
+    if (data.empty()) {
+        return std::filesystem::path("generated") / "shadercache";
+    }
+    return data / "shadercache" / "RMGE01";
 }
 
 void set_movie_mod_folders(std::vector<std::filesystem::path> folders) {

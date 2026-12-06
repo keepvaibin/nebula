@@ -1082,7 +1082,10 @@ bool s_crashed_twice = false;
 // The mods whose code crashed the game at their last start (mods folder's .crashed_at_start, one id a line).
 fs::path crashed_at_start_file() {
     const fs::path folder = mods_folder();
-    return folder.empty() ? folder : folder / ".crashed_at_start";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / ".crashed_at_start";
 }
 
 std::set<std::string> read_crashed_at_start() {
@@ -1124,12 +1127,18 @@ bool code_off_after_crash() noexcept {
 
 std::filesystem::path safe_start_file() {
     const std::filesystem::path folder = mods_folder();
-    return folder.empty() ? folder : folder / ".safe_start";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / ".safe_start";
 }
 
 std::filesystem::path crash_file() {
     const std::filesystem::path folder = mods_folder();
-    return folder.empty() ? folder : folder / ".crash";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / ".crash";
 }
 
 SafeStart take_safe_start(bool asked) {
@@ -1194,7 +1203,10 @@ bool s_blocked_read = false;
 
 fs::path blocked_file() {
     const fs::path settings_file = mods_settings_file();
-    return settings_file.empty() ? settings_file : settings_file.parent_path() / "mods-blocked.txt";
+    if (settings_file.empty()) {
+        return settings_file;
+    }
+    return settings_file.parent_path() / "mods-blocked.txt";
 }
 
 // With s_blocked_mutex held.
@@ -2090,7 +2102,11 @@ Libraries libraries_of(const std::vector<ModInfo>& mods) {
     Libraries out;
     for (const ModInfo& mod : mods) {
         std::error_code error;
-        if (mod.package && runs(mod) && fs::is_regular_file(mod.path / "code" / fs::path(from_utf8(mod.luma->id + ".lumi")), error)) {
+        if (!mod.package || !runs(mod)) {
+            continue;
+        }
+        const fs::path interface_file = mod.path / "code" / fs::path(from_utf8(mod.luma->id + ".lumi"));
+        if (fs::is_regular_file(interface_file, error)) {
             out.all.insert(mod.luma->id);
         }
     }
@@ -2691,7 +2707,10 @@ bool mods_differ_from_session(std::span<const ModInfo> mods) {
 namespace {
 fs::path code_layers_file() {
     const fs::path folder = mods_folder();
-    return folder.empty() ? fs::path() : folder / ".cooked" / "code-layers";
+    if (folder.empty()) {
+        return fs::path();
+    }
+    return folder / ".cooked" / "code-layers";
 }
 }  // namespace
 

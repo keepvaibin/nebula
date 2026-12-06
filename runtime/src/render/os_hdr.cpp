@@ -232,7 +232,10 @@ std::wstring device_of(HMONITOR monitor) {
 
 std::filesystem::path handover_path() {
     const std::filesystem::path data = nebula_data_directory();
-    return data.empty() ? std::filesystem::path() : data / "hdr-handover.txt";
+    if (data.empty()) {
+        return std::filesystem::path();
+    }
+    return data / "hdr-handover.txt";
 }
 
 plan::List read_list_file(const std::filesystem::path& file) {
@@ -434,7 +437,10 @@ bool refused() noexcept {
 
 std::filesystem::path list_path() {
     const std::filesystem::path data = nebula_data_directory();
-    return data.empty() ? std::filesystem::path() : data / "hdr-restore.txt";
+    if (data.empty()) {
+        return std::filesystem::path();
+    }
+    return data / "hdr-restore.txt";
 }
 
 void adopt() {

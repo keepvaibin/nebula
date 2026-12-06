@@ -363,10 +363,16 @@ std::filesystem::path last_log() {
 #if defined(_WIN32)
     const std::filesystem::path folder =
         !launch_args().settings.empty() ? launch_args().settings : nebula_data_directory();
-    return folder.empty() ? std::filesystem::path{} : folder / "logs" / "latest.log";
+    if (folder.empty()) {
+        return std::filesystem::path{};
+    }
+    return folder / "logs" / "latest.log";
 #else
     const std::filesystem::path data = nebula_data_directory();
-    return data.empty() ? std::filesystem::path{} : data / "logs" / "game.log";
+    if (data.empty()) {
+        return std::filesystem::path{};
+    }
+    return data / "logs" / "game.log";
 #endif
 }
 

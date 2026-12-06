@@ -40,7 +40,10 @@ State& state() {
 std::filesystem::path file_path_locked(const State& s) {
     if (!s.path.empty()) return s.path;
     const std::filesystem::path folder = runtime_settings_folder();
-    return folder.empty() ? folder : folder / "stats.ini";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / "stats.ini";
 }
 
 // `text`'s counters into `s` (merge): each the larger; how many changed.

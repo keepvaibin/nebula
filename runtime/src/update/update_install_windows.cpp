@@ -24,7 +24,9 @@ std::filesystem::path install_root() {
     if (_wcsicmp(versions.filename().c_str(), L"versions") != 0) return {};
     const std::filesystem::path root = versions.parent_path();
     std::error_code error;
-    if (!std::filesystem::is_regular_file(root / L"Nebula-Setup.exe", error) || !std::filesystem::is_regular_file(root / L"current.json", error)) {
+    const std::filesystem::path setup = root / L"Nebula-Setup.exe";
+    const std::filesystem::path current = root / L"current.json";
+    if (!std::filesystem::is_regular_file(setup, error) || !std::filesystem::is_regular_file(current, error)) {
         return {};
     }
     return root;

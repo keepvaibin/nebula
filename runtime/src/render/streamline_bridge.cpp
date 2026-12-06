@@ -31,7 +31,10 @@ namespace streamline {
 
 std::wstring default_directory() {
     const std::filesystem::path data = galaxy::nebula_data_directory();
-    return data.empty() ? std::wstring{} : (data / L"vendor" / L"streamline-2.14.1").wstring();
+    if (data.empty()) {
+        return std::wstring{};
+    }
+    return (data / L"vendor" / L"streamline-2.14.1").wstring();
 }
 
 }  // namespace streamline

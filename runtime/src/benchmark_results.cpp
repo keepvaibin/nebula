@@ -20,7 +20,10 @@ namespace galaxy::bench {
 
 std::filesystem::path results_folder() {
     const std::filesystem::path diagnostics = nebula_diagnostics_directory();
-    return diagnostics.empty() ? std::filesystem::path() : diagnostics / "benchmarks";
+    if (diagnostics.empty()) {
+        return std::filesystem::path();
+    }
+    return diagnostics / "benchmarks";
 }
 
 std::filesystem::path new_result_file(const std::filesystem::path& folder) {

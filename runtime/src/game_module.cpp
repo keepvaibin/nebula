@@ -33,7 +33,10 @@ std::filesystem::path module_in_app(const std::filesystem::path& frameworks, con
         // No mod support: only the plain module is in the app. The name of the rows module beside it stands for both.
         if (std::filesystem::exists(frameworks / "libsmg_game_plain.dylib", error)) return frameworks / "libsmg_game.dylib";
     }
-    return program_folder.empty() ? std::filesystem::path{} : program_folder / "libsmg_game.dylib";
+    if (program_folder.empty()) {
+        return std::filesystem::path{};
+    }
+    return program_folder / "libsmg_game.dylib";
 }
 
 std::string load_failure(const std::filesystem::path& module, std::string_view system_text) {
