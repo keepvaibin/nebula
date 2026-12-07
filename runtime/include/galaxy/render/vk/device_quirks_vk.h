@@ -66,11 +66,14 @@ struct DeviceQuirks {
     // on the thread that made the cache; Metal keeps what it compiled itself).
     bool no_cache_file = false;
     // The device is not asked for VK_KHR_present_id and VK_KHR_present_wait (frames are bounded by their fences): NVIDIA's own
-    // driver outside Windows before 620.85.02. Users report programs frozen inside vkQueuePresentKHR on its Linux versions 570
-    // to 590 (NVIDIA's developer forum, threads on the 570.123 to 590.48 drivers; NVIDIA named no cause), and a spin of one
-    // core inside vkWaitForPresentKHR on Wayland in 595.58 and 595.71. 620.85.02 is the first run both ways (P-344: an RTX
-    // 4070 Laptop GPU on KDE Plasma 6.8, X11 and Wayland, VSync's present wait in use, resized, minimised and refocused, ten
-    // minutes each: no freeze, no spin, the processor time of the quirk's runs); the versions between are not known.
+    // driver outside Windows, every version. Users reported programs frozen inside vkQueuePresentKHR on its Linux versions 570
+    // to 590 (NVIDIA's developer forum; NVIDIA named no cause) and a spin of one core inside vkWaitForPresentKHR on Wayland in
+    // 595. 620.85.02 was run both ways (P-344: an RTX 4070 Laptop GPU, KDE Plasma 6.8.4, VSync on, 200 s and 600 s with the
+    // window resized, minimised and refocused): no freeze and no spin. But under X11 (Xwayland) its present wait returns a
+    // fixed 3.3 ms (sd 0.3) after each present, whatever the refresh (Intel's, on the same panel, 1.3 to 17 ms with the
+    // refresh's phase): Linux's display clock, fitted to those returns (platform/sdl/display_clock.cpp), ran the game at
+    // 60.24 steps a second at 240 Hz, against 60.00 with the frame fences. On Wayland the swap chain's present ids come from
+    // present timing, and its wait is unchanged by this. So it stays, for X11's sake.
     bool no_present_wait = false;
     // Each draw's own image tables, never the image array (descriptor indexing left unused): SwiftShader walks every
     // bound set's image binding to the layout's bound at each draw (DescriptorSet::ParseDescriptors, its
