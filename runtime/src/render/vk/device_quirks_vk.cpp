@@ -110,9 +110,9 @@ DeviceQuirks quirks_for(const DeviceIdentity& id) {
 
 DeviceQuirks quirks_for(const DeviceIdentity& id, bool windows) {
     DeviceQuirks quirks;
-    // NVIDIA's own driver on Linux (SteamOS and the Deck are AMD) before the first version run both ways: see
-    // DeviceQuirks::no_present_wait. Windows' driver, which the program has run on since the start of the native work, keeps it.
-    quirks.no_present_wait = id.driver == DriverKind::NvidiaProprietary && !windows && !id.driver_version.at_least(620, 85, 2);
+    // NVIDIA's own driver on Linux (SteamOS and the Deck are AMD), every version: see DeviceQuirks::no_present_wait. Windows'
+    // driver, which the program has run on since the start of the native work, keeps present wait.
+    quirks.no_present_wait = id.driver == DriverKind::NvidiaProprietary && !windows;
     const bool qualcomm = id.driver == DriverKind::QualcommProprietary;
     const bool arm = id.driver == DriverKind::ArmProprietary;
     // ANGLE preferDrawClearOverVkCmdClearAttachments: vkCmdClearAttachments races with draws on Qualcomm drivers

@@ -101,8 +101,8 @@ bool quirks_follow_the_driver() {
     return ok;
 }
 
-// NVIDIA's own driver outside Windows is not asked for present wait before 620.85.02, the first version run both ways
-// (P-344): the table says so there, from 535 to 620.85.01, and not from 620.85.02 on, on Windows, or for any other driver.
+// NVIDIA's own driver outside Windows is not asked for present wait at any version, 620.85.02 (the version run both ways,
+// P-344) and later included: the table says so there, and not on Windows or for any other driver.
 bool nvidia_on_linux_has_no_present_wait() {
     const auto with = [](DriverKind kind, DriverVersion version, bool windows) {
         DeviceIdentity id;
@@ -114,13 +114,13 @@ bool nvidia_on_linux_has_no_present_wait() {
     for (const DriverVersion version : {DriverVersion{535u, 0u, 0u}, DriverVersion{570u, 133u, 7u}, DriverVersion{590u, 48u, 1u},
                                         DriverVersion{595u, 71u, 0u}, DriverVersion{610u, 43u, 0u}, DriverVersion{620u, 84u, 9u},
                                         DriverVersion{620u, 85u, 1u}}) {
-        ok &= expect(with(DriverKind::NvidiaProprietary, version, false).no_present_wait,
-                     "NVIDIA on Linux before 620.85.02: no present wait");
+        ok &= expect(with(DriverKind::NvidiaProprietary, version, false).no_present_wait, "NVIDIA on Linux: no present wait");
         ok &= expect(!with(DriverKind::NvidiaProprietary, version, true).no_present_wait, "NVIDIA on Windows keeps present wait");
     }
     for (const DriverVersion version : {DriverVersion{620u, 85u, 2u}, DriverVersion{620u, 90u, 0u}, DriverVersion{625u, 0u, 0u}}) {
-        ok &= expect(!with(DriverKind::NvidiaProprietary, version, false).no_present_wait,
-                     "NVIDIA on Linux from 620.85.02, the version run both ways: present wait");
+        ok &= expect(with(DriverKind::NvidiaProprietary, version, false).no_present_wait,
+                     "NVIDIA on Linux from 620.85.02 too: its present wait under X11 is no display clock");
+        ok &= expect(!with(DriverKind::NvidiaProprietary, version, true).no_present_wait, "NVIDIA on Windows keeps present wait");
     }
     for (const DriverKind other : {DriverKind::AmdProprietary, DriverKind::MesaOther, DriverKind::IntelProprietary,
                                    DriverKind::QualcommProprietary, DriverKind::MoltenVK, DriverKind::SwiftShader}) {
