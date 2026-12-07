@@ -3,7 +3,7 @@
 # begin so), then any of: class (dielectric gloss metal glass ramp emissive painted translucent water water_foam), roughness,
 # metal, ior, thickness (units), tint keep, body, shine (0 to 16), emission (r g b), traced (hidden: a stand-in the
 # tracer replaces, neither drawn nor met by a ray while tracing reflections; lens: a black hole's core, hidden too, whose
-# bound bends the rays passing near it), a metal's kind (gold silver
+# bound bends the rays passing near it; raster: a blended overlay left to the game, drawn over the traced picture), a metal's kind (gold silver
 # copper iron chrome brass platinum, or art: its own colour), and through (0 to 1: the share of the sun its far
 # side takes, its sun ray passing its own clump; leaves 0.6 and clouds 0.5 by name). Empty fields keep the
 # cooker's numbers; a note says what the picture showed. A mod's pack may carry a file of the same form.
@@ -17,8 +17,8 @@ itembubble	LifeBubble_Mat	glass	0.02	0	1.33	0	0			0 0 0	item bubble: a clear she
 airbubble	LifeBubble_Mat	glass	0.02	0	1.33	0	0			0 0 0	air bubble: a clear shell, not milky
 ufokinoko	lambert4_v	glass	0.02	0	1.5	0	0			0 0 0	the Starshroom's dome: a clear shell, not a glowing light
 ufokinokolanding	lambert4_v	glass	0.02	0	1.5	0	0			0 0 0	the Starshroom's dome: a clear shell, not a glowing light
-bluestarcupsuleplanet	BackMat_v										pull-star bubble: its opaque painted inside, seen through the glass instead	hidden
-bluestarcupsuleplanet	HaloMat_v_x										pull-star bubble: its painted cyan rim, the traced mirror instead	hidden
+bluestarcupsuleplanet	BackMat_v	painted									pull-star bubble: its opaque painted inside, unlit violet blue (its material colour 49 46 75, doubled), seen through the traced glass with the glass's sheen over it as the game blends it. Hidden, the bubbles over open space showed black space through them, black holes with a grey rim where the game shows them teal and white (e33)	
+bluestarcupsuleplanet	HaloMat_v_x										pull-star bubble: its painted rim glow (a halo map by its vertex colour, added), drawn by the game over the traced glass	raster
 ufobluestarcupsule	BackMat										the UFO's pull-star dome: its opaque painted inside, seen through the glass instead	hidden
 # Materials by kind: metal, crystal, ice, fire, falling water, windows, painted metal.
 arrowswitch	Metal_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
@@ -117,14 +117,14 @@ choochootrainstationplanet	MetalBase_v	metal	0.29	1							metal: was gloss; name
 clockworkhandle	Metal_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 crystalcagel	IndTex	glass	0.02	0	1.8		0	0			a crystal cage round a coin: crystal, ior 1.8, white mirror, its art's colour through it at the class's share
 crystalcagel	CrackMat*	glass	0.02	0	1.8		0.35	0			a crystal cage round a coin: its cyan facets crystal, ior 1.8, 0.35 of their art's cyan through them (drawn blended over the body they read as opaque paint)
-crystalcagel	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
+crystalcagel	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it) drawn by the game over the traced glass; by the traced Fresnel mirror alone Freezeflame's cages read flat teal under the dark sky	raster
 crystalcages	IndTex*	glass	0.02	0	1.8		0	0			a crystal cage round a coin: crystal, ior 1.8, white mirror, its art's colour through it at the class's share
-crystalcages	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
+crystalcages	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it) drawn by the game over the traced glass; by the traced Fresnel mirror alone Freezeflame's cages read flat teal under the dark sky	raster
 crystalcagem	IndTex*	glass	0.02	0	1.8		0	0			a crystal cage round a coin: crystal, ior 1.8, white mirror, its art's colour through it at the class's share
-crystalcagem	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
-crystalcagemoving	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
-crystalcagestick	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
-crystalbox	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
+crystalcagem	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it) drawn by the game over the traced glass; by the traced Fresnel mirror alone Freezeflame's cages read flat teal under the dark sky	raster
+crystalcagemoving	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it) drawn by the game over the traced glass; by the traced Fresnel mirror alone Freezeflame's cages read flat teal under the dark sky	raster
+crystalcagestick	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it) drawn by the game over the traced glass; by the traced Fresnel mirror alone Freezeflame's cages read flat teal under the dark sky	raster
+crystalbox	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it) drawn by the game over the traced glass; by the traced Fresnel mirror alone Freezeflame's cages read flat teal under the dark sky	raster
 crystalbox	IndTex	glass	0.02	0	1.8		0	0			crystal: was painted; crystal, ior 1.8, white mirror, through-colour 0.25 of the art's
 crystalboxbreak	IndTex	glass	0.02	0	1.8		0	0			crystal: was painted; crystal, ior 1.8, white mirror, through-colour 0.25 of the art's
 crystalboxbreak	IndTex(2)	glass	0.02	0	1.8		0	0			crystal: was painted; crystal, ior 1.8, white mirror, through-colour 0.25 of the art's
@@ -425,8 +425,8 @@ spaceshipstep	bolt_v	metal	0.30	1							metal: was painted; named as a metal: mi
 spaceshipstep	bolt_v(2)	metal	0.30	1							metal: was painted; named as a metal: mirror metal, no diffuse, no painted light
 spinleverswitch	Bolt03_v(2)	metal	0.30	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 spinleverswitch	Bolt03_v(3)	metal	0.30	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
-starduststartplanet	MetalC_v	metal	0.26	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
-starduststartplanet	MetalE_v	metal	0.26	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
+starduststartplanet	MetalC_v	gloss		0							named a metal, kept the art's gloss: the game paints it unlit by its vertex colour (Space Junk's white and teal panels) plus an environment ramp lerp(C0, C1, map) and a second map by the vertex colour, so its look is the vertex colour shaded, not a mirror. As a mirror metal (no diffuse) it traced dark chrome over open space (e33)
+starduststartplanet	MetalE_v	gloss		0							named a metal, kept the art's gloss: the game paints it unlit by its vertex colour (Space Junk's white and teal panels) plus an environment ramp lerp(C0, C1, map) and a second map by the vertex colour, so its look is the vertex colour shaded, not a mirror. As a mirror metal (no diffuse) it traced dark chrome over open space (e33)
 starmanfort	Window_v	gloss	0.05	0							window: was painted; a window painted on a building: opaque and reflective, never see-through
 starpiece	StarPiece1_v	emissive									a star bit: shown shining as the game draws it, its own colour to every ray (was crystal glass: it showed what lay behind it, dull)
 starpiececluster	StarPieceClusterMat_v	emissive									a star bit: shown shining as the game draws it, its own colour to every ray (was crystal glass: it showed what lay behind it, dull)
@@ -601,7 +601,7 @@ minihoneybeekingdomgalaxy	BeeWallClimbPlanetA_0406e_honey_v_x	gloss	0.1	0	1.5		1
 sandstreamsmallplanet	QuickSandMat_v	dielectric	1	0			1				quicksand (the quicksand flow): matte		
 quicksand2dplanet	lambert2_v	dielectric	1	0			1				quicksand (the 2D quicksand flow): matte		
 quicksand2dplanet	lambert5_v_x	dielectric	1	0			1				quicksand (the 2D quicksand flow's second layer): matte		
-iceringiceplanet	BackFaceMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
+iceringiceplanet	BackFaceMat	glass	0.03	0	1.31	0	0				Freezeflame's frozen lake's body: the game draws it opaque over the ice's mirror view (IndDummy), 0.07 grey plus (0, 0.31, 0.51) of that view: glass over a mirror's view, its program's colour over the traced mirror (rt_clear.hlsl). As a hidden layer under the face as clear ice, the lake showed the green aurora under the planet through it where the game's ice is blue-white (e33)	
 icesliproad	BackFaceMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 assemblyblockpartsiceb	IceBackFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 assemblyblockpartsicec	IceBackFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
@@ -869,7 +869,7 @@ ufokinokolow	lambert13_v	metal	0.25	1							the Starshroom, the bands and bolts:
 ufokinokounderconstruction	lambert7_v	gloss	0.10	0							the Starshroom, a painted hull with a strong coat (the art's reflection share is its F0); not a metal: its paint stays			
 ufokinokounderconstruction	wawa:lambert8_v	metal	0.15	1							the Starshroom, a window rim: chrome		chrome	
 ufokinokounderconstruction	lambert13_v	metal	0.25	1							the Starshroom, the bands and bolts: silver		silver	
-iceringiceplanet	FaceMat	glass	0.03	0	1.31		0.15				Freezeflame's frozen lake: its face was an added painted sheen over a screen warp; traced as ice, index 1.31 (F0 0.018), 0.15 of its art's tint kept by what passes
+iceringiceplanet	FaceMat										Freezeflame's frozen lake's face: its painted frost sheen (its reflection map x its colour x 4 by the frost map's alpha, added) drawn by the game over the traced body (BackFaceMat)	raster
 iceringfireplanet	Ice_01_v	glass	0.03	0	1.31		0.15				Freezeflame's fire planet ice: the body under its painted sheen is ice, not glass 1.5
 iceringiceplanet	CrackMat_v	painted				0					the frozen lake's crack lines (Freezeflame's shards), an added overlay, not a glass body (the transmit pass bent rays through it)			
 icesliproad	CrackMat_v	painted				0					an ice road's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)			
@@ -1119,9 +1119,9 @@ crystalbox	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: cl
 crystalboxbreak	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
 crystalcagel	CrackMat*	glass	0.015	0	1.78	0	0.05				census: the cage's cyan facets: a crystal shell as its body (0.35 of their tint read as cyan paint; as a solid they bent what is behind into a kaleidoscope)	
 crystalcagelbreak	CrackMat*	glass	0.015	0	1.78	0	0.05				census: the cage's cyan facets: a crystal shell as its body (0.35 of their tint read as cyan paint; as a solid they bent what is behind into a kaleidoscope)	
-crystalcagelbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
-crystalcagesbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
-crystalboxbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
+crystalcagelbreak	HiLightMat*										census: a breaking cage's painted highlight layers, drawn by the game over the traced glass	raster
+crystalcagesbreak	HiLightMat*										census: a breaking cage's painted highlight layers, drawn by the game over the traced glass	raster
+crystalboxbreak	HiLightMat*										census: a breaking cage's painted highlight layers, drawn by the game over the traced glass	raster
 crystalcagel	DustMat*										census: the cage's painted dust sparkle (blended over the crystal), left out while tracing	hidden
 crystalcagestick	DustMat*										census: the cage's dust layer, drawn opaque here: the flag marks it, the renderer leaves out only blended layers, so it stays drawn	hidden
 # Space Junk's crystal pillars: both of a pillar's materials one clear crystal (CryB_v was opaque grey paint).
@@ -1131,7 +1131,7 @@ starduststartplanet	CryA_v	glass	0.015	0	1.78	0	0.05	0.5			census: a Space Junk 
 starduststartplanet	CryB_v										census: a Space Junk crystal pillar's inside: the game warps a copy of the frame (IndYugami) by the vertex's colour, a screen-warp layer (the fake refraction): hidden while tracing, the pillar's face (CryA_v) a crystal shell the walk sees through. As an opaque glass (an opaque draw: no transmission) it stopped the walk, black (e18)	hidden
 # Ice: planets' ice index 1.31, roughness 0.03, 0.06 of its tint; ice beings 0.04 and 0.12 (a cyan body, its glow a
 # rt_glow row); Mario frozen in a block 0.06 so he reads through it; the block's and a rock's painted highlights left out.
-iceringiceplanet	FaceMat	glass	0.06	0	1.31		0.06	0.7			census: planet ice, index 1.31, 0.06 of its tint; frosted: its painted art (the game's reflection map over the frame's copy, by its alpha) a body over 0.7 of it, roughness 0.06. Clear, the lake showed the green aurora under the planet through it and mirrored it crisp: Freezeflame's whole floor read teal where the game's ice is blue-white (e13)	
+iceringiceplanet	FaceMat										census: the frozen lake's face: its painted frost sheen added over the body, drawn by the game over the traced body (BackFaceMat, glass over the ice's mirror view). As frosted ice over the view through (a body 0.7 of its art, e13) the lake read dark teal over the green aurora under the planet	raster
 iceringfireplanet	Ice_01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
 iceringfireplanet	MeltIce_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
 icemountainplanet	Ice01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	

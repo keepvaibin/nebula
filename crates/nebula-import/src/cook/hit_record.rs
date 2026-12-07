@@ -147,6 +147,10 @@ pub struct Reading {
     /// The review's `traced` "lens": a black hole's core (hidden as well, HIT2_LENS): the tracer bends the rays that pass
     /// near it about its centre and darkens those it swallows, in place of its painted warp (rt_apply.hlsl rt_lens).
     pub traced_lens: bool,
+    /// The review's `traced` "raster": a blended overlay the tracer has no stand-in for (a crystal cage's painted
+    /// highlight added over its glass, HIT2_RASTER): never in the tracer's scene, drawn by the game over the traced
+    /// picture as it draws it.
+    pub traced_raster: bool,
     /// A metal's kind (METAL_KINDS' place + 1), 0 not yet chosen, 255 the review's `art` (its colour as it is).
     pub metal_kind: u8,
     /// The share of the sun its far side takes (a crown of leaves, a cloud), 0 none.
@@ -1049,6 +1053,7 @@ pub fn pbr_reading(p: &PbrMaterial, means: &PbrMeans) -> Reading {
         tint_keep: -1.0,
         traced_hidden: false,
         traced_lens: false,
+        traced_raster: false,
         metal_kind: 255, // its colour as the file gives it
         through: 0.0,
         twin_backface: false,
@@ -1169,6 +1174,7 @@ pub fn read(m: &MaterialIr) -> Reading {
         tint_keep: -1.0,
         traced_hidden: false,
         traced_lens: false,
+        traced_raster: false,
         metal_kind: 0,
         through: 0.0,
         twin_backface: false,
@@ -1555,6 +1561,7 @@ pub struct ReviewRow {
     pub(super) emission: Option<[f32; 3]>,
     pub(super) traced_hidden: Option<bool>,
     pub(super) traced_lens: bool,
+    pub(super) traced_raster: bool,
     pub(super) through: Option<f32>,
     pub(super) metal_kind: Option<u8>,
 }
@@ -1631,10 +1638,12 @@ impl ReviewTable {
                 }
             };
             let traced_lens = cell("traced").eq_ignore_ascii_case("lens");
+            let traced_raster = cell("traced").eq_ignore_ascii_case("raster");
             let traced_hidden = match cell("traced") {
                 "" => None,
                 v if v.eq_ignore_ascii_case("hidden") || traced_lens => Some(true),
-                v => bail!("{at}: traced {v:?} is not hidden or lens"),
+                _ if traced_raster => None,
+                v => bail!("{at}: traced {v:?} is not hidden, lens or raster"),
             };
             let metal_kind = match cell("kind").to_ascii_lowercase().as_str() {
                 "" => None,
@@ -1657,6 +1666,7 @@ impl ReviewTable {
                 emission,
                 traced_hidden,
                 traced_lens,
+                traced_raster,
                 through: number_of("through")?,
                 metal_kind,
             });
@@ -1685,6 +1695,7 @@ impl ReviewTable {
             m.emission = row.emission.or(m.emission);
             m.traced_hidden = row.traced_hidden.or(m.traced_hidden);
             m.traced_lens |= row.traced_lens;
+            m.traced_raster |= row.traced_raster;
             m.through = row.through.or(m.through);
             m.metal_kind = row.metal_kind.or(m.metal_kind);
         }
@@ -1737,6 +1748,9 @@ impl ReviewTable {
             }
             if row.traced_lens {
                 r.traced_lens = true;
+            }
+            if row.traced_raster {
+                r.traced_raster = true;
             }
             if let Some(v) = row.through {
                 r.through = v.clamp(0.0, 1.0);

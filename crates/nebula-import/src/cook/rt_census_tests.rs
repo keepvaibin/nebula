@@ -120,7 +120,8 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
-/// 3. Crystal cages: their painted highlight and dust layers are left out while tracing; clear crystal and ice keep
+/// 3. Crystal cages: their painted highlight left to the game over the traced glass, their dust layers left out while
+/// tracing; clear crystal and ice keep
 /// 0.15 of their art's tint at most (the Ice Flower's forms excepted: ICE_FORMS), a shell (thickness 0: its two walls
 /// take the colour once, not along a body's way) 0.35.
 #[test]
@@ -131,7 +132,12 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     for (model, names) in models.iter().filter(|(m, _)| m.starts_with("crystalcage") || m.starts_with("crystalbox")) {
         for name in names.iter().filter(|n| n.starts_with("HiLightMat") || n.starts_with("DustMat")) {
             cages += 1;
-            assert_eq!(review.merged(model, name).and_then(|r| r.traced_hidden), Some(true), "{model} {name}: a cage's painted layer drawn while tracing");
+            let row = review.merged(model, name);
+            if name.starts_with("HiLightMat") {
+                assert!(row.as_ref().is_some_and(|r| r.traced_raster && r.traced_hidden != Some(true)), "{model} {name}: a cage's highlight not left to the game");
+            } else {
+                assert_eq!(row.and_then(|r| r.traced_hidden), Some(true), "{model} {name}: a cage's dust drawn while tracing");
+            }
         }
     }
     assert!(cages >= 40, "the cages' layers: {cages}");
@@ -165,14 +171,14 @@ fn falls_are_foam_and_their_back_faces_are_twins() {
     assert!(falls >= 15, "the falls: {falls}");
 }
 
-/// 5. Every painted shell (a highlight, a fake reflection, a screen warp) is left out while tracing or kept with its
-/// reason (KEPT_SHELLS).
+/// 5. Every painted shell (a highlight, a fake reflection, a screen warp) is left out while tracing (hidden, or left to
+/// the game over the traced picture: `traced` raster) or kept with its reason (KEPT_SHELLS).
 #[test]
 fn every_painted_shell_is_hidden_or_kept_for_a_reason() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     for (model, material) in family(&families, "highlight or sheen shell") {
-        let hidden = review.merged(model, material).and_then(|r| r.traced_hidden) == Some(true);
+        let hidden = review.merged(model, material).is_some_and(|r| r.traced_hidden == Some(true) || r.traced_raster);
         let kept = KEPT_SHELLS.iter().any(|(m, n, _)| *m == model && *n == material);
         assert!(hidden != kept, "{model} {material}: a shell neither hidden nor kept, or both");
     }

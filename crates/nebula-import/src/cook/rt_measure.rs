@@ -64,6 +64,10 @@ pub const HIT2_HIDDEN: u8 = 1 << 3;
 /// every side (Ghostly's tower, the Galaxy Reactor's stone: the light adds a glow through the alpha on the faces turned
 /// from it). The runtime gives its draw an ambient of white (rt_glue.cpp), not the stage's.
 pub const HIT2_COLOUR_UNLIT: u8 = 1 << 4;
+/// Bit 5 of flags 2: a blended overlay the tracer leaves to the game (rt_materials.tsv `traced` raster,
+/// Reading::traced_raster): never in its scene, drawn over the traced picture as the game draws it (a crystal cage's
+/// painted highlight, which by the traced Fresnel mirror alone left the cage a flat teal under a dark sky).
+pub const HIT2_RASTER: u8 = 1 << 5;
 
 /// Where the record keeps a water surface's wave scale (data/rt_water.tsv `wave_scale`): byte 102, the record's second
 /// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a flat surface. Every
@@ -464,7 +468,8 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
     map_means(ir, m).get(usize::from(slot)).copied().flatten()
 }
 
-/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT).
+/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT,
+/// HIT2_RASTER).
 pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
     let painted_lit = r.class == Class::Painted && (super::debake::debakes(m) || super::debake_map::debakes_map(m));
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
@@ -472,6 +477,7 @@ pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
         | (if r.traced_lens { HIT2_LENS } else { 0 })
         | (if r.traced_hidden { HIT2_HIDDEN } else { 0 })
         | (if hit_record::colour_unlit(m) { HIT2_COLOUR_UNLIT } else { 0 })
+        | (if r.traced_raster { HIT2_RASTER } else { 0 })
 }
 
 /// One material's record (RTMT_BYTES): nebula_model.h's old NebulaModelHit, field for field.
@@ -621,7 +627,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         };
         // A layer the tracer leaves out (a painted sheen or highlight shell, a black hole's core) is no light: its
         // brightness was paint over the body the tracer draws (crystalbox HiLightMat, the pull-star bubble's halo).
-        let (glow, rule) = if r.traced_hidden || r.traced_lens { ([0.0; 4], hit_record::GLOW_NONE) } else { (glow, rule) };
+        let (glow, rule) = if r.traced_hidden || r.traced_lens || r.traced_raster { ([0.0; 4], hit_record::GLOW_NONE) } else { (glow, rule) };
         // Its colour program (program), where the colour is its stages' as read.
         let count = if r.base == read_base { count } else { 0 };
         let stages_at = if count == 0 { 0 } else { (after_records + stages.len()) as u32 };
