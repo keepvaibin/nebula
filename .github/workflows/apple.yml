@@ -183,7 +183,6 @@ jobs:
           done
       - name: Start in the iOS Simulator
         timeout-minutes: 15
-        continue-on-error: true
         run: |
           sh docs/plan/apple/sim_start_check.sh "$HOME/nebula-work/ios-sim/Nebula.app" "$RUNNER_TEMP/sim"
       - name: The compiler cache's hits and misses

@@ -8,7 +8,11 @@ Branch `apple/track-b-100pct`. All of this was written on Windows without a Mac.
 |---|---|---|
 | 47780260306 | d4044e4f1f (A3–A6, A8) | Unit job: 102/102 tests passed; it failed only at the old AppleClang game-tests step, which has since moved. Mac build failed: the A1/A7 MSL check saw no MaterialPixel block (the SPIR-V has no names). Fixed in 3978ad61c0. |
 | 47787948681 | 3978ad61c0 (B, C2, C4, D, the MSL check fix) | Unit job: 102/102 passed, tree checks passed. Mac build: the MSL check passed (17,571 stages, 16,188 MaterialPixel blocks at buffer 2). The link failed because the Wii Remote protocol sources were not in the Mac program. Fixed in the next commit. |
-| (next) | the Wii Remote link fix and this report | see the board |
+| 47792991546 | 30f8f3b837 (the Wii Remote sources in the Mac program) | Unit job passed. Mac build: every source compiled; the link failed on `galaxy::host::wii_remote_state()` defined twice (a stub in host_window_apple.mm and wiimote_hid.cpp). Fixed in 7664c8b1db. |
+| 47797558524 | 7664c8b1db | Mac build passed (x86_64 and arm64). Failed at the game's unit tests: the Mac tree had no `native_tests` target (the Apple toolchain makes CMake call it a cross build). Unit job: `galaxy_work_cpu_tests` got 77 of 100 ms of processor time on the runner's virtual machine. Fixed in a8987ad78e. |
+| 47808631774 | a8987ad78e | **Both jobs green.** 61/61 game unit tests on arm64; starts under the validation layer, as an Intel GPU and as x86_64 under Rosetta drew 300 frames each; module check; iOS Simulator and device builds; packaging (icon catalog, privacy manifest, plist keys). The Simulator start (`continue-on-error`) failed: a black screen, no touch step ran, frame 835 never let go of. The start check never ran the main run loop on iOS. Fixed in be72069563. |
+| 47829715928 | be72069563 (the iOS start check's run loop; Intel and Rosetta steps strict) | **Both jobs green, every step passed.** The Simulator start: 900 frames drawn and shown, the shaders from the metallib, no GPU error; arranging on and off; UIKit's hit test at A, the stick and the D-pad gave NebulaTouchView; the press of A and the tap on the picture. The screenshot shows the triangle under the controls. The Simulator's display link sometimes gave no drawable in 50 ms; the renderer then used the layer's own drawables. |
+| (next) | the Simulator step strict | see the board |
 
 ## Workstream A: Metal rendering
 
@@ -39,15 +43,15 @@ The Metal upscalers are 0, 1, 5 and 6.
 
 | WP | What changed | Where | Proof |
 |---|---|---|---|
-| B1 | iOS touch overlay rewritten with Core Animation layers. It attaches as SDL makes the Metal view, and the Simulator's own "Gamepad" is closed. | platform/ios/ios_touch.mm:1117 | Built; Simulator **CI** step (`sim_start_check.sh`: arrange, the hit test at A/stick/D-pad, press, tap) |
+| B1 | iOS touch overlay rewritten with Core Animation layers. It attaches as SDL makes the Metal view, and the Simulator's own "Gamepad" is closed. | platform/ios/ios_touch.mm:1120 | **CI** in the Simulator (run 47829715928, `sim_start_check.sh`: arrange, the hit test at A/stick/D-pad, press, tap); a real finger on a device: **Lab** |
 | B2 | A finger owns the pointer when no controller is connected (Android and iOS) | platform/sdl/native_game_host_sdl.cpp:652 | Built |
-| B3 | iOS sound and files: covered in full in the B3 detail below | platform/ios/ios_host.mm:58, :163, :431; runtime/src/luma_capture_apple.mm:247 | Built; **Lab** |
+| B3 | iOS sound and files: covered in full in the B3 detail below | platform/ios/ios_host.mm:58, :163, :401; runtime/src/luma_capture_apple.mm:247 | Built; **Lab** |
 | B4 | Mac sound device, read through HAL: rate, latency, channels, speaker layout. The unit is reconfigured only when the speakers change. Logs `[sound] device …`. | platform/apple/audio_device_apple.mm:214 | Built; **Lab** |
 | B5 | Mac host: covered in full in the B5 detail below | platform/apple/host_window_apple.mm:906, :1141 | Built; **Lab** |
 | B6 | Game data excluded from backups; the disc import asks for background time | platform/apple/apple_host.mm:33; platform/ios/ios_setup.mm:285 | Built |
 | B7 | iOS packaging: covered in full in the B7 detail below | platform/ios/build_ios.sh:168 | **CI** (both iOS builds: Assets.car, icon name, privacy manifest lint, plist keys) |
 | B8 | iOS mods: a mod's code is not run on a device; covered in full in the B8 detail below | runtime/src/mods.cpp:2212; mod_consent.cpp:17; mod_load_sentence.h | **CI** (mods_tests `load_sentences`) |
-| B9 | `NEBULA_METAL_AS_INTEL=1` makes the GPU answer as an Intel Mac would | mtl_context.mm:161 | CI step (still `continue-on-error`); **Lab** |
+| B9 | `NEBULA_METAL_AS_INTEL=1` makes the GPU answer as an Intel Mac would | mtl_context.mm:161 | CI step (run 47808631774: the Intel answer line, 300 frames); **Lab** |
 | B10 | A real Wii Remote through IOHIDManager: a DolphinBar, or one paired over Bluetooth where macOS passes output reports. The Wii U Pro is skipped. | platform/apple/wiimote_link_apple.mm:105 | Built; **Lab** (needs the hardware) |
 
 **B3 detail: iOS sound and files.**
@@ -86,7 +90,7 @@ The Metal upscalers are 0, 1, 5 and 6.
 | C1 | Each frame keeps its command buffers and reads `GPUStartTime`/`GPUEndTime` after the fence, so they are never read before completion | renderer_mtl.mm:688 | Built; **Lab** (`benchmark-gpu-times`, `gpu-samples=` in the pacing runs) |
 | C2 | MSAA: where the list writes the colour whole first, the scene's last pass resolves without storing its samples (`MTLStoreActionMultisampleResolve`, chosen at the encoder's end with `setColorStoreAction:atIndex:`, as Vulkan does). A pass that loads them turns the store back on for the rest of the run. | renderer_mtl_scene.mm:616; renderer_mtl_draw.mm:945 | Built; **Lab** (`msaa-4x` with the validation layer) |
 | C3 | Not changed: see decisions | — | **Lab** measures it (`pacing-vsync-off`) |
-| C4 | The thermal state (NSProcessInfo) feeds the frame arbiter as headroom: nominal 0.5, fair 0.8, serious 0.95, critical 1.0. When iOS asks for memory, the app logs how much it may still take (`os_proc_available_memory`). | apple_host.mm:88; perf_hint.cpp; host_main.cpp:7490 | Built; **Lab** |
+| C4 | The thermal state (NSProcessInfo) feeds the frame arbiter as headroom: nominal 0.5, fair 0.8, serious 0.95, critical 1.0. When iOS asks for memory, the app logs how much it may still take (`os_proc_available_memory`). | apple_host.mm:88; perf_hint.cpp; host_main.cpp:7496 | Built; **Lab** |
 
 ## Workstream D: the lab kit
 
@@ -114,7 +118,7 @@ The Metal upscalers are 0, 1, 5 and 6.
 4. **BGContinuedProcessingTask is not used.** The disc import uses `beginBackgroundTaskWithName`. I could not confirm the newer API's exact contract.
 5. **Quitting on a system log out, restart or shut down uses NSTerminateNow after a bounded save.** NSTerminateLater would block the host loop, which runs on the main thread.
 6. **The gyro is still read once per pump (B5's C4).** `GCMotion.valueChangedHandler` was not added.
-7. **The Intel and Rosetta CI steps keep `continue-on-error`** until a run shows them green.
+7. **Every step of the Apple workflow is strict.** The Intel and Rosetta steps since be72069563 (both passed in run 47808631774); the Simulator step since the commit after run 47829715928, where it passed.
 
 ## For the lab visit
 
