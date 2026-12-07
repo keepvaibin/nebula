@@ -12,6 +12,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/display_aspect.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render_api.h"
@@ -185,6 +186,8 @@ FrameMap RendererD3D11::output_frame_for_window() const {
 // A changed internal resolution, between frames (renderer_d3d12.cpp apply_window_size): the GPU finishes with the old
 // targets and every scaled copy first.
 void RendererD3D11::apply_window_size() {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     if (!live_->color || output_scene_active_ || live_->wide) {
         return;
     }
@@ -1094,6 +1097,7 @@ void RendererD3D11::end_wide_scene() {
 // ---- test captures ----
 
 void RendererD3D11::finish_pictures() {
+    gpu_drains::end_play("d3d11");
     d3d11::Context& context = d3d11::Context::get();
     if (context.ready()) {
         // A copy recorded since the last frame's end is fenced here, as that end would have fenced it.

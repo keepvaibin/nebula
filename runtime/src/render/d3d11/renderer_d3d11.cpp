@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Direct3D 11 renderer (d3d11/renderer_d3d11.h): device, swap chain, frames, present, the draws' replay, samplers and
 // tables. The scene target, its passes, copies, pictures and the renderer's parts are renderer_d3d11_scene.cpp.
+#include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/d3d11/renderer_d3d11.h"
 #include "render/core/sampler_renewal.h"
@@ -505,6 +506,7 @@ RendererD3D11::Kept RendererD3D11::take_apart_lost_device() {
 }
 
 void RendererD3D11::shutdown() {
+    gpu_drains::end_play("d3d11");
     release_wait();  // what the worker still holds goes before the context
     memory_.release();
     set_mod_post_compiler(nullptr, false);
@@ -616,6 +618,7 @@ void RendererD3D11::wait_for_gpu_idle() {
     if (!context.ready()) {
         return;
     }
+    gpu_drains::note("d3d11", "wait_for_gpu_idle");
     // Everything recorded so far, fenced and waited for.
     (void)context.wait(context.signal());
 }
@@ -662,6 +665,8 @@ void RendererD3D11::attach_texture_uploads(TextureStore& cache) {
 }
 
 void RendererD3D11::begin_frame() {
+    // From the second frame on, a GPU drain is play's (P-030): the first frame's targets are the start's.
+    gpu_drains::note_play_frame(frame_index_);
     host_window::watch_render_config_file();
     follow_window_and_resize();
     apply_window_size();

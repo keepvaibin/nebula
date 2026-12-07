@@ -1,4 +1,5 @@
 // RendererD3D12: device and swap chain, scene targets and copies, presentation.
+#include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/render/utility_shaders.h"
@@ -772,6 +773,7 @@ void RendererD3D12::wait_for_gpu() {
     if (device_gone_) {
         return;
     }
+    gpu_drains::note("d3d12", "wait_for_gpu");
     const std::uint64_t val = ++next_fence_value_;
     const HRESULT signal_hr = queue_->Signal(fence_.Get(), val);
     if (FAILED(signal_hr)) {
@@ -1770,6 +1772,8 @@ void RendererD3D12::sync_post_process_settings() {
 }
 
 void RendererD3D12::apply_window_size() {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     if (!device_ || !live_->color || output_scene_active_ || wide_live_ || layer2d_live_) {
         return;
     }
@@ -2926,6 +2930,7 @@ RendererD3D12::Kept RendererD3D12::take_apart_lost_device() {
 }
 
 void RendererD3D12::shutdown() {
+    gpu_drains::end_play("d3d12");
     release_wait();  // what the worker still holds goes before the device
     frame_gpu_.reset_scene_ema();
     frame_scene_drawn_.fill(false);
@@ -3191,6 +3196,8 @@ void RendererD3D12::release_latency_wait() noexcept {
 
 // The swap chain made again when frame generation changes it (RenderConfig::frame_generation, applied between frames).
 void RendererD3D12::recreate_swap_chain(bool fsr) {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     wait_for_gpu();
     if (fsr_swap_chain_) {
         fsr_generation_.destroy(swap_chain_.Get());
@@ -3223,6 +3230,8 @@ void RendererD3D12::apply_pending_resize() {
 }
 
 void RendererD3D12::resize_swap_chain(UINT new_width, UINT new_height, bool force) {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     if (!swap_chain_ || !rtv_heap_ || new_width == 0u || new_height == 0u) {
         return;
     }
@@ -3528,6 +3537,8 @@ void RendererD3D12::lose_device() {
 }
 
 void RendererD3D12::begin_frame() {
+    // From the second frame on, a GPU drain is play's (P-030): the first frame's targets are the start's.
+    gpu_drains::note_play_frame(frame_index_);
     scene_drawn_ = false;
     {
         // The passes' pipelines are made at the start (P-052): one made since (a settings change) is named here.
@@ -3932,6 +3943,8 @@ void RendererD3D12::reconcile_hdr_output() {
 }
 
 bool RendererD3D12::resize_swap_chain_format(DXGI_FORMAT format, const DXGI_SWAP_CHAIN_DESC1& current, const char* what) {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     wait_for_gpu();
     for (auto& buffer : backbuffers_) {
         buffer.Reset();
@@ -6491,6 +6504,7 @@ const std::uint8_t* RendererD3D12::pin_readback_mapping(ID3D12Resource* readback
 }
 
 void RendererD3D12::finish_pictures() {
+    gpu_drains::end_play("d3d12");
     if (queue_ && fence_) {
         wait_for_gpu();
     }

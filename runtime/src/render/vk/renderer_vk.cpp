@@ -9,6 +9,7 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/whole_lines.h"
+#include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/vk/streamline_vk.h"
 #include "galaxy/render/vk/swapchain_extent.h"
@@ -893,6 +894,8 @@ std::optional<VkSurfaceFormatKHR> ten_bit_format_of(const std::vector<VkSurfaceF
 }  // namespace
 
 bool RendererVk::create_swapchain() {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     const vk::Context& context = vk::Context::get();
     const VkDevice device = context.device();
     VkSurfaceCapabilitiesKHR caps{};
@@ -1755,7 +1758,7 @@ RendererVk::Kept RendererVk::take_apart_lost_device() {
 }
 
 void RendererVk::shutdown() {
-    vk::Context::end_play();
+    gpu_drains::end_play("vulkan");
     vk::Context& context = vk::Context::get();
     if (gpu_window_.recorded != 0u && ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
         report_window();  // a run shorter than the window reports too
@@ -2004,7 +2007,7 @@ void RendererVk::wait_for_fence_value(std::uint64_t fence_value) {
 void RendererVk::begin_frame() {
     frame_setup_ = true;  // new targets' layouts wait for the frame's upload commands (enter_attachment_layouts)
     // From the second frame on, a GPU drain is play's (P-030): the first frame's swap chain and targets are the start's.
-    vk::Context::note_play_frame(frame_index_);
+    gpu_drains::note_play_frame(frame_index_);
     host_window::watch_render_config_file();
     if (!streamline_frame_open_) {
         vk::streamline_vk::open_frame(swapchain_fsr_);

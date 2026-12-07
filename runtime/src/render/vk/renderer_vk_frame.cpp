@@ -2,6 +2,7 @@
 // The Vulkan renderer's scene target (renderer_vk.h): its targets, draws, clears, copies and test captures.
 
 #include "galaxy/host_extension.h"
+#include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/program_table.h"
 #include "renderer_vk_internal.h"
 #include "galaxy/render/vk/renderer_vk.h"
@@ -447,6 +448,8 @@ bool RendererVk::scene_fits_memory(const FrameMap& map) const {
 
 // A changed internal resolution, between frames: the GPU finishes with the old targets and every scaled copy.
 void RendererVk::apply_window_size() {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     if (wide_live_ || layer2d_live_) {
         return;
     }
@@ -3502,7 +3505,7 @@ bool RendererVk::draw_shown_frame_pass(const FramePassRequest& params, const Dis
 }
 
 void RendererVk::finish_pictures() {
-    vk::Context::end_play();
+    gpu_drains::end_play("vulkan");
     wait_for_gpu_idle();
     debug_log_backbuffer_readback();
     wait_picture_files();
