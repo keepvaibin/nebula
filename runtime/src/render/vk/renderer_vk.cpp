@@ -2463,11 +2463,11 @@ void RendererVk::present_swapchain_image() {
     // G2.3.5 point 7); a frame under the cap goes out as soon as it is ready. Interpolated pictures are paced by their
     // slot clock (RenderCore), as on Direct3D: a second wait after the slot would carry a picture past the refresh it
     // was drawn for. The proof hears a present shown by present wait or present timing's reports; with neither it never
-    // runs.
-    refresh_probe_hz_ = refresh_answer_.probe(true,
-                                              swapchain_.mode == VK_PRESENT_MODE_FIFO_KHR && !swapchain_fsr_ &&
-                                                  !frame_generation_running(),
-                                              context.present_wait() || swapchain_.ids2 || swapchain_.timed);
+    // runs. Nor where its probe rate would hold the game's steps back (probe_keeps_steps).
+    refresh_probe_hz_ = refresh_answer_.probe(
+        true, swapchain_.mode == VK_PRESENT_MODE_FIFO_KHR && !swapchain_fsr_ && !frame_generation_running(),
+        (context.present_wait() || swapchain_.ids2 || swapchain_.timed) &&
+            probe_keeps_steps(display_refresh_hz_, static_cast<double>(kGameStepsPerSecond)));
     const float paced_fps = paced_proof_rate(
         paced_present_rate(presented_max_fps(cfg), cfg.vsync_interval, variable_refresh_, display_refresh_hz_), refresh_probe_hz_);
     const bool hold = refresh_probe_hz_ > 0.0 || (variable_refresh_ && cfg.vsync_interval != 0u);

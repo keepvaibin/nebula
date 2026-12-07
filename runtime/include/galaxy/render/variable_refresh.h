@@ -53,6 +53,18 @@ inline constexpr double kStartMarginSeconds = 1.0 / 3600.0;
     return shortest_s > 0.0 ? 1.0 / (shortest_s + (margin_s > 0.0 ? margin_s : 0.0)) : 0.0;
 }
 
+// Whether the presents' proof may hold presents at its probe rate on a mode of `mode_hz` without holding the game back
+// (Vulkan; RendererVk::present_swapchain_image): the probe rate (1.25 mode periods, below) at or above the game's
+// steps a second. A game step waits for the render thread to take the picture before it, so presents held at 48 a
+// second on a 60 Hz mode held the steps to 48 a second: the step clock fell a quarter second behind every 1.3 s and
+// dropped it, for as long as the proof ran (5 s where it answered, 12 to 15 s where it did not: KDE Plasma at 60 and
+// 59.96 Hz, Intel's and NVIDIA's drivers, P-363). A mode of 75 Hz or more keeps the probe at 60 or above. Variable
+// refresh at a top rate of the game's own changes nothing worth the proof, so under it the answer stays not known
+// (fixed).
+[[nodiscard]] constexpr bool probe_keeps_steps(double mode_hz, double steps_per_second) noexcept {
+    return mode_hz > 0.0 && mode_hz / 1.25 >= steps_per_second - 0.01;
+}
+
 // The presents' proof (point 5, Windows and Linux): presents held at the probe rate (`probe_period`, 1.25 mode periods:
 // between the mode's rate and half of it, never a whole number of refreshes), each with how long it stayed up. A fixed
 // display shows each for whole mode periods (1 and 2 refreshes at the probe), a variable one for the presents' own
