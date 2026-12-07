@@ -44,6 +44,6 @@ struct MslOptions {
                                        std::string& error);
 
 // Changes with anything that changes spirv_to_msl's output for the same module.
-inline constexpr std::uint32_t kMslRevision = 1u;
+inline constexpr std::uint32_t kMslRevision = 2u;
 
 }  // namespace galaxy::render::mtl
