@@ -2266,11 +2266,6 @@ bool touch_controls_present() noexcept {
     return false;
 }
 
-// No real Wii Remote on this host.
-WiiRemoteState wii_remote_state() noexcept {
-    return {};
-}
-
 TouchControlsSettings touch_controls_settings() noexcept {
     return {};
 }

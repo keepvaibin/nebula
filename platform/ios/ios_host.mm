@@ -221,16 +221,21 @@ NSURL* coordinated_copy(NSURL* url, NSString* into) {
       // it lies: it is copied here inside its lent access, which then ends (a start without its stop holds the
       // system's resources for the run), and the import reads the copy.
       std::vector<std::filesystem::path> chosen;
+      unsigned failed = 0u;
       for (NSURL* url in given) {
           NSURL* const readable = folder ? coordinated_copy(url, @"picked-folders") : url;
           if (readable != nil && readable.fileSystemRepresentation != nullptr) {
               chosen.emplace_back(readable.fileSystemRepresentation);
+          } else {
+              ++failed;  // the menu says so (picked_files.h)
           }
       }
       if (folder && !chosen.empty()) {
           std::fprintf(stderr, "[ios] picked folder copied for the import\n");
       }
-      done(galaxy::PickedFiles(std::move(chosen)));
+      galaxy::PickedFiles answer(std::move(chosen));
+      answer.failed = failed;
+      done(std::move(answer));
     });
 }
 
