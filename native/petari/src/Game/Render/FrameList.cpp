@@ -244,6 +244,7 @@ namespace {
         T* mData;
         u32 mCount;
         u32 mRoom;
+        u32 mPeak;  // the most it held at a store's reset since its last trim (P-343)
 
         T& add() {
             if (mCount == mRoom) {
@@ -287,6 +288,33 @@ namespace {
             mData = nullptr;
             mCount = 0;
             mRoom = 0;
+        }
+
+        // P-343: what it holds is let go of (a store taken again: nothing reads its lists); what it held is noted first.
+        void clear() {
+            if (mCount > mPeak) {
+                mPeak = mCount;
+            }
+            mCount = 0;
+        }
+
+        // P-343: its room back to what it needed since the last trim, when that is half of it or less: the smallest of 256
+        // doubled that holds the most it held, nothing when it held nothing. Without it a store's lists keep the most any
+        // one list ever needed: the renderer takes every store again within frames when it runs behind (six lists in
+        // flight on Direct3D 12 on an Intel UHD 750, 390 stores with their chunk stores), so none goes idle and is let go
+        // of, and in a long play on one stage each list reached its own peak (+54 MB in 40,000 frames). Empty only.
+        void trim() {
+            u32 room = 256;
+            while (room < mPeak) {
+                room *= 2;
+            }
+            if (mPeak == 0) {
+                release();
+            } else if (room * 2 <= mRoom) {
+                release();
+                reserve(room);
+            }
+            mPeak = 0;
         }
     };
 
@@ -511,9 +539,11 @@ namespace {
         u8* mRingVertices;
         u32 mRingBytes;
         u32 mRingRoom;
+        u32 mRingPeak;  // the most of the ring a list wrote since its last trim (P-343)
         Page* mFirstPage;
         Page* mPage;
-        u32 mFrame;  // the frame (sFrame) it was last taken for writing
+        u32 mFrame;      // the frame (sFrame) it was last taken for writing
+        u32 mTrimFrame;  // the frame its lists and ring were last trimmed (P-343)
     };
 
     Store* sStores;
@@ -746,36 +776,93 @@ namespace {
     }
 
     void resetStore(Store* pStore) {
-        pStore->mPasses.mCount = 0;
-        pStore->mItems.mCount = 0;
-        pStore->mViews.mCount = 0;
-        pStore->mViewRecords.mCount = 0;
-        pStore->mMoves.mCount = 0;
-        pStore->mPassKeys.mCount = 0;
-        pStore->mSortEntries.mCount = 0;
-        pStore->mSortRuns.mCount = 0;
-        pStore->mCameras.mCount = 0;
-        pStore->mBlocks.mCount = 0;
-        pStore->mLightSets.mCount = 0;
-        pStore->mLights.mCount = 0;
-        pStore->mLightFollow.mCount = 0;
-        pStore->mListedSets.mCount = 0;
-        pStore->mSetStamps.mCount = 0;
-        pStore->mCategories.mCount = 0;
-        pStore->mConstants.mCount = 0;
-        pStore->mRingIndices.mCount = 0;
-        pStore->mInstanceRows.mCount = 0;
-        pStore->mNativeCalls.mCount = 0;
-        pStore->mSources.mCount = 0;
-        pStore->mSourceValues.mCount = 0;
-        pStore->mAmbients.mCount = 0;
-        pStore->mContinued.mCount = 0;
-        pStore->mMarks.mCount = 0;
+        pStore->mPasses.clear();
+        pStore->mItems.clear();
+        pStore->mViews.clear();
+        pStore->mViewRecords.clear();
+        pStore->mCameras.clear();
+        pStore->mBlocks.clear();
+        pStore->mLightSets.clear();
+        pStore->mLights.clear();
+        pStore->mLightFollow.clear();
+        pStore->mListedSets.clear();
+        pStore->mSetStamps.clear();
+        pStore->mCategories.clear();
+        pStore->mConstants.clear();
+        pStore->mRingIndices.clear();
+        pStore->mInstanceRows.clear();
+        pStore->mNativeCalls.clear();
+        pStore->mMoves.clear();
+        pStore->mPassKeys.clear();
+        pStore->mSortEntries.clear();
+        pStore->mSortRuns.clear();
+        pStore->mSources.clear();
+        pStore->mSourceValues.clear();
+        pStore->mAmbients.clear();
+        pStore->mContinued.clear();
+        pStore->mMarks.clear();
+        pStore->mJoinPasses.clear();
+        pStore->mJoinItems.clear();
+        pStore->mJoinCategories.clear();
+        pStore->mJoinCameras.clear();
+        pStore->mJoinRuns.clear();
         for (Store* p = pStore->mChunks; p != nullptr; p = p->mNextChunk) {
             nebula_frame_list_release(&p->mList);
         }
         pStore->mChunks = nullptr;
+        if (pStore->mRingBytes > pStore->mRingPeak) {
+            pStore->mRingPeak = pStore->mRingBytes;
+        }
         pStore->mRingBytes = 0;
+        // P-343: every cIdleFrames, the lists and the ring back to the most they needed since (Grown::trim).
+        if (sFrame - pStore->mTrimFrame > cIdleFrames) {
+            pStore->mTrimFrame = sFrame;
+            pStore->mPasses.trim();
+            pStore->mItems.trim();
+            pStore->mViews.trim();
+            pStore->mViewRecords.trim();
+            pStore->mCameras.trim();
+            pStore->mBlocks.trim();
+            pStore->mLightSets.trim();
+            pStore->mLights.trim();
+            pStore->mLightFollow.trim();
+            pStore->mListedSets.trim();
+            pStore->mSetStamps.trim();
+            pStore->mCategories.trim();
+            pStore->mConstants.trim();
+            pStore->mRingIndices.trim();
+            pStore->mInstanceRows.trim();
+            pStore->mNativeCalls.trim();
+            pStore->mMoves.trim();
+            pStore->mPassKeys.trim();
+            pStore->mSortEntries.trim();
+            pStore->mSortRuns.trim();
+            pStore->mSources.trim();
+            pStore->mSourceValues.trim();
+            pStore->mAmbients.trim();
+            pStore->mContinued.trim();
+            pStore->mMarks.trim();
+            pStore->mJoinPasses.trim();
+            pStore->mJoinItems.trim();
+            pStore->mJoinCategories.trim();
+            pStore->mJoinCameras.trim();
+            pStore->mJoinRuns.trim();
+            u32 ringRoom = cFirstPageBytes;
+            while (ringRoom < pStore->mRingPeak) {
+                ringRoom *= 2;
+            }
+            if (pStore->mRingPeak == 0 || ringRoom * 2 <= pStore->mRingRoom) {
+                blockFree(pStore->mRingVertices, pStore->mRingRoom);
+                pStore->mRingVertices = nullptr;
+                pStore->mRingRoom = 0;
+                if (pStore->mRingPeak != 0) {
+                    size_t got;
+                    pStore->mRingVertices = static_cast< u8* >(blockResize(nullptr, 0, ringRoom, &got, "a frame's ring"));
+                    pStore->mRingRoom = static_cast< u32 >(got);
+                }
+            }
+            pStore->mRingPeak = 0;
+        }
         // A list writes its pages in order from the first, so the ones no list wrote in for cIdleFrames are the chain's
         // end: they go back to the host (P-343).
         // A page made longer than cPageBytes for one block goes back too once no block that long came for cIdleFrames,
@@ -856,6 +943,128 @@ namespace {
                 freeStore(p);
             } else {
                 ppLink = &p->mNext;
+            }
+        }
+    }
+
+    // P-343: with --diagnostics scene-loads, every cReportFrames lists begun: the stores (taken by the renderer or let go
+    // of, main or chunk), the frame pages' addresses (had, free for reuse, so committed), the stores' pages and rings,
+    // and their lists by field: over a long play on one stage, which of them grows.
+    const u32 cReportFrames = 3600;
+    const char* const cStoreLists[] = {
+        "mPasses",
+        "mItems",
+        "mViews",
+        "mViewRecords",
+        "mCameras",
+        "mBlocks",
+        "mLightSets",
+        "mLights",
+        "mLightFollow",
+        "mListedSets",
+        "mSetStamps",
+        "mCategories",
+        "mConstants",
+        "mRingIndices",
+        "mInstanceRows",
+        "mNativeCalls",
+        "mMoves",
+        "mPassKeys",
+        "mSortEntries",
+        "mSortRuns",
+        "mSources",
+        "mSourceValues",
+        "mAmbients",
+        "mContinued",
+        "mMarks",
+        "mJoinPasses",
+        "mJoinItems",
+        "mJoinCategories",
+        "mJoinCameras",
+        "mJoinRuns",
+    };
+    const u32 cStoreListCount = sizeof(cStoreLists) / sizeof(cStoreLists[0]);
+
+    template < typename T >
+    u64 roomBytes(const Grown< T >& rList) {
+        return static_cast< u64 >(rList.mRoom) * sizeof(T);
+    }
+
+    void logFramePages() {
+        if (sFrame % cReportFrames != 0 || host()->option(host()->user, NEBULA_OPTION_DIAGNOSE_SCENE_LOADS) == 0) {
+            return;
+        }
+        u32 stores = 0, released = 0, chunks = 0, oldest = 0;
+        u64 pageBytes = 0, ringBytes = 0, pages = 0;
+        u64 sum[cStoreListCount] = {};
+        for (Store* p = sStores; p != nullptr; p = p->mNext) {
+            stores++;
+            if (nebula_frame_list_released(&p->mList) != 0) {
+                released++;
+            }
+            for (Store* c = p->mChunks; c != nullptr; c = c->mNextChunk) {
+                chunks++;
+            }
+            if (sFrame - p->mFrame > oldest) {
+                oldest = sFrame - p->mFrame;
+            }
+            for (Page* q = p->mFirstPage; q != nullptr; q = q->mNext) {
+                pages++;
+                pageBytes += q->mRoom;
+            }
+            ringBytes += p->mRingRoom;
+                sum[0] += roomBytes(p->mPasses);
+                sum[1] += roomBytes(p->mItems);
+                sum[2] += roomBytes(p->mViews);
+                sum[3] += roomBytes(p->mViewRecords);
+                sum[4] += roomBytes(p->mCameras);
+                sum[5] += roomBytes(p->mBlocks);
+                sum[6] += roomBytes(p->mLightSets);
+                sum[7] += roomBytes(p->mLights);
+                sum[8] += roomBytes(p->mLightFollow);
+                sum[9] += roomBytes(p->mListedSets);
+                sum[10] += roomBytes(p->mSetStamps);
+                sum[11] += roomBytes(p->mCategories);
+                sum[12] += roomBytes(p->mConstants);
+                sum[13] += roomBytes(p->mRingIndices);
+                sum[14] += roomBytes(p->mInstanceRows);
+                sum[15] += roomBytes(p->mNativeCalls);
+                sum[16] += roomBytes(p->mMoves);
+                sum[17] += roomBytes(p->mPassKeys);
+                sum[18] += roomBytes(p->mSortEntries);
+                sum[19] += roomBytes(p->mSortRuns);
+                sum[20] += roomBytes(p->mSources);
+                sum[21] += roomBytes(p->mSourceValues);
+                sum[22] += roomBytes(p->mAmbients);
+                sum[23] += roomBytes(p->mContinued);
+                sum[24] += roomBytes(p->mMarks);
+                sum[25] += roomBytes(p->mJoinPasses);
+                sum[26] += roomBytes(p->mJoinItems);
+                sum[27] += roomBytes(p->mJoinCategories);
+                sum[28] += roomBytes(p->mJoinCameras);
+                sum[29] += roomBytes(p->mJoinRuns);
+        }
+        u64 freeBytes = 0;
+        u32 freeCount = 0;
+        {
+            const PagesHeld held;
+            for (u32 k = 0; k < cPageClasses; k++) {
+                freeCount += sPagesFree[k].mCount;
+                freeBytes += static_cast< u64 >(sPagesFree[k].mCount) * (static_cast< u64 >(cFirstPageBytes) << k);
+            }
+        }
+        const MR::FormattedName line(
+                   "[frame-pages] frame %u: stores %u (released %u, chunks held %u, the longest untaken %u frames); pages %llu, "
+                   "%llu KB; rings %llu KB; span had %llu KB, free %llu KB in %u, committed %llu KB",
+                   sFrame, stores, released, chunks, oldest, static_cast< unsigned long long >(pages),
+                   static_cast< unsigned long long >(pageBytes >> 10), static_cast< unsigned long long >(ringBytes >> 10),
+                   static_cast< unsigned long long >(sPageUsed >> 10), static_cast< unsigned long long >(freeBytes >> 10), freeCount,
+                   static_cast< unsigned long long >((sPageUsed - freeBytes) >> 10));
+        host()->log(host()->user, line.c_str());
+        for (u32 i = 0; i < cStoreListCount; i++) {
+            if (sum[i] >= (64u << 10)) {
+                const MR::FormattedName list("[frame-pages] list %s %llu KB", cStoreLists[i], static_cast< unsigned long long >(sum[i] >> 10));
+                host()->log(host()->user, list.c_str());
             }
         }
     }
@@ -1508,6 +1717,7 @@ namespace Frame {
     void begin() {
         ++sFrame;
         freeIdleStores();
+        logFramePages();
         store();
         sChunkCount = 0;
         sPixelLit = host()->option(host()->user, NEBULA_OPTION_PIXEL_LIT) != 0;

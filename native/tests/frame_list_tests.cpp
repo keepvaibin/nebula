@@ -88,8 +88,12 @@ namespace {
         return sRegistered;
     }
     bool sReleaseAtOnce;  // the renderer lets each list go as it is handed over
+    u32 sLastItemCount;   // the last list handed over: its items, and the last item's mesh
+    u32 sLastItemMesh;
 
     void submitFrame(void*, NebulaFrameList* pList) {
+        sLastItemCount = pList->item_count;
+        sLastItemMesh = pList->item_count != 0 ? pList->items[pList->item_count - 1].mesh : 0;
         if (sReleaseAtOnce) {
             pList->released = 1;
         }
@@ -337,6 +341,30 @@ int main() {
     expect(sHeapPageSized == 0, "no frame page from the heap again");
     expect(sHighest == pHighestBig, "the pages again in the addresses given back");
     expect(sReserveCalls == 1, "still one span");
+    // A store taken again every frame (each list let go of at once, as a renderer behind takes every store again within
+    // frames) never goes idle: its lists' room goes back to what they needed since the last trim. A frame of 100,000
+    // items (their list in the span), then cIdleFrames twice over of one item each: the pages they wrote go back (as
+    // above, 9 MB of them here) and the items' room with them (7.6 MB of items).
+    Frame::begin();
+    for (u32 i = 0; i < 100000; i++) {
+        Frame::addItem().mesh = 61;
+    }
+    Frame::end();
+    const u64 committedItems = sCommitted;
+    expect(committedItems >= (4u << 20), "100,000 items' room committed");
+    for (u32 f = 0; f < 620; f++) {
+        Frame::begin();
+        Frame::addItem().mesh = 62;
+        Frame::end();
+    }
+    expect(sCommitted + 100000u * sizeof(NebulaFrameItem) + (7u << 20) <= committedItems,
+           "a busy store's lists back to what they need (P-343)");
+    Frame::begin();
+    for (u32 i = 0; i < 100000; i++) {
+        Frame::addItem().mesh = 63;
+    }
+    Frame::end();
+    expect(sLastItemCount == 100000 && sLastItemMesh == 63, "a trimmed list grows again");
     sReleaseAtOnce = false;
 
     // A test's setting of the switch (FRAME-MODEL 2.7.3, set after begin) is the list's; the next list starts from main's
