@@ -597,7 +597,12 @@ void RendererMtl::wait_for_fence_value(std::uint64_t fence_value) {
         throw std::runtime_error("invalid frame-specific GPU fence wait");
     }
     if (!mtl::Context::get().wait(fence_value, 10'000'000'000ull)) {
-        throw std::runtime_error("frame-specific GPU completion wait timed out or the device was lost");
+        // The failed command buffer's own words (its MTLCommandBufferError) go with it: without them the reset said only
+        // that a wait ended, never what the GPU reported.
+        std::string what;
+        throw std::runtime_error(mtl::Context::get().take_failure(what)
+                                     ? "frame-specific GPU completion wait: a command buffer failed: " + what
+                                     : std::string("frame-specific GPU completion wait timed out (10 s)"));
     }
 }
 
