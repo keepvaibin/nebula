@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "upscaler-switch-no-drain",
-  "about": "Vulkan with FSR 3, its upscaler changed by the player in Nebula Settings every 120 steps for 1200 steps (Graphics, UPSCALING: FSR 1 and back, applied with Enter): each change retires the old context with its frame slot and makes the new one at a frame's start, so no GPU drain (vkDeviceWaitIdle, vkQueueWaitIdle, the FFX library's included) comes while the game plays (P-030; before R7.7 each change waited for the whole GPU in the middle of the frame). The count is the Vulkan context's (volk's two wait-idle pointers wrapped); the first frame's start is not play.",
+  "about": "Vulkan with FSR 3, its upscaler changed by the player in Nebula Settings every 120 steps for 1200 steps (Graphics, UPSCALING: SGSR 2 and back, applied with Enter): each change retires the old context with its frame slot and makes the new one at a frame's start (FSR 3's on a worker, dropped there if a change comes first), so no GPU drain (vkDeviceWaitIdle, vkQueueWaitIdle, the FFX library's included) comes while the game plays (P-030; before R7.7 each change waited for the whole GPU in the middle of the frame). The ten changes are applied and SGSR 2 is made five times; the count is the Vulkan context's (volk's two wait-idle pointers wrapped); the first frame's start is not play.",
   "renderers": [
     "vulkan"
   ],
@@ -115,8 +115,12 @@
   ],
   "expect": [
     {
-      "log": "\\[Renderer\\] FSR 3\\.1 [0-9]+x[0-9]+ -> [0-9]+x[0-9]+",
-      "times": 6
+      "log": "\\[settings\\] UPSCALING: (FSR 3|SGSR 2)",
+      "times": 10
+    },
+    {
+      "log": "\\[Renderer\\] SGSR 2 [0-9]+x[0-9]+ -> [0-9]+x[0-9]+",
+      "times": 5
     },
     {
       "log": "\\[vulkan\\] GPU drains in play: 0 in frames 1 to [0-9]+"
