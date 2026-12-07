@@ -177,6 +177,9 @@ public:
                 pass.depthAttachment.loadAction = MTLLoadActionDontCare;
                 pass.depthAttachment.storeAction = MTLStoreActionStore;
                 id<MTLRenderCommandEncoder> const copy = [commands renderCommandEncoderWithDescriptor:pass];
+                if (copy == nil) {
+                    return false;  // no encoder (memory, or a lost device): this frame is not upscaled
+                }
                 copy.label = @"depth for MetalFX";
                 [copy setRenderPipelineState:depth_pipeline_];
                 [copy setDepthStencilState:depth_write_];

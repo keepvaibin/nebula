@@ -248,6 +248,11 @@ bool RendererMtl::create_layouts() {
         depth.backFaceStencil = zero;
         depth_uses_[static_cast<std::size_t>(DepthUse::StencilZero)] = own([metal newDepthStencilStateWithDescriptor:depth]);
     }
+    // Every own draw sets these on its pass: a null one fails there, so a device that gave none does not start.
+    if (linear_clamp_ == nullptr || std::any_of(depth_uses_.begin(), depth_uses_.end(), [](mtl::Object state) { return state == nullptr; })) {
+        std::cerr << "[Renderer] the renderer's sampler or depth states could not be made\n";
+        return false;
+    }
     if (bindless_) {
         sampler_array_slots_ = std::min<std::uint32_t>(kSamplerHeapSlots, caps.sampler_array_max);
         sampler_array_ = make_sampler_array();
@@ -711,6 +716,9 @@ void RendererMtl::begin_frame() {
     frame.pass_timed = timed;
     @autoreleasepool {
         id<MTLCommandBuffer> const uploads = [queue() commandBuffer];
+        if (uploads == nil) {
+            throw std::runtime_error("device lost: the Metal queue gave no command buffer for the texture uploads");
+        }
         uploads.label = @"texture uploads";
         if (timed) {
             const auto times = frame.pass_time;

@@ -251,6 +251,12 @@ bool PostProcessor::build_pipelines() {
         descriptor.backFaceStencil = stencil;
         stencil_states_[static_cast<std::size_t>(Stencil::Test)] = own([device() newDepthStencilStateWithDescriptor:descriptor]);
     }
+    // A draw sets these on its pass: a null one would be a validation failure there.
+    if (samplers_[0] == nullptr || samplers_[1] == nullptr || stencil_states_[0] == nullptr || stencil_states_[1] == nullptr ||
+        stencil_states_[2] == nullptr) {
+        std::cerr << "[post-process] a sampler or depth state could not be made\n";
+        return false;
+    }
     // The scaling passes into a picture between passes are required; each AA pass is optional and only reported
     // when it cannot be built. The passes into the window are made for its format at the first present.
     if (pipeline(kFullscreenVs, kEasuPs, scene_format_, Format::None, kRgba) == nullptr ||
@@ -359,6 +365,9 @@ void PostProcessor::trim_idle_targets() {
 
 void PostProcessor::draw(Object encoder, Object pipeline_state, Stencil stencil, const Object* inputs, unsigned input_count,
                          const gpu::Rect& viewport, const PostConstants& constants) const {
+    if (pipeline_state == nullptr || encoder == nullptr) {
+        return;  // a pipeline that could not be made (reported when it was tried), or no pass: nothing to draw with
+    }
     id<MTLRenderCommandEncoder> const pass = (__bridge id<MTLRenderCommandEncoder>)encoder;
     [pass setRenderPipelineState:(__bridge id<MTLRenderPipelineState>)pipeline_state];
     [pass setDepthStencilState:(__bridge id<MTLDepthStencilState>)stencil_states_[static_cast<std::size_t>(stencil)]];
@@ -726,6 +735,12 @@ void PostProcessor::self_test() {
     std::uint64_t fence = 0u;
     @autoreleasepool {
         id<MTLCommandBuffer> const commands = [(__bridge id<MTLCommandQueue>)context.queue() commandBuffer];
+        if (commands == nil) {
+            // Nothing is submitted, so no fence is waited for: the passes stay as built, and the test is not run.
+            std::cerr << "[post-process] self-test: no command buffer; smaa and fxaa off\n";
+            fail(AaRun::kNone, "NO COMMAND BUFFER");
+            return;
+        }
         commands.label = @"post-process self-test";
         const Object list = (__bridge void*)commands;
         if (status_.smaa_ok && !create_lookup_textures(list, staging)) {

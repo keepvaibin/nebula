@@ -79,7 +79,7 @@ public:
             id<MTLFunction> const vs = function_of(UtilityShader::SgsrVs);
             id<MTLFunction> const convert = function_of(UtilityShader::SgsrConvertPs);
             id<MTLFunction> const upscale = function_of(UtilityShader::SgsrUpscalePs);
-            if (vs == nil || convert == nil || upscale == nil) {
+            if (point_ == nil || linear_ == nil || vs == nil || convert == nil || upscale == nil) {
                 return false;
             }
             NSError* error = nil;
@@ -132,7 +132,11 @@ public:
                     clear.colorAttachments[i].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
                     clear.colorAttachments[i].storeAction = MTLStoreActionStore;
                 }
-                [[commands renderCommandEncoderWithDescriptor:clear] endEncoding];
+                id<MTLRenderCommandEncoder> const cleared = [commands renderCommandEncoderWithDescriptor:clear];
+                if (cleared == nil) {
+                    return false;  // no encoder (memory, or a lost device): the histories are cleared with the next frame's
+                }
+                [cleared endEncoding];
                 history_ready_ = true;
             }
             // The depth clip: this frame's region of it written, the upscale reading no further.
@@ -141,6 +145,9 @@ public:
             first.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             first.colorAttachments[0].storeAction = MTLStoreActionStore;
             id<MTLRenderCommandEncoder> const convert = [commands renderCommandEncoderWithDescriptor:first];
+            if (convert == nil) {
+                return false;
+            }
             convert.label = @"SGSR 2 convert";
             [convert setFragmentTexture:metal(*in.depth) atIndex:0];
             [convert setFragmentSamplerState:point_ atIndex:kSampler];
@@ -155,6 +162,9 @@ public:
                 second.colorAttachments[i].storeAction = MTLStoreActionStore;
             }
             id<MTLRenderCommandEncoder> const upscale = [commands renderCommandEncoderWithDescriptor:second];
+            if (upscale == nil) {
+                return false;  // the convert pass is closed above; the frame goes without the upscale
+            }
             upscale.label = @"SGSR 2 upscale";
             [upscale setFragmentTexture:metal(*history_[history_index_]) atIndex:0];
             [upscale setFragmentTexture:metal(*depthclip_) atIndex:1];
