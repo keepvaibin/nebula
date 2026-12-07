@@ -193,6 +193,7 @@ private:
     // The session's route changed (headphones, a speaker): its latency is asked again.
     void watch_output() {
         AppleAudioDevice* const device = this;
+        unwatch_output();  // a second start must not leave the first observer behind
         route_observer_ = [[NSNotificationCenter defaultCenter]
             addObserverForName:AVAudioSessionRouteChangeNotification
                         object:nil

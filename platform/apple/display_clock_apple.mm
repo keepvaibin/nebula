@@ -219,7 +219,11 @@ void on_link_thread(void (^block)(void)) {
             // A port keeps the run loop running with no link on it.
             [NSRunLoop.currentRunLoop addPort:[NSMachPort port] forMode:NSDefaultRunLoopMode];
             for (;;) {
-                [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:NSDate.distantFuture];
+                // A pool for each turn: the thread's own never drains, and every update's objects (drawables, link
+                // state) would stay for the life of the process.
+                @autoreleasepool {
+                    [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:NSDate.distantFuture];
+                }
             }
         }];
         thread.name = @"Nebula display link";

@@ -553,9 +553,11 @@ void open_gamepad(GCController* controller) {
         g_input.motion[index] = {};
         g_pad_pressed[index] = 0u;
         // Every change of its buttons, in order: one pressed and let go between two reads is down for the next.
+        // The handler lives on the controller's own gamepad: held strongly it would hold the controller back (a cycle).
+        __weak GCController* const weak_controller = controller;
         controller.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad* changed, GCControllerElement*) {
             const std::lock_guard<std::mutex> changed_lock(g_input_mutex);
-            if (g_pads[index].controller == controller) {
+            if (weak_controller != nil && g_pads[index].controller == weak_controller) {
                 g_pad_pressed[index] |= pad_buttons(g_pads[index], changed);
             }
         };
@@ -592,8 +594,10 @@ void close_gamepad(GCController* controller) {
         }
         if (@available(macOS 11.0, *)) {
             [pad.player stopAtTime:0 error:nil];
+            pad.engine.resetHandler = nil;
             [pad.engine stopWithCompletionHandler:nil];
         }
+        controller.extendedGamepad.valueChangedHandler = nil;
         pad = Pad{};
     }
 }
