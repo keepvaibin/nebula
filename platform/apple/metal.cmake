@@ -176,7 +176,10 @@ add_executable(nebula_native
     "${CMAKE_CURRENT_SOURCE_DIR}/setup_apple.mm"
     # A real Wii Remote (wiimote_hid.h) through IOKit's HID manager: a DolphinBar, or one paired over Bluetooth.
     "${CMAKE_CURRENT_SOURCE_DIR}/wiimote_link_apple.mm"
-    "${nebula_root}/runtime/src/wiimote_hid.cpp")
+    "${nebula_root}/runtime/src/wiimote_hid.cpp"
+    "${nebula_root}/runtime/src/wiimote_protocol.cpp"
+    "${nebula_root}/runtime/src/input/wiimote_input.cpp"
+    "${nebula_root}/runtime/src/input/wiimote_motion_pointer.cpp")
 set_target_properties(nebula_native PROPERTIES OUTPUT_NAME Nebula)
 target_include_directories(nebula_native PRIVATE "${nebula_root}/native/include" "${nebula_root}/runtime/include"
     "${nebula_root}/platform/sdl" "${CMAKE_CURRENT_SOURCE_DIR}")
