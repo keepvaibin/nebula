@@ -195,6 +195,22 @@ void full_screen_pixels() {
     check(fullscreen_pixels({0u, 0u}, {1281u, 720u}, 1.5) == Pixels{1281u, 720u}, "a display of unknown size changes nothing");
 }
 
+// The start check's window size (P-345 on KDE's Wayland at 150 %, a 2560 x 1600 panel at 240 Hz): full screen, SDL gave
+// 2561 x 1601 pixels (1707 x 1067 points times 1.5) where the host's swap chain was the display's 2560 x 1600, and the check
+// ended with 7. Full screen holds the swap chain to the display's pixels; a window, and a size past rounding, to SDL's.
+void start_check_window_pixels() {
+    const Pixels panel{2560u, 1600u};
+    check(expected_window_pixels(true, panel, {2561u, 1601u}, 1.5) == panel,
+          "full screen at 150 %: the display's 2560 x 1600, not SDL's 2561 x 1601");
+    check(expected_window_pixels(true, {3840u, 2160u}, {3840u, 2160u}, 2.0) == Pixels{3840u, 2160u},
+          "full screen at a whole scale: the same either way");
+    check(expected_window_pixels(false, panel, {2561u, 1601u}, 1.5) == Pixels{2561u, 1601u},
+          "a window (not full screen) is held to SDL's pixels");
+    check(expected_window_pixels(true, {3840u, 2160u}, {1920u, 1080u}, 2.0) == Pixels{1920u, 1080u},
+          "a swap chain of the points (P-345's own fault) is still caught: SDL's pixels are far from the display's");
+    check(expected_window_pixels(true, {}, {2561u, 1601u}, 1.5) == Pixels{2561u, 1601u}, "a display of unknown size: SDL's");
+}
+
 void the_pointer() {
     check(os_cursor_hidden(true, false), "hidden while the game's window has the focus");
     check(!os_cursor_hidden(false, false), "shown when the window loses the focus (another program, a system dialog)");
@@ -215,6 +231,7 @@ int main() {
         the_players_size();
         placing();
         full_screen_pixels();
+        start_check_window_pixels();
         the_pointer();
     } catch (const std::exception& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
