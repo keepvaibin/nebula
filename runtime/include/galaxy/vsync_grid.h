@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -153,6 +154,20 @@ struct PresentStampFit {
     static constexpr std::int64_t kMostRefreshes = 16;  // a longer gap: a pause (out of sight, a load)
     static constexpr std::size_t kPoints = 32;          // the stamps the period is fitted over
 
+    // Whether the stamps sit on refreshes: of the last kJudged gaps judged, fewer than kOffMost off the grid; once not,
+    // until the last kJudgedBack hold kOffFew or fewer. Stamps that only follow the presents spread over the whole period,
+    // and half their gaps fall within a quarter period of the grid by chance: Intel's present wait under X11
+    // (Xwayland, KDE Plasma 6.8.4, Mesa 26.3.1) returned anywhere in the 4.17 ms of a 240 Hz refresh (10th to 90th
+    // percentile 0.75 to 3.5 ms after the earliest), 38 % of its gaps off the grid; the grid fitted to them moved by a
+    // millisecond and more, the steps followed it and the game ran 59.6 to 59.8 steps a second (P-363). Stamps on
+    // refreshes here: present timing's, none off; present wait's under Wayland at 60 Hz, none to 3 % off. Without
+    // the grid the host's own clock runs the steps (display_clock.cpp).
+    static constexpr unsigned kJudged = 32u;
+    static constexpr unsigned kOffMost = 8u;
+    static constexpr unsigned kJudgedBack = 64u;
+    static constexpr unsigned kOffFew = 1u;
+    [[nodiscard]] bool on_refreshes() const noexcept { return on_refreshes_; }
+
     // The display mode's period (0: not known). Another mode starts the fit again.
     void mode(std::int64_t mode_ns) noexcept {
         if (mode_ns == mode_ns_) {
@@ -182,7 +197,9 @@ struct PresentStampFit {
             restart(stamp);  // a pause: the grid starts again from this stamp, on the period fitted so far
             return false;
         }
-        if (std::llabs(raw - whole * interval_ns) > interval_ns / 4) {
+        const bool off = std::llabs(raw - whole * interval_ns) > interval_ns / 4;
+        judge(off);
+        if (off) {
             return false;  // a late wake: left out, the next gap read from the stamp before it
         }
         last_stamp_ = stamp;
@@ -230,6 +247,16 @@ private:
         count_ = 0;
         add(stamp);
     }
+    void judge(bool off) noexcept {
+        judged_ = (judged_ << 1u) | (off ? 1u : 0u);
+        judged_count_ = std::min(judged_count_ + 1u, kJudgedBack);
+        if (on_refreshes_ && static_cast<unsigned>(std::popcount(judged_ & 0xffffffffu)) >= kOffMost) {
+            on_refreshes_ = false;
+        } else if (!on_refreshes_ && judged_count_ == kJudgedBack &&
+                   static_cast<unsigned>(std::popcount(judged_)) <= kOffFew) {
+            on_refreshes_ = true;
+        }
+    }
     void add(std::int64_t stamp) noexcept {
         points_[next_] = {refresh_, stamp};
         next_ = (next_ + 1u) % kPoints;
@@ -237,6 +264,9 @@ private:
     }
     std::int64_t mode_ns_ = 0;
     std::int64_t last_stamp_ = 0;
+    std::uint64_t judged_ = 0u;  // the last kJudgedBack gaps judged, one bit each (1: off the grid)
+    unsigned judged_count_ = 0u;
+    bool on_refreshes_ = true;
     std::int64_t refresh_ = 0;
     std::array<Point, kPoints> points_{};
     std::size_t next_ = 0;
