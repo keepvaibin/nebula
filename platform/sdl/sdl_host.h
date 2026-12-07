@@ -81,6 +81,11 @@ void start_thread_sampler() noexcept;
 // Linux and Android: a fatal signal (a bad access, an abort) is reported in the log before the system's own handler runs
 // (crash_log.cpp): the signal, the thread and the stack as library + offset. `fd` is the log file (-1: stderr).
 void install_crash_log(int fd) noexcept;
+// Linux, Android and the Mac: SIGTERM, SIGINT and SIGHUP end the process again, as the system would without SDL (whose
+// handlers make them a quit event). For a fatal error's message box: the box reads no events, so with SDL's handlers
+// a stop asked from outside (systemd, a session's end, a launcher's kill) was never heard and only SIGKILL ended the
+// game.
+void end_on_stop_signals() noexcept;
 
 // The on-screen controls (Android: the activity's overlay, through JNI).
 enum TouchButton : std::uint32_t {
