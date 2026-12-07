@@ -307,6 +307,9 @@ public:
     [[nodiscard]] double display_refresh_hz() const noexcept { return display_refresh_hz_; }
     [[nodiscard]] bool vblank_grid(std::int64_t& vblank, std::int64_t& period) const noexcept;
     // What the swap chain keeps of the pictures presented (present_slots.h): every one with VSync; VSync off tears here.
+    // The present waits for the display's drawable (the Metal display link gives one a refresh, the layer's own may wait
+    // too): the render core ends a step's work where its picture was handed over (render_core.cpp, StepWork).
+    [[nodiscard]] static constexpr bool present_waits_for_image() noexcept { return true; }
     [[nodiscard]] SwapQueue swap_queue() const noexcept {
         return get_render_config().vsync_interval != 0u ? SwapQueue::EveryPicture : SwapQueue::Tearing;
     }
@@ -813,9 +816,14 @@ private:
     // while two are in the line is held back; and how many have been.
     std::shared_ptr<std::atomic<int>> drawables_out_ = std::make_shared<std::atomic<int>>(0);
     std::uint64_t pictures_held_ = 0;
+    std::uint64_t pictures_behind_link_ = 0;  // pictures an update late for the display link, not shown (present)
     // The Metal display link (host_window::metal_link_layer): the layer it runs on (null: none), and whether
     // in-between pictures fill the display (-1: not yet told).
     void* link_layer_ = nullptr;
+    // A display link that let the layer go is placed again at link_retry_at_ (0: not yet set), after link_retry_wait_.
+    std::chrono::steady_clock::time_point link_retry_at_{};
+    std::chrono::milliseconds link_retry_wait_{1'000};
+    bool window_unseen_ = false;  // the last frame presented nothing: the window could not be seen
     int display_fills_ = -1;
     // A test's late render thread (NEBULA_TEST_RENDER_DELAY_MS, I-006's proof): that many milliseconds slept before
     // every 30th picture's drawable is asked.

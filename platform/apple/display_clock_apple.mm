@@ -7,7 +7,11 @@
 // each with the time it will be shown, and the render thread takes its drawables from it (metal_link_drawable).
 #include "sdl_host.h"
 
+#include "galaxy/frame_phase.h"
+#include "galaxy/frame_timeline.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/platform_time.h"
+#include "galaxy/precise_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/vsync_grid.h"
 
@@ -41,6 +45,10 @@ galaxy::VsyncGrid g_grid;  // the display link's vsyncs
 std::atomic<std::int64_t> g_display_period_ns{0};  // the display's stated refresh period
 std::atomic<std::int64_t> g_frame_slot_ns{0};
 std::atomic<std::int64_t> g_frame_period_ns{0};
+// The game thread's (wait_display_frame): the step's lead of its slot, and the slot the last step was for.
+galaxy::host::FramePhase g_phase;
+std::int64_t g_slot_ns = 0;
+std::int64_t g_moment_before_ns = 0;  // the moment of the step before the last one (its work is known by now)
 std::atomic<std::uint64_t> g_vsyncs{0};  // every vsync a link gave (the start check counts them, P-034)
 // The window's screen's shortest and longest refresh intervals (NSScreen minimumRefreshInterval and
 // maximumRefreshInterval, macOS 12; seconds, 0: not read): they differ on a display with a range (G2.3.5).
@@ -120,9 +128,64 @@ id g_metal_link = nil;  // a CAMetalDisplayLink, on the link's thread only
 std::array<std::int64_t, 4> g_planned{};
 std::size_t g_planned_count = 0;
 
+// Where the link's updates come in a refresh: how long before a vsync of the grid (the presentation times above) they
+// come, a slow average of every update (below 0: after the vsync). A picture is handed over a margin before that
+// (handover_grid): an update gives the drawable, so a picture ready at the vsync itself, as the render core's slots and
+// the step clock had it, could find the update just gone to the picture before it and wait a whole refresh for the next
+// (measured on a Mac Studio, M1 Max, at 60 Hz: the updates came 0.1 to 0.6 ms after the vsync, and a picture handed over
+// at it waited 16 ms for its drawable and was shown 50 to 58 ms after its step). An average, not the earliest lately: the
+// hand-over moves the steps (frame_phase.h), and an aim that moved with each block of updates moved every step's
+// picture against its refresh by up to a millisecond.
+std::atomic<std::int64_t> g_update_lead_ns{0};
+std::atomic<bool> g_update_lead_known{false};
+std::int64_t g_update_average_ns = 0;  // on the link's thread
+int g_update_count = 0;                // updates averaged since the link was placed (to 32)
+// Handed over this much before the updates: their spread about the average and the render thread's wake-up.
+constexpr std::int64_t kHandOverMarginNs = 1'000'000;
+
+void note_update_lead(std::int64_t now, std::int64_t target) {
+    std::int64_t interval = 0;
+    {
+        const std::lock_guard<std::mutex> lock(g_mutex);
+        interval = g_grid.interval_ns;
+    }
+    if (interval <= 0 || target <= now) {
+        return;
+    }
+    // Before the next vsync by `ahead`, taken nearest the average (an update a little after a vsync is a little
+    // behind, not most of a refresh ahead).
+    std::int64_t ahead = (target - now) % interval;
+    const std::int64_t centre = g_update_count != 0 ? g_update_average_ns : 0;
+    while (ahead - centre > interval / 2) ahead -= interval;
+    while (centre - ahead > interval / 2) ahead += interval;
+    // The first updates set it at once, then each moves it a 32nd of its difference.
+    g_update_count = std::min(g_update_count + 1, 32);
+    g_update_average_ns += (ahead - g_update_average_ns) / g_update_count;
+    g_update_lead_ns.store(g_update_average_ns, std::memory_order_relaxed);
+    g_update_lead_known.store(g_update_count >= 8, std::memory_order_relaxed);
+}
+
+// The grid a picture is handed over on: while the Metal display link gives the drawables, its vsyncs a margin before the
+// link's earliest updates (note_update_lead); else the vsyncs themselves (a layer's own drawable is shown at the first
+// vsync after it is ready). The render core's slots (vsync_grid) and the step clock (wait_display_frame) both keep it.
+galaxy::VsyncGrid handover_grid() {
+    galaxy::VsyncGrid grid;
+    {
+        const std::lock_guard<std::mutex> lock(g_mutex);
+        grid = g_grid;
+    }
+    const std::int64_t lead = g_update_lead_ns.load(std::memory_order_relaxed);
+    if (grid.vsync_ns != 0 && g_update_lead_known.load(std::memory_order_relaxed) &&
+        g_metal_link_runs.load(std::memory_order_relaxed)) {
+        grid.vsync_ns -= lead + kHandOverMarginNs;
+    }
+    return grid;
+}
+
 void metal_link_update(id<CAMetalDrawable> drawable, double shown_at) {
     const std::int64_t target = static_cast<std::int64_t>(std::llround(shown_at * 1e9));
     const std::int64_t now = ticks_to_ns(mach_absolute_time());
+    note_update_lead(now, target);
     std::size_t kept = 0;
     for (std::size_t i = 0; i < g_planned_count; ++i) {
         if (g_planned[i] <= now) {
@@ -304,6 +367,10 @@ API_AVAILABLE(macos(14.0), ios(17.0))
 
 @implementation NebulaMetalDisplayLink
 - (void)metalDisplayLink:(CAMetalDisplayLink*)link needsUpdate:(CAMetalDisplayLinkUpdate*)update {
+    // The timeline's VBlank on Apple: an update came. a: the refresh it will show (ns), b: its deadline (ns).
+    galaxy::timeline::record(galaxy::timeline::Event::VBlank,
+                             static_cast<std::uint64_t>(std::llround(update.targetPresentationTimestamp * 1e9)),
+                             static_cast<std::uint64_t>(std::llround(update.targetTimestamp * 1e9)));
     metal_link_update(update.drawable, update.targetPresentationTimestamp);
 }
 @end
@@ -319,8 +386,20 @@ void place_metal_link(CAMetalLayer* layer) API_AVAILABLE(macos(14.0), ios(17.0))
         g_metal_link = nil;
     }
     g_planned_count = 0;
+    // Another layer or none: where its updates come is measured again.
+    g_update_count = 0;
+    g_update_average_ns = 0;
+    g_update_lead_known.store(false, std::memory_order_relaxed);
+    g_update_lead_ns.store(0, std::memory_order_relaxed);
     if (layer != nil) {
         CAMetalDisplayLink* const link = [[CAMetalDisplayLink alloc] initWithMetalLayer:layer];
+        // One frame of latency (Apple's CAMetalDisplayLink.preferredFrameLatency: 1 or 2; 2 is the system's own): each
+        // update comes a refresh before the one its drawable is shown at, where the step's picture is ready for it (the
+        // step clock leads the update by its work, wait_display_frame). At 2 every picture was shown a refresh later.
+        const float system_latency = link.preferredFrameLatency;
+        link.preferredFrameLatency = 1.0f;
+        std::fprintf(stderr, "[display] Metal display link on the layer: preferred frame latency %.1f (the system's %.1f)\n",
+                     static_cast<double>(link.preferredFrameLatency), static_cast<double>(system_latency));
         link.delegate = delegate;
         link.preferredFrameRateRange = asked_range();
         link.paused = g_held.load(std::memory_order_relaxed);
@@ -423,6 +502,19 @@ bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns
     return true;
 }
 
+void metal_link_give_back(void* drawable, double shown_at) noexcept {
+    id<CAMetalDrawable> const given = (__bridge_transfer id<CAMetalDrawable>)drawable;
+    {
+        const std::lock_guard<std::mutex> lock(g_link_mutex);
+        if (!g_link_runs || g_link_drawable != nil) {
+            return;  // a newer one came, or the link went: this one goes back to the layer unused
+        }
+        g_link_drawable = given;
+        g_link_shown_at = shown_at;
+    }
+    g_link_ready.notify_one();
+}
+
 void set_display_fills(bool fills) noexcept {
     if (g_fills.exchange(fills, std::memory_order_relaxed) == fills) {
         return;
@@ -465,11 +557,7 @@ int check_display_clock_hold() noexcept {
 
 bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_between) noexcept {
     std::call_once(g_started, [] { start_clock(); });
-    galaxy::VsyncGrid grid;
-    {
-        const std::lock_guard<std::mutex> lock(g_mutex);
-        grid = g_grid;
-    }
+    const galaxy::VsyncGrid grid = handover_grid();
     // The next frame slot on the vsync grid (galaxy/vsync_grid.h), or the host's clock when there is no grid that
     // keeps the game at its speed.
     std::int64_t target = 0;
@@ -479,9 +567,15 @@ bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_b
     // it back to back (FrameDue::catch_up_limit, G10.13);
     // only a drop beyond the quarter second, or one in play, is told.
     const bool covered = galaxy::render::g_step_clock_held.load(std::memory_order_relaxed);
-    if (!grid.next_slot(period_ns, last_ns, now_ns(), in_between, galaxy::render::g_variable_refresh.load(std::memory_order_relaxed), target, frame_period, &dropped,
+    const bool variable = galaxy::render::g_variable_refresh.load(std::memory_order_relaxed);
+    // The slots follow the grid from the last step's slot; `last_ns` is the last step's own moment, which leads its slot.
+    if (last_ns == 0) {
+        g_slot_ns = 0;
+    }
+    if (!grid.next_slot(period_ns, g_slot_ns, now_ns(), in_between, variable, target, frame_period, &dropped,
                         galaxy::FrameDue::catch_up_limit(covered, period_ns))) {
         g_frame_slot_ns.store(0, std::memory_order_relaxed);
+        g_slot_ns = 0;
         return false;
     }
     if (dropped > 0 && (!covered || dropped > galaxy::FrameDue::kCatchUpNs)) {
@@ -489,16 +583,39 @@ bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_b
                      "[pacing] the game's steps were %.0f ms behind the display's vsync: those steps are dropped\n",
                      static_cast<double>(dropped) / 1e6);
     }
+    // The step leads its slot by its own work (frame_phase.h, the frame phase Windows has): it starts as late as its work
+    // allows, its picture ready just before the refresh. Started at the slot itself, as before, the step's picture was ready
+    // a millisecond after the refresh whose drawable the picture before had taken: it waited a whole refresh for the next
+    // drawable (16 ms of every frame at 60 Hz, measured on a Mac Studio, M1 Max), and the link's update and the step came
+    // within a millisecond of each other, so a run could settle either side of that and show its pictures a refresh later
+    // and unevenly (65 ms from step to screen, 6 to 13 pictures a second a refresh off their animation). The grid's
+    // vsyncs are the link's own presentation times (metal_link_update), so the aim does not move with a callback's
+    // lateness. The work is the step's own (present_clock.h StepWork, keyed by the moment this returns). A variable
+    // refresh display follows the pictures and has no refresh to lead.
+    std::int64_t start = target;
+    if (!variable && grid.interval_ns > 0) {
+        // The step before the last one: the last one's picture is still being drawn as its step returns here (host_main.cpp
+        // next_frame_start reads the same one, I-013).
+        const std::int64_t work_qpc = g_moment_before_ns != 0 ? galaxy::render::g_step_work.work(galaxy::qpc_from_ns(g_moment_before_ns)) : 0;
+        const std::int64_t work = work_qpc > 0 ? galaxy::qpc_to_ns(work_qpc) : 0;
+        const galaxy::host::DisplayRefresh refresh{grid.vsync_ns, grid.interval_ns, false};
+        const std::int64_t phased =
+            g_phase.next_start(last_ns != 0 ? last_ns : target - frame_period, work, period_ns, refresh, in_between);
+        // A start after the slot, or a whole frame before it, is no lead of this slot: the slot stands.
+        if (phased <= target && phased > target - frame_period) {
+            start = phased;
+        }
+    }
     // A slot already past (the clock catching up, P-274) returns at once.
-    mach_wait_until(ns_to_ticks(target));
+    mach_wait_until(ns_to_ticks(start));
     if (::galaxy::diagnosing(::galaxy::kDiagnosePresentStats)) {
-        // How long after the vsync it asked for the frame's thread ran again, every ten seconds.
+        // How long after the moment it asked for the frame's thread ran again, every ten seconds.
         static std::int64_t late_sum = 0;
         static std::int64_t late_max = 0;
         static unsigned late_over_1ms = 0;
         static unsigned waits = 0;
         static std::int64_t window_began = 0;
-        const std::int64_t late = now_ns() - target;
+        const std::int64_t late = now_ns() - start;
         if (window_began == 0) {
             window_began = target;
         }
@@ -507,14 +624,19 @@ bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_b
         late_over_1ms += late > 1000000 ? 1u : 0u;
         ++waits;
         if (target - window_began >= 10'000'000'000) {
-            std::fprintf(stderr, "[pacing] frame wake-ups after their vsync: %.3f ms average, %.3f ms longest, %u of %u over 1 ms\n",
-                         static_cast<double>(late_sum) / waits / 1e6, static_cast<double>(late_max) / 1e6, late_over_1ms, waits);
+            std::fprintf(stderr, "[pacing] frame wake-ups after their moment: %.3f ms average, %.3f ms longest, %u of %u over 1 ms; "
+                                 "the step leads its refresh by %.3f ms; the display link's updates come %.3f ms before a vsync\n",
+                         static_cast<double>(late_sum) / waits / 1e6, static_cast<double>(late_max) / 1e6, late_over_1ms, waits,
+                         static_cast<double>(target - start) / 1e6,
+                         static_cast<double>(g_update_lead_ns.load(std::memory_order_relaxed)) / 1e6);
             late_sum = late_max = 0;
             late_over_1ms = waits = 0u;
             window_began = target;
         }
     }
-    last_ns = target;
+    g_slot_ns = target;
+    g_moment_before_ns = last_ns;
+    last_ns = start;
     g_frame_period_ns.store(frame_period, std::memory_order_relaxed);
     g_frame_slot_ns.store(target, std::memory_order_release);
     return true;
@@ -538,9 +660,9 @@ bool display_grid(std::int64_t& slot_ns, std::int64_t& period_ns, std::int64_t& 
 
 bool vsync_grid(std::int64_t& vsync_ns, std::int64_t& interval_ns) noexcept {
     const std::int64_t stated = g_display_period_ns.load(std::memory_order_relaxed);
-    const std::lock_guard<std::mutex> lock(g_mutex);
-    vsync_ns = g_grid.vsync_ns;
-    interval_ns = stated > 0 ? stated : g_grid.interval_ns;
+    const galaxy::VsyncGrid grid = handover_grid();
+    vsync_ns = grid.vsync_ns;
+    interval_ns = stated > 0 ? stated : grid.interval_ns;
     return vsync_ns != 0 && interval_ns != 0;
 }
 

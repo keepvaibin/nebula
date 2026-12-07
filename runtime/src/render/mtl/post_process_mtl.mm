@@ -659,7 +659,7 @@ void PostProcessor::finish_present(Object encoder, const PresentStep& step, cons
     set_post_output(constants, output, static_cast<unsigned>(std::max(viewport.right - viewport.left, 0)),
                     static_cast<unsigned>(std::max(viewport.bottom - viewport.top, 0)));
     if (step.ten_bit && !output.hdr) {
-        // A target with the scene's ten bits takes the picture as it is: nothing to round, so nothing to dither.
+        // A target with the scene's ten bits takes the picture as it is: nothing to round, so no triangular noise to add.
         constants.origin[2] = 0;
     }
     draw(encoder, step.pipeline, Stencil::None, &step.input, 1u, viewport, constants);

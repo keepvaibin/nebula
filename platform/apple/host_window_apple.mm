@@ -704,12 +704,22 @@ void run_requests() {
         if (mode != g_applied_mode && g_window.visible) {
             const bool wanted = mode != 0u;
             const bool full = (g_window.styleMask & NSWindowStyleMaskFullScreen) != 0u;
-            std::fprintf(stderr, "[window] display mode %u: %s\n", mode,
-                         wanted == full ? "as the window is" : wanted ? "to full screen" : "to a window");
-            if (wanted != full) {
-                [g_window toggleFullScreen:nil];
+            if (wanted && !full && !g_window.isKeyWindow) {
+                // The system takes no window to full screen for an app that is not active (macOS 14's activation
+                // rules give a start from another program's window none until the player picks it, and a locked
+                // screen none): asked then, the window went to the screen's size and back, and stayed small, behind,
+                // with nothing of it composited. It is asked when the window is first in front (windowDidBecomeKey).
+                std::fprintf(stderr, "[window] display mode %u: to full screen once the window is in front\n", mode);
+                g_full_screen_owed = true;
+                g_applied_mode = mode;
+            } else {
+                std::fprintf(stderr, "[window] display mode %u: %s\n", mode,
+                             wanted == full ? "as the window is" : wanted ? "to full screen" : "to a window");
+                if (wanted != full) {
+                    [g_window toggleFullScreen:nil];
+                }
+                g_applied_mode = mode;
             }
-            g_applied_mode = mode;
         }
     }
     update_cursor();
@@ -1864,6 +1874,9 @@ void metal_link_layer(void* layer) noexcept {
 
 bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns) noexcept {
     return galaxy::sdl::metal_link_drawable(drawable, shown_at, wait_ns);
+}
+void metal_link_give_back(void* drawable, double shown_at) noexcept {
+    galaxy::sdl::metal_link_give_back(drawable, shown_at);
 }
 
 bool metal_link_runs() noexcept {

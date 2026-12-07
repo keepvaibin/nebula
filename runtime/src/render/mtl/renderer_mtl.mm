@@ -346,7 +346,7 @@ bool RendererMtl::configure_layer() {
         layer.device = metal_device();
 #if TARGET_OS_OSX
         // Ten bits a channel, as the scene is: the picture goes to the window as it is, where an 8-bit window takes
-        // it rounded and dithered (post_process.hlsl FinalWrite), a pass's work for every pixel of the display.
+        // it rounded with triangular noise (post_process.hlsl FinalWrite), a pass's work for every pixel of the display.
         layer.pixelFormat = MTLPixelFormatBGR10A2Unorm;
 #else
         layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -395,6 +395,8 @@ bool RendererMtl::configure_layer() {
     if (void* const linked = vsync ? layer_.layer : nullptr; linked != link_layer_) {
         host_window::metal_link_layer(linked);
         link_layer_ = linked;
+        link_retry_at_ = {};
+        link_retry_wait_ = std::chrono::milliseconds{1'000};
     }
     return true;
 }
@@ -824,6 +826,10 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
                         galaxy::pacing::not_shown(pacing_id);
                     } else {
                         galaxy::pacing::displayed(pacing_id, static_cast<std::int64_t>(std::llround(at * 1e9)), refresh_qpc);
+                        // The timeline's shown time: a=when (CACurrentMediaTime's ns), b=the picture.
+                        galaxy::timeline::record(galaxy::timeline::Event::DisplayStats,
+                                                 static_cast<std::uint64_t>(std::llround(at * 1e9)),
+                                                 static_cast<std::uint64_t>(pacing_id));
                     }
                 }];
             }
@@ -1083,6 +1089,21 @@ void RendererMtl::follow_window_and_resize() {
     if (host_window::backbuffer_width != layer_.width || host_window::backbuffer_height != layer_.height) {
         layer_dirty_ = true;
     }
+    // A Metal display link that let the layer go (no update in 50 ms: a change to full screen, a stall of the system's)
+    // is placed on it again a second later, and each time it lets go again after twice as long (to 30 s). Let go for
+    // good, as before, one stall left every picture after it presented unpaced for the rest of the run.
+    if (link_layer_ != nullptr && layer_.vsync && !layer_dirty_ && !window_unseen_ && !host_window::metal_link_runs()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (link_retry_at_ == std::chrono::steady_clock::time_point{}) {
+            link_retry_at_ = now + link_retry_wait_;
+        } else if (now >= link_retry_at_) {
+            std::fprintf(stderr, "[metal] the display link is placed on the layer again (%lld ms after it let go)\n",
+                         static_cast<long long>(link_retry_wait_.count()));
+            host_window::metal_link_layer(link_layer_);
+            link_retry_wait_ = std::min(link_retry_wait_ * 2, std::chrono::milliseconds{30'000});
+            link_retry_at_ = {};
+        }
+    }
     if (wants_vsync() != layer_.vsync || wants_hdr() != layer_.hdr_asked) {
         layer_dirty_ = true;
     }
@@ -1196,8 +1217,15 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
     if (!capture_backbuffer && unseen_.now(window_, window_shown_)) {
         // No drawable while the window cannot be seen (a hidden start, minimised, covered): the frame is drawn, nothing
         // is presented, as Direct3D's on DXGI_STATUS_OCCLUDED. A frame that takes a test picture still presents.
+        window_unseen_ = true;
         surface_lock_ = {};
         return false;
+    }
+    if (std::exchange(window_unseen_, false) && link_layer_ != nullptr && !host_window::metal_link_runs()) {
+        // Seen again: the display link, which the system gives no updates while the window is covered (another space
+        // in front, a locked screen) and so let the layer go, is placed again now, not after its waits.
+        link_retry_wait_ = std::chrono::milliseconds{1'000};
+        link_retry_at_ = std::chrono::steady_clock::now();
     }
     const mtl::Texture& shown = *source->texture;
     if (capture_backbuffer && !present_black_) {
@@ -1228,12 +1256,29 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
         galaxy::timeline::record_at(galaxy::timeline::Event::AcquireBegin, static_cast<std::uint64_t>(asked));
         void* linked = nullptr;
         double shown_at = 0.0;
-        id<CAMetalDrawable> const drawable =
-            host_window::metal_link_drawable(linked, shown_at, 50'000'000)
-                ? (__bridge_transfer id<CAMetalDrawable>)linked
-                : [(__bridge CAMetalLayer*)layer_.layer nextDrawable];
-        galaxy::timeline::record(galaxy::timeline::Event::AcquireEnd, 0u, drawable == nil ? 1u : 0u);
+        const bool from_link = host_window::metal_link_drawable(linked, shown_at, 50'000'000);
         const double waited = static_cast<double>(galaxy::qpc_now() - asked) * 1000.0 / static_cast<double>(galaxy::qpc_frequency());
+        // A picture that waited over half a refresh for the link's drawable is a whole update late: the update before
+        // it went to the picture before, itself late by one. Each picture then takes the update meant for the next and
+        // waits a refresh for it, and nothing ever ends that (measured on a Mac Studio, M1 Max, at 60 Hz: a run that began
+        // so stayed so, every picture 16 ms waiting and shown 58 ms after its step where another run showed them after
+        // 24). The drawable goes back for the next picture, ready a moment later and shown at the same refresh, and this
+        // one is not shown: one picture once, and no refresh goes without a new one.
+        const double refresh_ms = display_refresh_hz_ > 1.0 ? 1000.0 / static_cast<double>(display_refresh_hz_) : 1000.0 / 60.0;
+        if (from_link && layer_.vsync && !capture_backbuffer && waited > refresh_ms / 2.0) {
+            host_window::metal_link_give_back(linked, shown_at);
+            galaxy::timeline::record(galaxy::timeline::Event::AcquireEnd, 0u, 1u);
+            if (pictures_behind_link_++ < 5u) {
+                std::fprintf(stderr, "[metal] a picture waited %.1f ms for the display link's drawable, an update late: "
+                                     "the drawable is the next picture's, this one is not shown\n",
+                             waited);
+            }
+            surface_lock_ = {};
+            return false;
+        }
+        id<CAMetalDrawable> const drawable =
+            from_link ? (__bridge_transfer id<CAMetalDrawable>)linked : [(__bridge CAMetalLayer*)layer_.layer nextDrawable];
+        galaxy::timeline::record(galaxy::timeline::Event::AcquireEnd, 0u, drawable == nil ? 1u : 0u);
         stats_.drawable_wait_ms += waited;
         stats_.drawable_wait_max_ms = std::max(stats_.drawable_wait_max_ms, waited);
         if (drawable == nil) {
@@ -1249,7 +1294,11 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
         // held for a slow wait alone (I-006: that dropped in-between pictures and left a refresh showing the one
         // before). Measured in a window on a 2017 MacBook Pro with the older rule: 48.6 ms from hand-over to screen
         // with the line left full, 37.6 ms kept short.
-        if (layer_.vsync && !capture_backbuffer && drawables_out_->load(std::memory_order_acquire) >= 2) {
+        // The Metal display link keeps its own line: it gives a drawable only when one is free and shows each at its
+        // update's time, so two handed over and not yet shown is its ordinary state (it shows a picture its preferred
+        // frame latency after the update). Counted there too, the rule held back a picture in every few (measured at
+        // 60 Hz: 65 in 2 s), each one a refresh shown twice.
+        if (!from_link && layer_.vsync && !capture_backbuffer && drawables_out_->load(std::memory_order_acquire) >= 2) {
             ++pictures_held_;
             surface_lock_ = {};
             return false;

@@ -2925,6 +2925,9 @@ void metal_link_layer(void* layer) noexcept {
 bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns) noexcept {
     return galaxy::sdl::metal_link_drawable(drawable, shown_at, wait_ns);
 }
+void metal_link_give_back(void* drawable, double shown_at) noexcept {
+    galaxy::sdl::metal_link_give_back(drawable, shown_at);
+}
 bool metal_link_runs() noexcept {
     return galaxy::sdl::metal_link_runs();
 }

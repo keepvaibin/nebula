@@ -210,6 +210,9 @@ void metal_link_layer(void* layer) noexcept;
 // (CACurrentMediaTime's seconds), waiting up to `wait_ns`. False where no link gives drawables or none came in time
 // (a held link, a display that gives it no updates): the caller takes the layer's own.
 [[nodiscard]] bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns) noexcept;
+// A drawable metal_link_drawable gave (retained; the call takes it) handed back unused, for the next picture to take,
+// unless the link has given a newer one meanwhile.
+void metal_link_give_back(void* drawable, double shown_at) noexcept;
 // The link gives the drawables, each shown at its update's time: the display holds a picture to it (false: no link, or
 // one let go of). Any thread.
 [[nodiscard]] bool metal_link_runs() noexcept;

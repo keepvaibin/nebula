@@ -144,6 +144,7 @@ add_executable(nebula_native
     "${CMAKE_CURRENT_SOURCE_DIR}/luma_system_apple.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/audio_device_apple.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/display_clock_apple.mm"
+    "${nebula_root}/runtime/src/frame_phase.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/apple_host.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/setup_apple.mm")
 set_target_properties(nebula_native PROPERTIES OUTPUT_NAME Nebula)
