@@ -37,6 +37,7 @@ constexpr std::uint32_t kRtmtShineAt = 108u;      // f32 shine: its highlight's 
 constexpr std::uint32_t kRtmtTintKeepAt = 112u;   // f32 tint_keep: below 0 the class's own
 constexpr std::uint32_t kRtmtEnvCoordAt = 116u;   // env_coord (from 1, 0 none), then env_space
 constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the mesh's own first)
+constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
 constexpr std::uint8_t kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
@@ -92,6 +93,11 @@ struct RtLook {
     // The coordinate its colour map is read through where a matrix moves the mesh's first (byte 118, from 1: a
     // scrolling fall's); 0 the mesh's own first.
     std::uint8_t base_coord = 0u;
+    // Its colour map's warp (byte 119, rt_measure.rs warp: a fall's streaks moved by its warp map): the coordinate its
+    // warp map is read through, from 1 (0 none), and the warp's matrix, 1 to 3. The warp's block follows its program's
+    // stages (registries.cpp rt_looks_of checks it is there).
+    std::uint8_t warp_coord = 0u;
+    std::uint8_t warp_matrix = 0u;
     // The light it gives (glow, bytes 72-87): colour (largest channel 1), then candela, below 0 a luminance the
     // renderer makes an intensity by the part's size; 0 no light. Its row (glow_source's low 5 bits: 1 + the
     // program head's value, registers 1-3, constants 4-7, material colours 8-9; 16 the vertex colour; 0 none) and why
@@ -191,6 +197,8 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.env_coord = environment ? record[kRtmtEnvCoordAt] : std::uint8_t{0u};
     look.env_space = environment ? record[kRtmtEnvCoordAt + 1u] : std::uint8_t{0u};
     look.base_coord = record[kRtmtBaseCoordAt];
+    look.warp_coord = static_cast<std::uint8_t>(record[kRtmtWarpAt] & 15u);
+    look.warp_matrix = static_cast<std::uint8_t>(record[kRtmtWarpAt] >> 4u & 3u);
     for (unsigned c = 0; c < 4u; ++c) {
         look.glow[c] = number(kRtmtGlowAt + 4u * c);
     }

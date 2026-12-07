@@ -46,16 +46,16 @@ struct RtItemLight {
     bool whole;  // lit whole (kRtOwnWhole): the sun's strength alone, not its hue (rt_own_sun)
 };
 // Word 22 of a draw the game shows whole on every side that the tracer lights by the frame's light (rt_glue.cpp
-// kRtOwnWhole: a colour that does not rise with light, a de-baked painted one): the frame's own light (ratios 1, sun 1),
-// bit 31 clear where every draw's own light has it set.
-static const uint kRtOwnWhole = 0x20808080u;
+// kRtOwnWhole, rt_whole_light: a colour that does not rise with light, a de-baked painted one): the frame's own light
+// raised so its face square to the key is whole (ratios and sun alike, 1 where the stage's key reaches white), bit 31
+// clear where every draw's own light has it set.
 RtItemLight rt_item_light(uint at) {
     const uint word = g_items.Load(at + 88u);
     RtItemLight own;
     own.sky = word != 0u ? exp2((float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) - 128.0f) / 16.0f)
                          : float3(1.0f, 1.0f, 1.0f);
     own.sun = word != 0u ? float(word >> 24u & 127u) / 32.0f : 1.0f;
-    own.whole = word == kRtOwnWhole;
+    own.whole = word != 0u && (word >> 31u) == 0u;
     return own;
 }
 // The sky and bounce light `held` as a draw with its own ambient takes it: less of it where the ambient is lower; where
@@ -202,6 +202,8 @@ static const uint kOccluderFirst = 64u, kOccluderBins = 4096u;
 // The census of items (g_more.z bit 20, rt_walk.h kRtCountItems; rt_apply.hlsl): three words an item from the bins'
 // first, the rows they hold.
 static const uint kRtCountItems = 1u << 20u;
+// An area light reaches past kIndirectReach (rt_walk.h kRtFarGlow): gathered rays look on for it (rt_indirect.hlsl).
+static const uint kRtFarGlow = 1u << 21u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
 static const uint kOccluderReached = kOccluderBins - 4u, kOccluderTurned = kOccluderBins - 3u;
@@ -334,6 +336,15 @@ static const uint kRtProgramStageWords = 5u;  // RTMT_STAGE_BYTES / 4
 // A stage's first word, bit 18 (rt_measure.rs RTMT_STAGE_SAME_COORD): it reads another map than the colour map through
 // the colour map's coordinate, which the hit samples (rt_program_colour's `maps`) rather than taking its mean.
 static const uint kRtStageSameCoord = 1u << 18u;
+// A program map's word (rt_glue.cpp rt_program_maps): its texture below bit 20; bit 31 for levels drawn by hand (the
+// renderer's SamplerFrameBias::lines: each level its own picture, the level the picture), with bits 20-29 the level
+// bias the raster adds (its own and the frame's lines over the game's), 32 steps a level about 512. Such a map is read
+// at the hit's level, never by its mean: Beach Bowl's shallows take their alpha from TransparencyMM's levels, clear
+// near and turquoise further, and by its mean (its first level's, the clearest) the sand showed through them.
+static const uint kRtMapLevels = 1u << 31u, kRtMapIndex = (1u << 20u) - 1u;
+float rt_map_level_bias(uint word) {
+    return float(word >> 20u & 1023u) / 32.0f - 16.0f;
+}
 static const float kRtFraction[8] = {1.0f, 223.0f / 255.0f, 191.0f / 255.0f, 159.0f / 255.0f, 128.0f / 255.0f, 96.0f / 255.0f,
                                      64.0f / 255.0f, 32.0f / 255.0f};
 
@@ -498,14 +509,16 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
         float4 t = float4(0.0f, 0.0f, 0.0f, 0.0f);
         if (map_n != 255u) {
             float4 read = map_n == slot ? map : map_n < 8u ? means[map_n] : float4(0.5f, 0.5f, 0.5f, 1.0f);
-            if (map_n != slot && map_n < 8u && maps != 0u && (s.x & kRtStageSameCoord) != 0u) {
-                const uint texture = g_items.Load(g_at.x + maps + map_n * 4u);
-                if (texture != 0xFFFFFFFFu) {
-                    uint map_width, map_height;
-                    g_textures[NonUniformResourceIndex(texture)].GetDimensions(map_width, map_height);
-                    const float level = max(0.5f * log2(max(lod.x * float(map_width) * float(map_height), 1e-12f)) + lod.y, 0.0f);
-                    read = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, uv, level);
-                }
+            const uint word = map_n != slot && map_n < 8u && maps != 0u ? g_items.Load(g_at.x + maps + map_n * 4u) : 0xFFFFFFFFu;
+            const bool levels = word != 0xFFFFFFFFu && (word & kRtMapLevels) != 0u;
+            if (word != 0xFFFFFFFFu && (levels || (s.x & kRtStageSameCoord) != 0u)) {
+                const uint texture = levels ? word & kRtMapIndex : word;
+                uint map_width, map_height;
+                g_textures[NonUniformResourceIndex(texture)].GetDimensions(map_width, map_height);
+                const float level = max(0.5f * log2(max(lod.x * float(map_width) * float(map_height), 1e-12f)) + lod.y +
+                                            (levels ? rt_map_level_bias(word) : 0.0f),
+                                        0.0f);
+                read = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, uv, level);
             }
             t = rt_swapped(read, swaps[s.x >> 20u & 3u]);
         }
@@ -686,6 +699,63 @@ float2 rt_base_coordinate(uint at, float2 uv, out float stretch) {
     const float4 c = float4(uv, 1.0f, 1.0f);
     stretch = max(abs(r0.x * r1.y - r0.y * r1.x), 1e-8f);
     return float2(dot(c, r0), dot(c, r1));
+}
+
+// The block's word 3 (rt_glue.cpp rt_coordinates): its colour map is warped (the record's byte 119), its warp map's
+// coordinate's rows are words 24-31, its warp matrix's words 32-39.
+static const uint kCoordWarp = 4u, kCoordWarpRows = 8u, kCoordWarpMatrix = 16u;
+// The warp block's first word, bit 24 (rt_measure.rs RTMT_WARP_OWN_COORD): its map read through the mesh's first coordinate.
+static const uint kRtWarpOwnCoord = 1u << 24u;
+// The colour map's coordinate `coordinate` moved by its warp, as programs.rs draws GX's indirect stage: the warp map
+// (the block after its program's stages, rt_measure.rs warp) read at its own coordinate (the mesh's first, `uv`,
+// through its rows, scaled down by its order's shift), its alpha, blue and green (0 to 255) less their bias, through
+// the warp's matrix (the draw's, else the cooked block's) to texels of the colour map (`size`). Honeyhive's falls
+// draw their fine streaks so: the Fall map moved by WaterIndirect. `per_pixel`: the mesh's coordinate's area a pixel
+// covers, for the warp map's level. `coordinate` as it is where the item has no warp.
+float2 rt_warp_coordinate(uint at, uint program, float2 uv, float2 coordinate, float2 size, float per_pixel) {
+    const uint block = g_items.Load(at + 84u);
+    const uint maps = g_items.Load(at + 100u);
+    if (block == 0u || maps == 0u || (program & kRtProgramFlag) == 0u) {
+        return coordinate;
+    }
+    const uint coords = g_items.Load(block + 12u);
+    if ((coords & kCoordWarp) == 0u) {
+        return coordinate;
+    }
+    const uint arena = program >> 24u & 15u;
+    const uint program_at = mesh_at(arena) + (program & 0x00FFFFFFu) * 4u;
+    const uint warp_at = program_at + kRtProgramHeadWords * 4u + (arena_words4(arena, program_at).x & 255u) * kRtProgramStageWords * 4u;
+    const uint4 w0 = arena_words4(arena, warp_at), w1 = arena_words4(arena, warp_at + 16u);
+    const uint texture = g_items.Load(g_at.x + maps + (w0.x & 7u) * 4u);
+    if (texture == 0xFFFFFFFFu) {
+        return coordinate;
+    }
+    float2 at_map = uv;
+    float stretch = 1.0f;
+    if ((w0.x & kRtWarpOwnCoord) == 0u) {
+        if ((coords & kCoordWarpRows) == 0u) {
+            return coordinate;
+        }
+        const float4 r0 = asfloat(g_items.Load4(block + 96u)), r1 = asfloat(g_items.Load4(block + 112u));
+        const float4 c = float4(uv, 1.0f, 1.0f);
+        at_map = float2(dot(c, r0), dot(c, r1));
+        stretch = abs(r0.x * r1.y - r0.y * r1.x);
+    }
+    const float2 down = float2(exp2(-float(w0.x >> 8u & 15u)), exp2(-float(w0.x >> 12u & 15u)));
+    at_map *= down;
+    uint map_width, map_height;
+    g_textures[NonUniformResourceIndex(texture)].GetDimensions(map_width, map_height);
+    const float level = 0.5f * log2(max(per_pixel * stretch * down.x * down.y * float(map_width) * float(map_height), 1.0f));
+    const float4 t = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, at_map, level);
+    const uint bias = w0.x >> 16u & 7u;
+    const float3 offsets = float3(t.a, t.b, t.g) * 255.0f - 128.0f * float3(float(bias & 1u), float(bias >> 1u & 1u), float(bias >> 2u & 1u));
+    float3 m0 = asfloat(w0.yzw), m1 = asfloat(w1.xyz);
+    if ((coords & kCoordWarpMatrix) != 0u) {
+        m0 = asfloat(g_items.Load3(block + 128u));
+        m1 = asfloat(g_items.Load3(block + 144u));
+    }
+    const float2 moved = coordinate + float2(dot(m0, offsets), dot(m1, offsets)) / max(size, float2(1.0f, 1.0f));
+    return all(isfinite(moved)) ? moved : coordinate;
 }
 
 // The alpha of item `item`'s first map where a ray meets its triangle `triangle_` at `where_` (1: no map to read).
@@ -1037,7 +1107,7 @@ static const float kRtShellLeast = 4.0f / 255.0f, kRtShellMost = 60.0f / 255.0f;
 static const float kRtLayerOwn = 0.25f, kRtLayerPaint = 0.5f;
 // A code-drawn sea's own paint (rt_glue.cpp rt_sea_block): item word 23's flag, word 17 its block (a byte in g_items).
 static const uint kRtOpticsSea = 1u << 31u;
-static const uint kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u, kRtSeaEnvironment = 2u;
+static const uint kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u, kRtSeaEnvironment = 2u, kRtSeaMask = 4u;
 // What of the light that shows through a body of water its draw keeps, by the game's blend at its paint's alpha `a`:
 // 1 - a of it, and where a code-drawn sea adds the frame behind it tinted (its block's row 2), that tint's share of a.
 float3 rt_paint_keeps(uint at, float a) {

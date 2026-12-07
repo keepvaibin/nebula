@@ -870,7 +870,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.more[1] = static_cast<std::uint32_t>(in.frame_index);
     const bool sun = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
     fc.more[2] = (sun ? kRtSunTraced : 0u) | (in.under_water ? kRtUnderWater : 0u) | (in.landing_cue ? kRtLandingCue : 0u) |
-                  (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u);
+                  (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
+                  (in.far_glow ? kRtFarGlow : 0u);
     fc.more[3] = in.parts;
     std::memcpy(fc.sun, in.sun, sizeof(fc.sun));
     fc.stage[2] = in.stage_seconds;

@@ -140,9 +140,13 @@ constexpr std::size_t kRtSiteWaterBytes = std::size_t{8} << 20u;
 // what shows through it (the game's frame behind, its tint: 0 where the shader adds none); 3 a sphere's tint of its
 // map; 4, 5 a sphere's deep and shallow colours; 6 to 9 its two coordinates' rows (s, t over u, v, 1, 1); where
 // kRtSeaEnvironment, its painted environment added as the shader adds it (WaterRoad's texture 3): 10, 11 the rows that
-// take the model's normal to its coordinate, 12 its map.
+// take the model's normal to its coordinate, 12 its map; where kRtSeaMask, its shore mask's alpha multiplies its own
+// (OceanBowl's texture 3): 10, 11 the mask's coordinate's rows, 12 its map.
 constexpr std::uint32_t kRtSeaWords = 52u;
-constexpr std::uint32_t kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u, kRtSeaEnvironment = 2u;
+constexpr std::uint32_t kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u, kRtSeaEnvironment = 2u, kRtSeaMask = 4u;
+// OceanBowl's mask coordinate over its first (Game/Map/OceanBowl.cpp: the grid's index at mTexStep, 5/120, where the
+// first is at sTexRate0, 0.05).
+constexpr float kRtOceanBowlMaskPerCoord = (5.0f / 120.0f) / 0.05f;
 constexpr std::uint32_t kRtSeaNoMap = 0xFFFFFFFFu;
 constexpr std::uint32_t kRtOpticsSea = 1u << 31u;  // rt_common.hlsli kRtOpticsSea (word 23's bits 0-23 are its optics)
 
@@ -152,7 +156,8 @@ std::uint32_t rt_site_shader(std::uint64_t vertex_program) noexcept {
 
 // The block of a code-drawn sea drawn by `shader` from its draw's constant rows (`count` of them, the shader's
 // MaterialConstants in order: SiteMaterial lists them as the pixel rows) and its first map; false where it has fewer
-// rows than its shader declares. `environment`: its painted environment's map, kRtSeaNoMap for none.
+// rows than its shader declares. `environment`: its fourth map (WaterRoad's painted environment, OceanBowl's shore
+// mask), kRtSeaNoMap for none.
 bool rt_sea_block(std::uint32_t shader, const float (*rows)[4], std::uint32_t count, std::uint32_t map, std::uint32_t environment,
                   std::vector<std::uint32_t>& out) {
     float block[kRtSeaWords]{};
@@ -186,6 +191,16 @@ bool rt_sea_block(std::uint32_t shader, const float (*rows)[4], std::uint32_t co
         row(2u, rows[1]);
         shift(6u, rows[2][0], rows[2][1]);  // its two scrolls, both on the first coordinate (the copied one)
         shift(8u, rows[2][2], rows[2][3]);
+        // Its shore mask: alpha 0 over the islands and their shallows, where the game draws no bowl at all (the
+        // shader discards there) and its lagoon and waves show alone. By the vertex alpha alone the bowl's pale paint
+        // and its mint tint lay over Beach Bowl's shallows, mint where the game's are turquoise.
+        if (environment != kRtSeaNoMap) {
+            head[3] |= kRtSeaMask;
+            const float s[4]{kRtOceanBowlMaskPerCoord, 0.0f, rows[3][2], 0.0f}, t[4]{0.0f, kRtOceanBowlMaskPerCoord, rows[3][3], 0.0f};
+            row(10u, s);
+            row(11u, t);
+            std::memcpy(block + 48u, &environment, 4u);
+        }
     } else if (shader == NEBULA_SHADER_OCEAN_RING) {
         if (count < 8u) {
             return false;
@@ -243,10 +258,11 @@ bool rt_site_water(std::uint64_t vertex_program) noexcept {
 constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
 // A program's live block (rt_program_live; rt_common.hlsli kRtLiveFlag): its words, and word 16's flag.
 constexpr std::uint32_t kRtLiveWords = 16u, kRtLiveFlag = 1u << 31u;
-// A draw's coordinate block (rt_coordinates; rt_reflect.hlsl environment_seen, rt_common.hlsli rt_base_coordinate): its
-// words, and word 3's flags: the painted reflection's rows are there, the colour map's are.
-constexpr std::uint32_t kRtEnvironmentWords = 24u;
-constexpr std::uint32_t kRtCoordEnvironment = 1u, kRtCoordBase = 2u;
+// A draw's coordinate block (rt_coordinates; rt_reflect.hlsl environment_seen, rt_common.hlsli rt_base_coordinate and
+// rt_warp_coordinate): its words, and word 3's flags: the painted reflection's rows are there, the colour map's are; its
+// colour map is warped, its warp map's coordinate's rows are there, its warp matrix's are.
+constexpr std::uint32_t kRtEnvironmentWords = 40u;
+constexpr std::uint32_t kRtCoordEnvironment = 1u, kRtCoordBase = 2u, kRtCoordWarp = 4u, kRtCoordWarpRows = 8u, kRtCoordWarpMatrix = 16u;
 constexpr std::uint32_t kRtItemLit = 1u, kRtItemGround = 2u, kRtItemThin = 8u, kRtItemSky = 16u,
                         kRtItemAlphaTested = 128u;  // rt_frame.hlsli kItem*
 constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u << 29u;
@@ -297,8 +313,11 @@ constexpr std::uint32_t kRtItemFill = 1u << 25u;
 constexpr float kRtOwnOne = 128.0f, kRtOwnSteps = 16.0f;
 // Word 22 of a draw the game shows whole on every side and the tracer lights by the frame's light (look.colour_unlit,
 // look.painted_lit): the frame's light (ratios 1, sun 1) with bit 31 clear, every own light's set; the tracer takes the
-// sun's strength for it and not its hue (rt_common.hlsli kRtOwnWhole, rt_own_sun).
+// sun's strength for it and not its hue (rt_common.hlsli kRtOwnWhole, rt_own_sun). The item loop marks such a draw
+// with it; after the loop it is the frame's whole word (rt_whole_light), bit 31 clear still.
 constexpr std::uint32_t kRtOwnWhole = 0x20808080u;
+// The most a whole draw's light is raised by on a dim stage (rt_whole_light): the sun byte's x 32 holds 3.97.
+constexpr float kRtWholeMost = 3.9f;
 // A light set's light the raster lights a channel by besides the key (light 0): light 1, the fill (lights 2 and 3 light
 // an alpha channel or nothing in the game's programs; 4 and from 8 on are point lights, the lamps' own).
 constexpr std::uint32_t kRtFillLight = 1u;
@@ -317,6 +336,9 @@ constexpr float kRtDomeStep = 0.05f;
 constexpr float kRtStarlight = 0.004f;
 // The game's colours to linear light (its ambient, a byte a channel as the display shows it).
 constexpr float kRtAmbientGamma = 2.2f;
+// The least share of the key set's view (or of its draws, where none has a bound) a named ambient covers to be the
+// frame's (rt_scene_items): the brightest that does. A lone bright prop is not the sky's.
+constexpr float kRtKeyAmbientLeast = 0.05f;
 // The share of the game's ambient the lighting sky holds at least: the console's ambient stands for the sky and the
 // bounce together, and the bounce is traced. 0.7: at 0.5 Good Egg's shade read a quarter darker than the owner's
 // reference 1 (its stone 54 57 63 of 255 where the reference shows 67 67 81), and in space, where little is near to
@@ -466,6 +488,28 @@ std::uint32_t rt_item_light(const NebulaFrameList& list, std::uint32_t packed, s
         sun += kLuma[c] * rt_key_share(a, key[c]);
     }
     return word | static_cast<std::uint32_t>(std::clamp(sun / frame_sun * 32.0f + 0.5f, 0.0f, 127.0f)) << 24u;
+}
+
+// Word 22 of a draw the game shows whole (kRtOwnWhole) under the frame's key set's ambient A and key K (0 to 1 by
+// channel): the frame's light raised so its face square to the key is whole, as the game shows it. The raster lights
+// such a face at lin(sat(A + K)); a stage whose key and ambient reach white (Good Egg's sun over 0.39) gives it
+// whole already, its shade the frame's ambient (the owner's reference: dark and blue). On a dim stage, a night's moon
+// over a dark fill, they sum under white: by the frame's light alone Peach's garden (A 0.16 0.18 0.32, K 0 0.55 0.55)
+// traced 0.19 of what the game shows and Bowser's Star Reactor 0.54, its stone near black where the game draws it
+// whole. Sun and sky by 1 / lin(sat(A + K)) by luminance, at most kRtWholeMost: the face square to the key whole, its
+// shade the same share of it as the frame's.
+std::uint32_t rt_whole_light(const float ambient[3], const float key[3]) noexcept {
+    constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
+    float lit = 0.0f;
+    for (int c = 0; c < 3; ++c) {
+        const float a = std::isfinite(ambient[c]) ? std::clamp(ambient[c], 0.0f, 1.0f) : 0.0f;
+        const float k = std::isfinite(key[c]) ? std::max(key[c], 0.0f) : 0.0f;
+        lit += kLuma[c] * std::pow(std::min(a + k, 1.0f), kRtAmbientGamma);
+    }
+    const float raise = lit > 1e-4f ? std::clamp(1.0f / lit, 1.0f, kRtWholeMost) : 1.0f;
+    const auto sky = static_cast<std::uint32_t>(std::clamp(kRtOwnOne + kRtOwnSteps * std::log2(raise) + 0.5f, 0.0f, 255.0f));
+    const auto sun = static_cast<std::uint32_t>(std::clamp(raise * 32.0f + 0.5f, 0.0f, 127.0f));
+    return sun << 24u | sky << 16u | sky << 8u | sky;
 }
 
 // A model's resource hash from a draw of its own material (the draw's programs name its mesh's forms): the draw's
@@ -694,8 +738,12 @@ bool rt_over_mirror_view(core::Registries& registries, const NebulaFrameList& li
 // that reads another map through the colour map's coordinate samples it at the hit (rt_common.hlsli
 // rt_program_colour, rt_measure.rs RTMT_STAGE_SAME_COORD). A block of kRtProgramMapWords; none added where the draw
 // binds no map.
+// A map whose levels are drawn by hand (the list's SamplerFrameBias::lines) is flagged, with the level bias the raster
+// adds to it, its own and `lines` (the frame's lines over the game's): rt_common.hlsli kRtMapLevels reads it at the
+// hit's level.
 constexpr std::uint32_t kRtProgramMapWords = 8u;
-bool rt_program_maps(core::Registries& registries, const NebulaFrameItem& item, std::vector<std::uint32_t>& out) {
+constexpr std::uint32_t kRtMapLevels = 1u << 31u, kRtMapIndex = (1u << 20u) - 1u;
+bool rt_program_maps(core::Registries& registries, const NebulaFrameItem& item, float lines, std::vector<std::uint32_t>& out) {
     const core::TextureTable& table = registries.table(item.textures);
     std::uint32_t block[kRtProgramMapWords];
     bool any = false;
@@ -704,6 +752,12 @@ bool rt_program_maps(core::Registries& registries, const NebulaFrameItem& item, 
         block[n] = n >= table.count || at + 1u >= table.list_pairs.size() || (table.list_pairs[at] & core::kTargetMap) != 0u
                        ? kRtNoMap
                        : table.list_pairs[at];
+        if (block[n] != kRtNoMap && block[n] <= kRtMapIndex && n < table.list.size() &&
+            table.list_pairs[at + 1u] >> gpu::kTableBiasShift == static_cast<std::uint32_t>(SamplerFrameBias::lines)) {
+            const float bias = std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias + lines : lines;
+            const auto steps = static_cast<std::uint32_t>(std::clamp(std::lround((bias + 16.0f) * 32.0f), 0l, 1023l));
+            block[n] |= kRtMapLevels | steps << 20u;
+        }
         any = any || block[n] != kRtNoMap;
     }
     if (any) {
@@ -954,6 +1008,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.emitters = &rt_->frame_lamps;
         in.items = rt_->frame_items;
         in.count_items = rt_count_items();
+        in.far_glow = rt_->frame_far_glow;
         rt_->backend().count_occluders(in.count_items);
         in.instances = rt_->frame_instances;
         in.skins = rt_->frame_skins;
@@ -1187,13 +1242,18 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          drawn != 0u ? 100.0 * static_cast<double>(counted[30]) / static_cast<double>(drawn) : 0.0,
                          counts ? counted[30] : 0u, static_cast<unsigned long long>(drawn), counts ? counted[36] : 0u,
                          counts ? counted[37] : 0u, counts ? counted[38] : 0u, counts ? counted[35] : 0u);
-            std::fprintf(stderr, "[rt] frame %llu: light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f (dome mean %.3f, its colour %.4f %.4f %.4f, %u dome draws; the art's fill %.3f)\n",
+            std::fprintf(stderr, "[rt] frame %llu: light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f (dome mean %.3f, its colour %.4f %.4f %.4f, %u dome draws; the art's fill %.3f; the key set's ambient: %u of its draws %s name one, %u colours, %u the one taken (the brightest over %.0f%% of the view), %.0f%% of their view; "
+                         "what the game shows whole lit x %.2f)\n",
                          static_cast<unsigned long long>(frame_index_), static_cast<double>(in.sun_light[0]),
                          static_cast<double>(in.sun_light[1]), static_cast<double>(in.sun_light[2]),
                          static_cast<double>(in.sky_light[0]), static_cast<double>(in.sky_light[1]),
                          static_cast<double>(in.sky_light[2]), static_cast<double>(rt_->dome_mean), static_cast<double>(rt_->dome_colour[0]),
                          static_cast<double>(rt_->dome_colour[1]), static_cast<double>(rt_->dome_colour[2]), rt_->frame_domes,
-                         static_cast<double>(art_fill));
+                         static_cast<double>(art_fill), rt_->frame_key_ambients[0],
+                         rt_->frame_key_ambients[3] != 0u ? "it shows on" : "(none it shows on)", rt_->frame_key_ambients[1],
+                         rt_->frame_key_ambients[2], 100.0 * static_cast<double>(kRtKeyAmbientLeast),
+                         100.0 * static_cast<double>(rt_->frame_key_screen),
+                         static_cast<double>(rt_->frame_whole >> 24u & 127u) / 32.0);
             // The eye in the stage's world (its turn's columns: the eye looks along its -z), for a stage's sun chosen
             // against the view the game opens on (rt_stages.tsv).
             const float* turn = &in.world_from_eye[0][0];
@@ -1203,11 +1263,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(turn[3]), static_cast<double>(turn[7]), static_cast<double>(turn[11]));
             std::fprintf(stderr,
                          "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws; %u past the cap made area lights), %u "
-                         "particle effects as lamps (of %u draws of a lit effect, %u particles), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam)\n",
+                         "particle effects as lamps (of %u draws of a lit effect, %u particles), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam); "
+                         "%u area lights (the farthest side of a bound %.0f units from the eye%s)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
                          rt_->frame_glow_draws, rt_->frame_glow_left, rt_->frame_lamps_effects, rt_->frame_effect_draws,
                          rt_->frame_effect_particles, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
-                         rt_->frame_hidden_lights.size());
+                         rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
+                         rt_->frame_far_glow ? ", past the gathered rays' reach: they look on for it" : "");
             std::fprintf(stderr,
                          "[rt] frame %llu: %zu draws the review hides while tracing; %zu black hole lenses of %u cores drawn (bound bits %u; the nearest at %.0f %.0f "
                          "%.0f in the eye's space, radius %.1f; %u pixels it bends or swallows)\n",
@@ -1896,6 +1958,32 @@ bool coordinate_rows(const NebulaModelRowSource* sources, std::uint32_t count, c
     return true;
 }
 
+// A warp matrix's two rows (NEBULA_SOURCE_WARP: index the matrix, part its row) as the draw's rows hold them, into
+// `matrix`; false where the draw names fewer or one is not finite.
+bool warp_matrix_rows(const NebulaModelRowSource* sources, std::uint32_t count, const float* rows, std::uint32_t matrix,
+                      float (&out)[2][4]) {
+    std::uint32_t found = 0u;
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const NebulaModelRowSource& s = sources[k];
+        if (s.source != NEBULA_SOURCE_WARP || s.index != matrix || s.part >= 2u) {
+            continue;
+        }
+        std::memcpy(out[s.part], rows + std::size_t{k} * 4u, sizeof(out[0]));
+        found |= 1u << s.part;
+    }
+    if (found != 3u) {
+        return false;
+    }
+    for (const auto& row : out) {
+        for (const float v : row) {
+            if (!std::isfinite(v)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 // A draw's coordinates as its vertex program makes them, for the tracer, a block of kRtEnvironmentWords: the painted
@@ -1910,7 +1998,7 @@ bool coordinate_rows(const NebulaModelRowSource* sources, std::uint32_t count, c
 bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t map, std::uint32_t wrap,
                                 const core::RtLook& look, std::vector<std::uint32_t>& out) {
     const bool environment = map != kRtNoMap && look.env_coord != 0u;
-    if (item.constants >= list.constants_count || (!environment && look.base_coord == 0u)) {
+    if (item.constants >= list.constants_count || (!environment && look.base_coord == 0u && look.warp_coord == 0u)) {
         return false;
     }
     const NebulaFrameConstants& constants = list.constants[item.constants];
@@ -1936,6 +2024,22 @@ bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameIt
     if (look.base_coord != 0u && coordinate_rows(sources, constants.vertex_rows, rows, look.base_coord - 1u, 2u, base_rows)) {
         block[3] |= kRtCoordBase;
         std::memcpy(&block[16], base_rows, 2u * sizeof(base_rows[0]));
+    }
+    // Its colour map's warp (RtLook::warp_coord; rt_common.hlsli rt_warp_coordinate): its warp map's coordinate's two
+    // rows as the draw moves them (words 24-31), and its warp matrix's as the draw gives it (words 32-39; the cooked
+    // block's where it names none). A warp map read through the mesh's own coordinate needs no rows.
+    if (look.warp_coord != 0u) {
+        block[3] |= kRtCoordWarp;
+        float warp_rows[3][4]{};
+        if (coordinate_rows(sources, constants.vertex_rows, rows, look.warp_coord - 1u, 2u, warp_rows)) {
+            block[3] |= kRtCoordWarpRows;
+            std::memcpy(&block[24], warp_rows, 2u * sizeof(warp_rows[0]));
+        }
+        float matrix[2][4]{};
+        if (look.warp_matrix != 0u && warp_matrix_rows(sources, constants.vertex_rows + constants.pixel_rows, rows, look.warp_matrix - 1u, matrix)) {
+            block[3] |= kRtCoordWarpMatrix;
+            std::memcpy(&block[32], matrix, sizeof(matrix));
+        }
     }
     if (block[3] == 0u) {
         return false;
@@ -1994,16 +2098,42 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_seen.clear();
     rt_->frame_set_uses.assign(list.light_set_count, 0u);
     rt_->frame_set_ambient.assign(list.light_set_count, NEBULA_NONE32);
+    rt_->frame_set_ambients.clear();
     rt_->frame_own_named = 0u;
-    // A draw's light set counted, and the ambient pair its material reads (the first draw of the set to name one).
-    const auto count_set = [&](const NebulaFrameItem& item) {
+    rt_->frame_far_glow = false;
+    rt_->frame_area_lights = 0u;
+    rt_->frame_area_reach = -1.0f;
+    // A draw's light set counted, and the ambient its material reads (the set's: the one most of its draws name, after
+    // the loop). `shows`: its colour channel is lit by the lights and its colour rises with them (RtLook::ambient_known,
+    // not colour_unlit), so the ambient it names is on screen.
+    const auto count_set = [&](std::uint32_t i, const NebulaFrameItem& item, const core::RtLook& look) {
+        const bool shows = look.ambient_known && !look.colour_unlit;
+        float screen = 0.0f;  // no bound (a skinned body): it weighs nothing against the stage's draws
+        if (i < walk_.now->item_bound.size()) {
+            const std::array<float, 4>& b = walk_.now->item_bound[i];
+            const float dx = b[0] - in.world_from_eye[0][3], dy = b[1] - in.world_from_eye[1][3], dz = b[2] - in.world_from_eye[2][3];
+            const float r2 = b[3] * b[3], d2 = dx * dx + dy * dy + dz * dz;
+            if (b[3] > 0.0f && std::isfinite(r2 + d2)) {
+                screen = r2 / std::max(d2, r2);
+            }
+        }
         if (item.light_set >= list.light_set_count) {
             return;
         }
         ++rt_->frame_set_uses[item.light_set];
-        if (rt_->frame_set_ambient[item.light_set] == NEBULA_NONE32 && item.constants < list.constants_count && list.constants != nullptr &&
+        if (item.constants < list.constants_count && list.constants != nullptr &&
             list.constants[item.constants].ambient < list.ambient_count && list.ambients != nullptr) {
-            rt_->frame_set_ambient[item.light_set] = list.constants[item.constants].ambient;
+            const std::uint32_t pair = list.constants[item.constants].ambient;
+            const float* named = list.ambients[std::size_t{pair} * 2u];
+            std::uint32_t colour = 0u;
+            for (unsigned c = 0; c < 3u; ++c) {
+                const float a = std::isfinite(named[c]) ? std::clamp(named[c], 0.0f, 1.0f) : 0.0f;
+                colour |= static_cast<std::uint32_t>(a * 255.0f + 0.5f) << (8u * c);
+            }
+            rt_->frame_set_ambients.push_back({item.light_set, colour, pair, shows, screen});
+            if (rt_->frame_set_ambient[item.light_set] == NEBULA_NONE32) {
+                rt_->frame_set_ambient[item.light_set] = pair;
+            }
         }
     };
     if (!walk_.compose_gpu || walk_.rows_address == 0u) {
@@ -2283,7 +2413,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 if (site_water && site_maps.count != 0u && site_maps.list_pairs.size() >= 2u && (site_maps.list_pairs[0] & core::kTargetMap) == 0u &&
                     item.constants < list.constants_count && list.constants != nullptr) {
                     const NebulaFrameConstants& constants = list.constants[item.constants];
-                    // Its fourth map (WaterRoad's painted environment), where it has one that is not a target.
+                    // Its fourth map (WaterRoad's painted environment, OceanBowl's shore mask), where it has one that is
+                    // not a target.
                     const std::uint32_t environment = site_maps.count > 3u && site_maps.list_pairs.size() >= 8u &&
                                                               (site_maps.list_pairs[6] & core::kTargetMap) == 0u
                                                           ? site_maps.list_pairs[6]
@@ -2308,7 +2439,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                         char text[220];
                         std::snprintf(text, sizeof(text), " [sea kind %u alpha %.3g tint %.3g %.3g %.3g highlight %.3g %.3g %.3g at %.3g%s%s]",
                                       sea[0], value[2], value[8], value[9], value[10], value[4], value[5], value[6], value[7],
-                                      (sea[3] & kRtSeaEnvironment) != 0u ? ", its environment" : ", no environment",
+                                      (sea[3] & kRtSeaEnvironment) != 0u ? ", its environment"
+                                      : (sea[3] & kRtSeaMask) != 0u      ? ", its shore mask"
+                                                                         : ", no environment",
                                       (words[1] & kRtItemLit) != 0u ? ", lit" : ", unlit");
                         name += text;
                     } else if (site_water) {
@@ -2344,7 +2477,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 } else {
                     ++rt_->frame_site_solid;
                 }
-                count_set(item);
+                count_set(i, item, material.look);
                 continue;
             }
             if (mesh.site_stride != 0u || mesh.positions == 0u || mesh.indices == 0u || mesh.vertex_count == 0u) {
@@ -2566,7 +2699,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     words[16] = static_cast<std::uint32_t>(live.size() / kRtLiveWords);  // its block from 1
                 }
                 // Its maps (rt_program_maps): word 25 names its block from 1.
-                if (rt_program_maps(registries_, item, program_maps)) {
+                if (rt_program_maps(registries_, item, walk_.mip_lines, program_maps)) {
                     words[25] = static_cast<std::uint32_t>(program_maps.size() / kRtProgramMapWords);
                 }
             }
@@ -2612,6 +2745,17 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
                 } else if (strength != 0.0f) {
                     words[1] |= kRtItemArea;
+                    ++rt_->frame_area_lights;
+                    // Its bound's far side past the gathered rays' reach from the eye (Bowser Jr.'s Lava Reactor's lava
+                    // sun, a backdrop some tens of thousands of units off): those rays look on for it, else the rock
+                    // faces turned to it took the black of space where the game paints them in its red light.
+                    if (bound[3] > 0.0f && std::isfinite(bound[0] + bound[1] + bound[2] + bound[3])) {
+                        const float dx = bound[0] - in.world_from_eye[0][3], dy = bound[1] - in.world_from_eye[1][3],
+                                    dz = bound[2] - in.world_from_eye[2][3];
+                        const float reach = std::sqrt(dx * dx + dy * dy + dz * dz) + bound[3];
+                        rt_->frame_area_reach = std::max(rt_->frame_area_reach, reach);
+                        rt_->frame_far_glow |= reach > core::kRtIndirectReach;
+                    }
                 }
                 if (strength != 0.0f && (skinned || item_set_kind(item) == kRtItemSetCharacter)) {
                     words[1] |= kRtItemBeing;
@@ -2691,7 +2835,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 rt_->frame_blended += second ? 1u : 0u;
                 rt_->frame_framed_glass += framed_glass ? 1u : 0u;
                 rt_->frame_skins.push_back(skin);
-                count_set(item);
+                count_set(i, item, material.look);
                 continue;
             }
             core::RtInstanceIn instance;
@@ -2719,7 +2863,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             rt_->frame_framed_glass += framed_glass ? 1u : 0u;
             rt_->frame_domes += dome ? 1u : 0u;
             instances.push_back(instance);
-            count_set(item);
+            count_set(i, item, material.look);
         }
     }
     // Code-drawn water's corners, gathered above, sent in one piece and bound as an arena of their own. Without room (the
@@ -2802,19 +2946,96 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             key_set = s;
         }
     }
+    // The key set's ambient, the frame's (rt_sun): the brightest colour named over kRtKeyAmbientLeast of the view or
+    // more, of the draws it shows on (their colour channel lit) where any name one; each draw by its world bound's share
+    // of the view (SetAmbient::screen), by the draws where none has a bound. The frame's sky is the open sky's, and a
+    // draw darker than it takes its own (rt_item_light): the art's darker ambients are rooms, undersides and props. By
+    // its first draw's alone, a dark material's, Peach's garden and Bowser's Star Reactor took an art's fill of 0.019
+    // where most of the set's draws name over 1.25 times it, and every face the game shows whole (kRtOwnWhole) went near
+    // black. By the colour named over the most of the view, Honeyhive (86% of its view naming 0.14) and Gold Leaf (65%
+    // naming 0.13) took a fill of 0.014 and 0.012 where their sky's ambient gives 0.15: their shade at 0.77 and 0.61 of
+    // RT-off.
+    std::fill(std::begin(rt_->frame_key_ambients), std::end(rt_->frame_key_ambients), 0u);
+    if (key_set != NEBULA_NONE32) {
+        auto& named = rt_->frame_set_ambients;
+        std::sort(named.begin(), named.end(), [](const core::RtWalk::SetAmbient& a, const core::RtWalk::SetAmbient& b) {
+            return a.set != b.set ? a.set < b.set : a.colour != b.colour ? a.colour < b.colour : a.pair < b.pair;
+        });
+        const bool any_shows = std::any_of(named.begin(), named.end(),
+                                           [&](const core::RtWalk::SetAmbient& a) { return a.set == key_set && a.shows; });
+        struct Named {
+            std::uint32_t pair, colour, uses;
+            float screen;
+        };
+        std::vector<Named> groups;
+        std::uint32_t all_uses = 0u;
+        float all_screen = 0.0f;
+        for (std::size_t at = 0; at < named.size();) {
+            std::size_t end = at + 1u;
+            while (end < named.size() && named[end].set == named[at].set && named[end].colour == named[at].colour) {
+                ++end;
+            }
+            if (named[at].set == key_set) {
+                const auto uses = static_cast<std::uint32_t>(std::count_if(
+                    named.begin() + static_cast<std::ptrdiff_t>(at), named.begin() + static_cast<std::ptrdiff_t>(end),
+                    [&](const core::RtWalk::SetAmbient& a) { return a.shows || !any_shows; }));
+                float screen = 0.0f;
+                for (std::size_t k = at; k < end; ++k) {
+                    screen += named[k].shows || !any_shows ? named[k].screen : 0.0f;
+                }
+                rt_->frame_key_ambients[0] += uses;
+                rt_->frame_key_ambients[1] += uses != 0u ? 1u : 0u;
+                all_uses += uses;
+                all_screen += screen;
+                if (uses != 0u) {
+                    groups.push_back({named[at].pair, named[at].colour, uses, screen});
+                }
+            }
+            at = end;
+        }
+        const auto luma = [](std::uint32_t c) {
+            return 0.2126f * static_cast<float>(c & 255u) + 0.7152f * static_cast<float>(c >> 8u & 255u) +
+                   0.0722f * static_cast<float>(c >> 16u & 255u);
+        };
+        std::uint32_t best = NEBULA_NONE32, best_uses = 0u;
+        float best_screen = 0.0f, best_luma = -1.0f;
+        for (const Named& g : groups) {
+            const bool enough = all_screen > 0.0f ? g.screen >= kRtKeyAmbientLeast * all_screen
+                                                  : static_cast<float>(g.uses) >= kRtKeyAmbientLeast * static_cast<float>(all_uses);
+            const float l = luma(g.colour);
+            if (enough && (l > best_luma || (l == best_luma && g.screen > best_screen))) {
+                best = g.pair;
+                best_uses = g.uses;
+                best_screen = g.screen;
+                best_luma = l;
+            }
+        }
+        rt_->frame_key_ambients[2] = best_uses;
+        rt_->frame_key_ambients[3] = any_shows ? 1u : 0u;
+        rt_->frame_key_screen = all_screen > 0.0f ? best_screen / all_screen : 0.0f;
+        if (best != NEBULA_NONE32) {
+            rt_->frame_set_ambient[key_set] = best;
+        }
+    }
     // Each lit draw's own light over the frame's (word 22, rt_item_light): the frame's is the key set's (rt_sun).
     float frame_shade[3]{}, frame_sun = 0.0f;
+    std::uint32_t whole = kRtOwnWhole;  // a whole draw's word (rt_whole_light)
     if (key_set != NEBULA_NONE32 && list.light_sets[key_set].count != 0u && rt_->frame_set_ambient[key_set] != NEBULA_NONE32) {
         const NebulaFrameLight& key = list.lights[list.light_sets[key_set].first];
         const float* ambient = list.ambients[std::size_t{rt_->frame_set_ambient[key_set]} * 2u];
         constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
+        float key_now[3]{}, ambient_now[3]{};
         for (int c = 0; c < 3; ++c) {
             const float k = std::isfinite(key.color[c]) ? std::clamp(key.color[c] / 255.0f, 0.0f, 4.0f) : 0.0f;
             const float a = std::isfinite(ambient[c]) ? std::clamp(ambient[c], 0.0f, 4.0f) : 0.0f;
             frame_shade[c] = std::pow(a, kRtAmbientGamma);
             frame_sun += kLuma[c] * rt_key_share(a, k);
+            key_now[c] = k;
+            ambient_now[c] = a;
         }
+        whole = rt_whole_light(ambient_now, key_now);
     }
+    rt_->frame_whole = whole;
     std::uint32_t own_lit = 0u, own_brighter = 0u, own_given = 0u;
     for (std::size_t n = 0; n < item_count; ++n) {
         std::uint32_t* words = &items[n * core::kRtItemWords];
@@ -2823,12 +3044,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
         const bool lit = (words[11] >> 8u & 1u) != 0u;
         own_given += (words[22] >> 31u) != 0u && lit ? 1u : 0u;
         const std::uint32_t set = (words[1] >> 8u & kRtLightSetsMost) - 1u;
-        words[22] = words[22] == kRtOwnWhole ? kRtOwnWhole : lit ? rt_item_light(list, words[22], set, frame_shade, frame_sun) : 0u;
-        own_lit += words[22] != 0u && words[22] != kRtOwnWhole ? 1u : 0u;
+        const bool shown_whole = words[22] == kRtOwnWhole;
+        words[22] = shown_whole ? whole : lit ? rt_item_light(list, words[22], set, frame_shade, frame_sun) : 0u;
+        own_lit += words[22] != 0u && !shown_whole ? 1u : 0u;
         own_brighter += words[22] != 0u && static_cast<float>(words[22] & 0xFFu) > kRtOwnOne + kRtOwnSteps * std::log2(1.25f) ? 1u : 0u;
         // The census (--diagnostics rt-items): its own light, the ambient over the frame's by channel and the key's
         // share over the frame's (rt_item_light).
-        if (words[22] != 0u && words[22] != kRtOwnWhole && n < rt_->frame_item_names.size() && rt_count_items()) {
+        if (words[22] != 0u && !shown_whole && n < rt_->frame_item_names.size() && rt_count_items()) {
             char own[96];
             std::snprintf(own, sizeof(own), " own light: ambient x %.2f %.2f %.2f, key x %.2f",
                           std::exp2((static_cast<double>(words[22] & 255u) - kRtOwnOne) / kRtOwnSteps),

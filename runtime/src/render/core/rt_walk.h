@@ -438,7 +438,9 @@ static_assert(sizeof(RtPassConstants) == 64u);
 
 // The flags of RtFrameConstants::more.z the walk sets.
 inline constexpr std::uint32_t kRtSunTraced = 1u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u, kRtViewShift = 16u,
-                                 kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u;
+                                 kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u;
+// How far a gathered ray of the scene's light reaches (rt_shade.hlsli kIndirectReach), units.
+inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
 // indirect, reflect, transmit, volume from the low bits), by its quality (RenderConfig::ray_tracing_quality):
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
@@ -535,6 +537,9 @@ struct RtFrameInput {
     // The census of items (--diagnostics rt-items): rt_apply.hlsl counts each item's pixels and their place in the
     // counters' bins.
     bool count_items = false;
+    // A glowing surface too wide to be an emitter (an area light: a lava sea, a lava sun) reaches past
+    // kRtIndirectReach from the eye: a gathered ray that meets nothing nearer looks on for it (rt_indirect.hlsl).
+    bool far_glow = false;
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
 
@@ -627,7 +632,18 @@ public:
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
-    std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its first draw lit by
+    std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its draws name most
+    struct SetAmbient {
+        std::uint32_t set, colour, pair;  // a draw's light set, the ambient it names (RGB8) and its pair
+        bool shows;                       // its colour channel is lit by the lights: the ambient shows on it
+        float screen;                     // its world bound's share of the view: r^2 / d^2 from the eye, at most 1
+    };
+    std::vector<SetAmbient> frame_set_ambients;  // each draw naming an ambient (rt_scene_items: the key set's by most draws)
+    // The key set's draws naming one (those it shows on where any do), the colours named, draws of the one taken, and
+    // whether the count was of draws it shows on.
+    std::uint32_t frame_key_ambients[4]{};
+    float frame_key_screen = 0.0f;  // the one taken's share of the counted draws' screen
+    std::uint32_t frame_whole = 0x20808080u;      // word 22 of a draw the game shows whole (rt_glue.cpp rt_whole_light)
     std::vector<float> frame_set_fills;            // each light set's fill for the shaders (t2; rt_glue.cpp rt_set_fills)
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
     // The game's lamp beams of this walk (rt_light_volumes): as lights, and the slots of their volumes' draws, sorted.
@@ -731,6 +747,9 @@ public:
     std::uint32_t frame_own_light[3]{};  // lit draws with their own light (item word 22), of those a brighter ambient; lit with one
     float frame_own_sun = 0.0f;          // the frame's key share the draws' own light is measured against
     std::uint32_t frame_own_named = 0u;  // draws whose ambient the game names (the list's pair), not their material's
+    bool frame_far_glow = false;         // an area light past the gathered rays' reach (RtFrameInput::far_glow)
+    std::uint32_t frame_area_lights = 0u;  // glowing draws made area lights (kRtItemArea)
+    float frame_area_reach = 0.0f;         // the farthest side of their bounds from the eye, units (-1: none bound)
     std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u;
     std::uint32_t frame_lamps_game = 0u, frame_lamps_glows = 0u, frame_lamps_effects = 0u, frame_lamps_beams = 0u;
     std::uint32_t frame_domes = 0u;  // the sky's dome draws placed for the rays that look for the sky (rt::kMaskSky)

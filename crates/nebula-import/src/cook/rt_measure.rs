@@ -27,6 +27,10 @@ pub const RTMT_PROGRAM_MARK: u32 = 0x50;
 /// same coordinate, or one made the same way: its source, kind and matrix), so the hit samples that map at its point
 /// (rt_common.hlsli rt_program_colour) rather than taking its mean: Mario's face's second map, a decal over a body.
 pub const RTMT_STAGE_SAME_COORD: u32 = 1 << 18;
+/// A colour program's warp block (warp), after its stages where its record names a warp coordinate (byte 119).
+pub const RTMT_WARP_BYTES: usize = 32;
+/// The warp block's first word, bit 24: the warp map's coordinate is the mesh's first as it is (no matrix moves it).
+pub const RTMT_WARP_OWN_COORD: u32 = 1 << 24;
 
 /// Record flags (byte 2).
 pub const HIT_LIT: u8 = 1 << 0; // a colour channel sums lights
@@ -287,6 +291,30 @@ fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
         .collect()
 }
 
+/// Each of a material's maps, by its map number, whether it is a level map: one value over its whole level 0 and
+/// levels under it, each level its own (the game's fade by distance: Beach Bowl's sea, CxSeaMat, takes its alpha
+/// from TransparencyMM, clear by the eye and its cyan whole far off). Read by its mean the sea was a pale film over
+/// the sand everywhere; read at the hit's footprint it is the game's.
+fn level_maps(ir: &ModelIr, m: &MaterialIr) -> Vec<bool> {
+    m.textures
+        .iter()
+        .map(|&t| {
+            let Some(record) = ir.textures.get(t as usize).and_then(|x| ir.records.get(x.record)) else {
+                return false;
+            };
+            super::texture::record_level_count(record) > 1
+                && super::texture::record_level0(record).is_some_and(|(_, _, texels)| {
+                    texels.first().is_some_and(|first| {
+                        texels.iter().all(|t| (0..4).all(|c| t[c].abs_diff(first[c]) <= LEVEL_MAP_SPREAD))
+                    })
+                })
+        })
+        .collect()
+}
+
+/// The most a level map's level 0 texel stands from its first (of 255): its encoding's rounding.
+const LEVEL_MAP_SPREAD: u8 = 4;
+
 /// A material's colour program: its stages as the hit runs them (rt_common.hlsli rt_program_colour, the combiner of
 /// material_marks.rs evaluate and of the generated programs), so a ray meets the colour the game draws, not one colour
 /// by the map and the vertex (a stage that blends by the vertex colour, adds a register or stretches the result, as
@@ -307,7 +335,7 @@ fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
 /// the colour inputs a b c d; colour op | bias << 8 | scale << 12 | clamp << 16 | alpha constant << 24; the alpha
 /// inputs; alpha op | bias << 8 | scale << 12 | clamp << 16. The colour out and alpha out registers are bits 20-21 of
 /// the third and fifth words.
-pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<u8> {
+pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>], level_maps: &[bool]) -> Vec<u8> {
     let stages = &m.stages[..count.min(m.stages.len())];
     let environment = hit_record::environment_maps(m);
     let colour_stage = stages.iter().find(|s| s.map != 0xFF && s.color_in.contains(&8));
@@ -326,8 +354,11 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<
         if s.coord == c.coord {
             return true;
         }
+        // A level map (level_maps) reads its level's value through any coordinate made from the same source: the
+        // hit reads it at its footprint, its coordinate no matter.
+        let level_map = level_maps.get(usize::from(s.map)).copied().unwrap_or(false);
         match (m.coords.get(usize::from(s.coord)), m.coords.get(usize::from(c.coord))) {
-            (Some(a), Some(b)) => a.kind == b.kind && a.source == b.source && a.matrix == b.matrix,
+            (Some(a), Some(b)) => a.kind == b.kind && a.source == b.source && (a.matrix == b.matrix || level_map),
             _ => false,
         }
     };
@@ -521,9 +552,10 @@ pub fn flags2(m: &MaterialIr, r: &Reading, map_debaked: bool) -> u8 {
 /// 104 f32 body   108 f32 shine   112 f32 tint_keep
 /// 116 u8 env_coord (the coordinate env_map is read through, from 1; 0 none)   117 u8 env_space (ENV_*)
 /// 118 u8 base_coord (the coordinate the colour map is read through where a matrix moves the mesh's first, from 1; 0 the
-///        mesh's own first)   119 u8 reserved
+///        mesh's own first)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
+///        bits 0-3, 0 no warp; its matrix, 1 to 3, bits 4-5)
 /// ```
-fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, coords: [u8; 3]) -> [u8; RTMT_BYTES] {
+fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, coords: [u8; 4]) -> [u8; RTMT_BYTES] {
     let mut out = Vec::with_capacity(RTMT_BYTES);
     let f = |out: &mut Vec<u8>, v: f32| out.extend_from_slice(&v.to_le_bytes());
     out.extend_from_slice(&[r.class as u8, stages as u8, flags[0], glow_source]);
@@ -546,7 +578,7 @@ fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow
     for v in [r.body, r.shine, r.tint_keep] {
         f(&mut out, v);
     }
-    out.extend_from_slice(&[coords[0], coords[1], coords[2], 0]);
+    out.extend_from_slice(&coords);
     out.try_into().expect("a record is RTMT_BYTES long")
 }
 
@@ -598,6 +630,52 @@ pub fn base_coordinate(m: &MaterialIr) -> u8 {
         return 0;
     }
     stage.coord + 1
+}
+
+/// The warp of the colour map's stage (GX's indirect stage, programs.rs: Honeyhive's and the beach's falls, their fine
+/// streaks the Fall map moved by WaterIndirect's offsets): the record's byte 119, the coordinate its warp map is read
+/// through (from 1) with its matrix's number (1 to 3) in bits 4-5, and
+/// the block the tracer moves the colour map's coordinate by (rt_common.hlsli rt_warp_coordinate), RTMT_WARP_BYTES:
+/// ```text
+///   0 the warp map (0-7) | the warp coordinate's scale down, log2: s << 8, t << 12 | the offsets' bias (s t u: 128
+///     off each, bits 16-18) | RTMT_WARP_OWN_COORD
+///   1-3 the matrix's first row, 4-6 its second (f32): the offsets (the map's alpha, blue and green, 0 to 255, less
+///     their bias) to texels of the colour map    7 0
+/// ```
+/// None where its stage has no warp, or one of the forms the game draws with none of its materials (programs.rs
+/// refuses them: bump offsets, a wrapped coordinate, one added to the stage before, the matrices made from the
+/// coordinate), or one whose maps or coordinates are not read from the mesh's first coordinate.
+pub fn warp(m: &MaterialIr, count: usize) -> Option<(u8, [u32; 8])> {
+    if !m.has_indirect || m.warp_orders.is_empty() {
+        return None;
+    }
+    let stages = &m.stages[..count.min(m.stages.len())];
+    let stage = stages.iter().find(|s| s.map != 0xFF && s.color_in.contains(&8))?;
+    let w = &stage.warp;
+    let (ind_stage, format, bias, matrix, wrap_s, wrap_t, add_prev, ind_alpha) = (w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[8]);
+    if format != 0 || wrap_s != 0 || wrap_t != 0 || add_prev != 0 || ind_alpha != 0 || !(1..=3).contains(&matrix) {
+        return None;
+    }
+    let order = m.warp_orders.get(usize::from(ind_stage))?;
+    let (coord, map, scale_s, scale_t) = (order[0], order[1], order[2], order[3]);
+    let rows = m.warps.get(usize::from(matrix - 1))?.rows;
+    let (c, colour) = (m.coords.get(usize::from(coord))?, m.coords.get(usize::from(stage.coord))?);
+    if map > 7 || map == stage.map || scale_s > 15 || scale_t > 15 || c.source != 4 || c.kind != 1 || colour.source != 4
+        || hit_record::environment_maps(m).contains(&map)
+        || rows.iter().flatten().any(|v| !v.is_finite())
+    {
+        return None;
+    }
+    let mut block = [0u32; 8];
+    block[0] = u32::from(map)
+        | u32::from(scale_s) << 8
+        | u32::from(scale_t) << 12
+        | u32::from(bias & 7) << 16
+        | if c.matrix == NONE { RTMT_WARP_OWN_COORD } else { 0 };
+    for (k, v) in rows.iter().flatten().enumerate() {
+        block[1 + k] = v.to_bits();
+    }
+    Some((coord + 1 | matrix << 4, block))
 }
 
 /// A model's RTMT section: a record a material, then every material's stage copy. `at` is where the section starts
@@ -659,11 +737,16 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         // Its colour program (program), where the colour is its stages' as read.
         let count = if r.base == read_base { count } else { 0 };
         let stages_at = if count == 0 { 0 } else { (after_records + stages.len()) as u32 };
+        // Its warp (warp), after its stages: only with a program, which says where the block is.
+        let warped = if count != 0 { warp(m, count) } else { None };
         if count != 0 {
-            stages.extend_from_slice(&program(m, count, &map_means(ir, m)));
+            stages.extend_from_slice(&program(m, count, &map_means(ir, m), &level_maps(ir, m)));
+        }
+        if let Some((_, block)) = &warped {
+            stages.extend(block.iter().flat_map(|v| v.to_le_bytes()));
         }
         let env = env_coordinate(m, r.env_map);
-        let coords = [env[0], env[1], base_coordinate(m)];
+        let coords = [env[0], env[1], base_coordinate(m), warped.map_or(0, |(c, _)| c)];
         let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::map_debaked(ir, stem, meshes, i))];
         census_row(stem, &m.name, &r, flags, glow, rule);
         records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
@@ -686,6 +769,37 @@ mod tests {
         m
     }
 
+    /// A fall's colour stage warped by its warp map (Honeyhive's FallMat: Fall through coordinate 0, WaterIndirect
+    /// through coordinate 1, matrix 1 of 0.25, the offsets' three biases): byte 119's coordinate and matrix, and the
+    /// block the tracer moves the colour map's coordinate by; bump offsets or a warp added to the stage before give none.
+    #[test]
+    fn a_warped_colour_stage_gives_its_warp_block() {
+        use super::super::model_ir::{CoordIr, WarpIr};
+        let mut m = white("FallMat");
+        m.has_indirect = true;
+        m.coords = vec![CoordIr { kind: 1, source: 4, matrix: 0 }, CoordIr { kind: 1, source: 4, matrix: 1 }];
+        m.textures = vec![0, 1];
+        m.stages[0].coord = 0;
+        m.stages[0].map = 0;
+        m.stages[0].color_in = [2, 14, 8, 10];
+        m.stages[0].warp = [0, 0, 7, 1, 0, 0, 0, 0, 0];
+        m.warp_orders = vec![[1, 1, 0, 0]];
+        m.warps = vec![WarpIr { rows: [[0.25, 0.0, 0.0], [0.0, 0.25, 0.0]] }];
+        let (coord, block) = warp(&m, 1).expect("a warp");
+        assert_eq!(coord, 2 | 1 << 4, "coordinate 1 from 1, matrix 1");
+        assert_eq!(block[0], 1 | 7 << 16, "map 1, no scale, the three biases");
+        assert_eq!((f32::from_bits(block[1]), f32::from_bits(block[5])), (0.25, 0.25));
+        m.coords[1].matrix = NONE;
+        assert_eq!(warp(&m, 1).map(|(_, b)| b[0] & RTMT_WARP_OWN_COORD), Some(RTMT_WARP_OWN_COORD), "the mesh's own coordinate");
+        m.stages[0].warp[1] = 1;
+        assert!(warp(&m, 1).is_none(), "bump offsets");
+        m.stages[0].warp[1] = 0;
+        m.stages[0].warp[6] = 1;
+        assert!(warp(&m, 1).is_none(), "added to the stage before");
+        m.stages[0].warp = [0; 9];
+        assert!(warp(&m, 1).is_none(), "no warp");
+    }
+
     /// A colour program holds what the hit's stages read besides the map and the vertex, as rt_common.hlsli
     /// rt_program_colour reads it: the Dusty Dune quicksand's two stages (C1 x (map x vertex + C2)), its registers,
     /// its vertex colour channel, map 0's mean, a map it has not as mid grey.
@@ -701,7 +815,7 @@ mod tests {
         m.stages[0] = StageIr { coord: 0, map: 0, channel: 4, color_in: [15, 8, 10, 6], alpha_in: [6, 7, 5, 7], color_clamp: 1, alpha_clamp: 1, raster_swap: 1, alpha_constant: 0x1C, ..Default::default() };
         m.stages.push(StageIr { coord: 0xFF, map: 0xFF, channel: 4, color_in: [15, 4, 0, 1], alpha_in: [7, 7, 7, 7], color_clamp: 1, alpha_clamp: 1, color_constant: 0x1F, color_out: 2, alpha_out: 3, ..Default::default() });
         m.swaps[1] = [0, 0, 0, 1];
-        let bytes = program(&m, 2, &[Some([0.75, 0.48, 0.0, 1.0])]);
+        let bytes = program(&m, 2, &[Some([0.75, 0.48, 0.0, 1.0])], &[]);
         assert_eq!(bytes.len(), RTMT_PROGRAM_HEAD_BYTES + 2 * RTMT_STAGE_BYTES);
         let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!(w(0), 2 | 0 << 8 | 1 << 16 | RTMT_PROGRAM_MARK << 24, "two stages, map 0 sampled, one colour channel, the mark");
@@ -725,7 +839,7 @@ mod tests {
         let section = rtmt(&ir, "testmodel", &[], 1000).unwrap();
         let at = u32::from_le_bytes(section[48..52].try_into().unwrap());
         assert_eq!((section[1], at), (2, 1000 + RTMT_BYTES as u32));
-        assert_eq!(section[RTMT_BYTES..], program(&m, 2, &[])[..], "the model has no maps: mid grey");
+        assert_eq!(section[RTMT_BYTES..], program(&m, 2, &[], &[])[..], "the model has no maps: mid grey");
         assert_eq!(stage(0, 0) & RTMT_STAGE_SAME_COORD, 0, "the colour map itself is the hit's sample, not marked");
     }
 
@@ -741,7 +855,7 @@ mod tests {
         let reads = |coord: u8, map: u8| StageIr { coord, map, color_in: [15, 15, 15, 8], alpha_in: [7, 7, 7, 7], ..Default::default() };
         m.stages = vec![reads(0, 0), reads(0, 1), reads(1, 2), reads(2, 3), reads(3, 4)];
         m.pixel_stage_count = 5;
-        let bytes = program(&m, 5, &[]);
+        let bytes = program(&m, 5, &[], &[]);
         let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         let marked = |n: usize| w(28 + n * 5) & RTMT_STAGE_SAME_COORD != 0;
         assert!(!marked(0), "the colour map: the hit's own sample");
@@ -750,6 +864,25 @@ mod tests {
         assert!(!marked(3), "a map through another coordinate keeps its mean");
         assert!(!marked(4), "an environment map keeps its own path");
         assert_eq!(w(28 + 5) & 0xFF, 1, "the mark leaves the map's number");
+    }
+
+    /// A level map (one value a level: CxSeaMat's TransparencyMM) read through a coordinate of the same source by
+    /// another matrix is marked, so the hit reads its level at its footprint; another map through that coordinate
+    /// keeps its mean, and a level map through another source too.
+    #[test]
+    fn a_level_map_through_a_coordinate_of_the_same_source_is_marked() {
+        use super::super::model_ir::{CoordIr, StageIr};
+        let mut m = white("CxSeaMat");
+        m.coords = vec![CoordIr { kind: 1, source: 4, matrix: 0 }, CoordIr { kind: 1, source: 4, matrix: NONE }, CoordIr { kind: 1, source: 5, matrix: NONE }];
+        let reads = |coord: u8, map: u8| StageIr { coord, map, color_in: [15, 15, 15, 8], alpha_in: [7, 7, 7, 4], ..Default::default() };
+        m.stages = vec![reads(0, 0), reads(1, 1), reads(1, 2), reads(2, 1)];
+        m.pixel_stage_count = 4;
+        let bytes = program(&m, 4, &[], &[false, true, false]);
+        let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        let marked = |n: usize| w(28 + n * 5) & RTMT_STAGE_SAME_COORD != 0;
+        assert!(marked(1), "a level map through the same source by another matrix");
+        assert!(!marked(2), "another map through that coordinate keeps its mean");
+        assert!(!marked(3), "a level map through another source keeps its mean");
     }
 
     /// One material's record (RTMT_BYTES) of the model `stem`.
@@ -839,7 +972,7 @@ mod tests {
         let mut r = hit_record::read(&m);
         r.env_map = 1;
         let env = env_coordinate(&m, 1);
-        let bytes = record(&r, [0, 0], 0, &m.swaps, [0.0; 4], 0, 0, [env[0], env[1], base_coordinate(&m)]);
+        let bytes = record(&r, [0, 0], 0, &m.swaps, [0.0; 4], 0, 0, [env[0], env[1], base_coordinate(&m), 0]);
         assert_eq!(bytes[116..120], [2, ENV_EYE, 0, 0], "the colour map read through the mesh's own coordinate");
         assert_eq!(bytes[100], 1, "env_map");
     }
@@ -868,7 +1001,7 @@ mod tests {
         assert_eq!(base_coordinate(&m), 0, "the normal");
         m.coords[1] = CoordIr { kind: 1, source: 4, matrix: 1 };
         let r = hit_record::read(&m);
-        let bytes = record(&r, [0, 0], 0, &m.swaps, [0.0; 4], 0, 0, [0, 0, base_coordinate(&m)]);
+        let bytes = record(&r, [0, 0], 0, &m.swaps, [0.0; 4], 0, 0, [0, 0, base_coordinate(&m), 0]);
         assert_eq!(bytes[116..120], [0, 0, 2, 0]);
         m.stages[0].color_in = [15, 15, 15, 10];
         m.stages[1].color_in = [15, 15, 15, 10];
@@ -963,7 +1096,7 @@ mod tests {
         r.emission = [2.0, 0.25, 0.0];
         r.tint_keep = 0.6;
         r.through = 1.0;
-        let bytes = record(&r, [0, 0], 0, &[[0, 1, 2, 3]; 4], [1.0, 0.5, 0.25, -300.0], 2 | hit_record::GLOW_NAME << 5, 0, [0, 0, 0]);
+        let bytes = record(&r, [0, 0], 0, &[[0, 1, 2, 3]; 4], [1.0, 0.5, 0.25, -300.0], 2 | hit_record::GLOW_NAME << 5, 0, [0, 0, 0, 0]);
         assert_eq!(bytes[3], 2 | hit_record::GLOW_NAME << 5, "glow_source");
         assert_eq!([32, 36, 40].map(|at| float(&bytes, at)), [2.0, 0.25, 0.0], "emission");
         assert_eq!([72, 76, 80, 84].map(|at| float(&bytes, at)), [1.0, 0.5, 0.25, -300.0], "glow");

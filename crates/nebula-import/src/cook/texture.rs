@@ -1163,6 +1163,14 @@ pub fn verify_record(record: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The number of levels a record holds (0 where it is not a record).
+pub fn record_level_count(record: &[u8]) -> u32 {
+    if !is_record(record) || record.len() < 28 {
+        return 0;
+    }
+    u32::from_le_bytes(record[24..28].try_into().unwrap_or([0; 4]))
+}
+
 /// The RGBA texels of a record's level 0 (tests and the cook check).
 pub fn record_level0(record: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     if !is_record(record) {

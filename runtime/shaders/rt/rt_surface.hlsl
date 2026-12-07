@@ -241,7 +241,7 @@ static const float kFoamSolid = 0.6f, kFoamNear = 3.0f, kFoamStreakLow = 0.03f, 
 // values) and alpha. Its water map read at its two coordinates (both from the one its corners carry), at the level of the
 // pixel's footprint; the highlight a band one step of the map's red wide (the raster's is a pixel's: no screen
 // derivatives here). Its painted environment (kRtSeaEnvironment) added as its shader adds it, by the model's normal
-// (`n` the eye's, the item's at `at`).
+// (`n` the eye's, the item's at `at`). Its shore mask (kRtSeaMask) multiplies its alpha, as its shader's does.
 float4 sea_paint(uint block, float2 uv, float map_per_pixel, float vertex_alpha, uint at, float3 n) {
     const uint4 head = g_items.Load4(block);
     const float4 highlight = asfloat(g_items.Load4(block + 16u));
@@ -268,7 +268,18 @@ float4 sea_paint(uint block, float2 uv, float map_per_pixel, float vertex_alpha,
         const float2 uv_env = saturate(float2(dot(e, asfloat(g_items.Load4(block + 160u))), dot(e, asfloat(g_items.Load4(block + 176u)))));
         colour += g_textures[NonUniformResourceIndex(g_items.Load(block + 192u))].SampleLevel(g_wrap, uv_env, 0.0f).rgb;
     }
-    const float alpha = asfloat(head.z) * ((head.w & kRtSeaVertexAlpha) != 0u ? vertex_alpha : 1.0f);
+    float alpha = asfloat(head.z) * ((head.w & kRtSeaVertexAlpha) != 0u ? vertex_alpha : 1.0f);
+    if ((head.w & kRtSeaMask) != 0u) {
+        const float4 s_row = asfloat(g_items.Load4(block + 160u)), t_row = asfloat(g_items.Load4(block + 176u));
+        const uint mask = g_items.Load(block + 192u);
+        uint mask_width, mask_height;
+        g_textures[NonUniformResourceIndex(mask)].GetDimensions(mask_width, mask_height);
+        const float2 edge = 0.5f / float2(mask_width, mask_height);  // held inside its edge texels: one mask, not tiled
+        const float2 uv_mask = clamp(float2(dot(c, s_row), dot(c, t_row)), edge, 1.0f - edge);
+        const float mask_area = abs(s_row.x * t_row.y - s_row.y * t_row.x);
+        const float mask_level = 0.5f * log2(max(map_per_pixel * mask_area * float(mask_width) * float(mask_height), 1.0f));
+        alpha *= g_textures[NonUniformResourceIndex(mask)].SampleLevel(g_wrap, uv_mask, mask_level).a;
+    }
     return float4(saturate(colour), saturate(alpha));
 }
 float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, float3 place, float3 smooth_, float calm_body,
@@ -390,8 +401,17 @@ void main(uint3 id : SV_DispatchThreadID) {
                                           before_known, coordinate, vertex_colour, map_per_pixel, gain, along_u, along_v);
     {
         float stretch;  // the colour map's coordinate as the draw moves it (a scrolling fall's)
+        const float2 own = coordinate;           // the mesh's first coordinate, which the warp map is read through
+        const float own_per_pixel = map_per_pixel;
         coordinate = rt_base_coordinate(at_item, coordinate, stretch);
         map_per_pixel *= stretch;
+        // Moved by its warp (rt_warp_coordinate: a fall's fine streaks), in texels of its first map.
+        if (third.x != 0xFFFFFFFFu) {
+            uint map_width, map_height;
+            g_textures[NonUniformResourceIndex(third.x)].GetDimensions(map_width, map_height);
+            coordinate = rt_warp_coordinate(at_item, g_items.Load(at_item + 72u), own, coordinate, float2(map_width, map_height),
+                                            own_per_pixel);
+        }
     }
     {
         // Where the point was the frame before (both layers: each follows its own surfaces).

@@ -231,7 +231,29 @@ void main(uint3 id : SV_DispatchThreadID) {
         fresh.sum = 0.0f;
         fresh.w = 0.0f;
         fresh.n = -dir;
-        if (met == 0u) {
+        // Nothing solid within the reach, where a glowing surface stands past it (g_more.z kRtFarGlow: an area light
+        // whose bound reaches past it, the Lava Reactor's lava sun): the ray looks on to kRtFarAway, and a glowing
+        // surface met there gives its own light in place of the sky's (the dome is the backdrop behind it). By the
+        // reach alone the rock faces turned to that lava took the black of space.
+        bool far_lit = false;
+        if (met != 2u && (g_more.z & kRtFarGlow) != 0u) {
+            uint far_item, far_triangle;
+            float2 far_where;
+            float far_t;
+            const float3 past = from + dir * kIndirectReach;
+            if (rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSolid | kMaskCutout, far_item, far_triangle, far_where, far_t)) {
+                RtHit h;
+                rt_hit_read(far_item, far_triangle, far_where, far_t, past, dir, 0.05f, h);
+                if (h.glows || (h.item_flags & kRtItemArea) != 0u) {
+                    fresh.at = h.at;
+                    fresh.n = h.ng;
+                    fresh.light = rt_hit_emission(h, true);
+                    far_lit = true;
+                }
+            }
+        }
+        if (far_lit) {
+        } else if (met == 0u) {
             fresh.at = from + dir * kIndirectReach;
             fresh.light = rt_sky_mean();  // nothing at all, no dome: the lighting sky's mean
         } else {

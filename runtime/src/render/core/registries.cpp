@@ -409,6 +409,7 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
 // empty).
 constexpr std::uint32_t kRtProgramHeadBytes = 112u, kRtProgramStageBytes = 20u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES, RTMT_STAGE_BYTES
 constexpr std::uint32_t kRtProgramMark = 0x50u;                                   // rt_measure.rs RTMT_PROGRAM_MARK
+constexpr std::uint32_t kRtWarpBytes = 32u;                                       // rt_measure.rs RTMT_WARP_BYTES
 constexpr std::uint32_t kRtProgramValuesAt = 20u;  // the program head's word 5: its registers, constants, material and ambient colours
 void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
     out.clear();
@@ -436,6 +437,12 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
             std::memcpy(&head, at<std::uint8_t>(file, program_at), sizeof(head));
         }
         look.program_at = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark ? program_at : 0u;
+        // Its warp's block after its stages (rt_measure.rs warp), whole in the section; else no warp.
+        if (look.warp_coord != 0u &&
+            (look.program_at == 0u || look.warp_matrix == 0u || program_end + kRtWarpBytes > std::uint64_t{rtmt->at} + rtmt->size)) {
+            look.warp_coord = 0u;
+            look.warp_matrix = 0u;
+        }
         // The row its glow's colour comes from, as cooked (the program head's values): what the game's change to that
         // row is measured against (rt_record.h rt_live_glow).
         if (look.program_at != 0u && look.glow[3] != 0.0f) {
