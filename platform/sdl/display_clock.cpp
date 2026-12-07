@@ -356,7 +356,8 @@ std::int64_t monotonic_ns() noexcept {
 void note_present_shown(std::int64_t stamp_ns, std::int64_t mode_period_ns, bool exact) noexcept {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_fit.mode(mode_period_ns);
-    // Stamps that do not sit on refreshes give no grid (PresentStampFit::on_refreshes): it lapses, the host's clock runs.
+    // Stamps that do not sit on refreshes give no grid (PresentStampFit::on_refreshes): it lapses, the host's clock
+    // runs.
     if (g_fit.note(stamp_ns, exact) && g_fit.interval_ns > 0 && g_fit.on_refreshes()) {
         g_grid.note(g_fit.vsync_ns, g_fit.interval_ns);
     }
