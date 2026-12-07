@@ -19,6 +19,7 @@
 #include "galaxy/render/idle_clock.h"
 
 #include <TargetConditionals.h>
+#import <QuartzCore/CAEDRMetadata.h>
 
 #include <algorithm>
 #include <chrono>
@@ -123,6 +124,8 @@ bool RendererMtl::initialize(int window_width, int window_height, const FrameMap
             encoder_.configure(encoding);
             encoding_layout_ = encoding;
             reset_sampler_frame();
+            // draw.post's programs: the linked HLSL front end, then SPIRV-Cross (mtl/mod_shader_compile_mtl.cpp).
+            set_mod_post_compiler(&compile_mod_post_stage, true);
             // The renderer's own passes, made here at the start (P-065; P-052 makes Direct3D 12's and Vulkan's so): every
             // function taken from utility.metallib and the renderer's own pipelines on one worker, the bloom's passes on a
             // second, the post-process's on a third, while ambient occlusion's and the scene camera's are made on this
@@ -275,8 +278,10 @@ void RendererMtl::report_adapter() {
                                            msaa ? "the scene target is multisampled"
                                                 : "the GPU has no multisampled scene target formats");
     caps.msaa_max_samples = std::max(draw_layout_.max_samples, 1u);
-    caps.hdr_output = make_render_feature_status(false, false, false, false, "HDR output runs on Direct3D 12 and Vulkan");
-    caps.ten_bit_output = make_render_feature_status(false, false, false, false, "Metal's layer is 10 bits always");
+    caps.hdr_output = make_render_feature_status(true, true, true, true, "HDR10 (PQ) to a display with extended dynamic range");
+    caps.ten_bit_output = make_render_feature_status(false, false, false, false,
+                                                     TARGET_OS_OSX ? "a Mac's window is 10 bits a channel always"
+                                                                   : "8 bits a channel, 10 with HDR on");
     caps.taa = make_render_feature_status(false, false, false, false, "motion vectors, jitter, and history resources are not built");
     caps.streamline_bridge_built = false;
     caps.streamline = make_render_feature_status(false, false, false, false, "NVIDIA Streamline is not running");
@@ -292,12 +297,38 @@ bool RendererMtl::wants_vsync() const {
 }
 
 bool RendererMtl::wants_hdr() const {
-    return false;
+    return hdr_output_wanted(get_render_config(), get_display_hdr()) && post_.ready() && !frame_generation_running();
 }
 
+// What the display offers, read at the first frame, when the window's display or its range changes and when the post
+// chain becomes ready: extended dynamic range (an XDR or HDR display: a headroom above SDR white), where the system
+// maps the HDR10 picture to what the display shows. Apple reports no peak in nits: the levels take 1000 nits, or the
+// peak the HDR calibration finds (post_output_for).
 void RendererMtl::read_display_hdr() {
     hdr_read_ = true;
     hdr_post_ready_ = post_.ready();
+    hdr_headroom_ = host_window::metal_edr_headroom();
+    DisplayHdr hdr{};
+    hdr.available = hdr_headroom_ > 1.0f && post_.ready();
+    hdr.active = layer_.hdr;
+    hdr.ten_bit = !layer_.hdr && layer_.format == mtl::Format::Bgr10a2;
+    hdr.held_sdr = get_display_hdr().held_sdr;
+    set_display_hdr(hdr);
+}
+
+// The layer's HDR10 static metadata for the levels in use (CAEDRMetadata: macOS 10.15, iOS 16), by which the system
+// maps the picture to the display's range. Value 1.0 of the drawables is SDR white at 100 nits (opticalOutputScale).
+void RendererMtl::apply_hdr_metadata(const PostOutput& levels) {
+    CAMetalLayer* const layer = (__bridge CAMetalLayer*)layer_.layer;
+    if (layer == nil) {
+        return;
+    }
+    const HdrMetadata m = hdr10_metadata(get_display_hdr(), levels);
+    @autoreleasepool {
+        layer.EDRMetadata = [CAEDRMetadata HDR10MetadataWithMinLuminance:m.min_luminance
+                                                            maxLuminance:m.max_luminance
+                                                      opticalOutputScale:100.0f];
+    }
 }
 
 // The window's layer for this device at the window's size in pixels: 8-bit drawables whose values are the display's
@@ -347,22 +378,29 @@ bool RendererMtl::configure_layer() {
     const std::uint32_t width = std::max(host_window::backbuffer_width, 1u);
     const std::uint32_t height = std::max(host_window::backbuffer_height, 1u);
     const bool vsync = wants_vsync();
+    const bool hdr_asked = wants_hdr();
+    // HDR10 as on Direct3D 12 and Vulkan: the last write gives PQ values of BT.2020 light (post_process.hlsl
+    // FinalWrite), in a layer whose colour space says so and that may show past SDR white.
+    const bool hdr = hdr_asked;
+    const bool ten_bit = TARGET_OS_OSX || hdr;
     @autoreleasepool {
         layer.device = metal_device();
-#if TARGET_OS_OSX
-        // Ten bits a channel, as the scene is: the picture goes to the window as it is, where an 8-bit window takes
-        // it rounded with triangular noise (post_process.hlsl FinalWrite), a pass's work for every pixel of the display.
-        layer.pixelFormat = MTLPixelFormatBGR10A2Unorm;
-#else
-        layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-#endif
+        // Ten bits a channel on a Mac, as the scene is: the picture goes to the window as it is, where an 8-bit window
+        // takes it rounded with triangular noise (post_process.hlsl FinalWrite), a pass's work for every pixel of the
+        // display. HDR10 is ten bits on iOS too.
+        layer.pixelFormat = ten_bit ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm;
         layer.framebufferOnly = YES;
         layer.opaque = YES;
         layer.presentsWithTransaction = NO;
         layer.allowsNextDrawableTimeout = YES;
-        CGColorSpaceRef const space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGColorSpaceRef const space = CGColorSpaceCreateWithName(hdr ? kCGColorSpaceITUR_2100_PQ : kCGColorSpaceSRGB);
         layer.colorspace = space;
         CGColorSpaceRelease(space);
+        // Extended range (macOS 10.11, iOS 16): PQ values above SDR white show brighter than it.
+        layer.wantsExtendedDynamicRangeContent = hdr ? YES : NO;
+        if (!hdr) {
+            layer.EDRMetadata = nil;
+        }
         layer.drawableSize = CGSizeMake(width, height);
 #if TARGET_OS_OSX
         layer.displaySyncEnabled = vsync ? YES : NO;
@@ -380,21 +418,31 @@ bool RendererMtl::configure_layer() {
             layer.maximumDrawableCount = 3u;
         }
     }
-    if (layer_.width != width || layer_.height != height || layer_.vsync != vsync || layer_.layer == nullptr) {
-        std::fprintf(stderr, "[metal] layer %ux%u %s vsync=%d\n", width, height, TARGET_OS_OSX ? "BGR10A2" : "BGRA8", vsync ? 1 : 0);
+    if (layer_.width != width || layer_.height != height || layer_.vsync != vsync || layer_.hdr != hdr || layer_.layer == nullptr) {
+        std::fprintf(stderr, "[metal] layer %ux%u %s %s edr=%d vsync=%d\n", width, height, ten_bit ? "BGR10A2" : "BGRA8",
+                     hdr ? "PQ" : "sRGB", hdr ? 1 : 0, vsync ? 1 : 0);
     }
+    const bool hdr_changed = layer_.hdr != hdr;
     layer_.layer = (__bridge void*)layer;
     layer_.width = width;
     layer_.height = height;
-#if TARGET_OS_OSX
-    layer_.format = mtl::Format::Bgr10a2;
-#else
-    layer_.format = mtl::Format::Bgra8;
-#endif
+    layer_.format = ten_bit ? mtl::Format::Bgr10a2 : mtl::Format::Bgra8;
     layer_.vsync = vsync;
-    layer_.hdr_asked = wants_hdr();
-    layer_.hdr = false;
+    layer_.hdr_asked = hdr_asked;
+    layer_.hdr = hdr;
     layer_dirty_ = false;
+    if (hdr) {
+        hdr_output_ = post_output_for(get_render_config(), get_display_hdr());
+        apply_hdr_metadata(hdr_output_);
+        if (hdr_changed) {
+            std::fprintf(stderr, "[hdr] on peak %u nits paper %u (PQ layer)\n", hdr_output_.peak_nits, hdr_output_.paper_white_nits);
+        }
+    } else {
+        hdr_output_ = PostOutput{};
+    }
+    if (hdr_changed) {
+        read_display_hdr();  // the settings page's "active"
+    }
     // With VSync, the Metal display link (macOS 14, iOS 17) times the display clock and gives this layer's drawables,
     // each with the time it will be shown; without, the layer's own drawables go up as soon as they are ready.
     if (void* const linked = vsync ? layer_.layer : nullptr; linked != link_layer_) {
@@ -417,6 +465,7 @@ RendererMtl::Kept RendererMtl::take_apart_lost_device() {
 }
 
 void RendererMtl::shutdown() {
+    set_mod_post_compiler(nullptr, true);
     mtl::Context& context = mtl::Context::get();
     if (context.ready()) {
         if (scene_pass_open_) {
@@ -494,6 +543,7 @@ void RendererMtl::shutdown() {
         for (mtl::Object& state : depth_uses_) {
             drop(state);
         }
+        release_mod_post();
         drop(linear_clamp_);
         retire_ring_.release_all();
         for (auto& [key, sampler] : samplers_) {
@@ -1156,11 +1206,23 @@ void RendererMtl::follow_window_and_resize() {
             link_retry_at_ = {};
         }
     }
+    if (!hdr_read_ || post_.ready() != hdr_post_ready_ || host_window::metal_edr_headroom() != hdr_headroom_) {
+        read_display_hdr();
+    }
     if (wants_vsync() != layer_.vsync || wants_hdr() != layer_.hdr_asked) {
         layer_dirty_ = true;
-    }
-    if (!hdr_read_ || post_.ready() != hdr_post_ready_) {
-        read_display_hdr();
+    } else if (layer_.hdr) {
+        // A level changed (the paper white, the peak, the black, the calibration's pattern): the last write's constants
+        // and the metadata, not the layer.
+        const PostOutput levels = post_output_for(get_render_config(), get_display_hdr());
+        if (levels != hdr_output_) {
+            hdr_output_ = levels;
+            apply_hdr_metadata(levels);
+            if (levels.pattern == HdrPattern::None && !hdr_calibration().active) {
+                std::fprintf(stderr, "[hdr] on peak %u nits paper %u black %.4f\n", levels.peak_nits, levels.paper_white_nits,
+                             static_cast<double>(hdr_black_nits(levels.black)));
+            }
+        }
     }
     if (layer_dirty_) {
         // A window with no area (minimised) is not followed until it has one again.

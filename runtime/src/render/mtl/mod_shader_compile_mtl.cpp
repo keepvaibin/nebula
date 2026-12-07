@@ -3,6 +3,7 @@
 // linked into the Metal renderer for this) makes the SPIR-V, SPIRV-Cross turns it to MSL with the options the game's own
 // programs get at build (platform/apple/tools/programs_msl.cpp), and the text is what is stored: pipelines_mtl.mm
 // function_of compiles it (`main0`) when a draw first needs it, as it does the game's texts without Xcode at build.
+#include "galaxy/render/mod_post.h"
 #include "galaxy/render/mod_shaders.h"
 #include "galaxy/render/mtl/shader_msl.h"
 #include "galaxy/render/vk/shader_compile_vk.h"
@@ -34,6 +35,23 @@ std::vector<std::uint8_t> compile_mod_shader_stage(const std::string& source, co
     mtl::MslOptions options;
     options.ios = TARGET_OS_IPHONE != 0;
     options.bound_tables = bound_tables;
+    const std::string msl = mtl::spirv_to_msl(spirv, pixel ? mtl::MslStage::Fragment : mtl::MslStage::Vertex, options, problem);
+    return std::vector<std::uint8_t>(msl.begin(), msl.end());
+}
+
+// draw.post (mod_post.h): the prelude declares its own Vulkan bindings, which MslOptions::utility puts at plain indices
+// (mod_post_mtl.mm binds them there). The stage is MSL text (`main0`), compiled when a pass first draws it.
+std::vector<std::uint8_t> compile_mod_post_stage(const std::string& source, const std::filesystem::path&, bool pixel,
+                                                 std::string& problem) {
+    const std::string head = pixel ? "#define program_ps main\n" : "#define program_vs main\n";
+    const std::vector<std::uint32_t> spirv =
+        vk::compile_hlsl(head + source, pixel ? vk::ShaderStage::Fragment : vk::ShaderStage::Vertex, "main", {}, problem);
+    if (spirv.empty()) {
+        return {};
+    }
+    mtl::MslOptions options;
+    options.ios = TARGET_OS_IPHONE != 0;
+    options.utility = true;
     const std::string msl = mtl::spirv_to_msl(spirv, pixel ? mtl::MslStage::Fragment : mtl::MslStage::Vertex, options, problem);
     return std::vector<std::uint8_t>(msl.begin(), msl.end());
 }

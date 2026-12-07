@@ -112,6 +112,8 @@ public:
     void suspend_temporal_interpolation(double ms_per_frame);
     [[nodiscard]] bool temporal_interpolation() const noexcept { return temporal_interp_; }
     [[nodiscard]] unsigned temporal_output_width() const noexcept { return temporal_output_w_; }
+    // The settings' level bias the samplers cannot take (before macOS 26 and iOS 26), for the programs to add.
+    [[nodiscard]] float program_mip_bias() const;
     void set_scene_view(const std::array<float, 12>* view) noexcept {
         scene_view_known_ = view != nullptr;
         if (view != nullptr) {
@@ -215,9 +217,10 @@ public:
     [[nodiscard]] gpu::Address zero_stream(std::uint32_t bytes);
     // The frame so far is the frame's picture now: `fresh` (or a new target) takes its place.
     [[nodiscard]] gpu::TextureRef take_frame_picture(gpu::TextureRef fresh);
-    // draw.post (mod_post.h): not on Metal yet. No compiler is installed, so every post program is refused at
-    // post_register ("no compiler for post programs on this renderer") and no list names one.
-    void record_mod_post(const ModPostProgram&, ModPostConstants, const gpu::TextureRef&, bool) {}
+    // draw.post (mod_post.h, mod_post_mtl.mm): `program` full screen into the scene target, reading `picture` (the frame
+    // so far), the scene's depth when `depth_known` and its motion.
+    void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
+                         bool depth_known);
     // draw.native (luma_draw_native.h, renderer_mtl_native.mm): `call` with the device, the host's queue, the frame's
     // command buffer and the scene target, between the scene's passes.
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);
@@ -441,7 +444,7 @@ private:
         mtl::Format format = mtl::Format::Bgra8;
         bool vsync = true;
         bool hdr_asked = false;
-        bool hdr = false;  // extended range: RGBA16F drawables in a linear extended colour space
+        bool hdr = false;  // HDR10: BGR10A2 drawables of PQ values (ITU-R BT.2100 PQ), extended range on
     };
     // A pipeline of the renderer's own passes: a full-screen triangle (no vertex input) into `colors` (and depth).
     struct UtilityKey {
@@ -525,6 +528,7 @@ private:
     [[nodiscard]] bool wants_vsync() const;
     [[nodiscard]] bool wants_hdr() const;
     void read_display_hdr();
+    void apply_hdr_metadata(const PostOutput& levels);
     void retire(gpu::TextureRef texture);
     void retire_object(mtl::Object object);
     void reset_sampler_frame();
@@ -568,6 +572,18 @@ private:
     // What pipelines are built against, and the renderer's own.
     mtl::RenderLayout draw_layout_{};
     mtl::Object linear_clamp_ = nullptr;  // id<MTLSamplerState>
+    // draw.post's pipelines by program, target format and samples (null: could not be made), and its point sampler.
+    struct ModPostPipelineMtl {
+        std::uint32_t program = 0u;
+        mtl::Format format = mtl::Format::None;
+        unsigned samples = 1u;
+        mtl::Object pipeline = nullptr;  // id<MTLRenderPipelineState>
+    };
+    std::vector<ModPostPipelineMtl> mod_post_pipelines_;
+    std::uint64_t mod_post_epoch_ = 0u;
+    mtl::Object mod_post_point_ = nullptr;  // id<MTLSamplerState>
+    [[nodiscard]] mtl::Object mod_post_pipeline(const ModPostProgram& program, mtl::Format format, unsigned samples);
+    void release_mod_post() noexcept;
     std::array<mtl::Object, static_cast<std::size_t>(DepthUse::Count)> depth_uses_{};  // id<MTLDepthStencilState>
     std::unordered_map<UtilityKey, mtl::Object, UtilityKeyHasher> utility_pipelines_;
     std::array<mtl::Object, static_cast<std::size_t>(mtl::UtilityShader::Count)> utility_functions_{};
@@ -700,6 +716,7 @@ private:
     std::vector<ao::ObjectOccluder> scene_ao_objects_;
     bool hdr_read_ = false;
     bool hdr_post_ready_ = false;
+    float hdr_headroom_ = 0.0f;  // the display's EDR headroom read_display_hdr last saw (host_window::metal_edr_headroom)
     PostOutput hdr_output_{};
 
     // Draws.

@@ -2398,6 +2398,18 @@ void RenderCore::set_scene_sky(const NebulaFramePass& scene_begin) {
     }
 }
 
+namespace {
+// The settings' level bias a renderer cannot put in its samplers (Metal before macOS 26 and iOS 26), added to the
+// scene-kind maps' frame bias (program.hlsli BIAS) instead; nothing for the others.
+template <class R>
+float program_mip_bias(R& renderer) {
+    if constexpr (requires { renderer.program_mip_bias(); }) {
+        return renderer.program_mip_bias();
+    }
+    return 0.0f;
+}
+}  // namespace
+
 void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
     const NebulaFrameList& list = *walk_.now->list;
     const bool wide = wide_scene_;
@@ -2422,9 +2434,9 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
     {
         const unsigned output_width = renderer_.temporal_output_width();
         const unsigned render_width = renderer_.frame_map().width;
-        scene_mip_bias_ = 0.0f;
+        scene_mip_bias_ = program_mip_bias(renderer_);
         if (temporal_scene_ && output_width > render_width && render_width != 0u) {
-            scene_mip_bias_ = static_cast<float>(std::log2(static_cast<double>(render_width) / output_width));
+            scene_mip_bias_ += static_cast<float>(std::log2(static_cast<double>(render_width) / output_width));
         }
     }
     motion_scene_ = renderer_.begin_motion_scene();
@@ -2505,7 +2517,7 @@ void RenderCore::walk_scene_end() {
     scene_phase_ = false;
     temporal_scene_ = false;
     motion_scene_ = false;
-    scene_mip_bias_ = 0.0f;
+    scene_mip_bias_ = program_mip_bias(renderer_);
     collect_ao_objects_ = false;
     renderer_.end_wide_scene();
     // Once 3D is complete, post-AA and the 2D layer need one value per pixel. Keep all the selected

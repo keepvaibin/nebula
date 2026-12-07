@@ -48,6 +48,10 @@ void set_audio_session(void (*headphones_out)()) noexcept;
 // NEBULA_IOS_TEST_PAD, if any.
 void window_made(void* sdl_window) noexcept;
 
+// The screen's potential EDR headroom (UIScreen potentialEDRHeadroom: its brightest value over SDR white; 1 on a screen
+// with none), read on the main thread as the window is made. Any thread.
+[[nodiscard]] float edr_headroom() noexcept;
+
 // The first start (ios_setup.mm), as a Mac's (apple_host.h ensure_game_data): with no game.pak at --pak that this
 // version reads, one is taken from Nebula's folder in the Files app, or made from a disc image found there or chosen in
 // the document picker. False: there was no screen to ask on. After launch_arguments, on the main thread.

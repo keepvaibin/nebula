@@ -240,27 +240,40 @@ bool AmbientOcclusion::prepare(Object commands, const Texture& depth, unsigned p
     tiles_buffer_ = ring.resource_of(tiles_at)->buffer;
     tiles_offset_ = tiles_at.offset;
     @autoreleasepool {
-        id<MTLComputeCommandEncoder> const compute = [(__bridge id<MTLCommandBuffer>)commands computeCommandEncoder];
-        if (compute == nil) {
-            return false;  // no encoder (memory, or a lost device): the frame goes without the occlusion
-        }
-        compute.label = @"ambient occlusion";
-        const Object encoder = (__bridge void*)compute;
-        if (mark) mark(Stage::Distance);
+        // One encoder for every stage; with marks, an encoder a stage in the buffer its mark gives.
+        Object buffer = commands;
+        id<MTLComputeCommandEncoder> compute = nil;
+        const auto stage = [&](Stage at) -> bool {
+            if (mark) {
+                if (compute != nil) {
+                    [compute endEncoding];
+                    compute = nil;
+                }
+                buffer = mark(at);
+            }
+            if (compute == nil && buffer != nullptr) {
+                compute = [(__bridge id<MTLCommandBuffer>)buffer computeCommandEncoder];
+                compute.label = @"ambient occlusion";
+            }
+            return compute != nil;  // none (memory, or a lost device): the frame goes without the occlusion
+        };
+        bool made = stage(Stage::Distance);
         // The distance pass reads the depth alone; its other inputs are textures it does not write.
-        dispatch(encoder, kDistance, depth, *denoised_, *raw_, *distance_, width, height);
-        if (mark) mark(Stage::Occlusion);
-        dispatch(encoder, ssao ? kSsao : kOcclusion, depth, *denoised_, *distance_, *raw_, width, height);
-        if (mark) mark(Stage::Denoise);
-        dispatch(encoder, kDenoise, depth, *raw_, *distance_, *denoised_, width, height);
-        if (!fused_) {
-            if (mark) mark(Stage::Upsample);
+        if (made) dispatch((__bridge void*)compute, kDistance, depth, *denoised_, *raw_, *distance_, width, height);
+        made = made && stage(Stage::Occlusion);
+        if (made) dispatch((__bridge void*)compute, ssao ? kSsao : kOcclusion, depth, *denoised_, *distance_, *raw_, width, height);
+        made = made && stage(Stage::Denoise);
+        if (made) dispatch((__bridge void*)compute, kDenoise, depth, *raw_, *distance_, *denoised_, width, height);
+        if (made && !fused_) {
+            made = stage(Stage::Upsample);
             // The scene's part of the multiplier (the multiply reads no further).
-            dispatch(encoder, kUpsample, depth, *denoised_, *distance_, *scale_, scene_width, scene_height);
+            if (made) dispatch((__bridge void*)compute, kUpsample, depth, *denoised_, *distance_, *scale_, scene_width, scene_height);
         }
-        [compute endEncoding];
+        if (compute != nil) {
+            [compute endEncoding];
+        }
+        return made;
     }
-    return true;
 }
 
 void AmbientOcclusion::finish(Object encoder, Format color_format, unsigned samples) {

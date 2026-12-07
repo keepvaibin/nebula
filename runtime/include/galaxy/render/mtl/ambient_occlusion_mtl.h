@@ -20,7 +20,10 @@ namespace galaxy::render::mtl {
 class AmbientOcclusion {
 public:
     enum class Stage { Distance, Occlusion, Denoise, Upsample };
-    using StageMarker = std::function<void(Stage)>;
+    // A timed frame's mark at each stage (the GPU pass times' AoDistance to AoUpsample): it gives the command buffer the
+    // stage records into (the renderer times each pass in a buffer of its own), and each stage takes an encoder of its
+    // own there.
+    using StageMarker = std::function<Object(Stage)>;
 
     AmbientOcclusion() = default;
     AmbientOcclusion(const AmbientOcclusion&) = delete;

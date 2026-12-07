@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -29,6 +30,7 @@ constexpr const char* kTabletOrientations = "LandscapeLeft LandscapeRight Portra
 constexpr const char* kPhoneOrientations = "LandscapeLeft LandscapeRight Portrait";
 
 SDL_Window* g_window = nullptr;
+std::atomic<float> g_edr_headroom{1.0f};  // edr_headroom
 
 UIWindow* uikit_window() {
     if (g_window == nullptr) {
@@ -457,8 +459,20 @@ void test_pad(const std::string& text) {
 
 }  // namespace
 
+float edr_headroom() noexcept {
+    return g_edr_headroom.load(std::memory_order_acquire);
+}
+
 void window_made(void* sdl_window) noexcept {
     g_window = static_cast<SDL_Window*>(sdl_window);
+    @autoreleasepool {
+        // The window's screen (potentialEDRHeadroom: iOS 16, the oldest this app runs on).
+        UIWindow* const window = uikit_window();
+        UIScreen* const screen = window != nil && window.windowScene != nil ? window.windowScene.screen : nil;
+        const float headroom = screen != nil ? static_cast<float>(screen.potentialEDRHeadroom) : 1.0f;
+        g_edr_headroom.store(std::max(headroom, 1.0f), std::memory_order_release);
+        std::fprintf(stderr, "[display] EDR headroom %.2f\n", static_cast<double>(std::max(headroom, 1.0f)));
+    }
     if (const char* const pad = std::getenv("NEBULA_IOS_TEST_PAD"); pad != nullptr && pad[0] != '\0') {
         test_pad(pad);
     }

@@ -132,10 +132,19 @@ public:
                     descriptor.inputContentMinScale = whole_scale;
                     descriptor.inputContentMaxScale = largest_scale;
                 }
+                // The reactive mask (macOS 14.4, iOS 17.4): the blended draws' alpha (the scene's aux 2 target, R8),
+                // where the scaler keeps less history, so particles and other fast transparent draws leave no trail.
+                bool reactive = false;
+                if (@available(macOS 14.4, iOS 17.4, *)) {
+                    descriptor.reactiveMaskTextureEnabled = YES;
+                    descriptor.reactiveMaskTextureFormat = MTLPixelFormatR8Unorm;
+                    reactive = true;
+                }
                 scaler_ = [descriptor newTemporalScalerWithDevice:device()];
                 if (scaler_ != nil) {
                     direct_depth_ = direct_depth;
                     dynamic_ = dynamic;
+                    reactive_ = reactive;
                     break;
                 }
             }
@@ -148,6 +157,17 @@ public:
             }
             if (!direct_depth_ && !make_depth_copy()) {
                 return false;
+            }
+            // The mask is drawn and sampled (kUseTarget | kUseSample): a scaler that wants more of it reads none.
+            if (reactive_) {
+                if (@available(macOS 14.4, iOS 17.4, *)) {
+                    const MTLTextureUsage wanted = scaler_.reactiveTextureUsage;
+                    if ((wanted & ~(MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget)) != 0u) {
+                        std::fprintf(stderr, "[metalfx] the reactive mask wants usage 0x%lx: not read\n",
+                                     static_cast<unsigned long>(wanted));
+                        reactive_ = false;
+                    }
+                }
             }
         }
         // The narrowest content at the largest factor (each axis: a step takes the same share of both): wide enough
@@ -166,6 +186,7 @@ public:
     }
 
     unsigned smallest_render_width() const noexcept override { return smallest_width_; }
+    bool reads_reactive() const noexcept override { return reactive_; }
 
     bool evaluate(const TemporalUpscaleInputs& in) override {
         // The scene's part of the inputs: the whole render size, or with dynamic content any part of it.
@@ -208,11 +229,22 @@ public:
             scaler_.motionVectorScaleY = 1.0f;
             scaler_.depthReversed = YES;
             scaler_.reset = in.reset ? YES : NO;
+            const bool reactive = reactive_ && in.reactive != nullptr;
+            if (reactive) {
+                if (@available(macOS 14.4, iOS 17.4, *)) {
+                    scaler_.reactiveMaskTexture = metal(*in.reactive);
+                }
+            }
             [scaler_ encodeToCommandBuffer:commands];
             scaler_.colorTexture = nil;
             scaler_.depthTexture = nil;
             scaler_.motionTexture = nil;
             scaler_.outputTexture = nil;
+            if (reactive) {
+                if (@available(macOS 14.4, iOS 17.4, *)) {
+                    scaler_.reactiveMaskTexture = nil;
+                }
+            }
         }
         return true;
     }
@@ -260,6 +292,7 @@ private:
     id<MTLFXTemporalScaler> scaler_ = nil;
     bool direct_depth_ = true;
     bool dynamic_ = false;            // inputContentPropertiesEnabled: each frame's content may be a part of the inputs
+    bool reactive_ = false;           // reactiveMaskTextureEnabled: evaluate reads the reactive mask
     unsigned smallest_width_ = 0u;    // the narrowest content the scaler takes (dynamic resolution's floor)
     std::shared_ptr<Texture> depth_copy_;
     id<MTLRenderPipelineState> depth_pipeline_ = nil;

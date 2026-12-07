@@ -3134,6 +3134,13 @@ void* metal_layer(NativeWindow window) {
 void metal_link_layer(void* layer) noexcept {
     galaxy::sdl::metal_link_layer(layer);
 }
+float metal_edr_headroom() noexcept {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    return galaxy::ios::edr_headroom();
+#else
+    return 1.0f;
+#endif
+}
 bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns) noexcept {
     return galaxy::sdl::metal_link_drawable(drawable, shown_at, wait_ns);
 }

@@ -32,7 +32,41 @@ constexpr SamplerKey kDefaultSamplerKey{1u | (1u << 2u) | (1u << 4u) | (5u << 5u
 constexpr unsigned kUpscalerSgsr2 = 5u;
 constexpr unsigned kUpscalerMetalFx = 6u;
 
+// MTLSamplerDescriptor.lodBias: macOS 26 and iOS 26 (Apple's reference), declared from those SDKs on.
+#if defined(__MAC_26_0) || defined(__IPHONE_26_0)
+#define NEBULA_MTL_SAMPLER_LOD_BIAS 1
+#else
+#define NEBULA_MTL_SAMPLER_LOD_BIAS 0
+#endif
+
+// Whether the samplers take a level bias. Otherwise the settings' bias goes to the programs (program_mip_bias), and a
+// texture's own bias (the game's, a replacement's) is not applied.
+bool sampler_takes_lod_bias() noexcept {
+#if NEBULA_MTL_SAMPLER_LOD_BIAS
+    if (@available(macOS 26.0, iOS 26.0, *)) {
+        return true;
+    }
+#endif
+    return false;
+}
+
+float settings_lod_bias(const RenderConfig& cfg) noexcept {
+    return static_cast<float>(std::clamp(cfg.texture_lod_bias, 0u, 8u)) * 0.5f;
+}
+
+void note_lod_bias_form(bool sampler) {
+    static bool noted = false;
+    if (!noted) {
+        noted = true;
+        std::fprintf(stderr, "[samplers] lod bias: %s\n", sampler ? "sampler" : "program");
+    }
+}
+
 }  // namespace
+
+float RendererMtl::program_mip_bias() const {
+    return sampler_takes_lod_bias() ? 0.0f : settings_lod_bias(get_render_config());
+}
 
 // ---- textures and samplers of the draws ----
 
@@ -67,7 +101,9 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
         default: return MTLSamplerAddressModeRepeat;
         }
     };
-    const float cfg_bias = static_cast<float>(std::clamp(cfg.texture_lod_bias, 0u, 8u)) * 0.5f;
+    const bool sampler_bias = sampler_takes_lod_bias();
+    note_lod_bias_form(sampler_bias);
+    const float cfg_bias = settings_lod_bias(cfg);
     const unsigned anisotropy = std::clamp(cfg.anisotropic_filtering, 1u, 16u);
     const bool mag_linear = (key.filter & 16u) != 0u;
     const std::uint32_t minf = (key.filter >> 5u) & 7u;
@@ -94,11 +130,23 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
             descriptor.lodMinClamp = key.min_lod;
             descriptor.lodMaxClamp = key.max_lod > key.min_lod ? key.max_lod : key.min_lod;
         }
-        // The level bias: Metal's sampler takes one (its descriptor's lodBias), named in the SDK from macOS 15 and
-        // iOS 18 and present before them.
-        const float bias = std::clamp(key.lod_bias + (authored ? 0.0f : cfg_bias), -16.0f, 16.0f);
-        if (bias != 0.0f && [descriptor respondsToSelector:NSSelectorFromString(@"setLodBias:")]) {
-            [descriptor setValue:@(bias) forKey:@"lodBias"];
+        // The level bias, in the sampler where Metal takes one (lodBias, S4.6 within [-16, 15.999]); before macOS 26 and
+        // iOS 26 the programs add the settings' part (program_mip_bias, the scene-kind maps' frame bias).
+#if NEBULA_MTL_SAMPLER_LOD_BIAS
+        if (sampler_bias) {
+            if (@available(macOS 26.0, iOS 26.0, *)) {
+                const float bias = std::clamp(key.lod_bias + (authored ? 0.0f : cfg_bias), -16.0f, 15.984375f);
+                descriptor.lodBias = bias;
+            }
+        }
+#endif
+        if (!sampler_bias && key.lod_bias != 0.0f) {
+            static bool noted = false;
+            if (!noted) {
+                noted = true;
+                std::fprintf(stderr, "[samplers] a texture's own lod bias (%.2f) needs macOS 26 or iOS 26\n",
+                             static_cast<double>(key.lod_bias));
+            }
         }
         descriptor.supportArgumentBuffers = bindless_ ? YES : NO;
         id<MTLSamplerState> const made = [metal_device() newSamplerStateWithDescriptor:descriptor];
@@ -551,8 +599,13 @@ bool RendererMtl::temporal_mode() const {
            (upscaler == kUpscalerMetalFx && mtl::Context::get().caps().metalfx_temporal);
 }
 
+// SGSR 2 reads no reactive mask, nor MetalFX before macOS 14.4 and iOS 17.4 (reads_reactive): the scene writes none.
 bool RendererMtl::motion_pass_only() const {
-    return get_render_config().upscaler == kUpscalerSgsr2;
+    const unsigned upscaler = get_render_config().upscaler;
+    if (upscaler == kUpscalerSgsr2) {
+        return true;
+    }
+    return upscaler == kUpscalerMetalFx && temporal_ && temporal_kind_ == kUpscalerMetalFx && !temporal_->reads_reactive();
 }
 
 void RendererMtl::prepare_temporal_upscaler() {
@@ -595,7 +648,8 @@ void RendererMtl::prepare_temporal_upscaler() {
         ? mtl::create_sgsr2_upscaler(rw, rh, ow, oh, draw_layout_.scene_color)
         : mtl::create_metalfx_upscaler(rw, rh, ow, oh, draw_layout_.scene_color, draw_layout_.scene_color);
     if (temporal_) {
-        std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh << "\n";
+        std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh
+                  << " reactive=" << (temporal_->reads_reactive() ? 1 : 0) << "\n";
     }
 }
 

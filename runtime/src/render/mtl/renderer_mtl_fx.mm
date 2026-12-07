@@ -56,9 +56,19 @@ void RendererMtl::record_scene_ao() {
     resolve_scene_depth();
     const FrameMap part = scene_part();
     const unsigned lowest = *live_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
+    // Timed, each stage in a command buffer of its own (gpu_pass), as Vulkan marks them with timestamps.
+    using Stage = mtl::AmbientOcclusion::Stage;
+    const mtl::AmbientOcclusion::StageMarker mark = profile_frame_
+        ? mtl::AmbientOcclusion::StageMarker{[this](Stage stage) -> mtl::Object {
+              static constexpr GpuPass passes[] = {GpuPass::AoDistance, GpuPass::AoOcclusion, GpuPass::AoDenoise,
+                                                   GpuPass::AoUpsample};
+              gpu_pass(passes[static_cast<unsigned>(stage)]);
+              return commands_;
+          }}
+        : mtl::AmbientOcclusion::StageMarker{};
     const bool made = ao_.prepare(commands_, *live_->depth, part.width, part.height, lowest, scene_ao_view_,
                                   get_render_config().ambient_occlusion_ssao, scene_ao_objects_,
-                                  constant_ring_);  // read in this frame alone; chunks take any count
+                                  constant_ring_, mark);  // read in this frame alone; chunks take any count
     gpu_pass(GpuPass::AoApply);
     begin_scene_pass();
     if (made) {

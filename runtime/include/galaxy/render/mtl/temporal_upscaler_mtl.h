@@ -50,6 +50,8 @@ public:
     // The narrowest scene (render pixels) an evaluate takes within the render size it was made for, for dynamic
     // resolution's steps; 0: any.
     [[nodiscard]] virtual unsigned smallest_render_width() const noexcept { return 0u; }
+    // Whether evaluate reads TemporalUpscaleInputs::reactive; when false the scene writes no reactive mask.
+    [[nodiscard]] virtual bool reads_reactive() const noexcept { return false; }
 };
 
 // Snapdragon Game Super Resolution 2 (sgsr2_mtl.mm). Null when a pipeline or texture cannot be made.

@@ -125,6 +125,9 @@ struct ScreenFacts {
 };
 std::mutex g_screens_mutex;
 std::vector<ScreenFacts> g_screens;  // guarded by g_screens_mutex
+// The window's screen's potential EDR headroom (host_window.h metal_edr_headroom), read with the screens and at each
+// move of the window to another screen.
+std::atomic<float> g_edr_headroom{1.0f};
 
 // Keys the settings menu takes from other threads and from the pads, in order, on the main thread.
 std::mutex g_menu_keys_mutex;
@@ -746,8 +749,21 @@ std::string screen_id(NSScreen* screen) {
     return screen.localizedName.UTF8String ?: "display";
 }
 
+// The EDR headroom of the window's screen (the main screen before there is a window). Main thread.
+void read_edr_headroom() {
+    @autoreleasepool {
+        NSScreen* const screen = g_window != nil && g_window.screen != nil ? g_window.screen : NSScreen.mainScreen;
+        const float headroom = screen != nil ? static_cast<float>(screen.maximumPotentialExtendedDynamicRangeColorComponentValue) : 1.0f;
+        const float was = g_edr_headroom.exchange(std::max(headroom, 1.0f), std::memory_order_acq_rel);
+        if (was != std::max(headroom, 1.0f)) {
+            std::fprintf(stderr, "[display] EDR headroom %.2f\n", static_cast<double>(std::max(headroom, 1.0f)));
+        }
+    }
+}
+
 // The screens read again (P-108). Main thread.
 void read_screens() {
+    read_edr_headroom();
     std::vector<ScreenFacts> screens;
     @autoreleasepool {
         for (NSScreen* screen in NSScreen.screens) {
@@ -928,6 +944,7 @@ void files_opened(NSArray<NSURL*>* urls) {
 - (void)sizeChanged {
     using namespace galaxy::sdl;
     update_window_size();
+    read_edr_headroom();  // the window may be on another screen
     const InputState state = input_state();
     galaxy::render::host_window::pending_resize_extent.store(
         (static_cast<std::uint64_t>(state.window_width) << 32u) | static_cast<std::uint32_t>(state.window_height),
@@ -1870,6 +1887,10 @@ void quit_game() noexcept {
 
 void* metal_layer(NativeWindow) {
     return galaxy::sdl::g_layer.load(std::memory_order_acquire);
+}
+
+float metal_edr_headroom() noexcept {
+    return galaxy::sdl::g_edr_headroom.load(std::memory_order_acquire);
 }
 
 void metal_link_layer(void* layer) noexcept {

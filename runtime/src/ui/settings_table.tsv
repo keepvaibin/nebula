@@ -29,7 +29,7 @@ hud_output_resolution	config	hud_output_resolution	bool	0|1	0	Display	-	y	y	-	HU
 hud_internal_resolution	config	hud_internal_resolution	bool	0|1	0	Display	-	y	-	-	HUD at internal resolution
 gpu	config	gpu	text	-	-	System	-	y	-	more than one GPU; applies at the next start	Graphics card
 renderer	config	renderer	enum	auto|d3d12|d3d11|vulkan	0	System	-	y	-	Windows and Linux: the renderers the GPU runs; applies at the next start	Renderer
-upscaler	config	upscaler	enum	bilinear|fsr|fsr3|dlss|xess|sgsr2|metalfx	0	Graphics	-	y	y	D3D12 0-4 (DLSS on NVIDIA RTX), Vulkan 0-5, Metal 0,1,6	Upscaling
+upscaler	config	upscaler	enum	bilinear|fsr|fsr3|dlss|xess|sgsr2|metalfx	0	Graphics	-	y	y	D3D12 0-4 (DLSS on NVIDIA RTX), Vulkan 0-5, Metal 0,1,5,6	Upscaling
 internal_height	config	internal_height	set	0|144|240|360|480|720|1080|1440|2160	0	Graphics	-	y	y	upscaling off	Internal resolution
 dynamic_resolution	config	dynamic_resolution	bool	0|1	0	Graphics	-	y	-	the renderer offers it (dynamic_resolution_offered), upscaling off	Dynamic resolution
 temporal_quality	config	temporal_quality	enum	native|quality|balanced|performance|ultra_performance|ultra_quality	1	Graphics	-	y	y	a temporal upscaler; DLSS has no ultra_quality	Upscaler quality
@@ -51,7 +51,7 @@ texture_packs	config	texture_packs	bool	0|1	1	Graphics	-	y	y	one choice with tex
 texture_pack_preload	config	texture_pack_preload	bool	0|1	0	Graphics	-	y	y	one choice with texture_packs	Texture packs
 texture_dump	config	texture_dump	bool	0|1	0	Graphics	-	y	y	-	Dump textures
 texture_pack_budget_mb	config	texture_pack_budget_mb	int	64..65536	2048	-	-	-	-	-	-
-texture_lod_bias	config	texture_lod_bias	int	0..8	0	-	-	-	-	read by the Metal renderer only	-
+texture_lod_bias	config	texture_lod_bias	int	0..8	0	-	-	-	-	read by every renderer (Metal before macOS 26 and iOS 26: by the programs, the settings part only)	-
 wide_scene	config	wide_scene	bool	0|1	1	-	-	-	-	-	-
 post_process	config	post_process	bool	0|1	1	-	-	s	-	-	-
 input_mode	runtime	input_mode	enum	auto|keyboard_mouse|controller|real_wiimote|phone|wiimote_motion	auto	Controls	-	y	y	real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android	Input
