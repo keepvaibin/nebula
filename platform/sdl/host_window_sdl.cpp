@@ -3004,16 +3004,7 @@ void* metal_layer(NativeWindow window) {
     return view != nullptr ? SDL_Metal_GetLayer(view) : nullptr;
 }
 void metal_link_layer(void* layer) noexcept {
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-    // Not on an iPhone or iPad yet: the renderer sets the layer's drawable count again at each new window size
-    // (renderer_mtl.mm configure_layer), and a layer the Metal display link holds raises an exception for that
-    // ("-setMaximumDrawableCount should not be called when using CAMetalDisplayLink"). On iOS the window's size changes
-    // as the device turns, so the first turn ended the game. The layer's own drawables, timed by the older display
-    // link, until the renderer leaves a linked layer's count alone.
-    (void)layer;
-#else
     galaxy::sdl::metal_link_layer(layer);
-#endif
 }
 bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns) noexcept {
     return galaxy::sdl::metal_link_drawable(drawable, shown_at, wait_ns);
