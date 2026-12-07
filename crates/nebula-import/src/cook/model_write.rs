@@ -1142,8 +1142,26 @@ pub(super) fn debake_gains(
     debake_gains_in(ir, stem, meshes, shared, false)
 }
 
+/// Whether a shape deforms: a corner of it is drawn through a weighted draw matrix (an envelope of joints, DRW1 flag 1),
+/// as a character's skin is. A mesh that bends and turns with its joints holds no light baked from a fixed sun: its
+/// vertex colours are the artist's own (Mario's skin, its cheeks and the shade under his nose painted in), and de-baked
+/// as light they were lifted toward white (his face chalk white under every light, 12-06).
+fn shape_deforms(ir: &ModelIr, shape: &ShapeIr) -> bool {
+    shape.groups.iter().any(|g| {
+        g.use_table.iter().any(|&m| m != 0xFFFF && ir.draw_matrices.get(m as usize).is_some_and(|d| d.0 == 1))
+    })
+}
+
+/// Whether a model is jointed as a character is: a shape of it deforms (shape_deforms). Its rigid parts move and turn
+/// with its joints as its skin does (Mario's head on its one joint, his face's peach the vertex colour its lit channel
+/// takes as material and ambient), so none of them holds light baked from a fixed sun either.
+fn model_deforms(ir: &ModelIr) -> bool {
+    ir.shapes.iter().any(|shape| shape_deforms(ir, shape))
+}
+
 /// debake_gains; `written`: these are the gains a model's file gets, which a de-baking audit running
-/// (debake_audit.rs) reports (the references a far twin takes are not written).
+/// (debake_audit.rs) reports (the references a far twin takes are not written). A shape that deforms
+/// (shape_deforms) keeps its colours as painted.
 fn debake_gains_in(
     ir: &ModelIr,
     stem: &str,
@@ -1155,6 +1173,7 @@ fn debake_gains_in(
     let strength = |material: u32| {
         ir.materials.get(material as usize).map_or(super::debake::Strength::Auto, |m| super::pack_tables::debake_strength(stem, &m.name))
     };
+    let jointed = model_deforms(ir);
     // The map's colours at the vertices of each mesh its material lights by its map (nothing where the override keeps
     // the colours as painted: no map is read for it).
     let maps: Vec<Vec<[f64; 3]>> = ir
@@ -1163,7 +1182,9 @@ fn debake_gains_in(
         .zip(meshes)
         .map(|(shape, s)| {
             let material = ir.materials.get(shape.material as usize);
-            let by_map = material.is_some_and(super::debake_map::debakes_map) && strength(shape.material) != super::debake::Strength::Fixed(0.0);
+            let by_map = material.is_some_and(super::debake_map::debakes_map)
+                && strength(shape.material) != super::debake::Strength::Fixed(0.0)
+                && !jointed;
             if by_map { super::debake_map::map_colours(ir, shape.material as usize, s).unwrap_or_default() } else { Vec::new() }
         })
         .collect();
@@ -1173,7 +1194,10 @@ fn debake_gains_in(
         .zip(meshes)
         .zip(&maps)
         .map(|((shape, s), map)| {
-            let taken = !map.is_empty() || (s.attributes & MESH_COLOR0 != 0 && ir.materials.get(shape.material as usize).is_some_and(super::debake::debakes));
+            let taken = !map.is_empty()
+                || (s.attributes & MESH_COLOR0 != 0
+                    && ir.materials.get(shape.material as usize).is_some_and(super::debake::debakes)
+                    && !jointed);
             super::debake::Mesh {
                 positions: if taken { &s.positions } else { &none },
                 normals: if s.attributes & MESH_NORMAL != 0 { &s.normals } else { &none },
@@ -1375,6 +1399,36 @@ mod tests {
         let mut plain = ir;
         plain.materials[0].channels[0].material_source = 0;
         assert!(rt_gains(&plain, "testmodel", &meshes).is_none(), "no painted material, no RTGN");
+    }
+
+    /// A deforming mesh (drawn through a weighted draw matrix: a character's skin) keeps its painted colours: no lift;
+    /// the same mesh drawn through a joint's own matrix is de-baked as before.
+    #[test]
+    fn a_deforming_mesh_keeps_its_painted_colours() {
+        let (mut ir, meshes) = lod_model(&["Face_v"], 12, 16);
+        ir.draw_matrices = vec![(0, 0), (1, 0)];
+        let group = |m: u32| GroupIr { attributes: 0, coordinates: Vec::new(), corners: Vec::new(), indices: Vec::new(), use_table: vec![0xFFFF, m], places: 0 };
+        ir.shapes[0].groups = vec![group(0)];
+        let rigid = debake_gains(&ir, "testmodel", &meshes, &HashMap::new()).0;
+        assert!(rigid[0].last().is_some_and(|g| g[1] > 1.3), "a rigid painted mesh is lifted underneath");
+        ir.shapes[0].groups = vec![group(0), group(1)];
+        let skin = debake_gains(&ir, "testmodel", &meshes, &HashMap::new()).0;
+        assert!(skin[0].iter().all(|g| g.iter().all(|&x| (x - 1.0).abs() < 1e-9)), "a deforming mesh takes no gain: {:?}", skin[0].last());
+    }
+
+    /// A rigid part of a jointed model (a head on its one joint beside a skinned body) keeps its painted colours too.
+    #[test]
+    fn a_rigid_part_of_a_jointed_model_keeps_its_painted_colours() {
+        let (mut ir, meshes) = lod_model(&["Face_v", "Body_v"], 12, 16);
+        ir.draw_matrices = vec![(0, 0), (1, 0)];
+        let group = |m: u32| GroupIr { attributes: 0, coordinates: Vec::new(), corners: Vec::new(), indices: Vec::new(), use_table: vec![0xFFFF, m], places: 0 };
+        ir.shapes[0].groups = vec![group(0)];
+        ir.shapes[1].groups = vec![group(0)];
+        let rigid = debake_gains(&ir, "testmodel", &meshes, &HashMap::new()).0;
+        assert!(rigid[0].last().is_some_and(|g| g[1] > 1.3), "a rigid model's painted part is lifted underneath");
+        ir.shapes[1].groups = vec![group(1)];
+        let jointed = debake_gains(&ir, "testmodel", &meshes, &HashMap::new()).0;
+        assert!(jointed[0].iter().all(|g| g.iter().all(|&x| (x - 1.0).abs() < 1e-9)), "the rigid head takes no gain: {:?}", jointed[0].last());
     }
 
     /// The gain the bottom of the sphere of `lod_model(&[name], 12, 16)` is written with for the model `stem` (1: it has none,
@@ -1590,7 +1644,7 @@ mod tests {
         ir.materials[0].channels[0].enable = 1;
         ir.materials[0].channels[0].light_mask = 1;
         assert_ne!(rtmt(&ir, "testmodel", &meshes, 0).unwrap()[0], 7);
-        assert_eq!(flag(&ir, 0), 0, "only a painted class is painted lit");
+        assert_eq!(flag(&ir, 0) & HIT2_PAINTED_LIT, 0, "only a painted class is painted lit");
     }
 
     #[test]

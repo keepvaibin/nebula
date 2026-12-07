@@ -850,6 +850,54 @@ pub fn shown_with_maps(m: &MaterialIr, mean: &dyn Fn(u8) -> Option<[f32; 4]>) ->
     Some([out[0], out[1], out[2]].map(|v| v.clamp(0.0, 1.0)))
 }
 
+/// Colour channel n as the rasteriser hands it over (raster_colour) with its alpha channel lit too: the alpha's own
+/// material and ambient alpha, the light added where its channel sums lights.
+fn raster_lit(m: &MaterialIr, code: u8, light: f32) -> [f32; 4] {
+    let mut out = raster_colour(m, code, light);
+    let channels = 2 * (m.channel_count as usize).min(2);
+    let n = match code {
+        0 | 4 => 0usize,
+        1 | 5 => 1usize,
+        _ => return out,
+    };
+    if n * 2 + 1 < channels {
+        let alpha = &m.channels[n * 2 + 1];
+        let base = if alpha.material_source != 0 { 1.0 } else { f32::from(m.material_color[n & 1][3]) / 255.0 };
+        let ambient = f32::from(m.ambient_color[n & 1][3]) / 255.0;
+        out[3] = if alpha.enable == 0 {
+            base
+        } else if alpha.light_mask != 0 {
+            base * (ambient + light).min(1.0)
+        } else {
+            base * ambient
+        };
+    }
+    out
+}
+
+/// A lit material whose colour does not rise with light: its program run under no light and under full light (both
+/// channels lit as the raster lights them, maps mid grey, painted reflections none) shows no brighter a colour under
+/// full light. Its lights reach its alpha alone and never darken its colour (Ghostly's tower and the Galaxy Reactor's
+/// stone: the light only adds a glow through the alpha on the faces turned from it), or its ambient is already white;
+/// the raster shows its colour whole on every side. The many planets whose colour the lit alpha darkens rise.
+pub fn colour_unlit(m: &MaterialIr) -> bool {
+    let channels = 2 * (m.channel_count as usize).min(2);
+    if !(0..channels).any(|k| m.channels[k].enable != 0 && m.channels[k].light_mask != 0) {
+        return false;
+    }
+    let environment = environment_maps(m);
+    let map = |n: u8| -> [f32; 4] { if environment.contains(&n) { [0.0, 0.0, 0.0, 1.0] } else { [0.5, 0.5, 0.5, 1.0] } };
+    let shown = |light: f32| {
+        let c = evaluate(m, &map, &|code| raster_lit(m, code, light));
+        luminance([c[0], c[1], c[2]].map(|v| v.clamp(0.0, 1.0)))
+    };
+    shown(1.0) - shown(0.0) <= COLOUR_RISE_LEAST
+}
+
+/// The least rise in the colour's luminance from no light to full light that makes a lit material's colour lit: an
+/// 8-bit step and a half.
+const COLOUR_RISE_LEAST: f32 = 0.006;
+
 pub fn signals(m: &MaterialIr) -> Signals {
     let channels = 2 * (m.channel_count as usize).min(2);
     let lit_channel = |k: usize| m.channels[k].enable != 0 && m.channels[k].light_mask != 0;
@@ -2086,6 +2134,31 @@ mod tests {
         m.blend_type = 0;
         m.channels[0].material_source = 0;
         assert!(!super::super::debake::debakes(&m), "lit, its colour a register (the vertex colour unread)");
+    }
+
+    #[test]
+    fn a_colour_the_light_does_not_brighten_is_unlit() {
+        // The vertex colour unlit and the light in the alpha alone (the game's planets' vertex program).
+        let mut m = painted();
+        m.channel_count = 1;
+        m.channels[0].material_source = 1;
+        (m.channels[1].enable, m.channels[1].light_mask) = (1, 1);
+        m.ambient_color[0] = [0, 0, 0, 100];
+        // The colour as drawn, the lit alpha unread by it (Ghostly's tower, its glow aside): unlit.
+        assert!(colour_unlit(&m), "the colour stays whole on every side");
+        // The colour darkened by the lit alpha (most planets: rasc x rasa): lit.
+        m.stages[0].color_in = [15, 10, 11, 15];
+        assert!(!colour_unlit(&m), "the lit alpha darkens the colour");
+        // Its ambient already white: no face darker than another, unlit.
+        m.ambient_color[0] = [0, 0, 0, 255];
+        assert!(colour_unlit(&m), "a white ambient leaves nothing to rise");
+        // A colour channel lit as usual: lit.
+        let mut lit = painted();
+        (lit.channels[0].enable, lit.channels[0].light_mask) = (1, 1);
+        lit.ambient_color[0] = [60, 60, 60, 255];
+        assert!(!colour_unlit(&lit), "a lit colour channel rises");
+        // Not lit at all: the painted class's, not this flag's.
+        assert!(!colour_unlit(&painted()));
     }
 
     #[test]

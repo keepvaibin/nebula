@@ -59,6 +59,11 @@ pub const HIT2_LENS: u8 = 1 << 2;
 /// Bit 3 of flags 2: a stand-in the tracer replaces (rt_materials.tsv `traced` hidden or lens, a `ray`'s traced
 /// "hidden"; Reading::traced_hidden): a blended draw of it is neither in the tracer's scene nor drawn while it traces.
 pub const HIT2_HIDDEN: u8 = 1 << 3;
+/// Bit 4 of flags 2: a lit material whose colour does not rise with light (hit_record::colour_unlit): its lights reach
+/// its alpha alone and its program never darkens its colour by that alpha, so the raster shows its colour whole on
+/// every side (Ghostly's tower, the Galaxy Reactor's stone: the light adds a glow through the alpha on the faces turned
+/// from it). The runtime gives its draw an ambient of white (rt_glue.cpp), not the stage's.
+pub const HIT2_COLOUR_UNLIT: u8 = 1 << 4;
 
 /// Where the record keeps a water surface's wave scale (data/rt_water.tsv `wave_scale`): byte 102, the record's second
 /// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a flat surface. Every
@@ -459,13 +464,14 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
     map_means(ir, m).get(usize::from(slot)).copied().flatten()
 }
 
-/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN).
+/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT).
 pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
     let painted_lit = r.class == Class::Painted && (super::debake::debakes(m) || super::debake_map::debakes_map(m));
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
         | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
         | (if r.traced_lens { HIT2_LENS } else { 0 })
         | (if r.traced_hidden { HIT2_HIDDEN } else { 0 })
+        | (if hit_record::colour_unlit(m) { HIT2_COLOUR_UNLIT } else { 0 })
 }
 
 /// One material's record (RTMT_BYTES): nebula_model.h's old NebulaModelHit, field for field.
