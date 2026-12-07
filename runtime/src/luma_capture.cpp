@@ -9,7 +9,8 @@
 // capture source, its video processor converting to RGB32); Android, AAudio (the default input) and the NDK's
 // Camera2 (the first camera through an image reader, YUV 4:2:0 converted to RGBA); Linux, SDL3's recording (the
 // default recording device) and camera (the first camera, V4L2 or PipeWire, converted by SDL to RGBA). Other
-// platforms answer LUMA_E_ABSENT until their backends land (Core Audio and AVFoundation on Apple).
+// platforms answer LUMA_E_ABSENT; Apple (macOS and iOS) runs AVFoundation's engine input and capture session
+// (luma_capture_apple.mm), the system asking the player on the first open and a refusal ending the item as ABSENT.
 #include "galaxy/luma_capture_service.h"
 #include "galaxy/luma_mod_memory.h"
 
@@ -71,6 +72,8 @@
 
 #include "galaxy/capture_handover.h"
 #include "galaxy/capture_removals.h"
+#elif defined(NEBULA_CAPTURE_APPLE)
+#include "luma_capture_apple.h"
 #endif
 
 namespace galaxy::luma_capture {
@@ -1070,6 +1073,64 @@ void camera_thread(std::shared_ptr<Item> item) {
     }
     if (holds) {
         g_camera_handover.let_go(item.get());  // after the device is closed (or its open failed): the next open may have it
+    }
+}
+
+constexpr bool kHasDevices = true;
+#elif defined(NEBULA_CAPTURE_APPLE)
+
+// Apple: AVFoundation (luma_capture_apple.mm) runs the device on this thread and calls back with what it heard or saw.
+struct AppleRun {
+    Item* item;
+    Converter converter;
+    std::vector<std::uint8_t> picture;
+};
+
+bool apple_stopped(void* user) {
+    return static_cast<AppleRun*>(user)->item->stop.load(std::memory_order_acquire);
+}
+
+void microphone_thread(std::shared_ptr<Item> item) {
+    AppleRun run{item.get(), {}, {}};
+    const std::int32_t status = apple::run_microphone(
+        item->rate, item->channels, apple_stopped,
+        [](void* user, const float* samples, std::size_t frames) {
+            auto* run = static_cast<AppleRun*>(user);
+            // Already at the mod's rate and channels: the converter only cuts blocks.
+            run->converter.push(*run->item, samples, frames, run->item->channels, run->item->rate);
+        },
+        &run);
+    if (status != LUMA_OK) {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        end_locked(item.get(), status);
+    }
+}
+
+void camera_thread(std::shared_ptr<Item> item) {
+    AppleRun run{item.get(), {}, {}};
+    const std::int32_t status = apple::run_camera(
+        item->width, item->height, item->fps, apple_stopped,
+        [](void* user, const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height) {
+            auto* run = static_cast<AppleRun*>(user);
+            Item& item = *run->item;
+            run->picture.assign(rgba, rgba + static_cast<std::size_t>(width) * height * 4u);
+            const auto stamp = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+            const std::lock_guard<std::mutex> lock(g_lock);
+            if (!item.closed) {
+                item.skipped |= item.fresh;
+                item.ready.swap(run->picture);
+                item.fresh = true;
+                item.ready_width = width;
+                item.ready_height = height;
+                item.ready_time = stamp;
+                post_locked(&item);
+            }
+        },
+        &run);
+    if (status != LUMA_OK) {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        end_locked(item.get(), status);
     }
 }
 

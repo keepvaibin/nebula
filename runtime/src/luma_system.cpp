@@ -793,7 +793,7 @@ std::int32_t clipboard_get_image(const LumaMod* mod, LumaEventFn fn, void* user,
     } else if (const Platform* platform = g_platform.load(std::memory_order_acquire)) {
         platform->read_image([request](std::int32_t answered, Image image) {
             if (answered == LUMA_OK && image.rgba.empty()) {
-                answered = decode(image);  // Apple's and SDL's encoded pictures (Windows decodes its own, M-090)
+                answered = decode(image);  // SDL's encoded pictures (Windows and Apple decode their own, M-090)
             }
             if (answered == LUMA_OK) {
                 const std::uint64_t bytes = std::uint64_t{image.width} * image.height * 4u;

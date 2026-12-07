@@ -4,6 +4,7 @@
 // the game window's delegate (host_window_apple.mm). Compiled with ARC.
 
 #include "galaxy/luma_system_platform.h"
+#include "pasteboard_image_apple.h"
 
 #include <TargetConditionals.h>
 
@@ -26,7 +27,7 @@ namespace galaxy::luma_system {
 namespace {
 
 constexpr std::uint64_t kTextMost = 16ull << 20u;     // services-system 1 item 5
-constexpr std::uint64_t kEncodedMost = 80ull << 20u;  // a picture's file within 64 MiB of pixels, with its headers
+[[maybe_unused]] constexpr std::uint64_t kEncodedMost = 80ull << 20u;  // a picture's file within 64 MiB of pixels, with its headers
 
 // ---- Facts (section 3), read once ------------------------------------------------------------------------------
 
@@ -98,12 +99,6 @@ void answer_image(std::function<void(std::int32_t, Image)> done, std::int32_t st
     });
 }
 
-std::shared_ptr<Image> encoded_of(NSData* data) {
-    auto image = std::make_shared<Image>();
-    const auto* bytes = static_cast<const std::uint8_t*>(data.bytes);
-    image->encoded.assign(bytes, bytes + data.length);
-    return image;
-}
 
 // ---- The pasteboard and links ----------------------------------------------------------------------------------
 
@@ -182,36 +177,25 @@ void read_image(std::function<void(std::int32_t, Image)> done) {
                 } else if (png.length > kEncodedMost) {
                     done(LUMA_E_TOO_LARGE, {});
                 } else {
-                    done(LUMA_OK, std::move(*encoded_of(png)));
+                    Image image;
+                    const std::int32_t status = pasteboard_image::decode(png.bytes, png.length, image);
+                    done(status, status == LUMA_OK ? std::move(image) : Image{});
                 }
             }
           });
 #else
-          NSPasteboard* const pasteboard = NSPasteboard.generalPasteboard;
-          NSData* const png = [pasteboard dataForType:NSPasteboardTypePNG];
-          NSData* const tiff = png == nil ? [pasteboard dataForType:NSPasteboardTypeTIFF] : nil;
-          if (png == nil && tiff == nil) {
+          // What is on it is taken here (NSPasteboard's thread); ImageIO decodes it on the utility queue, so no
+          // picture of another program goes through the game's own codec (M-090).
+          const auto grabbed = std::make_shared<pasteboard_image::Grabbed>(pasteboard_image::grab_general());
+          if (!*grabbed) {
               answer_image(done, LUMA_E_NOT_FOUND, nullptr);
               return;
           }
-          if ((png != nil ? png.length : tiff.length) > kEncodedMost) {
-              answer_image(done, LUMA_E_TOO_LARGE, nullptr);
-              return;
-          }
-          if (png != nil) {
-              answer_image(done, LUMA_OK, encoded_of(png));
-              return;
-          }
-          // A TIFF becomes a PNG on the utility queue, then the service decodes it there.
           dispatch_async(work_queue(), ^{
             @autoreleasepool {
-                NSBitmapImageRep* const rep = [NSBitmapImageRep imageRepWithData:tiff];
-                NSData* const converted = rep != nil ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
-                if (converted == nil) {
-                    done(LUMA_E_FORMAT, {});
-                } else {
-                    done(LUMA_OK, std::move(*encoded_of(converted)));
-                }
+                Image image;
+                const std::int32_t status = (*grabbed)(image);
+                done(status, status == LUMA_OK ? std::move(image) : Image{});
             }
           });
 #endif

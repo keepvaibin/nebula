@@ -119,6 +119,13 @@ if(NEBULA_AV1 AND TARGET nebula_dav1d)
     target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_AV1=1)
 endif()
 set_source_files_properties(${nebula_apple_mtl_backend} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+# LumaCore's microphone and camera (runtime/src/luma_capture.cpp): AVFoundation's engine input and capture session.
+# Only this renderer's library has them: luma_capture.cpp answers ABSENT where NEBULA_CAPTURE_APPLE is not defined.
+set(nebula_apple_capture "${nebula_root}/runtime/src/luma_capture_apple.mm")
+target_sources(galaxy_render_mtl PRIVATE "${nebula_apple_capture}")
+set_source_files_properties("${nebula_apple_capture}" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_CAPTURE_APPLE=1)
+target_link_libraries(galaxy_render_mtl PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
 # The programs' file in this library is Metal's (core/program_table.cpp includes it): the texts, or with Apple's
 # compiler on the build machine the names of the functions in the app's Metal libraries (CMakeLists.txt).
 set_source_files_properties("${nebula_root}/runtime/src/render/core/program_table.cpp" PROPERTIES
@@ -160,6 +167,7 @@ add_executable(nebula_native
     "${nebula_root}/platform/sdl/native_game_host_sdl.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/host_window_apple.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/luma_system_apple.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pasteboard_image_apple.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/audio_device_apple.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/display_clock_apple.mm"
     "${nebula_root}/runtime/src/frame_phase.cpp"
@@ -170,7 +178,7 @@ target_include_directories(nebula_native PRIVATE "${nebula_root}/native/include"
     "${nebula_root}/platform/sdl" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(nebula_native PRIVATE NEBULA_HOST_RENDERER=1 NEBULA_HOST_SDL=1 NEBULA_HOST_APPLE=1
     NEBULA_HOST_NATIVE_APPLE=1)
-set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/host_window_apple.mm" "${CMAKE_CURRENT_SOURCE_DIR}/luma_system_apple.mm" "${CMAKE_CURRENT_SOURCE_DIR}/audio_device_apple.mm"
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/host_window_apple.mm" "${CMAKE_CURRENT_SOURCE_DIR}/luma_system_apple.mm" "${CMAKE_CURRENT_SOURCE_DIR}/pasteboard_image_apple.mm" "${CMAKE_CURRENT_SOURCE_DIR}/audio_device_apple.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/setup_apple.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 
 # The importer (crates/nebula-import), linked into each program for the first start's setup, the mods' cooker and
@@ -206,7 +214,7 @@ foreach(program IN ITEMS main nebula_metal nebula_native)
 endforeach()
 target_link_libraries(nebula_native PRIVATE galaxy_render_mtl
     "-framework AppKit" "-framework GameController" "-framework CoreHaptics" "-framework AudioToolbox"
-    "-framework CoreAudio" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync")
+    "-framework CoreAudio" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync" "-framework ImageIO")
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # The update check and install of the home screen (runtime/include/galaxy/update.h); iOS updates through its store.
     set(nebula_apple_update_objc "${nebula_root}/runtime/src/update/update_transport_apple.mm"
