@@ -1565,6 +1565,14 @@ void test_refresh_proof() {
         question.ask(mode);
         check(still && stopped && question.probing(true, true), "an unreported window stops probing after its presents");
     }
+    // A renderer that cannot hear a present shown (Vulkan with neither present wait nor present timing: NVIDIA's Linux
+    // driver) never holds presents for the proof: they would never be counted (P-363).
+    {
+        RefreshQuestion question;
+        question.ask(std::llround(kFrequency / 60.0));
+        check(question.probing(true, true, true) && !question.probing(true, true, false),
+              "no present wait and no present timing: no probe");
+    }
     // Point 7: what Vulkan's present timing says outright, and the system's word over the presents'.
     check(vulkan_refresh_kind(std::numeric_limits<std::uint64_t>::max(), 4166667u) == RefreshKind::kVariable,
           "refreshInterval UINT64_MAX: variable");

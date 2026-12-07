@@ -206,7 +206,8 @@ public:
     // Point 2's cap for the mode (hertz).
     [[nodiscard]] double cap_hz(double mode_hz) const;
     // The rate presents are held at for the presents' proof now (0: none), published for the schedule (g_refresh_probe_hz).
-    double probe(bool can_vary, bool vsync);
+    // `hears`: the renderer hears when a present was shown (RefreshQuestion::probing).
+    double probe(bool can_vary, bool vsync, bool hears = true);
     // The present's id, call and the period it was held to; when one was shown.
     void presented(std::uint64_t id, std::int64_t call, std::int64_t held) noexcept { question_.presented(id, call, held); }
     void shown(std::uint64_t id, std::int64_t at) noexcept { question_.shown(id, at); }

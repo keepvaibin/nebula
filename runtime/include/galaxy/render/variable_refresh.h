@@ -160,11 +160,15 @@ public:
     [[nodiscard]] RefreshKind system() const noexcept { return system_; }
     [[nodiscard]] RefreshKind proved() const noexcept { return proof_.answer(); }
     [[nodiscard]] bool varies(bool can_vary) const noexcept { return refresh_varies(can_vary, system_, proof_.answer()); }
-    // Presents are held at the probe rate: the presents decide (a present can be shown at once, the system says nothing,
-    // no answer held) and each present waits for a refresh (VSync on; VSync off shows every present at once on either
-    // kind of display, which proves nothing).
-    [[nodiscard]] bool probing(bool can_vary, bool vsync) const noexcept {
-        return can_vary && vsync && system_ == RefreshKind::kUnknown && proof_.probing() && presents_ < kProbePresents;
+    // Presents are held at the probe rate: the presents decide (a present can be shown at once, the system says
+    // nothing, no answer held), each present waits for a refresh (VSync on; VSync off shows every present at once on
+    // either kind of display, which proves nothing) and the renderer hears when one was shown (`hears`: Vulkan's
+    // present wait or present timing). Held with no way to hear, the proof never answered and its presents were never
+    // counted: on NVIDIA's Linux driver, its present wait left out (device_quirks_vk.h), a 60 Hz panel held every
+    // present at 48 Hz for the whole run, 48 steps a second (P-363, a CachyOS laptop's panel under X11).
+    [[nodiscard]] bool probing(bool can_vary, bool vsync, bool hears = true) const noexcept {
+        return can_vary && vsync && hears && system_ == RefreshKind::kUnknown && proof_.probing() &&
+               presents_ < kProbePresents;
     }
     [[nodiscard]] double probe_hz(std::int64_t frequency) const noexcept {
         const std::int64_t period = proof_.probe_period();

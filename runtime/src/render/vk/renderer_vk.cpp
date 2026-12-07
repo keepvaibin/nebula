@@ -2430,12 +2430,16 @@ bool RendererVk::present_held_to_moment() const {
 void RendererVk::present_swapchain_image() {
     vk::Context& context = vk::Context::get();
     const RenderConfig cfg = get_render_config();
-    // On a variable refresh display with VSync on the pacer holds every present whole under the cap (paced_present_rate),
-    // and at the probe rate while the presents' proof runs (FIFO, each present at a refresh; G2.3.5 point 7); a frame
-    // under the cap goes out as soon as it is ready. Interpolated pictures are paced by their slot clock (RenderCore), as
-    // on Direct3D: a second wait after the slot would carry a picture past the refresh it was drawn for.
-    refresh_probe_hz_ = refresh_answer_.probe(true, swapchain_.mode == VK_PRESENT_MODE_FIFO_KHR && !swapchain_fsr_ &&
-                                                        !frame_generation_running());
+    // On a variable refresh display with VSync on the pacer holds every present whole under the cap
+    // (paced_present_rate), and at the probe rate while the presents' proof runs (FIFO, each present at a refresh;
+    // G2.3.5 point 7); a frame under the cap goes out as soon as it is ready. Interpolated pictures are paced by their
+    // slot clock (RenderCore), as on Direct3D: a second wait after the slot would carry a picture past the refresh it
+    // was drawn for. The proof hears a present shown by present wait or present timing's reports; with neither it never
+    // runs.
+    refresh_probe_hz_ = refresh_answer_.probe(true,
+                                              swapchain_.mode == VK_PRESENT_MODE_FIFO_KHR && !swapchain_fsr_ &&
+                                                  !frame_generation_running(),
+                                              context.present_wait() || swapchain_.ids2 || swapchain_.timed);
     const float paced_fps = paced_proof_rate(
         paced_present_rate(presented_max_fps(cfg), cfg.vsync_interval, variable_refresh_, display_refresh_hz_), refresh_probe_hz_);
     const bool hold = refresh_probe_hz_ > 0.0 || (variable_refresh_ && cfg.vsync_interval != 0u);
