@@ -93,6 +93,11 @@ set(nebula_libarchive_windows)
 if(WIN32)
     set(nebula_libarchive_windows -DWINDOWS_VERSION=WIN7)
 endif()
+# An iPhone or iPad: libarchive told it is on Darwin (platform/apple/libarchive_ios.cmake), so that its checks link.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    list(APPEND nebula_libarchive_windows
+         "-DCMAKE_PROJECT_libarchive_INCLUDE=${CMAKE_CURRENT_LIST_DIR}/../platform/apple/libarchive_ios.cmake")
+endif()
 nebula_archive_dep(libarchive "${NEBULA_ARCHIVE_SOURCES}/libarchive" ${nebula_libarchive_windows}
     -DENABLE_TEST=OFF -DENABLE_TAR=OFF -DENABLE_CPIO=OFF -DENABLE_CAT=OFF -DENABLE_UNZIP=OFF
     -DENABLE_INSTALL=ON -DENABLE_WERROR=OFF

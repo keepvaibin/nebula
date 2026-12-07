@@ -244,8 +244,9 @@ add_library(galaxy_render_vk STATIC
     ${rt}/discord_presence.cpp
     ${rt}/controller_roster.cpp
     ${rt}/wiimote_speaker.cpp)
-# Mod import (folders and archives).
-if(NOT IOS)
+# Mod import (folders and archives), on iOS as well: the importer is the same, the archives come from the document
+# picker or Nebula's folder in the Files app.
+if(TRUE)
     set(NEBULA_ARCHIVE_SOURCES "${nebula_root}/third_party/archive" CACHE PATH "zlib, xz and libarchive sources")
     include("${nebula_root}/cmake/archive_deps.cmake")
     target_sources(galaxy_render_vk PRIVATE ${rt}/mod_import.cpp)

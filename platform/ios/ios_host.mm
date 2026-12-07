@@ -3,13 +3,20 @@
 #include "ios_host.h"
 
 #import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace galaxy::ios {
 
@@ -81,7 +88,185 @@ void cycle(int step, double seconds) {
     });
 }
 
+// The view controller a picker shows over: the game window's own.
+UIViewController* presenter() {
+    UIWindow* const window = uikit_window();
+    UIViewController* shown = window.rootViewController;
+    while (shown.presentedViewController != nil) {
+        shown = shown.presentedViewController;
+    }
+    return shown;
+}
+
 }  // namespace
+
+}  // namespace galaxy::ios
+
+// One picker's answer, kept alive by the set below until the picker closes.
+@interface NebulaIosPick : NSObject <UIDocumentPickerDelegate>
+@property(nonatomic) BOOL folder;
+@property(nonatomic) BOOL exporting;
+@property(nonatomic) std::function<void(galaxy::PickedFiles)> picked;
+@property(nonatomic) std::function<void(int)> exported;
+@end
+
+namespace {
+NSMutableSet<NebulaIosPick*>* g_open_picks = nil;  // main thread
+}  // namespace
+
+@implementation NebulaIosPick
+
+- (void)answer:(NSArray<NSURL*>*)urls {
+    [g_open_picks removeObject:self];
+    if (self.exporting) {
+        std::function<void(int)> done = std::move(self.exported);
+        const int said = urls == nil ? 1 : 0;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+          done(said);
+        });
+        return;
+    }
+    std::vector<std::filesystem::path> files;
+    for (NSURL* url in urls) {
+        // A copy in the app's own tmp folder needs no access; a folder where it lies is lent for the run (the import
+        // copies it into the mods folder off this thread).
+        if (self.folder) {
+            (void)[url startAccessingSecurityScopedResource];
+        }
+        if (url.fileSystemRepresentation != nullptr) {
+            files.emplace_back(url.fileSystemRepresentation);
+        }
+    }
+    std::function<void(galaxy::PickedFiles)> done = std::move(self.picked);
+    __block std::vector<std::filesystem::path> chosen = std::move(files);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      done(galaxy::PickedFiles(std::move(chosen)));
+    });
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController*)controller didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+    [self answer:urls];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller {
+    [self answer:nil];
+}
+
+@end
+
+namespace galaxy::ios {
+
+void pick_documents(bool folder, bool many, std::function<void(galaxy::PickedFiles)> done) {
+    auto shared = std::make_shared<std::function<void(galaxy::PickedFiles)>>(std::move(done));
+    dispatch_async(dispatch_get_main_queue(), ^{
+      UIViewController* const over = presenter();
+      if (over == nil) {
+          galaxy::PickedFiles none;
+          none.no_picker = true;
+          (*shared)(std::move(none));
+          return;
+      }
+      // Any file: a .luma, a Mii or a save has no type the system knows. A folder is opened where it lies; files
+      // are copied, so that the game reads them by path whatever provider they come from.
+      NSArray<UTType*>* const types = folder ? @[ UTTypeFolder ] : @[ UTTypeItem ];
+      UIDocumentPickerViewController* const picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types
+                                                                                                                  asCopy:!folder];
+      picker.allowsMultipleSelection = many ? YES : NO;
+      NebulaIosPick* const pick = [[NebulaIosPick alloc] init];
+      pick.folder = folder ? YES : NO;
+      pick.picked = std::move(*shared);
+      picker.delegate = pick;
+      if (g_open_picks == nil) {
+          g_open_picks = [NSMutableSet set];
+      }
+      [g_open_picks addObject:pick];
+      [over presentViewController:picker animated:YES completion:nil];
+      std::fprintf(stderr, "[ios] document picker shown (%s)\n", folder ? "a folder" : many ? "files" : "a file");
+    });
+}
+
+void export_copy(const std::filesystem::path& file, std::function<void(int)> done) {
+    auto shared = std::make_shared<std::function<void(int)>>(std::move(done));
+    const std::string path = file.string();
+    dispatch_async(dispatch_get_main_queue(), ^{
+      UIViewController* const over = presenter();
+      if (over == nil) {
+          (*shared)(2);
+          return;
+      }
+      NSURL* const url = [NSURL fileURLWithPath:@(path.c_str())];
+      UIDocumentPickerViewController* const picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ url ]
+                                                                                                           asCopy:YES];
+      NebulaIosPick* const pick = [[NebulaIosPick alloc] init];
+      pick.exporting = YES;
+      pick.exported = std::move(*shared);
+      picker.delegate = pick;
+      if (g_open_picks == nil) {
+          g_open_picks = [NSMutableSet set];
+      }
+      [g_open_picks addObject:pick];
+      [over presentViewController:picker animated:YES completion:nil];
+    });
+}
+
+std::vector<std::filesystem::path> files_folder_imports() {
+    namespace fs = std::filesystem;
+    static bool taken = false;
+    std::vector<fs::path> out;
+    if (taken) {
+        return out;
+    }
+    taken = true;
+    @autoreleasepool {
+        NSArray<NSString*>* const folders = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+        if (folders.count == 0u) {
+            return out;
+        }
+        const fs::path documents(folders.firstObject.fileSystemRepresentation);
+        const fs::path imported = documents / "Imported";
+        const fs::path staging = fs::temp_directory_path() / "files-folder-imports";
+        std::error_code error;
+        // As the settings menu's picker offers them (host_window_sdl.cpp kMods).
+        static const char* const kEndings[] = {".luma", ".zip", ".7z", ".rar", ".tar", ".tgz", ".gz",
+                                               ".txz",  ".xz",  ".tbz2", ".bz2", ".tzst", ".zst"};
+        std::vector<fs::path> found;
+        for (auto it = fs::directory_iterator(documents, error); !error && it != fs::directory_iterator(); it.increment(error)) {
+            const fs::path& entry = it->path();
+            std::string ending = entry.extension().string();
+            for (char& c : ending) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            bool mod = false;
+            if (it->is_directory(error)) {
+                mod = fs::is_regular_file(entry / "luma.json", error);
+            } else if (it->is_regular_file(error)) {
+                for (const char* known : kEndings) mod = mod || ending == known;
+            }
+            if (mod) found.push_back(entry);
+        }
+        std::sort(found.begin(), found.end());
+        NSFileManager* const files = NSFileManager.defaultManager;
+        for (const fs::path& entry : found) {
+            fs::create_directories(imported, error);
+            fs::create_directories(staging, error);
+            const fs::path copy = staging / entry.filename();
+            fs::remove_all(copy, error);
+            // A clone on APFS: no second copy of the bytes.
+            NSError* failure = nil;
+            if (![files copyItemAtPath:@(entry.c_str()) toPath:@(copy.c_str()) error:&failure]) {
+                std::fprintf(stderr, "[ios] %s in the Files folder could not be read: %s\n", entry.filename().c_str(),
+                             failure.localizedDescription.UTF8String);
+                continue;
+            }
+            fs::path kept = imported / entry.filename();
+            for (int n = 2; fs::exists(kept, error); ++n) {
+                kept = imported / (entry.stem().string() + " " + std::to_string(n) + entry.extension().string());
+            }
+            fs::rename(entry, kept, error);
+            std::fprintf(stderr, "[ios] %s from the Files folder goes to the importer\n", entry.filename().c_str());
+            out.push_back(copy);
+        }
+    }
+    return out;
+}
 
 void set_orientations() noexcept {
     SDL_SetHint(SDL_HINT_ORIENTATIONS, SDL_IsTablet() ? kTabletOrientations : kPhoneOrientations);

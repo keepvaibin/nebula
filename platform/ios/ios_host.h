@@ -4,9 +4,28 @@
 // thread (SDL's thread there).
 #pragma once
 
+#include "galaxy/picked_files.h"
+
+#include <filesystem>
+#include <functional>
 #include <string>
 
 namespace galaxy::ios {
+
+// The system's document picker for the settings menu's pickers (host_window.h pick_files; SDL has no file dialog on
+// iOS): files are handed over as copies the game reads by path (the picker's own copies, in the app's tmp folder), a
+// folder where it lies, its access kept for the run. `folder`: one folder (mod folders); `many`: several files.
+// `done` runs on a queue of its own, not the main thread, with nothing on a cancel. Any thread.
+void pick_documents(bool folder, bool many, std::function<void(galaxy::PickedFiles)> done);
+// The picker's export of `file` (host_window.h save_copy): the player chooses where a copy goes, in Files or a
+// provider's folder. `done(0)` saved, `done(1)` cancelled, `done(2)` failed; off the main thread. Any thread.
+void export_copy(const std::filesystem::path& file, std::function<void(int)> done);
+
+// The mods the player put in Nebula's folder in the Files app (Documents: a .luma or another archive the importer
+// reads, or a folder with a luma.json), once a run: each is moved into Documents/Imported and handed over as a copy in
+// the app's tmp folder, to go where a dropped file goes (native_settings_files_dropped: the importer, with its consent
+// screens). A file left in Documents is imported at the next start.
+[[nodiscard]] std::vector<std::filesystem::path> files_folder_imports();
 
 // The orientations the window may take, as SDL_HINT_ORIENTATIONS names them, set before SDL makes the window: every
 // one on an iPad (portrait, upside down, both landscapes), and on an iPhone both landscapes and portrait (SDL leaves

@@ -1759,6 +1759,12 @@ void pump_events(int timeout_ms) noexcept {
         dropped.push_back(std::move(opened));
     }
 #endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_MOD_IMPORT)
+    // The mods put in Nebula's folder in the Files app, at the first pump, as files dropped (ios_host.h).
+    for (std::filesystem::path& put : galaxy::ios::files_folder_imports()) {
+        dropped.push_back(std::move(put));
+    }
+#endif
     bool luma_display = false;  // LumaCore's display snapshot changes (services-system 4), read after the events
     {
     std::lock_guard<std::mutex> lock(g_input_mutex);
@@ -2762,6 +2768,25 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeFile
     if (done) done(std::move(picked));
 }
 
+void open_folder(const std::filesystem::path&) {}
+
+bool folders_open() noexcept {
+    return false;
+}
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+// The system's document picker (ios_host.mm): SDL has no file dialog on iOS. Archives, Miis and saves come as copies
+// the game reads by path; a mod folder is read where it lies.
+void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
+    galaxy::ios::pick_documents(kind == FilePick::ModFolders, kind != FilePick::Saves, std::move(done));
+}
+
+void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+    galaxy::ios::export_copy(file, [done = std::move(done)](int said) {
+        done(said == 0 ? SaveCopy::Saved : said == 1 ? SaveCopy::Cancelled : SaveCopy::Failed);
+    });
+}
+
+// The app's folders are its own: the Files app shows only Nebula's Documents folder, so there is no folder to open.
 void open_folder(const std::filesystem::path&) {}
 
 bool folders_open() noexcept {
