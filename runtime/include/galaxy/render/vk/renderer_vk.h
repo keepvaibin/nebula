@@ -23,6 +23,7 @@
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/display_modes.h"
 #include "galaxy/render/frame_schedule.h"
+#include "galaxy/render/present_in_flight.h"
 #include "galaxy/render/present_reports.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/renderer_common.h"
@@ -439,6 +440,9 @@ public:
     // VK_GOOGLE_display_timing's desired time): a start a little after its slot shows it at the same refresh, so
     // RenderCore's wait to the slot needs no closing spin (precise_wait.h until_held). False where no time is asked.
     [[nodiscard]] bool present_held_to_moment() const;
+    // The present `back` presents back from the newest queued (1: the newest), 0 when none; three back at most.
+    [[nodiscard]] std::uint64_t present_id_back(unsigned back) const noexcept;
+    void judge_presents_in_flight(std::int64_t wait_start, std::int64_t wait_end, std::int64_t held);
     // True once when the presentation times lower the depth by one picture fewer: the next slot is skipped
     // (PresentSlots::take_skip).
     [[nodiscard]] bool take_present_skip() noexcept { return present_timing_.slots.take_skip(); }
@@ -1229,6 +1233,11 @@ private:
     bool calibrate_present_clock();
     std::uint64_t last_present_id_ = 0;
     std::uint64_t present_id_before_last_ = 0;
+    // The present before that, and the last one's call (galaxy::qpc_now()): the pictures in flight their cadence asks
+    // for (present_in_flight.h, P-363).
+    std::uint64_t present_id_two_before_ = 0;
+    std::int64_t last_present_call_qpc_ = 0;
+    galaxy::render::PresentsInFlight presents_in_flight_;
     unsigned present_wait_timeouts_ = 0u;
     // A present wait on a present of this swap chain, 100 ms at most (`timeout_ns` less): present wait 2's form or 1's.
     VkResult wait_for_present(std::uint64_t id, std::uint64_t timeout_ns);
