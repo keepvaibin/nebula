@@ -26,6 +26,9 @@ RaytracingAccelerationStructure g_scene : register(t0);
 ByteAddressBuffer g_items : register(t1);
 // Item word 27 of the item at `at_item`: the level bias the raster's sampler adds to its colour map (item word 8;
 // rt_glue.cpp rt_map_bias): the material's own LOD bias, and for levels drawn by hand the frame's lines over the game's.
+// The bias of a map read at its first level only (rt_glue.cpp kRtFirstLevelBias: its sampler takes no other): every
+// read floors its level at 0, so the footprint's level less 15 is the first.
+static const float kRtFirstLevelBias = -15.0f;
 float rt_map_bias(uint at_item) {
     const float bias = asfloat(g_items.Load(at_item + 108u));
     return bias == bias && abs(bias) < 16.0f ? bias : 0.0f;
@@ -374,6 +377,9 @@ static const uint kRtProgramStageWords = 5u;  // RTMT_STAGE_BYTES / 4
 // A stage's first word, bit 18 (rt_measure.rs RTMT_STAGE_SAME_COORD): it reads another map than the colour map through
 // the colour map's coordinate, which the hit samples (rt_program_colour's `maps`) rather than taking its mean.
 static const uint kRtStageSameCoord = 1u << 18u;
+// A stage's first word, bit 19 (rt_measure.rs RTMT_STAGE_OTHER_COORD): it reads its map through the program's other
+// coordinate (the mesh's first by another matrix: rt_other_coordinate), which the hit gives where the draw has its rows.
+static const uint kRtStageOtherCoord = 1u << 19u;
 // A program map's word (rt_glue.cpp rt_program_maps): its texture below bit 20; bit 31 for levels drawn by hand (the
 // renderer's SamplerFrameBias::lines: each level its own picture, the level the picture), with bits 20-29 the level
 // bias the raster adds (its own and the frame's lines over the game's), 32 steps a level about 512. Such a map read
@@ -501,8 +507,12 @@ static const uint kRtLiveFlag = 1u << 31u;
 // through that coordinate (kRtStageSameCoord: Mario's face's second map, a decal over a body); any other map its mean.
 // The colour the game draws, before light, 0 to 1; `over` what its last stage multiplies past white before its clamp
 // (1 where none: rt_program_colour_alpha).
+// `other`: the program's other coordinate at the hit (rt_other_coordinate: xy the coordinate, z its area a pixel
+// covers), z 0 where the hit has none: a stage marked kRtStageOtherCoord reads its map there, else its mean. Reverse's
+// fall: its broad columns are map 1's alpha through coordinate 1; by its mean the sheet showed map 0's fine streaks alone,
+// a speckle of white over dark rock where the game's falls in broad bands.
 float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
-                              out float alpha, out float over) {
+                              float3 other, out float alpha, out float over) {
     const uint4 h0 = arena_words4(arena, at), h5 = arena_words4(arena, at + 80u), h6 = arena_words4(arena, at + 96u);
     uint4 h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u), h3 = arena_words4(arena, at + 48u),
           h4 = arena_words4(arena, at + 64u);
@@ -524,7 +534,7 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
         if ((mask & 512u) != 0u) { h4.y = l3.y; }
         if ((mask & 1024u) != 0u) { h4.z = l3.z; }
     }
-    const uint count = min(h0.x & 255u, 16u), slot = h0.x >> 8u & 255u, channels = min(h0.x >> 16u & 255u, 2u);
+    const uint count = min(h0.x & 255u, 16u), slot = h0.x >> 8u & 255u, channels = min(h0.x >> 16u & 3u, 2u);
     const uint swaps[4] = {h0.y, h0.z, h0.w, h1.x};
     // Registers C0-C2 (words 5-10): signed 16 bits a channel.
     const uint regs[6] = {h1.y, h1.z, h1.w, h2.x, h2.y, h2.z};
@@ -569,6 +579,14 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
                                             (levels ? rt_map_level_bias(word) : 0.0f),
                                         0.0f);
                 read = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, uv * scale, level);
+            } else if (word != 0xFFFFFFFFu && (s.x & kRtStageOtherCoord) != 0u && other.z > 0.0f) {
+                const uint texture = word & kRtMapIndex;
+                uint map_width, map_height;
+                g_textures[NonUniformResourceIndex(texture)].GetDimensions(map_width, map_height);
+                const float level = max(0.5f * log2(max(other.z * float(map_width) * float(map_height), 1e-12f)) + lod.y +
+                                            (levels ? rt_map_level_bias(word) : 0.0f),
+                                        0.0f);
+                read = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, other.xy, level);
             }
             t = rt_swapped(read, swaps[s.x >> 20u & 3u]);
         }
@@ -641,6 +659,11 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
     alpha = saturate(reg[0].a);
     over = clamp(most, 1.0f, kRtOverMost);
     return most > 1.0f ? out_colour / most : out_colour;
+}
+// Without the other coordinate (a hit that has only the colour map's): its other maps their means.
+float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
+                              out float alpha, out float over) {
+    return rt_program_colour_over(arena, at, map, vertex, live, maps, uv, lod, float3(0.0f, 0.0f, 0.0f), alpha, over);
 }
 float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
                               out float alpha) {
@@ -754,6 +777,20 @@ float2 rt_base_coordinate(uint at, float2 uv, out float stretch) {
 // The block's word 3 (rt_glue.cpp rt_coordinates): its colour map is warped (the record's byte 119), its warp map's
 // coordinate's rows are words 24-31, its warp matrix's words 32-39.
 static const uint kCoordWarp = 4u, kCoordWarpRows = 8u, kCoordWarpMatrix = 16u;
+// Word 3's kCoordOtherRows: its program's other coordinate's rows are words 40-47 (rt_glue.cpp rt_coordinates).
+static const uint kCoordOtherRows = 32u;
+// The program's other coordinate (rt_measure.rs RTMT_PROGRAM_OTHER_SHIFT) at the mesh's first coordinate `uv`, through
+// its rows as the draw moves them: xy the coordinate, z the area of it a unit of `uv`'s covers (the rows' determinant;
+// the caller scales it by its own area a pixel covers). z 0 where the item has none.
+float3 rt_other_coordinate(uint at, float2 uv) {
+    const uint block = g_items.Load(at + 84u);
+    if (block == 0u || (g_items.Load(block + 12u) & kCoordOtherRows) == 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float4 r0 = asfloat(g_items.Load4(block + 160u)), r1 = asfloat(g_items.Load4(block + 176u));
+    const float4 c = float4(uv, 1.0f, 1.0f);
+    return float3(dot(c, r0), dot(c, r1), max(abs(r0.x * r1.y - r0.y * r1.x), 1e-8f));
+}
 // The warp block's first word, bit 24 (rt_measure.rs RTMT_WARP_OWN_COORD): its map read through the mesh's first coordinate.
 static const uint kRtWarpOwnCoord = 1u << 24u;
 // The colour map's coordinate `coordinate` moved by its warp, as programs.rs draws GX's indirect stage: the warp map
@@ -809,8 +846,12 @@ float2 rt_warp_coordinate(uint at, uint program, float2 uv, float2 coordinate, f
     const float2 texels = down * float2(map_width, map_height);
     const float2 step1 = float2(dot(row_s, steps.xy), dot(row_t, steps.xy)) * texels;
     const float2 step2 = float2(dot(row_s, steps.zw), dot(row_t, steps.zw)) * texels;
-    const float level = any(steps != 0.0f) ? max(0.5f * log2(max(max(dot(step1, step1), dot(step2, step2)), 1e-12f)), 0.0f)
-                                           : 0.5f * log2(max(per_pixel * stretch * down.x * down.y * float(map_width) * float(map_height), 1.0f));
+    // With the bias its sampler adds (kRtMapLevels: a warp map read at its first level only, as the falls' are, keeps its
+    // noise; filtered to the footprint's level its offsets were one and the streaks ran straight).
+    const float level = max((any(steps != 0.0f) ? 0.5f * log2(max(max(dot(step1, step1), dot(step2, step2)), 1e-12f))
+                                                : 0.5f * log2(max(per_pixel * stretch * down.x * down.y * float(map_width) * float(map_height), 1.0f))) +
+                                ((word & kRtMapLevels) != 0u ? rt_map_level_bias(word) : 0.0f),
+                            0.0f);
     const float4 t = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, at_map, level);
     const uint bias = w0.x >> 16u & 7u;
     const float3 offsets = float3(t.a, t.b, t.g) * 255.0f - 128.0f * float3(float(bias & 1u), float(bias >> 1u & 1u), float(bias >> 2u & 1u));

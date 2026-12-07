@@ -27,6 +27,15 @@ pub const RTMT_PROGRAM_MARK: u32 = 0x50;
 /// same coordinate, or one made the same way: its source, kind and matrix), so the hit samples that map at its point
 /// (rt_common.hlsli rt_program_colour) rather than taking its mean: Mario's face's second map, a decal over a body.
 pub const RTMT_STAGE_SAME_COORD: u32 = 1 << 18;
+/// A stage's first word, bit 19: it reads its map through the program's other coordinate (head word 0 bits 20-23), the
+/// mesh's first coordinate by another matrix than the colour map's, which the tracer reads there (rt_common.hlsli
+/// rt_program_colour) rather than taking its mean: Reverse's fall, its broad columns map 1's alpha through coordinate 1
+/// over map 0's fine streaks through coordinate 0.
+pub const RTMT_STAGE_OTHER_COORD: u32 = 1 << 19;
+/// Program head word 0, bits 20-23: the other coordinate (RTMT_STAGE_OTHER_COORD), from 1, 0 none; bit 19: it is the mesh's
+/// first coordinate as it is (no matrix moves it).
+pub const RTMT_PROGRAM_OTHER_SHIFT: u32 = 20;
+pub const RTMT_PROGRAM_OTHER_OWN: u32 = 1 << 19;
 /// A colour program's warp block (warp), after its stages where its record names a warp coordinate (byte 119).
 pub const RTMT_WARP_BYTES: usize = 32;
 /// The warp block's first word, bit 24: the warp map's coordinate is the mesh's first as it is (no matrix moves it).
@@ -322,15 +331,17 @@ const LEVEL_MAP_SPREAD: u8 = 4;
 /// ```text
 ///   0 stage count (bits 0-7), the map the hit samples (8-15: the first stage's that reads a map's colour, as the
 ///     form's base_slot; where none does, the first stage's that reads a map's alpha (a glass shell whose look is its
-///     painted reflection's alpha over a register's colour, rt_surface.hlsl); 255 none), colour channels (16-23),
-///     RTMT_PROGRAM_MARK (24-31: a reader of the older stage copies finds none)
+///     painted reflection's alpha over a register's colour, rt_surface.hlsl); 255 none), colour channels (16-17),
+///     RTMT_PROGRAM_OTHER_OWN (19), the other coordinate (20-23, RTMT_PROGRAM_OTHER_SHIFT), RTMT_PROGRAM_MARK (24-31: a
+///     reader of the older stage copies finds none)
 ///   1-4 the swap tables, a byte a channel      5-10 registers C0-C2, signed 16 bits a channel (x 255), r g then b a
 ///  11-14 the constant colours (RGBA8)          15-16 the material colours    17-18 the ambient colours
 ///  19 the channels' bits, four a channel (COLOR0 ALPHA0 COLOR1 ALPHA1): 1 enabled, 2 from the vertex, 4 lit
 ///  20-27 maps 0-7 where the hit does not sample them: their mean (RGBA8); an environment map black (the traced
 ///     reflection is its light), a map past the material's mid grey
 /// ```
-/// then a stage in five words: map | channel << 8 | raster swap << 16 | RTMT_STAGE_SAME_COORD | texture swap << 20 |
+/// then a stage in five words: map | channel << 8 | raster swap << 16 | RTMT_STAGE_SAME_COORD | RTMT_STAGE_OTHER_COORD |
+/// texture swap << 20 |
 /// colour constant << 24;
 /// the colour inputs a b c d; colour op | bias << 8 | scale << 12 | clamp << 16 | alpha constant << 24; the alpha
 /// inputs; alpha op | bias << 8 | scale << 12 | clamp << 16. The colour out and alpha out registers are bits 20-21 of
@@ -362,10 +373,29 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>], level_m
             _ => false,
         }
     };
+    // A map read through another coordinate than the colour map's, made from the mesh's first coordinate (two rows, a
+    // matrix or none): the first such coordinate is the program's other, and every stage reading through it is marked.
+    let other_coord = |s: &super::model_ir::StageIr| -> bool {
+        let Some(c) = colour_stage else { return false };
+        if s.map == 0xFF || s.map == c.map || s.coord == 0xFF || s.coord == c.coord || s.coord > 7 || environment.contains(&s.map) || same_coord(s) {
+            return false;
+        }
+        m.coords.get(usize::from(s.coord)).is_some_and(|a| a.source == 4 && a.kind == 1)
+            && m.coords.get(usize::from(c.coord)).is_some_and(|b| b.source == 4 && b.kind == 1)
+    };
+    let other = stages.iter().find(|s| other_coord(s)).map(|s| s.coord);
+    let other_own = other.is_some_and(|c| m.coords.get(usize::from(c)).is_some_and(|a| a.matrix == NONE));
     let rgba8 = |v: [f32; 4]| u32::from_le_bytes(v.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8));
     let half = |a: i16, b: i16| u32::from(a as u16) | u32::from(b as u16) << 16;
     let mut w: Vec<u32> = Vec::with_capacity(RTMT_PROGRAM_HEAD_BYTES / 4 + stages.len() * RTMT_STAGE_BYTES / 4);
-    w.push(stages.len() as u32 | u32::from(colour_slot) << 8 | m.channel_count.min(2) << 16 | RTMT_PROGRAM_MARK << 24);
+    w.push(
+        stages.len() as u32
+            | u32::from(colour_slot) << 8
+            | m.channel_count.min(2) << 16
+            | if other_own { RTMT_PROGRAM_OTHER_OWN } else { 0 }
+            | other.map_or(0, |c| u32::from(c) + 1) << RTMT_PROGRAM_OTHER_SHIFT
+            | RTMT_PROGRAM_MARK << 24,
+    );
     w.extend(m.swaps.iter().map(|t| u32::from_le_bytes(t.map(|c| c & 3))));
     for r in &m.registers[..3] {
         w.extend([half(r[0], r[1]), half(r[2], r[3])]);
@@ -392,6 +422,7 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>], level_m
                 | u32::from(s.channel) << 8
                 | u32::from(s.raster_swap & 3) << 16
                 | if same_coord(s) { RTMT_STAGE_SAME_COORD } else { 0 }
+                | if other == Some(s.coord) && other_coord(s) { RTMT_STAGE_OTHER_COORD } else { 0 }
                 | u32::from(s.texture_swap & 3) << 20
                 | u32::from(s.color_constant) << 24,
         );
@@ -883,6 +914,44 @@ mod tests {
         assert!(marked(1), "a level map through the same source by another matrix");
         assert!(!marked(2), "another map through that coordinate keeps its mean");
         assert!(!marked(3), "a level map through another source keeps its mean");
+    }
+
+    /// A map read through another coordinate of the mesh's first (two rows, by another matrix or none) is marked
+    /// RTMT_STAGE_OTHER_COORD and the head names that coordinate, so the hit reads it there (Reverse's fall: map 1's
+    /// alpha through coordinate 1); the first such coordinate is the program's one, a map through a third coordinate,
+    /// another source or the colour map's own coordinate is not marked.
+    #[test]
+    fn a_map_through_another_coordinate_of_the_first_source_is_marked() {
+        use super::super::model_ir::{CoordIr, StageIr};
+        let mut m = white("FallMat_v_x");
+        m.coords = vec![
+            CoordIr { kind: 1, source: 4, matrix: 0 },
+            CoordIr { kind: 1, source: 4, matrix: 1 },
+            CoordIr { kind: 1, source: 5, matrix: NONE },
+            CoordIr { kind: 1, source: 4, matrix: 2 },
+        ];
+        let reads = |coord: u8, map: u8| StageIr { coord, map, color_in: [15, 15, 15, 8], alpha_in: [7, 7, 7, 4], ..Default::default() };
+        m.stages = vec![reads(0, 0), reads(1, 1), reads(2, 2), reads(3, 3), reads(1, 4)];
+        m.pixel_stage_count = 5;
+        let bytes = program(&m, 5, &[], &[]);
+        let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        let other = |n: usize| w(28 + n * 5) & RTMT_STAGE_OTHER_COORD != 0;
+        assert_eq!(w(0) >> RTMT_PROGRAM_OTHER_SHIFT & 15, 2, "the other coordinate, 1 from 1");
+        assert_eq!(w(0) & RTMT_PROGRAM_OTHER_OWN, 0, "moved by a matrix");
+        assert_eq!(w(0) >> 24, RTMT_PROGRAM_MARK, "the mark stands");
+        assert!(!other(0), "the colour map: the hit's own sample");
+        assert!(other(1) && other(4), "maps through coordinate 1");
+        assert!(!other(2), "another source keeps its mean");
+        assert!(!other(3), "a third coordinate keeps its mean");
+        m.coords[1].matrix = NONE;
+        let bytes = program(&m, 5, &[], &[]);
+        let head = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        assert_eq!(head & RTMT_PROGRAM_OTHER_OWN, RTMT_PROGRAM_OTHER_OWN, "the mesh's first coordinate as it is");
+        m.coords[1].source = 5;
+        m.coords[3].source = 5;
+        let bytes = program(&m, 5, &[], &[]);
+        let head = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+        assert_eq!(head >> RTMT_PROGRAM_OTHER_SHIFT & 15, 0, "none from the first source: none named");
     }
 
     /// One material's record (RTMT_BYTES) of the model `stem`.

@@ -466,10 +466,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The footprint's steps on the coordinate the colour map is read through (`map_steps`, xy and zw): the mesh's
     // steps (map_axes) taken through the same matrix and warp as the pixel's own coordinate; 0 where it has none.
     float4 map_steps = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float3 other_at = float3(0.0f, 0.0f, 0.0f);  // its program's other coordinate (rt_other_coordinate), z its area a pixel
     {
         float stretch;  // the colour map's coordinate as the draw moves it (a scrolling fall's)
         const float2 own = coordinate;           // the mesh's first coordinate, which the warp map is read through
         const float own_per_pixel = map_per_pixel;
+        other_at = rt_other_coordinate(at_item, own);
+        other_at.z *= own_per_pixel;
         const bool stepped = any(map_axes != 0.0f);
         float step_stretch;
         coordinate = rt_base_coordinate(at_item, coordinate, stretch);
@@ -590,7 +593,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float program_alpha;
         base.rgb = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
                                           g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
-                                          float2(map_per_pixel, level_bias), program_alpha, over);
+                                          float2(map_per_pixel, level_bias), other_at, program_alpha, over);
         paint_alpha = program_alpha;
         // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
         // program lays over it whatever shows through (Freezeflame's cyan lake and crystal cages: lerp(K, copy, ras)).
@@ -668,17 +671,21 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint map_width, map_height;
         g_textures[NonUniformResourceIndex(foam_map)].GetDimensions(map_width, map_height);
         // At the level the raster reads it (rt_footprint_level), as the sheet's colour is read.
-        const float level = max((any(map_steps != 0.0f) ? rt_footprint_level(foam_map, map_steps.xy, map_steps.zw)
-                                                        : 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f))) +
-                                    (foam_map == third.x ? rt_map_bias(at_item) : 0.0f),
-                                0.0f);
-        const float2 texel = exp2(level) / float2(max(map_width, 1u), max(map_height, 1u));
+        const float foot = any(map_steps != 0.0f) ? rt_footprint_level(foam_map, map_steps.xy, map_steps.zw)
+                                                  : 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
+        const float foam_bias = foam_map == third.x ? rt_map_bias(at_item) : 0.0f;
+        const float level = max(foot + foam_bias, 0.0f);
+        // The relief at the footprint's level where the map is read at its first level only (kRtFirstLevelBias): the
+        // tilt is the tracer's own, filtered by what the pixel covers; at the first level a far fall's every pixel
+        // tilted by its own texels.
+        const float relief_level = foam_bias <= kRtFirstLevelBias + 0.5f ? max(foot, 0.0f) : level;
+        const float2 texel = exp2(relief_level) / float2(max(map_width, 1u), max(map_height, 1u));
         const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
-        const float hu = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(texel.x, 0.0f), level).rgb, luma) -
-                         dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(texel.x, 0.0f), level).rgb, luma);
-        const float hv = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(0.0f, texel.y), level).rgb, luma) -
-                         dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(0.0f, texel.y), level).rgb, luma);
-        const float3 relief = smooth_ - kFoamRelief * 0.5f * exp2(-level) * (hu * along_u + hv * along_v);
+        const float hu = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(texel.x, 0.0f), relief_level).rgb, luma) -
+                         dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(texel.x, 0.0f), relief_level).rgb, luma);
+        const float hv = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(0.0f, texel.y), relief_level).rgb, luma) -
+                         dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(0.0f, texel.y), relief_level).rgb, luma);
+        const float3 relief = smooth_ - kFoamRelief * 0.5f * exp2(-relief_level) * (hu * along_u + hv * along_v);
         const float3 bumped = dot(relief, relief) > 1e-12f ? normalize(relief) : smooth_;
         g_normals[id.xy] = rt_finite(float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal)));
         // Its foam where the fall shows white: the colour its program gives (the raster's) by its least channel, as

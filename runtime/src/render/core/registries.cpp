@@ -385,6 +385,9 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
         FormMap found{form.vertex, form.pixel};
         for (std::uint32_t k = 0; k < form.texture_count && k < 0xFFu && form.first_texture + k < view.maps_size; ++k) {
             const std::uint8_t slot = maps[form.first_texture + k];
+            if (slot < 8u && found.entries[slot] == 0xFFu) {
+                found.entries[slot] = static_cast<std::uint8_t>(k);
+            }
             if (slot == form.base_slot && form.base_slot != 0xFFu && found.map == 0xFFu) {  // NEBULA_NONE8: no map is its colour
                 found.map = static_cast<std::uint8_t>(k);
             }
@@ -408,6 +411,7 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
 // model without it, one whose records are fewer than its materials or shorter than this reader's, gives none (`out`
 // empty).
 constexpr std::uint32_t kRtProgramHeadBytes = 112u, kRtProgramStageBytes = 20u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES, RTMT_STAGE_BYTES
+constexpr std::uint32_t kRtProgramOtherShift = 20u, kRtProgramOtherOwn = 1u << 19u;  // rt_measure.rs RTMT_PROGRAM_OTHER_*
 constexpr std::uint32_t kRtProgramMark = 0x50u;                                   // rt_measure.rs RTMT_PROGRAM_MARK
 constexpr std::uint32_t kRtWarpBytes = 32u;                                       // rt_measure.rs RTMT_WARP_BYTES
 constexpr std::uint32_t kRtProgramValuesAt = 20u;  // the program head's word 5: its registers, constants, material and ambient colours
@@ -437,6 +441,11 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
             std::memcpy(&head, at<std::uint8_t>(file, program_at), sizeof(head));
         }
         look.program_at = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark ? program_at : 0u;
+        // Its other coordinate (rt_measure.rs RTMT_PROGRAM_OTHER_SHIFT, bits 20-23 from 1; bit 19 the mesh's own).
+        if (look.program_at != 0u) {
+            look.other_coord = static_cast<std::uint8_t>(head >> kRtProgramOtherShift & 15u);
+            look.other_own = look.other_coord != 0u && (head & kRtProgramOtherOwn) != 0u;
+        }
         // Its warp's block after its stages (rt_measure.rs warp), whole in the section; else no warp.
         if (look.warp_coord != 0u &&
             (look.program_at == 0u || look.warp_matrix == 0u || program_end + kRtWarpBytes > std::uint64_t{rtmt->at} + rtmt->size)) {

@@ -260,9 +260,11 @@ constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
 constexpr std::uint32_t kRtLiveWords = 16u, kRtLiveFlag = 1u << 31u;
 // A draw's coordinate block (rt_coordinates; rt_reflect.hlsl environment_seen, rt_common.hlsli rt_base_coordinate and
 // rt_warp_coordinate): its words, and word 3's flags: the painted reflection's rows are there, the colour map's are; its
-// colour map is warped, its warp map's coordinate's rows are there, its warp matrix's are.
-constexpr std::uint32_t kRtEnvironmentWords = 40u;
-constexpr std::uint32_t kRtCoordEnvironment = 1u, kRtCoordBase = 2u, kRtCoordWarp = 4u, kRtCoordWarpRows = 8u, kRtCoordWarpMatrix = 16u;
+// colour map is warped, its warp map's coordinate's rows are there, its warp matrix's are, its program's other
+// coordinate's are (words 40-47).
+constexpr std::uint32_t kRtEnvironmentWords = 48u;
+constexpr std::uint32_t kRtCoordEnvironment = 1u, kRtCoordBase = 2u, kRtCoordWarp = 4u, kRtCoordWarpRows = 8u, kRtCoordWarpMatrix = 16u,
+                        kRtCoordOtherRows = 32u;
 constexpr std::uint32_t kRtItemLit = 1u, kRtItemGround = 2u, kRtItemThin = 8u, kRtItemSky = 16u,
                         kRtItemAlphaTested = 128u;  // rt_frame.hlsli kItem*
 constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u << 29u;
@@ -423,6 +425,9 @@ struct DrawMap {
     std::uint32_t environment_wrap = 0u;  // its map's addressing as the draw samples it: s | t << 2 (TexWrap: 0 clamp, 1 repeat, 2 mirror)
     bool map_target = false;  // its colour map is a target's picture (the frame's copy a crystal's IndTex warps)
     std::uint32_t target_texture = 0u;  // that target's texture id
+    // The draw's table entry of each of the material's maps 0-7 (core::FormMap::entries), where its form is known.
+    std::uint8_t entries[8]{0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
+    bool entries_known = false;
 };
 
 // Whether one of the mesh's forms (its material's, core::FormMap) is drawn by these programs.
@@ -678,6 +683,8 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
             out.environment_wrap = (static_cast<std::uint32_t>(t.wrap_s) & 3u) | (static_cast<std::uint32_t>(t.wrap_t) & 3u) << 2u;
         }
         out.map = slot(form.map);
+        std::copy(std::begin(form.entries), std::end(form.entries), std::begin(out.entries));
+        out.entries_known = true;
         const std::size_t map_at = std::size_t{form.map} * 2u;
         out.map_target = form.map != 0xFFu && form.map < table.count && map_at + 1u < table.list_pairs.size() &&
                          (table.list_pairs[map_at] & core::kTargetMap) != 0u;
@@ -739,8 +746,11 @@ bool rt_over_mirror_view(core::Registries& registries, const NebulaFrameList& li
     return false;
 }
 
-// A colour program's maps 0-7 among the renderer's textures, as its draw binds them (a material's map n is its texture
-// table's entry n, as the form's map and environment entries are), kRtNoMap where it binds none or a target: a stage
+// A colour program's maps 0-7 among the renderer's textures, as its draw binds them (a material's map n is the table's
+// entry its form gives it, DrawMap::entries: the form's maps are in the order its program samples them, a warp map
+// first; read as entry n, Reverse's and Honeyhive's falls took their Fall map for their warp map, its streaks moved
+// along themselves, and ran straight where the game scatters them into broad blotches; where the form is not
+// known, entry n), kRtNoMap where it binds none or a target: a stage
 // that reads another map through the colour map's coordinate samples it at the hit (rt_common.hlsli
 // rt_program_colour, rt_measure.rs RTMT_STAGE_SAME_COORD). A block of kRtProgramMapWords; none added where the draw
 // binds no map.
@@ -753,9 +763,15 @@ constexpr std::uint32_t kRtProgramMapWords = 8u;
 // channel with its type in bits 24-31, three spare.
 constexpr std::uint32_t kRtFogWords = 8u;
 constexpr std::uint32_t kRtMapLevels = 1u << 31u, kRtMapIndex = (1u << 20u) - 1u;
+// The bias of a map whose sampler reads its first level only (its level filter 0, or its levels' most 0: the raster's
+// sampler takes no other, texture_pack_tests "a sampler reading the first level only"): any footprint's level less
+// 15, which the tracer's reads floor at the first (rt_common.hlsli kRtFirstLevelBias). Reverse's and Honeyhive's falls
+// read their warp map and their Fall map so: at the footprint's level the warp map's noise was filtered flat, its
+// offsets one, and the fall's streaks ran straight and fine where the game's are scattered into broad blotches.
+constexpr float kRtFirstLevelBias = -15.0f;
 // The level bias the raster's sampler adds to map `texture` of the draw's table (make_sampler_key): the material's own
-// LOD bias, and for levels drawn by hand `lines` (the frame's lines over the game's); 0 where the table does not list
-// it (rt_frame.hlsli rt_map_bias, item word 27).
+// LOD bias, and for levels drawn by hand `lines` (the frame's lines over the game's); kRtFirstLevelBias where it reads
+// its first level only; 0 where the table does not list it (rt_frame.hlsli rt_map_bias, item word 27).
 float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std::uint32_t texture, float lines) {
     if (texture == kRtNoMap) {
         return 0.0f;
@@ -764,6 +780,9 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
     for (std::uint32_t n = 0; n < table.count && n < table.list.size() && std::size_t{n} * 2u + 1u < table.list_pairs.size(); ++n) {
         if (table.list_pairs[std::size_t{n} * 2u] != texture) {
             continue;
+        }
+        if (table.list[n].mip_filter == 0u || (std::isfinite(table.list[n].max_lod) && table.list[n].max_lod <= 0.0f)) {
+            return kRtFirstLevelBias;
         }
         float bias = std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f;
         if (table.list_pairs[std::size_t{n} * 2u + 1u] >> gpu::kTableBiasShift == static_cast<std::uint32_t>(SamplerFrameBias::lines)) {
@@ -774,13 +793,15 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
     return 0.0f;
 }
 
-bool rt_program_maps(core::Registries& registries, const NebulaFrameItem& item, float lines, std::vector<std::uint32_t>& out) {
+bool rt_program_maps(core::Registries& registries, const NebulaFrameItem& item, const DrawMap& draw, float lines,
+                     std::vector<std::uint32_t>& out) {
     const core::TextureTable& table = registries.table(item.textures);
     std::uint32_t block[kRtProgramMapWords];
     bool any = false;
     for (std::uint32_t n = 0; n < kRtProgramMapWords; ++n) {
-        const std::size_t at = std::size_t{n} * 2u;
-        block[n] = n >= table.count || at + 1u >= table.list_pairs.size() || (table.list_pairs[at] & core::kTargetMap) != 0u
+        const std::uint32_t entry = draw.entries_known ? draw.entries[n] : n;
+        const std::size_t at = std::size_t{entry} * 2u;
+        block[n] = entry == 0xFFu || entry >= table.count || at + 1u >= table.list_pairs.size() || (table.list_pairs[at] & core::kTargetMap) != 0u
                        ? kRtNoMap
                        : table.list_pairs[at];
         const float bias = block[n] != kRtNoMap && block[n] <= kRtMapIndex ? rt_map_bias(registries, item, block[n], lines) : 0.0f;
@@ -2160,7 +2181,8 @@ bool RenderCore::rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item
 bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t colour, std::uint32_t map,
                                 std::uint32_t wrap, const core::RtLook& look, std::vector<std::uint32_t>& out) {
     const bool environment = map != kRtNoMap && look.env_coord != 0u;
-    if (item.constants >= list.constants_count || (!environment && look.base_coord == 0u && look.warp_coord == 0u)) {
+    if (item.constants >= list.constants_count ||
+        (!environment && look.base_coord == 0u && look.warp_coord == 0u && look.other_coord == 0u)) {
         return false;
     }
     const NebulaFrameConstants& constants = list.constants[item.constants];
@@ -2221,6 +2243,20 @@ bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameIt
         if (look.warp_matrix != 0u && warp_matrix_rows(sources, constants.vertex_rows + constants.pixel_rows, rows, look.warp_matrix - 1u, matrix)) {
             block[3] |= kRtCoordWarpMatrix;
             std::memcpy(&block[32], matrix, sizeof(matrix));
+        }
+    }
+    // Its program's other coordinate (RtLook::other_coord; rt_common.hlsli rt_other_coordinate): its two rows as the draw
+    // moves them (words 40-47), the identity where it is the mesh's own; none where the draw gives none (its maps their
+    // means, as before).
+    if (look.other_coord != 0u) {
+        float other_rows[3][4]{};
+        const bool moved = !look.other_own && coordinate_rows(sources, constants.vertex_rows, rows, look.other_coord - 1u, 2u, other_rows);
+        if (look.other_own) {
+            other_rows[0][0] = other_rows[1][1] = 1.0f;
+        }
+        if (moved || look.other_own) {
+            block[3] |= kRtCoordOtherRows;
+            std::memcpy(&block[40], other_rows, 2u * sizeof(other_rows[0]));
         }
     }
     if (block[3] == 0u) {
@@ -2893,7 +2929,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     words[16] = static_cast<std::uint32_t>(live.size() / kRtLiveWords);  // its block from 1
                 }
                 // Its maps (rt_program_maps): word 25 names its block from 1.
-                if (rt_program_maps(registries_, item, walk_.mip_lines, program_maps)) {
+                if (rt_program_maps(registries_, item, cut, walk_.mip_lines, program_maps)) {
                     words[25] = static_cast<std::uint32_t>(program_maps.size() / kRtProgramMapWords);
                 }
             }
@@ -3011,6 +3047,43 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                                       static_cast<double>(r[5]), static_cast<double>(r[6]), static_cast<double>(r[7]));
                     }
                     name += " [colour coordinate " + std::to_string(look.base_coord) + ": " + rows_text + "]";
+                }
+                // Its program's other coordinate (RtLook::other_coord) and whether its rows are in its block.
+                if (look.other_coord != 0u) {
+                    const std::size_t block_at = words[21] != 0u ? std::size_t{words[21] - 1u} * kRtEnvironmentWords : 0u;
+                    const bool other_made = words[21] != 0u && block_at + kRtEnvironmentWords <= environments.size() &&
+                                            (environments[block_at + 3u] & kRtCoordOtherRows) != 0u;
+                    char other_text[160] = "none";
+                    if (other_made) {
+                        float r[8];
+                        std::memcpy(r, &environments[block_at + 40u], sizeof(r));
+                        std::snprintf(other_text, sizeof(other_text), "%.3g %.3g %.3g %.3g / %.3g %.3g %.3g %.3g", static_cast<double>(r[0]),
+                                      static_cast<double>(r[1]), static_cast<double>(r[2]), static_cast<double>(r[3]), static_cast<double>(r[4]),
+                                      static_cast<double>(r[5]), static_cast<double>(r[6]), static_cast<double>(r[7]));
+                    }
+                    name += " [other coordinate " + std::to_string(look.other_coord) + (look.other_own ? " (own)" : "") + ": " + other_text + "]";
+                }
+                // Its colour map's warp (RtLook::warp_coord) as its block holds it: the warp map's coordinate's rows and the
+                // draw's warp matrix, or none.
+                if (look.warp_coord != 0u) {
+                    const std::size_t block_at = words[21] != 0u ? std::size_t{words[21] - 1u} * kRtEnvironmentWords : 0u;
+                    const bool made = words[21] != 0u && block_at + kRtEnvironmentWords <= environments.size();
+                    const std::uint32_t flags = made ? environments[block_at + 3u] : 0u;
+                    char warp_text[320] = "no block";
+                    if (made) {
+                        float r[16];
+                        std::memcpy(r, &environments[block_at + 24u], sizeof(r));
+                        std::snprintf(warp_text, sizeof(warp_text),
+                                      "%s%s%s rows %.3g %.3g %.3g %.3g / %.3g %.3g %.3g %.3g matrix %.3g %.3g %.3g %.3g / %.3g %.3g %.3g %.3g",
+                                      (flags & kRtCoordWarp) != 0u ? "on" : "off", (flags & kRtCoordWarpRows) != 0u ? ", rows" : "",
+                                      (flags & kRtCoordWarpMatrix) != 0u ? ", the draw's matrix" : ", the cooked matrix",
+                                      static_cast<double>(r[0]), static_cast<double>(r[1]), static_cast<double>(r[2]), static_cast<double>(r[3]),
+                                      static_cast<double>(r[4]), static_cast<double>(r[5]), static_cast<double>(r[6]), static_cast<double>(r[7]),
+                                      static_cast<double>(r[8]), static_cast<double>(r[9]), static_cast<double>(r[10]), static_cast<double>(r[11]),
+                                      static_cast<double>(r[12]), static_cast<double>(r[13]), static_cast<double>(r[14]), static_cast<double>(r[15]));
+                    }
+                    name += " [warp coordinate " + std::to_string(look.warp_coord) + ", matrix " + std::to_string(look.warp_matrix) + ", map " +
+                            std::to_string(look.warp_map) + ": " + warp_text + "]";
                 }
                 // Its maps' level biases as the raster's sampler adds them (rt_map_bias): the colour map's (word 27),
                 // then each of its table's that has one, by its place.

@@ -86,6 +86,9 @@ struct FormMap {
     std::uint8_t alpha = 0u;  // NEBULA_FORM_ALPHA_*; NEBULA_FORM_ALPHA_NONE where the form is not alpha-tested
     std::uint8_t map = 0xFFu;          // the draw's texture table entry the first stage reads as its colour; 0xFF none
     std::uint8_t environment = 0xFFu;  // the entry of the map it reads through the normal (RtLook::environment); 0xFF none
+    // The entry of each of the material's maps 0-7 (0xFF: the form samples it not): its map numbers (FTEX) are in the
+    // order its program samples them (programs.rs: a warp map, read first, is entry 0), not the material's.
+    std::uint8_t entries[8]{0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
 };
 
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.

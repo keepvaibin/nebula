@@ -446,6 +446,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     // segment does not meet it again), at most kInsideSegments; then on into the scene. Crystal (index
     // 1.7 and over): a walk a colour at ior - 0.02, ior, ior + 0.02.
     const uint way_kind = water ? kWayWater : foam || thickness < kThinGlass ? kWayWalls : kWayBody;
+    // A code-drawn water sphere (OceanSphere) as its draw shows it: its surface laid over what lies behind, unbent (its
+    // shader warps nothing behind it). Bent in and out at 1.33 the ball was a lens: Bonefin's inner planet shrunk to a
+    // spot in its middle, the sky behind turned over across the rest, where the game shows the planet whole.
+    const bool unbent = water && (g_items.Load(at + 92u) & kRtOpticsSea) != 0u && g_items.Load(g_items.Load(at + 68u)) == kRtSeaSphere;
     // Aerated water (a fall's veil, foam): the art's tint none, water's medium over kFoamVeil instead.
     const bool fall = foam || (way_kind == kWayWalls && rt_clear_fall(at));
     const uint colours = way_kind == kWayBody && ior >= 1.7f ? 3u : 1u;
@@ -462,7 +466,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (way_kind == kWayWater) {
             // Into water from air: refract never turns back, and the refracted ray's cosine is at least
             // sqrt(1 - 1/ior^2).
-            dir = refract(look, n, 1.0f / c_ior);
+            dir = unbent ? look : refract(look, n, 1.0f / c_ior);
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;
             to_surface = s.skin / max(-dot(dir, n), 1e-4f);
@@ -587,7 +591,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             rt_hit_read(self, own_triangle, own_where, own_far, own_from, dir, cone, h);
             if (way_kind == kWayWater) {
                 way = own_far + to_surface;
-                const float3 bent = refract(dir, h.ns, c_ior);  // h.ns faces the ray: inside; water to air
+                const float3 bent = unbent ? dir : refract(dir, h.ns, c_ior);  // h.ns faces the ray: inside; water to air
                 const bool leaves = dot(bent, bent) > 0.0f;
                 const float exit_skin = max(0.003f * length(h.at), 0.5f);
                 from = h.at + (leaves ? -h.ns : h.ns) * exit_skin;
@@ -649,7 +653,13 @@ void main(uint3 id : SV_DispatchThreadID) {
             // through the tube; a far face many clear ways off is the underside of a sea over the void (OceanBowl),
             // deep water as an open sheet. Between kThroughWays and kBottomlessWays the one gives way to the other.
             const bool open_end = deep_test && !(last.far_ < kSeenReach);
-            const float bottomless = deep ? 1.0f
+            // A water sphere (unbent) seen from without: the game draws its inner wall behind its inside, deep water's
+            // gradient, never the sky through it; with that wall left out under the trace (OceanSphere: the game is told
+            // the tracer draws), its way out through its far face onto nothing is that deep water whole. By the way's
+            // own loss Bonefin's ball (some 4000 units across) let the sky's bright cyan swirl through, where the game
+            // paints deep blue behind the fortress.
+            const bool sphere_deep = unbent && open_end;
+            const float bottomless = deep || sphere_deep ? 1.0f
                                      : open_end ? smoothstep(kThroughWays, kBottomlessWays, way / rt_water_clear())
                                                 : 0.0f;
             if (deep_test) {
@@ -684,7 +694,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                 uint solid_met;
                 const float solid_way = occluder_at(s.at, look, kSheetsReach, kMaskSolid | kMaskCutout, false, solid_met);
                 const float solid_far = surface_far + (solid_way >= 0.0f ? solid_way : kSheetsReach);
-                const float3 behind = sheets_under(self, look, surface_far - kSheetsFront, solid_far, cone, sun_v, lerp(seen, t, kPaintedWay));
+                const float3 behind = sheets_under(self, look, surface_far - kSheetsFront, solid_far, cone, sun_v,
+                                                   lerp(seen, t, sphere_deep ? 1.0f : kPaintedWay));
                 t = rt_blend_shown(behind, rt_paint_keeps(at, a), rt_lin(layer.rgb) * lit, a);
             }
         } else if (way_kind == kWayWalls) {

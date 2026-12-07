@@ -100,6 +100,11 @@ struct RtLook {
     std::uint8_t warp_matrix = 0u;
     // Its warp map (0-7, the warp block's first word; registries.cpp rt_looks_of), 0xFF none.
     std::uint8_t warp_map = 0xFFu;
+    // Its program's other coordinate (head word 0 bits 20-23, rt_measure.rs RTMT_PROGRAM_OTHER_SHIFT; registries.cpp
+    // rt_looks_of): the mesh's first coordinate by another matrix than the colour map's, through which its stages marked
+    // RTMT_STAGE_OTHER_COORD read their maps; from 1, 0 none. `other_own`: that coordinate is the mesh's first as it is.
+    std::uint8_t other_coord = 0u;
+    bool other_own = false;
     // The light it gives (glow, bytes 72-87): colour (largest channel 1), then candela, below 0 a luminance the
     // renderer makes an intensity by the part's size; 0 no light. Its row (glow_source's low 5 bits: 1 + the
     // program head's value, registers 1-3, constants 4-7, material colours 8-9; 16 the vertex colour; 0 none) and why
