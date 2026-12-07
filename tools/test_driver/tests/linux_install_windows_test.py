@@ -95,7 +95,7 @@ def zenity(folder, mode="install", portable_folder=None, disc=None, progress="re
 
 
 def kde(folder, mode="install", disc=None, cancel=False):
-    """A desktop with kdialog and qdbus and no zenity: kdialog records its calls in <folder>/calls.log; --radiolist prints `mode`,
+    """A desktop with kdialog and qdbus (qdbus6 too) and no zenity: kdialog records its calls in <folder>/calls.log; --radiolist prints `mode`,
     --getopenfilename `disc`, --progressbar the window's D-Bus name; qdbus records what the window is set to in <folder>/bus.log,
     and wasCancelled answers true once two lines are recorded when `cancel`."""
     calls, bus = (folder / "calls.log").as_posix(), (folder / "bus.log").as_posix()
@@ -106,12 +106,16 @@ def kde(folder, mode="install", disc=None, cancel=False):
         '    *" --getopenfilename "*) printf \'%%s\\n\' "%s"; exit 0 ;;' % disc,
         '    *" --progressbar "*) echo "org.kde.kdialog-77 /ProgressDialog"; exit 0 ;;',
         'esac', 'exit 0']) + "\n")
-    write_script(folder / "qdbus", "\n".join([
+    # As qdbus6 too: install.sh takes qdbus6 first, and a Plasma 6 desktop has the real one on PATH (it found no dialog, and
+    # the progress cases failed there).
+    bus_script = "\n".join([
         '#!/bin/sh', '[ "$1 $2" = "org.kde.kdialog-77 /ProgressDialog" ] || exit 4', 'shift 2',
         'if [ "$1" = wasCancelled ]; then',
         '    if [ "%s" = yes ] && [ "$(wc -l < "%s")" -ge 2 ]; then echo true; else echo false; fi' % ("yes" if cancel else "no", bus),
         '    exit 0', 'fi',
-        'printf \'%%s\\n\' "$*" >> "%s"' % bus, 'exit 0']) + "\n")
+        'printf \'%%s\\n\' "$*" >> "%s"' % bus, 'exit 0']) + "\n"
+    for name in ("qdbus6", "qdbus"):
+        write_script(folder / name, bus_script)
     for name in ("notify-send", "xmessage"):
         write_script(folder / name, '#!/bin/sh\nprintf \'%%s\\n\' "%s $*" >> "%s"\nexit 0\n' % (name, calls))
     return folder / "calls.log"
