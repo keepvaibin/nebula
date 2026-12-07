@@ -652,6 +652,19 @@ public:
     // drawn over the scene no later than the first of them, so the game draws them over it (a crystal cage's painted
     // highlight drawn before Freezeflame's lake, the first hidden clear draw, was covered by the lake's picture).
     std::vector<std::uint32_t> frame_raster_over;
+    // The census of those overlays as the walk meets them: with the clear layer's colour still to draw (drawn first, then
+    // they over it), after it was drawn, and before the tracer gave it (drawn under it: covered); the last walk's, and how
+    // many it listed. frame_clear_laid: the clear layer's colour drawn over the scene this walk.
+    std::uint32_t frame_overlays[3]{}, last_overlays[3]{}, last_overlays_listed = 0u;
+    // The passes holding those overlays as the walk took them: replayed, recorded to replay, drawn at once, recorded for
+    // workers; and of those walked, the draws not of the scene's own picture.
+    std::uint32_t frame_overlay_passes[5]{}, last_overlay_passes[5]{};
+    // Those drawn before the tracer's point, held back by the walk until the clear layer's colour is drawn
+    // (RenderCore::rt_draw_held_overlays), in the list's order; whether they were drawn this walk; the last walk's count.
+    std::vector<std::uint32_t> frame_held_overlays;
+    bool frame_held_drawn = false;
+    std::uint32_t last_held = 0u;
+    bool frame_clear_laid = false;
     // Every blended draw of the list the review hides (rt_review_hidden), from the walk's start: left out before the
     // tracer's point too, so its depth never stands where the tracer's scene holds nothing.
     std::vector<std::uint32_t> frame_hidden_review;

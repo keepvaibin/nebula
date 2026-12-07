@@ -1775,6 +1775,7 @@ void RenderCore::walk_draw_pass(const NebulaFramePass& pass) {
     // the walk's order with that draw: neither recorded nor replayed.
     const bool clear_over = rt_clear_over_in(pass);
     const unsigned workers = clear_over ? 0u : recording_workers(pass);
+    rt_count_overlay_pass(pass, 9u);
     // G2.8: a list's later pictures replay what its first in-between picture recorded of a pass, with their own addresses.
     if (clear_over && replay_walk_ != ReplayWalk::None) {
         if (const auto index = static_cast<std::uint32_t>(&pass - walk_.now->list->passes); index < replays_.size()) {
@@ -1785,6 +1786,7 @@ void RenderCore::walk_draw_pass(const NebulaFramePass& pass) {
         core::PassReplay& replay = replays_[index];
         if (replay_walk_ == ReplayWalk::Replay) {
             if (replay.held && replay.key == replay_key()) {
+                rt_count_overlay_pass(pass, 0u);
                 replay_pass(replay, pass, workers);
                 if (::galaxy::diagnosing(::galaxy::kDiagnoseReplayCheck)) [[unlikely]] {
                     check_replay(replay, pass, workers);
@@ -1802,6 +1804,7 @@ void RenderCore::walk_draw_pass(const NebulaFramePass& pass) {
             replay_table_slots_.clear();
             replay.ops.begin(workers != 0u ? std::max(kRecordMinChunkDraws, pass.item_count / (workers * 2u)) : ~0u);
             ReplayDraws draws(replay, renderer_, replay_table_slots_);
+            rt_count_overlay_pass(pass, 1u);
             walk_draw_items(pass, draws);
             replay.ops.finish();
             replay.held = draws.complete();
@@ -1811,10 +1814,12 @@ void RenderCore::walk_draw_pass(const NebulaFramePass& pass) {
         }
     }
     if (workers == 0u) {
+        rt_count_overlay_pass(pass, 2u);
         DirectDraws draws(renderer_.encoder(), renderer_);
         walk_draw_items(pass, draws);
         return;
     }
+    rt_count_overlay_pass(pass, 3u);
     // A big pass is resolved here as ever, in order; its encoder calls are recorded and replayed afterwards.
     draw_counts_.recorded_passes += count_draws_ ? 1u : 0u;
     draw_record_.begin(std::max(kRecordMinChunkDraws, pass.item_count / (workers * 2u)));
@@ -1847,6 +1852,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
     for (const core::ItemRange& range : walk_ranges_) {
         const std::uint32_t end = range.end;
         for (std::uint32_t i = range.first; i < end;) {
+            // An overlay held back until the clear layer's colour is drawn (rt_holds_overlay); in that walk, it alone.
+            if (scene_picture && rt_holds_overlay(i) != rt_overlay_walk_) {
+                ++i;
+                continue;
+            }
             const NebulaFrameItem& item = list.items[i];
             const bool ring = (item.flags & NEBULA_ITEM_RING) != 0u;
             const bool instanced = (item.flags & NEBULA_ITEM_INSTANCES) != 0u;
@@ -1875,6 +1885,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 continue;
             }
             // An overlay the game draws over the clear layer (rt_lays_clear): that layer's colour first.
+            if (scene_picture) {
+                rt_count_overlay(i);
+            }
             if (scene_picture && rt_lays_clear(i)) {
                 rt_clear_over_at(i);
             }
@@ -1959,7 +1972,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     }
                     if (next_culled ||
                         (scene_layer && state_stencil(state) && (state_color_write(state) ? rt_hides_light(next.slot) : rt_hides(next.slot))) ||
-                        (scene_picture && (rt_hides_clear(i + instances) || rt_lays_clear(i + instances)))) {
+                        (scene_picture && (rt_hides_clear(i + instances) || rt_lays_clear(i + instances) ||
+                                            rt_holds_overlay(i + instances) != rt_overlay_walk_))) {
                         break;  // a traced drop shadow's volume: left out when its turn comes
                     }
                     ++instances;
@@ -2263,6 +2277,7 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
 
 void RenderCore::walk_scene_end() {
     rt_clear_over();  // a clear layer whose draws the walk never reached (all culled): over the scene as it ends
+    rt_draw_held_overlays();  // the held overlays where no clear layer was drawn: at the scene's end
     rt_reactive();    // the blended draws wrote their alpha into the reactive mask: the traced light's changes join it
     pipelines_.scene_drawn();
     scene_phase_ = false;
@@ -2393,6 +2408,33 @@ void RenderCore::rt_sky_capture(const NebulaFramePass& end) {
     renderer_.end_target_pass(0u, texture_store_);
     ++walk_view_stamp_;
     rt_sky_drawn_ = true;
+}
+
+// The overlays the walk held back (rt_holds_overlay), drawn in the list's order over the clear layer's colour: from
+// rt_clear_over, perhaps at a draw's turn inside another pass's walk, whose ranges are kept and given back.
+void RenderCore::rt_draw_held_overlays() {
+    const std::vector<std::uint32_t>* const taken = rt_overlay_walk_ || walk_.now == nullptr ? nullptr : rt_take_held_overlays();
+    if (taken == nullptr) {
+        return;
+    }
+    const NebulaFrameList& list = *walk_.now->list;
+    const std::vector<std::uint32_t>& held = *taken;
+    std::vector<core::ItemRange> ranges = std::move(walk_ranges_);
+    rt_overlay_walk_ = true;
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        if (pass.kind != NEBULA_PASS_DRAW || pass.layer != NEBULA_LAYER_SCENE || pass.target != 0u) {
+            continue;
+        }
+        const auto first = std::lower_bound(held.begin(), held.end(), pass.first_item);
+        if (first == held.end() || *first >= pass.first_item + pass.item_count) {
+            continue;
+        }
+        DirectDraws draws(renderer_.encoder(), renderer_);
+        walk_draw_items(pass, draws);
+    }
+    rt_overlay_walk_ = false;
+    walk_ranges_ = std::move(ranges);
 }
 #endif
 

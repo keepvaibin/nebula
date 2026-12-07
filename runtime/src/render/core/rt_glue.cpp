@@ -641,6 +641,37 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
     return out;
 }
 
+// Why draw_map_of found no painted reflection's map for a draw whose look names one (`environment`, the material's
+// slot), for the census: not placed, no form of the mesh names a map, none is the draw's programs, or the entry the
+// form gives and how the draw's table holds it.
+std::string rt_environment_missing_why(core::Registries& registries, const NebulaFrameItem& item, const core::GpuMesh& mesh,
+                                       bool placed) {
+    if (!placed) {
+        return "not placed";
+    }
+    if (mesh.form_maps_count == 0u) {
+        return "no form names a map";
+    }
+    const core::GpuModel& model = registries.model(mesh.model);
+    const NebulaPipelineDesc& desc = registries.pipeline(item.pipeline).desc;
+    for (std::uint32_t f = mesh.form_maps_first; f < mesh.form_maps_first + mesh.form_maps_count && f < model.form_maps.size(); ++f) {
+        const core::FormMap& form = model.form_maps[f];
+        if (form.vertex != desc.vertex || form.pixel != desc.pixel) {
+            continue;
+        }
+        const core::TextureTable& table = registries.table(item.textures);
+        const std::string entry = std::to_string(form.environment);
+        if (form.environment == 0xFFu) {
+            return "its form reads it at no entry (its colour at " + std::to_string(form.map) + ")";
+        }
+        if (form.environment >= table.count || std::size_t{form.environment} * 2u + 1u >= table.list_pairs.size()) {
+            return "entry " + entry + " past the draw's " + std::to_string(table.count);
+        }
+        return "entry " + entry + ((table.list_pairs[std::size_t{form.environment} * 2u] & core::kTargetMap) != 0u ? " a target" : "");
+    }
+    return "none of " + std::to_string(mesh.form_maps_count) + " forms is the draw's programs";
+}
+
 // A draw over a mirror's view: its colour map a target a mirror's passes draw (NEBULA_LAYER_MIRROR). It is the game's
 // own reflection, never a stand-in the tracer replaces, whatever its review row says: Freezeflame's lake sheet
 // (iceringiceplanet BackFaceMat, a row's screen-warp layer) draws the mirror's view through a warp, and hidden, the
@@ -1163,12 +1194,20 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(in.sky_light[2]), static_cast<double>(rt_->dome_mean), static_cast<double>(rt_->dome_colour[0]),
                          static_cast<double>(rt_->dome_colour[1]), static_cast<double>(rt_->dome_colour[2]), rt_->frame_domes,
                          static_cast<double>(art_fill));
+            // The eye in the stage's world (its turn's columns: the eye looks along its -z), for a stage's sun chosen
+            // against the view the game opens on (rt_stages.tsv).
+            const float* turn = &in.world_from_eye[0][0];
+            std::fprintf(stderr, "[rt] frame %llu: the eye: toward %.3f %.3f %.3f, up %.3f %.3f %.3f, at %.0f %.0f %.0f in the world\n",
+                         static_cast<unsigned long long>(frame_index_), static_cast<double>(-turn[2]), static_cast<double>(-turn[6]),
+                         static_cast<double>(-turn[10]), static_cast<double>(turn[1]), static_cast<double>(turn[5]), static_cast<double>(turn[9]),
+                         static_cast<double>(turn[3]), static_cast<double>(turn[7]), static_cast<double>(turn[11]));
             std::fprintf(stderr,
                          "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws; %u past the cap made area lights), %u "
-                         "particle effects as lamps (of %u draws of a lit effect, %u particles), %u lamp beams (of %zu volumes)\n",
+                         "particle effects as lamps (of %u draws of a lit effect, %u particles), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
                          rt_->frame_glow_draws, rt_->frame_glow_left, rt_->frame_lamps_effects, rt_->frame_effect_draws,
-                         rt_->frame_effect_particles, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size());
+                         rt_->frame_effect_particles, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
+                         rt_->frame_hidden_lights.size());
             std::fprintf(stderr,
                          "[rt] frame %llu: %zu draws the review hides while tracing; %zu black hole lenses of %u cores drawn (bound bits %u; the nearest at %.0f %.0f "
                          "%.0f in the eye's space, radius %.1f; %u pixels it bends or swallows)\n",
@@ -1179,10 +1218,14 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          "[rt] frame %llu: draws left out: %u not the world's surfaces, %u another camera's, %u blended or "
                          "not in the depth, %u with no structure, %u drawn after the tracer's point; %u lit draws take their own "
                          "light (%u an ambient over 1.25 times the frame's, %u the game names at the draw; %u lit with an ambient, "
-                         "the frame's key share %.3f)\n",
+                         "the frame's key share %.3f); the game's overlays over the clear layer: %u listed, %u met before its colour, "
+                         "%u after it, %u before the tracer gave it, %u held from before its point; their passes %u replayed, %u recorded, %u drawn, %u for workers, %u off "
+                         "the scene's picture\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_left[0], rt_->frame_left[1],
                          rt_->frame_left[2], rt_->frame_left[3], rt_->frame_left[4], rt_->frame_own_light[0], rt_->frame_own_light[1], rt_->frame_own_named,
-                         rt_->frame_own_light[2], static_cast<double>(rt_->frame_own_sun));
+                         rt_->frame_own_light[2], static_cast<double>(rt_->frame_own_sun), rt_->last_overlays_listed, rt_->last_overlays[0],
+                         rt_->last_overlays[1], rt_->last_overlays[2], rt_->last_held, rt_->last_overlay_passes[0], rt_->last_overlay_passes[1],
+                         rt_->last_overlay_passes[2], rt_->last_overlay_passes[3], rt_->last_overlay_passes[4]);
             std::fprintf(stderr,
                          "[rt] frame %llu: %u instances (%u skinned posed, %u wait for structures), scene %s, %u passes (%u refused), "
                          "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer (%u code-drawn water, %u glass over the frame's copy), %u code-drawn solid, %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u\n",
@@ -1237,6 +1280,15 @@ bool RenderCore::rt_takes_lamps() {
     rt_->frame_beam_lamps.clear();
     rt_->frame_hidden_lights.clear();
     rt_->frame_hidden_clear.clear();
+    std::copy_n(rt_->frame_overlays, 3u, rt_->last_overlays);
+    std::fill_n(rt_->frame_overlays, 3u, 0u);
+    std::copy_n(rt_->frame_overlay_passes, 5u, rt_->last_overlay_passes);
+    rt_->last_held = static_cast<std::uint32_t>(rt_->frame_held_overlays.size());
+    rt_->frame_held_overlays.clear();
+    rt_->frame_held_drawn = false;
+    std::fill_n(rt_->frame_overlay_passes, 5u, 0u);
+    rt_->last_overlays_listed = static_cast<std::uint32_t>(rt_->frame_raster_over.size());
+    rt_->frame_clear_laid = false;
     rt_->frame_raster_over.clear();
     rt_->frame_hidden_review.clear();
     rt_->frame_clear_picture = nullptr;
@@ -1376,6 +1428,47 @@ void RenderCore::rt_review_hidden() {
     }
     std::sort(hidden.begin(), hidden.end());
     hidden.erase(std::unique(hidden.begin(), hidden.end()), hidden.end());
+    // The blended overlays the review leaves to the game (RtLook::raster) that the game draws before the tracer's point
+    // (the first opaque end): the clear layer's colour, drawn over the scene after them, covered them, and Melty
+    // Molten's crystals lost their green sheen to read as pink stone. The walk holds them back and draws them over that
+    // colour (rt_draw_held_overlays).
+    std::vector<std::uint32_t>& held = rt_->frame_held_overlays;
+    for (std::uint32_t p = 0; p < list.pass_count && list.passes[p].kind != NEBULA_PASS_OPAQUE_END; ++p) {
+        const NebulaFramePass& draws = list.passes[p];
+        if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE || draws.target != 0u) {
+            continue;
+        }
+        for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+            const NebulaFrameItem& item = list.items[i];
+            if ((item.flags & (kRtItemNotPlaced | NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) != 0u || item.mesh >= registries_.mesh_count()) {
+                continue;
+            }
+            const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
+            const bool blended = (state & kRtBlendBits) != 0u || (state & kRtDepthWrite) == 0u;
+            if (!blended || (state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u) {
+                continue;
+            }
+            const core::GpuMesh& mesh = registries_.mesh(item.mesh);
+            const core::RtLook& look = rt_material_mesh(registries_, *rt_, item, item.mesh, mesh).look;
+            if (look.raster && !look.hidden) {
+                held.push_back(i);
+            }
+        }
+    }
+    std::sort(held.begin(), held.end());
+}
+
+const std::vector<std::uint32_t>* RenderCore::rt_take_held_overlays() noexcept {
+    if (rt_ == nullptr || rt_->frame_held_overlays.empty() || rt_->frame_held_drawn) {
+        return nullptr;
+    }
+    rt_->frame_held_drawn = true;
+    return &rt_->frame_held_overlays;
+}
+
+bool RenderCore::rt_holds_overlay(std::uint32_t draw) const noexcept {
+    return rt_ != nullptr && !rt_->frame_held_overlays.empty() &&
+           std::binary_search(rt_->frame_held_overlays.begin(), rt_->frame_held_overlays.end(), draw);
 }
 
 bool RenderCore::rt_hides(std::uint32_t slot) const noexcept {
@@ -1399,6 +1492,7 @@ bool RenderCore::rt_hides_light(std::uint32_t slot) const noexcept {
 // stone). With the tracer off the game's draws stand.
 void RenderCore::rt_light_volumes() {
     constexpr float kRtBeamShare = 10.0f;
+    constexpr float kRtLampDown = 0.5f;  // the sine of 30 degrees under level
     constexpr std::uint32_t kAddedWhereMarked = NEBULA_STATE_BLEND(1, NEBULA_FACTOR_SRC_ALPHA, NEBULA_FACTOR_ONE) | NEBULA_STATE_COLOR_WRITE |
                                                 NEBULA_STATE_STENCIL(NEBULA_STENCIL_IF_SET, NEBULA_STENCIL_ZERO);
     constexpr std::uint32_t kStateRead = kRtBlendBits | NEBULA_STATE_COLOR_WRITE | 0xFu << 20u | NEBULA_STATE_STENCIL_VOLUME;
@@ -1406,10 +1500,16 @@ void RenderCore::rt_light_volumes() {
     std::vector<std::uint32_t>& lights = rt_->frame_hidden_lights;
     beams.clear();
     lights.clear();
+    std::vector<std::uint32_t> lit_slots;  // every slot made a beam this walk, its draws hidden or not
     if (walk_.now == nullptr || walk_.now->list == nullptr) {
         return;
     }
     const NebulaFrameList& list = *walk_.now->list;
+    // The scene's camera, as its opaque end names it (a draw pass names none): the eye the player's up is in.
+    std::uint32_t scene_camera = NEBULA_NONE32;
+    for (std::uint32_t p = 0; p < list.pass_count && scene_camera == NEBULA_NONE32; ++p) {
+        scene_camera = list.passes[p].kind == NEBULA_PASS_OPAQUE_END ? list.passes[p].scene_camera : NEBULA_NONE32;
+    }
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
         if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE || draws.target != 0u) {
@@ -1419,7 +1519,7 @@ void RenderCore::rt_light_volumes() {
             const NebulaFrameItem& item = list.items[i];
             if (item.slot == 0u || (item.flags & (NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) != 0u || item.mesh >= registries_.mesh_count() ||
                 item.block >= list.block_count || (registries_.pipeline(item.pipeline).desc.state & kStateRead) != kAddedWhereMarked ||
-                std::find(lights.begin(), lights.end(), item.slot) != lights.end()) {
+                std::find(lit_slots.begin(), lit_slots.end(), item.slot) != lit_slots.end()) {
                 continue;
             }
             const NebulaFrameBlock& block = list.blocks[item.block];
@@ -1477,7 +1577,22 @@ void RenderCore::rt_light_volumes() {
             lamp.reach = 2.0f * length;
             lamp.candela = kRtBeamShare * std::min(colour[3], 1.0f);
             beams.push_back(lamp);
-            lights.push_back(item.slot);
+            lit_slots.push_back(item.slot);
+            // A lamp shines down onto what it lights (a swinging lamp's, a spotlight's cone): its draws give way to the
+            // traced beam. A beam that runs across the ground (Dreadnought's eye beamers sweeping the disc, a reactor's
+            // beams) is a glowing beam the game shows by brightening what lies in it: by its light alone, along a disc
+            // it lies on, the yellow beams went to a faint orange streak (e60). Its draws stand; its light is added.
+            // Down by the player's up: kRtLampDown below level at least. The block's rows place the beam in its camera's
+            // eye (the game's position matrices), the player's up is in the scene camera's: a block of another camera
+            // keeps the lamp's way.
+            bool shines_down = true;
+            if (list.sky_up_known != 0u && scene_camera != NEBULA_NONE32 && block.camera == scene_camera) {
+                const float rise = lamp.direction[0] * list.sky_up[0] + lamp.direction[1] * list.sky_up[1] + lamp.direction[2] * list.sky_up[2];
+                shines_down = -rise >= kRtLampDown;
+            }
+            if (shines_down) {
+                lights.push_back(item.slot);
+            }
         }
     }
     std::sort(lights.begin(), lights.end());
@@ -1491,6 +1606,31 @@ bool RenderCore::rt_hides_clear(std::uint32_t draw) const noexcept {
     return rt_ != nullptr &&
            (std::binary_search(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end(), draw) ||
             std::binary_search(rt_->frame_hidden_review.begin(), rt_->frame_hidden_review.end(), draw));
+}
+
+void RenderCore::rt_count_overlay_pass(const NebulaFramePass& pass, unsigned how) noexcept {
+    if (rt_ == nullptr || rt_->frame_raster_over.empty()) {
+        return;
+    }
+    std::uint32_t held = 0u;
+    for (const std::uint32_t draw : rt_->frame_raster_over) {
+        held += draw >= pass.first_item && draw < pass.first_item + pass.item_count ? 1u : 0u;
+    }
+    if (how == 9u) {
+        // Walked anywhere: those not of the scene's own picture (another layer, a target, the sky's).
+        if (pass.layer != NEBULA_LAYER_SCENE || pass.target != 0u || rt_sky_walk_) {
+            rt_->frame_overlay_passes[4] += held;
+        }
+        return;
+    }
+    rt_->frame_overlay_passes[how] += held;
+}
+
+void RenderCore::rt_count_overlay(std::uint32_t draw) noexcept {
+    if (rt_ == nullptr || !std::binary_search(rt_->frame_raster_over.begin(), rt_->frame_raster_over.end(), draw)) {
+        return;
+    }
+    ++rt_->frame_overlays[rt_->frame_clear_picture != nullptr ? 0u : rt_->frame_clear_laid ? 1u : 2u];
 }
 
 bool RenderCore::rt_lays_clear(std::uint32_t draw) const noexcept {
@@ -1511,7 +1651,9 @@ void RenderCore::rt_clear_over() {
     }
     void* const picture = rt_->frame_clear_picture;
     rt_->frame_clear_picture = nullptr;
+    rt_->frame_clear_laid = true;
     renderer_.rt_over(picture, rt_->frame_clear_size[0], rt_->frame_clear_size[1]);
+    rt_draw_held_overlays();
 }
 
 void RenderCore::rt_reactive() {
@@ -1971,6 +2113,16 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // second_on_depth) and the clear layer covers it.
             const core::GpuMesh& drawn_mesh = registries_.mesh(item.mesh);
             const bool water_body = (drawn_mesh.look.look & 255u) == kRtClassWater;
+            // A draw of the clear layer is left out of the raster once its structure is built (frame_clear_draws): no walk
+            // writes its texture list, and after the registries' idle frames its table retires, its maps' places gone.
+            // Space Junk's crystals and bubbles then read no colour map and no painted reflection (the census: entry 0
+            // past the draw's list), its crystal a black-striped cylinder. Its list is walked here, as the raster's walk
+            // walks a drawn one.
+            if (blended || water_body || (drawn_mesh.look.look & 255u) == kRtClassGlass) {
+                gpu::Address lists = 0u;
+                std::uint32_t list_first = 0u, list_targets = 0u;
+                walk_tables(item.textures, lists, list_first, list_targets);
+            }
             // Glass the game draws opaque over a copy of the frame (its colour map a target's picture: a crystal cage's
             // IndTex lays the warped frame copy under its constant by the vertex's colour) shows what is behind it, so it
             // is the second layer's as water drawn opaque is: met as a solid, Freezeflame's crystals read as mauve stone.
@@ -2110,6 +2262,23 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 words[13] = walk_previous_[item.block];
                 words[20] = words[8];
                 words[23] = 255u;  // all passes, the class's own body and shine; no painted reflection
+                // An ocean ring's pipe (OceanRingPipeOutside: the tube under Loopdeeswoop's and Sea Slide's water): the game
+                // paints it opaque in the stage's colour (its constants' first row) with a highlight by the normal, by no
+                // light of the scene. Its first map is the indirect warp, no colour: read as one, and lit by the sun and
+                // the sky, the tube traced grey, the water over it a dark teal and the far loops grey where the game's
+                // are light blue. Its colour shows itself, as a painted material's whose light is painted into its art.
+                if (!site_water && rt_site_shader(site.desc.vertex) == NEBULA_SHADER_OCEAN_RING_PIPE_OUTSIDE &&
+                    item.constants < list.constants_count && list.constants != nullptr &&
+                    list.constants[item.constants].rows != nullptr &&
+                    list.constants[item.constants].vertex_rows + list.constants[item.constants].pixel_rows >= 1u) {
+                    const float* const stage_colour = list.constants[item.constants].rows[0];
+                    const auto byte_of = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                    words[8] = kRtNoMap;
+                    words[20] = kRtNoMap;
+                    words[11] = (words[11] & ~255u) | core::kRtmtPainted;
+                    words[12] = byte_of(stage_colour[0]) | byte_of(stage_colour[1]) << 8u | byte_of(stage_colour[2]) << 16u;
+                    words[15] |= core::kRtLookShowsItself;
+                }
                 // A sea's own paint (rt_sea_block), by its shader's constants and its water map (the first).
                 if (site_water && site_maps.count != 0u && site_maps.list_pairs.size() >= 2u && (site_maps.list_pairs[0] & core::kTargetMap) == 0u &&
                     item.constants < list.constants_count && list.constants != nullptr) {
@@ -2129,7 +2298,33 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 }
                 items.insert(items.end(), std::begin(words), std::end(words));
                 if (census) {
-                    rt_->frame_item_names.emplace_back("code-drawn water");
+                    // Its sea's paint as its block holds it: kind, alpha, the tint of what shows through, the highlight,
+                    // its painted environment; lit where its program sums the lights.
+                    std::string name = site_water ? "code-drawn water" : "code-drawn solid";
+                    if (words[17] != 0u) {
+                        const std::uint32_t* const sea = seas.data() + std::size_t{words[17] - 1u} * kRtSeaWords;
+                        float value[12];
+                        std::memcpy(value, sea, sizeof(value));
+                        char text[220];
+                        std::snprintf(text, sizeof(text), " [sea kind %u alpha %.3g tint %.3g %.3g %.3g highlight %.3g %.3g %.3g at %.3g%s%s]",
+                                      sea[0], value[2], value[8], value[9], value[10], value[4], value[5], value[6], value[7],
+                                      (sea[3] & kRtSeaEnvironment) != 0u ? ", its environment" : ", no environment",
+                                      (words[1] & kRtItemLit) != 0u ? ", lit" : ", unlit");
+                        name += text;
+                    } else if (site_water) {
+                        name += site_maps.list_pairs.size() >= 2u ? " [no sea block]" : " [no sea block: no maps]";
+                    }
+                    // Its shader, its maps (a target's marked) and its constant rows.
+                    name += " [shader " + std::to_string(rt_site_shader(site.desc.vertex)) + ", " + std::to_string(site_maps.count) + " maps:";
+                    for (std::size_t m = 0; m + 1u < site_maps.list_pairs.size() && m < 16u; m += 2u) {
+                        name += (site_maps.list_pairs[m] & core::kTargetMap) != 0u ? " target" : " map";
+                    }
+                    if (item.constants < list.constants_count && list.constants != nullptr) {
+                        name += ", rows " + std::to_string(list.constants[item.constants].vertex_rows) + "+" +
+                                std::to_string(list.constants[item.constants].pixel_rows);
+                    }
+                    name += "]";
+                    rt_->frame_item_names.emplace_back(std::move(name));
                 }
                 core::RtSkinIn skin;
                 // Named by the draw (its object's slot and part), not the mesh, which the game sends again as the waves move.
@@ -2444,11 +2639,33 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // made (rt_coordinates), or why not; and the clear layer's.
                 if (look.environment != 0xFFu) {
                     const bool listed = item.constants < list.constants_count && list.constants[item.constants].rows != nullptr;
-                    name += std::string(" [painted reflection: map ") + (cut.environment != kRtNoMap ? "found" : "missing") + ", coordinate " +
+                    name += std::string(" [painted reflection: map ") + (cut.environment != kRtNoMap ? std::string("found")
+                                                                       : "missing: " + rt_environment_missing_why(registries_, item, material, slot != kRtMeshNone)) +
+                            ", coordinate " +
                             std::to_string(look.env_coord) + ", block " + (words[21] != 0u ? "made" : listed ? "none (listed rows)" : "none") + "]";
                 }
+                // Its colour map's coordinate where a matrix moves it (rt_coordinates' kRtCoordBase rows), as the tracer
+                // reads it: the two rows, or none.
+                if (look.base_coord != 0u) {
+                    const std::size_t block_at = words[21] != 0u ? std::size_t{words[21] - 1u} * kRtEnvironmentWords : 0u;
+                    const bool base_made = words[21] != 0u && block_at + kRtEnvironmentWords <= environments.size() &&
+                                           (environments[block_at + 3u] & kRtCoordBase) != 0u;
+                    char rows_text[160] = "none";
+                    if (base_made) {
+                        float r[8];
+                        std::memcpy(r, &environments[block_at + 16u], sizeof(r));
+                        std::snprintf(rows_text, sizeof(rows_text), "%.3g %.3g %.3g %.3g / %.3g %.3g %.3g %.3g", static_cast<double>(r[0]),
+                                      static_cast<double>(r[1]), static_cast<double>(r[2]), static_cast<double>(r[3]), static_cast<double>(r[4]),
+                                      static_cast<double>(r[5]), static_cast<double>(r[6]), static_cast<double>(r[7]));
+                    }
+                    name += " [colour coordinate " + std::to_string(look.base_coord) + ": " + rows_text + "]";
+                }
                 if (second) {
-                    name += " [clear layer, class " + std::to_string(look_class) + "]";
+                    // How it joined the layer: drawn over the frame's copy (framed glass), blended, or water drawn opaque;
+                    // and its colour map (word 8) as the clear pass reads it.
+                    name += " [clear layer, class " + std::to_string(look_class) +
+                            (framed_glass ? ", over the frame's copy" : blended ? ", blended" : water_body ? ", water" : "") +
+                            (words[8] == kRtNoMap ? ", no map" : ", its map") + "]";
                 }
                 rt_->frame_item_names.emplace_back(std::move(name));
             }

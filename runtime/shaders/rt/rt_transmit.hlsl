@@ -244,6 +244,71 @@ bool own_face(uint self, float3 from, float3 dir, float least, float reach, out 
     return true;
 }
 
+// The game's other sheets of water behind the one the clear layer shows, on the eye's ray (Beach Bowl: its code-drawn
+// sea over the CxSea waves over the GxCup lagoon, each drawn over what the frame holds): their paints laid over
+// `behind`, the farthest first, each at the alpha its program gives (as its draw blends it), lit as its draw lights it
+// (by the sun and the sky where its program sums the lights, whole where it takes none). The kSheetsUnder nearest past
+// `from_t` and short of `reach`, the sheet shown (`self`) and any but water passed. By the shown sheet's paint alone
+// Beach Bowl's sea read a pale mint over the sand, where the game's sheets together paint a deep turquoise.
+static const uint kSheetsUnder = 3u;
+static const float kSheetsReach = 2000.0f;  // how far past its surface they are looked for where nothing solid is drawn behind
+static const float kSheetsFront = 200.0f;   // how far in front of the shown sheet's surface they are looked for
+float3 sheets_under(uint self, float3 look, float from_t, float reach, float cone, float3 sun_v, float3 behind) {
+    RayDesc ray;
+    ray.Origin = float3(0.0f, 0.0f, 0.0f);
+    ray.Direction = look;
+    ray.TMin = max(from_t, 0.0f);
+    ray.TMax = max(reach, ray.TMin);
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
+    float far_[kSheetsUnder];
+    uint sheet[kSheetsUnder], triangle_[kSheetsUnder];
+    float2 where_[kSheetsUnder];
+    uint count = 0u;
+    [unroll] for (uint k = 0u; k < kSheetsUnder; ++k) {
+        far_[k] = 3.0e38f;
+        sheet[k] = 0u;
+        triangle_[k] = 0u;
+        where_[k] = float2(0.0f, 0.0f);
+    }
+    while (query.Proceed()) {
+        const uint candidate = rt_hit_item(query.CandidateInstanceID());
+        if (candidate == self || (g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) != kClassWater) {
+            continue;
+        }
+        const float t = query.CandidateTriangleRayT();
+        // Kept nearest first: the new one in at its place, the farthest out.
+        if (count == kSheetsUnder && t >= far_[kSheetsUnder - 1u]) {
+            continue;
+        }
+        uint k = min(count, kSheetsUnder - 1u);
+        while (k > 0u && far_[k - 1u] > t) {
+            far_[k] = far_[k - 1u];
+            sheet[k] = sheet[k - 1u];
+            triangle_[k] = triangle_[k - 1u];
+            where_[k] = where_[k - 1u];
+            --k;
+        }
+        far_[k] = t;
+        sheet[k] = candidate;
+        triangle_[k] = query.CandidatePrimitiveIndex();
+        where_[k] = query.CandidateTriangleBarycentrics();
+        count = min(count + 1u, kSheetsUnder);
+    }
+    for (uint k = count; k > 0u; --k) {
+        RtHit h;
+        rt_hit_read(sheet[k - 1u], triangle_[k - 1u], where_[k - 1u], far_[k - 1u], ray.Origin, look, cone, h);
+        if (h.paint_alpha < 0.0f) {
+            continue;  // no program: a code-drawn sea's paint is its own sheet's alone
+        }
+        const float a = saturate(h.paint_alpha);
+        const float3 lit = (h.item_flags & kItemLit) != 0u ? rt_sun_facing(saturate(dot(h.ns, g_sun.xyz))) * sun_v + max(g_sky_light.rgb, 0.0f)
+                                                          : float3(1.0f, 1.0f, 1.0f);
+        behind = behind * (1.0f - a) + a * rt_lin(saturate(h.base)) * lit;
+    }
+    return behind;
+}
+
 // The walks (one a pixel; crystal one a colour), as steps: each step at most one query of the pixel's own instance
 // (own_face) and one look (transmit_look), then the walk's one shading of the look it ends on (transmit_shade). One
 // textual call of each, so the pass holds one copy of each walk's ray queries (each call of a function that traces is
@@ -611,7 +676,15 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float3 lit = (g_items.Load(at + 4u) & kItemLit) != 0u
                                        ? rt_sun_facing(saturate(dot(n, g_sun.xyz))) * sun_v + max(g_sky_light.rgb, 0.0f)
                                        : float3(1.0f, 1.0f, 1.0f);
-                const float3 behind = lerp(seen, t, kPaintedWay);
+                // Under it the game's other sheets there (sheets_under), from kSheetsFront in front of its surface (the
+                // game lays them by their draws' order, not their depth: Beach Bowl's code-drawn sea stands over its
+                // lagoon) to the nearest solid or cut-out thing on the eye's ray behind it (the depth holds the lagoon,
+                // drawn opaque: by the depth the sheets were looked for over the surface's own width alone).
+                const float surface_far = length(s.at);
+                uint solid_met;
+                const float solid_way = occluder_at(s.at, look, kSheetsReach, kMaskSolid | kMaskCutout, false, solid_met);
+                const float solid_far = surface_far + (solid_way >= 0.0f ? solid_way : kSheetsReach);
+                const float3 behind = sheets_under(self, look, surface_far - kSheetsFront, solid_far, cone, sun_v, lerp(seen, t, kPaintedWay));
                 t = behind * rt_paint_keeps(at, a) + a * rt_lin(layer.rgb) * lit;
             }
         } else if (way_kind == kWayWalls) {

@@ -306,6 +306,7 @@ struct RtHit {
     uint item_flags;       // the item table's word 1 (lit, thin, sky, area ...)
     float3 base;           // albedo estimate: record base * first map * vertex colour where flagged
     float alpha;           // first map's alpha
+    float paint_alpha;     // the alpha its program gives its colour (the game blends it by); -1 where it has none
     float3 emission;       // what it shows with no light
     float roughness, metal, share, ior, thickness;
     float far;             // the ray's length to it
@@ -364,6 +365,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.base = rt_bytes3(w3.x);
     h.share = float(w3.x >> 24u) / 255.0f;
     h.alpha = 1.0f;
+    h.paint_alpha = -1.0f;
     h.emission = float3(0.0f, 0.0f, 0.0f);
     // Its index (item word 15 bits 12-19, (ior - 1) x 100; 0: the class's own) and thickness (word 17, units).
     const uint ior_bits = w3.w >> 12u & 255u;
@@ -467,9 +469,9 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                           (k == 0u ? u : k == 1u ? v : w);
             }
             const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
-            programmed_colour = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
-                                                  float4(painted_map ? float3(0.0f, 0.0f, 0.0f) : map, h.alpha), vertex,
-                                                  g_items.Load(at + 64u), g_items.Load(at + 100u), h.uv, lod);
+            programmed_colour = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
+                                                        float4(painted_map ? float3(0.0f, 0.0f, 0.0f) : map, h.alpha), vertex,
+                                                        g_items.Load(at + 64u), g_items.Load(at + 100u), h.uv, lod, h.paint_alpha);
             programmed = true;
         }
     }

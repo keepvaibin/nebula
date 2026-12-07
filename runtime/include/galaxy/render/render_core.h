@@ -255,6 +255,7 @@ private:
     int rt_sky_face_ = -1;       // walk_view: the face being drawn, -1 none
     bool rt_sky_walk_ = false;   // walk_draw_items draws the sky's items alone
     std::uint32_t rt_sky_pass_ = 0u;  // while rt_sky_walk_: the list's pass whose copy is drawn
+    bool rt_overlay_walk_ = false;    // walk_draw_items draws the held overlays alone (rt_draw_held_overlays)
 #if defined(NEBULA_RT_HOST)
     void rt_sky_capture(const NebulaFramePass& begin);  // the scene's begin, before its first draw
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
@@ -302,6 +303,15 @@ private:
     // A blended overlay the review leaves to the game (RtLook::raster) while the clear layer's colour is not yet drawn:
     // at its turn that colour is drawn first (rt_clear_over_at), then the draw over it.
     [[nodiscard]] bool rt_lays_clear(std::uint32_t draw) const noexcept;
+    // The census of those overlays (RtWalk frame_overlays): at a scene draw's turn.
+    void rt_count_overlay(std::uint32_t draw) noexcept;
+    void rt_count_overlay_pass(const NebulaFramePass& pass, unsigned how) noexcept;
+    // An overlay the review leaves to the game drawn before the tracer's point (rt_review_hidden): the walk holds it back
+    // and draws it once the clear layer's colour is drawn (rt_draw_held_overlays: at rt_clear_over, else the scene's end).
+    [[nodiscard]] bool rt_holds_overlay(std::uint32_t draw) const noexcept;
+    void rt_draw_held_overlays();
+    // The held overlays once a walk (none, or drawn already: null); marks them drawn.
+    [[nodiscard]] const std::vector<std::uint32_t>* rt_take_held_overlays() noexcept;
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass& pass) const noexcept;
 #else
     bool rt_takes_lamps() noexcept { return false; }
@@ -312,6 +322,10 @@ private:
     void rt_reactive() noexcept {}
     void rt_clear_over_at(std::uint32_t) noexcept {}
     [[nodiscard]] bool rt_lays_clear(std::uint32_t) const noexcept { return false; }
+    void rt_count_overlay(std::uint32_t) noexcept {}
+    void rt_count_overlay_pass(const NebulaFramePass&, unsigned) noexcept {}
+    [[nodiscard]] bool rt_holds_overlay(std::uint32_t) const noexcept { return false; }
+    void rt_draw_held_overlays() noexcept {}
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
     void rt_stop() noexcept {}

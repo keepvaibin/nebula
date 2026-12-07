@@ -515,6 +515,22 @@ void main(uint3 id : SV_DispatchThreadID) {
                 framed = float4(saturate(shell), kRtShellLeast + (kRtShellMost - kRtShellLeast) * saturate(shell_alpha));
             }
         }
+        // A body of water whose colour map is its painted environment (Beach Bowl's and the Floater Land's sea, GxCupMat:
+        // the sphere map by the normal plus K0, at the register's alpha): its program on that map read as the draw reads
+        // it, by the normal's coordinate. Read through the mesh's coordinate the sea took one texel of the sphere map,
+        // and over the sand it read a pale mint where the game paints a deep turquoise.
+        if (second && class_ == kClassWater && (g_items.Load(at_item + 92u) & kRtOpticsSea) == 0u) {
+            const uint sea_block = g_items.Load(at_item + 84u);
+            float4 sea_map;
+            if (sea_block != 0u && (g_items.Load(sea_block) == third.x || third.x == 0xFFFFFFFFu) &&
+                rt_environment_sample(at_item, normalize(smooth_), 0.0f, sea_map)) {
+                float sea_alpha;
+                base.rgb = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sea_map, vertex,
+                                                   g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
+                                                   float2(map_per_pixel, 0.0f), sea_alpha);
+                paint_alpha = sea_alpha;
+            }
+        }
     }
     // A code-drawn sea (its draw a site's own shader: no program) in the colour and at the alpha its shader paints it.
     if (second && class_ == kClassWater && (g_items.Load(at_item + 92u) & kRtOpticsSea) != 0u && shaded.z < kMeshNone) {

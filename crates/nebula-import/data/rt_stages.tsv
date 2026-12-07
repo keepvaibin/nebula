@@ -14,7 +14,7 @@ AstroDome	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: the Observatory's domes
 AstroGalaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: the Comet Observatory in space (VROrbit): no air
 BattleShipGalaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Battlerock in orbit (RockPlanetOrbitSky): space, no air
 BeltConveyerExGalaxy	auto	1	0.0175	1	1	40	150	0.00003	1 1 1	1770			air 0.00003: a conveyor galaxy under a cloud sky (CloudSky): light day haze
-BreakDownPlanetGalaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: a breaking planet in space (VROrbit): no air
+BreakDownPlanetGalaxy	auto	1	0.0175	1.6	1	40	150	0	1 1 1	1770			air 0: a breaking planet in space (VROrbit): no air Breakdown planet in space: its arrival faces in shade at the art's fill read 0.63 of RT-off. The game's ambient 1.6 times over.
 CannonFleetGalaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Dreadnought, a fleet in space (VROrbit): no air
 CocoonExGalaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Sling Pod in dark space (VRDarkSpace): no air
 CosmosGardenGalaxy	auto	1	0.0175	1	1	40	150	0.00002	1 1 1	1770			air 0.00002: Gusty Garden (GreenPlanetOrbitSky): a garden sky over a green planet, faint haze
@@ -34,9 +34,9 @@ HellProminenceGalaxy	auto	1	0.0175	1	1	40	150	0.00003	1 1 1	1770			air 0.00003: 
 HoneyBeeExGalaxy	auto	1	0.0175	1	1	40	150	0.00003	1 1 1	1770			air 0.00003: Honeyclimb (CloudSky): a cloud sky, light day haze
 HoneyBeeKingdomGalaxy	auto	1	0.0175	1	1	40	150	0.00002	1 1 1	1770			air 0.00002: Honeyhive (HalfGalaxySky): a day sky over the forest, faint haze for the sun shafts
 IceVolcanoGalaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Freezeflame under an aurora (AuroraSky): a stage in space under a painted aurora, no air (a trace of haze over the sky's picture lifted its black 1 to 24 of 255, the aurora washed)
-KoopaBattleVs1Galaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Bowser's Star Reactor (KoopaVS1Sky): space, no air
+KoopaBattleVs1Galaxy	auto	1	0.0175	1.6	1	40	150	0	1 1 1	1770			air 0: Bowser's Star Reactor (KoopaVS1Sky): space, no air Bowser's Star Reactor: its arrival platform lies in the gravity tube's shadow under a red nebula's near-black dome (the art's fill 0.019): at the art's fill the stone read 0.46 of RT-off. The game's ambient 1.6 times over (the fill about 2.8 times) lifts the shade, the tube's shadow kept.
 KoopaBattleVs2Galaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Bowser's Dark Matter Plant (KoopaVS2Sky): space, no air
-KoopaBattleVs3Galaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Bowser's Galaxy Reactor (GalaxySky): space, no air
+KoopaBattleVs3Galaxy	auto	1	0.0175	1.6	1	40	150	0	1 1 1	1770			air 0: Bowser's Galaxy Reactor (GalaxySky): space, no air Bowser's Galaxy Reactor: the tower's faces turn from the key light into a dark dome's fill (0.089): 0.50 of RT-off. The game's ambient 1.6 times over.
 KoopaJrShipLv1Galaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Bowser Jr.'s Airship Armada, no sky object: space, no air
 LibraryRoom	none	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: the library, a closed room: no air. a closed room whose key moves with the camera: as a sun, the ceiling shadowed the whole room (c8c hubs, stop 2)
 OceanFloaterLandGalaxy	auto	1	0.0175	1	1	40	150	0	1 1 1	1770			air 0: Buoy Base (GalaxySky): an ocean planet under a night galaxy sky, no air; open ocean at pure water's clarity
