@@ -47,4 +47,44 @@ struct QueuePlace {
     return {false, stalled_at};
 }
 
+// A chunk queued behind the one the render thread holds, as the newest picture's rule below reads it.
+struct QueuedPresent {
+    bool present = false;      // it presents: a list whose present was asked, or a present alone
+    bool black = false;        // its present shows black, not the newest picture
+    bool lost_device = false;  // made for a card that was lost: released, never presented
+};
+
+// The newest picture's rule (desktop Linux, P-363): a picture whose present would come before another present already
+// queued behind it is not presented; its list is walked all the same (its operations, the pictures' history), and the
+// present behind it shows the newest picture made (display_pictures_.latest()): this one or a newer. Each present waits
+// for the one as many back as are in flight to be shown (present_in_flight.h), so while a compositor shows fewer
+// pictures than the steps make every queued picture took its own wait, and the steps, which wait for the render thread
+// to take their lists (queue_place), followed: KWin showed an NVIDIA (PRIME) laptop's pictures 30 a second for 1 to
+// 2 s after a scene began on a 59.96 Hz mode, every present wait blocked 33 ms, the steps fell 16.7 ms further behind
+// each and a quarter second was dropped, 0 to 5 times a run; once, under X11, 45 steps a second for 12 s. With it the
+// steps run on and the pictures shown are the newest. Not with in-between pictures (a sequence presents the newest list
+// itself and a step's present feeds its cadence only) nor frame generation (whose presents are the library's), nor
+// for a black present (which shows no picture of a list). `presents`, `black`: the held chunk's own present; `queued`:
+// the chunks behind it, each read into a QueuedPresent by `read`.
+#if defined(__linux__) && !defined(__ANDROID__)
+inline constexpr bool kPresentNewestOnly = true;
+#else
+inline constexpr bool kPresentNewestOnly = false;
+#endif
+
+template <typename Range, typename Read>
+[[nodiscard]] constexpr bool present_left_for_newer(bool presents, bool black, bool in_between, const Range& queued,
+                                                    Read read) noexcept {
+    if (!presents || black || in_between) {
+        return false;
+    }
+    for (const auto& chunk : queued) {
+        const QueuedPresent behind = read(chunk);
+        if (behind.present && !behind.black && !behind.lost_device) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace galaxy::render
