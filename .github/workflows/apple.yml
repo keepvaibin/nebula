@@ -139,7 +139,6 @@ jobs:
           fi
       - name: Start check (Intel GPU features on this GPU)
         timeout-minutes: 8
-        continue-on-error: true
         run: |
           set -o pipefail
           d="$RUNNER_TEMP/start-intel"
@@ -151,7 +150,6 @@ jobs:
           if grep -E -i 'validation (error|failed)|failed assertion' "$d/start.log"; then exit 1; fi
       - name: Start check (Intel program under Rosetta)
         timeout-minutes: 8
-        continue-on-error: true
         run: |
           set -o pipefail
           d="$RUNNER_TEMP/start-x86"

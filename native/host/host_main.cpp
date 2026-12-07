@@ -2346,10 +2346,12 @@ int run_start_check(unsigned frames) {
     }
     for (unsigned frame = 0u; frame < frames; ++frame) {
         galaxy::render::pump_messages();
-#if defined(NEBULA_HOST_SDL) && !defined(NEBULA_HOST_APPLE)
+#if defined(NEBULA_HOST_SDL) && (!defined(NEBULA_HOST_APPLE) || TARGET_OS_IPHONE)
         // The window's events, as the host's main loop takes them: the window follows its settings (borderless full screen),
         // and the pointer is hidden while it has the focus. The check reads both from the log. Not on the Mac, whose host has
-        // its own window and is not looked at this way (its pump would toggle the window's full screen in this check).
+        // its own window and is not looked at this way (its pump would toggle the window's full screen in this check). On
+        // iOS the pump runs the main thread's run loop, as the game's loop does: the main queue's work (the touch test
+        // steps, the controls) runs, and Core Animation commits the layer the pictures go to.
         galaxy::sdl::pump_events(0);
 #endif
 #if defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__)
@@ -2369,6 +2371,9 @@ int run_start_check(unsigned frames) {
                 std::fprintf(stderr, "start check: frame %u was not let go of in 10 seconds\n", frame - 3u);
                 return 5;
             }
+#if defined(NEBULA_HOST_SDL) && defined(NEBULA_HOST_APPLE) && TARGET_OS_IPHONE
+            galaxy::sdl::pump_events(0);  // the main thread's run loop while it waits, as above
+#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         list.released = 0u;
