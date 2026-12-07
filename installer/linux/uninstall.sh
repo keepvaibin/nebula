@@ -40,6 +40,13 @@ if [ "$all" = 0 ] && ! { [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || [ -n "${NEBULA_TERM
     fi
     case $answer in all*) all=1 ;; esac
 fi
+# An install for the account: its folder is Nebula's data folder (logs, crash reports, the shader cache, the settings files
+# the game writes), so --all takes it whole, as Setup does on Windows; only that folder, never one this script was copied to.
+account=0
+if [ ! -f "$root/portable.txt" ] && [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/Nebula" ] &&
+    [ "$root" = "$(cd "${XDG_DATA_HOME:-$HOME/.local/share}/Nebula" && pwd)" ]; then
+    account=1
+fi
 rm -rf "$root/versions" "$root/current.json" "$root/nebula-launch"
 if [ ! -f "$root/portable.txt" ]; then
     share=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -50,7 +57,9 @@ if [ ! -f "$root/portable.txt" ]; then
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$share/applications" >/dev/null 2>&1 || true
 fi
 if [ "$all" = 1 ]; then
-    rm -rf "$root/content" "$root/saves" "$root/settings" "$root/mods" "$root/data" "$root/portable.txt"
+    rm -rf "$root/content" "$root/saves" "$root/settings" "$root/mods" "$root/data" "$root/portable.txt" \
+        "$root/content.new" "$root/content.old" "$root/game-source.txt" "$root/import.log" "$root/nebula-message.txt"
+    [ "$account" = 0 ] || rm -rf "$root"
     say "Nebula and its saves, settings, mods and game files were removed."
 else
     say "Nebula was removed. Your saves, settings, mods and game files are still in $root."
