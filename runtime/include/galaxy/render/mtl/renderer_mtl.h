@@ -164,6 +164,7 @@ public:
 
     void lose_device();
     void begin_frame();
+    void begin_frame_in_pool();  // begin_frame inside its autorelease pool
     std::uint64_t end_frame(bool present_swap_chain = true, SubmissionCallback on_submitted = nullptr,
                             void* submission_context = nullptr, bool generated = false);
     [[nodiscard]] std::uint64_t completed_fence_value() const;

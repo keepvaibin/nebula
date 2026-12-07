@@ -404,8 +404,11 @@ void Context::collect() {
         ready.assign(std::make_move_iterator(deferred_.begin()), std::make_move_iterator(first_kept));
         deferred_.erase(deferred_.begin(), first_kept);
     }
-    for (Deferred& entry : ready) {
-        entry.destroy();
+    // The releases of Metal objects autorelease inside the driver: a pool for them, as the thread has none of its own.
+    @autoreleasepool {
+        for (Deferred& entry : ready) {
+            entry.destroy();
+        }
     }
 }
 

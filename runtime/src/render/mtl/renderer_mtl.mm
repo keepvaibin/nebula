@@ -601,13 +601,23 @@ void RendererMtl::wait_for_fence_value(std::uint64_t fence_value) {
     if (fence_value == 0u) {
         throw std::runtime_error("invalid frame-specific GPU fence wait");
     }
-    if (!mtl::Context::get().wait(fence_value, 10'000'000'000ull)) {
-        // The failed command buffer's own words (its MTLCommandBufferError) go with it: without them the reset said only
-        // that a wait ended, never what the GPU reported.
-        std::string what;
-        throw std::runtime_error(mtl::Context::get().take_failure(what)
-                                     ? "frame-specific GPU completion wait: a command buffer failed: " + what
-                                     : std::string("frame-specific GPU completion wait timed out (10 s)"));
+    // A GPU that is only slow (another program on it, a long shader compile) is waited for, in slices that say so, and
+    // the game's quit ends the wait; only a failed command buffer or a minute without an end is a lost device, which
+    // the render core recovers from (its text has to say so: crash_report.cpp gpu_lost reads it).
+    mtl::Context& context = mtl::Context::get();
+    constexpr int kSlices = 6;
+    for (int slice = 1; !context.wait(fence_value, 10'000'000'000ull); ++slice) {
+        std::string failure;
+        if (context.take_failure(failure)) {
+            throw std::runtime_error("device lost: a command buffer failed: " + failure);
+        }
+        if (context.completed_value() >= fence_value) {
+            break;
+        }
+        if (slice >= kSlices || quit_requested()) {
+            throw std::runtime_error("device lost: the GPU did not finish frame work in " + std::to_string(slice * 10) + " s");
+        }
+        std::cerr << "[render] the GPU has not finished a frame's work in " << slice * 10 << " s: waiting on\n";
     }
 }
 
@@ -642,6 +652,14 @@ void RendererMtl::next_command_buffer(GpuPass pass) {
 }
 
 void RendererMtl::begin_frame() {
+    // The render thread has no pool of its own: what the frame's start releases or makes (the retired targets, the slot
+    // sweep, the resize) autoreleases into this one, not into a pool that never drains.
+    @autoreleasepool {
+        begin_frame_in_pool();
+    }
+}
+
+void RendererMtl::begin_frame_in_pool() {
     host_window::watch_render_config_file();
     follow_window_and_resize();
     apply_window_size();
@@ -1298,6 +1316,12 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
         stats_.drawable_wait_ms += waited;
         stats_.drawable_wait_max_ms = std::max(stats_.drawable_wait_max_ms, waited);
         if (drawable == nil) {
+            surface_lock_ = {};
+            return false;
+        }
+        // A drawable the display link took before the layer was resized has the old size: drawn into with the new one's
+        // viewport it fails Metal's scissor validation, so it goes back unused and the next frame has one of the new size.
+        if (drawable.texture.width != layer_.width || drawable.texture.height != layer_.height) {
             surface_lock_ = {};
             return false;
         }
