@@ -3,6 +3,7 @@
 // pipelines. As vk/renderer_vk_frame.cpp's first half; where Vulkan changes an image's layout Metal needs nothing.
 #include "renderer_mtl_internal.h"
 
+#include "galaxy/crash_report.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/display_aspect.h"
 #include "galaxy/platform_time.h"
@@ -529,7 +530,7 @@ void RendererMtl::begin_scene_pass_with(unsigned aux, const SceneClearValues* cl
             pass = [commands_of(commands_) renderCommandEncoderWithDescriptor:descriptor];
         }
         if (pass == nil) {
-            throw std::runtime_error("the scene pass could not begin");
+            throw std::runtime_error("device lost: the scene pass could not begin");
         }
         pass.label = @(caller);
         pass_ = own(pass);
@@ -873,7 +874,7 @@ bool RendererMtl::publish_picture(std::uint64_t key, std::uint32_t width, std::u
                                                                              kChannel[swizzle[0]], kChannel[swizzle[1]],
                                                                              kChannel[swizzle[2]], kChannel[swizzle[3]])];
         if (view == nil) {
-            throw std::runtime_error("a picture's channel view could not be made");
+            throw std::runtime_error("device lost: a picture's channel view could not be made");
         }
         picture.sampled = own(view);
     }
@@ -1154,7 +1155,7 @@ gpu::TextureRef RendererMtl::swap_scene_color(gpu::TextureRef fresh) {
         fresh = mtl::Context::get().create_texture(picture.width, picture.height, 1u, picture.format, picture.use,
                                                    mtl::Storage::Private, "scene target color");
         if (!fresh) {
-            throw std::runtime_error("scene target colour unavailable");
+            throw std::runtime_error(galaxy::crash::gpu_allocation_failure("the scene target colour", false));
         }
     }
     gpu::TextureRef handed = std::move(live_->color);

@@ -178,7 +178,7 @@ void TextureBackend::publish(std::uint32_t index) {
     if (index + 1u >= array_slots_) {
         grow_array(index);
         if (index + 1u >= array_slots_) {
-            throw std::runtime_error("[textures] the texture array could not be made longer");
+            throw std::runtime_error("device lost: [textures] the texture array could not be made longer");
         }
     }
     const std::uint64_t id = views_[index] != nullptr ? resource_id(views_[index]) : null_id_;
@@ -242,7 +242,7 @@ TextureBackend::UploadChunk TextureBackend::create_upload_chunk(std::uint64_t si
     UploadChunk chunk{};
     chunk.resource = mtl::Context::get().create_buffer(size, mtl::Storage::Shared, "texture upload arena");
     if (!chunk.resource) {
-        throw std::runtime_error("[TextureStore] create texture upload arena failed");
+        throw std::runtime_error("device lost: [TextureStore] create texture upload arena failed");
     }
     chunk.cpu_base = reinterpret_cast<std::uint8_t*>(chunk.resource->mapped);
     chunk.size = size;
@@ -336,7 +336,7 @@ std::shared_ptr<mtl::Texture> TextureBackend::create_texture(
         auto texture = std::make_shared<mtl::Texture>();
         texture->texture = allocate((__bridge void*)descriptor, texture->heap);
         if (texture->texture == nullptr) {
-            throw std::runtime_error("[TextureStore] create default texture failed");
+            throw std::runtime_error("device lost: [TextureStore] create default texture failed");
         }
         id<MTLTexture> const made = (__bridge id<MTLTexture>)texture->texture;
         texture->format = pixels;
@@ -357,7 +357,7 @@ std::shared_ptr<mtl::Texture> TextureBackend::create_texture(
                                                                      slices:NSMakeRange(0, 1)
                                                                     swizzle:channels];
             if (view == nil) {
-                throw std::runtime_error("[TextureStore] create texture view failed");
+                throw std::runtime_error("device lost: [TextureStore] create texture view failed");
             }
             texture->sampled = (__bridge_retained void*)view;
         }

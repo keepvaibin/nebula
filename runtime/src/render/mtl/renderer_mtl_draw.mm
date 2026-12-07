@@ -103,7 +103,7 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
         descriptor.supportArgumentBuffers = bindless_ ? YES : NO;
         id<MTLSamplerState> const made = [metal_device() newSamplerStateWithDescriptor:descriptor];
         if (made == nil) {
-            throw std::runtime_error("[samplers] a sampler could not be made");
+            throw std::runtime_error("device lost: [samplers] a sampler could not be made");
         }
         const mtl::Object sampler = own(made);
         samplers_.emplace(cache_key, sampler);
@@ -255,7 +255,7 @@ std::shared_ptr<mtl::Buffer> RendererMtl::make_sampler_array() const {
     std::shared_ptr<mtl::Buffer> array = mtl::Context::get().create_buffer(std::uint64_t{sampler_array_slots_} * 8u,
                                                                            mtl::Storage::Shared, "sampler array");
     if (!array) {
-        throw std::runtime_error("the sampler array could not be made");
+        throw std::runtime_error("device lost: the sampler array could not be made");
     }
     return array;
 }
@@ -311,7 +311,7 @@ gpu::Address RendererMtl::zero_stream(std::uint32_t bytes) {
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         UploadBuffer memory = gpu::create_upload_memory(device(), zero_stream_bytes_, "zero stream");
         if (!memory) {
-            throw std::runtime_error("the zero stream could not be made");
+            throw std::runtime_error("device lost: the zero stream could not be made");
         }
         std::memset(memory.cpu, 0, zero_stream_bytes_);
         zero_vertices_ = std::move(memory.buffer);
@@ -364,7 +364,7 @@ bool RendererMtl::parallel_record_begin(const std::uint8_t* chunk_aux, unsigned 
             id<MTLParallelRenderCommandEncoder> const parallel =
                 [commands_of(commands_) parallelRenderCommandEncoderWithDescriptor:descriptor];
             if (parallel == nil) {
-                throw std::runtime_error("a parallel pass could not begin");
+                throw std::runtime_error("device lost: a parallel pass could not begin");
             }
             parallel.label = @"parallel recording";
             for (std::size_t chunk = first; chunk < next; ++chunk) {
@@ -417,7 +417,7 @@ bool RendererMtl::parallel_record_in_pass(const std::uint8_t* chunk_aux, unsigne
         pass_ = own([parallel renderCommandEncoder]);
     }
     if (pass_ == nullptr) {
-        throw std::runtime_error("the scene pass could not go on after its chunks");
+        throw std::runtime_error("device lost: the scene pass could not go on after its chunks");
     }
     attach_scene_encoder();
     return true;
