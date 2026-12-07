@@ -333,6 +333,15 @@ std::shared_ptr<mtl::Texture> TextureBackend::create_texture(
         descriptor.mipmapLevelCount = std::max(levels, 1u);
         descriptor.usage = MTLTextureUsageShaderRead;
         descriptor.storageMode = MTLStorageModePrivate;
+        if (format == TexelFormat::R8 || format == TexelFormat::Rg8) {
+            // The value in every colour channel, alpha the value or the second byte: the texture's own swizzle, not a
+            // view of it. A view is an object of its own that the heap's useHeaps does not make resident: the draws read
+            // it through the array as zero (Metal's shader validation showed every such texture black in Beach Bowl, and
+            // a player's run showed the same without it: black penguins, an untextured sea, the HUD's grey glyphs gone).
+            descriptor.swizzle = MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleRed, MTLTextureSwizzleRed,
+                                                               format == TexelFormat::R8 ? MTLTextureSwizzleRed
+                                                                                         : MTLTextureSwizzleGreen);
+        }
         auto texture = std::make_shared<mtl::Texture>();
         texture->texture = allocate((__bridge void*)descriptor, texture->heap);
         if (texture->texture == nullptr) {
@@ -346,21 +355,6 @@ std::shared_ptr<mtl::Texture> TextureBackend::create_texture(
         texture->levels = static_cast<std::uint32_t>(made.mipmapLevelCount);
         texture->storage = mtl::Storage::Private;
         texture->allocation_bytes = made.allocatedSize;
-        if (format == TexelFormat::R8 || format == TexelFormat::Rg8) {
-            // The value in every colour channel, alpha the value or the second byte.
-            const MTLTextureSwizzleChannels channels = MTLTextureSwizzleChannelsMake(
-                MTLTextureSwizzleRed, MTLTextureSwizzleRed, MTLTextureSwizzleRed,
-                format == TexelFormat::R8 ? MTLTextureSwizzleRed : MTLTextureSwizzleGreen);
-            id<MTLTexture> const view = [made newTextureViewWithPixelFormat:made.pixelFormat
-                                                                textureType:MTLTextureType2D
-                                                                     levels:NSMakeRange(0, made.mipmapLevelCount)
-                                                                     slices:NSMakeRange(0, 1)
-                                                                    swizzle:channels];
-            if (view == nil) {
-                throw std::runtime_error("device lost: [TextureStore] create texture view failed");
-            }
-            texture->sampled = (__bridge_retained void*)view;
-        }
         allocation_bytes = texture->allocation_bytes;
         return texture;
     }
