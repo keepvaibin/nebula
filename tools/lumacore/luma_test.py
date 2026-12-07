@@ -347,7 +347,7 @@ def read_test(folder, types=None):
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
                        "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
-                       "systems"})
+                       "systems", "near"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
             raise HarnessError("the test has no %s" % key)
@@ -597,6 +597,7 @@ def read_test(folder, types=None):
     setup = read_setup(t, bare, seed, language, classes)
     steps = read_steps(t, bare, classes, rate)
     expect, not_here = read_expect(t, bare, steps, folder)
+    near = read_near(t, steps, renderers, expect)
     if ends != "end" and not any(c["kind"] == "log" and c["pattern"].startswith("crash: ") for c in expect):
         raise HarnessError("a test that ends in a crash expects its crash line: a log expectation starting \"crash: \"")
     return {"folder": folder, "raw": t, "name": t["name"], "proves": proves, "bare": bare, "mods": mods,
@@ -606,7 +607,7 @@ def read_test(folder, types=None):
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
             "time": clock, "clock": clock_from, "visible": visible, "settings": run_settings, "diagnostics": diagnostics,
             "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "callers": callers, "rate": rate, "systems": systems,
-            "paths": paths}
+            "paths": paths, "near": near}
 
 
 def read_setup(t, bare, seed, language, classes):
@@ -2974,8 +2975,10 @@ def evaluate(test, renderer, run_folder, ran):
     if test["ends"] == "end" and end:
         # Every picture a step asked was written (the host writes them from the GPU at its exit, waiting 5 s): a test
         # whose picture never came is not a pass, whether or not a check of its own reads that picture.
+        # A near picture is in near/ (near_apart), the rest in pictures/.
         unwritten = sorted(s["picture"] for s in test["steps"]
-                           if "picture" in s and not (run_folder / "pictures" / (s["picture"] + ".png")).exists())
+                           if "picture" in s and not (run_folder / "pictures" / (s["picture"] + ".png")).exists()
+                           and not (run_folder / NEAR_FOLDER / (s["picture"] + ".png")).exists())
         add(WRITTEN_CHECK, not unwritten, unwritten)
     for bad in by_key.get("harness.bad_fact", []):
         add("every fact is well formed (JSON, a key a mod may log)", False, bad["value"])
@@ -3097,6 +3100,7 @@ def evaluate(test, renderer, run_folder, ran):
                 ok, round(value, 3))
         elif c["kind"] == "sound":
             add("sound %s rms %s" % (c["frames"], c["rms"]), *sound_check(run_folder, facts, c))
+    near_checks(test, renderer, run_folder, log_lines, add)
     failed = [c for c in checks if c["result"] == "fail"]
     absent = ran.get("missing_outputs") or []
     if verdict is None and failed and absent and all(
@@ -3205,6 +3209,121 @@ def finish_pictures(run_folder):
         ppm.unlink()
         kept.append(ppm.stem)
     return kept
+
+
+# "near": one renderer's pictures judged to within a bound of a stored picture, not bit for bit by the gate
+# (tools/gate/pictures.py judges every picture in a run's pictures/ folder bit for bit). It is for a renderer whose driver
+# does not draw the same pixels each run: on the PC's card, Direct3D 11 blending into a multisampled target sometimes stores
+# a pixel's samples as one value, the floor of their mean, run by run (ledger P-387, a driver's doing: a program of its own
+# shows it, and Direct3D 12 and Vulkan draw the same scene the same each run). The pictures named move to near/, out of the
+# gate's sight, and each is compared with the stored picture its hash names (the gate's store, NEBULA_PICTURES, outside the
+# repository): it passes when no channel of any pixel is off by more than `levels` and at most `pixels` pixels are off at all.
+# The stored picture is of one adapter and driver (`machine`); a run on another is not judged, as the gate does not judge a
+# run of an adapter or driver no machine row names.
+NEAR_STORE = os.environ.get("NEBULA_PICTURES", "D:/NebulaWork/pictures")
+NEAR_FOLDER = "near"
+
+
+def read_near(t, steps, renderers, expect=()):
+    if "near" not in t:
+        return None
+    n = t["near"]
+    keys_known(n, "near", {"renderer", "machine", "levels", "pixels", "pictures"})
+    for key in ("renderer", "machine", "levels", "pixels", "pictures"):
+        if key not in n:
+            raise HarnessError("near has no %s" % key)
+    renderer = text(n, "renderer", "near")
+    if renderer not in renderers:
+        raise HarnessError("near.renderer %s is not one of the test's renderers" % renderer)
+    machine = n["machine"]
+    if not (isinstance(machine, list) and len(machine) == 2 and all(isinstance(v, str) and v for v in machine)):
+        raise HarnessError("near.machine must be [adapter, driver], two texts")
+    levels = whole(n, "levels", "near", 1)
+    if levels > 8:
+        raise HarnessError("near.levels must be at most 8: a bound for a driver's last-bit difference, not for a change")
+    pixels = whole(n, "pixels", "near", 1)
+    pictures = n["pictures"]
+    taken = {s["picture"] for s in steps if "picture" in s}
+    if not isinstance(pictures, dict) or not pictures:
+        raise HarnessError("near.pictures must name a picture's stored hash by its name")
+    for name, sha in pictures.items():
+        if name not in taken:
+            raise HarnessError("near.pictures: no step takes a picture named %s" % name)
+        if any(c.get("picture") == name for c in expect):
+            raise HarnessError("near.pictures: %s is judged by an expectation too; a near picture is judged only by near" % name)
+        if not (isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)):
+            raise HarnessError("near.pictures.%s must be a picture's SHA-256 (64 lower-case hex digits)" % name)
+    return {"renderer": renderer, "machine": (machine[0], machine[1]), "levels": levels, "pixels": pixels, "pictures": dict(pictures)}
+
+
+def near_apart(test, renderer, run_folder):
+    """The near pictures of the run moved out of pictures/ (which the gate judges bit for bit) to near/."""
+    near = test.get("near")
+    if not near or renderer != near["renderer"]:
+        return
+    target = run_folder / NEAR_FOLDER
+    for name in near["pictures"]:
+        png = run_folder / "pictures" / (name + ".png")
+        if png.is_file():
+            target.mkdir(exist_ok=True)
+            os.replace(png, target / png.name)
+
+
+def near_store_path(sha, store=None):
+    return pathlib.Path(store or NEAR_STORE) / sha[:2] / (sha + ".png")
+
+
+def pixel_sha(w, h, rgb):
+    """The gate's hash of a picture's pixels (tools/gate/pictures.py pixel_hash): SHA-256 of "W H\\n" and the RGB rows."""
+    return hashlib.sha256(b"%d %d\n" % (w, h) + rgb).hexdigest()
+
+
+def near_difference(a, b):
+    """(pixels with any channel off, the largest channel difference) of two RGB pictures of one size."""
+    off, largest = 0, 0
+    for at in range(0, len(a), 3):
+        d = max(abs(a[at] - b[at]), abs(a[at + 1] - b[at + 1]), abs(a[at + 2] - b[at + 2]))
+        if d:
+            off += 1
+            if d > largest:
+                largest = d
+    return off, largest
+
+
+def machine_of(log_lines):
+    """(adapter, driver) of a run, as the result names them and the gate reads them (pictures.py adapter_of)."""
+    gpu = gpu_line(log_lines)
+    m = re.match(r'\s*"([^"]*)"', gpu)
+    driver = next((l.split("=", 1)[1].strip() for l in log_lines if l.startswith("[gpu] driver=")), "")
+    return (m.group(1) if m else gpu, driver)
+
+
+def near_checks(test, renderer, run_folder, log_lines, add, store=None):
+    near = test.get("near")
+    if not near or renderer != near["renderer"]:
+        return
+    here = machine_of(log_lines)
+    for name, sha in sorted(near["pictures"].items()):
+        label = "picture %s near %s (at most %d levels, at most %d pixels)" % (name, sha[:12], near["levels"], near["pixels"])
+        png = run_folder / NEAR_FOLDER / (name + ".png")
+        if not png.is_file():
+            add(label, False, "the run took no picture %s" % name)
+            continue
+        if here != near["machine"]:
+            add(label, True, "not judged: drawn on %s driver %s; the stored picture is of %s driver %s" % (here + near["machine"]))
+            continue
+        ref = near_store_path(sha, store)
+        if not ref.is_file():
+            raise HarnessError("the stored picture %s is not in the picture store (%s)" % (sha, ref))
+        rw, rh, rrgb = read_png(ref)
+        if pixel_sha(rw, rh, rrgb) != sha:
+            raise HarnessError("the stored picture %s does not hold the pixels its hash names" % ref)
+        w, h, rgb = read_png(png)
+        if (w, h) != (rw, rh):
+            add(label, False, "the picture is %dx%d, the stored picture %dx%d" % (w, h, rw, rh))
+            continue
+        off, largest = near_difference(rgb, rrgb)
+        add(label, largest <= near["levels"] and off <= near["pixels"], {"pixels_off": off, "largest": largest})
 
 
 def gpu_line(log_lines):
@@ -3367,6 +3486,7 @@ def play_once(test, renderer, args, run_folder, previous):
         ran = run_one(test, renderer, args, run_folder, previous)
         ran["missing_outputs"] = settle_outputs(test, run_folder, ran)
         pictures = finish_pictures(run_folder)
+        near_apart(test, renderer, run_folder)
         verdict, reason, checks, facts = evaluate(test, renderer, run_folder, ran)
         again = verdict in RETRIED
     except HarnessError as error:
