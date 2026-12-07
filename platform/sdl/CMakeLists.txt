@@ -301,6 +301,15 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # luma_capture.cpp's Linux backend: SDL3's recording and camera.
     target_link_libraries(galaxy_render_vk PRIVATE SDL3::SDL3)
     target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_CAPTURE_SDL=1)
+    # The same backend against the machine's own microphone and camera, without the game (capture_probe.cpp): built by hand,
+    # `cmake --build <build> --target nebula_capture_probe`, on a machine that has them.
+    add_executable(nebula_capture_probe EXCLUDE_FROM_ALL "${CMAKE_CURRENT_SOURCE_DIR}/capture_probe.cpp"
+        "${nebula_root}/runtime/src/luma_capture.cpp")
+    target_include_directories(nebula_capture_probe PRIVATE "${nebula_root}/native/include" "${nebula_root}/runtime/include")
+    target_compile_features(nebula_capture_probe PRIVATE cxx_std_20)
+    target_compile_definitions(nebula_capture_probe PRIVATE NEBULA_CAPTURE_SDL=1)
+    target_link_libraries(nebula_capture_probe PRIVATE SDL3::SDL3)
+    set_target_properties(nebula_capture_probe PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()
 
 # The native game's host on SDL (native/host/host_main.cpp with NEBULA_HOST_SDL): libmain.so on Android (SDL's

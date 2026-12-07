@@ -67,6 +67,8 @@
 #include <SDL3/SDL_surface.h>
 
 #include <cmath>
+
+#include "galaxy/capture_handover.h"
 #endif
 
 namespace galaxy::luma_capture {
@@ -936,6 +938,12 @@ SDL_CameraSpec nearest_format(SDL_CameraID id, std::uint32_t width, std::uint32_
     return chosen;
 }
 
+// The camera's device, held by one thread at a time (capture_handover.h): a thread whose item was closed lets it go some
+// milliseconds after the close, and an open in between would be refused (ABSENT on a machine with a camera). Made once and
+// never destroyed, as g_lock.
+galaxy::capture::DeviceHandover& g_camera_handover = *new galaxy::capture::DeviceHandover;
+constexpr auto kHandoverWait = std::chrono::seconds(2);
+
 bool camera_present(SDL_CameraID id) {
     int count = 0;
     SDL_CameraID* ids = SDL_GetCameras(&count);
@@ -960,12 +968,18 @@ void camera_thread(std::shared_ptr<Item> item) {
         if (id == 0) {
             break;
         }
+        // A camera closed just before (the same mod's, opening it again at another size) lets the device go first.
+        if (!g_camera_handover.wait_for_closing(item->stop, std::chrono::steady_clock::now() + kHandoverWait) &&
+            item->stop.load(std::memory_order_acquire)) {
+            break;  // closed while it waited: no event follows a close
+        }
         SDL_CameraSpec spec = nearest_format(id, item->width, item->height, item->fps);
         spec.format = SDL_PIXELFORMAT_RGBA32;  // bytes R, G, B, A in memory
         camera = SDL_OpenCamera(id, spec.width > 0 ? &spec : nullptr);
         if (camera == nullptr) {
             break;
         }
+        g_camera_handover.hold(item.get(), &item->stop);
         // The system may ask the player (PipeWire's camera portal): until then no frame comes.
         SDL_CameraPermissionState permission = SDL_CAMERA_PERMISSION_STATE_PENDING;
         while (!item->stop.load(std::memory_order_acquire) &&
@@ -1030,6 +1044,7 @@ void camera_thread(std::shared_ptr<Item> item) {
     }
     if (camera != nullptr) {
         SDL_CloseCamera(camera);
+        g_camera_handover.let_go(item.get());  // after the device is closed: the next open may have it
     }
 }
 
