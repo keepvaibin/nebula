@@ -162,11 +162,31 @@ struct PresentStampFit {
     // millisecond and more, the steps followed it and the game ran 59.6 to 59.8 steps a second (P-363). Stamps on
     // refreshes here: present timing's, none off; present wait's under Wayland at 60 Hz, none to 3 % off. Without the
     // grid the host's own clock runs the steps (display_clock.cpp).
+    //
+    // Present wait's stamps (not exact) are held to more. A gap more than an eighth of a period off whole refreshes is
+    // loose, and its stamp is left out of the fit as an off one is (one late wake, one loose gap). They give a grid
+    // only after kJudgedBack gaps in a row (no pause, no load among them) with kLooseFew or fewer loose, and only where
+    // the mode's whole history of them holds no more than that share loose either. The kJudged gaps after the grid is
+    // first given are a probation: kProbationLoose loose among them and it is lost. kOffMost loose of the last kJudged
+    // and it is lost too, and once lost it is not given again on the mode. Intel's present wait under X11 at 239.94 Hz
+    // (P-363, Xwayland) passed the quarter-period judgement now and then: a wait that returns at once gives no stamp,
+    // so the stamps came in short runs between pauses, and some runs followed the presents' own cadence (60 a second,
+    // their own grid four refreshes apart). Each time the grid came on the steps moved 1.2 to 1.5 ms later onto it and
+    // the stamps went with them (every fourth gap off once the steps were on that grid: stamps of the presents, not of
+    // the refreshes, which do not move with the steps); the game ran 59.92 to 59.98 steps a second in those windows.
+    // Measured there, 90 % of present wait's gaps within: 0.12 to 0.14 ms under Wayland at 60 Hz, 0.33 ms under X11 at
+    // 60 Hz (each on the grid from its 64th to 106th gap), 1.0 to 1.7 ms under X11 at 239.94 Hz (an eighth of its
+    // period is 0.52 ms; a tenth to a third of the gaps loose over a run). With the first judgement alone some runs at
+    // 239.94 Hz still took the grid for 14 to 65 steps late in a run; with the mode's history too, nine runs of 50 s
+    // and two of 180 s took it never. Present timing's own times are the display's: taken from the first, and back
+    // after a full judgement.
     static constexpr unsigned kJudged = 32u;
     static constexpr unsigned kOffMost = 8u;
     static constexpr unsigned kJudgedBack = 64u;
     static constexpr unsigned kOffFew = 1u;
-    [[nodiscard]] bool on_refreshes() const noexcept { return on_refreshes_; }
+    static constexpr unsigned kLooseFew = 1u;
+    static constexpr unsigned kProbationLoose = 2u;
+    [[nodiscard]] bool on_refreshes() const noexcept { return exact_seen_ ? on_refreshes_ : waits_on_; }
 
     // The display mode's period (0: not known). Another mode starts the fit again.
     void mode(std::int64_t mode_ns) noexcept {
@@ -178,12 +198,31 @@ struct PresentStampFit {
         interval_ns = mode_ns;
     }
 
+    // A pause at `stamp`: the grid starts again from it, on the period fitted so far, and the gap before it is not
+    // judged; present wait's first judgement starts again too (it is of gaps in a row). A gap longer than
+    // kMostRefreshes is one, and so is present wait's stamp taken while the game's step clock is held (a load, a
+    // covered screen: display_clock.cpp), whose presents come as the load lets them: Intel's present wait under X11 at
+    // 60 Hz gave stamps on refreshes but for a load's (every stamp recorded, four runs), and one run judged with them
+    // lost its grid for the whole run (P-363).
+    void pause(std::int64_t stamp, bool exact) noexcept {
+        if (mode_ns_ <= 0) {
+            return;
+        }
+        restart(stamp);
+        if (!exact && !waits_on_) {
+            judged_ = 0u;
+            loose_ = 0u;
+            judged_count_ = 0u;
+        }
+    }
+
     // A present completed at `stamp` (`exact`: the presentation engine's own time, else the stamp of a thread that saw
     // it complete). False when the stamp was not taken (no mode, the same refresh again, a gap off the grid).
     bool note(std::int64_t stamp, bool exact) noexcept {
         if (mode_ns_ <= 0) {
             return false;
         }
+        exact_seen_ = exact_seen_ || exact;
         if (vsync_ns == 0 || last_stamp_ == 0) {
             restart(stamp);
             return true;
@@ -194,13 +233,15 @@ struct PresentStampFit {
             return false;  // the same refresh again, or a stamp out of order
         }
         if (whole > kMostRefreshes) {
-            restart(stamp);  // a pause: the grid starts again from this stamp, on the period fitted so far
+            pause(stamp, exact);
             return false;
         }
-        const bool off = std::llabs(raw - whole * interval_ns) > interval_ns / 4;
-        judge(off);
-        if (off) {
-            return false;  // a late wake: left out, the next gap read from the stamp before it
+        const std::int64_t residual = std::llabs(raw - whole * interval_ns);
+        const bool off = residual > interval_ns / 4;
+        const bool loose = residual > interval_ns / 8;
+        judge(off, loose, exact);
+        if (off || (loose && !exact)) {
+            return false;  // a late wake: left out, the next gap read from the stamp before it (one wake, one gap)
         }
         last_stamp_ = stamp;
         refresh_ += whole;
@@ -247,14 +288,35 @@ private:
         count_ = 0;
         add(stamp);
     }
-    void judge(bool off) noexcept {
+    void judge(bool off, bool loose, bool exact) noexcept {
         judged_ = (judged_ << 1u) | (off ? 1u : 0u);
+        loose_ = (loose_ << 1u) | (loose ? 1u : 0u);
         judged_count_ = std::min(judged_count_ + 1u, kJudgedBack);
         if (on_refreshes_ && static_cast<unsigned>(std::popcount(judged_ & 0xffffffffu)) >= kOffMost) {
             on_refreshes_ = false;
         } else if (!on_refreshes_ && judged_count_ == kJudgedBack &&
                    static_cast<unsigned>(std::popcount(judged_)) <= kOffFew) {
             on_refreshes_ = true;
+        }
+        if (exact) {
+            return;
+        }
+        ++waits_judged_;
+        waits_loose_ += loose ? 1u : 0u;
+        if (probation_ > 0u) {
+            --probation_;
+            probation_loose_ += loose ? 1u : 0u;
+        }
+        if (static_cast<unsigned>(std::popcount(loose_ & 0xffffffffu)) >= kOffMost ||
+            (waits_on_ && probation_loose_ >= kProbationLoose)) {
+            waits_on_ = false;
+            waits_lost_ = true;
+        } else if (!waits_on_ && !waits_lost_ && judged_count_ == kJudgedBack &&
+                   static_cast<unsigned>(std::popcount(loose_)) <= kLooseFew &&
+                   waits_loose_ * kJudgedBack <= waits_judged_ * kLooseFew) {
+            waits_on_ = true;
+            probation_ = kJudged;
+            probation_loose_ = 0u;
         }
     }
     void add(std::int64_t stamp) noexcept {
@@ -265,8 +327,16 @@ private:
     std::int64_t mode_ns_ = 0;
     std::int64_t last_stamp_ = 0;
     std::uint64_t judged_ = 0u;  // the last kJudgedBack gaps judged, one bit each (1: off the grid)
+    std::uint64_t loose_ = 0u;   // the same gaps, 1: more than an eighth of a period off
     unsigned judged_count_ = 0u;
     bool on_refreshes_ = true;
+    bool waits_on_ = false;    // present wait's stamps judged on refreshes (their first judgement passed, not lost)
+    bool waits_lost_ = false;  // present wait's stamps lost on this mode: not taken back
+    std::uint64_t waits_judged_ = 0u;  // present wait's gaps judged on the mode (loads left out)
+    std::uint64_t waits_loose_ = 0u;   // of them, loose
+    unsigned probation_ = 0u;        // gaps left of the probation after the grid was first given
+    unsigned probation_loose_ = 0u;  // loose gaps in it
+    bool exact_seen_ = false;  // present timing's own times on this mode: judged by on_refreshes_
     std::int64_t refresh_ = 0;
     std::array<Point, kPoints> points_{};
     std::size_t next_ = 0;

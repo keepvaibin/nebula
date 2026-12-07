@@ -356,6 +356,12 @@ std::int64_t monotonic_ns() noexcept {
 void note_present_shown(std::int64_t stamp_ns, std::int64_t mode_period_ns, bool exact) noexcept {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_fit.mode(mode_period_ns);
+    // A load's present wait stamps (the step clock held) are a pause, not judged (PresentStampFit::pause); present
+    // timing's own times are the display's even then.
+    if (!exact && galaxy::render::g_step_clock_held.load(std::memory_order_relaxed)) {
+        g_fit.pause(stamp_ns, exact);
+        return;
+    }
     // Stamps that do not sit on refreshes give no grid (PresentStampFit::on_refreshes): it lapses, the host's clock
     // runs.
     if (g_fit.note(stamp_ns, exact) && g_fit.interval_ns > 0 && g_fit.on_refreshes()) {

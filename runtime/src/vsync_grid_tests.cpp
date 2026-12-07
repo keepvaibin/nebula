@@ -464,37 +464,169 @@ void test_grid_that_comes_and_goes() {
 // give no grid; stamps on refreshes keep it, a late wake now and then among them too (P-363).
 void test_stamps_off_refreshes() {
     constexpr std::int64_t period = 4166667;  // 240 Hz
+    constexpr int first = static_cast<int>(galaxy::PresentStampFit::kJudgedBack) + 1;  // the stamp of the 64th gap
     std::mt19937 random(20261207u);
     std::uniform_int_distribution<std::int64_t> anywhere(0, period - 1);
     std::uniform_int_distribution<std::int64_t> wake(0, 250000);
-    // On refreshes: one present in four refreshes, a wake of up to 0.25 ms, every tenth a third of a period late.
+    // Present wait's stamps on refreshes: one present in four refreshes, a wake of up to 0.25 ms, every 100th a third
+    // of a period late (present wait's at 60 Hz, Wayland and X11: none to 2 loose gaps in their first 64). A grid from
+    // the first full judgement on, and kept.
     galaxy::PresentStampFit on;
     on.mode(period);
+    int on_from = -1;
     bool kept = true;
     for (int i = 1; i <= 2000; ++i) {
-        (void)on.note(1000000000 + 4 * i * period + wake(random) + (i % 10 == 3 ? period / 3 : 0), false);
-        kept = kept && on.on_refreshes();
+        (void)on.note(1000000000 + 4 * i * period + wake(random) + (i % 100 == 3 ? period / 3 : 0), false);
+        if (on.on_refreshes() && on_from < 0) on_from = i;
+        if (on_from > 0) kept = kept && on.on_refreshes();
     }
-    check(kept, "stamps on refreshes with late wakes among them: always on refreshes");
-    // Anywhere in the refresh: one present in four refreshes, each stamp at a random point of its refresh.
+    check(on_from == first, "present wait's stamps on refreshes: a grid from their 64th gap");
+    check(kept, "present wait's stamps on refreshes with late wakes among them: kept on refreshes");
+    // Anywhere in the refresh: one present in four refreshes, each stamp at a random point of its refresh. No grid.
     galaxy::PresentStampFit spread;
     spread.mode(period);
-    int first_off = -1;
     int on_count = 0;
     for (int i = 1; i <= 2000; ++i) {
         (void)spread.note(1000000000 + 4 * i * period + anywhere(random), false);
-        if (!spread.on_refreshes() && first_off < 0) first_off = i;
         on_count += spread.on_refreshes() ? 1 : 0;
     }
-    check(first_off > 0 && first_off <= 64, "stamps anywhere in their refresh: off the refreshes within 64 stamps");
-    check(on_count < 100, "and held off: no grid from them");
-    // The stamps on refreshes again: the grid back after a full judgement.
-    int back = -1;
-    for (int i = 2001; i <= 2200; ++i) {
-        (void)spread.note(1000000000 + 4 * i * period + wake(random), false);
-        if (spread.on_refreshes() && back < 0) back = i - 2000;
+    check(on_count == 0, "present wait's stamps anywhere in their refresh: no grid from them");
+    // Loose: within a quarter period of whole refreshes (the old judgement's bar), but up to 1.4 ms off at 240 Hz, as
+    // Intel's present wait under X11 at 239.94 Hz (90 % of gaps within 1.0 to 1.7 ms, P-363). No grid.
+    galaxy::PresentStampFit loose;
+    loose.mode(period);
+    std::uniform_int_distribution<std::int64_t> late(0, 1400000);
+    int loose_on = 0;
+    for (int i = 1; i <= 2000; ++i) {
+        (void)loose.note(1000000000 + 4 * i * period + late(random), false);
+        loose_on += loose.on_refreshes() ? 1 : 0;
     }
-    check(back >= 1 && back <= 70, "stamps on refreshes again: on refreshes within 70 stamps");
+    check(loose_on == 0, "present wait's stamps loose within a quarter period: no grid from them");
+    // Tight stamps with every 30th 0.8 ms late (each a loose gap: two or three in 64): no grid. Three loose allowed in
+    // the first judgement, one run in five at 239.94 Hz took the grid for 20 to 36 steps.
+    galaxy::PresentStampFit few;
+    few.mode(period);
+    int few_on = 0;
+    for (int i = 1; i <= 2000; ++i) {
+        (void)few.note(1000000000 + 4 * i * period + wake(random) / 4 + (i % 30 == 7 ? 800000 : 0), false);
+        few_on += few.on_refreshes() ? 1 : 0;
+    }
+    check(few_on == 0, "present wait's stamps with two or three loose gaps in 64: no grid from them");
+    // Tight stamps in short runs between pauses (a wait that returns at once gives no stamp): no run is a judgement.
+    galaxy::PresentStampFit runs;
+    runs.mode(period);
+    int runs_on = 0;
+    std::int64_t t = 1000000000;
+    for (int run = 0; run < 40; ++run) {
+        for (int i = 0; i < 40; ++i) {
+            t += 4 * period;
+            (void)runs.note(t + wake(random) / 4, false);
+            runs_on += runs.on_refreshes() ? 1 : 0;
+        }
+        t += 30 * period;  // a pause: longer than kMostRefreshes
+    }
+    check(runs_on == 0, "present wait's tight stamps in runs of 40 between pauses: no grid from them");
+    // A load's stamps anywhere in their refresh, each a pause (the step clock held), then stamps on refreshes: the load
+    // costs no grid (Intel's under X11 at 60 Hz lost it for a whole run to a load's stamps).
+    galaxy::PresentStampFit load;
+    load.mode(period);
+    for (int i = 1; i <= 100; ++i) {
+        load.pause(1000000000 + 4 * i * period + anywhere(random), false);
+    }
+    int after_load = -1;
+    for (int i = 101; i <= 300; ++i) {
+        (void)load.note(1000000000 + 4 * i * period + wake(random), false);
+        if (load.on_refreshes() && after_load < 0) after_load = i - 100;
+    }
+    check(after_load == first - 1, "a load's stamps are pauses: a grid from the 64th gap after it (from its last)");
+    // A mode whose stamps were loose (a tenth of the gaps, as Intel's under X11 at 239.94 Hz), then tight for 200 gaps
+    // in a row: its history holds them back, no grid; only once the tight gaps outweigh the loose 64 to 1.
+    galaxy::PresentStampFit history;
+    history.mode(period);
+    for (int i = 1; i <= 300; ++i) {
+        (void)history.note(1000000000 + 4 * i * period + wake(random) / 4 + (i % 10 == 0 ? 800000 : 0), false);
+    }
+    int history_on = 0;
+    for (int i = 301; i <= 500; ++i) {
+        (void)history.note(1000000000 + 4 * i * period + wake(random) / 4, false);
+        history_on += history.on_refreshes() ? 1 : 0;
+    }
+    check(history_on == 0, "loose stamps before a tight run: no grid from the run");
+    int history_from = -1;
+    for (int i = 501; i <= 3000 && history_from < 0; ++i) {
+        (void)history.note(1000000000 + 4 * i * period + wake(random) / 4, false);
+        if (history.on_refreshes()) history_from = i;
+    }
+    check(history_from > 1800 && history_from < 2100, "a grid once the tight gaps outweigh the loose 64 to 1");
+    // Probation: tight stamps earn the grid, then go loose every fourth gap as the steps follow them (the presents' own
+    // stamps, P-363): lost within the probation, by its second loose gap, and not taken back.
+    galaxy::PresentStampFit follows;
+    follows.mode(period);
+    int follows_from = -1;
+    for (int i = 1; i <= 200; ++i) {
+        const bool on_grid = follows_from > 0;
+        const std::int64_t moved = on_grid && i % 4 == 0 ? 700000 : 0;
+        (void)follows.note(1000000000 + 4 * i * period + wake(random) / 4 + moved, false);
+        if (follows.on_refreshes() && follows_from < 0) follows_from = i;
+        if (on_grid && !follows.on_refreshes()) {
+            check(i - follows_from <= 10, "stamps that go loose as the steps follow them: lost within 10 stamps");
+            break;
+        }
+    }
+    check(follows_from == first && !follows.on_refreshes(), "they earned the grid, then lost it");
+    // One loose gap in the probation (a late wake) keeps it.
+    galaxy::PresentStampFit one_late;
+    one_late.mode(period);
+    int one_late_on = 0;
+    for (int i = 1; i <= 300; ++i) {
+        (void)one_late.note(1000000000 + 4 * i * period + wake(random) / 4 + (i == first + 5 ? 1000000 : 0), false);
+        one_late_on += i > first && one_late.on_refreshes() ? 1 : 0;
+    }
+    check(one_late_on == 300 - first, "one late wake in the probation: the grid kept");
+    // A grid lost is not taken back on the mode: present wait's stamps after it on a grid of their own, the presents'
+    // own cadence (60 a second against the mode's 239.94 Hz) 3.3 ms after the present, tight, give none.
+    constexpr std::int64_t mode_x11 = 4167709;  // 239.94 Hz
+    galaxy::PresentStampFit echo;
+    echo.mode(mode_x11);
+    for (int i = 1; i <= 200; ++i) {
+        (void)echo.note(1000000000 + 4 * i * mode_x11 + wake(random) / 4, false);
+    }
+    check(echo.on_refreshes(), "present wait's stamps on the mode's refreshes: a grid");
+    for (int i = 201; i <= 300; ++i) {
+        (void)echo.note(1000000000 + 4 * i * mode_x11 + anywhere(random), false);
+    }
+    check(!echo.on_refreshes(), "then anywhere in the refresh: the grid lost");
+    int echo_on = 0;
+    for (int i = 1; i <= 2000; ++i) {
+        (void)echo.note(5000000000 + i * 16666667 + 3300000, false);
+        echo_on += echo.on_refreshes() ? 1 : 0;
+    }
+    check(echo_on == 0, "then the presents' own cadence: the grid not taken back on the mode");
+    // Present timing's own times: a grid from the first; off the refreshes, none; on them again, back after a full
+    // judgement.
+    galaxy::PresentStampFit timed;
+    timed.mode(period);
+    (void)timed.note(1000000000, true);
+    (void)timed.note(1000000000 + 4 * period, true);
+    check(timed.on_refreshes(), "present timing's own times: on refreshes from the first");
+    for (int i = 2; i <= 200; ++i) {
+        (void)timed.note(1000000000 + 4 * i * period + anywhere(random), true);
+    }
+    check(!timed.on_refreshes(), "present timing's times anywhere in the refresh: no grid");
+    int back = -1;
+    for (int i = 201; i <= 400; ++i) {
+        (void)timed.note(1000000000 + 4 * i * period, true);
+        if (timed.on_refreshes() && back < 0) back = i - 200;
+    }
+    check(back >= 1 && back <= 70, "present timing's times on refreshes again: on refreshes within 70 stamps");
+    // Another mode starts the judgement again: present wait's stamps on its refreshes give a grid.
+    echo.mode(period);
+    int fresh_from = -1;
+    for (int i = 1; i <= 200; ++i) {
+        (void)echo.note(9000000000 + 4 * i * period + wake(random), false);
+        if (echo.on_refreshes() && fresh_from < 0) fresh_from = i;
+    }
+    check(fresh_from == first, "another mode: present wait's stamps on refreshes give a grid again");
 }
 
 // While the presents' proof holds presents at its probe rate, the steps leave the grid for the host's clock (P-363).
