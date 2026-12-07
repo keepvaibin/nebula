@@ -65,6 +65,9 @@ namespace galaxy::render::vk {
 #endif
 #if defined(NEBULA_GPU_METAL)
 #include <SDL3/SDL_metal.h>
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+#include "galaxy/render/mtl/mtl_context.h"
+#endif
 #else
 #include <SDL3/SDL_vulkan.h>
 #endif
@@ -1545,6 +1548,44 @@ bool start() noexcept {
     // Every event pushed (touch, keys and pads from the activity's threads, the wake above) ends the pump's block.
     if (!SDL_AddEventWatch([](void*, SDL_Event*) -> bool { g_pump_wake.wake(); return true; }, nullptr)) {
         std::fprintf(stderr, "[sdl] no event watch (%s): events wait for the pump's bound\n", SDL_GetError());
+    }
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // iOS's lifecycle, as it happens: SDL calls a watch from the scene delegate's own call on the main thread, before the
+    // system suspends the app (the pump would read the event only after it is back). The GPU is held from the moment the
+    // app stops being active (sceneWillResignActive: the app switcher, a call, the home gesture) until it is active
+    // again, so no command buffer is committed out of sight (mtl::Context::hold_gpu); the game's clocks and sound stop
+    // as the pump reads the window's minimise (in_background). A memory warning is taken here too: a suspended app's
+    // pump does not run.
+    if (!SDL_AddEventWatch(
+            [](void*, SDL_Event* event) -> bool {
+                switch (event->type) {
+                case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                case SDL_EVENT_DID_ENTER_BACKGROUND:
+                    g_background.store(true, std::memory_order_release);
+#if defined(NEBULA_GPU_METAL)
+                    // A second at most: the system gives an app about five to go to the background.
+                    if (!galaxy::render::mtl::Context::get().hold_gpu(true, 1'000'000'000ull)) {
+                        std::fprintf(stderr, "[sdl] out of sight: the GPU's last commands did not finish in 1 s\n");
+                    }
+#endif
+                    break;
+                case SDL_EVENT_DID_ENTER_FOREGROUND:
+#if defined(NEBULA_GPU_METAL)
+                    (void)galaxy::render::mtl::Context::get().hold_gpu(false, 0u);
+#endif
+                    g_background.store(false, std::memory_order_release);
+                    break;
+                case SDL_EVENT_LOW_MEMORY:
+                    g_low_memory.store(true, std::memory_order_release);
+                    break;
+                default:
+                    break;
+                }
+                return true;
+            },
+            nullptr)) {
+        std::fprintf(stderr, "[sdl] no event watch (%s): the GPU is not held out of sight\n", SDL_GetError());
     }
 #endif
     return true;

@@ -315,6 +315,10 @@ void Context::shutdown() noexcept {
 
 std::uint64_t Context::commit_with(Object command_buffer, bool frame) {
     id<MTLCommandBuffer> const commands = (__bridge id<MTLCommandBuffer>)command_buffer;
+    // An app out of sight commits nothing (hold_gpu): the render thread waits here until it is in sight again. The lock
+    // is held over the commit, so a hold that closes the gate meanwhile waits for this buffer too.
+    std::unique_lock<std::mutex> gate(gate_mutex_);
+    gate_wake_.wait(gate, [this] { return !gpu_held_.load(std::memory_order_acquire); });
     // One committing thread (the render thread): the values rise in commit order.
     const std::uint64_t value = submitted_.load(std::memory_order_relaxed) + 1u;
     if (simulated_loss_.exchange(false, std::memory_order_acq_rel)) {
@@ -340,6 +344,26 @@ std::uint64_t Context::commit_with(Object command_buffer, bool frame) {
     submitted_.store(value, std::memory_order_release);
     [commands commit];
     return value;
+}
+
+bool Context::hold_gpu(bool held, std::uint64_t timeout_ns) noexcept {
+    {
+        const std::lock_guard<std::mutex> lock(gate_mutex_);
+        if (gpu_held_.exchange(held, std::memory_order_acq_rel) == held) {
+            return true;
+        }
+    }
+    if (!held) {
+        gate_wake_.notify_all();
+        std::fprintf(stderr, "[metal] GPU let go: commits go on\n");
+        return true;
+    }
+    // No commit is under way once the gate is closed: what was committed is all there is to wait for.
+    const std::uint64_t last = submitted_value();
+    const bool finished = last == 0u || device_ == nullptr || wait(last, timeout_ns);
+    std::fprintf(stderr, "[metal] GPU held: no commit until let go; command buffer %llu %s\n",
+                 static_cast<unsigned long long>(last), finished ? "and every one before it finished" : "not finished in time");
+    return finished;
 }
 
 std::uint64_t Context::commit(Object command_buffer) {

@@ -92,6 +92,9 @@
     <!-- iOS 18's Game Mode follows the app. -->
     <key>LSSupportsGameMode</key>
     <true/>
+    <!-- An iPad's trackpad and mouse come as pointer events (SDL's mouse), not as touches. -->
+    <key>UIApplicationSupportsIndirectInputEvents</key>
+    <true/>
     <!-- Controllers reach the game through Game Controller. -->
     <key>GCSupportsControllerUserInteraction</key>
     <true/>
