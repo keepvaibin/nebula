@@ -115,6 +115,16 @@ private:
     std::int64_t same_run_ = 0;    // how many in a row
 };
 
+// The display clock's last slot after a step (the host's frame loop, native/host/host_main.cpp): the vsync the step
+// waited for, or, where there was no grid and the host's own clock ran the step, that step's due moment. The grid's next
+// slot is one frame period after it. Kept at the last vsync through steps the host's clock ran, a grid back within the
+// catch-up limit (a quarter second) found that vsync's next slot already past and returned it at once, and steps the host's
+// clock had run were run again: on Linux under X11, where present wait's stamps hold the grid only now and then, the
+// game ran 61 to 62 steps a second at 240 Hz (P-363, a CachyOS laptop's panel, Intel's and NVIDIA's drivers).
+[[nodiscard]] constexpr std::int64_t display_clock_last(bool on_vsync, std::int64_t vsync_slot, std::int64_t host_due) noexcept {
+    return on_vsync ? vsync_slot : host_due;
+}
+
 // A display's refreshes from when its presents completed (Linux, I-005: platform/sdl/display_clock.cpp): the stamps of
 // presents the render thread saw complete (present wait) or present timing's own times, fitted to the display mode's
 // period. Presents complete on refreshes but not on every one, and a stamp taken by a thread that woke comes after its
