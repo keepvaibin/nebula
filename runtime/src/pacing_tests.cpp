@@ -209,6 +209,39 @@ bool still_cases() {
                      told ? "the line: the miss on a still picture" : "the line: no run told, a player's miss");
         galaxy::pacing::reset_for_test(nullptr);
     }
+    // No moment reported (Vulkan under X11): the window's refresh_ms is the display's stated period, no picture is
+    // judged (displayed=0, on_time=0); a reported period still wins over the stated one.
+    for (const bool reports : {false, true}) {
+        static std::vector<std::string> lines;
+        lines.clear();
+        galaxy::pacing::reset_for_test([](const std::string& text) { lines.push_back(text); });
+        const std::int64_t f = galaxy::qpc_frequency();
+        const std::int64_t now = galaxy::qpc_now();
+        const auto moment = [&](int i) { return now + static_cast<std::int64_t>(std::llround(i * static_cast<double>(f) / 60.0)); };
+        for (int i = 0; i <= 601; ++i) {
+            galaxy::pacing::step(moment(i));
+            if (i > 590) continue;
+            galaxy::pacing::describe(moment(i + 1), moment(i), moment(i), false);
+            galaxy::pacing::presented(reports ? static_cast<std::uint64_t>(i + 1) : 0u);
+            galaxy::pacing::stated_period(reports ? 0 : f / 240);
+            if (reports) galaxy::pacing::displayed(static_cast<std::uint64_t>(i + 1), moment(i + 1), f / 60);
+        }
+        const std::string l = lines.empty() ? std::string{} : lines.front();
+        const auto value = [&l](const char* key) {
+            const std::string k = std::string(" ") + key + "=";
+            const std::size_t found = l.find(k);
+            return found == std::string::npos ? -1.0 : std::strtod(l.c_str() + found + k.size(), nullptr);
+        };
+        if (reports) {
+            ok &= expect(std::abs(value("refresh_ms") - 16.667) < 0.01, "a reported period is the line's");
+        } else {
+            const bool stated = std::abs(value("refresh_ms") - 4.167) < 0.01 && value("displayed") == 0.0 &&
+                                value("on_time") == 0.0 && value("pictures") > 500.0;
+            ok &= expect(stated, "no moment reported: the display's stated period, nothing judged");
+            if (!stated) std::fprintf(stderr, "%s\n", l.c_str());
+        }
+        galaxy::pacing::reset_for_test(nullptr);
+    }
     return ok;
 }
 
