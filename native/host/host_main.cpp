@@ -61,6 +61,7 @@
 #include "galaxy/mod_crash.h"
 #include <luma_input.h>
 #include <luma_refs.h>
+#include "galaxy/render/desktop_display.h"
 #include "galaxy/render/host_window.h"
 #include "galaxy/render/os_hdr.h"
 #include "galaxy/mod_log.h"
@@ -2384,9 +2385,25 @@ int run_start_check(unsigned frames) {
         const unsigned chain_width = galaxy::render::host_window::backbuffer_width;
         const unsigned chain_height = galaxy::render::host_window::backbuffer_height;
         if (SDL_GetWindowSizeInPixels(window, &width, &height) && width > 0 && height > 0) {
-            const bool same = chain_width == static_cast<unsigned>(width) && chain_height == static_cast<unsigned>(height);
-            std::printf("start check: the swap chain is %u x %u, the window %d x %d pixels%s\n", chain_width, chain_height, width,
-                        height, same ? ": the same" : ": they differ");
+            // Full screen at a scale that is not whole: SDL's size is the points rounded, a pixel past the display's; the
+            // swap chain is the display's own pixels, as the host gives them (desktop_display.h expected_window_pixels).
+            galaxy::render::desktop_display::Pixels display_pixels{};
+            const SDL_DisplayMode* const mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
+            const double density = mode != nullptr && mode->pixel_density > 0.0f ? static_cast<double>(mode->pixel_density) : 1.0;
+            if (mode != nullptr && mode->w > 0 && mode->h > 0) {
+                display_pixels = {static_cast<unsigned>(std::lround(mode->w * density)),
+                                  static_cast<unsigned>(std::lround(mode->h * density))};
+            }
+            const galaxy::render::desktop_display::Pixels expected = galaxy::render::desktop_display::expected_window_pixels(
+                (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0u, display_pixels,
+                {static_cast<unsigned>(width), static_cast<unsigned>(height)}, static_cast<double>(SDL_GetWindowPixelDensity(window)));
+            const bool same = chain_width == expected.width && chain_height == expected.height;
+            if (expected.width != static_cast<unsigned>(width) || expected.height != static_cast<unsigned>(height)) {
+                std::printf("start check: full screen at a scale of %.4g: the window %d x %d pixels by SDL, the display's %u x %u\n",
+                            density, width, height, expected.width, expected.height);
+            }
+            std::printf("start check: the swap chain is %u x %u, the window %u x %u pixels%s\n", chain_width, chain_height,
+                        expected.width, expected.height, same ? ": the same" : ": they differ");
             if (!same) {
                 galaxy::whole_lines::flush();
                 std::fflush(stdout);
