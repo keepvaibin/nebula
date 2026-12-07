@@ -254,12 +254,12 @@ target_include_directories(galaxy_frame_list_release_tests PRIVATE "${galaxy_roo
 # What a recorded draw pass may leave out (pass_cull.h, header-only; G2.8): out of the view at every t of the pair.
 galaxy_test(galaxy_pass_cull_tests SOURCES ${render_src}/core/pass_cull_tests.cpp)
 target_include_directories(galaxy_pass_cull_tests PRIVATE "${galaxy_root}/runtime/src")
-# The pipeline cache files' headers (header-only; both backends' caches).
 # FSR 3's memory type on Vulkan: a device whose device-local memory is all host-visible (lavapipe) has one (P-366).
 galaxy_test(galaxy_ffx_memory_type_tests SOURCES ${render_src}/vk/ffx_memory_type_tests.cpp)
 # Set 0's constant buffers on Vulkan: one no draw named since a reset is the renderer's stand-in, never null.
 galaxy_test(galaxy_constants_standin_tests SOURCES ${render_src}/core/constants_standin_tests.cpp)
 # The dynamic state of each part of a graphics pipeline library: a fading draw's stencil reference is the fragment part's.
 galaxy_test(galaxy_pipeline_part_state_tests SOURCES ${render_src}/core/pipeline_part_state_tests.cpp)
+# The pipeline cache files' headers (header-only; both backends' caches).
 galaxy_test(galaxy_pipeline_cache_file_tests SOURCES ${render_src}/core/pipeline_cache_file_tests.cpp)
 target_include_directories(galaxy_pipeline_cache_file_tests PRIVATE "${galaxy_root}/runtime/src")
