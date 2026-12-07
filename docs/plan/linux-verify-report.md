@@ -1,6 +1,6 @@
 # Linux verification on bare metal (Track B, branch linux/track-b-verify)
 
-One laptop, run 2026-12-06 to 2026-12-07 from origin/main 0533e2f72. Every verdict below comes from a run on this machine; its
+One laptop, run 2026-12-06 to 2026-12-07 (night and morning) from origin/main 0533e2f72. Every verdict below comes from a run on this machine; its
 log lines are quoted. What this machine cannot show is listed at the end, and the ledger rows stay open for it.
 
 ## The machine
@@ -42,6 +42,10 @@ log lines are quoted. What this machine cannot show is listed at the end, and th
 | ec079cf90 | P-363: the proof held presents at 48 a second on a 60 Hz mode, under the game's 60 steps: the steps fell behind and the host's clock dropped a quarter second every 1.3 s while it ran (5 to 15 s at each start) | galaxy_frame_schedule_tests |
 | fcc0f4356 | P-363: Intel's present wait under X11 returns anywhere in a refresh; the grid fitted to those stamps wandered and the game ran 59.6 to 59.8 steps a second at 240 Hz | galaxy_vsync_grid_tests (stamps off refreshes) |
 | efb110b33 | P-366: FSR 3 failed (0x8000000d) on lavapipe and, found here, on Intel's integrated GPUs: FidelityFX's memory search finds no type where device-local memory is all host-visible | galaxy_ffx_memory_type_tests |
+| b9fb36419 | An option the game does not know, given before --data, sent last_error.txt and the crash report to the player's own data folder: the options are read in pairs and --data was missed | galaxy_launch_args_tests |
+| 35c36a332 | While a fatal error's message box was up (NEB-S06 and the like) SIGTERM, SIGINT and SIGHUP were never heard (SDL makes them a quit event the box does not read): only SIGKILL ended the game | galaxy_crash_log_tests |
+| 564cb974d | P-363: every [pace] line under X11 read refresh_ms=0.000 (no present timing, so no period reported); now the display's stated period, pictures left unjudged | galaxy_pacing_tests |
+| 021e9d4eb | P-363: Intel's present wait stamps under X11 at 239.94 Hz still gave the grid now and then (runs of tight stamps that echoed the presents), 59.92 to 59.98 in those windows; a load's loose stamps cost Intel's at 60 Hz its grid for a whole run | galaxy_vsync_grid_tests (nine planted faults) |
 
 ## Per row
 
@@ -142,19 +146,22 @@ Each run: Beach Bowl, VSync on (vsync_interval=1), 50 s, isolated data folders; 
 game's steps were N ms behind the display's vsync: those steps are dropped") and the host clock's ("host: the steps were N ms
 behind their due moments ... they are dropped"). The panel's own modes were used (KWin cannot add a mode to the eDP panel): 1
 is 2560x1600 at 240.000 Hz, 2 is 2560x1600 at 60.000 Hz, 13 is 2560x1440 at 59.96 Hz (scaled by KWin). Before is the branch
-before d89e677c9 (and, for Intel under X11 at 240 Hz, 38958cea9); after is fcc0f4356.
+before d89e677c9 (and, for Intel under X11 at 240 Hz, 38958cea9); after is fcc0f4356, and 021e9d4eb for the rows under X11
+and on the 59.96 Hz mode, run again 12-07 morning.
 
 | Mode | GPU, session | Before: steps a second, drops | After: steps a second, drops, pictures in flight |
 |---|---|---|---|
 | 60.000 Hz | Intel, Wayland | 31.9 30.7, 69 (30 s) | 59.9999 59.9999 59.9998, 0, two |
 | 60.000 Hz | NVIDIA, Wayland | not run before the change | 59.9993 60.0003 60.0002, 0, two |
-| 60.000 Hz | Intel, X11 | 59.985, 1 (30 s) | 59.988 59.996 59.9995, 0, one |
+| 60.000 Hz | Intel, X11 | 59.985, 1 (30 s) | 021e9d4eb, three runs: 59.985 to 59.994 then 59.997 to 60.0003 (the display's 59.99 on the grid), 0, one |
 | 60.000 Hz | NVIDIA, X11 | 47.2 48.8 47.1, 33 | 60.0000 60.0000 60.0000, 0, one |
 | 59.96 Hz | Intel, Wayland | 29.5 29.8 30.7 30.8, 109 | 60.0000 60.0000 60.0000, 0, three |
-| 59.96 Hz | NVIDIA, Wayland | 30.4 30.1 30.8 30.8, 108 | 60.0000 60.0000 60.0000, 1 (at the load's end), three |
+| 59.96 Hz | NVIDIA, Wayland | 30.4 30.1 30.8 30.8, 108 | 60.0000 60.0000 60.0000; 021e9d4eb, six runs of 30 s: 0, 3, 1, 5, 2, 5 in the 1 to 2 s after the first scene (open, below), three |
+| 59.91 Hz (that mode under X11) | Intel, X11 | not run before | 021e9d4eb, one run: 59.985 59.995 60.0000, 2 (during the first scene's start), one |
+| 59.91 Hz (that mode under X11) | NVIDIA, X11 | not run before | 021e9d4eb, seven runs: six 60.0000 past the load's window with 0 to 3 at its end; one 48.5 45.1 60.0000 60.0000 with 24 (open, below), one |
 | 240.000 Hz | Intel, Wayland | not run before with VSync on | 59.996 60.0012 60.0012, 0, one |
 | 240.000 Hz | NVIDIA, Wayland | 59.99 to 60.10 (P-344's run A) | 59.994 60.0011 60.0011, 0, one |
-| 239.94 Hz | Intel, X11 | 61 to 62 before 2b791b5ac; 59.6 to 59.8 at 38958cea9 | 59.994 59.975 60.0000 and 59.944 60.0000 59.921, 0, one |
+| 239.94 Hz | Intel, X11 | 61 to 62 before 2b791b5ac; 59.6 to 59.8 at 38958cea9; at fcc0f4356 59.994 59.975 60.0000 and 59.944 60.0000 59.921 | 021e9d4eb: nine runs and two of 180 s, every window 60.0000, 0, one |
 | 239.94 Hz | NVIDIA, X11 | 61.2 with de38a10e1 | 60.0000 60.0000 60.0000, 0, one |
 
 0 validation errors in every run. At 240 Hz under Wayland every step runs on the display's vsync (601 of 601 a window); the
@@ -182,6 +189,23 @@ before d89e677c9 (and, for Intel under X11 at 240 Hz, 38958cea9); after is fcc0f
   90th percentile; 38 % of the gaps off the grid); the grid fitted to such stamps wandered and the steps followed it. Stamps
   off refreshes now give no grid and the host's clock runs the steps. NVIDIA's stamps on the scaled 59.96 Hz mode (PRIME) are
   of the same kind and now run on the host's clock too (60.0000).
+- 021e9d4eb: some runs of Intel's stamps under X11 at 239.94 Hz passed that judgement: a wait that returns at once gives no
+  stamp, so they came in short runs between pauses, and some runs echoed the presents' own cadence. When the grid came on, the
+  steps moved 1.2 to 1.5 ms later onto it and the stamps went with them (every fourth gap off once the steps followed): 59.92
+  to 59.98 in those windows. Measured (debug build, every stamp), 90 % of present wait's gaps within 0.12 to 0.14 ms under
+  Wayland at 60 Hz, 0.33 ms under X11 at 60 Hz, 1.0 to 1.7 ms under X11 at 239.94 Hz. Present wait's stamps (not present
+  timing's) now give a grid only after 64 gaps in a row within an eighth of a period (one loose at most), only where the
+  mode's whole history holds that share too, with a probation of 32 gaps after; lost, it stays lost on the mode; a load's
+  stamps are a pause. Steps taken one rule at a time, each tried on the hardware: the first judgement alone still let 1 run
+  in 5 take the grid for 20 to 36 steps, then 1 in 8 for 65; the probation cut that to 15 steps in 3 runs of 8; the history
+  ended it (0 in 11). Intel at 60 Hz under X11 lost its grid for a whole run once with a load's stamps judged (in the runs
+  whose stamps were recorded, the only loose ones at 60 Hz were a load's); with them a pause, on it in every run.
+- 564cb974d: under X11 no picture's moment is reported (no present timing), so [pace] had no period: refresh_ms=0.000. It now
+  gives the display's stated period (4.168 at 239.94 Hz) with displayed=0, so the gate can hold the pictures shown against the
+  rate asked; on_time, missed and doubled stay unjudged there, as nothing on X11 says when a picture was shown.
+
+The window after the load (the first one counted) varies under Wayland at 240 Hz: 59.991 to 60.012 on both GPUs, at
+9ff536262 as now; later windows read 59.9998.
 
 Variable refresh (run at cca20d45a): the panel's EDID gives Adaptive Sync 48 to 240 Hz. With KDE's VRR policy set to Automatic (and back to Never
 after), windowed and full screen, Intel and NVIDIA at 240 Hz: 60 steps a second, 600 of 600 pictures on the vsync, 0 drops;
@@ -189,21 +213,24 @@ KWin's present timing gives refreshInterval 0 ("not known") and the presents' pr
 a second, under the 192 Hz probe; presents under the probe rate are not counted). So variable refresh is not proved either way
 here: no "[pacing] vrr" line, and nothing went wrong.
 
-Open, found here and not fixed:
+Open, found here, not fixed in this branch:
 
-- Intel under X11 at 239.94 Hz: windows wholly on the host's clock run 60.0000; in some, Intel's stamps line up with the steps'
-  own cadence for 64 gaps, the grid comes back for 90 to 110 steps and the window reads 59.92 to 59.98. A gap's fit cannot tell
-  stamps that echo the presents from stamps on refreshes.
-- NVIDIA on the scaled 59.96 Hz mode: one display-clock drop at the load's end (1 to 4 in other runs): with three pictures in
-  flight at the refresh the load's backlog cannot be run back to back.
-- [pace] reads refresh_ms=0.000 under X11: no present timing there, so no judgement of on-time pictures.
+- NVIDIA on the scaled 59.96 Hz mode (PRIME: the RTX's pictures shown on the Intel GPU's panel, scaled by KWin): in the 1 to
+  2 s after the first scene KWin shows the game's pictures 30 a second. The debug build's trace of a run with three drops:
+  each present wait at three in flight blocked 32.8 ms and the presents came 33.3 ms apart, while the display clock's slots
+  went on at 16.7 ms; a step waits for the render thread to take the picture before it, so the steps fell 16.7 ms further
+  behind each and were dropped at 262 ms, two or three times. Not the GPUs (NVIDIA at 1605 MHz and 10 to 20 % busy, Intel's
+  mostly asleep, sampled every 100 to 250 ms), not the processor (97 % idle from the first scene on), not the depth (three in
+  flight was set before the scene; an A/B of a depth that jumps to three at once, 6 runs each, gave 11 and 16 drops: not
+  kept). Intel's own pictures at that mode: 0 drops. Under X11 at that mode NVIDIA has no present wait (P-344) and the host's
+  clock runs: 0 to 3 drops at the load's end in six runs, and in one of seven, 45 pictures and steps a second for 12 s (24
+  drops). The steps are bound to the pictures (one frame list a step, the render thread takes each); letting the steps go on
+  while the compositor takes fewer pictures is the render core's design, shared with Windows and Android, not a Linux fix.
+- [pace] under X11 judges no picture on time (564cb974d gives its period only): Vulkan on X11 reports no picture's moment,
+  and present wait's return there is not one (above).
 
 ## Smaller findings, not fixed
 
-- A start with an option the game does not know (`nebula --print-defaults`) shows NEB-S06 in a window; while that window is up the
-  process does not end on SIGTERM (SDL takes the signal as a quit event that the dialog does not read). Only SIGKILL ended it.
-- An option the game does not know, given before --data, leaves last_error.txt in the default data folder (the arguments after it
-  are not read). The order --data first writes it to --data's folder.
 - The package built on this machine needs glibc 2.44 (GLIBC_2.44, GLIBCXX_3.4.35): it is the build machine's. The release job builds
   on Ubuntu 24.04 (glibc 2.39). The AppImage holds no system library: outside it the program needs libc, libm, libgcc_s and
   libstdc++ only (ldd of every binary in the image).
@@ -219,7 +246,9 @@ Open, found here and not fixed:
 
 ## The tests at the end (this machine, branch tip)
 
-- The unit build (cmake/unit_tests.cmake, clang 23): 109 of 109 pass, galaxy_present_in_flight_tests among them.
+- The unit build (cmake/unit_tests.cmake, clang 23): 109 of 109 pass, galaxy_present_in_flight_tests among them; at 021e9d4eb
+  with galaxy_launch_args_tests, galaxy_crash_log_tests, galaxy_pacing_tests and galaxy_vsync_grid_tests grown for the four
+  fixes of 12-07 morning, each run against its planted faults.
 - The game build's native tests (ctest): 59 of 59 pass.
 - cargo test --release --locked -p nebula-import -p luma-validate: every suite passes (382 in nebula-import's main suite).
 - driver_key_tests, built by hand: pass.
