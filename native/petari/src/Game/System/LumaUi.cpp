@@ -156,7 +156,6 @@ namespace luma {
             u32 sPaneHigh = 0;
             LumaHandle sNextHandle = 0;
             Made* sMade = nullptr;  // in the scene's arena: as many as it holds
-            u32 sMadeCount = 0;
             luma::GrowTable<End> sEnds;
 
             // ---- Calls ----
@@ -659,7 +658,6 @@ namespace luma {
                     MR::connectNow(pMade->actor);
                     pMade->next = sMade;
                     sMade = pMade;
-                    sMadeCount++;
                 }
                 pMade->busy = true;
                 MR::showLayout(pMade->actor);
@@ -1525,7 +1523,6 @@ namespace luma {
                 Made* const pMade = *ppLink;
                 if (inRange(pMade)) {
                     *ppLink = pMade->next;
-                    sMadeCount--;
                 } else {
                     ppLink = &pMade->next;
                 }
