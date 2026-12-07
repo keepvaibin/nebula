@@ -66,9 +66,11 @@ struct DeviceQuirks {
     // on the thread that made the cache; Metal keeps what it compiled itself).
     bool no_cache_file = false;
     // The device is not asked for VK_KHR_present_id and VK_KHR_present_wait (frames are bounded by their fences): NVIDIA's own
-    // driver outside Windows. Users report programs frozen inside vkQueuePresentKHR on its Linux versions 570 to 590 (NVIDIA's
-    // developer forum, threads on the 570.123 to 590.48 drivers; NVIDIA named no cause), and no version is known to be free of it
-    // that a tester has run both ways. Bound it by driver version, or lift it, once a tester with such a card has (ledger).
+    // driver outside Windows before 620.85.02. Users report programs frozen inside vkQueuePresentKHR on its Linux versions 570
+    // to 590 (NVIDIA's developer forum, threads on the 570.123 to 590.48 drivers; NVIDIA named no cause), and a spin of one
+    // core inside vkWaitForPresentKHR on Wayland in 595.58 and 595.71. 620.85.02 is the first run both ways (P-344: an RTX
+    // 4070 Laptop GPU on KDE Plasma 6.8, X11 and Wayland, VSync's present wait in use, resized, minimised and refocused, ten
+    // minutes each: no freeze, no spin, the processor time of the quirk's runs); the versions between are not known.
     bool no_present_wait = false;
     // Each draw's own image tables, never the image array (descriptor indexing left unused): SwiftShader walks every
     // bound set's image binding to the layout's bound at each draw (DescriptorSet::ParseDescriptors, its
