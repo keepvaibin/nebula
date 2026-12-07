@@ -1214,7 +1214,10 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
     }
     debug_log_backbuffer_readback();
     end_scene_pass();
-    surface_lock_ = std::unique_lock<std::timed_mutex>(host_window::surface_use);
+    surface_lock_ = std::unique_lock<std::timed_mutex>(host_window::surface_use, host_window::kSurfaceHandOver);
+    if (!surface_lock_.owns_lock()) {
+        return false;  // the platform holds the surface past the hand-over: nothing is presented into it
+    }
     if (layer_dirty_ || layer_.layer == nullptr || host_window::surface_withdrawn.load(std::memory_order_acquire)) {
         surface_lock_ = {};
         return false;  // followed at the next frame boundary
