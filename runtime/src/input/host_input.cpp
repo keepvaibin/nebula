@@ -220,6 +220,15 @@ const input::KeyPositionMap& keyboard_position_map(HKL layout) {
     return key_positions_for_win32_layout(reinterpret_cast<std::uintptr_t>(layout));
 }
 
+bool key_opens_home(std::uintptr_t virtual_key) noexcept {
+    if (virtual_key == 0u || virtual_key > 0xFFu) return false;
+    HKL layout = g_keyboard_layout.load(std::memory_order_acquire);
+    if (layout == nullptr) layout = GetKeyboardLayout(0u);
+    const input::BindingTable keys = input::key_position_labels(
+        input::get_controls_config().table(input::ControlScheme::Keyboard), keyboard_position_map(layout));
+    return input::bindings_take_key(keys[input::GameInput::Home], static_cast<std::uint8_t>(virtual_key));
+}
+
 // What the layout keys (input::key_icon_layout_key) print on the keyboard the game's window reads: each one's
 // character alone (a dead key's too: a German keyboard's ^ and its acute accent), as a capital; 0 where it prints none.
 // The layout is the one the input path saw on the focused window (g_keyboard_layout), else this thread's; the labels

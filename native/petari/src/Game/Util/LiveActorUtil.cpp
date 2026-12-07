@@ -245,7 +245,7 @@ namespace MR {
 
     void initMirrorReflection(LiveActor* pActor) {
         pActor->mModelManager->prepareMaterials();
-        changeModelDataTexAll(pActor, "MirrorTex", *MR::getScreenResTIMG());
+        changeModelDataTexAll(pActor, "MirrorTex", MR::getScreenTexture());
         pActor->mModelManager->mMaterialUpdater->addMirrorReflectionMtxSetter();
     }
 
@@ -767,6 +767,18 @@ namespace MR {
 
     bool isInvalidClipping(const LiveActor* pActor) {
         return pActor->mFlag.mIsInvalidClipping;
+    }
+
+    bool isDrawnFar(const LiveActor* pActor) {
+        if (pActor->mFlag.mIsInvalidClipping) {
+            return false;
+        }
+        const ClippingActorHolder* const pHolder = MR::getClippingDirector()->mActorHolder;
+        ClippingActorInfo* const pInfo = pHolder->find(pActor);
+        if (pInfo == nullptr || (pInfo->mList != pHolder->mTargets && pInfo->mList != pHolder->mGroupTargets)) {
+            return false;
+        }
+        return !pInfo->isSeen();
     }
 
     void setBaseTRMtx(LiveActor* pActor, MtxPtr pMtx) {
@@ -1659,7 +1671,7 @@ namespace MR {
         MR::getMirrorCamera()->setMirrorMapInfo(pModelData);
     }
 
-    void changeModelDataTexAll(LiveActor* pActor, const char* pTexName, const ResTIMG& rTimg) {
+    void changeModelDataTexAll(LiveActor* pActor, const char* pTexName, const GameTexture& rTexture) {
         ModelData* pModelData = MR::getModelData(pActor);
 
         for (u32 texIndex = 0; texIndex < pModelData->getTextureCount(); texIndex++) {
@@ -1669,7 +1681,7 @@ namespace MR {
                 continue;
             }
 
-            pModelData->setTexture(texIndex, rTimg);
+            pModelData->setTexture(texIndex, rTexture);
         }
     }
 

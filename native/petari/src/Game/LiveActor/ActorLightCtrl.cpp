@@ -18,12 +18,22 @@ void ActorLightCtrl::init(int lightType, bool /* unused */) {
     tryFindNewAreaLight(false);
     mAreaLightInf = LightFunction::getAreaLightInfo(mLightID);
     mLightInfo = *getTargetActorLight(mAreaLightInf);
+    recordBlend();
 }
 
 void ActorLightCtrl::update(bool direct) {
     if (!MR::isHiddenModel(mActor)) {
         tryFindNewAreaLight(direct);
         updateLightBlend();
+        recordBlend();
+    }
+}
+
+// A blend's own light (loadLight takes it while the blend runs): its records follow its values here, on the game thread,
+// so a load in a draw writes nothing. With no blend the area's light is loaded, whose records its data's load made.
+void ActorLightCtrl::recordBlend() const {
+    if (mBlendFrom != nullptr) {
+        LightFunction::recordActorLightInfo(&mLightInfo);
     }
 }
 
@@ -51,6 +61,7 @@ void ActorLightCtrl::reset() {
     if (!mHasFixedType) {
         mDrawBuffer->resetLightSort(this);
     }
+    recordBlend();
 }
 
 // Packets share a light run (one load for all) only when both lights load the same thing: a blending light loads its

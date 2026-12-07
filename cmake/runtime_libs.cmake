@@ -50,6 +50,8 @@ add_library(galaxy_runtime_settings STATIC
     ${galaxy_rt}/input_bindings.cpp
     ${galaxy_rt}/input/mod_actions.cpp
     ${galaxy_rt}/achievements.cpp
+    ${galaxy_rt}/achievement_hook.cpp
+    ${galaxy_rt}/live_pause.cpp
     ${galaxy_rt}/stats.cpp)
 target_link_libraries(galaxy_runtime_settings PUBLIC galaxy_runtime_abi galaxy_atomic_file galaxy_host_extension)
 galaxy_runtime_lib_options(galaxy_runtime_settings)

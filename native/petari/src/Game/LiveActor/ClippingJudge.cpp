@@ -56,7 +56,7 @@ namespace {
     }
 };  // namespace
 
-ClippingJudge::ClippingJudge(const char* pName) : NameObj(pName), mFrustums(), mSeenFrustums(), mRunAll(false), mStep(0) {
+ClippingJudge::ClippingJudge(const char* pName) : NameObj(pName), mFrustums(), mRunAll(false), mStep(0) {
     lumacore::setClass(this, lumacore::kClassId< ClippingJudge >);
     // Once a scene: the switch holds for the scene's length.
     mRunAll = NebulaHost::option(NEBULA_OPTION_RUN_ALL) != 0;
@@ -76,10 +76,11 @@ bool ClippingJudge::isJudgedToClipFrustum(const Vec3f& rPos, f32 radius, s32 far
 }
 
 bool ClippingJudge::isJudgedUnseen(const Vec3f& rPos, f32 radius, s32 farClipLevel) const {
-    return !(mRunAll ? mSeenFrustums : mFrustums)[farClipLevel].mayIntersectBall3(rPos, radius);
+    return !mFrustums[farClipLevel].mayIntersectBall3(rPos, radius);
 }
 
-// The picture's volumes and, with the switch on, the reference volumes the rules' "seen" asks.
+// The run volumes: the camera's matrix and its own field of view with the reference volume's size, never the window's
+// aspect (the picture widens the view only below 4:3, which the reference's height holds).
 void ClippingJudge::calcViewingVolumes(f32 farZ) {
     f32 nearClip = ::cNearClip;
     if (MR::isSubjectiveCameraOnForObjClipping()) {
@@ -89,21 +90,12 @@ void ClippingJudge::calcViewingVolumes(f32 farZ) {
         nearClip = 1.0f;
     }
 
-    f32 aspect = MR::getAspect();
-    f32 fovy = MR::getRenderFovy();
     Pos3f cameraMtx;
     cameraMtx.setPositionFromLookAt(MR::getCameraViewMtx());
-    f32 height = nearClip * static_cast< f32 >(tan(fovy * (FloatUtil::PI() / 360.0f)));
-    f32 width = aspect * height;
-    ::buildVolumes(mFrustums, cameraMtx, nearClip, width, height, farZ);
-
-    if (mRunAll) {
-        // The camera's own field of view (the picture widens it only below 4:3, which the reference's size holds).
-        f32 across = 0.0f;
-        f32 up = 0.0f;
-        ReferenceVolume::tangents(MR::getFovy(), &across, &up);
-        ::buildVolumes(mSeenFrustums, cameraMtx, nearClip, nearClip * across, nearClip * up, farZ);
-    }
+    f32 across = 0.0f;
+    f32 up = 0.0f;
+    ReferenceVolume::tangents(MR::getFovy(), &across, &up);
+    ::buildVolumes(mFrustums, cameraMtx, nearClip, nearClip * across, nearClip * up, farZ);
 }
 
 namespace MR {

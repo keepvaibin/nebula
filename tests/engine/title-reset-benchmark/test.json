@@ -1,0 +1,40 @@
+{
+  "harness": 1,
+  "name": "title-reset-benchmark",
+  "about": "The benchmark started from the title (Settings, System, Run benchmark): the game resets to a new title in place and the run's first stage loads. The second title screen made the Mii parts again while their table still held the first one's freed memory, which it freed a second time (the crash of 12-04, test build 14); now they go with the scene that held them.",
+  "bare": true,
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 400,
+      "settings": "system"
+    },
+    {
+      "at": 460,
+      "row": "RUN BENCHMARK"
+    },
+    {
+      "at": 570,
+      "key": "space"
+    },
+    {
+      "at": 600,
+      "key": "space"
+    },
+    {
+      "at": 2940,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[settings\\] RUN BENCHMARK: RUN"
+    },
+    {
+      "log": "\\[benchmark\\] 15 steps, in the running game"
+    },
+    {
+      "log": "\\[benchmark\\] 1/15 "
+    }
+  ]
+}

@@ -24,6 +24,9 @@ use std::process::ExitCode;
 const PROGRESS_STEP: u64 = 64 << 20;
 
 fn main() -> ExitCode {
+    // The delay-load hook that lets the program run on Windows 7 (windows7.rs): named so the link keeps it.
+    #[cfg(all(windows, target_env = "msvc"))]
+    std::hint::black_box(&nebula_import::windows7::__pfnDliFailureHook2);
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     match run(&arguments) {
         Ok(code) => code,

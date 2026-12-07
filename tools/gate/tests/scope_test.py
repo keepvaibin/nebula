@@ -247,15 +247,21 @@ class Mods(unittest.TestCase):
     def is_mod(self, name):
         return name.startswith("mods") or name == "lumalink"
 
-    def test_mods_off_keeps_the_mod_suites_out_of_full_and_the_nightly(self):
-        self.assertEqual(TABLE.mods, "off", "the tree's table says off now")
+    def test_the_table_says_full_and_off_keeps_the_mod_suites_out(self):
+        """The owner's 12-05 answer (46a2ca5664): tools/gate/scope.tsv mods = full. Each level carries its mod checks, no more;
+        --mods off still takes every one out of every level."""
+        self.assertEqual(TABLE.mods, "full", "the tree's table says full since 12-05")
         _, planned, _ = gate.read_lists()
-        for level in ("quick", "main", "long", "final"):
-            got = {n for n in self.needs(level) if self.is_mod(n) and n not in planned}
-            self.assertEqual(got, set(), level)
-        # `full` is the main level on the native game: it holds no mod check.
-        self.assertNotIn("lumalink", self.needs("main"))
-        self.assertNotIn("mods-asan/d3d12", self.needs("long"))
+        carried = {"quick": {"lumalink", "mods/d3d12"},
+                   "main": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods/tablet-quick"},
+                   "long": {"mods-asan/d3d12", "mods/tablet"},
+                   "final": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods-asan/d3d12", "mods/tablet"}}
+        for level, want in carried.items():
+            got = {n for n in self.needs(level) if (self.is_mod(n) or n == "two-mods") and n not in planned}
+            self.assertEqual(got, want, level)
+            off = {n for n in self.needs(level, "--mods", "off") if (self.is_mod(n) or n == "two-mods") and n not in planned}
+            self.assertEqual(off, set(), "%s with --mods off" % level)
+        self.assertNotIn("mods/d3d12", self.needs("long"), "the long run's tours carry the mod tests on the sanitizer build")
 
     def test_the_switch_brings_them_back(self):
         main = self.needs("main", "--mods", "short")
@@ -272,8 +278,12 @@ class Mods(unittest.TestCase):
         finally:
             gate.table_mods = old
 
-    def test_a_landing_never_carries_them_by_default(self):
-        self.assertFalse(any(self.is_mod(n) for n in self.needs(gate.LAND_LEVEL)))
+    def test_a_landing_carries_the_three_renderers_mods_by_default(self):
+        """With mods = full a landing's checks hold the mods of every renderer and LumaLink's check, not the two-mod tests,
+        the sanitizer's or the tablet's; with --mods off none."""
+        got = {n for n in self.needs(gate.LAND_LEVEL) if self.is_mod(n) or n == "two-mods"}
+        self.assertEqual(got, {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11"})
+        self.assertFalse(any(self.is_mod(n) or n == "two-mods" for n in self.needs(gate.LAND_LEVEL, "--mods", "off")))
 
 
 class Groups(unittest.TestCase):

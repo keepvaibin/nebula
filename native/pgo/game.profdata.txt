@@ -1,0 +1,9 @@
+The game's profile (tools/gate/pgo.py make): the tour's stops on Direct3D 12, fixed steps, with the rows module (smg_game);
+merged with the counts of the plain module (smg_game_plain, the players' start) over the in-game benchmark's 15 stages.
+commit: 2b4a31401
+made: 2026-12-03
+llvm: clang version 22.1.6 (https://github.com/llvm/llvm-project fc4aad7b5db3fff421df9a9637605b9ca5667881)
+processes: 103 (102 tour stops, 1 benchmark)
+tour: 102 of 102 stops (exit 0); benchmark: 15 of 15 stages (exit 0)
+tree: D:/NebulaWork/MarioGalaxyRecomp/Nebula-b1015
+build: D:/NebulaWork/build/z1-pgo-make/build

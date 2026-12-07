@@ -28,7 +28,7 @@ namespace ImageEffectLocalUtil {
     void setupDrawTexture();
     // What the draws that follow write: until the next setupDrawTexture, colour and not alpha.
     void setWrites(bool color, bool alpha);
-    void drawTexture(GameTexture* pTexture, u8 intensity, ETexDrawType texDrawType);
+    void drawTexture(const GameTexture* pTexture, u8 intensity, ETexDrawType texDrawType);
     void sendTextureVertex(TypedDraw& rDraw);
     // The material over the whole of the target.
     void drawQuad(const SiteMaterial& rMaterial);

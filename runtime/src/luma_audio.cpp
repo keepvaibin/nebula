@@ -9,6 +9,7 @@
 // audio thread never allocates and never frees: it reads, mixes, marks a voice ended or silent and posts its event
 // node (the kernel's queue links nodes and allocates nothing). Items are made and freed on the game thread only.
 #include "galaxy/luma_audio_service.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/luma_mod_memory.h"
 
 #include "galaxy/asset_store.h"
@@ -2092,7 +2093,7 @@ void warm_pages(const Warm& warm) noexcept {
         const std::size_t size = static_cast<std::size_t>(warm.until - warm.from) * 2u;
 #if defined(_WIN32)
         WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
-        PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+        ::galaxy::win::prefetch_virtual_memory(GetCurrentProcess(), 1, &range, 0);
 #else
         const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
         (void)madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);

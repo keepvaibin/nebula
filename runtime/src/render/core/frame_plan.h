@@ -19,7 +19,12 @@
 //   begins or ends the scene. The last version of each key stays (a target's last picture of a frame is read by the
 //   frames after it, the frame's colour is shown), but the frame's depth and stencil's when the list's first touch of
 //   them writes them whole: every list begins with the frame's clear, so nothing reads what a list leaves of them (the
-//   HUD's depth clear before 2D draws that leave the depth alone is dropped).
+//   HUD's depth clear before 2D draws that leave the depth alone is dropped). Nor a list-only copy's (list_only_copy)
+//   when no pass of the list reads its target: its readers are the list's and the next one's before its own copy, and
+//   the walk makes it for the next one where that reads it first (RenderCore::fill_unmade_copies).
+//   An empty bloom. A bloom's hold and the normal bloom after it with nothing drawn between them are dropped together
+//   (empty_bloom): the hold leaves the frame black over the scene it keeps aside, and the bloom of black puts the kept
+//   scene back as it was. The game draws the bloom's objects there, and in many scenes none (P-319).
 //   Depth needs (plan_depth_needs). What the frame's depth and stencil are to each pass in the order drawn: used, their
 //   contents needed later, dead from there on. A renderer whose pass ends write its attachments out stores them only
 //   while needed (P-006).
@@ -75,10 +80,39 @@ inline bool is_frame_key(std::uint32_t key) noexcept {
 
 // The list's last version of `key` may be read after it: always, but for the frame's depth and stencil when the list's
 // first touch of them writes them whole (each list then does the same, so none reads what the one before left).
+// The list's first touch of `key` writes it whole: nothing reads what the list before left of it.
+inline bool written_whole_first(const NebulaFrameList& list, std::uint32_t key) noexcept {
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        const std::uint32_t* keys = list.pass_keys + pass.first_key;
+        for (std::uint32_t k = 0; k < pass.read_count; ++k) {
+            if (keys[k] == key) {
+                return false;
+            }
+        }
+        for (std::uint32_t k = pass.read_count; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
+            if (keys[k] == key) {
+                return writes_whole(pass, key);
+            }
+        }
+    }
+    return false;
+}
+
 inline bool carried(const NebulaFrameList& list, std::uint32_t key) noexcept {
     if (key != NEBULA_KEY_FRAME_DEPTH && key != NEBULA_KEY_FRAME_STENCIL) {
         return true;
     }
+    return !written_whole_first(list, key);
+}
+
+// A frame copy whose picture only its list and the next one's passes before its own copy read (NEBULA_COPY_LIST_ONLY).
+inline bool list_only_copy(const NebulaFramePass& pass) noexcept {
+    return pass.kind == NEBULA_PASS_COPY_FRAME && (pass.arg0 & NEBULA_COPY_LIST_ONLY) != 0u;
+}
+
+// A pass of the list reads `key` (its stated reads).
+inline bool read_in_list(const NebulaFrameList& list, std::uint32_t key) noexcept {
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& pass = list.passes[p];
         const std::uint32_t* keys = list.pass_keys + pass.first_key;
@@ -87,13 +121,38 @@ inline bool carried(const NebulaFrameList& list, std::uint32_t key) noexcept {
                 return true;
             }
         }
-        for (std::uint32_t k = pass.read_count; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
-            if (keys[k] == key) {
-                return !writes_whole(pass, key);
-            }
+    }
+    return false;
+}
+
+// 2D: the list may go undrawn (a frame rate under the game's 60 leaves its picture unshown, RenderCore::render_frame_on_thread):
+// every picture it copies or takes from the frame for its own passes, none for the lists after it alone (the pause screen's
+// capture, which the lists after it read: that list is drawn). A list-only copy's later reader is the next list, which makes
+// the copy itself where its list's is unmade.
+inline bool may_go_undrawn(const NebulaFrameList& list) noexcept {
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        const bool copies = pass.kind == NEBULA_PASS_COPY_FRAME || pass.kind == NEBULA_PASS_COPY_DEPTH ||
+                            pass.kind == NEBULA_PASS_TAKE_FRAME;
+        if (copies && !list_only_copy(pass) && !read_in_list(list, pass.target)) {
+            return false;
         }
     }
     return true;
+}
+
+// The list's last version of `key` is a list-only copy's that no pass of the list reads: it is not carried.
+inline bool unread_list_only(const NebulaFrameList& list, std::uint32_t key) noexcept {
+    for (std::uint32_t p = list.pass_count; p-- > 0u;) {
+        const NebulaFramePass& pass = list.passes[p];
+        const std::uint32_t* keys = list.pass_keys + pass.first_key;
+        for (std::uint32_t k = pass.read_count; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
+            if (keys[k] == key) {
+                return list_only_copy(pass) && pass.target == key && !read_in_list(list, key);
+            }
+        }
+    }
+    return false;
 }
 
 // A run of passes the planner may drop when nothing reads what it writes.
@@ -101,6 +160,25 @@ inline bool droppable(const NebulaFramePass& pass) noexcept {
     return pass.kind == NEBULA_PASS_DRAW || pass.kind == NEBULA_PASS_CLEAR || pass.kind == NEBULA_PASS_COPY_FRAME ||
            pass.kind == NEBULA_PASS_COPY_DEPTH ||
            pass.kind == NEBULA_PASS_TAKE_FRAME;
+}
+
+// A draw pass that draws nothing: no items, no target start and no copy of the frame.
+inline bool draws_nothing(const NebulaFramePass& pass) noexcept {
+    return pass.kind == NEBULA_PASS_DRAW && pass.item_count == 0u && pass.load == 0u && pass.over_frame_texture == 0u &&
+           pass.over_frame_depth == 0u;
+}
+
+// The passes [hold, end) are a bloom's hold, passes that draw nothing, and the normal bloom that ends it: 0 when pass
+// `hold` does not begin one.
+inline std::uint32_t empty_bloom(const NebulaFrameList& list, std::uint32_t hold) noexcept {
+    if (hold >= list.pass_count || list.passes[hold].kind != NEBULA_PASS_BLOOM_HOLD) {
+        return 0u;
+    }
+    std::uint32_t p = hold + 1u;
+    while (p < list.pass_count && draws_nothing(list.passes[p])) {
+        ++p;
+    }
+    return p < list.pass_count && list.passes[p].kind == NEBULA_PASS_BLOOM_NORMAL ? p + 1u : 0u;
 }
 
 // The keys a run reads of the versions before it (its own passes' reads of keys it has not written yet, and its partial
@@ -174,6 +252,18 @@ inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<Planned
     // Dropping, from the list's end: a key's version is needed while a kept run after it reads it, or it is the last
     // and carried.
     std::vector<std::uint8_t> kept(n, 1u);
+    // Each empty bloom's runs (each of its passes is a run alone) before anything else: nothing reads what they write.
+    for (std::size_t r = 0; r < n;) {
+        const std::uint32_t end = empty_bloom(list, runs[r].first);
+        if (end == 0u) {
+            ++r;
+            continue;
+        }
+        for (; r < n && runs[r].first < end; ++r) {
+            kept[r] = 0u;
+            dropped += runs[r].end - runs[r].first;
+        }
+    }
     {
         std::vector<std::uint32_t> unneeded;  // keys whose version at this point nothing after reads
         for (const std::uint32_t key : {std::uint32_t{NEBULA_KEY_FRAME_DEPTH}, std::uint32_t{NEBULA_KEY_FRAME_STENCIL}}) {
@@ -181,10 +271,20 @@ inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<Planned
                 unneeded.push_back(key);
             }
         }
+        for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+            const NebulaFramePass& pass = list.passes[p];
+            if (list_only_copy(pass) && std::find(unneeded.begin(), unneeded.end(), pass.target) == unneeded.end() &&
+                unread_list_only(list, pass.target)) {
+                unneeded.push_back(pass.target);
+            }
+        }
         const auto needed = [&](std::uint32_t key) {
             return std::find(unneeded.begin(), unneeded.end(), key) == unneeded.end();
         };
         for (std::size_t r = n; r-- > 0u;) {
+            if (kept[r] == 0u) {
+                continue;
+            }
             const RunKeys& k = keys[r];
             bool can_drop = !k.writes.empty();
             for (std::uint32_t p = runs[r].first; p < runs[r].end && can_drop; ++p) {

@@ -1,0 +1,40 @@
+{
+  "harness": 1,
+  "name": "device-lost-icons",
+  "about": "P-343: the renderer keeps no copy of the icon sheets the game paints large (texture_hd); after a device restart the game is told (texture_hd_lost) and paints each again.",
+  "bare": true,
+  "limit_seconds": 180,
+  "steps": [
+    {
+      "at": 400,
+      "settings": "display"
+    },
+    {
+      "after": {
+        "log": "NebulaIcons: sheet [0-9]+ painted large and handed over \\(device restarts 0\\)"
+      },
+      "timeout": 2400,
+      "lose_device": true
+    },
+    {
+      "after": {
+        "log": "NebulaIcons: sheet [0-9]+ painted large and handed over \\(device restarts 1\\)"
+      },
+      "timeout": 2400,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "the graphics card was reset",
+      "times": 1
+    },
+    {
+      "log": "NebulaIcons: a device restart dropped the larger paintings; each is painted again",
+      "times": 1
+    },
+    {
+      "log": "NebulaIcons: sheet [0-9]+ painted large and handed over \\(device restarts 1\\)"
+    }
+  ]
+}

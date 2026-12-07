@@ -619,6 +619,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         gpu_mesh.refined_vertex_count = mesh.refined_vertex_count;
         gpu_mesh.index_count = mesh.index_count;
         gpu_mesh.refined_index_count = mesh.refined_index_count;
+        gpu_mesh.refined_bow = std::isfinite(mesh.refined_bow) && mesh.refined_bow > 0.0f ? mesh.refined_bow : 0.0f;
         gpu_mesh.further_stride = mesh.further_stride;
         gpu_mesh.single_matrix = mesh.single_matrix;
         gpu_mesh.index_bytes = mesh.index_bytes;

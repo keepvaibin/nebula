@@ -1,0 +1,44 @@
+{
+  "harness": 1,
+  "name": "file-select",
+  "about": "The file select (the FileSelect stage) with file 1 saved: it opens, stays on the file select and runs, no crash (the old fs_det.sh, N-1017).",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 300,
+      "call": "MR::isStageFileSelect",
+      "signature": "bool()",
+      "args": [],
+      "fact": "fileselect.f300"
+    },
+    {
+      "at": 600,
+      "call": "MR::isStageFileSelect",
+      "signature": "bool()",
+      "args": [],
+      "fact": "fileselect.f600"
+    },
+    {
+      "at": 660,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "fileselect.f300",
+      "is": true
+    },
+    {
+      "fact": "fileselect.f600",
+      "is": true
+    }
+  ]
+}

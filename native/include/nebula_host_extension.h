@@ -138,6 +138,11 @@ typedef struct NebulaHostForExtension {
        does): taken out with the mods that use it, loaded again, then they are; the harness fact reload.<id> once it
        ends. Null in a host without mods. */
     void (*reload_mod)(void* host, const char* mod_id);
+    /* The open Nebula Settings page's first row named `label` (as the page shows it, UTF-8) chosen, as the arrow keys
+       choose a row: a page's rows differ by device (a GPU picker only where there are two), so a run names the row, not
+       its place. Nonzero when chosen; 0, and nothing changes, when the open page has no such row or none is open. Null
+       in a host without Nebula Settings. */
+    uint32_t (*choose_settings_row)(void* host, const char* label);
 } NebulaHostForExtension;
 
 /* What the extension offers. Each function may be null. */
@@ -204,6 +209,14 @@ typedef struct NebulaHostExtension {
     /* Nonzero: every actor runs and the game's rules ask whether a thing is seen of one reference view volume, the same
        on every screen (G5's switch, FRAME-MODEL 2.18); any extension's. A test run's GALAXY_TEST_RUN_ALL. */
     uint32_t run_all;
+    /* The achievements' events (docs/achievements-hook.md), each one line of JSON without its line end, valid during
+       the call; on the achievement hook's own thread, in order, never on the game's (the game never waits for them).
+       An extension that gives either takes the events, and the run is not counted as a test's for them: no event
+       during a benchmark (dropped) or while the HDR calibration is up (held until it closes). Null: none. */
+    /* An achievement unlocked, the game's or a mod's: the "unlocked" event. */
+    void (*on_achievement_unlocked)(void* user, const char* event_json);
+    /* Every achievement and what is unlocked: the "catalog" event, at the start (once the store is read). */
+    void (*on_achievements_catalog)(void* user, const char* catalog_json);
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

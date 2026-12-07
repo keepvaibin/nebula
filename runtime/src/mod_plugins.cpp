@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/mod_plugins.h"
+#include "galaxy/path_text.h"
 #include "galaxy/mods.h"
 
 #include "galaxy/luma.h"
@@ -30,6 +31,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #else
 #include <dlfcn.h>
 #endif
@@ -218,7 +220,7 @@ ValidateMessage validate_message() {
         const std::string why;
 #elif defined(_WIN32)
         void* const importer =
-            LoadLibraryExW(L"nebula_import.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+            ::galaxy::win::load_beside_program(L"nebula_import.dll");
         const std::string why = importer == nullptr ? "nebula_import.dll did not load (" + load_error() + ")" : "";
 #else
         void* const importer = dlopen("libnebula_import.so", RTLD_NOW | RTLD_LOCAL);
@@ -295,7 +297,7 @@ void not_started(const PluginFile& file, const std::string& logged, std::string 
     say(logged);
     NotStarted record;
     record.mod_id = file.mod_id;
-    record.library = file.path.filename().string();
+    record.library = galaxy::path_text(file.path.filename());
     record.sentence = std::move(sentence);
     keep_not_started(std::move(record));
 }
@@ -316,7 +318,7 @@ void not_started(const PluginFile& file, const LumaRefusal& refusal) {
     say(declined.empty() ? refusal_text(refusal) : file.mod_id + " is off: the player did not allow " + declined);
     NotStarted record;
     record.mod_id = file.mod_id;
-    record.library = file.path.filename().string();
+    record.library = galaxy::path_text(file.path.filename());
     record.code = refusal.code;
     const std::uint32_t count = refusal.count < LUMA_REFUSAL_MOST ? refusal.count : LUMA_REFUSAL_MOST;
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -637,7 +639,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
                     if (plugins[j].mod_id == need && !placed[j]) other = need;
                 }
             }
-            not_started(plugins[i], plugins[i].mod_id + " (" + plugins[i].path.filename().string() + ") not started: it needs " + other +
+            not_started(plugins[i], plugins[i].mod_id + " (" + galaxy::path_text(plugins[i].path.filename()) + ") not started: it needs " + other +
                 ", which did not start", "ITS CODE DID NOT START. IT NEEDS A MOD THAT DID NOT START: " + other);
             continue;
         }
@@ -683,7 +685,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     };
     for (const std::size_t index : sequence) {
         const PluginFile& file = plugins[index];
-        const std::string name = file.mod_id + " (" + file.path.filename().string() + ")";
+        const std::string name = file.mod_id + " (" + galaxy::path_text(file.path.filename()) + ")";
         // A needed mod that did not begin leaves this one off, named (its imports from it could not bind).
         std::string missing;
         for (const std::string& need : file.needs) {
@@ -725,7 +727,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
                 continue;
             }
             LumaRefusal refusal{};
-            const std::string library = file.path.filename().string();
+            const std::string library = galaxy::path_text(file.path.filename());
             // The permissions the player granted, for the declarations as they are now (consent.md 1.4): a permissioned
             // service the mod imports without one is refused by name, never allowed by omission (compiled-form.md).
             std::vector<const char*> granted;
@@ -771,7 +773,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     std::vector<std::string> started;
     for (const Begun& b : begun) {
         const PluginFile& file = plugins[b.index];
-        const std::string name = file.mod_id + " (" + file.path.filename().string() + ")";
+        const std::string name = file.mod_id + " (" + galaxy::path_text(file.path.filename()) + ")";
         std::string missing;
         for (const std::string& need : file.needs) {
             if (listed(need) && std::find(started.begin(), started.end(), need) == started.end()) {
@@ -809,7 +811,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     if (!dev_mods().empty()) {
         std::string named;
         for (const std::string& id : dev_mods()) named += (named.empty() ? "" : ", ") + id;
-        say("dev mode for " + named + ": allowed unasked, on after a crash, reload requests in " + reload_folder().string());
+        say("dev mode for " + named + ": allowed unasked, on after a crash, reload requests in " + galaxy::path_text(reload_folder()));
     }
     return g_loaded.size();
 }
@@ -894,7 +896,8 @@ std::string request_number(const std::filesystem::path& request, const std::stri
 void write_whole(const std::filesystem::path& file, const std::string& text) {
     std::error_code error;
     std::filesystem::create_directories(file.parent_path(), error);
-    const std::filesystem::path part = file.string() + ".part";
+    std::filesystem::path part = file;
+    part += ".part";
     {
         std::ofstream out(part, std::ios::binary | std::ios::trunc);
         out << text;
@@ -969,7 +972,7 @@ void load_again() {
             continue;
         }
         PluginFile& file = g_plugins[index];
-        const std::string name = file.mod_id + " (" + file.path.filename().string() + ")";
+        const std::string name = file.mod_id + " (" + galaxy::path_text(file.path.filename()) + ")";
         forget_not_started(id);
         std::string missing;
         for (const std::string& need : file.needs) {
@@ -1003,7 +1006,7 @@ void load_again() {
         }
         std::vector<const char*> granted;
         for (const std::string& permission : file.granted) granted.push_back(permission.c_str());
-        const std::string library = file.path.filename().string();
+        const std::string library = galaxy::path_text(file.path.filename());
         LumaRefusal refusal{};
         if (load(static_cast<const LumaModInfo*>(info), file.mod_id.c_str(), library.c_str(), static_cast<std::int32_t>(index), module,
                  close_luma_library, granted.data(), static_cast<std::uint32_t>(granted.size()), &refusal) == 0) {

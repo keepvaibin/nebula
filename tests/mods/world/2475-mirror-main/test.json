@@ -1,0 +1,117 @@
+{
+  "harness": 1,
+  "name": "2475-mirror-main",
+  "about": "a mod's main camera (draw.view main_eye) and the game's mirror: Mario put above the frozen lake's mirror in HeavenlyBeachGalaxy's ColdTwinFallZone, inside its MirrorArea; with main_eye set 500 to his side and 300 up, the mirror camera's view is the camera's (the main camera's) reflected in the mirror's plane, and with main_eye given back it is the game camera's reflected (M-056). Before, the mirror was worked out from the game's camera before the main camera took its place, so it reflected a camera nobody drew from",
+  "proves": [
+    "draw.view.mirror"
+  ],
+  "mods": [
+    "../mods/fm-mirror"
+  ],
+  "stage": {
+    "name": "HeavenlyBeachGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 100,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2756
+      ]
+    },
+    {
+      "at": 140,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2751
+      ]
+    },
+    {
+      "at": 150,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2752
+      ]
+    },
+    {
+      "at": 170,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2753
+      ]
+    },
+    {
+      "at": 180,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2754
+      ]
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2755
+      ]
+    },
+    {
+      "at": 220,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fm-mirror.placed",
+      "is": 1
+    },
+    {
+      "fact": "mod.fm-mirror.mirror",
+      "is": 1
+    },
+    {
+      "fact": "mod.fm-mirror.in_area",
+      "is": 1
+    },
+    {
+      "fact": "mod.fm-mirror.normal_y",
+      "is": 1000
+    },
+    {
+      "fact": "mod.fm-mirror.main",
+      "is": 0
+    },
+    {
+      "fact": "mod.fm-mirror.camera_is_main",
+      "is": 1
+    },
+    {
+      "fact": "mod.fm-mirror.mirror_set",
+      "is": 1
+    },
+    {
+      "fact": "mod.fm-mirror.mirror_of_camera",
+      "is": 1
+    },
+    {
+      "fact": "mod.fm-mirror.main_back",
+      "is": 0
+    },
+    {
+      "fact": "mod.fm-mirror.mirror_of_game",
+      "is": 1
+    }
+  ]
+}

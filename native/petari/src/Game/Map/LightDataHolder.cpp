@@ -28,6 +28,15 @@ void LightDataHolder::initLightData() {
     }
 
     mCoinLight = ::sDefaultLightSetCoin;
+
+    // The records of every light here, made once: a draw's load only takes them.
+    for (s32 i = 0; i < (mLightCount > 0 ? mLightCount : 1); i++) {
+        LightFunction::recordActorLightInfo(&mLights[i].mPlayerLight);
+        LightFunction::recordActorLightInfo(&mLights[i].mStrongLight);
+        LightFunction::recordActorLightInfo(&mLights[i].mWeakLight);
+        LightFunction::recordActorLightInfo(&mLights[i].mPlanetLight);
+    }
+    LightFunction::recordLightInfoCoin(&mCoinLight);
 }
 
 // A name not held gets the first light.

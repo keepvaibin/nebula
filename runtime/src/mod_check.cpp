@@ -2,8 +2,10 @@
 // The validator as the game calls it (mod_check.h).
 
 #include "mod_check.h"
+#include "galaxy/path_text.h"
 
 #include "galaxy/asset_store.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/luma_game_store.h"
 #include "galaxy/mods.h"
 #include "galaxy/platform_paths.h"
@@ -43,7 +45,7 @@ const Validator* validator() {
 #else
 #if defined(_WIN32)
     void* const library =
-        LoadLibraryExW(L"nebula_import.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        ::galaxy::win::load_beside_program(L"nebula_import.dll");
     const auto symbol = [library](const char* name) {
         return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name));
     };
@@ -116,22 +118,22 @@ bool read_description(const std::filesystem::path& folder, Description& out, std
         } else if (name == "luma_types.json" || name == "luma_services.json") {
             std::filesystem::path& one = name == "luma_types.json" ? types : services;
             if (!one.empty()) {
-                why = "a second " + name.string() + " under " + folder.string();
+                why = "a second " + galaxy::path_text(name) + " under " + galaxy::path_text(folder);
                 return false;
             }
             one = path;
         }
     }
     if (error) {
-        why = folder.string() + ": " + error.message();
+        why = galaxy::path_text(folder) + ": " + error.message();
         return false;
     }
     std::sort(rows.begin(), rows.end(),
-              [](const std::filesystem::path& a, const std::filesystem::path& b) { return a.generic_string() < b.generic_string(); });
+              [](const std::filesystem::path& a, const std::filesystem::path& b) { return a.generic_u8string() < b.generic_u8string(); });
     const auto read = [&why](const std::filesystem::path& path, std::string& into) {
         std::ifstream in(path, std::ios::binary);
         if (!in) {
-            why = path.string() + " cannot be read";
+            why = galaxy::path_text(path) + " cannot be read";
             return false;
         }
         std::ostringstream text;
@@ -199,7 +201,7 @@ const Description& description() {
         if (folder.empty() || !std::filesystem::is_directory(folder, error)) {
             // A development build or a device with no self-description: as before, those rules go unchecked.
         } else if (!read_description(folder, d, why) || d.names.empty()) {
-            if (why.empty()) why = "no function rows under " + folder.string();
+            if (why.empty()) why = "no function rows under " + galaxy::path_text(folder);
             std::fprintf(stderr, "[modlog] the game's self-description is not used: %s\n", why.c_str());
             d = Description{};
         }
@@ -224,7 +226,7 @@ bool validate_package(const Validator* v, std::string_view id, const std::filesy
                       const std::vector<LumaInstalledMod>& installed, std::uint32_t position, const std::string& kept_in,
                       std::string& kept_out, std::vector<Kept>* findings) {
     if (v == nullptr) return false;
-    const std::string path = folder.string();
+    const std::string path = galaxy::path_text(folder);
     LumaValidateInput input{};
     input.size = sizeof(input);
     input.path = path.c_str();

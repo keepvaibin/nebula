@@ -76,9 +76,10 @@ done
 host_tree=
 for arch in $ordered; do
     common="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$here/toolchain.cmake -DNEBULA_APPLE_LLVM=$tools/toolchain/llvm -DNEBULA_APPLE_LIBCXX=$tools/toolchain/libcxx -DNEBULA_APPLE_PLATFORM=macos -DNEBULA_APPLE_ARCH=$arch -DNEBULA_APPLE_SDK=$sdk"
-    # The players' build: ThinLTO for the game module (native/CMakeLists.txt NEBULA_LTO; plain where the linker cannot).
+    # The players' build: ThinLTO for the game module with the Itanium ABI's profile (native/CMakeLists.txt NEBULA_PGO;
+    # ThinLTO alone without it; no ThinLTO where the linker cannot).
     # shellcheck disable=SC2086
-    cmake -S "$root/native" -B "$work/macos-$arch/game" $common -DNEBULA_LTO=ON
+    cmake -S "$root/native" -B "$work/macos-$arch/game" $common -DNEBULA_PGO=ON
     # shellcheck disable=SC2086
     # Both game modules: the host loads libsmg_game_plain.dylib unless a mod's code needs the rows (no mod support: the
     # plain one only).

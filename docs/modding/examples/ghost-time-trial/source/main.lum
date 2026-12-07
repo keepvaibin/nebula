@@ -258,8 +258,10 @@ task watch(track: replay.Track) {
     watch_no += 1
     let mine = watch_no
     watching = true
-    MR::offPlayerControl()
-    MR::hidePlayer()
+    if holds("player") {   // a task proves nothing: ask
+        MR::offPlayerControl()
+        MR::hidePlayer()
+    }
     let p = replay.puppet(model "GhostMario")
     let bar = hud.text(hud.Corner.Bottom, "")
     view_puppet = p
@@ -316,7 +318,9 @@ fn end_watch() {
         replay.free(t)
     }
     view_track = none
-    MR::showPlayer()
-    MR::onPlayerControl(true)
+    if holds("player") {   // asked here, so every caller may end a playback
+        MR::showPlayer()
+        MR::onPlayerControl(true)
+    }
     log fact "watching" false
 }

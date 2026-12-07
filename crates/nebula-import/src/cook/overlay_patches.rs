@@ -70,8 +70,8 @@ pub fn read_patches(text: &str) -> Result<PlanPatches> {
                     source: PathBuf::from(source),
                 });
             }
-            // A texture pack picture, read by overlay::texture_facts.
-            "%texture" => {}
+            // A texture pack picture, read by overlay::texture_facts; the game's placement facts, by overlay::plan_facts.
+            "%texture" | "%facts" => {}
             other => bail!("the plan's line {line:?}: {other} is no line this cooker knows (a plan of another version)"),
         }
     }

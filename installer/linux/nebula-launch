@@ -8,6 +8,9 @@
 # It never ends without a word: when Nebula is not installed, or the game ends with an error, the person is told, in the
 # terminal if there is one, else in a window of the desktop (zenity, kdialog, notify-send, xmessage), else in
 # nebula-message.txt beside this file.
+# A prepared game of another form than the version's importer writes (versions/<version>/STORE_VERSION: an update) is
+# prepared again before the game starts, from the disc image it was last prepared from (game-source.txt, which
+# install.sh writes) when that is where it was, else from one the person chooses in a window or the terminal.
 set -eu
 self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
 root=$(cd "$(dirname "$self")" && pwd)
@@ -67,6 +70,47 @@ data=$root
 # The menu entry started with no file or link: no --import.
 [ "$#" = 1 ] && [ "$1" = "--import" ] && shift
 export LD_LIBRARY_PATH="$root/versions/$version${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# The prepared game's form: bytes 8 to 11 of game.pak, a little-endian number (galaxy/asset_store.h kStoreVersion).
+store_of() { od -An -tu4 -j8 -N4 "$1" 2>/dev/null | tr -d ' \n'; }
+form=$root/versions/$version/STORE_VERSION
+if [ -f "$root/content/game.pak" ] && [ -f "$form" ] && [ "$(store_of "$root/content/game.pak")" != "$(tr -d ' \r\n' < "$form")" ]; then
+    disc=
+    if [ -f "$root/game-source.txt" ]; then
+        remembered=$(sed -n 1p "$root/game-source.txt")
+        size=$(sed -n 2p "$root/game-source.txt")
+        if [ -d "$remembered" ] && [ "$size" = folder ]; then disc=$remembered
+        elif [ -f "$remembered" ] && [ "$(wc -c < "$remembered" | tr -d ' ')" = "$size" ]; then disc=$remembered
+        fi
+    fi
+    if [ -z "$disc" ]; then
+        words="This version of Nebula reads the game files in a newer form. Choose your Super Mario Galaxy disc image to prepare them again (a few minutes, once)."
+        if terminal && [ -t 0 ]; then
+            printf '%s\nPath to your disc image (.iso, .rvz, .wbfs) or extracted game folder: ' "$words" >&2
+            read -r disc
+        elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null 2>&1; then
+            zenity --info --no-markup --title=Nebula --text="$words" >/dev/null 2>&1 || true
+            disc=$(zenity --file-selection --title="Choose your Super Mario Galaxy disc image" 2>/dev/null) || true
+        elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v kdialog >/dev/null 2>&1; then
+            kdialog --title Nebula --msgbox "$words" >/dev/null 2>&1 || true
+            disc=$(kdialog --getopenfilename "${HOME:-/}" "*.iso *.rvz *.wbfs *.ciso *.gcz *.wia|Disc images" 2>/dev/null) || true
+        fi
+    fi
+    [ -n "$disc" ] || stop "This version of Nebula reads the game files in a newer form, and needs your Super Mario Galaxy disc image to prepare them again: start Nebula again and choose it, or run install.sh with --disc <image>."
+    [ -f "$disc" ] || [ -d "$disc" ] || stop "$disc is not a disc image or folder. Start Nebula again and choose your Super Mario Galaxy disc image."
+    rm -rf "$root/content.new"
+    if ! "$root/versions/$version/nebula-import" import "$disc" --output "$root/content.new" > "$root/import.log" 2>&1 ||
+        [ ! -f "$root/content.new/game.pak" ]; then
+        rm -rf "$root/content.new"
+        stop "The disc image could not be read (is it Super Mario Galaxy?). What the import wrote is in $root/import.log."
+    fi
+    rm -rf "$root/content.old"
+    mv "$root/content" "$root/content.old" && mv "$root/content.new" "$root/content" || stop "The prepared game could not be put in $root/content."
+    rm -rf "$root/content.old" "$root/import.log"
+    disc=$(cd "$(dirname "$disc")" && pwd)/$(basename "$disc")
+    if [ -d "$disc" ]; then size=folder; else size=$(wc -c < "$disc" | tr -d ' '); fi
+    printf '%s\n%s\n' "$disc" "$size" > "$root/game-source.txt" 2>/dev/null || true
+fi
 log=
 if [ ! -t 2 ] && mkdir -p "$data/logs" 2>/dev/null; then
     [ ! -f "$data/logs/game.log" ] || mv -f "$data/logs/game.log" "$data/logs/game.previous.log" 2>/dev/null || true

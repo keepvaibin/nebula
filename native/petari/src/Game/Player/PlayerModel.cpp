@@ -104,7 +104,7 @@ void PlayerModel::drawIn(Material* pMaterial, u32 index) {
         const u32 pass = 1u << i;
         if ((mDrawPasses & pass) != 0) {
             if (pass == Pass_ScreenCoordinates) {
-                draw.overrideCoordinate(RenderTexture::idOf(MR::getScreenResTIMG()->image()), MR::getScreenWidth(), NebulaFrameClock::cScreenLines);
+                draw.overrideCoordinate(MR::getScreenTexture().frameTexture().texture, MR::getScreenWidth(), NebulaFrameClock::cScreenLines);
                 continue;
             }
             sendPassState(pass, draw);

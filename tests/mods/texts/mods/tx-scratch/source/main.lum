@@ -1,0 +1,19 @@
+// N-1093: a text made while the mod runs, given each frame to game parameters that only read it during the call
+// (GameAssets::find's path), goes to the frame's scratch: nothing is kept per distinct text.
+// Before N-1093 each was copied into the mod's text store for good, 2 KB a frame here (20 MB in 10,000 frames).
+
+let pad = "nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-nebula-"
+
+var frames: i64 = 0
+var found: i64 = 0
+
+on frame {
+    frames += 1
+    if GameAssets::find("{pad}/{frames}") >= 0 {
+        found += 1
+    }
+    if frames % 1000 == 0 {
+        log fact "frames" frames
+        log fact "found" found
+    }
+}

@@ -60,12 +60,10 @@ public:
     // does not fit), and its picture is the kept scene. The composite writes the kept scene's alpha with its colour.
     [[nodiscard]] std::shared_ptr<Texture> take_kept_image();
     void keep_picture(std::shared_ptr<Texture> picture);
-    // The simple bloom's source without a copy: the scene target continues on the image this returns (the hand-over makes
-    // one when it does not fit), and give_source takes the scene's picture as the source; prepare() copies nothing then.
-    // Only where the composite covers all of the target that is read (the whole target, or dynamic resolution's
-    // rectangle), which it then writes from the source.
-    [[nodiscard]] std::shared_ptr<Texture> take_source_image();
-    void give_source(std::shared_ptr<Texture> picture);
+    [[nodiscard]] bool kept_by_trade(const Inputs& in) const;
+    [[nodiscard]] std::shared_ptr<Texture> take_kept_back();
+    void set_aside(std::shared_ptr<Texture> picture);
+    void give_glow(std::shared_ptr<Texture> glow);
     // The chain before its composite, recorded with no encoder open; false when there is nothing to draw.
     bool prepare(Object commands, const Inputs& in, const Params& params);
     // The composite prepare() set up, in the open scene pass `encoder` (an id<MTLRenderCommandEncoder>) whose colour is
@@ -89,10 +87,10 @@ private:
         float params[4];
         float uv[4];
     };
-    enum Program : unsigned { kDown, kBox, kBlur, kCompositeVs, kCompositePs, kProgramCount };
+    enum Program : unsigned { kDown, kBox, kBlur, kCompositeVs, kCompositePs, kCompositeAddPs, kProgramCount };
     bool build();
     void destroy() noexcept;
-    [[nodiscard]] Object composite_pipeline(Format color_format, unsigned samples);
+    [[nodiscard]] Object composite_pipeline(Format color_format, unsigned samples, bool additive = false);
     bool ensure(std::shared_ptr<Texture>& target, unsigned width, unsigned height, Format format, bool work, const char* name);
     // The scene target colour's frame into `target` (its format).
     bool copy_frame(Object commands, const Inputs& in, std::shared_ptr<Texture>& target, const char* name);
@@ -102,37 +100,39 @@ private:
 
     bool ready_ = false;
     bool kept_ = false;
-    bool source_given_ = false;  // give_source ran since the last prepare
+    bool glow_given_ = false;  // give_glow ran since the last normal prepare
     Format depth_format_ = Format::Depth32fStencil8;
     std::array<Object, kProgramCount> functions_{};  // id<MTLFunction>, by kShaders' order
     Object sampler_ = nullptr;             // id<MTLSamplerState>: linear clamp
     Object no_depth_ = nullptr;            // id<MTLDepthStencilState>: the composite's
     std::array<Object, 3> compute_{};      // id<MTLComputePipelineState>: down, box, blur
-    // The composite per scene pass: by the colour's format (the scene's, the wide scene's) and log2 of its samples.
+    // The composite per scene pass: by the colour's format (the scene's, the wide scene's), sample count, and mode.
     struct Composite {
         Format color = Format::None;
         unsigned samples = 0;
+        bool additive = false;
         Object pipeline = nullptr;  // id<MTLRenderPipelineState>
     };
-    std::array<Composite, 12> composites_{};
+    std::array<Composite, 24> composites_{};
     // The pending composite (prepare to finish).
     bool pending_ = false;
+    bool pending_additive_ = false;
     Constants composite_constants_{};
     const Texture* composite_inputs_[3]{};
     unsigned composite_width_ = 0;
     unsigned composite_height_ = 0;
     std::shared_ptr<Texture> dummy_;      // unused slots that are read (a 1 x 1 work texture)
     std::shared_ptr<Texture> dummy_out_;  // unused slots that are written
-    std::shared_ptr<Texture> keep_;    // the scene (the scene target's format)
-    std::shared_ptr<Texture> source_;  // the simple bloom's scene
+    std::shared_ptr<Texture> keep_;    // the scene (MSAA fallback) or reusable glow texture
+    std::shared_ptr<Texture> glow_;    // dedicated glow target (handed back after keep_ traded back)
     std::shared_ptr<Texture> work_, box_tmp_, mask_, level1_, level2_in_, level2_;
     std::array<std::shared_ptr<Texture>, 3> blur_h_;
     std::array<std::shared_ptr<Texture>, 3> blur2_h_;
     // idle_clock() at the last use of each group.
     std::uint64_t keep_used_ = 0;
+    std::uint64_t glow_used_ = 0;
     std::uint64_t work_used_ = 0;
     std::uint64_t normal_used_ = 0;
-    std::uint64_t simple_used_ = 0;
 };
 
 }  // namespace galaxy::render::mtl

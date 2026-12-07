@@ -1,0 +1,76 @@
+{
+  "harness": 1,
+  "name": "1124-handles-most",
+  "about": "A mod that asks for handles without end from start: timers stop at 64 (a 65th LUMA_E_LIMIT), audio streams at 4 (a 5th LUMA_E_LIMIT), file reads at 32 (a 33rd LUMA_E_LIMIT), each refusal Service.Limit in the mod log; a timer cancelled makes room for one again; the mod keeps running and the game goes on into a stage",
+  "proves": [
+    "kernel.services.limits"
+  ],
+  "mods": [
+    "../mods/lt-handlebomb"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        1124
+      ],
+      "fact": "after"
+    },
+    {
+      "after": {
+        "fact": "after",
+        "exists": true
+      },
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.lt-handlebomb.timers",
+      "is": 64
+    },
+    {
+      "fact": "mod.lt-handlebomb.timer_refused",
+      "is": -4
+    },
+    {
+      "fact": "mod.lt-handlebomb.timer_cancel",
+      "is": 0
+    },
+    {
+      "fact": "mod.lt-handlebomb.timer_again",
+      "is": 1
+    },
+    {
+      "fact": "mod.lt-handlebomb.streams",
+      "is": 4
+    },
+    {
+      "fact": "mod.lt-handlebomb.stream_refused",
+      "is": -4
+    },
+    {
+      "fact": "mod.lt-handlebomb.reads",
+      "is": 32
+    },
+    {
+      "fact": "mod.lt-handlebomb.read_refused",
+      "is": -4
+    },
+    {
+      "fact": "mod.lt-handlebomb.started",
+      "is": 1
+    },
+    {
+      "fact": "after",
+      "exists": true
+    }
+  ]
+}

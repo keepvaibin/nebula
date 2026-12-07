@@ -31,6 +31,7 @@
 #include "galaxy/render/present_clock.h"
 #include "galaxy/portable.h"
 #include "galaxy/render/render_core.h"
+#include "render/core/frame_plan.h"
 #include "galaxy/render/present_pointer.h"
 #include "galaxy/render/render_queue.h"
 #include "galaxy/launch_args.h"
@@ -1306,6 +1307,31 @@ bool RenderCore::skip_for_present_rate() {
     return false;
 }
 
+bool RenderCore::present_rate_leaves_out() {
+    const RenderConfig cfg = get_render_config();
+    const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, renderer_.display_refresh_hz());
+    if (rate >= kGameStepRate - 1.0 || next_rate_present_qpc_ == 0) {
+        return false;
+    }
+    static const std::int64_t frequency = galaxy::qpc_frequency();
+    const std::int64_t now = galaxy::qpc_now();
+    const auto period = static_cast<std::int64_t>(static_cast<double>(frequency) / rate);
+    if (now - next_rate_present_qpc_ > period) {
+        return false;  // a stall: the cadence starts again at the next present, which shows
+    }
+    // The present comes after the walk: an eighth of a period's margin, so a list drawn is never one left unshown (30 a
+    // second: the step between leaves 8 ms, the margin takes 4).
+    return now + period / 4 + period / 8 < next_rate_present_qpc_;
+}
+
+bool RenderCore::list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list) {
+    if (interp_on_ || interp_stopping_ || chunk.black || calibration_.stage != 0u || native_settings_overlay_visible() ||
+        frame_generation_running() || galaxy::extensions::keeps_pictures()) {
+        return false;
+    }
+    return core::may_go_undrawn(list) && present_rate_leaves_out();
+}
+
 void RenderCore::present_cached_display(
     bool black,
     bool present_swap_chain) {
@@ -1380,6 +1406,7 @@ void RenderCore::render_thread_main() {
     for (;;) {
         render_loop();
         if (!device_lost_ || !restart_device()) {
+            if (movie_drawn_since_report_) report_movie_stats();  // a movie still playing at the end
             return;
         }
     }
@@ -1956,6 +1983,16 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
     }
     entry->data.list = chunk.list;
     entry->data.serial = ++list_serial_;
+    entry->undrawn = false;
+    // 2D: a list left undrawn goes back to the game now; the new one pairs with the list drawn before it, whose picture was
+    // the last shown (its motion is measured from there).
+    if (!lists_.empty() && lists_.back()->undrawn) {
+        std::atomic_thread_fence(std::memory_order_release);
+        nebula_frame_list_release(lists_.back()->data.list);
+        release_compose_inputs(lists_.back()->data);
+        free_lists_.push_back(std::move(lists_.back()));
+        lists_.pop_back();
+    }
     entry->before = lists_.empty() ? nullptr : lists_.back().get();
     entry->pointer_response = chunk.pointer_response;
     entry->prerecorded_movie = chunk.prerecorded_movie;
@@ -2060,11 +2097,36 @@ void RenderCore::enforce_video_memory() {
     }
 }
 
+// The movie counts so far (decoded, shown, late): after a movie's first 60 frames, every four seconds while it plays, and
+// once more when it stops or the render thread ends, so a short run (a test's fixed steps) logs them too (N-1017).
+void RenderCore::report_movie_stats() {
+    movie_drawn_since_report_ = false;
+    const MoviePlayback::Stats stats = movie_playback_.stats();
+    if (stats.decoded != 0u) {
+        std::fprintf(stderr, "[movie] decoded=%llu shown=%llu late=%llu seeks=%llu convert-ms=%.2f/frame\n",
+                     static_cast<unsigned long long>(stats.decoded), static_cast<unsigned long long>(stats.shown),
+                     static_cast<unsigned long long>(stats.late), static_cast<unsigned long long>(stats.seeks),
+                     stats.convert_ms / static_cast<double>(stats.decoded));
+    }
+    if (stats.cooked_decoded != 0u) {
+        std::fprintf(stderr,
+                     "[movie] cooked decoded=%llu shown=%llu late=%llu seeks=%llu failed=%llu decode-ms=%.3f/frame\n",
+                     static_cast<unsigned long long>(stats.cooked_decoded),
+                     static_cast<unsigned long long>(stats.cooked_shown),
+                     static_cast<unsigned long long>(stats.cooked_late),
+                     static_cast<unsigned long long>(stats.cooked_seeks),
+                     static_cast<unsigned long long>(stats.cooked_failed),
+                     stats.cooked_decode_ms / static_cast<double>(stats.cooked_decoded));
+    }
+}
+
 void RenderCore::begin_walk_frame(ListEntry& entry) {
     const RenderConfig render = get_render_config();
     enhanced_lighting_ = render.enhanced_lighting;
     pixel_lit_ = lights_at_pixel(render);
     curved_refine_ = render.curved_surfaces;
+    // G10.15: the renderer's last choice (dynamic_resolution.h: 0 in a run of fixed steps unless a test's switch walks it).
+    detail_eased_ = g_detail_eased.load(std::memory_order_relaxed);
     wide_scene_ = scene_wide(render);
     ambient_occlusion_ = render.ambient_occlusion && renderer_.ambient_occlusion_ready();
     // The complete native list is available before begin_frame can resize a
@@ -2287,26 +2349,17 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     texture_store_.apply_texture_packs();
     // The movie frame this walk draws, as the movie quad's planes.
     if (render_movie_frame_.frame != MovieFrameMark::kNone || texture_store_.movie_override_active()) {
-        if (movie_stats_report_.due()) {
-            const MoviePlayback::Stats stats = movie_playback_.stats();
-            if (stats.decoded != 0u) {
-                std::fprintf(stderr, "[movie] decoded=%llu shown=%llu late=%llu seeks=%llu convert-ms=%.2f/frame\n",
-                             static_cast<unsigned long long>(stats.decoded), static_cast<unsigned long long>(stats.shown),
-                             static_cast<unsigned long long>(stats.late), static_cast<unsigned long long>(stats.seeks),
-                             stats.convert_ms / static_cast<double>(stats.decoded));
-            }
-            if (stats.cooked_decoded != 0u) {
-                std::fprintf(stderr,
-                             "[movie] cooked decoded=%llu shown=%llu late=%llu seeks=%llu failed=%llu decode-ms=%.3f/frame\n",
-                             static_cast<unsigned long long>(stats.cooked_decoded),
-                             static_cast<unsigned long long>(stats.cooked_shown),
-                             static_cast<unsigned long long>(stats.cooked_late),
-                             static_cast<unsigned long long>(stats.cooked_seeks),
-                             static_cast<unsigned long long>(stats.cooked_failed),
-                             stats.cooked_decode_ms / static_cast<double>(stats.cooked_decoded));
-            }
-        }
+        movie_drawn_since_report_ = true;
+        const bool due = movie_stats_report_.due();
         texture_store_.set_movie_override(render_movie_frame_, movie_playback_.frame(render_movie_frame_));
+        // Once after its first 60 frames as well: a process ends without stopping this thread, and a test's fixed
+        // steps play a movie in less wall time than the first four seconds.
+        if (++movie_walks_ == 60u || due) {
+            report_movie_stats();
+        }
+    } else if (movie_drawn_since_report_) {
+        movie_walks_ = 0u;
+        report_movie_stats();  // the movie stopped: its counts once more
     }
     // Pipelines not yet asked for, for the settings in use.
     {
@@ -2501,13 +2554,22 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     render_movie_frame_ = entry.movie_frame;
     render_still_run_ = entry.still_run;
     const std::int64_t frame_began = galaxy::qpc_now();
+    // 2D: a list whose picture the present rate leaves unshown (under 60 a second: at 30 every other step's) is not drawn,
+    // so the GPU's time follows the pictures shown, not the steps. Its services' operations are applied all the same
+    // (begin_walk_frame); with no picture made nothing presents (frame_end_present), and an asked present repeats the shown
+    // picture, which it skips. The next list pairs with the one drawn before it (list_arrived).
+    entry.undrawn = shows && list_may_go_undrawn(chunk, list);
     begin_walk_frame(entry);
     const std::int64_t walk_began = calibration_.stage != 0u ? galaxy::qpc_now() : 0;
-    galaxy::timeline::record(galaxy::timeline::Event::WalkBegin, entry.data.serial, 0u);
-    galaxy::pacing::walk_began();
-    walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, core::WalkTime{});
-    galaxy::pacing::walk_ended();
-    galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);
+    if (!entry.undrawn) {
+        galaxy::timeline::record(galaxy::timeline::Event::WalkBegin, entry.data.serial, 0u);
+        galaxy::pacing::walk_began();
+        walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, core::WalkTime{});
+        galaxy::pacing::walk_ended();
+        galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);
+    } else if (++undrawn_lists_ % 1800u == 1u) {
+        std::cerr << "[frame-rate] lists left undrawn at the present rate: " << undrawn_lists_ << '\n';
+    }
     if (calibration_.stage != 0u) [[unlikely]] {
         calibrate_first_start((list.flags & NEBULA_FRAME_HAS_SCENE) != 0u,
                               static_cast<double>(galaxy::qpc_now() - walk_began) * 1000.0 / static_cast<double>(galaxy::qpc_frequency()));

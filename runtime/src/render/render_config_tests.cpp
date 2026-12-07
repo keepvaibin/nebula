@@ -1,4 +1,5 @@
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/resolution_fit.h"
 #include "galaxy/render/resolution_governor.h"
 #include "galaxy/launch_args.h"
@@ -336,6 +337,31 @@ int main() {
                 "the file's settings apply over the live ones, and a setting it does not name keeps its value");
             passed &= expect(galaxy::render::save_render_config_to_file() && !galaxy::render::reload_render_config_if_changed(),
                 "the game's own save is not read back");
+            // The settings' thread looks at config.ini twice a second for as long as the game runs (P-343): a look keeps
+            // nothing, with a --settings folder and with none (a player's start: the data folder, a portable copy's
+            // looked for). MSVC 14.44 left a temporary of `return folder.empty() ? folder : folder / "config.ini";`
+            // undestroyed, 32 bytes a look, and two of portable_data_directory's, 64 more.
+            const auto heap_bytes = [] {
+                HEAP_SUMMARY summary{};
+                summary.cb = sizeof(summary);
+                return HeapSummary(GetProcessHeap(), 0, &summary) ? static_cast<long long>(summary.cbAllocated) : -1ll;
+            };
+            // With no --settings the data folder is %LOCALAPPDATA%\Nebula: the test's own folder for these looks.
+            wchar_t local_before[32768]{};
+            const DWORD had_local = GetEnvironmentVariableW(L"LOCALAPPDATA", local_before, 32768u);
+            SetEnvironmentVariableW(L"LOCALAPPDATA", root.c_str());
+            for (const bool named : {true, false}) {
+                const ScopedSettingsFolder folder(named ? galaxy::g_launch_args.settings : std::filesystem::path{});
+                for (int i = 0; i < 100; ++i) (void)galaxy::render::reload_render_config_if_changed();
+                const long long before = heap_bytes();
+                for (int i = 0; i < 10000; ++i) (void)galaxy::render::reload_render_config_if_changed();
+                const long long grew = heap_bytes() - before;
+                std::cerr << "config.ini looked at 10000 times (" << (named ? "--settings" : "the data folder") << "): the heap "
+                          << (grew >= 0 ? "+" : "") << grew << " bytes\n";
+                passed &= expect(before >= 0 && grew < 4096, named ? "a look at config.ini keeps nothing (--settings)"
+                                                                   : "a look at config.ini keeps nothing (the data folder)");
+            }
+            SetEnvironmentVariableW(L"LOCALAPPDATA", had_local != 0u ? local_before : nullptr);
         }
         std::filesystem::remove_all(root);
     }
@@ -848,6 +874,120 @@ int main() {
         passed &= expect(floored.sixteenths() == 14u, "a higher floor lifts the step at once");
         floored.set_floor(8u);
         passed &= expect(floored.sixteenths() == 14u, "a lower floor leaves the step");
+    }
+
+    {
+        // A hand-edited or damaged config.ini (1E): every key with values out of range, of the wrong kind, overlong, with
+        // a NUL or bytes of no text, and files of random bytes and pieces of lines. Every load ends with each setting
+        // in its range, and what it saves reads back the same.
+        using galaxy::render::RenderConfig;
+        const auto root = galaxy::test_temp_path("galaxy_config_fuzz");
+        const auto path = root / "config.ini";
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
+        std::filesystem::create_directories(root);
+        const ScopedSettingsFolder settings(root);
+        const auto in_range = [](const RenderConfig& c) {
+            const bool rate = c.max_fps == 0.0f || c.max_fps == galaxy::render::kUnlimitedFrameRate ||
+                              (std::isfinite(c.max_fps) && c.max_fps >= galaxy::render::kMinFrameRate);
+            const auto terminated = [](const auto& text) { return text.back() == '\0'; };
+            return c.vsync_interval <= 2u && rate && c.texture_lod_bias <= 8u && c.anisotropic_filtering >= 1u &&
+                   c.anisotropic_filtering <= 16u && c.aa_mode <= 3u && c.smaa_quality <= 3u && c.upscaler <= 5u &&
+                   c.frame_generation <= 5u && c.temporal_quality <= 5u && c.spatial_quality <= 5u &&
+                   c.sharpness <= 100u && c.paper_white >= 80u && c.paper_white <= 500u &&
+                   c.hdr_peak == galaxy::render::normalized_hdr_peak(c.hdr_peak) &&
+                   c.hdr_black <= galaxy::render::kHdrBlackSteps && c.bloom <= galaxy::render::kMaxBloom &&
+                   c.internal_height == galaxy::render::normalized_internal_height(c.internal_height) &&
+                   c.texture_pack_budget_mb >= 64u && c.texture_pack_budget_mb <= 65536u && c.window_width >= 1u &&
+                   c.window_width <= static_cast<unsigned>(std::numeric_limits<int>::max()) && c.window_height >= 1u &&
+                   c.window_height <= static_cast<unsigned>(std::numeric_limits<int>::max()) &&
+                   c.display_mode <= galaxy::render::kDisplayBorderless &&
+                   c.aspect_mode < galaxy::render::kAspectModeCount && terminated(c.monitor) && terminated(c.gpu) &&
+                   c.msaa_samples >= 1u && c.msaa_samples <= 8u && (c.msaa_samples & (c.msaa_samples - 1u)) == 0u;
+        };
+        const auto same = [](const RenderConfig& a, const RenderConfig& b) {
+            return a.vsync_interval == b.vsync_interval && a.msaa_samples == b.msaa_samples &&
+                   (a.max_fps == b.max_fps) && a.texture_lod_bias == b.texture_lod_bias &&
+                   a.anisotropic_filtering == b.anisotropic_filtering && a.per_pixel_lighting == b.per_pixel_lighting &&
+                   a.curved_surfaces == b.curved_surfaces && a.enhanced_lighting == b.enhanced_lighting &&
+                   a.ambient_occlusion == b.ambient_occlusion && a.ambient_occlusion_ssao == b.ambient_occlusion_ssao &&
+                   a.wide_scene == b.wide_scene && a.bloom == b.bloom && a.post_process == b.post_process &&
+                   a.internal_height == b.internal_height && a.dynamic_resolution == b.dynamic_resolution &&
+                   a.hdr == b.hdr && a.paper_white == b.paper_white && a.hdr_peak == b.hdr_peak &&
+                   a.hdr_black == b.hdr_black && a.ten_bit_output == b.ten_bit_output && a.aa_mode == b.aa_mode &&
+                   a.smaa_quality == b.smaa_quality && a.upscaler == b.upscaler &&
+                   a.frame_generation == b.frame_generation && a.temporal_quality == b.temporal_quality &&
+                   a.spatial_quality == b.spatial_quality && a.sharpness == b.sharpness &&
+                   a.texture_pack_budget_mb == b.texture_pack_budget_mb && a.window_width == b.window_width &&
+                   a.window_height == b.window_height && a.display_mode == b.display_mode &&
+                   a.aspect_mode == b.aspect_mode && a.monitor == b.monitor && a.gpu == b.gpu && a.renderer == b.renderer;
+        };
+        const char* const keys[] = {
+            "vsync_interval", "msaa_samples", "max_fps", "texture_lod_bias", "anisotropic_filtering",
+            "per_pixel_lighting", "curved_surfaces", "enhanced_lighting", "ambient_occlusion", "ambient_occlusion_ssao",
+            "wide_scene", "bloom", "post_process", "internal_height", "dynamic_resolution", "hud_output_resolution",
+            "hud_internal_resolution", "hdr", "paper_white", "hdr_peak", "hdr_black", "ten_bit_output", "aa",
+            "smaa_quality", "upscaler", "frame_generation", "temporal_quality", "spatial_quality", "sharpness",
+            "texture_packs", "texture_pack_preload", "texture_dump", "texture_pack_budget_mb", "window_width",
+            "window_height", "display_mode", "monitor", "gpu", "renderer", "aspect"};
+        const std::string values[] = {
+            "", "-1", "0", "1", "3", "7", "9", "65", "4294967295", "4294967296", "18446744073709551616",
+            "99999999999999999999999999", "nan", "NaN", "inf", "-inf", "1e40", "-1e40", "0x10", "1.5", "0.0001", " 7 ",
+            "true", "false", "TRUE", "unlimited", "Unlimited", "fullscreen", "metal", "ultra_performance",
+            std::string(300u, '9'), std::string(9000u, 'a'), std::string("4\0" "9", 3u), "\x01\x02\x7f",
+            "\xff\xfe\xfd", "\xef\xbb\xbf" "1", "=", "==1", "1;2", "#5"};
+        const auto load_and_check = [&](const std::string& text, const char* what) {
+            {
+                std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                file.write(text.data(), static_cast<std::streamsize>(text.size()));
+            }
+            galaxy::render::set_render_config(RenderConfig{});
+            galaxy::render::load_render_config_from_file();
+            const RenderConfig loaded = galaxy::render::get_render_config();
+            bool ok = in_range(loaded);
+            ok = ok && galaxy::render::save_render_config_to_file();
+            galaxy::render::set_render_config(RenderConfig{});
+            galaxy::render::load_render_config_from_file();
+            ok = ok && same(galaxy::render::get_render_config(), loaded);
+            if (!ok) {
+                std::cerr << "FAILED: config.ini fuzz (" << what << "): " << text.substr(0u, 120u) << '\n';
+            }
+            return ok;
+        };
+        bool fuzz_ok = true;
+        for (const char* key : keys) {
+            for (const std::string& value : values) {
+                fuzz_ok &= load_and_check(std::string(key) + "=" + value + "\n", key);
+                fuzz_ok &= load_and_check(std::string(key) + " = " + value, key);  // no end of line
+            }
+        }
+        // Random files: pieces of real lines, separators and bytes of every value, cut anywhere.
+        std::uint64_t seed = 0x6a09e667f3bcc909ull;
+        const auto next = [&seed] {
+            seed ^= seed << 13u;
+            seed ^= seed >> 7u;
+            seed ^= seed << 17u;
+            return seed;
+        };
+        for (unsigned file = 0; file < 300u && fuzz_ok; ++file) {
+            std::string text;
+            const std::size_t pieces = 1u + next() % 60u;
+            for (std::size_t i = 0; i < pieces; ++i) {
+                switch (next() % 6u) {
+                case 0: text += keys[next() % std::size(keys)]; break;
+                case 1: text += values[next() % std::size(values)]; break;
+                case 2: text += "="; break;
+                case 3: text += (next() % 2u) != 0u ? "\n" : "\r\n"; break;
+                case 4: text += static_cast<char>(next() & 0xffu); break;
+                default: text += std::string(keys[next() % std::size(keys)]) + "=" + values[next() % std::size(values)] + "\n"; break;
+                }
+            }
+            text.resize(next() % (text.size() + 1u));  // a file cut short
+            fuzz_ok &= load_and_check(text, "random file");
+        }
+        passed &= expect(fuzz_ok, "every hand-edited or damaged config.ini loads in range and saves what it read");
+        galaxy::render::set_render_config(RenderConfig{});
+        std::filesystem::remove_all(root, ignored);
     }
 
     if (!passed) {

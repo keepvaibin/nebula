@@ -109,9 +109,16 @@ LightPointCtrl::LightPointCtrl() : mFades(), mLoaded(), mFadeCount(1), mFadeRoom
     NebulaLight none = {};
     LightValues::attn(&none, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
     Frame::setLightRecord(&mFreeRecord, none, false);
+    recordLoaded();
 }
 
 void LightPointCtrl::loadPointLight() {
+    Frame::usePointLights(mLoaded, mFadeCount);
+}
+
+// Each slot's record from its light now, and the records a load takes: made where the slots change (a step's update,
+// a new request's slot), on the game thread; a load in a draw writes nothing (G3.6, FRAME-MODEL 2.17).
+void LightPointCtrl::recordLoaded() {
     for (u32 i = 0; i < mFadeCount; i++) {
         PointLightFade& rFade = mFades[i];
         if (i == 0 || rFade.mKey != nullptr) {
@@ -121,7 +128,6 @@ void LightPointCtrl::loadPointLight() {
             mLoaded[i] = &mFreeRecord;
         }
     }
-    Frame::usePointLights(mLoaded, mFadeCount);
 }
 
 void LightPointCtrl::update() {
@@ -139,6 +145,7 @@ void LightPointCtrl::update() {
     while (mFadeCount > 1 && mFades[mFadeCount - 1].mKey == nullptr) {
         mFadeCount--;
     }
+    recordLoaded();
 }
 
 void LightPointCtrl::requestPointLight(const LiveActor* pActor, Vec3f pos, Color8 color, f32 intensity, s32 duration) {
@@ -173,6 +180,7 @@ void LightPointCtrl::requestPointLightBy(const void* pKey, f32 distance, Vec3f p
             pFade = &mFades[mFadeCount++];
         }
         pFade->mKey = pKey;
+        recordLoaded();  // a new slot: its record, and the slots a load takes
     }
     if (pFade->mStep == -1 && (!pFade->mAsked || distance < pFade->mAskedDistance)) {
         pFade->mAsked = true;

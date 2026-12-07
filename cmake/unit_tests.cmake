@@ -103,6 +103,8 @@ galaxy_test(galaxy_crash_report_tests SOURCES ${rt}/crash_report_tests.cpp ${rt}
 # Settings, achievements, statistics and input.
 galaxy_test(galaxy_runtime_settings_tests SOURCES ${rt}/runtime_settings_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_achievements_tests SOURCES ${rt}/achievements_tests.cpp LIBS galaxy_runtime_settings)
+galaxy_test(galaxy_achievement_hook_tests SOURCES ${rt}/achievement_hook_tests.cpp LIBS galaxy_runtime_settings)
+galaxy_test(galaxy_live_pause_tests SOURCES ${rt}/live_pause_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_stats_tests SOURCES ${rt}/stats_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_controls_tests SOURCES ${rt}/controls_tests.cpp LIBS galaxy_runtime_settings galaxy_native_input)
 galaxy_test(galaxy_keyboard_layout_tests SOURCES ${rt}/input/keyboard_layout_tests.cpp LIBS galaxy_runtime_settings)
@@ -120,6 +122,7 @@ galaxy_test(galaxy_pad_controller_tests SOURCES ${rt}/pad_controller_tests.cpp
     LIBS galaxy_runtime_settings galaxy_native_input)
 galaxy_test(galaxy_native_input_tests SOURCES ${rt}/native_input_tests.cpp LIBS galaxy_native_input)
 galaxy_test(galaxy_wiimote_speaker_tests SOURCES ${rt}/wiimote_speaker_tests.cpp LIBS galaxy_native_input)
+galaxy_test(galaxy_wiimote_setup_tests SOURCES ${rt}/wiimote_setup_tests.cpp LIBS galaxy_native_input)
 galaxy_test(galaxy_host_pointer_events_tests SOURCES ${rt}/host_pointer_events_tests.cpp
     LIBS galaxy_host_pointer_events)
 
@@ -150,12 +153,18 @@ galaxy_test(galaxy_mods_tests SOURCES ${rt}/mods_tests.cpp ${rt}/game_module.cpp
 galaxy_test(galaxy_mod_consent_tests SOURCES ${rt}/mod_consent_tests.cpp ${rt}/mod_consent.cpp ${rt}/mods.cpp ${rt}/mod_xml.cpp
     ${rt}/luma.cpp ${rt}/mod_import.cpp ${rt}/texture_categories.cpp ${rt}/dolphin_pack.cpp ${rt}/asset_store.cpp
     LIBS galaxy_atomic_file nebula_archive)
+# Paths no code page holds, a Windows account or mod file in Japanese, Korean or with an emoji, read as UTF-8 (INST-02).
+galaxy_test(galaxy_unicode_paths_tests SOURCES ${rt}/unicode_paths_tests.cpp ${rt}/mod_consent.cpp ${rt}/mods.cpp ${rt}/mod_xml.cpp
+    ${rt}/luma.cpp ${rt}/mod_import.cpp ${rt}/texture_categories.cpp ${rt}/dolphin_pack.cpp ${rt}/asset_store.cpp
+    LIBS galaxy_atomic_file nebula_archive)
 # Console mods the tests read as files (runtime/tests).
 target_compile_definitions(galaxy_mods_tests PRIVATE MODS_FIXTURES_DIR="${galaxy_root}/runtime/tests")
 # draw.post's registry (mod_post.cpp) without a device.
 galaxy_test(galaxy_mod_post_tests SOURCES ${render_src}/mod_post_tests.cpp ${render_src}/mod_post.cpp)
 
 # Menus, the benchmark and reports.
+# The menu's import and export writers waited for at the game's end (header-only; INST-05).
+galaxy_test(galaxy_background_writers_tests SOURCES ${rt}/ui/background_writers_tests.cpp)
 galaxy_test(galaxy_home_menu_model_tests SOURCES ${rt}/home_menu_model_tests.cpp)
 galaxy_test(galaxy_launcher_model_tests SOURCES ${rt}/ui/launcher_model_tests.cpp)
 galaxy_test(galaxy_resolution_fit_tests SOURCES ${render_src}/resolution_fit_tests.cpp)
@@ -177,6 +186,7 @@ galaxy_test(galaxy_settings_advanced_page_tests SOURCES ${rt}/ui/settings_advanc
 galaxy_test(galaxy_settings_system_page_tests SOURCES ${rt}/ui/settings_system_page_tests.cpp
     ${rt}/ui/settings_system_page.cpp ${rt}/ui/settings_model.cpp ${render_src}/renderer_choice.cpp)
 galaxy_test(galaxy_renderer_choice_tests SOURCES ${render_src}/renderer_choice_tests.cpp ${render_src}/renderer_choice.cpp)
+galaxy_test(galaxy_apple_gpu_features_tests SOURCES ${render_src}/apple_gpu_features_tests.cpp)
 galaxy_test(galaxy_settings_benchmark_page_tests SOURCES ${rt}/ui/settings_benchmark_page_tests.cpp
     ${rt}/ui/settings_benchmark_page.cpp ${rt}/benchmark_results.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp)
 if(WIN32)
@@ -202,6 +212,8 @@ galaxy_test(galaxy_frame_schedule_tests SOURCES ${render_src}/frame_schedule_tes
 galaxy_test(galaxy_gpu_pass_times_tests SOURCES ${render_src}/gpu_pass_times_tests.cpp ${render_src}/gpu_pass_times.cpp)
 # The temporal upscaler's hold on generated frames ends (header-only).
 galaxy_test(galaxy_temporal_hold_tests SOURCES ${render_src}/temporal_hold_tests.cpp)
+# The scene camera adapts by the frames in a run of fixed steps, by the clock otherwise (header-only; P-387).
+galaxy_test(galaxy_scene_camera_clock_tests SOURCES ${render_src}/scene_camera_clock_tests.cpp)
 # The renderers' video memory read: at most every 100 ms, at once when the budget moved (P-011).
 galaxy_test(galaxy_video_memory_reading_tests SOURCES ${render_src}/video_memory_reading_tests.cpp)
 # The game thread's place in the render queue (header-only).

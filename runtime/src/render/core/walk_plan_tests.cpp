@@ -252,6 +252,59 @@ void test_frame_plan() {
         check(plan.dropped == 0u && plan.runs.size() == 3u, "a target's last version stays");
     }
     {
+        // The distortion capture (a list-only copy) that no pass of its list reads is not made (G10.16).
+        List l;
+        l.draw({{0u, 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.draw({{0u, 0u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 2u} && plan.dropped == 1u, "a list-only copy nothing in its list reads is dropped");
+    }
+    {
+        // Read after it (the indirect models): made.
+        List l;
+        l.draw({{0u, 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.draw({{0u, 2u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u, 2u} && plan.dropped == 0u, "a list-only copy read after it is made");
+    }
+    {
+        // Read before it (a screen blur reads the list before's): the next list's do too, so it is made.
+        List l;
+        l.draw({{0u, 2u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.draw({{0u, 0u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u, 2u} && plan.dropped == 0u, "a list-only copy its list reads before it is made");
+    }
+    {
+        // Without the flag the same list keeps its copy: the frames after it may read it.
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.draw({{0u, 0u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u, 2u} && plan.dropped == 0u, "a copy for later lists stays");
+    }
+    {
+        // A list-only copy replaced by a later copy for later lists is the plain rule's: that one stays, this one drops.
+        List l;
+        l.draw({{0u, 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 2u} && plan.dropped == 1u, "a later plain copy is the last version");
+    }
+    {
         // A run whose target is drawn again from its start before anything read it.
         List l;
         l.target(kTargetA, {{0u, 0u}});
@@ -441,6 +494,35 @@ std::vector<std::uint8_t> depth_of(List& l, std::uint32_t* dropped = nullptr) {
     std::vector<std::uint8_t> out{7u, 7u, 7u};  // a plan replaces what was there
     plan_depth_needs(list, runs, out);
     return out;
+}
+
+// The frame's colour written whole by the list's first touch (written_whole_first): what the list before left of it
+// is read by nothing, so a renderer may leave its multisampled colour unstored where the scene ends (P-006).
+void test_colour_first() {
+    {
+        List l;
+        l.clear(5u);                             // the colour and the depth
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);
+        check(written_whole_first(keyed(l), NEBULA_KEY_FRAME_COLOR), "a list opening with the colour's clear");
+    }
+    {
+        List l;
+        l.clear(4u);                             // the depth alone
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);  // the colour drawn over what the list before left
+        check(!written_whole_first(keyed(l), NEBULA_KEY_FRAME_COLOR), "a draw before any colour clear reads it");
+        check(written_whole_first(keyed(l), NEBULA_KEY_FRAME_DEPTH), "the depth is written whole first");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetA;  // a copy reads the colour before its clear
+        l.clear(5u);
+        check(!written_whole_first(keyed(l), NEBULA_KEY_FRAME_COLOR), "a copy before the clear reads it");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_SHOW);
+        check(!written_whole_first(keyed(l), NEBULA_KEY_FRAME_COLOR), "a list that never writes it keeps it");
+    }
 }
 
 void test_depth_needs() {
@@ -670,6 +752,119 @@ std::uint32_t test_recorded_file(const std::filesystem::path& path) {
     return lists;
 }
 
+// An empty bloom (frame_plan.h, P-319): a hold and the normal bloom after it with nothing drawn between are dropped
+// together; a bloom object, a native call or a target started between them keeps both, and so does a hold alone.
+void test_empty_bloom() {
+    {
+        List l;
+        l.clear(5u);                                // 0
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);     // 1
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 2
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 3
+        l.draw({{0u, 0u}});                         // 4
+        l.pass(NEBULA_PASS_SHOW);                   // 5
+        const Planned p = plan_of(l);
+        check(p.dropped == 2u && p.firsts() == Firsts({0u, 1u, 4u, 5u}), "a hold and its normal bloom, nothing between: dropped");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE);  // 1: no items
+        l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE);  // 2: no items
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 3
+        l.pass(NEBULA_PASS_SHOW);                   // 4
+        const Planned p = plan_of(l);
+        check(p.dropped == 4u && p.firsts() == Firsts({4u}), "passes between that draw nothing: the bloom dropped with them");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);     // 1: a bloom object
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 2
+        l.pass(NEBULA_PASS_SHOW);                   // 3
+        const Planned p = plan_of(l);
+        check(p.dropped == 0u && p.firsts() == Firsts({0u, 1u, 2u, 3u}), "a bloom object between: the bloom stays");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.pass(NEBULA_PASS_NATIVE);                 // 1
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 2
+        l.pass(NEBULA_PASS_SHOW);                   // 3
+        check(plan_of(l).dropped == 0u, "a native call between: the bloom stays");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE).load = 1u;  // 1: a start that clears
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 2
+        l.pass(NEBULA_PASS_SHOW);                   // 3
+        check(plan_of(l).dropped == 0u, "a pass that clears between: the bloom stays");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.pass(NEBULA_PASS_SHOW);                   // 1
+        check(plan_of(l).dropped == 0u, "a hold with no normal bloom after it: kept");
+        List s;
+        s.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        s.pass(NEBULA_PASS_BLOOM_SIMPLE);           // 1
+        s.pass(NEBULA_PASS_SHOW);                   // 2
+        check(plan_of(s).dropped == 0u, "a simple bloom after a hold: kept");
+    }
+}
+
+// A lookup that notes a pipeline or table it does not hold being asked for.
+struct ShapeLookup {
+    mutable bool asked_past = false;
+    std::uint32_t state(std::uint32_t pipeline) const {
+        if (pipeline >= sizeof(pipeline_states) / sizeof(pipeline_states[0])) {
+            asked_past = true;
+            return 0u;
+        }
+        return pipeline_states[pipeline];
+    }
+    template <class Fn>
+    void textures(std::uint32_t table, Fn&& fn) const {
+        if (table >= tables.size()) {
+            asked_past = true;
+            return;
+        }
+        for (const std::uint32_t texture : tables[table]) {
+            fn(texture);
+        }
+    }
+    static bool is_target(std::uint32_t texture) { return (texture & kTarget) != 0u; }
+};
+
+// A list's shape (walk_plan_shape.h) reads the items of its draw passes only: a bloom or post pass's first_item is an
+// instance row and a native pass's a native call, not an item; here they name items whose pipeline and table no lookup
+// holds, as a row past the items does in a run (the walk's lookup would stop the game on them).
+void test_plan_shape() {
+    List l;
+    l.draw({{1u, 1u}});
+    l.pass(NEBULA_PASS_BLOOM_NORMAL).first_item = 1u;
+    l.passes.back().item_count = 1u;
+    l.pass(NEBULA_PASS_POST).first_item = 2u;
+    l.passes.back().item_count = 1u;
+    l.pass(NEBULA_PASS_NATIVE).first_item = 1u;
+    l.passes.back().item_count = 2u;
+    NebulaFrameItem none{};
+    none.pipeline = 99u;
+    none.textures = 99u;
+    l.items.push_back(none);
+    l.items.push_back(none);
+    const NebulaFrameList& list = keyed(l);
+    const ShapeLookup lookup;
+    std::string text;
+    write_plan_shape(list, lookup, {}, 0u, {}, text);
+    check(!lookup.asked_past, "a list's shape asks nothing of a bloom, post or native pass's first_item");
+    check(text.find("p 7 2 0 0 0 0 0 0\nk") != std::string::npos && text.find("p 11 2 0 0 0 0 0 0\nk") != std::string::npos &&
+              text.find("p 12 2 0 0 0 0 0 0\nk") != std::string::npos,
+          "a bloom, post or native pass's shape has no items");
+    check(text.find("p 0 2 0 0 0 0 0 1\ni 1 ") != std::string::npos, "a draw pass's shape has its items");
+}
+
 void test_recorded_lists() {
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(WALK_PLAN_FIXTURES)) {
@@ -763,11 +958,58 @@ void test_sort_order() {
     check(ranges_of(list, 2u, ahead).empty(), "a pass the list lacks draws nothing");
 }
 
+// 2D: a list goes undrawn only where nothing it copies from the frame is for the lists after it alone.
+void test_undrawn() {
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        check(may_go_undrawn(keyed(l)), "a list that copies nothing may go undrawn");
+    }
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.draw({{0u, 2u}});
+        check(may_go_undrawn(keyed(l)), "a copy its own list reads (a lens flare's) lets it go undrawn");
+    }
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.draw({{0u, 0u}});
+        check(!may_go_undrawn(keyed(l)), "a copy for the lists after it alone (the pause screen's capture) keeps it drawn");
+    }
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_DEPTH).target = kTargetB;
+        check(!may_go_undrawn(keyed(l)), "a depth copy no pass of it reads keeps it drawn");
+        List t;
+        t.draw({{0u, 0u}});
+        t.pass(NEBULA_PASS_TAKE_FRAME).target = kTargetB;
+        t.draw({{0u, 2u}});
+        check(may_go_undrawn(keyed(t)), "a frame taken and read in its list lets it go undrawn");
+    }
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.draw({{0u, 0u}});
+        check(may_go_undrawn(keyed(l)), "a list-only copy (the next list makes its own) lets it go undrawn");
+    }
+}
+
 int main() {
+    test_undrawn();
     test_frame_plan();
     test_random_plans();
     test_sort_order();
     test_depth_needs();
+    test_colour_first();
+    test_plan_shape();
+    test_empty_bloom();
     test_recorded_lists();
     if (failures == 0) {
         std::printf("walk plan tests: all pass\n");

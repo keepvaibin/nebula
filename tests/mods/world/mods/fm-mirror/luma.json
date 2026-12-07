@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "fm-mirror",
+  "name": "fm-mirror",
+  "version": "1.0.0",
+  "summary": "J's test mod fm-mirror.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

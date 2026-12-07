@@ -2,8 +2,18 @@
 #include "Game/System/GameAssets.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Render/RenderTexture.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include <nebula_format.h>
+#include <atomic>
 #include <string.h>
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) && !defined(_WIN32)
+// The leak checker scans the heap, stacks and globals, not addresses the host reserved: the frame pages' span is given
+// to it, so a heap block only a page points to (a page past cPageBytes, chained from one) is not reported as lost.
+#include <sanitizer/lsan_interface.h>
+#define NEBULA_FRAME_PAGES_LSAN 1
+#endif
+#endif
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/Array.hpp"
 
@@ -184,11 +194,57 @@ namespace {
         return pNew;
     }
 
-    template < class T >
+    void heapFree(void* pData) {
+        if (pData != nullptr) {
+            host()->heap_free(host()->user, pData);
+        }
+    }
+
+    // A frame's block of cFirstPageBytes to cSpanMostBytes comes from the frame pages' addresses (spanTake), decommitted
+    // when given back (spanGive); a smaller or longer one from the heap. Where a block lies says which it came from.
+    void* spanTake(u32 bytes, size_t* pGot);
+    void spanGive(void* pData, size_t bytes);
+    bool spanFits(size_t bytes);
+    bool inPages(const void* pData);
+
+    // A block of `oldBytes` (or none) made at least `bytes` long, its contents kept up to the shorter of the two, as
+    // realloc; *pGot is its length, the whole of its class's addresses for a block from the pages.
+    void* blockResize(void* pData, size_t oldBytes, size_t bytes, size_t* pGot, const char* pWhat) {
+        const bool fromPages = inPages(pData);
+        const bool toPages = spanFits(bytes);
+        *pGot = bytes;
+        if (!fromPages && !toPages) {
+            return heapRealloc(pData, bytes, pWhat);
+        }
+        void* const pNew = toPages ? spanTake(static_cast< u32 >(bytes), pGot) : heapRealloc(nullptr, bytes, pWhat);
+        if (pData != nullptr) {
+            memcpy(pNew, pData, oldBytes < bytes ? oldBytes : bytes);
+            if (fromPages) {
+                spanGive(pData, oldBytes);
+            } else {
+                heapFree(pData);
+            }
+        }
+        return pNew;
+    }
+
+    // A block blockResize gave, `bytes` (the length it gave, or any more than half of it) long.
+    void blockFree(void* pData, size_t bytes) {
+        if (inPages(pData)) {
+            spanGive(pData, bytes);
+        } else {
+            heapFree(pData);
+        }
+    }
+
+    // A list that grows by doubling. Its storage is a frame block (blockResize) unless cSpans is false: the pages' own free
+    // lists, which grow while the pages are held.
+    template < class T, bool cSpans = true >
     struct Grown {
         T* mData;
         u32 mCount;
         u32 mRoom;
+        u32 mPeak;  // the most it held at a store's reset since its last trim (P-343)
 
         T& add() {
             if (mCount == mRoom) {
@@ -212,8 +268,53 @@ namespace {
         }
 
         void reserve(u32 room) {
-            mData = static_cast< T* >(heapRealloc(mData, static_cast< size_t >(room) * sizeof(T), "a frame's list"));
-            mRoom = room;
+            const size_t bytes = static_cast< size_t >(room) * sizeof(T);
+            if (!cSpans) {
+                mData = static_cast< T* >(heapRealloc(mData, bytes, "a frame's list"));
+                mRoom = room;
+                return;
+            }
+            size_t got;
+            mData = static_cast< T* >(blockResize(mData, static_cast< size_t >(mRoom) * sizeof(T), bytes, &got, "a frame's list"));
+            mRoom = static_cast< u32 >(got / sizeof(T));
+        }
+
+        void release() {
+            if (cSpans) {
+                blockFree(mData, static_cast< size_t >(mRoom) * sizeof(T));
+            } else {
+                heapFree(mData);
+            }
+            mData = nullptr;
+            mCount = 0;
+            mRoom = 0;
+        }
+
+        // P-343: what it holds is let go of (a store taken again: nothing reads its lists); what it held is noted first.
+        void clear() {
+            if (mCount > mPeak) {
+                mPeak = mCount;
+            }
+            mCount = 0;
+        }
+
+        // P-343: its room back to what it needed since the last trim, when that is half of it or less: the smallest of 256
+        // doubled that holds the most it held, nothing when it held nothing. Without it a store's lists keep the most any
+        // one list ever needed: the renderer takes every store again within frames when it runs behind (six lists in
+        // flight on Direct3D 12 on an Intel UHD 750, 390 stores with their chunk stores), so none goes idle and is let go
+        // of, and in a long play on one stage each list reached its own peak (+54 MB in 40,000 frames). Empty only.
+        void trim() {
+            u32 room = 256;
+            while (room < mPeak) {
+                room *= 2;
+            }
+            if (mPeak == 0) {
+                release();
+            } else if (room * 2 <= mRoom) {
+                release();
+                reserve(room);
+            }
+            mPeak = 0;
         }
     };
 
@@ -224,9 +325,138 @@ namespace {
         Page* mNext;
         u32 mRoom;
         u32 mUsed;
+        u32 mTouched;  // the frame (sFrame) of the last list that wrote in it
+        u32 mBig;      // a page past cPageBytes: the frame of the last block it was made that long for
     };
 
+    // A store's pages: the first small (most chunk stores hold a few joints' matrices), each next one twice the one before
+    // up to cPageBytes, or a block's own length past that.
+    const u32 cFirstPageBytes = 64u << 10;
     const u32 cPageBytes = 1u << 20;
+
+    // P-343: what a store holds goes back to the host once no list has needed it for this many frames: the pages past the
+    // last one a list wrote in, and a store the renderer let go of and nobody took again (the pool grows to its peak while
+    // the renderer is held up: up to eight lists queued, each with its chunk stores). Five seconds at 60 a second.
+    const u32 cIdleFrames = 300;
+    u32 sFrame = 0;  // one more at every list begun (Frame::begin), on the game thread
+
+    // P-343: a store's pages of up to cPageBytes in addresses of their own (the host's memory services, as the game's
+    // arenas), not the host's heap. They come and go with the lists in flight, tens of MB within seconds, which in the heap
+    // moved its size with what the renderer was doing and hid what the heap keeps. A page given back is decommitted and
+    // its addresses kept for the next page of its size. A page past cPageBytes (one block's own length) stays the heap's.
+    // Pages are taken by the writers of the category runs on the workers too (G3.6 part 2c-3): a spin, each holding short.
+    // The stores' lists of 64 KB and more and their rings come from the same addresses (blockResize), up to 16 MB: a store
+    // is let go of whole once idle, with all its lists, and in the heap those moved it by tens of MB as stores came and went.
+    const u32 cSpanMostBytes = 16u << 20;
+    const u32 cPageClasses = 9;        // 64 KB, 128 KB, ... 16 MB
+    const u64 cPageSpan = 1ull << 36;  // 64 GB of addresses, reserved at the first page
+    bool sPagesLocked = false;
+    u8* sPageBase = nullptr;
+    u64 sPageUsed = 0;  // of the span, the addresses a page has had
+    Grown< u8*, false > sPagesFree[cPageClasses];
+
+    struct PagesHeld {
+        PagesHeld() {
+            while (__atomic_exchange_n(&sPagesLocked, true, __ATOMIC_ACQUIRE)) {
+                while (__atomic_load_n(&sPagesLocked, __ATOMIC_RELAXED)) {
+                }
+            }
+        }
+        ~PagesHeld() {
+            __atomic_store_n(&sPagesLocked, false, __ATOMIC_RELEASE);
+        }
+    };
+
+    // The class of a page of `bytes` (at most cSpanMostBytes): the smallest of cFirstPageBytes doubled that holds it.
+    u32 pageClass(u32 bytes, u32* pRoom) {
+        u32 k = 0;
+        u32 room = cFirstPageBytes;
+        while (room < bytes) {
+            room *= 2;
+            k++;
+        }
+        *pRoom = room;
+        return k;
+    }
+
+    bool spanFits(size_t bytes) {
+        return bytes >= cFirstPageBytes && bytes <= cSpanMostBytes;
+    }
+
+    // Set once, at the first page, before any block from the pages exists: a thread holding one reads it set.
+    bool inPages(const void* pData) {
+        const u8* const pBase = __atomic_load_n(&sPageBase, __ATOMIC_ACQUIRE);
+        const u8* const p = static_cast< const u8* >(pData);
+        return pBase != nullptr && p >= pBase && p < pBase + cPageSpan;
+    }
+
+    // Addresses of the class that holds `bytes` (at most cSpanMostBytes), committed; their length in *pRoom.
+    u8* spanTakeRoom(u32 bytes, u32* pRoom) {
+        u32 room;
+        const u32 k = pageClass(bytes, &room);
+        u8* pPage;
+        {
+            const PagesHeld held;
+            if (sPagesFree[k].mCount != 0) {
+                pPage = sPagesFree[k].mData[--sPagesFree[k].mCount];
+            } else {
+                if (sPageBase == nullptr) {
+                    u8* const pBase = static_cast< u8* >(host()->memory_reserve(host()->user, cPageSpan));
+                    if (pBase == nullptr) {
+                        NEBULA_PANIC("no addresses left for a frame's memory");
+                    }
+                    __atomic_store_n(&sPageBase, pBase, __ATOMIC_RELEASE);
+#ifdef NEBULA_FRAME_PAGES_LSAN
+                    __lsan_register_root_region(sPageBase, cPageSpan);
+#endif
+                }
+                if (sPageUsed + room > cPageSpan) {
+                    NEBULA_PANIC("a frame's memory used all of its %llu bytes of addresses", static_cast< unsigned long long >(cPageSpan));
+                }
+                pPage = sPageBase + sPageUsed;
+                sPageUsed += room;
+            }
+        }
+        if (!host()->memory_commit(host()->user, pPage, room)) {
+            NEBULA_PANIC("out of memory: %u bytes for a frame's memory", static_cast< unsigned >(room));
+        }
+        *pRoom = room;
+        return pPage;
+    }
+
+    void* spanTake(u32 bytes, size_t* pGot) {
+        u32 room;
+        u8* const pData = spanTakeRoom(bytes, &room);
+        *pGot = room;
+        return pData;
+    }
+
+    // Addresses spanTake gave, `bytes` (more than half of their class) long: decommitted and kept for the next block of
+    // their class.
+    void spanGive(void* pData, size_t bytes) {
+        u32 room;
+        const u32 k = pageClass(static_cast< u32 >(bytes), &room);
+        host()->memory_decommit(host()->user, pData, room);
+        const PagesHeld held;
+        sPagesFree[k].add() = static_cast< u8* >(pData);
+    }
+
+    // A page of at least `bytes`, its length in *pRoom.
+    Page* takePage(u32 bytes, u32* pRoom) {
+        if (bytes > cPageBytes) {
+            *pRoom = bytes;
+            return static_cast< Page* >(heapRealloc(nullptr, bytes, "a frame's memory"));
+        }
+        return reinterpret_cast< Page* >(spanTakeRoom(bytes, pRoom));
+    }
+
+    void givePage(Page* pPage) {
+        if (pPage->mRoom > cPageBytes) {
+            heapFree(pPage);
+            return;
+        }
+        spanGive(pPage, pPage->mRoom);
+    }
 
     // The offset in the page of its next free byte aligned to `align` (a power of two): aligned by address, as a page is
     // only as aligned as the host's heap.
@@ -245,6 +475,22 @@ namespace {
         u32 mCount;
         u32 mStampsFirst;
         u32 mSet;
+    };
+
+    struct Store;
+    // How a stretch of one writer's records (the main writer's between two chunks, or a chunk) leaves the draw pass open
+    // before it: closed, a draw pass of its own open, or as it found it (it opened and closed nothing).
+    enum : u8 { cEndsClosed = 0, cEndsOpen = 1, cEndsThrough = 2 };
+
+    // Where a chunk's records go in the list that holds it (G3.6 part 2c): its store, the main store's pass, item and
+    // category-run counts when it began, how the main writer's stretch before it ends, and how the chunk ends.
+    struct ChunkMark {
+        Store* mStore;
+        u32 mPassAt;
+        u32 mItemAt;
+        u32 mCategoryAt;
+        u8 mMainEnds;
+        u8 mChunkEnds;
     };
 
     struct Store {
@@ -275,29 +521,51 @@ namespace {
         Grown< NebulaFrameSource > mSources;
         Grown< InstanceRow > mSourceValues;
         Grown< InstanceRow > mAmbients;
+        // G3.6 part 2c (the switch's group `chunks`): the draw passes that continue the pass before them in the joined
+        // list when a draw pass is open there (each writer's first draw pass after a chunk's edge: whether one is open is
+        // known at the join), by this store's numbers, ascending; the chunks recorded
+        // by their own writers while this list was written, in order, each at its mark; the chunk stores this list holds
+        // (their memory is the list's until it is released); the join's spare arrays.
+        Grown< u32 > mContinued;
+        Grown< ChunkMark > mMarks;
+        Store* mChunks;
+        Store* mNextChunk;
+        Grown< NebulaFramePass > mJoinPasses;
+        Grown< NebulaFrameItem > mJoinItems;
+        Grown< u32 > mJoinCategories;
+        Grown< u32 > mJoinCameras;
+        Grown< NebulaFrameSortRun > mJoinRuns;
+        u32 mId;  // the list it is being written as (Frame::listId)
         u8* mRingVertices;
         u32 mRingBytes;
         u32 mRingRoom;
+        u32 mRingPeak;  // the most of the ring a list wrote since its last trim (P-343)
         Page* mFirstPage;
         Page* mPage;
+        u32 mFrame;      // the frame (sFrame) it was last taken for writing
+        u32 mTrimFrame;  // the frame its lists and ring were last trimmed (P-343)
     };
 
     Store* sStores;
     u32 sNumber;
+    std::atomic< u32 > sListIds{0};  // the last list id given (Frame::listId): one more at every store taken for writing
 
     bool sPixelLit;
     // The switch's setting of the list being written (FRAME-MODEL 2.7.3).
     RenderPath::Setting sPaths;
 
-    u32 sLightRecordStamp = 0;  // the last light record stamp given
-    u32 sNextSlot = 1;
+    std::atomic< u32 > sLightRecordStamp{0};  // the last light record stamp given
+    std::atomic< u32 > sNextSlot{1};
 
     // What one writer of a list holds while it writes (G3.6, FRAME-MODEL 2.17). The session's tables (the stores, the
     // pipelines, the texture tables, the site pipelines) and the counters every list shares (sNumber, sNextSlot,
-    // sLightRecordStamp) are no writer's.
+    // sLightRecordStamp) are no writer's. The ids, slots and stamps are atomic: any writer may take one.
     struct Recorder {
         Store* mCurrent;
         s32 mOpenDraw = -1;
+        // The next draw pass a draw opens continues the pass before it in the joined list (a draw pass was open where a
+        // chunk started or ended, G3.6 part 2c); anything else that closes the open draw ends it.
+        bool mSeam = false;
         u32 mSortRun = NEBULA_NONE32;  // the sort run being written (sortBegin to sortEnd)
 
         // The view draws take now (P-254): its record (initDefaults sets the first), and its id once the list holds it.
@@ -344,11 +612,13 @@ namespace {
 
         // The drawers' own states (Frame::local) by their kinds; null: not made yet.
         void* mLocals[Frame::Local_Kinds] = {};
+        // The layout inputs of a pipeline being made (Frame::layoutRoom).
+        MR::GrowBuffer< NebulaLayoutInput > mLayoutRooms[Frame::cLayoutRooms] = {};
     };
 
-    // The list's writer: the game thread's, the only one.
+    // The game thread's writer of lists (the main writer).
     Recorder sMainRecorder;
-    Recorder* sRecorder = &sMainRecorder;
+    thread_local Recorder* sRecorder = &sMainRecorder;  // the writer this thread's calls go to (G3.6 part 2c-3)
 
     Recorder& rec() {
         return *sRecorder;
@@ -506,37 +776,297 @@ namespace {
     }
 
     void resetStore(Store* pStore) {
-        pStore->mPasses.mCount = 0;
-        pStore->mItems.mCount = 0;
-        pStore->mViews.mCount = 0;
-        pStore->mViewRecords.mCount = 0;
-        pStore->mMoves.mCount = 0;
-        pStore->mPassKeys.mCount = 0;
-        pStore->mSortEntries.mCount = 0;
-        pStore->mSortRuns.mCount = 0;
-        pStore->mCameras.mCount = 0;
-        pStore->mBlocks.mCount = 0;
-        pStore->mLightSets.mCount = 0;
-        pStore->mLights.mCount = 0;
-        pStore->mLightFollow.mCount = 0;
-        pStore->mListedSets.mCount = 0;
-        pStore->mSetStamps.mCount = 0;
-        pStore->mCategories.mCount = 0;
-        pStore->mConstants.mCount = 0;
-        pStore->mRingIndices.mCount = 0;
-        pStore->mInstanceRows.mCount = 0;
-        pStore->mNativeCalls.mCount = 0;
-        pStore->mSources.mCount = 0;
-        pStore->mSourceValues.mCount = 0;
-        pStore->mAmbients.mCount = 0;
+        pStore->mPasses.clear();
+        pStore->mItems.clear();
+        pStore->mViews.clear();
+        pStore->mViewRecords.clear();
+        pStore->mCameras.clear();
+        pStore->mBlocks.clear();
+        pStore->mLightSets.clear();
+        pStore->mLights.clear();
+        pStore->mLightFollow.clear();
+        pStore->mListedSets.clear();
+        pStore->mSetStamps.clear();
+        pStore->mCategories.clear();
+        pStore->mConstants.clear();
+        pStore->mRingIndices.clear();
+        pStore->mInstanceRows.clear();
+        pStore->mNativeCalls.clear();
+        pStore->mMoves.clear();
+        pStore->mPassKeys.clear();
+        pStore->mSortEntries.clear();
+        pStore->mSortRuns.clear();
+        pStore->mSources.clear();
+        pStore->mSourceValues.clear();
+        pStore->mAmbients.clear();
+        pStore->mContinued.clear();
+        pStore->mMarks.clear();
+        pStore->mJoinPasses.clear();
+        pStore->mJoinItems.clear();
+        pStore->mJoinCategories.clear();
+        pStore->mJoinCameras.clear();
+        pStore->mJoinRuns.clear();
+        for (Store* p = pStore->mChunks; p != nullptr; p = p->mNextChunk) {
+            nebula_frame_list_release(&p->mList);
+        }
+        pStore->mChunks = nullptr;
+        if (pStore->mRingBytes > pStore->mRingPeak) {
+            pStore->mRingPeak = pStore->mRingBytes;
+        }
         pStore->mRingBytes = 0;
+        // P-343: every cIdleFrames, the lists and the ring back to the most they needed since (Grown::trim).
+        if (sFrame - pStore->mTrimFrame > cIdleFrames) {
+            pStore->mTrimFrame = sFrame;
+            pStore->mPasses.trim();
+            pStore->mItems.trim();
+            pStore->mViews.trim();
+            pStore->mViewRecords.trim();
+            pStore->mCameras.trim();
+            pStore->mBlocks.trim();
+            pStore->mLightSets.trim();
+            pStore->mLights.trim();
+            pStore->mLightFollow.trim();
+            pStore->mListedSets.trim();
+            pStore->mSetStamps.trim();
+            pStore->mCategories.trim();
+            pStore->mConstants.trim();
+            pStore->mRingIndices.trim();
+            pStore->mInstanceRows.trim();
+            pStore->mNativeCalls.trim();
+            pStore->mMoves.trim();
+            pStore->mPassKeys.trim();
+            pStore->mSortEntries.trim();
+            pStore->mSortRuns.trim();
+            pStore->mSources.trim();
+            pStore->mSourceValues.trim();
+            pStore->mAmbients.trim();
+            pStore->mContinued.trim();
+            pStore->mMarks.trim();
+            pStore->mJoinPasses.trim();
+            pStore->mJoinItems.trim();
+            pStore->mJoinCategories.trim();
+            pStore->mJoinCameras.trim();
+            pStore->mJoinRuns.trim();
+            u32 ringRoom = cFirstPageBytes;
+            while (ringRoom < pStore->mRingPeak) {
+                ringRoom *= 2;
+            }
+            if (pStore->mRingPeak == 0 || ringRoom * 2 <= pStore->mRingRoom) {
+                blockFree(pStore->mRingVertices, pStore->mRingRoom);
+                pStore->mRingVertices = nullptr;
+                pStore->mRingRoom = 0;
+                if (pStore->mRingPeak != 0) {
+                    size_t got;
+                    pStore->mRingVertices = static_cast< u8* >(blockResize(nullptr, 0, ringRoom, &got, "a frame's ring"));
+                    pStore->mRingRoom = static_cast< u32 >(got);
+                }
+            }
+            pStore->mRingPeak = 0;
+        }
+        // A list writes its pages in order from the first, so the ones no list wrote in for cIdleFrames are the chain's
+        // end: they go back to the host (P-343).
+        // A page made longer than cPageBytes for one block goes back too once no block that long came for cIdleFrames,
+        // though shorter ones were written in it.
+        Page** ppLink = &pStore->mFirstPage;
+        while (*ppLink != nullptr && sFrame - (*ppLink)->mTouched <= cIdleFrames) {
+            Page* const p = *ppLink;
+            if (p->mRoom > cPageBytes && sFrame - p->mBig > cIdleFrames) {
+                *ppLink = p->mNext;
+                givePage(p);
+                continue;
+            }
+            p->mUsed = sizeof(Page);
+            ppLink = &p->mNext;
+        }
+        for (Page* p = *ppLink; p != nullptr;) {
+            Page* const pNext = p->mNext;
+            givePage(p);
+            p = pNext;
+        }
+        *ppLink = nullptr;
         pStore->mPage = pStore->mFirstPage;
-        if (pStore->mPage != nullptr) {
-            for (Page* p = pStore->mFirstPage; p != nullptr; p = p->mNext) {
-                p->mUsed = sizeof(Page);
+        memset(&pStore->mList, 0, sizeof(pStore->mList));
+    }
+
+    // Everything a store holds back to the host, its chunk stores let go of (free for any list to take). Only a store the
+    // renderer let go of: nothing reads its memory.
+    void freeStore(Store* pStore) {
+        for (Store* p = pStore->mChunks; p != nullptr; p = p->mNextChunk) {
+            nebula_frame_list_release(&p->mList);
+        }
+        pStore->mPasses.release();
+        pStore->mItems.release();
+        pStore->mViews.release();
+        pStore->mViewRecords.release();
+        pStore->mCameras.release();
+        pStore->mBlocks.release();
+        pStore->mLightSets.release();
+        pStore->mLights.release();
+        pStore->mLightFollow.release();
+        pStore->mListedSets.release();
+        pStore->mSetStamps.release();
+        pStore->mCategories.release();
+        pStore->mConstants.release();
+        pStore->mRingIndices.release();
+        pStore->mInstanceRows.release();
+        pStore->mNativeCalls.release();
+        pStore->mMoves.release();
+        pStore->mPassKeys.release();
+        pStore->mSortEntries.release();
+        pStore->mSortRuns.release();
+        pStore->mSources.release();
+        pStore->mSourceValues.release();
+        pStore->mAmbients.release();
+        pStore->mContinued.release();
+        pStore->mMarks.release();
+        pStore->mJoinPasses.release();
+        pStore->mJoinItems.release();
+        pStore->mJoinCategories.release();
+        pStore->mJoinCameras.release();
+        pStore->mJoinRuns.release();
+        blockFree(pStore->mRingVertices, pStore->mRingRoom);
+        for (Page* p = pStore->mFirstPage; p != nullptr;) {
+            Page* const pNext = p->mNext;
+            givePage(p);
+            p = pNext;
+        }
+        heapFree(pStore);
+    }
+
+    // P-343: the stores the renderer let go of and no list took for cIdleFrames go back to the host. A main store's chunk
+    // stores are let go of with it and follow once they too have been idle that long. At each list begun.
+    void freeIdleStores() {
+        for (Store** ppLink = &sStores; *ppLink != nullptr;) {
+            Store* const p = *ppLink;
+            if (nebula_frame_list_released(&p->mList) != 0 && sFrame - p->mFrame > cIdleFrames) {
+                *ppLink = p->mNext;
+                freeStore(p);
+            } else {
+                ppLink = &p->mNext;
             }
         }
-        memset(&pStore->mList, 0, sizeof(pStore->mList));
+    }
+
+    // P-343: with --diagnostics scene-loads, every cReportFrames lists begun: the stores (taken by the renderer or let go
+    // of, main or chunk), the frame pages' addresses (had, free for reuse, so committed), the stores' pages and rings,
+    // and their lists by field: over a long play on one stage, which of them grows.
+    const u32 cReportFrames = 3600;
+    const char* const cStoreLists[] = {
+        "mPasses",
+        "mItems",
+        "mViews",
+        "mViewRecords",
+        "mCameras",
+        "mBlocks",
+        "mLightSets",
+        "mLights",
+        "mLightFollow",
+        "mListedSets",
+        "mSetStamps",
+        "mCategories",
+        "mConstants",
+        "mRingIndices",
+        "mInstanceRows",
+        "mNativeCalls",
+        "mMoves",
+        "mPassKeys",
+        "mSortEntries",
+        "mSortRuns",
+        "mSources",
+        "mSourceValues",
+        "mAmbients",
+        "mContinued",
+        "mMarks",
+        "mJoinPasses",
+        "mJoinItems",
+        "mJoinCategories",
+        "mJoinCameras",
+        "mJoinRuns",
+    };
+    const u32 cStoreListCount = sizeof(cStoreLists) / sizeof(cStoreLists[0]);
+
+    template < typename T >
+    u64 roomBytes(const Grown< T >& rList) {
+        return static_cast< u64 >(rList.mRoom) * sizeof(T);
+    }
+
+    void logFramePages() {
+        if (sFrame % cReportFrames != 0 || host()->option(host()->user, NEBULA_OPTION_DIAGNOSE_SCENE_LOADS) == 0) {
+            return;
+        }
+        u32 stores = 0, released = 0, chunks = 0, oldest = 0;
+        u64 pageBytes = 0, ringBytes = 0, pages = 0;
+        u64 sum[cStoreListCount] = {};
+        for (Store* p = sStores; p != nullptr; p = p->mNext) {
+            stores++;
+            if (nebula_frame_list_released(&p->mList) != 0) {
+                released++;
+            }
+            for (Store* c = p->mChunks; c != nullptr; c = c->mNextChunk) {
+                chunks++;
+            }
+            if (sFrame - p->mFrame > oldest) {
+                oldest = sFrame - p->mFrame;
+            }
+            for (Page* q = p->mFirstPage; q != nullptr; q = q->mNext) {
+                pages++;
+                pageBytes += q->mRoom;
+            }
+            ringBytes += p->mRingRoom;
+                sum[0] += roomBytes(p->mPasses);
+                sum[1] += roomBytes(p->mItems);
+                sum[2] += roomBytes(p->mViews);
+                sum[3] += roomBytes(p->mViewRecords);
+                sum[4] += roomBytes(p->mCameras);
+                sum[5] += roomBytes(p->mBlocks);
+                sum[6] += roomBytes(p->mLightSets);
+                sum[7] += roomBytes(p->mLights);
+                sum[8] += roomBytes(p->mLightFollow);
+                sum[9] += roomBytes(p->mListedSets);
+                sum[10] += roomBytes(p->mSetStamps);
+                sum[11] += roomBytes(p->mCategories);
+                sum[12] += roomBytes(p->mConstants);
+                sum[13] += roomBytes(p->mRingIndices);
+                sum[14] += roomBytes(p->mInstanceRows);
+                sum[15] += roomBytes(p->mNativeCalls);
+                sum[16] += roomBytes(p->mMoves);
+                sum[17] += roomBytes(p->mPassKeys);
+                sum[18] += roomBytes(p->mSortEntries);
+                sum[19] += roomBytes(p->mSortRuns);
+                sum[20] += roomBytes(p->mSources);
+                sum[21] += roomBytes(p->mSourceValues);
+                sum[22] += roomBytes(p->mAmbients);
+                sum[23] += roomBytes(p->mContinued);
+                sum[24] += roomBytes(p->mMarks);
+                sum[25] += roomBytes(p->mJoinPasses);
+                sum[26] += roomBytes(p->mJoinItems);
+                sum[27] += roomBytes(p->mJoinCategories);
+                sum[28] += roomBytes(p->mJoinCameras);
+                sum[29] += roomBytes(p->mJoinRuns);
+        }
+        u64 freeBytes = 0;
+        u32 freeCount = 0;
+        {
+            const PagesHeld held;
+            for (u32 k = 0; k < cPageClasses; k++) {
+                freeCount += sPagesFree[k].mCount;
+                freeBytes += static_cast< u64 >(sPagesFree[k].mCount) * (static_cast< u64 >(cFirstPageBytes) << k);
+            }
+        }
+        const MR::FormattedName line(
+                   "[frame-pages] frame %u: stores %u (released %u, chunks held %u, the longest untaken %u frames); pages %llu, "
+                   "%llu KB; rings %llu KB; span had %llu KB, free %llu KB in %u, committed %llu KB",
+                   sFrame, stores, released, chunks, oldest, static_cast< unsigned long long >(pages),
+                   static_cast< unsigned long long >(pageBytes >> 10), static_cast< unsigned long long >(ringBytes >> 10),
+                   static_cast< unsigned long long >(sPageUsed >> 10), static_cast< unsigned long long >(freeBytes >> 10), freeCount,
+                   static_cast< unsigned long long >((sPageUsed - freeBytes) >> 10));
+        host()->log(host()->user, line.c_str());
+        for (u32 i = 0; i < cStoreListCount; i++) {
+            if (sum[i] >= (64u << 10)) {
+                const MR::FormattedName list("[frame-pages] list %s %llu KB", cStoreLists[i], static_cast< unsigned long long >(sum[i] >> 10));
+                host()->log(host()->user, list.c_str());
+            }
+        }
     }
 
     Store* store() {
@@ -558,6 +1088,8 @@ namespace {
             sStores = pFree;
         }
         resetStore(pFree);
+        pFree->mFrame = sFrame;
+        pFree->mId = ++sListIds;
         R.mCurrent = pFree;
         R.mOpenDraw = -1;
         R.mSortRun = NEBULA_NONE32;
@@ -576,6 +1108,7 @@ namespace {
         Recorder& R = rec();
         Store* pStore = store();
         R.mOpenDraw = -1;
+        R.mSeam = false;
         NebulaFramePass& rPass = pStore->mPasses.add();
         memset(&rPass, 0, sizeof(rPass));
         rPass.kind = kind;
@@ -641,6 +1174,538 @@ namespace Frame {
         return sNumber;
     }
 
+    u32 listId() {
+        return store()->mId;
+    }
+
+    struct Writer {
+        Recorder mRecorder;  // first: useWriter takes the recorder's address for the writer's
+        Writer* mNext = nullptr;
+    };
+
+    // The session's writers, as its stores are: made once (on the game thread) and kept until the process ends.
+    Writer* sWriters = nullptr;
+
+    Writer* newWriter() {
+        Writer* const pWriter = new (heapRealloc(nullptr, sizeof(Writer), "a list writer")) Writer();
+        pWriter->mNext = sWriters;
+        sWriters = pWriter;
+        // Starts as the game thread's does (initDefaults): the whole target's view.
+        Recorder* const pBefore = sRecorder;
+        sRecorder = &pWriter->mRecorder;
+        useView(View::whole());
+        sRecorder = pBefore;
+        return pWriter;
+    }
+
+    Writer* useWriter(Writer* pWriter) {
+        Writer* const pBefore = sRecorder == &sMainRecorder ? nullptr : reinterpret_cast< Writer* >(sRecorder);
+        sRecorder = pWriter != nullptr ? &pWriter->mRecorder : &sMainRecorder;
+        return pBefore;
+    }
+
+    // ---- G3.6 part 2c: category runs recorded by their own writers, joined in order (the switch's group `chunks`) ----
+
+    // The frame's chunk writers (the n-th category run of a frame recorded on its own has writer n), how many the frame
+    // has used, and the one recording now.
+    Grown< Writer* > sChunkWriters;
+    u32 sChunkCount = 0;
+    thread_local Writer* sChunk = nullptr;
+
+    template < class T >
+    static void copyGrown(Grown< T >& rTo, const Grown< T >& rFrom) {
+        rTo.mCount = 0;
+        if (rFrom.mCount != 0) {
+            memcpy(rTo.addRun(rFrom.mCount), rFrom.mData, rFrom.mCount * sizeof(T));
+        }
+    }
+
+    template < class T >
+    static void copyAppend(Grown< T >& rTo, const Grown< T >& rFrom) {
+        if (rFrom.mCount != 0) {
+            memcpy(rTo.addRun(rFrom.mCount), rFrom.mData, rFrom.mCount * sizeof(T));
+        }
+    }
+
+    template < class T >
+    static void swapGrown(Grown< T >& rA, Grown< T >& rB) {
+        const Grown< T > held = rA;
+        rA = rB;
+        rB = held;
+    }
+
+    // What a chunk's draws take from the main writer where the chunk starts: its values, never its numbers in a list (a
+    // view, light set or ambient pair is listed again in the chunk's). Nothing goes back: the main writer goes on after
+    // the chunk with the values it had, so a chunk's start never depends on the chunk before it (FRAME-MODEL 2.17), and a
+    // draw that wants a view, lights or an object sets them. Its first draw pass may continue the one open before it
+    // (a seam), settled at the join.
+    static void seedRecorder(Recorder& rTo, const Recorder& rFrom) {
+        rTo.mView = rFrom.mView;
+        rTo.mViewListed = false;
+        copyGrown(rTo.mLights, rFrom.mLights);
+        copyGrown(rTo.mLightStamps, rFrom.mLightStamps);
+        copyGrown(rTo.mLightFollow, rFrom.mLightFollow);
+        rTo.mLightsCamera = 0;
+        rTo.mLightsDirty = true;
+        rTo.mLightsSet = rFrom.mLightsSet;
+        rTo.mLightSet = NEBULA_NONE32;
+        memcpy(rTo.mAmbient, rFrom.mAmbient, sizeof(rTo.mAmbient));
+        rTo.mAmbientPair = NEBULA_NONE32;
+        rTo.mStartLight = rFrom.mStartLight;
+        rTo.mPassAlpha = rFrom.mPassAlpha;
+        rTo.mPassStencilTest = rFrom.mPassStencilTest;
+        rTo.mPassStencilOp = rFrom.mPassStencilOp;
+        rTo.mTarget = rFrom.mTarget;
+        rTo.mLayer = rFrom.mLayer;
+        rTo.mMainLayer = rFrom.mMainLayer;
+        rTo.mPhase = rFrom.mPhase;
+        rTo.mSlot = rFrom.mSlot;
+        rTo.mGeneration = rFrom.mGeneration;
+        rTo.mPart = rFrom.mPart;
+        rTo.mCuts = rFrom.mCuts;
+        rTo.mOpenDraw = -1;
+        rTo.mSeam = true;
+    }
+
+    static u8 endsOf(const Recorder& R) {
+        return R.mOpenDraw >= 0 ? cEndsOpen : R.mSeam ? cEndsThrough : cEndsClosed;
+    }
+
+    static void categoryRun(u8 category);
+
+    // A chunk's start (chunkBegin, deferChunk), on the game thread: its writer, its mark in the main store, its values
+    // from the main writer's, its own store with the scene's camera and view listed as the main list has them (its
+    // passes name them). The chunk's writer is in use after it. Null, and nothing done, when the run stays on the main
+    // writer: a sort run, a move or a target pass open here would span the seam.
+    static Writer* chunkStart() {
+        Recorder& M = sMainRecorder;
+        if (M.mSortRun != NEBULA_NONE32 || M.mMove != 0 || M.mTarget != 0) {
+            return nullptr;
+        }
+        Store* const pMain = store();
+        while (sChunkWriters.mCount <= sChunkCount) {
+            sChunkWriters.add() = newWriter();
+        }
+        Writer* const pWriter = sChunkWriters.mData[sChunkCount++];
+        ChunkMark& rMark = pMain->mMarks.add();
+        rMark.mStore = nullptr;
+        rMark.mPassAt = pMain->mPasses.mCount;
+        rMark.mItemAt = pMain->mItems.mCount;
+        rMark.mCategoryAt = pMain->mCategories.mCount;
+        rMark.mMainEnds = endsOf(M);
+        rMark.mChunkEnds = cEndsThrough;
+        // The main writer's draw pass open here is behind the chunk's records: its next draw opens a pass, a seam.
+        M.mOpenDraw = -1;
+        M.mSeam = true;
+        useWriter(pWriter);
+        Recorder& C = pWriter->mRecorder;
+        C.mCurrent = nullptr;
+        Store* const pChunk = store();  // a store of its own, taken now
+        seedRecorder(C, M);
+        if (M.mSceneCamera != NEBULA_NONE32) {
+            const NebulaFrameCamera& rCamera = pMain->mCameras.mData[M.mSceneCamera];
+            C.mSceneCamera = camera(rCamera.view, rCamera.role);
+        }
+        if (M.mSceneView != NEBULA_NONE32) {
+            NebulaFrameView& rView = pChunk->mViews.add();
+            rView = pMain->mViews.mData[M.mSceneView];
+            pChunk->mViewRecords.add() = pMain->mViewRecords.mData[M.mSceneView];
+            if (rView.move != 0) {
+                pChunk->mMoves.add() = pMain->mMoves.mData[rView.move - 1];
+                rView.move = pChunk->mMoves.mCount;
+            }
+            C.mSceneView = pChunk->mViews.mCount - 1;
+        }
+        return pWriter;
+    }
+
+    // The chunk's store is the list's (its mark names it, the main store holds it until the list is let go of), and the
+    // main writer's draws after the mark are of no category: the main store's runs before the mark are never continued
+    // past it. Game thread, the chunk's writer no longer in use.
+    static void chunkLink(Store* pMain, ChunkMark& rMark, Store* pChunk) {
+        rMark.mStore = pChunk;
+        pChunk->mNextChunk = pMain->mChunks;
+        pMain->mChunks = pChunk;
+        pMain->mCategories.add() = pMain->mItems.mCount;
+        pMain->mCategories.add() = 0;
+    }
+
+    // A chunk's end, by the thread that recorded it: nothing left open, the pass state as the main writer's was at its
+    // start (the pass its draws go in is the main writer's), and how it leaves the draw pass, into its mark.
+    static void chunkFinish(Recorder& C, ChunkMark& rMark, u8 layer, u8 mainLayer, u8 phase) {
+        if (C.mSortRun != NEBULA_NONE32 || C.mMove != 0 || C.mTarget != 0) {
+            NEBULA_PANIC("Frame: a sort run, a move or a target open at the end of a category run recorded on its own (G3.6 part 2c)");
+        }
+        if (C.mLayer != layer || C.mMainLayer != mainLayer || C.mPhase != phase) {
+            NEBULA_PANIC("Frame: a category run recorded on its own changed the layer or the phase (G3.6 part 2c)");
+        }
+        rMark.mChunkEnds = endsOf(C);
+        C.mCurrent = nullptr;
+    }
+
+    static void chunkBegin() {
+        Writer* const pWriter = chunkStart();
+        if (pWriter != nullptr) {
+            sChunk = pWriter;
+        }
+    }
+
+    static void chunkEnd() {
+        Recorder& C = sChunk->mRecorder;
+        const Recorder& M = sMainRecorder;
+        Store* const pChunk = store();
+        Store* const pMain = M.mCurrent;
+        ChunkMark& rMark = pMain->mMarks.mData[pMain->mMarks.mCount - 1];
+        chunkFinish(C, rMark, M.mLayer, M.mMainLayer, M.mPhase);
+        useWriter(nullptr);
+        sChunk = nullptr;
+        chunkLink(pMain, rMark, pChunk);
+    }
+
+    // ---- G3.6 part 2c-3: deferred chunks, recorded on the workers ----
+
+    // A deferred run: its writer (its store taken), its mark, its category, and the main writer's pass state at its start.
+    struct ChunkJob {
+        Writer* mWriter;
+        u32 mMark;
+        u8 mCategory;
+        u8 mLayer;
+        u8 mMainLayer;
+        u8 mPhase;
+    };
+    Grown< ChunkJob > sJobs;
+    // runChunks' order of the jobs: each group's first job, and each job's next in its group (NEBULA_NONE32: none).
+    Grown< u32 > sGroupFirst;
+    Grown< u32 > sJobNext;
+
+    struct ChunkPass {
+        Store* mpMain;
+        const u32* mpFirst;
+        const u32* mpNext;
+        void (*mDraw)(void* context, u32 job);
+        void* mpContext;
+    };
+
+    // One deferred run recorded by this thread, in its own writer.
+    static void recordChunk(const ChunkPass& rPass, u32 job) {
+        const ChunkJob& rJob = sJobs.mData[job];
+        Recorder* const pBefore = sRecorder;
+        sRecorder = &rJob.mWriter->mRecorder;
+        categoryRun(rJob.mCategory);
+        rPass.mDraw(rPass.mpContext, job);
+        categoryRun(0);
+        chunkFinish(rec(), rPass.mpMain->mMarks.mData[rJob.mMark], rJob.mLayer, rJob.mMainLayer, rJob.mPhase);
+        sRecorder = pBefore;
+    }
+
+    static void recordGroups(void* pContext, u32 first, u32 last) {
+        const ChunkPass& rPass = *static_cast< const ChunkPass* >(pContext);
+        for (u32 g = first; g < last; g++) {
+            for (u32 job = rPass.mpFirst[g]; job != NEBULA_NONE32; job = rPass.mpNext[job]) {
+                recordChunk(rPass, job);
+            }
+        }
+    }
+
+    // The chunks spliced into the main store at their marks, in order (FRAME-MODEL 2.17). The passes, items, category runs
+    // and sort runs are ordered: each chunk's go in at its mark, the main store's after a mark move up. Everything else a
+    // chunk listed is added after the main store's, its numbers moved by what was there; cameras are found again by what
+    // they hold. A draw pass that continues the one before it (a seam) is merged into it.
+    static void joinChunks(Store* pMain) {
+        const u32 marks = pMain->mMarks.mCount;
+        // Per chunk: where its unordered records start in the main store, once added.
+        struct Base {
+            u32 views, moves, blocks, lightSets, lights, follow, constants, ambients, values, rows, calls;
+            u32 ringIndices, ring, entries, runs, cameras;
+        };
+        Base* const pBases = static_cast< Base* >(arena(marks * sizeof(Base), alignof(Base)));
+        Grown< u32 >& rCameraMap = pMain->mJoinCameras;
+        rCameraMap.mCount = 0;
+        const u32 mainEntries = pMain->mSortEntries.mCount;
+        const u32 mainRuns = pMain->mSortRuns.mCount;
+        for (u32 k = 0; k < marks; k++) {
+            Store* const pChunk = pMain->mMarks.mData[k].mStore;
+            Base& b = pBases[k];
+            b.views = pMain->mViews.mCount;
+            b.moves = pMain->mMoves.mCount;
+            b.blocks = pMain->mBlocks.mCount;
+            b.lightSets = pMain->mLightSets.mCount;
+            b.lights = pMain->mLights.mCount;
+            b.follow = pMain->mLightFollow.mCount;
+            b.constants = pMain->mConstants.mCount;
+            b.ambients = pMain->mAmbients.mCount / 2;
+            b.values = pMain->mSourceValues.mCount;
+            b.rows = pMain->mInstanceRows.mCount;
+            b.calls = pMain->mNativeCalls.mCount;
+            b.ringIndices = pMain->mRingIndices.mCount;
+            b.entries = pMain->mSortEntries.mCount;
+            b.runs = pMain->mSortRuns.mCount;
+            b.cameras = rCameraMap.mCount;
+            for (u32 i = 0; i < pChunk->mCameras.mCount; i++) {
+                const NebulaFrameCamera& rCamera = pChunk->mCameras.mData[i];
+                rCameraMap.add() = camera(rCamera.view, rCamera.role);
+            }
+            const u32 cameraBase = b.cameras;
+            auto cameraOf = [&rCameraMap, cameraBase](u32 index) {
+                return index == NEBULA_NONE32 ? NEBULA_NONE32 : rCameraMap.mData[cameraBase + index];
+            };
+            // The ring's vertices after the main store's, 16-aligned as every run there is.
+            b.ring = 0;
+            if (pChunk->mRingBytes != 0) {
+                const u32 at = (pMain->mRingBytes + 15u) & ~15u;
+                const u32 bytes = pChunk->mRingBytes;
+                if (at + bytes > pMain->mRingRoom) {
+                    u32 room = pMain->mRingRoom != 0 ? pMain->mRingRoom * 2 : cFirstPageBytes;
+                    while (at + bytes > room) {
+                        room *= 2;
+                    }
+                    size_t got;
+                    pMain->mRingVertices = static_cast< u8* >(blockResize(pMain->mRingVertices, pMain->mRingRoom, room, &got, "a frame's ring"));
+                    pMain->mRingRoom = static_cast< u32 >(got);
+                }
+                memcpy(pMain->mRingVertices + at, pChunk->mRingVertices, bytes);
+                pMain->mRingBytes = at + bytes;
+                b.ring = at;
+            }
+            for (u32 i = 0; i < pChunk->mViews.mCount; i++) {
+                NebulaFrameView& rView = pMain->mViews.add();
+                rView = pChunk->mViews.mData[i];
+                if (rView.move != 0) {
+                    rView.move += b.moves;
+                }
+                pMain->mViewRecords.add() = pChunk->mViewRecords.mData[i];
+            }
+            copyAppend(pMain->mMoves, pChunk->mMoves);
+            for (u32 i = 0; i < pChunk->mBlocks.mCount; i++) {
+                NebulaFrameBlock& rBlock = pMain->mBlocks.add();
+                rBlock = pChunk->mBlocks.mData[i];
+                rBlock.camera = cameraOf(rBlock.camera);
+                if (rBlock.normals_from != NEBULA_NONE32) {
+                    rBlock.normals_from += b.blocks;
+                }
+            }
+            for (u32 i = 0; i < pChunk->mLightSets.mCount; i++) {
+                NebulaFrameLightSet& rSet = pMain->mLightSets.add();
+                rSet = pChunk->mLightSets.mData[i];
+                rSet.first += b.lights;
+                rSet.follow_first += b.follow;
+                if (rSet.camera_plus_one != 0) {
+                    rSet.camera_plus_one = cameraOf(rSet.camera_plus_one - 1u) + 1u;
+                }
+            }
+            copyAppend(pMain->mLights, pChunk->mLights);
+            copyAppend(pMain->mLightFollow, pChunk->mLightFollow);
+            for (u32 i = 0; i < pChunk->mConstants.mCount; i++) {
+                NebulaFrameConstants& rConstants = pMain->mConstants.add();
+                rConstants = pChunk->mConstants.mData[i];
+                if (rConstants.ambient != NEBULA_NONE32) {
+                    rConstants.ambient += b.ambients;
+                }
+                rConstants.camera = cameraOf(rConstants.camera);
+                // A record's own sources are in the chunk's memory, which is the list's: their values move with the list's.
+                NebulaFrameSource* const pOwn = const_cast< NebulaFrameSource* >(rConstants.sources);
+                for (u32 s = 0; s < rConstants.source_count; s++) {
+                    pOwn[s].value += b.values;
+                }
+            }
+            copyAppend(pMain->mAmbients, pChunk->mAmbients);
+            for (u32 i = 0; i < pChunk->mSources.mCount; i++) {
+                NebulaFrameSource& rSource = pMain->mSources.add();
+                rSource = pChunk->mSources.mData[i];
+                rSource.value += b.values;
+            }
+            copyAppend(pMain->mSourceValues, pChunk->mSourceValues);
+            copyAppend(pMain->mInstanceRows, pChunk->mInstanceRows);
+            copyAppend(pMain->mNativeCalls, pChunk->mNativeCalls);
+            copyAppend(pMain->mRingIndices, pChunk->mRingIndices);
+            // The entries' first items and the runs' passes are set with the ordered records below.
+            copyAppend(pMain->mSortEntries, pChunk->mSortEntries);
+            for (u32 i = 0; i < pChunk->mSortRuns.mCount; i++) {
+                NebulaFrameSortRun& rRun = pMain->mSortRuns.add();
+                rRun = pChunk->mSortRuns.mData[i];
+                rRun.first_entry += b.entries;
+                rRun.camera = cameraOf(rRun.camera);
+            }
+        }
+
+        // The ordered records: the main store's up to each mark, the chunk's, the rest after the last.
+        Grown< NebulaFramePass >& rPasses = pMain->mJoinPasses;
+        Grown< NebulaFrameItem >& rItems = pMain->mJoinItems;
+        Grown< u32 >& rCategories = pMain->mJoinCategories;
+        rPasses.mCount = 0;
+        rItems.mCount = 0;
+        rCategories.mCount = 0;
+        // Each main pass's number in the joined list (a merged pass: the one it was merged into).
+        u32* const pMainPassTo = static_cast< u32* >(arena((pMain->mPasses.mCount + 1) * sizeof(u32), 4));
+        u32 mainPass = 0;
+        u32 mainItem = 0;
+        u32 mainCategory = 0;
+        u32 mainContinued = 0;
+        // Whether a draw pass is open at this point of the joined list: one writer's would take the next draw.
+        bool open = false;
+        // A pass into the joined list: merged into the one before when it continues it and that one is open, else added.
+        // Its number there.
+        auto addJoined = [&rPasses, &open](const NebulaFramePass& rPass, u32 firstItem, const Grown< u32 >& rContinued,
+                                           u32* pNext, u32 pass) -> u32 {
+            if (*pNext < rContinued.mCount && rContinued.mData[*pNext] == pass) {
+                (*pNext)++;
+                if (open) {
+                    NebulaFramePass& rBefore = rPasses.mData[rPasses.mCount - 1];
+                    if (rBefore.kind != NEBULA_PASS_DRAW || rPass.kind != NEBULA_PASS_DRAW ||
+                        rBefore.first_item + rBefore.item_count != firstItem || rBefore.layer != rPass.layer ||
+                        rBefore.phase != rPass.phase || rBefore.target != rPass.target) {
+                        NEBULA_PANIC("Frame: a seam's pass does not follow its draw pass (G3.6 part 2c)");
+                    }
+                    rBefore.item_count += rPass.item_count;
+                    return rPasses.mCount - 1;
+                }
+            }
+            NebulaFramePass& rTo = rPasses.add();
+            rTo = rPass;
+            if (rPass.kind == NEBULA_PASS_DRAW) {
+                rTo.first_item = firstItem;
+            }
+            return rPasses.mCount - 1;
+        };
+        // The main store's records before a mark (or to its end).
+        auto mainUpTo = [&](u32 passEnd, u32 itemEnd, u32 categoryEnd) {
+            const u32 itemShift = rItems.mCount - mainItem;
+            if (itemEnd > mainItem) {
+                memcpy(rItems.addRun(itemEnd - mainItem), pMain->mItems.mData + mainItem,
+                       (itemEnd - mainItem) * sizeof(NebulaFrameItem));
+                mainItem = itemEnd;
+            }
+            for (; mainPass < passEnd; mainPass++) {
+                const NebulaFramePass& rPass = pMain->mPasses.mData[mainPass];
+                pMainPassTo[mainPass] = addJoined(rPass, rPass.first_item + itemShift, pMain->mContinued, &mainContinued, mainPass);
+            }
+            for (; mainCategory + 1 < categoryEnd; mainCategory += 2) {
+                rCategories.add() = pMain->mCategories.mData[mainCategory] + itemShift;
+                rCategories.add() = pMain->mCategories.mData[mainCategory + 1];
+            }
+        };
+        for (u32 k = 0; k < marks; k++) {
+            const ChunkMark& rMark = pMain->mMarks.mData[k];
+            Store* const pChunk = rMark.mStore;
+            const Base& b = pBases[k];
+            const u32 cameraBase = b.cameras;
+            auto cameraOf = [&rCameraMap, cameraBase](u32 index) {
+                return index == NEBULA_NONE32 ? NEBULA_NONE32 : rCameraMap.mData[cameraBase + index];
+            };
+            mainUpTo(rMark.mPassAt, rMark.mItemAt, rMark.mCategoryAt);
+            if (rMark.mMainEnds != cEndsThrough) {
+                open = rMark.mMainEnds == cEndsOpen;
+            }
+            const u32 itemBase = rItems.mCount;
+            for (u32 i = 0; i < pChunk->mItems.mCount; i++) {
+                NebulaFrameItem& rItem = rItems.add();
+                rItem = pChunk->mItems.mData[i];
+                rItem.view += b.views;
+                if (rItem.constants != NEBULA_NONE32) {
+                    rItem.constants += b.constants;
+                }
+                if (rItem.block != NEBULA_NONE32) {
+                    rItem.block += b.blocks;
+                }
+                if (rItem.light_set != NEBULA_NONE32) {
+                    rItem.light_set += b.lightSets;
+                }
+                if ((rItem.flags & NEBULA_ITEM_INSTANCES) != 0) {
+                    rItem.ring_at += b.rows;
+                } else if ((rItem.flags & NEBULA_ITEM_RING) != 0) {
+                    rItem.ring_at += b.ring;
+                    if ((rItem.flags & NEBULA_ITEM_INDEXED) != 0) {
+                        rItem.first += b.ringIndices;
+                    }
+                }
+            }
+            u32* const pChunkPassTo = static_cast< u32* >(arena((pChunk->mPasses.mCount + 1) * sizeof(u32), 4));
+            u32 chunkContinued = 0;
+            for (u32 p = 0; p < pChunk->mPasses.mCount; p++) {
+                NebulaFramePass rPass = pChunk->mPasses.mData[p];
+                if ((rPass.kind == NEBULA_PASS_POST || rPass.kind == NEBULA_PASS_BLOOM_HOLD ||
+                     rPass.kind == NEBULA_PASS_BLOOM_NORMAL || rPass.kind == NEBULA_PASS_BLOOM_SIMPLE) &&
+                    rPass.item_count != 0) {
+                    rPass.first_item += b.rows;
+                } else if (rPass.kind == NEBULA_PASS_NATIVE) {
+                    rPass.first_item += b.calls;
+                }
+                rPass.scene_camera = cameraOf(rPass.scene_camera);
+                if (rPass.scene_view != NEBULA_NONE32) {
+                    rPass.scene_view += b.views;
+                }
+                pChunkPassTo[p] = addJoined(rPass, rPass.first_item + itemBase, pChunk->mContinued, &chunkContinued, p);
+            }
+            if (chunkContinued != pChunk->mContinued.mCount) {
+                NEBULA_PANIC("Frame: a chunk's seam pass not found in the join (G3.6 part 2c)");
+            }
+            if (rMark.mChunkEnds != cEndsThrough) {
+                open = rMark.mChunkEnds == cEndsOpen;
+            }
+            for (u32 c = 0; c + 1 < pChunk->mCategories.mCount; c += 2) {
+                rCategories.add() = pChunk->mCategories.mData[c] + itemBase;
+                rCategories.add() = pChunk->mCategories.mData[c + 1];
+            }
+            for (u32 e = 0; e < pChunk->mSortEntries.mCount; e++) {
+                pMain->mSortEntries.mData[b.entries + e].first_item += itemBase;
+            }
+            for (u32 r = 0; r < pChunk->mSortRuns.mCount; r++) {
+                NebulaFrameSortRun& rRun = pMain->mSortRuns.mData[b.runs + r];
+                if (rRun.pass != NEBULA_NONE32) {
+                    rRun.pass = pChunkPassTo[rRun.pass];
+                }
+            }
+        }
+        // The main store's own sort entries: an item's number moves up by the chunk items before it.
+        for (u32 e = 0; e < mainEntries; e++) {
+            NebulaFrameSortEntry& rEntry = pMain->mSortEntries.mData[e];
+            u32 shift = 0;
+            for (u32 k = 0; k < marks; k++) {
+                if (pMain->mMarks.mData[k].mItemAt <= rEntry.first_item) {
+                    shift += pMain->mMarks.mData[k].mStore->mItems.mCount;
+                }
+            }
+            rEntry.first_item += shift;
+        }
+        mainUpTo(pMain->mPasses.mCount, pMain->mItems.mCount, pMain->mCategories.mCount);
+        if (mainContinued != pMain->mContinued.mCount) {
+            NEBULA_PANIC("Frame: a seam's pass not found in the join (G3.6 part 2c)");
+        }
+        for (u32 r = 0; r < mainRuns; r++) {
+            NebulaFrameSortRun& rRun = pMain->mSortRuns.mData[r];
+            if (rRun.pass != NEBULA_NONE32) {
+                rRun.pass = pMainPassTo[rRun.pass];
+            }
+        }
+        // The sort runs in list order, as the renderer reads them: by pass, then by their first item (stable).
+        Grown< NebulaFrameSortRun >& rRuns = pMain->mJoinRuns;
+        rRuns.mCount = 0;
+        const NebulaFrameSortEntry* const pEntries = pMain->mSortEntries.mData;
+        auto before = [pEntries](const NebulaFrameSortRun& rA, const NebulaFrameSortRun& rB) {
+            if (rA.pass != rB.pass) {
+                return rA.pass < rB.pass;
+            }
+            const u32 a = rA.entry_count != 0 ? pEntries[rA.first_entry].first_item : 0;
+            const u32 b = rB.entry_count != 0 ? pEntries[rB.first_entry].first_item : 0;
+            return a < b;
+        };
+        for (u32 r = 0; r < pMain->mSortRuns.mCount; r++) {
+            const NebulaFrameSortRun run = pMain->mSortRuns.mData[r];
+            u32 at = rRuns.mCount;
+            rRuns.add();
+            while (at != 0 && before(run, rRuns.mData[at - 1])) {
+                rRuns.mData[at] = rRuns.mData[at - 1];
+                at--;
+            }
+            rRuns.mData[at] = run;
+        }
+        // The joined records become the list's; the store's own become the spares.
+        swapGrown(pMain->mPasses, rPasses);
+        swapGrown(pMain->mItems, rItems);
+        swapGrown(pMain->mCategories, rCategories);
+        swapGrown(pMain->mSortRuns, rRuns);
+    }
+
     const RenderPath::Setting& paths() {
         return sPaths;
     }
@@ -650,7 +1715,11 @@ namespace Frame {
     }
 
     void begin() {
+        ++sFrame;
+        freeIdleStores();
+        logFramePages();
         store();
+        sChunkCount = 0;
         sPixelLit = host()->option(host()->user, NEBULA_OPTION_PIXEL_LIT) != 0;
         sPaths.mNew = RenderPath::defaultNew();
         // Draws before the first object's take no object's identity (not the last frame's last object, with its count).
@@ -658,8 +1727,17 @@ namespace Frame {
     }
 
     void end() {
+        if (sChunk != nullptr) {
+            chunkEnd();
+        }
+        if (sJobs.mCount != 0) {
+            NEBULA_PANIC("Frame: %u deferred category runs never recorded (runChunks) at the list's end (G3.6 part 2c-3)", sJobs.mCount);
+        }
         Recorder& R = rec();
         Store* pStore = store();
+        if (pStore->mMarks.mCount != 0) {
+            joinChunks(pStore);
+        }
         NebulaFrameList& rList = pStore->mList;
         rList.passes = pStore->mPasses.mData;
         rList.items = pStore->mItems.mData;
@@ -748,12 +1826,17 @@ namespace Frame {
             at = alignedOffset(pPage, align);
         }
         while (pPage == nullptr || at + bytes > pPage->mRoom) {
-            Page* pNext = pPage != nullptr ? pPage->mNext : nullptr;
+            Page* pNext = nullptr;
+            if (pPage != nullptr) {
+                pPage->mTouched = pStore->mFrame;  // passed over: the pages a list reached stay the chain's start
+                pNext = pPage->mNext;
+            }
             if (pNext == nullptr) {
                 // Room for the block after the header at any address the heap gives.
                 const u32 need = bytes + static_cast< u32 >(sizeof(Page)) + align;
-                const u32 room = need > cPageBytes ? need : cPageBytes;
-                pNext = static_cast< Page* >(heapRealloc(nullptr, room, "a frame's memory"));
+                const u32 grown = pPage == nullptr ? cFirstPageBytes : pPage->mRoom >= cPageBytes / 2 ? cPageBytes : pPage->mRoom * 2;
+                u32 room;
+                pNext = takePage(need > grown ? need : grown, &room);
                 pNext->mNext = nullptr;
                 pNext->mRoom = room;
                 pNext->mUsed = sizeof(Page);
@@ -767,6 +1850,10 @@ namespace Frame {
             at = alignedOffset(pPage, align);
         }
         pPage->mUsed = at + bytes;
+        pPage->mTouched = pStore->mFrame;
+        if (bytes + static_cast< u32 >(sizeof(Page)) + align > cPageBytes) {
+            pPage->mBig = pStore->mFrame;
+        }
         pStore->mPage = pPage;
         return reinterpret_cast< u8* >(pPage) + at;
     }
@@ -775,9 +1862,13 @@ namespace Frame {
         Recorder& R = rec();
         Store* pStore = store();
         if (R.mOpenDraw < 0) {
+            const bool seam = R.mSeam;
             NebulaFramePass& rPass = addPass(NEBULA_PASS_DRAW);
             rPass.first_item = pStore->mItems.mCount;
             R.mOpenDraw = static_cast< s32 >(pStore->mPasses.mCount - 1);
+            if (seam) {
+                pStore->mContinued.add() = static_cast< u32 >(R.mOpenDraw);
+            }
         }
         pStore->mPasses.mData[R.mOpenDraw].item_count++;
         NebulaFrameItem& rItem = pStore->mItems.add();
@@ -1068,10 +2159,11 @@ namespace Frame {
         }
         pRecord->mLight = light;
         pRecord->mFollows = follows;
-        if (++sLightRecordStamp == 0) {
-            sLightRecordStamp = 1;  // a stamp of 0 is a record never set
-        }
-        pRecord->mStamp = sLightRecordStamp;
+        u32 stamp;
+        do {
+            stamp = sLightRecordStamp.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        } while (stamp == 0);  // a stamp of 0 is a record never set
+        pRecord->mStamp = stamp;
     }
 
     // The set holds no light from number `count` on.
@@ -1186,13 +2278,35 @@ namespace Frame {
         R.mPassStencilOp = op;
     }
 
-    static MR::GrowBuffer< NebulaLayoutInput > sLayoutRooms[cLayoutRooms];
-
     NebulaLayoutInput* layoutRoom(u32 which, u32 count) {
-        return sLayoutRooms[which].room(count);
+        return rec().mLayoutRooms[which].room(count);
     }
 
+    // The tables' lock (lockTables): a spin, as each holding is short (a find, or an add with the host's registration,
+    // which most pipelines had before play from the cook's list).
+    std::atomic< bool > sTablesHeld{false};
+
+    void lockTables() {
+        while (sTablesHeld.exchange(true, std::memory_order_acquire)) {
+            while (sTablesHeld.load(std::memory_order_relaxed)) {
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+                __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+                __asm__ __volatile__("yield");
+#endif
+            }
+        }
+    }
+
+    void unlockTables() {
+        sTablesHeld.store(false, std::memory_order_release);
+    }
+
+    // registerPipeline with the tables' lock held by the caller.
+    static u32 registerHeld(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs);
+
     u32 sitePipeline(u32 shader, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride) {
+        TablesHeld held;
         u64 key = static_cast< u64 >(shader) << 1;
         key = key << 16 | stride;
         for (u32 i = 0; i < inputCount; i++) {
@@ -1210,13 +2324,14 @@ namespace Frame {
                 desc.input_count = static_cast< u32 >(inputCount);
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = registerPipeline(desc, pInputs);
+                rEntry.mPipeline = registerHeld(desc, pInputs);
                 return rEntry.mPipeline;
         }
     }
 
     // An instanced draw's pipeline: `vertexShader` builds the corners from the instance rows, `pixelShader` colours them.
     u32 instancePipeline(u32 vertexShader, u32 pixelShader, u32 instanceBytes, u32 state) {
+        TablesHeld held;
         const u64 key = static_cast< u64 >(vertexShader) << 1 << 16 | static_cast< u64 >(pixelShader) << 32;
         SitePipeline& rEntry = siteEntry(key, state);
         if (rEntry.mPipeline != 0) {
@@ -1231,7 +2346,7 @@ namespace Frame {
         desc.position_stride = instanceBytes;
         rEntry.mKey = key;
         rEntry.mState = state;
-        rEntry.mPipeline = registerPipeline(desc, nullptr);
+        rEntry.mPipeline = registerHeld(desc, nullptr);
         return rEntry.mPipeline;
     }
 
@@ -1248,6 +2363,7 @@ namespace Frame {
     }
 
     u32 sitePipeline(u32 shader, u32 state, const NebulaModelMesh* pMesh) {
+        TablesHeld held;
         const u64 key = (meshLayoutKey(*pMesh) * 0x9E3779B97F4A7C15ull + shader) ^ 0x4000000000000000ull;
         SitePipeline& rEntry = siteEntry(key, state);
         if (rEntry.mPipeline != 0) { return rEntry.mPipeline; }
@@ -1267,12 +2383,13 @@ namespace Frame {
                 }
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = registerPipeline(desc, pRoom);
+                rEntry.mPipeline = registerHeld(desc, pRoom);
                 return rEntry.mPipeline;
         }
     }
 
     u32 formPipeline(u64 vertex, u64 pixel, const u8* pFormInputs, u32 formInputCount, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride) {
+        TablesHeld held;
         u64 key = (vertex ^ pixel * 0x9E3779B97F4A7C15ull) + stride;
         for (u32 i = 0; i < inputCount; i++) {
             key = (key ^ pInputs[i].semantic ^ static_cast< u64 >(pInputs[i].offset) << 8) * 0x100000001B3ull;
@@ -1310,7 +2427,7 @@ namespace Frame {
                 }
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = registerPipeline(desc, pRoom);
+                rEntry.mPipeline = registerHeld(desc, pRoom);
                 return rEntry.mPipeline;
         }
     }
@@ -1353,7 +2470,7 @@ namespace Frame {
     }
 
     u32 newSlot() {
-        return sNextSlot++;
+        return sNextSlot.fetch_add(1u, std::memory_order_relaxed);
     }
 
     void targetBegin(const void* pKey, f32 across, f32 down, u32 clearRgba) {
@@ -1410,6 +2527,7 @@ namespace Frame {
             rPass.channels = channels;
         }
         R.mOpenDraw = -1;
+        R.mSeam = false;
         R.mTarget = 0;
         R.mLayer = R.mMainLayer;
     }
@@ -1467,6 +2585,11 @@ namespace Frame {
     }
 
     u32 registerPipeline(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs) {
+        TablesHeld held;
+        return registerHeld(rDesc, pInputs);
+    }
+
+    static u32 registerHeld(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs) {
         const u32 id = host()->pipeline_register(host()->user, &rDesc, pInputs);
         if (id != NEBULA_NONE32) {
             while (sPipelineStates.mCount <= id) {
@@ -1478,6 +2601,7 @@ namespace Frame {
     }
 
     u32 textureTable(const NebulaFrameTexture* pList, u32 count) {
+        TablesHeld held;
         const u32 id = host()->texture_table(host()->user, pList, count);
         bool target = false;
         for (u32 i = 0; i < count && !target; i++) {
@@ -1502,10 +2626,11 @@ namespace Frame {
         return id;
     }
 
-    void copyFrame(const void* pKey) {
+    void copyFrame(const void* pKey, bool listOnly) {
         const u32 texture = RenderTexture::idOf(pKey);
         NebulaFramePass& rPass = addPass(NEBULA_PASS_COPY_FRAME);
         rPass.target = texture;
+        rPass.arg0 = listOnly ? NEBULA_COPY_LIST_ONLY : 0u;
     }
 
     void copyDepth(const void* pKey) {
@@ -1525,6 +2650,9 @@ namespace Frame {
     }
 
     void sceneBegin(const f32 (*pView)[4]) {
+        if (sChunk != nullptr) {
+            NEBULA_PANIC("Frame: the scene begun inside a category run recorded on its own (G3.6 part 2c)");
+        }
         Recorder& R = rec();
         Store* pStore = store();
         pStore->mList.flags |= NEBULA_FRAME_HAS_SCENE;
@@ -1533,6 +2661,7 @@ namespace Frame {
         R.mMainLayer = NEBULA_LAYER_SCENE;
         R.mLayer = NEBULA_LAYER_SCENE;
         R.mOpenDraw = -1;
+        R.mSeam = false;
         rPass.scene_camera = NEBULA_NONE32;
         rPass.scene_view = NEBULA_NONE32;
         if (pView != nullptr) {
@@ -1558,6 +2687,9 @@ namespace Frame {
     }
 
     void sceneView() {
+        if (sChunk != nullptr) {
+            NEBULA_PANIC("Frame: the scene's view set inside a category run recorded on its own (G3.6 part 2c)");
+        }
         Recorder& R = rec();
         if (R.mSceneBegin == NEBULA_NONE32) {
             return;
@@ -1648,6 +2780,7 @@ namespace Frame {
     void scene2D(bool) {
         Recorder& R = rec();
         R.mOpenDraw = -1;
+        R.mSeam = false;
         setObject(0, 0);
     }
 
@@ -1658,6 +2791,7 @@ namespace Frame {
             R.mLayer = R.mMainLayer;
         }
         R.mOpenDraw = -1;
+        R.mSeam = false;
         setObject(0, 0);
     }
 
@@ -1667,10 +2801,11 @@ namespace Frame {
         Recorder& R = rec();
         R.mPhase = phase;
         R.mOpenDraw = -1;
+        R.mSeam = false;
         setObject(0, 0);
     }
 
-    void category(u8 category) {
+    static void categoryRun(u8 category) {
         Store* pStore = store();
         Grown< u32 >& rRuns = pStore->mCategories;
         if (rRuns.mCount >= 2 && rRuns.mData[rRuns.mCount - 1] == category) {
@@ -1682,6 +2817,91 @@ namespace Frame {
         }
         rRuns.add() = pStore->mItems.mCount;
         rRuns.add() = category;
+    }
+
+    void category(u8 category) {
+        if (sJobs.mCount != 0 && sRecorder == &sMainRecorder) {
+            NEBULA_PANIC("Frame: a category run on the main writer with deferred runs not recorded (G3.6 part 2c-3)");
+        }
+        if (category != 0 && sChunk == nullptr && sRecorder == &sMainRecorder &&
+            sPaths.of(RenderPath::Group_FrameChunks) == RenderPath::Path_New) {
+            chunkBegin();
+        }
+        categoryRun(category);
+        if (category == 0 && sChunk != nullptr) {
+            chunkEnd();
+        }
+    }
+
+    bool deferChunk(u8 category) {
+        if (category == 0 || sChunk != nullptr || sRecorder != &sMainRecorder ||
+            sPaths.of(RenderPath::Group_FrameChunks) != RenderPath::Path_New) {
+            return false;
+        }
+        const Recorder& M = sMainRecorder;
+        Writer* const pWriter = chunkStart();
+        if (pWriter == nullptr) {
+            return false;
+        }
+        Store* const pChunk = store();
+        useWriter(nullptr);
+        Store* const pMain = M.mCurrent;
+        ChunkJob& rJob = sJobs.add();
+        rJob.mWriter = pWriter;
+        rJob.mMark = pMain->mMarks.mCount - 1;
+        rJob.mCategory = category;
+        rJob.mLayer = M.mLayer;
+        rJob.mMainLayer = M.mMainLayer;
+        rJob.mPhase = M.mPhase;
+        chunkLink(pMain, pMain->mMarks.mData[rJob.mMark], pChunk);
+        return true;
+    }
+
+    u32 deferredChunks() {
+        return sJobs.mCount;
+    }
+
+    void runChunks(u32 groupCount, const u32* pGroupOf, void (*draw)(void* context, u32 job), void* context) {
+        const u32 jobs = sJobs.mCount;
+        if (jobs == 0) {
+            return;
+        }
+        if (sRecorder != &sMainRecorder || sChunk != nullptr) {
+            NEBULA_PANIC("Frame: the deferred category runs recorded from inside one (G3.6 part 2c-3)");
+        }
+        // Each group's jobs in their order: built back to front, each job put first in its group.
+        sGroupFirst.mCount = 0;
+        sJobNext.mCount = 0;
+        u32* const pFirst = sGroupFirst.addRun(groupCount);
+        u32* const pNext = sJobNext.addRun(jobs);
+        for (u32 g = 0; g < groupCount; g++) {
+            pFirst[g] = NEBULA_NONE32;
+        }
+        for (u32 job = jobs; job-- != 0;) {
+            const u32 group = pGroupOf[job];
+            if (group >= groupCount) {
+                NEBULA_PANIC("Frame: a deferred category run's group %u of %u (G3.6 part 2c-3)", group, groupCount);
+            }
+            pNext[job] = pFirst[group];
+            pFirst[group] = job;
+        }
+        ChunkPass pass;
+        pass.mpMain = sMainRecorder.mCurrent;
+        pass.mpFirst = pFirst;
+        pass.mpNext = pNext;
+        pass.mDraw = draw;
+        pass.mpContext = context;
+#if defined(NEBULA_PLAIN_MODULE)
+        // On the workers in the plain module only: a mod's hook may run in any draw and was written for the game thread.
+        if (groupCount > 1) {
+            NebulaHost::parallelFor(groupCount, 1, &recordGroups, &pass);
+        } else {
+            recordGroups(&pass, 0, groupCount);
+        }
+#else
+        recordGroups(&pass, 0, groupCount);
+#endif
+        sJobs.mCount = 0;
     }
 
     void bloom(u32 kind, const f32* pValues, u32 channel, f32 ring) {
@@ -1721,8 +2941,9 @@ namespace Frame {
     }
 
     void cameraCut(u32 cuts) {
-        Recorder& R = rec();
-        R.mCuts = cuts;
+        // The cuts are the list's (its camera_epoch), whichever writer records the run they come in: the main writer's,
+        // which the list is handed over with (G3.6). A cut comes from the game thread (the camera's step, a mod's view).
+        sMainRecorder.mCuts = cuts;
     }
 
 }  // namespace Frame
@@ -1732,12 +2953,14 @@ namespace FrameRing {
         Store* pStore = store();
         const u32 at = (pStore->mRingBytes + 15u) & ~15u;
         if (at + bytes > pStore->mRingRoom) {
-            u32 room = pStore->mRingRoom != 0 ? pStore->mRingRoom * 2 : 1u << 20;
+            // From 64 KB, as a store's first page: most chunk stores write a few draws' vertices.
+            u32 room = pStore->mRingRoom != 0 ? pStore->mRingRoom * 2 : cFirstPageBytes;
             while (at + bytes > room) {
                 room *= 2;
             }
-            pStore->mRingVertices = static_cast< u8* >(heapRealloc(pStore->mRingVertices, room, "a frame's ring"));
-            pStore->mRingRoom = room;
+            size_t got;
+            pStore->mRingVertices = static_cast< u8* >(blockResize(pStore->mRingVertices, pStore->mRingRoom, room, &got, "a frame's ring"));
+            pStore->mRingRoom = static_cast< u32 >(got);
         }
         pStore->mRingBytes = at + bytes;
         *pAt = at;

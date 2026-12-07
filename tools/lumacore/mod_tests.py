@@ -2,6 +2,13 @@
 
     mod_tests.py --renderer d3d12|vulkan|d3d11 --bin <folder> --work <folder> [--only suite[/test]] [--lock <file>]
                  [--jobs n] [--pak <file>]
+    mod_tests.py --renderer vulkan --device SERIAL --bin <test-bin-ABI> --work <folder> [--device-lock <file>] ...
+
+With --device the tests run on an Android device over adb (luma_test.py --device, luma_test_android.py: the test app
+dev.nebula.galaxy.test prepared with its game data, the device's lock held by the caller or taken with --device-lock), one
+at a time, and every mod is built for the device's platform (android-arm64 from test-bin-arm64-v8a) where it would be built
+for this computer's: a mod whose luma.json names none is built for the device's, one that names this computer's platform for
+the device's too (N-2043).
 
 The lumalink program and LumaLink's tree are the LumaLink commit in tools/lumacore/lumalink.commit: without LUMALINK,
 that commit is fetched into a checkout of its own (--lumalink-cache, default ./lumalink-pin, kept between runs so the
@@ -14,6 +21,11 @@ tree's tests run, and a row says so (not a pass).
 The tests are copied into <work>/tree (never built in the source tree), every mod there with a source/ folder is built
 with `lumalink build` for the platforms its luma.json's "code" names (else this system's), and every suite.json is run
 by luma_test.py on the one renderer asked. A test whose test.json lists renderers runs only on those.
+
+The documentation's example mods (docs/modding/examples) are copied and built too, LumaLink's lumakit/ beside them as
+an installed game's kit, and each one's tests/ run as a suite labelled examples/<mod>/tests: every test folder there, in
+name order, LumaKit installed before a mod that needs it (a player's game installs it at start; `lumalink test` takes it
+from there).
 
 One row per test: suite/name, renderer, verdict, reason. A test with an expected.json (the harness's own tests) passes
 when the runner answered as expected.json says (harness_self.py), so a test that must fail passes by failing. A test
@@ -45,19 +57,76 @@ RUNNER = TREE / "tools" / "lumacore" / "luma_test.py"
 COPIED = "suite.copied.json"
 # Files outside tests/mods that the tests' sources include, by their path in the tree.
 INCLUDED = ["tools/test_driver/extension/luma_test_services.h"]
+# The documentation's example mods: built and run as the tests are (examples/<mod>/tests, write_example_suites).
+EXAMPLES = TREE / "docs" / "modding" / "examples"
 HOST_PLATFORM = {"Windows": "windows-x64", "Linux": "linux-x64"}.get(platform.system(), "windows-x64")
 if platform.machine().lower() in ("arm64", "aarch64"):
     HOST_PLATFORM = HOST_PLATFORM.replace("x64", "arm64")
+# A device's mod platform by the ABI of build_apk.ps1's test-bin-<ABI> folder (luma_test_android.py ABIS).
+DEVICE_PLATFORMS = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}
+
+
+def device_platform(bin_dir):
+    """The mod platform of a device run, read from its bin folder's name (test-bin-<ABI>); android-arm64 when it names none."""
+    name = pathlib.Path(bin_dir).name
+    for abi, code in DEVICE_PLATFORMS.items():
+        if name.endswith(abi):
+            return code
+    return "android-arm64"
 
 
 def copies(ll_tree):
     """(source folder, its place under <work>/tree): what is copied and built."""
-    out = [(TESTS, "tests/mods")] + [(TREE / name, name) for name in INCLUDED]
+    out = [(TESTS, "tests/mods")] + [(TREE / name, name) for name in INCLUDED] + [(EXAMPLES, "examples")]
     if ll_tree is not None:
         # LumaKit beside the tests' mods, where `lumalink build` looks first for a mod a mod needs (../<id>), and
         # where the tests name it (../../mods/lumakit); without it, the build would take this machine's installed kit.
-        out += [(ll_tree / "tests" / "game", "lumalink/tests/game"), (ll_tree / "lumakit", "lumalink/tests/game/mods/lumakit")]
+        out += [(ll_tree / "tests" / "game", "lumalink/tests/game"), (ll_tree / "lumakit", "lumalink/tests/game/mods/lumakit"),
+                (ll_tree / "lumakit", "examples/lumakit")]
     return out
+
+
+def example_mods(tree: pathlib.Path):
+    """The example mods of the copy (examples/<mod> with luma.json and tests/), in name order."""
+    root = tree / "examples"
+    return sorted(p for p in root.iterdir() if (p / "luma.json").is_file() and (p / "tests").is_dir()) if root.is_dir() else []
+
+
+def write_example_suites(tree: pathlib.Path):
+    """Each example's tests/ in the copy made a suite: suite.json lists every folder holding a test.json, in name order
+    (luma_test.py runs a test after the one it continues from, chains), and each test of a mod that needs LumaKit (its
+    luma.json's "needs") installs the kit first, as a player's game installs it at start, unless it names a kit itself.
+    A mod that does not need it gets no kit: the host loads a kit only for a mod that needs it, and the runner checks
+    that every mod a test lists loaded."""
+    kit = tree / "examples" / "lumakit"
+    for mod in example_mods(tree):
+        suite = mod / "tests"
+        names = sorted(p.parent.name for p in suite.glob("*/test.json"))
+        (suite / "suite.json").write_text(json.dumps({"harness": 1, "tests": names}, indent=2) + "\n", encoding="utf-8")
+        if not (kit / "luma.json").is_file() or not needs_kit(mod):
+            continue
+        for name in names:
+            path = suite / name / "test.json"
+            test = json.loads(path.read_text(encoding="utf-8"))
+            listed = test.get("mods", [])
+            if any(manifest_id(m) == "lumakit" for m in test_mods(suite / name, test) if (m / "luma.json").is_file()):
+                continue
+            test["mods"] = [os.path.relpath(kit, suite / name).replace(os.sep, "/")] + listed
+            path.write_text(json.dumps(test, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def needs_kit(mod: pathlib.Path):
+    """Whether the mod's luma.json names LumaKit among its needs."""
+    try:
+        needs = json.loads((mod / "luma.json").read_text(encoding="utf-8")).get("needs") or []
+    except (OSError, ValueError):
+        return False
+    return any(isinstance(n, dict) and n.get("id") == "lumakit" for n in needs)
+
+
+def example_origins(tree: pathlib.Path, run_root: pathlib.Path):
+    """(label prefix, the copy's folder holding the suite, the runs' folder) of each example mod."""
+    return [("examples/%s/" % mod.name, mod, run_root / "examples" / mod.name) for mod in example_mods(tree)]
 
 
 def stamp_of(lumalink: pathlib.Path, ll_tree, names: pathlib.Path):
@@ -97,19 +166,27 @@ def needed_ids(mod: pathlib.Path):
     return [n.get("id") for n in manifest_of(mod).get("needs", []) if isinstance(n, dict)]
 
 
-def platforms_of(mod: pathlib.Path):
+def platforms_of(mod: pathlib.Path, target=HOST_PLATFORM):
+    """The platforms a mod is built for: its luma.json's, else `target` (the platform the game runs on). For another target
+    than this computer (a device), a list that names this computer's platform gains the target's: every platform it
+    names is built, since the game refuses a mod whose luma.json names a platform its library is missing for (L501)."""
     try:
         manifest = json.loads((mod / "luma.json").read_text(encoding="utf-8"))
     except ValueError:
-        return [HOST_PLATFORM]
+        return [target]
     code = manifest.get("code") if isinstance(manifest, dict) else None
     platforms = code.get("platforms") if isinstance(code, dict) else None
-    return list(platforms) if isinstance(platforms, list) and platforms else [HOST_PLATFORM]
+    if not (isinstance(platforms, list) and platforms):
+        return [target]
+    listed = list(platforms)
+    if target != HOST_PLATFORM and HOST_PLATFORM in listed and target not in listed:
+        listed.append(target)
+    return listed
 
 
-def build_one(lumalink, mod, names, sdk, log_folder):
+def build_one(lumalink, mod, names, sdk, log_folder, target=HOST_PLATFORM):
     cmd = [str(lumalink), "build", str(mod), "--names", str(names), "--sdk", str(sdk)]
-    for p in platforms_of(mod):
+    for p in platforms_of(mod, target):
         cmd += ["--platform", p]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
@@ -127,7 +204,8 @@ def prepare(args, lumalink, work, ll_tree):
     if not (names / "luma_types.json").exists() and (pathlib.Path(args.bin) / "luma_types.json").exists():
         names = pathlib.Path(args.bin)
     # What is built depends on the selection too: a run of some tests builds only their mods.
-    stamp = stamp_of(lumalink, ll_tree, names) + ("" if not args.only else " only " + " ".join(sorted(args.only)))
+    stamp = (stamp_of(lumalink, ll_tree, names) + ("" if not args.only else " only " + " ".join(sorted(args.only)))
+             + " for " + getattr(args, "target", HOST_PLATFORM))
     stamp_file = work / "tree.stamp"
     failed_file = work / "tree.failed.json"
     if stamp_file.exists() and stamp_file.read_text() == stamp and failed_file.exists():
@@ -140,6 +218,7 @@ def prepare(args, lumalink, work, ll_tree):
             shutil.copy2(source, tree / place)
         else:
             shutil.copytree(source, tree / place)
+    write_example_suites(tree)
     for listed in tree.rglob("suite.json"):
         shutil.copy2(listed, listed.with_name(COPIED))
     logs = work / "build-logs"
@@ -168,7 +247,7 @@ def prepare(args, lumalink, work, ll_tree):
             if not wave:
                 # Needs in a circle (a loader test of exactly that): built as they are, each without the others.
                 wave = left
-            for mod, why in pool.map(lambda m: build_one(lumalink, m, names, sdk, logs), wave):
+            for mod, why in pool.map(lambda m: build_one(lumalink, m, names, sdk, logs, getattr(args, "target", HOST_PLATFORM)), wave):
                 if why is not None:
                     failed[mod] = why
             left = [m for m in left if m not in wave]
@@ -183,11 +262,14 @@ def selected_mods(tree, only, mods):
     directly or through others: what a run of some tests builds."""
     beside = {(m.parent, manifest_id(m)): m for m in mods}
     todo = []
-    for prefix, copy in (("", tree / "tests" / "mods"), ("lumalink/", tree / "lumalink" / "tests" / "game")):
+    examples = [(prefix, copy) for prefix, copy, _ in example_origins(tree, tree)]
+    for prefix, copy in [("", tree / "tests" / "mods"), ("lumalink/", tree / "lumalink" / "tests" / "game")] + examples:
         for suite_json in sorted(copy.glob("*/suite.json")):
             label = prefix + suite_json.parent.name
             listed = json.loads((suite_json.parent / COPIED).read_text(encoding="utf-8"))["tests"]
             names = [n for n in listed if label in only or "%s/%s" % (label, n) in only]
+            tests = {n: json.loads((suite_json.parent / n / "test.json").read_text(encoding="utf-8")) for n in listed
+                     if (suite_json.parent / n / "test.json").is_file()}
             seen = set()
             while names:
                 name = names.pop()
@@ -197,8 +279,8 @@ def selected_mods(tree, only, mods):
                 seen.add(name)
                 test = json.loads((folder / "test.json").read_text(encoding="utf-8"))
                 todo += test_mods(folder, test)
-                if isinstance(test.get("continue_from"), str):
-                    names.append(test["continue_from"])
+                if name in tests and follows(tests, name) is not None:
+                    names.append(follows(tests, name))
     wanted = set()
     while todo:
         mod = todo.pop()
@@ -230,7 +312,9 @@ def run_unit(args, unit, work):
            "--lock", str(lock)]
     for name in unit["tests"]:
         cmd += ["--test", name]
-    if args.pak:
+    if getattr(args, "device", None):
+        cmd += ["--device", args.device] + (["--device-lock", args.device_lock] if args.device_lock else [])
+    elif args.pak:
         cmd += ["--pak", args.pak]
     while args.wait_while and pathlib.Path(args.wait_while).exists():
         time.sleep(30)
@@ -260,7 +344,7 @@ def run_units(args, units, work):
         if unit["tag"]:
             continue
         for name in unit["tests"]:
-            result, _ = read_result(unit["run_root"], unit["suite"].name, name, args.renderer)
+            result, _ = read_result(unit["run_root"], unit["suite"], name, args.renderer)
             if result is not None and isinstance(result.get("seconds"), (int, float)):
                 times["%s%s/%s" % (unit["origin"], unit["suite"].name, name)] = result["seconds"]
     times_file.write_text(json.dumps(times, indent=1, sort_keys=True), encoding="utf-8")
@@ -268,10 +352,21 @@ def run_units(args, units, work):
 
 
 def read_result(run_root, suite, name, renderer):
-    for leaf in (renderer, "-"):
-        path = run_root / "runs" / suite / name / leaf / "result.json"
-        if path.exists():
-            return json.loads(path.read_text(encoding="utf-8")), path.parent
+    """A test's result.json and its folder, or (None, None). The runner files a run under the test's own "name" (an
+    example's test may name itself apart from its folder: docs/modding/get-started/quickstart.md's jump-counter in
+    tests/jump); the folder's name is tried first."""
+    names = [name]
+    try:
+        declared = json.loads((suite / name / "test.json").read_text(encoding="utf-8")).get("name")
+    except (OSError, ValueError):
+        declared = None
+    if isinstance(declared, str) and declared and declared != name:
+        names.append(declared)
+    for run in names:
+        for leaf in (renderer, "-"):
+            path = run_root / "runs" / suite.name / run / leaf / "result.json"
+            if path.exists():
+                return json.loads(path.read_text(encoding="utf-8")), path.parent
     return None, None
 
 
@@ -281,6 +376,20 @@ def facts_lines(folder, ignored=()):
     if not path.exists():
         return None
     return [line for line in path.read_text(encoding="utf-8").splitlines() if json.loads(line).get("key") not in ignored]
+
+
+def follows(tests, folder):
+    """The folder of the test `folder`'s test continues from, or None. continue_from names a test by the name its test.json
+    gives (luma_test.py keeps a passed test's folder under that name); a suite lists folders, and an example's folder is not
+    its test's name (tests/run holds ghost-run), so the name is looked up among the suite's tests, a folder name being
+    taken as it is when no test gives that name."""
+    before = tests[folder].get("continue_from")
+    if not isinstance(before, str):
+        return None
+    for other, test in tests.items():
+        if test.get("name", other) == before:
+            return other
+    return before
 
 
 def chains(names, tests):
@@ -295,13 +404,30 @@ def chains(names, tests):
         return name
 
     for name in names:
-        before = tests[name].get("continue_from")
-        if isinstance(before, str) and before in group:
+        before = follows(tests, name)
+        if before in group:
             group[root(name)] = root(before)
     units = {}
     for name in names:
         units.setdefault(root(name), []).append(name)
     return list(units.values())
+
+
+def pc_start_only(test: dict):
+    """Why a test is not for an Android device ("" when it is): it proves a start only a computer's game makes (a mod installed
+    by the import start argument, game files hidden from the start, a safe start asked by argument: the Android app imports
+    with its own screen, its game files are its own and its game screen takes no start arguments, so luma_test_android.py
+    run_on_device refuses all three), or its "systems" leave Android out. The computers' runs of the same test prove it."""
+    for m in test.get("mods", []):
+        if isinstance(m, dict) and m.get("install") == "import":
+            return "a mod installed by the import start argument"
+    if test.get("hide_game_files"):
+        return "game files hidden from the start"
+    if test.get("safe_start") == "asked":
+        return "a safe start asked by argument"
+    if isinstance(test.get("systems"), list) and "android" not in test["systems"]:
+        return "it runs on %s" % ", ".join(test["systems"])
+    return ""
 
 
 def plan_origin(args, prefix, copy, run_root, build_failed):
@@ -318,7 +444,7 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
         for name in chosen:
             while isinstance(name, str) and name in tests and name not in wanted:
                 wanted.add(name)
-                name = tests[name].get("continue_from")
+                name = follows(tests, name)
         to_run, once, twice = [], {}, []
         for name in listed:
             if name not in wanted:
@@ -326,6 +452,9 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
             folder = suite / name
             test = tests[name]
             if test.get("renderers") and args.renderer not in test["renderers"]:
+                continue
+            if getattr(args, "device", None) and pc_start_only(test):
+                print("mod_tests: %s/%s left out on a device: %s" % (label, name, pc_start_only(test)), flush=True)
                 continue
             broken = [m for m in test_mods(folder, test) if m in build_failed]
             if broken:
@@ -358,7 +487,7 @@ def judge(args, judged, run_root, logs_by_suite):
     rows = []
     second = run_root / "second"
     for label, suite, name, expected, twice in judged:
-        result, folder = read_result(run_root, suite.name, name, args.renderer)
+        result, folder = read_result(run_root, suite, name, args.renderer)
         if result is None:
             rows.append((label, name, "no-result", "the runner left no result.json (log: %s)" % logs_by_suite.get(suite, "?")))
             continue
@@ -369,7 +498,7 @@ def judge(args, judged, run_root, logs_by_suite):
         if twice:
             twin = expected["twice_same_facts"]
             ignored = set(twin.get("except", [])) if isinstance(twin, dict) else set()
-            again, folder2 = read_result(second, suite.name, name, args.renderer)
+            again, folder2 = read_result(second, suite, name, args.renderer)
             if again is None or facts_lines(folder2) is None:
                 problems.append("the second run left no facts")
             elif facts_lines(folder, ignored) != facts_lines(folder2, ignored):
@@ -580,7 +709,15 @@ def main():
     parser.add_argument("--lumalink-cache", default=os.environ.get("LUMALINK_CACHE", "lumalink-pin"),
                         help="the pinned LumaLink's checkout and build when LUMALINK is not given (or LUMALINK_CACHE)")
     parser.add_argument("--commit", help="the commit the results are recorded under (default: the tree's HEAD)")
+    parser.add_argument("--device", help="an Android device's adb serial: the tests run there, one at a time, with --bin "
+                                         "build_apk.ps1's test-bin-<ABI> (the test app prepared on it)")
+    parser.add_argument("--device-lock", help="the device's lock, taken by each runner (none: the caller holds it)")
     args = parser.parse_args()
+    args.target = HOST_PLATFORM
+    if args.device:
+        if args.renderer != "vulkan":
+            raise SystemExit("a device runs Vulkan only: --renderer vulkan")
+        args.target, args.parallel = device_platform(args.bin), 1
     lumalink = os.environ.get("LUMALINK")
     if not lumalink:
         lumalink, ll_checkout = pinned_lumalink(pathlib.Path(args.lumalink_cache).resolve())
@@ -638,6 +775,7 @@ def run_all(args, lumalink, work, ll_tree):
         origins.append(("lumalink/", tree / "lumalink" / "tests" / "game", work / args.renderer / "lumalink"))
     elif not args.only or any(o.startswith("lumalink/") for o in args.only):
         rows.append(("lumalink", "-", "not-run", "no LUMALINK_TREE, and LUMALINK was built in no LumaLink checkout: LumaLink's tests/game did not run"))
+    origins += example_origins(tree, work / args.renderer)
     planned = [(run_root,) + plan_origin(args, prefix, copy, run_root, build_failed) for prefix, copy, run_root in origins]
     units = [u for _, _, origin_units, _ in planned for u in origin_units]
     logs = run_units(args, units, work)

@@ -36,6 +36,7 @@ enum {
 #define NEBULA_STATE_STENCIL_OWN (1u << 24) /* its stencil, not the pass's; gone from the state a pipeline takes */
 #define NEBULA_STATE_PIXEL_SHADING (1u << 25) /* alpha test cannot reject: shade per pixel, keep MSAA coverage */
 #define NEBULA_STATE_STENCIL_VOLUME (1u << 26) /* the stencil's operation is NEBULA_STENCIL_VOLUME (bits 22-23 zero) */
+/* Bits 27-31 are the renderer's, never a game's or a mod's (its fade of far scenery, G10.15: runtime core/fade_stencil.h). */
 
 /* A conservative proof independent of alpha and both reference values. Other compares may vary; NEVER and ALWAYS
    are constant. Used by dynamic materials to avoid sample-frequency shading for a uniformly passing alpha test. */
@@ -333,7 +334,8 @@ typedef struct NebulaModelMesh {
     /* Its bending triangles refined: the streams hold refined_vertex_count vertices, vertex_count of them the plain mesh's;
        refined_index_count indices at refined_indices_at draw it round, 0 when it has no bending triangles. */
     uint32_t refined_vertex_count, refined_index_count, refined_indices_at;
-    uint32_t reserved2; /* 0 */
+    float refined_bow; /* the largest distance a plain edge the refined triangles round stands off its arc, model units;
+                          0 unknown (an older cook: the refined triangles are drawn wherever curved surfaces are on) */
     uint32_t coord_count, coords_at; /* NebulaModelMeshCoord by coordinate number, at coords_at from this record */
 } NebulaModelMesh;
 
@@ -616,8 +618,8 @@ typedef struct NebulaModelSampler {
 } NebulaModelSampler;
 
 /* A sampler from the console's codes, the rule the cook applies to a model's textures (model_write.rs
-   sampler_bytes). The game's own uses, a disc picture swapped into a model and the draw sites, go with E3 step 4
-   (P-155), when those pictures' samplers are decoded at their cook. */
+   sampler_bytes). The game's draw sites decide theirs by the same rule once, when a picture is set up
+   (SiteTextures); a picture put in a model's place hands over the sampler it decided (ModelData::setTexture). */
 static inline NebulaModelSampler nebula_sampler_from_codes(uint8_t wrap_s, uint8_t wrap_t, uint8_t min_code, uint8_t mag_code,
                                                            uint8_t anisotropy, float min_lod, float max_lod, float lod_bias) {
     NebulaModelSampler s;

@@ -13,6 +13,13 @@
 #include <utility>
 #include <vector>
 
+#if defined(__linux__)
+#include <chrono>
+#include <thread>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace {
 
 bool expect(bool condition, const char* message) {
@@ -174,6 +181,11 @@ int main() {
     passed &= expect(mapped != nullptr && std::memcmp(mapped, "NBST", 4) == 0 && table.map(bytes.size(), 1) == nullptr &&
                          table.map(bytes.size(), 0) != nullptr,
                      "a store in memory maps inside itself only");
+    table.read_ahead(0, bytes.size());
+    table.read_ahead(bytes.size(), 8);
+    passed &= expect(table.map(0, 4) != nullptr && std::memcmp(table.map(0, 4), "NBST", 4) == 0,
+                     "read ahead on a store in memory: nothing changes");
+    passed &= expect(table.residency(0, bytes.size()).pages == 0u, "a store in memory has no pages to count");
     // From a file: every byte where the store says it is, and the mapping gone with the store.
     const auto path = galaxy::test_temp_path("nebula_asset_store_test.pak");
     {
@@ -183,8 +195,86 @@ int main() {
         mapped = from_file.map(0, bytes.size());
         passed &= expect(mapped != nullptr && std::memcmp(mapped, bytes.data(), bytes.size()) == 0, "the file's bytes are mapped");
         passed &= expect(from_file.map(bytes.size() - 1, 2) == nullptr, "a file maps inside itself only");
+        // Read ahead (G3.7, N-1083): the whole file, a part, a range over its end and one past it; the bytes every view
+        // and read gives stay the file's.
+        from_file.read_ahead(0, bytes.size());
+        from_file.read_ahead(16, 64);
+        from_file.read_ahead(bytes.size() - 1, 2);
+        from_file.read_ahead(bytes.size() + 4096, 1);
+        from_file.read_ahead(0, 0);
+        const std::uint8_t* const again = from_file.map(0, bytes.size());
+        std::uint8_t* const own = from_file.map_private(0, bytes.size());
+        std::uint8_t head[4] = {};
+        passed &= expect(again != nullptr && std::memcmp(again, bytes.data(), bytes.size()) == 0 && own != nullptr &&
+                             std::memcmp(own, bytes.data(), bytes.size()) == 0 && from_file.read(0, 4, head) &&
+                             std::memcmp(head, bytes.data(), 4) == 0,
+                         "read ahead: every view and read gives the file's bytes");
+        if (own != nullptr) {
+            from_file.unmap_private(own, bytes.size());
+        }
+        // Residency (--diagnostics file-reads, N-1083): bytes just read are in memory, so none of their pages is cold;
+        // a range outside the store, or no bytes, is 0 of 0; so is every range off Linux and Android.
+        const AssetStore::Residency whole = from_file.residency(0, bytes.size());
+        const AssetStore::Residency outside = from_file.residency(bytes.size(), 8);
+        const AssetStore::Residency none = from_file.residency(0, 0);
+#if defined(__linux__)
+        passed &= expect(whole.pages >= 1u && whole.cold == 0u, "a store's pages just read are not cold");
+#else
+        passed &= expect(whole.pages == 0u && whole.cold == 0u, "residency is 0 of 0 where it is not counted");
+#endif
+        passed &= expect(outside.pages == 0u && outside.cold == 0u && none.pages == 0u && none.cold == 0u,
+                         "residency outside the store or of no bytes is 0 of 0");
     }
     std::filesystem::remove(path);
+#if defined(__linux__)
+    // A read ahead larger than the kernel's window of one request (N-1083): the same store with 32 MB between its header
+    // and its index, its pages dropped from the file cache, then read ahead whole: every page comes in, not only the first
+    // window's (the tablet read 1 MB of each archive asked whole before the advice went in pieces; WSL's disk reads 8 MB).
+    {
+        constexpr std::size_t kFiller = std::size_t{32} << 20u;
+        std::vector<std::uint8_t> big = bytes;
+        big.insert(big.begin() + 64, kFiller, std::uint8_t{0x5A});
+        for (const std::size_t at : {std::size_t{16}, std::size_t{24}, std::size_t{32}}) {
+            std::uint64_t offset = 0;
+            std::memcpy(&offset, big.data() + at, sizeof(offset));
+            offset += kFiller;
+            std::memcpy(big.data() + at, &offset, sizeof(offset));
+        }
+        const auto big_path = galaxy::test_temp_path("nebula_asset_store_ahead.pak");
+        std::ofstream(big_path, std::ios::binary).write(reinterpret_cast<const char*>(big.data()), static_cast<std::streamsize>(big.size()));
+        const int file = ::open(big_path.c_str(), O_RDONLY | O_CLOEXEC);
+        passed &= expect(file >= 0, "the large store's file opens");
+        if (file >= 0) {
+            (void)fdatasync(file);
+            (void)posix_fadvise(file, 0, 0, POSIX_FADV_DONTNEED);
+            ::close(file);
+        }
+        {
+            AssetStore store;
+            passed &= expect(store.open(big_path), "the large store opens");
+            const AssetStore::Residency dropped = store.residency(64, kFiller);
+            if (dropped.cold * 2u < dropped.pages) {
+                // tmpfs and the like keep a file's pages whatever is asked: nothing to read ahead here.
+                std::cout << "asset_store: the read ahead past one window is not checked here: the file system kept the file's pages ("
+                          << dropped.cold << " of " << dropped.pages << " cold)\n";
+            } else {
+                store.read_ahead(64, kFiller);
+                // The reads are queued, not waited for: up to 5 s for the last page.
+                AssetStore::Residency ahead = store.residency(64, kFiller);
+                for (int wait = 0; wait < 500 && ahead.cold != 0u; ++wait) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    ahead = store.residency(64, kFiller);
+                }
+                if (ahead.cold != 0u) {
+                    std::cerr << "after the read ahead " << ahead.cold << " of " << ahead.pages << " pages are cold\n";
+                }
+                passed &= expect(ahead.pages == dropped.pages && ahead.cold == 0u,
+                                 "a 32 MB read ahead brings in every page, past the kernel's window of one request");
+            }
+        }
+        std::filesystem::remove(big_path);
+    }
+#endif
 
     // A language pack: a mod's EuGerman on a US disc is a language the setting offers, and a file the pack leaves out
     // comes from the disc's own English.

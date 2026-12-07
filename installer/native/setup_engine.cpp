@@ -8,6 +8,8 @@
 #include <shobjidl.h>
 #include <versionhelpers.h>
 
+#include <intrin.h>
+
 #include <algorithm>
 #include <mutex>
 
@@ -32,16 +34,6 @@ ZipReader* Archive() {
         return ZipReader::OpenMemory(data, SizeofResource(module, resource));
     }();
     return archive.get();
-}
-
-// A payload name as a path under `folder`: relative, no "." or ".." parts.
-wstring SafePath(const wstring& folder, const wstring& relative) {
-    wstring path = Slashes(relative);
-    if (path.empty() || IsRooted(path) || path.find(L':') != wstring::npos) Fail(ErrorKind::InvalidData, L"The Setup holds a bad file name: " + relative);
-    for (const wstring& part : Split(path, L'\\')) {
-        if (part.empty() || part == L"." || part == L"..") Fail(ErrorKind::InvalidData, L"The Setup holds a bad file name: " + relative);
-    }
-    return PathCombine(folder, path);
 }
 }  // namespace
 
@@ -70,7 +62,7 @@ size_t ExtractTree(const wstring& prefix, const wstring& folder, const CancelTok
     for (const auto& entry : Archive()->Entries()) {
         if (entry.directory || entry.name.compare(0, start.size(), start) != 0) continue;
         cancel.ThrowIfCanceled();
-        Archive()->ExtractTo(entry, SafePath(folder, Widen(entry.name.substr(start.size()))), false);
+        Archive()->ExtractTo(entry, SafeArchivePath(folder, Widen(entry.name.substr(start.size()))), false);
         files++;
     }
     return files;
@@ -137,6 +129,23 @@ long long FreeBytes(const wstring& path) {
     return static_cast<long long>(available.QuadPart);
 }
 
+bool CpuHasSse42() {
+    int registers[4] = {};
+    __cpuid(registers, 0);
+    if (registers[0] < 1) return false;
+    __cpuid(registers, 1);
+    return (registers[2] & (1 << 20)) != 0;
+}
+
+// Whether Windows' system folder (the 64-bit one) holds the file.
+bool SystemFileExists(const wchar_t* name) {
+    wchar_t folder[MAX_PATH] = {};
+    const UINT length = GetSystemDirectoryW(folder, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return false;
+    const DWORD attributes = GetFileAttributesW((wstring(folder) + L"\\" + name).c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
 wstring FileSystemName(const wstring& path) {
     wchar_t volume[MAX_PATH] = {}, name[MAX_PATH] = {};
     if (!GetVolumePathNameW(ExistingAncestor(path).c_str(), volume, MAX_PATH)) FailWin32(GetLastError(), path);
@@ -148,10 +157,16 @@ wstring FileSystemName(const wstring& path) {
 
 std::vector<wstring> InstallEngine::CheckRequirements(const wstring& installRoot) {
     std::vector<wstring> problems;
-    if (!IsWindows10OrGreater()) problems.push_back(Of(L"Nebula needs Windows 10 or 11."));
+    if (!IsWindows7SP1OrGreater()) problems.push_back(Of(L"Nebula needs Windows 7 SP1 or later."));
     // The lowest CPU level the package is built for, x86-64-v2 (SSE4.2): without it the game would stop at its first
-    // such instruction, not here.
-    if (!IsProcessorFeaturePresent(PF_SSE4_2_INSTRUCTIONS_AVAILABLE)) problems.push_back(Of(L"Nebula requires a CPU with SSE4.2."));
+    // such instruction, not here. Read from CPUID (leaf 1, ECX bit 20): IsProcessorFeaturePresent knows
+    // PF_SSE4_2_INSTRUCTIONS_AVAILABLE only from Windows 10 and answers FALSE for it on Windows 7 and 8.1.
+    if (!CpuHasSse42()) problems.push_back(Of(L"Nebula requires a CPU with SSE4.2."));
+    // The programs' C runtime: the Visual C++ runtime's own DLLs are installed beside them; the Universal C Runtime is
+    // Windows' own from Windows 10, and on Windows 7 and 8.1 an update (KB2999226) that Windows Update or any Visual
+    // C++ 2015 or later runtime installs. Without it the game would not start, with Windows' message naming a DLL.
+    if (!IsWindows10OrGreater() && !SystemFileExists(L"ucrtbase.dll"))
+        problems.push_back(Of(L"Nebula needs the Universal C Runtime update for Windows (KB2999226). Install it from Windows Update, then run Setup again."));
     try {
         // A drive whose files reach 4 GB and more (the game's data is one file near that size): FAT's stop short.
         wstring fs = FileSystemName(installRoot);
@@ -660,6 +675,8 @@ struct InstallEngine::Impl {
 
     // Switches to the new version and returns the one kept for rollback. Nothing old is deleted here.
     std::optional<wstring> Commit(const wstring& app, const std::optional<InstalledInfo>& current, const std::optional<wstring>& keptContent) {
+        // From the first move to the record (or the undoing), Setup's end waits: an install is never left half switched.
+        const CriticalPart critical(cancel);
         const wstring versionDir = layout.VersionDir(build::kVersion);
         const wstring newContent = keptContent.value_or(PathCombine(staging, L"content"));
         const bool swapContent = DirExists(newContent);

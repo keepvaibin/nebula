@@ -122,6 +122,51 @@ final class GameFiles {
         }
     }
 
+    static final String LUMA_FACTS = "smg_game.luma-placement.json";
+
+    /**
+     * The game's placement facts (its assets' luma folder: what a mod's stage patch means by an object's arguments by
+     * name), unpacked into the app's private storage once for each install or update of the app; the game names them to
+     * its cook (--luma-facts). Null when the app has none (no mod support) or they could not be unpacked (said in the
+     * log): a stage patch that gives arguments by name is then refused, and says so.
+     */
+    static File lumaFacts(Context context) {
+        final File folder = new File(context.getNoBackupFilesDir(), "luma");
+        final File facts = new File(folder, LUMA_FACTS);
+        final File stamp = new File(folder, ".unpacked");
+        try {
+            final String version = String.valueOf(
+                context.getPackageManager().getPackageInfo(context.getPackageName(), 0).lastUpdateTime);
+            final String[] names = context.getAssets().list("luma");
+            if (names == null || !java.util.Arrays.asList(names).contains(LUMA_FACTS)) {
+                return null;
+            }
+            if (facts.isFile() && stamp.isFile()
+                    && version.equals(new String(Files.readAllBytes(stamp.toPath()), StandardCharsets.UTF_8))) {
+                return facts;
+            }
+            if (!folder.isDirectory() && !folder.mkdirs()) {
+                throw new IOException("could not make " + folder.getPath());
+            }
+            final File part = new File(folder, LUMA_FACTS + ".part");
+            final byte[] buffer = new byte[1 << 16];
+            try (InputStream in = context.getAssets().open("luma/" + LUMA_FACTS);
+                 OutputStream out = new FileOutputStream(part)) {
+                for (int n; (n = in.read(buffer)) > 0; ) {
+                    out.write(buffer, 0, n);
+                }
+            }
+            if (!part.renameTo(facts)) {
+                throw new IOException("could not name " + LUMA_FACTS);
+            }
+            Files.write(stamp.toPath(), version.getBytes(StandardCharsets.UTF_8));
+            return facts;
+        } catch (IOException | PackageManager.NameNotFoundException e) {
+            Log.e("GameFiles", "the game's placement facts were not unpacked: " + e);
+            return null;
+        }
+    }
+
     // Each settings file has one writer process (P-093): a process keeps its own copy of a file it has read and writes
     // that copy whole, so a second writer's change would be undone. The launcher and the game run in two processes.
 

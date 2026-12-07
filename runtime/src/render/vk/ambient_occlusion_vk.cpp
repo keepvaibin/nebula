@@ -419,8 +419,12 @@ bool AmbientOcclusionVk::prepare(VkCommandBuffer commands, const Texture& depth,
     const VkDeviceSize alignment = Context::get().properties().limits.minStorageBufferOffsetAlignment;
     const std::size_t object_bytes = object_values_.size() * sizeof(float);
     const std::size_t tile_bytes = object_tiles_.size() * sizeof(std::uint32_t);
-    const UploadRing::Allocation objects_at = ring.allocate(object_bytes, static_cast<std::size_t>(alignment));
-    const UploadRing::Allocation tiles_at = ring.allocate(tile_bytes, static_cast<std::size_t>(alignment));
+    // Upload memory refused (the ring full and no chunk to be had): no occlusion this frame, not a crash.
+    const UploadRing::Allocation objects_at = ring.try_allocate(object_bytes, static_cast<std::size_t>(alignment));
+    const UploadRing::Allocation tiles_at = ring.try_allocate(tile_bytes, static_cast<std::size_t>(alignment));
+    if (objects_at.cpu == nullptr || tiles_at.cpu == nullptr) {
+        return false;
+    }
     std::memcpy(objects_at.cpu, object_values_.data(), object_bytes);
     std::memcpy(tiles_at.cpu, object_tiles_.data(), tile_bytes);
     // Each in the buffer it lies in (a chunk when the ring's segment and spill were full).

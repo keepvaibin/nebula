@@ -92,6 +92,15 @@ public:
     void set(const ResTIMG* pInfo);
     // A model's texture: no file record (info() is null).
     void set(const ModelTexture& rTexture);
+    // Another picture's image and sampling (a frame copy put in a file texture's place): what it draws from now on.
+    void set(const GameTexture& rOther) {
+        mInfo = rOther.mInfo;
+        mImage = rOther.mImage;
+        mSite = rOther.mSite;
+        mShareAcross = rOther.mShareAcross;
+        mShareDown = rOther.mShareDown;
+        decide();
+    }
     void set(const CookedResTIMG* pSource) {
         mSourceInfo = ResTIMG::fromCooked(*pSource);
         set(&mSourceInfo);
@@ -123,8 +132,9 @@ public:
     // The renderer's texture and the sampler decided when it was set (P-155, R4.0): what a draw's table names. The id is
     // found by the image once and kept while RenderTexture's generation stays.
     const NebulaFrameTexture& frameTexture() const;
-    // The frame as drawn so far into an image the game writes.
-    void copyFrame();
+    // The frame as drawn so far into an image the game writes; `listOnly`: read by this frame's draws and the next
+    // frame's before its own copy, never later (Frame::copyFrame).
+    void copyFrame(bool listOnly = false);
 
     const SiteTexture& site() const {
         return mSite;

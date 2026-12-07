@@ -75,8 +75,10 @@ native_test(native_render_texture_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/rende
 native_test(native_once_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/once_tests.cpp")
 # A material's sources (R3.2c, FRAME-MODEL 2.11): each setter marks a change, reads and the same value mark nothing, a
 # coordinate matrix's calc reports whether it made the matrix again.
+# On the game's arenas: a material's slots and matrices lie in its own arena (P-343).
 native_test(native_material_sources_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/material_sources_tests.cpp"
-    "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+    "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp" "${game_src}/System/NebulaArena.cpp")
 # The plain module's sensor pairs: the sweep keeps every pair and its order (P-039), and is timed against the walk.
 native_test(native_sensor_hit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sensor_hit_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
@@ -115,8 +117,8 @@ target_compile_definitions(native_collision_index_tests PRIVATE NEBULA_PLAIN_MOD
 # the sanitizers: on Windows the sanitizer runtime's own operators give way (N-1062); on Linux the address sanitizer's
 # are weak and give way by themselves, the thread sanitizer's are not (its C++ runtime, tsan_new_delete.cpp), so the
 # program is linked without that runtime and the arena's operators are the program's, as in the module (P-012).
-foreach(arena_test native_arena_tests native_sensor_hit_tests native_binder_tests native_binder_plain_tests
-        native_gravity_bound_tests native_collision_index_tests)
+foreach(arena_test native_arena_tests native_material_sources_tests native_sensor_hit_tests native_binder_tests
+        native_binder_plain_tests native_gravity_bound_tests native_collision_index_tests)
     if(NEBULA_SANITIZE AND WIN32)
         target_link_options(${arena_test} PRIVATE LINKER:/force:multiple)
     elseif(NEBULA_SANITIZE MATCHES "thread")
@@ -125,6 +127,10 @@ foreach(arena_test native_arena_tests native_sensor_hit_tests native_binder_test
 endforeach()
 # The frame-list writer, against the list the renderer reads.
 native_test(native_frame_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_list_tests.cpp" "${game_src}/Render/FrameList.cpp")
+# G3.6 part 2c: the category runs recorded by their own writers and joined hold what one writer's list does; deferred
+# runs recorded on threads (the plain module's workers) hold what the same runs one after another do.
+native_test(native_frame_chunks_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_chunks_tests.cpp" "${game_src}/Render/FrameList.cpp")
+target_compile_definitions(native_frame_chunks_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The cutscene skip's bound, in steps of play (header only).
 native_test(native_cutscene_skip_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/cutscene_skip_bound_tests.cpp")
 # The load's slices by a fixed count of work (P-260, header only).
@@ -132,6 +138,8 @@ native_test(native_load_slice_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/load_slic
 # The scene query's ray: the direction through a screen point and the sphere it meets first (P-294, header only).
 native_test(native_scene_point_ray_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/scene_point_ray_tests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+# The frame counter's text and its place in the safe area (SHOW FPS, header only).
+native_test(native_frame_counter_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_counter_tests.cpp")
 # A note's sends as typed records against the mix words they were (P-221), and the filter values as floats (P-222).
 native_test(native_sound_send_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_send_tests.cpp" "${game_src}/Sound/IIRCutoff.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
@@ -152,6 +160,11 @@ native_test(native_screen_counts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/screen
 # MR::sort (G3.7): the same input sorts to the same order whatever sorts ran before (no pivot shuffle shared by every
 # sort); header only.
 native_test(native_sort_util_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sort_util_tests.cpp")
+# What a cache of the list being written is keyed by, and when a material instance gets its id (G3.6 part 2b-ii): the list's
+# id (a second writer's list in the same frame has its own), instance ids given when the material is made, not drawn.
+native_test(native_list_key_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/list_key_tests.cpp" "${game_src}/Render/FrameList.cpp"
+    "${game_src}/Render/Material.cpp" "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp"
+    "${game_src}/Render/TypedDraw.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 # A category's run (P-265): by index, its adds and removes made at its end in the order made.
 native_test(native_category_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/category_list_tests.cpp"
     "${game_src}/NameObj/NameObjCategoryList.cpp")
@@ -223,3 +236,22 @@ native_test(native_main_camera_cut_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/main
 native_test(native_luma_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_table_tests.cpp")
 # A mod's text read as code points by the draw and ui services (Game/System/LumaTextPoints.hpp, header only; P-374).
 native_test(native_luma_text_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_text_points_tests.cpp")
+
+# The actors that draw for themselves (P-194): each file defining draw() const classed, each class's row fixed
+# (tools/verify/self_draw_inventory.py), and the check's own planted faults refused.
+add_test(NAME native_self_draw_inventory_check
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/self_draw_inventory.py"
+            "${CMAKE_CURRENT_LIST_DIR}/../..")
+add_test(NAME native_self_draw_inventory_self_test
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/self_draw_inventory.py" --self-test)
+
+# Windows 7 SP1 x64: the game modules import nothing Windows 7 lacks (tools/check_win7_imports.py).
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(native_win7_modules "$<TARGET_FILE:smg_game>")
+    if(TARGET smg_game_plain)
+        list(APPEND native_win7_modules "$<TARGET_FILE:smg_game_plain>")
+    endif()
+    add_test(NAME native_win7_imports_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/check_win7_imports.py"
+                ${native_win7_modules})
+endif()

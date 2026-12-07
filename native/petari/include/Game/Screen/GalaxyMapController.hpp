@@ -101,5 +101,6 @@ namespace MR {
     void startGalaxyMapLayoutForTicoComet();
     void startAstroMapLayoutForChallengeGalaxyDiscover();
     bool isActiveGalaxyMapLayout();
-    const ResTIMG* getGalaxyMapResTIMG();
+    // The map's capture as its target (P-155): what a model's swapped texture names.
+    const GameTexture& getGalaxyMapTexture();
 };  // namespace MR

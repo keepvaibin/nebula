@@ -40,6 +40,17 @@ enum SpeakerKinds : std::uint8_t {
 };
 [[nodiscard]] std::uint8_t speaker_kinds(std::span<const Speaker> speakers) noexcept;
 
+// The channels of a Windows channel mask (WAVEFORMATEXTENSIBLE dwChannelMask) in the order the device takes them: the
+// mask's bit order, SPEAKER_FRONT_LEFT (bit 0) first, each named from its bit (point 8). The 18 named positions count;
+// the reserved bits and SPEAKER_ALL name no channel. Front wide, back centre and the heights are Other (silent). Writes
+// at most out.size() and returns the count written.
+[[nodiscard]] std::size_t speakers_of_channel_mask(std::uint32_t mask, std::span<Speaker> out) noexcept;
+// The 18 positions a channel mask names (SPEAKER_FRONT_LEFT to SPEAKER_TOP_BACK_RIGHT).
+constexpr std::uint32_t kNamedChannelMask = 0x3FFFFu;
+// SDL's channel order for `channels` channels (SDL_audio.h), clamped to the 2 to 8 an SDL stream is opened with: 2 FL FR;
+// 3 FL FR LFE; 4 FL FR BL BR; 5 FL FR LFE BL BR; 6 FL FR FC LFE BL BR; 7 FL FR FC LFE BC SL SR; 8 FL FR FC LFE BL BR SL SR.
+[[nodiscard]] std::span<const Speaker> sdl_channel_order(int channels) noexcept;
+
 // What the mixer makes and the speakers it plays on: one of the two-channel forms on the front pair, or the sound placed
 // on the centre and rear speakers named (the front pair always).
 enum class TwoChannel : std::uint8_t { Placed, Mono, Stereo, Encoded };

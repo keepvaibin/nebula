@@ -3,7 +3,9 @@ compile_programs.py record: records the program set at the store version (store_
 
 The generated programs are runtime/src/render/programs/ (build_programs.py); table.tsv maps every text's hash to the program
 that compiled the same. The written shaders are `WRITTEN` in NebulaShaderId order, from 1. Compiled stages are kept by
-content in OUT's folder, so a rebuild compiles what changed. Format: core/program_table.cpp."""
+content in OUT's folder, so a rebuild compiles what changed; NEBULA_PROGRAM_STAGES names another folder for them (one
+folder of stages per backend in it), which GitHub's jobs keep between runs with the compiler cache (N-1045). Format:
+core/program_table.cpp."""
 import hashlib
 import os
 import re
@@ -26,7 +28,7 @@ tex_modulate water_plant ocean_ring_pipe_inside ocean_sphere ocean_sphere_env oc
 ocean_ring_pipe_outside color_tex_alpha vertex_color dd_texture dd_texture_color tex_vertex_alpha tex_alpha_lerp trample_star
 tex_const_alpha font_text j2d_picture fur particle ocean_bowl_bloom mii_face mii_texture image_effect gaussian_blur dof_final
 normal_map movie water_camera frame_ripple - - glyph_instances flare_sight flare_blend
-shape_instances warp_tube shadow_oval particle_shapes field_mask""".split()
+shape_instances warp_tube shadow_oval particle_shapes field_mask fade_pattern""".split()
 # `-`: a retired id (NEBULA_SHADER_RETIRED_*), no program.
 # Vertex stages of another's pixel stage, never widened: particle_shapes (particle.hlsl's pixel stage), glyph_instances
 # (font_text.hlsl's), shape_instances (the TDDraw site's own: vertex_color.hlsl, dd_texture.hlsl and the like).
@@ -187,13 +189,19 @@ def main():
     backend, out = sys.argv[1], sys.argv[2]
     args = sys.argv[3:]
     spirv_tool = args[0] if args else None
-    cache = out + ".stages"
+    stages = os.environ.get("NEBULA_PROGRAM_STAGES", "")
+    cache = os.path.join(stages, backend) if stages else out + ".stages"
     os.makedirs(cache, exist_ok=True)
     headers = "".join(read(os.path.join(MATERIALS, n)) for n in sorted(os.listdir(MATERIALS)) if n.endswith(".hlsli"))
     # A stage's key: the compiler, every .hlsli of the materials folder, the source with the .hlsl it includes, the stage,
-    # entry and defines; the compiler's options are fixed here (compile_job) or in its sources (spirv_tool_id).
-    tool_id = backend + (DXC if backend == "dxil" else FXC if backend == "dxbc" else
-                         hashlib.sha256(spirv_tool_id().encode()).hexdigest())
+    # entry and defines; the compiler's options are fixed here (compile_job) or in its sources (spirv_tool_id). DXC by its
+    # path and its own version line (a stage folder kept between builds, NEBULA_PROGRAM_STAGES, outlives a compiler); fxc
+    # by its path, which names the Windows SDK's version.
+    if backend == "dxil":
+        version = subprocess.run([DXC, "--version"], capture_output=True, text=True)
+        tool_id = backend + DXC + version.stdout.strip()
+    else:
+        tool_id = backend + (FXC if backend == "dxbc" else hashlib.sha256(spirv_tool_id().encode()).hexdigest())
 
     # (stage, id) -> {variant index: job}
     jobs = {}

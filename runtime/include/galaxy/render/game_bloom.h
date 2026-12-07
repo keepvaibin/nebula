@@ -98,22 +98,11 @@ public:
     [[nodiscard]] bool kept_by_trade(const Inputs& in) const;
     [[nodiscard]] Microsoft::WRL::ComPtr<ID3D12Resource> take_kept_back(ID3D12GraphicsCommandList* list);
     void set_aside(Microsoft::WRL::ComPtr<ID3D12Resource> image, const Inputs& in);
-    // The simple bloom's source without a copy: the scene target continues on the image this returns (null: it makes one),
-    // and give_source takes the scene's picture as the source; apply() copies nothing then, and with nothing else to draw
-    // draws the frame back from it. Only where the composite covers the whole target, which it then writes from the
-    // source; can_take_source first (the composite is there to draw).
-    [[nodiscard]] bool can_take_source(const Inputs& in);
-    [[nodiscard]] Microsoft::WRL::ComPtr<ID3D12Resource> take_source_image(ID3D12GraphicsCommandList* list, const Inputs& in,
-                                                                           std::uint64_t frame_index,
-                                                                           unsigned frames_in_flight);
-    void give_source(Microsoft::WRL::ComPtr<ID3D12Resource> picture, const Inputs& in);
-    // The game's own chain (the NATIVE setting) where it draws its kept copy back: the kept scene over the frame, as
-    // the scene target held it (RGB; the game's alpha stays). Leaves this pass's root signature, pipeline and render target
-    // bound.
-    bool restore(ID3D12GraphicsCommandList* list, DescriptorRing& ring, const Inputs& in, std::uint64_t frame_index,
-                 unsigned frames_in_flight);
-    // BloomEffect::postDraw (the kept scene and the glowing models now in the scene target), BloomEffectSimple::draw (the
-    // scene): the bloom over the frame. Leaves this pass's root signature, pipeline and render target bound.
+    // R8.6: normal bloom when kept_by_trade swaps the kept scene back before apply() and hands in the glow target
+    // (`give_glow`); simple bloom reads the scene target in place (`in.scene_target`) and draws CompositeAddPS additively.
+    void give_glow(Microsoft::WRL::ComPtr<ID3D12Resource> glow, const Inputs& in);
+    // BloomEffect::postDraw (the glowing models in `glow_` or MSAA kept scene), BloomEffectSimple::draw (the scene):
+    // adds the bloom over the frame. Leaves this pass's root signature, pipeline and render target bound.
     bool apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, const Inputs& in, const Params& params,
                std::uint64_t frame_index, unsigned frames_in_flight);
     // Once a frame: frees what the passes released, and hands back the images no pass has asked for in kIdleSteps game steps (idle_clock.h) (the
@@ -145,22 +134,24 @@ private:
     void draw_composite(ID3D12GraphicsCommandList* list, DescriptorRing& ring, const Inputs& in,
                         ID3D12PipelineState* pipeline, const Target& scene, const Target& first, const Target& second,
                         Constants c);
-    [[nodiscard]] ID3D12PipelineState* composite_pipeline(unsigned samples, bool hdr);
+    [[nodiscard]] ID3D12PipelineState* composite_pipeline(unsigned samples, bool hdr, bool additive);
 
     ID3D12Device* device_ = nullptr;
     bool ready_ = false;
-    bool kept_ = false;   // keep() ran since the last normal apply
-    bool source_given_ = false;  // give_source ran since the last apply
+    bool kept_ = false;        // keep() ran since the last normal apply
+    bool glow_given_ = false;  // give_glow() ran since the last normal apply (single-sample kept in place)
     std::uint64_t frame_ = 0;  // the frame of the last pass call, what keep_picture() stamps the kept image with
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_signature_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> down_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> box_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> blur_;
-    // 1, 2, 4, 8 samples; then HDR.
+    // 1, 2, 4, 8 samples; then HDR (overwrite for MSAA keep, additive for R8.6 in-place).
     std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 8> composite_{};
-    unsigned composite_failed_ = 0u;  // composite_ entries the device would not make (not tried again)
-    Target keep_;         // the scene (the scene target's format and size)
-    Target source_;       // the simple bloom's scene, its source (as keep_)
+    std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 8> composite_add_{};
+    unsigned composite_failed_ = 0u;      // composite_ entries the device would not make (not tried again)
+    unsigned composite_add_failed_ = 0u;  // composite_add_ entries that failed
+    Target keep_;         // the kept scene (MSAA fallback) or reusable glow image (single-sample trade)
+    Target glow_;         // the glow models drawn over black (handed back after keep_ traded back)
     Target work_;         // level 1's resolution: the frame in boxes
     Target box_tmp_;      // the footprint's horizontal box
     Target mask_;         // the selection

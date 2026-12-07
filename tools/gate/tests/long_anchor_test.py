@@ -190,7 +190,7 @@ class Nightly(unittest.TestCase):
 
             def join(self):
                 pass
-        names = ("pc_tour_pieces", "validate_pieces", "sanitizer_pieces", "coverage_pieces", "locked_part", "anchor_nightly")
+        names = ("pc_tour_pieces", "validate_pieces", "sanitizer_pieces", "coverage_pieces", "locked_part", "anchor_nightly", "fuzz_part")
         patches = [mock.patch.object(gate, n, lambda *a, n=n: order.append(n)) for n in names]
         patches.append(mock.patch.object(gate, "TabletTrack", Track))
         for p in patches:

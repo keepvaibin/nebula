@@ -1,6 +1,7 @@
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/System/GameAssets.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/Util/SharedSpin.hpp"
 #include <nebula_cooked_texture.h>
 #include <string.h>
 
@@ -178,11 +179,22 @@ namespace {
     }
 }  // namespace
 
+namespace {
+    // The table while the frame list's category runs are recorded on the workers (G3.6 part 2c-3): a draw may name an
+    // image first.
+    SharedSpin sTableSpin;
+}  // namespace
+
 namespace RenderTexture {
+    void shareBetweenThreads(bool shared) {
+        sTableSpin.share(shared);
+    }
+
     u32 idOf(const void* pImage) {
         if (pImage == nullptr) {
             return 0;
         }
+        const SharedSpin::Held held(sTableSpin);
         Entry* pEntry = find(pImage, true);
         if (pEntry->mId != 0 && !pEntry->mStale) {
             return pEntry->mId;
@@ -217,6 +229,7 @@ namespace RenderTexture {
         if (pImage == nullptr || width == 0 || height == 0) {
             return 0;
         }
+        const SharedSpin::Held held(sTableSpin);
         Entry* pEntry = find(pImage, true);
         sGeneration++;
         NebulaTextureImage image;

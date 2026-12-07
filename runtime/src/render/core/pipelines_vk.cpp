@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/pipelines.h"
 
+#include "render/core/fade_stencil.h"
 #include "render/core/pipeline_cache_file.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/program_table.h"
@@ -485,26 +486,29 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         depth.depthCompareOp = kDepth[(state >> 11u) & 7u];
         depth.depthWriteEnable = (state & (1u << 14u)) != 0u ? VK_TRUE : VK_FALSE;
     }
-    if (const std::uint32_t test = (state >> 20u) & 3u; test != 0u) {
-        static constexpr VkCompareOp kStencilTest[4] = {VK_COMPARE_OP_ALWAYS, VK_COMPARE_OP_ALWAYS, VK_COMPARE_OP_EQUAL,
-                                                        VK_COMPARE_OP_NOT_EQUAL};
-        static constexpr VkStencilOp kStencilOp[4] = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_INCREMENT_AND_CLAMP,
-                                                      VK_STENCIL_OP_DECREMENT_AND_CLAMP, VK_STENCIL_OP_ZERO};
+    // The game's stencil in its four bits, a fading draw's test or the fade pattern's write (core/fade_stencil.h); the
+    // reference of the last two is the draw's (dynamic).
+    const core::StencilState stencil = core::stencil_state(state);
+    if (stencil.enabled) {
+        static constexpr VkCompareOp kCompare[5] = {VK_COMPARE_OP_ALWAYS, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_NOT_EQUAL,
+                                                    VK_COMPARE_OP_GREATER, VK_COMPARE_OP_LESS_OR_EQUAL};
+        static constexpr VkStencilOp kOp[7] = {VK_STENCIL_OP_KEEP,    VK_STENCIL_OP_INCREMENT_AND_CLAMP,
+                                               VK_STENCIL_OP_DECREMENT_AND_CLAMP, VK_STENCIL_OP_ZERO,
+                                               VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_INCREMENT_AND_WRAP,
+                                               VK_STENCIL_OP_DECREMENT_AND_WRAP};
         depth.stencilTestEnable = VK_TRUE;
-        VkStencilOpState face{};
-        face.failOp = VK_STENCIL_OP_KEEP;
-        face.depthFailOp = VK_STENCIL_OP_KEEP;
-        face.passOp = kStencilOp[(state >> 22u) & 3u];
-        face.compareOp = kStencilTest[test];
-        face.compareMask = 0xFFu;
-        face.writeMask = 0xFFu;
-        depth.front = face;
-        depth.back = face;
-        if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
-            // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
-            depth.front.passOp = VK_STENCIL_OP_DECREMENT_AND_WRAP;
-            depth.back.passOp = VK_STENCIL_OP_INCREMENT_AND_WRAP;
-        }
+        const auto face = [&stencil](const core::StencilFace& side) {
+            VkStencilOpState s{};
+            s.failOp = VK_STENCIL_OP_KEEP;
+            s.depthFailOp = VK_STENCIL_OP_KEEP;
+            s.passOp = kOp[static_cast<unsigned>(side.pass)];
+            s.compareOp = kCompare[static_cast<unsigned>(side.compare)];
+            s.compareMask = stencil.compare_mask;
+            s.writeMask = stencil.write_mask;
+            return s;
+        };
+        depth.front = face(stencil.front);
+        depth.back = face(stencil.back);
     }
 
     const bool target = (variant & kSceneVariantTarget) != 0u;
@@ -565,9 +569,10 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
     blend.attachmentCount = bound == 3u ? 4u : bound != 0u ? 2u : 1u;
     blend.pAttachments = targets;
 
-    const VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    const VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                             VK_DYNAMIC_STATE_STENCIL_REFERENCE};
     VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = 2u;
+    dynamic.dynamicStateCount = stencil.draw_reference ? 3u : 2u;
     dynamic.pDynamicStates = dynamic_states;
 
     VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -629,9 +634,17 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         fragment_key.add(u(depth.depthTestEnable) | u(depth.depthWriteEnable) << 1u | u(depth.depthCompareOp) << 4u |
                          u(depth.stencilTestEnable) << 8u | u(depth.front.compareOp) << 12u | u(depth.front.passOp) << 16u |
                          u(multisample.rasterizationSamples) << 24u | u(depth.back.passOp) << 32u);
+        // The rest of the depth and stencil state the part is made with: two pipelines whose stencil differs only in a fail
+        // operation, a mask or the reference must never share a fragment part.
+        fragment_key.add(u(depth.front.failOp) | u(depth.front.depthFailOp) << 4u | u(depth.back.failOp) << 8u |
+                         u(depth.back.depthFailOp) << 12u | u(depth.back.compareOp) << 16u | u(depth.depthBoundsTestEnable) << 20u |
+                         u(multisample.sampleShadingEnable) << 21u | u(multisample.alphaToCoverageEnable) << 22u);
+        fragment_key.add(u(depth.front.compareMask) | u(depth.front.writeMask) << 32u);
+        fragment_key.add(u(depth.front.reference) | u(depth.back.compareMask) << 32u);
+        fragment_key.add(u(depth.back.writeMask) | u(depth.back.reference) << 32u);
         PartKey output_key;
         output_key.handle(info.renderPass);
-        output_key.add(u(blend.attachmentCount) | u(multisample.rasterizationSamples) << 8u);
+        output_key.add(u(blend.attachmentCount) | u(multisample.rasterizationSamples) << 8u | u(multisample.alphaToCoverageEnable) << 16u);
         for (std::uint32_t i = 0; i < blend.attachmentCount; ++i) {
             const VkPipelineColorBlendAttachmentState& a = targets[i];
             output_key.add(u(a.blendEnable) | u(a.srcColorBlendFactor) << 4u | u(a.dstColorBlendFactor) << 9u | u(a.colorBlendOp) << 14u |
@@ -711,10 +724,14 @@ void Pipelines::destroy_all() noexcept {
     // A simulated loss leaves the queue alive; complete its references before destroying pipelines.
     // On a real loss this returns VK_ERROR_DEVICE_LOST and teardown can continue.
     if (device != VK_NULL_HANDLE) (void)vkDeviceWaitIdle(device);
-    for (const VkPipeline pipeline : owned_) {
-        vkDestroyPipeline(device, pipeline, nullptr);
+    {
+        // The workers are joined before this (Pipelines::shutdown); the lock keeps the list's rule the same everywhere.
+        std::lock_guard guard(lock_);
+        for (const VkPipeline pipeline : owned_) {
+            vkDestroyPipeline(device, pipeline, nullptr);
+        }
+        owned_.clear();
     }
-    owned_.clear();
     {
         std::lock_guard parts(gParts.lock);
         for (auto* map : {&gParts.input, &gParts.pre_raster, &gParts.fragment, &gParts.output}) {

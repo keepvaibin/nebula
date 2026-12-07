@@ -70,15 +70,43 @@ public:
         return sRoot;
     }
 
-    // Where plain `new` allocates. Only the game thread allocates (the sound engine's thread takes nothing).
+    // Where plain `new` allocates. Only the game thread allocates (the sound engine's thread takes nothing), except
+    // while shareBetweenThreads(true) holds: the frame list's category runs on the workers (G3.6 part 2c-3), while the
+    // game thread waits in their pass, each allocation and free taking a lock. Game thread.
     static NebulaArena* current() {
         return sCurrent;
     }
+    static void shareBetweenThreads(bool shared);
+
+    // The name logUse gives it (a string that lasts: a literal).
+    void setName(const char* pName) {
+        mName = pName;
+    }
+
+    // An arena's use: the bytes handed out (the most it ever held at once, as nothing goes back before it is destroyed), the
+    // bytes of the blocks in use, and what is in memory. Handed out less in use is what waits in its free lists for blocks
+    // of the same sizes (P-343: an arena whose memory grows over a long play holds either blocks still in use or freed
+    // blocks of sizes the later ones do not ask for).
+    struct Use {
+        const char* mName;  // null when unnamed
+        u64 mHanded;
+        u64 mInUse;
+        u64 mInMemory;
+        // By size class (cClasses of them, getClassSize's bytes each): the blocks in use, and the blocks ever cut from new
+        // memory (the rest of those wait in the class's free list). Valid while the arena lives.
+        const u32* mLiveBlocks;
+        const u32* mMadeBlocks;
+    };
+
+    enum { cClasses = 160 };
+
+    // Each arena's use, in the order of their addresses, up to `max` of them; returns how many arenas there are. Game thread.
+    static s32 getUses(Use* pUses, s32 max);
+    // The bytes of a block of size class `index`.
+    static u32 getClassSize(s32 index);
 
 private:
     friend class ArenaOwned;
-
-    enum { cClasses = 160 };
 
     NebulaArena();
     ~NebulaArena();
@@ -95,6 +123,10 @@ private:
     u8* mEnd;
     u8* mNext;       // the first byte never handed out
     u8* mCommitted;  // the first byte not in memory
+    u64 mLive;       // the bytes of the blocks handed out and not freed (whole class sizes)
+    const char* mName;
+    u32 mLiveBlocks[cClasses];
+    u32 mMadeBlocks[cClasses];
     void* mFree[cClasses];
     NebulaArena* mParent;
     NebulaArena* mFirstChild;

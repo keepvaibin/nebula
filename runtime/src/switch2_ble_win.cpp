@@ -1,5 +1,6 @@
 // The Bluetooth LE side of switch2_ble.h, through Windows' GATT API.
 #include "galaxy/switch2_ble.h"
+#include "galaxy/windows_later.h"
 
 #include "galaxy/windows_api.h"
 
@@ -338,9 +339,20 @@ void run() {
     s.connected.clear();
 }
 
+// The Windows Runtime the C++/WinRT calls need (both libraries are delay-loaded, CMakeLists.txt
+// nebula_host_delay_loads): RoGetActivationFactory is Windows 8's, RoOriginateLanguageException (every hresult_error)
+// Windows 8.1's. Windows 7 has neither, and no Bluetooth LE controllers then.
+bool windows_runtime_present() {
+    static const bool present =
+        ::galaxy::win::system_function<FARPROC>(L"combase.dll", "RoGetActivationFactory") != nullptr &&
+        ::galaxy::win::system_function<FARPROC>(L"combase.dll", "RoOriginateLanguageException") != nullptr;
+    return present;
+}
+
 }  // namespace
 
 void start(void* changed) {
+    if (!windows_runtime_present()) return;
     State& s = state();
     const std::lock_guard lock(s.lock);
     if (s.thread.joinable()) return;
@@ -348,7 +360,7 @@ void start(void* changed) {
     s.stopping = false;
     gStopping.store(false, std::memory_order_release);
     s.thread = std::thread([] {
-        SetThreadDescription(GetCurrentThread(), L"nebula-controller-ble");
+        ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-ble");
         run();
     });
 }

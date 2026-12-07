@@ -2,6 +2,7 @@
 // The mod log's host half (runtime/include/galaxy/mod_log.h).
 
 #include "galaxy/mod_log.h"
+#include "galaxy/path_text.h"
 
 #include "galaxy/host_extension.h"
 #include "galaxy/mod_consent.h"
@@ -471,7 +472,7 @@ std::string files_stamp(const std::filesystem::path& folder) {
         if (!it->is_regular_file(e)) continue;
         const auto size = it->file_size(e);
         const auto time = it->last_write_time(e).time_since_epoch().count();
-        rows.push_back(std::filesystem::relative(it->path(), folder, e).generic_string() + "\t" + std::to_string(size) +
+        rows.push_back(galaxy::generic_path_text(std::filesystem::relative(it->path(), folder, e)) + "\t" + std::to_string(size) +
                        "\t" + std::to_string(static_cast<long long>(time)));
     }
     if (error) return {};
@@ -496,7 +497,7 @@ std::string content_hash(const std::filesystem::path& folder) {
     std::vector<char> chunk(64 * 1024);
     for (const std::filesystem::path& file : files) {
         std::error_code e;
-        h = fnv(fnv(h, std::filesystem::relative(file, folder, e).generic_string()), "\n");
+        h = fnv(fnv(h, galaxy::generic_path_text(std::filesystem::relative(file, folder, e))), "\n");
         std::ifstream in(file, std::ios::binary);
         if (!in) return {};
         while (in) {
@@ -547,7 +548,8 @@ std::vector<std::string> split_tabs(const std::string& line) {
 bool write_file(const std::filesystem::path& path, std::string_view bytes) {
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
-    const std::filesystem::path temp = path.string() + ".new";
+    std::filesystem::path temp = path;
+    temp += ".new";
     {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         if (!out) return false;

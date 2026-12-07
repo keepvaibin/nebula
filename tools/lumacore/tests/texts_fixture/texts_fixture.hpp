@@ -3,7 +3,10 @@
 #pragma once
 #include <cstdarg>
 #include <cstdio>
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include "nebula_format.h"
 
 extern const char* sTxKept;
 
@@ -66,6 +69,33 @@ int txPure(TxBase* pBase, const char* pText);
 int txSum(int n, ...);
 int txGivesToDots(const char* pText);
 int txLog(const char* pFormat, ...);
+void txKeepDots(int n, ...);
+void txGivesToKeepDots(const char* pText);
+int txVRead(const char* pFormat, va_list args);
+int txFormatted(const char* pFormat, ...);
+int txUsesFormatted(const char* pText);
+void txVKeep(va_list args);
+void txKeepFormatted(int n, ...);
+void txGivesToKeepFormatted(const char* pText);
+int txCopyList(int n, ...);
+int txGivesToCopyList(const char* pText);
+void txListAddress(int n, ...);
+int txNebulaFormat(const char* pText);
+int txNebulaFormatList(const char* pFormat, va_list args);
+
+// A class template's members (as MR::NameIndexOf's): no row; the proof follows each instance's body, where the template
+// argument's function is known.
+struct TxKeyRead {
+    static int hash(const char* pText) { return *pText; }
+};
+template < class Key >
+struct TxIndex {
+    const char* kept = nullptr;
+    int find(const char* pText) const { return Key::hash(pText); }
+    void keep(const char* pText) { kept = pText; }
+};
+int txIndexFind(const char* pText);
+void txIndexKeep(const char* pText);
 void txLateCopy(const char* pText);
 void txBranch(const char* pText, bool b);
 int txList(const char* pText);
@@ -98,3 +128,16 @@ public:
 };
 
 int txShow(TxShown* pShown, const char* pText);
+
+// N-1093: host tables named as the game's are (nebula_game_api.h, luma_service_provider.h): a function pointer the proof
+// knows reads its text (asset_find, copy_text), and one it does not (asset_keep).
+struct NebulaHostServices {
+    void* user;
+    int (*asset_find)(void* user, const char* path, void* entry);
+    int (*asset_keep)(void* user, const char* path);
+};
+struct LumaServiceKernel {
+    int (*copy_text)(const void* mod, const char* text, char* out, unsigned long long cap, unsigned long long* length);
+    void (*report)(const void* mod, const char* where, unsigned code, const char* const* args, unsigned arg_count);
+    void (*unknown_mod)(const char* where);
+};

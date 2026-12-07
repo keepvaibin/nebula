@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "hud-shown",
-  "about": "With Hide the HUD off, the galaxy shows its counters and life meter as the game does",
+  "about": "With Hide the HUD off, the galaxy shows its counters and life meter as the game does (the box is inside the meter's cyan ring, left of the number)",
   "proves": ["kernel.hook.before"],
   "mods": [{ "path": "../..", "options": { "hide": false } }],
   "stage": { "name": "EggStarGalaxy", "scenario": 1 },
@@ -12,6 +12,6 @@
   ],
   "expect": [
     { "fact": "hud_active", "is": true },
-    { "picture": "shown", "box": [1050, 100, 60, 60], "mean_rgb": [65, 173, 209], "within": 40 }
+    { "picture": "shown", "box": [1086, 125, 14, 30], "mean_rgb": [5, 250, 250], "within": 40 }
   ]
 }

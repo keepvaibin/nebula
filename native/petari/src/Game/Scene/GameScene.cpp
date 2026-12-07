@@ -91,6 +91,7 @@
 #include "Game/System/LumaDrawPost.hpp"
 #include <luma_draw_post.h>
 #include "Game/System/LumaDrawView.hpp"
+#include "Game/LiveActor/MirrorCamera.hpp"
 
 namespace {
     CometRetryButton* getCometRetryButton() {
@@ -394,7 +395,7 @@ void GameScene::draw() const {
                             isNerve(GET_NERVE(GameScene, GameSceneScenarioStarter)) ||
                             isNerve(GET_NERVE(GameScene, GameScenePowerStarGet)) ||
                             isNerve(GET_NERVE(GameScene, GameSceneGrandStarGet))));
-    // The scene shows play, whatever is over it: the HDR calibration's reference stage is ready once it does.
+    // The scene shows play, whatever is over it.
     NebulaHost::gameContext(NEBULA_CONTEXT_SCENE_PLAY,
                             !MR::isActiveMoviePlayer() && isNerve(GET_NERVE(GameScene, GameSceneAction)) ? 1 : 0);
     Frame::startLights();
@@ -415,6 +416,9 @@ void GameScene::calcAnim() {
 
     CategoryList::execute(MR::CalcAnimType_AnimParticleIgnorePause);
     luma::draw::view::mainCamera();  // a mod's main camera (draw.view main_eye) before the poses take it (one load with none)
+    if (luma::draw::view::mainWatchPos() != nullptr && MR::isExistMirrorCamera()) {
+        MR::getMirrorCamera()->movement();  // the mirror from the main camera as set again (M-056)
+    }
     SceneFunction::executeCalcViewAndEntryList();
     luma::draw::inst::frame();  // the mods' overrides onto this frame's materials and draw poses (one load with none)
 }

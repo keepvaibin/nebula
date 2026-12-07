@@ -37,8 +37,11 @@ void CaptureScreenDirector::captureIfAllow(const char* pName) {
     }
 }
 
+// The "Indirect" timing's picture is read by the distortion draws after it in the frame (the indirect models, water,
+// particles, layouts) and by the screen blurs before it in the next frame, never later: a frame with none of them leaves
+// it unmade (G10.16). The other timings' pictures are read in later frames (the pause screen, the camera's cover, wipes).
 void CaptureScreenDirector::capture() {
-    mTexture->copyFrame();
+    mTexture->copyFrame(getUsingTiming() == findFromName("Indirect"));
 }
 
 void CaptureScreenDirector::beginTarget() {
@@ -74,10 +77,6 @@ void CaptureScreenDirector::invalidateCaptureTiming(const char* pName) {
             mRequestedInfo = nullptr;
         }
     }
-}
-
-const ResTIMG* CaptureScreenDirector::getResTIMG() const {
-    return mTexture->info();
 }
 
 const TimingInfo* CaptureScreenDirector::getUsingTiming() const {

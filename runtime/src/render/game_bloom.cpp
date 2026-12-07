@@ -17,6 +17,7 @@
 
 #include "bloom_blur_cs.h"
 #include "bloom_box_cs.h"
+#include "bloom_composite_add_ps.h"
 #include "bloom_composite_ps.h"
 #include "bloom_composite_vs.h"
 #include "bloom_down_cs.h"
@@ -102,12 +103,16 @@ bool GameBloom::initialize(ID3D12Device* device) {
 void GameBloom::shutdown() noexcept {
     ready_ = false;
     kept_ = false;
+    glow_given_ = false;
+    composite_failed_ = 0u;
+    composite_add_failed_ = 0u;
     down_.Reset();
     box_.Reset();
     blur_.Reset();
     for (auto& pipeline : composite_) pipeline.Reset();
+    for (auto& pipeline : composite_add_) pipeline.Reset();
     root_signature_.Reset();
-    for (Target* target : {&keep_, &source_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
+    for (Target* target : {&keep_, &glow_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
         *target = {};
     }
     for (Target& target : blur_h_) target = {};
@@ -116,24 +121,39 @@ void GameBloom::shutdown() noexcept {
     device_ = nullptr;
 }
 
-// The kept scene plus the bloom over the frame (RGB; the game's alpha stays), no depth.
-ID3D12PipelineState* GameBloom::composite_pipeline(unsigned samples, bool hdr) {
+// Overwrite composite (MSAA fallback) or additive composite (R8.6: adds only bloom in place, RGB mask).
+ID3D12PipelineState* GameBloom::composite_pipeline(unsigned samples, bool hdr, bool additive) {
     const unsigned index =
         std::min(static_cast<unsigned>(std::countr_zero(std::max(samples, 1u))), 3u) + (hdr ? 4u : 0u);
-    if (composite_[index]) {
-        return composite_[index].Get();
+    auto& cache = additive ? composite_add_ : composite_;
+    unsigned& failed = additive ? composite_add_failed_ : composite_failed_;
+    if (cache[index]) {
+        return cache[index].Get();
     }
-    if ((composite_failed_ & (1u << index)) != 0u) {
+    if ((failed & (1u << index)) != 0u) {
         return nullptr;
     }
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
     pd.pRootSignature = root_signature_.Get();
     pd.VS = code(g_bloom_composite_vs, sizeof(g_bloom_composite_vs));
-    pd.PS = code(g_bloom_composite_ps, sizeof(g_bloom_composite_ps));
+    pd.PS = additive ? code(g_bloom_composite_add_ps, sizeof(g_bloom_composite_add_ps))
+                     : code(g_bloom_composite_ps, sizeof(g_bloom_composite_ps));
     D3D12_RENDER_TARGET_BLEND_DESC& blend = pd.BlendState.RenderTarget[0];
-    blend.BlendEnable = FALSE;
+    if (additive) {
+        blend.BlendEnable = TRUE;
+        blend.SrcBlend = D3D12_BLEND_ONE;
+        blend.DestBlend = D3D12_BLEND_ONE;
+        blend.BlendOp = D3D12_BLEND_OP_ADD;
+        blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+        blend.DestBlendAlpha = D3D12_BLEND_ONE;
+        blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        blend.RenderTargetWriteMask =
+            D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+    } else {
+        blend.BlendEnable = FALSE;
+        blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    }
     blend.LogicOp = D3D12_LOGIC_OP_NOOP;
-    blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     pd.SampleMask = UINT_MAX;
     pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
     pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
@@ -143,18 +163,21 @@ ID3D12PipelineState* GameBloom::composite_pipeline(unsigned samples, bool hdr) {
     pd.NumRenderTargets = 1;
     pd.RTVFormats[0] = hdr ? kSceneHdrColorFormat : kSceneColorFormat;
     pd.SampleDesc.Count = 1u << (index & 3u);
-    if (FAILED(core::utility_pipeline(device_, pd, &composite_[index]))) {
-        std::cerr << "[bloom] composite pipeline failed for " << (1u << (index & 3u)) << " samples\n";
-        composite_failed_ |= 1u << index;
+    if (FAILED(core::utility_pipeline(device_, pd, &cache[index]))) {
+        std::cerr << "[bloom] composite" << (additive ? " add" : "") << " pipeline failed for "
+                  << (1u << (index & 3u)) << " samples\n";
+        failed |= 1u << index;
         return nullptr;
     }
-    return composite_[index].Get();
+    return cache[index].Get();
 }
 
 void GameBloom::prepare_pipelines(unsigned max_samples) {
-    for (const bool hdr : {false, true}) {
-        for (unsigned samples = 1u; samples <= std::min(max_samples, 8u); samples *= 2u) {
-            (void)composite_pipeline(samples, hdr);  // one that fails is not tried again (composite_failed_)
+    for (const bool additive : {false, true}) {
+        for (const bool hdr : {false, true}) {
+            for (unsigned samples = 1u; samples <= std::min(max_samples, 8u); samples *= 2u) {
+                (void)composite_pipeline(samples, hdr, additive);  // one that fails is not tried again
+            }
         }
     }
 }
@@ -243,19 +266,25 @@ Microsoft::WRL::ComPtr<ID3D12Resource> GameBloom::take_kept_image(ID3D12Graphics
                                                                    unsigned frames_in_flight) {
     retire(frame_index);
     frame_ = frame_index;
-    Microsoft::WRL::ComPtr<ID3D12Resource> image;
-    if (keep_.resource) {
-        const D3D12_RESOURCE_DESC desc = keep_.resource->GetDesc();
-        if (keep_.width == in.whole_width() && keep_.height == in.whole_height() &&
-            (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0) {
-            transition(list, keep_, gpu::Use::PixelRead);
-            image = std::move(keep_.resource);
-        } else {
-            retired_.push_back({std::move(keep_.resource), frame_index + frames_in_flight});
+    const auto take = [&](Target& slot) {
+        Microsoft::WRL::ComPtr<ID3D12Resource> image;
+        if (slot.resource) {
+            const D3D12_RESOURCE_DESC desc = slot.resource->GetDesc();
+            if (slot.width == in.whole_width() && slot.height == in.whole_height() &&
+                (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0) {
+                transition(list, slot, gpu::Use::PixelRead);
+                image = std::move(slot.resource);
+            } else {
+                retired_.push_back({std::move(slot.resource), frame_index + frames_in_flight});
+            }
         }
+        slot = {};
+        return image;
+    };
+    if (Microsoft::WRL::ComPtr<ID3D12Resource> image = take(glow_)) {
+        return image;
     }
-    keep_ = {};
-    return image;
+    return take(keep_);
 }
 
 void GameBloom::keep_picture(Microsoft::WRL::ComPtr<ID3D12Resource> picture, const Inputs& in) {
@@ -289,42 +318,19 @@ Microsoft::WRL::ComPtr<ID3D12Resource> GameBloom::take_kept_back(ID3D12GraphicsC
 }
 
 void GameBloom::set_aside(Microsoft::WRL::ComPtr<ID3D12Resource> image, const Inputs& in) {
-    keep_picture(std::move(image), in);
+    give_glow(std::move(image), in);
+    glow_given_ = false;
     kept_ = false;
 }
 
-bool GameBloom::can_take_source(const Inputs& in) {
-    return ready_ && composite_pipeline(in.samples, in.hdr) != nullptr;
-}
-
-Microsoft::WRL::ComPtr<ID3D12Resource> GameBloom::take_source_image(ID3D12GraphicsCommandList* list, const Inputs& in,
-                                                                     std::uint64_t frame_index,
-                                                                     unsigned frames_in_flight) {
-    retire(frame_index);
-    frame_ = frame_index;
-    Microsoft::WRL::ComPtr<ID3D12Resource> image;
-    if (source_.resource) {
-        const D3D12_RESOURCE_DESC desc = source_.resource->GetDesc();
-        if (source_.width == in.whole_width() && source_.height == in.whole_height() &&
-            (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) != 0) {
-            transition(list, source_, gpu::Use::PixelRead);
-            image = std::move(source_.resource);
-        } else {
-            retired_.push_back({std::move(source_.resource), frame_index + frames_in_flight});
-        }
-    }
-    source_ = {};
-    return image;
-}
-
-void GameBloom::give_source(Microsoft::WRL::ComPtr<ID3D12Resource> picture, const Inputs& in) {
-    source_.resource = std::move(picture);
-    source_.width = in.whole_width();
-    source_.height = in.whole_height();
-    source_.format = in.hdr ? kSceneHdrColorFormat : kSceneColorFormat;
-    source_.use = gpu::Use::PixelRead;
-    source_.used_step = idle_clock();
-    source_given_ = true;
+void GameBloom::give_glow(Microsoft::WRL::ComPtr<ID3D12Resource> glow, const Inputs& in) {
+    glow_.resource = std::move(glow);
+    glow_.width = in.whole_width();
+    glow_.height = in.whole_height();
+    glow_.format = in.hdr ? kSceneHdrColorFormat : kSceneColorFormat;
+    glow_.use = gpu::Use::PixelRead;
+    glow_.used_step = idle_clock();
+    glow_given_ = glow_.resource != nullptr;
 }
 
 void GameBloom::trim_idle(std::uint64_t frame_index, unsigned frames_in_flight) {
@@ -335,7 +341,7 @@ void GameBloom::trim_idle(std::uint64_t frame_index, unsigned frames_in_flight) 
             target = {};
         }
     };
-    for (Target* target : {&keep_, &source_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
+    for (Target* target : {&keep_, &glow_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
         trim(*target);
     }
     for (Target& target : blur_h_) trim(target);
@@ -383,37 +389,22 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     retire(frame_index);
     const bool normal = p.kind == Kind::Normal;
     const bool kept = std::exchange(kept_, false);
-    const bool given = std::exchange(source_given_, false);
-    if (!ready_ || in.scene_target == nullptr || in.frame_width == 0u || in.frame_height == 0u || (normal && !kept)) {
+    const bool given = std::exchange(glow_given_, false);
+    if (!ready_ || in.scene_target == nullptr || in.frame_width == 0u || in.frame_height == 0u ||
+        (normal && !kept && !given)) {
         return false;
     }
-    ID3D12PipelineState* const composite = composite_pipeline(in.samples, in.hdr);
-    // The simple bloom's source over MSAA: the resolved frame where it lies, since the composite writes the
-    // multisampled target (P-025); handed back to the scene as it was at the end.
-    const bool in_place = !normal && !given && in.samples > 1u;
-    Target lent;
-    if (in_place) {
-        lent.resource = in.scene_target;
-        lent.width = in.whole_width();
-        lent.height = in.whole_height();
-        lent.format = in.hdr ? kSceneHdrColorFormat : kSceneColorFormat;
-        lent.use = gpu::Use::ColorWrite;
+    // Additive when the untouched scene is already in place (single-sample normal via glow_ trade, or any simple bloom).
+    const bool additive = !normal || given;
+    ID3D12PipelineState* const composite = composite_pipeline(in.samples, in.hdr, additive);
+    if (additive && bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
+        return false;  // untouched scene already in place
     }
-    Target& source = in_place ? lent : source_;
-    if (bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
-        // The scene alone (kind 0), no level made: the kept scene, the given source, or (multisampled, where the
-        // composite writes every sample from the resolved frame) the frame where it lies.
-        if (composite == nullptr || (!normal && !given && !in_place)) {
+    if (!additive && bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
+        if (composite == nullptr) {
             return false;
         }
-        if (in_place) {
-            transition(list, lent, kRead);
-        }
-        const Target& scene = normal ? keep_ : source;
-        draw_composite(list, ring, in, composite, scene, scene, scene, Constants{});
-        if (in_place) {
-            transition(list, lent, gpu::Use::ColorWrite);
-        }
+        draw_composite(list, ring, in, composite, keep_, keep_, keep_, Constants{});
         return true;
     }
     const bloom::Shape s = bloom::shape_of(in.frame_width, in.frame_height, in.scale);
@@ -421,37 +412,29 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     const bloom::Capacity cap = bloom::largest_shape(in.whole_width(), in.whole_height(), kAuthoredLines,
                                                      in.lowest_sixteenths);
     const unsigned blurs1 = normal ? 2u : 1u;
-    bool made = composite != nullptr &&
-                ensure_target(work_, kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight, L"bloom work") &&
-                ensure_target(box_tmp_, kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight,
-                              L"bloom box") &&
-                ensure_target(mask_, kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight, L"bloom mask") &&
-                ensure_target(level1_, kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight,
-                              L"bloom level 1");
-    for (unsigned i = 0; made && i < blurs1; ++i) {
-        made = ensure_target(blur_h_[i], kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight,
-                             L"bloom level 1 blur");
-    }
-    if (made && normal) {
-        made = ensure_target(level2_in_, kWorkFormat, cap.w2, cap.h2, true, frame_index, frames_in_flight,
-                             L"bloom level 2 source") &&
-               ensure_target(level2_, kWorkFormat, cap.w2, cap.h2, true, frame_index, frames_in_flight,
-                             L"bloom level 2");
-        for (unsigned i = 0; made && i < 3u; ++i) {
-            made = ensure_target(blur2_h_[i], kWorkFormat, cap.w2, cap.h2, true, frame_index, frames_in_flight,
-                                 L"bloom level 2 blur");
-        }
-    }
-    if (given) {
-        transition(list, source_, kRead);  // the selection reads it in a compute pass
-    }
-    if (!made || (!normal && !given && !in_place &&
-                  !copy_frame(list, in, source_, L"bloom source", frame_index, frames_in_flight))) {
-        if (given && composite != nullptr) {
-            // The scene target is the source's last image: the frame comes back from its picture (kind 0).
-            draw_composite(list, ring, in, composite, source_, source_, source_, Constants{});
-            return true;
-        }
+    const bool made = composite != nullptr &&
+                      ensure_target(work_, kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight, L"bloom work") &&
+                      ensure_target(box_tmp_, kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight,
+                                    L"bloom box") &&
+                      ensure_target(mask_, kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight, L"bloom mask") &&
+                      ensure_target(level1_, kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight,
+                                    L"bloom level 1") &&
+                      ensure_target(blur_h_[0], kWorkFormat, cap.w1, cap.h1, true, frame_index, frames_in_flight,
+                                    L"bloom level 1 blur") &&
+                      (blurs1 <= 1u || ensure_target(blur_h_[1], kWorkFormat, cap.w1, cap.h1, true, frame_index,
+                                                     frames_in_flight, L"bloom level 1 blur")) &&
+                      (!normal ||
+                       (ensure_target(level2_in_, kWorkFormat, cap.w2, cap.h2, true, frame_index, frames_in_flight,
+                                      L"bloom level 2 source") &&
+                        ensure_target(level2_, kWorkFormat, cap.w2, cap.h2, true, frame_index, frames_in_flight,
+                                      L"bloom level 2") &&
+                        ensure_target(blur2_h_[0], kWorkFormat, cap.w2, cap.h2, true, frame_index, frames_in_flight,
+                                      L"bloom level 2 blur") &&
+                        ensure_target(blur2_h_[1], kWorkFormat, cap.w2, cap.h2, true, frame_index, frames_in_flight,
+                                      L"bloom level 2 blur") &&
+                        ensure_target(blur2_h_[2], kWorkFormat, cap.w2, cap.h2, true, frame_index, frames_in_flight,
+                                      L"bloom level 2 blur")));
+    if (!made) {
         return false;
     }
 
@@ -479,15 +462,15 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     };
     list->SetComputeRootSignature(root_signature_.Get());
 
-    if (in_place) {
-        transition(list, lent, kRead);
-    }
-    // The selection's source: the glowing models drawn over black (normal), the scene (simple).
+    // Selection source: the dedicated glow target (given), or in-place resolved scene (simple or MSAA normal).
+    const bool read_scene = !given;
     BarriersD3D12 scene_use{list};
-    if (normal) {
+    if (read_scene) {
         scene_use.texture(in.scene_target, gpu::Use::ColorWrite, gpu::Use::ComputeRead);
         scene_use.issue();
     }
+    ID3D12Resource* const down_src = given ? glow_.resource.Get() : in.scene_target;
+    const DXGI_FORMAT down_fmt = given ? glow_.format : scene_format;
     {
         Constants c{};
         c.size[0] = s.w1;
@@ -497,13 +480,13 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
         transition(list, work_, gpu::Use::ComputeWrite);
-        dispatch(down_.Get(), c,
-                 table({normal ? in.scene_target : source.resource.Get(), nullptr, nullptr}, {scene_format, {}, {}},
-                       {work_.resource.Get(), nullptr, nullptr}),
+        dispatch(down_.Get(), c, table({down_src, nullptr, nullptr}, {down_fmt, {}, {}}, {work_.resource.Get(), nullptr, nullptr}),
                  s.w1, s.h1);
         transition(list, work_, kRead);
     }
-    scene_use.undo();
+    if (read_scene) {
+        scene_use.undo();
+    }
     // The game's 4 x 4 pixel footprint (across, then down with the selection).
     const bool across = s.box > 1.0f;
     if (across) {
@@ -599,7 +582,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         transition(list, level2_, kRead);
     }
 
-    // The kept scene plus the bloom, over the frame.
+    // Add bloom directly over the live scene (additive) or write kept scene + bloom (MSAA fallback).
     Constants c{};
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);
@@ -608,27 +591,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    draw_composite(list, ring, in, composite, normal ? keep_ : source, level1_, normal ? level2_ : level1_, c);
-    if (in_place) {
-        transition(list, lent, gpu::Use::ColorWrite);
-    }
-    return true;
-}
-
-bool GameBloom::restore(ID3D12GraphicsCommandList* list, DescriptorRing& ring, const Inputs& in,
-                        std::uint64_t frame_index, unsigned frames_in_flight) {
-    static_cast<void>(frames_in_flight);
-    retire(frame_index);
-    const bool kept = std::exchange(kept_, false);
-    if (!ready_ || !kept || in.frame_width == 0u || in.frame_height == 0u) {
-        return false;
-    }
-    ID3D12PipelineState* const composite = composite_pipeline(in.samples, in.hdr);
-    if (composite == nullptr) {
-        return false;
-    }
-    // Kind 0: the scene alone, the levels unread.
-    draw_composite(list, ring, in, composite, keep_, keep_, keep_, Constants{});
+    draw_composite(list, ring, in, composite, additive ? level1_ : keep_, level1_, normal ? level2_ : level1_, c);
     return true;
 }
 

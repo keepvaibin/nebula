@@ -3,6 +3,7 @@
 #include "galaxy/atomic_file.h"
 #include "galaxy/runtime_settings.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <ctime>
@@ -10,6 +11,7 @@
 #include <iterator>
 #include <iomanip>
 #include <map>
+#include <cstdio>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -80,10 +82,126 @@ State& state() {
     return *s;
 }
 
+std::atomic<UnlockListener> g_listener{nullptr};
+
+// A JSON string: quotes, backslashes and control characters escaped; other bytes as they are (UTF-8).
+void put_json_string(std::string& out, std::string_view text) {
+    out += '"';
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (byte < 0x20u) {
+            char escaped[8];
+            std::snprintf(escaped, sizeof(escaped), "\\u%04x", byte);
+            out += escaped;
+        } else {
+            out += c;
+        }
+    }
+    out += '"';
+}
+
+std::string state_json_locked(const State& s, bool one_line) {
+    const char* const line = one_line ? "" : "\n";
+    const char* const indent = one_line ? "" : "  ";
+    const char* const item = one_line ? "" : "    ";
+    const char* const colon = one_line ? ":" : ": ";
+    unsigned unlocked = 0u;
+    for (const Info& info : kCatalogue) unlocked += s.unlocked.count(info.id) != 0u ? 1u : 0u;
+    std::string out = "{";
+    out += line;
+    out += indent;
+    out += "\"schema\"";
+    out += colon;
+    out += std::to_string(kStateSchema);
+    out += ",";
+    out += line;
+    out += indent;
+    out += "\"unlocked\"";
+    out += colon;
+    out += std::to_string(unlocked);
+    out += ",";
+    out += line;
+    out += indent;
+    out += "\"total\"";
+    out += colon;
+    out += std::to_string(std::size(kCatalogue));
+    out += ",";
+    out += line;
+    out += indent;
+    out += "\"achievements\"";
+    out += colon;
+    out += "[";
+    bool first = true;
+    for (const Info& info : kCatalogue) {
+        out += first ? "" : ",";
+        first = false;
+        out += line;
+        out += item;
+        out += "{\"id\"";
+        out += colon;
+        put_json_string(out, info.id);
+        out += ",\"group\"";
+        out += colon;
+        put_json_string(out, group_name(info.group));
+        out += ",\"name\"";
+        out += colon;
+        put_json_string(out, info.name);
+        out += ",\"unlocked\"";
+        out += colon;
+        const auto it = s.unlocked.find(info.id);
+        if (it == s.unlocked.end()) {
+            out += "null";
+        } else {
+            put_json_string(out, it->second);
+        }
+        out += "}";
+    }
+    out += line;
+    out += indent;
+    out += "],";
+    out += line;
+    out += indent;
+    out += "\"mods\"";
+    out += colon;
+    out += "[";
+    first = true;
+    for (const auto& [key, when] : s.unlocked) {
+        if (!key.starts_with("mod:")) continue;
+        out += first ? "" : ",";
+        first = false;
+        out += line;
+        out += item;
+        out += "{\"id\"";
+        out += colon;
+        put_json_string(out, key);
+        out += ",\"unlocked\"";
+        out += colon;
+        put_json_string(out, when);
+        out += "}";
+    }
+    out += line;
+    out += indent;
+    out += "]";
+    out += line;
+    out += "}";
+    out += line;
+    return out;
+}
+
+std::filesystem::path state_path_of(const std::filesystem::path& file) {
+    return file.empty() ? file : file.parent_path() / std::string(kStateFileName);
+}
+
 std::filesystem::path file_path_locked(const State& s) {
     if (!s.path.empty()) return s.path;
     const std::filesystem::path folder = runtime_settings_folder();
-    return folder.empty() ? folder : folder / "achievements.ini";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / "achievements.ini";
 }
 
 // An imported unlock's id: one of the catalogue or a mod's key.
@@ -152,15 +270,20 @@ bool write_waiting() {
     State& s = state();
     const std::lock_guard<std::mutex> io(s.io);
     std::string contents;
+    std::string json;
     std::filesystem::path path;
     {
         const std::lock_guard<std::mutex> lock(s.mutex);
         if (!s.dirty) return true;
         s.dirty = false;
         contents = text_locked(s);
+        json = state_json_locked(s, false);
         path = file_path_locked(s);
     }
-    if (path.empty() || io::write_file_atomically(path, contents)) return true;
+    // The state file follows the unlocks' own; a failed state write is tried again with the next.
+    if (path.empty() || (io::write_file_atomically(path, contents) && io::write_file_atomically(state_path_of(path), json))) {
+        return true;
+    }
     const std::lock_guard<std::mutex> lock(s.mutex);
     s.dirty = true;
     return false;
@@ -195,6 +318,7 @@ const Info* find(std::string_view id) noexcept {
 namespace {
 bool unlock_key(std::string_view id) {
     State& s = state();
+    std::string stamp;
     {
         const std::lock_guard<std::mutex> lock(s.mutex);
         load_locked(s);
@@ -214,8 +338,12 @@ bool unlock_key(std::string_view id) {
             s.writer = true;
             std::thread(writer_main).detach();
         }
+        stamp = when;
     }
     s.wake.notify_all();
+    if (const UnlockListener listener = g_listener.load(std::memory_order_acquire)) {
+        listener(id, stamp);
+    }
     return true;
 }
 }  // namespace
@@ -272,8 +400,49 @@ void flush() {
 
 void load() {
     State& s = state();
+    std::filesystem::path state_file;
+    std::string json;
+    {
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        load_locked(s);
+        state_file = state_path_of(file_path_locked(s));
+        json = state_json_locked(s, false);
+    }
+    // A store from before the state file (or one removed): written now, so a reader finds it from the start.
+    std::error_code error;
+    if (!state_file.empty() && !std::filesystem::exists(state_file, error)) {
+        const std::lock_guard<std::mutex> io(s.io);
+        (void)io::write_file_atomically(state_file, json);
+    }
+}
+
+std::string state_json(bool one_line) {
+    State& s = state();
     const std::lock_guard<std::mutex> lock(s.mutex);
     load_locked(s);
+    return state_json_locked(s, one_line);
+}
+
+std::pair<unsigned, unsigned> counts() {
+    State& s = state();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    load_locked(s);
+    unsigned unlocked = 0u;
+    for (const Info& info : kCatalogue) unlocked += s.unlocked.count(info.id) != 0u ? 1u : 0u;
+    return {unlocked, static_cast<unsigned>(std::size(kCatalogue))};
+}
+
+const char* group_name(Group group) noexcept {
+    switch (group) {
+    case Group::Story: return "story";
+    case Group::Challenge: return "challenge";
+    case Group::Extra: return "extra";
+    }
+    return "extra";
+}
+
+void set_unlock_listener(UnlockListener listener) noexcept {
+    g_listener.store(listener, std::memory_order_release);
 }
 
 std::string text() {

@@ -11,6 +11,11 @@
 namespace ReferenceVolume {
     const f32 cWidestAspect = static_cast< f32 >(NEBULA_DISPLAY_WIDEST_ASPECT);
     const f32 cNarrowestAspect = static_cast< f32 >(NEBULA_DISPLAY_NARROWEST_ASPECT);
+    // The one shape the camera's wall ball is sized from on every screen (CameraViewInterpolator::calcBinder): 16:9 at the
+    // camera's own field of view, the near plane the ball was sized from on a 16:9 screen, so where the camera stands is
+    // the same on every screen and on 16:9 as before (P-256). A wider or taller picture's near plane is kept out of walls by
+    // the renderer's own near plane.
+    const f32 cWallBallAspect = 16.0f / 9.0f;
 
     // The tangents of the half angles of the picture of `aspect` (width / height) drawn with the camera's vertical field
     // of view `fovyDegrees`.

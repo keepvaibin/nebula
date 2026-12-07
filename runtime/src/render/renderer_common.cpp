@@ -312,6 +312,31 @@ SamplerSlotCache::Allocation SamplerSlotCache::get_or_allocate(const SamplerSlot
     return {index, true};
 }
 
+SamplerSlotCache::Allocation SamplerSlotCache::get_within(const SamplerSlotKey& key, unsigned limit) {
+    if (const auto it = slots_.find(key); it != slots_.end()) {
+        return {it->second, false};
+    }
+    if (cursor_ < limit) {
+        return get_or_allocate(key);
+    }
+    // Full: the made sampler of the same settings, filter and wrap whose levels and bias lie nearest, else the default.
+    unsigned best = kSamplerReservedSlots - 1u;
+    float best_distance = INFINITY;
+    for (const auto& [made, index] : slots_) {
+        if (made.config != key.config || made.sampler.filter != key.sampler.filter) {
+            continue;
+        }
+        const float distance = std::fabs(made.sampler.lod_bias - key.sampler.lod_bias) +
+            std::fabs(made.sampler.min_lod - key.sampler.min_lod) + std::fabs(made.sampler.max_lod - key.sampler.max_lod);
+        if (distance < best_distance || (distance == best_distance && index < best)) {
+            best_distance = distance;
+            best = index;
+        }
+    }
+    ++nears_;
+    return {best, false, true};
+}
+
 PresentPacer::PresentPacer() noexcept : frequency_(galaxy::qpc_frequency()) {}
 
 PresentPacer::~PresentPacer() {

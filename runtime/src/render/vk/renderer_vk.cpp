@@ -3,11 +3,13 @@
 // and copies are renderer_vk_frame.cpp.
 
 #include "renderer_vk_internal.h"
+#include "galaxy/path_text.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/frame_timeline.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/whole_lines.h"
+#include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/vk/streamline_vk.h"
 #include "galaxy/render/vk/swapchain_extent.h"
@@ -160,7 +162,7 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
     attachments[0].loadOp = (ops & kColorClear) != 0u     ? VK_ATTACHMENT_LOAD_OP_CLEAR
                             : (ops & kColorDiscard) != 0u ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
                                                           : VK_ATTACHMENT_LOAD_OP_LOAD;
-    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[0].storeOp = (ops & kColorUnstored) != 0u ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
     attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -177,6 +179,7 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
     attachments[2] = attachments[0];
     attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
     attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // the resolve, whatever the samples' store
     const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     const VkAttachmentReference resolve{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -424,20 +427,25 @@ void RendererVk::report_adapter() {
                                                                   : "the GPU has no multisampled scene target formats");
     caps.msaa_max_samples = std::max(msaa_max_samples_, 1u);
     caps.hdr_output = make_render_feature_status(true, true, true, true, "HDR10 to a display in HDR");
+    caps.ten_bit_output = make_render_feature_status(true, true, true, true, "10-bit SDR where the surface lists it");
     caps.taa = make_render_feature_status(false, false, false, false,
                                           "motion vectors, jitter, and history resources are not built");
 #if defined(_WIN32)
+    // The bridge is built into every Windows Vulkan renderer (streamline_vk.cpp): Streamline missing or refused is this
+    // PC's lack, not the renderer's (the System page's words, P-009).
+    constexpr bool bridge = true;
     const bool dlss_ready = streamline::dlss_supported();
 #else
+    constexpr bool bridge = false;
     const bool dlss_ready = false;
 #endif
-    caps.streamline_bridge_built = dlss_ready;
-    caps.streamline = make_render_feature_status(dlss_ready, dlss_ready, dlss_ready, false,
+    caps.streamline_bridge_built = bridge;
+    caps.streamline = make_render_feature_status(bridge, dlss_ready, dlss_ready, false,
                                                  dlss_ready ? "NVIDIA Streamline is running"
                                                             : "NVIDIA Streamline is not running");
     caps.reflex = make_render_feature_status(false, false, false, false, "Streamline Reflex integration is not built");
     caps.dlss_super_resolution = make_render_feature_status(
-        dlss_ready, dlss_ready, dlss_ready, dlss_ready,
+        bridge, dlss_ready, dlss_ready, dlss_ready,
         dlss_ready ? "DLSS super resolution is available" : "DLSS needs Streamline and an NVIDIA RTX GPU");
     caps.dlss_frame_generation = make_render_feature_status(
         false, false, false, false, "DLFG requires Streamline, Reflex, motion vectors, and UI tagging");
@@ -891,9 +899,22 @@ std::optional<VkSurfaceFormatKHR> hdr10_format_of(const std::vector<VkSurfaceFor
     }
     return std::nullopt;
 }
+// A 10-bit format in the sRGB colour space (SDR), A2B10G10R10 first as above.
+std::optional<VkSurfaceFormatKHR> ten_bit_format_of(const std::vector<VkSurfaceFormatKHR>& formats) {
+    for (const VkFormat wanted : {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32}) {
+        for (const VkSurfaceFormatKHR& candidate : formats) {
+            if (candidate.format == wanted && candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                return candidate;
+            }
+        }
+    }
+    return std::nullopt;
+}
 }  // namespace
 
 bool RendererVk::create_swapchain() {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     const vk::Context& context = vk::Context::get();
     const VkDevice device = context.device();
     VkSurfaceCapabilitiesKHR caps{};
@@ -962,6 +983,17 @@ bool RendererVk::create_swapchain() {
         if (const std::optional<VkSurfaceFormatKHR> hdr_format = hdr10_format_of(formats)) {
             format = *hdr_format;
             hdr_made = true;
+        }
+    }
+    // 10-bit SDR where it is asked for and the surface lists it; else the 8-bit format above.
+    const bool ten_bit_asked = !hdr_made && wants_ten_bit();
+    bool ten_bit_made = false;
+    if (ten_bit_asked) {
+        if (const std::optional<VkSurfaceFormatKHR> ten_bit_format = ten_bit_format_of(formats)) {
+            format = *ten_bit_format;
+            ten_bit_made = true;
+        } else {
+            std::fprintf(stderr, "[output] the surface lists no 10-bit SDR format: 8-bit\n");
         }
     }
 
@@ -1103,6 +1135,7 @@ bool RendererVk::create_swapchain() {
         vkDeviceWaitIdle(device);
         fsr_generation_.destroy(swapchain_.handle);
     }
+    std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
     if (fsr || swapchain_fsr_) {
         // AMD's is made anew: its handle is no swap chain Vulkan could take as the old one.
         vkDeviceWaitIdle(device);
@@ -1204,6 +1237,8 @@ bool RendererVk::create_swapchain() {
     display_model_.reset();  // a new swap chain's hold is learnt again
     swapchain_.hdr_asked = hdr_asked;
     swapchain_.hdr = hdr_made;
+    swapchain_.ten_bit_asked = ten_bit_asked;
+    swapchain_.ten_bit = ten_bit_made;
     last_present_id_ = 0u;  // present ids belong to a swap chain: nothing to wait for on the new one
     present_id_before_last_ = 0u;
     relaxed_present_id_ = 0u;
@@ -1357,8 +1392,12 @@ bool RendererVk::create_swapchain() {
     }
     {
         DisplayHdr published = get_display_hdr();
-        if (published.active != hdr_made) {
+        if (published.active != hdr_made || published.ten_bit != ten_bit_made) {
+            if (published.ten_bit != ten_bit_made) {
+                std::fprintf(stderr, ten_bit_made ? "[output] 10-bit SDR\n" : "[output] 8-bit SDR\n");  // as Direct3D 12 says it
+            }
             published.active = hdr_made;
+            published.ten_bit = ten_bit_made;
             set_display_hdr(published);
         }
     }
@@ -1372,6 +1411,11 @@ bool RendererVk::create_swapchain() {
 // present-pass pipelines; AMD's frame generation swap chain and DLSS frame generation take the picture as SDR.
 bool RendererVk::wants_hdr() const {
     return hdr_output_wanted(get_render_config(), get_display_hdr()) && post_.ready() && post_.present_ready() &&
+           !fsr_generation_wanted() && !frame_generation_running();
+}
+
+bool RendererVk::wants_ten_bit() const {
+    return get_render_config().ten_bit_output && !wants_hdr() && post_.ready() && post_.present_ready() &&
            !fsr_generation_wanted() && !frame_generation_running();
 }
 
@@ -1418,6 +1462,7 @@ void RendererVk::read_display_hdr() {
 #endif
     hdr.available = offered && display_is_hdr && post_.ready() && post_.present_ready();
     hdr.active = swapchain_.hdr;
+    hdr.ten_bit = swapchain_.ten_bit;
     hdr.held_sdr = get_display_hdr().held_sdr;
     set_display_hdr(hdr);
 }
@@ -1763,6 +1808,7 @@ RendererVk::Kept RendererVk::take_apart_lost_device() {
 }
 
 void RendererVk::shutdown() {
+    gpu_drains::end_play("vulkan");
     vk::Context& context = vk::Context::get();
     if (gpu_window_.recorded != 0u && ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
         report_window();  // a run shorter than the window reports too
@@ -1838,6 +1884,7 @@ void RendererVk::shutdown() {
         overlay_texture_.reset();
         overlay_staging_ = {};
         overlay_picture_ = {};  // a new device takes the overlay again from its newest publication
+        overlay_sheet_ = {};
 #endif
         turn_source_ = VK_NULL_HANDLE;
         zero_vertices_.reset();
@@ -2009,6 +2056,8 @@ void RendererVk::wait_for_fence_value(std::uint64_t fence_value) {
 
 void RendererVk::begin_frame() {
     frame_setup_ = true;  // new targets' layouts wait for the frame's upload commands (enter_attachment_layouts)
+    // From the second frame on, a GPU drain is play's (P-030): the first frame's swap chain and targets are the start's.
+    gpu_drains::note_play_frame(frame_index_);
     host_window::watch_render_config_file();
     if (!streamline_frame_open_) {
         vk::streamline_vk::open_frame(swapchain_fsr_);
@@ -2018,6 +2067,7 @@ void RendererVk::begin_frame() {
     apply_window_size();
     grow_rings();
     prepare_temporal_upscaler();
+    prepare_frame_generation();
     apply_dynamic_resolution();
     // draw.post: a program reading motion registers only while a temporal upscaler makes it.
     set_mod_post_motion(temporal_ != nullptr && temporal_mode());
@@ -2089,8 +2139,30 @@ void RendererVk::begin_frame() {
     sweep_target_slots(target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed)));
     reset_sampler_frame();
     vk::check(vkResetCommandPool(device, frame.pool, 0), "vkResetCommandPool");
-    for (RecordCommands& record : record_commands_[frame_slot_]) {
-        vk::check(vkResetCommandPool(device, record.pool, 0), "vkResetCommandPool (chunk)");
+    // The secondary command buffers' pools (P-343): only those the slot's last frame took hold commands (the rest were
+    // reset after their last use). A pool keeps the memory of the most commands it ever held, and the slot keeps every pool
+    // a frame ever needed: the driver's memory for them rose with each heavier frame of a long play and never went
+    // back. As the overflow descriptor pools: those past the peak no frame of the slot took for kIdleSteps are destroyed
+    // (freeing their buffers), and the kept ones give their memory back (the slot's fence has passed).
+    std::vector<RecordCommands>& slot_records = record_commands_[frame_slot_];
+    const unsigned records_used = record_used_[frame_slot_];
+    record_peak_[frame_slot_] = std::max(record_peak_[frame_slot_], records_used);
+    const bool records_idle = idle_since(record_peak_step_[frame_slot_]);
+    if (records_idle) {
+        while (slot_records.size() > record_peak_[frame_slot_]) {
+            vkDestroyCommandPool(device, slot_records.back().pool, nullptr);  // frees its buffer
+            slot_records.pop_back();
+        }
+        for (RecordCommands& kept : slot_records) {
+            vk::check(vkResetCommandPool(device, kept.pool, VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT),
+                      "vkResetCommandPool (chunk, released)");
+        }
+        record_peak_[frame_slot_] = 0u;
+        record_peak_step_[frame_slot_] = idle_clock();
+    } else {
+        for (unsigned i = 0; i < records_used; ++i) {
+            vk::check(vkResetCommandPool(device, slot_records[i].pool, 0), "vkResetCommandPool (chunk)");
+        }
     }
     record_used_[frame_slot_] = 0u;
     vk::check(vkResetDescriptorPool(device, frame.descriptors, 0), "vkResetDescriptorPool");
@@ -2259,16 +2331,23 @@ void RendererVk::report_window() {
     if (gpu_window_.frames != 0u) {
         const double frames = static_cast<double>(gpu_window_.frames);
         std::fprintf(stderr, "[vk-gpu] frame %.2f ms average, %.2f ms longest; %.1f scene target passes and %.1f scene target copies a "
-                     "frame; scene target %ux%u, swap chain %ux%u\n", gpu_window_.ms / frames, gpu_window_.max_ms,
+                     "frame; scene target %ux%u, swap chain %ux%u; multisampled colour stores left out %.2f a frame, loads "
+                     "of one left out %llu\n", gpu_window_.ms / frames, gpu_window_.max_ms,
                      static_cast<double>(gpu_window_.passes) / gpu_window_.recorded,
                      static_cast<double>(gpu_window_.copies) / gpu_window_.recorded, scene_extent_.width,
-                     scene_extent_.height, swapchain_.image.width, swapchain_.image.height);
+                     scene_extent_.height, swapchain_.image.width, swapchain_.image.height,
+                     static_cast<double>(gpu_window_.samples_unstored) / gpu_window_.recorded,
+                     static_cast<unsigned long long>(gpu_window_.samples_loaded));
         galaxy::whole_lines::Line line;
         line.add("[vk-gpu] scene target opened a frame (closed by > opened by):");
         for (const GpuWindow::Open& open : gpu_window_.opens) {
             if (open.count != 0u) {
-                line.add(" %s > %s%s %.2f;", open.closed, open.opened, open.cleared ? " (clear)" : "",
+                line.add(" %s > %s%s %.2f", open.closed, open.opened, open.cleared ? " (clear)" : "",
                          static_cast<double>(open.count) / gpu_window_.recorded);
+                if (open.empty != 0u) {
+                    line.add(" (%llu empty)", static_cast<unsigned long long>(open.empty));
+                }
+                line.add(";");
             }
         }
         line.write(stderr);
@@ -2337,8 +2416,12 @@ std::FILE* present_records() {
             if (!folder.empty()) {
                 const std::filesystem::path path =
                     folder / ("present-records-" + std::to_string(::galaxy::current_process_id()) + ".txt");
-                g_present_records = std::fopen(path.string().c_str(), "w");
-                std::fprintf(stderr, "[present-records] %s: %s\n", path.string().c_str(),
+                #if defined(_WIN32)
+                g_present_records = _wfopen(path.c_str(), L"w");
+#else
+                g_present_records = std::fopen(path.c_str(), "w");
+#endif
+                std::fprintf(stderr, "[present-records] %s: %s\n", galaxy::path_text(path).c_str(),
                              g_present_records != nullptr ? "open" : "not opened");
                 if (g_present_records != nullptr) {
                     // "C wall monotonic": the system's wall clock and the records' clock read together, so samples taken
@@ -3367,6 +3450,30 @@ void RendererVk::refresh_display_rate(bool ask) {
 // Swapchain changes (window size, VSYNC) and Match Output's internal resolution, between frames.
 // FSR 3 frame generation: chosen, with an upscaler that gives it depth and motion (FSR 3, XeSS, SGSR 2), and not DLSS,
 // whose presents are Streamline's.
+// Made for the upscaler context's render size, the largest a dynamic resolution step draws (each prepare names the step's
+// own size), and the swap chain's: a step change makes nothing again. Its making needs the device idle, so it is done
+// here, not when the frame's upscale is recorded.
+void RendererVk::prepare_frame_generation() {
+    if (!swapchain_fsr_ || temporal_render_w_ == 0u) {
+        return;
+    }
+    const unsigned sizes[4]{temporal_render_w_, temporal_render_h_, swapchain_.image.width, swapchain_.image.height};
+    if (fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3]) ||
+        std::equal(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_))) {
+        return;
+    }
+    vkDeviceWaitIdle(vk::Context::get().device());
+    fsr_generation_.destroy(swapchain_.handle);
+    const bool made = fsr_generation_.create(sizes[0], sizes[1], sizes[2], sizes[3], swapchain_.format);
+    if (made) {
+        std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
+    } else {
+        std::copy(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_));
+    }
+    std::cerr << "[fsr3-fg] context " << sizes[0] << "x" << sizes[1] << " -> " << sizes[2] << "x" << sizes[3]
+              << (made ? ": made at the frame's start\n" : ": refused, not tried again for these sizes\n");
+}
+
 bool RendererVk::fsr_generation_wanted() const {
     const RenderConfig cfg = get_render_config();
     const vk::Context& context = vk::Context::get();
@@ -3455,7 +3562,7 @@ void RendererVk::follow_window_and_resize() {
         }
 #endif
     }
-    if (wants_hdr() != swapchain_.hdr_asked) {
+    if (wants_hdr() != swapchain_.hdr_asked || (!swapchain_.hdr && wants_ten_bit() != swapchain_.ten_bit_asked)) {
         swapchain_dirty_ = true;
     } else if (swapchain_.hdr) {
         // A level changed (the paper white, the peak, the black, the calibration's pattern): the last write's constants and
@@ -3566,18 +3673,20 @@ bool RendererVk::capture_sdr_picture(VkCommandBuffer commands, const vk::Texture
 
 #if defined(__ANDROID__)
 // The platform overlay's newest publication (render/touch_overlay.h, G10.12) into its texture, before the present pass:
-// each piece at its place, from this frame slot's staging buffer (the slot's last frame is past on the GPU when it comes
-// round). A hidden overlay (no pieces) uploads nothing; its draw reads nothing.
+// each piece at its place in the sheet (touch_overlay::pack), from this frame slot's staging buffer (the slot's last frame
+// is past on the GPU when it comes round). A hidden overlay (no pieces) uploads nothing; its draw reads nothing.
 void RendererVk::upload_touch_overlay(VkCommandBuffer commands) {
     if (!touch_overlay::take(overlay_picture_.version, overlay_picture_) || overlay_picture_.pieces.empty()) {
         return;
     }
     vk::Context& context = vk::Context::get();
     const touch_overlay::Picture& picture = overlay_picture_;
-    const auto width = static_cast<std::uint32_t>(picture.view_width);
-    const auto height = static_cast<std::uint32_t>(picture.view_height);
+    overlay_sheet_ = touch_overlay::pack(picture.pieces);
     bool made = false;
-    if (!overlay_texture_ || overlay_texture_->width != width || overlay_texture_->height != height) {
+    if (!overlay_texture_ || !touch_overlay::sheet_fits(static_cast<int>(overlay_texture_->width),
+                                                        static_cast<int>(overlay_texture_->height), overlay_sheet_)) {
+        const auto width = static_cast<std::uint32_t>(touch_overlay::sheet_side(overlay_sheet_.width));
+        const auto height = static_cast<std::uint32_t>(touch_overlay::sheet_side(overlay_sheet_.height));
         overlay_texture_ = context.create_texture(width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
                                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false,
                                                   "touch overlay");
@@ -3596,11 +3705,12 @@ void RendererVk::upload_touch_overlay(VkCommandBuffer commands) {
     std::memcpy(staging->mapped, picture.pixels.data(), bytes);
     std::vector<VkBufferImageCopy> copies;
     copies.reserve(picture.pieces.size());
-    for (const touch_overlay::Piece& piece : picture.pieces) {
+    for (std::size_t i = 0; i < picture.pieces.size(); ++i) {
+        const touch_overlay::Piece& piece = picture.pieces[i];
         VkBufferImageCopy copy{};
         copy.bufferOffset = piece.offset;
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageOffset = {piece.x, piece.y, 0};
+        copy.imageOffset = {overlay_sheet_.places[i].x, overlay_sheet_.places[i].y, 0};
         copy.imageExtent = {static_cast<std::uint32_t>(piece.width), static_cast<std::uint32_t>(piece.height), 1u};
         copies.push_back(copy);
     }
@@ -3618,9 +3728,10 @@ void RendererVk::upload_touch_overlay(VkCommandBuffer commands) {
                   gpu::Contents::Keep, 1u);
 }
 
-// The platform overlay over the picture, inside the present pass: its texture spread over the whole swap chain image and
-// turned as the picture is (PresentVs), each piece's rectangle alone drawn (the scissor), blended source-over. The view's
-// pixels map to the image's by its size; a piece's edges are rounded, so pieces that touch in the view still do not overlap.
+// The platform overlay over the picture, inside the present pass: the view spread over the whole swap chain image and
+// turned as the picture is (PresentVs), each piece's rectangle alone drawn (the scissor) from its place in the sheet,
+// blended source-over. The view's pixels map to the image's by its size; a piece's edges are rounded, so pieces that touch
+// in the view still do not overlap.
 void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h) {
     const touch_overlay::Picture& picture = overlay_picture_;
     if (picture.pieces.empty() || !overlay_texture_ || overlay_pipeline_ == VK_NULL_HANDLE || present_black_ ||
@@ -3643,15 +3754,28 @@ void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h
     vkUpdateDescriptorSets(vk::Context::get().device(), 1, &write, 0, nullptr);
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_pipeline_);
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &set, 0, nullptr);
+    // OverlayPs's constants (utility_spirv_sources.h): 48 of the 64 bytes pushed.
     struct {
         std::uint32_t transform;
         float paper_white;
+        float view[2];
+        float shift[2];
+        float lo[2];
+        float hi[2];
+        float texel[2];
     } constants{static_cast<std::uint32_t>(swapchain_.transform),
-                swapchain_.hdr ? static_cast<float>(hdr_output_.paper_white_nits) : 0.0f};
-    vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
+                swapchain_.hdr ? static_cast<float>(hdr_output_.paper_white_nits) : 0.0f,
+                {static_cast<float>(picture.view_width), static_cast<float>(picture.view_height)},
+                {},
+                {},
+                {},
+                {1.0f / static_cast<float>(overlay_texture_->width), 1.0f / static_cast<float>(overlay_texture_->height)}};
+    static_assert(sizeof(constants) <= kPushConstantBytes);
     const double sx = static_cast<double>(bb_w) / picture.view_width;
     const double sy = static_cast<double>(bb_h) / picture.view_height;
-    for (const touch_overlay::Piece& piece : picture.pieces) {
+    for (std::size_t i = 0; i < picture.pieces.size() && i < overlay_sheet_.places.size(); ++i) {
+        const touch_overlay::Piece& piece = picture.pieces[i];
+        const touch_overlay::Place& place = overlay_sheet_.places[i];
         const int left = static_cast<int>(std::lround(piece.x * sx));
         const int top = static_cast<int>(std::lround(piece.y * sy));
         const int right = std::min(bb_w, static_cast<int>(std::lround((piece.x + piece.width) * sx)));
@@ -3661,6 +3785,13 @@ void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h
         }
         const VkRect2D scissor = turned_rect(swapchain_.transform, bb_w, bb_h, left, top, right - left, bottom - top);
         vkCmdSetScissor(commands, 0, 1, &scissor);
+        constants.shift[0] = static_cast<float>(place.x - piece.x);
+        constants.shift[1] = static_cast<float>(place.y - piece.y);
+        constants.lo[0] = static_cast<float>(place.x) + 0.5f;
+        constants.lo[1] = static_cast<float>(place.y) + 0.5f;
+        constants.hi[0] = static_cast<float>(place.x + piece.width) - 0.5f;
+        constants.hi[1] = static_cast<float>(place.y + piece.height) - 0.5f;
+        vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
         vkCmdDraw(commands, 3, 1, 0, 0);
     }
 }
@@ -3809,8 +3940,9 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &scissor);
     if (step.pipeline != VK_NULL_HANDLE) {
-        post_.finish_present(commands, step, scissor, allocate, swapchain_.hdr ? hdr_output_ : PostOutput{},
-                             quarter_turns(swapchain_.transform));
+        PostOutput shown = swapchain_.hdr ? hdr_output_ : PostOutput{};
+        shown.ten_bit = swapchain_.ten_bit;
+        post_.finish_present(commands, step, scissor, allocate, shown, quarter_turns(swapchain_.transform));
     } else {
         const VkDescriptorSet set = allocate_frame_set(utility_set_layout_);
         const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, shown->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -3851,13 +3983,15 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
         }
     };
 
-    // Screenshots and test pictures stay SDR: an HDR10 image is not one the gates compare, so the SDR picture is drawn again.
-    if (capture_backbuffer && swapchain_.hdr && !backbuffer_capture_path_.empty() &&
+    // Screenshots and test pictures stay 8-bit SDR: neither an HDR10 image nor a 10-bit one is one the gates compare, so the
+    // SDR picture is drawn again.
+    const bool wide_images = swapchain_.hdr || swapchain_.ten_bit;
+    if (capture_backbuffer && wide_images && !backbuffer_capture_path_.empty() &&
         capture_sdr_picture(commands, *shown, content, allocate)) {
         hand_to_amd();
         return true;
     }
-    if (capture_backbuffer && swapchain_.copyable && !swapchain_.hdr && !backbuffer_capture_path_.empty()) {
+    if (capture_backbuffer && swapchain_.copyable && !wide_images && !backbuffer_capture_path_.empty()) {
         // The finished image, copied out for a test snapshot (PRESENT_SRC -> TRANSFER_SRC and back).
         std::shared_ptr<vk::Buffer> readback =
             capture_buffer(static_cast<std::uint64_t>(swapchain_.image.width) * swapchain_.image.height * 4u, "backbuffer capture");

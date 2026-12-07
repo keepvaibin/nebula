@@ -14,18 +14,31 @@ bool expect(bool condition, const char* message) {
     return condition;
 }
 
-bool parses(std::string_view list, std::uint64_t expected, unsigned share = galaxy::kHintShareDefault) {
+// The list parses to `expected` in the Diagnostic word and `rt_expected` in the ray tracer's.
+bool parses_both(std::string_view list, std::uint64_t expected, std::uint32_t rt_expected,
+                 unsigned share = galaxy::kHintShareDefault) {
     std::uint64_t what = ~std::uint64_t{0};
+    std::uint32_t rt_what = ~std::uint32_t{0};
     unsigned hint_share = galaxy::kHintShareDefault;
     std::string_view unknown;
-    return galaxy::diagnostics_from_text(list, what, hint_share, unknown) && what == expected && hint_share == share;
+    return galaxy::diagnostics_from_text(list, what, rt_what, hint_share, unknown) && what == expected &&
+           rt_what == rt_expected && hint_share == share;
+}
+
+bool parses(std::string_view list, std::uint64_t expected, unsigned share = galaxy::kHintShareDefault) {
+    return parses_both(list, expected, 0u, share);
+}
+
+bool parses_rt(std::string_view list, std::uint32_t rt_expected) {
+    return parses_both(list, 0u, rt_expected);
 }
 
 bool refuses(std::string_view list, std::string_view named) {
     std::uint64_t what = 0u;
+    std::uint32_t rt_what = 0u;
     unsigned hint_share = galaxy::kHintShareDefault;
     std::string_view unknown;
-    return !galaxy::diagnostics_from_text(list, what, hint_share, unknown) && unknown == named;
+    return !galaxy::diagnostics_from_text(list, what, rt_what, hint_share, unknown) && unknown == named;
 }
 
 }  // namespace
@@ -42,6 +55,7 @@ int main() {
     ok &= expect(parses("frames", kDiagnoseFrames), "a set");
     ok &= expect(parses("heaps", kDiagnoseMemory | kDiagnoseHeaps), "heaps include memory");
     ok &= expect(parses("loads,profile", kDiagnoseSceneLoads | kDiagnoseFileReads | kDiagnoseProfile), "a set and a name");
+    ok &= expect(parses("loads,cold-store", kDiagnoseSceneLoads | kDiagnoseFileReads | kDiagnoseColdStore), "the cold store");
     ok &= expect(refuses("timeline,frame", "frame"), "a prefix is not a name");
     ok &= expect(refuses("Timeline", "Timeline"), "names are lower case");
     ok &= expect(refuses("memory,", ""), "an empty name after a comma");
@@ -58,22 +72,40 @@ int main() {
     ok &= expect(parses("record-all", kDiagnoseRecordAll), "the recorded path's check has its name");
     ok &= expect(parses("walk-every-picture", kDiagnoseWalkEveryPicture), "the replay's before measure has its name");
     ok &= expect(parses("replay-check", kDiagnoseReplayCheck), "the replay's check has its name");
-    ok &= expect(parses("rt-reference", kDiagnoseRtReference), "the tracer's reference has its name");
-    ok &= expect(parses("rt-paths", kDiagnoseRtPaths), "the path-traced reference has its name");
-    ok &= expect(parses("rt-view-source", std::uint64_t{1} << kDiagnoseRtViewShift) &&
-                     parses("rt-view-bounce-own", kDiagnoseRtView) && parses("rt-view-light,rt-paths", (std::uint64_t{3} << kDiagnoseRtViewShift) | kDiagnoseRtPaths),
+    ok &= expect(parses_rt("rt-reference", kRtDiagnoseReference), "the tracer's reference has its name");
+    ok &= expect(parses_rt("rt-paths", kRtDiagnosePaths), "the path-traced reference has its name");
+    ok &= expect(parses_rt("rt-view-source", 1u << kRtDiagnoseViewShift) && parses_rt("rt-view-bounce-own", kRtDiagnoseView) &&
+                     parses_rt("rt-view-light,rt-paths", (3u << kRtDiagnoseViewShift) | kRtDiagnosePaths),
                  "each developer view names its number in the view's bits");
-    ok &= expect(parses("rt-toggle", kDiagnoseRtToggle) && (kDiagnoseRtToggle & kDiagnoseRtView) == 0u,
+    ok &= expect(parses_rt("rt-toggle", kRtDiagnoseToggle) && (kRtDiagnoseToggle & kRtDiagnoseView) == 0u,
                  "the tracer's off-and-on run has its name, apart from the views' bits");
-    ok &= expect(parses("rt-no-history", kDiagnoseRtNoHistory), "the tracer's history-free run has its name");
+    ok &= expect(parses_rt("rt-no-history", kRtDiagnoseNoHistory), "the tracer's history-free run has its name");
+    ok &= expect(parses_rt("rt-items", kRtDiagnoseItems) && (kRtDiagnoseItems & (kRtDiagnoseView | kRtDiagnoseToggle)) == 0u,
+                 "the tracer's census of items has its name, apart from the views' bits");
+    ok &= expect(parses_both("timeline,rt-items,memory", kDiagnoseTimeline | kDiagnoseMemory, kRtDiagnoseItems),
+                 "a list names both words' items");
+    ok &= expect(LaunchArgs{}.rt_diagnostics == 0u, "none of the tracer's runs is on by default");
+    std::uint32_t rt_every = 0u;
+    for (const RtDiagnosticName& entry : kRtDiagnosticNames) {
+        rt_every |= entry.what;
+    }
+    ok &= expect(rt_every == (kRtDiagnoseItems | (kRtDiagnoseItems - 1u)), "every bit of the tracer's word has a name");
+    ok &= expect(parses("detail-steps", kDiagnoseDetailSteps) && (LaunchArgs{}.diagnostics & kDiagnoseDetailSteps) == 0u,
+                 "the detail levels' walk has its name and is off by default");
     ok &= expect(parses("no-dxgi14,fail-swap-create,fail-swap-query",
                         kDiagnoseNoDxgi14 | kDiagnoseFailSwapCreate | kDiagnoseFailSwapQuery),
                  "P-367's planted failures have their names");
+    ok &= expect(parses("cold-store", kDiagnoseColdStore), "N-1083's cold store has its name");
+    ok &= expect(parses("no-dxgi14,d3d11-0", kDiagnoseNoDxgi14 | kDiagnoseD3D11Level0) &&
+                     (LaunchArgs{}.diagnostics & kDiagnoseD3D11Level0) == 0u,
+                 "Windows 7's Direct3D 11 path has its name and is off by default");
+    ok &= expect(parses("vk10-min", kDiagnoseVulkan10Min) && (LaunchArgs{}.diagnostics & kDiagnoseVulkan10Min) == 0u,
+                 "the Vulkan 1.0 path's test has its name and is off by default");
     // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
-    // line is every == (kDiagnoseRtItems | (kDiagnoseRtItems - 1u)): every bit up to the highest, rt-items'.
-    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseRtItems | (kDiagnoseRtItems - 1u)), "every diagnostic has a name");
-    ok &= expect(parses("rt-items", kDiagnoseRtItems) && (kDiagnoseRtItems & (kDiagnoseRtView | kDiagnoseRtToggle)) == 0u,
-                 "the tracer's census of items has its name, apart from the views' bits");
+    // line is every == (kDiagnoseTextureRefuse << 1u) - 1u.
+    ok &= expect(parses("texture-refuse", kDiagnoseTextureRefuse) && (LaunchArgs{}.diagnostics & kDiagnoseTextureRefuse) == 0u,
+                 "the out-of-memory degrade's planted refusal has its name and is off by default");
+    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseTextureRefuse << 1u) - 1u, "every diagnostic has a name");
     ok &= expect(parses("overlay-probe", kDiagnoseOverlayProbe) && (LaunchArgs{}.diagnostics & kDiagnoseOverlayProbe) == 0u,
                  "the touch controls' probe has its name and is off by default");
     // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.

@@ -1104,10 +1104,13 @@ std::optional<Manifest> read_manifest(const std::filesystem::path& folder) {
     std::optional<Manifest> manifest = parse_manifest(text);
     // No "layers": the one layer "base" when layers/base is there (luma.md 4).
     std::error_code base_error;
-    if (manifest && !manifest->layers_listed && std::filesystem::is_directory(folder / "layers" / "base", base_error)) {
-        Layer base;
-        base.path = "layers/base";
-        manifest->layers.push_back(std::move(base));
+    if (manifest && !manifest->layers_listed) {
+        const std::filesystem::path base_folder = folder / "layers" / "base";
+        if (std::filesystem::is_directory(base_folder, base_error)) {
+            Layer base;
+            base.path = "layers/base";
+            manifest->layers.push_back(std::move(base));
+        }
     }
     return manifest;
 }

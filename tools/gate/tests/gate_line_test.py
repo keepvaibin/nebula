@@ -1286,7 +1286,8 @@ class Also(unittest.TestCase):
     def test_they_run_after_the_needed_checks_and_before_the_measure_one_after_another(self):
         slow = {"engine/vulkan": 0.6, "pictures/engine/d3d12": 0.2}
         g, w = self.run_also(["sanitizer/tour", "soak"], setup=lambda w: w.slow.update(slow), paths=ENGINE_ONLY)
-        also_names = ("build/windows-asan", "unit/game-asan", "tour-asan/d3d12", "soak", "soak-process")
+        # The sanitizer part runs the mod tests on its build too (N-1041, mods on since 12-05): mods-asan/d3d12 is the part's.
+        also_names = ("build/windows-asan", "unit/game-asan", "tour-asan/d3d12", "mods-asan/d3d12", "soak", "soak-process")
         needed = [e for n, b, e in w.times if n not in also_names]
         first_also = min(b for n, b, e in w.times if n in also_names)
         self.assertGreaterEqual(first_also, max(needed), "after every needed check ended")
@@ -1494,6 +1495,37 @@ class PaceCommand(unittest.TestCase):
             self.assertTrue(passed, detail)
             self.assertIn("pace-match-30/d3d12: pass", detail)
             self.assertIn("pace-match-30/vulkan: pass", detail)
+
+    def test_measure_full_command_runs_through_pace_py(self):
+        # measure/full (N-1043): pace/pc's command with the whole suite, every renderer, through pace.py's own parser and run.
+        pace = gate.pace_tool
+        seen, looks = [], []
+        saved = (pace.subprocess, pace.machine_quiet)
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            g = types.SimpleNamespace(bin=t / "bins", work=t / "run", args=types.SimpleNamespace(work=str(t), pace_fault=False),
+                                      paks_text=lambda: "RMGJ01=a.pak;RMGP01=b.pak")
+            work = t / "run" / "measure-full-pc"
+            cmd = gate.measure_full_command(g, work)
+            self.assertEqual(cmd[:5], [sys.executable, "-X", "utf8", "-I", str(gate.PACE)])
+            args = pace.parser().parse_args(cmd[5:])
+            self.assertEqual((args.command, args.renderers, args.again, args.quiet_minutes, pathlib.Path(args.suite)),
+                             ("run", "d3d12,vulkan,d3d11", True, gate.PACE_QUIET_MINUTES, gate.MEASURE_FULL_SUITE))
+            args.lock = str(t / "measure.lock")
+            try:
+                pace.subprocess = types.SimpleNamespace(run=self.fake_harness(seen))
+                pace.machine_quiet = lambda minutes: looks.append(minutes) or (True, "")
+                code = pace.run(args)
+            finally:
+                pace.subprocess, pace.machine_quiet = saved
+            suite = json.loads(gate.MEASURE_FULL_SUITE.read_text(encoding="utf-8"))["tests"]
+            self.assertEqual([s[0] for s in seen], ["d3d12", "vulkan", "d3d11"], "every renderer once")
+            self.assertTrue(all(len(s[3]) == len(suite) for s in seen), "every test of the suite on each: %s" % seen)
+            self.assertEqual(looks, [gate.PACE_QUIET_MINUTES] * 3, "each renderer waits for a quiet machine")
+            passed, detail, _, kind = gate.pace_reading(work, code, gate.MEASURE_FULL_RENDERERS)
+            for renderer in gate.MEASURE_FULL_RENDERERS:
+                self.assertIn("/%s" % renderer, detail)
+            self.assertNotIn("no run", detail)
 
     def test_pace_tablet_command_runs_through_pace_py(self):
         pace = gate.pace_tool

@@ -23,6 +23,7 @@
 
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/fsr_frame_generation.h"
 #include "galaxy/render/utility_shaders.h"
 #include "galaxy/render/frame_pass.h"
@@ -174,18 +175,13 @@ public:
     };
     // Reserves `count` consecutive slots; the caller writes views at `cpu` (write_view).
     Table allocate(unsigned count);
-    // Writes a view of `resource` (nullptr: a null view) at `at`, a slot of a table of this ring (allocate). A view is
-    // made once, into a CPU-only cache, and copied from there after: the same resource and description again cost a
-    // descriptor copy, not a view creation. The cache holds a reference to each resource it has a view of, so no new
-    // resource takes that address while the view is kept; begin_frame drops the views no frame wrote in the last
-    // frames_in_flight + 1 frames. A UAV has no counter resource.
+    // Writes a view of `resource` (nullptr: a null view) at `at`, a slot of a table of this ring (allocate), made there.
+    // No view is kept between frames: a cache of made views copied from a CPU-only heap (85eeb6d67) measured no faster
+    // than making each in place (P-026, 12-05). A UAV has no counter resource.
     void write_view(D3D12_CPU_DESCRIPTOR_HANDLE at, ID3D12Resource* resource,
                     const D3D12_SHADER_RESOURCE_VIEW_DESC& desc);
     void write_view(D3D12_CPU_DESCRIPTOR_HANDLE at, ID3D12Resource* resource,
                     const D3D12_UNORDERED_ACCESS_VIEW_DESC& desc);
-    // Views made since initialize (the cache's misses) and views kept now: tests and diagnostics.
-    [[nodiscard]] std::uint64_t views_made() const noexcept { return views_made_; }
-    [[nodiscard]] std::size_t views_kept() const noexcept { return views_.size(); }
     // Copies this frame's tables from the shadow heap into the heap (before the frame's command list is submitted).
     void flush();
 
@@ -251,34 +247,6 @@ private:
     [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE heap_cpu_at(unsigned index) const noexcept;  // a ring index, past the textures
     void fill_null(unsigned index, unsigned count);
     void copy_in(unsigned index, unsigned count);  // shadow -> heap, both by ring index
-    // The view cache (write_view). A key is the resource, the kind of view and the description's fields that its dimension
-    // reads, each at a fixed place in bytes that are otherwise zero (a description's padding never reaches the key).
-    struct ViewKey {
-        ID3D12Resource* resource = nullptr;
-        std::uint32_t kind = 0u;  // 0 SRV, 1 UAV
-        std::array<unsigned char, 48> desc{};
-        bool operator==(const ViewKey& other) const noexcept {
-            return resource == other.resource && kind == other.kind && desc == other.desc;
-        }
-    };
-    struct ViewKeyHash {
-        std::size_t operator()(const ViewKey& key) const noexcept;
-    };
-    struct KeptView {
-        Microsoft::WRL::ComPtr<ID3D12Resource> resource;
-        unsigned slot = 0u;
-        std::uint64_t written_frame = 0u;
-    };
-    // The cache's slot for `key` (`made`: it was missing, and the caller makes the view there); a null handle when the
-    // cache cannot grow (the caller makes the view in place).
-    D3D12_CPU_DESCRIPTOR_HANDLE view_slot(const ViewKey& key, ID3D12Resource* resource, bool& made);
-    std::unordered_map<ViewKey, KeptView, ViewKeyHash> views_;
-    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> view_heap_;  // CPU only
-    std::vector<unsigned> free_view_slots_;
-    unsigned view_capacity_ = 0u;
-    unsigned view_next_ = 0u;
-    std::uint64_t view_frame_ = 0u;
-    std::uint64_t views_made_ = 0u;
     ID3D12Device* device_ = nullptr;
     D3D12_DESCRIPTOR_HEAP_TYPE type_{};
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap_;
@@ -516,6 +484,7 @@ public:
     void set_scene_depth_needed(bool, bool) noexcept {}
     // A recorded pass's command lists continue the bound targets (parallel_record_end): nothing is held for them.
     void set_scene_records_parallel(bool) noexcept {}
+    void set_scene_color_fresh(bool) noexcept {}  // no pass end to leave the multisampled colour unstored at
     // The game's effects begin (the scene's ShadowSurface draw type, after its translucent lists) in a scene whose
     // blended draws write the reactive mask: the effects layer opens (cleared: nothing added, everything let through)
     // and its draws record what they blend over the scene target until the water's composite (kRenderStateLayerTarget).
@@ -877,6 +846,11 @@ private:
     bool fg_hudless_ready_ = false;
     unsigned fsr_rect_[4]{};
     [[nodiscard]] bool fsr_generation_wanted() const;
+    // FSR 3's frame generation context for this frame's sizes, made at the frame's start while no list records (P-050).
+    void prepare_frame_generation();
+    // The sizes (render, display) a context was last refused for: not tried again until they change or the swap chain is
+    // made again.
+    unsigned fsr_generation_refused_[4]{};
     bool create_swap_chain(bool fsr);
     void recreate_swap_chain(bool fsr);
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> command_list_;
@@ -1171,7 +1145,7 @@ private:
     void record_hdr_end();
     SceneCamera camera_pass_;
     ComposeRowsD3D12 compose_;
-    std::chrono::steady_clock::time_point camera_metered_{};
+    camera::MeterClock camera_clock_;
     // persistent_views: the conversion-source views live in the descriptor
     // ring's persistent prefix (else the caller writes them per use).
     // unordered_access: the colour target takes compute writes (the temporal
@@ -1362,6 +1336,14 @@ private:
     void reconcile_hdr_output();
     void publish_display_hdr();
     bool set_swap_chain_hdr(bool hdr, const PostOutput& levels);
+    // 10-bit SDR (RenderConfig::ten_bit_output): the swap chain R10G10B10A2 in the sRGB colour space while ten_bit_active_,
+    // the last write rounding to 1023 levels; followed by reconcile_hdr_output after HDR's switch. ten_bit_failed_: the
+    // swap chain refused it, not tried again until the setting changes.
+    bool ten_bit_active_ = false;
+    bool ten_bit_failed_ = false;
+    bool set_swap_chain_ten_bit(bool ten_bit);
+    // The swap chain's buffers in `format` at their size, the render target views made again (the GPU waited for first).
+    bool resize_swap_chain_format(DXGI_FORMAT format, const DXGI_SWAP_CHAIN_DESC1& current, const char* what);
     void apply_hdr_metadata(const PostOutput& levels);
     // The SDR picture of the frame for a capture while the swap chain is HDR: the post chain's last write again, into an
     // R8G8B8A8 target of the swap chain's size (kept). Null when the target cannot be made.

@@ -10,8 +10,12 @@
 // (why_not_words), which errs toward not resuming. Everything else
 // passes on untouched: Windows, to the next vectored handler and the crash reporter; POSIX, to the handler that was
 // there before (the default one ends the process), after one line on stderr naming the mod.
+//
+// The watchdog (watch_loop) stops a mod's code that ran LUMA_GUARD_STUCK_MS without returning (luma_guard.h): the
+// thread is made to trap there and the trap goes through the same checks, resumed as LUMA_GUARD_STUCK.
 #include "galaxy/luma_guard_host.h"
 #include "galaxy/mod_crash.h"
+#include "galaxy/signal_stack.h"
 #include "luma_guard_spans.h"
 #include "luma_guard_unwind.h"
 #include "luma_guard_words.h"
@@ -19,8 +23,13 @@
 #include <luma_guard.h>
 
 #include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
+#include <system_error>
+#include <thread>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -65,6 +74,9 @@ LumaGuardBlame g_blame = nullptr;
 
 // Whether `pc` is in a loaded mod library's code (any mod's: a library mod's function another mod called).
 bool in_mod_library(std::uintptr_t pc) noexcept { return g_spans.has(pc); }
+
+// The watchdog's half on the thread itself (defined with the watchdog, below the platforms' handlers).
+void watch(LumaGuardThread* thread) noexcept;
 
 // The mod's own code (the boundary's) or any mod library's: a fault there is a mod's fault.
 bool in_mod_code(const LumaGuardFrame* frame, std::uintptr_t pc) noexcept {
@@ -146,6 +158,7 @@ const char* fault_words(std::uint32_t fault) noexcept {
     case LUMA_GUARD_ACCESS: return "a memory access it may not make";
     case LUMA_GUARD_ILLEGAL: return "an instruction the processor refuses";
     case LUMA_GUARD_DIVIDE: return "a division by zero";
+    case LUMA_GUARD_STUCK: return "code that ran 10 seconds without returning";
     default: return "a stack overflow";
     }
 }
@@ -507,12 +520,83 @@ int32_t thread_enter(LumaGuardThread* thread) {
     // Leave room for the vectored handler and crash reporter when a mod exhausts this thread's stack.
     ULONG stack_bytes = 64 * 1024;
     SetThreadStackGuarantee(&stack_bytes);
-    return g_slot != TLS_OUT_OF_INDEXES && TlsSetValue(g_slot, thread) ? 0 : -1;
+    if (g_slot == TLS_OUT_OF_INDEXES || !TlsSetValue(g_slot, thread)) return -1;
+    watch(thread);
+    return 0;
+}
+
+// EFLAGS.TF: the processor traps (EXCEPTION_SINGLE_STEP) after the next instruction.
+constexpr DWORD kTrapFlag = 0x100u;
+// The instructions a watchdog's stop steps outside the mod's code (the game's code it called) before it gives up the try.
+constexpr std::uint32_t kStopSteps = 64u;
+
+// The checks of a fault the guard may resume, on the faulting thread; null when it may. Fills `chain`.
+const char* why_not_resume(LumaGuardThread* thread, LumaGuardFrame* frame, std::uint32_t fault, std::uintptr_t pc, CONTEXT* context,
+                           Chain& chain, bool unwind) noexcept {
+    const char* why = why_not_here(thread, frame, fault, pc, static_cast<std::uintptr_t>(context->Rsp));
+    if (why == nullptr) {
+        if (unwind) {
+            why = why_not_frames(frame, context, chain);
+        } else {
+            // No unwind data: the frames are read word by word, so only the fault is in the chain.
+            chain.add(pc);
+            chain.broken();
+            why = why_not_words(frame, static_cast<std::uintptr_t>(context->Rsp), 0);
+        }
+    }
+    return why;
+}
+
+// Resumes at the frame: luma_guard_call returns a second time, with 1.
+LONG resume_frame(LumaGuardThread* thread, LumaGuardFrame* frame, CONTEXT* context, std::uint32_t fault, std::uintptr_t pc,
+                  std::uintptr_t address) noexcept {
+    frame->fault = fault;
+    frame->pc = pc;
+    frame->address = address;
+    thread->handling = 1u;
+    context->Rcx = reinterpret_cast<DWORD64>(frame);
+    context->Rsp = ((frame->regs[LUMA_GUARD_SP] - 512u) & ~DWORD64{15}) - 8u;
+    context->Rip = reinterpret_cast<DWORD64>(frame->resume);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+// The trap the watchdog set (stop): taken in the mod's code it is resumed as LUMA_GUARD_STUCK; one step outside it is
+// stepped on, at most kStopSteps; else the try is given up and the watchdog tries again. Never passed on: a trap of the
+// watchdog's reaching the crash reporter would end the game for a mod's loop. A trap it did not set is not its own.
+LONG on_stop(EXCEPTION_POINTERS* info) noexcept {
+    const DWORD error = GetLastError();
+    auto* thread = static_cast<LumaGuardThread*>(TlsGetValue(g_slot));
+    SetLastError(error);
+    if (thread == nullptr || thread->stop_asked == 0u) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT* const context = info->ContextRecord;
+    LumaGuardFrame* const frame = thread->top;
+    const auto pc = static_cast<std::uintptr_t>(context->Rip);
+    if (frame != nullptr && frame == thread->stop_frame && thread->handling == 0u) {
+        if (!in_mod_code(frame, pc)) {
+            const std::uint32_t steps = thread->stop_asked - 1u;
+            thread->stop_asked = steps;
+            if (steps != 0u) {
+                context->EFlags |= kTrapFlag;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+        } else {
+            Chain chain(thread, frame, pc);
+            if (why_not_resume(thread, frame, LUMA_GUARD_STUCK, pc, context, chain, has_unwind_data(pc)) == nullptr) {
+                thread->stop_asked = 0u;
+                context->EFlags &= ~kTrapFlag;
+                return resume_frame(thread, frame, context, LUMA_GUARD_STUCK, pc, 0);
+            }
+        }
+    }
+    thread->stop_asked = 0u;
+    context->EFlags &= ~kTrapFlag;
+    return EXCEPTION_CONTINUE_EXECUTION;
 }
 
 LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
     std::uint32_t fault = LUMA_GUARD_NONE;
     switch (info->ExceptionRecord->ExceptionCode) {
+    case EXCEPTION_SINGLE_STEP: return on_stop(info);
     case EXCEPTION_ACCESS_VIOLATION:
     case EXCEPTION_IN_PAGE_ERROR: fault = LUMA_GUARD_ACCESS; break;
     case EXCEPTION_ILLEGAL_INSTRUCTION:
@@ -535,18 +619,8 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     Chain chain(thread, frame, pc);
-    const char* why = why_not_here(thread, frame, fault, pc, static_cast<std::uintptr_t>(context->Rsp));
     const bool unwind = has_unwind_data(pc);
-    if (why == nullptr) {
-        if (unwind) {
-            why = why_not_frames(frame, context, chain);
-        } else {
-            // No unwind data: the frames are read word by word, so only the fault is in the chain.
-            chain.add(pc);
-            chain.broken();
-            why = why_not_words(frame, static_cast<std::uintptr_t>(context->Rsp), 0);
-        }
-    }
+    const char* const why = why_not_resume(thread, frame, fault, pc, context, chain, unwind);
     if (why != nullptr) {
         // Not resumed: the chain for the crash record, from the fault through the code that is no mod's.
         Chain report(thread, frame, pc);
@@ -559,16 +633,10 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
         note(thread, frame, fault, pc, why);
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    frame->fault = fault;
-    frame->pc = pc;
-    frame->address = info->ExceptionRecord->NumberParameters >= 2 && fault == LUMA_GUARD_ACCESS
-                         ? static_cast<std::uintptr_t>(info->ExceptionRecord->ExceptionInformation[1])
-                         : 0;
-    thread->handling = 1u;
-    context->Rcx = reinterpret_cast<DWORD64>(frame);
-    context->Rsp = ((frame->regs[LUMA_GUARD_SP] - 512u) & ~DWORD64{15}) - 8u;
-    context->Rip = reinterpret_cast<DWORD64>(frame->resume);
-    return EXCEPTION_CONTINUE_EXECUTION;
+    const std::uintptr_t address = info->ExceptionRecord->NumberParameters >= 2 && fault == LUMA_GUARD_ACCESS
+                                       ? static_cast<std::uintptr_t>(info->ExceptionRecord->ExceptionInformation[1])
+                                       : 0;
+    return resume_frame(thread, frame, context, fault, pc, address);
 }
 #elif defined(_WIN32)
 // Windows on ARM64: no handler yet; install() says the guard is off.
@@ -576,33 +644,27 @@ int32_t thread_enter(LumaGuardThread*) { return -1; }
 #else
 #define LUMA_GUARD_HANDLER 1
 pthread_key_t g_slot;
-pthread_key_t g_alt;  // the alternate signal stack this module gave the thread, freed when the thread ends
 struct sigaction g_previous[4];
 const int kSignals[4] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE};
-constexpr std::size_t kAltBytes = 64 * 1024;
-
-void drop_alt(void* stack) {
-    stack_t off{};
-    off.ss_flags = SS_DISABLE;
-    sigaltstack(&off, nullptr);
-    munmap(stack, kAltBytes);
-}
+// The watchdog's stop (stop, on_stop): a signal whose default is to do nothing, so one that comes late is harmless.
+const int kStopSignal = SIGURG;
+struct sigaction g_previous_stop;
 
 int32_t thread_enter(LumaGuardThread* thread) {
     if (pthread_setspecific(g_slot, thread) != 0) return -1;
-    stack_t now{};
-    if (sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0) return 0;  // the thread has one
-    void* const stack = mmap(nullptr, kAltBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (stack == MAP_FAILED) return -1;
-    stack_t alt{};
-    alt.ss_sp = stack;
-    alt.ss_size = kAltBytes;
-    if (sigaltstack(&alt, nullptr) != 0) {
-        munmap(stack, kAltBytes);
-        return -1;
-    }
-    pthread_setspecific(g_alt, stack);
+    // The thread's stack bounds, which tell a stack overflow (on_signal), and a signal stack that holds the handlers
+    // (the crash log's walk after the guard's): Android's threads come with one of about 16 KB, which they overran
+    // (signal_stack.h, M-031).
+    galaxy::signal_stack::enter();
+    if (!galaxy::signal_stack::has_one()) return -1;
+    watch(thread);
     return 0;
+}
+
+// Below the thread's stack (its guard), as signal_stack::enter read it on this thread; false when it did not say.
+bool below_stack(std::uintptr_t at) noexcept {
+    const galaxy::signal_stack::Bounds stack = galaxy::signal_stack::bounds();
+    return stack.low != 0u && at < stack.low;
 }
 
 struct Registers {
@@ -641,7 +703,7 @@ void chain_by_records(Chain& chain, const LumaGuardFrame* frame, const Registers
     const std::uintptr_t top = static_cast<std::uintptr_t>(frame->regs[LUMA_GUARD_SP]);
     std::uintptr_t record = regs.fp;
     for (unsigned n = 0; n < 4096; ++n) {
-        if (record < regs.sp || record + 16u > top || (record & 7u) != 0u) break;
+        if (record < regs.sp || record + 16u > top || (record & 7u) != 0u || below_stack(record)) break;
         const std::uintptr_t ret = reinterpret_cast<const std::uintptr_t*>(record)[1];
         if (ret == frame->call_return) return;  // the boundary: every frame was followed
         if (in_mod_code(frame, ret)) {
@@ -740,14 +802,65 @@ void pass_on(int signal, siginfo_t* info, void* context) noexcept {
     }
 }
 
+// The watchdog's stop (stop): taken in the mod's code under the boundary it stopped, resumed as LUMA_GUARD_STUCK when
+// the guard's checks pass; else nothing happens and the watchdog tries again. A stop signal it did not send goes to
+// the handler that was there before.
+void on_stop(int signal, siginfo_t* info, void* raw) noexcept {
+    const int saved = errno;
+    auto* const thread = static_cast<LumaGuardThread*>(pthread_getspecific(g_slot));
+    if (thread == nullptr || thread->stop_asked == 0u) {
+        if ((g_previous_stop.sa_flags & SA_SIGINFO) != 0 && g_previous_stop.sa_sigaction != nullptr) {
+            g_previous_stop.sa_sigaction(signal, info, raw);
+        } else if (g_previous_stop.sa_handler != SIG_DFL && g_previous_stop.sa_handler != SIG_IGN && g_previous_stop.sa_handler != nullptr) {
+            g_previous_stop.sa_handler(signal);
+        }
+        errno = saved;
+        return;
+    }
+    thread->stop_asked = 0u;
+    auto* const context = static_cast<ucontext_t*>(raw);
+    const Registers regs = registers_of(context);
+    LumaGuardFrame* const frame = thread->top;
+    if (frame != nullptr && frame == thread->stop_frame && thread->handling == 0u && in_mod_code(frame, regs.pc)) {
+        Chain chain(thread, frame, regs.pc);
+        chain_by_records(chain, frame, regs);
+        const char* why = why_not_here(thread, frame, LUMA_GUARD_STUCK, regs.pc, regs.sp);
+        if (why == nullptr) why = why_not_words(frame, regs.sp, regs.lr);
+        if (why == nullptr) {
+            frame->fault = LUMA_GUARD_STUCK;
+            frame->pc = regs.pc;
+            frame->address = 0;
+            thread->handling = 1u;
+            resume_at(context, frame);
+        }
+    }
+    errno = saved;
+}
+
 void on_signal(int signal, siginfo_t* info, void* raw) {
+    if (signal == kStopSignal) {
+        on_stop(signal, info, raw);
+        return;
+    }
     auto* const context = static_cast<ucontext_t*>(raw);
     std::uint32_t fault = LUMA_GUARD_NONE;
     const Registers regs = registers_of(context);
     if (signal == SIGSEGV || signal == SIGBUS) {
         const auto address = reinterpret_cast<std::uintptr_t>(info->si_addr);
-        // A touch just below the stack pointer is the stack running out.
-        fault = address <= regs.sp + 256u && regs.sp - address < 65536u ? LUMA_GUARD_STACK : LUMA_GUARD_ACCESS;
+        // The stack running out: a touch just below the stack pointer, or the stack pointer or the touch within 64 KB
+        // of the thread's lowest stack address, either side: the system's guard below it, and on Android ART's own
+        // protected pages at the bottom of a Java thread's stack, inside the bounds the system gives. A large frame's
+        // first touch can be far above the stack pointer, which is then in those pages: read as an access fault, the
+        // word scan read there and faulted again inside this handler, and the kernel ended the game with no report
+        // (M-031, a 4 KB frame on Android). The bounds are read only on a thread inside a boundary (thread_enter read
+        // them there).
+        const galaxy::signal_stack::Bounds stack =
+            pthread_getspecific(g_slot) != nullptr ? galaxy::signal_stack::bounds() : galaxy::signal_stack::Bounds{};
+        const auto in_guard = [&stack](std::uintptr_t at) {
+            return stack.low != 0u && at < stack.low + 65536u && at + 65536u > stack.low;
+        };
+        const bool overflowed = (address <= regs.sp + 256u && regs.sp - address < 65536u) || in_guard(regs.sp) || in_guard(address);
+        fault = overflowed ? LUMA_GUARD_STACK : LUMA_GUARD_ACCESS;
     } else if (signal == SIGILL) {
         fault = LUMA_GUARD_ILLEGAL;
     } else if (signal == SIGFPE && (info->si_code == FPE_INTDIV || info->si_code == FPE_INTOVF)) {
@@ -789,6 +902,142 @@ void on_signal(int signal, siginfo_t* info, void* raw) {
 }
 #endif
 
+#if defined(LUMA_GUARD_HANDLER)
+// The watchdog (luma_guard.h, LUMA_GUARD_STUCK): a thread of its own, started at the first thread_enter, that looks at
+// every lasting thread record four times a second. A boundary whose `top` and `entries` stayed the same for
+// LUMA_GUARD_STUCK_MS is stopped while the thread runs the mod's own code: made to trap there (Windows: the trap flag,
+// one instruction on; POSIX: kStopSignal), where its handler (on_stop) resumes it as LUMA_GUARD_STUCK when the checks
+// of a fault pass. A thread found elsewhere (the game's code the mod called, as a wrap hook's call of the original does
+// for as long as the game's function takes; a wait in the system) is looked at again a second later; a wait that never
+// comes back to the mod's code is never stopped. It allocates nothing and takes no lock while a thread is suspended.
+constexpr std::uint32_t kMostWatched = 256u;  // as many as the kernel's pool (LumaGuard.cpp)
+constexpr std::uint32_t kWatchMs = 250u;
+constexpr std::uint32_t kRetryMs = 1000u;
+
+struct Watched {
+    LumaGuardThread* thread = nullptr;
+#if defined(_WIN32)
+    HANDLE handle = nullptr;
+#else
+    pthread_t id{};
+#endif
+    std::atomic<bool> gone{false};  // the thread ended (POSIX: set under g_watch_lock by the key's destructor)
+    // The watchdog thread's own.
+    LumaGuardFrame* top = nullptr;
+    std::uint32_t entries = 0;
+    std::uint64_t since_ms = 0;
+    std::uint64_t retry_ms = 0;
+};
+Watched g_watched[kMostWatched];
+std::atomic<std::uint32_t> g_watched_count{0};
+std::mutex g_watch_lock;
+std::once_flag g_watch_started;
+
+std::uint64_t now_ms() noexcept {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+void say(const char* text) noexcept {
+#if defined(_WIN32)
+    OutputDebugStringA(text);
+#else
+    (void)!write(2, text, std::strlen(text));
+#endif
+}
+
+#if defined(_WIN32)
+void stop(Watched& w, LumaGuardFrame* top, std::uint32_t entries) noexcept {
+    if (WaitForSingleObject(w.handle, 0) == WAIT_OBJECT_0) {
+        w.gone.store(true, std::memory_order_relaxed);
+        CloseHandle(w.handle);
+        w.handle = nullptr;
+        return;
+    }
+    if (SuspendThread(w.handle) == static_cast<DWORD>(-1)) return;
+    // GetThreadContext also waits until the thread is suspended.
+    CONTEXT context{};
+    context.ContextFlags = CONTEXT_CONTROL;
+    LumaGuardThread* const thread = w.thread;
+    if (GetThreadContext(w.handle, &context) != 0 && thread->top == top && thread->entries == entries && thread->handling == 0u &&
+        thread->stop_asked == 0u && in_mod_code(top, static_cast<std::uintptr_t>(context.Rip))) {
+        thread->stop_frame = top;
+        thread->stop_asked = kStopSteps;
+        context.EFlags |= kTrapFlag;
+        if (SetThreadContext(w.handle, &context) == 0) thread->stop_asked = 0u;
+    }
+    ResumeThread(w.handle);
+}
+#else
+void stop(Watched& w, LumaGuardFrame* top, std::uint32_t) noexcept {
+    std::lock_guard<std::mutex> lock(g_watch_lock);
+    LumaGuardThread* const thread = w.thread;
+    if (w.gone.load(std::memory_order_relaxed) || thread->handling != 0u || thread->stop_asked != 0u) return;
+    thread->stop_frame = top;
+    thread->stop_asked = 1u;
+    if (pthread_kill(w.id, kStopSignal) != 0) thread->stop_asked = 0u;
+}
+
+// The key's destructor, on a thread that ends: the watchdog never signals it again.
+void thread_gone(void* value) {
+    std::lock_guard<std::mutex> lock(g_watch_lock);
+    const std::uint32_t n = g_watched_count.load(std::memory_order_acquire);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (g_watched[i].thread == value) g_watched[i].gone.store(true, std::memory_order_relaxed);
+    }
+}
+#endif
+
+void look_at(Watched& w, std::uint64_t now) noexcept {
+    if (w.gone.load(std::memory_order_relaxed)) return;
+    LumaGuardFrame* const top = w.thread->top;
+    const std::uint32_t entries = w.thread->entries;
+    if (top == nullptr || top != w.top || entries != w.entries) {
+        w.top = top;
+        w.entries = entries;
+        w.since_ms = now;
+        w.retry_ms = 0;
+        return;
+    }
+    if (now - w.since_ms < LUMA_GUARD_STUCK_MS || now < w.retry_ms) return;
+    w.retry_ms = now + kRetryMs;
+    stop(w, top, entries);
+}
+
+void watch_loop() noexcept {
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(kWatchMs));
+        const std::uint64_t now = now_ms();
+        const std::uint32_t n = g_watched_count.load(std::memory_order_acquire);
+        for (std::uint32_t i = 0; i < n; ++i) look_at(g_watched[i], now);
+    }
+}
+
+void watch(LumaGuardThread* thread) noexcept {
+    if (thread == nullptr || thread->lasting == 0u) return;
+    try {
+        std::call_once(g_watch_started, [] { std::thread(watch_loop).detach(); });
+        std::lock_guard<std::mutex> lock(g_watch_lock);
+        const std::uint32_t n = g_watched_count.load(std::memory_order_relaxed);
+        if (n >= kMostWatched) return;
+        Watched& w = g_watched[n];
+#if defined(_WIN32)
+        constexpr DWORD kAccess = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | SYNCHRONIZE;
+        if (DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &w.handle, kAccess, FALSE, 0) == 0) {
+            say("guard: no handle for a thread that runs mods' code; a loop in its mods' code is not stopped\n");
+            return;
+        }
+#else
+        w.id = pthread_self();
+#endif
+        w.thread = thread;
+        g_watched_count.store(n + 1u, std::memory_order_release);
+    } catch (const std::system_error&) {
+        say("guard: the watchdog could not start; a mod's code that never returns is not stopped\n");
+    }
+}
+#endif
+
 const LumaGuardHost kHost = {sizeof(LumaGuardHost), thread_enter, code_range, function_at};
 
 }  // namespace
@@ -810,7 +1059,7 @@ bool install(void* (*find_symbol)(const char*)) noexcept {
     // First: a mod's fault is the guard's before any other handler sees it; everything else passes on.
     if (AddVectoredExceptionHandler(1, on_fault) == nullptr) return false;
 #else
-    if (pthread_key_create(&g_slot, nullptr) != 0 || pthread_key_create(&g_alt, drop_alt) != 0) return false;
+    if (pthread_key_create(&g_slot, thread_gone) != 0) return false;
     struct sigaction action{};
     action.sa_sigaction = on_signal;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;
@@ -818,6 +1067,10 @@ bool install(void* (*find_symbol)(const char*)) noexcept {
     for (int i = 0; i < 4; ++i) {
         if (sigaction(kSignals[i], &action, &g_previous[i]) != 0) return false;
     }
+    // The watchdog's stop: a system call it comes in starts again.
+    struct sigaction stop_action = action;
+    stop_action.sa_flags |= SA_RESTART;
+    if (sigaction(kStopSignal, &stop_action, &g_previous_stop) != 0) return false;
 #endif
     if (give(&kHost) != 1) return false;
     g_installed = true;

@@ -138,14 +138,9 @@ void LensFlareModel::control() {
     controlAnim();
 }
 
-// With G5's switch on the step keeps the flare's place from the screen's centre at the camera's own field of view, the same
-// on every screen (BrightObjBase::getNowCenter); the picture's place is made here, at its own width and field of view.
+// The step keeps the flare's place from the screen's centre at the camera's own field of view, the same on every screen
+// (BrightObjBase::getNowCenter); the picture's place is made here, at its own width and field of view.
 void LensFlareModel::calcAndSetBaseMtx() {
-    if (!MR::getClippingJudge()->isRunAll()) {
-        LiveActor::calcAndSetBaseMtx();
-        return;
-    }
-
     const f32 scale = MR::tanDegree(MR::getFovy() * 0.5f) / MR::tanDegree(MR::getRenderFovy() * 0.5f);
     const f32 lines = static_cast< f32 >(static_cast< s32 >(NebulaFrameClock::cScreenLines));
     Pos3f mtx;
@@ -276,12 +271,10 @@ bool LensFlareDirector::checkBrightObj(bool inArea) {
         return false;
     }
 
-    BrightSample samples[BrightObjBase::cSampleCount];
     for (u32 i = 0; i < mBrightObjCount; i++) {
         BrightObjBase* pObj = mBrightObjArray[i];
-        // With G5's switch on, seen in the reference volume (the same on every screen); the picture's sight pass shows only
-        // what its own picture holds.
-        const bool seen = MR::getClippingJudge()->isRunAll() ? pObj->countSeenSamples() != 0 : pObj->calcSamples(samples) != 0;
+        // Seen in the run volume (the same on every screen); the picture's sight pass shows only what its own picture holds.
+        const bool seen = pObj->countSeenSamples() != 0;
         if (pObj->isShining() && seen) {
             mSightObj = static_cast< s32 >(i);
             pObj->getNowCenter(&mNowCenter);
@@ -312,7 +305,7 @@ void LensFlareDirector::controlFlare(s32 area, bool hasBrightObj) {
     f32 screenRadius = screenCenter.length();
     Vec2f offset(screenCenter - position);
     Vec2f direction(offset.x, offset.y);
-    if (MR::getClippingJudge()->isRunAll()) {
+    {
         // The place is from the centre already (getNowCenter); the picture's offset scales it by the two fields of view, and
         // the ring's turn is read from the place alone, the same on every screen. Its strength is the picture's.
         direction.set(-position.x, -position.y);

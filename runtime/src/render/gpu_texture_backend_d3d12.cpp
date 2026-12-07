@@ -2,6 +2,7 @@
 // TextureStore's D3D12 side (gpu_texture_backend.h): the view heap, upload staging, placed textures and upload copies.
 
 #include "galaxy/render/gpu_texture_backend.h"
+#include "galaxy/render/gpu_memory_error.h"
 #include "barriers_d3d12.h"
 
 #include <algorithm>
@@ -175,17 +176,16 @@ void TextureBackend::write_view(std::uint32_t index, ID3D12Resource* texture, un
 }
 
 void TextureBackend::mirror_into(D3D12_CPU_DESCRIPTOR_HANDLE slots, std::uint32_t count, GrowFn grow, void* owner) {
-    if (views_made_ > count) {
-        throw std::runtime_error("[textures] more texture views than the shader-visible heap holds");
-    }
     mirror_ = slots;
     mirror_count_ = count;
     mirror_grow_ = grow;
     mirror_owner_ = owner;
-    // The views made so far, one copy per page of the CPU views.
-    for (std::uint32_t first = 0; first < views_made_;) {
+    // The views made so far that the heap holds, one copy per page of the CPU views (a view past it reads the null
+    // view: publish_view told it).
+    const std::uint32_t held = std::min(views_made_, count);
+    for (std::uint32_t first = 0; first < held;) {
         const std::uint32_t in_page = views_per_page_ - first % views_per_page_;
-        const std::uint32_t run = std::min(in_page, views_made_ - first);
+        const std::uint32_t run = std::min(in_page, held - first);
         D3D12_CPU_DESCRIPTOR_HANDLE slot = mirror_;
         slot.ptr += static_cast<SIZE_T>(first) * srv_stride_;
         device_->CopyDescriptorsSimple(run, slot, srv_cpu(first), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -203,7 +203,13 @@ void TextureBackend::publish_view(std::uint32_t index) {
             mirror_grow_(mirror_owner_, index);
         }
         if (index >= mirror_count_) {
-            throw std::runtime_error("[textures] more texture views than the shader-visible heap holds");
+            // The heap can grow no more (the device's limit less the ring's part): the view stays out of it and its
+            // draws read the null view (RendererD3D12::texture_slot). Told once.
+            if (views_past_heap_++ == 0u) {
+                std::fprintf(stderr, "[textures] view %u is past the shader-visible heap's %u texture slots: it draws empty\n",
+                             index, mirror_count_ + 1u);
+            }
+            return;
         }
     }
     D3D12_CPU_DESCRIPTOR_HANDLE slot = mirror_;
@@ -331,9 +337,12 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
         }
         made.texture.Reset();
     }
-    d3d_check(texture_heap_.create(
-        rd, gpu::Use::CopyDest, nullptr, made.texture, made.allocation_bytes),
-        "create default texture");
+    const HRESULT hr = texture_heap_.create(rd, gpu::Use::CopyDest, nullptr, made.texture, made.allocation_bytes);
+    if (hr == E_OUTOFMEMORY) {
+        throw gpu::OutOfVideoMemory("out of memory: the device refused a " + std::to_string(width) + "x" +
+                                    std::to_string(height) + " texture (E_OUTOFMEMORY)");
+    }
+    d3d_check(hr, "create default texture");
     return made;
 }
 

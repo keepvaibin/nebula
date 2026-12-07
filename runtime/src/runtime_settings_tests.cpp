@@ -156,6 +156,20 @@ int main() {
     galaxy::load_runtime_settings_from_file();
     passed &= expect(galaxy::get_runtime_settings().focus_loss == galaxy::FocusLoss::KeepRunning, "an unknown focus_loss is the default");
     passed &= expect(std::string(galaxy::focus_loss_key(galaxy::FocusLoss::KeepRunning)) == "keep", "focus_loss key");
+    passed &= expect(galaxy::get_runtime_settings().show_fps == galaxy::ShowFps::Off, "the frame counter is off by default");
+    write_text(settings_path, "show_fps=fps_frame_time\ncontrols_version=2\n");
+    galaxy::load_runtime_settings_from_file();
+    passed &= expect(galaxy::get_runtime_settings().show_fps == galaxy::ShowFps::RateAndTime, "show_fps=fps_frame_time loads");
+    write_text(settings_path, "show_fps=FPS\ncontrols_version=2\n");
+    galaxy::load_runtime_settings_from_file();
+    passed &= expect(galaxy::get_runtime_settings().show_fps == galaxy::ShowFps::Rate, "show_fps=fps loads, whatever the case");
+    write_text(settings_path, "show_fps=always\ncontrols_version=2\n");
+    galaxy::load_runtime_settings_from_file();
+    passed &= expect(galaxy::get_runtime_settings().show_fps == galaxy::ShowFps::Off, "an unknown show_fps is off");
+    passed &= expect(std::string(galaxy::show_fps_key(galaxy::ShowFps::Off)) == "off" &&
+                         std::string(galaxy::show_fps_key(galaxy::ShowFps::Rate)) == "fps" &&
+                         std::string(galaxy::show_fps_key(galaxy::ShowFps::RateAndTime)) == "fps_frame_time",
+                     "show_fps keys");
     galaxy::set_background_muted(true);
     passed &= expect(galaxy::background_muted(), "background mute set");
     galaxy::set_background_muted(false);

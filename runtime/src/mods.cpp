@@ -1082,7 +1082,10 @@ bool s_crashed_twice = false;
 // The mods whose code crashed the game at their last start (mods folder's .crashed_at_start, one id a line).
 fs::path crashed_at_start_file() {
     const fs::path folder = mods_folder();
-    return folder.empty() ? folder : folder / ".crashed_at_start";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / ".crashed_at_start";
 }
 
 std::set<std::string> read_crashed_at_start() {
@@ -1124,12 +1127,18 @@ bool code_off_after_crash() noexcept {
 
 std::filesystem::path safe_start_file() {
     const std::filesystem::path folder = mods_folder();
-    return folder.empty() ? folder : folder / ".safe_start";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / ".safe_start";
 }
 
 std::filesystem::path crash_file() {
     const std::filesystem::path folder = mods_folder();
-    return folder.empty() ? folder : folder / ".crash";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / ".crash";
 }
 
 SafeStart take_safe_start(bool asked) {
@@ -1194,7 +1203,10 @@ bool s_blocked_read = false;
 
 fs::path blocked_file() {
     const fs::path settings_file = mods_settings_file();
-    return settings_file.empty() ? settings_file : settings_file.parent_path() / "mods-blocked.txt";
+    if (settings_file.empty()) {
+        return settings_file;
+    }
+    return settings_file.parent_path() / "mods-blocked.txt";
 }
 
 // With s_blocked_mutex held.
@@ -1538,7 +1550,7 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
                         for (auto walk = fs::recursive_directory_iterator(*merge, walk_error);
                              !walk_error && walk != fs::recursive_directory_iterator(); walk.increment(walk_error)) {
                             if (!walk->is_regular_file(status_error)) continue;
-                            const std::string under = galaxy::path_text(walk->path().lexically_relative(*merge).generic_string());
+                            const std::string under = galaxy::generic_path_text(walk->path().lexically_relative(*merge));
                             for (std::string& key : luma::merge_keys(under, read_text(walk->path()))) settings_set.insert(std::move(key));
                         }
                     }
@@ -2090,7 +2102,11 @@ Libraries libraries_of(const std::vector<ModInfo>& mods) {
     Libraries out;
     for (const ModInfo& mod : mods) {
         std::error_code error;
-        if (mod.package && runs(mod) && fs::is_regular_file(mod.path / "code" / fs::path(from_utf8(mod.luma->id + ".lumi")), error)) {
+        if (!mod.package || !runs(mod)) {
+            continue;
+        }
+        const fs::path interface_file = mod.path / "code" / fs::path(from_utf8(mod.luma->id + ".lumi"));
+        if (fs::is_regular_file(interface_file, error)) {
             out.all.insert(mod.luma->id);
         }
     }
@@ -2342,7 +2358,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                     if (walk_error) note(layer.path + "/merge: the folder could not be read in full");
                     std::sort(found.begin(), found.end());
                     for (const fs::path& file : found) {
-                        plan.merges.push_back({galaxy::path_text(file.lexically_relative(*merge).generic_string()), file, mod.id});
+                        plan.merges.push_back({galaxy::generic_path_text(file.lexically_relative(*merge)), file, mod.id});
                     }
                 }
                 // A layer's assets/ goes into the mod's own store at Luma/<id>/<path> (luma.md 5): one plan line a
@@ -2360,7 +2376,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                     std::sort(found.begin(), found.end());
                     const std::string own = "Luma/" + mod.luma->id + "/";
                     for (const fs::path& file : found) {
-                        const std::string under = galaxy::path_text(file.lexically_relative(*assets).generic_string());
+                        const std::string under = galaxy::generic_path_text(file.lexically_relative(*assets));
                         if (under == "effects.json") {
                             plan.merges.push_back({own + under, file, mod.id});
                         } else {
@@ -2380,7 +2396,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                     if (walk_error) note(layer.path + "/patches: the folder could not be read in full");
                     std::sort(found.begin(), found.end());
                     for (const fs::path& file : found) {
-                        const std::string relative = galaxy::path_text(file.lexically_relative(*patches).generic_string());
+                        const std::string relative = galaxy::generic_path_text(file.lexically_relative(*patches));
                         const std::string entry = layer.path + "/" + utf8_name(*patches) + "/" + relative;
                         if (relative.size() <= 5u || lower(relative.substr(relative.size() - 5u)) != ".json") {
                             // The validator refuses it (L306's place); a mod that got here anyway is named, not misread.
@@ -2409,7 +2425,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
                     for (const fs::path& file : found) {
                         const std::string ending = lower(utf8_name(file.extension()));
                         if ((ending != ".png" && ending != ".dds") || galaxy::textures::is_dolphin_pack_name(utf8_name(file.stem()))) continue;
-                        const std::string relative = galaxy::path_text(file.lexically_relative(*textures).generic_string());
+                        const std::string relative = galaxy::generic_path_text(file.lexically_relative(*textures));
                         plan.textures.push_back({mod.id, layer.path + "/" + utf8_name(*textures) + "/" + relative, std::string(), file});
                     }
                 }
@@ -2562,6 +2578,21 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
     return plan;
 }
 
+namespace {
+std::mutex g_placement_facts_mutex;
+fs::path g_placement_facts;
+
+fs::path placement_facts() {
+    const std::lock_guard<std::mutex> lock(g_placement_facts_mutex);
+    return g_placement_facts;
+}
+}  // namespace
+
+void set_placement_facts(const fs::path& file) {
+    const std::lock_guard<std::mutex> lock(g_placement_facts_mutex);
+    g_placement_facts = file;
+}
+
 std::string plan_text(const ModPlan& plan, const std::string& game_id) {
     std::string text = game_id + "\n";
     {
@@ -2590,6 +2621,7 @@ std::string plan_text(const ModPlan& plan, const std::string& game_id) {
     for (const ModPlan::Patch& texture : plan.textures) {
         text += "%texture\t" + texture.mod_id + "\t" + texture.entry + "\t" + galaxy::path_text(texture.host) + "\n";
     }
+    if (const fs::path facts = placement_facts(); !facts.empty()) text += "%facts\t" + galaxy::path_text(facts) + "\n";
     return text;
 }
 
@@ -2637,6 +2669,13 @@ std::string plan_signature(const ModPlan& plan, const std::string& game_id) {
         text += "%texture\t" + texture.mod_id + "\t" + texture.entry + "\t" + galaxy::path_text(texture.host) + "\t" +
                 std::to_string(size) + "\t" + std::to_string(static_cast<long long>(time)) + "\n";
     }
+    // Other placement facts (a game updated, or found where it was not before) cook the stage patches again.
+    if (const fs::path facts = placement_facts(); !facts.empty()) {
+        std::error_code ec;
+        const auto size = fs::file_size(facts, ec);
+        const auto time = fs::last_write_time(facts, ec).time_since_epoch().count();
+        text += "%facts\t" + galaxy::path_text(facts) + "\t" + std::to_string(size) + "\t" + std::to_string(static_cast<long long>(time)) + "\n";
+    }
     return text;
 }
 
@@ -2668,7 +2707,10 @@ bool mods_differ_from_session(std::span<const ModInfo> mods) {
 namespace {
 fs::path code_layers_file() {
     const fs::path folder = mods_folder();
-    return folder.empty() ? fs::path() : folder / ".cooked" / "code-layers";
+    if (folder.empty()) {
+        return fs::path();
+    }
+    return folder / ".cooked" / "code-layers";
 }
 }  // namespace
 

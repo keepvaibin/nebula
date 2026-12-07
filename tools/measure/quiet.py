@@ -45,22 +45,36 @@ CPU_LOOK_SECONDS = 2.0
 COUNTER = r"\GPU Engine(*)\Utilization Percentage"
 
 
-def list_processes():
+def list_processes(run=subprocess.run):
     """[{pid, ppid, name, cmd}] of this computer's processes (Windows), or None when it cannot be read."""
     if os.name != "nt":
         return None
-    script = ("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | "
+    # The list is written as UTF-8 and read as bytes: a command line in another code page (any program's) must not
+    # stop the read (parse_processes).
+    script = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+              "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | "
               "ConvertTo-Json -Compress")
     try:
-        done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                              capture_output=True, text=True, timeout=60)
-        data = json.loads(done.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        done = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                   timeout=60)
+    except (OSError, subprocess.SubprocessError):
         return None
-    if isinstance(data, dict):
-        data = [data]
-    return [{"pid": int(p["ProcessId"]), "ppid": int(p["ParentProcessId"] or 0), "name": p["Name"] or "",
-             "cmd": p["CommandLine"] or ""} for p in data]
+    return parse_processes(done.stdout)
+
+
+def parse_processes(raw):
+    """The process list from PowerShell's JSON (bytes), or None when it is not one. A byte that is not UTF-8 is read as
+    U+FFFD: names and command lines are only compared with the build tools' and the game's names."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+        if isinstance(data, dict):
+            data = [data]
+        return [{"pid": int(p["ProcessId"]), "ppid": int(p["ParentProcessId"] or 0), "name": p["Name"] or "",
+                 "cmd": p["CommandLine"] or ""} for p in data]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 def descendants(procs, root):

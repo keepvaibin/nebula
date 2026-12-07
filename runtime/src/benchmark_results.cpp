@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // benchmark_results.h: the results folder, a result read back, and the frame-time graph.
 #include "galaxy/benchmark_results.h"
+#include "galaxy/path_text.h"
 
 #include "galaxy/platform_paths.h"
 #include "galaxy/strict_json.h"
@@ -19,7 +20,10 @@ namespace galaxy::bench {
 
 std::filesystem::path results_folder() {
     const std::filesystem::path diagnostics = nebula_diagnostics_directory();
-    return diagnostics.empty() ? std::filesystem::path() : diagnostics / "benchmarks";
+    if (diagnostics.empty()) {
+        return std::filesystem::path();
+    }
+    return diagnostics / "benchmarks";
 }
 
 std::filesystem::path new_result_file(const std::filesystem::path& folder) {
@@ -44,7 +48,7 @@ std::filesystem::path frames_file(const std::filesystem::path& result) {
 namespace {
 
 bool is_result_name(const std::filesystem::path& file) {
-    const std::string name = file.filename().string();
+    const std::string name = galaxy::path_text(file.filename());
     return name.size() == std::string("benchmark-20261115T070000Z.json").size() && name.rfind("benchmark-", 0) == 0 &&
            file.extension() == ".json";
 }

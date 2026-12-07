@@ -229,7 +229,8 @@ const Rule& benchmark_schema() {
                                          {"gpu_ms_last", n}, {"slowdown", n}, {"average_fps_first", n},
                                          {"average_fps_last", n}}))},
             {"recommendation",
-             nullable(object({{"budget_ms", n}, {"predicted_ms", n}, {"fits", boolean()}, {"cpu_bound", boolean()},
+             nullable(object({{"budget_ms", n}, {"predicted_ms", n}, {"fits", boolean()}, {"predicted_vram_mb", integer()},
+                              {"memory_fits", boolean()}, {"cpu_bound", boolean()},
                               {"cpu_thread", nullable(text(16))}, {"height_left_out", boolean()},
                               {"settings", list(object({{"key", text(32)}, {"current", integer()},
                                                         {"recommended", integer()}}),
@@ -362,10 +363,16 @@ std::filesystem::path last_log() {
 #if defined(_WIN32)
     const std::filesystem::path folder =
         !launch_args().settings.empty() ? launch_args().settings : nebula_data_directory();
-    return folder.empty() ? std::filesystem::path{} : folder / "logs" / "latest.log";
+    if (folder.empty()) {
+        return std::filesystem::path{};
+    }
+    return folder / "logs" / "latest.log";
 #else
     const std::filesystem::path data = nebula_data_directory();
-    return data.empty() ? std::filesystem::path{} : data / "logs" / "game.log";
+    if (data.empty()) {
+        return std::filesystem::path{};
+    }
+    return data / "logs" / "game.log";
 #endif
 }
 

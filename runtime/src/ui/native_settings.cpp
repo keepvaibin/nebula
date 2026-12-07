@@ -15,6 +15,7 @@
 #include "galaxy/path_text.h"
 #include "galaxy/ui/settings_save_model.h"
 #include "galaxy/ui/settings_threads.h"
+#include "galaxy/ui/background_writers.h"
 #include "galaxy/windows_power.h"
 #include "galaxy/controller_hid.h"
 
@@ -240,7 +241,10 @@ bool handle_home_menu_key(std::uintptr_t key, bool was_down) {
     case VK_ESCAPE:
     case VK_BACK: action = HomeAction::Back; break;
     case VK_HOME: action = HomeAction::Close; break;
-    default: break;
+    default:
+        // The key that opened it (the keyboard's HOME binding) closes it; a held key's repeats do nothing (key()).
+        if (galaxy::host::key_opens_home(key)) action = HomeAction::Close;
+        break;
     }
     s_home_menu.key(action, was_down);
     return true;
@@ -663,7 +667,7 @@ unsigned runtime_draft_changes(RuntimeSettings* live) {
     const RuntimeSettings& d = s_runtime_draft;
     const RuntimeSettings& b = s_runtime_base;
     // A setting added to RuntimeSettings is drafted here too: these bindings stop compiling until it is.
-    [[maybe_unused]] const auto& [mode, audio, text_speed, language, discord_status, button_icons, co_star, menu_text_size, focus_loss] = d;
+    [[maybe_unused]] const auto& [mode, audio, text_speed, language, discord_status, button_icons, co_star, menu_text_size, focus_loss, show_fps] = d;
     [[maybe_unused]] const auto& [master, music, sfx, voice, ambience, cutscene, wiimote_speaker, speakers] = d.audio;
     RuntimeSettings scratch{};
     RuntimeSettings& out = live != nullptr ? *live : scratch;
@@ -689,6 +693,7 @@ unsigned runtime_draft_changes(RuntimeSettings* live) {
     take(d.co_star, b.co_star, out.co_star);
     take(d.menu_text_size, b.menu_text_size, out.menu_text_size);
     take(d.focus_loss, b.focus_loss, out.focus_loss);
+    take(d.show_fps, b.show_fps, out.show_fps);
     return changes;
 }
 
@@ -2028,10 +2033,8 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
         return true;
     case VK_TAB:
     case VK_NEXT:
-        cycle_native_settings_tab(1);
-        return true;
     case VK_PRIOR:
-        cycle_native_settings_tab(-1);
+        cycle_native_settings_tab(galaxy::ui::settings_tab_key_step(key, false));
         return true;
     case VK_UP:
     case VK_DOWN:
@@ -2110,6 +2113,9 @@ public:
 #if defined(_WIN32)
             state.hdr_refused = render::os_hdr::refused();
 #endif
+            state.ten_bit_offered = get_render_feature_caps().ten_bit_output.settings_exposed;
+            state.ten_bit_in_use = get_render_config_chosen().ten_bit_output;
+            state.ten_bit_active = hdr.ten_bit;
         }
         state.output_size = settings_output_size(render);
         state.window_sizes = settings_window_sizes(current, render.aspect_mode);
@@ -2335,8 +2341,15 @@ void finish_saves_import(const galaxy::save_transfer::ImportResult& result) {
     s_saves_step.store(ui::SavesStep::Idle, std::memory_order_release);
 }
 
+// The writers started off the game thread (a save import's commit, a save export, a mod import): counted while they
+// write, so the game's end and its restart wait for them (finish_background_writes) and a quit right after an import
+// never cuts its write midway (INST-05). One is made on the starting thread, before its thread, and ends when its files
+// are written (before it asks for a restart, which waits for it). Never destroyed: a writer left past the limit may
+// still end after main returns.
+galaxy::ui::BackgroundWriters& s_writers = *new galaxy::ui::BackgroundWriters;
+
 // Off the game thread: the chosen files put together with the save as the game read it at the write, then placed.
-void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice) {
+void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice, std::shared_ptr<galaxy::ui::BackgroundWriters::Run> run) {
     galaxy::save_transfer::ImportResult result;
     std::vector<std::byte> merged;
     result.error = galaxy::save_transfer::merge_saves(current, choice.imported, choice.targets, &merged);
@@ -2347,6 +2360,7 @@ void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice) {
                      ? galaxy::save_transfer::commit_import(plan, galaxy::save_transfer::game_save_root())
                      : galaxy::save_transfer::ImportResult{plan.error, {}, 0};
     }
+    run->end();
     finish_saves_import(result);
 }
 
@@ -2401,7 +2415,9 @@ void saves_read_done(void* context, std::int32_t status, const std::uint8_t* imp
                 return;
             }
         }
-        std::thread(write_saves_by_file, saves_bytes(current, current_length), std::move(*s_saves_by_file)).detach();
+        std::thread(write_saves_by_file, saves_bytes(current, current_length), std::move(*s_saves_by_file),
+                    s_writers.begin())
+            .detach();
         s_saves_by_file.reset();
         s_saves_plan.reset();
     } catch (...) {
@@ -2511,7 +2527,7 @@ void confirm_saves_import(bool whole) {
         s_saves_step.store(ui::SavesStep::Idle, std::memory_order_release);
         return;
     }
-    std::thread([plan] {
+    std::thread([plan, run = s_writers.begin()] {
         const galaxy::save_transfer::ImportResult result =
             galaxy::save_transfer::commit_import(*plan, galaxy::save_transfer::game_save_root());
         if (result.error == galaxy::save_transfer::Error::kNone) {
@@ -2520,6 +2536,7 @@ void confirm_saves_import(bool whole) {
             const unsigned counters = galaxy::stats::merge(plan->stats);
             std::cerr << "[settings] save import: " << unlocks << " achievements and " << counters << " stats merged\n";
         }
+        run->end();
         finish_saves_import(result);
     }).detach();
 }
@@ -2528,13 +2545,14 @@ void start_saves_export() {
     if (!opens_on_desktop("the save dialog")) return;
     ui::SavesStep idle = ui::SavesStep::Idle;
     if (!s_saves_step.compare_exchange_strong(idle, ui::SavesStep::Exporting, std::memory_order_acq_rel)) return;
-    std::thread([] {
+    std::thread([run = s_writers.begin()] {
         const std::filesystem::path folder = galaxy::runtime_settings_folder() / ".export";
         std::error_code error;
         std::filesystem::remove_all(folder, error);
         const galaxy::save_transfer::ExportResult made = galaxy::save_transfer::export_saves(
             galaxy::save_transfer::game_save_root(), folder, NEBULA_VERSION,
             galaxy::save_transfer::Progress{galaxy::achievements::text(), galaxy::stats::text()});
+        run->end();
         if (made.error != galaxy::save_transfer::Error::kNone) {
             {
                 const std::lock_guard<std::mutex> lock(s_saves_mutex);
@@ -2733,7 +2751,7 @@ std::shared_ptr<const NativeSettingsPicture> read_menu_picture(const std::filesy
         picture->width = std::max(1u, width / factor);
         picture->height = std::max(1u, height / factor);
         picture->rgba = shrink_picture(pixels.levels[level], width, height, factor, picture->width, picture->height);
-        std::cerr << "[mods] picture " << file.filename().string() << " (" << width << " by " << height << ") shown at "
+        std::cerr << "[mods] picture " << galaxy::path_text(file.filename()) << " (" << width << " by " << height << ") shown at "
                   << picture->width << " by " << picture->height << '\n';
         return picture;
     }
@@ -3509,7 +3527,7 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
         s_mod_import_message = "AN IMPORT IS RUNNING: TRY AGAIN WHEN IT ENDS";
         return false;
     }
-    std::thread([sources = std::move(sources), problem = std::move(problem), allow_older] {
+    std::thread([sources = std::move(sources), problem = std::move(problem), allow_older, run = s_writers.begin()] {
         const std::filesystem::path folder = galaxy::mods::mods_folder();
         std::string message;
         unsigned imported = 0;
@@ -6228,6 +6246,21 @@ void open_native_settings(unsigned page) {
     set_native_settings_visible(true);
 }
 
+bool choose_native_settings_row(const std::string& label) {
+    const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
+    const unsigned tab = s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount;
+    if (!s_native_settings_visible.load(std::memory_order_relaxed) || !settings_page_tab(tab)) return false;
+    const std::vector<ui::SettingsRow> page = settings_page(tab, s_settings_draft, s_runtime_draft, get_render_feature_caps());
+    for (std::size_t row = 0u; row < page.size(); ++row) {
+        if (page[row].heading || page[row].label != label) continue;
+        end_controls_capture();
+        s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
+        s_native_settings_row.store(static_cast<unsigned>(row), std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
 bool open_native_settings_for_waiting_code() {
     {
         const std::lock_guard<std::mutex> lock(s_mods_mutex);
@@ -6594,10 +6627,15 @@ bool native_window_input_captured() noexcept {
 bool native_settings_handle_window_key(
     std::uintptr_t virtual_key,
     bool was_down,
-    std::uint32_t normalized) {
+    std::uint32_t normalized,
+    bool shift) {
     {
         const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
         s_handled_key_normalized = normalized;
+    }
+    // Shift+Tab: the page before, as Page Up (every page, Windows and SDL alike).
+    if (virtual_key == VK_TAB && galaxy::ui::settings_tab_key_step(virtual_key, shift) < 0) {
+        virtual_key = VK_PRIOR;
     }
     return handle_native_settings_key(virtual_key, was_down);
 }
@@ -6989,7 +7027,16 @@ void native_settings_input(NativeSettingsInput input, int arg) {
     }
 }
 
-void home_menu_open() noexcept { s_home_menu.open(); }
+void home_menu_open() noexcept {
+    // The settings (with the HDR calibration, the benchmark's results and the rest it holds) are open: no second menu
+    // over them.
+    if (s_native_settings_visible.load(std::memory_order_acquire)) {
+        s_home_menu.refuse();
+        std::cerr << "[home] not opened over the settings\n";
+        return;
+    }
+    s_home_menu.open();
+}
 int home_menu_poll() noexcept { return s_home_menu.poll(); }
 void home_menu_close() noexcept { s_home_menu.hide(); }
 bool home_menu_visible() noexcept { return s_home_menu.visible.load(std::memory_order_acquire); }
@@ -7003,6 +7050,9 @@ std::int32_t take_pointer_wheel() noexcept {
 }  // namespace galaxy::render
 
 void galaxy::ui::finish_settings_threads(unsigned save_wait_ms) noexcept {
+    if (!galaxy::render::finish_background_writes(save_wait_ms)) {
+        std::cerr << "[settings] an import or export still writes at the end: its thread is left to it\n";
+    }
     galaxy::render::finish_settings_save(save_wait_ms);
     galaxy::render::finish_drop_worker();
     benchmark_menu::finish();
@@ -7025,6 +7075,14 @@ void finish_settings_save(unsigned save_wait_ms) noexcept {
 
 void finish_drop_worker() noexcept {
     stop_drop_worker();
+}
+
+bool finish_background_writes(unsigned wait_ms) noexcept {
+    try {
+        return s_writers.finish(std::chrono::milliseconds(wait_ms));
+    } catch (...) {
+        return false;
+    }
 }
 
 }  // namespace galaxy::render}

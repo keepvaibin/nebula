@@ -22,6 +22,30 @@ def proc(pid, name, ppid=1, cmd=""):
     return {"pid": pid, "ppid": ppid, "name": name, "cmd": cmd}
 
 
+# ---- Reading the list (list_processes, parse_processes) ----
+# A command line that is not UTF-8 (a byte 0xfb, as a process on the PC had on 12-03) still gives the list.
+raw = (b'[{"ProcessId":4,"ParentProcessId":0,"Name":"System","CommandLine":null},'
+       b'{"ProcessId":9,"ParentProcessId":4,"Name":"ninja.exe","CommandLine":"ninja -C d:/x\xfb"}]')
+read = quiet.parse_processes(raw)
+check(read is not None and [p["name"] for p in read] == ["System", "ninja.exe"] and read[1]["cmd"].endswith("\ufffd"),
+      "a list with a byte that is not UTF-8 is read: %s" % read)
+check(quiet.parse_processes(b'{"ProcessId":4,"ParentProcessId":null,"Name":"System","CommandLine":null}')
+      == [{"pid": 4, "ppid": 0, "name": "System", "cmd": ""}], "one process (PowerShell's object, not a list)")
+for bad in (None, b"", b"not json", b'[{"ProcessId":4}]', b'"text"'):
+    check(quiet.parse_processes(bad) is None, "no list from %r" % (bad,))
+
+
+class Done:
+    def __init__(self, stdout):
+        self.stdout = stdout
+
+
+if quiet.os.name == "nt":
+    asked = []
+    got = quiet.list_processes(run=lambda args, **kw: asked.append(kw) or Done(raw))
+    check(got is not None and len(got) == 2 and asked and "text" not in asked[0] and "encoding" not in asked[0],
+          "list_processes reads bytes and decodes them itself: %s %s" % (got, asked))
+
 ME = 100
 quiet_list = [proc(4, "System", 0), proc(ME, "python.exe", 50), proc(7, "chrome.exe", 50), proc(8, "java.exe", 50, "java -jar ide.jar")]
 

@@ -12,11 +12,62 @@
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
-#pragma comment(lib, "shcore.lib")
 
 namespace nebula::ui {
 
 namespace {
+// The DPI functions newer than Windows 7, looked up so that Setup starts there (tools/check_win7_imports.py). Windows 7
+// scales every window by the system's DPI: its answers stand in.
+template <typename Fn>
+Fn Later(const wchar_t* module, const char* name) {
+    HMODULE loaded = GetModuleHandleW(module);
+    if (!loaded) loaded = LoadLibraryExW(module, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return loaded ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(loaded, name))) : nullptr;
+}
+
+UINT SystemDpi() {
+    using Fn = UINT(WINAPI*)();
+    static const Fn call = Later<Fn>(L"user32.dll", "GetDpiForSystem");
+    if (call) return call();
+    HDC screen = GetDC(nullptr);
+    int dpi = screen ? GetDeviceCaps(screen, LOGPIXELSX) : 0;
+    if (screen) ReleaseDC(nullptr, screen);
+    return dpi > 0 ? UINT(dpi) : 96u;
+}
+
+UINT WindowDpi(HWND window) {
+    using Fn = UINT(WINAPI*)(HWND);
+    static const Fn call = Later<Fn>(L"user32.dll", "GetDpiForWindow");
+    return call ? call(window) : 0u;
+}
+
+UINT MonitorDpi(HMONITOR monitor) {
+    using Fn = HRESULT(WINAPI*)(HMONITOR, MONITOR_DPI_TYPE, UINT*, UINT*);
+    static const Fn call = Later<Fn>(L"shcore.dll", "GetDpiForMonitor");
+    UINT x = 0, y = 0;
+    return call && SUCCEEDED(call(monitor, MDT_EFFECTIVE_DPI, &x, &y)) ? x : 0u;
+}
+
+void BecomeDpiAware() {
+    using Fn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    static const Fn call = Later<Fn>(L"user32.dll", "SetProcessDpiAwarenessContext");
+    if (call) {
+        call(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    } else {
+        SetProcessDPIAware();
+    }
+}
+
+void AdjustForDpi(RECT* rect, DWORD style, DWORD exStyle, UINT dpi) {
+    using Fn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+    static const Fn call = Later<Fn>(L"user32.dll", "AdjustWindowRectExForDpi");
+    if (call) {
+        call(rect, style, FALSE, exStyle, dpi);
+    } else {
+        AdjustWindowRectEx(rect, style, FALSE, exStyle);
+    }
+}
+
 const wchar_t* const kFormClass = L"NebulaForm";
 const wchar_t* const kPageClass = L"NebulaPage";
 const UINT kPostMessage = WM_APP + 1;
@@ -63,7 +114,7 @@ HFONT FontAt(HFONT font, UINT dpi) {
 int Px(int value, UINT dpi) { return MulDiv(value, int(dpi), 96); }
 
 UINT DpiOf(HWND window) {
-    UINT dpi = GetDpiForWindow(window);
+    UINT dpi = WindowDpi(window);
     return dpi ? dpi : g_dpi;
 }
 
@@ -89,8 +140,8 @@ LRESULT CALLBACK PageProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 }  // namespace
 
 void Init() {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    g_dpi = GetDpiForSystem();
+    BecomeDpiAware();
+    g_dpi = SystemDpi();
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_TAB_CLASSES | ICC_BAR_CLASSES | ICC_PROGRESS_CLASS |
                                                         ICC_LISTVIEW_CLASSES | ICC_UPDOWN_CLASS | ICC_LINK_CLASS};
     InitCommonControlsEx(&controls);
@@ -150,11 +201,11 @@ Form::Form(const wstring& title, int width, int height, HFONT font, Form* owner,
     POINT cursor;
     GetCursorPos(&cursor);
     HMONITOR onMonitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
-    UINT dpiX = 0, dpiY = 0;
-    dpi_ = SUCCEEDED(GetDpiForMonitor(onMonitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) && dpiX ? dpiX : g_dpi;
+    const UINT monitorDpi = MonitorDpi(onMonitor);
+    dpi_ = monitorDpi ? monitorDpi : g_dpi;
     font_ = FontAt(font_, dpi_);
     RECT rect{0, 0, Px(width, dpi_), Px(height, dpi_)};
-    AdjustWindowRectExForDpi(&rect, style, FALSE, exStyle, dpi_);
+    AdjustForDpi(&rect, style, exStyle, dpi_);
     int w = rect.right - rect.left, h = rect.bottom - rect.top;
     MONITORINFO monitor{sizeof(monitor)};
     GetMonitorInfoW(onMonitor, &monitor);
@@ -552,6 +603,9 @@ LRESULT Form::Handle(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
             if (*handler) (*handler)();
             return 0;
         }
+        case WM_QUERYENDSESSION:
+            if (onEndSession && !onEndSession()) return FALSE;
+            break;
         case WM_CLOSE:
             if (onClosing && !onClosing()) return 0;
             DestroyWindow(hwnd);

@@ -4,6 +4,7 @@
 // the shell on the same thread. The worker starts at the first clipboard or link request (no cost with no mod).
 
 #include "galaxy/luma_system_platform.h"
+#include "galaxy/windows_later.h"
 
 #include "galaxy/windows_api.h"
 
@@ -669,7 +670,7 @@ void win32_window_changed(void* window, int active, bool settings_changed) noexc
                                      : 0u;
         }
     }
-    const UINT dpi = GetDpiForWindow(hwnd);
+    const UINT dpi = ::galaxy::win::dpi_for_window(hwnd);
     display.scale = dpi != 0u ? dpi * 1000u / 96u : 1000u;
     const bool in_front = active >= 0 ? active != 0 : GetForegroundWindow() == hwnd;
     display.focused = in_front && !IsIconic(hwnd) ? 1u : 0u;

@@ -322,12 +322,19 @@ class Track(Fixture):
             def answers(self):
                 return True
         fake_android = type("M", (), {"Device": Device})
+        mod_runs = []
+
+        def fake_mods(g_, renderer, label="mods", device=None, quick=None, **_):
+            # mods = full (12-05): the long run's tablet track plays every mod test on the tablet (mods/tablet) as a piece of its own
+            mod_runs.append((renderer, label, device, quick))
+            return lambda log: (True, "643 of 643 pass")
         patches = [mock.patch.object(gate.HarnessSource, "start", start), mock.patch.object(gate, "android_module", lambda: fake_android),
                    mock.patch.object(gate.machine, "ensure_adb_server", lambda *a: None),
                    mock.patch.object(gate, "build_android", lambda g: (lambda log: (True, "built"))),
                    mock.patch.object(gate, "device_step", lambda g, step: (lambda log: (True, step + " ok"))),
                    mock.patch.object(gate, "device_screen", lambda work: (1920, 1200)),
-                   mock.patch.object(gate, "replays", lambda *a, **k: (lambda log: (True, "102 of 102 the same")))]
+                   mock.patch.object(gate, "replays", lambda *a, **k: (lambda log: (True, "102 of 102 the same"))),
+                   mock.patch.object(gate, "mod_tests", fake_mods)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -351,10 +358,15 @@ class Track(Fixture):
         self.assertEqual([r["check"] for r in g.results].count("tour/tablet"), 1)
         for name in ("build/android", "tablet/prepare", "android/tablet", "tour/tablet", "tablet/remove", "tour/tablet-pc", "replays/tablet"):
             self.assertEqual(rows[name]["state"], "pass", (name, rows.get(name)))
-        tablet_pieces = [p for p in g.part_log if p["part"].startswith("tablet ") and p.get("beside")]
+        mods_pieces = [p for p in g.part_log if p["part"] == "tablet mods"]
+        tablet_pieces = [p for p in g.part_log if p["part"].startswith("tablet ") and p.get("beside") and p["part"] != "tablet mods"]
         pc_pieces = [p for p in g.part_log if p["part"].startswith("tablet-pc")]
         self.assertGreater(len(tablet_pieces), 3, "the tablet's 102 stops are pieces")
-        self.assertEqual(len(pc_pieces), len(tablet_pieces), "each tablet piece has its PC piece")
+        self.assertEqual(len(pc_pieces), len(tablet_pieces), "each piece of the tablet's stops has its PC piece")
+        self.assertEqual(len(mods_pieces), 1, "every mod test on the tablet is one piece of its own")
+        self.assertTrue(mods_pieces[0].get("beside"), "the mods piece plays beside the PC's parts, under the tablet's lock")
+        self.assertEqual(rows["mods/tablet"]["state"], "pass", rows.get("mods/tablet"))
+        self.assertEqual(mod_runs, [("vulkan", "mods-tablet", "T", False)], "every mod test, once, on the tablet")
         self.assertTrue(all(not p.get("beside") for p in pc_pieces), "the PC's piece is a PC part under the gate lock")
         self.assertEqual(sum(n for tag, n, _ in starts if tag == "tour-tablet-vulkan"), 102)
         self.assertEqual(sum(n for tag, n, _ in starts if tag == "tour-tablet-pc-d3d12"), 102)

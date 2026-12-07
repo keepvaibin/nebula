@@ -8,6 +8,7 @@
 
 #include "galaxy/launch_args.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/detail_governor.h"
 #include "galaxy/render/frame_pass.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/render_config.h"
@@ -37,14 +38,26 @@ public:
     // the picture arbiter's budget replaces where it gives one (present_clock.h g_resolution_budget_ms: the slot in use,
     // so the resolution and the in-between pictures answer to one budget, I-010). The step drawn is published for the
     // arbiter (g_resolution_sixteenths, g_resolution_floor). Returns the step's rectangle: `extent` itself while off.
+    // The detail Nebula adds past the console's picture (DetailGovernor, G10.15) answers to the same budget whatever the
+    // setting: it is spent first, and the resolution only once it is all spent; going up, the resolution comes back whole
+    // first. Its level, eased over kDetailFadeMs, is published for the walk (g_detail_eased).
     FrameMap update(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms) noexcept {
         const FrameMap rect = choose(on, extent, floor, gpu_ms, budget_ms);
         g_resolution_sixteenths.store(sixteenths(), std::memory_order_relaxed);
         g_resolution_floor.store(lowest_sixteenths(), std::memory_order_relaxed);
+        g_detail_eased.store(eased_, std::memory_order_relaxed);
         return rect;
     }
+    [[nodiscard]] unsigned detail_level() const noexcept { return detail_.level(); }
+    [[nodiscard]] float detail_eased() const noexcept { return eased_; }
     // --diagnostics resolution-steps: on whatever the setting, walking the steps (update) instead of following the GPU.
     void set_walk(bool walk) noexcept { walk_ = walk; }
+    // --diagnostics detail-steps: the detail level walks every level and back (update) instead of following the GPU. A run
+    // of fixed steps (`held`) holds all of it unless the walk is asked for: its pictures repeat on every machine.
+    void set_detail_walk(bool walk, bool held) noexcept {
+        detail_walk_ = walk;
+        detail_held_ = held && !walk;
+    }
     // The step's rectangle of the extent (the extent while off).
     [[nodiscard]] FrameMap rectangle() const noexcept {
         if (!on_) {
@@ -61,29 +74,34 @@ public:
 private:
     FrameMap choose(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms) noexcept {
         const std::int64_t now = qpc_now();
+        const double picture_ms =
+            last_qpc_ != 0 ? static_cast<double>(now - last_qpc_) * 1000.0 / static_cast<double>(qpc_frequency()) : 0.0;
+        last_qpc_ = now;
+        const double arbiter_ms = g_resolution_budget_ms.load(std::memory_order_relaxed);
+        if (arbiter_ms > 0.0) {
+            budget_ms = arbiter_ms;
+        }
         // The arbiter's ceiling (G10.9: Android's battery game mode): under 16 the share is held there even with dynamic
         // resolution off, where the GPU's time then moves nothing.
         const unsigned ceiling = g_resolution_ceiling.load(std::memory_order_relaxed);
         const bool held = ceiling < 16u;
+        const bool follows = on && !walk_;  // the resolution follows the GPU's time
         if (!(on || walk_ || held) || extent.empty()) {
             on_ = false;
+            follow_detail(gpu_ms, budget_ms, picture_ms, true);
             return extent;
-        }
-        const double arbiter_ms = g_resolution_budget_ms.load(std::memory_order_relaxed);
-        if (arbiter_ms > 0.0) {
-            budget_ms = arbiter_ms;
         }
         if (!on_ || extent != extent_) {
             // Turned on, or a new render size: from the whole of it.
             governor_.reset();
             on_ = true;
             extent_ = extent;
-            last_qpc_ = now;
         }
         governor_.set_floor(floor);
         governor_.set_ceiling(ceiling);
-        const double picture_ms = static_cast<double>(now - last_qpc_) * 1000.0 / static_cast<double>(qpc_frequency());
-        last_qpc_ = now;
+        // Detail first: it moves while the resolution stands at its ceiling (the whole of what it may draw); below the
+        // ceiling the detail is at its last level and stays (no level comes back before the resolution has).
+        follow_detail(gpu_ms, budget_ms, picture_ms, !follows || governor_.step() == governor_.highest_step());
         if (!on && !walk_) {
             governor_.set_step(governor_.highest_step());  // held at the ceiling alone
         } else if (walk_) {
@@ -91,17 +109,38 @@ private:
             const std::uint64_t lowest = governor_.lowest_step();
             const std::uint64_t phase = lowest != 0u ? (walked_++ / kResolutionStepsPictures) % (2u * lowest) : 0u;
             governor_.set_step(static_cast<unsigned>(phase <= lowest ? phase : 2u * lowest - phase));
-        } else {
+        } else if (detail_.lowest()) {
             (void)governor_.update(gpu_ms, budget_ms, picture_ms);
         }
         return rectangle();
     }
 
+    void follow_detail(double gpu_ms, double budget_ms, double picture_ms, bool may_rise) noexcept {
+        if (detail_held_) {
+            detail_.set_level(0u);
+            eased_ = 0.0f;
+            return;
+        }
+        if (detail_walk_) {
+            constexpr std::uint64_t kLast = kDetailLevelCount - 1u;
+            const std::uint64_t phase = (detail_walked_++ / kResolutionStepsPictures) % (2u * kLast);
+            detail_.set_level(static_cast<unsigned>(phase <= kLast ? phase : 2u * kLast - phase));
+        } else {
+            (void)detail_.update(gpu_ms, budget_ms, picture_ms, may_rise);
+        }
+        eased_ = ease_detail_level(eased_, detail_.level(), picture_ms);
+    }
+
     ResolutionGovernor governor_;
+    DetailGovernor detail_;
     FrameMap extent_{};
     bool on_ = false;
     bool walk_ = false;
     std::uint64_t walked_ = 0u;  // scene pictures since the walk began
+    bool detail_walk_ = false;
+    bool detail_held_ = false;
+    std::uint64_t detail_walked_ = 0u;
+    float eased_ = 0.0f;  // the level as the walk draws it: towards detail_.level() at one level each kDetailFadeMs
     std::int64_t last_qpc_ = 0;
 };
 

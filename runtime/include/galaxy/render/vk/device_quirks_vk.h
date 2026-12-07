@@ -70,6 +70,13 @@ struct DeviceQuirks {
     // developer forum, threads on the 570.123 to 590.48 drivers; NVIDIA named no cause), and no version is known to be free of it
     // that a tester has run both ways. Bound it by driver version, or lift it, once a tester with such a card has (ledger).
     bool no_present_wait = false;
+    // Each draw's own image tables, never the image array (descriptor indexing left unused): SwiftShader walks every
+    // bound set's image binding to the layout's bound at each draw (DescriptorSet::ParseDescriptors, its
+    // prepareForSampling pass), not to the length the set was allocated with, so a variable-length array is read far past
+    // its memory (its image descriptors are about 2 KB each: 248968 slots in the layout, 4096 allocated); and an array
+    // allocated whole would be walked whole at every draw. On the Android emulator, whose SwiftShader runs in the
+    // emulator's own process, the first draw froze the whole emulator (N-1075).
+    bool bound_tables = false;
 };
 
 [[nodiscard]] DeviceIdentity identify(VkPhysicalDevice physical, bool has_driver_properties);

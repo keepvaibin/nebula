@@ -104,6 +104,13 @@ public:
             pipeline_ = pipeline;
         }
     }
+    // The stencil reference of the draws after it until the next pipeline (G10.15: a fading draw's step, the fade pattern's
+    // bits); a pipeline bound takes its own again (0: the game's tests read the low bits, core/fade_stencil.h).
+    void set_stencil_reference(std::uint32_t reference) noexcept {
+        if (reference != stencil_reference_) {
+            apply_stencil_reference(reference);
+        }
+    }
     void set_view(Address view) noexcept { want(kSlotView, view); }
     void set_material(Address vertex_rows, Address pixel_rows) noexcept {
         want(kSlotVertexRows, vertex_rows);
@@ -182,12 +189,14 @@ private:
     void bind_arrays(std::uint64_t textures, std::uint64_t samplers) noexcept;
     void apply_scissor() noexcept;
     void apply_viewport() noexcept;
+    void apply_stencil_reference(std::uint32_t reference) noexcept;
     void bind_stream(unsigned slot, const StreamView& view) noexcept;
 
     Layout layout_{};
     mtl::Object encoder_ = nullptr;
     std::uint32_t target_width_ = 0u, target_height_ = 0u;
     Pipeline* pipeline_ = nullptr;
+    std::uint32_t stencil_reference_ = 0u;  // the encoder's, as last set (bind_pipeline, set_stencil_reference)
     Slot slots_[kSlotCount]{};
     bool constants_valid_ = false;
     std::uint64_t textures_ = 0u, samplers_ = 0u;
@@ -239,7 +248,17 @@ public:
     void set_pipeline(Pipeline* pipeline) noexcept {
         if (pipeline != pipeline_) {
             pipeline_ = pipeline;
+            stencil_reference_valid_ = false;
             emit_pipeline(pipeline);
+        }
+    }
+    // The stencil reference of the draws after it until the next pipeline (G10.15: a fading draw's step, the fade pattern's
+    // bits); a pipeline bound takes its own again (0: the game's tests read the low bits, core/fade_stencil.h).
+    void set_stencil_reference(std::uint32_t reference) noexcept {
+        if (!stencil_reference_valid_ || reference != stencil_reference_) {
+            stencil_reference_ = reference;
+            stencil_reference_valid_ = true;
+            emit_stencil_reference(reference);
         }
     }
     void set_view(Address view) noexcept {
@@ -324,9 +343,12 @@ private:
     void emit_viewport(const ViewportRect& rect) noexcept;
     void emit_stream(unsigned slot, const StreamView& view) noexcept;
     void emit_indices(Address address, std::uint32_t bytes, std::uint32_t index_bytes) noexcept;
+    void emit_stencil_reference(std::uint32_t reference) noexcept;
 
     std::vector<DrawOp>* ops_ = nullptr;
     Pipeline* pipeline_ = nullptr;
+    std::uint32_t stencil_reference_ = 0u;
+    bool stencil_reference_valid_ = false;
     Address view_ = 0u, vertex_rows_ = 0u, pixel_rows_ = 0u, rows_ = 0u, instances_ = 0u;
     std::uint64_t textures_ = 0u, samplers_ = 0u;
     DrawRoot root_{};
@@ -356,6 +378,7 @@ public:
         view_ = vertex_rows_ = pixel_rows_ = rows_ = instances_ = lists_ = 0u;
         textures_ = samplers_ = 0u;
         root_valid_ = scissor_valid_ = viewport_valid_ = topology_set_ = index_valid_ = false;
+        stencil_reference_ = ~0u;
         for (StreamView& s : streams_) s = StreamView{};
     }
     // Other code set the viewport and scissor.
@@ -364,6 +387,16 @@ public:
         if (pipeline != pipeline_) {
             list_->SetPipelineState(pipeline);
             pipeline_ = pipeline;
+            // The reference is the list's, not the pipeline's: back to 0 for the pipelines that read none.
+            set_stencil_reference(0u);
+        }
+    }
+    // The stencil reference of the draws after it until the next pipeline (G10.15: a fading draw's step, the fade pattern's
+    // bits); a pipeline bound takes its own again (0: the game's tests read the low bits, core/fade_stencil.h).
+    void set_stencil_reference(std::uint32_t reference) noexcept {
+        if (reference != stencil_reference_) {
+            list_->OMSetStencilRef(reference);
+            stencil_reference_ = reference;
         }
     }
     void set_view(Address view) noexcept {
@@ -467,6 +500,7 @@ private:
     }
     ID3D12GraphicsCommandList* list_ = nullptr;
     Pipeline* pipeline_ = nullptr;
+    std::uint32_t stencil_reference_ = ~0u;  // unknown: the next pipeline sets 0
     Address view_ = 0u, vertex_rows_ = 0u, pixel_rows_ = 0u, rows_ = 0u, instances_ = 0u, lists_ = 0u;
     std::uint64_t textures_ = 0u, samplers_ = 0u;
     DrawRoot root_{};
@@ -523,6 +557,16 @@ public:
         if (value != pipeline_) {
             vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, value);
             pipeline_ = value;
+            stencil_reference_valid_ = false;
+        }
+    }
+    // The stencil reference of the draws after it until the next pipeline (G10.15: a fading draw's step, the fade pattern's
+    // bits): only a pipeline whose reference is dynamic reads it (pipelines_vk.cpp); the others hold their own (0).
+    void set_stencil_reference(std::uint32_t reference) noexcept {
+        if (!stencil_reference_valid_ || reference != stencil_reference_) {
+            vkCmdSetStencilReference(commands_, VK_STENCIL_FACE_FRONT_AND_BACK, reference);
+            stencil_reference_ = reference;
+            stencil_reference_valid_ = true;
         }
     }
     void set_view(Address view) noexcept {
@@ -603,6 +647,8 @@ private:
     Layout layout_{};
     VkCommandBuffer commands_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
+    std::uint32_t stencil_reference_ = 0u;
+    bool stencil_reference_valid_ = false;
     VkDescriptorSet set0_ = VK_NULL_HANDLE;
     std::array<VkBuffer, 3> set_buffers_{};
     VkBuffer view_buffer_ = VK_NULL_HANDLE, vertex_buffer_ = VK_NULL_HANDLE, pixel_buffer_ = VK_NULL_HANDLE;

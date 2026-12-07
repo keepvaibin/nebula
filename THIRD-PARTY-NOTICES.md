@@ -173,6 +173,12 @@ Built with the headers of Microsoft's NuGet package Microsoft.Direct3D.D3D12 1.6
 (<https://devblogs.microsoft.com/directx/directx12agility/>). Windows installs carry its `D3D12Core.dll` in `D3D12\`,
 unchanged, with the package's license beside it; the game asks Windows to load it from there.
 
+## Microsoft Visual C++ 2015-2022 runtime (Microsoft's terms for Distributable Code)
+
+Windows installs carry the runtime's DLLs (`vcruntime140*.dll`, `msvcp140*.dll`, `concrt140.dll`) beside the programs,
+unchanged, from the Visual Studio 2022 redistributable folder (`VC\Redist\MSVC\<version>\x64\Microsoft.VC143.CRT`) of the
+compiler that built them, as Microsoft's terms for app-local deployment allow.
+
 ## BoringSSL 0.20261020.0 (Apache-2.0 and others)
 
 `third_party/boringssl` holds the library files of BoringSSL release `0.20261020.0` from <https://github.com/google/boringssl>

@@ -22,6 +22,7 @@ AudSystemWrapper::AudSystemWrapper(NebulaArena* pArena) {
     mRemixArchive = nullptr;
     mSpkRes = nullptr;
     mSpeakerArena = NebulaArena::create(pArena);
+    mSpeakerArena->setName("speaker");
 }
 
 void AudSystemWrapper::createAudioSystem() {

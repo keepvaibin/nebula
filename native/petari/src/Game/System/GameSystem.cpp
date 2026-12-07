@@ -15,6 +15,8 @@
 #include "Game/System/NebulaLoadTrace.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Render/FrameList.hpp"
+#include "Game/Map/LightFunction.hpp"
+#include "Game/Mii/MiiHead.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/NameObj/NameObjRegister.hpp"
 #include "Game/Scene/GameScene.hpp"
@@ -44,6 +46,7 @@
 #include "Game/Screen/NebulaMenuFocus.hpp"
 #include "Game/Screen/NebulaPrepare.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
+#include "Game/Screen/NebulaFrameCounter.hpp"
 #include "Game/Screen/NebulaIcons.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
@@ -74,7 +77,7 @@ namespace {
 extern "C" void nebula_game_main(void) {
     // Mods start here and hooks change only here (LumaCore.game_thread, docs/modding/concepts/how-nebula-loads-mods.md).
     luma::markGameThread();
-    NebulaArena::create(nullptr);
+    NebulaArena::create(nullptr)->setName("root");
     Ui::LytInit();
     Arenas::create();
     Arenas::permanent()->makeCurrent();
@@ -106,6 +109,8 @@ void GameSystem::init() {
     initNerve(GET_NERVE(GameSystem, GameSystemInitializeAudio));
     mSequenceDirector = new GameSequenceDirector();
     Frame::initDefaults();
+    LightFunction::initFixedLights();
+    Mii::initIconLight();
     for (u32& rSlot : sOwnSlots) {
         rSlot = Frame::newSlot();
     }
@@ -259,12 +264,15 @@ void GameSystem::draw() {
     // A diagnostics run's start: black under its panel until its first stage shows.
     SingletonHolder< GameSystemRestartProcess >::get()->drawHoldCover();
     NebulaBenchmarkPanel::draw();
+    NebulaFrameCounter::draw();
     // The mods' present point: every frame shown, over the game's screens and under Nebula's settings menu.
     luma::draw::point(LUMA_DRAW_PRESENT);
     if (isSettingsShown) {
         drawOwn(Own_Settings);
         NebulaSettingsMenu::draw();
-        mObjHolder->drawStarPointer();
+        if (NebulaSettingsMenu::isPointerShown()) {
+            mObjHolder->drawStarPointer();
+        }
     }
     drawOwn(Own_Restart);
     SingletonHolder< GameSystemRestartProcess >::get()->draw();

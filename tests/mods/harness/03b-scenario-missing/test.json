@@ -1,0 +1,22 @@
+{
+  "harness": 1,
+  "name": "03b-scenario-missing",
+  "about": "A scenario its galaxy does not have (EggStarGalaxy has 1 to 6) is setup-failed, naming the galaxy and the number, and the game goes on; before, the game was asked for it and crashed at the stage change",
+  "proves": [
+    "harness.self"
+  ],
+  "mods": [
+    "../mods/hello"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 9
+  },
+  "steps": [
+    {
+      "at": 30,
+      "end": true
+    }
+  ],
+  "expect": []
+}

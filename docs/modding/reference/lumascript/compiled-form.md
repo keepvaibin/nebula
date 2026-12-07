@@ -454,7 +454,11 @@ the checker types such a parameter and how the compiler and lumart pass it. Unma
   and every function it hands it to reads it only, as does every override of each (instrument.py's TextUses,
   gen_types.py's prove_text_in, N-4002; tools/lumacore/texts_fixture_test.py). A function with no row of its own
   (defined in a header, inline or static) is read where a unit sees its body, and so is an override defined in a
-  header; the C library's are known by name. luma_texts.left, beside the functions file, lists each text parameter
+  header, and so is a class template instance's member (its instantiated body). A text handed past a game variadic
+  function's named parameters is followed into its `...`: the va_list va_start fills may be read by va_arg (a
+  pointer followed as the text is), va_copy and va_end, or handed to a va_list parameter, proven the same way. The
+  C library's functions are known by name, and so are the game module's own formatters (nebula_snprintf,
+  nebula_log, nebula_panic and their va_list forms). luma_texts.left, beside the functions file, lists each text parameter
   left unmarked and why, and each of a function with no row that lets one out ("(no row)"). A made text given to an `in` one goes to the scratch; any
   other still goes through `lumart_text_keep`.
 

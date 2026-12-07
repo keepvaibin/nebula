@@ -1200,7 +1200,11 @@ bool holds_other_title(const fs::path& root) {
     }
     for (fs::directory_iterator it(titles, error), end; !error && it != end; it.increment(error)) {
         const std::string name = path_text(it->path().filename());
-        if (name.size() == 8 && !is_release_code(code_of_hex(name)) && is_folder(it->path() / "data")) {
+        if (name.size() != 8 || is_release_code(code_of_hex(name))) {
+            continue;
+        }
+        const fs::path data = it->path() / "data";
+        if (is_folder(data)) {
             return true;
         }
     }

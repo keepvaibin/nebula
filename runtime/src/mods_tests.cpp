@@ -15,6 +15,7 @@
 #include "galaxy/mod_xml.h"
 #include "galaxy/mod_crash.h"
 #include "galaxy/mods.h"
+#include "galaxy/path_text.h"
 #include "galaxy/game_module.h"
 #include "galaxy/mod_reload_rules.h"
 
@@ -346,6 +347,21 @@ bool patches_by_key_in_the_plan() {
     const std::string signature = galaxy::mods::plan_signature(plan, "RMGE01");
     ok &= expect(signature.find("\n%mods\tlow\ttop\n") != std::string::npos && signature.find("%patch\tlow\t") != std::string::npos,
                  "the signature has the order and the patches");
+    // The placement facts the start found (a package's luma folder, Android's unpacked copy) are the cooker's, by a line
+    // of the plan; other facts are another signature. None set: no line, and the cooker reads them beside itself.
+    ok &= expect(text.find("%facts") == std::string::npos && signature.find("%facts") == std::string::npos,
+                 "no placement facts set: no %facts line");
+    write(root / "facts" / "smg_game.luma-placement.json", "{}");
+    galaxy::mods::set_placement_facts(root / "facts" / "smg_game.luma-placement.json");
+    const std::string with_facts = galaxy::mods::plan_text(plan, "RMGE01");
+    const std::string facts_signature = galaxy::mods::plan_signature(plan, "RMGE01");
+    galaxy::mods::set_placement_facts({});
+    ok &= expect(with_facts.find("\n%facts\t" + galaxy::path_text(root / "facts" / "smg_game.luma-placement.json") + "\n") !=
+                         std::string::npos &&
+                     with_facts.find("\n%facts\t") > with_facts.find("\n%patch\t"),
+                 "the placement facts set: the plan names them after its patches");
+    ok &= expect(facts_signature != signature && facts_signature.find("\n%facts\t") != std::string::npos,
+                 "the placement facts are part of the signature");
     fs::remove_all(root, ec);
     return ok;
 }
@@ -1489,9 +1505,33 @@ bool hostile_archives(const fs::path& corpus) {
         ok &= expect(r.ok, "two names one only by case are two files on a disk that keeps case");
         ok &= expect(galaxy::mods::remove_mod(root / "mods", r.id, nullptr), "the two-case mod removed");
     }
+    refused("m143-zip-cut/Cut.zip", "CANNOT READ: big.arc");
     std::vector<std::string> left;
     for (const auto& entry : fs::directory_iterator(root / "mods", ec)) left.push_back(entry.path().filename().string());
     ok &= expect(left.empty(), "nothing of a refused archive is left in the mods folder");
+
+    // Names that leave the folder (`..`, a root, a drive, a long path, backslashes), name a device or are links: none
+    // written, inside the mod or out of it; the mod's own files imported.
+    fs::create_directories(root / "deep" / "er" / "mods");
+    galaxy::mods::set_mods_folder(root / "deep" / "er" / "mods", root / "mods.ini", "RMGE01");
+    const galaxy::mods::ImportResult escape = galaxy::mods::import_mod(corpus / "m143-zip-escape/Escape.zip", root / "deep" / "er" / "mods");
+    ok &= expect(escape.ok, ("the escaping zip's own files imported (said \"" + escape.message + "\")").c_str());
+    std::vector<std::string> files;
+    for (auto it = fs::recursive_directory_iterator(root, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_directory(ec)) files.push_back(fs::relative(it->path(), root, ec).generic_string());
+    }
+    std::sort(files.begin(), files.end());
+    std::string listed;
+    for (const std::string& f : files) listed += f + " ";
+    const bool only_its_own = std::all_of(files.begin(), files.end(), [](const std::string& f) {
+        return f == "Probe" || f == "mods.ini" || f.ends_with("/riivolution/escape.xml") || f.ends_with("/Escape/a.arc");
+    });
+    ok &= expect(only_its_own && files.size() >= 3u, ("only the mod's own files written: " + listed).c_str());
+    const fs::path above = root.parent_path();
+    for (const char* name : {"escape-up.txt", "escape-inner.txt", "escape-root.txt", "escape-drive.txt", "escape-long.txt", "escape-back.txt", "escape-link.txt"}) {
+        ok &= expect(!fs::exists(above / name, ec) && !fs::exists(fs::path("C:/") / name, ec) && !fs::exists(fs::path("/") / name, ec),
+                     (std::string(name) + " written nowhere outside").c_str());
+    }
     fs::remove_all(root, ec);
     return ok;
 }

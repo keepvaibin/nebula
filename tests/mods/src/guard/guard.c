@@ -1,10 +1,16 @@
 /* The guard's fault in each boundary kind (contract guard.md 1 and 4; F's ask of 2026-11-11 22:10). Built once per
-   case with -DWHERE=<1..9> -DFAULT=<1..3> (guard_facts.h): mod id guard-<where>-<fault>, as build_guard_mods.sh names
+   case with -DWHERE=<1..13> -DFAULT=<1..5> (guard_facts.h): mod id guard-<where>-<fault>, as build_guard_mods.sh names
    it.
 
    WHERE 1 before, 2 after, 3 wrap, 4 replace on MarioActor::control (every frame of play); 5 start; 6 stop; 7 a time
    service timer's event (frames, 2 after start); 8 a made class's `made` (class GuardShell: a JetTurtle made in place
-   of every Kuribo a stage places); 9 that class's override of LiveActor::calcAnim.
+   of every Kuribo a stage places); 9 that class's override of LiveActor::calcAnim; 10 a before hook on MR::getRandom
+   run on another thread (a call of MR::getRandom(0, 16580) on the game thread starts it with the harness's
+   thread_start; that thread calls MR::getRandom(0, 1658), whose hook faults there, inside a boundary on that thread;
+   "worker_side 1" says it was not the game thread, "thread_back 1" that the thread's call came back); 11 a draw
+   handler at LUMA_DRAW_PRESENT (every frame shown, the boot's too); 12 an audio voice's ENDED event (a name no file has:
+   the placeholder chime's 120 ms, played from start; "play 0" says play took it); 13 a time service frame handler that
+   faults only while the game holds its scene (LUMA_TIME_MENU: the test opens the pause menu; "menu 1" first).
 
    Facts: "started 1" once start is past (not in case 5, whose start faults); "entered 1" then the fault; "survived 1"
    must never appear; "again 1" if a boundary of the mod runs after its fault (it must not: the mod is off). Expected:
@@ -15,7 +21,7 @@
 #include <luma_time.h>
 
 #ifndef WHERE
-#error "WHERE is 1 to 9"
+#error "WHERE is 1 to 13"
 #endif
 
 static int32_t done;
@@ -51,6 +57,67 @@ static void due(void* user, const LumaEvent* event) {
     (void)user;
     (void)event;
     once();
+}
+#endif
+
+#if WHERE == 11
+#include <luma_draw.h>
+static void drawn(void* user, const LumaDrawScreen* screen) {
+    (void)user;
+    (void)screen;
+    once();
+}
+#endif
+
+#if WHERE == 12
+#include <luma_audio.h>
+static void ended(void* user, const LumaEvent* event) {
+    (void)user;
+    (void)event;
+    once();
+}
+#endif
+
+#if WHERE == 13
+static const LumaTimeService* time_service;
+static void each_frame(void* user, const LumaTimeNow* now) {
+    (void)user;
+    if (now->state != LUMA_TIME_MENU) {
+        return;
+    }
+    fact("menu", 1);
+    once();
+}
+#endif
+
+#if WHERE == 10
+#include <luma_harness.h>
+static const LumaHarness* harness;
+static void worker(void* user);
+static int32_t hook(LumaCall* call, void* user) {
+    (void)user;
+    const int32_t which = LUMA_ARG(call, 2, int32_t);
+    if (which == 16580) {
+        /* The harness's step, on the game thread: the thread starts now, well after start. */
+        fact("thread", harness->thread_start(worker, 0));
+        return 0;
+    }
+    if (which != 1658) {
+        return 0;
+    }
+    fact("worker_side", g_core->game_thread() == 0);
+    once();
+    return 0;
+}
+static void worker(void* user) {
+    (void)user;
+    const LumaFunction* const random = g_core->function("MR::getRandom", "s32(s32, s32)");
+    int32_t low = 0, high = 1658, result = 0;
+    void* args[3] = {0, &low, &high};
+    if (random != 0) {
+        random->invoke(args, &result);
+    }
+    fact("thread_back", 1);
 }
 #endif
 
@@ -100,6 +167,36 @@ static int32_t start(const LumaCore* core, const LumaMod* mod) {
         return 1;
     }
 #endif
+#if WHERE == 11
+    const LumaDrawService* const draw = (const LumaDrawService*)core->service(mod, LUMA_DRAW_NAME, LUMA_DRAW_MAJOR, LUMA_DRAW_MINOR);
+    if (draw == 0 || draw->at(mod, LUMA_DRAW_PRESENT, drawn, 0) != LUMA_OK) {
+        fact("draw", 0);
+        return 1;
+    }
+#endif
+#if WHERE == 12
+    const LumaAudioService* const audio = (const LumaAudioService*)core->service(mod, LUMA_AUDIO_NAME, LUMA_AUDIO_MAJOR, LUMA_AUDIO_MINOR);
+    LumaHandle voice = 0;
+    if (audio == 0) {
+        fact("audio", 0);
+        return 1;
+    }
+    fact("play", audio->play(mod, "guard-no-such-sound", 0, ended, 0, &voice));
+#endif
+#if WHERE == 13
+    time_service = (const LumaTimeService*)core->service(mod, LUMA_TIME_NAME, LUMA_TIME_MAJOR, LUMA_TIME_MINOR);
+    if (!time_service || time_service->on_frame(mod, each_frame, 0) != LUMA_OK) {
+        fact("frame", 0);
+        return 1;
+    }
+#endif
+#if WHERE == 10
+    harness = (const LumaHarness*)core->service(mod, LUMA_HARNESS_NAME, LUMA_HARNESS_MAJOR, LUMA_HARNESS_MINOR);
+    if (harness == 0 || harness->size < sizeof(LumaHarness)) {
+        fact("harness", 0);
+        return 1;
+    }
+#endif
 #if WHERE == 8 || WHERE == 9
     shell_class = core->define_class(mod, &shell_def);
     fact("defined", shell_class >= 0);
@@ -127,9 +224,11 @@ static const LumaImport imports[] = {LUMA_HOOK_ON("MarioActor::control", "void()
 static const LumaImport imports[] = {LUMA_HOOK_ON("MarioActor::control", "void()", LUMA_WRAP, hook)};
 #elif WHERE == 4
 static const LumaImport imports[] = {LUMA_HOOK_ON("MarioActor::control", "void()", LUMA_REPLACE, hook)};
+#elif WHERE == 10
+static const LumaImport imports[] = {LUMA_HOOK_ON("MR::getRandom", "s32(s32, s32)", LUMA_BEFORE, hook)};
 #endif
 
-#if WHERE >= 1 && WHERE <= 4
+#if (WHERE >= 1 && WHERE <= 4) || WHERE == 10
 LUMA_MOD(imports, start, stop);
 #else
 LUMA_MOD_NO_IMPORTS(start, stop);

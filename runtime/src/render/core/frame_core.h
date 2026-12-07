@@ -108,6 +108,7 @@ struct GpuMesh {
     gpu::Address program = 0u;
     std::uint32_t vertex_count = 0u, refined_vertex_count = 0u;
     std::uint32_t index_count = 0u, refined_index_count = 0u;
+    float refined_bow = 0.0f;  // NebulaModelMesh.refined_bow: 0 unknown, the refined triangles wherever curved surfaces are on
     std::uint32_t site_stride = 0u;     // nonzero: one stream at `positions`
     std::uint32_t further_stride = 0u;
     std::uint32_t single_matrix = NEBULA_MODEL_NONE;
@@ -255,6 +256,8 @@ struct ListData {
     std::vector<core::PlannedRun> plan_runs;
     std::uint32_t plan_dropped = 0u;
     std::vector<std::uint8_t> scene_depth;  // each pass's core::kDepth* bits (plan_depth_needs)
+    bool color_fresh = false;  // the list's first touch of the frame's colour writes it whole (core::written_whole_first)
+    std::vector<std::uint32_t> copies_unmade;  // the passes of the list-only copies the plan dropped (core::list_only_copy)
     bool records_parallel = false;          // a draw pass drawn is recorded in parallel (RenderCore::recording_workers)
 
     // Read once from the list.
@@ -559,11 +562,14 @@ public:
     std::uint64_t teleports = 0u, flips = 0u, camera_cuts = 0u, game_cuts = 0u;
 
 private:
+    // The last list's blocks by slot: the first of each, `next_in_slot_` chaining the rest.
     struct SlotEntry {
-        std::uint32_t list = 0u;
+        std::uint32_t stamp = 0u;
+        std::uint32_t slot = 0u;
         std::uint32_t first = NEBULA_NONE32;
     };
     std::vector<SlotEntry> slots_;
+    std::uint32_t slot_stamp_ = 0u;
     std::vector<std::uint32_t> next_in_slot_;
     std::vector<std::uint8_t> used_;
     std::vector<std::uint32_t> next_item_;

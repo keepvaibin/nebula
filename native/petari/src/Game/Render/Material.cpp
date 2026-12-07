@@ -4,13 +4,15 @@
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Render/GameTexture.hpp"
+#include "Game/System/NebulaArena.hpp"
 #include <nebula_format.h>
 #include <string.h>
 
 extern "C" const NebulaHostServices* nebula_host(void);
 
 namespace {
-    // The last material instance's id (FRAME-MODEL 2.11): ids are never given twice in a session.
+    // The last material instance's id (FRAME-MODEL 2.11): ids are never given twice in a session. Given when a material is
+    // made (init, startCopy), in the order they are made, never in a draw.
     u32 sLastInstance = 0;
 }  // namespace
 
@@ -32,6 +34,7 @@ void Material::init(ModelData* pData, u32 index) {
     mSourceHash = pFile->name_hash;
     mFollowsView = false;
     memset(&mInstance, 0, sizeof(mInstance));
+    mInstance.mId = ++sLastInstance;
 
     mSources.growSlots(pFile->slot_count);
     for (u32 i = 0; i < pFile->slot_count; i++) {
@@ -91,6 +94,7 @@ void Material::init(ModelData* pData, u32 index) {
 void Material::startCopy() {
     mForms = nullptr;
     memset(&mInstance, 0, sizeof(mInstance));
+    mInstance.mId = ++sLastInstance;
 }
 
 // The rows of the source CROW names, from this material's sources as they stand. A source the list or the cook gives
@@ -181,7 +185,7 @@ namespace {
 }  // namespace
 
 u32 Material::instanceOf() {
-    if (mInstance.mId == 0) {
+    if (!mInstance.mBuilt) {
         if (mSources.getStamp() == mLoadStamp) {
             return NEBULA_NONE32;
         }
@@ -232,12 +236,14 @@ u32 Material::instanceOf() {
                 if (count == 0) {
                     break;
                 }
-                pSources = new InstanceSource[count];
+                // In the material's arena, as the material: made at its first draw, while the arena that lasts
+                // the game is the current one (P-343).
+                pSources = new (NebulaArena::findFromRoot(this), 0) InstanceSource[count];
             }
         }
         mInstance.mSources = pSources;
         mInstance.mSourceCount = count;
-        mInstance.mId = ++sLastInstance;
+        mInstance.mBuilt = true;
         mInstance.mFresh = true;
     }
     const u32 frame = Frame::number();
@@ -294,13 +300,15 @@ const NebulaModelFormEntry* Material::getForm(s32 index) const {
 
 Material::FormState* Material::formState(s32 index) {
     if (mForms == nullptr) {
-        mForms = new FormState[mFile->form_count];
+        // In the material's arena: made at its first draw, while the arena that lasts the game is the current one, a
+        // scene's materials left theirs there scene after scene (P-343).
+        mForms = new (NebulaArena::findFromRoot(this), 0) FormState[mFile->form_count];
         memset(mForms, 0, sizeof(FormState) * mFile->form_count);
         for (u32 i = 0; i < mFile->form_count; i++) {
             mForms[i].mTable = NEBULA_NONE32;
             mForms[i].mPipeline = NEBULA_NONE32;
             mForms[i].mFormSlot = NEBULA_NONE32;
-            mForms[i].mNewFrame = NEBULA_NONE32;
+            mForms[i].mNewList = NEBULA_NONE32;
         }
     }
     return &mForms[index];
@@ -533,7 +541,7 @@ namespace {
                 if (next == 0) {
                     break;
                 }
-                pState->mCoordRows = new u32[next];
+                pState->mCoordRows = new (NebulaArena::findFromRoot(pState), 0) u32[next];  // the material's arena
             }
         }
     }
@@ -652,7 +660,7 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
     const u32 camera = pState->mEyeRows || (mEdits & Edit_FogAnchor) != 0 ? ModelSys::currentCamera() : NEBULA_NONE32;
     const bool own = mEdits != 0 || mHasOverride;
     // Draws of one form in a frame with nothing of their own share one record.
-    if (!own && pState->mNewFrame == Frame::number() && pState->mNewInstance == instance && pState->mNewAmbient == ambient &&
+    if (!own && pState->mNewList == Frame::listId() && pState->mNewInstance == instance && pState->mNewAmbient == ambient &&
         pState->mNewCamera == camera) {
         return pState->mNewIndex;
     }
@@ -661,7 +669,7 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
     const u32 index = Frame::addMaterialConstants(pState->mFormSlot, rForm.vertex_row_count, rForm.pixel_row_count, pState->mCoordRows,
                                                   pState->mCoordRowCount, instance, ambient, pSources, sourceCount, camera);
     if (!own) {
-        pState->mNewFrame = Frame::number();
+        pState->mNewList = Frame::listId();
         pState->mNewIndex = index;
         pState->mNewInstance = instance;
         pState->mNewAmbient = ambient;
@@ -864,6 +872,14 @@ void MaterialDraw::bind(TypedDraw& rDraw) {
     rDraw.setSource(pMaterial->mSourceHash);
 }
 
+// G10.15: a far model's item flags, its near share with them (NEBULA_ITEM_FAR_NEAR_SHIFT).
+static u32 farFlags(const Model* pModel) {
+    if (!pModel->checkFlag(ModelFlag_Far)) {
+        return 0u;
+    }
+    return static_cast< u32 >(NEBULA_ITEM_FAR) | static_cast< u32 >(pModel->mFarNear) << NEBULA_ITEM_FAR_NEAR_SHIFT;
+}
+
 void MaterialDraw::draw(Model* pModel, Mesh* pMesh) {
     Material* pMaterial = getMaterial();
     if (mFlat) {
@@ -893,7 +909,7 @@ void MaterialDraw::draw(Model* pModel, Mesh* pMesh) {
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
     rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
-    rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0);
+    rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0) | farFlags(pModel);
     rItem.line_width = 0.0f;
     rItem.point_size = 0.0f;
 }
@@ -944,7 +960,7 @@ void MaterialDraw::drawFlat(Model* pModel, Mesh* pMesh) {
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
     rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
-    rItem.flags = NEBULA_ITEM_PLAIN_MESH;
+    rItem.flags = NEBULA_ITEM_PLAIN_MESH | farFlags(pModel);
     rItem.line_width = 0.0f;
     rItem.point_size = 0.0f;
 }

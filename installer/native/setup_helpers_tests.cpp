@@ -5,8 +5,11 @@
 #include "archive.h"
 #include "common.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace nebula;
@@ -29,7 +32,51 @@ DWORD Handles() {
 
 }  // namespace
 
+// INST-04: Setup's end never cuts a part that must end (the switch of versions, its undoing, an uninstall), and a part that
+// can stop is cancelled and waited for only so long.
+void WorkEnd() {
+    using namespace std::chrono_literals;
+    {
+        // A switch of versions longer than the limit: waited for whole.
+        CancelToken token;
+        std::atomic<int> threads{1};
+        std::atomic<bool> switched{false};
+        std::thread work([&] {
+            {
+                const CriticalPart critical(token);
+                std::this_thread::sleep_for(300ms);
+                switched = true;
+            }
+            --threads;
+        });
+        std::this_thread::sleep_for(20ms);
+        const bool ended = WaitForWorkEnd(threads, token, 50);
+        expect(ended && switched, "a part that must end is waited for past the limit");
+        expect(token.IsCanceled(), "the work is asked to stop");
+        work.join();
+    }
+    {
+        // A conversion that stops when cancelled: waited for until it stops.
+        CancelToken token;
+        std::atomic<int> threads{1};
+        std::thread work([&] {
+            while (!token.IsCanceled()) std::this_thread::sleep_for(5ms);
+            --threads;
+        });
+        expect(WaitForWorkEnd(threads, token, 5000), "cancelable work stops and is waited for");
+        work.join();
+    }
+    {
+        // Work that does not stop and is in no part that must end: the end goes on after the limit.
+        CancelToken token;
+        std::atomic<int> threads{1};
+        const ULONGLONG before = GetTickCount64();
+        expect(!WaitForWorkEnd(threads, token, 100) && GetTickCount64() - before < 2000, "stuck work is left after the limit");
+    }
+}
+
 int main() {
+    WorkEnd();
     const wstring root = PathCombine(TempDirectory(), L"nebula-setup-helpers-" + std::to_wstring(GetCurrentProcessId()));
     CreateDirs(root);
 
@@ -90,6 +137,92 @@ int main() {
         }
         expect(written, "an entry is written past MAX_PATH");
         expect(written && FileExists(file) && ReadAllBytes(file).size() == 17, "with its bytes");
+    }
+
+    // Damaged archives: an entry whose compressed data is damaged is refused as damaged and leaves no file; a file that is
+    // not a zip and a zip cut short are refused when opened.
+    {
+        const wstring zip = PathCombine(root, L"damaged.zip");
+        std::string text;
+        for (int i = 0; i < 4000; i++) text += "line " + std::to_string(i * 7919 % 10007) + " of a compressed entry\n";
+        {
+            ZipWriter writer(zip);
+            writer.Add("entry.txt", text.data(), text.size());
+            writer.Finish();
+        }
+        Bytes bytes = ReadAllBytes(zip);
+        // The entry's data sits after its 30-byte local header and name; damage its middle.
+        for (size_t i = bytes.size() / 3; i < bytes.size() / 3 + 64; i++) bytes[i] ^= 0x5a;
+        const wstring damaged = PathCombine(root, L"damaged-data.zip");
+        WriteAllBytes(damaged, bytes.data(), bytes.size());
+        const wstring out = PathCombine(root, L"out", L"entry.txt");
+        bool refused = false;
+        try {
+            auto reader = ZipReader::OpenFile(damaged);
+            const ZipReader::Entry* entry = reader->Find("entry.txt");
+            expect(entry != nullptr, "the damaged archive still lists its entry");
+            if (entry) reader->ExtractTo(*entry, out, false);
+        } catch (const Error& error) {
+            refused = error.kind == ErrorKind::InvalidData;
+        }
+        expect(refused, "an entry with damaged data is refused as damaged");
+        expect(!FileExists(out), "and leaves no part of itself");
+
+        const wstring notZip = PathCombine(root, L"not.zip");
+        WriteAllBytes(notZip, "this is text, not a zip", 23);
+        const wstring cut = PathCombine(root, L"cut.zip");
+        WriteAllBytes(cut, ReadAllBytes(zip).data(), ReadAllBytes(zip).size() / 2);
+        for (const wstring& file : {notZip, cut}) {
+            refused = false;
+            try {
+                ZipReader::OpenFile(file);
+            } catch (const Error& error) {
+                refused = error.kind == ErrorKind::InvalidData;
+            }
+            expect(refused, "a file that is not a whole zip is refused when opened");
+        }
+
+        // A file another program holds with no sharing: the write is refused with Windows' reason, the file kept.
+        const wstring held = PathCombine(root, L"held-entry.txt");
+        WriteAllBytes(held, "kept", 4);
+        HANDLE hold = CreateFileW(held.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        expect(hold != INVALID_HANDLE_VALUE, "the target is held");
+        DWORD code = 0;
+        try {
+            auto reader = ZipReader::OpenFile(zip);
+            reader->ExtractTo(*reader->Find("entry.txt"), held, true);
+        } catch (const Error& error) {
+            code = error.win32;
+        }
+        CloseHandle(hold);
+        expect(code == ERROR_SHARING_VIOLATION, "a held target is refused as in use");
+        expect(ReadAllBytes(held).size() == 4, "and keeps its bytes");
+    }
+
+    // Archive names that would leave the folder, or that Windows cannot hold as a file, are refused.
+    {
+        const wstring folder = PathCombine(root, L"payload");
+        for (const wchar_t* name : {L"", L"..\\x", L"a/../b", L"./a", L"a//b", L"C:x", L"C:\\x", L"\\\\server\\x", L"/abs",
+                                    L"a:stream", L"CON", L"nul.txt", L"a/aux/b", L"com1", L"LPT9.log", L"x.", L"dir /x"}) {
+            bool refused = false;
+            try {
+                SafeArchivePath(folder, name);
+            } catch (const Error& error) {
+                refused = error.kind == ErrorKind::InvalidData;
+            }
+            if (!refused) std::printf("accepted: \"%ls\"\n", name);
+            expect(refused, "a bad archive name is refused");
+        }
+        bool accepted = true;
+        for (const wchar_t* name : {L"a/b.txt", L"bin\\Nebula.exe", L"console.txt", L"com10", L"auxiliary/x", L"a.b.c"}) {
+            try {
+                accepted = accepted && SafeArchivePath(folder, name) == PathCombine(folder, Slashes(name));
+            } catch (const Error&) {
+                std::printf("refused: \"%ls\"\n", name);
+                accepted = false;
+            }
+        }
+        expect(accepted, "plain names inside the folder are taken");
     }
 
     // The streamed hash of files that end before, at and after the 1 MiB read's edge, against the hash of their bytes.

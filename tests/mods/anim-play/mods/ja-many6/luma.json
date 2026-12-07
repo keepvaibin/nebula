@@ -1,0 +1,18 @@
+{
+  "format": "1.0",
+  "id": "ja-many6",
+  "name": "ja-many6",
+  "version": "1.0.0",
+  "summary": "J's test mod ja-many6.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}

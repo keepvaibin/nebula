@@ -96,6 +96,46 @@ __attribute__((unused)) static void on_event(void* user, const LumaEvent* event)
 #define MODEL "ja-param:sway"
 #endif
 
+/* ja-many1 to ja-many9 (10, -DMANY=1..9) 3620 (M-087): nine mods, each with LUMA_CONTENT_MODEL_MOST cubes attached and
+   a play of Sway on each: 9 x 64 = 576 plays alive at once, past the 512 that every mod once shared. k 1 attaches and
+   plays ("attached", "played": 64 each), then one play more, Nod on the first cube ("past_limit": LUMA_E_LIMIT, the
+   mod's own LUMA_ANIM_MOST_PLAYS, whatever the other mods hold); k 2 reads each play's frame ("going": inside its clip);
+   k 3 stops each ("stopped"); every END is counted ("ends"; "stopped_ends": status LUMA_E_CANCELLED, why stopped). */
+#if CASE == 10
+#if MANY == 1
+#define MANY_MODEL "ja-many1:sway"
+#elif MANY == 2
+#define MANY_MODEL "ja-many2:sway"
+#elif MANY == 3
+#define MANY_MODEL "ja-many3:sway"
+#elif MANY == 4
+#define MANY_MODEL "ja-many4:sway"
+#elif MANY == 5
+#define MANY_MODEL "ja-many5:sway"
+#elif MANY == 6
+#define MANY_MODEL "ja-many6:sway"
+#elif MANY == 7
+#define MANY_MODEL "ja-many7:sway"
+#elif MANY == 8
+#define MANY_MODEL "ja-many8:sway"
+#elif MANY == 9
+#define MANY_MODEL "ja-many9:sway"
+#endif
+_Static_assert(LUMA_ANIM_MOST_PLAYS == LUMA_CONTENT_MODEL_MOST, "a play on each cube is the mod's limit of plays");
+static LumaContentModel many_models[LUMA_ANIM_MOST_PLAYS];
+static LumaAnimPlay many_plays[LUMA_ANIM_MOST_PLAYS];
+static long long many_ends, many_stopped_ends;
+
+static void on_many(void* user, const LumaEvent* event) {
+    (void)user;
+    if (event->kind != LUMA_ANIM_EVENT_END) return;
+    lt_fact("ends", ++many_ends);
+    if (event->status == LUMA_E_CANCELLED && event->value == LUMA_ANIM_STOPPED) {
+        lt_fact("stopped_ends", ++many_stopped_ends);
+    }
+}
+#endif
+
 #ifdef MODEL
 static int32_t attach(void) {
     const LumaPlace place = {.size = sizeof(LumaPlace), .offset = {0.0f, 150.0f, 0.0f}, .turn = {0.0f, 0.0f, 0.0f}};
@@ -272,6 +312,42 @@ static int32_t trigger(LumaCall* call, void* user) {
         static const float at[1] = {5.0f};
         const LumaAnimHow how = {.size = sizeof(LumaAnimHow), .loop = LUMA_ANIM_ONCE, .mark_count = 1, .marks = at};
         lt_fact("play", an->play(lt_mod, it, "Walk", &how, on_event, (void*)1, &play1));
+    }
+#elif CASE == 10
+    if (k == 1) {
+        long long attached = 0, played = 0;
+        for (int i = 0; i < (int)LUMA_ANIM_MOST_PLAYS; i++) {
+            const LumaPlace place = {.size = sizeof(LumaPlace),
+                                     .offset = {(float)(i % 8) * 40.0f - 140.0f, 150.0f + (float)MANY * 40.0f,
+                                                (float)(i / 8) * 40.0f - 140.0f},
+                                     .turn = {0.0f, 0.0f, 0.0f}};
+            if (md->attach(lt_mod, player(), MANY_MODEL, LUMA_CONTENT_MODEL_ACTOR, 0, &place, &many_models[i]) == LUMA_OK) {
+                attached++;
+            }
+            if (an->play_on_model(lt_mod, many_models[i], "Sway", 0, on_many, (void*)1, &many_plays[i]) == LUMA_OK) {
+                played++;
+            }
+        }
+        lt_fact("attached", attached);
+        lt_fact("played", played);
+        LumaAnimPlay extra = 0;
+        lt_fact("past_limit", an->play_on_model(lt_mod, many_models[0], "Nod", 0, on_many, (void*)1, &extra));
+        lt_fact("past_limit_written", extra != 0);
+    }
+    if (k == 2) {
+        long long going = 0;
+        for (int i = 0; i < (int)LUMA_ANIM_MOST_PLAYS; i++) {
+            float frame = -1.0f, last = -1.0f;
+            if (an->frame(lt_mod, many_plays[i], &frame, &last) == LUMA_OK && frame >= 0.0f && frame <= last) going++;
+        }
+        lt_fact("going", going);
+    }
+    if (k == 3) {
+        long long stopped = 0;
+        for (int i = 0; i < (int)LUMA_ANIM_MOST_PLAYS; i++) {
+            if (an->stop(lt_mod, many_plays[i]) == LUMA_OK) stopped++;
+        }
+        lt_fact("stopped", stopped);
     }
 #endif
     LUMA_RESULT(call, int32_t) = 1;

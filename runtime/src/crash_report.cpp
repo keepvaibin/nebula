@@ -56,9 +56,25 @@ bool renderer_error(std::string_view text) noexcept {
     return text.starts_with("renderer:") || has(text, "[Renderer") || has(text, "Renderer]") || has(text, "[render");
 }
 
+// "VkResult <code>" with that code whole (vk_context.cpp's text): -1 is not -1000001004.
+bool vk_result(std::string_view text, std::string_view code) noexcept {
+    for (std::size_t at = text.find("VkResult "); at != std::string_view::npos; at = text.find("VkResult ", at + 1u)) {
+        const std::string_view rest = text.substr(at + 9u);
+        if (rest.substr(0, code.size()) == code && (rest.size() == code.size() || rest[code.size()] < '0' || rest[code.size()] > '9')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Host or video memory refused: std::bad_alloc; E_OUTOFMEMORY; VK_ERROR_OUT_OF_HOST_MEMORY (-1), _DEVICE_MEMORY (-2) and
+// _POOL_MEMORY by name or code; the renderers' own texts (gpu::OutOfVideoMemory's "out of memory", an upload ring's "out of
+// upload memory", "no memory for" a registry).
 bool out_of_memory(std::string_view text) noexcept {
-    return has(text, "bad_alloc") || has(text, "out of memory") || has(text, "E_OUTOFMEMORY") ||
-           has(text, "8007000E") || has(text, "OUT_OF_MEMORY");
+    return has(text, "bad_alloc") || has(text, "out of memory") || has(text, "E_OUTOFMEMORY") || has(text, "8007000E") ||
+           has(text, "OUT_OF_MEMORY") || has(text, "OUT_OF_HOST_MEMORY") || has(text, "OUT_OF_DEVICE_MEMORY") ||
+           has(text, "OUT_OF_POOL_MEMORY") || has(text, "out of upload memory") || has(text, "no memory for") ||
+           vk_result(text, "-1") || vk_result(text, "-2") || vk_result(text, "-1000069000");
 }
 
 void set(Report& r, const char* code, const char* title, const char* advice) noexcept {
@@ -238,6 +254,13 @@ Report classify(const Facts& facts) noexcept {
             // The host says which (game_module.h load_failure): the file is not there, or the system refused it.
             if (has(text, ": the file is not there")) {
                 set(r, "NEB-S03", "A part of Nebula is missing", "Install Nebula again, so that all of its files are there.");
+            } else if (has(text, ": the system refused it") && has(text, "(error 4551)")) {
+                // ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION: Smart App Control (or an organisation's App Control policy)
+                // blocked a file that has no Authenticode signature. Installing again gives the same file, so the
+                // same answer: the advice says so instead of sending the player round that loop.
+                set(r, "NEB-S03", "Windows Smart App Control blocked a part of Nebula",
+                    "Smart App Control, or an App Control policy, does not let this unsigned file load. Installing Nebula "
+                    "again does not change that. See NEB-S03 on Nebula's error codes page for what you can do.");
             } else if (has(text, ": the system refused it")) {
                 set(r, "NEB-S03", "The system refused a part of Nebula",
                     "Install Nebula again from the original download. If it happens again, report it with the report file.");

@@ -49,6 +49,12 @@ env:
   DXC_RELEASE: v1.9.2609
   DXC_ARCHIVE: dxc_2026_09_29.zip
   ANDROID_NDK: '28.2.13676358'
+  # The Linux AppImage's packer and the runtime it puts in front (P-353), pinned with their SHA-256 (GitHub's digest of each
+  # asset): the runtime is the static one, which needs no FUSE 2 on the player's system.
+  APPIMAGETOOL_VERSION: '1.9.1'
+  APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  APPIMAGE_RUNTIME_VERSION: '20251108'
+  APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
 jobs:
   release:
@@ -295,12 +301,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release.outputs.ref }}
-      - name: LumaLink at the version installer/lumakit names
+      - name: LumaLink at the commit tools/lumacore/lumalink.commit pins
         shell: bash
         run: |
           # Byte for byte (no CRLF on Windows): the kit's sources are packed as they are, and the check compares them.
           git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/lumalink.git "$RUNNER_TEMP/lumalink"
-          git -C "$RUNNER_TEMP/lumalink" checkout "$(tr -d '\r\n' < installer/lumakit/lumalink-version.txt)"
+          # The one pin: the mod tests and the gate build LumaLink at it, and installer/lumakit/lumakit.luma is built with it.
+          git -C "$RUNNER_TEMP/lumalink" checkout "$(tr -d '\r\n' < tools/lumacore/lumalink.commit)"
           # LumaLink builds with the Nebula commit it names (its crates use Nebula's importer).
           git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/nebula.git "$RUNNER_TEMP/lumalink/nebula"
           git -C "$RUNNER_TEMP/lumalink/nebula" checkout "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")"
@@ -484,7 +491,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build pkg-config \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
-            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
       - uses: dtolnay/rust-toolchain@stable
       - name: LLVM
         run: |
@@ -506,6 +513,15 @@ jobs:
         # NEBULA_MODS=OFF (no mod support) is read by the script and by every CMake project; NEBULA_REQUIRE_FSR3 by the script and
         # by CMake: without the shader headers the build stops.
         run: sh platform/linux/build_linux.sh -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders"
+      - name: appimagetool and the AppImage runtime (pinned, their SHA-256 checked)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage"
+          curl -fsSL --retry 3 -o appimage-runtime \
+            "https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-x86_64"
+          printf '%s  appimagetool\n%s  appimage-runtime\n' "$APPIMAGETOOL_SHA256" "$APPIMAGE_RUNTIME_SHA256" | sha256sum -c -
+          chmod 755 appimagetool
       - name: Pack it
         env:
           VERSION: ${{ needs.release.outputs.version }}
@@ -517,9 +533,14 @@ jobs:
             cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
             shipped="--shipped $RUNNER_TEMP/shipped"
           fi
+          # The AppImage goes to its own folder (the archive's checks read dist/); the release takes it with its manifest, which
+          # installer/sign-release.ps1 signs (P-353).
           # shellcheck disable=SC2086
-          sh installer/package-linux.sh --bin "$RUNNER_TEMP/work/bin" --version "$VERSION" $shipped --output "$RUNNER_TEMP/dist"
-          for package in "$RUNNER_TEMP"/dist/*.tar.gz; do
+          sh installer/package-linux.sh --bin "$RUNNER_TEMP/work/bin" --version "$VERSION" $shipped --output "$RUNNER_TEMP/dist" \
+            --appimage "$RUNNER_TEMP/appimagetool" --runtime "$RUNNER_TEMP/appimage-runtime"
+          mkdir -p "$RUNNER_TEMP/dist-appimage"
+          mv "$RUNNER_TEMP"/dist/*.AppImage "$RUNNER_TEMP/dist-appimage/"
+          for package in "$RUNNER_TEMP"/dist/*.tar.gz "$RUNNER_TEMP"/dist-appimage/*.AppImage; do
             python3 tools/release_manifest.py "$package" "$VERSION"
           done
       - name: FSR 3 (the package's program holds it)
@@ -581,11 +602,39 @@ jobs:
           SDL_AUDIO_DRIVER=dummy timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" sh -c 'openbox >/dev/null 2>&1 & sleep 2; exec "$0" "$@"' \
             "$nebula" --start-check 600 --gpu-validation 1 \
             --data "$d/data" --settings "$d/settings" --crash-dumps "$d" 2>&1 | tee "$d/start.log" || status=$?
-          # Exit 4 is "no picture shown": with an upscaler chosen the start check's cleared pictures are not counted as shown (SGSR 2 does the same).
-          [ "$status" = 0 ] || [ "$status" = 4 ] || { echo "the start check ended with $status"; exit 1; }
+          # The start check asks a present with each frame as the game does, so an upscaler chosen shows its pictures too (P-365).
+          [ "$status" = 0 ] || { echo "the start check ended with $status"; exit 1; }
           if grep -q 'VK-LIVE-ERR' "$d/start.log"; then grep 'VK-LIVE-ERR' "$d/start.log" | sort | uniq -c | head -n 20; exit 1; fi
           grep -e '^\[fsr3\]' -e 'FSR 3' "$d/start.log" || true
           python3 -X utf8 -I tools/check_fsr3_start_log.py "$d/start.log"
+      - name: The AppImage (the archive's program inside it; a start check through its runtime and AppRun)
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/appimage"
+          mkdir -p "$d/data" "$d/settings"
+          set -- "$RUNNER_TEMP"/dist-appimage/*.AppImage
+          [ "$#" = 1 ] && [ -x "$1" ] || { echo "the AppImage is not one executable file: $*"; exit 1; }
+          image=$1
+          # Its contents: the archive's files/ as they are, with AppRun, the menu entry and the icon.
+          (cd "$d" && "$image" --appimage-extract >/dev/null)
+          files=$(dirname "$(find "$RUNNER_TEMP/start/unpacked" -path '*/files/nebula' -type f | head -n 1)")
+          diff -r "$files" "$d/squashfs-root" -x AppRun -x dev.nebula.galaxy.desktop -x dev.nebula.galaxy.png -x .DirIcon ||
+            { echo "the AppImage's program is not the archive's"; exit 1; }
+          for f in AppRun dev.nebula.galaxy.desktop dev.nebula.galaxy.png .DirIcon; do
+            [ -e "$d/squashfs-root/$f" ] || { echo "the AppImage has no $f"; exit 1; }
+          done
+          grep -q '^Exec=nebula' "$d/squashfs-root/dev.nebula.galaxy.desktop" || { echo "the menu entry does not start the game"; exit 1; }
+          # The start check through the image (its runtime unpacking it, as on a system with no FUSE; AppRun; the program finding
+          # its libraries beside it), on the virtual display as the archive's.
+          SDL_AUDIO_DRIVER=dummy APPIMAGE_EXTRACT_AND_RUN=1 timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" \
+            sh -c 'openbox >/dev/null 2>&1 & sleep 2; exec "$0" "$@"' \
+            "$image" --start-check 300 --gpu-validation 1 \
+            --data "$d/data" --settings "$d/settings" --crash-dumps "$d" 2>&1 | tee "$d/start.log"
+          if grep -q 'VK-LIVE-ERR' "$d/start.log"; then grep 'VK-LIVE-ERR' "$d/start.log" | sort | uniq -c | head -n 20; exit 1; fi
+          grep -q 'borderless full screen 1920 x 1080 pixels' "$d/start.log" ||
+            { echo "the AppImage's start log has no full-screen line"; grep -e '^\[window\]' "$d/start.log" || true; exit 1; }
+          echo "### The Linux AppImage" >> "$GITHUB_STEP_SUMMARY"
+          echo "$(basename "$image"): $(wc -c < "$image") bytes, the archive's program, start check passed" >> "$GITHUB_STEP_SUMMARY"
       - name: The mod kit (a pre-release has none, a release has it)
         shell: bash
         run: |
@@ -599,14 +648,16 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: linux-x64
-          path: ${{ runner.temp }}/dist/*
+          path: |
+            ${{ runner.temp }}/dist/*
+            ${{ runner.temp }}/dist-appimage/*
           if-no-files-found: error
       - name: Add it to the release
         if: needs.release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/* --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP"/dist-appimage/* --repo "$GITHUB_REPOSITORY" --clobber
 
   macos:
     name: Mac app

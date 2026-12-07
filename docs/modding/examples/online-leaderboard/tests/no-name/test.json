@@ -4,8 +4,8 @@
   "about": "With the test server on this computer, the player closes the name prompt with Esc: the star's time is not sent, the message says no name was typed, and the next star asks again; there Mario and Enter send that star's time",
   "proves": ["services.input", "services.save.global"],
   "mods": [
-    "../board/server",
-    { "path": "../..", "options": { "server": "http://127.0.0.1:47613/board" } }
+    { "path": "../board/server", "options": { "port": { "free_port": "board" } } },
+    { "path": "../..", "options": { "server": { "free_port": "board", "text": "http://127.0.0.1:{port}/board" } } }
   ],
   "stage": { "name": "EggStarGalaxy", "scenario": 1 },
   "limit_seconds": 360,

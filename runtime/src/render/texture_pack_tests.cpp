@@ -58,7 +58,10 @@ void set_names() {
                                            row("ModTex", Category::Objects), row("Coin", Category::Items),
                                            row("Shared", Category::Hud), row("OnlyA", Category::Hud),
                                            row("CacheTex", Category::Objects), row("Mario/Body", Category::MarioLuigi),
-                                           row("Misc/Thing", Category::Other)});
+                                           row("Misc/Thing", Category::Other), row("LoadTex0", Category::Objects),
+                                           row("LoadTex1", Category::Objects), row("LoadTex2", Category::Objects),
+                                           row("LoadTex3", Category::Objects), row("LoadTex4", Category::Objects),
+                                           row("LoadTex5", Category::Objects), row("LoadTex6", Category::Objects)});
 }
 
 void put32(std::vector<std::uint8_t>& v, std::size_t at, std::uint32_t value) { std::memcpy(v.data() + at, &value, 4u); }
@@ -692,8 +695,9 @@ void test_judged_once(Gpu& gpu) {
 }
 
 // P-216: the game paints each larger picture of its icon sheets in one buffer and hands it over (set_built_in) before
-// painting the next in the same memory. The store keeps its own copy: after a device restart each texture shows its own
-// painting, not what the buffer holds last.
+// painting the next in the same memory: each texture shows its own painting. P-343: the store keeps no copy (one was
+// 5.3 MB an icon sheet for as long as the game ran): a device restart drops the paintings and counts in built_ins_lost,
+// and the game hands them again.
 void test_built_in_restart(Gpu& gpu) {
     const auto record = [](std::uint32_t side) {
         std::vector<std::byte> bytes(NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(side, side, 1u, NEBULA_TEXTURE_RGBA8));
@@ -744,25 +748,36 @@ void test_built_in_restart(Gpu& gpu) {
         return handle.resource != nullptr ? static_cast<std::uint32_t>(handle.resource->GetDesc().Width) : 0u;
     };
     expect(shown_width(first_id) == 64u && shown_width(second_id) == 32u, "each texture shows its own painting");
+    expect(store.built_ins_lost() == 0u, "no painting lost before a restart");
     gpu.run();
     store.backend().set_upload_list(nullptr);
     store.shutdown();
     store.restart(gpu.device.Get());
     frame = 0u;
     next_frame();
-    expect(shown_width(first_id) == 64u && shown_width(second_id) == 32u,
-           "after a device restart each texture shows its own painting again");
-    // Taken back: the game's own texture again, after a restart too.
+    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u,
+           "after a device restart each texture shows the game's own until its painting is handed again");
+    expect(store.built_ins_lost() == 1u, "a restart that dropped paintings is counted");
+    // Handed again, as the game does when the count changes: each its own painting.
+    paint(64u);
+    store.set_built_in(first_id, painting.data());
+    paint(32u);
+    store.set_built_in(second_id, painting.data());
+    next_frame();
+    expect(shown_width(first_id) == 64u && shown_width(second_id) == 32u, "paintings handed again after a restart show");
+    // Taken back: the game's own texture again.
     store.set_built_in(first_id, nullptr);
+    store.set_built_in(second_id, nullptr);
     next_frame();
-    expect(shown_width(first_id) == 16u, "a painting taken back: the game's texture");
+    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u, "a painting taken back: the game's texture");
     gpu.run();
     store.backend().set_upload_list(nullptr);
     store.shutdown();
     store.restart(gpu.device.Get());
     frame = 0u;
     next_frame();
-    expect(shown_width(first_id) == 16u && shown_width(second_id) == 32u, "a painting taken back stays gone after a restart");
+    expect(shown_width(first_id) == 16u && shown_width(second_id) == 16u, "no painting after a restart once taken back");
+    expect(store.built_ins_lost() == 1u, "a restart that dropped none is not counted");
     gpu.run();
     store.backend().set_upload_list(nullptr);
     store.shutdown();
@@ -840,6 +855,126 @@ void test_level_bytes() {
            "the levels of 32 x 32 RGBA8");
 }
 
+// G3.7 (N-1083): cooked images the GPU cannot sample in their block form (ASTC 4x4 on Direct3D 12; widened to RGBA8 while
+// dumping) are converted on the load workers, not in register_image. Each texture applied shows its own texels (the
+// dumps read the staged level back), several at once; one freed before it was ever applied, its bytes then scribbled
+// over, harms nothing; and a store shut down with conversions left waits for them.
+void test_load_workers(Gpu& gpu, const std::filesystem::path& root) {
+    constexpr std::uint32_t kSide = 64u;
+    constexpr std::uint32_t kImages = 6u;
+    const std::size_t level = nebula_texture_level_bytes(kSide, kSide, 1u, NEBULA_TEXTURE_ASTC4);
+    std::vector<std::vector<std::byte>> records(kImages + 1u);
+    for (std::uint32_t i = 0; i <= kImages; ++i) {
+        std::vector<std::byte>& bytes = records[i];
+        bytes.resize(NEBULA_TEXTURE_HEADER + level);
+        nebula_texture_init(bytes.data(), kSide, kSide, 1u, NEBULA_TEXTURE_ASTC4, 0u);
+        auto* const record = reinterpret_cast<NebulaTexture*>(bytes.data());
+        record->source_format = 14u;  // cooked from the disc
+        const std::string name = "LoadTex" + std::to_string(i);
+        record->name_hash = name_hash(name.c_str());
+        // Blocks of the form the cook writes (texture_blocks.h astc_texels): mode 0x042 (four weight levels), one
+        // partition, LDR RGB direct endpoints, the second endpoint the brighter; endpoints and weights from the block's
+        // place and the image's number, so each image's texels are its own.
+        for (std::size_t k = 0; k < level / 16u; ++k) {
+            std::uint64_t half[2] = {0u, 0u};
+            const auto put = [&half](std::uint32_t at, std::uint32_t count, std::uint64_t value) {
+                for (std::uint32_t n = 0; n < count; ++n) {
+                    const std::uint32_t bit = at + n;
+                    half[bit / 64u] |= ((value >> n) & 1u) << (bit % 64u);
+                }
+            };
+            put(0u, 11u, 0x042u);
+            put(13u, 4u, 8u);
+            for (std::uint32_t e = 0; e < 3u; ++e) {
+                const std::uint64_t low = (k * 7u + i * 29u + e * 53u) & 0x7Fu;
+                put(17u + 16u * e, 8u, low);
+                put(25u + 16u * e, 8u, low + 0x80u);
+            }
+            put(96u, 32u, (k * 2654435761u) ^ (i * 0x9E3779B9u));
+            std::byte* const block = bytes.data() + NEBULA_TEXTURE_HEADER + k * 16u;
+            for (std::uint32_t b = 0; b < 16u; ++b) {
+                block[b] = static_cast<std::byte>(half[b / 8u] >> (8u * (b % 8u)));
+            }
+        }
+    }
+    const auto image_of = [&](std::vector<std::byte>& bytes) {
+        NebulaTextureImage image{};
+        image.bytes = bytes.data();
+        image.size = static_cast<std::uint32_t>(bytes.size());
+        image.width = kSide;
+        image.height = kSide;
+        image.format = NEBULA_TEXTURE_IMAGE;
+        image.levels = 1u;
+        return image;
+    };
+    const auto owner = std::make_unique<TextureStore>();
+    TextureStore& store = *owner;
+    DeviceGate gate;
+    gate.set_device(gpu.device.Get());
+    expect(store.initialize(gpu.device.Get(), gate), "store initializes");
+    TexturePackSettings settings{};
+    settings.dump = true;
+    settings.dumps = root / "load-worker-dumps";
+    store.configure_texture_packs(settings);
+    unsigned frame = 0;
+    std::vector<std::uint32_t> freed;
+    const auto next_frame = [&] {
+        if (frame != 0u) {
+            gpu.run();
+        }
+        store.begin_frame(frame++ % 2u, 2u);
+        store.backend().set_upload_list(gpu.list.Get());
+        if (const auto ops = store.take_ops()) {
+            store.apply_ops(*ops, freed);
+        }
+    };
+    next_frame();
+    std::vector<std::uint32_t> ids;
+    for (std::uint32_t i = 0; i < kImages; ++i) {
+        ids.push_back(store.register_image(image_of(records[i])));
+    }
+    // Freed before any frame applied it: its conversion is done or waited for when free_image returns.
+    const std::uint32_t gone = store.register_image(image_of(records[kImages]));
+    store.free_image(gone);
+    for (std::size_t b = NEBULA_TEXTURE_HEADER; b < records[kImages].size(); ++b) {
+        records[kImages][b] = std::byte{0xEE};
+    }
+    next_frame();
+    next_frame();
+    for (std::uint32_t i = 0; i < kImages; ++i) {
+        const TextureHandle handle = store.handle(ids[i]);
+        expect(handle.resource != nullptr && handle.resource->GetDesc().Width == kSide, "a converted texture is made");
+        galaxy::render::texture_blocks::Texel probe[16];
+        expect(galaxy::render::texture_blocks::astc_texels(
+                   reinterpret_cast<const std::uint8_t*>(records[i].data()) + NEBULA_TEXTURE_HEADER, probe),
+               "the test's blocks are of the cook's form");
+        std::vector<RGBA8> expected(std::size_t{kSide} * kSide);
+        detail::expand_record_level(NEBULA_TEXTURE_ASTC4,
+                                    reinterpret_cast<const std::uint8_t*>(records[i].data()) + NEBULA_TEXTURE_HEADER, kSide,
+                                    kSide, expected.data());
+        const std::filesystem::path dumped =
+            settings.dumps / TexturePacks::kGameId / "Objects" / ("LoadTex" + std::to_string(i) + ".png");
+        TexturePackPixels pixels;
+        (void)galaxy::test_wait([&] { return load_texture_pack_image(dumped, false, pixels, nullptr); });
+        const bool read = load_texture_pack_image(dumped, false, pixels, nullptr) && pixels.width == kSide &&
+                          pixels.height == kSide && !pixels.levels.empty() &&
+                          pixels.levels[0].size() == expected.size() * 4u;
+        expect(read, "a converted texture's dump reads back");
+        if (read) {
+            expect(std::memcmp(pixels.levels[0].data(), expected.data(), pixels.levels[0].size()) == 0,
+                   "a texture converted on the load workers holds its own texels");
+        }
+    }
+    // Conversions waiting at the end: the store's end finishes them before its device goes.
+    for (std::uint32_t i = 0; i < kImages; ++i) {
+        (void)store.register_image(image_of(records[i]));
+    }
+    gpu.run();
+    store.backend().set_upload_list(nullptr);
+    store.shutdown();
+    expect(gpu.device->GetDeviceRemovedReason() == S_OK, "device alive after the load workers' textures");
+}
+
 int main() {
     set_names();
     test_level_bytes();
@@ -864,6 +999,7 @@ int main() {
             test_cache(gpu, root);
             test_judged_once(gpu);
             test_built_in_restart(gpu);
+            test_load_workers(gpu, root);
         } catch (const std::exception& error) {
             std::cerr << "FAILED: threw: " << error.what() << std::endl;
             ++failures;

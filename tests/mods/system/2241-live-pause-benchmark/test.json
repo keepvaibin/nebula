@@ -1,0 +1,61 @@
+{
+  "harness": 1,
+  "name": "2241-live-pause-benchmark",
+  "about": "set_live_pause 1.1: a mod holds the live pause at the title; the settings menu's Run benchmark (System, its row chosen by its label, as title-reset-benchmark chooses it: the rows above it differ by PC, a GRAPHICS CARD choice only with two GPUs) is refused with its reason and the benchmark does not start",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-live-title"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 100,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 400,
+      "settings": "system"
+    },
+    {
+      "at": 460,
+      "row": "RUN BENCHMARK"
+    },
+    {
+      "at": 570,
+      "key": "space"
+    },
+    {
+      "at": 600,
+      "key": "space"
+    },
+    {
+      "at": 900,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-live-title.held_at_title",
+      "is": 0
+    },
+    {
+      "log": "\\[settings\\] RUN BENCHMARK: RUN"
+    },
+    {
+      "log": "\\[settings\\] Run benchmark refused: a mod's live pause holds"
+    },
+    {
+      "no_log": "\\[benchmark\\] 15 steps"
+    },
+    {
+      "no_log": "the benchmark starts"
+    }
+  ]
+}

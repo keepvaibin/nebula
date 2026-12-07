@@ -104,6 +104,20 @@ struct TimelineApi {
     }
 } g_timeline;
 
+// The frame callback with 64-bit times (API 29) and the refresh-rate callback (API 30), looked up by name: below them
+// the frame callback of API 24 (its long is 64 bits in a 64-bit app) and no refresh-rate callback, the grid then
+// measured from the callbacks' own times (vsync_grid, display_refresh_hz).
+struct ChoreographerLater {
+    int (*post64)(AChoreographer*, AChoreographer_frameCallback64, void*) = nullptr;
+    void (*register_refresh)(AChoreographer*, AChoreographer_refreshRateCallback, void*) = nullptr;
+    void load() {
+        void* library = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+        if (library == nullptr) return;
+        post64 = reinterpret_cast<decltype(post64)>(dlsym(library, "AChoreographer_postFrameCallback64"));
+        register_refresh = reinterpret_cast<decltype(register_refresh)>(dlsym(library, "AChoreographer_registerRefreshRateCallback"));
+    }
+} g_later;
+
 void record_frame(std::int64_t frame_ns, std::int64_t expected) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_grid.note(frame_ns, g_display_period_ns.load(std::memory_order_relaxed));
@@ -153,6 +167,7 @@ void note_lead(std::int64_t frame_ns, std::int64_t expected_ns, size_t preferred
 }
 
 void on_frame(std::int64_t frame_ns, void* choreographer);
+void on_frame_long(long frame_ns, void* choreographer);
 void on_timeline(const AChoreographerFrameCallbackData* data, void* choreographer);
 
 // The next callback, unless the clock is held (the looper thread only).
@@ -163,14 +178,21 @@ void post_next(AChoreographer* choreographer) {
     }
     if (g_timeline.post != nullptr) {
         g_timeline.post(choreographer, on_timeline, choreographer);
+    } else if (g_later.post64 != nullptr) {
+        g_later.post64(choreographer, on_frame, choreographer);
     } else {
-        AChoreographer_postFrameCallback64(choreographer, on_frame, choreographer);
+        AChoreographer_postFrameCallback(choreographer, on_frame_long, choreographer);
     }
 }
 
 void on_frame(std::int64_t frame_ns, void* choreographer) {
     record_frame(frame_ns, 0);
     post_next(static_cast<AChoreographer*>(choreographer));
+}
+
+void on_frame_long(long frame_ns, void* choreographer) {
+    static_assert(sizeof(long) == sizeof(std::int64_t), "a 64-bit app's frame time");
+    on_frame(static_cast<std::int64_t>(frame_ns), choreographer);
 }
 
 void on_timeline(const AChoreographerFrameCallbackData* data, void* choreographer) {
@@ -207,10 +229,15 @@ void clock_thread() {
         std::fprintf(stderr, "[platform] frame-timeline: not supported (the system has no AChoreographer_postVsyncCallback "
                              "with its frame timelines, API 33)\n");
     }
+    g_later.load();
     galaxy::host::perf_hint_report_platform();  // what the platform offers, at start (G10.3)
     g_looper.store(ALooper_forThread(), std::memory_order_release);
     post_next(choreographer);
-    AChoreographer_registerRefreshRateCallback(choreographer, on_refresh_rate, nullptr);
+    if (g_later.register_refresh != nullptr) {
+        g_later.register_refresh(choreographer, on_refresh_rate, nullptr);
+    } else {
+        std::fprintf(stderr, "[display] no refresh-rate callback (API 30): the period measured from the frame callbacks\n");
+    }
     for (;;) {
         // A callback, or a wake from set_display_clock_held: let go with none asked for, it asks again.
         ALooper_pollOnce(-1, nullptr, nullptr, nullptr);

@@ -237,6 +237,9 @@ enum ModelFlag {
     ModelFlag_NoView = 0x1,          // draw matrices are its joints' as they are
     ModelFlag_UseDefaultBase = 0x2,  // joints from no base: the view is made with the base at draw
     ModelFlag_AtCamera = 0x4,        // its base is centred on the camera each step: each picture centres it on its own
+    ModelFlag_Far = 0x8,             // drawn where the console drew none (MR::isDrawnFar), or fading between: its draws
+                                     // are NEBULA_ITEM_FAR with its near share (mFarNear)
+    ModelFlag_FarKnown = 0x10,       // LiveActor::setModelFar has run: mFarNear is the model's own
 };
 
 typedef void (*ModelCalcCallBack)(Model*, u32);
@@ -256,13 +259,14 @@ struct ModelPose {
     u32 mRole;
     u32 mCalcMode;
     u32 mStamp;
-    u32 mBlockFrame;
+    u32 mBlockList;  // the list (Frame::listId) mBlock and the copied joints are in
     u32 mBlockStamp;
     u32 mBlock;
     u32 mScaledBlock;
     const NebulaModelMatl* mScaledFor;
     const f32 (*mListJoints)[4];
     const u32* mListFlags;
+    u32 mJointsList;  // the list (Frame::listId) mListJoints and mListFlags are in: copies in another list's memory are no use
 };
 
 // One instance of a model file.
@@ -392,6 +396,8 @@ public:
     u32 mItemJumps;    // counts steps whose constants must not blend into the next (items only; the pose keeps its pair)
     bool mPoseWatched;  // G3.4: its matrices were read outside the walk; its pose is made when asked, never waiting
     bool mPoseWaiting;  // G3.4: its pose waits for the pass's end (ModelSys::endPoses), in slot mPoseSlot
+    u8 mFarNear;        // G10.15: the share of drawn whole its far draws keep, 0 to NEBULA_ITEM_FAR_NEAR_STEPS
+    u8 mFarNearBefore;  // mFarNear at this step's first setModelFar
     u32 mPoseSlot;
     ModelPose mPose;
     ModelPose* mDrawPose;

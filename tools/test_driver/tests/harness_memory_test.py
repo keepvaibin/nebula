@@ -9,10 +9,14 @@ python -X utf8 -I tools/test_driver/tests/harness_memory_test.py [--work <folder
    it): `memory 1` writes process.memory at frame 0 with the seconds since frame 0 and the process's own bytes (not
    zero); no memory line writes none; `memory 0`, `memory 3601` and a bare `memory`
    are refused (the run does not start). Each fact's `video` is the process's video memory in bytes on Windows (a whole
-   number) and null elsewhere (P-376).
+   number) and null elsewhere (P-376); its `heap` and `heaps_other` the committed bytes of the default heap and of every
+   other heap on Windows (P-343), elsewhere the C allocator's bytes and 0; `heap_allocated` the bytes of its blocks in
+   use, above 0 and within `heap` (N-1093's test judges it).
 3. Windows: process_memory_selftest.cpp (process_video_bytes against a 64 MB render target on the first hardware adapter:
-   the figure rises by at least 60 MB and falls back when it is released). Without a hardware adapter it is said, and the
-   test fails unless --no-gpu is given (a machine with no graphics card).
+   the figure rises by at least 60 MB and falls back when it is released; process_heap_bytes against 64 MB from malloc and
+   32 MB in a heap of its own, each in its own part and given back). Without a hardware adapter it is said, and the
+   test fails unless --no-gpu is given (a machine with no graphics card). Elsewhere its heap half, built with c++: 64 MB
+   in 16 MB blocks (mapped) and 64 MB in 1 KB blocks each seen in the allocator's count and given back.
 Exit 0 only when every check holds.
 """
 import json
@@ -41,11 +45,20 @@ def read(work, name, extra):
 
 def selftest(work):
     """Builds and runs process_memory_selftest.cpp: (exit code, its line)."""
+    extension = TREE / "tools/test_driver/extension"
+    if os.name != "nt":
+        exe = work / "process_memory_selftest"
+        built = subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I" + str(extension), "-o", str(exe),
+                                str(TREE / "tools/test_driver/tests/process_memory_selftest.cpp"),
+                                str(extension / "process_memory.cpp")], capture_output=True, text=True)
+        if built.returncode != 0:
+            return 1, "build failed: " + (built.stdout + built.stderr)[-600:]
+        result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
+        return result.returncode, " ".join(result.stdout.split("\n")).strip() or result.stderr.strip()
     exe = work / "process_memory_selftest.exe"
     vswhere = pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio/Installer/vswhere.exe"
     root = subprocess.run([str(vswhere), "-latest", "-property", "installationPath"], capture_output=True, text=True, check=True).stdout.strip()
     vcvars = pathlib.Path(root) / "VC/Auxiliary/Build/vcvars64.bat"
-    extension = TREE / "tools/test_driver/extension"
     flags = ["/nologo", "/std:c++20", "/EHsc", "/W4", "/WX", "/permissive-", "/Fe:" + str(exe), "/Fo:" + work.as_posix() + "/",
              "/I" + str(extension), str(TREE / "tools/test_driver/tests/process_memory_selftest.cpp"),
              str(extension / "process_memory.cpp"), "d3d11.lib", "dxgi.lib"]
@@ -110,17 +123,32 @@ def main():
             if os.name == "nt":
                 check(isinstance(v.get("video"), int) and not isinstance(v.get("video"), bool) and v["video"] >= 0,
                       "the process's video memory, a whole number: %r" % v)
+                for part in ("heap", "heaps_other"):
+                    check(isinstance(v.get(part), int) and not isinstance(v.get(part), bool) and v[part] > 0,
+                          "the process's %s bytes, a whole number above 0 (P-343): %r" % (part, v))
+                check(v.get("heap", 0) + v.get("heaps_other", 0) <= v.get("bytes", 0),
+                      "the heaps are a part of private bytes: %r" % v)
             else:
                 check("video" in v and v["video"] is None, "no video memory figure off Windows: %r" % v)
+                check(isinstance(v.get("heap"), int) and not isinstance(v.get("heap"), bool) and v["heap"] > 0,
+                      "the C allocator's bytes, a whole number above 0: %r" % v)
+                check(v.get("heaps_other") == 0, "no other heap told apart off Windows: %r" % v)
+            allocated = v.get("heap_allocated")
+            check(isinstance(allocated, int) and not isinstance(allocated, bool) and 0 < allocated <= (v.get("heap") or 0),
+                  "the heap's blocks in use, above 0 and within its bytes: %r" % v)
 
-    # 3. The video memory figure against a known allocation.
-    if os.name == "nt":
+    # 3. The heap figures and the video memory figure against known allocations.
+    if os.name != "nt":
+        code, said = selftest(work)
+        print("process_memory_selftest: exit %d: %s" % (code, said))
+        check(code == 0, "the allocator's count sees 64 MB in small blocks and 64 MB in large ones, given back: " + said)
+    else:
         code, said = selftest(work)
         print("process_memory_selftest: exit %d: %s" % (code, said))
         if code == 3:
-            check("--no-gpu" in sys.argv, "no hardware adapter to read the video memory figure on: " + said)
+            check("--no-gpu" in sys.argv, "no hardware adapter to read the video memory figure on (the heaps held): " + said)
         else:
-            check(code == 0, "a 64 MB render target is seen in the video memory figure: " + said)
+            check(code == 0, "the heaps' 64 MB and 32 MB and a 64 MB render target are seen in their figures: " + said)
 
     for f in failed:
         print("FAIL", f)

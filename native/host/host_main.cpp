@@ -9,6 +9,7 @@
 //   <host> --pak <game.pak> --saves <dir> [--module <smg_game.dll>] [--seconds N] (docs/using-nebula/command-line-arguments.md)
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/windows_paths.h"
 #include "galaxy/windows_child.h"
 #include "run_sibling_win32.h"
@@ -39,6 +40,8 @@
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
 #include "galaxy/luma_guard_host.h"
+#include "galaxy/luma_system_platform.h"
+#include "galaxy/live_pause.h"
 #include "message_text.h"
 #if defined(_WIN32)
 #include "crash_watch.h"
@@ -73,7 +76,6 @@
 #include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
-#include "galaxy/calibration_scene.h"
 #include "galaxy/ui/benchmark_menu.h"
 #include "galaxy/ui/hdr_calibration.h"
 #include "galaxy/ui/settings_benchmark_page.h"
@@ -103,6 +105,7 @@
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/wiimote_motion.h"
 #include "galaxy/achievements.h"
+#include "galaxy/achievement_hook.h"
 #include "galaxy/stats.h"
 #if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__)
 // A real Wii Remote (wiimote_hid.h): over Windows HID, or on a DolphinBar through Android's USB host.
@@ -127,6 +130,7 @@
 #include "galaxy/bounded_call.h"
 #include "galaxy/save_transfer.h"
 #include <nebula_frame_list.h>
+#include <nebula_model.h>
 #include "galaxy/render/texture_pack.h"
 #if defined(NEBULA_HOST_D3D12)
 #endif
@@ -198,6 +202,7 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #include <optional>
 #include <span>
 #if defined(_WIN32)
+#include <fcntl.h>
 #include <io.h>
 #endif
 #include <string>
@@ -317,7 +322,7 @@ void boot_mark(const char* step) {
 #if defined(_WIN32)
     FILETIME created{}, exited{}, kernel{}, user{}, now{};
     if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
-        GetSystemTimePreciseAsFileTime(&now);
+        ::galaxy::win::precise_system_time(&now);
         const auto ticks = [](const FILETIME& f) {
             return static_cast<double>((static_cast<std::uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime);
         };
@@ -548,7 +553,17 @@ void write_module_counts() {
         return;
     }
     if (void* const write = find_optional_symbol(gModule.module, "nebula_game_write_counts")) {
-        reinterpret_cast<int (*)()>(write)();
+        // Where no LLVM_PROFILE_FILE names their file (an Android run): the settings folder's counts/ (coverage_counts.c).
+        // The host without a renderer has no settings: its counts go where LLVM_PROFILE_FILE says.
+#if defined(NEBULA_HOST_RENDERER)
+        std::error_code error;
+        const fs::path settings = galaxy::runtime_settings_folder();
+        const fs::path counts = settings.empty() ? fs::path() : settings / "counts";
+        const bool made = !counts.empty() && (fs::create_directories(counts, error) || fs::is_directory(counts, error));
+        reinterpret_cast<int (*)(const char*)>(write)(made ? galaxy::path_text(counts).c_str() : nullptr);
+#else
+        reinterpret_cast<int (*)(const char*)>(write)(nullptr);
+#endif
     }
 }
 
@@ -891,7 +906,16 @@ bool safe_start_asked() {
 bool open_pak(const fs::path& path) {
     gPak.store_file = path;
     if (!gPak.store.open(path)) {
+#if defined(_WIN32)
         log_line("import:", "The game files need importing again. Open Nebula Setup and import the game.");
+#elif defined(__linux__) && !defined(__ANDROID__)
+        // nebula-launch and the AppImage's AppRun prepare a game of another form again before the game starts (N-1094).
+        // Its start is what luma_test.py looks for.
+        log_line("import:", "The game files need importing again: start Nebula from its menu entry or its AppImage, which prepares "
+                            "them again from your disc image, or run install.sh --disc <image>.");
+#else
+        log_line("import:", "The game files need importing again from your disc image.");
+#endif
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
         if (!::galaxy::launch_args().started_hidden) {
             MessageBoxW(nullptr, L"Open Nebula Setup and import the game again.", L"Nebula", MB_OK | MB_ICONINFORMATION);
@@ -913,7 +937,7 @@ bool open_pak(const fs::path& path) {
 void name_thread(const wchar_t* name) {
     galaxy::signal_stack::enter();
 #if defined(_WIN32)
-    SetThreadDescription(GetCurrentThread(), name);
+    ::galaxy::win::set_thread_description(GetCurrentThread(), name);
 #else
     char narrow[16];
     std::snprintf(narrow, sizeof(narrow), "%ls", name);
@@ -1491,7 +1515,7 @@ void report_thread_cpu(double tsc_hz) {
         }
         std::string name;
         PWSTR description = nullptr;
-        if (SUCCEEDED(GetThreadDescription(thread, &description)) && description != nullptr && description[0] != 0) {
+        if (SUCCEEDED(::galaxy::win::get_thread_description(thread, &description)) && description != nullptr && description[0] != 0) {
             // A description longer than the buffer converts to nothing: the thread then shows by its start address.
             char narrow[64] = {};
             if (WideCharToMultiByte(CP_UTF8, 0, description, -1, narrow, sizeof(narrow), nullptr, nullptr) > 0) {
@@ -1507,10 +1531,16 @@ void report_thread_cpu(double tsc_hz) {
             if (query != nullptr && query(thread, 9, &start, sizeof(start), nullptr) == 0 &&
                 GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                    static_cast<LPCWSTR>(start), &owner)) {
-                char path[MAX_PATH];
-                const DWORD length = GetModuleFileNameA(owner, path, sizeof(path));
-                const char* file = length != 0 ? std::strrchr(path, '\\') : nullptr;
-                std::snprintf(where, sizeof(where), "%s+0x%llx", file != nullptr ? file + 1 : "?",
+                // The module's file name as UTF-8: an ANSI name (GetModuleFileNameA) loses what the code page lacks.
+                wchar_t wide[MAX_PATH];
+                const DWORD length = GetModuleFileNameW(owner, wide, MAX_PATH);
+                const wchar_t* slash = length != 0 && length < MAX_PATH ? std::wcsrchr(wide, L'\\') : nullptr;
+                char file[MAX_PATH * 3] = "?";
+                if (slash != nullptr &&
+                    WideCharToMultiByte(CP_UTF8, 0, slash + 1, -1, file, static_cast<int>(sizeof(file)), nullptr, nullptr) == 0) {
+                    std::strcpy(file, "?");
+                }
+                std::snprintf(where, sizeof(where), "%s+0x%llx", file,
                               (unsigned long long)(static_cast<char*>(start) - reinterpret_cast<char*>(owner)));
             }
             name = "tid " + std::to_string(thread_id) + " " + where;
@@ -1971,7 +2001,7 @@ std::wstring wide_of(std::string_view text) {
 }
 
 int show_crash_report_dialog() {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ::galaxy::win::set_process_dpi_awareness_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int count = 0;
     LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (args == nullptr) return 1;
@@ -2176,11 +2206,14 @@ SDL_Window* start_check_window() {
 
 // --start-check N (the push workflow's check, docs/plan/01-AGENT-1-ENGINE.md E0.3): the program's own start without the
 // game's files, on a computer with no game data and perhaps no graphics card. The settings, the window and the renderer
-// start (a software adapter is allowed in this mode alone), then N frames of a cleared picture go through the frame
-// walk and the present as the game's do. Exit 0: every frame was drawn and at least one picture shown; 3: the renderer
-// did not start; 4: no picture was shown; 5: the renderer kept a frame for 10 seconds; 6 (Apple): the display clock
-// gave vsyncs while held, or none once let go; 7 (desktop Linux): the swap chain's size is not the window's size in
-// pixels at the end (after --start-check-resize's resize too: Wayland's scaled outputs, P-345). A crash ends it as a crash.
+// start (a software adapter is allowed in this mode alone), then N frames go through the frame walk and the present as
+// the game's do: the picture cleared, then a triangle drawn over it by a written program of the game's (the shape
+// program and the vertex colour, the pipeline the mods' triangles take), so the pipeline is made and its shaders run on
+// a machine with no game data (P-346). Exit 0: every frame was walked, at least one picture shown and the triangle drawn;
+// 3: the renderer did not start; 4: no picture was shown; 5: the renderer kept a frame for 10 seconds; 6 (Apple): the
+// display clock gave vsyncs while held, or none once let go; 7 (desktop Linux): the swap chain's size is not the window's
+// size in pixels at the end (after --start-check-resize's resize too: Wayland's scaled outputs, P-345); 8: pictures were
+// shown but the triangle was never drawn (its pipeline refused or not made). A crash ends it as a crash.
 int run_start_check(unsigned frames) {
     // The two clocks the host knows, side by side (frame_due.h): equal on a machine that never slept (GitHub's), hours apart on a
     // Mac that has. The program keeps its moments on the runtime's clock only.
@@ -2199,20 +2232,102 @@ int run_start_check(unsigned frames) {
         return 3;
     }
     galaxy::render::set_frame_end_presents(true);
-    // The frame: its whole picture cleared (colour and depth), then shown.
-    NebulaFramePass passes[2]{};
+    galaxy::render::count_every_draw(true);
+    // The triangle: the shape program's three corners of three colours (shape_instances.hlsl SHAPE_TRIANGLE), coloured by
+    // vertex_color.hlsl (its alpha reference -1: always drawn), opaque, in eye space under one identity matrix, through an
+    // orthographic view whose units are the picture's (-1 to 1 across and up).
+    NebulaPipelineDesc desc{};
+    desc.vertex = NEBULA_PROGRAM_SITE | static_cast<std::uint64_t>(NEBULA_SHADER_SHAPE_INSTANCES) << 1;
+    desc.pixel = NEBULA_PROGRAM_SITE | static_cast<std::uint64_t>(NEBULA_SHADER_VERTEX_COLOR) << 1;
+    desc.state = NEBULA_STATE_BLEND(NEBULA_BLEND_REPLACE, NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO) |
+                 NEBULA_STATE_CULL(NEBULA_CULL_NONE) | NEBULA_STATE_COLOR_WRITE;
+    desc.position_stride = sizeof(NebulaShapeInstance);  // no vertex streams: the rows are the instance's
+    auto& registries = galaxy::render::registries();
+    const std::uint32_t pipeline = registries.pipeline_register(desc, nullptr);
+    NebulaShapeInstance triangle{};
+    triangle.kind = NEBULA_SHAPE_TRIANGLE;
+    const float corners[3][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.0f, 0.5f}};
+    float* const places[3] = {triangle.origin, triangle.a, triangle.b};
+    for (unsigned c = 0u; c < 3u; ++c) {
+        places[c][0] = corners[c][0];
+        places[c][1] = corners[c][1];
+    }
+    triangle.color0 = 0xE04030FFu;
+    triangle.color1 = 0x40E060FFu;
+    triangle.count = 0x4060F0FFu;
+    float shape_rows[sizeof(NebulaShapeInstance) / 16u][4]{};
+    std::memcpy(shape_rows, &triangle, sizeof(triangle));
+    const float material_rows[1][4] = {{-1.0f, 0.0f, 0.0f, 0.0f}};
+    NebulaFrameConstants constants{};
+    constants.slot = NEBULA_NONE32;
+    constants.pixel_rows = 1u;
+    constants.rows = material_rows;
+    constants.instance = NEBULA_NONE32;
+    constants.ambient = NEBULA_NONE32;
+    constants.camera = NEBULA_NONE32;
+    const float identity[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    const std::uint32_t every_joint = ~0u;
+    NebulaFrameBlock block{};
+    block.joints = identity;
+    block.scale_flags = &every_joint;
+    block.joint_count = 1u;
+    block.slot = 1u;
+    block.generation = 1u;
+    block.flags = NEBULA_BLOCK_EYE_SPACE;
+    block.camera = NEBULA_NONE32;
+    block.calc_mode = 1u;
+    block.normals_from = NEBULA_NONE32;
+    NebulaFrameView view{};
+    for (unsigned r = 0u; r < 4u; ++r) {
+        view.projection[r][r] = 1.0f;
+    }
+    view.projection[2][2] = 0.0f;
+    view.projection[2][3] = 0.5f;  // halfway into the depth range: no plane cuts it
+    view.orthographic = 1u;
+    view.viewport[2] = NEBULA_FRAME_UNITS;
+    view.viewport[3] = NEBULA_FRAME_UNITS;
+    view.viewport[5] = 1.0f;
+    view.scissor[2] = NEBULA_FRAME_UNITS;
+    view.scissor[3] = NEBULA_FRAME_UNITS;
+    NebulaFrameItem item{};
+    item.mesh = sizeof(NebulaShapeInstance) / 16u;
+    item.pipeline = pipeline;
+    item.slot = 1u;
+    item.generation = 1u;
+    item.light_set = NEBULA_NONE32;
+    item.ring_count = 1u;
+    item.count = 3u;
+    item.flags = NEBULA_ITEM_INSTANCES | NEBULA_ITEM_NO_CULL;
+    // The frame: its whole picture cleared (colour and depth), the triangle drawn over it at the output's size, then shown.
+    NebulaFramePass passes[3]{};
     passes[0].kind = NEBULA_PASS_CLEAR;
     passes[0].clear_channels = NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH;
     passes[0].clear_rgba = 0x204060FFu;
     passes[0].phase = 0xFFu;
-    passes[1].kind = NEBULA_PASS_SHOW;
+    passes[1].kind = NEBULA_PASS_DRAW;
+    passes[1].layer = NEBULA_LAYER_SCREEN;
     passes[1].phase = 0xFFu;
+    passes[1].item_count = 1u;
+    passes[2].kind = NEBULA_PASS_SHOW;
+    passes[2].phase = 0xFFu;
     // Three lists in turn: the renderer reads the newest it walked and the one before (render_core.cpp
     // release_lists_before), and a list is written again only once the renderer has let go of it.
     NebulaFrameList lists[3]{};
-    for (NebulaFrameList& list : lists) {
+    NebulaFrameItem items[3] = {item, item, item};  // the host orders a pass's items in its list: one each
+    for (unsigned l = 0u; l < 3u; ++l) {
+        NebulaFrameList& list = lists[l];
         list.passes = passes;
-        list.pass_count = 2u;
+        list.pass_count = 3u;
+        list.items = &items[l];
+        list.item_count = 1u;
+        list.views = &view;
+        list.view_count = 1u;
+        list.blocks = &block;
+        list.block_count = 1u;
+        list.constants = &constants;
+        list.constants_count = 1u;
+        list.instance_rows = shape_rows;
+        list.instance_row_count = sizeof(NebulaShapeInstance) / 16u;
         list.released = 1u;
     }
     for (unsigned frame = 0u; frame < frames; ++frame) {
@@ -2245,11 +2360,22 @@ int run_start_check(unsigned frames) {
         list.released = 0u;
         list.game_frame = frame + 1u;
         galaxy::render::attach_frame_list(&list);
-        submit_frame_unchecked(false, false);
+        // The present asked with the list, as the game asks one each frame: a frame's end presents nothing while a
+        // temporal upscaler or frame generation keeps its own time (render_core.cpp frame_end_present), so a check that
+        // left the present to it showed no picture with FSR 3 or SGSR 2 chosen (P-365).
+        submit_frame_unchecked(true, false);
     }
     galaxy::render::wait_for_render_idle();
     const galaxy::render::DisplayPresentStats shown = galaxy::render::display_present_stats();
-    std::printf("start check: %u frames drawn, %llu pictures shown\n", frames, static_cast<unsigned long long>(shown.presented));
+    const std::uint64_t draws = galaxy::render::draws_counted();
+    std::printf("start check: %u frames drawn, %llu pictures shown, the triangle drawn %llu times\n", frames,
+                static_cast<unsigned long long>(shown.presented), static_cast<unsigned long long>(draws));
+    if (shown.presented != 0u && draws == 0u) {
+        std::fprintf(stderr, "start check: the triangle was never drawn: its pipeline was refused or never made\n");
+        galaxy::whole_lines::flush();
+        std::fflush(stdout);
+        return 8;
+    }
 #if defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__)
     // The swap chain against the window, in pixels (P-345): a scaled Wayland output gives the window's points and pixels
     // apart, and the swap chain must be the pixels (swapchain_extent.h), after a resize as at the start.
@@ -2360,14 +2486,15 @@ constexpr uint32_t kResultsAfterTitleFrames = 30u;
 
 // What the player is doing, for Discord: the galaxy (or the file select) and the star, else the Power Stars.
 void svc_presence(void*, const uint16_t* galaxy, const uint16_t* star, int32_t power_stars) {
+    // The title or the file select: every mod's live pause ends (luma_system.h set_live_pause).
+    if ((power_stars < 0 || galaxy == nullptr || galaxy[0] == 0) && ::galaxy::live_pause::end_all()) {
+        log_line("mods:", "the live pause ends at the title");
+    }
 #if defined(NEBULA_HOST_RENDERER)
     if (power_stars >= 0) {  // GameScene::start (the file select reports -1)
         galaxy::bench::scene_started();
-        galaxy::calibration_scene::scene_started();
         galaxy::host::perf_hint_workload_spike("scene start");  // the hint session's spike (Android, API 36)
     }
-    // The HDR calibration's reference stage is not the player's: neither play nor what Discord shows.
-    if (galaxy::calibration_scene::live()) return;
     // A file is in play on a stage (the title's stage has no galaxy name): the benchmark's question says what it loses.
     const bool title = power_stars >= 0 && (galaxy == nullptr || galaxy[0] == 0);
     gInPlay.store(power_stars >= 0 && !title, std::memory_order_relaxed);
@@ -2420,8 +2547,8 @@ int svc_achievement(void*, const char* id, uint16_t* name, uint32_t capacity) {
     (void)id, (void)name, (void)capacity;
     return 0;
 #else
-    // A benchmark and the HDR calibration's reference stage unlock nothing.
-    if (galaxy::bench::running() || galaxy::calibration_scene::live()) return 0;
+    // A benchmark unlocks nothing.
+    if (galaxy::bench::running()) return 0;
     const galaxy::achievements::Info* info = id != nullptr ? galaxy::achievements::find(id) : nullptr;
     if (info == nullptr || !galaxy::achievements::unlock(id)) return 0;
     uint32_t i = 0;
@@ -2482,8 +2609,8 @@ int32_t svc_mod_achievement_unlocked(void*) {
 // The all-time counters the achievement board shows (stats.ini). The headless host keeps none.
 void svc_stat_add(void*, const char* name, uint64_t delta) {
 #if defined(NEBULA_HOST_RENDERER)
-    // A benchmark and the HDR calibration's reference stage count nothing.
-    if (name != nullptr && !galaxy::bench::running() && !galaxy::calibration_scene::live()) galaxy::stats::add(name, delta);
+    // A benchmark counts nothing.
+    if (name != nullptr && !galaxy::bench::running()) galaxy::stats::add(name, delta);
 #else
     (void)name, (void)delta;
 #endif
@@ -2546,6 +2673,7 @@ SettingsViewStorage g_settings_view;
 // The game's reads of the menu's view in a row that found it open (svc_settings_view; 0 once one finds it closed): at 1
 // the game has not yet drawn it, so a close then is the game's, not a press on it (svc_settings_input).
 std::uint32_t g_settings_open_views = 0;
+std::atomic<bool> gSettingsViewOpen{false};  // the menu is open (svc_settings_view): a live pause's controls go to it
 #endif
 
 #if defined(NEBULA_HOST_RENDERER)
@@ -2577,7 +2705,6 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Prepar
               galaxy::ui::hdr_calibration::kPlaceShift == NEBULA_HDR_PLACE_SHIFT &&
               galaxy::ui::hdr_calibration::kLastShift == NEBULA_HDR_LAST_SHIFT &&
               galaxy::ui::hdr_calibration::kFieldMask == NEBULA_HDR_FIELD_MASK &&
-              galaxy::ui::hdr_calibration::kSceneWaitBit == NEBULA_HDR_SCENE_WAIT &&
               galaxy::render::kHdrBoxSide == NEBULA_HDR_BOX_SIDE &&
               galaxy::render::kHdrBoxCentreY == NEBULA_HDR_BOX_CENTRE_Y &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Leave) == NEBULA_SETTINGS_STATUS_LEAVE &&
@@ -2613,6 +2740,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     SettingsContent next;
     next.open = source.open ? 1u : 0u;
     g_settings_open_views = source.open ? g_settings_open_views + 1u : 0u;
+    gSettingsViewOpen.store(source.open, std::memory_order_relaxed);
     next.page = source.page;
     next.pages = source.pages;
     next.controls_page = source.controls_page;
@@ -2649,7 +2777,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.long_text = source.long_text;
     next.picture = source.picture;
     next.graph = source.picture != nullptr ? source.graph : galaxy::render::NativeSettingsGraph{};
-    next.scene_live = galaxy::calibration_scene::live() ? 1u : 0u;
+    next.scene_live = galaxy::live_pause::active() ? 1u : 0u;  // a mod's live pause: the scene plays under the menu
 
     SettingsViewStorage& held = g_settings_view;
     if (!held.built || !(next == held.content)) {
@@ -2917,6 +3045,9 @@ private:
 
 void svc_load_cost(void*, NebulaLoadCost* cost) {
     *cost = tLoadCost;
+#if defined(NEBULA_HOST_RENDERER)
+    cost->convert_ns = galaxy::render::texture_convert_ns();
+#endif
 #if defined(__linux__)
     // Linux and Android count a thread's major faults (pages read from the drive); the other systems count them per
     // process only, or with the soft faults mixed in.
@@ -2971,6 +3102,9 @@ uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc* desc, const Nebu
 }
 void svc_texture_hd(void*, uint32_t texture, const void* hd) {
     galaxy::render::textures().set_built_in(texture, hd);
+}
+uint32_t svc_texture_hd_lost(void*) {
+    return galaxy::render::textures().built_ins_lost();
 }
 void svc_submit_frame(void*, NebulaFrameList* list) {
     if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u) {
@@ -3033,6 +3167,9 @@ uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc*, const NebulaLay
     return 0u;
 }
 void svc_texture_hd(void*, uint32_t, const void*) {}
+uint32_t svc_texture_hd_lost(void*) {
+    return 0;
+}
 void svc_submit_frame(void*, NebulaFrameList* list) {
     if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u) {
         gSceneBegins.fetch_add(1, std::memory_order_relaxed);
@@ -3202,7 +3339,6 @@ void svc_game_context(void*, uint32_t what, int32_t value) {
 #endif
     } else if (what == NEBULA_CONTEXT_SCENE_PLAY) {
 #if defined(NEBULA_HOST_RENDERER)
-        galaxy::calibration_scene::note_play(value != 0);
         galaxy::bench::note_play(value != 0);
 #endif
     } else if (what == NEBULA_CONTEXT_SCENE_LOADING) {
@@ -3333,6 +3469,25 @@ void test_drive_delay() {
     }
 }
 
+// --diagnostics file-reads (N-1083): the pages the calling thread read from the drive since its last [read] line (Linux
+// and Android count a thread's major faults; 0 elsewhere), so the pages a step waits for are named by the file it
+// read or mapped before them.
+unsigned long long thread_page_reads_since_last() {
+#if defined(__linux__)
+    thread_local unsigned long long last = 0;
+    rusage usage{};
+    if (getrusage(RUSAGE_THREAD, &usage) != 0) {
+        return 0;
+    }
+    const auto now = static_cast<unsigned long long>(usage.ru_majflt);
+    const unsigned long long since = now - last;
+    last = now;
+    return since;
+#else
+    return 0;
+#endif
+}
+
 const void* svc_asset_map(void*, int32_t file) {
     test_drive_delay();
     if (galaxy::luma_assets::is_provided(file)) {
@@ -3343,10 +3498,73 @@ const void* svc_asset_map(void*, int32_t file) {
         return nullptr;
     }
     if (::galaxy::diagnosing(::galaxy::kDiagnoseFileReads)) {
-        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s shared\n", static_cast<unsigned long long>(gDeterministicFrames.load()),
-                     file, static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?");
+        const auto cold = gPak.store.residency(entry->position, static_cast<std::size_t>(entry->length));
+        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s shared, cold %zu of %zu pages, thread page reads before %llu\n",
+                     static_cast<unsigned long long>(gDeterministicFrames.load()), file,
+                     static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?", cold.cold,
+                     cold.pages, thread_page_reads_since_last());
     }
     return gPak.store.map(entry->position, static_cast<std::size_t>(entry->length));
+}
+
+// The files the game will load soon (asset_read_ahead, G10.13), read into the system's file cache on a thread of their
+// own, in the order asked: the game's thread only queues them. The thread starts with the first file and waits for the
+// next one for the process's life (a start-again's hand-over stops it with every other thread).
+class ReadAhead {
+public:
+    void ask(std::uint64_t position, std::uint64_t length) {
+        {
+            const std::lock_guard guard(lock_);
+            asked_.push_back({position, length});
+            if (!started_) {
+                started_ = true;
+                std::thread([this] { run(); }).detach();
+            }
+        }
+        wake_.notify_one();
+    }
+
+private:
+    struct Range {
+        std::uint64_t position;
+        std::uint64_t length;
+    };
+    void run() {
+        for (;;) {
+            Range range{};
+            {
+                std::unique_lock guard(lock_);
+                wake_.wait(guard, [this] { return !asked_.empty(); });
+                range = asked_.front();
+                asked_.pop_front();
+            }
+            gPak.store.read_ahead(range.position, static_cast<std::size_t>(range.length));
+        }
+    }
+    std::mutex lock_;
+    std::condition_variable wake_;
+    std::deque<Range> asked_;
+    bool started_ = false;
+};
+ReadAhead& read_ahead_thread() {
+    static ReadAhead* const thread = new ReadAhead();  // never freed: the thread may wait in it at the process's end
+    return *thread;
+}
+
+void svc_asset_read_ahead(void*, int32_t file) {
+    if (galaxy::luma_assets::is_provided(file)) {
+        return;  // a mod's provided file is no part of the store
+    }
+    const std::optional<galaxy::assets::Entry> entry = asset_table().entry(file);
+    if (!entry || entry->length == 0u) {
+        return;
+    }
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseFileReads)) {
+        std::fprintf(stderr, "[read] frame %llu entry %d read ahead size %llu %s\n",
+                     static_cast<unsigned long long>(gDeterministicFrames.load(std::memory_order_relaxed)), file,
+                     static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?");
+    }
+    read_ahead_thread().ask(entry->position, entry->length);
 }
 
 void* svc_asset_map_private(void*, int32_t file) {
@@ -3359,11 +3577,15 @@ void* svc_asset_map_private(void*, int32_t file) {
     if (!entry) {
         return nullptr;
     }
-    void* const data = gPak.store.map_private(entry->position, static_cast<std::size_t>(entry->length));
     const bool trace_reads = ::galaxy::diagnosing(::galaxy::kDiagnoseFileReads);
+    const auto cold = trace_reads ? gPak.store.residency(entry->position, static_cast<std::size_t>(entry->length))
+                                  : galaxy::assets::AssetStore::Residency{};
+    void* const data = gPak.store.map_private(entry->position, static_cast<std::size_t>(entry->length));
     if (trace_reads) {
-        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s at %p\n", static_cast<unsigned long long>(gDeterministicFrames.load()), file,
-                     static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?", data);
+        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s at %p, cold %zu of %zu pages, thread page reads before %llu\n",
+                     static_cast<unsigned long long>(gDeterministicFrames.load()), file,
+                     static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?", data,
+                     cold.cold, cold.pages, thread_page_reads_since_last());
     }
     return data;
 }
@@ -3388,8 +3610,13 @@ int32_t read_asset(int32_t file, uint64_t file_offset, uint32_t size, void* dst,
         std::fprintf(stderr, "[read] ahead entry %d at %llu size %u %s\n", file, static_cast<unsigned long long>(file_offset), size,
                      entry && entry->name != nullptr ? entry->name : "?");
     } else if (trace_reads) {
-        std::fprintf(stderr, "[read] frame %llu entry %d at %llu size %u %s\n", static_cast<unsigned long long>(gDeterministicFrames.load(std::memory_order_relaxed)),
-                     file, static_cast<unsigned long long>(file_offset), size, entry && entry->name != nullptr ? entry->name : "?");
+        const auto cold = entry && !provided && file_offset <= entry->length && entry->length - file_offset >= size
+                              ? gPak.store.residency(entry->position + file_offset, size)
+                              : galaxy::assets::AssetStore::Residency{};
+        std::fprintf(stderr, "[read] frame %llu entry %d at %llu size %u %s, cold %zu of %zu pages, thread page reads before %llu\n",
+                     static_cast<unsigned long long>(gDeterministicFrames.load(std::memory_order_relaxed)), file,
+                     static_cast<unsigned long long>(file_offset), size, entry && entry->name != nullptr ? entry->name : "?",
+                     cold.cold, cold.pages, thread_page_reads_since_last());
     }
     if (provided) {
         return galaxy::luma_assets::provided_read(file, file_offset, size, dst) ? static_cast<int32_t>(size) : -1;
@@ -3749,6 +3976,33 @@ uint32_t svc_option(void*, uint32_t what) {
 #else
         return 0u;
 #endif
+    case NEBULA_OPTION_SHOW_FPS:
+        // Never in a benchmark's measured pictures or a test's kept ones; the plain host (no renderer) has no counter.
+#if defined(NEBULA_HOST_RENDERER)
+        if (galaxy::bench::running() || galaxy::extensions::attached()) {
+            return 0u;
+        }
+        return static_cast<uint32_t>(galaxy::get_runtime_settings().show_fps);
+#else
+        return 0u;
+#endif
+    case NEBULA_OPTION_PRESENT_RATE: {
+#if defined(NEBULA_HOST_RENDERER)
+        const double hz = galaxy::render::host_window::measured_present_hz.load(std::memory_order_relaxed);
+        return hz > 0.0 && hz < 1.0e6 ? static_cast<uint32_t>(hz * 100.0 + 0.5) : 0u;
+#else
+        return 0u;
+#endif
+    }
+    case NEBULA_OPTION_SAFE_TOP_RIGHT: {
+        const LumaSystemDisplay display = galaxy::luma_system::current_display();
+        if (display.width == 0u || display.height == 0u) {
+            return 0u;
+        }
+        const uint64_t top = uint64_t{display.safe_top} * 1000u / display.height;
+        const uint64_t right = uint64_t{display.safe_right} * 1000u / display.width;
+        return static_cast<uint32_t>(std::min<uint64_t>(top, 0xFFFFu) | (std::min<uint64_t>(right, 0xFFFFu) << 16));
+    }
     default:
         return 0;
     }
@@ -3821,12 +4075,6 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
     if (galaxy::bench::running()) {  // a benchmark's blank save, in memory: the player's files are not opened
         *request->status = galaxy::bench::save_request(static_cast<int>(request->op), request->name != nullptr ? request->name : "",
                                                        request->buffer, request->size, request->length);
-        return;
-    }
-    if (galaxy::calibration_scene::saves_in_memory()) {  // the HDR calibration's reference stage: as a benchmark's
-        *request->status = galaxy::calibration_scene::save_request(
-            static_cast<int>(request->op), request->name != nullptr ? request->name : "", request->buffer, request->size,
-            request->length);
         return;
     }
 #endif
@@ -4131,11 +4379,18 @@ uint32_t svc_input_players(void*) {
     return kHostPlayers;
 }
 
+#if defined(NEBULA_HOST_RENDERER)
+// A mod's live pause with the settings menu open: the scene plays on, and the menu takes the player's controls, so the
+// game is given them at rest; a mod's injected input (luma_input game_read) still reaches it.
+bool local_input_held() noexcept {
+    return galaxy::live_pause::active() && gSettingsViewOpen.load(std::memory_order_relaxed);
+}
+#endif
+
 uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, NebulaInputSample* sample) {
 #if defined(NEBULA_HOST_RENDERER)
-    // A benchmark, and the HDR calibration's reference stage under the menu, play nothing: player 1's remote connected
-    // and at rest.
-    if (galaxy::bench::running() || galaxy::calibration_scene::live()) {
+    // A benchmark plays nothing: player 1's remote connected and at rest.
+    if (galaxy::bench::running()) {
         if (device != nullptr) {
             *device = {};
             device->connected = player == kHostPlayerMain ? 1 : 0;
@@ -4165,7 +4420,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
                 device->connected = 1;
                 device->battery = 4;
                 if (sample != nullptr) {
-                    *sample = input_sample(co_star);
+                    *sample = local_input_held() ? rest_input_sample() : input_sample(co_star);
                     // Player 2 is always a controller (the last one attached); the worker drives no motor for it.
                     galaxy::luma_input::game_read(1u, sample, LUMA_INPUT_DEVICE_PAD, false);
                     return 1;
@@ -4197,6 +4452,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         const galaxy::input::PlayerInput input = controls_input();
         *sample = input_sample(input);
         gControlsMotion.apply(input, *sample);
+        if (local_input_held()) *sample = rest_input_sample();
         const bool missing = input_device_missing(gRemoteConnected.load(std::memory_order_relaxed));
         galaxy::host::set_input_missing_shown(missing);
         gInputConnected.store(missing ? 0u : 1u, std::memory_order_relaxed);
@@ -4213,6 +4469,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         }
         sample->spin_presses = frame.spin_presses;
         sample->sub_spin_presses = frame.sub_spin_presses;
+        if (local_input_held()) *sample = rest_input_sample();
         galaxy::luma_input::game_read(0u, sample, LUMA_INPUT_DEVICE_MOTION, main_motor(LUMA_INPUT_DEVICE_MOTION));
 #if defined(NEBULA_REAL_WIIMOTE)
         // Its motor is on or off: a strength is how often it is on (the game's, or a mod's when stronger).
@@ -4492,11 +4749,52 @@ void svc_audio_control(void*, uint32_t what, uint32_t value) {
 }
 
 #if defined(NEBULA_HOST_RENDERER)
+// The achievements' events for other programs (achievement_hook.h, docs/achievements-hook.md): --achievement-hook and
+// the host extensions that take them. None in a test run (a hidden, timed or start-check
+// start, or one with extensions that take none), during a benchmark (dropped) or under the HDR calibration (held).
+void start_achievement_hook() {
+    const galaxy::LaunchArgs& args = galaxy::launch_args();
+    const std::string& spec = args.achievement_hook;
+    const bool extensions = galaxy::extensions::takes_achievements();
+    if (spec.empty() && !extensions) return;
+    const bool test_run = args.started_hidden || args.timed || args.start_check != 0u || (!args.extensions.empty() && !extensions);
+    if (test_run && !extensions) {
+        log_line("achievements:", "hook: off in a test run");
+        return;
+    }
+    std::optional<galaxy::achievement_hook::Target> target;
+    if (!spec.empty()) {
+        std::string error;
+        target = galaxy::achievement_hook::parse(spec, error);
+        if (!target) {
+            const std::string line = "hook: " + spec + " is not taken: " + error;
+            log_line("achievements:", line.c_str());
+            if (!extensions) return;
+        }
+    }
+    galaxy::achievement_hook::set_quiet([]() {
+        if (galaxy::bench::running()) return galaxy::achievement_hook::Quiet::Drop;
+        if (galaxy::ui::hdr_calibration::up_any_thread()) return galaxy::achievement_hook::Quiet::Hold;
+        return galaxy::achievement_hook::Quiet::No;
+    });
+    if (extensions) {
+        galaxy::achievement_hook::set_extension_sink(
+            {galaxy::extensions::achievement_unlocked, galaxy::extensions::achievements_catalog});
+    }
+    galaxy::achievements::set_unlock_listener(galaxy::achievement_hook::unlocked);
+    (void)galaxy::achievement_hook::start(target);
+}
+
 // The benchmark in the running game (bench::Options::here), from the settings menu's Run benchmark or the home screen's
 // Benchmark: the game goes back to its title for it (NEBULA_HOME_MENU_RESET) and again at its end, then the settings
 // menu opens on its result.
 std::filesystem::path gPakFolder;
 bool start_benchmark_here() {
+    // A mod's live pause holds: the benchmark would measure a game the mod keeps playing (luma_system.h set_live_pause).
+    if (galaxy::live_pause::active()) {
+        log_line("host:", "a mod's live pause holds: the benchmark does not start");
+        return false;
+    }
     galaxy::bench::Options options;
     options.pak_folder = gPakFolder;
     options.here = true;
@@ -4583,10 +4881,9 @@ int svc_home_menu(void*, uint32_t what, uint32_t value) {
     case NEBULA_HOME_MENU_LAUNCHER_TEXT:
         return static_cast<int>(galaxy::ui::launcher_text(value >> 16, value & 0xFFFFu));
     case NEBULA_HOME_MENU_RESET:
-        return galaxy::bench::take_reset() || galaxy::calibration_scene::take_reset() ? 1 : 0;
+        return galaxy::bench::take_reset() ? 1 : 0;
     case NEBULA_HOME_MENU_RESET_DONE:
         galaxy::bench::reset_done();
-        galaxy::calibration_scene::reset_done();
         return 0;
     default:
         break;
@@ -4672,6 +4969,9 @@ uint32_t extension_menu_open(void*) {
 void extension_open_settings(void*, uint32_t page) {
     galaxy::render::host_window::open_native_settings(page);
 }
+uint32_t extension_choose_settings_row(void*, const char* label) {
+    return label != nullptr && galaxy::render::host_window::choose_native_settings_row(label) ? 1u : 0u;
+}
 void extension_resize_window(void*, uint32_t width, uint32_t height) {
     galaxy::render::host_window::resize_window_client(width, height);
     if (!deterministic_mode()) {
@@ -4750,6 +5050,7 @@ void attach_extensions() {
     host.menu_key = extension_menu_key;
     host.menu_open = extension_menu_open;
     host.open_settings = extension_open_settings;
+    host.choose_settings_row = extension_choose_settings_row;
     host.resize_window = extension_resize_window;
     host.lose_gpu_device = extension_lose_gpu_device;
     host.type_text = extension_type_text;
@@ -4766,7 +5067,6 @@ void attach_extensions() {
 int svc_galaxy_travel(void*, char* stage, uint32_t capacity, int32_t* star) {
 #if defined(NEBULA_HOST_RENDERER)
     if (galaxy::bench::running()) return galaxy::bench::scene_frame(gSceneStage, stage, capacity, star);
-    if (galaxy::calibration_scene::live()) return galaxy::calibration_scene::scene_frame(gSceneStage, stage, capacity, star);
     std::size_t index = 0u;
     std::uint32_t chosen = 0u;
     if (galaxy::render::take_galaxy_travel(index, chosen)) {
@@ -5013,6 +5313,8 @@ std::wstring gHandOverCooked;
 // The program a start-again runs in this one's place: empty, this program (finish_and_exit); another renderer's
 // program (start_again_on, renderer_restart_program).
 std::wstring gStartAgainProgram;
+// The output is the player's log file (logs/latest.log), not a caller's: a start-again opens its own.
+bool gLogIsFile = false;
 #endif
 
 #if defined(_WIN32) && defined(_M_X64) && defined(NEBULA_HOST_RENDERER)
@@ -5046,8 +5348,10 @@ void start_again_on_another_renderer(const char* why) {
     const std::vector<galaxy::render::CardRenderers> cards = galaxy::render::check_renderers_now(15000u);
     galaxy::render::CardRenderers assumed;  // the check did not answer: Direct3D 11, as before the check
     assumed.set(RendererKind::kD3D11, galaxy::render::RendererRefusal::kNone);
-    const RendererKind next =
-        galaxy::render::fallback_renderer(failed, cards.empty() ? assumed : galaxy::render::renderers_for(cards, {}));
+    // The settings chose it: the renderers above it were never tried (fallback_renderer).
+    const bool chosen = galaxy::render::next_start_renderer() == failed;
+    const RendererKind next = galaxy::render::fallback_renderer(
+        failed, cards.empty() ? assumed : galaxy::render::renderers_for(cards, {}), chosen);
     if (next == RendererKind::kAuto) {
         return;
     }
@@ -5206,6 +5510,10 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
 #if defined(NEBULA_HOST_RENDERER)
     galaxy::achievements::flush();
     galaxy::stats::flush();
+    // The achievements' event stream: a listener that stopped reading is given up, never waited for (INST-03).
+    if (!galaxy::achievement_hook::shutdown(std::chrono::milliseconds(500))) {
+        log_line("host:", "the achievements' event stream did not end in 0.5 s: left to end by itself");
+    }
     // The settings menu's threads: its save waited for (at most 5 s), its workers joined (P-306).
     galaxy::ui::finish_settings_threads(5000u);
 #endif
@@ -5250,6 +5558,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
             HANDLE pass[2] = {};
             DWORD passed = 0;
             for (const DWORD which : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+                if (gLogIsFile) break;
                 const HANDLE handle = GetStdHandle(which);
                 if (handle == nullptr || handle == INVALID_HANDLE_VALUE || GetFileType(handle) == FILE_TYPE_UNKNOWN) continue;
                 if (passed == 1u && pass[0] == handle) continue;
@@ -6214,6 +6523,8 @@ void read_launch_args(int argc, char** argv) {
             args.timeline = path_at(i + 1);
         } else if (key == "--extension") {
             args.extensions.push_back(path_at(i + 1));
+        } else if (key == "--achievement-hook") {
+            args.achievement_hook = argv[i + 1];
         } else if (key == "--import") {
             args.imports.push_back(path_at(i + 1));
         } else if (key == "--imports-taken") {
@@ -6222,6 +6533,8 @@ void read_launch_args(int argc, char** argv) {
             args.safe_start = argv[i + 1][0] == '1';
         } else if (key == "--shipped-mods") {
             args.shipped_mods = path_at(i + 1);
+        } else if (key == "--luma-facts") {
+            args.luma_facts = path_at(i + 1);
         } else if (key == "--gpu-driver") {
             args.gpu_driver = path_at(i + 1);
         } else if (key == "--gpu-driver-library") {
@@ -6315,8 +6628,9 @@ int main(int argc, char** argv) {
 #endif
 #if defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
     // The renderer check's own run (renderer_check.h): which renderers each card runs, written out, nothing else.
-    if (argc == 2 && std::strcmp(argv[1], galaxy::render::kRendererCheckSwitch) == 0) {
-        return galaxy::render::run_renderer_check();
+    if ((argc == 2 || argc == 3) && std::strcmp(argv[1], galaxy::render::kRendererCheckSwitch) == 0) {
+        if (argc == 3 && std::strcmp(argv[2], galaxy::render::kRendererCheckNoDxgi14) != 0) return 2;
+        return galaxy::render::run_renderer_check(argc == 3);
     }
 #endif
 #if defined(NEBULA_HOST_APPLE)
@@ -6400,19 +6714,42 @@ int main(int argc, char** argv) {
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
     // A player's start has nowhere to print (a shortcut with no terminal): the log goes to logs/latest.log beside the
     // settings, the last start's to previous.log. A test or a shell capturing the output to a pipe or a file keeps it.
+    // The file is opened for this process to write and every other to read, write over or move: a start-again starts
+    // the new process before this one has written its last lines, and the new one moves latest.log to previous.log
+    // (this one's last lines go there, with the rest of its run) and opens its own. A process of a version before this
+    // held the file with writing denied to others; the new one tries again until it ends (at most 2 s), and with no
+    // file at all writes to NUL: the C runtime closes a stream its reopening fails, and a print to a closed stdout is a
+    // fast fail (the C runtime's invalid-parameter stop), which ended every such start-again 0.13 s in, before any line
+    // or crash report.
     {
         const DWORD output = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
         if (output != FILE_TYPE_PIPE && output != FILE_TYPE_DISK && !::galaxy::launch_args().console_log) {
             const fs::path settings = galaxy::runtime_settings_folder();
             std::error_code error;
             if (!settings.empty() && fs::create_directories(settings / "logs", error) | fs::is_directory(settings / "logs", error)) {
-                fs::rename(settings / "logs" / "latest.log", settings / "logs" / "previous.log", error);
-                FILE* log = nullptr;
-                if (_wfreopen_s(&log, (settings / "logs" / "latest.log").c_str(), L"w", stdout) == 0) {
-                    // A window program's error stream has no file to point elsewhere until it is given one.
-                    FILE* error = nullptr;
-                    if (_fileno(stderr) < 0) (void)_wfreopen_s(&error, L"NUL", L"w", stderr);
-                    if (_fileno(stderr) >= 0) _dup2(_fileno(stdout), _fileno(stderr));
+                const fs::path latest = settings / "logs" / "latest.log";
+                HANDLE file = INVALID_HANDLE_VALUE;
+                for (int tries = 0; tries < 100; ++tries) {
+                    fs::rename(latest, settings / "logs" / "previous.log", error);
+                    file = CreateFileW(latest.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                    if (file != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+                    Sleep(20);
+                }
+                // A window program's streams have no file until they are given one; NUL never fails to open.
+                FILE* stream = nullptr;
+                if (_fileno(stdout) < 0) (void)_wfreopen_s(&stream, L"NUL", L"w", stdout);
+                if (_fileno(stderr) < 0) (void)_wfreopen_s(&stream, L"NUL", L"w", stderr);
+                const int fd = file != INVALID_HANDLE_VALUE ? _open_osfhandle(reinterpret_cast<intptr_t>(file), _O_TEXT) : -1;
+                if (fd < 0 && file != INVALID_HANDLE_VALUE) CloseHandle(file);
+                if (fd >= 0) {
+                    std::fflush(stdout);
+                    std::fflush(stderr);
+                    if (_fileno(stdout) >= 0 && _dup2(fd, _fileno(stdout)) == 0) {
+                        gLogIsFile = true;
+                        if (_fileno(stderr) >= 0) (void)_dup2(fd, _fileno(stderr));
+                    }
+                    _close(fd);
                 }
             }
         }
@@ -6425,7 +6762,7 @@ int main(int argc, char** argv) {
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
     // Physical-pixel DPI awareness before any window (sizes and mouse coordinates in pixels), and CRT assertion and
     // error reports to stderr instead of dialogs.
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ::galaxy::win::set_process_dpi_awareness_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
@@ -6525,8 +6862,9 @@ int main(int argc, char** argv) {
             module = arg_path(i + 1);
         } else if (key == "--diagnostics" || key == "--timeline" || key == "--data" || key == "--settings" ||
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
-                   key == "--gpu-start-retry" || key == "--extension" || key == "--import" || key == "--imports-taken" ||
-                   key == "--safe-start" || key == "--shipped-mods" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
+                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
+                   key == "--imports-taken" ||
+                   key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
                    key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
                    key == "--software-device") {
@@ -6622,6 +6960,15 @@ int main(int argc, char** argv) {
                                                 : mod.file + " was not installed: " + mod.message;
                 log_line("mods:", said.c_str());
             }
+            // The placement facts the stage cook reads (a stage patch's arguments by name): where the package keeps
+            // them, which is not beside the cooker in an installed game or on Android.
+            fs::path facts = ::galaxy::launch_args().luma_facts;
+            if (facts.empty() && !galaxy::package_directory().empty()) {
+                const fs::path packaged = galaxy::package_directory() / "luma" / "smg_game.luma-placement.json";
+                std::error_code facts_error;
+                if (fs::is_regular_file(packaged, facts_error)) facts = packaged;
+            }
+            galaxy::mods::set_placement_facts(facts);
             safe = galaxy::mods::take_safe_start(safe_start_asked()) != galaxy::mods::SafeStart::kNo;
         }
         std::string why;
@@ -6642,6 +6989,8 @@ int main(int argc, char** argv) {
     // P-283: the achievement and stat stores read now, off the game's thread; the game's unlocks, counts and reads
     // find them in memory (the Mii library is read below, before the game starts). A call that comes before the read
     // ends waits for it on the store's lock and reads no file of its own.
+    galaxy::live_pause::set_benchmark_check([]() { return galaxy::bench::running(); });
+    start_achievement_hook();
     std::thread([] {
         galaxy::achievements::load();
         galaxy::stats::load();
@@ -6849,6 +7198,7 @@ int main(int argc, char** argv) {
     galaxy::mods::set_screen_pause([] { gPauseRequest.store(true, std::memory_order_release); });
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;
     services.texture_hd = svc_texture_hd;
+    services.texture_hd_lost = svc_texture_hd_lost;
     services.model_register = svc_model_register;
     services.model_free = svc_model_free;
     services.mesh_register = svc_mesh_register;
@@ -6886,6 +7236,7 @@ int main(int argc, char** argv) {
     services.save_request = svc_save_request;
     services.picture_interval_ns = svc_picture_interval_ns;
     services.load_cost = svc_load_cost;
+    services.asset_read_ahead = svc_asset_read_ahead;
     services.system_setting = svc_system_setting;
     services.language_folder = svc_language_folder;
     // The worker threads: threads_for the processors the process may use (galaxy::logical_cores), or a test's count.
@@ -6988,13 +7339,11 @@ int main(int argc, char** argv) {
     galaxy::ui::launcher_offer_benchmark(!benchmark);
     if (!benchmark) {
         galaxy::ui::benchmark_menu::set_runner(
-            {start_benchmark_here, []() { return gInPlay.load(std::memory_order_relaxed); }});
-        // The HDR calibration's reference stage, from the title or the save select: nothing of the player's is in play
-        // there, and the game's reset works once the title has shown (not at the boot, nor under the home screen).
-        galaxy::calibration_scene::set_gate([]() {
-            return gTitleShown.load(std::memory_order_relaxed) && !gInPlay.load(std::memory_order_relaxed) &&
-                   !galaxy::bench::running() && !galaxy::ui::launcher_visible();
-        });
+            {start_benchmark_here, []() { return gInPlay.load(std::memory_order_relaxed); },
+             []() { return galaxy::live_pause::active(); }});
+        // The HDR calibration's paper white step: the player's own scene, held still, where a file is in play; else
+        // (the boot, the title, the save select, the home screen: no Mario to look at) its synthetic still.
+        galaxy::ui::hdr_calibration::set_scene_check([]() { return gInPlay.load(std::memory_order_relaxed); });
     }
 #if defined(NEBULA_DIAG_REPORTS)
     // Send to developer, where the build has the developer's endpoint; What is sent where the system has a viewer.

@@ -16,8 +16,8 @@ struct LightInfoCoin {
     LightInfo base;
     NebulaColor8 mSpecularColor;
     f32 mShininess;
-    // The light records made from the values above at each load (a record moves only when they do): the base light, the
-    // shine (LightFunction::loadLightInfoCoin).
+    // The light records made from the values above when they are set (LightFunction::recordLightInfoCoin): the base
+    // light, the shine.
     mutable Frame::LightRecord mRecords[2];
 };
 
@@ -26,8 +26,8 @@ struct ActorLightInfo {
     LightInfo mInfo1;
     u8 mAlpha2;
     NebulaColor8 mColor;
-    // The light records made from the values above at each load (a record moves only when they do): lights 0 and 1, the
-    // alpha light (LightFunction::loadActorLightInfo).
+    // The light records made from the values above when they are set (LightFunction::recordActorLightInfo): lights 0
+    // and 1, the alpha light. A copy of the values takes their records with them.
     mutable Frame::LightRecord mRecords[3];
 };
 

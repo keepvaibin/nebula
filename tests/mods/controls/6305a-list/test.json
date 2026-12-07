@@ -2,6 +2,11 @@
   "harness": 1,
   "name": "6305a-list",
   "about": "CONTROLS lists in-follow's two actions after the game's bindings, by their names, each following its game control",
+  "systems": [
+    "windows",
+    "linux",
+    "macos"
+  ],
   "proves": [
     "controls.mod_actions"
   ],
@@ -52,9 +57,7 @@
       "when": "last",
       "systems": [
         "linux",
-        "macos",
-        "android",
-        "ios"
+        "macos"
       ]
     },
     {
@@ -106,9 +109,7 @@
       "when": "last",
       "systems": [
         "linux",
-        "macos",
-        "android",
-        "ios"
+        "macos"
       ]
     },
     {

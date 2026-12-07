@@ -150,19 +150,22 @@ namespace {
     }
 };  // namespace
 
-void LightFunction::loadActorLightInfo(const ActorLightInfo* pInfo) {
+void LightFunction::recordActorLightInfo(const ActorLightInfo* pInfo) {
     ::recordLightInfo(&pInfo->mRecords[0], pInfo->mInfo0);
     ::recordLightInfo(&pInfo->mRecords[1], pInfo->mInfo1);
     // Light 2 (the alpha light) sits at the eye.
     const NebulaColor8 alpha = {0, 0, 0, pInfo->mAlpha2};
     Frame::setLightRecord(&pInfo->mRecords[2], ::diffuseLight(alpha, Vec3f(0.0f, 0.0f, 0.0f)), true);
+}
+
+void LightFunction::loadActorLightInfo(const ActorLightInfo* pInfo) {
     for (u32 i = 0; i < 3; i++) {
         Frame::useLight(i, pInfo->mRecords[i]);
     }
     Frame::useAmbient(0, NebulaColor8(pInfo->mColor));
 }
 
-void LightFunction::loadLightInfoCoin(const LightInfoCoin* pInfo) {
+void LightFunction::recordLightInfoCoin(const LightInfoCoin* pInfo) {
     ::recordLightInfo(&pInfo->mRecords[0], pInfo->base);
     // The shine: a direction fixed in view space.
     NebulaLight obj = {};
@@ -171,6 +174,9 @@ void LightFunction::loadLightInfoCoin(const LightInfoCoin* pInfo) {
     LightValues::specularDir(&obj, 0.0f, 0.0f, -1.0f);
     LightValues::attn(&obj, 0.0f, 0.0f, 1.0f, (shininess / 2.0f), 0.0f, (1.0f - (shininess / 2.0f)));
     Frame::setLightRecord(&pInfo->mRecords[1], obj, true);
+}
+
+void LightFunction::loadLightInfoCoin(const LightInfoCoin* pInfo) {
     Frame::useLight(0, pInfo->mRecords[0]);
     Frame::useLight(3, pInfo->mRecords[1]);
 }
@@ -184,13 +190,17 @@ void LightFunction::recordPointLight(Frame::LightRecord* pRecord, const PointLig
     Frame::setLightRecord(pRecord, obj, false);
 }
 
-void LightFunction::loadAllLightWhite() {
-    // All eight at the eye.
+void LightFunction::initFixedLights() {
+    // At the eye.
     NebulaLight lightObj = {};
     LightValues::pos(&lightObj, 0.0f, 0.0f, 0.0f);
     NebulaColor8 color = {255, 255, 255, 255};
     LightValues::color(&lightObj, color);
     Frame::setLightRecord(&::sWhiteLight, lightObj, true);
+}
+
+void LightFunction::loadAllLightWhite() {
+    // All eight.
     for (u32 i = 0; i < 8; i++) {
         Frame::useLight(i, ::sWhiteLight);
     }

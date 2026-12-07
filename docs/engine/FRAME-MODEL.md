@@ -1794,8 +1794,14 @@ needs them neither loads nor stores them, and the HUD's depth clear nothing read
 pass per load and store at first use; Metal sets its store actions as the encoder ends; `--diagnostics store-check`
 clears what a Vulkan pass left unstored, so a read the plan missed changes the pictures. A copy keeps its target's
 format and is read through a swizzle; with MSAA the resolved scene is read where it lies. A pass names its
-attachments (`live_`): the scene's set stays in place and no set trades with another for a target pass. The
-multisampled colour's store and opening a pass at its first draw are R7.6's.
+attachments (`live_`): the scene's set stays in place and no set trades with another for a target pass.
+
+**Landed (P-006, 12-05).** Vulkan stores the multisampled colour only where a later pass loads it. Where the list
+writes the frame's colour whole before anything reads it (`written_whole_first`, given to the renderer each walk by
+`set_scene_color_fresh`), MSAA scene passes are held, and the one the output scene ends is begun with the samples
+`DONT_CARE` and the resolve stored: from there on the frame reads only the resolve. A pass that would load samples
+left unstored names itself (`[msaa-store]`) and the samples are stored from then on; `--diagnostics store-check` opens
+them magenta (`tests/engine/msaa-scene`). Opening a pass at its first draw is P-053's.
 
 ### 2.16 E6b: how a picture reaches the display, and what it costs
 
@@ -2366,6 +2372,9 @@ whole in the landing that changes it.
 4. The actors' own skips (ocean bowl, view groups and their hold, the effects' far distances).
 5. The measure (file 00 4.3, every renderer and the tablet, each offered rate; no step over budget): (c) kept, or (b)
    built with the same "seen" volume as its run volume. The replay's reference changes once; said on the board.
+   Taken 12-03 after the step went on the cores (G3.6, G3.7): (c) costs the tablet's step 3.5 -> 7.6 ms at 120 Hz, over
+   the budget, so neither is kept by default: the switch stays, off, and on only for tests (the owner's word of 12-03;
+   decisions.tsv G5.5). The game still runs by the judge, and its run still follows the screen (P-191, P-243 open).
 
 **Proof.** One test plays the same inputs at 4:3, 16:9, 21:9, 48:9 and the tablet's and a tall phone's shape and gets
 the same step hash at every step; every tour stop green and the `soak/long` check passes; the 42 reads above each checked under the new

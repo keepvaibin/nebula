@@ -71,6 +71,10 @@ inline constexpr unsigned kUnlimitedTarget = std::numeric_limits<unsigned>::max(
 unsigned frame_rate_target(float max_fps);
 float frame_rate_of_target(unsigned target);
 Interpolation interpolation_of(const RenderConfig& render);
+// The mode as the renderer runs it with these caps: a saved frame generation it does not offer is never read (Direct3D 11,
+// Metal, or no DLSS frame generation installed), and Nebula's own frames run only where a target above the step rate is
+// offered. The settings show and step from this mode, not from the saved one.
+Interpolation interpolation_acting(const RenderConfig& render, const FrameRateCaps& caps);
 std::vector<unsigned> interpolation_targets(Interpolation mode, const FrameRateCaps& caps);
 std::vector<Interpolation> interpolation_modes(const FrameRateCaps& caps);
 void normalize_interpolation(RenderConfig& render, const FrameRateCaps& caps);

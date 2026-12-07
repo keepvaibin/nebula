@@ -103,6 +103,9 @@ struct MappedBuffer {
 class Context {
 public:
     static Context& get() noexcept;
+    // --diagnostics gpu-passes: the draws and attachment clears recorded since the device was made, on any thread (volk's
+    // command pointers counted); 0 always otherwise. A scene pass that ends with this unchanged recorded nothing (P-053).
+    [[nodiscard]] static std::uint64_t pass_commands() noexcept;
 
     // `chosen_gpu`: the GPU chosen in Nebula Settings (RenderConfig::gpu, gpu_identity), taken first when present.
     // A discrete GPU comes first otherwise. `validation` (--gpu-validation) loads the
@@ -244,6 +247,19 @@ public:
     };
     // `device_local`: the largest device-local heap (device_memory_budget's); `other`: every other heap, summed. False: no allocator.
     bool heap_stats(HeapStats& device_local, HeapStats& other) const noexcept;
+    // The allocation's name for allocator_map, under --diagnostics memory only.
+    void name_allocation(VmaAllocation_T* allocation, const char* name) const noexcept;
+    // --diagnostics memory (2A): each memory type the allocator holds blocks in, as "t<type>/h<heap> blocks=<n> <MB>
+    // used=<MB> allocations=<n> free-ranges=<n> largest-free=<MB>" joined by " | ": where the blocks' unused bytes lie (a
+    // largest free range a whole block long is the empty block the allocator keeps). Empty with no allocator.
+    [[nodiscard]] std::string memory_type_stats() const;
+    // --diagnostics memory (2A): the allocator's detailed map (vmaBuildStatsString: every block and allocation with its
+    // name, type and size) as one line of JSON. Empty with no allocator.
+    [[nodiscard]] std::string allocator_map() const;
+    // --diagnostics memory (P-343): every heap's use and budget as the driver counts them (VK_EXT_memory_budget: the
+    // process's whole use, the driver's own memory too, which the allocator's figures leave out), as
+    // "h<heap> <local|host> <used MB>/<budget MB>" joined by " | ". Empty without the extension.
+    [[nodiscard]] std::string driver_heaps() const;
 
     // Submits command buffers in order (waiting on `wait_semaphore` at `wait_stage` and signalling `signal_semaphore`
     // when given; `transfer_wait`, when not 0, also waits for the transfer queue to pass that value before the fragment
@@ -274,15 +290,20 @@ public:
     // `samples` per pixel above one: a multisampled target (one level).
     // Replaces an R8 texture's sampled view with one reading R in every channel. False if it fails.
     bool grey_view(Texture& texture) const;
+    // Null when the device refuses it; `no_memory`, when given, says whether it refused it for want of memory
+    // (VK_ERROR_OUT_OF_DEVICE_MEMORY or VK_ERROR_OUT_OF_HOST_MEMORY).
     [[nodiscard]] std::shared_ptr<Texture> create_texture(std::uint32_t width, std::uint32_t height, std::uint32_t levels,
                                                           VkFormat format, VkImageUsageFlags usage,
                                                           bool render_target, const char* name,
-                                                          VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
+                                                          VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
+                                                          bool* no_memory = nullptr);
+    // `own_memory`: memory of its own, not a place in a shared block, given back whole when the buffer goes (an upload
+    // ring's buffer: made again at each grow and shrink, so a block it shared would be held by its neighbours).
     [[nodiscard]] MappedBuffer create_mapped_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,
-                                                    BufferPlace place = BufferPlace::Host);
+                                                    BufferPlace place = BufferPlace::Host, bool own_memory = false);
     // A buffer with a GPU address.
     [[nodiscard]] std::shared_ptr<Buffer> create_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,
-                                                        BufferPlace place = BufferPlace::Host);
+                                                        BufferPlace place = BufferPlace::Host, bool own_memory = false);
     // A mapped transfer-destination buffer the CPU reads (readbacks), in cached host memory (coherent where the driver
     // reads that back faster: DeviceQuirks::coherent_readback); no GPU address. `usage` adds to transfer destination
     // (a storage buffer a compute shader writes).

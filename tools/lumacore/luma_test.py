@@ -99,7 +99,21 @@ LINE_WORDS = 16
 VEC_TYPES = {"const Vec3f &", "const TVec3f &", "Vec3f *", "const Vec3f *", "Vec3f", "TVec3f"}
 OBJECT_TYPES = {"LiveActor *", "const LiveActor *", "NameObj *", "const NameObj *", "MarioActor *"}
 READ_TYPES = {"f32", "s32", "u32", "u16", "s16", "u8", "bool", "TVec3f", "Vec3f", "const char *"}
-FACT_OPS = {"is", "is_not", "less", "at_most", "more", "at_least", "near", "far", "exists", "absent", "has", "count"}
+FACT_OPS = {"is", "is_not", "less", "at_most", "more", "at_least", "near", "far", "exists", "absent", "has", "count",
+            "rises_at_most"}
+# rises_at_most: how much a number a run writes again and again (process.memory's bytes, a counter) grew, the lowest of
+# its last writes less the lowest of its first, at most VALUE: each end is a quarter of the writes, at least RISE_WRITES
+# (the lowest: a sample taken in a passing peak counts for nothing, and a quarter holds the low of a swing that lasts
+# seconds, such as the renderer's lists in flight moving by a store; growth all through the run still shows, as
+# about three quarters of it). A check of the whole run (expect); it needs 2 * RISE_WRITES writes.
+RISE_WRITES = 3
+
+
+def rise_of(numbers):
+    """rises_at_most's rise: the lowest of the last quarter of `numbers` less the lowest of the first quarter (at
+    least RISE_WRITES each)."""
+    k = max(RISE_WRITES, len(numbers) // 4)
+    return min(numbers[-k:]) - min(numbers[:k])
 # Revision 6: the host's Settings pages by name, lower case, as the Settings screen's own list keeps
 # them (runtime/src/ui/native_settings.cpp kNativeSettingsTabNames), and the number the host opens each by. "advanced"
 # is shown in test builds and dev mode only; elsewhere the host opens "display" for it.
@@ -332,7 +346,8 @@ def read_test(folder, types=None):
     keys_known(t, "", {"harness", "name", "about", "proves", "mods", "code", "language", "seed", "continue_from",
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
-                       "time", "visible", "settings", "diagnostics", "disc", "memory", "saves", "clock", "rate", "paths"})
+                       "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
+                       "systems", "near"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
             raise HarnessError("the test has no %s" % key)
@@ -357,6 +372,12 @@ def read_test(folder, types=None):
     device = text(t, "device", "") if "device" in t else "keyboard"
     if device not in ("keyboard", "pad"):
         raise HarnessError("device is keyboard or pad")
+    # The systems the whole test runs on (a check's own "systems" narrows one check): elsewhere the test is not run (verdict
+    # not-run, not a pass). For what a system's player has no way to do: a touch-only phone lists no bindings to change.
+    systems = t.get("systems")
+    if systems is not None and (not isinstance(systems, list) or not systems or not all(isinstance(x, str) for x in systems)
+                                or not set(systems) <= SYSTEMS):
+        raise HarnessError("systems is a list of %s" % ", ".join(sorted(SYSTEMS)))
     # The game's clock: fixed steps (the default; two runs match frame for frame) or real time, where the game steps on
     # the host's clock and the display paces the pictures (pacing is measured in these).
     clock = text(t, "time", "") if "time" in t else "steps"
@@ -374,6 +395,16 @@ def read_test(folder, types=None):
     memory = whole(t, "memory", "", 1) if "memory" in t else None
     if memory is not None and memory > 3600:
         raise HarnessError("memory is 1 to 3600 seconds")
+    # "census": seconds (60 to 3600), with "memory": the default heap walked at frame 0 and each that many seconds after
+    # (process.heap_census: its blocks by size and by the module address they start with, P-343). Windows only.
+    census = whole(t, "census", "", 60) if "census" in t else None
+    if census is not None and (census > 3600 or memory is None):
+        raise HarnessError("census is 60 to 3600 seconds, with memory")
+    # "callers": true, with "census": each census also lists the heap's live blocks by the call stacks that made them
+    # (heap_callers.h: every heap call of the executable then takes a stack walk, a diagnostic run only). Windows only.
+    callers = t.get("callers", False)
+    if not isinstance(callers, bool) or (callers and census is None):
+        raise HarnessError("callers is true or false, true only with census")
     # "rate": the world clock's rate from the run's first step, in thousandths of real time, a whole number of steps a frame
     # (1000, 2000 ... 16000); the plan then counts world steps (read_rate, read_steps).
     rate = read_rate(t, bare)
@@ -476,11 +507,16 @@ def read_test(folder, types=None):
                 for key, value in entry["options"].items():
                     # {"free_port": "<name>"}: a number option given a TCP port free on this computer for the run, one
                     # per name (every option naming it gets the same port), so tests of a fixed-port service run side
-                    # by side.
-                    if isinstance(value, dict) and (set(value) != {"free_port"} or not isinstance(value["free_port"], str)
-                                                    or not FREE_PORT.fullmatch(value["free_port"])):
+                    # by side. With "text" (one {port} in it): a text option, the text with the port in it (a server's
+                    # address, "http://127.0.0.1:{port}").
+                    if isinstance(value, dict) and (set(value) - {"text"} != {"free_port"}
+                                                    or not isinstance(value["free_port"], str)
+                                                    or not FREE_PORT.fullmatch(value["free_port"])
+                                                    or ("text" in value and (not isinstance(value["text"], str)
+                                                                             or value["text"].count("{port}") != 1))):
                         raise HarnessError("%s.options.%s: an object here is {\"free_port\": \"<name>\"}, the name "
-                                           "lowercase letters, digits and -, up to 32" % (path, key))
+                                           "lowercase letters, digits and -, up to 32, and may have \"text\": a text "
+                                           "with {port} in it once" % (path, key))
                 mod["options"] = entry["options"]
             mods.append(mod)
     if bare and mods:
@@ -561,16 +597,17 @@ def read_test(folder, types=None):
     setup = read_setup(t, bare, seed, language, classes)
     steps = read_steps(t, bare, classes, rate)
     expect, not_here = read_expect(t, bare, steps, folder)
+    near = read_near(t, steps, renderers, expect)
     if ends != "end" and not any(c["kind"] == "log" and c["pattern"].startswith("crash: ") for c in expect):
         raise HarnessError("a test that ends in a crash expects its crash line: a log expectation starting \"crash: \"")
     return {"folder": folder, "raw": t, "name": t["name"], "proves": proves, "bare": bare, "mods": mods,
-            "language": language, "seed": seed, "renderers": renderers, "limit": limit, "window": window,
+            "language": language, "seed": seed, "renderers": renderers, "limit": limit, "window": window, "window_named": "window" in t,
             "continue_from": continue_from, "saves": saves, "faults": faults, "setup": setup, "steps": steps,
             "expect": expect,
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
             "time": clock, "clock": clock_from, "visible": visible, "settings": run_settings, "diagnostics": diagnostics,
-            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "rate": rate,
-            "paths": paths}
+            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "callers": callers, "rate": rate, "systems": systems,
+            "paths": paths, "near": near}
 
 
 def read_setup(t, bare, seed, language, classes):
@@ -624,10 +661,11 @@ def read_setup(t, bare, seed, language, classes):
         lines.append("setup language %s" % language)
     if "stage" in t:
         st = t["stage"]
-        keys_known(st, "stage", {"name", "scenario"})
+        keys_known(st, "stage", {"name", "scenario", "ready"})
         if "name" not in st or "scenario" not in st:
             raise HarnessError("stage needs name and scenario")
-        lines.append("setup stage %s %d" % (plain(st["name"], "stage.name"), whole(st, "scenario", "stage", 0)))
+        lines.append("setup stage %s %d%s" % (plain(st["name"], "stage.name"), whole(st, "scenario", "stage", 0),
+                                              stage_ready_word(st, "stage")))
     if "player" in t:
         if "stage" not in t:
             raise HarnessError("player needs stage")
@@ -676,8 +714,13 @@ def read_check(c, path, keys):
             raise HarnessError("%s.count must be a whole number of at least 0" % path)
         if "when" in c:
             raise HarnessError("%s: count counts every write; when does not go with it" % path)
-    if op in ("less", "at_most", "more", "at_least"):
+    if op in ("less", "at_most", "more", "at_least", "rises_at_most"):
         number(c, op, path)
+    if op == "rises_at_most":
+        if "rises" not in keys:
+            raise HarnessError("%s: rises_at_most is a check of the whole run (expect), not of one fact" % path)
+        if "when" in c:
+            raise HarnessError("%s: rises_at_most reads the first and the last writes; when does not go with it" % path)
     if op == "near":
         if "within" not in c:
             raise HarnessError("%s: near needs within" % path)
@@ -751,15 +794,26 @@ def read_steps(t, bare, classes, rate=None):
     out = []
     ends = 0
     pictures = set()
-    actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "picture", "call", "read", "stage", "wait", "hash",
+    actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "row", "picture", "call", "read", "stage", "wait", "hash",
                "end", "take_out", "reload", "forget", "copy_file", "load_file", "erase_file", "new_file", "window",
                "lose_device"}
     for i, s in enumerate(steps):
         path = "steps[%d]" % i
         if not isinstance(s, dict):
             raise HarnessError("%s is not an object" % path)
-        keys_known(s, path, actions | {"at", "after", "timeout", "frames", "signature", "args", "fact", "of", "type"}
+        keys_known(s, path, actions | {"at", "after", "timeout", "frames", "signature", "args", "fact", "of", "type", "systems"}
                    | ({"wait"} if "take_out" in s or "reload" in s else set()))
+        if "systems" in s:
+            # A step taken on some systems only, as a check's "systems" (read_expect): a menu whose buttons differ by
+            # system (the MODS page's row is shorter on Android) is walked by the keys of the one it runs on.
+            step_systems = s["systems"]
+            if (not isinstance(step_systems, list) or not step_systems or not all(isinstance(x, str) for x in step_systems)
+                    or not set(step_systems) <= SYSTEMS):
+                raise HarnessError("%s.systems is a list of %s" % (path, ", ".join(sorted(SYSTEMS))))
+            if "at" not in s or "end" in s or "picture" in s:
+                raise HarnessError("%s.systems: a step taken on some systems only is at a frame, and is no end or picture" % path)
+            if HOST_SYSTEM not in step_systems:
+                continue
         # take_out's and reload's "wait" (true or false) is their option, not the wait action.
         kinds = [k for k in s if k in actions and not (k == "wait" and ("take_out" in s or "reload" in s))]
         if len(kinds) != 1:
@@ -808,8 +862,8 @@ def read_steps(t, bare, classes, rate=None):
         for key in needs:
             if key not in s:
                 raise HarnessError("%s: %s needs %s" % (path, action, key))
-        if bare and action not in ("wait", "picture", "key", "text", "settings", "window", "lose_device", "end"):
-            raise HarnessError("%s: a bare test has only wait, picture, key, text, settings, window, lose_device and end steps" % path)
+        if bare and action not in ("wait", "picture", "key", "text", "settings", "row", "window", "lose_device", "end"):
+            raise HarnessError("%s: a bare test has only wait, picture, key, text, settings, row, window, lose_device and end steps" % path)
         v = s[action]
         if action == "hold":
             if not isinstance(v, list) or not v or not all(isinstance(b, str) and b in BUTTONS for b in v):
@@ -844,6 +898,12 @@ def read_steps(t, bare, classes, rate=None):
             if not isinstance(v, str) or v not in SETTINGS_PAGES:
                 raise HarnessError("%s.settings must name a page: %s" % (path, " ".join(sorted(SETTINGS_PAGES))))
             step["line"] = "settings %d" % SETTINGS_PAGES[v]
+        elif action == "row":
+            # The open Settings page's row of that label chosen, as the arrow keys choose it: a page's rows differ by device
+            # (a GPU picker only where there are two), so a run names the row, not how many presses reach it.
+            if not isinstance(v, str) or not v or len(v) > 64 or any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 for c in v):
+                raise HarnessError("%s.row is a row's label, 1 to 64 characters, none a control character" % path)
+            step["line"] = "settings_row %s" % v.encode("utf-8").hex()
         elif action == "picture":
             name = plain(text(s, "picture", path), path + ".picture")
             if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
@@ -943,10 +1003,11 @@ def read_steps(t, bare, classes, rate=None):
             step["line"] = "game hash %s" % v
         elif action == "stage":
             st = v
-            keys_known(st, path + ".stage", {"name", "scenario"})
+            keys_known(st, path + ".stage", {"name", "scenario", "ready"})
             if "name" not in st or "scenario" not in st:
                 raise HarnessError("%s.stage needs name and scenario" % path)
-            step["line"] = "game stage %s %d" % (plain(st["name"], path + ".stage.name"), whole(st, "scenario", path + ".stage", 0))
+            step["line"] = "game stage %s %d%s" % (plain(st["name"], path + ".stage.name"), whole(st, "scenario", path + ".stage", 0),
+                                                   stage_ready_word(st, path + ".stage"))
         out.append(step)
     if ends != 1:
         raise HarnessError("the test has %d end steps; it needs exactly one" % ends)
@@ -1043,7 +1104,7 @@ def read_expect(t, bare, steps, folder):
             scope_of(c, path)
             if bare:
                 raise HarnessError("%s: a bare test checks only the log, pictures and sound" % path)
-            op, value, within = read_check(c, path, {"within", "count", "far"})
+            op, value, within = read_check(c, path, {"within", "count", "far", "rises"})
             # `matching`: only the writes whose value has it (as `has` reads) are checked, so `count`, `absent`
             # and the rest speak of one mod's or one word's writes of a key many write ("modlog", "fx.*").
             matching = None
@@ -1549,7 +1610,8 @@ def plan_text(test, out):
     if test.get("time", "steps") == "real":
         lines.append("time real")
     if test.get("memory"):
-        lines.append("memory %d" % test["memory"])
+        lines.append("memory %d" % test["memory"] + (" census %d" % test["census"] if test.get("census") else "") +
+                     (" callers" if test.get("callers") else ""))
     if test.get("paths"):
         lines.append("paths %s" % test["paths"])
     lines += test["setup"]
@@ -1601,8 +1663,14 @@ def free_ports(test):
 
 
 def with_ports(options, ports):
-    """A mod entry's options with each {"free_port": "<name>"} replaced by the run's port of that name."""
-    return {k: ports[v["free_port"]] if isinstance(v, dict) else v for k, v in options.items()}
+    """A mod entry's options with each {"free_port": "<name>"} replaced by the run's port of that name, and each
+    {"free_port": "<name>", "text": "...{port}..."} by its text with that port in it."""
+    def given(v):
+        if not isinstance(v, dict):
+            return v
+        port = ports[v["free_port"]]
+        return v["text"].replace("{port}", str(port)) if "text" in v else port
+    return {k: given(v) for k, v in options.items()}
 
 
 def place_mods(test, settings, previous, frozen, ports=None):
@@ -1657,6 +1725,15 @@ def place_mods(test, settings, previous, frozen, ports=None):
         code = b"1" if test["safe_start"] == "crash-code" else b"0"
         (settings / "mods" / ".crash").write_bytes(b"nebula crash 1\nphase play\ncode " + code + b"\n")
     return mod_ids, imports
+
+
+def stage_ready_word(st, path):
+    """A stage's "ready": "player" (the default: the player takes input) or "loaded" (the stage is the asked one and scenario,
+    for a stage with no player: the file select, a movie's stage; N-1017). The line's last word for "loaded", else nothing."""
+    ready = st.get("ready", "player")
+    if ready not in ("player", "loaded"):
+        raise HarnessError("%s.ready is \"player\" or \"loaded\"" % path)
+    return " loaded" if ready == "loaded" else ""
 
 
 def write_run_settings(test, settings):
@@ -2744,6 +2821,23 @@ LOSS_CHECK = "nothing the game asked for was lost"
 NO_LOSS_REPORT = "no [loss] report at the exit"
 
 
+def ref_renderer(renderer, platform):
+    """What "{renderer}" names in a picture reference's path: the renderer on a PC (refs/vulkan), the system and the
+    renderer on a device (refs/android-vulkan): a device draws at its own screen's size and its own GPU, so its pictures
+    are its own references, as the gate keeps the tablet's apart from the PC's (tools/gate/pictures.py)."""
+    return ("android-" + renderer) if str(platform).startswith("android") else renderer
+
+
+def ref_path(folder, ref, renderer, platform):
+    """A picture reference's file: "{renderer}" in its path names the renderer (ref_renderer). On a device, a reference whose
+    path names none (one picture for every PC renderer) is the device's own, in a folder of the device's name beside it
+    (2404-f90 -> android-vulkan/2404-f90): the device draws at its own screen's size (N-2043)."""
+    named = ref_renderer(renderer, platform)
+    if "{renderer}" not in ref and str(platform).startswith("android"):
+        ref = str(pathlib.PurePosixPath(ref).parent / named / pathlib.PurePosixPath(ref).name)
+    return folder / ref.replace("{renderer}", named)
+
+
 def evaluate(test, renderer, run_folder, ran):
     """The verdict and every check, from the run's files."""
     facts = read_facts(run_folder)
@@ -2849,8 +2943,13 @@ def evaluate(test, renderer, run_folder, ran):
             add("the run reached its end step", bool(end) and (end_step["at"] is None or frame == end_step["at"]), frame)
             add("the game crashed while it stopped, after its end step", crashed and bool(end),
                 crash_lines[:1] or dumps or ran.get("code"))
-        if platform.system() == "Windows":
+        # By the platform the game ran on (HOST: luma_test_android.py sets a device's), not this computer's.
+        if HOST["platform"].startswith("windows"):
             add("a crash dump was written", bool(dumps), dumps)
+        elif HOST["platform"].startswith("android"):
+            # Android writes no dump of ours either: its exit record gives a signal's end as 128 + the signal
+            # (luma_test_android.py exit_record).
+            add("the game ended by a signal", isinstance(ran.get("code"), int) and 128 < ran["code"] < 160, ran.get("code"))
         else:
             # Linux and macOS write no dump of their own: the crash lines, then the signal's default action ends the
             # game, which the process's code gives as the signal's negative number.
@@ -2882,8 +2981,10 @@ def evaluate(test, renderer, run_folder, ran):
     if test["ends"] == "end" and end:
         # Every picture a step asked was written (the host writes them from the GPU at its exit, waiting 5 s): a test
         # whose picture never came is not a pass, whether or not a check of its own reads that picture.
+        # A near picture is in near/ (near_apart), the rest in pictures/.
         unwritten = sorted(s["picture"] for s in test["steps"]
-                           if "picture" in s and not (run_folder / "pictures" / (s["picture"] + ".png")).exists())
+                           if "picture" in s and not (run_folder / "pictures" / (s["picture"] + ".png")).exists()
+                           and not (run_folder / NEAR_FOLDER / (s["picture"] + ".png")).exists())
         add(WRITTEN_CHECK, not unwritten, unwritten)
     for bad in by_key.get("harness.bad_fact", []):
         add("every fact is well formed (JSON, a key a mod may log)", False, bad["value"])
@@ -2939,6 +3040,14 @@ def evaluate(test, renderer, run_folder, ran):
             if c.get("field") is not None:
                 values = [member(v, c["field"]) for v in values]
                 name += " field %s" % c["field"]
+            if c["op"] == "rises_at_most":
+                numbers = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                if len(numbers) < 2 * RISE_WRITES or len(numbers) != len(values):
+                    add(name, False, "%d of %d writes are numbers; %d needed" % (len(numbers), len(values), 2 * RISE_WRITES))
+                    continue
+                rise = rise_of(numbers)
+                add(name, rise <= c["value"], rise)
+                continue
             results = [v is not NO_MEMBER and check_value(v, c["op"], c["value"], c["within"]) for v in values]
             values = [None if v is NO_MEMBER else v for v in values]
             pick = {"last": results[-1:], "first": results[:1], "any": [any(results)], "all": [all(results)]}[c["when"]]
@@ -2983,7 +3092,7 @@ def evaluate(test, renderer, run_folder, ran):
                 add("picture %s box %s mean %s within %s" % (c["picture"], box, c["rgb"], c["within"]), distance <= c["within"],
                     [round(m, 2) for m in mean])
                 continue
-            ref = test["folder"] / c["ref"].replace("{renderer}", renderer)
+            ref = ref_path(test["folder"], c["ref"], renderer, HOST["platform"])
             if not ref.is_file():
                 raise HarnessError("the reference %s is missing (luma_test.py refs writes it after you look)" % ref)
             rw, rh, rrgb = read_png(ref)
@@ -2997,6 +3106,7 @@ def evaluate(test, renderer, run_folder, ran):
                 ok, round(value, 3))
         elif c["kind"] == "sound":
             add("sound %s rms %s" % (c["frames"], c["rms"]), *sound_check(run_folder, facts, c))
+    near_checks(test, renderer, run_folder, log_lines, add)
     failed = [c for c in checks if c["result"] == "fail"]
     absent = ran.get("missing_outputs") or []
     if verdict is None and failed and absent and all(
@@ -3105,6 +3215,121 @@ def finish_pictures(run_folder):
         ppm.unlink()
         kept.append(ppm.stem)
     return kept
+
+
+# "near": one renderer's pictures judged to within a bound of a stored picture, not bit for bit by the gate
+# (tools/gate/pictures.py judges every picture in a run's pictures/ folder bit for bit). It is for a renderer whose driver
+# does not draw the same pixels each run: on the PC's card, Direct3D 11 blending into a multisampled target sometimes stores
+# a pixel's samples as one value, the floor of their mean, run by run (ledger P-387, a driver's doing: a program of its own
+# shows it, and Direct3D 12 and Vulkan draw the same scene the same each run). The pictures named move to near/, out of the
+# gate's sight, and each is compared with the stored picture its hash names (the gate's store, NEBULA_PICTURES, outside the
+# repository): it passes when no channel of any pixel is off by more than `levels` and at most `pixels` pixels are off at all.
+# The stored picture is of one adapter and driver (`machine`); a run on another is not judged, as the gate does not judge a
+# run of an adapter or driver no machine row names.
+NEAR_STORE = os.environ.get("NEBULA_PICTURES", "D:/NebulaWork/pictures")
+NEAR_FOLDER = "near"
+
+
+def read_near(t, steps, renderers, expect=()):
+    if "near" not in t:
+        return None
+    n = t["near"]
+    keys_known(n, "near", {"renderer", "machine", "levels", "pixels", "pictures"})
+    for key in ("renderer", "machine", "levels", "pixels", "pictures"):
+        if key not in n:
+            raise HarnessError("near has no %s" % key)
+    renderer = text(n, "renderer", "near")
+    if renderer not in renderers:
+        raise HarnessError("near.renderer %s is not one of the test's renderers" % renderer)
+    machine = n["machine"]
+    if not (isinstance(machine, list) and len(machine) == 2 and all(isinstance(v, str) and v for v in machine)):
+        raise HarnessError("near.machine must be [adapter, driver], two texts")
+    levels = whole(n, "levels", "near", 1)
+    if levels > 8:
+        raise HarnessError("near.levels must be at most 8: a bound for a driver's last-bit difference, not for a change")
+    pixels = whole(n, "pixels", "near", 1)
+    pictures = n["pictures"]
+    taken = {s["picture"] for s in steps if "picture" in s}
+    if not isinstance(pictures, dict) or not pictures:
+        raise HarnessError("near.pictures must name a picture's stored hash by its name")
+    for name, sha in pictures.items():
+        if name not in taken:
+            raise HarnessError("near.pictures: no step takes a picture named %s" % name)
+        if any(c.get("picture") == name for c in expect):
+            raise HarnessError("near.pictures: %s is judged by an expectation too; a near picture is judged only by near" % name)
+        if not (isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)):
+            raise HarnessError("near.pictures.%s must be a picture's SHA-256 (64 lower-case hex digits)" % name)
+    return {"renderer": renderer, "machine": (machine[0], machine[1]), "levels": levels, "pixels": pixels, "pictures": dict(pictures)}
+
+
+def near_apart(test, renderer, run_folder):
+    """The near pictures of the run moved out of pictures/ (which the gate judges bit for bit) to near/."""
+    near = test.get("near")
+    if not near or renderer != near["renderer"]:
+        return
+    target = run_folder / NEAR_FOLDER
+    for name in near["pictures"]:
+        png = run_folder / "pictures" / (name + ".png")
+        if png.is_file():
+            target.mkdir(exist_ok=True)
+            os.replace(png, target / png.name)
+
+
+def near_store_path(sha, store=None):
+    return pathlib.Path(store or NEAR_STORE) / sha[:2] / (sha + ".png")
+
+
+def pixel_sha(w, h, rgb):
+    """The gate's hash of a picture's pixels (tools/gate/pictures.py pixel_hash): SHA-256 of "W H\\n" and the RGB rows."""
+    return hashlib.sha256(b"%d %d\n" % (w, h) + rgb).hexdigest()
+
+
+def near_difference(a, b):
+    """(pixels with any channel off, the largest channel difference) of two RGB pictures of one size."""
+    off, largest = 0, 0
+    for at in range(0, len(a), 3):
+        d = max(abs(a[at] - b[at]), abs(a[at + 1] - b[at + 1]), abs(a[at + 2] - b[at + 2]))
+        if d:
+            off += 1
+            if d > largest:
+                largest = d
+    return off, largest
+
+
+def machine_of(log_lines):
+    """(adapter, driver) of a run, as the result names them and the gate reads them (pictures.py adapter_of)."""
+    gpu = gpu_line(log_lines)
+    m = re.match(r'\s*"([^"]*)"', gpu)
+    driver = next((l.split("=", 1)[1].strip() for l in log_lines if l.startswith("[gpu] driver=")), "")
+    return (m.group(1) if m else gpu, driver)
+
+
+def near_checks(test, renderer, run_folder, log_lines, add, store=None):
+    near = test.get("near")
+    if not near or renderer != near["renderer"]:
+        return
+    here = machine_of(log_lines)
+    for name, sha in sorted(near["pictures"].items()):
+        label = "picture %s near %s (at most %d levels, at most %d pixels)" % (name, sha[:12], near["levels"], near["pixels"])
+        png = run_folder / NEAR_FOLDER / (name + ".png")
+        if not png.is_file():
+            add(label, False, "the run took no picture %s" % name)
+            continue
+        if here != near["machine"]:
+            add(label, True, "not judged: drawn on %s driver %s; the stored picture is of %s driver %s" % (here + near["machine"]))
+            continue
+        ref = near_store_path(sha, store)
+        if not ref.is_file():
+            raise HarnessError("the stored picture %s is not in the picture store (%s)" % (sha, ref))
+        rw, rh, rrgb = read_png(ref)
+        if pixel_sha(rw, rh, rrgb) != sha:
+            raise HarnessError("the stored picture %s does not hold the pixels its hash names" % ref)
+        w, h, rgb = read_png(png)
+        if (w, h) != (rw, rh):
+            add(label, False, "the picture is %dx%d, the stored picture %dx%d" % (w, h, rw, rh))
+            continue
+        off, largest = near_difference(rgb, rrgb)
+        add(label, largest <= near["levels"] and off <= near["pixels"], {"pixels_off": off, "largest": largest})
 
 
 def gpu_line(log_lines):
@@ -3262,9 +3487,12 @@ def play_once(test, renderer, args, run_folder, previous):
         return ("setup-failed", "continue_from %s: that test did not pass earlier in this suite" % test["continue_from"], [], [], [], {},
                 False, None)
     try:
+        if test.get("systems") and HOST_SYSTEM not in test["systems"]:
+            raise NotRun("the test runs on %s, not %s" % (", ".join(test["systems"]), HOST_SYSTEM))
         ran = run_one(test, renderer, args, run_folder, previous)
         ran["missing_outputs"] = settle_outputs(test, run_folder, ran)
         pictures = finish_pictures(run_folder)
+        near_apart(test, renderer, run_folder)
         verdict, reason, checks, facts = evaluate(test, renderer, run_folder, ran)
         again = verdict in RETRIED
     except HarnessError as error:
@@ -3383,13 +3611,14 @@ def write_refs(args):
         raise SystemExit("refs writes references only after you have looked at the pictures: add --looked")
     test = read_test(args.target)
     run_folder = pathlib.Path(args.run).resolve()
-    renderer = run_folder.name
+    result = run_folder / "result.json"
+    platform = json.loads(result.read_text(encoding="utf-8")).get("platform", "") if result.is_file() else ""
     written = set()
     for c in test["expect"]:
         if c["kind"] in ("like", "unlike"):
             # A reference is the picture of the first check that names it; a later check may hold another picture
             # against it (after against before), and must not overwrite it with that picture.
-            target = test["folder"] / c["ref"].replace("{renderer}", renderer)
+            target = ref_path(test["folder"], c["ref"], run_folder.name, platform)
             if target in written:
                 continue
             written.add(target)

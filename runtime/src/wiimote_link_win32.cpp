@@ -1,5 +1,6 @@
 // The real Wii Remote over Windows HID (wiimote_link.h): a remote paired with Windows, or on a DolphinBar.
 #include "galaxy/wiimote_link.h"
+#include "galaxy/windows_later.h"
 
 #include "galaxy/controller_hid.h"
 #include "galaxy/wiimote_hid.h"
@@ -171,7 +172,7 @@ void start() {
     filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
     HidD_GetHidGuid(&filter.u.DeviceInterface.ClassGuid);
     if (e.arrival == nullptr) return;  // no event to signal: scans stay on the worker's timer
-    if (CM_Register_Notification(&filter, e.arrival, on_hid_arrival, &e.notification) != CR_SUCCESS) e.notification = nullptr;
+    if (::galaxy::win::cm_register_notification(&filter, e.arrival, on_hid_arrival, &e.notification) != CR_SUCCESS) e.notification = nullptr;
 }
 
 void each_remote(const std::function<bool(Link&)>& use) {

@@ -147,7 +147,7 @@ class RealPlanTest(unittest.TestCase):
         "G2.5": (["I-010", "P-315", "P-316", "P-318", "P-019"], []),    # P-069 is named inside a bracket only
         "G2.8": (["I-003"], []),                                         # "(R5's row; it closes here)"
         "G3.1": (["P-265"], ["P-040", "P-146"]),
-        "G3.7": (["P-283", "P-040", "P-146", "P-241", "N-1083", "P-260"], []),   # N-1083 and P-260 at G10.13 from 11-29 00:30 to 16:00
+        "G3.7": (["P-283", "P-040", "P-146", "P-241", "N-1083"], []),   # P-260 closed 12-02 (plan decision 7b3d5745db): G3.7 no longer closes it
         "G10.13": ([], []),                                              # narrowed on 11-29 to the load-end hold
         "G5.3": (["P-248"], ["P-191"]),                                  # three "(part)" and "The row closes here"
         "R7.3": (["P-006", "P-055", "P-031", "P-053", "P-025", "P-063", "P-290", "P-296"], ["P-239", "P-297"]),

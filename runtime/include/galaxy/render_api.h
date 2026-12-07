@@ -102,6 +102,10 @@ void set_pipelines_hurried(bool hurried) noexcept;
 // Deterministic runs, at a scene's load gate: the render thread makes every pipeline registered so far and every form left
 // for a load before its next picture (the workers hurried, the render thread waiting), so the scene's pictures find them made. Any thread.
 void drain_pipelines() noexcept;
+// The start check (P-346): the walks count their draws from here on, and the draws drawn so far (read once the render
+// thread is idle).
+void count_every_draw(bool on) noexcept;
+[[nodiscard]] std::uint64_t draws_counted() noexcept;
 [[nodiscard]] TextureStore& textures() noexcept;
 // The list the next render_frame hands over.
 void attach_frame_list(NebulaFrameList* list) noexcept;
@@ -187,11 +191,13 @@ void home_menu_point(unsigned answer) noexcept;
 void home_menu_choose(unsigned answer) noexcept;
 [[nodiscard]] bool native_window_input_captured() noexcept;
 // `was_down` is Win32 LPARAM bit 30. Repeated F1 messages are consumed without
-// toggling so keyboard autorepeat cannot flap the overlay.
+// toggling so keyboard autorepeat cannot flap the overlay. `shift`: a Shift key was held (Shift+Tab turns the
+// settings back a page).
 [[nodiscard]] bool native_settings_handle_window_key(
     std::uintptr_t virtual_key,
     bool was_down,
-    std::uint32_t normalized = 0u);
+    std::uint32_t normalized = 0u,
+    bool shift = false);
 // A key from a controller.
 bool native_settings_pad_key(std::uintptr_t virtual_key);
 // A mouse button while a binding waits for its input: true when it took it.

@@ -1,5 +1,12 @@
 # Nebula
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="installer/assets/nebula-icon-light.svg" />
+    <img src="installer/assets/nebula-icon-dark.svg" alt="Nebula icon by laihco" width="120" height="120" />
+  </picture>
+</p>
+
 Nebula is an unofficial native port of **Super Mario Galaxy** for Windows, Linux, macOS and Android. You need your
 own copy of the game.
 
@@ -15,50 +22,77 @@ The stable release is [Nebula 1.0.2](https://github.com/keepvaibin/nebula/releas
 
 Not affiliated with or endorsed by Nintendo.
 
+## What's in Nebula 2
+
+Nebula 1 was a static recompilation of the original executable for Windows. Nebula 2 is built directly from the
+[Petari](https://github.com/SMGCommunity/Petari) C++ decompilation and replaces the console-era engine layers (graphics,
+audio, loading, UI, particles, input and saves) with native ones while keeping the original gameplay, physics and
+60 Hz game logic intact.
+
+- **Platforms and renderers:** Windows 7 SP1–11 (Direct3D 12, Direct3D 11 and Vulkan in one install), Linux (x86-64 and
+  ARM64, Vulkan), macOS 12+ (Apple Silicon and Intel, Metal) and Android 8+ (Vulkan, including custom Turnip drivers).
+- **Regions and languages:** North America (RMGE01), Europe (RMGP01) and Japan (RMGJ01) discs, with Nebula's menus
+  translated into all 14 of the game's languages.
+- **Graphics:** Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader pipelines, arbitrary
+  aspect ratios, HDR, MSAA/SMAA/FXAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface smoothing, Dolphin-format
+  texture packs and replacement movies (MP4, MKV, WebM).
+- **Upscaling and frame rate:** DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX, plus native frame interpolation for high
+  refresh-rate displays, DLSS/FSR Frame Generation and NVIDIA Reflex. Hardware ray tracing is in active development.
+- **Audio and text:** Native floating-point mixer at your device's sample rate with per-category volume controls (music,
+  voices, cutscenes, ambience) and crisp signed-distance-field fonts.
+- **Mods and setup:** No compiling during install — Nebula Setup imports your disc once into a `game.pak`, supports
+  portable installs and signed updates, and runs cross-platform `.luma` mods with LumaKit and
+  [LumaLink](https://github.com/keepvaibin/lumalink).
+
 ## What's in this repository
 
 | Part | What it is | Source |
 |---|---|---|
 | Nebula | The game. Runs Super Mario Galaxy and includes the settings menu, mods, saves and updates. | `runtime/`, `native/`, `platform/` |
-| Game module | The game code from the [Petari](https://github.com/SMGCommunity/Petari) decompilation, compiled for each platform (`smg_game.dll` on Windows). | `native/` |
+| Game module | The game code from the [Petari](https://github.com/SMGCommunity/Petari) decompilation, compiled natively for each platform (`smg_game.dll` on Windows). | `native/` |
 | Nebula Setup | Windows installer. Installs, updates, repairs and uninstalls Nebula, or sets up a portable copy. | `installer/native/` |
 | Nebula starter | The `Nebula.exe` in the install folder. Starts the installed version of the game. | `installer/native/start.cpp` |
-| Game importer | Reads your disc image and packs the game files for Nebula. Setup and the Android app use it. | `crates/nebula-import` |
+| Game importer | Reads your disc image and cooks the game files into `game.pak`. Setup and the Android app use it. | `crates/nebula-import` |
 | Android app | Sets up the game from your disc image and runs Nebula on Android. | `platform/android/` |
-| Linux package | A folder with `install.sh` that installs Nebula for the current user or as a portable copy. | `installer/package-linux.sh`, `installer/linux/` |
+| Linux package | An AppImage (one file that runs as it is), and a folder with `install.sh` that installs Nebula for the current user or as a portable copy. | `installer/package-linux.sh`, `installer/linux/` |
 | macOS app | `Nebula.app`. | `platform/apple/` |
 | LumaKit | The library mod that comes with the game, built from LumaLink's source. | `installer/lumakit/` |
+| Website & assets | The player site, docs and canonical icon masters. | `website/`, `installer/assets/` |
 
 [LumaLink](https://github.com/keepvaibin/lumalink) is a separate app for making, checking and converting mods.
 
-## How Nebula was made
+## Credits and how Nebula was made
 
-Nebula's host, renderer, installer, tests and documentation were written with AI coding agents (Anthropic's
-Claude), directed, reviewed and tested by the project's author. The game's own logic, Mario's physics included, is
-the Petari decompilation by SMGCommunity, compiled for the PC with the changes a 64-bit, little-endian host needs.
+- **Icons, art and website:** [laihco](https://github.com/laihco) created the Nebula icons, brand artwork and website.
+  No AI was used to generate or create any icons or artwork in this project.
+- **Code:** AI tools were used to help write and maintain parts of Nebula's host, renderer, installer, tests and
+  documentation, directed, reviewed and tested by the project's author.
+- **Game decompilation:** The game's own logic, including Mario's physics, comes from the
+  [Petari](https://github.com/SMGCommunity/Petari) decompilation by SMGCommunity, adapted for native 64-bit,
+  little-endian platforms.
 
 ## Requirements
 
 - Super Mario Galaxy (revision 0) as a disc image (ISO, RVZ, WIA, WBFS, CISO, GCZ) or extracted folder:
   North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01)
-- Windows 10 (1803 or later) or Windows 11, 64-bit; a CPU with SSE4.2; 8 GB of RAM; a GPU with Direct3D 12 or
+- Windows 7 SP1 or later, 64-bit (Direct3D 12 needs Windows 10); a CPU with SSE4.2; 8 GB of RAM; a GPU with Direct3D 12 or
   Direct3D 11
 - Linux (x86-64 or ARM64) with Vulkan
 - macOS 12 or later
-- Android 12 or later with Vulkan
+- Android 8 or later with Vulkan
 
 ## Install
 
 - **Windows:** run `Nebula-Setup.exe`, choose your game and select **Install**. Start Nebula from the Start menu.
   Choose **Portable (choose a folder)** to keep Nebula in one folder instead.
-- **Linux:** unpack the package and run `./install.sh`.
+- **Linux:** make the AppImage executable and open it, or unpack the package and run `./install.sh`.
 - **macOS:** open `Nebula.app`.
 - **Android:** install the app and choose your disc image.
 
 Nebula checks GitHub for a new version at start and shows it on the home screen. **Settings > SYSTEM > UPDATES** has
 **Check for updates**, and **Check at start** turns the start's check off. Updates are signed; Nebula verifies each
-download before installing it. On Windows, Nebula Setup installs the update; on macOS and on Linux (a copy installed
-by `install.sh`), Nebula installs it itself. To go back to the previous version on Windows, choose **Restore** in
+download before installing it. On Windows, Nebula Setup installs the update; on macOS and on Linux (the AppImage, or a copy
+installed by `install.sh`), Nebula installs it itself. To go back to the previous version on Windows, choose **Restore** in
 Nebula Setup.
 
 See [Installing Nebula](docs/using-nebula/installing-nebula.md) for details.
@@ -194,7 +228,7 @@ On Linux and macOS, `cmake -S tests/unit -B build/unit` builds the same unit tes
 
 Each script lists its arguments at the top. Each takes a folder holding `lumakit.luma` (`-ShippedMods`, `--shipped`
 or `-m`): copy `installer/lumakit/lumakit.luma` there. `tools/build_lumakit.py` builds LumaKit from LumaLink's
-`lumakit` folder, at the LumaLink version in `installer/lumakit/lumalink-version.txt`, and checks that the file in
+`lumakit` folder, at the LumaLink commit in `tools/lumacore/lumalink.commit`, and checks that the file in
 `installer/lumakit` is that build.
 
 ### Make a release

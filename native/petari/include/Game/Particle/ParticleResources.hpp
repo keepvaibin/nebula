@@ -6,7 +6,7 @@
 
 class NebulaArena;
 class ParticleResource;
-struct ResTIMG;
+class GameTexture;
 
 // A cooked particle file's resources and textures (Game/Particle/ParticleData.hpp), read in place.
 class ParticleResources {
@@ -15,7 +15,8 @@ public:
     ParticleResource* getResource(u32 userIndex) const {
         return userIndex < mUserIndexCount ? mpByUserIndex[userIndex] : nullptr;
     }
-    const ResTIMG* swapTexture(ResTIMG const*, char const*);
+    // The texture named `pName` draws `rTexture` from now on (the screen's copy in place of IndDummy).
+    void swapTexture(const GameTexture& rTexture, const char* pName);
 
     void use(u32 idx, u32 slot) {
         mpTexArr[idx]->use(slot);

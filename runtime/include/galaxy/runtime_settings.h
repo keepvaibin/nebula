@@ -63,6 +63,10 @@ inline constexpr std::string_view kGameLanguages[] = {"English", "German", "Fren
 // case, as it always has.
 enum class FocusLoss : std::uint8_t { KeepRunning = 0, Pause = 1, Mute = 2 };
 
+// The frame counter in the picture's top right corner (NebulaFrameCounter): none, the frame rate, or the frame rate and how
+// long each picture took.
+enum class ShowFps : std::uint8_t { Off = 0, Rate = 1, RateAndTime = 2 };
+
 struct RuntimeSettings {
     // Auto: whatever is attached and in use.
     RuntimeInputMode input_mode = RuntimeInputMode::Auto;
@@ -80,6 +84,8 @@ struct RuntimeSettings {
     unsigned menu_text_size = 0u;
     // What the game does when its window loses focus (runtime_settings.ini: focus_loss=keep|pause|mute).
     FocusLoss focus_loss = FocusLoss::KeepRunning;
+    // The frame counter (runtime_settings.ini: show_fps=off|fps|fps_frame_time).
+    ShowFps show_fps = ShowFps::Off;
 
     friend bool operator==(const RuntimeSettings&, const RuntimeSettings&) = default;
 };
@@ -123,6 +129,8 @@ void set_game_languages(std::span<const std::string> folders);
 [[nodiscard]] const char* speaker_choice_key(SpeakerChoice choice) noexcept;
 // "keep", "pause" or "mute" (runtime_settings.ini).
 [[nodiscard]] const char* focus_loss_key(FocusLoss focus_loss) noexcept;
+// "off", "fps" or "fps_frame_time" (runtime_settings.ini).
+[[nodiscard]] const char* show_fps_key(ShowFps show_fps) noexcept;
 
 // The host sets this while the window is in the background with FocusLoss::Mute: the game's sound is silent (master gain 0,
 // ramped as any gain change) until it is cleared. Any thread; not a setting, never saved. The mixer reads background_muted()

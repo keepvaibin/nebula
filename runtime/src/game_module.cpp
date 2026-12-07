@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The choice between the two game modules at start (game_module.h).
 #include "galaxy/game_module.h"
+#include "galaxy/path_text.h"
 
 #include "galaxy/mod_support.h"
 #include "galaxy/mods.h"
@@ -32,7 +33,10 @@ std::filesystem::path module_in_app(const std::filesystem::path& frameworks, con
         // No mod support: only the plain module is in the app. The name of the rows module beside it stands for both.
         if (std::filesystem::exists(frameworks / "libsmg_game_plain.dylib", error)) return frameworks / "libsmg_game.dylib";
     }
-    return program_folder.empty() ? std::filesystem::path{} : program_folder / "libsmg_game.dylib";
+    if (program_folder.empty()) {
+        return std::filesystem::path{};
+    }
+    return program_folder / "libsmg_game.dylib";
 }
 
 std::string load_failure(const std::filesystem::path& module, std::string_view system_text) {
@@ -99,7 +103,7 @@ std::filesystem::path choose_with(bool with_mods, const std::filesystem::path& r
             if (why != nullptr) *why = safe ? "plain (safe start: no mod's code starts)" : "plain (no mod with code on)";
             return plain;
         }
-        if (why != nullptr) *why = "rows (no mod with code on, but " + plain.filename().string() + " is not there)";
+        if (why != nullptr) *why = "rows (no mod with code on, but " + galaxy::path_text(plain.filename()) + " is not there)";
         return rows_module;
     }
     if (why != nullptr) *why = "rows (" + reason + ")";

@@ -49,7 +49,7 @@ namespace {
     // blur's offset) in the mode, the material colour the intensity (draw type 2: its alpha), blended by the draw type
     // (0 replace, 1 added, 2 by its alpha, 3 the frame times it), no depth or culling; the colour and alpha writes the
     // caller set.
-    SiteMaterial drawMaterial(GameTexture* pTexture, u8 intensity, u32 type) {
+    SiteMaterial drawMaterial(const GameTexture* pTexture, u8 intensity, u32 type) {
         EffectState& rLocal = drawerState();
         SiteMaterial material;
         static const SiteMaterial::Blend kBlends[4] = {SiteMaterial::BLEND_OPAQUE, SiteMaterial::BLEND_ADD,
@@ -112,7 +112,7 @@ void ImageEffectLocalUtil::setWrites(bool color, bool alpha) {
     rLocal.mWriteAlpha = alpha;
 }
 
-void ImageEffectLocalUtil::drawTexture(GameTexture* pTexture, u8 intensity, ETexDrawType texDrawType) {
+void ImageEffectLocalUtil::drawTexture(const GameTexture* pTexture, u8 intensity, ETexDrawType texDrawType) {
     drawQuad(drawMaterial(pTexture, intensity, static_cast< u32 >(texDrawType) & 3u));
 }
 

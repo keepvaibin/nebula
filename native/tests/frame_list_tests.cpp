@@ -2,7 +2,9 @@
 // The frame-list writer (Game/Render/FrameList.cpp) against the list the renderer reads (nebula_frame_list.h): passes
 // and their items, categories by run, cameras once each, world lights ascending by id with the newest values, a camera
 // cut on one list only; a list the renderer holds is never written again and one it
-// let go is, from empty; frame memory aligned and reused; the ring past its first room; and Pipelines.bin read whole,
+// let go is, from empty; frame memory aligned and reused, its pages in addresses of their own (not the heap), given back
+// when idle and taken again at the same addresses; the ring past its first room, it and the lists of 64 KB and more in
+// the same addresses; and Pipelines.bin read whole,
 // with a short or lying file read no further than its end.
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/Material.hpp"
@@ -12,6 +14,7 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/StringUtil.hpp"
 
+#include "frame_pages_host.hpp"
 #include "test_support.h"
 
 #include <stdarg.h>
@@ -42,13 +45,26 @@ namespace {
     u32 sPipelineLength;
 
     bool sHeapEmpty;  // the host's heap has nothing left
+    u32 sHeapPageSized;  // blocks the heap gave of a frame page's length (64 KB to 1 MB)
 
+    void countHeap(void* p, size_t size) {
+        if (p == nullptr && size >= (64u << 10) && size <= (1u << 20)) {
+            sHeapPageSized++;
+        }
+    }
     void* heapAlloc(void*, size_t size) {
+        countHeap(nullptr, size);
         return sHeapEmpty ? nullptr : malloc(size);
     }
     void* heapRealloc(void*, void* p, size_t size) {
+        countHeap(p, size);
         return realloc(p, size);
     }
+
+    using frame_pages_host::inSpan;
+    using frame_pages_host::sCommitted;
+    using frame_pages_host::sHighest;
+    using frame_pages_host::sReserveCalls;
     void heapFree(void*, void* p) {
         free(p);
     }
@@ -71,7 +87,16 @@ namespace {
         }
         return sRegistered;
     }
+    bool sReleaseAtOnce;  // the renderer lets each list go as it is handed over
+    u32 sLastItemCount;   // the last list handed over: its items, and the last item's mesh
+    u32 sLastItemMesh;
+
     void submitFrame(void*, NebulaFrameList* pList) {
+        sLastItemCount = pList->item_count;
+        sLastItemMesh = pList->item_count != 0 ? pList->items[pList->item_count - 1].mesh : 0;
+        if (sReleaseAtOnce) {
+            pList->released = 1;
+        }
         if (sSubmitCount < 8) {
             sSubmitted[sSubmitCount] = pList;
         }
@@ -178,6 +203,7 @@ int main() {
     sHost.heap_alloc = heapAlloc;
     sHost.heap_realloc = heapRealloc;
     sHost.heap_free = heapFree;
+    frame_pages_host::install(sHost);
     sHost.log = log;
     sHost.option = option;
     sHost.game_stage = gameStage;
@@ -238,7 +264,9 @@ int main() {
     pSmall[0] = 1;
     pBig[0] = 1;
     pBig[(3u << 20) - 1] = 2;
-    // The ring past its first MiB, and its indices past their first room.
+    // The ring past its first room, and its indices past theirs: both in the frame pages' addresses (P-343), the heap
+    // giving no block of a page's length for them.
+    sHeapPageSized = 0;
     u32 at = 0;
     u8* const pRing = static_cast< u8* >(FrameRing::vertices(16, &at));
     memset(pRing, 0x5A, 16);
@@ -258,6 +286,8 @@ int main() {
     expect(pSecond->ring_vertex_bytes == at2 + (3u << 20) && (at2 & 15) == 0, "ring vertices 16-byte aligned, counted");
     expect(static_cast< const u8* >(pSecond->ring_vertices)[at] == 0x5A, "earlier ring bytes survive the ring's growth");
     expect(pSecond->ring_index_count == first + 100000 && pSecond->ring_indices[first + 99999] == 7, "ring indices kept");
+    expect(inSpan(pSecond->ring_vertices) && inSpan(pSecond->ring_indices), "the ring and a list of 64 KB and more in the span");
+    expect(sHeapPageSized == 0, "no block of a page's length from the heap for the ring or its indices");
 
     // The renderer lets the first go: the next frame writes it again, from empty, and its memory is reused.
     pFirst->released = 1;
@@ -273,6 +303,69 @@ int main() {
                pThird->pass_count == 1,
            "nothing of its last frame left");
     expect(pAgain != nullptr, "frame memory again");
+
+    // P-343: frame memory of up to a page's length lies in addresses of the host's memory services, one span for every
+    // store, not in its heap; a block past a page has a page of its own from the heap.
+    expect(sReserveCalls == 1, "one span of addresses for the frame pages");
+    expect(inSpan(pSmall) && inSpan(pAligned) && inSpan(pAgain), "frame memory in the span");
+    expect(!inSpan(pBig) && !inSpan(pPageAligned), "a block past a page's length from the heap");
+    // A frame of 8 MB of blocks; then cIdleFrames and more of a few bytes each: the pages no list wrote in go back
+    // (decommitted). 8 MB again takes the same addresses, and the heap gives no block of a page's length for it.
+    sReleaseAtOnce = true;
+    const auto bigFrame = [] {
+        Frame::begin();
+        for (u32 i = 0; i < 40; i++) {
+            u8* const p = static_cast< u8* >(Frame::arena(200u << 10, 16));
+            expect(inSpan(p), "a 200 KB block in the span");
+            p[0] = 1;
+            p[(200u << 10) - 1] = 2;
+        }
+        Frame::addItem().mesh = 51;
+        Frame::end();
+    };
+    sHeapPageSized = 0;
+    bigFrame();
+    expect(sHeapPageSized == 0, "no frame page from the heap");
+    const u64 committedBig = sCommitted;
+    u8* const pHighestBig = sHighest;
+    expect(committedBig >= (8u << 20), "8 MB of pages committed");
+    for (u32 f = 0; f < 310; f++) {
+        Frame::begin();
+        static_cast< u8* >(Frame::arena(16, 16))[0] = 1;
+        Frame::addItem().mesh = 52;
+        Frame::end();
+    }
+    expect(sCommitted + (7u << 20) <= committedBig, "the idle pages decommitted");
+    sHeapPageSized = 0;
+    bigFrame();
+    expect(sHeapPageSized == 0, "no frame page from the heap again");
+    expect(sHighest == pHighestBig, "the pages again in the addresses given back");
+    expect(sReserveCalls == 1, "still one span");
+    // A store taken again every frame (each list let go of at once, as a renderer behind takes every store again within
+    // frames) never goes idle: its lists' room goes back to what they needed since the last trim. A frame of 100,000
+    // items (their list in the span), then cIdleFrames twice over of one item each: the pages they wrote go back (as
+    // above, 9 MB of them here) and the items' room with them (7.6 MB of items).
+    Frame::begin();
+    for (u32 i = 0; i < 100000; i++) {
+        Frame::addItem().mesh = 61;
+    }
+    Frame::end();
+    const u64 committedItems = sCommitted;
+    expect(committedItems >= (4u << 20), "100,000 items' room committed");
+    for (u32 f = 0; f < 620; f++) {
+        Frame::begin();
+        Frame::addItem().mesh = 62;
+        Frame::end();
+    }
+    expect(sCommitted + 100000u * sizeof(NebulaFrameItem) + (7u << 20) <= committedItems,
+           "a busy store's lists back to what they need (P-343)");
+    Frame::begin();
+    for (u32 i = 0; i < 100000; i++) {
+        Frame::addItem().mesh = 63;
+    }
+    Frame::end();
+    expect(sLastItemCount == 100000 && sLastItemMesh == 63, "a trimmed list grows again");
+    sReleaseAtOnce = false;
 
     // A test's setting of the switch (FRAME-MODEL 2.7.3, set after begin) is the list's; the next list starts from main's
     // defaults again. No group is switched now (R3.13), so the setting is a set of bits no group reads.

@@ -152,6 +152,7 @@ void StarPointerOnOffController::update() {
     for (s32 idx = 0; idx < StarPointerMode_Count; idx++) {
         mRequested[idx] = false;
     }
+    mOverlayMode = -1;
 }
 
 void StarPointerOnOffController::setStateToTitle(void* pRequester) {
@@ -176,12 +177,29 @@ void StarPointerOnOffController::requestMode(void* /*pRequester*/, StarPointerMo
     mRequested[mode] = true;
 }
 
+void StarPointerOnOffController::requestOverlayMode(void* /*pRequester*/, StarPointerModeEnum mode) {
+    mOverlayMode = mode;
+}
+
 void StarPointerOnOffController::updateMode() {
     if (::getStarPointerLayout(PLAYER_1) == nullptr) {
         return;
     }
 
     updateNerve();
+
+    // The modes go by their order, the first held or asked for winning; the title, the boot and the save hide or keep
+    // the pointer before the pause menu's mode. A menu over the whole game is drawn over them with its pointer, so its
+    // mode comes first, but for the error window (the system's own, which takes the pointer itself).
+    const bool errorWindow = mModeCounter[StarPointerMode_ErrorWindow] > 0 || mRequested[StarPointerMode_ErrorWindow];
+    if (mOverlayMode >= 0 && !errorWindow) {
+        if (mOverlayMode != mMode) {
+            mMode = mOverlayMode;
+            NebulaHost::gameContext(NEBULA_CONTEXT_STAR_POINTER_MODE, mMode);
+            ::applyModeSetup(mMode);
+        }
+        return;
+    }
 
     for (s32 mode = 0; mode < StarPointerMode_Count; mode++) {
         if (mModeCounter[mode] > 0 || mRequested[mode]) {

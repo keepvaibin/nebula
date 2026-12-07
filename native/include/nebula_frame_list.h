@@ -197,6 +197,10 @@ enum {
     NEBULA_ITEM_ONE_MATRIX = 1u << 9,  /* a registered mesh under one matrix, whatever its vertices name */
     NEBULA_ITEM_SPREAD_LINES = 1u << 10,
     NEBULA_ITEM_SPREAD_POINTS = 1u << 11,
+    NEBULA_ITEM_FAR = 1u << 15,        /* a model the console would not have drawn (its actor unseen by the clipping judge:
+                                          past its far clip distance): the renderer leaves it out, faded, where the GPU's
+                                          time runs short (detail_governor.h); also while it fades between the two after
+                                          its actor crossed that distance (NEBULA_ITEM_FAR_NEAR_SHIFT) */
     NEBULA_ITEM_BAND = 1u << 13,       /* a registered mesh of band records (FRAME-MODEL 2.12's band sites): each vertex a
                                           point's position, side (the normal) and front (the tangent) and its corner's two
                                           numbers (the binormal's x and y): the corner is position + side x + front y */
@@ -382,11 +386,14 @@ typedef enum NebulaClearChannels {
 typedef enum NebulaPassKind {
     NEBULA_PASS_DRAW = 0,    /* the items, into `target` */
     NEBULA_PASS_CLEAR,       /* `clear_channels` of the open target's drawn part to `clear_rgba` and far */
-    NEBULA_PASS_COPY_FRAME,  /* the frame so far becomes `target`'s picture, carrying `channels`; the frame goes on */
+    NEBULA_PASS_COPY_FRAME,  /* the frame so far becomes `target`'s picture, carrying `channels`; the frame goes on;
+                                `arg0` NEBULA_COPY_LIST_ONLY or 0 */
     NEBULA_PASS_TAKE_FRAME,  /* the frame so far is `target` now; the frame goes on in a new picture, the next draw fills it */
     NEBULA_PASS_OPAQUE_END,  /* the scene's opaque surfaces are drawn: occlusion goes here */
     NEBULA_PASS_SCENE_END,   /* the 3D scene ends: the upscaled, antialiased picture is the frame from here on */
-    NEBULA_PASS_BLOOM_HOLD,  /* the game's bloom, named by host (game_bloom.h); normal and simple: their values in the
+    NEBULA_PASS_BLOOM_HOLD,  /* the game's bloom, named by host (game_bloom.h); the hold keeps the frame's colour aside
+                                and leaves it black (alpha 1), its depth and stencil kept, for the bloom's objects;
+                                normal and simple: their values in the
                                 instance row at `first_item` (threshold in authored 8-bit units, level 1's and level
                                 2's tap weights 0-1, intensity 0-1), `arg0` the channel, `arg1` the ring's radius per
                                 unit (float bits) */
@@ -400,6 +407,19 @@ typedef enum NebulaPassKind {
     NEBULA_PASS_COPY_DEPTH,  /* the frame's depth so far becomes `target`'s picture at full precision, in the host's
                                 encoding (reversed: 1 nearest, 0 far); the frame goes on */
 } NebulaPassKind;
+
+/* NEBULA_PASS_COPY_FRAME's arg0: the picture's readers are this list's passes and the next list's before its own copy of
+   it, no later list (the game's distortion capture, G10.16). The renderer leaves it unmade where no pass of its list reads
+   the target (render/core/frame_plan.h); where the next list reads it before its own copy, the renderer makes it there,
+   from the frame as it stands (or the picture shown last before the list draws the frame). */
+#define NEBULA_COPY_LIST_ONLY 1u
+
+/* A NEBULA_ITEM_FAR item's flags, bits NEBULA_ITEM_FAR_NEAR_SHIFT and up (4 bits, above the category's): the share of
+   the drawn-whole it still keeps, in steps of 1 / NEBULA_ITEM_FAR_NEAR_STEPS, 0 none (its far share alone). A model
+   whose actor crosses its far clip distance moves one step a game step, out to far or back in, so the renderer's far
+   fade never switches it between two pictures (G10.15). */
+#define NEBULA_ITEM_FAR_NEAR_SHIFT 24u
+#define NEBULA_ITEM_FAR_NEAR_STEPS 12u
 
 /* draw.native (services/draw.md): what a native call is given, valid only during it (one struct with the mods'). */
 typedef LumaDrawNativeFrame NebulaFrame;

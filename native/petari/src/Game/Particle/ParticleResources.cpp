@@ -132,14 +132,11 @@ ParticleResources::ParticleResources(void const* pFile, NebulaArena* pHeap) : mp
     }
 }
 
-const ResTIMG* ParticleResources::swapTexture(ResTIMG const* img, char const* swapName) {
+void ParticleResources::swapTexture(const GameTexture& rTexture, const char* pName) {
     for (u32 i = 0; i < mTexNum; i++) {
-        if (MR::isEqualString(swapName, mpTexArr[i]->getName())) {
-            GameTexture* tex = mpTexArr[i]->getTexture();
-            const ResTIMG* ret = tex->info();
-            tex->set(img);
-            return ret;
+        if (MR::isEqualString(pName, mpTexArr[i]->getName())) {
+            mpTexArr[i]->getTexture()->set(rTexture);
+            return;
         }
     }
-    return nullptr;
 }

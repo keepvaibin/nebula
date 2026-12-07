@@ -5,6 +5,7 @@
 // the same program bytes (the driver compiles each once); Direct3D 11 itself returns the same state object for the same
 // description.
 #include "render/core/pipelines.h"
+#include "render/core/fade_stencil.h"
 
 #include "galaxy/render/d3d11/d3d11_context.h"
 #include "galaxy/render/program_table.h"
@@ -186,7 +187,7 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
                      static_cast<unsigned long long>(desc.pixel), program);
         return nullptr;
     }
-    ID3D11Device1* const device = device_;
+    ID3D11Device* const device = device_;
     const d3d11::ComPtr<ID3D11VertexShader> vertex = shared_object(gShaders.vertex, vs.data, [&](d3d11::ComPtr<ID3D11VertexShader>& out) {
         return device->CreateVertexShader(vs.data, vs.size, nullptr, &out);
     });
@@ -296,28 +297,63 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
     face.StencilFunc = D3D11_COMPARISON_ALWAYS;
     depth.FrontFace = depth.BackFace = face;
     depth.StencilReadMask = depth.StencilWriteMask = 0xFFu;
-    if (const std::uint32_t test = (state >> 20u) & 3u; test != 0u) {
-        static constexpr D3D11_COMPARISON_FUNC kStencilTest[4] = {D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_ALWAYS,
-                                                                  D3D11_COMPARISON_EQUAL, D3D11_COMPARISON_NOT_EQUAL};
-        static constexpr D3D11_STENCIL_OP kStencilOp[4] = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_INCR_SAT, D3D11_STENCIL_OP_DECR_SAT,
-                                                           D3D11_STENCIL_OP_ZERO};
+    // The game's stencil in its four bits, a fading draw's test or the fade pattern's write (core/fade_stencil.h); the
+    // reference is the draw's (gpu::Encoder::set_stencil_reference), the pipeline's own 0.
+    if (const core::StencilState stencil = core::stencil_state(state); stencil.enabled) {
+        static constexpr D3D11_COMPARISON_FUNC kCompare[5] = {D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_EQUAL,
+                                                              D3D11_COMPARISON_NOT_EQUAL, D3D11_COMPARISON_GREATER,
+                                                              D3D11_COMPARISON_LESS_EQUAL};
+        static constexpr D3D11_STENCIL_OP kOp[7] = {D3D11_STENCIL_OP_KEEP,    D3D11_STENCIL_OP_INCR_SAT, D3D11_STENCIL_OP_DECR_SAT,
+                                                    D3D11_STENCIL_OP_ZERO,    D3D11_STENCIL_OP_REPLACE,  D3D11_STENCIL_OP_INCR,
+                                                    D3D11_STENCIL_OP_DECR};
         depth.StencilEnable = TRUE;
-        face.StencilPassOp = kStencilOp[(state >> 22u) & 3u];
-        face.StencilFunc = kStencilTest[test];
-        depth.FrontFace = depth.BackFace = face;
-        if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
-            // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
-            depth.FrontFace.StencilPassOp = D3D11_STENCIL_OP_DECR;
-            depth.BackFace.StencilPassOp = D3D11_STENCIL_OP_INCR;
-        }
+        depth.StencilReadMask = stencil.compare_mask;
+        depth.StencilWriteMask = stencil.write_mask;
+        depth.FrontFace.StencilPassOp = kOp[static_cast<unsigned>(stencil.front.pass)];
+        depth.FrontFace.StencilFunc = kCompare[static_cast<unsigned>(stencil.front.compare)];
+        depth.BackFace.StencilPassOp = kOp[static_cast<unsigned>(stencil.back.pass)];
+        depth.BackFace.StencilFunc = kCompare[static_cast<unsigned>(stencil.back.compare)];
     }
 
     auto pipeline = std::make_unique<gpu::Pipeline>();
     pipeline->vertex = vertex;
     pipeline->pixel = pixel;
     pipeline->input = input;
-    if (FAILED(device->CreateBlendState1(&blend, &pipeline->blend)) || FAILED(device->CreateRasterizerState1(&raster, &pipeline->rasterizer)) ||
-        FAILED(device->CreateDepthStencilState(&depth, &pipeline->depth_stencil))) {
+    // Direct3D 11.1's state objects where the runtime has them; a Direct3D 11.0 runtime's take the same description less
+    // the logic operation (none here: NOOP, off).
+    bool states = false;
+    if (ID3D11Device1* const device1 = d3d11::Context::get().device1()) {
+        d3d11::ComPtr<ID3D11BlendState1> blend1;
+        d3d11::ComPtr<ID3D11RasterizerState1> raster1;
+        states = SUCCEEDED(device1->CreateBlendState1(&blend, &blend1)) && SUCCEEDED(device1->CreateRasterizerState1(&raster, &raster1));
+        pipeline->blend = blend1;
+        pipeline->rasterizer = raster1;
+    } else {
+        D3D11_BLEND_DESC blend0{};
+        blend0.AlphaToCoverageEnable = blend.AlphaToCoverageEnable;
+        blend0.IndependentBlendEnable = blend.IndependentBlendEnable;
+        for (std::size_t i = 0; i < std::size(blend0.RenderTarget); ++i) {
+            const D3D11_RENDER_TARGET_BLEND_DESC1& from = blend.RenderTarget[i];
+            blend0.RenderTarget[i] = D3D11_RENDER_TARGET_BLEND_DESC{from.BlendEnable,  from.SrcBlend,      from.DestBlend,
+                                                                    from.BlendOp,      from.SrcBlendAlpha, from.DestBlendAlpha,
+                                                                    from.BlendOpAlpha, from.RenderTargetWriteMask};
+        }
+        const D3D11_RASTERIZER_DESC raster0{raster.FillMode,          raster.CullMode,          raster.FrontCounterClockwise,
+                                            raster.DepthBias,         raster.DepthBiasClamp,    raster.SlopeScaledDepthBias,
+                                            raster.DepthClipEnable,   raster.ScissorEnable,     raster.MultisampleEnable,
+                                            raster.AntialiasedLineEnable};
+        states = SUCCEEDED(device->CreateBlendState(&blend0, &pipeline->blend)) &&
+                 SUCCEEDED(device->CreateRasterizerState(&raster0, &pipeline->rasterizer));
+    }
+    // The plain path copies what the programs read of each constant buffer (d3d11/d3d11_context.h).
+    if (!d3d11::Context::get().constant_offsets()) {
+        const std::array<std::uint16_t, 4> read_vs = d3d11::dxbc_constant_counts(vs.data, vs.size);
+        const std::array<std::uint16_t, 4> read_ps = d3d11::dxbc_constant_counts(ps.data, ps.size);
+        for (std::size_t slot = 0; slot < pipeline->constants.size(); ++slot) {
+            pipeline->constants[slot] = std::max(read_vs[slot], read_ps[slot]);
+        }
+    }
+    if (!states || FAILED(device->CreateDepthStencilState(&depth, &pipeline->depth_stencil))) {
         std::fprintf(stderr, "[pipelines] state refused: %llx %llx state %08x variant %u\n", static_cast<unsigned long long>(desc.vertex),
                      static_cast<unsigned long long>(desc.pixel), state, variant);
         return nullptr;

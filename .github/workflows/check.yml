@@ -77,6 +77,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build $build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Each program loads on Windows 7 SP1 x64 as it ships: no DLL or function it imports at load time is one Windows 7
+      # lacks (the Visual C++ runtime, which Setup installs beside it, said as such). Setup's build checks all it packs.
+      - name: Windows 7 imports (Nebula, NebulaVk, NebulaD11)
+        shell: bash
+        run: python -X utf8 -I tools/check_win7_imports.py "$RUNNER_TEMP/host/Nebula.exe" "$RUNNER_TEMP/host/NebulaVk.exe" "$RUNNER_TEMP/host/NebulaD11.exe"
       - name: Unit tests
         shell: pwsh
         run: |
@@ -93,6 +98,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
+      - name: Save the program stages
+        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/program-stages
+          key: ${{ steps.cache.outputs.stages-key }}
       # Each program starts without game data: its window and renderer on the runner's software adapter, 300 frames
       # drawn and shown (the action: Mesa's lavapipe and the Vulkan loader for NebulaVk).
       - name: Start check (Direct3D 12, Vulkan and Direct3D 11)
@@ -146,6 +157,30 @@ jobs:
           ctest --test-dir (Join-Path $env:RUNNER_TEMP 'game') --output-on-failure --timeout 600
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # N-1097: installer/lumakit/lumakit.luma must be LumaKit as LumaLink builds it for this game's self-description, as the
+      # release's LumaKit check asks; found here, a change to the game's self-description packs the kit again before a release.
+      - name: LumaLink at the commit tools/lumacore/lumalink.commit pins
+        shell: bash
+        run: |
+          git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/lumalink.git "$RUNNER_TEMP/lumalink"
+          git -C "$RUNNER_TEMP/lumalink" checkout "$(tr -d '\r\n' < tools/lumacore/lumalink.commit)"
+          git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/nebula.git "$RUNNER_TEMP/lumalink/nebula"
+          git -C "$RUNNER_TEMP/lumalink/nebula" checkout "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: installer/lumakit/lumakit.luma is LumaLink's LumaKit, as built for this game
+        shell: bash
+        run: |
+          (cd "$RUNNER_TEMP/lumalink" && cargo build --release --locked -p lumalink)
+          game="$RUNNER_TEMP/game"
+          self="$RUNNER_TEMP/self"
+          mkdir -p "$self"
+          cp -R "$game/luma/." "$self/"
+          cp "$game"/luma_types/luma_types.json "$game"/luma_types/luma_functions.json "$game"/luma_types/luma_numbers.json \
+            "$game"/luma_types/luma_services.json "$game"/smg_game.luma-placement.json "$game"/smg_game.luma-self.json "$self/"
+          LUMALINK_CLANG="$RUNNER_TEMP/llvm/bin/clang.exe" python tools/build_lumakit.py \
+            --lumalink "$RUNNER_TEMP/lumalink/target/release/lumalink.exe" --kit "$RUNNER_TEMP/lumalink/lumakit" \
+            --names "$self" --verify installer/lumakit/lumakit.luma
+
   rust:
     name: Rust tests (${{ matrix.os }})
     strategy:
@@ -179,6 +214,10 @@ jobs:
           for check in console_census cast_check byte_order_check; do
             python3 -X utf8 -I "tools/verify/$check.py" . || exit 1
           done
+      # The game's text table (NebulaTextTable.inc, crash_text_table.inc) against localization/NebulaText.tsv: a row the
+      # .inc lacks shows its key (R:...) to the player.
+      - name: Text table
+        run: python3 -X utf8 -I tools/nebula_text.py --check
       - name: LLVM
         run: |
           sudo apt-get update
@@ -299,7 +338,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build pkg-config \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
-            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
       - uses: dtolnay/rust-toolchain@stable
       - name: LLVM
         run: |
@@ -331,6 +370,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
+      - name: Save the program stages
+        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/program-stages
+          key: ${{ steps.cache.outputs.stages-key }}
       - name: Start check (Vulkan on Mesa's software renderer, on a virtual display, with the validation layer)
         shell: bash
         run: |
@@ -360,8 +405,8 @@ jobs:
           SDL_AUDIO_DRIVER=dummy timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" sh -c 'openbox >/dev/null 2>&1 & sleep 2; exec "$0" "$@"' \
             "$RUNNER_TEMP/work/bin/nebula" --start-check 600 --gpu-validation 1 \
             --data "$d/data" --settings "$d/settings" --crash-dumps "$d" 2>&1 | tee "$d/start.log" || status=$?
-          # Exit 4 is "no picture shown": with an upscaler chosen the start check's cleared pictures are not counted as shown (SGSR 2 does the same).
-          [ "$status" = 0 ] || [ "$status" = 4 ] || { echo "the start check ended with $status"; exit 1; }
+          # The start check asks a present with each frame as the game does, so an upscaler chosen shows its pictures too (P-365).
+          [ "$status" = 0 ] || { echo "the start check ended with $status"; exit 1; }
           if grep -q 'VK-LIVE-ERR' "$d/start.log"; then grep 'VK-LIVE-ERR' "$d/start.log" | sort | uniq -c | head -n 20; exit 1; fi
           grep -e '^\[fsr3\]' -e 'FSR 3' "$d/start.log" || true
           python3 -X utf8 -I tools/check_fsr3_start_log.py "$d/start.log"
@@ -620,6 +665,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
+      - name: Save the program stages
+        if: always() && steps.cache.outputs.stages-key != '' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/program-stages
+          key: ${{ steps.cache.outputs.stages-key }}
       - uses: actions/upload-artifact@v7
         if: matrix.abi == 'x86_64'
         with:

@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "ghost-viewer",
-  "about": "Good Egg, star 1: a run is made (the stick walks Mario ahead; the star demo asked for at frame 240), and at frame 400 the stage is entered again (its play begins at 1240). At 1400 PLUS opens the pause menu; A takes Replays, the mod's entry, which lists the one saved run; A takes it: the pause menu closes and the run plays back (from about 1568). Mario is hidden and holds still (the same place at 1569 and 1650) while the stick moves the free camera; RIGHT at 1600, RIGHT at 1620 and LEFT at 1640 give 2x, 4x and 2x; B at 1660 ends the playback before the run's end and Mario is back.",
+  "about": "Good Egg, star 1: a run is made (the stick walks Mario ahead; the star demo asked for at frame 240), and at frame 400 the stage is entered again (its play begins at 1260). At 1400 PLUS opens the pause menu; A takes Replays, the mod's entry, which lists the one saved run; A takes it: the pause menu closes and the run plays back (from about 1568). Mario is hidden and holds still (the same place at 1569 and 1650) while the stick moves the free camera; RIGHT at 1600, RIGHT at 1620 and LEFT at 1640 give 2x, 4x and 2x; B at 1660 ends the playback before the run's end and Mario is back.",
   "proves": ["kit.menu", "kit.screen", "kit.camera", "kit.replay", "kit.hud", "services.fs"],
   "mods": ["../.."],
   "stage": {"name": "EggStarGalaxy", "scenario": 1},

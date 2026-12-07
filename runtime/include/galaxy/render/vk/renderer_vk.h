@@ -17,6 +17,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/frame_pass.h"
 #include "galaxy/render/gpu_pass_times.h"
 #include "galaxy/render/gpu_types.h"
@@ -306,7 +307,7 @@ public:
     void wait_for_fence_value(std::uint64_t fence_value);
 
     void bind_scene();
-    [[nodiscard]] gpu::TextureRef swap_scene_color(gpu::TextureRef fresh);
+    [[nodiscard]] gpu::TextureRef swap_scene_color(gpu::TextureRef fresh, bool preserve_fresh = false);
     // The open set's colour (every channel, the rgba as given) and/or its depth to far with the stencil, over the drawn
     // part.
     void clear_scene(std::uint32_t clear_rgba, bool color, bool depth);
@@ -392,6 +393,10 @@ public:
     // Whether a draw pass of the list being walked is recorded in parallel: its scene passes are held, and a recorded
     // pass's chunks run inside the held pass between the commands before and after them (P-007).
     void set_scene_records_parallel(bool on) noexcept { scene_records_parallel_ = on; }
+    // Whether the list being walked writes the frame's colour whole before anything reads it (frame_plan.h
+    // written_whole_first). With MSAA its scene passes are then held, and the one the output scene ends leaves the
+    // multisampled colour unstored: its resolve is what the frame reads from there on (P-006).
+    void set_scene_color_fresh(bool fresh) noexcept { scene_color_fresh_ = fresh; }
     // Test builds: the motion vectors as colour over the 8-bit scene target (RendererD3D12's); nothing otherwise.
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
@@ -527,6 +532,10 @@ private:
     };
     std::array<std::vector<RecordCommands>, kFramesInFlight> record_commands_;
     std::array<unsigned, kFramesInFlight> record_used_{};
+    // The most a frame of the slot took since record_peak_step_ (idle_clock()): pools past it are destroyed once no frame
+    // took them for kIdleSteps, as the overflow descriptor pools are (P-343).
+    std::array<unsigned, kFramesInFlight> record_peak_{};
+    std::array<std::uint64_t, kFramesInFlight> record_peak_step_{};
     // The frame's statistics query (--diagnostics gpu-passes): vertex, clipped primitives, fragment, compute.
     static constexpr VkQueryPipelineStatisticFlags kStatsQueryFlags =
         VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT |
@@ -557,6 +566,18 @@ private:
     bool scene_depth_needed_ = true;
     bool scene_depth_dies_ = false;
     bool pass_depth_unstored_ = false;  // the open scene pass leaves its depth and stencil unstored
+    bool scene_color_fresh_ = false;    // set_scene_color_fresh
+    // The held pass ending now leaves the multisampled colour unstored (enter_output_scene), and it did.
+    bool samples_end_ = false;
+    bool samples_unstored_ = false;
+    // A pass loaded a multisampled colour left unstored (a list that read what the one before left): from then on it is
+    // always stored.
+    bool samples_kept_ = false;
+    // The open scene pass's opening (gpu_window_.opens, or -1), whether it opened with a clear, and the commands
+    // recorded before it (vk::Context::pass_commands): an empty pass is counted as it ends.
+    int pass_open_entry_ = -1;
+    bool pass_opened_cleared_ = false;
+    std::uint64_t pass_commands_at_open_ = 0;
     // The open scene pass's framebuffer, variant and area (spoil_unstored_depth).
     VkFramebuffer pass_framebuffer_ = VK_NULL_HANDLE;
     unsigned pass_variant_ = 0u;
@@ -600,6 +621,8 @@ private:
         bool vsync = true;      // wants_vsync() when it was made (FIFO may be all a surface offers with VSync off)
         bool hdr_asked = false; // wants_hdr() when it was made (the surface may not offer the format: then no HDR10 and no remake)
         bool hdr = false;       // the images are HDR10 (a 10-bit format in the ST 2084 colour space)
+        bool ten_bit_asked = false;  // wants_ten_bit() when it was made (the surface may not list a 10-bit sRGB format)
+        bool ten_bit = false;        // the images are 10-bit SDR (A2B10G10R10 or A2R10G10B10 in the sRGB colour space)
         bool relaxed = false;   // made with {FIFO, FIFO_RELAXED}: a late present may ask for the second (present_swapchain_image)
         bool copyable = false;  // transfer source (test snapshots of the backbuffer)
         // Made for present timing (Context::present_timing and the surface's support): its presents carry present
@@ -709,17 +732,21 @@ private:
                                const char* caller = __builtin_FUNCTION(),
                                unsigned clears = 0u, bool secondary = false);
     // A scene pass's loads and stores (scene_render_pass), beside its variant: the colour cleared or not loaded; the
-    // depth, the stencil cleared; both not loaded (kDepthDropped) or not stored (kDepthUnstored). None: all loaded and
-    // stored.
+    // depth, the stencil cleared; both not loaded (kDepthDropped) or not stored (kDepthUnstored); the multisampled colour
+    // not stored, its resolve still written (kColorUnstored). None: all loaded and stored.
     static constexpr unsigned kColorClear = 1u, kColorDiscard = 2u, kDepthClear = 4u, kStencilClear = 8u,
-                              kDepthDropped = 16u, kDepthUnstored = 32u;
+                              kDepthDropped = 16u, kDepthUnstored = 32u, kColorUnstored = 64u;
     // The scene pass of `variant` (scene_variant()) with `ops`, made at its first use and kept.
     [[nodiscard]] VkRenderPass scene_render_pass(unsigned variant, unsigned ops);
     std::unordered_map<unsigned, VkRenderPass> scene_render_passes_;
     // --diagnostics store-check: the depth and stencil a scene pass leaves unstored are cleared to values no frame has as it
-    // ends, so a read of them the plan did not foresee changes the pictures.
+    // ends, so a read of them the plan did not foresee changes the pictures; a pass that would load a multisampled colour
+    // left unstored opens it cleared to magenta instead.
     bool store_check_ = false;
     void spoil_unstored_depth(VkFramebuffer framebuffer, unsigned variant, const VkRect2D& area);
+    // A pass (`caller`) is to load a multisampled colour left unstored: counted, the samples stored from then on; true
+    // under store-check, where the pass opens it magenta.
+    bool note_samples_loaded(const char* caller);
     // The draw targets a walker's aux names (set_draw_aux): aux 4 draws in the motion pass, aux 3 in the effects layer's only
     // while its window is open.
     [[nodiscard]] unsigned effective_draw_aux(unsigned aux) const noexcept {
@@ -761,6 +788,11 @@ private:
     bool fg_hudless_ready_ = false;
     galaxy::ContentViewport fsr_rect_{};
     [[nodiscard]] bool fsr_generation_wanted() const;
+    // FSR 3's frame generation context for this frame's sizes, made at the frame's start (P-050).
+    void prepare_frame_generation();
+    // The sizes (render, display) a context was last refused for: not tried again until they change or the swap chain is
+    // made again.
+    unsigned fsr_generation_refused_[4]{};
     void take_fg_hudless_scene();
     void present_fg_hudless(const DisplayTexture& source, const galaxy::ContentViewport& content);
     [[nodiscard]] bool wants_vsync() const;
@@ -769,6 +801,9 @@ private:
     // last write then encodes with hdr_output_'s levels. read_display_hdr publishes what the display offers (the settings page
     // shows its HDR rows from it) at the first frame, after a move to another monitor and when the post chain becomes ready.
     [[nodiscard]] bool wants_hdr() const;
+    // 10-bit SDR asked for (RenderConfig::ten_bit_output) and possible now: not with HDR10, nor where frame generation takes
+    // the 8-bit chain.
+    [[nodiscard]] bool wants_ten_bit() const;
     void read_display_hdr();
     void apply_hdr_metadata(const PostOutput& levels);
     // A capture while the swap chain is HDR10 is the SDR picture, drawn again into hdr_capture_ and copied out.
@@ -919,6 +954,7 @@ private:
         gpu::TextureRef ms_depth;
         VkDescriptorSet ms_depth_source = VK_NULL_HANDLE;
         bool depth_dirty = false;
+        bool samples_dead = false;  // its multisampled colour was left unstored: the next pass on it writes it whole
         // Its colour is an image a hand-over gave it (E-10): framebuffer and colour input per image (scene_framebuffer).
         bool turned = false;
         std::uint64_t depth_serial = 0;  // its depth target's (create_scene_set): the per-image framebuffers' key
@@ -948,7 +984,7 @@ private:
     void record_wide_end();
     vk::SceneCameraVk scene_camera_;
     vk::ComposeRowsVk compose_;
-    std::chrono::steady_clock::time_point camera_metered_{};
+    camera::MeterClock camera_clock_;
     std::uint64_t scene_depth_serial_ = 0;
     VkDescriptorSet turn_source_ = VK_NULL_HANDLE;
     const vk::Texture* turn_source_image_ = nullptr;
@@ -1136,11 +1172,13 @@ private:
     VkPipeline depth_resolve_pipeline_ = VK_NULL_HANDLE;
     VkPipeline blit_pipeline_ = VK_NULL_HANDLE;
     // The platform overlay over the picture (render/touch_overlay.h, G10.12): its pipeline (PresentVs, OverlayPs, blended), the
-    // texture of the view's size its pieces are written into, the publication last taken, and a staging buffer per frame slot.
+    // texture its pieces are packed into (touch_overlay::pack), the publication last taken and its sheet, and a staging buffer
+    // per frame slot.
     VkPipeline overlay_pipeline_ = VK_NULL_HANDLE;  // made on Android only
 #if defined(__ANDROID__)
     std::shared_ptr<vk::Texture> overlay_texture_;
     touch_overlay::Picture overlay_picture_;
+    touch_overlay::Sheet overlay_sheet_;
     std::array<std::shared_ptr<vk::Buffer>, kFramesInFlight> overlay_staging_{};
     void upload_touch_overlay(VkCommandBuffer commands);
     void draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h);
@@ -1172,6 +1210,8 @@ private:
     bool sampler_slots_ready_ = false;
     std::uint32_t null_texture_slot_ = 0u;
     std::uint32_t texture_array_slots_ = 0u;
+    // A larger image array was refused (install_texture_array): the array keeps its size, as at the device's limit.
+    bool texture_array_refused_ = false;
     std::uint32_t texture_array_limit_ = 0u;
     // The driver takes a variable-length set's room from its layout's upper bound, not from the length asked for (probed
     // when the layouts are made): the layout is kBindlessTextureSlotsWhole long and every image set has its full length.
@@ -1335,8 +1375,11 @@ private:
             const char* opened = nullptr;
             bool cleared = false;
             std::uint64_t count = 0;
+            std::uint64_t empty = 0;  // ended with no draw or clear recorded (vk::Context::pass_commands)
         };
         std::array<Open, 24> opens{};
+        std::uint64_t samples_unstored = 0;  // multisampled colour stores left out
+        std::uint64_t samples_loaded = 0;    // passes that loaded a multisampled colour left unstored
     };
     GpuWindow gpu_window_;
     struct PresentStats {

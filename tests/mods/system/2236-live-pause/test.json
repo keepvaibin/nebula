@@ -1,0 +1,82 @@
+{
+  "harness": 1,
+  "name": "2236-live-pause",
+  "about": "set_live_pause 1.1: held, a value not 0 or 1 refused and reported, held again; let go, let go again, held; the mod taken out ends its hold",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-live"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 20,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 20,
+      "take_out": "sys-live"
+    },
+    {
+      "at": 30,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-live.held",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live.bad",
+      "is": -1
+    },
+    {
+      "fact": "mod.sys-live.held_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live.off",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live.off_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live.on",
+      "is": 0
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "sys-live",
+        "code": 101
+      },
+      "when": "any"
+    },
+    {
+      "log": "LumaCore: sys-live holds a live pause"
+    },
+    {
+      "log": "LumaCore: sys-live lets go of its live pause"
+    },
+    {
+      "log": "LumaCore: sys-live's live pause ends with it"
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 // anti-aliasing and the wide scene with its camera. As the same functions of vk/renderer_vk_frame.cpp.
 #include "renderer_mtl_internal.h"
 
+#include "galaxy/host_extension.h"
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
@@ -90,13 +91,14 @@ void RendererMtl::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     if (kind == NEBULA_PASS_BLOOM_HOLD) {
         if (live_->samples <= 1u) {
             // The scene and the bloom's texture trade places instead of the scene being copied (the wide scene's too: a
-            // pass takes its target's format from the texture). The game draws the bloom's objects on black into the new
-            // target, over the same depth.
+            // pass takes its target's format from the texture). The hold leaves the new target black for the bloom's
+            // objects, over the same depth.
             bloom_.keep_picture(swap_scene_color(bloom_.take_kept_image()));
             clear_scene(0x000000FFu, true, false);
             return;
         }
         static_cast<void>(bloom_.keep(commands_, in));
+        clear_scene(0x000000FFu, true, false);  // kept: the frame black for the bloom's objects
     } else {
         mtl::GameBloom::Params p{};
         p.threshold = v.threshold;
@@ -116,27 +118,20 @@ void RendererMtl::game_bloom(std::uint32_t kind, const bloom::Values& v) {
             p.ring_x = p.ring_y = 1.0f;
         }
         p.strength = strength;
-        // The composite covers all of the target that is read: the whole target, or dynamic resolution's rectangle
-        // (the scene pass's viewport), outside which no pass reads.
-        const bool whole = in.whole_width() == live_->color->width && in.whole_height() == live_->color->height;
         const mtl::Format color_format = live_->wide ? draw_layout_.wide_color : draw_layout_.scene_color;
-        // As RendererVk::game_bloom: the simple bloom's source is the frame, traded with the scene instead of copied where
-        // the composite writes all of the target that is read from it; with nothing to draw, the frame is drawn back from
-        // its picture.
-        gpu::TextureRef source;
-        if (p.kind == mtl::GameBloom::Kind::Simple && whole && live_->samples <= 1u &&
-            bloom_.prepare_draw_back(color_format, live_->samples)) {
-            source = swap_scene_color(bloom_.take_source_image());
-            bloom_.give_source(source);
+        if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->samples <= 1u && bloom_.kept_by_trade(in)) {
+            gpu::TextureRef glow = swap_scene_color(bloom_.take_kept_back());
+            in.color = live_->color.get();
+            if (bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
+                bloom_.set_aside(std::move(glow));
+                reset_draw_bindings();
+                return;
+            }
+            bloom_.give_glow(std::move(glow));
         }
         if (bloom_.prepare(commands_, in, p)) {
-            // The composite writes every channel of each pixel it covers, unblended (from the kept scene and the
-            // levels): over the whole target the pass opens without loading the colour it replaces.
-            begin_scene_pass_with(0u, nullptr, whole);
+            begin_scene_pass_with(0u, nullptr, false);
             bloom_.finish(pass_, color_format, live_->samples);
-        } else if (source) {
-            begin_scene_pass_with(0u, nullptr, true);
-            bloom_.draw_back(pass_, color_format, live_->samples, *source, in.frame_width, in.frame_height);
         }
     }
     reset_draw_bindings();
@@ -241,13 +236,13 @@ void RendererMtl::record_wide_end() {
     const bool per_sample = live_->samples > 1u;
     const gpu::TextureRef wide = live_->color;
     const gpu::TextureRef wide_ms = live_->ms_color;
-    const auto now = std::chrono::steady_clock::now();
-    const float seconds = std::chrono::duration<float>(now - camera_metered_).count();
-    camera_metered_ = now;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float seconds =
+        camera_clock_.since(frame_index_, now, (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
     resolve_scene_depth();
-    // The drawn part of the wide set: what the camera meters and writes. After a load or a long pause the eye starts open.
+    // The drawn part of the wide set: what the camera meters and writes.
     const FrameMap part = scene_part();
-    scene_camera_.meter(commands_, *wide, *live_->depth, part.width, part.height, seconds > 1.0f ? -1.0f : seconds);
+    scene_camera_.meter(commands_, *wide, *live_->depth, part.width, part.height, seconds);
     const bool depth_dirty = live_->depth_dirty;
     const bool resolve_output = live_->samples > 1u && output_frame_for_window() == *live_map_ &&
                                 ensure_output_set(*live_map_, false);

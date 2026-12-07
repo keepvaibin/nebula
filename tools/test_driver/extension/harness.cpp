@@ -9,9 +9,13 @@
 //   device pad                     the controls are a controller's (NEBULA_EXT_CONTROLS_PAD); its motor is the fact
 //                                  input.motor (0 to 255) at each change
 //   time real|steps                the host's own clocks, or fixed steps (the default)
-//   memory <seconds>               the fact process.memory {"seconds", "bytes"} at frame 0 and each <seconds> (1 to
-//                                  3600) of wall time after it: the process's own memory (process_memory.h), what a
-//                                  soak run (tools/gate/soak.py) watches for growth
+//   memory <seconds> [census <s>]  the fact process.memory {"seconds", "bytes", "video", "heap", "heaps_other",
+//                                  "heap_allocated"} at frame 0 and each <seconds> (1 to 3600) of wall time after it: the
+//                                  process's own memory (process_memory.h), what a soak run (tools/gate/soak.py) watches
+//                                  for growth, with its video memory and its heaps' (null where the system does not
+//                                  say); with census, also process.heap_census (process_heap_census) at frame 0 and each
+//                                  <s> (60 to 3600) after it, the default heap walked (P-343: whose blocks it holds);
+//                                  with callers too, its live blocks by the stacks that made them (heap_callers.h)
 //   setup <item ...>               given to the game half in order ("setup save.spin 1", ..., "setup done")
 //   step <at|after> <action ...>   a step; `at` a frame of the test clock, or `after` with the cond lines below it
 //   cond fact <key> <op> <within|-> <JSON>   the step above waits for this fact (its newest value) to hold
@@ -27,6 +31,7 @@
 // harness.end {"frame"} at the end step; harness.stop {"verdict", "reason"} when setup or a step failed. The runner
 // decides every verdict from these files.
 #include "harness.h"
+#include "heap_callers.h"
 #include "process_memory.h"
 
 #include "Game/Render/RenderPath.hpp"
@@ -374,8 +379,8 @@ std::string json_string(std::string_view text) {
 
 // --- The plan ------------------------------------------------------------------------------------------------------
 
-enum class Action { Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, Picture, Wait, End, Game, TakeOut, Reload, Forget,
-                    Window, LoseDevice };
+enum class Action { Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, SettingsRow, Picture, Wait, End, Game, TakeOut,
+                    Reload, Forget, Window, LoseDevice };
 
 struct Cond {
     bool log = false;
@@ -432,6 +437,8 @@ struct State {
     bool as_pad = false;          // `device pad`
     bool real_time = false;       // `time real`: the host's own clocks, not fixed steps
     double memory_every = 0.0;    // `memory <seconds>`; 0: no process.memory facts
+    double census_every = 0.0;    // `memory <seconds> census <s>`; 0: no process.heap_census facts
+    double census_next = 0.0;     // the seconds after frame 0 of the next census
     std::optional<std::chrono::steady_clock::time_point> memory_start;  // frame 0's wall time
     double memory_next = 0.0;     // the seconds after frame 0 of the next process.memory fact
     std::uint32_t paths = NEBULA_EXT_PATHS_DEFAULT;  // `paths old|new [group ...]` (FRAME-MODEL 2.7.3, 2.7.4)
@@ -630,11 +637,19 @@ bool read_line(const std::string& line, std::string& why) {
         return true;
     }
     if (w[0] == "memory") {
-        if (w.size() != 2u || !number(w[1], value) || !(value >= 1.0 && value <= 3600.0)) {
-            why = "a memory line is `memory <seconds>`, 1 to 3600";
+        double census = 0.0;
+        if ((w.size() != 2u && w.size() != 4u && w.size() != 5u) || !number(w[1], value) || !(value >= 1.0 && value <= 3600.0) ||
+            (w.size() >= 4u && (w[2] != "census" || !number(w[3], census) || !(census >= 60.0 && census <= 3600.0))) ||
+            (w.size() == 5u && w[4] != "callers")) {
+            why = "a memory line is `memory <seconds>`, 1 to 3600, then optionally `census <seconds>`, 60 to 3600, and `callers`";
             return false;
         }
         g.memory_every = value;
+        g.census_every = census;
+        if (w.size() == 5u && !track_heap_callers()) {
+            why = "`callers`: the heap's calls cannot be tallied here (Windows only)";
+            return false;
+        }
         return true;
     }
     if (w[0] == "paths") {
@@ -717,9 +732,9 @@ bool read_line(const std::string& line, std::string& why) {
                 why = "step " + std::to_string(s.number) + ": no key " + args[0];
                 return false;
             }
-        } else if (a == "text" && args.size() == 1u) {
-            // The runner writes the text as hex of its UTF-8 (a line splits at spaces).
-            s.action = Action::Text;
+        } else if ((a == "text" || a == "settings_row") && args.size() == 1u) {
+            // The runner writes the text (a settings row's label) as hex of its UTF-8 (a line splits at spaces).
+            s.action = a == "text" ? Action::Text : Action::SettingsRow;
             s.text.clear();
             const std::string& hex = args[0];
             const auto nibble = [](char c) -> int {
@@ -732,7 +747,7 @@ bool read_line(const std::string& line, std::string& why) {
                 s.text.push_back(static_cast<char>(hi * 16 + lo));
             }
             if (!good) {
-                why = "step " + std::to_string(s.number) + ": text takes the hex of non-empty UTF-8";
+                why = "step " + std::to_string(s.number) + ": " + a + " takes the hex of non-empty UTF-8";
                 return false;
             }
         } else if (a == "settings" && args.size() == 1u) {
@@ -983,6 +998,18 @@ void run_step(Step& s, std::int64_t now) {
             return;
         }
         g.host->open_settings(g.host->host, s.key);
+        break;
+    case Action::SettingsRow:
+        if (g.host == nullptr ||
+            g.host->size < offsetof(NebulaHostForExtension, choose_settings_row) + sizeof(g.host->choose_settings_row) ||
+            g.host->choose_settings_row == nullptr) {
+            finish("harness-error", "step " + std::to_string(s.number) + ": this host cannot choose a Settings row");
+            return;
+        }
+        if (g.host->choose_settings_row(g.host->host, s.text.c_str()) == 0u) {
+            finish("fail", "step " + std::to_string(s.number) + ": the open Settings page has no row " + s.text);
+            return;
+        }
         break;
     case Action::Picture: g.pictures.push_back({g.game_frame, s.text}); break;
     case Action::Wait: break;
@@ -1278,11 +1305,27 @@ static void sample_memory() {
     }
     const std::optional<std::uint64_t> bytes = process_private_bytes();
     const std::optional<std::uint64_t> video = process_video_bytes();  // what private bytes do not see (P-376)
+    const std::optional<HeapBytes> heaps = process_heap_bytes();      // whose private bytes they are (P-343)
     char at[32];
     std::snprintf(at, sizeof(at), "%.3f", seconds);
     write_fact("process.memory", std::string("{\"seconds\":") + at + ",\"bytes\":" +
                                      (bytes ? std::to_string(*bytes) : std::string("null")) + ",\"video\":" +
-                                     (video ? std::to_string(*video) : std::string("null")) + "}");
+                                     (video ? std::to_string(*video) : std::string("null")) + ",\"heap\":" +
+                                     (heaps ? std::to_string(heaps->own) : std::string("null")) + ",\"heaps_other\":" +
+                                     (heaps ? std::to_string(heaps->other) : std::string("null")) + ",\"heap_allocated\":" +
+                                     (heaps ? std::to_string(heaps->own_allocated) : std::string("null")) + "}");
+    if (g.census_every > 0.0 && seconds >= g.census_next) {
+        while (g.census_next <= seconds) {
+            g.census_next += g.census_every;
+        }
+        if (const std::optional<std::string> census = process_heap_census()) {
+            const std::optional<std::string> vm = process_vm_census();
+            const std::optional<std::string> callers = heap_callers_census();
+            write_fact("process.heap_census", "{\"seconds\":" + std::string(at) + ",\"heap\":" + *census +
+                                                  (vm ? ",\"vm\":" + *vm : std::string()) +
+                                                  (callers ? ",\"callers\":" + *callers : std::string()) + "}");
+        }
+    }
 }
 
 void frame(std::uint64_t game_frames) {

@@ -51,6 +51,16 @@ bool IsKind(const std::exception& error, ErrorKind kind) {
 
 bool BlockedByAntivirus(DWORD code) { return code == 225 || code == 226; }
 
+bool WaitForWorkEnd(const std::atomic<int>& threads, CancelToken& token, unsigned long long stopMs) {
+    token.Cancel();
+    const ULONGLONG started = GetTickCount64();
+    while (threads.load() > 0) {
+        if (!token.InCriticalPart() && GetTickCount64() - started > stopMs) return false;
+        Sleep(10);
+    }
+    return true;
+}
+
 void CancelToken::ThrowIfCanceled() const {
     if (IsCanceled()) throw Error(ErrorKind::Canceled, L"The operation was canceled.");
 }
@@ -225,8 +235,16 @@ wstring FormatBytes(long long bytes) {
 // ---- time and identifiers ----------------------------------------------------------------------------------------
 
 wstring UtcNowIso() {
+    // GetSystemTimePreciseAsFileTime is Windows 8's: Windows 7 gives the clock's tick.
+    using Precise = VOID(WINAPI*)(LPFILETIME);
+    static const Precise precise = reinterpret_cast<Precise>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetSystemTimePreciseAsFileTime")));
     FILETIME file;
-    GetSystemTimePreciseAsFileTime(&file);
+    if (precise) {
+        precise(&file);
+    } else {
+        GetSystemTimeAsFileTime(&file);
+    }
     SYSTEMTIME time;
     FileTimeToSystemTime(&file, &time);
     unsigned long long ticks = (static_cast<unsigned long long>(file.dwHighDateTime) << 32) | file.dwLowDateTime;

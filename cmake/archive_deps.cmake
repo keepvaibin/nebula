@@ -12,11 +12,7 @@ set(nebula_archive_android_include "${CMAKE_CURRENT_LIST_DIR}/android")
 
 function(nebula_archive_dep name source)
     set(stamp "${NEBULA_ARCHIVE_PREFIX}/${name}.built")
-    if(EXISTS "${stamp}")
-        return()
-    endif()
     set(build "${CMAKE_BINARY_DIR}/archive-deps-build/${name}")
-    message(STATUS "Building ${name} for the mods importer")
     set(toolchain)
     if(CMAKE_TOOLCHAIN_FILE)
         list(APPEND toolchain "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}")
@@ -32,6 +28,21 @@ function(nebula_archive_dep name source)
     if(CMAKE_OSX_DEPLOYMENT_TARGET)
         list(APPEND toolchain "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
     endif()
+    # The stamp names the source, the compiler, the toolchain (the Android API level, the Mac's target) and the
+    # options: a change in any builds the library again.
+    string(REPLACE ";" " " options "${toolchain};${ARGN}")
+    set(built "${source}\n${CMAKE_C_COMPILER}\n${options}\n")
+    if(EXISTS "${stamp}")
+        file(READ "${stamp}" was)
+        if(was STREQUAL built)
+            return()
+        endif()
+    endif()
+    message(STATUS "Building ${name} for the mods importer")
+    # From an empty folder: a configured one keeps its check results (libarchive's HAVE_POSIX_SPAWNP found at Android
+    # API 31 stayed when the API became 26, where the call is not declared).
+    file(REMOVE_RECURSE "${build}")
+    file(REMOVE "${stamp}")
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${build}" -G "${CMAKE_GENERATOR}"
                 "-DCMAKE_BUILD_TYPE=Release"
@@ -59,7 +70,7 @@ function(nebula_archive_dep name source)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Installing ${name} failed:\n${errors}")
     endif()
-    file(WRITE "${stamp}" "${source}\n")
+    file(WRITE "${stamp}" "${built}")
 endfunction()
 
 if(WIN32)
@@ -76,7 +87,13 @@ nebula_archive_dep(zlib "${NEBULA_ARCHIVE_SOURCES}/zlib" -DZLIB_BUILD_EXAMPLES=O
 nebula_archive_dep(xz "${NEBULA_ARCHIVE_SOURCES}/xz"
     -DXZ_NLS=OFF -DXZ_DOC=OFF -DXZ_TOOL_XZ=OFF -DXZ_TOOL_XZDEC=OFF -DXZ_TOOL_LZMADEC=OFF -DXZ_TOOL_LZMAINFO=OFF
     -DXZ_TOOL_SCRIPTS=OFF -DXZ_TOOL_SYMLINKS=OFF -DXZ_TOOL_SYMLINKS_LZMA=OFF -DBUILD_TESTING=OFF)
-nebula_archive_dep(libarchive "${NEBULA_ARCHIVE_SOURCES}/libarchive"
+# Windows 7's API (WINDOWS_VERSION WIN7): CreateFileW where libarchive would call Windows 8's CreateFile2
+# (tools/check_win7_imports.py).
+set(nebula_libarchive_windows)
+if(WIN32)
+    set(nebula_libarchive_windows -DWINDOWS_VERSION=WIN7)
+endif()
+nebula_archive_dep(libarchive "${NEBULA_ARCHIVE_SOURCES}/libarchive" ${nebula_libarchive_windows}
     -DENABLE_TEST=OFF -DENABLE_TAR=OFF -DENABLE_CPIO=OFF -DENABLE_CAT=OFF -DENABLE_UNZIP=OFF
     -DENABLE_INSTALL=ON -DENABLE_WERROR=OFF
     -DENABLE_OPENSSL=OFF -DENABLE_MBEDTLS=OFF -DENABLE_NETTLE=OFF -DENABLE_CNG=OFF -DENABLE_LIBB2=OFF

@@ -131,6 +131,10 @@ DeviceQuirks quirks_for(const DeviceIdentity& id, bool windows) {
     // waiting for over a minute, where the same pipelines built by the workers hold nothing up. Metal keeps the shaders
     // it compiled in the system's own cache, so the file saves nothing there.
     quirks.no_cache_file = id.driver == DriverKind::MoltenVK;
+    // SwiftShader's DescriptorSet::ParseDescriptors (src/Vulkan/VkDescriptorSet.cpp, every version to its current
+    // source) counts a variable-length binding by the pipeline layout's bound, where the set's memory is sized by the
+    // length it was allocated with (DescriptorSetLayout::getDescriptorSetDataSize): see DeviceQuirks::bound_tables.
+    quirks.bound_tables = id.driver == DriverKind::SwiftShader;
     // Applied on every device, so not quirks: SPIR-V 1.3 (ANGLE supportsSPIRV14 and Dawn UseSpirv14: Qualcomm before
     // 512.829 crashes on SPIR-V 1.4's OpCopyLogical, Adreno 7xx too, ARM before r47 mishandles its OpSelect); no
     // maximal-reconvergence execution mode (Dawn use_spirv_reconvergence_mode, Dusklight issue 2563: Adreno 740's
@@ -191,6 +195,7 @@ std::string describe(const DeviceQuirks& quirks) {
     add(quirks.depth_d24, "depth-d24");
     add(quirks.no_cache_file, "no-cache-file");
     add(quirks.no_present_wait, "no-present-wait");
+    add(quirks.bound_tables, "bound-tables");
     return text.empty() ? "none" : text;
 }
 

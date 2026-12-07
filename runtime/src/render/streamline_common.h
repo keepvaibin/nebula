@@ -10,7 +10,9 @@
 #include "galaxy/render/halton.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 
 namespace galaxy::render::streamline_common {
 
@@ -23,6 +25,15 @@ inline sl::DLSSMode dlss_mode(unsigned quality) {
     case 3: return sl::DLSSMode::eMaxPerformance;
     default: return sl::DLSSMode::eUltraPerformance;
     }
+}
+
+// Each DLSS context's own viewport handle (P-049): Streamline frees a feature's resources by viewport, so an old context
+// freed after its replacement is made frees only its own, and the two live side by side while the old one's last frames
+// finish on the GPU. 0 stays frame generation's (DLSS-G's tags, options and state).
+inline std::uint32_t next_dlss_viewport() noexcept {
+    static std::atomic<std::uint32_t> next{1u};
+    std::uint32_t id = next.fetch_add(1u, std::memory_order_relaxed);
+    return id != 0u ? id : next.fetch_add(1u, std::memory_order_relaxed);
 }
 
 // DLSS programming guide: at least 8 phases times the area ratio.

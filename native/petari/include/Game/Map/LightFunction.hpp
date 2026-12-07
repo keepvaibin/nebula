@@ -24,8 +24,15 @@ public:
     static bool tryFindNewAreaLightID(const Vec3f&, ZoneLightID*, AreaFindMemo* pMemo = nullptr);
     static AreaLightInfo* getAreaLightInfo(const ZoneLightID&);
     static void blendActorLightInfo(ActorLightInfo*, const ActorLightInfo&, const ActorLightInfo&, f32);
+    // A load only takes the records (lights 0 to 2 and ambient 0; the coin's lights 0 and 3). The records are made where
+    // the values change, on the game thread: the light data's load (LightDataHolder::initLightData) and an actor's own
+    // blend (ActorLightCtrl). A load in a draw writes nothing (G3.6, FRAME-MODEL 2.17).
     static void loadActorLightInfo(const ActorLightInfo*);
     static void loadLightInfoCoin(const LightInfoCoin*);
+    static void recordActorLightInfo(const ActorLightInfo*);
+    static void recordLightInfoCoin(const LightInfoCoin*);
+    // The white lights' record (loadAllLightWhite), made once at the game's start (GameSystem::init).
+    static void initFixedLights();
     // The record holds the point light `rInfo` (in the world).
     static void recordPointLight(Frame::LightRecord* pRecord, const PointLightInfo& rInfo);
     static void loadAllLightWhite();

@@ -1,9 +1,12 @@
 // RendererD3D12: device and swap chain, scene targets and copies, presentation.
+#include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/render/utility_shaders.h"
 #include "dxgi_pacing.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/benchmark.h"
+#include "galaxy/crash_report.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/renderer_d3d12.h"
 #include "render/core/utility_pipeline_d3d12.h"
@@ -37,6 +40,7 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/windows_power.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/resolution_fit.h"
 #include "render/core/present_gate.h"
 #include "render/core/sampler_renewal.h"
 
@@ -320,7 +324,7 @@ ComPtr<ID3D12DeviceFactory> agility_device_factory() {
     using GetInterface = HRESULT(WINAPI*)(REFCLSID, REFIID, void**);
     HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
     if (d3d12 == nullptr) {
-        d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        d3d12 = ::galaxy::win::load_system_library(L"d3d12.dll");
     }
     // Looked up, not linked: a Windows without the configuration interface has no D3D12GetInterface.
     const auto get = d3d12 != nullptr ? reinterpret_cast<GetInterface>(reinterpret_cast<void*>(GetProcAddress(d3d12, "D3D12GetInterface")))
@@ -399,11 +403,6 @@ bool DescriptorRing::initialize(
     frame_ready_ = false;
     bound_list_ = nullptr;
     bound_heap_ = nullptr;
-    views_.clear();
-    view_heap_.Reset();
-    free_view_slots_.clear();
-    view_capacity_ = view_next_ = 0u;
-    view_frame_ = views_made_ = 0u;
     // The null block: typed 2D null views, what any slot a pass leaves unwritten holds.
     D3D12_SHADER_RESOURCE_VIEW_DESC null_view{};
     null_view.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -487,161 +486,16 @@ void DescriptorRing::begin_frame(unsigned frame_slot) {
     cursor_     = frame_base_;
     frame_ready_ = true;
     bound_list_ = nullptr;
-    // The views no frame wrote in the last frames_in_flight + 1 give back their slot and their resource.
-    ++view_frame_;
-    for (auto it = views_.begin(); it != views_.end();) {
-        if (view_frame_ - it->second.written_frame > frames_in_flight_ + 1u) {
-            free_view_slots_.push_back(it->second.slot);
-            it = views_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-}
-
-namespace {
-// The view cache's first size; it doubles when full.
-constexpr unsigned kFirstViewCache = 64u;
-
-template <typename T>
-void put(std::array<unsigned char, 48>& bytes, std::size_t at, const T& value) {
-    static_assert(std::is_trivially_copyable_v<T>);
-    std::memcpy(bytes.data() + at, &value, sizeof(value));
-}
-
-// Copies the union member `member` (fields of four bytes only, so no padding) to the key's place for it.
-template <typename T>
-void put_member(std::array<unsigned char, 48>& bytes, const T& member) {
-    static_assert(sizeof(T) % 4u == 0u && sizeof(T) <= 32u);
-    put(bytes, 16u, member);
-}
-}  // namespace
-
-std::size_t DescriptorRing::ViewKeyHash::operator()(const ViewKey& key) const noexcept {
-    // FNV-1a.
-    std::uint64_t hash = 14695981039346656037ull;
-    const auto mix = [&hash](const unsigned char* p, std::size_t n) {
-        for (std::size_t i = 0; i < n; ++i) {
-            hash = (hash ^ p[i]) * 1099511628211ull;
-        }
-    };
-    const std::uintptr_t resource = reinterpret_cast<std::uintptr_t>(key.resource);
-    mix(reinterpret_cast<const unsigned char*>(&resource), sizeof(resource));
-    mix(reinterpret_cast<const unsigned char*>(&key.kind), sizeof(key.kind));
-    mix(key.desc.data(), key.desc.size());
-    return static_cast<std::size_t>(hash);
-}
-
-D3D12_CPU_DESCRIPTOR_HANDLE DescriptorRing::view_slot(const ViewKey& key, ID3D12Resource* resource, bool& made) {
-    auto found = views_.find(key);
-    made = found == views_.end();
-    if (made) {
-        unsigned slot = 0u;
-        if (!free_view_slots_.empty()) {
-            slot = free_view_slots_.back();
-            free_view_slots_.pop_back();
-        } else {
-            if (view_next_ == view_capacity_) {
-                // A larger CPU-only heap with the views so far: their slots stay.
-                const unsigned capacity = view_capacity_ == 0u ? kFirstViewCache : view_capacity_ * 2u;
-                D3D12_DESCRIPTOR_HEAP_DESC dhd{};
-                dhd.Type = type_;
-                dhd.NumDescriptors = capacity;
-                dhd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-                Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap;
-                if (FAILED(device_->CreateDescriptorHeap(&dhd, IID_PPV_ARGS(&heap)))) {
-                    return {};
-                }
-                if (view_capacity_ > 0u) {
-                    device_->CopyDescriptorsSimple(view_capacity_, heap->GetCPUDescriptorHandleForHeapStart(),
-                                                   view_heap_->GetCPUDescriptorHandleForHeapStart(), type_);
-                }
-                view_heap_ = std::move(heap);
-                view_capacity_ = capacity;
-            }
-            slot = view_next_++;
-        }
-        found = views_.emplace(key, KeptView{Microsoft::WRL::ComPtr<ID3D12Resource>(resource), slot, 0u}).first;
-        ++views_made_;
-    }
-    found->second.written_frame = view_frame_;
-    D3D12_CPU_DESCRIPTOR_HANDLE cpu = view_heap_->GetCPUDescriptorHandleForHeapStart();
-    cpu.ptr += static_cast<SIZE_T>(found->second.slot) * increment_;
-    return cpu;
 }
 
 void DescriptorRing::write_view(D3D12_CPU_DESCRIPTOR_HANDLE at, ID3D12Resource* resource,
                                 const D3D12_SHADER_RESOURCE_VIEW_DESC& desc) {
-    ViewKey key;
-    key.resource = resource;
-    key.kind = 0u;
-    put(key.desc, 0u, desc.Format);
-    put(key.desc, 4u, desc.ViewDimension);
-    put(key.desc, 8u, desc.Shader4ComponentMapping);
-    bool known = true;
-    switch (desc.ViewDimension) {
-    case D3D12_SRV_DIMENSION_BUFFER:
-        put(key.desc, 16u, desc.Buffer.FirstElement);
-        put(key.desc, 24u, desc.Buffer.NumElements);
-        put(key.desc, 28u, desc.Buffer.StructureByteStride);
-        put(key.desc, 32u, desc.Buffer.Flags);
-        break;
-    case D3D12_SRV_DIMENSION_TEXTURE1D: put_member(key.desc, desc.Texture1D); break;
-    case D3D12_SRV_DIMENSION_TEXTURE1DARRAY: put_member(key.desc, desc.Texture1DArray); break;
-    case D3D12_SRV_DIMENSION_TEXTURE2D: put_member(key.desc, desc.Texture2D); break;
-    case D3D12_SRV_DIMENSION_TEXTURE2DARRAY: put_member(key.desc, desc.Texture2DArray); break;
-    case D3D12_SRV_DIMENSION_TEXTURE2DMS: put_member(key.desc, desc.Texture2DMS); break;
-    case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY: put_member(key.desc, desc.Texture2DMSArray); break;
-    case D3D12_SRV_DIMENSION_TEXTURE3D: put_member(key.desc, desc.Texture3D); break;
-    case D3D12_SRV_DIMENSION_TEXTURECUBE: put_member(key.desc, desc.TextureCube); break;
-    case D3D12_SRV_DIMENSION_TEXTURECUBEARRAY: put_member(key.desc, desc.TextureCubeArray); break;
-    default: known = false; break;  // made in place each time
-    }
-    bool made = false;
-    const D3D12_CPU_DESCRIPTOR_HANDLE kept = known ? view_slot(key, resource, made) : D3D12_CPU_DESCRIPTOR_HANDLE{};
-    if (kept.ptr == 0u) {
-        device_->CreateShaderResourceView(resource, &desc, at);
-        return;
-    }
-    if (made) {
-        device_->CreateShaderResourceView(resource, &desc, kept);
-    }
-    device_->CopyDescriptorsSimple(1u, at, kept, type_);
+    device_->CreateShaderResourceView(resource, &desc, at);
 }
 
 void DescriptorRing::write_view(D3D12_CPU_DESCRIPTOR_HANDLE at, ID3D12Resource* resource,
                                 const D3D12_UNORDERED_ACCESS_VIEW_DESC& desc) {
-    ViewKey key;
-    key.resource = resource;
-    key.kind = 1u;
-    put(key.desc, 0u, desc.Format);
-    put(key.desc, 4u, desc.ViewDimension);
-    bool known = true;
-    switch (desc.ViewDimension) {
-    case D3D12_UAV_DIMENSION_BUFFER:
-        put(key.desc, 16u, desc.Buffer.FirstElement);
-        put(key.desc, 24u, desc.Buffer.NumElements);
-        put(key.desc, 28u, desc.Buffer.StructureByteStride);
-        put(key.desc, 32u, desc.Buffer.CounterOffsetInBytes);
-        put(key.desc, 40u, desc.Buffer.Flags);
-        break;
-    case D3D12_UAV_DIMENSION_TEXTURE1D: put_member(key.desc, desc.Texture1D); break;
-    case D3D12_UAV_DIMENSION_TEXTURE1DARRAY: put_member(key.desc, desc.Texture1DArray); break;
-    case D3D12_UAV_DIMENSION_TEXTURE2D: put_member(key.desc, desc.Texture2D); break;
-    case D3D12_UAV_DIMENSION_TEXTURE2DARRAY: put_member(key.desc, desc.Texture2DArray); break;
-    case D3D12_UAV_DIMENSION_TEXTURE3D: put_member(key.desc, desc.Texture3D); break;
-    default: known = false; break;  // made in place each time
-    }
-    bool made = false;
-    const D3D12_CPU_DESCRIPTOR_HANDLE kept = known ? view_slot(key, resource, made) : D3D12_CPU_DESCRIPTOR_HANDLE{};
-    if (kept.ptr == 0u) {
-        device_->CreateUnorderedAccessView(resource, nullptr, &desc, at);
-        return;
-    }
-    if (made) {
-        device_->CreateUnorderedAccessView(resource, nullptr, &desc, kept);
-    }
-    device_->CopyDescriptorsSimple(1u, at, kept, type_);
+    device_->CreateUnorderedAccessView(resource, nullptr, &desc, at);
 }
 
 DescriptorRing::Persistent DescriptorRing::allocate_persistent(unsigned count) {
@@ -923,6 +777,7 @@ void RendererD3D12::wait_for_gpu() {
     if (device_gone_) {
         return;
     }
+    gpu_drains::note("d3d12", "wait_for_gpu");
     const std::uint64_t val = ++next_fence_value_;
     const HRESULT signal_hr = queue_->Signal(fence_.Get(), val);
     if (FAILED(signal_hr)) {
@@ -1671,6 +1526,8 @@ void RendererD3D12::begin_scene_rectangle() {
         const RenderConfig cfg = get_render_config();
         const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, display_refresh_hz_);
         const unsigned before = dynamic_resolution_.sixteenths();
+        dynamic_resolution_.set_detail_walk(::galaxy::diagnosing(::galaxy::kDiagnoseDetailSteps),
+                                            (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
         dynamic_resolution_.set_walk(dynamic_resolution_offered() &&
                                      ::galaxy::diagnosing(::galaxy::kDiagnoseResolutionSteps));
         scene_rectangle_ = dynamic_resolution_.update(cfg.dynamic_resolution && dynamic_resolution_offered(), scene_extent_,
@@ -1919,6 +1776,8 @@ void RendererD3D12::sync_post_process_settings() {
 }
 
 void RendererD3D12::apply_window_size() {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     if (!device_ || !live_->color || output_scene_active_ || wide_live_ || layer2d_live_) {
         return;
     }
@@ -2006,11 +1865,14 @@ bool RendererD3D12::scene_fits_memory(const FrameMap& map) const {
     if (!memory_.read_now(usage, budget)) {
         return true;
     }
-    // Size-dependent residency: scene colour (4 bytes per pixel) and depth (kSceneDepthBytes) and at most the display
-    // picture pair plus one full-picture copy (12 bytes per pixel).
-    const auto bytes = [](const FrameMap& m) { return (4.0 + kSceneDepthBytes + 12.0) * m.width * m.height; };
+    // Size-dependent residency (scene_resident_bytes, the benchmark's rule too): scene colour and depth
+    // (kSceneDepthBytes) for each MSAA sample, and at most the display picture pair plus one full-picture copy.
+    const unsigned samples = live_->msaa.samples;
+    const auto bytes = [samples](const FrameMap& m) {
+        return scene_resident_bytes(static_cast<double>(m.width) * m.height, samples, kSceneDepthBytes);
+    };
     const double needed = bytes(map) - bytes(scene_extent_);
-    return static_cast<double>(usage) + needed <= 0.9 * static_cast<double>(budget);
+    return static_cast<double>(usage) + needed <= kFitMemoryShare * static_cast<double>(budget);
 }
 
 void RendererD3D12::probe_occlusion() {
@@ -2124,6 +1986,8 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
 
     // --gpu-validation: 1 enables the D3D12 debug layer, 2 also GPU-based validation.
     const unsigned d3d_debug_level = ::galaxy::launch_args().gpu_validation;
+    using CreateFactory2 = HRESULT(WINAPI*)(UINT, REFIID, void**);
+    const auto create_factory2 = ::galaxy::win::system_function<CreateFactory2>(L"dxgi.dll", "CreateDXGIFactory2");
     // The runtime the device comes from: the Agility SDK's by its factory, else Windows' own. The debug layer and
     // the removal data are asked of the same one.
     const ComPtr<ID3D12DeviceFactory> agility = agility_device_factory();
@@ -2134,6 +1998,18 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
     };
     bool debug_layer_on = false;
     try {
+        // Windows without Direct3D 12 (Windows 7: no d3d12.dll, no CreateDXGIFactory2): no card runs this renderer,
+        // said before any of its calls (d3d12.dll is delay-loaded, CMakeLists.txt nebula_host_delay_loads), and the
+        // start goes on with the next renderer (host_main.cpp start_again_on_another_renderer).
+        if (::galaxy::win::system_module(L"d3d12.dll") == nullptr || create_factory2 == nullptr) {
+            if (::galaxy::launch_args().software_device) {
+                const std::string missing = software_device_missing_line(RendererKind::kD3D12);
+                std::cout << missing << '\n';
+                throw std::runtime_error(missing.substr(std::string("[gpu] ").size()));
+            }
+            if (!same_card_only_) note_no_device();
+            throw std::runtime_error("Windows has no Direct3D 12 (d3d12.dll or CreateDXGIFactory2 is missing)");
+        }
         if (d3d_debug_level >= 1) {
             ComPtr<ID3D12Debug> d;
             if (SUCCEEDED(configuration(kClsidDebug, IID_PPV_ARGS(&d)))) {
@@ -2172,7 +2048,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             flags |= DXGI_CREATE_FACTORY_DEBUG;
         }
         ComPtr<IDXGIFactory4> factory;
-        d3d_check(CreateDXGIFactory2(flags, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2");
+        d3d_check(create_factory2(flags, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2");
 
         // Every hardware adapter is tried in preference order and the first that
         // creates a D3D12 device is kept (entry zero may not). Legacy enumeration
@@ -2515,6 +2391,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
                                     : "the GPU has no multisampled scene target formats");
         caps.msaa_max_samples = std::max(msaa_max_samples(), 1u);
         caps.hdr_output = make_render_feature_status(true, true, true, true, "HDR10 to a display in HDR");
+        caps.ten_bit_output = make_render_feature_status(true, true, true, true, "10-bit SDR swap chain, 8-bit where refused");
         caps.taa = make_render_feature_status(
             false,
             false,
@@ -2919,14 +2796,16 @@ void RendererD3D12::grow_texture_heap(std::uint32_t index) {
 }
 
 std::uint32_t RendererD3D12::texture_slot(const TextureHandle& handle) const noexcept {
-    return handle.resource != nullptr ? handle.srv_index : null_texture_slot_;
+    // A view past the heap's texture region (publish_view left it out) reads the null view, never a slot past it.
+    const bool placed = mirrored_store_ == nullptr || handle.srv_index < null_texture_slot_;
+    return handle.resource != nullptr && placed ? handle.srv_index : null_texture_slot_;
 }
 
 std::uint32_t RendererD3D12::sampler_slot(const SamplerKey& key) {
     const RenderConfig cfg = get_render_config();
-    const auto allocation = sampler_slots_.get_or_allocate(make_sampler_slot_key(key, cfg));
-    if (allocation.index >= kSamplerHeapSlots) {
-        throw std::runtime_error("[samplers] more new samplers in one frame than the sampler heap holds");
+    const auto allocation = sampler_slots_.get_within(make_sampler_slot_key(key, cfg), kSamplerHeapSlots);
+    if (allocation.stand_in && sampler_slots_.nears() == 1u) {
+        std::fprintf(stderr, "[samplers] the heap is full inside a frame: new samplers draw with near ones until the next frame\n");
     }
     if (allocation.created) {
         const D3D12_SAMPLER_DESC desc = build_sampler_desc_from_key(key, cfg);
@@ -3086,6 +2965,7 @@ RendererD3D12::Kept RendererD3D12::take_apart_lost_device() {
 }
 
 void RendererD3D12::shutdown() {
+    gpu_drains::end_play("d3d12");
     release_wait();  // what the worker still holds goes before the device
     frame_gpu_.reset_scene_ema();
     frame_scene_drawn_.fill(false);
@@ -3125,10 +3005,12 @@ void RendererD3D12::shutdown() {
         debug_log_backbuffer_readback();
         wait_picture_files();
     });
-    // Streamline shuts down before the swap chain and device it wraps go.
+    // Streamline shuts down before the swap chain and device it wraps go; a retired DLSS context (in the retire ring,
+    // the GPU drained above) frees its viewport's resources first.
     retain_shutdown_failure("Streamline", [&] {
         temporal_.reset();
         temporal_pending_ = {};
+        retire_ring_.release_all();
         streamline::shutdown();
     });
     if (fence_event_) { CloseHandle(fence_event_); fence_event_ = nullptr; }
@@ -3191,6 +3073,8 @@ void RendererD3D12::shutdown() {
     hdr_capture_rtv_heap_.Reset();
     hdr_active_ = false;
     hdr_failed_ = false;
+    ten_bit_active_ = false;
+    ten_bit_failed_ = false;
     hdr_output_ = PostOutput{};
     display_read_ = false;
     display_reading_ = OutputHdr{};
@@ -3249,6 +3133,30 @@ void RendererD3D12::shutdown() {
 }
 
 // FSR 3 frame generation: chosen, with an upscaler that gives it depth and motion, and not DLSS, whose presents are Streamline's.
+// Made for the upscaler context's render size, the largest a dynamic resolution step draws (each prepare names the step's
+// own size), and the swap chain's: a step change makes nothing again. Its making needs the GPU idle, so it is done here
+// while no list records, not when the frame's upscale is recorded.
+void RendererD3D12::prepare_frame_generation() {
+    if (!fsr_swap_chain_ || temporal_render_w_ == 0u) {
+        return;
+    }
+    const unsigned sizes[4]{temporal_render_w_, temporal_render_h_, host_window::backbuffer_width, host_window::backbuffer_height};
+    if (fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3]) ||
+        std::equal(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_))) {
+        return;
+    }
+    wait_for_gpu();
+    fsr_generation_.destroy(swap_chain_.Get());
+    const bool made = fsr_generation_.create(device_.Get(), sizes[0], sizes[1], sizes[2], sizes[3], kBackbufferFormat);
+    if (made) {
+        std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
+    } else {
+        std::copy(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_));
+    }
+    std::cerr << "[fsr3-fg] context " << sizes[0] << "x" << sizes[1] << " -> " << sizes[2] << "x" << sizes[3]
+              << (made ? ": made at the frame's start\n" : ": refused, not tried again for these sizes\n");
+}
+
 bool RendererD3D12::fsr_generation_wanted() const {
     const RenderConfig cfg = get_render_config();
     return fsr_frame_generation_compiled() && cfg.frame_generation == 2u && (cfg.upscaler == 2u || cfg.upscaler == 4u);
@@ -3259,8 +3167,9 @@ bool RendererD3D12::create_swap_chain(bool fsr) {
     scd.BufferCount  = kSwapChainBuffers;
     scd.Width        = host_window::backbuffer_width;
     scd.Height       = host_window::backbuffer_height;
-    scd.Format       = kBackbufferFormat;  // HDR10 is switched to by reconcile_hdr_output (ResizeBuffers)
+    scd.Format       = kBackbufferFormat;  // HDR10 and 10-bit SDR are switched to by reconcile_hdr_output (ResizeBuffers)
     hdr_active_      = false;
+    ten_bit_active_  = false;
     scd.BufferUsage  = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     scd.SwapEffect   = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     scd.SampleDesc.Count = 1;
@@ -3327,10 +3236,13 @@ void RendererD3D12::release_latency_wait() noexcept {
 
 // The swap chain made again when frame generation changes it (RenderConfig::frame_generation, applied between frames).
 void RendererD3D12::recreate_swap_chain(bool fsr) {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     wait_for_gpu();
     if (fsr_swap_chain_) {
         fsr_generation_.destroy(swap_chain_.Get());
     }
+    std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
     BOOL fullscreen = FALSE;
     if (SUCCEEDED(swap_chain_->GetFullscreenState(&fullscreen, nullptr)) && fullscreen) {
         (void)swap_chain_->SetFullscreenState(FALSE, nullptr);
@@ -3358,6 +3270,8 @@ void RendererD3D12::apply_pending_resize() {
 }
 
 void RendererD3D12::resize_swap_chain(UINT new_width, UINT new_height, bool force) {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     if (!swap_chain_ || !rtv_heap_ || new_width == 0u || new_height == 0u) {
         return;
     }
@@ -3594,6 +3508,10 @@ gpu::Address RendererD3D12::zero_stream(std::uint32_t bytes) {
         }
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         zero_stream_ = gpu::create_upload_memory(device_.Get(), zero_stream_bytes_, "zero stream");
+        if (zero_stream_.cpu == nullptr) {
+            zero_stream_bytes_ = 0u;
+            throw std::runtime_error(galaxy::crash::gpu_allocation_failure("the zero stream", gpu::device_removed(device_.Get())));
+        }
         std::memset(zero_stream_.cpu, 0, zero_stream_bytes_);
     }
     return zero_stream_.gpu;
@@ -3659,6 +3577,8 @@ void RendererD3D12::lose_device() {
 }
 
 void RendererD3D12::begin_frame() {
+    // From the second frame on, a GPU drain is play's (P-030): the first frame's targets are the start's.
+    gpu_drains::note_play_frame(frame_index_);
     scene_drawn_ = false;
     {
         // The passes' pipelines are made at the start (P-052): one made since (a settings change) is named here.
@@ -3692,6 +3612,7 @@ void RendererD3D12::begin_frame() {
     reconcile_hdr_output();
     apply_window_size();
     prepare_temporal_upscaler();
+    prepare_frame_generation();
     apply_dynamic_resolution();
     sync_post_process_settings();
     {
@@ -3715,18 +3636,17 @@ void RendererD3D12::begin_frame() {
         if (const RingRemake due = upload_rings_due(rings, frame_index_, ring_growth_failed_); due != RingRemake::None) {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::RingResize);
             std::vector<gpu::BufferRef> old;
-            const bool remade = remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old);
-            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
-            for (gpu::BufferRef& buffer : old) {
-                retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
-            }
-            if (remade) {
+            if (remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old)) {
                 // The vertex and matrix rings share one segment counter and one fence for each segment (history_segment_,
                 // history_segment_fence_). A ring made again is a new buffer, every segment of which is free; a ring that was not made
                 // again (the vertex ring, when only the matrix ring grew) keeps the segments the frames in flight write and read, so
                 // the counter and the fences stay as they are: with the counter at 0 and the fences gone, the next frame wrote the
                 // segment a frame in flight was still drawing from (P-339).
                 history_used_ = true;
+            }
+            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
+            for (gpu::BufferRef& buffer : old) {
+                retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
             }
         }
     }
@@ -3993,6 +3913,7 @@ void RendererD3D12::publish_display_hdr() {
     hdr.available = display_reading_.hdr && swap_chain_ != nullptr && post_process_.ready();
     hdr.switchable = !display_reading_.hdr && os_display_.supported && !os_display_.blocked && swap_chain_ != nullptr && post_process_.ready();
     hdr.active = hdr_active_;
+    hdr.ten_bit = ten_bit_active_;
     hdr.held_sdr = held_sdr_;
     hdr.peak_nits = display_reading_.known && display_reading_.hdr ? display_reading_.peak_nits : 0u;
     hdr.full_frame_nits = display_reading_.known && display_reading_.hdr ? display_reading_.full_frame_nits : 0u;
@@ -4045,9 +3966,76 @@ void RendererD3D12::reconcile_hdr_output() {
         }
         hdr_output_ = levels;
     }
-    if (display.active != hdr_active_) {
+    // 10-bit SDR where it is asked for: not with HDR10 (10 bits already), nor where frame generation takes the 8-bit chain;
+    // the post chain's R10G10B10A2 pipelines first.
+    const bool ten_wanted = !hdr_active_ && cfg.ten_bit_output && !fsr_swap_chain_ && !frame_generation_running() &&
+                            post_process_.ready();
+    if (!ten_wanted) {
+        ten_bit_failed_ = false;
+    }
+    if (ten_wanted != ten_bit_active_ && !(ten_wanted && ten_bit_failed_)) {
+        (void)set_swap_chain_ten_bit(ten_wanted);
+    }
+    if (display.active != hdr_active_ || display.ten_bit != ten_bit_active_) {
         publish_display_hdr();
     }
+}
+
+bool RendererD3D12::resize_swap_chain_format(DXGI_FORMAT format, const DXGI_SWAP_CHAIN_DESC1& current, const char* what) {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
+    wait_for_gpu();
+    for (auto& buffer : backbuffers_) {
+        buffer.Reset();
+    }
+    const HRESULT resized = swap_chain_->ResizeBuffers(kSwapChainBuffers, current.Width, current.Height, format, current.Flags);
+    if (FAILED(resized)) {
+        // The buffers are released already: this is as fatal as a failed resize.
+        dump_device_removal(device_.Get());
+        d3d_check(resized, what);
+        return false;
+    }
+    const UINT stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    D3D12_CPU_DESCRIPTOR_HANDLE h = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+    for (unsigned i = 0; i < kSwapChainBuffers; ++i) {
+        d3d_check(swap_chain_->GetBuffer(i, IID_PPV_ARGS(&backbuffers_[i])), what);
+        device_->CreateRenderTargetView(backbuffers_[i].Get(), nullptr, h);
+        h.ptr += stride;
+    }
+    return true;
+}
+
+bool RendererD3D12::set_swap_chain_ten_bit(bool ten_bit) {
+    Microsoft::WRL::ComPtr<IDXGISwapChain3> chain3;
+    DXGI_SWAP_CHAIN_DESC1 current{};
+    if (FAILED(swap_chain_.As(&chain3)) || FAILED(swap_chain_->GetDesc1(&current))) {
+        return false;
+    }
+    if (ten_bit && !post_process_.prepare_hdr()) {
+        ten_bit_failed_ = true;
+        return false;
+    }
+    if (!resize_swap_chain_format(ten_bit ? DXGI_FORMAT_R10G10B10A2_UNORM : kBackbufferFormat, current, "ResizeBuffers (10-bit)")) {
+        return false;
+    }
+    // The 10-bit buffers must present in the sRGB colour space here: else back to 8 bits.
+    UINT support = 0u;
+    if (ten_bit && (FAILED(chain3->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, &support)) ||
+                    (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) == 0u)) {
+        std::cerr << "[output] the swap chain cannot present 10-bit SDR here: staying 8-bit\n";
+        ten_bit_failed_ = true;
+        if (!resize_swap_chain_format(kBackbufferFormat, current, "ResizeBuffers (8-bit)")) {
+            return false;
+        }
+        ten_bit = false;
+    }
+    if (FAILED(chain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709))) {
+        std::cerr << "[output] SetColorSpace1 failed\n";
+    }
+    ten_bit_active_ = ten_bit;
+    std::cerr << (ten_bit ? "[output] 10-bit SDR\n" : "[output] 8-bit SDR\n");
+    publish_display_hdr();
+    return ten_bit_active_ || !ten_bit_failed_;
 }
 
 bool RendererD3D12::set_swap_chain_hdr(bool hdr, const PostOutput& levels) {
@@ -4071,25 +4059,11 @@ bool RendererD3D12::set_swap_chain_hdr(bool hdr, const PostOutput& levels) {
             return false;
         }
     }
-    wait_for_gpu();
-    for (auto& buffer : backbuffers_) {
-        buffer.Reset();
-    }
-    const HRESULT resized = swap_chain_->ResizeBuffers(kSwapChainBuffers, current.Width, current.Height,
-                                                       hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : kBackbufferFormat, current.Flags);
-    if (FAILED(resized)) {
-        // The buffers are released already: this is as fatal as a failed resize.
-        dump_device_removal(device_.Get());
-        d3d_check(resized, "ResizeBuffers (HDR)");
+    if (!resize_swap_chain_format(hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : kBackbufferFormat, current, "ResizeBuffers (HDR)")) {
         return false;
     }
-    const UINT stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-    D3D12_CPU_DESCRIPTOR_HANDLE h = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
-    for (unsigned i = 0; i < kSwapChainBuffers; ++i) {
-        d3d_check(swap_chain_->GetBuffer(i, IID_PPV_ARGS(&backbuffers_[i])), "HDR GetBuffer");
-        device_->CreateRenderTargetView(backbuffers_[i].Get(), nullptr, h);
-        h.ptr += stride;
-    }
+    // HDR10's buffers take over a 10-bit SDR chain's; one turned off leaves 8 bits, which reconcile_hdr_output follows.
+    ten_bit_active_ = false;
     if (FAILED(chain3->SetColorSpace1(hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709))) {
         std::cerr << "[hdr] SetColorSpace1 failed\n";
     }
@@ -5005,15 +4979,10 @@ void RendererD3D12::prepare_temporal_upscaler() {
     }
 }
 
-// DLSS frees its resources by viewport, and every DLSS context has viewport 0: an old one destroyed after the new one is
-// made would free the new one's. It goes after a wait for the GPU until each context has its own viewport (P-049).
+// Every kind goes to the retire ring: DLSS's contexts each have their own viewport (P-049), so freeing an old one's
+// resources leaves its replacement's alone, and no frame waits for the GPU.
 void RendererD3D12::retire_upscaler() {
     if (!temporal_) {
-        return;
-    }
-    if (temporal_kind_ == 3u) {
-        wait_for_gpu();
-        temporal_.reset();
         return;
     }
     retire_ring_.retire(frame_slot_, std::move(temporal_));
@@ -5164,16 +5133,8 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     if (recorded && fsr_swap_chain_) {
         const unsigned display_width = host_window::backbuffer_width;
         const unsigned display_height = host_window::backbuffer_height;
-        // Made for the upscaler context's render size, the largest a dynamic resolution step draws (each prepare names
-        // the step's own size): a step change makes nothing again.
-        bool ready = fsr_generation_.matches(temporal_render_w_, temporal_render_h_, display_width, display_height);
-        if (!ready) {
-            wait_for_gpu();
-            fsr_generation_.destroy(swap_chain_.Get());
-            ready = fsr_generation_.create(device_.Get(), temporal_render_w_, temporal_render_h_, display_width,
-                                           display_height, kBackbufferFormat);
-        }
-        if (ready) {
+        // Its context was matched at the frame's start (prepare_frame_generation); one refused draws no generated frame.
+        if (fsr_generation_.matches(temporal_render_w_, temporal_render_h_, display_width, display_height)) {
             FsrFrameGeneration::Prepare prepare{};
             prepare.list = command_list_.Get();
             prepare.depth = in.depth;
@@ -5906,9 +5867,9 @@ void RendererD3D12::record_hdr_end() {
         command_list_->ClearDepthStencilView(live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
                                              far_values.reversed_depth, 0u, 0u, nullptr);
     }
-    const auto now = std::chrono::steady_clock::now();
-    const float seconds = std::chrono::duration<float>(now - camera_metered_).count();
-    camera_metered_ = now;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float seconds =
+        camera_clock_.since(frame_index_, now, (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
     SceneCamera::Inputs in{};
     in.wide = set.color.Get();
     in.wide_ms = set.msaa.samples > 1u ? set.msaa.color.Get() : nullptr;
@@ -5919,8 +5880,7 @@ void RendererD3D12::record_hdr_end() {
     in.height = set.map.height;
     in.samples = set.msaa.samples;
     in.resolve = resolve_output;
-    // After a load or a long pause the eye starts open.
-    in.seconds = seconds > 1.0f ? -1.0f : seconds;
+    in.seconds = seconds;
     static_cast<void>(camera_pass_.record(command_list_.Get(), srv_ring_, in));
     if (live_->msaa.samples > 1u) {
         live_->msaa.color_dirty = true;
@@ -6373,8 +6333,8 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     if (kind == NEBULA_PASS_BLOOM_HOLD) {
         if (live_->msaa.samples <= 1u) {
             // The scene and the bloom's image trade places instead of the scene being copied (the wide scene's too: its
-            // set keeps its own conversion table). The game draws the bloom's objects on black into the new target, over
-            // the same depth.
+            // set keeps its own conversion table). The hold leaves the new target black for the bloom's objects, over the
+            // same depth.
             gpu::TextureRef picture =
                 swap_scene_color(game_bloom_.take_kept_image(command_list_.Get(), in, frame_index_, kFramesInFlight));
             game_bloom_.keep_picture(std::move(picture), in);
@@ -6385,6 +6345,7 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
             resolve_scene(false, true);
             static_cast<void>(game_bloom_.keep(command_list_.Get(), in, frame_index_, kFramesInFlight));
         }
+        clear_scene(0x000000FFu, true, false);  // kept: the frame black for the bloom's objects
         return;
     }
     {
@@ -6406,27 +6367,20 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
             p.ring_x = p.ring_y = 1.0f;
         }
         p.strength = static_cast<float>(std::min(get_render_config().bloom, kMaxBloom)) / 100.0f;
-        if (live_->msaa.samples <= 1u &&
-            bloom::adds_nothing(p.threshold, kind == NEBULA_PASS_BLOOM_NORMAL ? 0u : p.channel, p.tap1, p.intensity,
-                                p.strength)) {
-            // The bloom adds nothing: the simple one leaves the frame as it is; the normal one's scene, kept by a trade,
-            // trades back (else apply draws it back).
-            if (kind == NEBULA_PASS_BLOOM_SIMPLE) {
-                return;
-            }
-            if (game_bloom_.kept_by_trade(in)) {
+        if (kind == NEBULA_PASS_BLOOM_SIMPLE &&
+            bloom::adds_nothing(p.threshold, p.channel, p.tap1, p.intensity, p.strength)) {
+            return;  // simple bloom adds nothing: leave live scene untouched
+        }
+        // R8.6: single-sample normal bloom trades the untouched kept scene back into place before apply() reads the
+        // glow target and adds only the bloom onto it.
+        if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->msaa.samples <= 1u && game_bloom_.kept_by_trade(in)) {
+            if (bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
                 game_bloom_.set_aside(swap_scene_color(game_bloom_.take_kept_back(command_list_.Get())), in);
                 return;
             }
-        }
-        // The simple bloom's source is the frame: the scene and the source trade places instead of the scene being
-        // copied, where the composite then writes all of the target that is read from it (as the bloom hold's trade):
-        // the whole target, or dynamic resolution's rectangle, outside which no pass reads.
-        if (kind == NEBULA_PASS_BLOOM_SIMPLE && live_->msaa.samples <= 1u &&
-            in.whole_width() == desc.Width && in.whole_height() == desc.Height && game_bloom_.can_take_source(in)) {
-            game_bloom_.give_source(
-                swap_scene_color(game_bloom_.take_source_image(command_list_.Get(), in, frame_index_, kFramesInFlight)), in);
+            game_bloom_.give_glow(swap_scene_color(game_bloom_.take_kept_back(command_list_.Get())), in);
             in.scene_target = live_->color.Get();
+            in.rtv = live_->rtv;
         }
         if (!game_bloom_.apply(command_list_.Get(), srv_ring_, in, p, frame_index_, kFramesInFlight)) {
             return;
@@ -6764,6 +6718,7 @@ const std::uint8_t* RendererD3D12::pin_readback_mapping(ID3D12Resource* readback
 }
 
 void RendererD3D12::finish_pictures() {
+    gpu_drains::end_play("d3d12");
     if (queue_ && fence_) {
         wait_for_gpu();
     }
@@ -6863,9 +6818,10 @@ bool RendererD3D12::present(
         // The frame shows black : the display picture is not scanned out.
     } else if (post_process_.ready()) {
         // The picture: an display picture copy's whole texture, or the top rows of a handed-over scene target.
-        post_process_.record(
-            command_list_.Get(), srv_ring_, source->texture.Get(), source->width, source->height,
-            back_rtv, vp, frame_index_, kFramesInFlight, hdr_active_ ? hdr_output_ : PostOutput{});
+        PostOutput shown = hdr_active_ ? hdr_output_ : PostOutput{};
+        shown.ten_bit = ten_bit_active_;
+        post_process_.record(command_list_.Get(), srv_ring_, source->texture.Get(), source->width, source->height, back_rtv, vp,
+                             frame_index_, kFramesInFlight, shown);
         // The overlay reads a copy: publish when what it shows changes.
         const PostProcessStatus& post = post_process_.status();
         static PostProcessStatus published{};
@@ -6901,10 +6857,11 @@ bool RendererD3D12::present(
 
     host_window::native_settings_present();
 
-    // A capture is the SDR picture whatever the swap chain is: the HDR10 buffer itself is not a picture the gates compare.
+    // A capture is the 8-bit SDR picture whatever the swap chain is: neither the HDR10 buffer nor a 10-bit one is a picture
+    // the gates compare.
     ID3D12Resource* capture_from = nullptr;
     if (capture_backbuffer) {
-        capture_from = hdr_active_ ? hdr_capture_picture(*source, vp) : backbuffers_[buf_idx].Get();
+        capture_from = hdr_active_ || ten_bit_active_ ? hdr_capture_picture(*source, vp) : backbuffers_[buf_idx].Get();
         if (capture_from == nullptr) {
             std::cerr << "[backbuffer-dump] skipped=no-sdr-picture-for-hdr\n";
             capture_backbuffer = false;

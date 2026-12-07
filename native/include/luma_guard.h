@@ -32,14 +32,19 @@ typedef enum LumaGuardBoundary {
     LUMA_GUARD_BOUNDARY_COUNT = 10
 } LumaGuardBoundary;
 
-/* What the host caught. Only the first three are resumed. */
+/* What the host caught. All but LUMA_GUARD_STACK are resumed. */
 typedef enum LumaGuardFault {
     LUMA_GUARD_NONE = 0,
     LUMA_GUARD_ACCESS = 1,  /* memory it may not touch (access violation, SIGSEGV, SIGBUS) */
     LUMA_GUARD_ILLEGAL = 2, /* an instruction the processor refuses (SIGILL, a privileged one) */
     LUMA_GUARD_DIVIDE = 3,  /* integer division by zero or its overflow (SIGFPE) */
-    LUMA_GUARD_STACK = 4    /* the stack overflowed: never resumed */
+    LUMA_GUARD_STACK = 4,   /* the stack overflowed: never resumed */
+    LUMA_GUARD_STUCK = 5    /* its code ran LUMA_GUARD_STUCK_MS without returning: the host's watchdog stopped it there */
 } LumaGuardFault;
+
+/* How long one boundary's code may run before the host's watchdog stops it (a loop that never ends, a wait that never
+   comes back): the thread is then made to trap in the mod's own code, and the trap is resumed as a fault. */
+#define LUMA_GUARD_STUCK_MS 10000u
 
 #define LUMA_GUARD_REGS 32
 
@@ -68,7 +73,8 @@ typedef struct LumaGuardFrame {
 /* The most mods' code a fault's call chain records (LumaGuardThread.chain). */
 #define LUMA_GUARD_CHAIN 32
 
-/* One per thread that ever ran a mod's code (the module's thread_local), given to the host once (thread_enter). */
+/* One per thread that ever ran a mod's code (from the module's pool, else its thread_local), given to the host once
+   (thread_enter). */
 typedef struct LumaGuardThread {
     LumaGuardFrame* volatile top; /* the innermost boundary; null outside every one */
     volatile uint32_t handling;   /* 1 from a resume until the kernel finished with that fault: a fault meanwhile is
@@ -89,6 +95,15 @@ typedef struct LumaGuardThread {
     uint32_t chain_gap;
     uintptr_t chain_pc;
     uintptr_t chain_outer[LUMA_GUARD_CHAIN];
+    /* The watchdog's. `entries`: the boundaries entered on the thread so far (the kernel's count, wrapping): a boundary
+       whose `top` and `entries` stay the same for LUMA_GUARD_STUCK_MS has not returned. `stop_asked`: the host's, nonzero
+       from the watchdog's stop until the trap it set is taken (the count of further traps it may take getting back into
+       the mod's code). `lasting`: the kernel's, 1 when the record outlives its thread (a pool never freed), so another
+       thread may read `top` and `entries` at any time; the watchdog watches no other record. */
+    volatile uint32_t entries;
+    volatile uint32_t stop_asked;
+    uint32_t lasting;
+    LumaGuardFrame* volatile stop_frame; /* the host's: the boundary the watchdog stopped (a trap under another is not its) */
 } LumaGuardThread;
 
 /* The host's half, given once by luma_guard_install before any mod loads. */

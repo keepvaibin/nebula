@@ -1,0 +1,89 @@
+{
+  "harness": 1,
+  "name": "1659-worker-stuck",
+  "time": "real",
+  "about": "guard-10-4 runs a loop that never ends in a before hook on MR::getRandom that runs on another thread (the harness's thread_start calls the game's function there); the host's watchdog stops it after 10 seconds: caught at the boundary on that thread, the thread's call comes back, the mod off and taken out at the next frame, GUARD in the log and the mod log, the game goes on. The game thread runs on meanwhile, so the run is in real time: the watchdog's 10 seconds are wall time, and the 1,800 steps waited for the takeout are 30 seconds at any frame rate (with fixed steps an uncapped run passed them in 5)",
+  "proves": [
+    "kernel.guard.stuck",
+    "kernel.guard.boundaries"
+  ],
+  "mods": [
+    "../mods/guard-10-4"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 30,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        16580
+      ]
+    },
+    {
+      "after": {
+        "fact": "takeout.guard-10-4",
+        "exists": true
+      },
+      "timeout": 1800,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.guard-10-4.worker_side",
+      "is": 1
+    },
+    {
+      "fact": "mod.guard-10-4.entered",
+      "count": 1
+    },
+    {
+      "fact": "mod.guard-10-4.survived",
+      "absent": true
+    },
+    {
+      "fact": "mod.guard-10-4.again",
+      "absent": true
+    },
+    {
+      "fact": "mod.guard-10-4.thread_back",
+      "is": 1
+    },
+    {
+      "log": "\\[mod guard-10-4\\] GUARD: its code failed \\(before hook: MR::getRandom\\): code that ran 10 seconds without returning at .+\\+0x[0-9a-f]+, address 0x[0-9a-f]+\\. It is off until the next start; what it was changing may be half done\\."
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "guard-10-4",
+        "source": "guard",
+        "level": "error",
+        "code": 5
+      },
+      "when": "any"
+    },
+    {
+      "fact": "mod.guard-10-4.started",
+      "is": 1
+    },
+    {
+      "fact": "mod.guard-10-4.thread",
+      "is": 1
+    },
+    {
+      "fact": "takeout.guard-10-4",
+      "exists": true
+    }
+  ],
+  "faults": [
+    {
+      "mod": "guard-10-4"
+    }
+  ],
+  "limit_seconds": 240
+}

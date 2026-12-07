@@ -4,6 +4,7 @@
 #include "Game/Render/Transform.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/GameTexture.hpp"
+#include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include <nebula_cooked_texture.h>
 #include <nebula_geometry.hpp>
@@ -301,7 +302,7 @@ void ItemBuffer::keepSame(u64 key, MaterialEntry* pEntry) {
     // At most half full, so a probe ends at a free slot.
     if ((mSameCount + 1) * 2 > mSameMask + 1 || mSame == nullptr) {
         const u32 room = mSame != nullptr ? (mSameMask + 1) * 2 : 128;
-        Same* pSame = new Same[room]();
+        Same* pSame = new (NebulaArena::findFromRoot(this), 0) Same[room]();
         for (u32 i = 0; mSame != nullptr && i <= mSameMask; i++) {
             if (mSame[i].mStamp == mStamp) {
                 u32 at = sameSlot(mSame[i].mKey, room - 1);
@@ -328,14 +329,15 @@ void ItemBuffer::keepSame(u64 key, MaterialEntry* pEntry) {
 void ItemBuffer::add(u64 key, MaterialEntry* pEntry) {
     if (mEntryCount == mEntryRoom) {
         const u32 room = mEntryRoom != 0 ? mEntryRoom * 2 : 64;
-        Entry* pEntries = new Entry[room];
+        // The buffer's arena, not the current one: it grows at draws (P-343).
+        Entry* pEntries = new (NebulaArena::findFromRoot(this), 0) Entry[room];
         if (mEntryCount != 0) {
             memcpy(pEntries, mEntries, mEntryCount * sizeof(Entry));
         }
         delete[] mEntries;
         delete[] mScratch;
         mEntries = pEntries;
-        mScratch = new Entry[room];
+        mScratch = new (NebulaArena::findFromRoot(this), 0) Entry[room];
         mEntryRoom = room;
     }
     mEntries[mEntryCount].mKey = key;
@@ -496,7 +498,8 @@ void Model::initPose(ModelPose* pPose) {
 Material* Model::ownMaterial(u32 index) {
     Material* pShared = mModelData->getMaterialAt(index);
     if (mMaterials[index] == pShared) {
-        Material* pOwn = new Material(*pShared);
+        // In the model's arena, as the model: asked for while the arena that lasts the game is the current one (P-343).
+        Material* pOwn = new (NebulaArena::findFromRoot(this), 0) Material(*pShared);
         pOwn->startCopy();
         mMaterials[index] = pOwn;
         mMeshEntries[pShared->getMesh()->getIndex()].mMaterial = pOwn;
@@ -734,8 +737,10 @@ namespace {
         if (pPose->mJointRoom < jointCount) {
             delete[] pPose->mJoints;
             delete[] pPose->mFlags;
-            pPose->mJoints = new Mtx[jointCount];
-            pPose->mFlags = new u32[jointCount / 32u + 1u];
+            // The pose's arena (its model's), not the current one: poses grow at view calculations (P-343).
+            NebulaArena* const pArena = NebulaArena::findFromRoot(pPose);
+            pPose->mJoints = new (pArena, 0) Mtx[jointCount];
+            pPose->mFlags = new (pArena, 0) u32[jointCount / 32u + 1u];
             pPose->mJointRoom = jointCount;
         }
         pPose->mJointCount = jointCount;
@@ -794,19 +799,19 @@ void Model::viewCalc() {
 u32 Model::poseBlock(ModelPose* pPose) {
     if (ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_MIRROR && pPose->mRole != NEBULA_CAMERA_SHADOW) {
         // draw.view: a block under the view's camera, never kept (the scene's own is made when the scene draws); the
-        // joints copied into this frame's list once a frame and stamp, as the scene's.
-        if (pPose->mBlockFrame != Frame::number() || pPose->mBlockStamp != pPose->mStamp) {
+        // joints copied into the list being written once a list and stamp, as the scene's.
+        if (pPose->mBlockList != Frame::listId() || pPose->mBlockStamp != pPose->mStamp) {
             pPose->mListJoints = nullptr;
             pPose->mListFlags = nullptr;
         }
         return addPoseBlock(pPose, nullptr);
     }
-    if (pPose->mBlockFrame != Frame::number() || pPose->mBlockStamp != pPose->mStamp || pPose->mBlock == NEBULA_NONE32) {
+    if (pPose->mBlockList != Frame::listId() || pPose->mBlockStamp != pPose->mStamp || pPose->mBlock == NEBULA_NONE32) {
         pPose->mListJoints = nullptr;
         pPose->mListFlags = nullptr;
         pPose->mBlock = addPoseBlock(pPose, nullptr);
         pPose->mScaledBlock = NEBULA_NONE32;
-        pPose->mBlockFrame = Frame::number();
+        pPose->mBlockList = Frame::listId();
         pPose->mBlockStamp = pPose->mStamp;
     }
     return pPose->mBlock;
@@ -834,13 +839,15 @@ u32 Model::addPoseBlock(ModelPose* pPose, const f32* pNormalScale) {
     const u32 flagWords = jointNum / 32u + 1u;
     NebulaFrameBlock block;
     memset(&block, 0, sizeof(block));
-    if (pPose->mListJoints == nullptr) {
+    // The joints copied into the list being written, once a list (a copy in another list's memory is not this list's).
+    if (pPose->mListJoints == nullptr || pPose->mJointsList != Frame::listId()) {
         f32 (*pJoints)[4] = static_cast< f32 (*)[4] >(Frame::arena(jointNum * sizeof(Mtx), 16));
         memcpy(pJoints, pPose->mJoints, jointNum * sizeof(Mtx));
         u32* pFlags = Frame::alloc< u32 >(flagWords);
         memcpy(pFlags, pPose->mFlags, flagWords * sizeof(u32));
         pPose->mListJoints = pJoints;
         pPose->mListFlags = pFlags;
+        pPose->mJointsList = Frame::listId();
     }
     const Model* pWriter = pPose->mWriter;
     block.joints = pPose->mListJoints;

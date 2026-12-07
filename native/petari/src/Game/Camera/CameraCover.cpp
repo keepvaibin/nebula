@@ -29,10 +29,8 @@ void CameraCover::movement() {
 
 void CameraCover::draw() const {
     if (mCoverFramesLeft != 0) {
-        GameTexture texture(MR::getScreenResTIMG());
-
         ImageEffectLocalUtil::setupDrawTexture();
-        ImageEffectLocalUtil::drawTexture(&texture, 255, (ImageEffectLocalUtil::ETexDrawType)0);
+        ImageEffectLocalUtil::drawTexture(&MR::getScreenTexture(), 255, (ImageEffectLocalUtil::ETexDrawType)0);
     }
 }
 

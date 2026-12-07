@@ -1,6 +1,7 @@
 // The real Wii Remote's worker (wiimote_hid.h): finds a remote through the platform's link (wiimote_link.h), sets it
 // up as the game wants it and hands its reports to the host's input thread.
 #include "galaxy/wiimote_hid.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/launch_args.h"
 
 #include "galaxy/input/host_input.h"
@@ -228,20 +229,30 @@ private:
         }
     }
 
+    // This remote's registers for the protocol's setup steps (wm::probe_motion_plus, wm::activate_motion_plus).
+    class Bus final : public wm::RegisterBus {
+    public:
+        explicit Bus(Worker& worker) : worker_(worker) {}
+        bool write(std::uint32_t address, std::span<const std::uint8_t> data) override {
+            return worker_.write_register(address, data);
+        }
+        bool read(std::uint32_t address, std::span<std::uint8_t> out) override {
+            return worker_.read_memory(wm::kRegisters, address, static_cast<std::uint16_t>(out.size()), out.data());
+        }
+        void settle(std::uint32_t ms) override { worker_.drain(ms); }
+
+    private:
+        Worker& worker_;
+    };
+
     // The MotionPlus on, passing the Nunchuk's reports on when one is in its port; its calibration. A step that fails
     // leaves it off (the remote then points at the sensor bar).
     void activate_motion_plus() {
-        const std::uint8_t init = 0x55;
         const std::uint8_t mode = connection_.nunchuk ? wm::kMotionPlusNunchuk : wm::kMotionPlusAlone;
-        if (!write_register(wm::kMotionPlusInit, std::span(&init, 1)) ||
-            !write_register(wm::kMotionPlusMode, std::span(&mode, 1))) {
-            return;
-        }
-        drain(400);
+        Bus bus(*this);
+        const bool on = wm::activate_motion_plus(bus, connection_.nunchuk);
         status_pending_ = false;  // the MotionPlus arriving in the extension's place, not a new extension
-        std::array<std::uint8_t, 6> id{};
-        if (!read_memory(wm::kRegisters, wm::kExtensionId, static_cast<std::uint16_t>(id.size()), id.data()) ||
-            !wm::is_active_motion_plus(id)) {
+        if (!on) {
             return;
         }
         connection_.motion_plus = read_memory(wm::kRegisters, wm::kExtensionCalibration,
@@ -254,17 +265,17 @@ private:
     }
 
     // The extensions as the input mode wants them: a MotionPlus left on goes off, the Nunchuk is read, then the
-    // MotionPlus is looked for and, in the motion pointer mode, turned on.
+    // MotionPlus is looked for (init before its id: the RVL-CNT-01-TR's built-in one answers nothing before it) and, in
+    // the motion pointer mode, turned on. Found in any mode, it shows in the settings; the sensor bar stays the pointer
+    // outside the motion pointer mode.
     void setup_extensions() {
         connection_.motion_plus = false;
         connection_.has_motion_plus = false;
         connection_.motion_plus_calibration.fill(0);
         motion_plus_left_on();
         setup_extension(extension_);
-        std::array<std::uint8_t, 6> id{};
-        connection_.has_motion_plus =
-            read_memory(wm::kRegisters, wm::kMotionPlusInactiveId, static_cast<std::uint16_t>(id.size()), id.data()) &&
-            wm::is_inactive_motion_plus(id);
+        Bus bus(*this);
+        connection_.has_motion_plus = wm::probe_motion_plus(bus);
         if (connection_.has_motion_plus && motion_wanted_) activate_motion_plus();
     }
 
@@ -436,7 +447,7 @@ private:
 
 void name_this_thread() {
 #if defined(_WIN32)
-    SetThreadDescription(GetCurrentThread(), L"Nebula Wii Remote");
+    ::galaxy::win::set_thread_description(GetCurrentThread(), L"Nebula Wii Remote");
 #elif defined(__APPLE__)
     pthread_setname_np("Nebula Wii Remote");
 #elif defined(__linux__) || defined(__ANDROID__)

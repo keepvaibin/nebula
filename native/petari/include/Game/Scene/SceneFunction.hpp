@@ -255,4 +255,15 @@ public:
     static void drawXlu(MR::DrawBufferType);
     static void requestMovementOn(MR::MovementType);
     static void requestMovementOff(MR::MovementType);
+
+    // G3.6 part 2c-3: while one is held, drawOpa and drawXlu defer their groups' runs (Frame::deferChunk), recorded on
+    // the workers at the outermost one's end; any other category run records them first. Held over a scene phase's run
+    // of draw buffer groups, where nothing between the groups changes what their draws read.
+    class BufferBatch {
+    public:
+        BufferBatch();
+        ~BufferBatch();
+        BufferBatch(const BufferBatch&) = delete;
+        BufferBatch& operator=(const BufferBatch&) = delete;
+    };
 };

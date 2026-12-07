@@ -19,9 +19,8 @@ BOOL fake_process_information(HANDLE process, PROCESS_INFORMATION_CLASS kind,
 }  // namespace
 
 // Test the request/fallback contract without changing this process's OS policy.
-#define SetProcessInformation fake_process_information
+#define GALAXY_SET_PROCESS_INFORMATION fake_process_information
 #include "galaxy/windows_power.h"
-#undef SetProcessInformation
 
 int main() {
     bool passed = true;

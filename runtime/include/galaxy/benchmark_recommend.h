@@ -30,7 +30,11 @@ struct Choice {
     unsigned aa = 0u;
     unsigned smaa_quality = 2u;
     unsigned bloom = 100u;
+    // max_fps: 0 leaves the player's frame rate as it is; kHalfRateFps when nothing holds 60 a second and the GPU is what
+    // limits (2D): a picture drawn every other step, the steps between left undrawn (RenderCore::render_frame_on_thread).
+    unsigned max_fps = 0u;
 };
+inline constexpr unsigned kHalfRateFps = 30u;
 
 // The order in which quality is given up, one step at a time, until the predicted frame fits. Steps 1 and 7 move the
 // internal height; the others turn a pass off.
@@ -66,7 +70,15 @@ struct Measured {
     // The output's size.
     unsigned output_width = 0u;
     unsigned output_lines = 0u;
+    // Video memory (bytes): the most the device used through the stages at the player's settings, and its budget (0: not
+    // told; no choice is then held to it). A choice's usage is that peak with the current scene's size-dependent bytes
+    // traded for its own (render::scene_resident_bytes); it must stay within render::kFitMemoryShare of the budget.
+    double vram_peak = 0.0;
+    double vram_budget = 0.0;
 };
+
+// Depth's bytes a pixel and sample in the memory rule: D32F with stencil, as drivers pad it (the larger of the renderers').
+inline constexpr double kRecommendDepthBytes = 8.0;
 
 inline constexpr double kMinTail = 1.1;
 
@@ -74,11 +86,17 @@ struct Recommendation {
     bool valid = false;            // the probe gave a line and a stage was measured
     Choice choice;
     double predicted_ms = 0.0;     // the heaviest stage's frame, p95, with the choice
-    bool fits = false;             // predicted_ms <= render::fit_budget_ms()
+    double budget_ms = 0.0;        // a drawn picture's budget: render::fit_budget_ms(), twice it at kHalfRateFps
+    bool fits = false;             // predicted_ms <= budget_ms
     bool height_left_out = false;  // an upscaler sets the height: internal_height is not recommended
     bool cpu_bound = false;        // the game or render thread alone passes the budget: resolution cannot help
     const char* cpu_thread = "";   // "game" or "render" when cpu_bound
+    double predicted_vram = 0.0;   // bytes the device would use with the choice (0: the budget not told)
+    bool memory_fits = true;       // predicted_vram within the share of the budget (or the budget not told)
 };
+
+// The video memory the device would use with `choice` at `pixels` (the memory rule above; 0 when the budget is not told).
+[[nodiscard]] double predicted_vram(const Measured& m, const Choice& choice, double pixels) noexcept;
 
 // The probe stage's GPU ms for a choice at `pixels` (the base line plus the price of each pass it turns on).
 [[nodiscard]] double probe_ms(const Measured& m, const Choice& choice, double pixels) noexcept;

@@ -33,14 +33,16 @@
 # `build` holds the pace check pace/pc (G10.1, tools/gate/pace.py): every landing that builds the game plays the match cut to 30 s on
 # Direct3D 12 and Vulkan in real time after the PC's lanes, and a FAIL row refuses it. The tablet's pace/tablet is an extra check by name.
 #
-# The mod suites (tests/mods, 546 tests on three renderers) and LumaLink's own check (380 tests) are in no group while the
-# mods line below says off. The owner set all mod work aside until the native rewrite is done (11-20). `short` adds the
-# quick mod set and LumaLink's check to the full run, `full` every mod suite; `gate.py --mods short|full` overrides it for
-# one run, and `gate.py --main --mods full --only "mods/*,lumalink"` runs just those on demand. What stays whatever it says:
+# The mod suites (tests/mods, 546 tests on three renderers) and LumaLink's own check (380 tests) follow the mods line below.
+# The owner set mod work aside on 11-20 and turned the suites on again on 12-05 (docs/plan/05-OWNER-TABLE.md): `full` runs every
+# mod suite on three renderers, the two-mod tests and the tablet's quick set at the main level, every mod test on the tablet
+# and on the sanitizer build in the long run; `short` the quick mod set and LumaLink's check; `off` none. `gate.py --mods
+# short|full|off` overrides it for one run, and `gate.py --main --mods full --only "mods/*,lumalink"` runs just those on demand.
+# A landing names its own checks (--only) and runs no mod suite. What stays whatever it says:
 # the build makes both game modules (with and without the mod surface), and the test driver is itself a mod
 # (tools/test_driver/luma_test/luma_test.c): every tour and replay loads it, so the mod engine's loading, hooks and calls
 # by name are tested by them; a test driver that does not load is a FAIL.
-mods = off
+mods = full
 pattern	groups
 docs/**	repo
 *.md	repo

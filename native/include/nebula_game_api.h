@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 174u
+#define NEBULA_GAME_API_VERSION 177u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -163,7 +163,8 @@ typedef struct NebulaEffectLine {
    not. The operation runs where the test and the depth test pass; add and take stop at the ends. Volume: one draw of a
    closed shape, no face culled: back faces add and front faces take, both wrapping past the ends (the faces of its two
    saturating passes: add with front faces culled, take with back faces culled). Where the camera is outside every
-   shape and at most 255 overlap a pixel the count is theirs in any order of faces (FRAME-MODEL 2.12, P-143). */
+   shape and at most 15 overlap a pixel the count is theirs in any order of faces (FRAME-MODEL 2.12, P-143). The count is
+   four bits: the stencil's other four are the renderer's (the fade of its own far scenery, G10.15). */
 enum {
     NEBULA_STENCIL_OFF = 0,
     NEBULA_STENCIL_ALWAYS,
@@ -250,6 +251,8 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_PARTICLE_SHAPES = 49, /* the particle material's vertex stage building each shape from the picture's camera */
     NEBULA_SHADER_FIELD_MASK = 50, /* FallOutFieldDraw: where the field marked the nearest depth, as a mask (the frame's
                                       depth read by name) */
+    NEBULA_SHADER_FADE_PATTERN = 51, /* the renderer's own, never the game's: the fade's dither steps into the stencil's
+                                        high bits (G10.15, runtime/src/render/core/fade_stencil.h) */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
 
@@ -456,6 +459,15 @@ enum {
        shadow's drop, P-140) again and logs "[kept-steps] differ" where the two disagree, with counts of the kept and the
        made. Read once. */
     NEBULA_OPTION_CHECK_KEPT_STEPS,
+    /* The frame counter (runtime settings SHOW FPS, NebulaFrameCounter): 0 off, 1 the frame rate, 2 with the frame time.
+       0 while a benchmark runs and while a test's extension is attached, so no measured or kept picture has it. */
+    NEBULA_OPTION_SHOW_FPS,
+    /* The pictures the window showed a second over the last second (every present), as the renderer measured it, in
+       hundredths; 0 not known yet. */
+    NEBULA_OPTION_PRESENT_RATE,
+    /* The window's safe area (notches, rounded corners, system bars) at its top right: the top inset in thousandths of
+       the window's height in the low 16 bits, the right inset in thousandths of its width in the high 16; 0 none. */
+    NEBULA_OPTION_SAFE_TOP_RIGHT,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */
@@ -725,8 +737,7 @@ enum {
     NEBULA_BENCHMARK_SEND_NOT_MADE = 5,      /* no report could be made from the result */
 };
 /* NEBULA_SETTINGS_STATUS_HDR_CALIBRATION's `status_number`: the step in the low bits, the slider's place and its last
-   place (0 to last) above them, and NEBULA_HDR_SCENE_WAIT while the paper white's reference stage is not yet ready (the
-   screen stays black as at the test box's steps). */
+   place (0 to last) above them. */
 enum {
     NEBULA_HDR_STEP_PEAK = 1,        /* raise until the squares vanish into the box around them */
     NEBULA_HDR_STEP_BLACK = 2,       /* raise until just before the squares show on the black */
@@ -735,7 +746,6 @@ enum {
     NEBULA_HDR_PLACE_SHIFT = 4,
     NEBULA_HDR_LAST_SHIFT = 16,
     NEBULA_HDR_FIELD_MASK = 0xFFF,
-    NEBULA_HDR_SCENE_WAIT = 0x10000000,
 };
 /* The test box: a square of this share of the picture's shorter side, centred across the picture, its middle this share
    of the picture's height from its top. The window goes below it. */
@@ -823,8 +833,8 @@ typedef struct NebulaSettingsView {
     float graph_step_fps;
     uint32_t graph_stage_count;
     const uint32_t* graph_stage_starts;
-    /* 1: the scene plays under the menu (the HDR calibration's reference stage, visited from the title: the game resets,
-       travels and settles there, given no controls), so the menu does not hold it; it holds it again at 0. */
+    /* 1: the scene plays under the menu (a mod's live pause), given no controls, so the menu does not hold it; it holds
+       it again at 0. */
     uint32_t scene_live;
 } NebulaSettingsView;
 
@@ -899,6 +909,8 @@ typedef struct NebulaLoadCost {
                                 --diagnostics scene-loads */
     uint32_t registers;      /* those calls */
     uint32_t reserved;
+    uint64_t convert_ns;     /* of register_ns: images turned on the CPU into a format the GPU samples (BC1 blocks
+                                where the GPU has no BC1); counted only under --diagnostics scene-loads */
 } NebulaLoadCost;
 
 typedef struct NebulaHostServices {
@@ -1070,8 +1082,9 @@ typedef struct NebulaHostServices {
     void (*galaxy_select_name)(void* user, uint32_t index, uint32_t star, const uint16_t* name);
     /* `hd`: a texture record, the image handed over at `image` as the game painted it larger; the renderer draws it in
        that image's place while the image's texels are what they are now (a texture pack's name for them wins). NULL:
-       what was handed over for `texture` goes. The renderer takes a copy before this returns (and stages it again after
-       a device restart): the game may write `hd` again at once. */
+       what was handed over for `texture` goes. The renderer reads it before this returns and keeps no copy: the game may
+       write `hd` again at once, and after a device restart the image is drawn as it is until it is handed over again
+       (texture_hd_lost). */
     void (*texture_hd)(void* user, uint32_t texture, const void* hd);
     /* The Miis in the player's Mii library (any number; nebula_game_mii_changed says when it changed). */
     uint32_t (*mii_count)(void* user);
@@ -1156,9 +1169,19 @@ typedef struct NebulaHostServices {
        of `grain`, on the host's worker threads and on the calling thread, each item once; returns once every item is
        done, with their writes visible to the caller. Items must be independent: work writes only its own items'
        results, never allocates, never calls the host and never runs game code with effects (the game applies the
-       results in its own order after). A host may run it all on the caller. Game thread. */
+       results in its own order after). One pass is apart (G3.6 part 2c-3): the frame list's category runs, each
+       recorded by its own writer, whose draws allocate (the game's memory, then under its lock) and call the host's
+       heap and registries (texture, material, pipeline), which take their own locks. A host may run it all on the
+       caller. Game thread. */
     void (*parallel_for)(void* user, uint32_t count, uint32_t grain,
                          void (*work)(void* context, uint32_t first, uint32_t last), void* context);
+    /* A file the game will load soon: the host reads its bytes into the system's file cache on its own thread and
+       returns at once, so the later asset_map, asset_map_private or asset_read of it does not wait for the drive. It
+       changes nothing the game reads; a file that is not there is passed over. Any thread. */
+    void (*asset_read_ahead)(void* user, int32_t file);
+    /* How many device restarts have dropped what texture_hd handed over: when it changes, the game hands its larger
+       paintings again. Game thread. */
+    uint32_t (*texture_hd_lost)(void* user);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */
@@ -1193,8 +1216,7 @@ enum {
                                              top corners (the save select's Quit and Settings), for each: its bottom edge, 0..4095
                                              down the screen. The on-screen controls keep their HOME under them */
     NEBULA_CONTEXT_SCENE_PLAY,            /* each frame: 1 while the scene shows play (its opening tour and Mario's arrival
-                                             over, no movie), whatever is over it: the HDR calibration's reference stage is
-                                             ready */
+                                             over, no movie), whatever is over it */
     NEBULA_CONTEXT_SCENE_LOADING,         /* each frame: 1 while the scene controller loads a scene (from the old scene's end
                                              to the new one's start, the title to galaxy load among them), 0 while a scene
                                              plays: the host's display lead moves only then (render/present_clock.h) */

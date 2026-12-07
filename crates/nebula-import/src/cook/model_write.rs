@@ -86,8 +86,7 @@ pub fn pipeline_state(m: &MaterialIr) -> u32 {
     let blend = op | if op == 1 { src << 2 | dst << 6 } else { 0 };
     let test = m.depth_test != 0;
     let depth = if test { 1 << 10 | u32::from(m.depth_func) << 11 } else { 0 } | if m.depth_write != 0 { 1 << 14 } else { 0 };
-    let cull = if m.cull == 3 { 0 } else { u32::from(m.cull) };
-    blend | depth | cull << 15 | 1 << 17 | 1 << 19
+    blend | depth | u32::from(m.cull) << 15 | 1 << 17 | 1 << 19
 }
 
 pub fn name_hash(text: &str) -> u32 {
@@ -224,6 +223,8 @@ pub struct MeshStreams {
     /// The plain mesh's vertices; those past it are refinement's.
     pub base_vertices: u32,
     pub refined_indices: Vec<u32>,
+    /// The largest bow of a plain edge the refined triangles round (curves::refine), model units; 0 with none.
+    pub refined_bow: f32,
 }
 
 impl MeshStreams {
@@ -353,15 +354,16 @@ pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result
         // Refinement mixes a group's corners; its vertices follow the whole plain mesh.
         if curved.is_some() {
             let corners: Vec<Vertex> = group.corners.iter().map(|c| corner_vertex(a, attr, &group.coordinates, c, curve_data)).collect();
-            let (added, indices) = curves::refine(&corners, &group.indices);
+            let (added, indices, bow) = curves::refine(&corners, &group.indices);
             let table_now: Vec<u32> = (0..table.len()).map(|k| u32::from(table[k])).collect();
-            plans.push(GroupRefine { corners: corners.len() as u32, mesh_of, added, indices, table: table_now });
+            plans.push(GroupRefine { corners: corners.len() as u32, mesh_of, added, indices, table: table_now, bow });
         }
     }
     let first = out.matrices.first().copied().unwrap_or(0);
     out.single_matrix = if out.matrices.iter().all(|&m| m == first) { first } else { NONE };
     out.base_vertices = out.positions.len() as u32;
     if plans.iter().any(|p| !p.added.is_empty()) {
+        out.refined_bow = plans.iter().filter(|p| !p.added.is_empty()).fold(0.0f32, |m, p| m.max(p.bow));
         for plan in plans {
             let at = out.positions.len() as u32;
             for v in &plan.added {
@@ -385,6 +387,7 @@ struct GroupRefine {
     added: Vec<Vertex>,
     indices: Vec<u32>,
     table: Vec<u32>,
+    bow: f32,
 }
 
 /// A group's corner as refinement reads it: its matrix by the group's own number, its curve data where the group has any.
@@ -653,7 +656,7 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
         b.u32(streams.positions.len() as u32);
         b.u32(streams.refined_indices.len() as u32);
         b.u32(0);
-        b.u32(0);
+        b.f32(if streams.refined_indices.is_empty() { 0.0 } else { streams.refined_bow });
         b.u32(streams.coordinates.len() as u32);
         b.u32(0);
         meshes.push(streams);

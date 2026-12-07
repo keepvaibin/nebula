@@ -61,6 +61,19 @@ namespace Frame {
     // What the first frame starts from.
     void initDefaults();
     u32 number();
+    // The list being written, by a number no other list has had, never 0 (G3.6). A list is not its frame: two lists are
+    // written in one frame (each writer's own), and a list's store is written again for a later frame. A cache of what the
+    // list holds (an index into it, memory of its own) is good only for the list it was filled for: it keeps this number
+    // and takes it for a hit, never the frame's number.
+    u32 listId();
+
+    // A writer of lists besides the game thread's (G3.6 part 2c: a category's draws recorded into a list of its own):
+    // its own list, pass state and drawers' states. Made once on the game thread and kept for the session, which holds
+    // every writer made.
+    struct Writer;
+    Writer* newWriter();
+    // The writer the calls from here on go to, null for the game thread's own; the one it replaced.
+    Writer* useWriter(Writer* pWriter);
     // The switch's setting the list being written is written with (RenderPath.hpp): main's defaults, set at begin(), or
     // a test's (setPaths, after begin).
     const RenderPath::Setting& paths();
@@ -195,7 +208,7 @@ namespace Frame {
     void setPassStencil(u8 test, u8 op);
 
     // Room for `count` layout inputs that lasts until the next call with the same `which` (cLayoutRoomBuild: the pipeline
-    // being made). Any count.
+    // being made) by the same list writer. Any count.
     enum { cLayoutRoomBuild = 0, cLayoutRooms = 1 };
     NebulaLayoutInput* layoutRoom(u32 which, u32 count);
 
@@ -241,8 +254,25 @@ namespace Frame {
     // A pipeline (pipeline_register) and a texture table (texture_table) by the host's id: the list states what each
     // draw pass reads and writes from their state words and the targets a table names (nebula_frame_list.h keys).
     u32 registerPipeline(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs);
+    // The session's tables (the site pipelines, the pipeline states, the texture tables, the site patterns' index lists)
+    // grow while lists are written, and any list writer may add to them (G3.6, FRAME-MODEL 2.17): each find or add holds
+    // this lock, over the table and the host's registration only, never over game code. Not taken twice by one thread.
+    void lockTables();
+    void unlockTables();
+    struct TablesHeld {
+        TablesHeld() {
+            lockTables();
+        }
+        ~TablesHeld() {
+            unlockTables();
+        }
+        TablesHeld(const TablesHeld&) = delete;
+        TablesHeld& operator=(const TablesHeld&) = delete;
+    };
     u32 textureTable(const NebulaFrameTexture* pList, u32 count);
-    void copyFrame(const void* pKey);
+    // `listOnly`: the picture is read by this list and the next one's passes before its own copy, never later
+    // (NEBULA_COPY_LIST_ONLY): the renderer makes it only where a pass of the list reads it.
+    void copyFrame(const void* pKey, bool listOnly = false);
     // The frame's depth so far as `pKey`'s picture, at full precision in the host's encoding (reversed: 1 nearest).
     void copyDepth(const void* pKey);
     void takeFrame(const void* pKey);
@@ -264,6 +294,17 @@ namespace Frame {
     void phase(u8 phase);
     // The draws from here on are of this category (NEBULA_CATEGORY_*; 0 none): what the game draws them as.
     void category(u8 category);
+    // G3.6 part 2c-3: a category run recorded later, on a worker. deferChunk takes the run's place in the list and its
+    // start (the main writer's values now) and returns true when the run is deferred: the switch's group `chunks` new,
+    // the main writer's, no sort run, move or target open. The caller then draws nothing now; runChunks records each
+    // deferred run, in its own writer, by `draw(context, job)` (job: its number among the runs deferred since the last
+    // runChunks, from 0), the runs of one group (pGroupOf[job], from 0 to groupCount) on one thread in their order, the
+    // groups on the workers. A run's draws read only what the game's draws read and write only their own objects and
+    // their writer's list: two groups never draw one object. Both on the game thread; runChunks before anything else
+    // the main writer records.
+    bool deferChunk(u8 category);
+    u32 deferredChunks();
+    void runChunks(u32 groupCount, const u32* pGroupOf, void (*draw)(void* context, u32 job), void* context);
     // A bloom pass: `pValues` (threshold, level 1's and level 2's tap weights, intensity; none for the hold) in its
     // row, the channel and the ring's radius per unit.
     void bloom(u32 kind, const f32* pValues, u32 channel, f32 ring);

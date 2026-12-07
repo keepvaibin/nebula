@@ -3,6 +3,7 @@
 // settings menu asks of its platform (host_window.h).
 
 #include "galaxy/achievements.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/luma_input_service.h"
 #include "galaxy/stats.h"
 #include "galaxy/vendor_download.h"
@@ -189,7 +190,7 @@ static UINT monitor_dpi(const MonitorInfo& monitor) noexcept {
     static const auto get_dpi = reinterpret_cast<GetDpiForMonitorFn>(
         GetProcAddress(LoadLibraryW(L"shcore.dll"), "GetDpiForMonitor"));
     if (get_dpi == nullptr || FAILED(get_dpi(handle, 0, &dpi_x, &dpi_y))) {
-        dpi_x = GetDpiForSystem();
+        dpi_x = ::galaxy::win::dpi_for_system();
     }
     return std::max<UINT>(96u, dpi_x);
 }
@@ -458,7 +459,7 @@ void update_pointer_button(HWND hwnd, LPARAM lp, bool left, bool down) {
 // The input message being handled came from SendInput, not a device.
 bool input_message_injected() noexcept {
     INPUT_MESSAGE_SOURCE source{};
-    return GetCurrentInputMessageSource(&source) && source.originId == IMO_INJECTED;
+    return ::galaxy::win::current_input_message_source(&source) && source.originId == IMO_INJECTED;
 }
 
 // restart_game's request (restart_wanted): 0 none, else a Restart's value.
@@ -474,7 +475,7 @@ namespace host_window {
 RECT windowed_rect_on_monitor(const MonitorInfo& monitor, unsigned width,
                               unsigned height) {
     RECT frame{0, 0, 0, 0};
-    (void)AdjustWindowRectExForDpi(&frame, kWindowStyle, FALSE, WS_EX_APPWINDOW, monitor_dpi(monitor));
+    (void)::galaxy::win::adjust_window_rect_for_dpi(&frame, kWindowStyle, FALSE, WS_EX_APPWINDOW, monitor_dpi(monitor));
     const long frame_w = frame.right - frame.left;
     const long frame_h = frame.bottom - frame.top;
     const long work_w = monitor.work_area.right - monitor.work_area.left;
@@ -586,7 +587,7 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
     const MonitorInfo* start_monitor =
         find_monitor(start_monitors, widen_utf8(start_config.monitor.data()));
     // The window is made on that monitor: its frame is the one of that monitor's scale.
-    const UINT frame_dpi = start_monitor != nullptr ? monitor_dpi(*start_monitor) : GetDpiForSystem();
+    const UINT frame_dpi = start_monitor != nullptr ? monitor_dpi(*start_monitor) : ::galaxy::win::dpi_for_system();
     int actual_window_width = window_width;
     int actual_window_height = window_height;
     int window_x = CW_USEDEFAULT;
@@ -611,7 +612,7 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
             *start_monitor, static_cast<unsigned>(window_width),
             static_cast<unsigned>(window_height));
         RECT frame{0, 0, 0, 0};
-        (void)AdjustWindowRectExForDpi(&frame, kWindowStyle, FALSE, WS_EX_APPWINDOW, frame_dpi);
+        (void)::galaxy::win::adjust_window_rect_for_dpi(&frame, kWindowStyle, FALSE, WS_EX_APPWINDOW, frame_dpi);
         window_x = outer.left;
         window_y = outer.top;
         actual_window_width = static_cast<int>(
@@ -645,7 +646,7 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
 
         RECT frame{0, 0, 0, 0};
         if (!fullscreen_window) {
-            if (!AdjustWindowRectExForDpi(&frame, window_style, FALSE, WS_EX_APPWINDOW, frame_dpi)) {
+            if (!::galaxy::win::adjust_window_rect_for_dpi(&frame, window_style, FALSE, WS_EX_APPWINDOW, frame_dpi)) {
                 std::cerr << "[Renderer] AdjustWindowRect failed\n";
                 return {};
             }
@@ -893,8 +894,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         RECT rect{0, 0, static_cast<LONG>(wp), static_cast<LONG>(lp)};
         // The frame at the window's own density, as every other frame here (P-112): on a monitor scaled unlike the
         // primary the system's would leave the client a few pixels off.
-        (void)AdjustWindowRectExForDpi(&rect, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
-                                       static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), GetDpiForWindow(hwnd));
+        (void)::galaxy::win::adjust_window_rect_for_dpi(&rect, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
+                                       static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), ::galaxy::win::dpi_for_window(hwnd));
         (void)SetWindowPos(hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
@@ -1054,7 +1055,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ? MapVirtualKeyA((static_cast<UINT>(lp) >> 16u) & 0xffu, MAPVK_VSC_TO_VK_EX) : 0u;
             handled_key = galaxy::input::normalize_native_window_key(raw, shift, (static_cast<UINT>(lp) & (1u << 24u)) != 0u);
         }
-        if (native_settings_handle_window_key(wp, was_down, handled_key)) {
+        if (native_settings_handle_window_key(wp, was_down, handled_key, (GetKeyState(VK_SHIFT) & 0x8000) != 0)) {
             return 0;
         }
         if (!galaxy::host::native_keyboard_capture_active()) {
@@ -1664,7 +1665,7 @@ std::vector<SettingsMonitor> settings_monitors() {
     std::vector<SettingsMonitor> out;
     for (const MonitorInfo& monitor : cached_monitors()) {
         RECT frame{0, 0, 0, 0};
-        (void)AdjustWindowRectExForDpi(&frame, kWindowStyle, FALSE, WS_EX_APPWINDOW, monitor_dpi(monitor));
+        (void)::galaxy::win::adjust_window_rect_for_dpi(&frame, kWindowStyle, FALSE, WS_EX_APPWINDOW, monitor_dpi(monitor));
         SettingsMonitor entry;
         entry.id = narrow_utf8(monitor.device);
         entry.name = monitor.name;
@@ -1996,7 +1997,7 @@ unsigned window_width_dp() noexcept {
     if (window == nullptr || !GetClientRect(window, &area)) {
         return 0u;
     }
-    const UINT dpi = GetDpiForWindow(window);
+    const UINT dpi = ::galaxy::win::dpi_for_window(window);
     const int width = area.right - area.left;
     return static_cast<unsigned>(dpi != 0u ? MulDiv(width, 96, static_cast<int>(dpi)) : width);
 }

@@ -58,11 +58,14 @@ void write_plan_shape(const NebulaFrameList& list, const Lookup& lookup, const s
     };
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& pass = list.passes[p];
+        // Only a draw pass's first_item and item_count name items: a bloom or post pass's name an instance row, a native
+        // pass's a native call (nebula_frame_list.h), past the items as often as not, so its shape has none.
+        const std::uint32_t items = pass.kind == NEBULA_PASS_DRAW ? pass.item_count : 0u;
         std::snprintf(word, sizeof(word), "p %u %u %u %u %u %u %u %u\n", pass.kind, pass.layer, pass.load,
-                      pass.clear_channels, pass.target, pass.over_frame_texture, pass.over_frame_depth, pass.item_count);
+                      pass.clear_channels, pass.target, pass.over_frame_texture, pass.over_frame_depth, items);
         out += word;
         std::uint32_t run = 0u, run_state = 0u;
-        for (std::uint32_t i = pass.first_item; i < pass.first_item + pass.item_count; ++i) {
+        for (std::uint32_t i = pass.first_item; i < pass.first_item + items; ++i) {
             const std::uint32_t state = lookup.state(list.items[i].pipeline);
             reads.clear();
             lookup.textures(list.items[i].textures, [&](std::uint32_t texture) {

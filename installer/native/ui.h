@@ -88,6 +88,7 @@ public:
 
     Handler onShown;
     std::function<bool()> onClosing;                 // false keeps the window open
+    std::function<bool()> onEndSession;              // WM_QUERYENDSESSION: false asks Windows to wait
     Handler onClosed;
 
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);

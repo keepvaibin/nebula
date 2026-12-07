@@ -6,7 +6,7 @@
 
 class Table;
 class ParticleResources;
-struct ResTIMG;
+class GameTexture;
 
 class ParticleResourceHolder {
 public:
@@ -23,7 +23,7 @@ public:
     // The particle a name names, or SingleEmitter::cNoResource.
     u32 getUserIndex(const char* pName) const;
     void countAutoEffectNum();
-    void swapTexture(const ResTIMG* pImage, const char* pName);
+    void swapTexture(const GameTexture& rTexture, const char* pName);
     bool isExistInResource(const char* pName, u32* pIndex) const;
     Table* getAutoEffectListBinary() const;
     int getAutoEffectNum(const char* pGroupName) const;

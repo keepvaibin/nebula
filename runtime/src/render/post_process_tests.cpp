@@ -168,6 +168,16 @@ void hdr_output() {
            "HDR last write constants");
     set_post_output(constants, PostOutput{}, 1920u, 1080u);
     expect(constants.origin[2] == 1 && constants.origin[3] == 0, "SDR last write constants are the window's, as before HDR");
+    // A 10-bit SDR window: the SDR write at 1023 levels; its capture the 8-bit write (the gates' pictures stay 8-bit).
+    PostOutput ten_bit{};
+    ten_bit.ten_bit = true;
+    set_post_output(constants, ten_bit, 1920u, 1080u);
+    expect(constants.origin[2] == 3 && constants.origin[3] == 0, "a 10-bit SDR window's last write");
+    expect(capture_output(ten_bit) == PostOutput{}, "a 10-bit window's capture: the 8-bit SDR write");
+    PostOutput both = levels;
+    both.ten_bit = true;
+    set_post_output(constants, both, 1920u, 1080u);
+    expect(constants.origin[2] == 2, "HDR10 over 10-bit SDR");
     // A capture of the calibration: the SDR write with the test box's word; of any other HDR picture, the plain SDR write.
     const PostOutput capture = capture_output(levels);
     expect(!capture.hdr && capture.pattern == HdrPattern::Black && capture.black == 100u && capture.peak_nits == 1000u,
@@ -236,6 +246,68 @@ void hdr_output() {
     expect(hdr_pattern_code(peak_test, box_left + 2, box_top + 2, 1920, 1080) == 0.0f &&
                close_to(hdr_pattern_code(peak_test, middle_x, middle_y, 1920, 1080), pq_encode(2.0f), 1e-6f),
            "the black test: a star at the black level on true black");
+    // The paper white step's still: over the test box's rows, 16:9 at most the picture's width, the window's half the
+    // game's; its white card at the SDR white, its lights past it, the encode the game's (the live levels apply).
+    for (const std::array<int, 2>& shape : shapes) {
+        const HdrBox b = hdr_still_box(shape[0], shape[1]);
+        const int wide = hdr_still_width(shape[0], shape[1]);
+        expect(b.left >= 0 && b.left + wide <= shape[0] && b.top == hdr_box(shape[0], shape[1]).top &&
+                   b.side == hdr_box(shape[0], shape[1]).side && wide >= b.side,
+               "the still over the test box's rows at every shape");
+        float rgb[3]{};
+        expect(!hdr_still_picture(b.left + wide / 2, b.top + b.side, shape[0], shape[1], rgb) &&
+                   !hdr_still_picture(b.left + wide / 2, shape[1] - 1, shape[0], shape[1], rgb),
+               "the window's half is the game's");
+    }
+    {
+        const HdrBox b = hdr_still_box(1920, 1080);
+        const int wide = hdr_still_width(1920, 1080);
+        expect(wide == static_cast<int>(16.0f / 9.0f * static_cast<float>(b.side) + 0.5f) && b.left == (1920 - wide) / 2,
+               "16:9 at 1920x1080, centred");
+        const auto at = [&](float u, float v, float rgb[3]) {
+            return hdr_still_picture(b.left + static_cast<int>(u * static_cast<float>(wide)),
+                                     b.top + static_cast<int>(v * static_cast<float>(b.side)), 1920, 1080, rgb);
+        };
+        float rgb[3]{};
+        expect(at(0.18f, 0.40f, rgb) && rgb[0] == 1.0f && rgb[1] == 1.0f && rgb[2] == 1.0f, "the white card at the SDR white");
+        expect(at(0.40f, 0.50f, rgb) && close_to(std::pow(rgb[0], 2.2f), 0.18f, 1e-4f), "the 18% grey card");
+        expect(at(0.66f, 0.24f, rgb) && close_to(std::pow(rgb[0], 2.2f), kHdrStillStarLight, 1e-3f), "the star at six times white");
+        expect(at(0.84f, 0.24f, rgb) && close_to(std::pow(rgb[0], 2.2f), kHdrStillDiscLight, 1e-3f), "the disc at twice white");
+        expect(at(0.08f, 0.86f, rgb) && rgb[0] == 0.0f && at(0.92f, 0.86f, rgb) && rgb[0] == 1.0f, "the ramp, black to white");
+        float sky_top[3]{};
+        float sky_low[3]{};
+        float grass[3]{};
+        expect(at(0.40f, 0.02f, sky_top) && at(0.40f, 0.30f, sky_low) && at(0.97f, 0.75f, grass) && sky_top[2] > sky_top[0] &&
+                   sky_low[0] > sky_top[0] && grass[1] > grass[0] && grass[1] > grass[2],
+               "the sky paling to the horizon, grass below");
+        // Through the encode at the live levels: the card at the paper white, the star rolled into the display's peak.
+        float card[3]{};
+        float star[3]{};
+        at(0.18f, 0.40f, rgb);
+        hdr10_encode(rgb, 240u, 600u, card);
+        at(0.66f, 0.24f, rgb);
+        hdr10_encode(rgb, 240u, 600u, star);
+        expect(close_to(pq_decode(card[1]), 240.0f, 3.0f), "the card at the paper white");
+        expect(pq_decode(star[1]) > pq_decode(card[1]) && pq_decode(star[1]) <= 600.5f, "the star past it, within the peak");
+    }
+    PostOutput still_shown = levels;
+    still_shown.pattern = HdrPattern::None;
+    still_shown.still = true;
+    set_post_output(constants, still_shown, 1920u, 1080u);
+    expect(constants.turn[3] == 1 && constants.origin[2] == 2, "the HDR write draws the still");
+    const PostOutput still_capture = capture_output(still_shown);
+    expect(!still_capture.hdr && still_capture.still, "a capture keeps the still");
+    set_post_output(constants, levels, 1920u, 1080u);
+    expect(constants.turn[3] == 0, "no still otherwise");
+    {
+        galaxy::render::HdrCalibration still_up;
+        still_up.active = true;
+        still_up.still = true;
+        galaxy::render::set_hdr_calibration(still_up);
+        expect(post_output_for(cfg, display).still, "the calibration's still reaches the write");
+        galaxy::render::set_hdr_calibration(galaxy::render::HdrCalibration{});
+        expect(!post_output_for(cfg, display).still, "and leaves with it");
+    }
     // HDR is wanted only with the setting and a display that offers it.
     cfg.hdr = false;
     expect(!hdr_output_wanted(cfg, display), "HDR off in the settings");
@@ -605,10 +677,9 @@ void scene_aa_on_warp() {
     expect(device->GetDeviceRemovedReason() == S_OK, "device alive after the scene passes");
 }
 
-// DescriptorRing::write_view (P-026): a view is made once and copied after; another description or a null view is
-// another view; bytes a description's dimension does not read never make a new one; the cache keeps a reference to
-// what it views and lets it go once no frame has written the view in frames_in_flight + 1 frames.
-void view_cache_on_warp() {
+// DescriptorRing::write_view (P-026): each view is made in its table's slot, the same one written again and again,
+// null views and UAVs too, over more frames than are in flight, and no view holds the resource it names.
+void write_view_on_warp() {
     using Microsoft::WRL::ComPtr;
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> adapter;
@@ -661,62 +732,21 @@ void view_cache_on_warp() {
     uav.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
 
-    ring.begin_frame(0u);
-    galaxy::render::DescriptorRing::Table t = ring.allocate(8u);
-    ring.write_view(slot(t, 0), texture.Get(), srv);
-    ring.write_view(slot(t, 1), texture.Get(), srv);
-    expect(ring.views_made() == 1u, "the same view twice is made once");
-    expect(references() == alone + 1u, "the cache holds a reference to what it views");
-    D3D12_SHADER_RESOURCE_VIEW_DESC srgb = srv;
-    srgb.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    ring.write_view(slot(t, 2), texture.Get(), srgb);
-    expect(ring.views_made() == 2u, "another format is another view");
-    ring.write_view(slot(t, 3), nullptr, srv);
-    ring.write_view(slot(t, 4), nullptr, srv);
-    expect(ring.views_made() == 3u, "a null view is made once");
-    ring.write_view(slot(t, 5), texture.Get(), uav);
-    expect(ring.views_made() == 4u, "a UAV of the same resource is its own view");
-    // Bytes of the union the dimension does not read: the same view.
-    D3D12_SHADER_RESOURCE_VIEW_DESC noisy;
-    std::memset(&noisy, 0xAB, sizeof(noisy));
-    noisy.Format = srv.Format;
-    noisy.ViewDimension = srv.ViewDimension;
-    noisy.Shader4ComponentMapping = srv.Shader4ComponentMapping;
-    noisy.Texture2D = srv.Texture2D;
-    ring.write_view(slot(t, 6), texture.Get(), noisy);
-    expect(ring.views_made() == 4u, "unread bytes of a description make no new view");
-    expect(ring.views_kept() == 4u, "four views kept");
-
-    // A frame that writes only the first view keeps the others for frames_in_flight + 1 frames, then drops them.
-    for (unsigned frame = 1u; frame <= kFrames + 2u; ++frame) {
+    for (unsigned frame = 0u; frame < kFrames * 40u; ++frame) {
         ring.begin_frame(frame % kFrames);
-        t = ring.allocate(1u);
+        galaxy::render::DescriptorRing::Table t = ring.allocate(6u);
         ring.write_view(slot(t, 0), texture.Get(), srv);
+        ring.write_view(slot(t, 1), texture.Get(), srv);
+        D3D12_SHADER_RESOURCE_VIEW_DESC srgb = srv;
+        srgb.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        ring.write_view(slot(t, 2), texture.Get(), srgb);
+        ring.write_view(slot(t, 3), nullptr, srv);
+        ring.write_view(slot(t, 4), texture.Get(), uav);
+        ring.write_view(slot(t, 5), nullptr, uav);
+        ring.flush();
     }
-    expect(ring.views_made() == 4u, "a view written every frame is not made again");
-    expect(ring.views_kept() == 1u, "views no frame wrote are dropped");
-    expect(references() == alone + 1u, "the kept view still holds its resource");
-    for (unsigned frame = 0u; frame <= kFrames + 1u; ++frame) {
-        ring.begin_frame(frame % kFrames);
-    }
-    expect(ring.views_kept() == 0u && references() == alone, "a dropped view lets its resource go");
-
-    // More views than the cache's first heap: it grows, and the views made before stay usable.
-    std::vector<ComPtr<ID3D12Resource>> many(80u);
-    ring.begin_frame(0u);
-    for (ComPtr<ID3D12Resource>& r : many) {
-        if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON,
-                                                   nullptr, IID_PPV_ARGS(&r)))) {
-            expect(false, "WARP texture for the growth case");
-            return;
-        }
-        t = ring.allocate(1u);
-        ring.write_view(slot(t, 0), r.Get(), srv);
-    }
-    t = ring.allocate(1u);
-    ring.write_view(slot(t, 0), many[0].Get(), srv);
-    expect(ring.views_made() == 84u && ring.views_kept() == 80u, "the cache grows past its first heap");
-    expect(device->GetDeviceRemovedReason() == S_OK, "device alive after the view cache");
+    expect(references() == alone, "no view holds the resource it names");
+    expect(device->GetDeviceRemovedReason() == S_OK, "device alive after the views");
 }
 
 // P-052: the passes' pipelines go through the driver cache: a second post-processor loads every pipeline the first
@@ -821,7 +851,7 @@ int main() {
     fallbacks();
     self_test_on_warp();
     scene_aa_on_warp();
-    view_cache_on_warp();
+    write_view_on_warp();
     prepared_pipelines_on_warp();
     if (failures != 0) {
         std::cerr << failures << " post-process checks failed\n";

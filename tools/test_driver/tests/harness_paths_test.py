@@ -8,13 +8,13 @@ python -X utf8 -I tools/test_driver/tests/harness_paths_test.py [--work <folder>
    that name the key; a bare test with paths is refused.
 2. The host half (tools/test_driver/extension/harness.cpp, built as harness_wait_test.py builds it):
    - no paths line: the game is never told a path; `paths old` is mode 1 with no group at every frame; `paths new`
-     is mode 2 with every group of the switch (step 4's seven since R4.0); `paths new site-strips` mode 2 with that
-     group's bit alone;
+     is mode 2 with every group of the switch (F7's one, "chunks", since R4.9 took step 4's seven); `paths new chunks`
+     mode 2 with that group's bit alone;
    - with pictures asked, `paths new` is the same at every frame, picture frames too, and each picture is
      kept once under its own name: the gate's comparison (FRAME-MODEL 2.7.4) is a second run of the plan, never a second
      picture of one frame;
-   - a group the switch does not have (`paths new shiny`, `paths new blended`), `paths old plain-unlit`, `paths both` and
-     `paths sideways` are refused (the run does not start).
+   - a group the switch does not have (`paths new shiny`, `paths new blended`, step 4's `paths new site-strips`),
+     `paths old plain-unlit`, `paths both` and `paths sideways` are refused (the run does not start).
 Exit 0 only when every check holds.
 """
 import json
@@ -32,8 +32,8 @@ import luma_test  # noqa: E402
 BASE = {"harness": 1, "name": "t", "about": "a", "steps": [{"at": 10, "end": True}], "expect": [{"no_log": "never"}]}
 
 # The switch's groups in Game/Render/RenderPath.hpp's order: their bits. Step 3's ten names are no group since its last
-# landing (R3.13); step 4's seven are the switch's since R4.0.
-GROUPS = ["site-quads", "site-strips", "site-shadows", "site-particles", "site-wide", "site-chosen", "site-2d"]
+# landing (R3.13), step 4's seven none since R4.9; F7's "chunks" is the one group.
+GROUPS = ["chunks"]
 EVERY = (1 << len(GROUPS)) - 1
 
 
@@ -99,9 +99,9 @@ def main():
     check(code == 0 and modes(lines) and all(m == (2, EVERY) for m in modes(lines)), "paths new: every group: %s" % lines)
     code, lines, _ = run(exe, work, "new-one", ["paths new blended", "step 4 end"])
     check(code != 0 and not modes(lines), "paths new blended: no such group any more, refused: %s" % lines)
-    code, lines, _ = run(exe, work, "new-strips", ["paths new site-strips", "step 4 end"])
-    check(code == 0 and modes(lines) and all(m == (2, bit("site-strips")) for m in modes(lines)),
-          "paths new site-strips: mode 2 with its bit alone: %s" % lines)
+    code, lines, _ = run(exe, work, "new-chunks", ["paths new chunks", "step 4 end"])
+    check(code == 0 and modes(lines) and all(m == (2, bit("chunks")) for m in modes(lines)),
+          "paths new chunks: mode 2 with its bit alone: %s" % lines)
 
     code, lines, out = run(exe, work, "pictures", ["paths new", "step 3 picture a", "step 3 picture b",
                                                      "step 6 picture c", "step 8 end"])
@@ -114,7 +114,8 @@ def main():
           "each picture kept once under its own name, no second picture of a frame: %s" % kept)
     check(not any(".old" in l or ".new" in l or l.startswith("compared ") for l in lines), "no picture list's file: %s" % lines)
 
-    for name, line in (("shiny", "paths new shiny"), ("old-group", "paths old plain-unlit"), ("both", "paths both"),
+    for name, line in (("shiny", "paths new shiny"), ("step-4", "paths new site-strips"),
+                       ("old-group", "paths old plain-unlit"), ("both", "paths both"),
                        ("sideways", "paths sideways"), ("empty", "paths")):
         code, lines, _ = run(exe, work, name, [line, "step 4 end"])
         check(code != 0 and not modes(lines), "`%s` is refused: exit %d, %s" % (line, code, lines))

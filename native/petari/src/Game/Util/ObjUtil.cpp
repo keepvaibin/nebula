@@ -67,13 +67,9 @@ bool MR::isJudgedUnseen100m(const Vec3f& rCenter, f32 radius) {
     return MR::getClippingJudge()->isJudgedUnseen(rCenter, radius, 6);
 }
 
+// Seen: inside the run volume, the same on every screen (P-243), not the window's picture.
 bool MR::isSeenOnScreen(const Vec3f& rPos) {
-    if (MR::getClippingJudge()->isRunAll()) {
-        return !MR::getClippingJudge()->isJudgedUnseen(rPos, 0.0f, 0);
-    }
-
-    Vec3f screenPos;
-    return MR::calcScreenPosition(&screenPos, rPos);
+    return !MR::getClippingJudge()->isJudgedUnseen(rPos, 0.0f, 0);
 }
 
 namespace {

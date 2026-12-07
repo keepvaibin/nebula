@@ -20,31 +20,15 @@ namespace {
 
 using galaxy::audio::Speaker;
 
-// SDL's channel order for each count (SDL_audio.h): 2 FL FR; 3 FL FR LFE; 4 FL FR BL BR; 5 FL FR LFE BL BR;
-// 6 FL FR FC LFE BL BR; 7 FL FR FC LFE BC SL SR; 8 FL FR FC LFE BL BR SL SR. One channel is played as the front pair
-// (SDL mixes it down).
-constexpr Speaker kL = Speaker::Left, kR = Speaker::Right, kC = Speaker::Center, kLfe = Speaker::LowFrequency,
-                  kBL = Speaker::BackLeft, kBR = Speaker::BackRight, kSL = Speaker::SideLeft, kSR = Speaker::SideRight,
-                  kBC = Speaker::Other;
-constexpr std::array<std::array<Speaker, 8>, 9> kOrder{{
-    {kL, kR},
-    {kL, kR},
-    {kL, kR},
-    {kL, kR, kLfe},
-    {kL, kR, kBL, kBR},
-    {kL, kR, kLfe, kBL, kBR},
-    {kL, kR, kC, kLfe, kBL, kBR},
-    {kL, kR, kC, kLfe, kBC, kSL, kSR},
-    {kL, kR, kC, kLfe, kBL, kBR, kSL, kSR},
-}};
-
+// SDL's channel order for each count: galaxy::audio::sdl_channel_order (speaker_law.h, tested there). One channel is
+// played as the front pair (SDL mixes it down).
 [[nodiscard]] int playable_channels(int device_channels) noexcept {
     return std::clamp(device_channels, 2, 8);
 }
 
 [[nodiscard]] std::span<const Speaker> order_of(int channels) noexcept {
     const int count = playable_channels(channels);
-    return std::span<const Speaker>(kOrder[static_cast<std::size_t>(count)].data(), static_cast<std::size_t>(count));
+    return galaxy::audio::sdl_channel_order(count);
 }
 
 constexpr std::uint32_t kMostChannels = 8u;
@@ -92,6 +76,8 @@ public:
         }
         piece_frames_ = std::max(static_cast<std::uint32_t>(std::max(device_frames, 0)) * kBuffersAPiece, rate_ / 100u);
         out_.assign(static_cast<std::size_t>(piece_frames_) * kMostChannels, 0.0f);
+        ramp_.set_rate(rate_);
+        rise_.store(true, std::memory_order_release);
         SDL_ResumeAudioStreamDevice(stream_);
     }
 
@@ -109,6 +95,10 @@ public:
 
     void set_paused(bool paused) override {
         if (stream_ != nullptr) {
+            // The sound comes back rising from silence, not as a step (GainRamp).
+            if (!paused) {
+                rise_.store(true, std::memory_order_release);
+            }
             (void)(paused ? SDL_PauseAudioStreamDevice(stream_) : SDL_ResumeAudioStreamDevice(stream_));
         }
         if (fallback_ != nullptr) {
@@ -147,7 +137,13 @@ private:
             const std::uint32_t waiting = queued > 0 ? static_cast<std::uint32_t>(queued) / bytes_per_frame : 0u;
             device->queued_.store(waiting + device_buffer, std::memory_order_relaxed);
         };
-        const auto render = [&](float* out, std::uint32_t piece) { device->render_(out, piece, device->rate_); };
+        if (device->rise_.exchange(false, std::memory_order_acquire)) {
+            device->ramp_.from_silence();
+        }
+        const auto render = [&](float* out, std::uint32_t piece) {
+            device->render_(out, piece, device->rate_);
+            device->ramp_.apply(out, piece, channels);
+        };
         const auto put = [&](const float* out, std::size_t samples) {
             (void)SDL_PutAudioStreamData(stream, out, static_cast<int>(samples * sizeof(float)));
         };
@@ -163,6 +159,8 @@ private:
     std::vector<float> out_;               // piece_frames_ x 8 channels, made at start
     std::uint32_t piece_frames_ = 0u;
     std::atomic<std::uint32_t> queued_{0u};
+    GainRamp ramp_;                        // the device's thread
+    std::atomic<bool> rise_{false};        // the next pull rises from silence (started, or a pause ended)
 };
 
 }  // namespace

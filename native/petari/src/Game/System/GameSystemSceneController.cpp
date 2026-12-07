@@ -11,6 +11,7 @@
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/GameSystemFunction.hpp"
 #include "Game/System/GameSystemObjHolder.hpp"
+#include "Game/System/Language.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/ScenarioDataParser.hpp"
 #include "Game/System/PlayerInputs.hpp"
@@ -27,11 +28,49 @@
 #include "Game/System/NebulaMods.hpp"
 #include "Game/System/LumaClasses.hpp"
 #include "Game/System/LumaEvents.hpp"
+#include "Game/Mii/MiiHead.hpp"
+#include <nebula_format.h>
+#include <nebula_module.h>
 
 
 namespace {
     AudSystemWrapper* getAudioSystemWrapper() {
         return SingletonHolder< GameSystem >::get()->mObjHolder->mAudioSystem;
+    }
+
+    // Each arena's use as each scene is ready, with --diagnostics scene-loads: over a long play, what grows (P-343).
+    void logArenaUse() {
+        if (NebulaHost::option(NEBULA_OPTION_DIAGNOSE_SCENE_LOADS) == 0) {
+            return;
+        }
+        NebulaArena::Use uses[16];
+        const s32 count = NebulaArena::getUses(uses, 16);
+        for (s32 i = 0; i < count && i < 16; i++) {
+            const NebulaArena::Use& rUse = uses[i];
+            nebula_log("arena: %s: handed %llu KB, in use %llu KB, in free lists %llu KB, in memory %llu KB\n",
+                       rUse.mName != nullptr ? rUse.mName : "unnamed", static_cast< unsigned long long >(rUse.mHanded >> 10),
+                       static_cast< unsigned long long >(rUse.mInUse >> 10),
+                       static_cast< unsigned long long >((rUse.mHanded - rUse.mInUse) >> 10),
+                       static_cast< unsigned long long >(rUse.mInMemory >> 10));
+            // Its blocks by size, `bytes:in use/made`, for each size it ever cut from new memory: a size whose blocks in
+            // use rise scene after scene is what grows, one whose made blocks rise with few in use waits in a free list.
+            char text[768];
+            u32 length = 0;
+            for (s32 c = 0; c < NebulaArena::cClasses; c++) {
+                if (rUse.mMadeBlocks[c] == 0) {
+                    continue;
+                }
+                if (length > sizeof(text) - 40) {
+                    nebula_log("arena: %s: blocks%s\n", rUse.mName != nullptr ? rUse.mName : "unnamed", text);
+                    length = 0;
+                }
+                length += static_cast< u32 >(nebula_snprintf(text + length, sizeof(text) - length, " %u:%u/%u",
+                                                             NebulaArena::getClassSize(c), rUse.mLiveBlocks[c], rUse.mMadeBlocks[c]));
+            }
+            if (length != 0) {
+                nebula_log("arena: %s: blocks%s\n", rUse.mName != nullptr ? rUse.mName : "unnamed", text);
+            }
+        }
     }
 };  // namespace
 
@@ -89,6 +128,22 @@ void GameSystemSceneController::requestChangeScene() {
     }
 
     mSceneInitializeState = SceneInitializeState_NotInit;
+
+    // The next stage's own archives are read ahead while the scene ends and the wipe closes (G10.13).
+    if (mNextSceneControlInfo.mScene == SceneKind_Game && mNextSceneControlInfo.mStage != nullptr &&
+        mNextSceneControlInfo.mStage[0] != '\0') {
+        MR::FormattedName path("/StageData/%s", mNextSceneControlInfo.mStage);
+        GameAssets::readAhead(path.c_str());
+        MR::makeScenarioArchiveFileName(path, mNextSceneControlInfo.mStage);
+        GameAssets::readAhead(path.c_str());
+        // Then the layouts, which a game scene opens at its first load whatever the stage (its HUD, the pause, map and message
+        // screens; N-1083: on the tablet, initAfterScenarioChosen met 54 page reads mapping them). Each layout folder lies in one
+        // block of the store and is read as one; the language's own folder (FileUtil's languagePath) and the region's too.
+        GameAssets::readAhead("/LayoutData");
+        GameAssets::readAhead("/Region/LayoutData");
+        MR::addFilePrefix(path, "/LayoutData", MR::getCurrentLanguagePrefix());
+        GameAssets::readAhead(path.c_str());
+    }
 
     requestChangeNerve(GET_NERVE(GameSystemSceneController, GameSystemSceneControllerWaitDrawDoneScene));
 }
@@ -170,6 +225,11 @@ void GameSystemSceneController::destroyScene() {
     mScene = nullptr;
 
     mObjHolder->clearArray();
+    // The scene's objects are never destroyed one by one (their arena goes whole below), so no destructor lets go of what
+    // a file-scope table holds of the scene: the Mii parts (MiiHead.cpp) point into its MiiFaceDatabase and keep their
+    // textures in its arena. They go here, while that memory is still theirs; a later title screen (an in-place reset, a
+    // second visit) makes them anew instead of freeing memory another scene now owns.
+    Mii::clearParts();
 
     if (stopSound) {
         MR::stopAllSound(0);
@@ -390,6 +450,7 @@ void GameSystemSceneController::exeInitializeScene() {
         (NebulaHost::option(NEBULA_OPTION_SCENE_TEXTURES) | NebulaHost::option(NEBULA_OPTION_SCENE_PIPELINES)) == 0) {
         mSceneInitializeState = SceneInitializeState_End;
         mIntermissionScene->setCurrentSceneControllerState("[scene ready]");
+        logArenaUse();
 
         requestChangeNerve(GET_NERVE(GameSystemSceneController, GameSystemSceneControllerInvalidateSystemWipe));
     }

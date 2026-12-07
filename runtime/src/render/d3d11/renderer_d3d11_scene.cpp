@@ -12,6 +12,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/display_aspect.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render_api.h"
@@ -133,10 +134,19 @@ unsigned RendererD3D11::wanted_msaa_samples() const {
     return std::min(std::bit_floor(std::clamp(get_render_config().msaa_samples, 1u, 8u)), draw_layout_.max_samples);
 }
 
-// Before the scene target's single-sample colour is read: the multisampled colour drawn since the last resolve.
+// Before the scene target's single-sample colour is read: the multisampled colour drawn since the last resolve. The
+// scene pass's draws recorded and not yet run are among them: running them is what marks the colour stale
+// (flush_draws), so they run before the mark is read (P-387: a frame copy's resolve, then draws that read the copy, then
+// the scene's end found the mark clear and left them out of the picture).
 void RendererD3D11::resolve_scene_color() {
     SceneSet& set = *live_;
-    if (set.samples <= 1u || !set.color_dirty || !set.ms_color || !set.color) {
+    if (set.samples <= 1u || !set.ms_color || !set.color) {
+        return;
+    }
+    if (scene_pass_open_) {
+        flush_draws();
+    }
+    if (!set.color_dirty) {
         return;
     }
     end_scene_pass();
@@ -154,7 +164,7 @@ void RendererD3D11::resolve_scene_depth() {
     }
     end_scene_pass();
     const GpuPassScope scope{*this, GpuPass::Resolve};
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     ctx->OMSetRenderTargets(0u, nullptr, set.depth->depth.Get());
     utility_draw(Utility::DepthResolve, set.ms_depth->view.Get(), nullptr, 0u, whole_viewport(set.depth->width, set.depth->height),
                  whole_rect(set.depth->width, set.depth->height), 0u, DepthUse::Resolve);
@@ -176,6 +186,8 @@ FrameMap RendererD3D11::output_frame_for_window() const {
 // A changed internal resolution, between frames (renderer_d3d12.cpp apply_window_size): the GPU finishes with the old
 // targets and every scaled copy first.
 void RendererD3D11::apply_window_size() {
+    // A size or format change, between frames: its wait for the GPU is named apart from play's (gpu_drains.h).
+    const gpu_drains::BetweenFrames between_frames;
     if (!live_->color || output_scene_active_ || live_->wide) {
         return;
     }
@@ -232,7 +244,7 @@ void RendererD3D11::apply_window_size() {
 // ---- the scene pass ----
 
 void RendererD3D11::bind_pass_targets() {
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     ID3D11RenderTargetView* const rtv = live_->rtv();
     ID3D11DepthStencilView* dsv = live_->dsv();
     // The frame's depth sampled by this pass's draws (open_frame_for_pass) stays testable through the read-only view:
@@ -305,7 +317,7 @@ void RendererD3D11::clear_scene(std::uint32_t clear_rgba, bool color, bool depth
     const SceneClearValues clear = make_scene_clear_values(clear_rgba);
     // The draws before the clear run first.
     flush_draws();
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     if (color) {
         live_->color_dirty |= live_->samples > 1u;
         ctx->ClearRenderTargetView(live_->rtv(), clear.color.data());
@@ -576,7 +588,7 @@ void RendererD3D11::conversion_draw(ID3D11ShaderResourceView* source, d3d11::Tex
     const FrameMap part = scene_part();
     const SceneConversionShaderConstants constants = make_scene_conversion_constants(
         copy_format, src_x, src_y, step_x, step_y, static_cast<float>(part.width), static_cast<float>(part.height));
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     ID3D11RenderTargetView* const target = dest.target.Get();
     ctx->OMSetRenderTargets(1u, &target, nullptr);
     utility_draw(display_filter ? Utility::DisplayFilter : Utility::Convert, source, &constants, sizeof(constants),
@@ -632,6 +644,8 @@ void RendererD3D11::begin_scene_rectangle() {
         const RenderConfig cfg = get_render_config();
         const double rate = present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, display_refresh_hz_);
         const unsigned before = dynamic_resolution_.sixteenths();
+        dynamic_resolution_.set_detail_walk(::galaxy::diagnosing(::galaxy::kDiagnoseDetailSteps),
+                                            (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
         dynamic_resolution_.set_walk(dynamic_resolution_offered() &&
                                      ::galaxy::diagnosing(::galaxy::kDiagnoseResolutionSteps));
         scene_rectangle_ = dynamic_resolution_.update(cfg.dynamic_resolution && dynamic_resolution_offered(), scene_extent_,
@@ -682,7 +696,7 @@ bool RendererD3D11::publish_scene_depth_copy(std::uint64_t key, TextureStore& te
     const SceneConversionShaderConstants constants =
         make_scene_conversion_constants(0u, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
                                         static_cast<float>(part.width), static_cast<float>(part.height));
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     ID3D11RenderTargetView* const target = dest.texture->target.Get();
     ctx->OMSetRenderTargets(1u, &target, nullptr);
     utility_draw(Utility::DepthCopy, live_->depth->view.Get(), &constants, sizeof(constants),
@@ -818,6 +832,9 @@ bool RendererD3D11::draw_frame_pass(const FramePassRequest& params, TextureStore
 }
 
 bool RendererD3D11::draw_shown_frame_pass(const FramePassRequest& params, const DisplayTexture& shown, TextureStore& textures) {
+    if (live_->samples > 1u && scene_pass_open_) {
+        flush_draws();  // the scene's draws recorded mark the multisampled colour stale when they run (resolve_scene_color)
+    }
     if (!shown.texture || output_scene_active_ || target_pass_active_ || live_->wide || live_->color_dirty) {
         return draw_frame_pass(params, textures);
     }
@@ -913,7 +930,7 @@ void RendererD3D11::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     const GpuPassScope scope{*this, GpuPass::Bloom};
     end_scene_pass();
     resolve_scene_color();
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     d3d11::GameBloom::Inputs in{};
     in.scene_target = live_->color.get();
     in.rtv = live_->rtv();
@@ -927,14 +944,15 @@ void RendererD3D11::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     in.lowest_sixteenths = *live_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
     if (kind == NEBULA_PASS_BLOOM_HOLD) {
         if (live_->samples <= 1u) {
-            // The scene and the bloom's image trade places instead of the scene being copied. The game draws the bloom's
-            // objects on black into the new target, over the same depth.
+            // The scene and the bloom's image trade places instead of the scene being copied. The hold leaves the new
+            // target black for the bloom's objects, over the same depth.
             gpu::TextureRef picture = swap_scene_color(bloom_.take_kept_image(ctx, in));
             bloom_.keep_picture(std::move(picture), in);
             clear_scene(0x000000FFu, true, false);
             return;
         }
         (void)bloom_.keep(ctx, in);
+        clear_scene(0x000000FFu, true, false);  // kept: the frame black for the bloom's objects
         reset_draw_bindings();
         return;
     }
@@ -956,18 +974,12 @@ void RendererD3D11::game_bloom(std::uint32_t kind, const bloom::Values& v) {
         p.ring_x = p.ring_y = 1.0f;
     }
     p.strength = strength;
-    if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->samples <= 1u &&
-        bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength) && bloom_.kept_by_trade(in)) {
-        // The normal bloom adds nothing and its scene was kept by a trade: the scene trades back.
-        bloom_.set_aside(swap_scene_color(bloom_.take_kept_back()), in);
-        return;
-    }
-    // The simple bloom's source is the frame: the scene and the source trade places instead of the scene being copied,
-    // where the composite then writes all of the target that is read from it (the whole target, or dynamic
-    // resolution's rectangle, outside which no pass reads).
-    if (kind == NEBULA_PASS_BLOOM_SIMPLE && live_->samples <= 1u && in.whole_width() == live_->color->width &&
-        in.whole_height() == live_->color->height && bloom_.can_take_source(in)) {
-        bloom_.give_source(swap_scene_color(bloom_.take_source_image(ctx, in)), in);
+    if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->samples <= 1u && bloom_.kept_by_trade(in)) {
+        if (bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
+            bloom_.set_aside(swap_scene_color(bloom_.take_kept_back()), in);
+            return;
+        }
+        bloom_.give_glow(swap_scene_color(bloom_.take_kept_back()), in);
         in.scene_target = live_->color.get();
         in.rtv = live_->rtv();
     }
@@ -1061,12 +1073,9 @@ void RendererD3D11::end_wide_scene() {
         const SceneClearValues far_values = make_scene_clear_values(0x000000FFu);
         context()->ClearDepthStencilView(live_->dsv(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, far_values.reversed_depth, 0u);
     }
-    const std::int64_t now = galaxy::qpc_now();
-    const float seconds = camera_metered_qpc_ != 0
-                              ? static_cast<float>(static_cast<double>(now - camera_metered_qpc_) /
-                                                   static_cast<double>(galaxy::qpc_frequency()))
-                              : 2.0f;
-    camera_metered_qpc_ = now;
+    const double now = static_cast<double>(galaxy::qpc_now()) / static_cast<double>(galaxy::qpc_frequency());
+    const float seconds =
+        camera_clock_.since(frame_index_, now, (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
     d3d11::SceneCamera::Inputs in{};
     in.wide = set.color.get();
     in.wide_ms = set.samples > 1u ? set.ms_color.get() : nullptr;
@@ -1078,8 +1087,7 @@ void RendererD3D11::end_wide_scene() {
     in.height = std::min(live_map_->height, set.color->height);
     in.samples = set.samples;
     in.resolve = resolve_output;
-    // After a load or a long pause the eye starts open.
-    in.seconds = seconds > 1.0f ? -1.0f : seconds;
+    in.seconds = seconds;
     (void)scene_camera_.record(context(), in);
     live_->color_dirty |= live_->samples > 1u;
     reset_draw_bindings();
@@ -1089,6 +1097,7 @@ void RendererD3D11::end_wide_scene() {
 // ---- test captures ----
 
 void RendererD3D11::finish_pictures() {
+    gpu_drains::end_play("d3d11");
     d3d11::Context& context = d3d11::Context::get();
     if (context.ready()) {
         // A copy recorded since the last frame's end is fenced here, as that end would have fenced it.

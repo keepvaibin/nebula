@@ -354,7 +354,7 @@ SiteMaterial OceanBowl::loadMaterial() const {
     // its alpha (added under water), depth tested, not written.
 
     const bool inWater = MR::isCameraInWater();
-    GameTexture screenTexture(MR::getScreenResTIMG());
+    const GameTexture& screenTexture = MR::getScreenTexture();
     SiteMaterial material;
     material.init(NEBULA_SHADER_OCEAN_BOWL,
                        inWater ? SiteMaterial::BLEND_ADD_ALPHA : SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL,

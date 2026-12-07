@@ -4,6 +4,7 @@
 #include "galaxy/render/mtl/command_buffer_failure.h"
 
 #include "galaxy/launch_args.h"
+#include "galaxy/render/apple_gpu_features.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/renderer_choice.h"
 
@@ -140,10 +141,14 @@ DeviceCaps caps_of(id<MTLDevice> device) {
             break;
         }
     }
-    caps.memoryless = caps.apple_gpu;
-    caps.metalfx_spatial = metalfx_supports("MTLFXSpatialScalerDescriptor", device);
-    caps.metalfx_temporal = metalfx_supports("MTLFXTemporalScalerDescriptor", device);
-    caps.metalfx_interpolation = metalfx_supports("MTLFXFrameInterpolatorDescriptor", device);
+    // Tile memory and MetalFX: an Apple GPU's alone (an Intel Mac takes the fallbacks; apple_gpu_features.h).
+    const render::AppleGpuFeatures features = render::apple_gpu_features(render::AppleGpuAnswers{
+        caps.apple_family, metalfx_supports("MTLFXSpatialScalerDescriptor", device),
+        metalfx_supports("MTLFXTemporalScalerDescriptor", device), metalfx_supports("MTLFXFrameInterpolatorDescriptor", device)});
+    caps.memoryless = features.memoryless;
+    caps.metalfx_spatial = features.metalfx_spatial;
+    caps.metalfx_temporal = features.metalfx_temporal;
+    caps.metalfx_interpolation = features.metalfx_interpolation;
     caps.binary_archives = true;  // macOS 11, iOS 14: every system this is built for
     caps.max_buffer_bytes = device.maxBufferLength;
     // Metal's feature tables: 8192 on an A8, 32768 from the A19 and the M5, 16384 between and on an Intel Mac.

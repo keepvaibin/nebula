@@ -3,10 +3,12 @@
 #include "Game/NameObj/NameObj.hpp"
 #include <nebula_geometry.hpp>
 
-/// @brief The camera's viewing volume per far clip level, remade each frame. Level 0 ends at the camera's far Z; the
-/// others at fixed distances (setClippingFar50m and its kin pick them). Beside it the reference volumes the rules ask
-/// "is it seen" of (G5): with the switch on (NEBULA_OPTION_RUN_ALL) the camera's place and direction with the size of
-/// ReferenceVolume, the same on every screen; with it off the picture's own, as before.
+/// @brief The run volume per far clip level, remade each step: the camera's place and direction with the size of
+/// ReferenceVolume (as wide as the widest picture offered and as tall as the tallest), the same on every screen, so what
+/// runs and what every rule judges seen never follows the window's shape (P-191 (b), P-243). Level 0 ends at the
+/// camera's far Z; the others at fixed distances (setClippingFar50m and its kin pick them). What is drawn is culled by
+/// each picture's own view in the renderer. With G5's test switch on (NEBULA_OPTION_RUN_ALL) no holder clips an actor
+/// by it and every actor runs; the volume then answers only "seen".
 class ClippingJudge : public NameObj {
 public:
     static const s32 cFarClipLevelNum = 8;
@@ -17,7 +19,7 @@ public:
 
     bool isJudgedToClipFrustum(const Vec3f& rPos, f32 radius) const;
     bool isJudgedToClipFrustum(const Vec3f& rPos, f32 radius, s32 farClipLevel) const;
-    // Unseen: the ball is outside the reference volume of the level (the rules' "seen", G5).
+    // Unseen: the ball is outside the volume of the level (the rules' "seen", G5): the run volume, one test.
     bool isJudgedUnseen(const Vec3f& rPos, f32 radius, s32 farClipLevel) const;
 
     bool isRunAll() const {
@@ -32,7 +34,6 @@ private:
     void calcViewingVolumes(f32 farZ);
 
     Hex3f mFrustums[cFarClipLevelNum];
-    Hex3f mSeenFrustums[cFarClipLevelNum];  // made only with the switch on
     bool mRunAll;
     u32 mStep;
 };

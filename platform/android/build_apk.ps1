@@ -15,8 +15,12 @@
 #                 [-Harness <the folder of a test runner's Harness.java>: test builds; without it the app runs none.
 #                  With it (and -Debuggable, so the app is dev.nebula.galaxy.test beside the game) the APK carries the
 #                  test extension, and <Work>\test-bin-<ABI> is the Android runner's bin folder: libsmg_game.so,
-#                  libsmg_game_plain.so, libnebula_test_extension.so, the game half luma-test.so, luma_types.json]
+#                  libsmg_game_plain.so, libnebula_test_extension.so, the game half luma-test.so, luma_types.json,
+#                  luma_functions.json, luma_numbers.json, and luma\ (those and the module's luma tree): the names a test
+#                  mod is built against]
 #                 [-Plain: no ThinLTO for the game module and host; links in a fraction of the time, for development]
+#                 [-ProfileGenerate: the game modules count what they run (native/CMakeLists.txt NEBULA_PROFILE_GENERATE),
+#                  the build that trains native/pgo/game-itanium.profdata; a test build only]
 #                 [-ReleaseKey <the release key's private XML>: Nebula.apk.sig, the release-key signature the app's
 #                  updates check (Updates.kt); default the Windows setups' key at its usual place, '' for none]
 #                 [-ShippedMods <the folder of the .luma files that come with the game: LumaKit>]
@@ -42,6 +46,7 @@ param(
     [switch]$TestTools,
     [string]$Harness = "",
     [switch]$Plain,
+    [switch]$ProfileGenerate,
     [string]$ReleaseKey = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nebula-release-key/nebula-release-private.xml'),
     # The .luma files that come with the game (LumaKit, from LumaLink's `lumalink build` and `lumalink pack`): the app
     # carries them in its assets' mods folder and the game installs them at start. Empty: an app without them (a test
@@ -90,8 +95,12 @@ $hostToolsSlash = $HostTools -replace '\\', '/'
 $ffxArgs = @()
 if (Test-Path (Join-Path $Deps "ffx-src/FidelityFX-SDK-1.1.4/sdk")) { $ffxArgs += "-DFETCHCONTENT_SOURCE_DIR_FIDELITYFX_SDK=$depsSlash/ffx-src/FidelityFX-SDK-1.1.4" }
 if ($FfxShaders) { $ffxArgs += "-DNEBULA_FFX_VK_SHADERS=$($FfxShaders -replace '\\', '/')" }
-# The players' build: ThinLTO for the game module (native/CMakeLists.txt NEBULA_LTO) and the host (NEBULA_HOST_IPO).
+# The players' build: ThinLTO for the game module with its profile (native/CMakeLists.txt NEBULA_PGO: the Itanium ABI's,
+# ThinLTO alone without it) and the host (NEBULA_HOST_IPO). The training build counts and takes neither.
 $lto = if ($Plain) { "OFF" } else { "ON" }
+$pgo = if ($Plain -or $ProfileGenerate) { "OFF" } else { "ON" }
+$generate = if ($ProfileGenerate) { "ON" } else { "OFF" }
+if ($ProfileGenerate -and -not $Harness) { throw "-ProfileGenerate is a test build's (-Harness)" }
 New-Item -ItemType Directory -Force $Work | Out-Null
 # Plan 2.9: every platform's release items (permissions, usage texts, file and link associations) are in the tree.
 & $python (Join-Path $root "tools/check_platform_items.py") $root
@@ -116,31 +125,53 @@ $jni = Join-Path $android "jniLibs"
 # The game module that carries the mod rows: not in an app with no mod support, unless it is a test build. (Typed arrays: a
 # one-name result of an if would be a string, and splatting a string passes its characters.)
 $rowsModule = (-not $NoMods) -or ($Harness -ne "")
-[string[]]$gameTargets = if ($rowsModule) { @("smg_game", "smg_game_plain") } else { @("smg_game_plain") }
+# With the rows, the placement facts too (luma_self_description: smg_game.luma-placement.json, which a stage patch's
+# arguments by name need; GameFiles.lumaFacts unpacks it, the game names it to the cook with --luma-facts).
+[string[]]$gameTargets = if ($rowsModule) { @("smg_game", "smg_game_plain", "luma_self_description") } else { @("smg_game_plain") }
+$placementFacts = $null
 [string[]]$hostTargets = if ($NoMods) { @("main") } else { @("main", "nebula_mods") }
+# The native code's lowest Android: API 26 (Android 8), as the app's minSdk (app/build.gradle.kts). A call of a later
+# API is looked up when it runs (dlsym), never linked.
+$minimumApi = 26
+# A native build folder configured for another API level keeps that level's configure checks (CMake caches each result:
+# a call found at API 31 stayed found at 26, where it is not declared), so it starts empty. The level a folder was
+# configured for is in its nebula-android-api.txt; a folder without one is from before this file and starts empty too.
+function Clear-OtherApiBuild([string]$Folder) {
+    $stamp = Join-Path $Folder "nebula-android-api.txt"
+    if ((Test-Path $Folder) -and (-not (Test-Path $stamp) -or (Get-Content -Raw $stamp).Trim() -ne "$minimumApi")) {
+        "   $Folder was configured for another Android API level: built again from empty"
+        Remove-Item -Recurse -Force $Folder
+    }
+}
+function Set-ApiStamp([string]$Folder) {
+    Set-Content -Encoding ascii -NoNewline -Path (Join-Path $Folder "nebula-android-api.txt") -Value "$minimumApi"
+}
 foreach ($abi in $Abis -split ",") {
     $triple = @{ "arm64-v8a" = "aarch64-linux-android"; "x86_64" = "x86_64-linux-android" }[$abi]
     if (-not $triple) { throw "unknown ABI $abi" }
     "== $abi"
     $module = "$Work/module-$abi" -replace '\\', '/'
+    Clear-OtherApiBuild $module
     Invoke-Logged (Join-Path $Work "module-$abi.log") {
         cmake -G Ninja -S "$root/native" -B $module "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
-            "-DANDROID_PLATFORM=android-31" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_PETARI_DIR=$root/native/petari" "-DNEBULA_LTO=$lto"
+            "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_PETARI_DIR=$root/native/petari" "-DNEBULA_LTO=$lto" "-DNEBULA_PGO=$pgo" `
+            "-DNEBULA_PROFILE_GENERATE=$generate"
         # Both game modules: the host loads libsmg_game_plain.so unless a mod's code needs the rows (no mod support: the
         # plain one only, but in a test build, whose game half is a mod).
-        if ($LASTEXITCODE -eq 0) { cmake --build $module --target @gameTargets }
+        if ($LASTEXITCODE -eq 0) { Set-ApiStamp $module; cmake --build $module --target @gameTargets }
     }
     $hostBuild = "$Work/host-$abi" -replace '\\', '/'
+    Clear-OtherApiBuild $hostBuild
     Invoke-Logged (Join-Path $Work "host-$abi.log") {
         cmake -G Ninja -S "$root/platform/sdl" -B $hostBuild "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
-            "-DANDROID_PLATFORM=android-31" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_DEPS=$depsSlash" "-DNEBULA_HOST_TOOLS=$hostToolsSlash" "-DNEBULA_HOST_IPO=$lto" "-DNEBULA_TEST_TOOLS=$(if ($TestTools) { 'ON' } else { 'OFF' })" @ffxArgs
-        if ($LASTEXITCODE -eq 0) { cmake --build $hostBuild --target @hostTargets }
+            "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_DEPS=$depsSlash" "-DNEBULA_HOST_TOOLS=$hostToolsSlash" "-DNEBULA_HOST_IPO=$lto" "-DNEBULA_TEST_TOOLS=$(if ($TestTools) { 'ON' } else { 'OFF' })" @ffxArgs
+        if ($LASTEXITCODE -eq 0) { Set-ApiStamp $hostBuild; cmake --build $hostBuild --target @hostTargets }
     }
     $upper = ($triple -replace '-', '_').ToUpper()
     $lower = $triple -replace '-', '_'
-    Set-Item "env:CARGO_TARGET_${upper}_LINKER" (Join-Path $llvm "${triple}31-clang$wrapper")
-    Set-Item "env:CC_$lower" (Join-Path $llvm "${triple}31-clang$wrapper")
-    Set-Item "env:CXX_$lower" (Join-Path $llvm "${triple}31-clang++$wrapper")
+    Set-Item "env:CARGO_TARGET_${upper}_LINKER" (Join-Path $llvm "${triple}$minimumApi-clang$wrapper")
+    Set-Item "env:CC_$lower" (Join-Path $llvm "${triple}$minimumApi-clang$wrapper")
+    Set-Item "env:CXX_$lower" (Join-Path $llvm "${triple}$minimumApi-clang++$wrapper")
     Set-Item "env:AR_$lower" (Join-Path $llvm "llvm-ar$exe")
     $env:CARGO_TARGET_DIR = Join-Path $Work "cargo"
     # Source paths the library keeps (panic messages, the C its crates build) name no build machine's folders.
@@ -163,6 +194,7 @@ foreach ($abi in $Abis -split ",") {
     if ($NoMods) { Remove-Item -LiteralPath (Join-Path $dest "libnebula_mods.so") -Force -ErrorAction SilentlyContinue }
     $built = @("$module/libsmg_game_plain.so", "$hostBuild/libmain.so", "$hostBuild/SDL3/libSDL3.so", (Join-Path $Work "cargo/$triple/dist/libnebula_import.so"))
     if ($rowsModule) { $built += "$module/libsmg_game.so" }
+    if ($rowsModule -and -not $placementFacts) { $placementFacts = "$module/smg_game.luma-placement.json" }
     if (-not $NoMods) { $built += "$hostBuild/libnebula_mods.so" }
     Copy-Item $built $dest -Force
     # libadrenotools' hooks for an imported Vulkan driver (arm64 only; platform/sdl/CMakeLists.txt).
@@ -178,20 +210,38 @@ foreach ($abi in $Abis -split ",") {
         New-Item -ItemType Directory -Force $testBin | Out-Null
         $ext = "$driver/extension"
         Invoke-Logged (Join-Path $Work "test-extension-$abi.log") {
-            & (Join-Path $llvm "${triple}31-clang++$wrapper") -std=c++20 -O2 -fPIC -shared -static-libstdc++ "-Wl,--no-undefined" `
+            & (Join-Path $llvm "${triple}$minimumApi-clang++$wrapper") -std=c++20 -O2 -fPIC -shared -static-libstdc++ "-Wl,--no-undefined" `
                 -Wall -Wextra -Werror "-I$root/runtime/include" "-I$root/native/include" "-I$root/native/petari/include" `
-                "$ext/test_extension.cpp" "$ext/harness.cpp" "$ext/test_services.cpp" "$ext/data_guard.cpp" "$ext/process_memory.cpp" `
+                "$ext/test_extension.cpp" "$ext/harness.cpp" "$ext/test_services.cpp" "$ext/data_guard.cpp" "$ext/process_memory.cpp" "$ext/heap_callers.cpp" `
                 "$root/runtime/src/hidden_start.cpp" -ldl -llog -o "$testBin/libnebula_test_extension.so"
         }
         Invoke-Logged (Join-Path $Work "test-half-$abi.log") {
-            & (Join-Path $llvm "${triple}31-clang$wrapper") -O2 -shared -fPIC -nostdlib -ffreestanding -fno-stack-protector `
+            & (Join-Path $llvm "${triple}$minimumApi-clang$wrapper") -O2 -shared -fPIC -nostdlib -ffreestanding -fno-stack-protector `
                 -fvisibility=hidden -fno-use-init-array -fuse-ld=lld "-Wl,-T,$root/native/include/luma_ctors.ld" `
                 "-Wl,--no-undefined" "-Wl,-z,defs" -Wall -Wextra -Werror "-I$root/native/include" `
                 "$driver/luma_test/luma_test.c" -o "$testBin/luma-test.so"
         }
         Copy-Item "$testBin/libnebula_test_extension.so" $dest -Force
-        Copy-Item "$module/libsmg_game.so", "$module/libsmg_game_plain.so", "$module/luma_types/luma_types.json" $testBin -Force
+        Copy-Item "$module/libsmg_game.so", "$module/libsmg_game_plain.so", "$module/luma_types/luma_types.json", `
+            "$module/luma_types/luma_functions.json", "$module/luma_types/luma_numbers.json" $testBin -Force
+        # The names a test mod is built against, laid out as the Windows bin's luma folder (tools/gate/build_windows.ps1):
+        # the game's names and the module's luma tree (Game/: where LumaLink finds what a name is).
+        $testNames = Join-Path $testBin "luma"
+        if (Test-Path -LiteralPath $testNames) { Remove-Item -Recurse -Force -LiteralPath $testNames }
+        New-Item -ItemType Directory -Force $testNames | Out-Null
+        Copy-Item -Recurse "$module/luma/*" $testNames
+        Copy-Item "$module/luma_types/luma_types.json", "$module/luma_types/luma_functions.json", `
+            "$module/luma_types/luma_numbers.json", "$module/smg_game.luma-placement.json" $testNames -Force
     }
+}
+
+# The game's placement facts (GameFiles.lumaFacts): the same for every ABI, from the game's source.
+$assetLuma = Join-Path $Work "assets/luma"
+if (Test-Path -LiteralPath $assetLuma) { Remove-Item -Recurse -Force -LiteralPath $assetLuma }
+if ($rowsModule) {
+    if (-not $placementFacts -or -not (Test-Path -LiteralPath $placementFacts)) { throw "The module build made no smg_game.luma-placement.json" }
+    New-Item -ItemType Directory -Force $assetLuma | Out-Null
+    Copy-Item -LiteralPath $placementFacts -Destination $assetLuma
 }
 
 # The mods that come with the game (GameFiles.shippedMods unpacks them, the game installs them).

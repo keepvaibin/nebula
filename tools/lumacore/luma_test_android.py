@@ -41,16 +41,18 @@ folder, writes the plan and judges the files that come back; this module only mo
      a capture that fails no verdict;
   3. how the process ended comes from Android's own record (ApplicationExitInfo), which Android writes a little after
      the process is gone: it is waited for until the record is there, at most EXIT_RECORD_SECONDS; a record that never
-     comes is the verdict no-exit-record (kind tool), never a verdict on the game;
+     comes is the verdict no-exit-record (kind tool), never a verdict on the game. Android 8 to 10 (API 26 to 29) keep no
+     ApplicationExitInfo: there the record is the system's log (Device.log_exit_record);
   4. the folder comes back over the local one, the app's log of the run is run.log, the device copy is removed.
 start-check is the push workflow's start check (host_main.cpp run_start_check) on a device or an emulator: the test
 app starts with the intent extra nebula.start_check (its Harness.java gives the game a run folder of its own and no
 game data); the settings, the window and the Vulkan renderer start and N cleared pictures are shown. Its exit status
 (0: pass; 3: no renderer; 4: no picture shown; 5: a frame held 10 seconds) is read from Android's exit record, as a
-run's is. --apk installs the test app first (adb installs by the APK's own id: dev.nebula.galaxy.test only).
+run's is. --apk installs the test app first: adb installs by the APK's own id, so the id is read from the APK and any but
+dev.nebula.galaxy.test is refused before adb is asked.
 
 The bin folder is build_apk.ps1's test-bin-<ABI>: libsmg_game.so, libsmg_game_plain.so, libnebula_test_extension.so,
-luma-test.so, luma_types.json. A test's "disc" runs only when the device's game is of that disc.
+luma-test.so, luma_types.json, luma_functions.json, luma_numbers.json (the names test mods are built against). A test's "disc" runs only when the device's game is of that disc.
 """
 import argparse
 import datetime
@@ -86,9 +88,19 @@ DATA_REGISTRY = os.environ.get("LUMA_TEST_DATA_REGISTRY", "D:/NebulaWork/build/g
 # The start check's run folder (files/harness/<it>) and how long the game process may take to appear after am start.
 START_CHECK = "start-check"
 START_SECONDS = 60.0
+# How long am start -W is waited for. It answers once the activity has shown its first frame; on Android 8 it never
+# answers when the process ends before one (the start check's exit 3 on a device without Vulkan): past this the start is
+# taken as made, and the process watch that follows gives the verdict.
+AM_START_SECONDS = 20.0
+# The first API level with ApplicationExitInfo (Android 11). Below it the end is read from the system's log, and an end
+# that left no line there within LOG_RECORD_SECONDS of the process going is an exit with status 0 (log_exit_record).
+EXIT_INFO_API = 30
+LOG_RECORD_SECONDS = 3.0
 
 
 class Device:
+    api = None  # the device's API level (ro.build.version.sdk), read once by api_level
+
     def __init__(self, serial):
         sdk = os.environ.get("ANDROID_HOME") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk")
         self.adb_path = os.path.join(sdk, "platform-tools", "adb")
@@ -136,6 +148,34 @@ class Device:
 
     def abi(self):
         return self.shell("getprop ro.product.cpu.abi")[1].strip()
+
+    def api_level(self):
+        """The device's API level, read once; 0 when it could not be read (then taken as one with ApplicationExitInfo)."""
+        if self.api is None:
+            code, out = self.shell("getprop ro.build.version.sdk")
+            self.api = int(out.strip()) if code == 0 and out.strip().isdigit() else 0
+        return self.api
+
+    def start_activity(self, extras):
+        """am start -W of the test app's game screen with `extras`: (code, answer). An am that has not answered in
+        AM_START_SECONDS (Android 8's, for a process that ended before its first frame) is a start made: (0, ""), and
+        the caller looks for the process with first_pid."""
+        try:
+            return self.shell("am start -W -n %s %s" % (ACTIVITY, extras), timeout=AM_START_SECONDS)
+        except subprocess.TimeoutExpired:
+            return 0, ""
+
+    def first_pid(self):
+        """After an am start that did not answer: the game process, or, when it is gone already (it started and ended
+        while am start was waited for), the one the system's log of events last names starting (am_proc_start); ""
+        when neither."""
+        now = self.pid()
+        if now:
+            return now
+        r = self.adb("logcat", "-d", "-b", "events", timeout=60)
+        text = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+        started = re.findall(r"\bam_proc_start\b[^\[]*\[\d+,(\d+),\d+,%s," % re.escape(GAME_PROCESS), text)
+        return started[-1] if started else ""
 
     def free_bytes(self, path="/data"):
         """Free room of the partition `path` is in (df), or None when df said nothing readable."""
@@ -213,9 +253,15 @@ class Device:
         r = self.adb("exec-out", "run-as %s sh -c 'head -c 64 files/game/game.pak 2>/dev/null'" % PACKAGE)
         return r.stdout if r.returncode == 0 else b""
 
-    def pid(self):
+    def pid(self, following=""):
+        """The game process's pid, "" when there is none. pidof can name two: one still ending (a crash whose deep stack
+        is being dumped, or the one restartGame replaces) beside a newer one. The one the run follows is kept while it is
+        there, else the newest."""
         code, out = self.shell("pidof " + GAME_PROCESS)
-        return out.strip() if code == 0 else ""
+        found = [word for word in out.split() if word.isdigit()] if code == 0 else []
+        if not found:
+            return ""
+        return following if following in found else max(found, key=int)
 
     def log_tail(self, pid):
         """The last lines the game process `pid` wrote to the device's log under its tag, the host's step lines among them
@@ -231,7 +277,10 @@ class Device:
         Android writes the record after the process is gone (tens of milliseconds later, more on a busy device), and
         first with reason 0 (UNKNOWN), its real reason and status following: until the record is there with a known
         reason this asks again, for up to EXIT_RECORD_SECONDS (read on `clock`, waited with `sleep`). Returns (found,
-        code): found False is a record that never came, which is the tool's fault and no verdict on the game."""
+        code): found False is a record that never came, which is the tool's fault and no verdict on the game.
+        Below EXIT_INFO_API the record is the system's log (log_exit_record)."""
+        if 0 < self.api_level() < EXIT_INFO_API:
+            return self.log_exit_record(pid, clock, sleep)
         began = clock()
         deadline = began + EXIT_RECORD_SECONDS
         pause = 0.1
@@ -263,11 +312,147 @@ class Device:
             sleep(pause)
             pause = min(1.0, pause * 1.5)
 
+    def log_exit_record(self, pid, clock=time.time, sleep=time.sleep):
+        """The end of process `pid` on Android 8 to 10, which keep no ApplicationExitInfo, from the system's log, as
+        exit_record's codes: a crash, Java or native (the activity manager's am_crash), 134; an exit with a status other
+        than 0 (Zygote, which reaps every app process: "Process <pid> exited cleanly (<status>)"), that status; a signal
+        other than SIGKILL (Zygote: "exited due to signal (<n>)"), 128 + n; a kill (am_kill, or lmkd's killinfo), 137.
+        Zygote writes no line for status 0 or for SIGKILL, and the process is reaped before pidof stops naming it: none of
+        these lines within LOG_RECORD_SECONDS is an exit with status 0. Always found."""
+        began = clock()
+        crash = re.compile(r"\bam_crash\b[^\[]*\[\d+,%s," % pid)
+        kill = re.compile(r"(\bam_kill\b[^\[]*\[\d+,%s,|\bkillinfo\b[^\[]*\[%s,)" % (pid, pid))
+        zygote = re.compile(r"Process %s (exited cleanly|exited due to signal) \((\d+)\)" % pid)
+        while True:
+            events = self.adb("logcat", "-d", "-b", "events", timeout=60).stdout.decode("utf-8", "replace").splitlines()
+            reaped = self.adb("logcat", "-d", "-s", "Zygote", timeout=60).stdout.decode("utf-8", "replace").splitlines()
+            line = next((e for e in events if crash.search(e)), None)
+            code = 134 if line else None
+            if code is None:
+                line = next((z for z in reaped if zygote.search(z)), None)
+                if line:
+                    m = zygote.search(line)
+                    code = int(m.group(2)) + (128 if m.group(1) == "exited due to signal" else 0)
+            if code is None:
+                line = next((e for e in events if kill.search(e)), None)
+                code = 137 if line else None
+            if code is not None or clock() >= began + LOG_RECORD_SECONDS:
+                said = line.strip() if line else "no crash, kill or Zygote line in %.1f s: status 0" % (clock() - began)
+                self.exit_seen = "pid %s (API %d, the system's log): %s\n" % (pid, self.api_level(), said)
+                return True, 0 if code is None else code
+            sleep(0.5)
+
+
+def end_before_replaced(device, old_pid, clock=time.time, sleep=time.sleep):
+    """Another game process has taken the place of the run's `old_pid`: restartGame's new one (restartGame ends the old
+    one with SIGKILL, 137, after starting it), or one Android started while the run's was still ending after a crash.
+    The old one's record says which: the code it ended with when that was not restartGame's (the run's end), else None
+    (the new process is the run's)."""
+    found, code = device.exit_record(old_pid, clock, sleep)
+    return code if found and code is not None and code != 137 else None
+
 
 # What a start check that ended without the game's end shows: the system's lines about starting the app and the
 # app's own, from the log since the check's am start.
 START_LOG_TAGS = ("ActivityManager", "ActivityTaskManager", "Zygote", "linker", "nativeloader") + LOG_TAGS
 START_LOG_LINES = 150
+# The system's record of the activity's life and the process's end (logcat's events buffer), for a start check whose
+# process ended other than by its own exit: am_* and wm_* lines naming the test app, and every kill and process death.
+LIFE_EVENT_KILLS = ("am_kill", "am_proc_died", "am_low_memory", "am_anr", "am_crash", "killinfo")  # killinfo: lmkd's kill
+LIFE_LINES = 80
+# A start check's read of the device's log: a log service that stops answering (the emulator's, once, after the game's
+# process was killed) is named after this long, not waited for, so the check's verdict and what it saw still print.
+LOG_SECONDS = 60
+LOG_STUCK = "the device's log did not answer"
+
+
+# A start check whose game process went with no exit record (main's Check 47583228552: the process gone, exit-info empty
+# for 60 s, the log not answering): whether Android itself started again under the game, which ends every app and takes
+# the exit records with it. The system server counts its starts (SystemServer: sys.system_server.start_count); once the
+# device answers again (at most SYSTEM_BACK_SECONDS), a count above the one read at the check's start is a restart, and
+# the drop box keeps why across it (a watchdog's or a crash's entry).
+SYSTEM_STARTS = "sys.system_server.start_count"
+SYSTEM_BACK_SECONDS = 180
+SYSTEM_DROPBOX_TAGS = ("system_server_watchdog", "system_server_crash", "system_server_native_crash", "system_server_anr",
+                       "system_server_lowmem", "SYSTEM_TOMBSTONE", "SYSTEM_RESTART")
+SYSTEM_DROPBOX_LINES = 60
+# The device's free memory, read every MEMORY_EVERY seconds while the check runs; the last MEMORY_KEPT readings print on a
+# red, so a red during memory pressure says so.
+MEMORY_EVERY = 5.0
+MEMORY_KEPT = 12
+
+
+def quiet_shell(device, command, timeout=30):
+    """A shell command that may meet a device that stopped answering: (code, text), (None, "") at its time-out."""
+    try:
+        return device.shell(command, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, ""
+
+
+def system_starts(device):
+    """The system server's start count, None when the device does not say."""
+    code, out = quiet_shell(device, "getprop " + SYSTEM_STARTS)
+    text = out.strip()
+    return int(text) if code == 0 and text.isdigit() else None
+
+
+def free_memory(device):
+    """MemAvailable and SwapFree from /proc/meminfo, in MB, as one short line ("" when the device does not say)."""
+    code, out = quiet_shell(device, "grep -E '^(MemAvailable|SwapFree):' /proc/meminfo")
+    found = dict((m.group(1), int(m.group(2)) // 1024) for m in re.finditer(r"(MemAvailable|SwapFree):\s+(\d+) kB", out or ""))
+    return " ".join("%s %d MB" % (k, v) for k, v in sorted(found.items())) if code == 0 else ""
+
+
+def system_view(device, before, clock=time.time, sleep=time.sleep):
+    """What happened to Android when the game went with no exit record: waits (at most SYSTEM_BACK_SECONDS) until the device
+    answers with its system server's start count and a drop box, then says whether the system server started again since
+    the check began (`before`, its count then) and prints the drop box's system entries."""
+    began = clock()
+    now, box = None, False
+    while True:
+        now = system_starts(device)
+        if now is not None:
+            code, out = quiet_shell(device, "service check dropbox")
+            box = code == 0 and ": found" in out
+            if box:
+                break
+        if clock() >= began + SYSTEM_BACK_SECONDS:
+            break
+        sleep(2.0)
+    if now is None:
+        said = "the device gave no system server start count for %d s after the game's end" % SYSTEM_BACK_SECONDS
+    elif before is not None and now > before:
+        said = ("Android's system server started again during the check (its start count %d at the start, %d after): the "
+                "system restarted under the game, which ends every app and its exit record" % (before, now))
+    else:
+        said = "Android's system server did not start again (its start count %s at the start, %d after)" % (before, now)
+    if not box:
+        return said + "\nthe drop box did not answer"
+    code, listing = quiet_shell(device, "dumpsys dropbox", timeout=60)
+    entries = [line.strip() for line in (listing or "").splitlines()
+               if re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (\S+) \(", line) and line.split()[2] in SYSTEM_DROPBOX_TAGS]
+    said += "\nthe drop box's system entries (%d): %s" % (len(entries), "; ".join(entries[-10:]) or "none")
+    for tag in sorted(set(line.split()[2] for line in entries)):
+        code, out = quiet_shell(device, "dumpsys dropbox --print " + tag, timeout=60)
+        lines = (out or "").strip().splitlines()
+        said += "\n%s (the first %d of %d lines):\n%s" % (tag, min(len(lines), SYSTEM_DROPBOX_LINES), len(lines),
+                                                         "\n".join(lines[:SYSTEM_DROPBOX_LINES]))
+    return said
+
+
+def memory_seen(readings):
+    """The free memory read during the check, for a red."""
+    return "the device's free memory during the check (every %g s, the last %d): %s" % (
+        MEMORY_EVERY, len(readings), "; ".join("%.0f s %s" % r for r in readings) or "none read")
+
+
+def read_log(device, *args):
+    """logcat with `args` (a read or a clear): its text, or a line saying it did not answer in LOG_SECONDS."""
+    try:
+        return device.adb("logcat", *args, timeout=LOG_SECONDS).stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return "%s in %d s (logcat %s)\n" % (LOG_STUCK, LOG_SECONDS, " ".join(args))
 
 
 def device_state(device):
@@ -277,11 +462,22 @@ def device_state(device):
     mine = [line for line in ps.splitlines()[1:] if PACKAGE in line]
     code, top = device.shell("dumpsys activity activities")
     resumed = [line.strip() for line in top.splitlines() if "ResumedActivity" in line][:4]
-    log = device.adb("logcat", "-d", "-v", "brief", "-s", *START_LOG_TAGS).stdout.decode("utf-8", "replace")
+    log = read_log(device, "-d", "-v", "brief", "-s", *START_LOG_TAGS)
     lines = log.strip().splitlines()[-START_LOG_LINES:]
     return ("the test app's processes: %s\nthe activity on top: %s\nthe log since am start (%d lines, the last %d):\n%s"
             % ("; ".join(" ".join(line.split()) for line in mine) or "none",
                "; ".join(resumed) or "none", len(log.strip().splitlines()), len(lines), "\n".join(lines)))
+
+
+def life_events(device):
+    """What the system did to the test app since the start check's am start (logcat -b events): which activity was
+    paused, stopped, finished or made again, and who ended the process (a kill names its reason), so a start check ended
+    by a signal says whether the system or the game ended it."""
+    log = read_log(device, "-d", "-b", "events", "-v", "brief")
+    lines = [line for line in log.strip().splitlines()
+             if PACKAGE in line or any(kill in line for kill in LIFE_EVENT_KILLS) or line.startswith(LOG_STUCK)]
+    return ("the activity's life and the process's end (logcat events, %d lines, the last %d):\n%s"
+            % (len(lines), min(len(lines), LIFE_LINES), "\n".join(lines[-LIFE_LINES:]) or "none"))
 
 
 def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
@@ -295,29 +491,101 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
     if code != 0:
         return None, "the start check's folder could not be made: %s" % out.strip()[:200]
     device.shell("am force-stop " + PACKAGE)
-    device.adb("logcat", "-c")
+    read_log(device, "-c")
+    read_log(device, "-b", "events", "-c")
+    starts = system_starts(device)
     began = clock()
-    code, out = device.shell("am start -W -n %s --es nebula.harness %s --ei nebula.start_check %d"
-                             % (ACTIVITY, START_CHECK, frames))
+    code, out = device.start_activity("--es nebula.harness %s --ei nebula.start_check %d" % (START_CHECK, frames))
     if code != 0 or "Error" in out:
         return None, "am start: %s" % out.strip()[:300]
-    game_pid = ""
+    game_pid = device.first_pid() if not out else ""
+    memory, memory_at = [], began
     while clock() < began + limit:
-        now_pid = device.pid()
+        if clock() >= memory_at:
+            memory = (memory + [(clock() - began, free_memory(device) or "not read")])[-MEMORY_KEPT:]
+            memory_at += MEMORY_EVERY
+        now_pid = device.pid(game_pid)
         if now_pid:
             game_pid = now_pid
         elif game_pid:
-            found, ended = device.exit_record(game_pid)
-            if not found and device.pid() == game_pid:
+            found, ended = device.exit_record(game_pid, clock, sleep)
+            if not found and device.pid(game_pid) == game_pid:
                 continue  # pidof's answer lost, not the process
-            return ended, device.exit_seen
+            if not found:
+                return None, "\n".join((device.exit_seen, system_view(device, starts, clock, sleep), memory_seen(memory),
+                                         life_events(device)))
+            if ended is not None and ended > 128:
+                return ended, "\n".join((device.exit_seen, memory_seen(memory), life_events(device)))
+            return ended, device.exit_seen if ended == 0 else device.exit_seen + "\n" + memory_seen(memory)
         elif clock() > began + START_SECONDS:
-            return None, "the game process %s never appeared in %d seconds\n%s" % (GAME_PROCESS, START_SECONDS,
-                                                                                    device_state(device))
+            return None, "the game process %s never appeared in %d seconds\n%s\n%s" % (
+                GAME_PROCESS, START_SECONDS, device_state(device), memory_seen(memory))
         sleep(0.25)
     seen = device_state(device)
     device.shell("am force-stop " + PACKAGE)
-    return None, "the start check did not end in %d seconds; stopped\n%s" % (limit, seen)
+    return None, "the start check did not end in %d seconds; stopped\n%s\n%s" % (limit, seen, memory_seen(memory))
+
+
+def apk_package(apk):
+    """The application id an APK installs as: the package attribute of AndroidManifest.xml's <manifest> element, read from
+    the compiled (binary) XML in the archive. None when the file is no APK or the manifest cannot be read."""
+    import struct
+    import zipfile
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            data = archive.read("AndroidManifest.xml")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
+    if len(data) < 8 or struct.unpack_from("<H", data, 0)[0] != 0x0003:
+        return None
+    strings = []
+    at = struct.unpack_from("<H", data, 2)[0]
+    while at + 8 <= len(data):
+        kind, head, size = struct.unpack_from("<HHI", data, at)
+        if size < 8 or at + size > len(data):
+            return None
+        if kind == 0x0001:  # the string pool
+            count, _, flags, start = struct.unpack_from("<IIII", data, at + 8)
+            utf8 = bool(flags & 0x100)
+            for n in range(count):
+                pos = at + start + struct.unpack_from("<I", data, at + head + n * 4)[0]
+                if utf8:
+                    pos += 2 if data[pos] & 0x80 else 1  # the length in characters
+                    length = data[pos]
+                    if length & 0x80:
+                        length = ((length & 0x7F) << 8) | data[pos + 1]
+                        pos += 1
+                    strings.append(data[pos + 1:pos + 1 + length].decode("utf-8", "replace"))
+                else:
+                    length = struct.unpack_from("<H", data, pos)[0]
+                    if length & 0x8000:
+                        length = ((length & 0x7FFF) << 16) | struct.unpack_from("<H", data, pos + 2)[0]
+                        pos += 2
+                    strings.append(data[pos + 2:pos + 2 + length * 2].decode("utf-16-le", "replace"))
+        elif kind == 0x0102:  # an element's start: the first is <manifest>
+            name, attr_start, attr_size, attr_count = struct.unpack_from("<IHHH", data, at + 20)
+            if name >= len(strings) or strings[name] != "manifest":
+                return None
+            for n in range(attr_count):
+                ns, attr, raw, _, _, kind_of, value = struct.unpack_from("<IIIHBBI", data, at + 16 + attr_start + n * attr_size)
+                if ns == 0xFFFFFFFF and attr < len(strings) and strings[attr] == "package":
+                    index = raw if raw != 0xFFFFFFFF else (value if kind_of == 0x03 else None)
+                    return strings[index] if index is not None and index < len(strings) else None
+            return None
+        at += size
+    return None
+
+
+def install_test_app(device, apk):
+    """adb install -r of `apk` once its own id is PACKAGE: adb installs by the APK's id, so a player's build (dev.nebula.galaxy)
+    would replace the player's game. Returns adb's last line; raises SystemExit, before adb is asked, for any other APK."""
+    found = apk_package(apk)
+    if found != PACKAGE:
+        raise SystemExit("refused: %s installs as %s, not the test app %s (nothing was installed)" % (
+            apk, found or "an unreadable id", PACKAGE))
+    r = device.adb("install", "-r", apk)
+    said = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
+    return said[-1] if said else "adb install said nothing"
 
 
 def device_lock(path, who):
@@ -394,6 +662,17 @@ def frame_timeline_capture(device, run_folder, limit, clock):
     return frametimeline.Capture(device, run_folder, PACKAGE, limit, clock)
 
 
+def write_window(test, run_folder):
+    """A window the test names (its pictures' size, which its boxes and references are in) as the run's window.txt: the
+    test app draws the game in a surface of that size (Harness.java window), the screen showing it stretched. A test
+    that names none plays at the screen's size (the tablet's tour) and has no window.txt."""
+    path = pathlib.Path(run_folder) / "window.txt"
+    if test.get("window_named"):
+        path.write_text("%d %d\n" % tuple(test["window"]), encoding="utf-8", newline="\n")
+    elif path.exists():
+        path.unlink()
+
+
 def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time, sleep=time.sleep):
     for m in test["mods"]:
         if m["install"] == "import":
@@ -438,6 +717,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     diagnostics = lt.run_diagnostics(test, args)
     if diagnostics:
         (run_folder / "diagnostics.txt").write_text(",".join(diagnostics) + "\n", encoding="utf-8", newline="\n")
+    write_window(test, run_folder)
     name = "".join(c if c.isalnum() or c in "._-" else "_" for c in
                    ("%s-%s" % (test["name"], datetime.datetime.now().strftime("%H%M%S")))[:64])
     app_files = device.files()
@@ -461,11 +741,11 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     device.shell("am force-stop " + PACKAGE)
     device.adb("logcat", "-c")
     began = clock()
-    code, out = device.shell("am start -W -n %s --es nebula.harness %s --ei nebula.seconds %d" % (
-        ACTIVITY, name, limit + int(lt.HANG_SECONDS) + 30))
+    code, out = device.start_activity("--es nebula.harness %s --ei nebula.seconds %d" % (
+        name, limit + int(lt.HANG_SECONDS) + 30))
     if code != 0 or "Error" in out:
         raise lt.SetupFailed("am start: %s" % out.strip()[:300])
-    ended, game_pid, gone, starts = None, "", False, 1
+    ended, game_pid, gone, starts = None, device.first_pid() if not out else "", False, 1
     # The game's progress is read from the device's log (lt.Progress). The limit is when the runner looks at how the run
     # stands, judged by the steps as on a PC (luma_test.py watch_run, evaluate): the game's own --seconds is set beyond it.
     # Hung when no step came for lt.HANG_SECONDS while the process lived; a limit that passes in a pause waits for steps to
@@ -478,8 +758,16 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
         past = clock() >= deadline
         if past and not game_pid:
             break  # the game never appeared
-        now_pid = device.pid()
+        now_pid = device.pid(game_pid)
         if now_pid and game_pid and now_pid != game_pid:
+            old_end = end_before_replaced(device, game_pid, clock, sleep)
+            if old_end is not None:
+                # The run's process ended (a crash) and another started in its place before this look: the run ended
+                # there, and the other is stopped before the run's folder is read back.
+                (run_folder / "exit-info.txt").write_text(device.exit_seen, encoding="utf-8")
+                device.shell("am force-stop " + PACKAGE)
+                ended, gone = old_end, True
+                break
             # The game started again (GameActivity.restartGame) between two looks: the new process is the run's.
             starts += 1
             deadline = clock() + limit
@@ -505,7 +793,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
         elif game_pid:
             found, ended = device.exit_record(game_pid, clock, sleep)
             (run_folder / "exit-info.txt").write_text(device.exit_seen, encoding="utf-8")
-            if not found and device.pid() == game_pid:
+            if not found and device.pid(game_pid) == game_pid:
                 # pidof answered nothing for a process that is still there (adb's answer lost, not the process):
                 # still running.
                 continue
@@ -541,25 +829,37 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     if r.returncode != 0 or not r.stdout:
         raise lt.SetupFailed("the run's folder could not be read back from the device")
     back.write_bytes(r.stdout)
-    with tarfile.open(back) as tar:
-        for member in tar.getmembers():
-            # Only the run's own files, under its own name (no absolute path, no "..").
-            parts = pathlib.PurePosixPath(member.name).parts
-            if not parts or parts[0] != name or ".." in parts or not (member.isfile() or member.isdir()):
-                continue
-            target = run_folder.joinpath(*parts[1:])
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with tar.extractfile(member) as source, open(target, "wb") as out_file:
-                    shutil.copyfileobj(source, out_file)
+    take_back(back, run_folder, name)
     back.unlink()
     device.run_as("rm -rf %s/harness/%s" % (app_files, name))
     log = device.adb("logcat", "-d", "-v", "raw", "-s", *LOG_TAGS).stdout
     (run_folder / "run.log").write_bytes(log.replace(b"\r\n", b"\n"))
     return {"code": ended, "seconds": seconds, "frozen": frozen, "mods": placed, "exe": "GameActivity", "starts": starts,
             "no_exit_record": no_record, **dict(progress.snapshot(), hung=hung, limit_hit=limit_hit)}
+
+
+def take_back(back, run_folder, name):
+    """The run's folder as the device left it, from the tar `back` (its files under `name`): the saves and settings the
+    tar holds replace the run folder's whole, so a file the game removed stays removed (a crash record it took, M-031:
+    kept, a test continued from this one started with it again). Only the run's own files (no absolute path, no "..")."""
+    with tarfile.open(back) as tar:
+        members = []
+        for member in tar.getmembers():
+            parts = pathlib.PurePosixPath(member.name).parts
+            if not parts or parts[0] != name or ".." in parts or not (member.isfile() or member.isdir()):
+                continue
+            members.append((member, parts[1:]))
+        for sub in ("saves", "settings"):
+            if any(rest[:1] == (sub,) for _, rest in members) and (run_folder / sub).exists():
+                shutil.rmtree(run_folder / sub)
+        for member, rest in members:
+            target = run_folder.joinpath(*rest)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tar.extractfile(member) as source, open(target, "wb") as out_file:
+                    shutil.copyfileobj(source, out_file)
 
 
 def prepare(args):
@@ -570,12 +870,10 @@ def prepare(args):
     if taken is not None:
         raise SystemExit("the device's lock %s is held: %s" % (args.device_lock, taken))
     try:
-        r = device.adb("install", "-r", args.apk)
-        said = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
-        print("install:", said[-1] if said else "adb install said nothing")
-        if r.returncode != 0 or not device.installed():
-            # The APK is not the test app (a build without -Debuggable is dev.nebula.galaxy): it went nowhere, as
-            # adb installs by the APK's own id; nothing of the player's game was touched.
+        # The APK's own id is read first (install_test_app): a build without -Debuggable is dev.nebula.galaxy, which adb
+        # would install over the player's game.
+        print("install:", install_test_app(device, args.apk))
+        if not device.installed():
             raise SystemExit("the test app %s is not on the device after the install" % PACKAGE)
         push_pak(device, args.pak, getattr(args, "key", ""))
     finally:
@@ -799,11 +1097,9 @@ def start_check_command(args):
         raise SystemExit("the device's lock %s is held: %s" % (args.device_lock, taken))
     try:
         if args.apk:
-            r = device.adb("install", "-r", args.apk)
-            said = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
-            print("install:", said[-1] if said else "adb install said nothing")
+            print("install:", install_test_app(device, args.apk))
         code, seen = start_check(device, args.frames, args.limit)
-        log = device.adb("logcat", "-d", "-v", "brief", "-s", *LOG_TAGS).stdout.decode("utf-8", "replace")
+        log = read_log(device, "-d", "-v", "brief", "-s", *LOG_TAGS)
         print(log.strip())
         print(seen.strip())
         print("start check: %s" % ("pass" if code == 0 else "FAILED (exit %s)" % code))

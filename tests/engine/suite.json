@@ -4,6 +4,8 @@
     "boot",
     "device-lost",
     "device-lost-building",
+    "device-lost-icons",
+    "low-vram-budget",
     "window-small",
     "window-wide",
     "window-ultrawide",
@@ -39,6 +41,14 @@
     "screen-texts",
     "screen-texts-pal",
     "screen-texts-jp",
-    "stream-cold-store"
+    "stream-cold-store",
+    "title-reset-benchmark",
+    "title-pointer",
+    "ten-bit-output",
+    "file-select",
+    "ending-movie",
+    "fsr-generation-resize",
+    "upscaler-switch-no-drain",
+    "msaa-scene"
   ]
 }

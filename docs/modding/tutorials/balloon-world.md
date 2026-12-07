@@ -254,7 +254,7 @@ fn send(hint: text) {
 
 task send_task(h: Hidden) {
     guard let answer = wait request("POST", "/balloons", json.encode(h)), let kept = json.decode<Hidden>(answer) else {
-        remove_balloon()
+        if holds("stage") { remove_balloon() }   // after a wait the stage may have ended: ask
         wait outcome(text "Balloon_NotSent")
         return
     }
@@ -300,7 +300,7 @@ task find_task() {
         return
     }
     let h = all[i]
-    remove_balloon()
+    if holds("stage") { remove_balloon() }
     guard let b = actor.spawn(k, h.at) else {
         mode = Mode.Idle
         return
@@ -315,7 +315,7 @@ task find_task() {
 }
 
 fn touched(b: LiveActor) {
-    if mode != Mode.Finding {
+    if mode != Mode.Finding or not holds("stage") {   // a function given as a value proves nothing: ask
         return
     }
     guard let h = hunted else {
@@ -359,7 +359,7 @@ on step {
         log fact "time_up" "hide"
         start outcome(text "Balloon_HideTimeUp")
     } else {
-        remove_balloon()
+        if holds("stage") { remove_balloon() }   // `on step` proves nothing: ask
         hunted = none
         log fact "time_up" "find"
         start outcome(text "Balloon_FindTimeUp")
@@ -393,7 +393,7 @@ on frame {
     }
     if mode == Mode.Hiding and now.steps > 0 {
         if let a = place {
-            if input.read(a).pressed != 0 {
+            if input.read(a).pressed != 0 and holds("stage") {   // `on frame` proves nothing: ask
                 put_balloon()
             }
         }
@@ -547,7 +547,7 @@ The mod treats any other answer as a failure, and the result screen tells the pl
 
 ## Testing the mod
 
-The finished mod's `tests/server/` folder contains a second mod that acts as a balloon server on port 18741 of this computer. It starts with one balloon ahead of the starting point of Good Egg Galaxy, keeps what it receives while the game runs, and writes each request as facts that the tests check. Each test sets the `server` option to `http://127.0.0.1:18741`, so no test reaches the internet.
+The finished mod's `tests/server/` folder contains a second mod that acts as a balloon server on this computer, on the port its `port` option names. It starts with one balloon ahead of the starting point of Good Egg Galaxy, keeps what it receives while the game runs, and writes each request as facts that the tests check. Each test gives the server a free port and sets the `server` option to `http://127.0.0.1:` and that port (`{"free_port": "balloons", "text": "http://127.0.0.1:{port}"}`), so tests run side by side and no test reaches the internet.
 
 * `tests/hide`: Mario walks ahead, the player chooses **Hide a balloon**, walks on and presses the place button. The test passes when the balloon stands on the ground under Mario, the server receives Good Egg Galaxy, star 1, a position on the path from the starting point and the typed hint, the mod receives the balloon's ID, and the result screen says the balloon is hidden.
 * `tests/hide-time-up`: the time limit is 10 seconds and the place button is never pressed. The test passes when the result screen says time is up and the server receives nothing.

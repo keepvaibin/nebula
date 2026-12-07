@@ -189,9 +189,8 @@ void AstroDomeBlueStar::control() {
         return;
     }
 
-    Vec2f screenPos;
-
-    if (!MR::calcScreenPosition(&screenPos, mPosition)) {
+    // Seen in the run volume, the same on every screen (P-243).
+    if (!MR::isSeenOnScreen(mPosition)) {
         return;
     }
 

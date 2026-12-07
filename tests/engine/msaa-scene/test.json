@@ -1,0 +1,53 @@
+{
+  "harness": 1,
+  "name": "msaa-scene",
+  "about": "The scene with MSAA 4x (GALAXY_MSAA_SAMPLES=4) in HoneyBeeKingdomGalaxy 1, whose frames copy the scene for the water's refraction partway through: on Vulkan the pass the scene's end closes leaves the multisampled colour unstored, its resolve being all the frame reads from there on, where the frame's list writes the colour whole before anything reads it (P-006). --diagnostics store-check opens magenta any pass that would load a multisampled colour left unstored, and that pass names itself (\"[msaa-store] ... loaded the multisampled colour left unstored\"): the pictures then change and the line refuses the run. Direct3D 12 and 11 have no store to leave out; their pictures cover the same MSAA scene. The pictures are frames 450 and 600. Direct3D 12's and Vulkan's are judged by the gate's approved pictures (tools/gate/pictures.py), bit for bit, outside the repository: a picture of the game is the game's content. Direct3D 11's are judged by near instead (luma_test.py read_near): on the PC's card, Direct3D 11 blending into a multisampled target sometimes stores a pixel's samples as one value, the floor of their mean, and which pixels it does changes from run to run (ledger P-387, the driver's doing: a program of its own shows it). In 20 runs of this play no two Direct3D 11 pictures differed by more than 1 level, on at most 7 pixels; near passes a picture within 2 levels on at most 64 pixels of the stored picture its hash names (the gate's store, outside the repository).",
+  "near": {
+    "renderer": "d3d11",
+    "machine": ["NVIDIA GeForce RTX 5090", "32.0.16.1088"],
+    "levels": 2,
+    "pixels": 64,
+    "pictures": {
+      "arrive": "6f8ec88afe57e3ebe9ceec25b5d1971bd6665eaca7fd299ec5bc45fdf21cea9c",
+      "later": "5962be8c91a4c9f035a8a22821367254be386d8d5c5b8d6f4e7bc349d852e165"
+    }
+  },
+  "diagnostics": [
+    "store-check"
+  ],
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "stage": {
+    "name": "HoneyBeeKingdomGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "settings": [
+    "GALAXY_MSAA_SAMPLES=4"
+  ],
+  "steps": [
+    {
+      "at": 450,
+      "picture": "arrive"
+    },
+    {
+      "at": 600,
+      "picture": "later"
+    },
+    {
+      "at": 620,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[Renderer\\] scene target MSAA 4x"
+    },
+    {
+      "no_log": "loaded the multisampled colour left unstored"
+    }
+  ]
+}

@@ -1,0 +1,119 @@
+{
+  "harness": 1,
+  "name": "2239-live-pause-off-held",
+  "about": "the same stage and steps without a live pause: the open settings menu holds the scene and fades its sound (MarioActor::control does not run under it); once the menu closes the stick reaches the game",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-live-held"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 70,
+      "settings": "display"
+    },
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4244
+      ]
+    },
+    {
+      "at": 130,
+      "stick": [
+        0,
+        1
+      ],
+      "frames": 60
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 210,
+      "key": "esc"
+    },
+    {
+      "at": 270,
+      "stick": [
+        0,
+        1
+      ],
+      "frames": 60
+    },
+    {
+      "at": 340,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4243
+      ]
+    },
+    {
+      "at": 350,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-live-held.ticks_before",
+      "more": 0
+    },
+    {
+      "fact": "mod.sys-live-held.under_menu",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live-held.stick_under_menu",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live-held.stick_after",
+      "more": 30
+    },
+    {
+      "sound": [
+        110,
+        200
+      ],
+      "rms": [
+        -200,
+        -38
+      ]
+    },
+    {
+      "sound": [
+        260,
+        340
+      ],
+      "rms": [
+        -30,
+        0
+      ]
+    }
+  ]
+}

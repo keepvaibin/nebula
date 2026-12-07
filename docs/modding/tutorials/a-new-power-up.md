@@ -87,7 +87,7 @@ a-new-power-up/
      ],
      "needs": [{ "id": "lumakit", "version": ">=1.0.0" }],
      "layers": [{ "name": "base" }],
-     "code": { "platforms": ["windows-x64", "windows-arm64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "android-arm64", "android-x64", "ios-arm64"]}
+     "code": { "platforms": ["windows-x64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "android-arm64", "android-x64"]}
    }
    ```
 
@@ -212,7 +212,9 @@ fn hit(h: projectile.Hit, mine: HitSensor, other: HitSensor) -> projectile.Then 
     }
     if let enemy = other.mHost {
         start flash(ref(enemy))
-        MR::appearCoinPop(enemy, enemy.mPosition, 3)
+        if can(MR::appearCoinPop) {                       // a function given as a value proves nothing: ask
+            MR::appearCoinPop(enemy, enemy.mPosition, 3)
+        }
         log fact "defeated" true
     }
     return projectile.Then.Burst

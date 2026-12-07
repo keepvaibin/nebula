@@ -2,6 +2,7 @@
 // The game's own parts a start with mods needs (mod_start_check.h).
 
 #include "galaxy/mod_start_check.h"
+#include "galaxy/path_text.h"
 
 #include "galaxy/asset_store.h"
 #include "galaxy/mod_log.h"
@@ -16,6 +17,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/windows_paths.h"
 #elif !defined(__APPLE__)
 #include <dlfcn.h>
@@ -54,7 +56,7 @@ std::string importer_missing() {
     }
     // As mod_plugins.cpp loads it: its own C runtime comes from System32.
     HMODULE const library =
-        LoadLibraryExW(L"nebula_import.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        ::galaxy::win::load_beside_program(L"nebula_import.dll");
     if (library == nullptr) {
         return "nebula_import.dll did not load (error " + std::to_string(GetLastError()) + ")";
     }
@@ -101,20 +103,20 @@ std::string space_missing(const fs::path& folder, std::uint64_t cook_bytes, std:
     std::error_code error;
     fs::create_directories(folder, error);
     if (error) {
-        return "the cook folder " + folder.string() + " cannot be made (" + error.message() + ")";
+        return "the cook folder " + galaxy::path_text(folder) + " cannot be made (" + error.message() + ")";
     }
     const fs::path probe = folder / "write.probe";
     {
         std::ofstream out(probe, std::ios::binary | std::ios::trunc);
         out << "nebula\n";
         if (!out) {
-            return "the cook folder " + folder.string() + " cannot be written";
+            return "the cook folder " + galaxy::path_text(folder) + " cannot be written";
         }
     }
     fs::remove(probe, error);
     const fs::space_info room = fs::space(folder, error);
     if (error) {
-        return "the free space of " + folder.string() + " cannot be read (" + error.message() + ")";
+        return "the free space of " + galaxy::path_text(folder) + " cannot be read (" + error.message() + ")";
     }
     if (room.available < want) {
         return "the cook folder has " + megabytes(room.available) + " free; the cook needs " + needed;

@@ -8,6 +8,11 @@
 // history pairing are tested on their own.
 #include "galaxy/render/frame_schedule.h"
 
+#include "core/fade_stencil.h"
+#include "galaxy/render/detail_governor.h"
+
+#include <nebula_game_api.h>
+
 #include "galaxy/frame_phase.h"
 #include "galaxy/game_step.h"
 #include "galaxy/precise_wait.h"
@@ -539,6 +544,29 @@ void test_varying_lateness() {
     check(delay_ms > 1.8 && delay_ms < 2.4, what);
 }
 
+// P-377: the lists that a run walks twice at one t, or at a t below one it walked (each picture's t; a frame's is 1), or
+// whose frame it shows more than once. A walk at a t already walked starts a new history (walk_time), so it does not draw
+// what the first walk drew; RenderCore walks a superseded sequence once more, at t = 1, which only a sequence that has not
+// shown its frame can be (supersede), so pictures of strictly rising t keep that walk single too.
+std::size_t lists_walked_twice_at_one_t(const Run& r) {
+    std::size_t lists = 0;
+    int list = -1;
+    double last = -1.0;
+    bool twice = false;
+    for (const Shown& s : r.shown) {
+        const double t = s.picture.kind == SchedulePicture::Kind::Frame ? 1.0 : s.picture.t;
+        if (s.frame != list) {
+            lists += twice ? 1u : 0u;
+            list = s.frame;
+            last = -1.0;
+            twice = false;
+        }
+        twice |= t <= last;
+        last = t;
+    }
+    return lists + (twice ? 1u : 0u);
+}
+
 // Every rate of file E A.5 and the head's "Any refresh rate" sample points (G2.1 proof 1): the named rates, 300 random
 // ones between 40 and 500 Hz from a fixed seed (most not whole numbers), each on timed vblanks and on a swap chain that
 // tears, under steady, varying and spiking load. No picture is early, none is two in a vblank, each slot of a timed
@@ -586,13 +614,14 @@ void test_every_rate() {
                 const double lead = interpolated ? expected_lead(refresh, timed) : 0.0;
                 bool leads = true;
                 for (const Shown& s : r.shown) leads &= std::abs(s.lead - lead) < 1e-9;
+                const std::size_t twice = lists_walked_twice_at_one_t(r);
                 const bool ok = e.early == 0u && e.frames_once && (!interpolated || (e.rising && e.on_grid)) &&
-                                (!interpolated || l == 2 || e.lag_max < kStep / 2.0) && leads;
+                                (!interpolated || l == 2 || e.lag_max < kStep / 2.0) && leads && twice == 0u;
                 if (!ok && bad++ < 10u) {
                     std::printf("  %.2f Hz %s %s: early %zu, frames once %d, rising %d, on grid %d, lag %.0f ticks, "
-                                "lead %s\n",
+                                "lead %s, lists walked twice at one t %zu\n",
                                 refresh, timed ? "timed" : "tearing", load_names[l], e.early, e.frames_once ? 1 : 0,
-                                e.rising ? 1 : 0, e.on_grid ? 1 : 0, e.lag_max, leads ? "right" : "WRONG");
+                                e.rising ? 1 : 0, e.on_grid ? 1 : 0, e.lag_max, leads ? "right" : "WRONG", twice);
                 }
             }
         }
@@ -1370,6 +1399,9 @@ void test_walk_pairing() {
     w = schedule.walk_time(&a, nullptr, false, 1.0f, true);
     check(!w.reset && w.t_prev == 0.5f, "the same pair: motion from t = 1/2");
     schedule.walked(&a, 1.0f);
+    // P-377: the same list again at the t it was walked at has no picture before it on its clock: a new history, so it
+    // does not draw what its first walk drew (the R3.2a double walk). Play never asks for one (lists_walked_twice_at_one_t).
+    check(schedule.walk_time(&a, nullptr, false, 1.0f, false).reset, "the same list at the same t: a new history");
     arrive(schedule, kFrequency * 2, kFrequency * 2, 0, true);
     w = schedule.walk_time(&b, &a, false, 0.5f, true);
     check(!w.reset && w.t_prev == 0.0f, "the next pair from its frame before's end: t = 0");
@@ -2030,6 +2062,192 @@ void test_capped_frames_keep_their_refresh() {
     check(display.suspended > 0u, "none fits: the generated pictures' temporal upscaling suspended");
 }
 
+// 2D (low-end GPUs): held at 95 % to 150 % of its budget, the scene's GPU time moves the detail and then the resolution
+// down and they settle; they never hunt (a level or a step back up and down again) while the load stays. Near a level's
+// 90 % line the noise may take one more level down late (three pictures over it in a row), never one back up. The two are
+// driven as DynamicResolution::choose drives them: the detail first, with room to rise only at the resolution's ceiling,
+// the resolution only once the detail is at its last level. The scene's cost: a fixed quarter and three quarters that
+// scale with the step's pixels, each detail level a further 6 % less; every picture's time off by up to 5 % either way.
+void test_governors_sustained_load() {
+    constexpr double kBudget = 1000.0 / 60.0;
+    for (const double load : {0.95, 1.0, 1.05, 1.2, 1.5}) {
+        DetailGovernor detail;
+        ResolutionGovernor resolution;
+        std::uint32_t noise = 0x2545f491u;
+        int last_direction = 0;  // +1 the picture got cheaper (down a level or step), -1 dearer
+        unsigned reversals = 0u, changes = 0u, last_change = 0u;
+        unsigned level = 0u, step = 0u;
+        constexpr unsigned kPictures = 60u * 600u;      // ten minutes at 60 a second
+        constexpr unsigned kSettledBy = kPictures / 2u;  // no change in the last five minutes
+        for (unsigned f = 0u; f < kPictures; ++f) {
+            noise = noise * 1664525u + 1013904223u;
+            const double jitter = 0.95 + 0.10 * static_cast<double>(noise >> 8) / 16777216.0;
+            const double side = static_cast<double>(resolution.sixteenths()) / 16.0;
+            const double cost = (0.25 + 0.75 * side * side) * (1.0 - 0.06 * static_cast<double>(level));
+            const double gpu_ms = load * kBudget * cost * jitter;
+            const bool at_ceiling = resolution.step() == resolution.highest_step();
+            const unsigned new_level = detail.update(gpu_ms, kBudget, kBudget, at_ceiling);
+            if (detail.lowest()) {
+                (void)resolution.update(gpu_ms, kBudget, kBudget);
+            }
+            const unsigned new_step = resolution.step();
+            const int direction = new_level > level || new_step > step ? 1 : (new_level < level || new_step < step ? -1 : 0);
+            if (direction != 0) {
+                ++changes;
+                last_change = f;
+                reversals += last_direction != 0 && direction != last_direction ? 1u : 0u;
+                last_direction = direction;
+            }
+            level = new_level;
+            step = new_step;
+        }
+        char what[192];
+        std::snprintf(what, sizeof(what),
+                      "governors at %.0f %% of the budget: %u changes, the last at %.1f s, %u reversals (level %u, %u/16)",
+                      load * 100.0, changes, static_cast<double>(last_change) / 60.0, reversals, level, resolution.sixteenths());
+        check(reversals == 0u && changes > 0u && last_change < kSettledBy, what);
+    }
+}
+
+// The detail Nebula adds past the console's picture (detail_governor.h): spent a level at a time while the GPU's time stays
+// over its budget, down to the console's picture and no further; back a level at a time once the time, with what the level
+// above was measured to cost, leaves room, and only where the resolution is whole.
+void test_detail_governor() {
+    constexpr double kBudget = 16.6, kPicture = 16.6;
+    const auto run = [](DetailGovernor& governor, unsigned pictures, double gpu_ms, bool may_rise) {
+        for (unsigned f = 0; f < pictures; ++f) {
+            (void)governor.update(gpu_ms, kBudget, kPicture, may_rise);
+        }
+        return governor.level();
+    };
+    DetailGovernor governor;
+    check(run(governor, 2000u, 9.0, true) == 0u, "detail: a GPU within its budget keeps every level's detail");
+    (void)run(governor, 20u, 9.0, true);
+    (void)governor.update(20.0, kBudget, kPicture, true);
+    (void)governor.update(20.0, kBudget, kPicture, true);
+    check(run(governor, 200u, 9.0, true) == 0u, "detail: two slow pictures are no trend");
+    check(run(governor, 4u, 20.0, true) == 1u, "detail: over 90 % for 3 pictures and 50 ms: one level down");
+    check(run(governor, 12u, 20.0, true) == 1u, "detail: a level waits for its measurement before the next");
+    check(run(governor, 2000u, 20.0, true) == kDetailLevelCount - 1u && governor.lowest(),
+          "detail: held over budget, down to the console's picture");
+    check(run(governor, 2000u, 30.0, true) == kDetailLevelCount - 1u, "detail: never past the console's picture");
+    check(run(governor, 2000u, 4.0, false) == kDetailLevelCount - 1u, "detail: no level back while the resolution is not whole");
+    const unsigned rose = run(governor, 2000u, 4.0, true);
+    check(rose == 0u, "detail: room for long enough, back level by level to all of it");
+
+    // A level whose measured cost leaves no room stays left out: down from 11 ms to 6 ms the first level cost 5.
+    DetailGovernor measured;
+    (void)run(measured, 40u, 11.0, true);
+    (void)run(measured, 4u, 16.0, true);  // over: down a level, the level before measured at 16 ms
+    check(measured.level() == 1u, "detail: one level down");
+    check(run(measured, 2000u, 9.0, true) == 1u, "detail: 9 ms with the level's 7 ms back is over 75 %: it stays out");
+    check(run(measured, 2000u, 3.0, true) == 0u, "detail: 3 ms with its 7 ms back fits: the level returns");
+
+    DetailGovernor reset;
+    (void)run(reset, 2000u, 20.0, true);
+    reset.reset();
+    check(reset.level() == 0u, "detail: a reset draws all of it again");
+
+    // G10.15: what a level leaves out fades over a band of sizes and eases over a time between levels.
+    constexpr unsigned kLast = kDetailLevelCount - 1u;
+    constexpr float kUnmeasured = std::numeric_limits<float>::infinity();
+    check(detail_share(kDetailFarPixels, 0.01f, 0u) == 1.0f && detail_share(kDetailRefinePixels, 0.0f, 0u) == 1.0f,
+          "fade: level 0 draws every far object and refines every curve");
+    check(detail_share(kDetailFarPixels, 1.0e6f, kLast) == 0.0f && detail_share(kDetailFarPixels, kUnmeasured, kLast) == 0.0f &&
+              detail_share(kDetailRefinePixels, kUnmeasured, kLast) == 0.0f,
+          "fade: the last level is the console's picture");
+    check(detail_share(kDetailFarPixels, kUnmeasured, 1u) == 1.0f && detail_share(kDetailRefinePixels, kUnmeasured, kLast - 1u) == 1.0f,
+          "fade: what cannot be sized is drawn at every level but the last");
+    check(detail_share(kDetailFarPixels, 4.0f, 1u) == 0.0f && detail_share(kDetailFarPixels, 6.0f, 1u) == 0.5f &&
+              detail_share(kDetailFarPixels, 8.0f, 1u) == 1.0f && detail_share(kDetailFarPixels, 100.0f, 1u) == 1.0f,
+          "fade: a band from the level's pixels to twice them, linear between");
+    check(detail_share(kDetailFarPixels, std::numeric_limits<float>::quiet_NaN(), 1u) == 0.0f, "fade: no measure, no share");
+    bool continuous = true;  // no step bigger than the size's own change: no pop as an object nears or recedes
+    for (unsigned level = 1u; level < kLast; ++level) {
+        float before = detail_share(kDetailFarPixels, 0.0f, level);
+        for (float span = 0.05f; span < 200.0f; span += 0.05f) {
+            const float share = detail_share(kDetailFarPixels, span, level);
+            continuous = continuous && share >= before && share - before <= 0.05f / kDetailFarPixels[level] + 1e-4f;
+            before = share;
+        }
+    }
+    check(continuous, "fade: the share grows with the size and never jumps");
+    check(eased_detail_share(kDetailFarPixels, 6.0f, 1.5f) == 0.25f && eased_detail_share(kDetailFarPixels, 6.0f, 1.0f) == 0.5f &&
+              eased_detail_share(kDetailFarPixels, 6.0f, 2.0f) == 0.0f,
+          "fade: between two levels, between their shares");
+    check(eased_detail_share(kDetailFarPixels, 1.0e6f, static_cast<float>(kLast) - 0.25f) == 0.25f &&
+              eased_detail_share(kDetailFarPixels, 1.0e6f, 99.0f) == 0.0f && eased_detail_share(kDetailFarPixels, 1.0f, -3.0f) == 1.0f,
+          "fade: into the last level over the time too; outside the levels, the end's");
+    check(detail_fade(0.0f) == 0u && detail_fade(1.0f) == kFadeSteps && detail_fade(0.5f) == 8u && detail_fade(2.0f) == kFadeSteps &&
+              detail_fade(-1.0f) == 0u && detail_fade(0.001f) == 1u && detail_fade(0.999f) == kFadeSteps - 1u,
+          "fade: shares as the draw's pattern step, never all or none between");
+    float eased = 0.0f;
+    unsigned changes = 0u;
+    float last_value = eased;
+    for (unsigned frame = 0u; frame < 12u; ++frame) {  // 200 ms at 60 frames a second
+        eased = ease_detail_level(eased, 1u, 1000.0 / 60.0);
+        changes += eased != last_value ? 1u : 0u;
+        last_value = eased;
+    }
+    check(std::fabs(eased - 1.0f) < 1e-4f && changes == 12u, "fade: a level change eases over 200 ms, a little each picture");
+    check(ease_detail_level(3.0f, 1u, 10000.0) == 1.0f && ease_detail_level(1.0f, 1u, 16.0) == 1.0f &&
+              ease_detail_level(1.0f, 4u, -5.0) == 1.0f,
+          "fade: the ease stops at the level and never runs backwards");
+    check(DetailGovernor::kSettleMs >= kDetailFadeMs, "fade: a level holds until its fade has ended");
+}
+
+
+// G10.15: the fade pattern the stencil holds (core/fade_stencil.h). The pattern's four writes give each pixel its
+// step; a fading draw at step f keeps the pixels below f and its other side those at or above it: together every pixel
+// once, none twice; the game's stencil keeps its own four bits.
+void test_fade_stencil() {
+    using namespace galaxy::render::core;
+    unsigned steps[16]{};
+    for (unsigned b = 0; b < 4u; ++b) {
+        const StencilState write = stencil_state(kStatePatternWrite | b << kStatePatternShift);
+        for (unsigned p = 0; p < 16u; ++p) {
+            if (((kBayer4[p] >> b) & 1u) != 0u) {  // the program keeps the pixel: REPLACE through the write mask
+                steps[p] = (steps[p] & ~static_cast<unsigned>(write.write_mask)) | (kPatternReference & write.write_mask);
+            }
+        }
+    }
+    bool every_step = true, one_side = true;
+    for (unsigned p = 0; p < 16u; ++p) {
+        every_step = every_step && (steps[p] >> kFadeStencilShift) == kBayer4[p] && (steps[p] & kGameStencilMask) == 0u;
+    }
+    const StencilState below = stencil_state(kStateFadeBelow), above = stencil_state(kStateFadeAbove);
+    const auto passes = [](const StencilState& s, unsigned reference, unsigned value) {
+        const unsigned r = reference & s.compare_mask, v = value & s.compare_mask;
+        return s.front.compare == StencilCompare::Greater ? r > v : s.front.compare == StencilCompare::LessEqual ? r <= v : false;
+    };
+    unsigned shown[kFadeSteps + 1u]{};
+    for (unsigned f = 1u; f < kFadeSteps; ++f) {
+        for (unsigned p = 0; p < 16u; ++p) {
+            const bool a = passes(below, fade_reference(f), steps[p]), b = passes(above, fade_reference(f), steps[p]);
+            one_side = one_side && a != b;
+            shown[f] += a ? 1u : 0u;
+        }
+    }
+    bool share = true;
+    for (unsigned f = 1u; f < kFadeSteps; ++f) {
+        share = share && shown[f] == f;
+    }
+    check(every_step, "fade pattern: the pattern's four writes give each pixel its step and leave the game's bits");
+    check(one_side, "fade pattern: a cross-fade's two sides share no pixel and leave none");
+    check(share, "fade pattern: a fade of f steps keeps f pixels of every 16");
+    check(below.write_mask == 0u && above.write_mask == 0u && below.draw_reference && below.compare_mask == kFadeStencilMask,
+          "fade pattern: a fading draw tests the steps alone and writes nothing");
+    const StencilState erase = stencil_state(kStatePatternErase);
+    check(erase.write_mask == kFadeStencilMask && erase.front.pass == StencilOp::Replace && erase.front.compare == StencilCompare::Always,
+          "fade pattern: the erase writes the four steps' bits, all of them");
+    const StencilState volume = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME));
+    const StencilState if_zero = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_IF_ZERO, NEBULA_STENCIL_KEEP));
+    check(volume.enabled && volume.front.pass == StencilOp::TakeWrap && volume.back.pass == StencilOp::AddWrap &&
+              volume.write_mask == kGameStencilMask && if_zero.front.compare == StencilCompare::Equal &&
+              if_zero.compare_mask == kGameStencilMask && !if_zero.draw_reference && !stencil_state(0u).enabled,
+          "fade pattern: the game's stencil keeps its four bits and its tests");
+}
+
 }  // namespace
 
 int main() {
@@ -2070,6 +2288,9 @@ int main() {
     test_arbiter_warming();
     test_game_mode_ceiling();
     test_capped_frames_keep_their_refresh();
+    test_detail_governor();
+    test_governors_sustained_load();
+    test_fade_stencil();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
         return 1;

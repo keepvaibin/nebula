@@ -181,6 +181,7 @@ private:
     D3D12_CPU_DESCRIPTOR_HANDLE null_srv_{};
     D3D12_CPU_DESCRIPTOR_HANDLE mirror_{};
     std::uint32_t mirror_count_ = 0u;
+    std::uint32_t views_past_heap_ = 0u;  // views publish_view could not place in the heap (it tells the first)
     GrowFn mirror_grow_ = nullptr;
     void* mirror_owner_ = nullptr;
     std::uint32_t views_made_ = 0u;  // one past the highest view index ensured

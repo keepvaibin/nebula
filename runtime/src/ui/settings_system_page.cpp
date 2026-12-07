@@ -9,8 +9,14 @@
 
 namespace galaxy::ui {
 namespace {
-const char* exposed_text(const render::RenderFeatureStatus& status) {
-    return status.settings_exposed ? "READY" : "HIDDEN";
+// An NVIDIA feature's row (P-009): READY when it runs here, else why not, from its status. Streamline, Reflex and DLSS
+// frame generation are no setting, so whether a settings page shows one (settings_exposed) says nothing of it: Streamline
+// running read HIDDEN. `not_here`: the renderer has none of it; `lacking`: what this PC lacks for it.
+[[maybe_unused]] const char* feature_text(const render::RenderFeatureStatus& status, const char* not_here, const char* lacking) {
+    if (status.implemented && status.runtime_supported && status.renderer_ready) return "READY";
+    if (!status.implemented) return not_here;
+    if (!status.runtime_supported) return lacking;
+    return "NOT RUNNING";
 }
 
 const char* renderer_text(render::RendererKind kind) {
@@ -175,11 +181,22 @@ std::vector<SettingsRow> system_page(const render::RenderFeatureCaps& caps, std:
         }
     }
     if (renderers != nullptr) renderer_rows(rows, *renderers);
-    rows.push_back({"NVIDIA STREAMLINE", exposed_text(caps.streamline), nullptr, "LOADS DLSS FROM THE NVIDIA DOWNLOAD"});
-    rows.push_back({"NVIDIA REFLEX", exposed_text(caps.reflex), nullptr, "LOW LATENCY WITH FRAME GENERATION"});
-    rows.push_back({"DLSS", exposed_text(caps.dlss_super_resolution), nullptr, "UPSCALING ON NVIDIA RTX GPUS"});
-    rows.push_back({"DLSS FRAME GENERATION", exposed_text(caps.dlss_frame_generation), nullptr,
-                    "GENERATED FRAMES ON NVIDIA RTX 40 AND 50 GPUS"});
+#if defined(_WIN32)
+    // NVIDIA's features run on Windows only (Direct3D 12 and Vulkan): no other system shows their rows. Reflex and DLSS
+    // frame generation are in no renderer of this version.
+    const bool streamline_running =
+        caps.streamline.implemented && caps.streamline.runtime_supported && caps.streamline.renderer_ready;
+    rows.push_back({"NVIDIA STREAMLINE", feature_text(caps.streamline, "NOT ON THIS RENDERER", "NOT INSTALLED"), nullptr,
+                    "LOADS DLSS FROM THE NVIDIA DOWNLOAD"});
+    rows.push_back({"NVIDIA REFLEX", feature_text(caps.reflex, "NOT IN THIS VERSION", "NOT IN THIS VERSION"), nullptr,
+                    "LOW LATENCY WITH FRAME GENERATION"});
+    rows.push_back({"DLSS",
+                    feature_text(caps.dlss_super_resolution, "NOT ON THIS RENDERER",
+                                 streamline_running ? "NEEDS AN NVIDIA RTX GPU" : "NEEDS NVIDIA STREAMLINE"),
+                    nullptr, "UPSCALING ON NVIDIA RTX GPUS"});
+    rows.push_back({"DLSS FRAME GENERATION", feature_text(caps.dlss_frame_generation, "NOT IN THIS VERSION", "NOT IN THIS VERSION"),
+                    nullptr, "GENERATED FRAMES ON NVIDIA RTX 40 AND 50 GPUS"});
+#endif
     if (const std::size_t colon = post.find(": "); colon != std::string::npos) post.erase(0, colon + 2u);
     rows.push_back({"POST-PROCESS", post, nullptr, "ANTI-ALIASING, FSR 1 AND SHARPENING"});
     if (record_diagnostics != nullptr) {

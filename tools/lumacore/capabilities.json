@@ -55,6 +55,7 @@
     "kernel.classes.rows_again": "A class whose mod has finished frees its place for a new class when a new scene begins: a mod reloaded again and again defines its classes every time, each with a new number",
     "kernel.classes.rows_grow": "As many classes may be live at once as memory holds: past the first 1024 each is made by the name the game gives its creator, its own, an alias or the one it replaces",
     "kernel.services.mod_memory": "A pointer a mod gives a service that cannot be read or written for the bytes the service needs, or a function outside the mod's code, is answered LUMA_E_ARGUMENT and reported; the game and the mod go on",
+    "kernel.services.limits": "A mod that asks for handles without end is refused at each service's stated most (timers, streams, file requests: LUMA_E_LIMIT, reported) and keeps running; a handle given back makes room again; the game goes on",
     "kernel.services.call_cost": "A service's call of a mod's function makes no text and scans no list of mods per call: its name for the guard is made once per service and kind, the mod's record found through a cache",
     "kernel.classes.scene": "A new scene makes a mod class's objects again; the old scene's are forgotten with it",
     "kernel.modules.plain": "No mod with code: the game loads its module without rows (no hook test, no row, no RTTI data, no export), and says so",
@@ -168,6 +169,7 @@
     "ui.open.boot": "ui.open asked for from a mod's start and each frame after answers LUMA_E_BUSY until a scene runs with the system archive's fonts, never a screen on the boot font; the screen made then is live on the stage with its text",
     "call.needs": "A game function that reads a scene object with no test that it is there (the build finds them in the game's source: luma_functions.json needs) is called by a mod only when every object it needs is there; one that only may give null (null_when) is called",
     "call.not_now": "A mod's call of a function whose need is missing is not made: its result is the empty value (null, false, zero) and the mod's log says Call.NotNow with the function and the missing object; the game goes on",
+    "holds.stage": "LumaCore.holds(\"stage\") is 1 from the stage's start (a handler after GameScene::startStagePlayFirst, where a mod places its objects and gravities) to its end, and again in play",
     "ui.no_scene": "ui.open with no scene running, or before the game's fonts are loaded, answers LUMA_E_BUSY and says Ui.NoScene",
     "ui.no_glyph": "A text holding a character its pane's font cannot draw is set, LUMA_OK, and Ui.NoGlyph names the character and its code",
     "ui.mod_font": "A text pane of a mod's layout draws in the mod's own font (Luma/<id>/<path>.brfnt): its kerning between pairs, its fallback game font for a character it lacks at its height on its baseline; a font the store lacks is said (Content.MissingFont) and the message font stands in",
@@ -203,6 +205,8 @@
     "anim.mark": "A play's marks come as LUMA_ANIM_EVENT_MARK each time the clip passes them, every loop",
     "anim.end": "A once clip's end comes as LUMA_ANIM_EVENT_END LUMA_OK; stop, another play, detach give LUMA_E_CANCELLED with the why",
     "anim.frame": "anim reads a play's frame and its clip's last frame",
+    "anim.many": "anim's plays and their events, of every mod together, take as many as memory holds: nine mods with 64 plays alive each (576, past the 512 every mod once shared) all play, a mod is refused only at its own LUMA_ANIM_MOST_PLAYS (LUMA_E_LIMIT, reported) and every END comes (M-087)",
+    "draw.view.mirror": "The game's mirror reflects the camera the picture is drawn from: with a mod's main camera (draw.view main_eye) the mirror camera's view is the main camera's reflected in the mirror's plane, and the game's own again once the mod gives the camera back (M-056)",
     "anim.refusals": "anim's refusals answer their status and write no handle; a missing clip is Content.MissingAnimation",
     "content.model.set_param": "A material shader's parameter set by name on an attached model (its <model>.params place), refused by name when the model lacks it (content.model 1.1)",
     "anim.game_clip": "A clip a mod's animation file replaced is the one the game plays and anim plays",
@@ -256,6 +260,7 @@
     "kernel.guard.nested": "Boundaries nest per thread: a mod's hook calls the game, whose function another mod hooks; a fault names the innermost mod, the outer goes on",
     "kernel.guard.not_resumed": "A stack overflow, or a fault in the game's code under a mod's call, is not resumed: the game ends with a report naming the mod, never silently",
     "kernel.guard.library": "A fault in a library mod's code, reached by another mod's call, is caught at the calling mod's boundary as a fault in its own code: the calling mod is off and taken out, the library mod stays, the game goes on",
+    "kernel.guard.stuck": "A mod's code that runs 10 seconds without returning (a loop that never ends) is stopped by the host's watchdog where it runs and resumed at the boundary like a fault: the game goes on, the mod is off and taken out, the player told on screen and in the mod log",
     "kernel.guard.resume": "A fault in a mod's code (an access it may not make, an illegal instruction, a division by zero) is caught at the boundary: the game goes on as if the code did nothing, the mod is off and taken out, the player told on screen and in the mod log",
     "kernel.guard.time": "Each mod's code time per frame (its boundaries' own time, less the nested ones), the average and the worst of its last 120 frames, read from any thread by luma_guard_cost",
     "material.environment": "A glTF material reflects the stage's light (sky, ground) along the mirrored view, the traced scene where tracing owns the pixel",
@@ -317,6 +322,7 @@
     "kit.ride": "kit.ride conformance: a mount defined, mounted, moved and dismounted (lumakit 2.21)",
     "kit.shop": "kit.shop conformance: wares bought with coins or star bits, stock counted, a purchase refused when short (lumakit 2.15)",
     "kit.ui.kit": "kit.ui.kit conformance: a panel of widgets opened, changed by input and closed (lumakit 2.20)",
-    "docs.examples": "Each example in docs/modding that is a whole mod builds with lumalink build and, in the game, does what its page says"
+    "docs.examples": "Each example in docs/modding that is a whole mod builds with lumalink build and, in the game, does what its page says",
+    "script.text.scratch": "A text a LumaScript mod makes while it runs, given to a game parameter the game only reads during the call (luma_texts.left does not list it), goes to the frame's scratch: a new text each frame for 10,000 frames does not grow the game's memory (N-1093)"
   }
 }

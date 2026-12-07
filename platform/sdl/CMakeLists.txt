@@ -138,6 +138,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/post_process_settings.cpp
     ${rt}/render/render_core.cpp
     ${rt}/render/frame_schedule.cpp
+    ${rt}/render/gpu_drains.cpp
     ${rt}/render/gpu_pass_times.cpp
     ${rt}/render/affine.cpp
     ${rt}/render/core/compose_plan.cpp
@@ -151,7 +152,6 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/galaxy_select.cpp
     ${rt}/benchmark_recommend.cpp
     ${rt}/benchmark.cpp
-    ${rt}/calibration_scene.cpp
     ${rt}/benchmark_stats.cpp
     ${rt}/benchmark_results.cpp
     ${rt}/strict_json.cpp
@@ -203,6 +203,8 @@ add_library(galaxy_render_vk STATIC
     ${rt}/luma_capture.cpp
     ${rt}/luma_input.cpp
     ${rt}/achievements.cpp
+    ${rt}/achievement_hook.cpp
+    ${rt}/live_pause.cpp
     ${rt}/stats.cpp
     ${rt}/input_bindings.cpp
     ${rt}/input/mod_actions.cpp
@@ -300,6 +302,10 @@ if(ANDROID)
     # luma_capture.cpp asks the player for a microphone or camera through SDL (SDL_RequestAndroidPermission, plan
     # 8.2 c): SDL's headers here; the function comes with libSDL3.so, which main links.
     target_link_libraries(galaxy_render_vk PRIVATE SDL3::Headers)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # luma_capture.cpp's Linux backend: SDL3's recording and camera.
+    target_link_libraries(galaxy_render_vk PRIVATE SDL3::SDL3)
+    target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_CAPTURE_SDL=1)
 endif()
 
 # The native game's host on SDL (native/host/host_main.cpp with NEBULA_HOST_SDL): libmain.so on Android (SDL's

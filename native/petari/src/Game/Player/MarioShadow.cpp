@@ -406,8 +406,7 @@ void CollisionShadow::drawAndCaptureTex(PlayerModel* pModel, const Vec3f& rPosit
     }
 
     // Mario's silhouette, a pass into the shadow texture.
-    const ResTIMG* image = mCaptureTex->info();
-    const void* destination = image->image();
+    const void* destination = mCaptureTex->image();
     Frame::targetBegin(destination, mCaptureTex->shareAcross(), mCaptureTex->shareDown(), 0);
     // A pixel of the picture's edge stays clear for the texture's clamp.
     const f32 cEdge = 1.0f / 160.0f;

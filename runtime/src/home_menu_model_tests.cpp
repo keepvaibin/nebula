@@ -57,6 +57,17 @@ int main() {
         check(resume.view() == 257, "question answer view");
         resume.click(1);
         check(resume.poll() == 1 && resume.view() == -1, "pointer confirms quit");
+        // Asked for while the settings are open: answered at once with "return to the game", nothing shown.
+        galaxy::ui::HomeMenuModel refused;
+        refused.refuse();
+        check(refused.poll() == 0 && !refused.visible && refused.view() == -1, "refused: back to the game at once");
+        // The key that opened it closes it on a new press; its held repeats do nothing.
+        galaxy::ui::HomeMenuModel held;
+        held.open();
+        held.key(HomeAction::Close, true);
+        check(held.visible && held.poll() == -1, "the opening key held: no close");
+        held.key(HomeAction::Close, false);
+        check(!held.visible && held.poll() == 0, "the opening key pressed again: closed, back to the game");
         std::cout << "HOME model: passed\n";
         return 0;
     } catch (const std::exception& error) {

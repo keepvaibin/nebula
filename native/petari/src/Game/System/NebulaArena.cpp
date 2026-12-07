@@ -1,6 +1,7 @@
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/System/NebulaArena.hpp"
 
+#include "Game/Util/SharedSpin.hpp"
 #include <new>
 #include <stdlib.h>
 #include <string.h>
@@ -35,14 +36,19 @@ NebulaArena* NebulaArena::sCurrent;
 NebulaArena* NebulaArena::sRoot;
 
 namespace {
-    // The arenas have no lock: only the game thread allocates and frees (NebulaArena.hpp). Two threads inside the
+    // The arenas have no lock while only the game thread allocates and frees (NebulaArena.hpp). Two threads inside the
     // global new or delete at once would corrupt a free list without a sign; this flag makes the overlap a stop that
     // says so (P-012). Plain stores: no cost a lock or an atomic would add to every allocation. The thread
     // sanitizer's build reports the same overlap as a race on it.
     volatile bool sArenaBusy = false;
+    // While the frame list's category runs are recorded on the workers (shareBetweenThreads, G3.6 part 2c-3) a draw may
+    // allocate (a material's first form state): each allocation and free then takes this lock. The game thread
+    // works in that pass too, and nothing else allocates meanwhile.
+    SharedSpin sArenaSpin;
 
     struct ArenaUse {
-        ArenaUse() {
+        const SharedSpin::Held mHeld;
+        ArenaUse() : mHeld(sArenaSpin) {
             if (sArenaBusy) {
                 sArenaBusy = false;
                 NEBULA_PANIC("the game's memory was used by two threads at once (only the game thread allocates)");
@@ -96,7 +102,6 @@ namespace {
         return 64 + (shift - 10) * 4 + quarter;
     }
 
-#ifdef NEBULA_ASAN_HEAPS
     u32 sizeOfClass(u32 index) {
         if (index < 64) {
             return (index + 1) * 16;
@@ -105,7 +110,6 @@ namespace {
         const u32 shift = 10 + (index - 64) / 4;
         return ((index - 64) % 4 + 4) * (1u << (shift - 2));
     }
-#endif
 
     // Every arena, for findFromRoot, sorted by where its span starts: none lies in another, so the one that can hold an
     // address is the last that starts at or before it, found by halving (P-013: every construction and delete asks).
@@ -174,6 +178,10 @@ NebulaArena::NebulaArena() {
     mEnd = mStart + cSpan;
     mNext = mStart;
     mCommitted = mStart;
+    mLive = 0;
+    mName = nullptr;
+    memset(mLiveBlocks, 0, sizeof(mLiveBlocks));
+    memset(mMadeBlocks, 0, sizeof(mMadeBlocks));
     memset(mFree, 0, sizeof(mFree));
     mParent = nullptr;
     mFirstChild = nullptr;
@@ -290,6 +298,7 @@ void* NebulaArena::takeBlock(u32 bytes) {
         commitTo(pBlock + rounded);
     }
     mNext = pBlock + rounded;
+    mMadeBlocks[index]++;
     UNPOISON_BLOCK(pBlock, rounded);
     return pBlock;
 }
@@ -312,7 +321,8 @@ void* NebulaArena::alloc(u32 size, int alignment) {
     const u32 index = classOf(bytes, &rounded);
 
     u8* const pBlock = static_cast< u8* >(takeBlock(bytes));
-
+    mLive += rounded;
+    mLiveBlocks[index]++;
 
     const uintptr_t data = (reinterpret_cast< uintptr_t >(pBlock) + sizeof(Header) + align - 1) & ~static_cast< uintptr_t >(align - 1);
     Header* const pHeader = reinterpret_cast< Header* >(data) - 1;
@@ -336,9 +346,26 @@ void NebulaArena::free(void* pData) {
 
     *reinterpret_cast< void** >(pBlock) = mFree[index];
     mFree[index] = pBlock;
-#ifdef NEBULA_ASAN_HEAPS
+    mLive -= sizeOfClass(index);
+    mLiveBlocks[index]--;
     POISON_BLOCK(pBlock, sizeOfClass(index));
-#endif
+}
+
+s32 NebulaArena::getUses(Use* pUses, s32 max) {
+    for (s32 i = 0; i < sArenaCount && i < max; i++) {
+        const NebulaArena* const pArena = sArenas[i];
+        pUses[i].mName = pArena->mName;
+        pUses[i].mHanded = static_cast< u64 >(pArena->mNext - pArena->mStart);
+        pUses[i].mInUse = pArena->mLive;
+        pUses[i].mInMemory = static_cast< u64 >(pArena->mCommitted - pArena->mStart);
+        pUses[i].mLiveBlocks = pArena->mLiveBlocks;
+        pUses[i].mMadeBlocks = pArena->mMadeBlocks;
+    }
+    return sArenaCount;
+}
+
+u32 NebulaArena::getClassSize(s32 index) {
+    return sizeOfClass(static_cast< u32 >(index));
 }
 
 NebulaArena* NebulaArena::makeCurrent() {
@@ -352,6 +379,10 @@ void NebulaArena::destroyOwned() {
     while (mOwned.getFirst() != mOwned.getEnd()) {
         mOwned.getFirst()->getObject()->~ArenaOwned();
     }
+}
+
+void NebulaArena::shareBetweenThreads(bool shared) {
+    sArenaSpin.share(shared);
 }
 
 void* NebulaArena::alloc(u32 size, int alignment, NebulaArena* pArena) {

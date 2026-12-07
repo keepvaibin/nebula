@@ -170,6 +170,11 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             args.add("--shipped-mods");
             args.add(shipped.getPath());
         }
+        final File facts = GameFiles.lumaFacts(this);
+        if (facts != null) {
+            args.add("--luma-facts");
+            args.add(facts.getPath());
+        }
         addDriver(args);
         return args.toArray(new String[0]);
     }
@@ -198,7 +203,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     // shows them (DisplayRate.modeFor): without the request most variable-rate panels hold the game at 60 Hz. The
     // game's own frames (FrameRates.own: up to the step rate) leave the mode to the system.
     private void applyDisplayRate(float maxFps) {
-        final Display display = getDisplay();
+        final Display display = windowDisplay();
         if (display == null) {
             return;
         }
@@ -218,7 +223,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     // The panel's fastest rate, which the game's settings offer interpolation by, and whether the display varies its
     // refresh by itself (Display.hasArrSupport, API 36; not asked below it): the game's variable-refresh answer.
     private void reportPanelRate() {
-        final Display display = getDisplay();
+        final Display display = windowDisplay();
         if (display != null) {
             nativePanelRate(DisplayRate.fastestMode(display).getRefreshRate());
             final int sdk = android.os.Build.VERSION.SDK_INT;
@@ -232,9 +237,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     // sustained-performance clocks (PowerManager.isSustainedPerformanceModeSupported). The game reads the mode from it
     // (G10.9: battery lowers the picture arbiter's resolution ceiling).
     private void reportPlatformOffers() {
-        final android.app.GameManager games = getSystemService(android.app.GameManager.class);
         final android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
-        lastGameMode = games != null ? games.getGameMode() : -1;
+        lastGameMode = gameMode();
         nativePlatformOffers(lastGameMode, power != null,
             power != null && power.isSustainedPerformanceModeSupported());
     }
@@ -248,14 +252,29 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private final Runnable gameModePoll = new Runnable() {
         @Override
         public void run() {
-            final android.app.GameManager games = getSystemService(android.app.GameManager.class);
-            final int mode = games != null ? games.getGameMode() : -1;
+            final int mode = gameMode();
             if (mode != lastGameMode) {
                 reportPlatformOffers();
             }
             gameModeHandler.postDelayed(this, 1000);
         }
     };
+
+    // The game mode the player or the system set (GameManager, API 31); -1 below Android 12 or without a GameManager.
+    private int gameMode() {
+        if (android.os.Build.VERSION.SDK_INT < 31) {
+            return -1;
+        }
+        final android.app.GameManager games = getSystemService(android.app.GameManager.class);
+        return games != null ? games.getGameMode() : -1;
+    }
+
+    // The display the window is on: Context.getDisplay from API 30; below it the window manager's, the same display for
+    // this full-screen activity.
+    @SuppressWarnings("deprecation")
+    private Display windowDisplay() {
+        return android.os.Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+    }
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override
@@ -266,7 +285,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
         @Override
         public void onDisplayChanged(int displayId) {
-            final Display display = getDisplay();
+            final Display display = windowDisplay();
             if (display != null && display.getDisplayId() == displayId) {
                 reportPanelRate();
             }
@@ -303,9 +322,14 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             return;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        oneLayer = !Harness.diagnosing(this, "sf-window-above");
+        // A test run's named window (Harness.window): the game draws into its SurfaceView at that size, the screen
+        // showing it stretched, as the window of the PC's run; the touch controls stay a view above it.
+        final int[] fixed = Harness.window(this);
+        oneLayer = fixed == null && !Harness.diagnosing(this, "sf-window-above");
         if (oneLayer) {
             ((GameSurface) mSurface).takeWindowSurface(this);
+        } else if (fixed != null) {
+            mSurface.getHolder().setFixedSize(fixed[0], fixed[1]);
         }
         // No touch boost (Android 15): a touch would raise the panel to its fastest rate and the idle timer drop it
         // again, a refresh-rate switch each time, while the game's rate is the frame-rate setting's either way.
@@ -409,12 +433,25 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         reportPanelRate();
         if (hasFocus) {
             // The whole display for the picture; the bars come back with a swipe from the edge.
-            final WindowInsetsController insets = getWindow().getInsetsController();
-            if (insets != null) {
-                insets.hide(WindowInsets.Type.systemBars());
-                insets.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                final WindowInsetsController insets = getWindow().getInsetsController();
+                if (insets != null) {
+                    insets.hide(WindowInsets.Type.systemBars());
+                    insets.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                hideBarsBelow30();
             }
         }
+    }
+
+    // Android 8 to 10: the same, by the window's flags (sticky immersive: the bars show over the picture on a swipe).
+    @SuppressWarnings("deprecation")
+    private void hideBarsBelow30() {
+        getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
     }
 
     // Out of sight, the game waits (the host stops its clocks); in multi-window it plays on while visible.
@@ -455,7 +492,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     @Override
     public void onSensorChanged(SensorEvent event) {
         // From the phone's axes to the screen's as it is turned: x right, y up, z out of the glass.
-        final Display display = getDisplay();
+        final Display display = windowDisplay();
         final int rotation = display != null ? display.getRotation() : Surface.ROTATION_0;
         final float dx = event.values[0];
         final float dy = event.values[1];
@@ -522,7 +559,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         boolean mouse = false;
         for (int id : InputDevice.getDeviceIds()) {
             final InputDevice device = InputDevice.getDevice(id);
-            if (device == null || device.isVirtual() || !device.isExternal()) {
+            // InputDevice.isExternal is API 29: below it every device that is not virtual counts (a phone's own
+            // buttons are neither an alphabetic keyboard nor a mouse).
+            if (device == null || device.isVirtual() || (android.os.Build.VERSION.SDK_INT >= 29 && !device.isExternal())) {
                 continue;
             }
             keyboard |= device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;

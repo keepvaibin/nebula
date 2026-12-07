@@ -34,6 +34,8 @@ pub mod mii_parts;
 pub mod merge;
 pub mod clip;
 pub mod constant_rows;
+#[cfg(test)]
+mod corrupt_input_tests;
 #[cfg(feature = "proof-tools")]
 mod proof_tests;
 #[cfg(feature = "proof-tools")]

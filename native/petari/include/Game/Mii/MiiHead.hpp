@@ -88,4 +88,6 @@ namespace Mii {
     // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
     // (alpha 0), or over its favourite colour when `pBackground` is null.
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground);
+    // The icon's light record, made once at the game's start (GameSystem::init): an icon's draw only takes it.
+    void initIconLight();
 }  // namespace Mii

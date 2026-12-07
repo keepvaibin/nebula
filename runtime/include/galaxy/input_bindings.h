@@ -278,6 +278,15 @@ struct ControlsConfig {
     return 0u;
 }
 
+// A key (virtual-key code) one of `bindings` names as a key; KeyPosition sources are to be turned into keys first
+// (key_positions.h key_position_labels).
+[[nodiscard]] constexpr bool bindings_take_key(const TargetBindings& bindings, std::uint8_t vk) noexcept {
+    for (const InputSource& source : bindings) {
+        if (source.kind == SourceKind::Key && source.code == vk && vk != 0u) return true;
+    }
+    return false;
+}
+
 [[nodiscard]] BindingTable default_binding_table(ControlScheme scheme);
 // The defaults of controls versions 1, 2 and 3, kept for migration.
 [[nodiscard]] BindingTable legacy_binding_table(ControlScheme scheme);

@@ -228,7 +228,7 @@ u32 TypedDraw::pipelineOf(const NebulaLayoutInput* pInputs, u32 inputCount, u32 
 }
 
 void SiteMaterial::listed(u32* pConstants, u32* pTable) const {
-    const u32 list = Frame::number();
+    const u32 list = Frame::listId();
     const u32 rows = mRowCount;
     const u32 coords = mCoordRows.count();
     const u32 textures = mTextureCount;
@@ -552,6 +552,7 @@ namespace {
 
     // The registered list that draws a run of `count` vertices as `kind`.
     u32 patternList(IndexPatterns::Kind kind, u32 count) {
+        Frame::TablesHeld held;  // the session's lists, any writer's (Frame::lockTables)
         if (sPatternRoom[kind] < count) {
             const u32 room = IndexPatterns::grownRoom(sPatternRoom[kind], count);
             const u32 indices = IndexPatterns::indexCount(kind, room);

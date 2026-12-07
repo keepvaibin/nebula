@@ -381,7 +381,7 @@ namespace {
     // runtime/src/render/materials/water_road.hlsl at high or low detail: blended by alpha where above zero, depth
     // tested and written, no culling.
     SiteMaterial roadMaterial(const WaterRoad* pRoad, bool high, u8 alpha) {
-        GameTexture screen(MR::getScreenResTIMG());
+        const GameTexture& screen = MR::getScreenTexture();
         SiteMaterial material;
         material.init(NEBULA_SHADER_WATER_ROAD, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, true,
                            NEBULA_CULL_NONE);

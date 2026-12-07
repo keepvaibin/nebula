@@ -1,0 +1,126 @@
+{
+  "harness": 1,
+  "name": "2238-live-pause-scene",
+  "about": "set_live_pause 1.1 on a stage: under the open settings menu the scene and its sound play on (MarioActor::control runs, the mix stays loud) and the game gets none of the player's stick; once the menu closes the stick reaches it",
+  "proves": [
+    "services.system"
+  ],
+  "mods": [
+    "../mods/sys-live-scene"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 70,
+      "settings": "display"
+    },
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4244
+      ]
+    },
+    {
+      "at": 130,
+      "stick": [
+        0,
+        1
+      ],
+      "frames": 60
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 210,
+      "key": "esc"
+    },
+    {
+      "at": 270,
+      "stick": [
+        0,
+        1
+      ],
+      "frames": 60
+    },
+    {
+      "at": 340,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4243
+      ]
+    },
+    {
+      "at": 350,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.sys-live-scene.held",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live-scene.ticks_before",
+      "more": 0
+    },
+    {
+      "fact": "mod.sys-live-scene.under_menu",
+      "more": 70
+    },
+    {
+      "fact": "mod.sys-live-scene.stick_under_menu",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-live-scene.stick_after",
+      "more": 30
+    },
+    {
+      "log": "LumaCore: sys-live-scene holds a live pause"
+    },
+    {
+      "sound": [
+        110,
+        200
+      ],
+      "rms": [
+        -30,
+        0
+      ]
+    },
+    {
+      "sound": [
+        260,
+        340
+      ],
+      "rms": [
+        -30,
+        0
+      ]
+    }
+  ]
+}

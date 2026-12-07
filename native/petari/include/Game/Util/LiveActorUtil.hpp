@@ -31,6 +31,7 @@ class Nerve;
 class PartsModel;
 class ProjmapEffectMtxSetter;
 struct ResTIMG;
+class GameTexture;
 class ResourceHolder;
 class TexMtxCtrl;
 class TriangleFilterBase;
@@ -103,6 +104,8 @@ namespace MR {
     // Whether a rule takes the actor as seen (G5, FRAME-MODEL 2.18): with the switch off, not clipped, as before; with it
     // on, its clipping sphere in the reference volume, the same on every screen.
     bool isSeen(const LiveActor*);
+    // A clipping target the judge finds unseen: the console clipped it and drew nothing of it (G10.15's far scenery).
+    bool isDrawnFar(const LiveActor*);
     // A hold of an actor's own (G5.2): what startClipped stops (its step, sensors, effects and drawing) and endClipped
     // starts again, without the clipped state.
     void startHold(LiveActor*);
@@ -235,7 +238,7 @@ namespace MR {
     void updateMaterial(LiveActor*);
     void setMirrorReflectionInfoFromMtxYUp(const Pos3f&);
     void setMirrorReflectionInfoFromModel(LiveActor*);
-    void changeModelDataTexAll(LiveActor*, const char*, const ResTIMG&);
+    void changeModelDataTexAll(LiveActor*, const char*, const GameTexture&);
 
     void initJointTransform(const LiveActor*);
     XjointTransform* getJointTransform(const LiveActor*, const char*);

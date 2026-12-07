@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "3854-font-too-large",
-  "about": "gl-font-bad asks for its font at size 96, where M's advance of 1500 units is 144 pixels, past the 127 the game's font form holds: the font is refused naming 84 as the largest size that fits (Cook.Font.TooLarge, rule 804), nothing of it is in the store, and the stage plays",
+  "about": "gl-font-bad asks for its font at size 96, where its M, 11 em wide, needs a cell past the 1022 pixels the game's font form holds: the font is refused naming 92 as the largest size that fits (Cook.Font.TooLarge, rule 804), nothing of it is in the store, and the stage plays",
   "proves": [
     "layout.font"
   ],

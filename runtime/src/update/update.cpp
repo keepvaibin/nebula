@@ -2,6 +2,7 @@
 // The update check's rules and its service (update.h). The platform's transport and install step are in
 // update_transport_*.cpp and update_install_*.cpp.
 #include "update_internal.h"
+#include "galaxy/path_text.h"
 
 #include "galaxy/atomic_file.h"
 #include "galaxy/platform_paths.h"
@@ -510,7 +511,10 @@ detail::Transport& transport_of(Service& s) { return s.transport != nullptr ? *s
 
 std::filesystem::path cache_path(Service& s) {
     const std::filesystem::path data = !s.data.empty() ? s.data : nebula_data_directory();
-    return data.empty() ? std::filesystem::path() : data / "update-check.json";
+    if (data.empty()) {
+        return std::filesystem::path();
+    }
+    return data / "update-check.json";
 }
 
 std::int64_t now_seconds() {
@@ -1027,8 +1031,10 @@ bool install_versioned(const std::filesystem::path& root, const std::filesystem:
         error = "the package names no new version";
         return false;
     }
-    if (!fs::is_directory(unpacked / "files", failure) || !fs::is_regular_file(unpacked / "support" / "nebula-launch", failure) ||
-        !fs::is_regular_file(unpacked / "support" / "uninstall.sh", failure)) {
+    const fs::path files = unpacked / "files";
+    const fs::path launcher = unpacked / "support" / "nebula-launch";
+    const fs::path uninstaller = unpacked / "support" / "uninstall.sh";
+    if (!fs::is_directory(files, failure) || !fs::is_regular_file(launcher, failure) || !fs::is_regular_file(uninstaller, failure)) {
         error = "the package is not whole";
         return false;
     }
@@ -1075,7 +1081,7 @@ bool install_versioned(const std::filesystem::path& root, const std::filesystem:
     }
     // install.sh keeps only the new version; the running one stays too, for the game now running and for rollback.
     for (const fs::directory_entry& entry : fs::directory_iterator(versions, failure)) {
-        const std::string name = entry.path().filename().string();
+        const std::string name = galaxy::path_text(entry.path().filename());
         if (name != version && name != running) fs::remove_all(entry.path(), failure);
     }
     return true;

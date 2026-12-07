@@ -970,15 +970,17 @@ void PostProcessor::record(ID3D12GraphicsCommandList* list,
                            const PostOutput& output) {
     release_retired(frame_index);
     trim_idle_targets(frame_index, frames_in_flight);
-    // The last write's pipelines and constants: the 8-bit window's, or HDR10's when the target is (prepare_hdr made them).
-    const bool hdr = output.hdr && easu_hdr_ && rcas_hdr_ && rcas_scaled_hdr_ && resample_hdr_ && copy_hdr_;
-    ID3D12PipelineState* const easu_last = (hdr ? easu_hdr_ : easu_window_).Get();
-    ID3D12PipelineState* const rcas_last = (hdr ? rcas_hdr_ : rcas_).Get();
-    ID3D12PipelineState* const rcas_scaled_last = (hdr ? rcas_scaled_hdr_ : rcas_scaled_).Get();
-    ID3D12PipelineState* const resample_last = (hdr ? resample_hdr_ : resample_window_).Get();
-    ID3D12PipelineState* const copy_last = (hdr ? copy_hdr_ : copy_window_).Get();
+    // The last write's pipelines and constants: the 8-bit window's, or the R10G10B10A2 window's (prepare_hdr made them)
+    // for HDR10 or a 10-bit SDR window.
+    const bool wide = (output.hdr || output.ten_bit) && easu_hdr_ && rcas_hdr_ && rcas_scaled_hdr_ && resample_hdr_ && copy_hdr_;
+    ID3D12PipelineState* const easu_last = (wide ? easu_hdr_ : easu_window_).Get();
+    ID3D12PipelineState* const rcas_last = (wide ? rcas_hdr_ : rcas_).Get();
+    ID3D12PipelineState* const rcas_scaled_last = (wide ? rcas_scaled_hdr_ : rcas_scaled_).Get();
+    ID3D12PipelineState* const resample_last = (wide ? resample_hdr_ : resample_window_).Get();
+    ID3D12PipelineState* const copy_last = (wide ? copy_hdr_ : copy_window_).Get();
     PostOutput last_write = output;
-    last_write.hdr = hdr;
+    last_write.hdr = output.hdr && wide;
+    last_write.ten_bit = output.ten_bit && wide && !output.hdr;
     const unsigned target_width = static_cast<unsigned>(viewport.Width);
     const unsigned target_height = static_cast<unsigned>(viewport.Height);
     // The scene was antialiased before the 2D layer (record_scene_aa).

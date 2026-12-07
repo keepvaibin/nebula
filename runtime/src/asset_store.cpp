@@ -1,8 +1,11 @@
 #include "galaxy/asset_store.h"
+#include "galaxy/launch_args.h"
+#include "galaxy/windows_later.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 
@@ -32,6 +35,25 @@ bool is_archive_name(std::string_view part) {
     for (char& c : ending) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ending == ".arc" || ending == ".szs";
 }
+
+#if !defined(_WIN32)
+// The store's pages asked of the drive ahead of their first touch (MADV_WILLNEED), in pieces of 128 KB. The kernel reads
+// at most one readahead window of a single request (max(io_pages, ra_pages), mm/readahead.c force_page_cache_ra) and
+// drops the rest: on the tablet a 3.3 MB archive read ahead whole came in as its first 1 MB only (N-1083). 128 KB is the
+// kernel's default window (VM_READAHEAD_PAGES), so each piece is read whole wherever the window was not set lower. The
+// advice returns once the reads are queued; nothing waits for the drive here.
+void advise_will_need(const void* data, std::size_t size) {
+    constexpr std::uintptr_t kPiece = std::uintptr_t{128} << 10u;
+    static const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+    std::uintptr_t at = reinterpret_cast<std::uintptr_t>(data) & ~(page - 1u);
+    const std::uintptr_t end = reinterpret_cast<std::uintptr_t>(data) + size;
+    while (at < end) {
+        const std::uintptr_t piece = std::min(kPiece, end - at);
+        (void)madvise(reinterpret_cast<void*>(at), static_cast<std::size_t>(piece), MADV_WILLNEED);
+        at += piece;
+    }
+}
+#endif
 
 bool same_letters(std::string_view a, std::string_view b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
@@ -240,6 +262,16 @@ bool AssetStore::open(const std::filesystem::path& path) {
 #else
     void* const mapped = mmap(nullptr, static_cast<std::size_t>(size_), PROT_READ, MAP_PRIVATE, file_, 0);
     view_ = mapped != MAP_FAILED ? static_cast<const std::uint8_t*>(mapped) : nullptr;
+    // --diagnostics cold-store: the file's pages leave the system's cache before anything is read from the view (the
+    // header and index read above are copies), so the run's loads meet the drive as after a restart.
+    // Where the system has no call to drop a file's cached pages (Apple's), the run says so and loads as it finds them.
+    if (view_ != nullptr && ::galaxy::diagnosing(::galaxy::kDiagnoseColdStore)) {
+#if defined(POSIX_FADV_DONTNEED)
+        (void)posix_fadvise(file_, 0, 0, POSIX_FADV_DONTNEED);
+#else
+        std::fprintf(stderr, "[store] cold-store: this system has no call to drop the file's cached pages; loads read them as they are\n");
+#endif
+    }
 #endif
     if (view_ == nullptr) {
         close();
@@ -264,12 +296,60 @@ const std::uint8_t* AssetStore::map(std::uint64_t position, std::size_t size) co
     const std::uint8_t* const data = view_ + position;
 #if defined(_WIN32)
     WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
-    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+    ::galaxy::win::prefetch_virtual_memory(GetCurrentProcess(), 1, &range, 0);
 #else
-    const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
-    madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);
+    advise_will_need(data, size);
 #endif
     return data;
+}
+
+void AssetStore::read_ahead(std::uint64_t position, std::size_t size) const {
+    if (position >= kOverlayPosition) {
+        if (overlay_ != nullptr) {
+            overlay_->read_ahead(position - kOverlayPosition, size);
+        }
+        return;
+    }
+    // A store loaded whole (load) is in memory already.
+    if (image_ != nullptr || view_ == nullptr || size == 0u || position > size_ || size_ - position < size) {
+        return;
+    }
+    const std::uint8_t* const data = view_ + position;
+#if defined(_WIN32)
+    WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
+    ::galaxy::win::prefetch_virtual_memory(GetCurrentProcess(), 1, &range, 0);
+#else
+    // The read-only view and every private view of the store map the same file, so its pages in the file cache serve
+    // them all.
+    advise_will_need(data, size);
+#endif
+}
+
+AssetStore::Residency AssetStore::residency(std::uint64_t position, std::size_t size) const {
+    if (position >= kOverlayPosition) {
+        return overlay_ != nullptr ? overlay_->residency(position - kOverlayPosition, size) : Residency{};
+    }
+    Residency found;
+#if defined(__linux__)
+    if (image_ != nullptr || view_ == nullptr || size == 0u || position > size_ || size_ - position < size) {
+        return found;
+    }
+    static const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+    const auto at = reinterpret_cast<std::uintptr_t>(view_ + position);
+    const std::uintptr_t first = at & ~(page - 1u);
+    const std::size_t length = size + (at - first);
+    found.pages = (length + page - 1u) / page;
+    std::vector<unsigned char> in(found.pages);
+    if (mincore(reinterpret_cast<void*>(first), length, in.data()) != 0) {
+        return Residency{};
+    }
+    for (const unsigned char flag : in) {
+        found.cold += (flag & 1u) == 0u ? 1u : 0u;
+    }
+#else
+    (void)size;
+#endif
+    return found;
 }
 
 void AssetStore::release_pages() const noexcept {
@@ -312,13 +392,13 @@ std::uint8_t* AssetStore::map_private(std::uint64_t position, std::size_t size) 
         return nullptr;
     }
     WIN32_MEMORY_RANGE_ENTRY range{base, length};
-    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+    ::galaxy::win::prefetch_virtual_memory(GetCurrentProcess(), 1, &range, 0);
 #else
     void* const base = mmap(nullptr, length, PROT_READ | PROT_WRITE, MAP_PRIVATE, file_, static_cast<off_t>(start));
     if (base == MAP_FAILED) {
         return nullptr;
     }
-    madvise(base, length, MADV_WILLNEED);
+    advise_will_need(base, length);
 #endif
     return static_cast<std::uint8_t*>(base) + (position - start);
 }

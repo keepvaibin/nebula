@@ -26,7 +26,16 @@ Nebula runs on Windows on ARM through Windows' x64 emulation. Install it with `N
 
 ## Installing Nebula on Linux
 
-Nebula for Linux comes as a package named `Nebula-Linux-<arch>.tar.gz`.
+Nebula for Linux comes as one file, `Nebula-Linux-<arch>.AppImage`, and as a package named `Nebula-Linux-<arch>.tar.gz`.
+
+### The AppImage
+
+1. Make the file executable: `chmod +x Nebula-Linux-x86_64.AppImage`, or tick **Allow executing file as program** in its properties.
+1. Open it. The first start asks for your disc image.
+
+The AppImage keeps the prepared game, your saves and the log in `~/.local/share/Nebula` (`$XDG_DATA_HOME/Nebula` when that is set), the same folder `install.sh` installs to, so the two share them. It needs FUSE (`fusermount3`, installed with most desktops). Without it, start it with `--appimage-extract-and-run`.
+
+### The package
 
 1. Unpack the package and open a terminal in its folder.
 1. Run the installer.
@@ -41,7 +50,7 @@ By default, the installer installs Nebula for your user in `~/.local/share/Nebul
 
 The unpacked folder holds `install.sh`, `README.txt` and two folders: `files` (the program) and `support` (what the installer copies to the install folder, among it `nebula-launch`, which starts the game). Start the game from the menu entry, or run `nebula-launch`.
 
-If you start `install.sh` from a file manager instead of a terminal, it asks and answers in windows when `zenity` or `kdialog` is installed. When it has nowhere to say something, it writes `nebula-message.txt` beside `install.sh` (or in your home folder). `nebula-launch` does the same when Nebula is not installed yet or the game stops with an error; the game's log is `~/.local/share/Nebula/logs/game.log`.
+If you start `install.sh` from a file manager instead of a terminal, it asks and answers in windows when `zenity` or `kdialog` is installed: whether to install for your user or as a portable folder (a folder named `Nebula` in the folder you choose), and your disc image. With `zenity`, a window shows how far preparing the game is; closing that window stops it, and nothing is installed. When it has nowhere to say something, it writes `nebula-message.txt` beside `install.sh` (or in your home folder). `nebula-launch` does the same when Nebula is not installed yet or the game stops with an error; the game's log is `~/.local/share/Nebula/logs/game.log`.
 
 ### Installer options
 
@@ -55,7 +64,7 @@ To list the options, run `./install.sh --help`.
 
 ### Uninstalling Nebula on Linux
 
-Run `uninstall.sh` in the installed folder.
+Run `uninstall.sh` in the installed folder, or choose **Uninstall Nebula** from the actions of Nebula's menu entry (right-click it in your app menu). Started from the menu, it asks in a window whether to keep your saves, settings, mods and game files; closing the window removes nothing.
 
 ```shell
 ./uninstall.sh
@@ -71,7 +80,7 @@ Updates are signed, and Nebula checks the signature before it installs one.
 
 * **Windows:** select **Update** on the **UPDATES** page. Nebula closes, and Nebula Setup installs the new version.
 * **macOS:** select **Update**, then **Restart**.
-* **Linux:** select **Update**, then **Restart**. This works for a copy installed by `install.sh`, for your user or portable; for any other copy, Nebula shows the new version, and you install it as you installed the old one.
+* **Linux:** select **Update**, then **Restart**. This works for the AppImage (the file is replaced, the old one kept beside it as `<name>.previous`) and for a copy installed by `install.sh`, for your user or portable; for any other copy, Nebula shows the new version, and you install it as you installed the old one.
 * **Android:** install the new app over the old one.
 
 ## Further reading

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/pipelines.h"
+#include "render/core/fade_stencil.h"
 
 #include "galaxy/atomic_file.h"
 #include "galaxy/cpu_count.h"
@@ -143,6 +144,14 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
 }
 
 void Pipelines::shutdown() noexcept {
+    // A worker in a job finishes it at the normal priority: the caller (a device restore, the end) waits for it (N-1072).
+    // Raised before the queue's lock is taken (P-333): a worker at the lowest preempted inside the lock by busy threads of
+    // the normal priority holds it, and this thread with it, until Windows lifts it against starvation about 4 s later (a
+    // second device loss while 6,544 jobs failed one after another: "pipeline workers stopped 4914").
+    stopping_.store(true, std::memory_order_seq_cst);
+    for (std::thread& thread : threads_) {
+        galaxy::host::raise_waited_thread(thread);
+    }
     {
         std::lock_guard guard(lock_);
         quit_ = true;
@@ -153,14 +162,11 @@ void Pipelines::shutdown() noexcept {
     }
     wake_.notify_all();
     made_.notify_all();
-    // A worker in a job finishes it at the normal priority: the caller (a device restore, the end) waits for it (N-1072).
-    for (std::thread& thread : threads_) {
-        galaxy::host::raise_waited_thread(thread);
-    }
     for (std::thread& thread : threads_) {
         thread.join();
     }
     threads_.clear();
+    stopping_.store(false, std::memory_order_relaxed);
     // The forms stored before the cache's last write are the ones it holds.
     std::vector<std::uint64_t> stored;
     try {
@@ -526,10 +532,19 @@ void Pipelines::worker() {
             job = std::move(from.front());
             from.pop_front();
         }
-        // A job someone waits for (a draw's, or any while the load waits) at the normal priority; else the lowest again.
+        // A job someone waits for (a draw's, or any while the load waits) at the normal priority; else the lowest again. A
+        // Present that waited for this thread's last creation raised it (present_gate.h). A stop raises every worker: one
+        // that lowered itself before reading stopping_ is raised again here, else the stop's raise came after (P-333).
+        if (take_present_raise()) {
+            raised = true;
+        }
         if (const bool waited = job.urgent || hurried_.load(std::memory_order_relaxed); waited != raised) {
             galaxy::host::set_current_thread_waited_for(waited);
             raised = waited;
+            if (!waited && stopping_.load(std::memory_order_seq_cst)) {
+                galaxy::host::set_current_thread_waited_for(true);
+                raised = true;
+            }
         }
         if (!warm_decided_.load(std::memory_order_acquire)) {
             decide_warm();
@@ -625,7 +640,10 @@ void Pipelines::drain() {
 }
 
 void Pipelines::note_registered(const PipelineEntry& entry) {
-    if (!scene_shown_.load(std::memory_order_relaxed)) {
+    // A form the renderer derives from a game pipeline (the fade's sides and the pattern's writes, state bits from 27,
+    // fade_stencil.h) is never the cook's: it is asked when its draw is first walked, and its draw is drawn whole or
+    // left out until it is made (draw_walker.cpp, G10.15).
+    if (!scene_shown_.load(std::memory_order_relaxed) || (entry.desc.state & kStateRendererBits) != 0u) {
         return;
     }
     std::fprintf(stderr, "[pipelines] registered after the first picture, not in the cook's list: programs %llx %llx; record %s\n",

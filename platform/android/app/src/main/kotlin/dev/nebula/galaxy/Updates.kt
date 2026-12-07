@@ -94,8 +94,13 @@ object Updates {
      */
     fun fromStore(context: Context): Boolean = runCatching {
         val manager = context.packageManager
-        val source = manager.getInstallSourceInfo(context.packageName)
-        val installer = source.installingPackageName ?: source.initiatingPackageName ?: return@runCatching false
+        val installer = (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val source = manager.getInstallSourceInfo(context.packageName)
+            source.installingPackageName ?: source.initiatingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            manager.getInstallerPackageName(context.packageName)
+        }) ?: return@runCatching false
         if (installer == context.packageName) return@runCatching false
         // The shell's app id (AID_SHELL, 2000) in any user (a user's uids are 100000 apart).
         if (manager.getPackageUid(installer, 0) % 100_000 == 2000) return@runCatching false
@@ -452,7 +457,9 @@ object Updates {
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             setSize(apk.length())
-            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+            }
         }
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->

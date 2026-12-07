@@ -77,8 +77,9 @@ Any key that is not on this page, anywhere in the file, stops the test with an e
 | `visible` | No | `true` shows the game's window. The default is a hidden window. Use it only to measure how pictures are shown. |
 | `settings` | No | Game settings for the run, as a list of `"GALAXY_NAME=value"` (`"GALAXY_VSYNC_INTERVAL=1"`). Each name must be one the game's settings file takes; the list is `tools/verify/settings_args.py` in Nebula's source. Any other name stops the test with a harness error. |
 | `diagnostics` | No | The game's own records for the run, as a list of the names its `--diagnostics` option takes (`present-stats`, `frame-times`, `timeline`; the list is `runtime/include/galaxy/launch_args.h`). With `timeline`, the record is the run folder's `timeline.bin`. |
-| `bare` | No | `true` runs the game with no test code in it. Only `wait`, `picture`, `key`, `text`, `settings` and `end` steps are allowed, and only log, picture and sound checks. A bare test has no mods. |
+| `bare` | No | `true` runs the game with no test code in it. Only `wait`, `picture`, `key`, `text`, `settings`, `row` and `end` steps are allowed, and only log, picture and sound checks. A bare test has no mods. |
 | `hide_game_files` | No | Paths inside the game's folder that the run's copy of the game leaves out. |
+| `systems` | No | Any of `windows`, `linux`, `macos`, `android` and `ios`: the systems the test runs on. Elsewhere its result is `not-run`, naming them. |
 
 ## Mod entries
 
@@ -91,7 +92,7 @@ A mod in `mods` can be an object instead of a path:
 | Key | Default | Description |
 |---|---|---|
 | `path` | Required | The mod folder or `.luma` file. |
-| `options` | The mod's defaults | The mod's options by key, set as the **MODS** page sets them. A number option can be `{"free_port": "NAME"}`: it gets a free TCP port, the same one for every option with that NAME. |
+| `options` | The mod's defaults | The mod's options by key, set as the **MODS** page sets them. A number option can be `{"free_port": "NAME"}`: it gets a free TCP port, the same one for every option with that NAME. A text option can be `{"free_port": "NAME", "text": "http://127.0.0.1:{port}"}`: it gets the text with that port in place of `{port}`, such as the address of a server mod given the same NAME. Tests run side by side, so a server in a test listens on a free port, not a fixed one. |
 | `code` | The test's `code` | `allow`, `deny` or `ask` for this mod. |
 | `permissions` | `"allow"` | `"allow"` or `"deny"` for every permission the mod asks for, or an object with one answer per permission, such as `{"net.internet": "deny"}`. Naming a permission the mod does not ask for is an error. |
 | `install` | `"placed"` | `"placed"` puts the mod straight into the mods folder. `"import"` sends it through the game's own import, as a file dropped on the window, so the import screen's checks run. |
@@ -145,6 +146,8 @@ With `"time": "real"`, the game steps on the computer's own clock, as when you p
 
 Each step has `at` (a frame) or `after` (a condition), and exactly one action. Steps on the same frame run in the order written. Input steps can overlap: the buttons held are all the buttons of every input step that is running.
 
+A step with `systems` (any of `windows`, `linux`, `macos`, `android` and `ios`) is taken on those systems only, for a menu whose buttons differ by system: the **Mods** page's row of buttons is shorter on Android, so one key press fewer reaches **DETAILS** there. Such a step has `at`, and is not an `end` or `picture` step.
+
 ### Waiting for a condition
 
 `after` waits for a fact or a log line, then runs the step on the first frame the condition holds:
@@ -168,6 +171,7 @@ A fact condition takes any check from [Fact checks](#fact-checks) except `far`. 
 | `key` | `{"key": "enter"}` | Presses a key in Nebula's own menus: `up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space` or `backspace`. While a mod's text box is open, `enter`, `esc`, `backspace`, `left` and `right` edit it. |
 | `text` | `{"text": "Gold Mario"}` | Types into the open text box, 1 to 256 characters. |
 | `settings` | `{"settings": "mods"}` | Opens Nebula's settings on a page: `display`, `graphics`, `controls`, `audio`, `general`, `mods`, `system` or `advanced`. Then `key` steps move in it. |
+| `row` | `{"row": "RUN BENCHMARK"}` | Chooses the open settings page's row with that label, as the arrow keys would. A page's rows differ from one computer to another (a graphics card choice only where there are two), so name the row rather than counting `down` presses. A page with no such row fails the test. |
 | `picture` | `{"picture": "after-spin"}` | Saves the next frame shown as `pictures/NAME.png`. Each name is used once in a test. |
 | `call` | `{"call": "MR::getPlayerPos", "signature": "Vec3f *()", "args": [], "fact": "pos"}` | Calls a game function by name. See [Calling game functions](#calling-game-functions). |
 | `read` | `{"read": "Mario.mVelocity", "of": "player", "type": "TVec3f", "fact": "speed"}` | Reads a field by name, from `"player"` or `"object:NAME#N"`, and records it as a fact. Types: `f32`, `s32`, `u32`, `u16`, `s16`, `u8`, `bool`, `TVec3f`, `Vec3f` and `const char *`. |
@@ -245,6 +249,7 @@ The runner checks `expect` after the run, from the files the run left.
 | `exists` | Was written at all (VALUE is `true`). |
 | `absent` | Was never written (VALUE is `true`). |
 | `count` | Was written exactly VALUE times. |
+| `rises_at_most` | A number written again and again grew by at most VALUE: the lowest of its last quarter of writes less the lowest of its first quarter (three writes each at least). Needs six writes; not with `when`, not in `after`. |
 
 For `near` and `far`, a value that is not a number or `[x, y, z]` is neither near nor far, so the check fails.
 

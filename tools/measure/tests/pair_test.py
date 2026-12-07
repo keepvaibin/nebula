@@ -350,6 +350,25 @@ for rises, want in (((0.3, 0.0, 0.3), "worse"), ((0.3, 0.3, 0.0), "worse"), ((0.
     figure_ = result["runs"]["d3d12"]["figures"]["cpu_game_ms"]
     check(figure_["verdict"] == want and (code == 1) == (want == "worse") and result["runs"]["d3d12"]["rounds"] == 3,
           "the landing's pair, rounds %s: the median decides, %s: %s %s" % (rises, want, code, figure_))
+# P-338: this PC's render thread drifts 533 to 622 microseconds a step between rounds of one build (B13 part A2, 17 % on the
+# calibrated band of 6 %): +0.089 ms past the band is under the owner's bar (11-30) and passes; without the floor it is refused, and
+# the same 17 % on a render thread four times as busy (+0.36 ms) is refused with it.
+def render_ms_by_round(base_us, rise_ms):
+    return lambda side, r, n, a: {"render_us": base_us + (rise_ms * 1000.0 if side == "cand" else 0.0)}
+
+
+DRIFT_BANDS = dict(PC_BANDS, cpu_render_ms=0.06)
+code, said, fake, result, out, folder = pc(render_ms_by_round(533.0, 0.089), DRIFT_BANDS)
+figure_ = result["runs"]["d3d12"]["figures"]["cpu_render_ms"]
+check(code == 0 and figure_["verdict"] == "ok" and abs(figure_["rise_ms"] - 0.089) < 1e-6 and min(figure_["ratios"]) > 1.06,
+      "P-338: the render thread's drift (+0.089 ms, %.0f %% past a band of 6 %%) passes under the 0.1 ms floor: %s %s"
+      % ((min(figure_["ratios"]) - 1.0) * 100.0, code, figure_))
+code, said, fake, result, out, folder = go(render_ms_by_round(533.0, 0.089), bands={"d3d12": DRIFT_BANDS}, verdict="median-times")
+check(code == 1 and result["runs"]["d3d12"]["figures"]["cpu_render_ms"]["verdict"] == "worse",
+      "P-338: the same drift without the floor is refused: %s" % result["runs"]["d3d12"]["figures"]["cpu_render_ms"])
+code, said, fake, result, out, folder = pc(render_ms_by_round(2132.0, 0.356), DRIFT_BANDS)
+check(code == 1 and result["runs"]["d3d12"]["figures"]["cpu_render_ms"]["verdict"] == "worse",
+      "P-338: 17 %% of a render thread of 2.1 ms (+0.36 ms) is refused under the floor: %s" % result["runs"]["d3d12"]["figures"]["cpu_render_ms"])
 code, said, fake, result, out, folder = pc(lambda side, r, n, a: {})
 check(code == 0 and result["runs"]["d3d12"]["rounds"] == 1 and len(fake.starts) == 2,
       "the landing's pair with nothing past its band is one round, as before: %s" % fake.starts)

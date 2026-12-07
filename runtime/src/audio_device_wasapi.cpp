@@ -3,6 +3,7 @@
 // sound (the render callback). The default endpoint is followed; with none, the host's clock pulls the sound and the
 // endpoint is tried again each second. The thread is the device's: its destructor stops and joins it.
 #include "galaxy/audio_device.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/audio_pacing.h"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -31,7 +33,8 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-// The buffer when the system offers no low-latency stream.
+// The buffer when the system offers no low-latency stream, or when the fill needs more periods than a low-latency
+// stream's buffer holds (FillPolicy::wants_bigger_buffer): four 10 ms periods.
 constexpr REFERENCE_TIME kBufferDuration = 400000;  // 40 ms
 // No endpoint: the clock pulls this many times a second.
 constexpr std::int64_t kClockStepsPerSecond = 200;
@@ -172,42 +175,19 @@ public:
 private:
     // The 18 speaker positions a channel mask names (SPEAKER_FRONT_LEFT to SPEAKER_TOP_BACK_RIGHT); the reserved bits
     // and SPEAKER_ALL name no channel.
-    static constexpr DWORD kNamedSpeakers = 0x3FFFFu;
+    static constexpr DWORD kNamedSpeakers = galaxy::audio::kNamedChannelMask;
 
-    [[nodiscard]] static Speaker speaker_of(DWORD bit) noexcept {
-        switch (bit) {
-        case SPEAKER_FRONT_LEFT: return Speaker::Left;
-        case SPEAKER_FRONT_RIGHT: return Speaker::Right;
-        case SPEAKER_FRONT_CENTER: return Speaker::Center;
-        case SPEAKER_LOW_FREQUENCY: return Speaker::LowFrequency;
-        case SPEAKER_SIDE_LEFT: return Speaker::SideLeft;
-        case SPEAKER_SIDE_RIGHT: return Speaker::SideRight;
-        case SPEAKER_BACK_LEFT: return Speaker::BackLeft;
-        case SPEAKER_BACK_RIGHT: return Speaker::BackRight;
-        default: return Speaker::Other;  // front wide, back centre, the heights: silent
-        }
-    }
-
-    // The channels of a channel mask, in the order the device takes them: the mask's bit order.
+    // The channels of a channel mask, in the order the device takes them: the mask's bit order, each named from its
+    // bit (galaxy::audio::speakers_of_channel_mask, tested in speaker_law_tests.cpp).
     void set_speakers(DWORD mask) {
-        speaker_count_ = 0u;
-        mask &= kNamedSpeakers;
-        for (DWORD bit = 1u; bit <= kNamedSpeakers && speaker_count_ < speakers_.size(); bit <<= 1u) {
-            if ((mask & bit) != 0u) {
-                speakers_[speaker_count_++] = speaker_of(bit);
-            }
-        }
+        speaker_count_ = static_cast<std::uint32_t>(
+            galaxy::audio::speakers_of_channel_mask(mask, std::span<Speaker>(speakers_.data(), speakers_.size())));
     }
 
     // The speakers a mask names, as kinds (the device's report).
     [[nodiscard]] static std::uint8_t kinds_of(DWORD mask) noexcept {
         std::array<Speaker, 18> named{};
-        std::size_t count = 0u;
-        for (DWORD bit = 1u; bit <= kNamedSpeakers; bit <<= 1u) {
-            if ((mask & bit) != 0u) {
-                named[count++] = speaker_of(bit);
-            }
-        }
+        const std::size_t count = galaxy::audio::speakers_of_channel_mask(mask, std::span<Speaker>(named.data(), named.size()));
         return galaxy::audio::speaker_kinds(std::span<const Speaker>(named.data(), count));
     }
 
@@ -232,7 +212,7 @@ private:
         return true;
     }
 
-    bool initialize(IMMDevice* device, DWORD rate, DWORD mask) {
+    bool initialize(IMMDevice* device, DWORD rate, DWORD mask, bool low_latency) {
         mask &= kNamedSpeakers;
         const WORD channels = static_cast<WORD>(std::popcount(mask));
         WAVEFORMATEXTENSIBLE format{};
@@ -246,7 +226,7 @@ private:
         format.Samples.wValidBitsPerSample = 32;
         format.dwChannelMask = mask;
         format.SubFormat = GUID{0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};  // IEEE float
-        if (initialize_low_latency(device, &format.Format)) {
+        if (low_latency && initialize_low_latency(device, &format.Format)) {
             set_speakers(mask);
             return true;
         }
@@ -269,6 +249,19 @@ private:
         if (FAILED(endpoints->GetDefaultAudioEndpoint(eRender, eConsole, &device)) || !activate(device.Get())) {
             return false;
         }
+        // Another endpoint than the last (headphones for the speakers): the last one's fill floor and its need of the
+        // larger buffer are its own, not this one's.
+        std::wstring id;
+        LPWSTR name = nullptr;
+        if (SUCCEEDED(device->GetId(&name)) && name != nullptr) {
+            id = name;
+            CoTaskMemFree(name);
+        }
+        if (id != endpoint_id_) {
+            endpoint_id_ = id;
+            larger_buffer_ = false;
+            fill_.forget();
+        }
         // The mix format is asked of a plain client; initialize() chooses the stream.
         WAVEFORMATEX* mix = nullptr;
         if (FAILED(client_->GetMixFormat(&mix)) || mix == nullptr) {
@@ -287,8 +280,8 @@ private:
         if (rate < 8000u || rate > 192000u) {
             return false;
         }
-        if (!initialize(device.Get(), rate, mask)) {
-            if (mask == kStereo || !activate(device.Get()) || !initialize(device.Get(), rate, kStereo)) {
+        if (!initialize(device.Get(), rate, mask, !larger_buffer_)) {
+            if (mask == kStereo || !activate(device.Get()) || !initialize(device.Get(), rate, kStereo, !larger_buffer_)) {
                 return false;
             }
         }
@@ -308,6 +301,7 @@ private:
         }
         CoTaskMemFree(current);
         fill_.open(std::max(period_frames, 1u), buffer_frames_, rate);
+        ramp_.set_rate(rate);
         rate_.store(rate, std::memory_order_relaxed);
         channels_.store(static_cast<std::uint32_t>(speaker_count_), std::memory_order_relaxed);
         buffer_report_.store(buffer_frames_, std::memory_order_relaxed);
@@ -334,18 +328,38 @@ private:
         set_speakers(SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT);
     }
 
-    // Until the endpoint fails, the default changes or the device stops; the fill never blocks on the device: only the
-    // render callback's own locks can hold this thread.
+    // The fill needs more periods than this stream's buffer holds: the endpoint is opened again with the larger buffer
+    // (once; a larger buffer that still holds too few is kept, at its most).
+    [[nodiscard]] bool needs_larger_buffer() {
+        if (larger_buffer_ || !fill_.wants_bigger_buffer()) {
+            return false;
+        }
+        larger_buffer_ = true;
+        return true;
+    }
+
+    // Until the endpoint fails, the default changes, the fill outgrows the buffer or the device stops; the fill never
+    // blocks on the device: only the render callback's own locks can hold this thread. The sound rises from silence at
+    // the start, after an under-run and when a pause ends, and falls to silence when a pause begins (GainRamp): one
+    // more wake's sound is made for the fall, so the mixer moves on by that wake (a few milliseconds) into the pause.
     void play() {
         const std::uint32_t first_frames = fill_.fill();
-        std::vector<float> first(static_cast<std::size_t>(first_frames) * speaker_count_);
-        render_(first.data(), first_frames, rate_.load(std::memory_order_relaxed));
+        const auto channels = static_cast<std::uint32_t>(speaker_count_);
+        std::vector<float> first(static_cast<std::size_t>(first_frames) * channels);
+        ramp_.from_silence();
+        bool paused = paused_.load(std::memory_order_relaxed);
+        if (paused) {
+            ramp_.toward(false);
+        } else {
+            render_(first.data(), first_frames, rate_.load(std::memory_order_relaxed));
+            ramp_.apply(first.data(), first_frames, channels);
+        }
         BYTE* data = nullptr;
         if (FAILED(renderer_->GetBuffer(first_frames, &data))) {
             return;
         }
         std::memcpy(data, first.data(), first.size() * sizeof(float));
-        if (FAILED(renderer_->ReleaseBuffer(first_frames, 0)) || FAILED(client_->Start())) {
+        if (FAILED(renderer_->ReleaseBuffer(first_frames, paused ? AUDCLNT_BUFFERFLAGS_SILENT : 0)) || FAILED(client_->Start())) {
             return;
         }
         fill_.started(now_ns());
@@ -364,6 +378,12 @@ private:
             if (fill_.wake(wake, padding) != FillPolicy::Change::None || padding == 0u) {
                 publish_fill();
             }
+            if (padding == 0u && !paused) {
+                ramp_.from_silence();  // the device ran dry: what comes next starts after a gap
+            }
+            if (needs_larger_buffer()) {
+                return;
+            }
             const std::uint32_t fill = fill_.fill();
             if (padding >= fill) {
                 continue;
@@ -373,19 +393,33 @@ private:
             if (FAILED(renderer_->GetBuffer(frames, &data))) {
                 return;
             }
-            // Paused: the device plays silence, and the mixer, the game's sound and a movie's place stand still.
-            if (paused_.load(std::memory_order_relaxed)) {
+            // Paused: once the sound has fallen to nothing the device plays silence, and the mixer, the game's sound and a
+            // movie's place stand still.
+            const bool now_paused = paused_.load(std::memory_order_relaxed);
+            if (now_paused != paused) {
+                paused = now_paused;
+                if (paused) {
+                    ramp_.toward(false);
+                } else {
+                    ramp_.from_silence();
+                }
+            }
+            if (paused && ramp_.silent()) {
                 if (FAILED(renderer_->ReleaseBuffer(frames, AUDCLNT_BUFFERFLAGS_SILENT))) {
                     return;
                 }
                 continue;
             }
             render_(reinterpret_cast<float*>(data), frames, rate_.load(std::memory_order_relaxed));
+            ramp_.apply(reinterpret_cast<float*>(data), frames, channels);
             if (FAILED(renderer_->ReleaseBuffer(frames, 0))) {
                 return;
             }
             if (fill_.rendered(wake, now_ns()) != FillPolicy::Change::None) {
                 publish_fill();
+            }
+            if (needs_larger_buffer()) {
+                return;
             }
         }
     }
@@ -474,6 +508,9 @@ private:
     bool stopping_ = false;  // under start_lock_
     Render render_;
     FillPolicy fill_;
+    GainRamp ramp_;
+    std::wstring endpoint_id_;      // the endpoint last opened (IMMDevice::GetId)
+    bool larger_buffer_ = false;    // that endpoint's fill outgrew a low-latency buffer: kBufferDuration from now on
     std::vector<float> clock_out_;
     std::atomic<std::uint32_t> channels_{2u};
     std::atomic<std::uint32_t> buffer_report_{0u};
@@ -500,7 +537,7 @@ std::unique_ptr<AudioDevice> open_audio_device() {
 }
 
 void set_audio_thread_name() {
-    SetThreadDescription(GetCurrentThread(), L"Nebula Host Audio");
+    ::galaxy::win::set_thread_description(GetCurrentThread(), L"Nebula Host Audio");
 }
 
 }  // namespace galaxy::host

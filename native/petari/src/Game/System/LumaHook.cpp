@@ -325,14 +325,16 @@ namespace luma {
         }
 
         // Whether a game scene's making is finished and it is not being taken down (guarantees.json "made"): its
-        // controller is in its normal nerve (not making or taking down a scene), the scene is a GameScene, and
-        // initAfterScenarioChosen finished (mSceneInitializeDone, set again to false when the next scene starts).
+        // controller is in its normal nerve, or in the nerve that starts the made scene (GameScene::start and its
+        // startStagePlayFirst run there, before startScene asks for the normal nerve: a handler after them sees the
+        // stage), the scene is a GameScene, and initAfterScenarioChosen finished (mSceneInitializeDone, set again to
+        // false when the next scene starts).
         bool sceneMade() {
             const GameSystem* const pSystem = SingletonHolder< GameSystem >::get();
             const GameSystemSceneController* const pController = pSystem != nullptr ? pSystem->mSceneController : nullptr;
             return pController != nullptr && pController->mScene != nullptr &&
                    pController->mCurrSceneControlInfo.mScene == SceneKind_Game && pController->mSceneInitializeDone &&
-                   pController->isNerveNormal();
+                   (pController->isNerveNormal() || pController->isReadyToStartScene());
         }
 
         const char* nameAt(const char* pNames, u32 index) {

@@ -19,7 +19,8 @@
 #            the plain game module (libsmg_game_plain.so), no function rows, no self-description
 #
 # The program folder is <work>/bin. The host and the game module are the players' builds, with ThinLTO
-# (platform/sdl/CMakeLists.txt NEBULA_HOST_IPO, native/CMakeLists.txt NEBULA_LTO).
+# (platform/sdl/CMakeLists.txt NEBULA_HOST_IPO), the module with the Itanium ABI's profile (native/CMakeLists.txt
+# NEBULA_PGO; ThinLTO alone without it).
 # cmake, ninja, python3 and cargo are taken from PATH.
 set -eu
 
@@ -85,7 +86,7 @@ cmake --build "$work/host" --target main $jobs
 
 # The game module: both builds of it, the self-description and the services list (no mod support: the plain build only).
 # shellcheck disable=SC2086
-cmake -S "$root/native" -B "$work/game" -G Ninja -DCMAKE_BUILD_TYPE=Release $toolchain -DNEBULA_LTO=ON
+cmake -S "$root/native" -B "$work/game" -G Ninja -DCMAKE_BUILD_TYPE=Release $toolchain -DNEBULA_PGO=ON
 if [ -n "$nomods" ]; then
     # shellcheck disable=SC2086
     cmake --build "$work/game" --target smg_game_plain $jobs

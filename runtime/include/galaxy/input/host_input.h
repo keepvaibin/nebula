@@ -103,6 +103,9 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
 [[nodiscard]] input::ButtonIconStyle button_icons_auto_style() noexcept;
 // A person typed or clicked (overlay keys included).
 void note_keyboard_input() noexcept;
+// The key (virtual-key code) is one the keyboard's bindings give the game's HOME (its letter places read on the
+// keyboard in use): the HOME Menu closes with the key that opened it.
+[[nodiscard]] bool key_opens_home(std::uintptr_t virtual_key) noexcept;
 // The system lists a keyboard or a mouse.
 [[nodiscard]] bool keyboard_or_mouse_attached() noexcept;
 // The phone's on-screen controls: the editor where they are arranged (the settings menu shows its words and answers

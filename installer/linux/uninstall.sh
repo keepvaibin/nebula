@@ -1,6 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # Removes Nebula from this folder. Saves, settings, mods and the prepared game stay unless --all is given.
+# Started with no terminal and a screen (the menu entry's "Uninstall Nebula"), it asks in a window (zenity or kdialog)
+# whether to keep them; closing the window removes nothing.
 #
 #   ./uninstall.sh [--all]
 set -eu
@@ -18,6 +20,26 @@ say() {
 root=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" && pwd)
 all=0
 [ "${1:-}" = "--all" ] && all=1
+if [ "$all" = 0 ] && ! { [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || [ -n "${NEBULA_TERMINAL:-}" ]; } && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    asked=1
+    if command -v zenity >/dev/null 2>&1; then
+        answer=$(zenity --list --radiolist --title=Nebula --text="Remove Nebula from $root?" --hide-header \
+            --column=Choice --column=Key --column=What --hide-column=2 --print-column=2 \
+            TRUE keep "Remove Nebula; keep my saves, settings, mods and game files" FALSE all "Remove Nebula and my saves, settings, mods and game files" \
+            2>/dev/null) || asked=0
+    elif command -v kdialog >/dev/null 2>&1; then
+        answer=$(kdialog --title Nebula --radiolist "Remove Nebula from $root?" \
+            keep "Remove Nebula; keep my saves, settings, mods and game files" on all "Remove Nebula and my saves, settings, mods and game files" off \
+            2>/dev/null) || asked=0
+    else
+        answer=keep
+    fi
+    if [ "$asked" = 0 ]; then
+        say "Nothing was removed."
+        exit 1
+    fi
+    case $answer in all*) all=1 ;; esac
+fi
 rm -rf "$root/versions" "$root/current.json" "$root/nebula-launch"
 if [ ! -f "$root/portable.txt" ]; then
     share=${XDG_DATA_HOME:-$HOME/.local/share}
