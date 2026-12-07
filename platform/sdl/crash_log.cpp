@@ -372,9 +372,19 @@ void install_crash_log(int fd) noexcept {
     }
 }
 
+void end_on_stop_signals() noexcept {
+    struct sigaction action {};
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    for (const int stop : {SIGTERM, SIGINT, SIGHUP}) {
+        sigaction(stop, &action, nullptr);
+    }
+}
+
 #else
 
 void install_crash_log(int) noexcept {}
+void end_on_stop_signals() noexcept {}
 
 #endif
 

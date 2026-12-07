@@ -6,7 +6,8 @@
 // that comes with a small one (Android gives each thread about 16 KB) takes a larger one, as the handlers need (M-031):
 // kept, the small one was overrun and the overflow ended the game with nothing written. Each child
 // still ends by its signal (the handler before it runs, then the default action). Under a sanitizer, which owns the
-// fault signals, the cases are not run.
+// fault signals, the cases are not run. A stop signal (SIGTERM, SIGINT, SIGHUP) that SDL's handlers hold ends the
+// process again after end_on_stop_signals(), as a fatal error's message box needs.
 #include "sdl_host.h"
 #include "galaxy/signal_stack.h"
 
@@ -74,6 +75,26 @@ void* overflow_small_stack(void*) {
     alt.ss_size = kSmall;
     (void)sigaltstack(&alt, nullptr);
     return overflow(nullptr);
+}
+
+// A child that holds SIGTERM, SIGINT and SIGHUP as SDL does (a handler that only notes them; SDL makes a quit event of
+// them), lets them go by end_on_stop_signals() when `let_go`, then is sent `stop`: the signal that ended it, 0 when it
+// lived on.
+volatile sig_atomic_t sNoted = 0;
+int stop_child(int stop, bool let_go) {
+    const pid_t child = fork();
+    if (child == 0) {
+        struct sigaction held {};
+        held.sa_handler = [](int) { sNoted = 1; };
+        sigemptyset(&held.sa_mask);
+        for (const int each : {SIGTERM, SIGINT, SIGHUP}) sigaction(each, &held, nullptr);
+        if (let_go) galaxy::sdl::end_on_stop_signals();
+        (void)raise(stop);
+        _exit(sNoted != 0 ? 0 : 1);
+    }
+    int status = 0;
+    (void)waitpid(child, &status, 0);
+    return WIFSIGNALED(status) ? WTERMSIG(status) : 0;
 }
 
 // Runs `body` in a child with the report going to `log`; the child's end and the report's text.
@@ -170,6 +191,14 @@ int main() {
     check(text.find("[crash] SIG") != std::string::npos && text.find("the stack is used up") != std::string::npos &&
               text.find("[crash]   #0 0x") != std::string::npos,
           "a thread that came with a 16 KB signal stack takes a larger one: its overflow is reported whole:\n" + text);
+
+    // A fatal error's message box reads no events: a stop asked while it is up ends the game (end_on_stop_signals).
+    // Held as SDL holds them, the stops are only noted and the child lives on (the case itself is sound).
+    check(stop_child(SIGTERM, false) == 0, "a held SIGTERM is only noted");
+    for (const int stop : {SIGTERM, SIGINT, SIGHUP}) {
+        check(stop_child(stop, true) == stop,
+              "after end_on_stop_signals, signal " + std::to_string(stop) + " ends the process");
+    }
 
     std::remove(log.c_str());
     if (sFailures != 0) return 1;
