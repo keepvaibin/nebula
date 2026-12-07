@@ -4296,7 +4296,7 @@ bool input_device_missing(bool wii_remote) {
     }
     std::array<galaxy::input::ControllerInfo, galaxy::input::kMaxControllers> connected{};
     const bool controller = galaxy::host::connected_controllers(connected) != 0u;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || (defined(NEBULA_HOST_APPLE) && TARGET_OS_IPHONE)
     // Its screen is always in hand.
     const bool own_controls = galaxy::get_runtime_input_mode_state().mode == galaxy::RuntimeInputMode::Auto;
 #else

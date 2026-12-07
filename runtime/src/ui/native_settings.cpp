@@ -29,6 +29,14 @@
 #if defined(_WIN32)
 #include "galaxy/render/renderer_check.h"
 #endif
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+// A phone or a tablet (Android, an iPhone or an iPad): the on-screen controls and their input mode, the touch
+// prompts, the system's full screen window alone.
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+#define NEBULA_SETTINGS_PHONE 1
+#endif
 #include "galaxy/render/texture_pack.h"
 #include "galaxy/render_api.h"
 #include "galaxy/mii_import.h"
@@ -336,7 +344,7 @@ bool graphics_row_hidden(const char* label) {
 bool row_hidden(const char* label) {
     static constexpr const char* kHidden[] = {
         "POST-PROCESS", "NVIDIA STREAMLINE", "NVIDIA REFLEX", "DLSS", "DLSS FRAME GENERATION",
-#if defined(__ANDROID__)
+#if defined(NEBULA_SETTINGS_PHONE)
         // MONITOR, DISPLAY MODE and RESOLUTION: the display page has none on a phone (fullscreen_only). VSYNC stays: off,
         // the swap chain keeps only the newest picture (mailbox) and runs uncapped; on, it shows every picture.
         "REFRESH RATE", "DISCORD STATUS",
@@ -1039,7 +1047,7 @@ void refresh_controls_devices(bool force) {
     std::array<galaxy::input::ControllerInfo, galaxy::input::kMaxControllers> connected{};
     const std::size_t count = galaxy::host::connected_controllers(connected);
     const std::optional<galaxy::input::DeviceKey> active = galaxy::host::last_input_device();
-#if defined(__ANDROID__)
+#if defined(NEBULA_SETTINGS_PHONE)
     constexpr bool kHasPhone = true;
 #else
     constexpr bool kHasPhone = false;
@@ -1352,7 +1360,7 @@ void adjust_native_setting_unlogged(int delta) {
         };
         switch (info.kind) {
         case ControlsRow::InputMode: {
-#if defined(__ANDROID__)
+#if defined(NEBULA_SETTINGS_PHONE)
             static constexpr RuntimeInputMode kModes[] = {RuntimeInputMode::Auto, RuntimeInputMode::Phone,
                                                           RuntimeInputMode::Controller, RuntimeInputMode::KeyboardMouse,
                                                           RuntimeInputMode::RealWiimote, RuntimeInputMode::WiimoteMotion};
@@ -2099,7 +2107,7 @@ public:
             state.monitors.push_back({monitor.id, monitor.name});
             if (&monitor == current) state.current_monitor = i;
         }
-#if defined(__ANDROID__)
+#if defined(NEBULA_SETTINGS_PHONE)
         state.fullscreen_only = true;
 #endif
         state.temporal_upscaling = temporal_upscaler(render) != 0u;
@@ -6290,7 +6298,7 @@ static unsigned hint_input() {
         return icons == ButtonIcons::Xbox ? 1u : icons == ButtonIcons::Nintendo ? 2u : 3u;
     }
     const auto device = galaxy::host::last_input_device();
-#if defined(__ANDROID__)
+#if defined(NEBULA_SETTINGS_PHONE)
     // Touch: no keys or buttons to name.
     if (icons == ButtonIcons::Auto && !device) return 4u;  // NEBULA_SETTINGS_INPUT_TOUCH
 #endif
