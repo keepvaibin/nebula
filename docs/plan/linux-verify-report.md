@@ -1,0 +1,235 @@
+# Linux verification on bare metal (Track B, branch linux/track-b-verify)
+
+One laptop, run 2026-12-06 to 2026-12-07 from origin/main 0533e2f72. Every verdict below comes from a run on this machine; its
+log lines are quoted. What this machine cannot show is listed at the end, and the ledger rows stay open for it.
+
+## The machine
+
+| Part | What it is |
+|---|---|
+| System | CachyOS (Arch), kernel 7.3.7-2-cachyos, glibc 2.44, KDE Plasma 6.8.4 on Wayland (kwin_wayland 6.8.4), Xwayland 24.1.15 |
+| Processor | Intel Core Ultra 9 185H, 22 threads, 15 GB |
+| GPU 1 | Intel Arc (Meteor Lake) 0x8086:0x7d55, Mesa 26.3.1 (ANV, DRIVER_ID_INTEL_OPEN_SOURCE_MESA); drives the panel |
+| GPU 2 | NVIDIA GeForce RTX 4070 Laptop GPU 0x10de:0x2860, NVIDIA 620.85.02 (Vulkan 1.4.357), by PRIME render offload; Nebula's default (the discrete GPU first) |
+| Software GPU | Mesa 26.3.1 lavapipe (llvmpipe, LLVM 23.1.5, 256 bits), the validation layer of the same packages (both unpacked in user space) |
+| Display | eDP-1, Samsung panel 2560 x 1600 at 240.000 Hz, KDE scale 150 % (1707 x 1067 points); EDID Adaptive Sync 48 to 240 Hz; KDE's VRR policy "Never" as found |
+| Audio | PipeWire 1.6.12, WirePlumber 0.5.19, pipewire-pulse; Built-in Audio Analog Stereo (s32le, 2 channels, 48 kHz) both ways |
+| Camera | USB2.0 FHD UVC WebCam 3277:0051 (/dev/video0 to 3, USB port 3-7), V4L2; PipeWire's V4L2 nodes beside it |
+| FUSE | fusermount 2.9.9 and fusermount3 3.18.3 |
+| Build | clang 23.1.5 and lld (system), CMake 4.5.1, Ninja; tools/fetch_build_deps.sh's SDL 3.4.18; FSR 3's shader headers from check run 47755936833's ffx-vk-shaders artifact; NEBULA_REQUIRE_FSR3=ON |
+
+## The bugs found, each fixed with a test that refuses the old code
+
+| Commit | What was wrong on this machine | Test (planted fault refused) |
+|---|---|---|
+| 72f296db3 | The game module did not build: glibc 2.43+ makes strchr, strrchr and strstr _Generic macros (nebula_libc.c), clang 23 refuses a set-but-unread global (LumaUi.cpp) | The build itself |
+| 763108d9d | The start check ended with exit 7 at every start at KDE's 150 %: SDL gives the full-screen window as 2561 x 1601 pixels, the swap chain is the panel's 2560 x 1600 | desktop_display_tests start_check_window_pixels |
+| 8d897ef18 | P-363: every [pace] line on NVIDIA under Wayland read refresh_ms=0.000 on_time=0: the driver's present timing gives refreshDuration 0 and refreshInterval 0 | galaxy_vk_present_refresh_tests |
+| b526270cd | M-012: a camera closed and opened again at the next frame ended ABSENT on every second open (the old thread still held the V4L2 device) | galaxy_capture_handover_tests |
+| 1765a829c | Crash reports went to the working directory (~/crashes from the menu), not the data folder | galaxy_crash_folder_tests |
+| d1daae3ce | M-012: an unplugged camera never ended: SDL keeps it listed while open and makes blank frames (its zombie) | galaxy_capture_removals_tests |
+| 23dd2d3a8 | P-353: install.sh stopped at sed when the data folder's name held a # (a & or a quote broke the menu entry); uninstall.sh --all left the folder (logs/game.log and the game's own files) | tools/test_driver/tests/linux_install_paths_test.py |
+| 17252f776 | linux_install_windows_test failed its two KDE progress cases on any Plasma 6 desktop (the real qdbus6 answered, not the stand-in) | The test itself, now passing here |
+| 1162761fa | Vulkan validation errors in Beach Bowl (VUID-vkCmdDraw-None-08608): pipelines linked from graphics-pipeline-library parts held a fixed stencil reference, so the detail levels' fade could not work | galaxy_pipeline_part_state_tests |
+| 1d796179a | Vulkan validation errors in the same place (VUID-VkDescriptorBufferInfo-buffer-02998): set 0 written with null constant buffers after the encoder's bindings were reset | galaxy_constants_standin_tests |
+| ac3570c37 | P-353: the AppImage kept import.log after an import that went well (nebula-launch deletes it) | linux_appimage_test.py |
+| 35414264e | P-366: the test gains Intel Arc's memory types as this machine gives them (no code change) | galaxy_ffx_memory_type_tests |
+| 2b791b5ac | P-363: under X11 at 240 Hz with VSync on the game ran 61 to 62 steps a second: a step the host's clock ran was run again when the display's grid came back | galaxy_vsync_grid_tests (a grid that comes and goes) |
+| 38958cea9 | P-344: de38a10e1 had bounded NVIDIA's present-wait quirk at 620.85.02; under X11 that driver's wait returns 3.3 ms after the present, not at a refresh, and the display clock built on it ran 61.2 steps a second. The quirk is kept at every version | driver_key_tests (built and run by hand: Windows-only in the unit build) |
+| d89e677c9 | P-363: on NVIDIA (no present wait, no present timing) the presents' proof never heard a present, never counted one, and held every present at its probe rate for the whole run: 47 to 48 steps a second on a 60 Hz panel | galaxy_frame_schedule_tests |
+| 97eb97d59 | P-363: the display clock kept the steps on the vsync grid while the proof held the presents at 48 a second: steps dropped after the first load at 60 Hz | galaxy_vsync_grid_tests |
+| cca20d45a | P-363: KWin at 60 Hz shows a picture 31 to 33 ms after its present: one picture in flight gave 30 pictures and about 30 steps a second while the proof ran (its first 20 s), and the proof never answered | galaxy_present_in_flight_tests |
+| efb110b33 | P-366: FSR 3 failed (0x8000000d) on lavapipe and, found here, on Intel's integrated GPUs: FidelityFX's memory search finds no type where device-local memory is all host-visible | galaxy_ffx_memory_type_tests |
+
+## Per row
+
+### M-012, the microphone and camera on Linux: Linux verified; the row stays open for macOS and iOS
+
+The backend (luma_capture.cpp on SDL3) was run on this machine by nebula_capture_probe (platform/sdl/capture_probe.cpp, which runs
+it as the SDL host does: SDL's events pumped on the main thread, the calls and deliveries on a game thread).
+
+- Microphone: the default recording device (PipeWire's Built-in Audio Analog Stereo) at 48 kHz mono, 48 kHz stereo and 44.1 kHz
+  mono, 1024-frame blocks, each opened and closed again; the threads counted after are the threads before.
+- Camera (V4L2, the default): 640 x 480, its own size (1920 x 1080 MJPG) and 1280 x 720 at 30, converted to RGBA, under Wayland
+  and under X11 (`SDL_VIDEODRIVER=x11`), with and without a window, with the main thread busy.
+- Close and open again at the next frame: 5 of 11 opens ended ABSENT before b526270cd; 11 of 11 after, on Wayland and X11.
+- Unplugged while open (the port's `authorized` switch, 3 s in): before d1daae3ce, blank frames to the end of the run and no
+  ENDED; after, ENDED LUMA_E_IO 14 to 17 ms after SDL's removal event, on Wayland and X11, and the camera plugged in again opens
+  at the next open.
+- No camera (SDL_CAMERA_DRIVER=dummy): ENDED LUMA_E_ABSENT at once.
+- Not working, and not Nebula's: SDL's PipeWire camera (see "Smaller findings").
+
+### P-353, the AppImage and the install scripts: verified here; the release's own dry run stays the release's proof
+
+- Built by installer/package-linux.sh on this machine: the tar.gz, the AppImage and its manifest. tools/check_fsr3_package.py
+  passes on both.
+- The AppImage started by a double click's way (FUSE 2, `./Nebula-Linux-x86_64.AppImage`) and with
+  `--appimage-extract-and-run`, from a folder named with spaces, `&`, `#`, quotes, `$`, a backtick, a backslash and
+  山田_🎮: the first start asks for the disc image in a window, prepares the game from RMGE01.iso into
+  ~/.local/share/Nebula/content (isolated by XDG_DATA_HOME here) and starts it; the second start prepares nothing.
+- AppRun kept import.log after an import that went well (nebula-launch deletes it): fixed in ac3570c37, tested by
+  linux_appimage_test.py.
+- tar.gz: install.sh for the account and portable, the menu entry started through KDE (`kioclient exec`) and read by Gio,
+  nebula-launch's import of the same disc image, and uninstall.sh and uninstall.sh --all, under such folder names and a home
+  folder of that kind: two bugs, fixed in 23dd2d3a8 (above).
+- The updater replaces the file $APPIMAGE names without a shell (update_install_linux.cpp read; its tests pass here).
+- `ldd` of every binary in the image: only libc, libm, libgcc_s and libstdc++ come from the system; Vulkan's loader and the
+  driver are the system's, as they must be.
+- linux_install_paths_test.py, linux_install_windows_test.py and linux_appimage_test.py pass here.
+
+### P-344, NVIDIA's present-wait quirk on Linux: run both ways on 620.85.02; the quirk stays at every version (38958cea9)
+
+The quirk keeps VK_KHR_present_wait (version 1) from NVIDIA's own driver outside Windows. Present wait is used only by a FIFO
+swap chain without frame generation (renderer_vk.cpp `ids`), so only with VSync on (vsync_interval=1; off by default on Linux,
+which makes the swap chain IMMEDIATE). A first A/B with frame generation on never called the wait and decided nothing; it is not
+counted. The A/B that counts: FSR 3 Quality, VSync on, frame generation off, 200 s of play, the window taken out of full screen,
+resized twice, put back, minimised, restored, unfocused and refocused twice (KWin scripts), under the validation layer. A is the
+build as it was (the quirk on); B is the same tree built six minutes later with the quirk off. CPU is the process's own (utime +
+stime over the run). Steps a second are the [pace] lines' after the first (the load's catch-up).
+
+| Run | Frame latency by | Present waits past 100 ms | CPU (a core) | Longest render-thread frame | Steps a second | Validation errors |
+|---|---|---|---|---|---|---|
+| A, X11 (Xwayland) | the frame fences | 0 | 11 % | 16.7 ms | 60.0000 (21.9 in the window minimised) | 0 |
+| B, X11 (Xwayland) | present wait (v1) | 0 | 12 % | 12.4 ms | 60.16 to 61.28, mostly 61.1 to 61.3 | 0 |
+| A, Wayland | present wait (present timing's ids) | 2 (both at a minimise) | 11 % | 15.1 ms | 59.99 to 60.10 | 0 |
+| B, Wayland | present wait | 0 | 10 % | 12.7 ms | 60.00 | 0 |
+| B, X11, 600 s | present wait (v1) | 0 | 11 % | 11.8 ms | 60.18 to 61.96, mostly 61.1 to 61.3 | 0 |
+| B, Wayland, 600 s | present wait | 0 | 10 % | 7.4 ms | 60.00 | 0 |
+
+On Wayland the quirk changes little: present timing gives the swap chain its present ids (`ids2`), and the wait goes through
+them with or without it. On X11, where the reported freezes were (the DRI3 present path), B waits on every frame and was neither
+frozen nor spinning: no wait reached its 100 ms bound, and the processor time is the quirk's. On that ground de38a10e1 bounded
+the quirk at 620.85.02. The steps a second, read after it, overturned it: under X11 B ran 61.2 steps a second where A ran 60.
+NVIDIA's present wait there returns a fixed 3.27 ms (standard deviation 0.29 ms) after its present's call, not at a refresh
+(Intel's driver spreads 1.3 to 17 ms); Linux's display clock fits its grid to those returns. Part of the over-run was the
+clock's own (2b791b5ac); with 2b791b5ac in and the quirk still off the run read 60.21 to 60.27 steps a second, with the quirk on
+60.0000 ("frame latency by the frame fences", 0 drops). So 38958cea9 keeps the quirk on every version of NVIDIA's Linux driver.
+The quirk's first ground, freezes and spins, did not happen on 620.85.02; a second ground, no display clock under X11, did.
+driver_key_tests.cpp is built on Windows only (it needs the Vulkan headers, which the Linux unit build does not fetch); it was
+built and run here by hand: it passes, and a bound at any version is refused.
+
+The quirk left a second bug in reach: with no present wait and no present timing no present carries an id, so the presents'
+proof (variable refresh, G2.3.5 point 7) never heard a present and never stopped. It held every present at 48 Hz for the whole
+run on a 60 Hz panel: 47.2 to 48.8 steps a second under X11 (240 Hz hid it: its probe there is 192 Hz). Fixed in d89e677c9
+(P-363, below).
+
+### P-366, FSR 3 on Linux: verified on NVIDIA, Intel and lavapipe (after efb110b33)
+
+Built with NEBULA_REQUIRE_FSR3=ON. Each run: Beach Bowl under the validation layer, `upscaler=fsr3` at the quality named, 30 s
+or more of play; "validation errors" counts the layer's error lines (VK-LIVE-ERR).
+
+| Device | Session | Quality | What the log says | Validation errors |
+|---|---|---|---|---|
+| RTX 4070 Laptop, 620.85.02 | Wayland | native | `[fsr3] context made: render 2560x1600, output 2560x1600` | 0 |
+| RTX 4070 Laptop | Wayland | quality | `[fsr3] context made: render 1707x1067, output 2560x1600` | 0 |
+| RTX 4070 Laptop | Wayland | balanced | `[fsr3] context made: render 1506x941, output 2560x1600` | 0 |
+| RTX 4070 Laptop | X11 | performance, frame generation 2 | `[fsr3] context made: render 1280x800, output 2560x1600` | 0 |
+| Intel Arc, Mesa 26.3.1 | Wayland | performance, frame generation 2 | before efb110b33: `[fsr3] context creation failed: -2147483635` (0x8000000d), "the game goes on without it"; after: `[fsr3] context made: render 1280x800, output 2560x1600` | 0 |
+| Intel Arc | X11 | quality | before: the same failure; after: `[fsr3] context made: render 1707x1067, output 2560x1600` | 0 |
+| lavapipe, Mesa 26.3.1 | Wayland | performance | before: the same failure; after: `[fsr3] context made: render 640x360, output 1280x720` | 0 |
+
+The failure: FidelityFX's findMemoryTypeIndex asks for a device-local type that is not host-visible, and on lavapipe and on
+Intel's integrated GPUs every device-local type is host-visible. ffx_memory_type.h keeps the SDK's rule and falls back to a
+host-visible device-local type; cmake/fidelityfx_android.cmake puts it into the SDK's source and stops the build if the SDK's
+text changes. galaxy_ffx_memory_type_tests holds lavapipe's and Intel Arc's memory types as this machine gives them.
+
+### P-363, the refresh rate and variable refresh on Linux: verified on this panel at 240, 60 and 59.96 Hz; open for Android and Mac
+
+Each run: Beach Bowl, VSync on (vsync_interval=1), 50 s, isolated data folders; "steps a second" are the [pace] lines (each
+10 s; the first holds the load's catch-up); "drops" counts "the game's steps were N ms behind the display's vsync" lines. The
+panel's own modes were used (KWin cannot add a mode to the eDP panel): 1 is 2560x1600 at 240.000 Hz, 2 is 2560x1600 at 60.000
+Hz, 13 is 2560x1440 at 59.96 Hz (scaled by KWin). Before is the branch before d89e677c9; after is cca20d45a.
+
+| Mode | GPU, session | Before: steps a second, drops | After: steps a second, drops, pictures in flight |
+|---|---|---|---|
+| 60.000 Hz | Intel, Wayland | 43.8 31.9 30.7, 68 drops (30 s) | 65.0 60.0001 60.0005 59.9998, 0, two |
+| 60.000 Hz | NVIDIA, Wayland | not run before the change | 66.9 59.9997 59.9997 60.0002, 0, two |
+| 60.000 Hz | Intel, X11 | 73.0 59.985, 0 | 71.5 59.987 59.998 59.9997, 0, one |
+| 60.000 Hz | NVIDIA, X11 | 91.3 47.2 48.8 47.1, 0 | 112.6 60.0000 60.0000 60.0000, 0, one |
+| 59.96 Hz | Intel, Wayland | 42.3 29.5 29.8 30.7 30.8, 109 drops | 60.8 56.7 60.0 60.0, 0, three (a second run: 59.9 60.0 60.0 60.0) |
+| 59.96 Hz | NVIDIA, Wayland | 38.8 30.4 30.1 30.8 30.8, 73 drops | 49.7 51.5 60.0003 59.9994, 1, three |
+| 240.000 Hz | Intel, Wayland | not run before with VSync on | 96.6 60.012 59.9999 59.9999, 0, one |
+| 240.000 Hz | NVIDIA, Wayland | 59.99 to 60.10 (P-344's run A) | 109.1 60.003 59.9999 59.9999, 0, one |
+| 239.94 Hz | Intel, X11 | 61 to 62 before 2b791b5ac | 76.1 59.73 59.80 59.77, 0, one |
+| 239.94 Hz | NVIDIA, X11 | 61.2 with de38a10e1 | 112.7 60.0000 60.0000 60.0000, 0, one |
+
+0 validation errors in every run. What each fix did:
+
+- 8d897ef18: NVIDIA's present timing under Wayland gives refreshDuration 0 and refreshInterval 0; [pace] read
+  refresh_ms=0.000 on_time=0. It now judges by the display's own rate there (refresh_ms=4.167 at 240 Hz, 16.667 at 60 Hz).
+- 2b791b5ac: under X11 present wait's stamps hold the display clock's grid only now and then; a step the host's clock ran was
+  run again when the grid came back (61 to 62 steps a second at 240 Hz).
+- d89e677c9: with no present wait and no present timing (NVIDIA, its quirk; P-344) the presents' proof never heard a present
+  and held every present at 48 Hz to the end: 47 to 48 steps a second at 60 Hz.
+- 97eb97d59: while the proof holds the presents at its probe rate the steps leave the vsync grid for the host's clock, as
+  Direct3D's schedule does.
+- cca20d45a: KWin at 60 Hz shows a picture 31 to 33 ms after its present (its present timing there is refused: its times fall
+  ahead of the presents, "present timing refused after 9 reports"). Waiting for the last picture shown before queuing the next
+  made 30 pictures a second, the display clock dropped the steps left behind, and the proof (which waited for each present)
+  never answered. The pictures in flight now follow the waits' cadence (two at 60 Hz, three on the scaled 59.96 Hz mode, one at
+  240 Hz), and the proof answers "fixed" at 60 Hz. (The figures marked "before" in cca20d45a's message are from the change's
+  first version, which still waited for each present in the proof; the table above has the branch before it.)
+
+Variable refresh: the panel's EDID gives Adaptive Sync 48 to 240 Hz. With KDE's VRR policy set to Automatic (and back to Never
+after), windowed and full screen, Intel and NVIDIA: 60 steps a second, 600 of 600 pictures on the vsync, 0 drops; KWin's
+present timing gives refreshInterval 0 ("not known") and the presents' proof gives no answer (the game makes 60 pictures a
+second, under the 192 Hz probe; presents under the probe rate are not counted). So variable refresh is not proved either way
+here: no "[pacing] vrr" line, and nothing went wrong.
+
+Open, found here and not fixed:
+
+- On the scaled 2560x1440 59.96 Hz mode the proof answered "variable" in one of two Intel runs with VRR policy Never (cap
+  58.98 Hz; steps still 60.0000). The waits' times there come from KWin's composition of a scaled picture, not from the panel.
+- On the same mode NVIDIA's first 20 s run 50 steps a second: the proof gets no answer in its 600 presents, and the presents held
+  at 48 Hz hold the steps' catch-up.
+- Intel under X11 at 239.94 Hz: 59.6 to 59.8 steps a second in windows where present wait's stamps hold the grid for some steps
+  and the host's clock runs the rest (59.985 in windows wholly on the grid, as in the run after 2b791b5ac). It is the same at
+  38958cea9 (59.72 to 59.76); not a regression of these changes.
+- A drop of 250 to 310 ms came once where the proof ends after the first load at 60 Hz, in each GPU's run with 97eb97d59's
+  change but before d89e677c9's; none in the one run per GPU after both. Not shown to be gone.
+- [pace] reads refresh_ms=0.000 under X11: no present timing there, so no judgement of on-time pictures.
+
+## Smaller findings, not fixed
+
+- A start with an option the game does not know (`nebula --print-defaults`) shows NEB-S06 in a window; while that window is up the
+  process does not end on SIGTERM (SDL takes the signal as a quit event that the dialog does not read). Only SIGKILL ended it.
+- An option the game does not know, given before --data, leaves last_error.txt in the default data folder (the arguments after it
+  are not read). The order --data first writes it to --data's folder.
+- The package built on this machine needs glibc 2.44 (GLIBC_2.44, GLIBCXX_3.4.35): it is the build machine's. The release job builds
+  on Ubuntu 24.04 (glibc 2.39). The AppImage holds no system library: outside it the program needs libc, libm, libgcc_s and
+  libstdc++ only (ldd of every binary in the image).
+- SDL 3.4.18's PipeWire camera: on PipeWire 1.6.12 its stream fails buffer negotiation (`error use input buffers: -22`) and SDL
+  never learns it: no frame comes, the permission stays pending, and SDL_CloseCamera then waits forever on its device thread (a
+  stand-alone SDL program does the same, so it is not Nebula's). SDL reaches it only where V4L2 cannot start (a sandbox) or with
+  SDL_CAMERA_DRIVER=pipewire; the default is V4L2. SDL 3.4.22 (this system's) no longer hangs on the close, frames still none.
+  The host never calls SDL_Quit, so the game's exit is not held; a mod on that path sees no frame and no ENDED.
+
+- tools/gate's plan_test (G3.7's row list wants P-260 among the rows it closes) and scope_test (two cases on the mods suites
+  in a landing and the nightly) fail on origin/main 0533e2f72 itself, before any change of this branch; tools/gate is outside
+  this track and was not touched.
+
+## The tests at the end (this machine, branch tip)
+
+- The unit build (cmake/unit_tests.cmake, clang 23): 109 of 109 pass, galaxy_present_in_flight_tests among them.
+- The game build's native tests (ctest): 59 of 59 pass.
+- cargo test --release --locked -p nebula-import -p luma-validate: every suite passes (382 in nebula-import's main suite).
+- driver_key_tests, built by hand: pass.
+- tools/test_driver/tests: linux_install_paths_test.py, linux_install_windows_test.py and linux_appimage_test.py pass.
+- tools/gate/tests/landing_test.py passes; plan_test.py and scope_test.py fail as on origin/main (above).
+
+## What needs other hardware
+
+- macOS and iOS: M-012's microphone and camera (AVFoundation), and P-363's refresh and ProMotion. This machine has neither.
+- Android: P-363 on a display that is not 60 Hz, and 97eb97d59's change, which reaches Android's display clock too
+  (display_clock.cpp's Android branch) and was not run on a device.
+- A display that proves variable refresh: KWin's present timing gives no refreshInterval here and the game's 60 pictures a second
+  are under the 192 Hz probe, so neither the system nor the proof said "variable" on this panel. An external VRR monitor at a
+  lower top rate (144 Hz or under, probe 115 Hz or under), or a compositor that reports refreshInterval, would.
+- NVIDIA in a native X11 session (Xorg, not Xwayland): the freezes the quirk was made for were reported there; this machine runs
+  X11 only through Xwayland. The quirk stays at every version until such a run says otherwise.
+- NVIDIA's drivers from 610.43 to 620.85.01, the versions between the last forum fix and this machine's.
+- An AMD GPU (RADV and AMDVLK): nothing here ran on AMD.
+- GNOME (Mutter) and wlroots compositors: only KDE Plasma's KWin was run; KWin's 31 to 33 ms at 60 Hz is its own.
+- The release workflow's dry run in CI (the Ubuntu 24.04 build, glibc 2.39), the release's own proof for P-353's packages: the
+  packages here were built on this machine and need its glibc 2.44.
+- driver_key_tests in the Linux unit build: it is Windows-only there and was run here by hand.
