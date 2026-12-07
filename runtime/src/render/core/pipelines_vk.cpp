@@ -2,6 +2,7 @@
 #include "render/core/pipelines.h"
 
 #include "render/core/fade_stencil.h"
+#include "render/core/pipeline_part_state.h"
 #include "render/core/pipeline_cache_file.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/program_table.h"
@@ -569,11 +570,24 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
     blend.attachmentCount = bound == 3u ? 4u : bound != 0u ? 2u : 1u;
     blend.pAttachments = targets;
 
-    const VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
-                                             VK_DYNAMIC_STATE_STENCIL_REFERENCE};
-    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = stencil.draw_reference ? 3u : 2u;
-    dynamic.pDynamicStates = dynamic_states;
+    // The dynamic states of the whole pipeline and of each library part (core/pipeline_part_state.h): the stencil reference
+    // is the fragment shader part's.
+    struct Dynamic {
+        VkDynamicState states[3]{};
+        VkPipelineDynamicStateCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        explicit Dynamic(std::uint32_t kinds) {
+            if ((kinds & core::kDynamicViewport) != 0u) states[info.dynamicStateCount++] = VK_DYNAMIC_STATE_VIEWPORT;
+            if ((kinds & core::kDynamicScissor) != 0u) states[info.dynamicStateCount++] = VK_DYNAMIC_STATE_SCISSOR;
+            if ((kinds & core::kDynamicStencilReference) != 0u) states[info.dynamicStateCount++] = VK_DYNAMIC_STATE_STENCIL_REFERENCE;
+            info.pDynamicStates = states;
+        }
+        Dynamic(const Dynamic&) = delete;
+        Dynamic& operator=(const Dynamic&) = delete;
+    };
+    const Dynamic dynamic_whole(core::part_dynamic_states(core::PipelinePart::Whole, stencil.draw_reference));
+    const Dynamic dynamic_pre(core::part_dynamic_states(core::PipelinePart::PreRasterization, stencil.draw_reference));
+    const Dynamic dynamic_fragment(core::part_dynamic_states(core::PipelinePart::FragmentShader, stencil.draw_reference));
+    const VkPipelineDynamicStateCreateInfo& dynamic = dynamic_whole.info;
 
     VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     info.stageCount = 2u;
@@ -639,7 +653,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         fragment_key.add(u(depth.front.failOp) | u(depth.front.depthFailOp) << 4u | u(depth.back.failOp) << 8u |
                          u(depth.back.depthFailOp) << 12u | u(depth.back.compareOp) << 16u | u(depth.depthBoundsTestEnable) << 20u |
                          u(multisample.sampleShadingEnable) << 21u | u(multisample.alphaToCoverageEnable) << 22u);
-        fragment_key.add(u(depth.front.compareMask) | u(depth.front.writeMask) << 32u);
+        fragment_key.add(u(depth.front.compareMask) | u(depth.front.writeMask) << 32u | u(stencil.draw_reference) << 40u);
         fragment_key.add(u(depth.front.reference) | u(depth.back.compareMask) << 32u);
         fragment_key.add(u(depth.back.writeMask) | u(depth.back.reference) << 32u);
         PartKey output_key;
@@ -660,12 +674,13 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         pre_info.pStages = &stages[0];
         pre_info.pViewportState = &viewport;
         pre_info.pRasterizationState = &raster;
-        pre_info.pDynamicState = &dynamic;
+        pre_info.pDynamicState = &dynamic_pre.info;
         VkGraphicsPipelineCreateInfo fragment_info = part_info(fragment_kind, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT);
         fragment_info.stageCount = 1u;
         fragment_info.pStages = &stages[1];
         fragment_info.pMultisampleState = &multisample;
         fragment_info.pDepthStencilState = &depth;
+        fragment_info.pDynamicState = dynamic_fragment.info.dynamicStateCount != 0u ? &dynamic_fragment.info : nullptr;
         VkGraphicsPipelineCreateInfo output_info = part_info(output_kind, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT);
         output_info.pMultisampleState = &multisample;
         output_info.pColorBlendState = &blend;
