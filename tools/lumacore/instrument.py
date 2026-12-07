@@ -2198,7 +2198,9 @@ B_ADD, B_SUB, B_COMMA = 6, 7, 33
 B_READS = (10, 11, 12, 13, 14, 15, 16, 20, 21)  # <=>, <, >, <=, >=, ==, !=, &&, ||
 T_CHARS = (4, 13)  # Char_U, Char_S: plain char
 SC_NONE, SC_AUTO, SC_REGISTER = 1, 6, 7
-T_NUMBERS = tuple(range(3, 24)) + (106,)  # bool, the character, integer and floating types; an enum
+# Every scalar a va_list may give (TextUses): bool, the character, integer and floating types; an enum. Its own name:
+# T_NUMBERS above is the narrower set a parameter mark takes (markable), which this must not replace.
+T_SCALARS = tuple(range(3, 24)) + (106,)
 LIST_MARKERS = ('__builtin_va_start', '__builtin_va_end')  # read the list (va_start fills it, va_end ends it)
 # C library functions whose result points into a text argument: (argument index), followed as the text is.
 TEXT_DERIVED = {'strchr': 0, 'strrchr': 0, 'strstr': 0, 'strpbrk': 0}
@@ -2490,7 +2492,7 @@ class TextUses:
                 t = api.canonicalType(api.type(parent)).kind
                 if t == T_POINTER:
                     return self.use(path[:at - 1] + [(parent, -1)], False)
-                if t in T_NUMBERS:
+                if t in T_SCALARS:
                     return ('read',)
                 return ('escape', 'read from a va_list as ' + unit.string(api.typeSpelling(api.type(parent))))
             if kind == K_CALL:
