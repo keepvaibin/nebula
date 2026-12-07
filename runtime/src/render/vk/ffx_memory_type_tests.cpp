@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // FSR 3's memory type on Vulkan (render/vk/ffx_memory_type.h): device-local memory the CPU cannot see first, as the SDK
-// chose it, and a host-visible one where a device has no other (lavapipe, P-366); host-visible memory coherent first.
+// chose it, and a host-visible one where a device has no other (lavapipe, Intel's Arc on Mesa: P-366); host-visible memory
+// coherent first.
 #include "ffx_memory_type.h"
 
 #include <cstdio>
@@ -54,6 +55,13 @@ int main() {
     const Properties mali = device({kFfxDeviceLocal | kFfxHostVisible | kFfxHostCoherent,
                                     kFfxDeviceLocal | kFfxHostVisible | kFfxHostCoherent | kCached, kFfxDeviceLocal | kLazy});
     ok &= expect(ffx_memory_type(mali, 0x3u, kFfxDeviceLocal, chosen) == 0u, "a Mali's image: its first host-visible device-local type");
+
+    // Intel's Arc (Meteor Lake) on Mesa 26.3.1 (vulkaninfo): device-local memory is host-visible, coherent or cached, and the
+    // one hidden type is protected, which an ordinary image cannot use (its memory type bits leave it out).
+    constexpr std::uint32_t kProtected = 0x20u;
+    const Properties arc = device({kFfxDeviceLocal | kFfxHostVisible | kFfxHostCoherent, kFfxDeviceLocal | kFfxHostVisible | kCached,
+                                   kFfxDeviceLocal | kProtected, kFfxDeviceLocal | kFfxHostVisible | kFfxHostCoherent});
+    ok &= expect(ffx_memory_type(arc, 0xBu, kFfxDeviceLocal, chosen) == 0u, "Intel's Arc: its first host-visible device-local type, never the protected one");
 
     // None allowed at all: none.
     ok &= expect(ffx_memory_type(discrete, 0x0u, kFfxDeviceLocal, chosen) == kFfxNoMemoryType, "no type allowed: none");
