@@ -125,6 +125,7 @@ if [ ! -f "$data/content/game.pak" ] || [ "$stale" = 1 ]; then
     fi
     rm -rf "$data/content"
     mv "$data/content.new" "$data/content" || stop "The prepared game could not be put in $data/content."
+    rm -f "$data/import.log"  # kept only when the import fails, as nebula-launch does
     disc=$(cd "$(dirname "$disc")" && pwd)/$(basename "$disc")
     if [ -d "$disc" ]; then size=folder; else size=$(wc -c < "$disc" | tr -d ' '); fi
     printf '%s\n%s\n' "$disc" "$size" > "$data/game-source.txt" 2>/dev/null || true

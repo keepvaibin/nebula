@@ -11,7 +11,8 @@ chooser answers with the disc image the case gives.
 
 The cases: the first start asks for the disc image, prepares the game into <data>/content and starts the game with it and
 <data>/saves, its outputs in <data>/logs/game.log; a second start prepares nothing; a bare --import is dropped and --import <file>
-reaches the game; no disc image chosen, an import that fails (no content left, the words name import.log) and a damaged image each
+reaches the game; an import that went well leaves no import.log; no disc image chosen, an import that fails (no content left, the
+words name import.log) and a damaged image each
 end with 1 and the words; a start check or a start that names its pak (the game starting itself again after an update) reaches the
 game as given, with nothing prepared; a game ending with an error is told with the log's place, the system's terminate signal is
 not. A prepared game of another form than the image's STORE_VERSION (an update) is prepared again: from the disc image it was last
@@ -132,6 +133,7 @@ with tempfile.TemporaryDirectory(prefix="linux-appimage-") as folder:
           and "err: the log line" in game, "the game is given the prepared game and <data>/saves; both outputs are in the log: %r" % game)
     check(done.stdout == "" and done.stderr == "", "nothing goes to the outputs the desktop gives it")
     check(not (data / "nebula-message.txt").exists(), "a start that went well leaves no message file")
+    check(not (data / "import.log").exists(), "an import that went well leaves no import.log (nebula-launch keeps none either)")
 
     # ---- A second start: nothing to prepare; the arguments reach the game; the run before is game.previous.log.
     done = run(appdir, home, "--import", "mod.luma", display=True, tools=tools)
