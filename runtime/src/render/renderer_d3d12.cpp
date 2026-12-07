@@ -3596,18 +3596,17 @@ void RendererD3D12::begin_frame() {
         if (const RingRemake due = upload_rings_due(rings, frame_index_, ring_growth_failed_); due != RingRemake::None) {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::RingResize);
             std::vector<gpu::BufferRef> old;
-            const bool remade = remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old);
-            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
-            for (gpu::BufferRef& buffer : old) {
-                retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
-            }
-            if (remade) {
+            if (remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old)) {
                 // The vertex and matrix rings share one segment counter and one fence for each segment (history_segment_,
                 // history_segment_fence_). A ring made again is a new buffer, every segment of which is free; a ring that was not made
                 // again (the vertex ring, when only the matrix ring grew) keeps the segments the frames in flight write and read, so
                 // the counter and the fences stay as they are: with the counter at 0 and the fences gone, the next frame wrote the
                 // segment a frame in flight was still drawing from (P-339).
                 history_used_ = true;
+            }
+            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
+            for (gpu::BufferRef& buffer : old) {
+                retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
             }
         }
     }
