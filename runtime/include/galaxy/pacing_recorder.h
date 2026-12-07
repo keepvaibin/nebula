@@ -66,6 +66,11 @@ void drop_description() noexcept;
 // period_qpc: the display's refresh period then (0: unknown).
 void displayed(std::uint64_t id, std::int64_t moment_qpc, std::int64_t period_qpc) noexcept;
 void not_shown(std::uint64_t id) noexcept;
+// Render thread: the refresh period the window system states for the display (0: unknown, or the refresh varies), for a
+// swap chain whose pictures' moments are not reported (Vulkan under X11: no present timing). A window no report gave a
+// period is judged by it: the line's refresh_ms is the display's, so the pictures shown can be held against the rate
+// asked, while on_time, missed and doubled stay unjudged (displayed=0). Before, such windows read refresh_ms=0.000.
+void stated_period(std::int64_t period_qpc) noexcept;
 
 // The [pace] line for a summary (no newline), and the windows written so far (tests).
 [[nodiscard]] std::string line(const Summary& summary);

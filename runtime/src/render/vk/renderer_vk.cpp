@@ -2742,6 +2742,12 @@ void RendererVk::present_swapchain_image() {
                                   : timed_present ? this_present_id
                                   : present_times.swapchainCount != 0u ? present_time.presentID
                                                                        : 0u);
+        // No moment will be reported (X11: no present timing): the window is judged by the display's stated rate.
+        const bool reported = timed_present || present_times.swapchainCount != 0u;
+        galaxy::pacing::stated_period(
+            reported ? 0
+                     : vk::pacing_refresh_qpc(0, swapchain_.refresh_kind == RefreshKind::kVariable || variable_refresh_,
+                                              display_refresh_hz_, galaxy::qpc_frequency()));
     }
     present_id_two_before_ = queued ? present_id_before_last_ : 0u;
     present_id_before_last_ = queued ? last_present_id_ : 0u;
