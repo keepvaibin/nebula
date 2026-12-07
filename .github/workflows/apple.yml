@@ -33,7 +33,11 @@ jobs:
           cmake -S tests/unit -B "$RUNNER_TEMP/unit" -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/unit" -- -k 0
           # One at a time, as on Linux: some tests measure a thread's processor time against the clock.
-          ctest --test-dir "$RUNNER_TEMP/unit" --output-on-failure --timeout 600
+          ctest --test-dir "$RUNNER_TEMP/unit" --output-on-failure --timeout 600 -E '^galaxy_work_cpu_tests$'
+          # The frame threads' processor time against the clock: the runner's virtual machine takes the processor from a
+          # spinning thread now and then (77 of 100 ms and 18 of 30 ms in run 47797558524), so this one test has three tries.
+          # A wrong total (the sleep or the spin outside the marks counted) is over the bound every try and still fails.
+          ctest --test-dir "$RUNNER_TEMP/unit" --output-on-failure --timeout 600 -R '^galaxy_work_cpu_tests$' --repeat until-pass:3
       - name: Tree checks
         run: |
           python3 -X utf8 -I tools/check_apple_gpu_features.py

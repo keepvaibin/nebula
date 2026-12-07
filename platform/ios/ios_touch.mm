@@ -957,13 +957,13 @@ static UIBezierPath* home_path(CGFloat r) {
         const CGFloat r = button.radius;
         _buttonCircles[i].path = circle_path(0, 0, r).CGPath;
         if (button.spin) {
-            CAShapeLayer* const glyph = static_cast<CAShapeLayer*>(_buttonGlyphs[i]);
+            CAShapeLayer* const glyph = ((CAShapeLayer*)_buttonGlyphs[i]);
             glyph.path = spin_path(r * 0.5).CGPath;
             glyph.lineWidth = std::max<CGFloat>(2.0, r * 0.5 * 0.16);
         } else if (button.home) {
-            static_cast<CAShapeLayer*>(_buttonGlyphs[i]).path = home_path(r * 0.48).CGPath;
+            ((CAShapeLayer*)_buttonGlyphs[i]).path = home_path(r * 0.48).CGPath;
         } else {
-            CATextLayer* const text = static_cast<CATextLayer*>(_buttonGlyphs[i]);
+            CATextLayer* const text = ((CATextLayer*)_buttonGlyphs[i]);
             NSString* const label = @(button.label);
             const CGFloat size = std::min<CGFloat>(20 * _scale, r * (label.length > 1u ? 0.7 : 0.95));
             UIFont* const font = [UIFont systemFontOfSize:size weight:UIFontWeightBold];
@@ -1016,13 +1016,15 @@ static UIBezierPath* home_path(CGFloat r) {
         group.transform = held ? CATransform3DMakeScale(0.94, 0.94, 1.0) : CATransform3DIdentity;
         _buttonCircles[i].fillColor = ink_color(!held, [self alpha:held ? 0.42 : 0.38]).CGColor;
         _buttonCircles[i].strokeColor = ink_color(false, [self alpha:held ? 0.95 : 0.62]).CGColor;
-        const CGColorRef ink = ink_color(held, [self alpha:0.95]).CGColor;
+        // The colour object kept to the end of the scope: its CGColor is its own, gone with it (ARC may release an object
+        // after its last use otherwise).
+        UIColor* const ink __attribute__((objc_precise_lifetime)) = ink_color(held, [self alpha:0.95]);
         if (button.spin) {
-            static_cast<CAShapeLayer*>(_buttonGlyphs[i]).strokeColor = ink;
+            ((CAShapeLayer*)_buttonGlyphs[i]).strokeColor = ink.CGColor;
         } else if (button.home) {
-            static_cast<CAShapeLayer*>(_buttonGlyphs[i]).fillColor = ink;
+            ((CAShapeLayer*)_buttonGlyphs[i]).fillColor = ink.CGColor;
         } else {
-            static_cast<CATextLayer*>(_buttonGlyphs[i]).foregroundColor = ink;
+            ((CATextLayer*)_buttonGlyphs[i]).foregroundColor = ink.CGColor;
         }
     }
     // The D-pad.
@@ -1030,9 +1032,9 @@ static UIBezierPath* home_path(CGFloat r) {
     _dpad.fillColor = ink_color(true, [self alpha:0.38]).CGColor;
     _dpad.strokeColor = ink_color(false, [self alpha:0.62]).CGColor;
     const std::uint32_t arms[4] = {kUp, kDown, kLeft, kRight};
-    const CGColorRef lit = ink_color(false, [self alpha:0.45]).CGColor;
+    UIColor* const lit __attribute__((objc_precise_lifetime)) = ink_color(false, [self alpha:0.45]);
     for (int k = 0; k < 4; ++k) {
-        _dpadArms[k].backgroundColor = lit;
+        _dpadArms[k].backgroundColor = lit.CGColor;
         _dpadArms[k].hidden = !every || _arranging || (_held & arms[k]) == 0u;
     }
     // The stick: at rest, or under the thumb with the knob kept inside the rim.
@@ -1059,9 +1061,10 @@ static UIBezierPath* home_path(CGFloat r) {
     _ringOuter.hidden = !ring;
     _ringInner.hidden = !ring;
     if (ring) {
-        const CGPathRef path = circle_path([self itemX:_selected], [self itemY:_selected], [self itemRadius:_selected] + 6).CGPath;
-        _ringOuter.path = path;
-        _ringInner.path = path;
+        UIBezierPath* const path __attribute__((objc_precise_lifetime)) =
+            circle_path([self itemX:_selected], [self itemY:_selected], [self itemRadius:_selected] + 6);
+        _ringOuter.path = path.CGPath;
+        _ringInner.path = path.CGPath;
         _ringInner.strokeColor = [UIColor colorWithWhite:1.0 alpha:(_dragTouch != nil ? 255.0 : 210.0) / 255.0].CGColor;
     }
     [CATransaction commit];
