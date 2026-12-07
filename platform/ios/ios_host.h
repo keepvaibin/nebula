@@ -6,6 +6,7 @@
 
 #include "galaxy/picked_files.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -14,7 +15,7 @@ namespace galaxy::ios {
 
 // The system's document picker for the settings menu's pickers (host_window.h pick_files; SDL has no file dialog on
 // iOS): files are handed over as copies the game reads by path (the picker's own copies, in the app's tmp folder), a
-// folder where it lies, its access kept for the run. `folder`: one folder (mod folders); `many`: several files.
+// folder copied (off the main thread) inside its lent access, which then ends. `folder`: one folder (mod folders); `many`: several files.
 // `done` runs on a queue of its own, not the main thread, with nothing on a cancel. Any thread.
 void pick_documents(bool folder, bool many, std::function<void(galaxy::PickedFiles)> done);
 // The picker's export of `file` (host_window.h save_copy): the player chooses where a copy goes, in Files or a
@@ -22,9 +23,10 @@ void pick_documents(bool folder, bool many, std::function<void(galaxy::PickedFil
 void export_copy(const std::filesystem::path& file, std::function<void(int)> done);
 
 // The mods the player put in Nebula's folder in the Files app (Documents: a .luma or another archive the importer
-// reads, or a folder with a luma.json), once a run: each is moved into Documents/Imported and handed over as a copy in
+// reads, or a folder with a luma.json), looked for off the main thread at the first call and each time the app comes
+// back to the front: each is moved into Documents/Imported and handed over (at a later call, once ready) as a copy in
 // the app's tmp folder, to go where a dropped file goes (native_settings_files_dropped: the importer, with its consent
-// screens). A file left in Documents is imported at the next start.
+// screens). One that cannot be moved stays in Documents and is not taken. Main thread.
 [[nodiscard]] std::vector<std::filesystem::path> files_folder_imports();
 
 // Before SDL's delegate gets a file other apps open Nebula with (Open in Nebula, share, launch URL): a file lent from
@@ -42,7 +44,19 @@ void set_orientations() noexcept;
 // sound for an interruption (a call, an alarm) and follows the route to the new output. `headphones_out` runs (on the
 // main thread) when the output the sound went to is gone (headphones or a Bluetooth headset taken away), so that the
 // game stops before it plays aloud.
+// The session also asks for 48 kHz and a 10 ms IO buffer (512 frames for SDL's device), takes the session back when an
+// interruption ends with the system's leave to resume, and runs the reset hook when the media services restart.
 void set_audio_session(void (*headphones_out)()) noexcept;
+
+// The output's own delay in frames at `rate` (AVAudioSession outputLatency + IOBufferDuration: tens of ms on the speaker,
+// 150 to 250 ms on Bluetooth), read again on every route change. Any thread.
+[[nodiscard]] std::uint32_t output_latency_frames(std::uint32_t rate) noexcept;
+// The session let go for the background (setActive:NO, telling other apps they may play again); SDL activates it again
+// when the stream reopens. Main thread.
+void release_audio_session() noexcept;
+// What runs (on the main thread) when the system's media services restart
+// (AVAudioSessionMediaServicesWereResetNotification): every audio object is gone and the sound is made again. nullptr: none.
+void set_audio_reset_hook(void (*reset)()) noexcept;
 
 // After SDL made the window (an SDL_Window*): the test orientation NEBULA_IOS_ORIENTATION names, and the test controller
 // NEBULA_IOS_TEST_PAD, if any.

@@ -191,7 +191,7 @@ code/PLATFORM/LIBRARY-FILE         Each extra library named in code.libraries, l
 | `linux-x64`, `linux-arm64` | `mod.so` | None |
 | `macos-arm64`, `macos-x64` | `mod.dylib` | None |
 | `android-arm64`, `android-x64` | `mod.so` | Loaded by the game's own loader. |
-| `ios-arm64` | `mod.dylib` | Unsigned. Signed on the device. |
+| `ios-arm64` | `mod.dylib` | Unsigned. Not run on an iPhone or iPad: iOS runs only code signed with the app. The iOS Simulator runs it. |
 
 `lumalink build` builds all nine platforms by default.
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/mod_plugins.h"
+#include "galaxy/mod_load_sentence.h"
 #include "galaxy/path_text.h"
 #include "galaxy/mods.h"
 
@@ -341,26 +342,10 @@ std::string load_error() {
 #endif
 }
 
-// load_error()'s words as the Mods page says them: the three a mod's author meets by their rows (on Linux and Android
-// read from the dynamic loader's message: glibc's and bionic's), a Windows error by its number, anything else as "did
-// not load", the loader's own words in the log.
-std::string load_sentence(const std::string& why) {
-    const auto has = [&why](const char* part) { return why.find(part) != std::string::npos; };
-    if (why == "a library it needs isn't there" || has("cannot open shared object file") || (has("library \"") && has("\" not found"))) {
-        return "ITS CODE DID NOT START. A LIBRARY IT NEEDS ISN'T THERE";
-    }
-    if (why == "it was built for another version of the game" || has("undefined symbol") || has("cannot locate symbol")) {
-        return "ITS CODE DID NOT START. IT WAS BUILT FOR ANOTHER VERSION OF THE GAME";
-    }
-    if (why == "it is not for this kind of computer" || has("wrong ELF class") || has("invalid ELF header") || has("bad ELF magic") ||
-        has(" instead of EM_") || has("unexpected e_machine")) {
-        return "ITS CODE DID NOT START. IT IS NOT FOR THIS KIND OF COMPUTER";
-    }
-    if (why.starts_with("error ")) return "ITS CODE DID NOT LOAD (ERROR " + why.substr(6) + ")";
-    return "ITS CODE DID NOT LOAD";
-}
-
 }  // namespace
+
+// load_error()'s words as the Mods page says them: plugin_load_sentence (galaxy/mod_load_sentence.h).
+
 
 std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows& rows, const NebulaModApi* game_api,
                           void* (*find_symbol)(const char*),
@@ -712,7 +697,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
         void* const module = open_library(running);
         if (module == nullptr) {
             const std::string why = load_error();
-            not_started(file, name + " not started: " + why, load_sentence(why));
+            not_started(file, name + " not started: " + why, plugin_load_sentence(why));
             continue;
         }
         // A LumaCore mod (luma.h): the game binds what it lists by name, whole or not at all. `plugins` is top of the
@@ -993,7 +978,7 @@ void load_again() {
         void* const module = open_library(running);
         if (module == nullptr) {
             const std::string why = load_error();
-            not_started(file, name + " not started: " + why, load_sentence(why));
+            not_started(file, name + " not started: " + why, plugin_load_sentence(why));
             if (first_why.empty()) first_why = name + ": " + why;
             continue;
         }

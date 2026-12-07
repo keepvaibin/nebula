@@ -31,6 +31,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <sstream>
@@ -638,13 +639,18 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         g_rumble_pad = state.pad_ids[result.rumble.device->slot];
         g_rumble_strength = static_cast<float>(result.rumble.strength) / 255.0f;
     }
-#if defined(__ANDROID__)
-    const bool by_finger = result.pointer_owner == in::PointerSource::Mouse;
-    g_touch_pointer_state.store(!by_finger ? 1u : context == in::PlayContext::Menu ? 3u : 2u, std::memory_order_relaxed);
-#elif defined(__APPLE__) && TARGET_OS_IPHONE
-    // As Android's; a mouse (or a trackpad) on an iPad points as a mouse does, the guidance's "move the pointer" with it.
-    const bool by_finger = result.pointer_owner == in::PointerSource::Mouse && !state.mouse_pointer;
-    g_touch_pointer_state.store(!by_finger ? 1u : context == in::PlayContext::Menu ? 3u : 2u, std::memory_order_relaxed);
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    // The finger points: it moved the pointer last, or nothing else can point (no controller, no Wii Remote, the keys
+    // not pointing), so a touch-only device never shows "move the pointer" before the first finger on the picture or
+    // after a controller leaves. A mouse (or a trackpad) on an iPad points as a mouse does, the guidance with it.
+    const bool no_pad = std::none_of(state.pads.begin(), state.pads.end(), [](const in::PadSample& pad) { return pad.connected; });
+    const bool by_finger = !state.mouse_pointer &&
+                           (result.pointer_owner == in::PointerSource::Mouse ||
+                            (no_pad && result.pointer_owner != in::PointerSource::Keys && !galaxy::host::wii_remote_state().connected));
+    const unsigned touch_state = !by_finger ? 1u : context == in::PlayContext::Menu ? 3u : 2u;
+    if (g_touch_pointer_state.exchange(touch_state, std::memory_order_relaxed) != touch_state) {
+        std::fprintf(stderr, "[input] touch pointer state %u\n", touch_state);
+    }
 #endif
     return snapshot;
 }

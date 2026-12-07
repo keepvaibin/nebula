@@ -13,11 +13,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +33,43 @@ constexpr const char* kPhoneOrientations = "LandscapeLeft LandscapeRight Portrai
 
 SDL_Window* g_window = nullptr;
 std::atomic<float> g_edr_headroom{1.0f};  // edr_headroom
+std::atomic<void (*)()> g_audio_reset{nullptr};  // set_audio_reset_hook; run on the main thread
+std::atomic<float> g_output_latency{-1.0f};  // output_latency_frames, in seconds; below 0: not read yet
+bool g_resume_pending = false;  // an interruption ended without the system's leave to resume (main thread)
+
+// The output's delay (outputLatency + IOBufferDuration), read now and kept for output_latency_frames.
+float read_output_latency() noexcept {
+    @autoreleasepool {
+        AVAudioSession* const session = AVAudioSession.sharedInstance;
+        const double latency = session.outputLatency;
+        const double buffer = session.IOBufferDuration;
+        const float seconds = static_cast<float>(std::clamp(latency + buffer, 0.0, 0.5));
+        const float before = g_output_latency.exchange(seconds, std::memory_order_acq_rel);
+        if (before < 0.0f || std::abs(before - seconds) > 0.0005f) {
+            std::fprintf(stderr, "[sound] iOS session %.0f Hz, IO buffer %.1f ms, output latency %.1f ms\n", session.sampleRate,
+                         buffer * 1000.0, latency * 1000.0);
+        }
+        return seconds;
+    }
+}
+
+// The session active again and the sound made again (after an interruption): SDL's own resume can fail while the
+// session is still inactive, and a stream made again starts clean.
+void take_session_back(const char* why) {
+    @autoreleasepool {
+        NSError* failure = nil;
+        if (![AVAudioSession.sharedInstance setActive:YES error:&failure]) {
+            std::fprintf(stderr, "[sound] session not taken back (%s): %s\n", why, failure.localizedDescription.UTF8String);
+            return;
+        }
+    }
+    g_resume_pending = false;
+    std::fprintf(stderr, "[sound] session taken back (%s)\n", why);
+    if (void (*const reset)() = g_audio_reset.load(std::memory_order_acquire); reset != nullptr) {
+        reset();
+    }
+    (void)read_output_latency();
+}
 
 UIWindow* uikit_window() {
     if (g_window == nullptr) {
@@ -117,6 +156,49 @@ UIViewController* presenter() {
 
 namespace {
 NSMutableSet<NebulaIosPick*>* g_open_picks = nil;  // main thread
+
+// `url` copied into the app's tmp folder (tmp/<into>/<a new id>/<its name>), read inside a coordinated read (a file
+// provider's item is brought down first and not written meanwhile) and inside the security-scoped access the system lent
+// with it, which ends here. nil: not copied (logged). Off the main thread: a folder may be large.
+NSURL* coordinated_copy(NSURL* url, NSString* into) {
+    const BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSFileManager* const files = NSFileManager.defaultManager;
+    NSURL* const folder = [[[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:into isDirectory:YES]
+        URLByAppendingPathComponent:NSUUID.UUID.UUIDString
+                        isDirectory:YES];
+    __block NSURL* copy = nil;
+    __block NSString* why = nil;
+    NSError* made = nil;
+    NSError* coordination = nil;
+    if ([files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&made]) {
+        NSFileCoordinator* const coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        [coordinator coordinateReadingItemAtURL:url
+                                        options:NSFileCoordinatorReadingWithoutChanges
+                                          error:&coordination
+                                     byAccessor:^(NSURL* reading) {
+                                       NSURL* const target = [folder URLByAppendingPathComponent:url.lastPathComponent];
+                                       NSError* failure = nil;
+                                       if ([files copyItemAtURL:reading toURL:target error:&failure]) {
+                                           copy = target;
+                                       } else {
+                                           why = failure.localizedDescription;
+                                       }
+                                     }];
+    } else {
+        why = made.localizedDescription;
+    }
+    if (scoped) {
+        [url stopAccessingSecurityScopedResource];
+    }
+    if (copy == nil) {
+        if (why == nil) {
+            why = coordination != nil ? coordination.localizedDescription : @"not read";
+        }
+        std::fprintf(stderr, "[ios] %s could not be read: %s\n", url.lastPathComponent.UTF8String, why.UTF8String);
+    }
+    return copy;
+}
+
 }  // namespace
 
 @implementation NebulaIosPick
@@ -131,20 +213,23 @@ NSMutableSet<NebulaIosPick*>* g_open_picks = nil;  // main thread
         });
         return;
     }
-    std::vector<std::filesystem::path> files;
-    for (NSURL* url in urls) {
-        // A copy in the app's own tmp folder needs no access; a folder where it lies is lent for the run (the import
-        // copies it into the mods folder off this thread).
-        if (self.folder) {
-            (void)[url startAccessingSecurityScopedResource];
-        }
-        if (url.fileSystemRepresentation != nullptr) {
-            files.emplace_back(url.fileSystemRepresentation);
-        }
-    }
     std::function<void(galaxy::PickedFiles)> done = std::move(self.picked);
-    __block std::vector<std::filesystem::path> chosen = std::move(files);
+    NSArray<NSURL*>* const given = urls != nil ? urls : @[];
+    const BOOL folder = self.folder;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      // Files come as the picker's own copies in the app's tmp folder, which need no access. A folder is opened where
+      // it lies: it is copied here inside its lent access, which then ends (a start without its stop holds the
+      // system's resources for the run), and the import reads the copy.
+      std::vector<std::filesystem::path> chosen;
+      for (NSURL* url in given) {
+          NSURL* const readable = folder ? coordinated_copy(url, @"picked-folders") : url;
+          if (readable != nil && readable.fileSystemRepresentation != nullptr) {
+              chosen.emplace_back(readable.fileSystemRepresentation);
+          }
+      }
+      if (folder && !chosen.empty()) {
+          std::fprintf(stderr, "[ios] picked folder copied for the import\n");
+      }
       done(galaxy::PickedFiles(std::move(chosen)));
     });
 }
@@ -161,36 +246,24 @@ NSMutableSet<NebulaIosPick*>* g_open_picks = nil;  // main thread
 
 namespace {
 
-// A file the system lent with `url`: copied while the access is open, and the copy's URL (the tmp folder needs none).
-// Not lent (inside the container, or not a file: a nebula:// link) or not readable: `url` as it came.
-NSURL* lent_copy(NSURL* url) {
-    if (url == nil || !url.isFileURL) {
-        return url;
+// A file the system lent with `url`, handed to `give` (on the main thread) as a copy in the app's tmp folder, made off
+// the main thread inside a coordinated read and the lent access (coordinated_copy). Not lent (inside the container, or
+// not a file: a nebula:// link): `url` as it came, at once. Not readable: `url` as it came, after the try.
+void with_lent_copy(NSURL* url, void (^give)(NSURL*)) {
+    if (url == nil || !url.isFileURL || ![url startAccessingSecurityScopedResource]) {
+        give(url);
+        return;
     }
-    const BOOL scoped = [url startAccessingSecurityScopedResource];
-    if (!scoped) {
-        return url;
-    }
-    NSURL* result = url;
-    @try {
-        NSFileManager* const files = NSFileManager.defaultManager;
-        NSURL* const folder = [[NSURL fileURLWithPath:NSTemporaryDirectory()]
-            URLByAppendingPathComponent:[@"opened-files/" stringByAppendingString:NSUUID.UUID.UUIDString]
-                            isDirectory:YES];
-        NSError* failure = nil;
-        NSURL* const copy = [folder URLByAppendingPathComponent:url.lastPathComponent];
-        if ([files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&failure] &&
-            [files copyItemAtURL:url toURL:copy error:&failure]) {
-            std::fprintf(stderr, "[ios] %s opened from another app goes to the importer\n", url.lastPathComponent.UTF8String);
-            result = copy;
-        } else {
-            std::fprintf(stderr, "[ios] %s opened from another app could not be read: %s\n", url.lastPathComponent.UTF8String,
-                         failure.localizedDescription.UTF8String);
-        }
-    } @finally {
-        [url stopAccessingSecurityScopedResource];
-    }
-    return result;
+    [url stopAccessingSecurityScopedResource];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSURL* const copy = coordinated_copy(url, @"opened-files");
+      if (copy != nil) {
+          std::fprintf(stderr, "[ios] %s opened from another app goes to the importer\n", url.lastPathComponent.UTF8String);
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        give(copy != nil ? copy : url);
+      });
+    });
 }
 
 }  // namespace
@@ -250,14 +323,18 @@ void export_copy(const std::filesystem::path& file, std::function<void(int)> don
     });
 }
 
-std::vector<std::filesystem::path> files_folder_imports() {
+namespace {
+
+std::mutex g_imports_mutex;
+std::vector<std::filesystem::path> g_imports_ready;  // under g_imports_mutex
+bool g_imports_watched = false;  // main thread
+
+// One look in the Files folder (files_folder_imports): each mod there is moved into Documents/Imported first, so that a
+// later look never takes it twice, and the moved one is copied (an APFS clone) into the app's tmp folder for the
+// importer. A mod that cannot be moved stays where it is and is not taken.
+std::vector<std::filesystem::path> take_files_folder() {
     namespace fs = std::filesystem;
-    static bool taken = false;
     std::vector<fs::path> out;
-    if (taken) {
-        return out;
-    }
-    taken = true;
     @autoreleasepool {
         NSArray<NSString*>* const folders = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
         if (folders.count == 0u) {
@@ -288,20 +365,26 @@ std::vector<std::filesystem::path> files_folder_imports() {
         for (const fs::path& entry : found) {
             fs::create_directories(imported, error);
             fs::create_directories(staging, error);
-            const fs::path copy = staging / entry.filename();
-            fs::remove_all(copy, error);
-            // A clone on APFS: no second copy of the bytes.
-            NSError* failure = nil;
-            if (![files copyItemAtPath:@(entry.c_str()) toPath:@(copy.c_str()) error:&failure]) {
-                std::fprintf(stderr, "[ios] %s in the Files folder could not be read: %s\n", entry.filename().c_str(),
-                             failure.localizedDescription.UTF8String);
-                continue;
-            }
             fs::path kept = imported / entry.filename();
             for (int n = 2; fs::exists(kept, error); ++n) {
                 kept = imported / (entry.stem().string() + " " + std::to_string(n) + entry.extension().string());
             }
-            fs::rename(entry, kept, error);
+            std::error_code moved;
+            fs::rename(entry, kept, moved);
+            if (moved) {
+                std::fprintf(stderr, "[ios] %s stays in the Files folder: not moved into Imported (%s)\n", entry.filename().c_str(),
+                             moved.message().c_str());
+                continue;
+            }
+            const fs::path copy = staging / entry.filename();
+            fs::remove_all(copy, error);
+            // A clone on APFS: no second copy of the bytes.
+            NSError* failure = nil;
+            if (![files copyItemAtPath:@(kept.c_str()) toPath:@(copy.c_str()) error:&failure]) {
+                std::fprintf(stderr, "[ios] %s from the Files folder could not be read (kept in Imported): %s\n",
+                             entry.filename().c_str(), failure.localizedDescription.UTF8String);
+                continue;
+            }
             std::fprintf(stderr, "[ios] %s from the Files folder goes to the importer\n", entry.filename().c_str());
             out.push_back(copy);
         }
@@ -309,34 +392,140 @@ std::vector<std::filesystem::path> files_folder_imports() {
     return out;
 }
 
+// A look in the Files folder off the main thread (a mod may be large), its finds kept for the next pump.
+void look_in_files_folder() {
+    static dispatch_queue_t s_queue = dispatch_queue_create("nebula.files-folder", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(s_queue, ^{
+      std::vector<std::filesystem::path> found = take_files_folder();
+      if (found.empty()) {
+          return;
+      }
+      std::lock_guard<std::mutex> lock(g_imports_mutex);
+      for (std::filesystem::path& one : found) {
+          g_imports_ready.push_back(std::move(one));
+      }
+    });
+}
+
+}  // namespace
+
+std::vector<std::filesystem::path> files_folder_imports() {
+    // A look at the first pump, and again each time the app comes back to the front: the player may have put a mod in
+    // the Files folder meanwhile.
+    if (!g_imports_watched) {
+        g_imports_watched = true;
+        look_in_files_folder();
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification*) {
+                                                      look_in_files_folder();
+                                                    }];
+    }
+    std::vector<std::filesystem::path> out;
+    std::lock_guard<std::mutex> lock(g_imports_mutex);
+    out.swap(g_imports_ready);
+    return out;
+}
+
 void set_audio_session(void (*headphones_out)()) noexcept {
     SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "AVAudioSessionCategorySoloAmbient");
-    if (headphones_out == nullptr) {
-        return;
-    }
+    // SDL's buffer for 48 kHz would be 1024 frames (21 ms); 512 is the 10 ms the session's IO buffer is asked for.
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
     @autoreleasepool {
+        AVAudioSession* const session = AVAudioSession.sharedInstance;
+        NSError* failure = nil;
+        if (![session setPreferredSampleRate:48000.0 error:&failure]) {
+            std::fprintf(stderr, "[sound] 48 kHz not taken: %s\n", failure.localizedDescription.UTF8String);
+        }
+        failure = nil;
+        if (![session setPreferredIOBufferDuration:0.010 error:&failure]) {
+            std::fprintf(stderr, "[sound] 10 ms IO buffer not taken: %s\n", failure.localizedDescription.UTF8String);
+        }
         [NSNotificationCenter.defaultCenter
             addObserverForName:AVAudioSessionRouteChangeNotification
                         object:nil
                          queue:NSOperationQueue.mainQueue
                     usingBlock:^(NSNotification* note) {
+                      (void)read_output_latency();  // another output, another delay (Bluetooth: far longer)
                       const NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
-                      if (reason != AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
+                      if (reason != AVAudioSessionRouteChangeReasonOldDeviceUnavailable || headphones_out == nullptr) {
                           return;
                       }
                       std::fprintf(stderr, "[ios] the sound's output is gone (headphones out): the game stops at its HOME Menu\n");
                       headphones_out();
                     }];
-        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification
+        // A call, an alarm, Siri: the game stops at its HOME Menu as for headphones taken out (SDL pauses the sound).
+        // The background's own interruption (the app suspended) is not one: the background stops the game itself. At
+        // the end the session is taken back at once with the system's leave, else when the app is next active.
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:AVAudioSessionInterruptionNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification* note) {
+                      const NSUInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+                      if (type == AVAudioSessionInterruptionTypeBegan) {
+                          const NSUInteger reason = [note.userInfo[AVAudioSessionInterruptionReasonKey] unsignedIntegerValue];
+                          const bool suspended = reason == AVAudioSessionInterruptionReasonAppWasSuspended;
+                          std::fprintf(stderr, "[sound] interruption began%s\n", suspended ? " (app suspended)" : "");
+                          if (!suspended && headphones_out != nullptr) {
+                              headphones_out();
+                          }
+                          return;
+                      }
+                      const NSUInteger options = [note.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
+                      if ((options & AVAudioSessionInterruptionOptionShouldResume) != 0u) {
+                          take_session_back("interruption ended");
+                      } else {
+                          g_resume_pending = true;
+                          std::fprintf(stderr, "[sound] interruption ended; the session comes back when the app is active\n");
+                      }
+                    }];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
                                                         object:nil
                                                          queue:NSOperationQueue.mainQueue
-                                                    usingBlock:^(NSNotification* note) {
-                                                      const NSUInteger type =
-                                                          [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
-                                                      std::fprintf(stderr, "[ios] audio interruption %s\n",
-                                                                   type == AVAudioSessionInterruptionTypeBegan ? "began" : "ended");
+                                                    usingBlock:^(NSNotification*) {
+                                                      if (g_resume_pending) {
+                                                          take_session_back("app active");
+                                                      }
+                                                    }];
+        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionMediaServicesWereResetNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification*) {
+                                                      std::fprintf(stderr, "[sound] the system's media services restarted\n");
+                                                      if (void (*const reset)() = g_audio_reset.load(std::memory_order_acquire);
+                                                          reset != nullptr) {
+                                                          reset();
+                                                      }
+                                                      (void)read_output_latency();
                                                     }];
     }
+}
+
+std::uint32_t output_latency_frames(std::uint32_t rate) noexcept {
+    float seconds = g_output_latency.load(std::memory_order_acquire);
+    if (seconds < 0.0f) {
+        seconds = read_output_latency();
+    }
+    return static_cast<std::uint32_t>(seconds * static_cast<float>(rate) + 0.5f);
+}
+
+void release_audio_session() noexcept {
+    @autoreleasepool {
+        NSError* failure = nil;
+        if ([AVAudioSession.sharedInstance setActive:NO
+                                         withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                                               error:&failure]) {
+            std::fprintf(stderr, "[sound] session released\n");
+        } else {
+            std::fprintf(stderr, "[sound] session not released: %s\n", failure.localizedDescription.UTF8String);
+        }
+    }
+}
+
+void set_audio_reset_hook(void (*reset)()) noexcept {
+    g_audio_reset.store(reset, std::memory_order_release);
 }
 
 void watch_opened_files() noexcept {
@@ -361,13 +550,18 @@ void watch_opened_files() noexcept {
         const IMP original = method_getImplementation(method);
         const bool with_source = method_getNumberOfArguments(method) == 4;
         id replacement;
+        // SDL's handling only queues a drop of the path, so it may come a moment later, once the copy is made.
         if (with_source) {
             replacement = ^(id self_, NSURL* url, NSString* source) {
-              reinterpret_cast<void (*)(id, SEL, NSURL*, NSString*)>(original)(self_, selector, lent_copy(url), source);
+              with_lent_copy(url, ^(NSURL* given) {
+                reinterpret_cast<void (*)(id, SEL, NSURL*, NSString*)>(original)(self_, selector, given, source);
+              });
             };
         } else {
             replacement = ^(id self_, NSURL* url) {
-              reinterpret_cast<void (*)(id, SEL, NSURL*)>(original)(self_, selector, lent_copy(url));
+              with_lent_copy(url, ^(NSURL* given) {
+                reinterpret_cast<void (*)(id, SEL, NSURL*)>(original)(self_, selector, given);
+              });
             };
         }
         method_setImplementation(method, imp_implementationWithBlock(replacement));
@@ -416,6 +610,23 @@ void test_pad(const std::string& text) {
             const std::string control = what.substr(6);
             after(at, ^{
               (void)touch_test_press(control);
+            });
+        } else if (what == "audio-reset") {
+            // The media services' restart as the sound sees it (the hook; Settings > Developer can restart them for real).
+            after(at, ^{
+              std::fprintf(stderr, "[ios] test step: media services reset\n");
+              if (void (*const reset)() = g_audio_reset.load(std::memory_order_acquire); reset != nullptr) {
+                  reset();
+              }
+            });
+        } else if (what.rfind("pick-folder-copy=", 0) == 0) {
+            // A folder copied as a picked one is (coordinated_copy), from a path the test put in the app's container.
+            const std::string path = what.substr(17);
+            after(at, ^{
+              dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSURL* const copy = coordinated_copy([NSURL fileURLWithPath:@(path.c_str()) isDirectory:YES], @"picked-folders");
+                std::fprintf(stderr, "[ios] test step: folder copy %s\n", copy != nil ? copy.fileSystemRepresentation : "failed");
+              });
             });
         } else if (what == "connect") {
             after(at, ^{

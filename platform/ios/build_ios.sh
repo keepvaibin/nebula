@@ -20,7 +20,7 @@
 #   -c       the identity codesign signs with (default "-": an ad-hoc signature, which the Simulator runs; a device needs
 #            an Apple Development identity and -e).
 #   -e       the provisioning profile (embedded.mobileprovision) a device build carries; its entitlements are the
-#            signature's.
+#            signature's. Give its App ID Extended Virtual Addressing: game.pak (3.7 GB) is mapped whole.
 #   -n       an app with no mod support (CMake NEBULA_MODS=OFF; the environment variable NEBULA_MODS=OFF does the same):
 #            only the plain game module, no .luma type or nebula: link in the Info.plist and no usage text.
 set -eu
@@ -164,17 +164,34 @@ printf 'APPL????' > "$app/PkgInfo"
 # Nebula's license and the notices of what the app carries.
 python3 -I "$root/tools/package_notices.py" "$app"
 
-# The icon: the sizes iPhone and iPad take from the 1024 px picture (CFBundleIconFiles in the Info.plist).
-icon="$root/installer/assets/nebula-1024.png"
-if [ -f "$icon" ]; then
-    for entry in 60x60@2x:120 60x60@3x:180 76x76@2x:152 83.5x83.5@2x:167; do
-        sips -z "${entry#*:}" "${entry#*:}" "$icon" --out "$app/AppIcon${entry%%:*}.png" > /dev/null
-    done
-    # The App Store's own size, for a build sent there.
-    cp "$icon" "$app/AppIcon1024x1024.png"
-else
-    echo "no icon: installer/assets/nebula-1024.png is missing" >&2
+# The icon: the asset catalog (platform/ios/Assets.xcassets, one 1024 px opaque picture, every size made from it)
+# compiled by actool into Assets.car and the iPhone and iPad sizes, its Info.plist keys (CFBundleIcons,
+# CFBundleIconName) merged into the app's.
+icon="$root/installer/assets/nebula-ios-1024.png"
+if [ ! -f "$icon" ]; then
+    echo "build_ios.sh: no icon: installer/assets/nebula-ios-1024.png is missing" >&2
+    exit 1
 fi
+rm -rf "$work/Assets.xcassets"
+cp -R "$here/Assets.xcassets" "$work/Assets.xcassets"
+cp "$icon" "$work/Assets.xcassets/AppIcon.appiconset/nebula-ios-1024.png"
+xcrun actool "$work/Assets.xcassets" --compile "$app" --platform "$sdk_name" --minimum-deployment-target 16.0 \
+    --target-device iphone --target-device ipad --app-icon AppIcon \
+    --output-partial-info-plist "$work/assets-info.plist" --output-format human-readable-text --errors --warnings
+/usr/libexec/PlistBuddy -c "Merge $work/assets-info.plist" "$app/Info.plist"
+[ -f "$app/Assets.car" ] || { echo "build_ios.sh: actool made no Assets.car" >&2; exit 1; }
+
+# The privacy manifest: the required-reason APIs the app calls, and that it tracks and collects nothing.
+cp "$here/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy"
+plutil -lint "$app/PrivacyInfo.xcprivacy"
+
+# The export-compliance answer (ITSAppUsesNonExemptEncryption false: TLS only, through the system and BoringSSL) is
+# the owner's legal call, so it goes in only when the build is told to (NEBULA_IOS_EXEMPT_ENCRYPTION=1); without it
+# App Store Connect asks at each upload.
+if [ "${NEBULA_IOS_EXEMPT_ENCRYPTION:-}" = 1 ]; then
+    /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$app/Info.plist"
+fi
+plutil -lint "$app/Info.plist"
 
 # Signed from the inside out: each module in the framework, the framework, then the app (which seals the rest).
 if [ -n "$profile" ]; then

@@ -939,6 +939,12 @@ bool RendererMtl::enter_output_scene(const FrameMap& output) {
     const SceneConversionShaderConstants constants =
         make_scene_conversion_constants(kCopyLayoutDisplay, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
                                         static_cast<float>(part.width), static_cast<float>(part.height));
+    // The scene's samples end here: their resolve is sampled and the output target takes the set's place for the rest
+    // of the frame. Where the list writes the colour whole first, the pass resolves them without storing them (P-006):
+    // on a tiled GPU they never leave tile memory.
+    samples_end_ = live_->samples > 1u && scene_color_fresh_ && !samples_kept_;
+    end_scene_pass("enter_output_scene");
+    samples_end_ = false;
     swap_scene_sets();
     bind_scene();
     const SceneClearValues clear = make_scene_clear_values(0x000000FFu);

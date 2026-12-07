@@ -1152,11 +1152,24 @@ void sample_gamepads() {
     }
 }
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+bool simulator_pad(SDL_Gamepad* pad);
+#endif
+
 void open_gamepad(SDL_JoystickID id) {
     for (std::size_t index = 0; index < kMaxPads; ++index) {
         SDL_Gamepad*& slot = g_gamepads[index];
         if (slot == nullptr) {
             slot = SDL_OpenGamepad(id);
+#if defined(__APPLE__) && TARGET_OS_SIMULATOR && defined(NEBULA_GPU_METAL)
+            // The Simulator's own "Gamepad" is no controller in the player's hand: never sampled (simulator_pad).
+            if (slot != nullptr && simulator_pad(slot)) {
+                SDL_CloseGamepad(slot);
+                slot = nullptr;
+                std::fprintf(stderr, "[ios] the Simulator's own \"Gamepad\" left closed\n");
+                return;
+            }
+#endif
             if (slot != nullptr) {
                 // A new controller's motion starts from rest, never from the last one in this slot.
                 g_motion[index] = {};
@@ -3128,6 +3141,12 @@ void* metal_layer(NativeWindow window) {
     static SDL_MetalView view = nullptr;
     if (view == nullptr) {
         view = SDL_Metal_CreateView(static_cast<SDL_Window*>(window));
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        // SDL's Metal view is the view controller's view from now on: the on-screen controls go into it (ios_touch.h).
+        if (view != nullptr) {
+            galaxy::ios::touch_metal_view_made(view);
+        }
+#endif
     }
     return view != nullptr ? SDL_Metal_GetLayer(view) : nullptr;
 }

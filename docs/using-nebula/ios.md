@@ -102,5 +102,5 @@ Mods import as on a Mac: in **Settings** > **Mods**, choose an archive or a fold
 An iPhone or iPad cannot run every mod a Mac runs:
 
 - Mods packed as `.luma` files that change game content work.
-- A mod's code runs only from a library signed for your device. iOS loads no other code, and Nebula makes none while it runs. A `.luma` file's code for `ios-arm64` is not signed when you import it, so a mod with code is off on a device, with the reason on the Mods page. LumaKit has no iOS version yet, so the mods that need it are off too.
+- A mod's code runs only from a library signed for your device. iOS loads no other code, and Nebula makes none while it runs. A `.luma` file's code for `ios-arm64` is not signed when you import it, so a mod's code is never run on a device and Nebula does not ask to allow it; its files and layers still play, and the Mods page says why its code is off. LumaKit has no iOS version yet, so the mods that need it are off too.
 - Loose mod files that need converting (the unconverted folders a Mac plays as they are) need a computer: convert them to a `.luma` file with LumaLink first.

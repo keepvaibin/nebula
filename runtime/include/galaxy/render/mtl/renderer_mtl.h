@@ -268,7 +268,7 @@ public:
     void set_scene_depth_needed(bool needed, bool dies);
     // On Apple's GPUs a recorded pass's chunks run inside the open parallel encoder (parallel_record_in_pass).
     void set_scene_records_parallel(bool) noexcept {}
-    void set_scene_color_fresh(bool) noexcept {}  // no pass end to leave the multisampled colour unstored at
+    void set_scene_color_fresh(bool fresh) noexcept { scene_color_fresh_ = fresh; }
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
     // A present rate above 60.
@@ -414,6 +414,7 @@ private:
         bool depth_dirty = false;
         std::uint64_t depth_serial = 0;  // its depth target's
         bool wide = false;               // the wide scene's colour (kSceneVariantHdr), over the scene target's own depth
+        bool samples_dead = false;       // its multisampled colour was left unstored: the next pass on it writes it whole
     };
     struct TargetSlot {
         SceneSet set;
@@ -650,7 +651,13 @@ private:
     unsigned scene_pass_aux_ = 0u;
     bool scene_depth_needed_ = true;   // set_scene_depth_needed
     bool pass_depth_dropped_ = false;  // the open scene pass began without loading the frame's depth and stencil
-    bool pass_store_later_ = false;    // its depth and stencil store actions are set as it ends
+    bool pass_store_later_ = false;    // its colour, depth and stencil store actions are set as it ends
+    bool scene_color_fresh_ = false;   // set_scene_color_fresh
+    // The pass ending now resolves the multisampled colour without storing it (enter_output_scene).
+    bool samples_end_ = false;
+    // A pass loaded a multisampled colour left unstored: from then on it is always stored.
+    bool samples_kept_ = false;
+    void note_samples_loaded(const char* caller);
     std::uint32_t pass_width_ = 0u, pass_height_ = 0u;  // the open scene pass's targets
     // The temporal scene.
     MotionTargets motion_;

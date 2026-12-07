@@ -40,25 +40,26 @@
         <string>arm64</string>
         <string>metal</string>
     </array>
-    <key>CFBundleIcons</key>
+    <!-- The icon (CFBundleIcons, CFBundleIcons~ipad, CFBundleIconName AppIcon) is the asset catalog's: actool compiles
+         platform/ios/Assets.xcassets into Assets.car and build_ios.sh merges the keys it writes. -->
+    <!-- ProMotion iPhones run the display link above 60 Hz only with this key (an iPad needs none). -->
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
+    <!-- One window scene, SDL's scene delegate (Apple TN3187: the scene life cycle, required after iOS 26). -->
+    <key>UIApplicationSceneManifest</key>
     <dict>
-        <key>CFBundlePrimaryIcon</key>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+        <key>UISceneConfigurations</key>
         <dict>
-            <key>CFBundleIconFiles</key>
+            <key>UIWindowSceneSessionRoleApplication</key>
             <array>
-                <string>AppIcon60x60</string>
-            </array>
-        </dict>
-    </dict>
-    <key>CFBundleIcons~ipad</key>
-    <dict>
-        <key>CFBundlePrimaryIcon</key>
-        <dict>
-            <key>CFBundleIconFiles</key>
-            <array>
-                <string>AppIcon60x60</string>
-                <string>AppIcon76x76</string>
-                <string>AppIcon83.5x83.5</string>
+                <dict>
+                    <key>UISceneConfigurationName</key>
+                    <string>Default Configuration</string>
+                    <key>UISceneDelegateClassName</key>
+                    <string>SDLUIKitSceneDelegate</string>
+                </dict>
             </array>
         </dict>
     </dict>
@@ -86,7 +87,9 @@
         <string>UIInterfaceOrientationPortraitUpsideDown</string>
     </array>
     <!-- The app's Documents folder in the Files app and in the Finder's device page: where the player puts a disc image
-         to set the game up, and takes saves and logs from. -->
+         to set the game up, or a mod to import (ios_host.mm files_folder_imports). The game's data, its saves and its
+         log are in Library/Application Support/Nebula (apple_host.mm default_data_folder), out of the player's way;
+         game.pak there is kept out of backups (exclude_from_backup). -->
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>

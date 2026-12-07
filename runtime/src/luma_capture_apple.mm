@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -237,6 +238,45 @@ AVCaptureDeviceFormat* nearest_format(AVCaptureDevice* device, std::uint32_t wid
     return chosen;
 }
 
+#if TARGET_OS_IOS
+// The audio session while a mod's microphone is open: play and record, the game's sound on the speaker (not the earpiece
+// a call uses) or on Bluetooth headphones, not mixed with other apps' (the game's own session, ios_host.mm
+// set_audio_session, is solo ambient). The last microphone to close puts the game's category back.
+std::atomic<int> g_microphones{0};
+
+struct MicrophoneSession {
+    MicrophoneSession() noexcept {
+        if (g_microphones.fetch_add(1, std::memory_order_acq_rel) != 0) {
+            return;
+        }
+        @autoreleasepool {
+            AVAudioSession* const session = AVAudioSession.sharedInstance;
+            NSError* failure = nil;
+            if (![session setCategory:AVAudioSessionCategoryPlayAndRecord
+                          withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetoothA2DP
+                                error:&failure] ||
+                ![session setActive:YES error:&failure]) {
+                std::fprintf(stderr, "[capture] the session does not record: %s\n", failure.localizedDescription.UTF8String);
+                return;
+            }
+            std::fprintf(stderr, "[capture] session play and record\n");
+        }
+    }
+    ~MicrophoneSession() {
+        if (g_microphones.fetch_sub(1, std::memory_order_acq_rel) != 1) {
+            return;
+        }
+        @autoreleasepool {
+            NSError* failure = nil;
+            const BOOL back = [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategorySoloAmbient error:&failure];
+            std::fprintf(stderr, "[capture] session %s\n", back ? "solo ambient again" : failure.localizedDescription.UTF8String);
+        }
+    }
+    MicrophoneSession(const MicrophoneSession&) = delete;
+    MicrophoneSession& operator=(const MicrophoneSession&) = delete;
+};
+#endif
+
 }  // namespace
 
 std::int32_t run_microphone(std::uint32_t rate, std::uint32_t channels, StoppedFn stopped, SamplesFn samples,
@@ -251,13 +291,8 @@ std::int32_t run_microphone(std::uint32_t rate, std::uint32_t channels, StoppedF
             break;
         }
 #if TARGET_OS_IOS
-        // A phone's audio session records only in a category that records. Mixing keeps the game's own sound and other
-        // programs' playing, and the speaker as the output; the category stays after the mod closes.
-        AVAudioSession* session = [AVAudioSession sharedInstance];
-        [session setCategory:AVAudioSessionCategoryPlayAndRecord
-                 withOptions:AVAudioSessionCategoryOptionMixWithOthers | AVAudioSessionCategoryOptionDefaultToSpeaker
-                       error:nil];
-        [session setActive:YES error:nil];
+        // A phone's audio session records only in a category that records, for as long as a microphone is open.
+        const MicrophoneSession session_held;
 #endif
         // A device change stops the engine: it is opened again, and three losses in a row (each within a second of
         // the last) are the device gone.

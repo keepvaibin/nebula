@@ -14,6 +14,7 @@
 #include <bit>
 #include <chrono>
 #include <iostream>
+#include <utility>
 
 namespace galaxy::render {
 
@@ -246,6 +247,9 @@ void RendererMtl::record_wide_end() {
     const bool per_sample = live_->samples > 1u;
     const gpu::TextureRef wide = live_->color;
     const gpu::TextureRef wide_ms = live_->ms_color;
+    if (per_sample && wide_ms && std::exchange(live_->samples_dead, false)) {
+        note_samples_loaded("camera");  // its samples are read one by one
+    }
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const float seconds =
         camera_clock_.since(frame_index_, now, (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);

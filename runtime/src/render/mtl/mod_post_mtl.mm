@@ -193,6 +193,7 @@ void RendererMtl::record_mod_post(const ModPostProgram& program, ModPostConstant
         MTLRenderPassColorAttachmentDescriptor* const color = descriptor.colorAttachments[0];
         color.loadAction = MTLLoadActionDontCare;
         if (samples > 1u) {
+            live_->samples_dead = false;  // the program draws every sample
             color.texture = texture_of(live_->ms_color);
             color.resolveTexture = texture_of(live_->color);
             color.storeAction = MTLStoreActionStoreAndMultisampleResolve;

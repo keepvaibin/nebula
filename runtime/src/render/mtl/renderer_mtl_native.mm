@@ -25,6 +25,9 @@ void RendererMtl::record_native_call(const NebulaCall& call, LumaDrawNativeFrame
     // what it drew (the colour of a multisampled scene resolving into the single-sample target as it ends).
     end_scene_pass("native_call");
     const bool msaa = live_->samples > 1u && live_->ms_color;
+    if (msaa && std::exchange(live_->samples_dead, false)) {
+        note_samples_loaded("native_call");  // the call may read them
+    }
     const gpu::TextureRef& target = msaa ? live_->ms_color : live_->color;
     const gpu::TextureRef& depth = msaa ? live_->ms_depth : live_->depth;
     const bool with_depth = scene_point && depth;

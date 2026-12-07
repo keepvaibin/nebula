@@ -8,6 +8,13 @@
 
 #include <SDL3/SDL.h>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+#include "ios_host.h"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -35,9 +42,19 @@ constexpr std::uint32_t kMostChannels = 8u;
 // The pieces the callback makes: four of the device's buffers, at least 10 ms (a device that names no buffer).
 constexpr std::uint32_t kBuffersAPiece = 4u;
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+class SdlAudioDevice;
+SdlAudioDevice* g_device = nullptr;  // the open device, for the media-services reset (the main thread)
+#endif
+
 class SdlAudioDevice final : public AudioDevice {
 public:
     SdlAudioDevice() {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        // Before the device opens SDL answers its placeholder (44100 Hz); every iPhone and iPad plays at 48 kHz, which
+        // the session asks for (ios_host.mm set_audio_session), so nothing is resampled on the way.
+        rate_ = 48000u;
+#else
         SDL_AudioSpec device{};
         int device_frames = 0;
         if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, &device_frames)) {
@@ -46,6 +63,7 @@ public:
             }
             set_device_channels(device.channels);
         }
+#endif
     }
 
     [[nodiscard]] std::uint32_t rate() const override { return rate_; }
@@ -58,15 +76,27 @@ public:
 
     void start(Render render) override {
         render_ = std::move(render);
-        channels_ = playable_channels(device_channels_.load(std::memory_order_relaxed));
-        const SDL_AudioSpec spec{SDL_AUDIO_F32, channels_, static_cast<int>(rate_)};
-        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &SdlAudioDevice::pull, this);
-        if (stream_ == nullptr) {
+        if (!open_stream()) {
             std::fprintf(stderr, "[audio] no output: %s\n", SDL_GetError());
             channels_ = 2;
             fallback_ = open_null_audio_device(rate_);
             fallback_->start(render_);
             return;
+        }
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        g_device = this;
+        galaxy::ios::set_audio_reset_hook(&SdlAudioDevice::media_services_reset);
+#endif
+    }
+
+    // The stream at the rate and channel count it had (start, and on iOS a return from the background or a reset of
+    // the system's media services), resumed. False when SDL opens none.
+    bool open_stream() {
+        channels_ = playable_channels(device_channels_.load(std::memory_order_relaxed));
+        const SDL_AudioSpec spec{SDL_AUDIO_F32, channels_, static_cast<int>(rate_)};
+        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &SdlAudioDevice::pull, this);
+        if (stream_ == nullptr) {
+            return false;
         }
         // The piece's buffer, made here for every channel count a device may take: nothing grows on SDL's thread.
         SDL_AudioSpec device{};
@@ -79,9 +109,36 @@ public:
         ramp_.set_rate(rate_);
         rise_.store(true, std::memory_order_release);
         SDL_ResumeAudioStreamDevice(stream_);
+        return true;
     }
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // The system's media services restarted (AVAudioSessionMediaServicesWereResetNotification): every audio object is
+    // dead, so the stream is made again (main thread).
+    static void media_services_reset() {
+        SdlAudioDevice* const device = g_device;
+        if (device == nullptr || device->fallback_ != nullptr) {
+            return;
+        }
+        const bool was_open = device->stream_ != nullptr;
+        if (was_open) {
+            SDL_DestroyAudioStream(device->stream_);
+            device->stream_ = nullptr;
+        }
+        if (!was_open) {
+            return;  // in the background: the return opens it
+        }
+        std::fprintf(stderr, "[sound] media services reset: %s\n", device->open_stream() ? "stream reopened" : "no stream");
+    }
+#endif
+
     ~SdlAudioDevice() override {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        if (g_device == this) {
+            galaxy::ios::set_audio_reset_hook(nullptr);
+            g_device = nullptr;
+        }
+#endif
         // Ends the callbacks before the buffer they write goes (SDL_DestroyAudioStream unbinds the stream under its
         // device's lock); the fallback joins its own thread.
         if (stream_ != nullptr) {
@@ -91,9 +148,31 @@ public:
         fallback_.reset();
     }
 
-    [[nodiscard]] std::uint32_t queued_frames() const override { return queued_.load(std::memory_order_relaxed); }
+    [[nodiscard]] std::uint32_t queued_frames() const override {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        // The output's own latency and IO buffer beside the stream's queue (a Bluetooth route adds 150 to 250 ms).
+        return queued_.load(std::memory_order_relaxed) + galaxy::ios::output_latency_frames(rate_);
+#else
+        return queued_.load(std::memory_order_relaxed);
+#endif
+    }
 
     void set_paused(bool paused) override {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        // The background (set_paused is the background's and the minimise's): the stream goes, SDL closes the queue,
+        // and the session is let go so other apps' sound resumes; the return opens it again as it was.
+        if (fallback_ == nullptr) {
+            if (paused && stream_ != nullptr) {
+                SDL_DestroyAudioStream(stream_);
+                stream_ = nullptr;
+                std::fprintf(stderr, "[sound] stream closed for background\n");
+                galaxy::ios::release_audio_session();
+            } else if (!paused && stream_ == nullptr) {
+                std::fprintf(stderr, "[sound] stream %s\n", open_stream() ? "reopened" : "could not be reopened");
+            }
+            return;
+        }
+#endif
         if (stream_ != nullptr) {
             // The sound comes back rising from silence, not as a step (GainRamp).
             if (!paused) {

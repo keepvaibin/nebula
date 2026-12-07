@@ -13,13 +13,16 @@
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+#include "galaxy/achievements.h"
 #include "galaxy/benchmark.h"
+#include "galaxy/bounded_call.h"
 #include "galaxy/content_viewport.h"
 #include "galaxy/controller_hid.h"
 #include "galaxy/game_paths.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/luma_input_service.h"
 #include "galaxy/luma_system_platform.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/native_settings_pad.h"
@@ -34,6 +37,7 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render_api.h"
 #include "galaxy/runtime_settings.h"
+#include "galaxy/stats.h"
 #include "galaxy/steam_controller.h"
 #include "galaxy/host_text.h"
 #include "galaxy/switch_controller.h"
@@ -545,6 +549,15 @@ void open_gamepad(GCController* controller) {
         }
         pad = Pad{};
         pad.controller = controller;
+        // Its HOME (and any other button the system takes for a gesture, as Launchpad) is the game's: the system's
+        // gesture is turned off for as long as Nebula is in front (GCControllerElement, macOS 11).
+        if (@available(macOS 11.0, *)) {
+            for (GCControllerButtonInput* button in controller.physicalInputProfile.allButtons) {
+                if (button.boundToSystemGesture) {
+                    button.preferredSystemGestureState = GCSystemGestureStateDisabled;
+                }
+            }
+        }
         pad.number = g_next_pad_id++;
         pad.scheme = scheme_of(controller, pad.nintendo);
         NSString* const category = controller.productCategory ?: @"";
@@ -865,11 +878,95 @@ void files_opened(NSArray<NSURL*>* urls) {
 
 }  // namespace galaxy::sdl
 
-// The window's view: a Metal layer the size of the window in pixels.
-@interface NebulaView : NSView
+namespace galaxy::sdl {
+namespace {
+
+// Text typed while a field takes text (text_wanted): a LumaCore text request open takes it first, else the settings'
+// field, as the SDL host hands SDL's text events on.
+void typed_text(const char* utf8) {
+    if (utf8 == nullptr || utf8[0] == '\0') {
+        return;
+    }
+    if (galaxy::luma_input::text_open()) {
+        galaxy::luma_input::text_utf8(utf8);
+    } else {
+        (void)galaxy::render::native_settings_handle_window_text(utf8);
+    }
+}
+
+// A settings field or a LumaCore text request takes typed text now.
+bool text_wanted() {
+    return galaxy::render::native_settings_text_wanted() || galaxy::luma_input::text_open();
+}
+
+}  // namespace
+}  // namespace galaxy::sdl
+
+// The window's view: a Metal layer the size of the window in pixels. It is also the text the system's input methods
+// type into (NSTextInputClient): while a field takes text, key presses go through interpretKeyEvents (pump_events), and
+// a composition (Japanese, Chinese, accents held down) is kept here until the input method commits it.
+@interface NebulaView : NSView <NSTextInputClient>
 @end
 
-@implementation NebulaView
+@implementation NebulaView {
+    NSString* _marked;  // the input method's composition, not yet typed
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+    NSString* const text = [string isKindOfClass:NSAttributedString.class] ? [(NSAttributedString*)string string] : (NSString*)string;
+    _marked = nil;
+    galaxy::sdl::typed_text(text.UTF8String);
+}
+// The editing commands (Return, Delete, the arrows) are taken by their keys in pump_events; nothing beeps.
+- (void)doCommandBySelector:(SEL)selector {
+}
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
+    NSString* const text = [string isKindOfClass:NSAttributedString.class] ? [(NSAttributedString*)string string] : (NSString*)string;
+    _marked = text.length != 0u ? [text copy] : nil;
+}
+- (void)unmarkText {
+    NSString* const text = _marked;
+    _marked = nil;
+    galaxy::sdl::typed_text(text.UTF8String);
+}
+- (NSRange)selectedRange {
+    return NSMakeRange(NSNotFound, 0);
+}
+- (NSRange)markedRange {
+    return _marked != nil ? NSMakeRange(0, _marked.length) : NSMakeRange(NSNotFound, 0);
+}
+- (BOOL)hasMarkedText {
+    return _marked != nil;
+}
+- (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    return nil;
+}
+- (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText {
+    return @[];
+}
+// The input method's candidate window opens at the bottom middle of the picture, where the settings' fields sit.
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    const NSRect bounds = self.bounds;
+    const NSRect in_view = NSMakeRect(NSMidX(bounds), NSMinY(bounds) + bounds.size.height * 0.25, 1.0, 20.0);
+    return self.window != nil ? [self.window convertRectToScreen:[self convertRect:in_view toView:nil]] : NSZeroRect;
+}
+- (NSUInteger)characterIndexForPoint:(NSPoint)point {
+    return NSNotFound;
+}
+// Edit > Paste (Command-V): the pasteboard's text typed into the field that takes text.
+- (void)paste:(id)sender {
+    NSString* const text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+    if (text != nil && galaxy::sdl::text_wanted()) {
+        galaxy::sdl::typed_text(text.UTF8String);
+    }
+}
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+    if (item.action == @selector(paste:)) {
+        return galaxy::sdl::text_wanted() && [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] != nil;
+    }
+    return YES;
+}
+
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (self != nil) {
@@ -920,8 +1017,11 @@ void files_opened(NSArray<NSURL*>* urls) {
 }
 // Files dropped on the window: a save to the save import, mods to the importer, Mii files to the Mii import
 // (native_settings_files_dropped).
+// Only files are taken: a drag of text, a link or a picture is refused at once (no copy cursor over the window).
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
-    return NSDragOperationCopy;
+    const BOOL files = [sender.draggingPasteboard canReadObjectForClasses:@[ NSURL.class ]
+                                                                  options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+    return files ? NSDragOperationCopy : NSDragOperationNone;
 }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     NSArray<NSURL*>* const urls = [sender.draggingPasteboard readObjectsForClasses:@[ NSURL.class ]
@@ -1033,19 +1133,52 @@ void files_opened(NSArray<NSURL*>* urls) {
         galaxy::sdl::g_input.window_focused = false;
         galaxy::sdl::g_input.keys = {};
     }
+    galaxy::luma_input::text_focus_lost();
     galaxy::render::g_display_recheck.store(true, std::memory_order_release);  // G2.3.5 point 5 (b)
     galaxy::sdl::update_cursor();
     [self lumaDisplayChanged];
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
-    // Quit from the menu, the Dock or the system. While the first start's setup window is up it is that window's
-    // Quit (it stops an import under way first); else the host ends the game and leaves by itself.
+    // Quit from the menu, the Dock or a script. While the first start's setup window is up it is that window's Quit (it
+    // stops an import under way first); else the host ends the game and leaves by itself, through its own end. A
+    // logout, restart or shut down is not cancelled: the 'quit' Apple event loginwindow sends names its reason in the
+    // 'why?' attribute (absent for a player's or a script's quit). Saves are already on disk as they are made; the
+    // achievements and stats are written (at most 1.5 s) and the app ends now. (NSTerminateLater would hold this
+    // thread, which is the game's host loop, in AppKit's modal run loop until a reply that loop could then never send.)
     if (NSWindow* const modal = NSApp.modalWindow; modal != nil) {
         [modal performClose:nil];
         return NSTerminateCancel;
     }
+    NSAppleEventDescriptor* const quit = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    constexpr AEKeyword kQuitReason = 0x7768793Fu;  // 'why?' (kEventParamReason)
+    const OSType reason = quit != nil ? [quit attributeDescriptorForKeyword:kQuitReason].typeCodeValue : 0;
+    if (reason == kAEQuitAll || reason == kAEShutDown || reason == kAERestart || reason == kAEReallyLogOut) {
+        static galaxy::BoundedCall s_flush{[] {
+            galaxy::achievements::flush();
+            galaxy::stats::flush();
+        }};
+        const bool written = galaxy::call_bounded(s_flush, 1500u);
+        std::fprintf(stderr, "[host] the system is %s: achievements and stats %s; Nebula ends now\n",
+                     reason == kAEShutDown ? "shutting down" : reason == kAERestart ? "restarting" : "logging out",
+                     written ? "written" : "not all written in time");
+        std::fflush(stderr);
+        return NSTerminateNow;
+    }
     galaxy::render::host_window::quit_request.store(true, std::memory_order_release);
     return NSTerminateCancel;
+}
+// Hidden (Command-H, Hide Others from another app): as minimised, the game's clocks and sound stop until it shows.
+- (void)applicationDidHide:(NSNotification*)notification {
+    galaxy::sdl::g_background.store(true, std::memory_order_release);
+    galaxy::sdl::g_unseen.store(true, std::memory_order_release);
+    std::fprintf(stderr, "[window] hidden: the game holds\n");
+}
+- (void)applicationDidUnhide:(NSNotification*)notification {
+    galaxy::sdl::g_background.store(galaxy::sdl::g_window != nil && galaxy::sdl::g_window.isMiniaturized, std::memory_order_release);
+    galaxy::sdl::g_unseen.store(galaxy::sdl::g_window == nil || galaxy::sdl::g_window.isMiniaturized ||
+                                    !(galaxy::sdl::g_window.occlusionState & NSWindowOcclusionStateVisible),
+                                std::memory_order_release);
+    [self lumaDisplayChanged];
 }
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication*)app {
     return YES;
@@ -1093,6 +1226,22 @@ void make_menus() {
     [app_menu addItem:[NSMenuItem separatorItem]];
     [app_menu addItemWithTitle:said("Quit Nebula") action:@selector(terminate:) keyEquivalent:@"q"];
     app_item.submenu = app_menu;
+    // File: Close Window (Command-W); the game's window closing ends the game (windowShouldClose).
+    NSMenuItem* const file_item = [bar addItemWithTitle:said("File") action:nil keyEquivalent:@""];
+    NSMenu* const file_menu = [[NSMenu alloc] initWithTitle:said("File")];
+    [file_menu addItemWithTitle:said("Close Window") action:@selector(performClose:) keyEquivalent:@"w"];
+    file_item.submenu = file_menu;
+    // Edit: the standard items. Paste types the pasteboard's text into a field that takes text (NebulaView paste:);
+    // the others have no responder in the game and stay greyed, as AppKit shows an action nothing answers.
+    NSMenuItem* const edit_item = [bar addItemWithTitle:said("Edit") action:nil keyEquivalent:@""];
+    NSMenu* const edit_menu = [[NSMenu alloc] initWithTitle:said("Edit")];
+    [edit_menu addItemWithTitle:said("Undo") action:@selector(undo:) keyEquivalent:@"z"];
+    [edit_menu addItem:[NSMenuItem separatorItem]];
+    [edit_menu addItemWithTitle:said("Cut") action:@selector(cut:) keyEquivalent:@"x"];
+    [edit_menu addItemWithTitle:said("Copy") action:@selector(copy:) keyEquivalent:@"c"];
+    [edit_menu addItemWithTitle:said("Paste") action:@selector(paste:) keyEquivalent:@"v"];
+    [edit_menu addItemWithTitle:said("Select All") action:@selector(selectAll:) keyEquivalent:@"a"];
+    edit_item.submenu = edit_menu;
     NSMenuItem* const window_item = [bar addItemWithTitle:said("Window") action:nil keyEquivalent:@""];
     NSMenu* const window_menu = [[NSMenu alloc] initWithTitle:said("Window")];
     [window_menu addItemWithTitle:said("Minimize") action:@selector(performMiniaturize:) keyEquivalent:@"m"];
@@ -1152,8 +1301,8 @@ bool key_event(NSEvent* event, std::vector<std::tuple<int, bool, bool, int>>& me
         }
         return false;
     }
-    if ((event.modifierFlags & NSEventModifierFlagCommand) != 0u) {
-        return false;  // the app's menus take it
+    if ((event.modifierFlags & NSEventModifierFlagCommand) != 0u && event.type == NSEventTypeKeyDown) {
+        return false;  // the app's menus take it; a key let go while Command is held still comes up in the game
     }
     // The table's letter is the key's place (a Mac's key codes are the hardware's).
     const int place = virtual_key(event.keyCode);
@@ -1175,6 +1324,11 @@ bool start() noexcept {
                    selector:@selector(controllerDisconnected:)
                        name:GCControllerDidDisconnectNotification
                      object:nil];
+        // Controllers keep reaching the game with another app in front, as on Windows (the default since macOS 11.3 is
+        // none): the player's ON LOSING FOCUS setting decides whether the game runs on meanwhile.
+        if (@available(macOS 11.3, *)) {
+            GCController.shouldMonitorBackgroundEvents = YES;
+        }
         for (GCController* controller in GCController.controllers) {
             open_gamepad(controller);
         }
@@ -1301,6 +1455,29 @@ void hold_display_for_pads() {
 }
 }  // namespace
 
+// A key going down while a LumaCore text request is open (and no composition is under way): its editing key, as the
+// SDL host takes them by their keys. False for any other key.
+static bool request_text_key(NSEvent* event) {
+    using galaxy::luma_input::TextKey;
+    if (!galaxy::luma_input::text_open() || [g_view hasMarkedText]) {
+        return false;
+    }
+    switch (event.keyCode) {
+    case 0x24:  // Return
+    case 0x4C:  // keypad Enter
+        galaxy::luma_input::text_key(TextKey::Enter);
+        return true;
+    case 0x35: galaxy::luma_input::text_key(TextKey::Escape); return true;
+    case 0x33: galaxy::luma_input::text_key(TextKey::Backspace); return true;  // Delete
+    case 0x75: galaxy::luma_input::text_key(TextKey::Delete); return true;  // forward delete
+    case 0x7B: galaxy::luma_input::text_key(TextKey::Left); return true;
+    case 0x7C: galaxy::luma_input::text_key(TextKey::Right); return true;
+    case 0x73: galaxy::luma_input::text_key(TextKey::Home); return true;
+    case 0x77: galaxy::luma_input::text_key(TextKey::End); return true;
+    default: return false;
+    }
+}
+
 void pump_events(int timeout_ms) noexcept {
     std::vector<std::tuple<int, bool, bool, int>> menu_keys;  // key, down, repeat, the letter at its place
     int menu_wheel = 0;
@@ -1313,6 +1490,22 @@ void pump_events(int timeout_ms) noexcept {
             case NSEventTypeKeyDown:
             case NSEventTypeKeyUp:
             case NSEventTypeFlagsChanged:
+                // A field taking text: the key goes through the system's input methods for its text (NebulaView's
+                // insertText). An open text request owns the keys going down; a settings field still has them as the
+                // menu's keys (its own editing), as the SDL host does.
+                if (event.type == NSEventTypeKeyDown && (event.modifierFlags & NSEventModifierFlagCommand) == 0u &&
+                    g_view != nil && text_wanted()) {
+                    if (request_text_key(event)) {
+                        taken = true;
+                        break;
+                    }
+                    const bool composing = [g_view hasMarkedText];
+                    [g_view interpretKeyEvents:@[ event ]];
+                    if (composing || [g_view hasMarkedText] || galaxy::luma_input::text_open()) {
+                        taken = true;
+                        break;
+                    }
+                }
                 taken = key_event(event, menu_keys);
                 break;
             case NSEventTypeMouseMoved:
@@ -1576,10 +1769,19 @@ void make_window(int width, int height) {
     g_view = view;
     g_layer.store((__bridge void*)((NSView*)view).layer, std::memory_order_release);
     update_window_size();
+    // LumaCore's text requests: this window takes typed text (NebulaView, NSTextInputClient).
+    {
+        const std::lock_guard<std::mutex> lock(g_input_mutex);
+        galaxy::luma_input::set_text_entry_available(true);
+    }
     // LumaCore's pasteboard and links on Apple's systems, and the first display snapshot (services-system 4 to 6).
     galaxy::luma_system::set_platform(galaxy::luma_system::apple_platform());
     galaxy::luma_system::apple_window_changed((__bridge void*)window);
-    // Files opened before the window was up (Nebula started by opening a .luma): imported now.
+    // What the command line opened Nebula with (--import FILE, a nebula:// link), as the other hosts take it: where a
+    // drop goes, with the files opened before the window was up (Nebula started by opening a .luma).
+    for (std::filesystem::path& opened : galaxy::render::native_settings_take_launch_imports()) {
+        g_opened_early.push_back(std::move(opened));
+    }
     if (!g_opened_early.empty()) {
         galaxy::render::native_settings_files_dropped(std::move(g_opened_early));
         g_opened_early.clear();

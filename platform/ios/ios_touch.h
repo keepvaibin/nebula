@@ -24,8 +24,11 @@ struct TouchHost {
     void (*arranging_done)();
 };
 
-// The controls over the SDL window's view (an SDL_Window*), once, on the main thread.
+// The controls for the SDL window (an SDL_Window*), once, on the main thread. They go into SDL's Metal view
+// (touch_metal_view_made), the view controller's view from then on: SDL takes its first view out of the window then.
 void touch_attach(void* sdl_window, const TouchHost& host);
+// SDL_Metal_CreateView made `metal_view` (an SDL_MetalView, a UIView): the controls are its last subview. Any thread.
+void touch_metal_view_made(void* metal_view);
 
 // From any thread; each is carried out on the main thread.
 void touch_shown(bool shown);         // the controls wanted (the input mode, no controller in hand, no menu open)
@@ -39,6 +42,8 @@ void touch_reset_arranged();
 // A test run's finger on a control (ios_host.mm NEBULA_IOS_TEST_PAD "touch-a" and the like): the control named (a, b,
 // z, c, shake, minus, plus, home, one, two, up, down, left, right) held a fifth of a second, as a thumb would; "tap" a
 // finger on the picture off the controls (the pointer).
+// With NEBULA_IOS_TEST_PAD set, also: "arrange" and "arrange-done" (every control shown, as the ARRANGE row does), and
+// "hit-<control>" (a control above, or stick, dpad): logs the view UIKit's hit test gives a finger at its centre.
 bool touch_test_press(const std::string& name);
 
 }  // namespace galaxy::ios

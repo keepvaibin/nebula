@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/mod_consent.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <cstdio>
 
 namespace galaxy::mods {
 namespace {
+
+// An iPhone or iPad runs no mod code (its code signing refuses any library not signed with the app; mods.cpp leaves
+// the code out of the plan): nothing about code is asked there.
+#if defined(__APPLE__) && TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
+constexpr bool kModCodeRuns = false;
+#else
+constexpr bool kModCodeRuns = true;
+#endif
 
 constexpr std::uint64_t kFnvBasis = 14695981039346656037ull;
 constexpr std::uint64_t kFnvPrime = 1099511628211ull;
@@ -83,7 +95,7 @@ std::string permission_digest(const galaxy::luma::Permission& permission) {
 
 ModConsent consent_facts(const ModInfo& mod) {
     ModConsent out;
-    out.code = !mod.code_token.empty();
+    out.code = kModCodeRuns && !mod.code_token.empty();
     out.code_changed = mod.code_changed;
     out.code_answer = mod.code_allowed ? Answer::Granted : (mod.code_declined ? Answer::Declined : Answer::NotAsked);
     if (mod.luma == nullptr) return out;
@@ -98,7 +110,7 @@ ModConsent consent_facts(const ModInfo& mod) {
 }
 
 bool consent_needed(const ModInfo& mod) {
-    if (mod.code_token.empty() || dev_mod(mod.id)) return false;  // a dev mod is its maker's own build
+    if (!kModCodeRuns || mod.code_token.empty() || dev_mod(mod.id)) return false;  // a dev mod is its maker's own build
     // Not now turned the mod off (consent.md 2.3); on again means the player turned it on, which asks again (consent.md
     // 2.1 "Turned on", test 6402). Off, it waits and is not asked.
     if (mod.code_declined) return mod.enabled;

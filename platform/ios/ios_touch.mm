@@ -4,6 +4,7 @@
 #include "ios_touch.h"
 
 #import <GameController/GameController.h>
+#import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 
 #include <SDL3/SDL.h>
@@ -11,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace {
@@ -154,6 +157,20 @@ void save_layout(NSString* key, const Layout& layout) {
     float _arrangedX[kItems];
     float _arrangedY[kItems];
     UIImpactFeedbackGenerator* _feedback;
+
+    // The drawing (buildLayers): the controls' container, each button's group (its circle and glyph: a label's text, the
+    // Spin or HOME shape), the D-pad's cross and held arms, the stick's group (rim and knob), the arranging ring.
+    CALayer* _root;
+    CALayer* _buttonGroups[kButtons];
+    CAShapeLayer* _buttonCircles[kButtons];
+    CALayer* _buttonGlyphs[kButtons];
+    CAShapeLayer* _dpad;
+    CALayer* _dpadArms[4];
+    CALayer* _stick;
+    CAShapeLayer* _stickRim;
+    CAShapeLayer* _stickKnob;
+    CAShapeLayer* _ringOuter;
+    CAShapeLayer* _ringInner;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -178,8 +195,8 @@ void save_layout(NSString* key, const Layout& layout) {
         self.opaque = NO;
         self.backgroundColor = UIColor.clearColor;
         self.multipleTouchEnabled = YES;
-        self.contentMode = UIViewContentModeRedraw;
         _feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+        [self buildLayers];
     }
     return self;
 }
@@ -195,17 +212,28 @@ void save_layout(NSString* key, const Layout& layout) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (self.superview.subviews.lastObject != self) {
-        [self.superview bringSubviewToFront:self];
-    }
     [self layoutControls];
-    [self setNeedsDisplay];
+    [self applyState];
+}
+
+// In SDL's Metal view, the view controller's view from the window's first Metal layer on (touch_metal_view_made). Leaving
+// the window while still the controls would mean SDL swapped its views again: logged, so it shows.
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window != nil) {
+        std::fprintf(stderr, "[ios] touch controls in the window (%gx%g points)\n", static_cast<double>(self.bounds.size.width),
+                     static_cast<double>(self.bounds.size.height));
+        [self layoutControls];
+        [self applyState];
+    } else if (self.superview == nil || self.superview.window == nil) {
+        std::fprintf(stderr, "[ios] touch controls LEFT the window\n");
+    }
 }
 
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
     [self layoutControls];
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 // ---- layout (TouchControlsView.layoutControls) -------------------------------------------------------------------
@@ -323,6 +351,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     if (_layoutLoaded) {
         [self reportSettings];
     }
+    [self rebuildShapes];
 }
 
 // HOME over the picture on a pointer screen: in the top corner, clear of the game's own buttons.
@@ -377,7 +406,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     if (!shown) {
         [self releaseAll];
     }
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 - (void)syncMenuContext {
@@ -389,7 +418,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
         if (std::fabs(foot - _cornerFoot) >= 0.5) {
             _cornerFoot = foot;
             [self placeHome];
-            [self setNeedsDisplay];
+            [self applyState];
         }
         return;
     }
@@ -397,7 +426,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     _cornerFoot = foot;
     [self placeHome];
     [self releaseAll];
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 - (void)configureSize:(unsigned)size opacity:(unsigned)opacity haptics:(bool)haptics {
@@ -407,7 +436,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     _haptics = haptics;
     [self layoutControls];
     [self reportSettings];
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 - (void)resetPlaces {
@@ -415,7 +444,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     std::fill(std::begin(_layout.y), std::end(_layout.y), NAN);
     save_layout(_layoutKey, _layout);
     [self layoutControls];
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 - (void)startArranging {
@@ -429,7 +458,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     _stickTouch = nil;
     [self publish:0 x:0.0f y:0.0f];
     [self placeHome];
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 - (void)finishArranging:(bool)save {
@@ -449,7 +478,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     if (_host.arranging_done != nullptr) {
         _host.arranging_done();
     }
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 - (void)resetArranged {
@@ -461,7 +490,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     _selected = -1;
     _dragTouch = nil;
     [self layoutControls];
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 // ---- fingers (TouchControlsView.onTouchEvent) ----------------------------------------------------------------------
@@ -664,7 +693,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
         if (_host.controls != nullptr) {
             _host.controls(bits, sx, sy);
         }
-        [self setNeedsDisplay];
+        [self applyState];
     }
 }
 
@@ -682,6 +711,26 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     const CGFloat ppp = [self pixelsPerPoint];
     _host.pointer(down ? 0 : 2, 0x7E57u, static_cast<float>(self.bounds.size.width * 0.5 * ppp),
                   static_cast<float>(self.bounds.size.height * 0.2 * ppp));
+}
+
+// A test run's check that UIKit gives a finger at a control's centre to the controls (touch_test_press "hit-<control>"):
+// the window's own hit test, as a real finger's delivery begins.
+- (void)testHit:(std::uint32_t)bit name:(const char*)name {
+    CGPoint at = CGPointMake(_stickRestX, _stickRestY);
+    const CGFloat arm = _dpadRadius * 0.7;
+    if (std::strcmp(name, "dpad") == 0) {
+        at = CGPointMake(_dpadX, _dpadY);
+    } else if (bit == kUp || bit == kDown || bit == kLeft || bit == kRight) {
+        at = CGPointMake(_dpadX + (bit == kRight ? arm : bit == kLeft ? -arm : 0.0),
+                         _dpadY + (bit == kDown ? arm : bit == kUp ? -arm : 0.0));
+    } else {
+        for (const Button& button : _buttons) {
+            if (button.bit == bit) at = CGPointMake(button.x, button.y);
+        }
+    }
+    UIView* const hit = self.window != nil ? [self.window hitTest:[self convertPoint:at toView:nil] withEvent:nil] : nil;
+    std::fprintf(stderr, "[ios] test hit %s: %s\n", name,
+                 hit != nil ? NSStringFromClass(hit.class).UTF8String : "nothing (the controls are in no window)");
 }
 
 // ---- arranging: one finger drags a control; a finger on none is the pointer on the game's window --------------------
@@ -726,7 +775,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     _layout.x[item] = static_cast<float>(std::max(r, std::min(width - r, x)) / width);
     _layout.y[item] = static_cast<float>(std::max(r, std::min(height - r, y)) / height);
     [self layoutControls];
-    [self setNeedsDisplay];
+    [self applyState];
 }
 
 - (void)arrangeDown:(UITouch*)touch {
@@ -740,7 +789,7 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
         if (_haptics) {
             [_feedback impactOccurred];
         }
-        [self setNeedsDisplay];
+        [self applyState];
         return;
     }
     if (_dragTouch == nil) {
@@ -752,6 +801,9 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
 // ---- UIKit's touches -------------------------------------------------------------------------------------------------
 
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if (_haptics) {
+        [_feedback prepare];  // the first impact without the engine's start-up
+    }
     for (UITouch* touch in touches) {
         if (_arranging) {
             [self arrangeDown:touch];
@@ -786,7 +838,10 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     [self touchesEnded:touches withEvent:event];
 }
 
-// ---- drawing (TouchControlsView.onDraw) ------------------------------------------------------------------------------
+// ---- drawing (TouchControlsView.onDraw): Core Animation layers -------------------------------------------------------
+// The tree is made once (buildLayers); its shapes follow the layout (rebuildShapes, on a size, safe-area or layout
+// change) and its colours, visibility and the knob follow the state (applyState). The render server composites them:
+// nothing is painted on the main thread, which is the game's SDL thread.
 
 - (CGFloat)alpha:(CGFloat)value {
     return std::max<CGFloat>(0.0, std::min<CGFloat>(1.0, value * _opacity));
@@ -796,162 +851,220 @@ static UIColor* ink_color(bool dark, CGFloat alpha) {
     return dark ? [UIColor colorWithRed:0x0A / 255.0 green:0x0C / 255.0 blue:0x1C / 255.0 alpha:alpha] : [UIColor colorWithWhite:1.0 alpha:alpha];
 }
 
-- (void)drawButton:(const Button&)button held:(bool)held in:(CGContextRef)context {
-    const CGFloat r = held ? button.radius * 0.94 : button.radius;
-    const CGRect circle = CGRectMake(button.x - r, button.y - r, 2 * r, 2 * r);
-    CGContextSetFillColorWithColor(context, ink_color(!held, [self alpha:held ? 0.42 : 0.38]).CGColor);
-    CGContextFillEllipseInRect(context, circle);
-    CGContextSetStrokeColorWithColor(context, ink_color(false, [self alpha:held ? 0.95 : 0.62]).CGColor);
-    CGContextSetLineWidth(context, 1.6);
-    CGContextStrokeEllipseInRect(context, circle);
-    UIColor* const ink = ink_color(held, [self alpha:0.95]);
-    if (button.spin) {
-        [self drawSpinX:button.x y:button.y r:r * 0.5 ink:ink in:context];
-    } else if (button.home) {
-        [self drawHomeX:button.x y:button.y r:r * 0.48 ink:ink in:context];
-    } else {
-        NSString* const label = @(button.label);
-        const CGFloat size = std::min<CGFloat>(20 * _scale, r * (label.length > 1u ? 0.7 : 0.95));
-        NSDictionary* const attributes = @{
-            NSFontAttributeName : [UIFont systemFontOfSize:size weight:UIFontWeightBold],
-            NSForegroundColorAttributeName : ink,
-        };
-        const CGSize extent = [label sizeWithAttributes:attributes];
-        [label drawAtPoint:CGPointMake(button.x - extent.width / 2.0, button.y - extent.height / 2.0) withAttributes:attributes];
-    }
+static CAShapeLayer* shape_layer(CALayer* parent) {
+    CAShapeLayer* const layer = [CAShapeLayer layer];
+    layer.fillColor = nil;
+    layer.strokeColor = nil;
+    [parent addSublayer:layer];
+    return layer;
 }
 
-// Two arrows chasing round a circle: the shake that spins.
-- (void)drawSpinX:(CGFloat)x y:(CGFloat)y r:(CGFloat)r ink:(UIColor*)ink in:(CGContextRef)context {
-    CGContextSetStrokeColorWithColor(context, ink.CGColor);
-    CGContextSetLineWidth(context, std::max<CGFloat>(2.0, r * 0.16));
-    CGContextSetLineCap(context, kCGLineCapRound);
-    CGContextSetLineJoin(context, kCGLineJoinRound);
+static UIBezierPath* circle_path(CGFloat x, CGFloat y, CGFloat r) {
+    return [UIBezierPath bezierPathWithOvalInRect:CGRectMake(x - r, y - r, 2 * r, 2 * r)];
+}
+
+// Two arrows chasing round a circle: the shake that spins (about the origin).
+static UIBezierPath* spin_path(CGFloat r) {
+    UIBezierPath* const path = [UIBezierPath bezierPath];
     for (int k = 0; k < 2; ++k) {
         const double start = (k * 180.0 + 20.0) * M_PI / 180.0;
         const double end = start + 130.0 * M_PI / 180.0;
-        CGContextBeginPath(context);
-        CGContextAddArc(context, x, y, r, start, end, 0);
-        CGContextStrokePath(context);
-        const CGFloat ex = x + r * std::cos(end);
-        const CGFloat ey = y + r * std::sin(end);
+        [path moveToPoint:CGPointMake(r * std::cos(start), r * std::sin(start))];
+        [path addArcWithCenter:CGPointZero radius:r startAngle:start endAngle:end clockwise:YES];
+        const CGFloat ex = r * std::cos(end);
+        const CGFloat ey = r * std::sin(end);
         const double tangent = end + M_PI / 2.0;
         const CGFloat head = r * 0.42;
-        CGContextBeginPath(context);
-        CGContextMoveToPoint(context, ex + head * std::cos(tangent + 2.6), ey + head * std::sin(tangent + 2.6));
-        CGContextAddLineToPoint(context, ex, ey);
-        CGContextAddLineToPoint(context, ex + head * std::cos(tangent - 2.6), ey + head * std::sin(tangent - 2.6));
-        CGContextStrokePath(context);
+        [path moveToPoint:CGPointMake(ex + head * std::cos(tangent + 2.6), ey + head * std::sin(tangent + 2.6))];
+        [path addLineToPoint:CGPointMake(ex, ey)];
+        [path addLineToPoint:CGPointMake(ex + head * std::cos(tangent - 2.6), ey + head * std::sin(tangent - 2.6))];
     }
+    return path;
 }
 
-- (void)drawHomeX:(CGFloat)x y:(CGFloat)y r:(CGFloat)r ink:(UIColor*)ink in:(CGContextRef)context {
-    const CGPoint points[] = {{x, y - r},
-                              {x + r, y - r * 0.05},
-                              {x + r * 0.68, y - r * 0.05},
-                              {x + r * 0.68, y + r * 0.85},
-                              {x + r * 0.18, y + r * 0.85},
-                              {x + r * 0.18, y + r * 0.3},
-                              {x - r * 0.18, y + r * 0.3},
-                              {x - r * 0.18, y + r * 0.85},
-                              {x - r * 0.68, y + r * 0.85},
-                              {x - r * 0.68, y - r * 0.05},
-                              {x - r, y - r * 0.05}};
-    CGContextSetFillColorWithColor(context, ink.CGColor);
-    CGContextBeginPath(context);
-    CGContextAddLines(context, points, sizeof(points) / sizeof(points[0]));
-    CGContextClosePath(context);
-    CGContextFillPath(context);
+// A house (about the origin).
+static UIBezierPath* home_path(CGFloat r) {
+    const CGPoint points[] = {{0, -r},
+                              {r, -r * 0.05},
+                              {r * 0.68, -r * 0.05},
+                              {r * 0.68, r * 0.85},
+                              {r * 0.18, r * 0.85},
+                              {r * 0.18, r * 0.3},
+                              {-r * 0.18, r * 0.3},
+                              {-r * 0.18, r * 0.85},
+                              {-r * 0.68, r * 0.85},
+                              {-r * 0.68, -r * 0.05},
+                              {-r, -r * 0.05}};
+    UIBezierPath* const path = [UIBezierPath bezierPath];
+    [path moveToPoint:points[0]];
+    for (std::size_t i = 1; i < sizeof(points) / sizeof(points[0]); ++i) {
+        [path addLineToPoint:points[i]];
+    }
+    [path closePath];
+    return path;
 }
 
-- (void)drawDpadIn:(CGContextRef)context {
+- (void)buildLayers {
+    _root = [CALayer layer];
+    [self.layer addSublayer:_root];
+    // The D-pad and the stick under the buttons, as onDraw paints them after.
+    _dpad = shape_layer(_root);
+    _dpad.lineWidth = 1.6;
+    for (CALayer* __strong& arm : _dpadArms) {
+        arm = [CALayer layer];
+        [_root addSublayer:arm];
+    }
+    _stick = [CALayer layer];
+    [_root addSublayer:_stick];
+    _stickRim = shape_layer(_stick);
+    _stickRim.lineWidth = 1.6;
+    _stickKnob = shape_layer(_stick);
+    for (int i = 0; i < kButtons; ++i) {
+        CALayer* const group = [CALayer layer];
+        [_root addSublayer:group];
+        _buttonGroups[i] = group;
+        _buttonCircles[i] = shape_layer(group);
+        _buttonCircles[i].lineWidth = 1.6;
+        if (_buttons[i].spin || _buttons[i].home) {
+            CAShapeLayer* const glyph = shape_layer(group);
+            glyph.lineCap = kCALineCapRound;
+            glyph.lineJoin = kCALineJoinRound;
+            _buttonGlyphs[i] = glyph;
+        } else {
+            CATextLayer* const text = [CATextLayer layer];
+            text.string = @(_buttons[i].label);
+            text.alignmentMode = kCAAlignmentCenter;
+            [group addSublayer:text];
+            _buttonGlyphs[i] = text;
+        }
+    }
+    _ringOuter = shape_layer(_root);
+    _ringOuter.lineWidth = 7;
+    _ringOuter.strokeColor = [UIColor colorWithWhite:1.0 alpha:70.0 / 255.0].CGColor;
+    _ringInner = shape_layer(_root);
+    _ringInner.lineWidth = 2.5;
+}
+
+// The shapes for the layout: each button's circle and glyph about its group's origin, the D-pad's cross and arms, the
+// stick's rim and knob.
+- (void)rebuildShapes {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _root.frame = self.bounds;
+    const CGFloat scale = self.traitCollection.displayScale > 0.0 ? self.traitCollection.displayScale : 2.0;
+    for (int i = 0; i < kButtons; ++i) {
+        const Button& button = _buttons[i];
+        const CGFloat r = button.radius;
+        _buttonCircles[i].path = circle_path(0, 0, r).CGPath;
+        if (button.spin) {
+            CAShapeLayer* const glyph = static_cast<CAShapeLayer*>(_buttonGlyphs[i]);
+            glyph.path = spin_path(r * 0.5).CGPath;
+            glyph.lineWidth = std::max<CGFloat>(2.0, r * 0.5 * 0.16);
+        } else if (button.home) {
+            static_cast<CAShapeLayer*>(_buttonGlyphs[i]).path = home_path(r * 0.48).CGPath;
+        } else {
+            CATextLayer* const text = static_cast<CATextLayer*>(_buttonGlyphs[i]);
+            NSString* const label = @(button.label);
+            const CGFloat size = std::min<CGFloat>(20 * _scale, r * (label.length > 1u ? 0.7 : 0.95));
+            UIFont* const font = [UIFont systemFontOfSize:size weight:UIFontWeightBold];
+            text.font = (__bridge CFTypeRef)font;
+            text.fontSize = size;
+            text.contentsScale = scale;
+            const CGSize extent = [label sizeWithAttributes:@{NSFontAttributeName : font}];
+            text.bounds = CGRectMake(0, 0, std::ceil(extent.width), std::ceil(extent.height));
+            text.position = CGPointZero;
+        }
+    }
+    // The D-pad's cross.
     const CGFloat arm = _dpadRadius * 0.38;
     const CGFloat r = _dpadRadius;
     const CGFloat x = _dpadX, y = _dpadY;
     const CGPoint points[] = {{x - arm, y - r}, {x + arm, y - r}, {x + arm, y - arm}, {x + r, y - arm},
                               {x + r, y + arm}, {x + arm, y + arm}, {x + arm, y + r}, {x - arm, y + r},
                               {x - arm, y + arm}, {x - r, y + arm}, {x - r, y - arm}, {x - arm, y - arm}};
-    CGMutablePathRef const path = CGPathCreateMutable();
-    CGPathAddLines(path, nullptr, points, sizeof(points) / sizeof(points[0]));
-    CGPathCloseSubpath(path);
-    CGContextSetFillColorWithColor(context, ink_color(true, [self alpha:0.38]).CGColor);
-    CGContextAddPath(context, path);
-    CGContextFillPath(context);
-    CGContextSetStrokeColorWithColor(context, ink_color(false, [self alpha:0.62]).CGColor);
-    CGContextSetLineWidth(context, 1.6);
-    CGContextAddPath(context, path);
-    CGContextStrokePath(context);
-    CGPathRelease(path);
-    // The held arms, lit.
-    CGContextSetFillColorWithColor(context, ink_color(false, [self alpha:0.45]).CGColor);
+    UIBezierPath* const cross = [UIBezierPath bezierPath];
+    [cross moveToPoint:points[0]];
+    for (std::size_t i = 1; i < sizeof(points) / sizeof(points[0]); ++i) {
+        [cross addLineToPoint:points[i]];
+    }
+    [cross closePath];
+    _dpad.path = cross.CGPath;
+    // The held arms (up, down, left, right), lit over it.
     const CGFloat inner = arm * 0.82;
-    if ((_held & kUp) != 0u) CGContextFillRect(context, CGRectMake(x - inner, y - r + 2, 2 * inner, r - 2 - arm));
-    if ((_held & kDown) != 0u) CGContextFillRect(context, CGRectMake(x - inner, y + arm, 2 * inner, r - 2 - arm));
-    if ((_held & kLeft) != 0u) CGContextFillRect(context, CGRectMake(x - r + 2, y - inner, r - 2 - arm, 2 * inner));
-    if ((_held & kRight) != 0u) CGContextFillRect(context, CGRectMake(x + arm, y - inner, r - 2 - arm, 2 * inner));
+    _dpadArms[0].frame = CGRectMake(x - inner, y - r + 2, 2 * inner, r - 2 - arm);
+    _dpadArms[1].frame = CGRectMake(x - inner, y + arm, 2 * inner, r - 2 - arm);
+    _dpadArms[2].frame = CGRectMake(x - r + 2, y - inner, r - 2 - arm, 2 * inner);
+    _dpadArms[3].frame = CGRectMake(x + arm, y - inner, r - 2 - arm, 2 * inner);
+    // The stick about its group's origin, the knob about its own.
+    _stickRim.path = circle_path(0, 0, _stickRadius).CGPath;
+    _stickKnob.path = circle_path(0, 0, _stickRadius * 0.44).CGPath;
+    [CATransaction commit];
 }
 
-- (void)drawStickIn:(CGContextRef)context {
+// The state drawn: what shows, what is held, the colours at the opacity, the stick's place and knob, the arranging ring.
+- (void)applyState {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _root.hidden = !_arranging && !_shown;
+    const bool every = _arranging || !_pointerScreen;
+    for (int i = 0; i < kButtons; ++i) {
+        const Button& button = _buttons[i];
+        const bool held = !_arranging && (_held & button.bit) != 0u;
+        CALayer* const group = _buttonGroups[i];
+        group.hidden = !(every || i == kHomeButton);
+        group.position = CGPointMake(button.x, button.y);
+        group.transform = held ? CATransform3DMakeScale(0.94, 0.94, 1.0) : CATransform3DIdentity;
+        _buttonCircles[i].fillColor = ink_color(!held, [self alpha:held ? 0.42 : 0.38]).CGColor;
+        _buttonCircles[i].strokeColor = ink_color(false, [self alpha:held ? 0.95 : 0.62]).CGColor;
+        const CGColorRef ink = ink_color(held, [self alpha:0.95]).CGColor;
+        if (button.spin) {
+            static_cast<CAShapeLayer*>(_buttonGlyphs[i]).strokeColor = ink;
+        } else if (button.home) {
+            static_cast<CAShapeLayer*>(_buttonGlyphs[i]).fillColor = ink;
+        } else {
+            static_cast<CATextLayer*>(_buttonGlyphs[i]).foregroundColor = ink;
+        }
+    }
+    // The D-pad.
+    _dpad.hidden = !every;
+    _dpad.fillColor = ink_color(true, [self alpha:0.38]).CGColor;
+    _dpad.strokeColor = ink_color(false, [self alpha:0.62]).CGColor;
+    const std::uint32_t arms[4] = {kUp, kDown, kLeft, kRight};
+    const CGColorRef lit = ink_color(false, [self alpha:0.45]).CGColor;
+    for (int k = 0; k < 4; ++k) {
+        _dpadArms[k].backgroundColor = lit;
+        _dpadArms[k].hidden = !every || _arranging || (_held & arms[k]) == 0u;
+    }
+    // The stick: at rest, or under the thumb with the knob kept inside the rim.
     const bool held = _stickTouch != nil && !_arranging;
     const CGFloat bx = held ? _stickBaseX : _stickRestX;
     const CGFloat by = held ? _stickBaseY : _stickRestY;
-    const CGRect rim = CGRectMake(bx - _stickRadius, by - _stickRadius, 2 * _stickRadius, 2 * _stickRadius);
-    CGContextSetFillColorWithColor(context, ink_color(true, [self alpha:held ? 0.32 : 0.22]).CGColor);
-    CGContextFillEllipseInRect(context, rim);
-    CGContextSetStrokeColorWithColor(context, ink_color(false, [self alpha:held ? 0.7 : 0.4]).CGColor);
-    CGContextSetLineWidth(context, 1.6);
-    CGContextStrokeEllipseInRect(context, rim);
-    // The knob under the thumb, kept inside the rim.
-    CGFloat kx = bx, ky = by;
+    _stick.hidden = !every;
+    _stick.position = CGPointMake(bx, by);
+    _stickRim.fillColor = ink_color(true, [self alpha:held ? 0.32 : 0.22]).CGColor;
+    _stickRim.strokeColor = ink_color(false, [self alpha:held ? 0.7 : 0.4]).CGColor;
+    CGFloat kx = 0, ky = 0;
     if (held) {
         const CGFloat dx = _stickKnobX - bx;
         const CGFloat dy = _stickKnobY - by;
         const CGFloat length = std::hypot(dx, dy);
         const CGFloat k = length > _stickRadius ? _stickRadius / length : 1.0;
-        kx = bx + dx * k;
-        ky = by + dy * k;
+        kx = dx * k;
+        ky = dy * k;
     }
-    const CGFloat knob = _stickRadius * 0.44;
-    CGContextSetFillColorWithColor(context, ink_color(false, [self alpha:held ? 0.72 : 0.45]).CGColor);
-    CGContextFillEllipseInRect(context, CGRectMake(kx - knob, ky - knob, 2 * knob, 2 * knob));
-}
-
-- (void)drawRect:(CGRect)rect {
-    CGContextRef const context = UIGraphicsGetCurrentContext();
-    if (context == nullptr) {
-        return;
+    _stickKnob.position = CGPointMake(kx, ky);
+    _stickKnob.fillColor = ink_color(false, [self alpha:held ? 0.72 : 0.45]).CGColor;
+    // The control last taken while arranging, ringed in white, as the game marks what it has chosen.
+    const bool ring = _arranging && _selected >= 0;
+    _ringOuter.hidden = !ring;
+    _ringInner.hidden = !ring;
+    if (ring) {
+        const CGPathRef path = circle_path([self itemX:_selected], [self itemY:_selected], [self itemRadius:_selected] + 6).CGPath;
+        _ringOuter.path = path;
+        _ringInner.path = path;
+        _ringInner.strokeColor = [UIColor colorWithWhite:1.0 alpha:(_dragTouch != nil ? 255.0 : 210.0) / 255.0].CGColor;
     }
-    if (_arranging) {
-        for (const Button& button : _buttons) {
-            [self drawButton:button held:false in:context];
-        }
-        [self drawDpadIn:context];
-        [self drawStickIn:context];
-        if (_selected >= 0) {
-            // The control last taken, ringed in white, as the game marks what it has chosen.
-            const CGFloat x = [self itemX:_selected], y = [self itemY:_selected], r = [self itemRadius:_selected] + 6;
-            const CGRect ring = CGRectMake(x - r, y - r, 2 * r, 2 * r);
-            CGContextSetStrokeColorWithColor(context, [UIColor colorWithWhite:1.0 alpha:70.0 / 255.0].CGColor);
-            CGContextSetLineWidth(context, 7);
-            CGContextStrokeEllipseInRect(context, ring);
-            CGContextSetStrokeColorWithColor(context, [UIColor colorWithWhite:1.0 alpha:(_dragTouch != nil ? 255.0 : 210.0) / 255.0].CGColor);
-            CGContextSetLineWidth(context, 2.5);
-            CGContextStrokeEllipseInRect(context, ring);
-        }
-        return;
-    }
-    if (!_shown) {
-        return;
-    }
-    if (_pointerScreen) {
-        [self drawButton:_buttons[kHomeButton] held:(_held & kHome) != 0u in:context];
-        return;
-    }
-    for (const Button& button : _buttons) {
-        [self drawButton:button held:(_held & button.bit) != 0u in:context];
-    }
-    [self drawDpadIn:context];
-    [self drawStickIn:context];
+    [CATransaction commit];
 }
 
 @end
@@ -960,6 +1073,7 @@ namespace galaxy::ios {
 
 namespace {
 NebulaTouchView* g_view = nil;  // main thread
+UIView* __weak g_metal_view = nil;  // SDL's Metal view, should it come before the controls (main thread)
 
 void on_main(void (^work)(NebulaTouchView* view)) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -968,27 +1082,24 @@ void on_main(void (^work)(NebulaTouchView* view)) {
 }
 }  // namespace
 
+// The controls are made here, and go into SDL's Metal view when it is made (touch_metal_view_made): SDL_Metal_CreateView
+// makes that view the view controller's view and takes the first one out of the window, with anything in it.
 void touch_attach(void* sdl_window, const TouchHost& host) {
+    if (g_view != nil) {
+        return;
+    }
     SDL_Window* const window = static_cast<SDL_Window*>(sdl_window);
     UIWindow* const uikit = (__bridge UIWindow*)SDL_GetPointerProperty(SDL_GetWindowProperties(window),
                                                                        SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr);
-    UIView* const root = uikit.rootViewController.view;
-    if (root == nil || g_view != nil) {
-        return;
-    }
-    NebulaTouchView* const view = [[NebulaTouchView alloc] initWithFrame:root.bounds];
+    NebulaTouchView* const view = [[NebulaTouchView alloc] initWithFrame:uikit != nil ? uikit.bounds : CGRectZero];
     view.host = host;
     view.sdlWindow = window;
     view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root addSubview:view];
-    // The renderer adds SDL's Metal view to the same view after this (SDL_Metal_CreateView): the controls stay above it,
-    // for the eye (the layer's order) and for the fingers (the subviews').
-    view.layer.zPosition = 1000.0;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [view.superview bringSubviewToFront:view];
-    });
     g_view = view;
-    std::fprintf(stderr, "[ios] touch controls over the game's view\n");
+    if (UIView* const metal = g_metal_view; metal != nil) {
+        view.frame = metal.bounds;
+        [metal addSubview:view];
+    }
     // Which controllers the system lists, as they come (SDL opens them as gamepads; the controls stand aside for one).
     static id s_observer = [NSNotificationCenter.defaultCenter
         addObserverForName:GCControllerDidConnectNotification
@@ -1001,6 +1112,22 @@ void touch_attach(void* sdl_window, const TouchHost& host) {
                                controller.attachedToDevice ? 1 : 0, controller.extendedGamepad != nil ? 1 : 0);
                 }];
     (void)s_observer;
+}
+
+void touch_metal_view_made(void* metal_view) {
+    UIView* const parent = (__bridge UIView*)metal_view;
+    const auto add = ^{
+      g_metal_view = parent;
+      if (g_view != nil && parent != nil && g_view.superview != parent) {
+          g_view.frame = parent.bounds;
+          [parent addSubview:g_view];  // the last subview: over the picture, first to take the fingers
+      }
+    };
+    if (NSThread.isMainThread) {
+        add();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), add);
+    }
 }
 
 void touch_shown(bool shown) {
@@ -1050,6 +1177,36 @@ bool touch_test_press(const std::string& name) {
         {"a", kA},         {"b", kB},       {"z", kZ},       {"c", kC},     {"shake", kShake},
         {"minus", kMinus}, {"plus", kPlus}, {"home", kHome}, {"one", kOne}, {"two", kTwo},
         {"up", kUp},       {"down", kDown}, {"left", kLeft}, {"right", kRight}};
+    // Hooks only for a test run (NEBULA_IOS_TEST_PAD): arranging shown, and what UIKit would give a real finger.
+    const char* const test = std::getenv("NEBULA_IOS_TEST_PAD");
+    if (test != nullptr && test[0] != '\0') {
+        if (name == "arrange" || name == "arrange-done") {
+            const bool start = name == "arrange";
+            on_main(^(NebulaTouchView* view) {
+              if (start) {
+                  [view startArranging];
+              } else {
+                  [view finishArranging:false];
+              }
+            });
+            std::fprintf(stderr, "[ios] test touch: %s\n", name.c_str());
+            return true;
+        }
+        if (name.rfind("hit-", 0) == 0) {
+            const std::string control = name.substr(4);
+            std::uint32_t bit = 0u;
+            for (const auto& [label, value] : kNames) {
+                if (control == label) bit = value;
+            }
+            if (bit == 0u && control != "stick" && control != "dpad") {
+                return false;
+            }
+            on_main(^(NebulaTouchView* view) {
+              [view testHit:bit name:control.c_str()];
+            });
+            return true;
+        }
+    }
     if (name == "tap") {
         on_main(^(NebulaTouchView* view) {
           [view testTap:true];

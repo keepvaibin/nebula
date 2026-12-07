@@ -196,8 +196,12 @@ std::size_t perf_hint_work_cpu(galaxy::ThreadCpuSample* out, std::size_t capacit
 [[nodiscard]] bool perf_hint_on_battery() noexcept;
 // The device's thermal headroom for the picture arbiter (P-019, FRAME-MODEL 2.16 target 5): Android's
 // AThermal_getThermalHeadroom forecast a second on, read every other second off the frame threads (1 is where the device
-// throttles); 0 where it is not known (before the first read, Android before 11, every other platform). Any thread.
+// throttles); Apple's thermal state as the host last gave it (set_thermal_headroom); 0 where it is not known (before the
+// first read, Android before 11, Windows, Linux). Any thread.
 [[nodiscard]] double thermal_headroom() noexcept;
+// Apple's hosts: the headroom their thermal state stands for, and where light throttling begins, given at start and on
+// each change (NSProcessInfoThermalStateDidChangeNotification). Not defined on Android, which reads its own. Any thread.
+void set_thermal_headroom(double headroom, double light) noexcept;
 // The same forecast ten seconds on (G10.6), read by the same thread on the seconds between, so the system is asked once
 // a second as before; 0 where it is not known. Any thread, after thermal_headroom asked once.
 [[nodiscard]] double thermal_headroom_ahead() noexcept;

@@ -108,8 +108,9 @@
 #include "galaxy/achievements.h"
 #include "galaxy/achievement_hook.h"
 #include "galaxy/stats.h"
-#if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__)
-// A real Wii Remote (wiimote_hid.h): over Windows HID, or on a DolphinBar through Android's USB host.
+#if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__) || defined(NEBULA_HOST_NATIVE_APPLE)
+// A real Wii Remote (wiimote_hid.h): over Windows HID, on a DolphinBar through Android's USB host, or through a Mac's
+// HID manager (wiimote_link_apple.mm).
 #define NEBULA_REAL_WIIMOTE 1
 #include "galaxy/input/wiimote_input.h"
 #include "galaxy/input/wiimote_motion_pointer.h"
@@ -182,6 +183,8 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #include "ios_host.h"
+
+#include <os/proc.h>
 #endif
 #endif
 
@@ -5942,7 +5945,9 @@ bool is_mods_tool(std::string_view first) {
 
 // The launch arguments a mods tool takes too: the folders it works in.
 bool is_tool_folder_option(std::string_view key) {
-    return key == "--data" || key == "--settings" || key == "--crash-dumps" || key == "--shipped-mods";
+    // --saves and --module: what a Mac or iPhone app's launch adds itself (apple_host.mm launch_arguments).
+    return key == "--data" || key == "--settings" || key == "--crash-dumps" || key == "--shipped-mods" || key == "--saves" ||
+           key == "--module";
 }
 
 }  // namespace
@@ -6342,7 +6347,7 @@ bool read_game_id(const fs::path& path, std::string& id) {
 // [--game <id>] [--pak <game.pak>] [--data, --settings or --crash-dumps <folder>], on the mods folder beside the
 // settings (as the game uses it; the folder options read_launch_args took). One JSON line on stdout; exit code 0 when
 // everything succeeded.
-int run_mods_tool() {
+int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     std::vector<fs::path> args;
 #if defined(_WIN32)
     int count = 0;
@@ -6350,6 +6355,9 @@ int run_mods_tool() {
         for (int i = 1; i < count; ++i) args.emplace_back(wide[i]);
         LocalFree(wide);
     }
+#else
+    // Elsewhere the arguments are UTF-8 already (on a Mac, as the app's launch completed them).
+    for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
 #endif
     std::string game_id = "RMGE01";
     std::vector<fs::path> sources;
@@ -6805,7 +6813,7 @@ int main(int argc, char** argv) {
 #endif
 #if defined(NEBULA_HOST_RENDERER)
     if (argc >= 2 && is_mods_tool(argv[1])) {
-        return run_mods_tool();
+        return run_mods_tool(argc, argv);
     }
 #endif
     if (::galaxy::launch_args().started_hidden) {
@@ -7498,6 +7506,12 @@ int main(int argc, char** argv) {
             gAudio->set_paused(away);
             galaxy::sdl::set_display_clock_held(away);
             log_line("host:", away ? "suspended (out of sight)" : "resumed");
+            if (away) {
+                // A phone may end a suspended app without a word: the unlocks and counts waiting out their write delay
+                // are written now (at most half a second on this thread).
+                flush_progress_bounded(500u);
+                log_line("host:", "progress flushed");
+            }
         }
         if constexpr (galaxy::kDesktopWindow) {
             // A desktop window not in front: the player's ON LOSING FOCUS (follow_focus_loss). Minimised is in_background,
@@ -7514,6 +7528,11 @@ int main(int argc, char** argv) {
             (void)mallopt(M_PURGE, 0);
 #endif
             log_line("host:", "the system asked for memory: the store's pages and the C heap's free pages released");
+#if defined(NEBULA_HOST_APPLE) && TARGET_OS_IPHONE
+            // What the app may still take before iOS ends it (os_proc_available_memory, iOS 13): the line says how near.
+            std::fprintf(stderr, "[host] memory the app may still take: %llu MB\n",
+                         static_cast<unsigned long long>(os_proc_available_memory() / (1024u * 1024u)));
+#endif
         }
 #else
         // Until a message, a change of the window or the game's end (gHostWake), or the once-a-second report.

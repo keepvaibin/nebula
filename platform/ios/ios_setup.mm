@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <pthread.h>
 #include <string>
 #include <system_error>
@@ -270,7 +271,31 @@ std::string build_game_data(const std::string& input, const std::string& output)
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     const std::string output = self.pak;
     std::fprintf(stderr, "[setup] setting up from %s\n", input.c_str());
-    std::thread([self, input, output, scoped] {
+    // The import goes on for the time the system gives an app that leaves the screen (a background task). When that
+    // runs out it stops as STOP stops it and its .partial is cleared: the system never suspends it in the middle of a
+    // write. The task ends with the import, on the main thread, whichever comes first.
+    UIApplication* const app = UIApplication.sharedApplication;
+    auto task = std::make_shared<UIBackgroundTaskIdentifier>(UIBackgroundTaskInvalid);
+    const auto end_task = [app, task] {
+        if (*task != UIBackgroundTaskInvalid) {
+            [app endBackgroundTask:*task];
+            *task = UIBackgroundTaskInvalid;
+        }
+    };
+    *task = [app beginBackgroundTaskWithName:@"Nebula disc import"
+                           expirationHandler:^{
+                             std::fprintf(stderr, "[setup] the background time ran out: the import stops\n");
+                             g_cancel.store(true, std::memory_order_relaxed);
+                             end_task();
+                           }];
+    id const away = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                                    object:nil
+                                                                     queue:NSOperationQueue.mainQueue
+                                                                usingBlock:^(NSNotification*) {
+                                                                  std::fprintf(stderr, "[setup] background task granted %.0f s\n",
+                                                                               app.backgroundTimeRemaining);
+                                                                }];
+    std::thread([self, input, output, scoped, end_task, away] {
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
         dispatch_async(dispatch_get_main_queue(), ^{
           if (self.working) self.words.text = said("Setting up…");
@@ -278,7 +303,9 @@ std::string build_game_data(const std::string& input, const std::string& output)
         const std::string failure = build_game_data(input, output);
         dispatch_async(dispatch_get_main_queue(), ^{
           [scoped stopAccessingSecurityScopedResource];
+          [NSNotificationCenter.defaultCenter removeObserver:away];
           [self finishedWith:failure];
+          end_task();
         });
     }).detach();
 }

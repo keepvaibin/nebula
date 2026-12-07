@@ -709,10 +709,20 @@ void perf_hint_report_platform() noexcept {
     start_reader_once();
 }
 #else
-// No platform here gives the app its thermal headroom to read (Windows, Linux, Apple; the benchmark's own heat measure
-// is not a live input): 0, not known.
+// Windows and Linux give the app no thermal headroom to read (the benchmark's own heat measure is not a live input): 0,
+// not known. Apple's hosts give their thermal state's (set_thermal_headroom); there is no forecast.
+namespace {
+std::atomic<double> g_given_headroom{0.0};
+std::atomic<double> g_given_light{0.0};
+}  // namespace
+
+void set_thermal_headroom(double headroom, double light) noexcept {
+    g_given_light.store(light, std::memory_order_relaxed);
+    g_given_headroom.store(headroom, std::memory_order_relaxed);
+}
+
 double thermal_headroom() noexcept {
-    return 0.0;
+    return g_given_headroom.load(std::memory_order_relaxed);
 }
 
 double thermal_headroom_ahead() noexcept {
@@ -720,7 +730,7 @@ double thermal_headroom_ahead() noexcept {
 }
 
 double thermal_light_headroom() noexcept {
-    return 0.0;
+    return g_given_light.load(std::memory_order_relaxed);
 }
 
 // No hint or heat calls to report here.

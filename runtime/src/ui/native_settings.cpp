@@ -4530,13 +4530,21 @@ SettingsRow mods_buttons_row() {
     if (s_mod_dialog_open.load(std::memory_order_acquire)) help = "CHOOSING";
     const auto focus = std::find_if(s_mods.begin(), s_mods.end(), [](const galaxy::mods::ModInfo& m) { return m.id == s_mod_focus; });
     const bool details = focus != s_mods.end();
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
 #if defined(__ANDROID__)
     // A phone picks files (its picker has no folders) and shows no folder of the app's own storage.
     SettingsRow row = button_row(
         {}, {"IMPORT FILE", details ? "DETAILS" : "-DETAILS", "RESCAN", mod_log_word_locked()},
         [](RenderConfig&, unsigned shown) {
             static constexpr unsigned kButtons[] = {0u, 2u, 4u, kModLogButton};
-            const unsigned button = kButtons[std::min(shown, 3u)];
+#else
+    // An iPhone or iPad picks files or a folder (its picker takes both) and opens no folder of the app's own storage.
+    SettingsRow row = button_row(
+        {}, {"IMPORT FILE", "IMPORT FOLDER", details ? "DETAILS" : "-DETAILS", "RESCAN", mod_log_word_locked()},
+        [](RenderConfig&, unsigned shown) {
+            static constexpr unsigned kButtons[] = {0u, 1u, 2u, 4u, kModLogButton};
+#endif
+            const unsigned button = kButtons[std::min<std::size_t>(shown, std::size(kButtons) - 1u)];
 #else
     SettingsRow row = button_row(
         {}, {"IMPORT FILE", "IMPORT FOLDER", details ? "DETAILS" : "-DETAILS", "OPEN FOLDER", "RESCAN", "EXCHANGE FOLDER",
@@ -5015,6 +5023,8 @@ void close_mod_options(const RenderConfig& render) {
     select_mods_row(render, "buttons");
 #if defined(__ANDROID__)
     select_settings_button(3u);  // the LOG button among the four shown (mods_buttons_row)
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    select_settings_button(4u);  // the LOG button among the five shown (mods_buttons_row)
 #else
     select_settings_button(kModLogButton);
 #endif
