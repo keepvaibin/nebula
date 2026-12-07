@@ -6490,6 +6490,12 @@ void read_launch_args(int argc, char** argv) {
             }
         }
     }
+    // The folders wherever they stand: a start that ends on an option it does not know still reports into them.
+    if (!(argc >= 2 && is_mods_tool(argv[1]))) {
+        if (const int at = galaxy::option_value_at(argc, argv, "--data"); at > 0) args.data = path_at(at);
+        if (const int at = galaxy::option_value_at(argc, argv, "--settings"); at > 0) args.settings = path_at(at);
+        if (const int at = galaxy::option_value_at(argc, argv, "--crash-dumps"); at > 0) args.crash_dumps = path_at(at);
+    }
     for (int i = 1; i + 1 < argc && !(argc >= 2 && is_mods_tool(argv[1])); i += 2) {
         const std::string_view key = argv[i];
         if (key == "--data") {

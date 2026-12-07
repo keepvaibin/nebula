@@ -1,4 +1,4 @@
-// Tests for galaxy/launch_args.h: the names --diagnostics takes.
+// Tests for galaxy/launch_args.h: the names --diagnostics takes, and the folders found wherever they stand.
 #include "galaxy/launch_args.h"
 
 #include <cstdint>
@@ -38,6 +38,17 @@ int main() {
                                  kDiagnoseGpuPasses),
                  "the launcher's recording");
     ok &= expect(parses("0", 0u), "nothing");
+    {
+        // The folders after an option the game does not know: the pairs no longer line up, the folder is still found.
+        const char* const unknown_first[] = {"nebula", "--print-defaults", "--data", "/d", "--settings", "/s"};
+        ok &= expect(option_value_at(6, unknown_first, "--data") == 3, "--data after an option with no value");
+        ok &= expect(option_value_at(6, unknown_first, "--settings") == 5, "--settings after an option with no value");
+        const char* const paired[] = {"nebula", "--pak", "game.pak", "--crash-dumps", "/c"};
+        ok &= expect(option_value_at(5, paired, "--crash-dumps") == 4, "a folder in its pair");
+        ok &= expect(option_value_at(5, paired, "--data") == -1, "no --data given");
+        const char* const no_value[] = {"nebula", "--pak", "game.pak", "--data"};
+        ok &= expect(option_value_at(4, no_value, "--data") == -1, "--data with no value after it");
+    }
     ok &= expect(parses("", 0u), "an empty list");
     ok &= expect(parses("frames", kDiagnoseFrames), "a set");
     ok &= expect(parses("heaps", kDiagnoseMemory | kDiagnoseHeaps), "heaps include memory");

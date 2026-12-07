@@ -292,6 +292,20 @@ inline constexpr unsigned kHintShareLeast = 10u;
     }
 }
 
+// The index of the value given to `key` wherever the option stands in the command line (-1: not given). A start's
+// options are read in pairs, so after an option the game does not know (or one with no value) the pairs no longer line
+// up and the folders named after it were missed: the start ended on its arguments, and its report and last_error.txt
+// went to the player's own data folder in place of the --data folder given (seen on Linux, Track B). The host reads
+// the folders so.
+[[nodiscard]] inline int option_value_at(int argc, const char* const* argv, std::string_view key) noexcept {
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (argv[i] != nullptr && key == argv[i]) {
+            return i + 1;
+        }
+    }
+    return -1;
+}
+
 struct LaunchArgs {
     std::filesystem::path data;         // --data: Nebula's data folder; empty: the platform's (platform_paths.h)
     std::filesystem::path settings;     // --settings: the folder of config.ini and runtime_settings.ini; empty: the data folder
