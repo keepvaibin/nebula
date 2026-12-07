@@ -39,6 +39,8 @@ log lines are quoted. What this machine cannot show is listed at the end, and th
 | d89e677c9 | P-363: on NVIDIA (no present wait, no present timing) the presents' proof never heard a present, never counted one, and held every present at its probe rate for the whole run: 47 to 48 steps a second on a 60 Hz panel | galaxy_frame_schedule_tests |
 | 97eb97d59 | P-363: the display clock kept the steps on the vsync grid while the proof held the presents at 48 a second: steps dropped after the first load at 60 Hz | galaxy_vsync_grid_tests |
 | cca20d45a | P-363: KWin at 60 Hz shows a picture 31 to 33 ms after its present: one picture in flight gave 30 pictures and about 30 steps a second while the proof ran (its first 20 s), and the proof never answered | galaxy_present_in_flight_tests |
+| ec079cf90 | P-363: the proof held presents at 48 a second on a 60 Hz mode, under the game's 60 steps: the steps fell behind and the host's clock dropped a quarter second every 1.3 s while it ran (5 to 15 s at each start) | galaxy_frame_schedule_tests |
+| fcc0f4356 | P-363: Intel's present wait under X11 returns anywhere in a refresh; the grid fitted to those stamps wandered and the game ran 59.6 to 59.8 steps a second at 240 Hz | galaxy_vsync_grid_tests (stamps off refreshes) |
 | efb110b33 | P-366: FSR 3 failed (0x8000000d) on lavapipe and, found here, on Intel's integrated GPUs: FidelityFX's memory search finds no type where device-local memory is all host-visible | galaxy_ffx_memory_type_tests |
 
 ## Per row
@@ -136,24 +138,27 @@ text changes. galaxy_ffx_memory_type_tests holds lavapipe's and Intel Arc's memo
 ### P-363, the refresh rate and variable refresh on Linux: verified on this panel at 240, 60 and 59.96 Hz; open for Android and Mac
 
 Each run: Beach Bowl, VSync on (vsync_interval=1), 50 s, isolated data folders; "steps a second" are the [pace] lines (each
-10 s; the first holds the load's catch-up); "drops" counts "the game's steps were N ms behind the display's vsync" lines. The
-panel's own modes were used (KWin cannot add a mode to the eDP panel): 1 is 2560x1600 at 240.000 Hz, 2 is 2560x1600 at 60.000
-Hz, 13 is 2560x1440 at 59.96 Hz (scaled by KWin). Before is the branch before d89e677c9; after is cca20d45a.
+10 s; the first holds the load's catch-up and is left out here); "drops" counts both clocks' lines: the display clock's ("the
+game's steps were N ms behind the display's vsync: those steps are dropped") and the host clock's ("host: the steps were N ms
+behind their due moments ... they are dropped"). The panel's own modes were used (KWin cannot add a mode to the eDP panel): 1
+is 2560x1600 at 240.000 Hz, 2 is 2560x1600 at 60.000 Hz, 13 is 2560x1440 at 59.96 Hz (scaled by KWin). Before is the branch
+before d89e677c9 (and, for Intel under X11 at 240 Hz, 38958cea9); after is fcc0f4356.
 
 | Mode | GPU, session | Before: steps a second, drops | After: steps a second, drops, pictures in flight |
 |---|---|---|---|
-| 60.000 Hz | Intel, Wayland | 43.8 31.9 30.7, 68 drops (30 s) | 65.0 60.0001 60.0005 59.9998, 0, two |
-| 60.000 Hz | NVIDIA, Wayland | not run before the change | 66.9 59.9997 59.9997 60.0002, 0, two |
-| 60.000 Hz | Intel, X11 | 73.0 59.985, 0 | 71.5 59.987 59.998 59.9997, 0, one |
-| 60.000 Hz | NVIDIA, X11 | 91.3 47.2 48.8 47.1, 0 | 112.6 60.0000 60.0000 60.0000, 0, one |
-| 59.96 Hz | Intel, Wayland | 42.3 29.5 29.8 30.7 30.8, 109 drops | 60.8 56.7 60.0 60.0, 0, three (a second run: 59.9 60.0 60.0 60.0) |
-| 59.96 Hz | NVIDIA, Wayland | 38.8 30.4 30.1 30.8 30.8, 73 drops | 49.7 51.5 60.0003 59.9994, 1, three |
-| 240.000 Hz | Intel, Wayland | not run before with VSync on | 96.6 60.012 59.9999 59.9999, 0, one |
-| 240.000 Hz | NVIDIA, Wayland | 59.99 to 60.10 (P-344's run A) | 109.1 60.003 59.9999 59.9999, 0, one |
-| 239.94 Hz | Intel, X11 | 61 to 62 before 2b791b5ac | 76.1 59.73 59.80 59.77, 0, one |
-| 239.94 Hz | NVIDIA, X11 | 61.2 with de38a10e1 | 112.7 60.0000 60.0000 60.0000, 0, one |
+| 60.000 Hz | Intel, Wayland | 31.9 30.7, 69 (30 s) | 59.9999 59.9999 59.9998, 0, two |
+| 60.000 Hz | NVIDIA, Wayland | not run before the change | 59.9993 60.0003 60.0002, 0, two |
+| 60.000 Hz | Intel, X11 | 59.985, 1 (30 s) | 59.988 59.996 59.9995, 0, one |
+| 60.000 Hz | NVIDIA, X11 | 47.2 48.8 47.1, 33 | 60.0000 60.0000 60.0000, 0, one |
+| 59.96 Hz | Intel, Wayland | 29.5 29.8 30.7 30.8, 109 | 60.0000 60.0000 60.0000, 0, three |
+| 59.96 Hz | NVIDIA, Wayland | 30.4 30.1 30.8 30.8, 108 | 60.0000 60.0000 60.0000, 1 (at the load's end), three |
+| 240.000 Hz | Intel, Wayland | not run before with VSync on | 59.996 60.0012 60.0012, 0, one |
+| 240.000 Hz | NVIDIA, Wayland | 59.99 to 60.10 (P-344's run A) | 59.994 60.0011 60.0011, 0, one |
+| 239.94 Hz | Intel, X11 | 61 to 62 before 2b791b5ac; 59.6 to 59.8 at 38958cea9 | 59.994 59.975 60.0000 and 59.944 60.0000 59.921, 0, one |
+| 239.94 Hz | NVIDIA, X11 | 61.2 with de38a10e1 | 60.0000 60.0000 60.0000, 0, one |
 
-0 validation errors in every run. What each fix did:
+0 validation errors in every run. At 240 Hz under Wayland every step runs on the display's vsync (601 of 601 a window); the
+60.001 there is the panel's own refresh as fitted (16.666 ms for four), which the steps follow. What each fix did:
 
 - 8d897ef18: NVIDIA's present timing under Wayland gives refreshDuration 0 and refreshInterval 0; [pace] read
   refresh_ms=0.000 on_time=0. It now judges by the display's own rate there (refresh_ms=4.167 at 240 Hz, 16.667 at 60 Hz).
@@ -162,31 +167,35 @@ Hz, 13 is 2560x1440 at 59.96 Hz (scaled by KWin). Before is the branch before d8
 - d89e677c9: with no present wait and no present timing (NVIDIA, its quirk; P-344) the presents' proof never heard a present
   and held every present at 48 Hz to the end: 47 to 48 steps a second at 60 Hz.
 - 97eb97d59: while the proof holds the presents at its probe rate the steps leave the vsync grid for the host's clock, as
-  Direct3D's schedule does.
+  Direct3D's schedule does. (Its runs counted the display clock's drops only; the host clock's went on, which ec079cf90 ends.)
 - cca20d45a: KWin at 60 Hz shows a picture 31 to 33 ms after its present (its present timing there is refused: its times fall
   ahead of the presents, "present timing refused after 9 reports"). Waiting for the last picture shown before queuing the next
-  made 30 pictures a second, the display clock dropped the steps left behind, and the proof (which waited for each present)
-  never answered. The pictures in flight now follow the waits' cadence (two at 60 Hz, three on the scaled 59.96 Hz mode, one at
-  240 Hz), and the proof answers "fixed" at 60 Hz. (The figures marked "before" in cca20d45a's message are from the change's
-  first version, which still waited for each present in the proof; the table above has the branch before it.)
+  made 30 pictures a second and the display clock dropped the steps left behind. The pictures in flight now follow the waits'
+  cadence: two at 60 Hz, three on the scaled 59.96 Hz mode, one at 240 Hz. (The figures marked "before" in its message are
+  from the change's first version; the table above has the branch before it.)
+- ec079cf90: the proof held presents at 1.25 mode periods, 48 a second on a 60 Hz mode, under the game's 60 steps; a step waits
+  for the render thread to take the picture before it, so the steps were held to 48 a second and the host's clock dropped a
+  quarter second every 1.3 s for as long as the proof ran (5 s where it answered, 12 to 15 s where it did not). On Vulkan the
+  proof now runs only on modes of 75 Hz or more. It also ended two faults seen only while it ran at 60 Hz: an answer of
+  "variable" on the fixed 59.96 Hz mode (one Intel run of two) and NVIDIA's first 20 s there at 50 steps a second.
+- fcc0f4356: Intel's present wait under X11 returns anywhere in a 240 Hz refresh (0.75 to 3.5 ms after the earliest, 10th to
+  90th percentile; 38 % of the gaps off the grid); the grid fitted to such stamps wandered and the steps followed it. Stamps
+  off refreshes now give no grid and the host's clock runs the steps. NVIDIA's stamps on the scaled 59.96 Hz mode (PRIME) are
+  of the same kind and now run on the host's clock too (60.0000).
 
-Variable refresh: the panel's EDID gives Adaptive Sync 48 to 240 Hz. With KDE's VRR policy set to Automatic (and back to Never
-after), windowed and full screen, Intel and NVIDIA: 60 steps a second, 600 of 600 pictures on the vsync, 0 drops; KWin's
-present timing gives refreshInterval 0 ("not known") and the presents' proof gives no answer (the game makes 60 pictures a
-second, under the 192 Hz probe; presents under the probe rate are not counted). So variable refresh is not proved either way
+Variable refresh (run at cca20d45a): the panel's EDID gives Adaptive Sync 48 to 240 Hz. With KDE's VRR policy set to Automatic (and back to Never
+after), windowed and full screen, Intel and NVIDIA at 240 Hz: 60 steps a second, 600 of 600 pictures on the vsync, 0 drops;
+KWin's present timing gives refreshInterval 0 ("not known") and the presents' proof gives no answer (the game makes 60 pictures
+a second, under the 192 Hz probe; presents under the probe rate are not counted). So variable refresh is not proved either way
 here: no "[pacing] vrr" line, and nothing went wrong.
 
 Open, found here and not fixed:
 
-- On the scaled 2560x1440 59.96 Hz mode the proof answered "variable" in one of two Intel runs with VRR policy Never (cap
-  58.98 Hz; steps still 60.0000). The waits' times there come from KWin's composition of a scaled picture, not from the panel.
-- On the same mode NVIDIA's first 20 s run 50 steps a second: the proof gets no answer in its 600 presents, and the presents held
-  at 48 Hz hold the steps' catch-up.
-- Intel under X11 at 239.94 Hz: 59.6 to 59.8 steps a second in windows where present wait's stamps hold the grid for some steps
-  and the host's clock runs the rest (59.985 in windows wholly on the grid, as in the run after 2b791b5ac). It is the same at
-  38958cea9 (59.72 to 59.76); not a regression of these changes.
-- A drop of 250 to 310 ms came once where the proof ends after the first load at 60 Hz, in each GPU's run with 97eb97d59's
-  change but before d89e677c9's; none in the one run per GPU after both. Not shown to be gone.
+- Intel under X11 at 239.94 Hz: windows wholly on the host's clock run 60.0000; in some, Intel's stamps line up with the steps'
+  own cadence for 64 gaps, the grid comes back for 90 to 110 steps and the window reads 59.92 to 59.98. A gap's fit cannot tell
+  stamps that echo the presents from stamps on refreshes.
+- NVIDIA on the scaled 59.96 Hz mode: one display-clock drop at the load's end (1 to 4 in other runs): with three pictures in
+  flight at the refresh the load's backlog cannot be run back to back.
 - [pace] reads refresh_ms=0.000 under X11: no present timing there, so no judgement of on-time pictures.
 
 ## Smaller findings, not fixed

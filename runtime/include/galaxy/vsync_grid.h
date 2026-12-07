@@ -155,13 +155,13 @@ struct PresentStampFit {
     static constexpr std::size_t kPoints = 32;          // the stamps the period is fitted over
 
     // Whether the stamps sit on refreshes: of the last kJudged gaps judged, fewer than kOffMost off the grid; once not,
-    // until the last kJudgedBack hold kOffFew or fewer. Stamps that only follow the presents spread over the whole period,
-    // and half their gaps fall within a quarter period of the grid by chance: Intel's present wait under X11
+    // until the last kJudgedBack hold kOffFew or fewer. Stamps that only follow the presents spread over the whole
+    // period, and half their gaps fall within a quarter period of the grid by chance: Intel's present wait under X11
     // (Xwayland, KDE Plasma 6.8.4, Mesa 26.3.1) returned anywhere in the 4.17 ms of a 240 Hz refresh (10th to 90th
     // percentile 0.75 to 3.5 ms after the earliest), 38 % of its gaps off the grid; the grid fitted to them moved by a
     // millisecond and more, the steps followed it and the game ran 59.6 to 59.8 steps a second (P-363). Stamps on
-    // refreshes here: present timing's, none off; present wait's under Wayland at 60 Hz, none to 3 % off. Without
-    // the grid the host's own clock runs the steps (display_clock.cpp).
+    // refreshes here: present timing's, none off; present wait's under Wayland at 60 Hz, none to 3 % off. Without the
+    // grid the host's own clock runs the steps (display_clock.cpp).
     static constexpr unsigned kJudged = 32u;
     static constexpr unsigned kOffMost = 8u;
     static constexpr unsigned kJudgedBack = 64u;
