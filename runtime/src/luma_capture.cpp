@@ -969,6 +969,7 @@ bool camera_present(SDL_CameraID id) {
 void camera_thread(std::shared_ptr<Item> item) {
     std::int32_t status = LUMA_E_ABSENT;
     SDL_Camera* camera = nullptr;
+    bool holds = false;  // in g_camera_handover, from the claim (or the open after its bound) to the let-go
     std::vector<std::uint8_t> picture;
     do {
         if (!camera_part(*item)) {
@@ -981,10 +982,11 @@ void camera_thread(std::shared_ptr<Item> item) {
         if (id == 0) {
             break;
         }
-        // A camera closed just before (the same mod's, opening it again at another size) lets the device go first.
-        if (!g_camera_handover.wait_for_closing(item->stop, std::chrono::steady_clock::now() + kHandoverWait) &&
-            item->stop.load(std::memory_order_acquire)) {
-            break;  // closed while it waited: no event follows a close
+        // A camera closed just before (the same mod's, opening it again at another size) lets the device go first; the claim
+        // is made before the open, so a close during the open makes this thread the one the next open waits for.
+        holds = g_camera_handover.claim(item.get(), item->stop, std::chrono::steady_clock::now() + kHandoverWait);
+        if (!holds && item->stop.load(std::memory_order_acquire)) {
+            break;  // closed before or while it waited: no event follows a close
         }
         SDL_CameraSpec spec = nearest_format(id, item->width, item->height, item->fps);
         spec.format = SDL_PIXELFORMAT_RGBA32;  // bytes R, G, B, A in memory
@@ -992,7 +994,10 @@ void camera_thread(std::shared_ptr<Item> item) {
         if (camera == nullptr) {
             break;
         }
-        g_camera_handover.hold(item.get(), &item->stop);
+        if (!holds) {  // the bound passed with a closed holder still there, and the open worked all the same
+            g_camera_handover.hold(item.get(), &item->stop);
+            holds = true;
+        }
         // The system may ask the player (PipeWire's camera portal): until then no frame comes.
         SDL_CameraPermissionState permission = SDL_CAMERA_PERMISSION_STATE_PENDING;
         while (!item->stop.load(std::memory_order_acquire) &&
@@ -1062,7 +1067,9 @@ void camera_thread(std::shared_ptr<Item> item) {
     }
     if (camera != nullptr) {
         SDL_CloseCamera(camera);
-        g_camera_handover.let_go(item.get());  // after the device is closed: the next open may have it
+    }
+    if (holds) {
+        g_camera_handover.let_go(item.get());  // after the device is closed (or its open failed): the next open may have it
     }
 }
 
