@@ -139,6 +139,8 @@ galaxy_test(galaxy_luma_tests SOURCES ${rt}/luma_tests.cpp ${rt}/luma.cpp)
 galaxy_test(galaxy_luma_net_reach_tests SOURCES ${rt}/luma_net_reach_tests.cpp ${rt}/luma_net_reach.cpp)
 # A swap chain's size where the surface sets none (Wayland): follows the window (galaxy/render/vk/swapchain_extent.h).
 galaxy_test(galaxy_vk_swapchain_extent_tests SOURCES ${rt}/render/vk/swapchain_extent_tests.cpp)
+# Where crash dumps and reports go: the data folder for a player's program, the Linux SDL host's too (galaxy/crash_folder.h).
+galaxy_test(galaxy_crash_folder_tests SOURCES ${rt}/crash_folder_tests.cpp)
 # The camera's hand-over from a closed opener to the next (galaxy/capture_handover.h, M-012 on Linux).
 galaxy_test(galaxy_capture_handover_tests SOURCES ${rt}/capture_handover_tests.cpp)
 # The refresh period the pacing recorder judges a timed swap chain's presents by: the window system's rate where present timing
