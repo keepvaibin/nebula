@@ -47,49 +47,69 @@ struct Stage {
 // What every converted stage must hold (WP-A1, WP-A7): the draw's blocks at shader_msl.h's indices, the rewrite of a
 // projective sample applied, and the arrays of every texture and sampler without a length. A break here is a build that
 // stops, never a program that reads its material's rows from another buffer or links on one GPU only.
-// Each `constant <Block>& <name> [[buffer(<n>)]]` SPIRV-Cross writes for a cbuffer: the block's name to its index.
-struct BlockIndex {
-    const char* name;
-    std::uint32_t index;
-};
-constexpr BlockIndex kBlocks[] = {
-    {"View", galaxy::render::mtl::kBufferView},
-    {"MaterialVertex", galaxy::render::mtl::kBufferVertexRows},
-    {"MaterialPixel", galaxy::render::mtl::kBufferPixelRows},
-    {"Draw", galaxy::render::mtl::kBufferDraw},
+// The stages' SPIR-V carries no names (shader_compile_vk.cpp strip_debug_names), so a block is known by its own
+// decorations: a uniform or storage block of set 0 at binding n (b0 View, b1 MaterialVertex, b2 MaterialPixel, t16 to
+// t18 at 3 to 5) belongs at buffer n, the push constants (b3, Draw) at kBufferDraw. SPIRV-Cross names an unnamed
+// variable _<id>: its parameter is `... _<id> [[buffer(<n>)]]`.
+struct Block {
+    std::uint32_t id = 0u;
+    std::uint32_t index = 0u;  // the Metal buffer it belongs at
 };
 
-std::string check_stage(Stage& stage) {
+std::vector<Block> stage_blocks(const unsigned char* bytes, std::size_t size) {
+    constexpr std::uint32_t kOpVariable = 59u, kOpDecorate = 71u;
+    constexpr std::uint32_t kDecorationBinding = 33u, kDecorationDescriptorSet = 34u;
+    constexpr std::uint32_t kUniform = 2u, kPushConstant = 9u, kStorageBuffer = 12u;
+    const std::size_t count = size / 4u;
+    const auto at = [&](std::size_t i) {
+        std::uint32_t value = 0u;
+        std::memcpy(&value, bytes + i * 4u, 4u);
+        return value;
+    };
+    std::map<std::uint32_t, std::uint32_t> bindings, sets, classes;
+    for (std::size_t i = 5u; i < count;) {
+        const std::uint32_t head = at(i);
+        const std::uint32_t words = head >> 16u, op = head & 0xFFFFu;
+        if (words == 0u || i + words > count) {
+            break;
+        }
+        if (op == kOpDecorate && words >= 4u && at(i + 2u) == kDecorationBinding) {
+            bindings[at(i + 1u)] = at(i + 3u);
+        } else if (op == kOpDecorate && words >= 4u && at(i + 2u) == kDecorationDescriptorSet) {
+            sets[at(i + 1u)] = at(i + 3u);
+        } else if (op == kOpVariable && words >= 4u) {
+            classes[at(i + 2u)] = at(i + 3u);
+        }
+        i += words;
+    }
+    std::vector<Block> blocks;
+    for (const auto& [id, storage] : classes) {
+        if (storage == kPushConstant) {
+            blocks.push_back(Block{id, galaxy::render::mtl::kBufferDraw});
+        } else if ((storage == kUniform || storage == kStorageBuffer) && bindings.contains(id) &&
+                   (!sets.contains(id) || sets[id] == 0u) && bindings[id] <= galaxy::render::mtl::kBufferTextureLists) {
+            blocks.push_back(Block{id, bindings[id]});  // set 0's binding n is buffer n (shader_msl.cpp)
+        }
+    }
+    return blocks;
+}
+
+std::string check_stage(Stage& stage, const unsigned char* spirv) {
     const std::string& text = stage.msl;
-    constexpr std::string_view kBuffer = "[[buffer(";
-    for (std::size_t at = text.find(kBuffer); at != std::string::npos; at = text.find(kBuffer, at + 1u)) {
-        const std::size_t line = text.rfind('\n', at);
-        const std::string_view head(text.data() + (line == std::string::npos ? 0u : line + 1u),
-                                    at - (line == std::string::npos ? 0u : line + 1u));
-        const std::size_t amp = head.rfind('&');
-        if (amp == std::string_view::npos || head.find("constant ") == std::string_view::npos) {
+    for (const Block& block : stage_blocks(spirv, stage.size)) {
+        // A block the stage never reads is not declared: nothing to check.
+        const std::string declared = " _" + std::to_string(block.id) + " [[buffer(";
+        const std::size_t at = text.find(declared);
+        if (at == std::string::npos) {
             continue;
         }
-        // `constant <type>& <name> ` before the attribute: the type is the word before the ampersand.
-        std::size_t begin = amp;
-        while (begin > 0u && (std::isalnum(static_cast<unsigned char>(head[begin - 1u])) || head[begin - 1u] == '_')) {
-            --begin;
+        const std::uint32_t index = static_cast<std::uint32_t>(std::strtoul(text.c_str() + at + declared.size(), nullptr, 10));
+        if (index != block.index) {
+            return "the block _" + std::to_string(block.id) + " is at buffer " + std::to_string(index) + ", not " +
+                   std::to_string(block.index);
         }
-        std::string_view type = head.substr(begin, amp - begin);
-        if (type.substr(0u, 5u) == "type_") {
-            type.remove_prefix(5u);
-        }
-        const std::uint32_t index = static_cast<std::uint32_t>(std::strtoul(text.c_str() + at + kBuffer.size(), nullptr, 10));
-        for (const BlockIndex& block : kBlocks) {
-            if (type == block.name) {
-                if (index != block.index) {
-                    return std::string(block.name) + " is at buffer " + std::to_string(index) + ", not " +
-                           std::to_string(block.index);
-                }
-                if (block.index == galaxy::render::mtl::kBufferPixelRows) {
-                    ++stage.material_pixel;
-                }
-            }
+        if (stage.pixel && block.index == galaxy::render::mtl::kBufferPixelRows) {
+            ++stage.material_pixel;
         }
     }
     // shader_msl.cpp without_fused_projection: no `in.m_N.xy / float2(in.m_N.z|w)` is left for Apple's compiler to fuse.
@@ -198,7 +218,7 @@ int main(int argc, char** argv) {
     }
     std::size_t refused = 0u, material_pixel = 0u, pixel_stages = 0u;
     for (Stage& stage : stages) {
-        const std::string why = check_stage(stage);
+        const std::string why = check_stage(stage, in.data() + stage.offset);
         material_pixel += stage.material_pixel;
         pixel_stages += stage.pixel ? 1u : 0u;
         if (!why.empty() && refused++ < 20u) {
@@ -206,10 +226,30 @@ int main(int argc, char** argv) {
                          stage.bound ? "bound tables" : "arrays", why.c_str());
         }
     }
-    // The check has to have seen what it checks: the generated pixel programs read their rows from MaterialPixel.
+    // The check has to have seen what it checks: the generated pixel programs read their rows from MaterialPixel (b2).
     if (refused != 0u || (pixel_stages != 0u && material_pixel == 0u)) {
         std::fprintf(stderr, "programs msl check: %zu stages refused; %zu MaterialPixel blocks seen in %zu pixel stages\n",
                      refused, material_pixel, pixel_stages);
+        // What the check looked for, against what SPIRV-Cross wrote: the first pixel stage with a b2 block.
+        for (const Stage& stage : stages) {
+            if (!stage.pixel) {
+                continue;
+            }
+            const std::vector<Block> blocks = stage_blocks(in.data() + stage.offset, stage.size);
+            const auto b2 = std::find_if(blocks.begin(), blocks.end(),
+                                         [](const Block& block) { return block.index == galaxy::render::mtl::kBufferPixelRows; });
+            if (b2 == blocks.end()) {
+                continue;
+            }
+            std::fprintf(stderr, "the stage at %u has b2 as _%u; its buffers:\n", stage.offset, b2->id);
+            for (std::size_t at = stage.msl.find("[[buffer("); at != std::string::npos; at = stage.msl.find("[[buffer(", at + 1u)) {
+                const std::size_t line = stage.msl.rfind('\n', at);
+                const std::size_t from = line == std::string::npos ? 0u : line + 1u;
+                const std::size_t start = at > from + 80u ? at - 80u : from;
+                std::fprintf(stderr, "  ...%s\n", stage.msl.substr(start, at + 14u - start).c_str());
+            }
+            break;
+        }
         return 1;
     }
     std::printf("programs msl check: %zu stages, %zu MaterialPixel blocks at buffer %u, no fused projection, arrays unbounded\n",
