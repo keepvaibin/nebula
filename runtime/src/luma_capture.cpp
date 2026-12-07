@@ -62,6 +62,7 @@
 // Linux: SDL3's recording and camera (the Linux host is the SDL host).
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_camera.h>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_surface.h>
@@ -69,6 +70,7 @@
 #include <cmath>
 
 #include "galaxy/capture_handover.h"
+#include "galaxy/capture_removals.h"
 #endif
 
 namespace galaxy::luma_capture {
@@ -885,8 +887,19 @@ void microphone_thread(std::shared_ptr<Item> item) {
 // 0: not asked, 1: asked, 2: started, 3: refused.
 std::atomic<int> g_camera_part{0};
 
+// The cameras the system took away (galaxy/capture_removals.h): SDL keeps an unplugged camera that is open in its list,
+// making blank frames, until it is closed; its removal comes as an event on the thread that pumps SDL's events.
+galaxy::capture::RemovedDevices& g_removed_cameras = *new galaxy::capture::RemovedDevices;
+
+bool SDLCALL watch_camera_removals(void*, SDL_Event* event) {
+    if (event->type == SDL_EVENT_CAMERA_DEVICE_REMOVED) g_removed_cameras.mark(event->cdevice.which);
+    return true;  // the watch only looks
+}
+
 void start_camera_part(void*) {
-    g_camera_part.store(SDL_InitSubSystem(SDL_INIT_CAMERA) ? 2 : 3, std::memory_order_release);
+    const bool started = SDL_InitSubSystem(SDL_INIT_CAMERA);
+    if (started) SDL_AddEventWatch(watch_camera_removals, nullptr);
+    g_camera_part.store(started ? 2 : 3, std::memory_order_release);
 }
 
 // False when the camera part cannot start, or the item closed while it was waited for.
@@ -992,7 +1005,12 @@ void camera_thread(std::shared_ptr<Item> item) {
         status = LUMA_OK;
         auto looked = std::chrono::steady_clock::now();
         while (!item->stop.load(std::memory_order_acquire)) {
-            // An unplugged camera gives blank frames until closed: its leaving the list is the end.
+            // An unplugged camera gives blank frames until closed (SDL's zombie, still in its list while open): its removal
+            // event is the end, looked for before each frame; its leaving the list too, once a second.
+            if (g_removed_cameras.removed(id)) {
+                status = LUMA_E_IO;
+                break;
+            }
             const auto now = std::chrono::steady_clock::now();
             if (now - looked >= std::chrono::seconds(1)) {
                 looked = now;
