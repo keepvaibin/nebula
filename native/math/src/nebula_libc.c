@@ -126,7 +126,9 @@ char* strcat(char* pDst, const char* pSrc) {
     return pDst;
 }
 
-char* strchr(const char* p, int c) {
+// glibc 2.43 and later define strchr, strrchr and strstr as macros (C23's const-preserving _Generic, string.h) under
+// _GNU_SOURCE: the names in parentheses are the functions, not the macros, on every C library.
+char* (strchr)(const char* p, int c) {
     for (;; ++p) {
         if (*p == (char)c) {
             return (char*)p;
@@ -137,7 +139,7 @@ char* strchr(const char* p, int c) {
     }
 }
 
-char* strrchr(const char* p, int c) {
+char* (strrchr)(const char* p, int c) {
     const char* found = NULL;
     for (;; ++p) {
         if (*p == (char)c) {
@@ -149,7 +151,7 @@ char* strrchr(const char* p, int c) {
     }
 }
 
-char* strstr(const char* p, const char* pNeedle) {
+char* (strstr)(const char* p, const char* pNeedle) {
     const size_t n = strlen(pNeedle);
     if (n == 0) {
         return (char*)p;
