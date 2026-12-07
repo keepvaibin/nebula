@@ -601,7 +601,7 @@ def read_test(folder, types=None):
     if ends != "end" and not any(c["kind"] == "log" and c["pattern"].startswith("crash: ") for c in expect):
         raise HarnessError("a test that ends in a crash expects its crash line: a log expectation starting \"crash: \"")
     return {"folder": folder, "raw": t, "name": t["name"], "proves": proves, "bare": bare, "mods": mods,
-            "language": language, "seed": seed, "renderers": renderers, "limit": limit, "window": window, "window_named": "window" in t,
+            "language": language, "seed": seed, "renderers": renderers, "renderers_named": "renderers" in t, "limit": limit, "window": window, "window_named": "window" in t,
             "continue_from": continue_from, "saves": saves, "faults": faults, "setup": setup, "steps": steps,
             "expect": expect,
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
@@ -3421,6 +3421,12 @@ def run_tests(args):
                 # scaled alike; steps and their timeouts count frames and stay as written.
                 test["limit"] = test["limit"] * args.limit_scale
                 renderers = [args.renderer] if args.renderer else test["renderers"]
+                if args.renderer and test["renderers_named"] and args.renderer not in test["renderers"]:
+                    # A test that names its renderers runs only on those (as mod_tests.py keeps a mod test), such as
+                    # a check of one renderer's own log. No row: not run here is not a result.
+                    print("luma_test: %s left out on %s: it names %s" % (test["name"], args.renderer,
+                                                                         ", ".join(test["renderers"])), flush=True)
+                    continue
             except Exception as error:  # noqa: BLE001 - a test the runner cannot read is the tool's, whatever raised
                 all_pass = False
                 said = str(error) if isinstance(error, HarnessError) else "the runner raised %s: %s" % (type(error).__name__, error)

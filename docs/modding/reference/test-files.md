@@ -59,7 +59,7 @@ Any key that is not on this page, anywhere in the file, stops the test with an e
 | `disc` | No | The disc the test needs: `RMGE01` (USA), `RMGP01` (Europe) or `RMGJ01` (Japan). The test runs on the run's game when it is of that disc, else on the game `--pak-for DISC=PATH` or the `LUMA_TEST_PAKS` environment variable (`DISC=PATH` pairs joined by `;`) names for it. With neither, its result is `not-run`, naming the disc, and the run does not pass. |
 | `window` | No | The window's size in pixels as `[width, height]`, whole numbers from 64 to 16384. The default is `[1280, 720]`. A picture has this size. |
 | `seed` | No | A number that seeds the game's random numbers. The default is `0`, so a test gives the same random numbers each run. |
-| `renderers` | No | Any of `d3d12`, `vulkan` and `d3d11`. The test runs once for each. The default is `["d3d12"]`. |
+| `renderers` | No | Any of `d3d12`, `vulkan` and `d3d11`. The test runs once for each. The default is `["d3d12"]`. A run that asks for one renderer (`--renderer`) leaves out a test whose list does not name it. |
 | `limit_seconds` | No | The longest the run may take, in seconds. The default is 180. |
 | `save` | No | The save file. See [Save](#save). |
 | `stage` | No | Where the test starts. See [Stage](#stage). Without it, the test starts on the title screen. |
