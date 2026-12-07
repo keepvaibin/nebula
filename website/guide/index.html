@@ -49,7 +49,8 @@
       </div>
       <nav class="page-toc" aria-label="On this page">
         <a href="#before">REQUIREMENTS</a><a href="#install">INSTALL</a
-        ><a href="#first-launch">FIRST LAUNCH</a><a href="#updates">UPDATES</a>
+        ><a href="#iphone-ipad">IPHONE &amp; IPAD</a><a href="#first-launch">FIRST LAUNCH</a
+        ><a href="#updates">UPDATES</a>
       </nav>
       <section class="content" id="before">
         <div class="section-label">REQUIREMENTS</div>
@@ -158,6 +159,91 @@
           <p>
             Download Nebula only from its GitHub releases. If Windows shows “Windows protected your
             PC”, choose More info, then Run anyway.
+          </p>
+          <p>Other systems:</p>
+          <ul class="player-list">
+            <li>
+              macOS, Linux and Android each download from the
+              <a class="text-link" href="https://github.com/keepvaibin/nebula/releases"
+                >GitHub releases page.</a
+              >
+            </li>
+            <li>On macOS, open Nebula.app. The first start asks for the disc image once.</li>
+          </ul>
+        </div>
+      </section>
+      <section class="content" id="iphone-ipad">
+        <div class="section-label">IPHONE &amp; IPAD</div>
+        <div class="section-body">
+          <h2>iPhone and iPad</h2>
+          <p>
+            There is no App Store version. You build Nebula on a Mac and install it yourself. It
+            needs iOS or iPadOS 16 or later.
+          </p>
+          <h3>What you need</h3>
+          <p>
+            A Mac with Apple silicon and Xcode, the build tools the macOS build uses, and a free
+            Apple ID. Build the macOS app first: its shader tools run during the iOS build.
+          </p>
+          <h3>Build</h3>
+          <p>Build libc++ for iOS once, then build and pack the app with build_ios.sh:</p>
+          <p>
+            <code
+              >platform/apple/build_libcxx.sh &lt;llvm-source&gt; ~/nebula-tools/toolchain/llvm
+              ~/nebula-tools/toolchain/libcxx ios arm64</code
+            >
+          </p>
+          <p>
+            <code
+              >platform/ios/build_ios.sh -t ~/nebula-tools -w ~/nebula-work/ios-device -H
+              ~/nebula-work/build/macos-arm64/host/host-tools -p iphoneos</code
+            >
+          </p>
+          <p>The app is Nebula.app in the work folder.</p>
+          <h3>Make the .ipa</h3>
+          <p>A sideloading tool takes an .ipa: a zip with the app in a folder named Payload.</p>
+          <p>
+            <code
+              >cd ~/nebula-work/ios-device &amp;&amp; rm -rf ipa &amp;&amp; mkdir -p ipa/Payload
+              &amp;&amp; cp -R Nebula.app ipa/Payload/ &amp;&amp; (cd ipa &amp;&amp; zip -qry
+              ../Nebula.ipa Payload)</code
+            >
+          </p>
+          <h3>Install</h3>
+          <p>
+            Each tool signs Nebula with your own Apple ID. With a free Apple ID the app stays signed
+            for 7 days, then does not open until it is signed again, and you can have 3 sideloaded
+            apps at a time. Your game data and saves stay on the device.
+          </p>
+          <ul class="player-list">
+            <li>
+              AltStore or SideStore: install the tool, copy Nebula.ipa to the device, then in My
+              Apps tap + and choose it. They sign it again before the 7 days run out when their
+              helper can be reached.
+            </li>
+            <li>
+              Sideloadly: connect the device, drop Nebula.ipa on its window, enter your Apple ID and
+              click Start. Repeat within 7 days.
+            </li>
+            <li>
+              Xcode with a free Apple ID: add the Apple ID in Settings &gt; Accounts, turn on
+              Developer Mode on the device, build with your Personal Team's identity and a profile
+              for dev.nebula.galaxy (build_ios.sh -c and -e), install with xcrun devicectl device
+              install app, then trust your certificate in Settings &gt; General &gt; VPN &amp;
+              Device Management.
+            </li>
+          </ul>
+          <h3>First start</h3>
+          <p>
+            Nebula asks for your disc image once and prepares the game. This takes about a minute
+            and needs about 4.4 GB free. Tap Choose disc image and pick it in Files, or put it in
+            Files › On My iPhone › Nebula and open Nebula.
+          </p>
+          <h3>Mods</h3>
+          <p>
+            Mods packed as .luma files that change game content work. Mod code cannot run on iOS, so
+            a mod with code is off, with the reason on the Mods page. Loose mod files need
+            converting to a .luma file on a computer first.
           </p>
         </div>
       </section>
