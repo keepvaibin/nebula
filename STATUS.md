@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-07 00:47. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-07 08:44. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -546,7 +546,7 @@ No tool was mended.
 - 2026-12-05 N-1017: the full-screen switch is also proved by one visible run, with the owner's leave of 12-05: tests/visible/borderless-switch, played by hand under the gate lock, never by the gate (because windowed -> borderless (3840x2160, the monitor) -> windowed from the settings' DISPLAY MODE row, each applied and kept, passed on Direct3D 12 (D:/NebulaWork/build/n1017-visible); the gate's runs stay hidden)
 - 2026-12-05 N-1083: the game scene's layout folders are read ahead whole (23 MB of the US disc's, 1.6 MB of its language's) when a scene change is asked, not a list of the layouts a scene opens: no table of the game names them (each class opens its own), and a list kept by hand goes stale (because the read-ahead thread reads them during the scenario select, before the scene's first load; pages already in the file cache cost no drive read at the next ask, and the system may drop them; the tablet's cold load gained with it (initAfterScenarioChosen 346 -> 234 ms))
 
-## Checks changed during the run (335)
+## Checks changed during the run (345)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -883,6 +883,16 @@ No tool was mended.
 - 2026-12-06 P-387 tests/pictures/approved.tsv: the two Direct3D 11 rows of engine/msaa-scene (arrive, later) taken out: msaa-scene's Direct3D 11 pictures are judged by the runner's near check (tools/lumacore/luma_test.py read_near, near_checks; tests/engine/msaa-scene near) against stored pictures named by hash, at most 2 levels on at most 64 pixels, where the gate held them bit for bit (allowed by the owner's choice 12-06 (P-387: close as the driver's behaviour, Direct3D 11 MSAA checked to a level, no fp32 scene target); row P-387 in docs/plan/ledger.tsv)
 - 2026-12-06 R4.9 tools/test_driver/tests/harness_paths_test.py: GROUPS is the switch's one group, F7's "chunks" (Game/Render/RenderPath.hpp); the case `paths new site-strips` (mode 2 with that group's bit) is `paths new chunks`, and `paths new site-strips` joins the refused lines; the header says so (allowed by docs/plan/FRAME-MODEL.md 2.7.3 (the switch's groups are RenderPath.hpp's) and Agent 2's final gate (harness/self runs this test))
 - 2026-12-06 P-030 runtime/src/render/d3d11_constant_ring_tests.cpp: the plain path's pool bound after 60 frames of 150 pieces is the 600-piece frame's buffers plus Context::kFenceQueries (8) frames of 150 (1800), where it was those buffers plus 4 frames (1200); kFenceQueries is the event-query count d3d11_context.cpp makes, now named in d3d11_context.h; a failure prints the count and the bound (allowed by docs/plan/strictness-log.tsv rule (a): a tight proven bound with its repro (the board, Rule 4))
+- 2026-12-07 M0.1 tests/mods/draw/2404-draw-text/2404-f90: the reference picture f90 is main's D3D12 picture (defe913ec1) (allowed by the owner's rule: a strictness line with each picture approval (12-01))
+- 2026-12-07 M0.1 tests/mods/materials/3302-material-stripes/3302-front: the reference picture front is main's D3D12 picture (defe913ec1) (allowed by the owner's rule: a strictness line with each picture approval (12-01))
+- 2026-12-07 M0.1 tests/mods/movie/3101-movie-play/3101-f400: the reference picture f400 is main's D3D12 picture (defe913ec1) (allowed by the owner's rule: a strictness line with each picture approval (12-01))
+- 2026-12-07 P-191 tests/pictures/approved.tsv: 1507 tour rows (102 stops x US, RMGP01, RMGJ01 x d3d12, d3d11, vulkan) set to the pictures of f7ab550f7b's long run (gate-runs/20261207-013410-f7ab550f7b-long, every stop passed); RMGP01 rows name the US row on 202 of 204 per renderer, RMGJ01 on 94 (its other 110 are its own Japanese text); the 27 tour lines of PICTURES-CHANGE.txt that this spends are removed (allowed by Track A final gate: the long run's tour lanes failed on the emptied picture store (board 12-07 02:26))
+- 2026-12-07 N-2043 tools/gate/tests/long_anchor_test.py: test_the_long_run_plays_it_before_every_other_part stubs fuzz_part, the long run's part since 0363c96892 (12-02), as it stubs the other parts (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
+- 2026-12-07 N-2043 tools/gate/tests/nebula_text_test.py: unittest.main(argv=[sys.argv[0]]): the self-test runner gives every test --work, which unittest refused (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
+- 2026-12-07 N-2043 tools/gate/tests/plan_test.py: test_the_rows_line_of_twenty_one_real_cards no longer expects P-260 among G3.7's rows (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
+- 2026-12-07 N-2043 tools/gate/tests/scope_test.py: the two mods-off tests take the mods = full rule: each level's mod checks are named exactly (quick, main, long, final, a landing) and --mods off takes every one out (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
+- 2026-12-07 N-2043 tools/gate/tests/long_pieces_test.py: the tablet track's test stubs mod_tests and counts the mods/tablet piece apart from the stops' pieces (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
+- 2026-12-07 N-2043 tools/gate/gate.py: GAME_CHECKS names two-mods (the two-mod tests start the game through mod_tests; 46a2ca5664 added the check without a class) (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
 
 ## Tool faults
 
