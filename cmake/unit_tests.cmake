@@ -139,6 +139,9 @@ galaxy_test(galaxy_luma_tests SOURCES ${rt}/luma_tests.cpp ${rt}/luma.cpp)
 galaxy_test(galaxy_luma_net_reach_tests SOURCES ${rt}/luma_net_reach_tests.cpp ${rt}/luma_net_reach.cpp)
 # A swap chain's size where the surface sets none (Wayland): follows the window (galaxy/render/vk/swapchain_extent.h).
 galaxy_test(galaxy_vk_swapchain_extent_tests SOURCES ${rt}/render/vk/swapchain_extent_tests.cpp)
+# The refresh period the pacing recorder judges a timed swap chain's presents by: the window system's rate where present timing
+# gives none (galaxy/render/vk/present_refresh.h, P-363 on NVIDIA's Linux driver).
+galaxy_test(galaxy_vk_present_refresh_tests SOURCES ${rt}/render/vk/present_refresh_tests.cpp)
 # The desktop SDL host's displays and the window's choice and placement (galaxy/render/desktop_display.h).
 galaxy_test(galaxy_desktop_display_tests SOURCES ${render_src}/desktop_display_tests.cpp)
 # Mod support in a build, and the settings pages it takes away (galaxy/mod_support.h).
