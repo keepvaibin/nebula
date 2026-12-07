@@ -74,7 +74,7 @@ typedef enum NebulaModEvent {
     /* The camera changed. value: 0 for an area camera (also when the last event camera ends), 1 for an event camera.
        name: its id in the stage's camera table. */
     NEBULA_MOD_EVENT_CAMERA_CHANGE,
-    /* A sound effect started. value: its number. name: its name. Costs one call per sound. */
+    /* A sound effect started. value: its number in the disc's form (0xSSGGWWWW), -1 for one past it (a mod's own). name: its name. Costs one call per sound. */
     NEBULA_MOD_EVENT_SOUND_START,
     /* An object started an effect. actor: the object. name: the effect's name in the object's effect table. */
     NEBULA_MOD_EVENT_EFFECT_START,
