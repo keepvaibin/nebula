@@ -1303,9 +1303,22 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
         // update's time, so two handed over and not yet shown is its ordinary state (it shows a picture its preferred
         // frame latency after the update). Counted there too, the rule held back a picture in every few (measured at
         // 60 Hz: 65 in 2 s), each one a refresh shown twice.
-        if (!from_link && layer_.vsync && !capture_backbuffer && drawables_out_->load(std::memory_order_acquire) >= 2) {
+        // VSync off: one picture handed over at a time. Three in the layer's line waited there up to 5.8 ms each, at
+        // random, so what each showed was that much older than its moment (measured on a Mac Studio, M1 Max, 60 Hz,
+        // unlimited rate: animation within 1 ms of its moment 61% of the pictures, 1418 jumps and 666 doubled in 10 s;
+        // with one: 91%, 168 and 0, and 19.6 ms from step to screen where it was 25.2). A picture drawn while the one
+        // before is still in line is not shown, and the render thread waits for that one (up to 2 ms) before drawing the
+        // next, which is then the newest: none drawn only to be dropped.
+        const int line = layer_.vsync ? 2 : 1;
+        if (!from_link && !capture_backbuffer && drawables_out_->load(std::memory_order_acquire) >= line) {
             ++pictures_held_;
             surface_lock_ = {};
+            if (!layer_.vsync) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds{2};
+                while (drawables_out_->load(std::memory_order_acquire) >= line && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::microseconds{100});
+                }
+            }
             return false;
         }
         drawable_ = own(drawable);
