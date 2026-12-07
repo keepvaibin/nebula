@@ -2936,6 +2936,9 @@ namespace {
 }
 }  // namespace
 
+// The constants stand-in (renderer_vk.cpp, core/constants_standin.h) is kMaterialConstantRange bytes: the view's binding too.
+static_assert(sizeof(core::ViewRows) <= vk::kMaterialConstantRange, "the constants stand-in covers the view's binding");
+
 VkDescriptorSet RendererVk::constants_set(const VkBuffer* buffers, gpu::Address rows, gpu::Address instances,
                                           gpu::Address lists) {
     std::unique_lock<std::mutex> lock(constants_mutex_, std::defer_lock);

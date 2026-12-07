@@ -1246,6 +1246,7 @@ private:
     gpu::Encoder encoder_;
     std::uint32_t sampler_generation_ = 1u;
     std::shared_ptr<vk::Buffer> zero_vertices_;
+    std::shared_ptr<vk::Buffer> constants_standin_;  // set 0's buffer no draw named (core/constants_standin.h)
     struct ConstantsKey {
         std::array<VkBuffer, 3> buffers{};
         gpu::Address rows = 0u, instances = 0u, lists = 0u;
