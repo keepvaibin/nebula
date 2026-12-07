@@ -302,6 +302,13 @@ bool RendererVk::initialize(int window_width, int window_height, const FrameMap&
         }
         gpu::Encoder::Layout encoding{};
         encoding.layout = draw_layout_.layout;
+        // Set 0's stand-in for a constant buffer no draw named (core/constants_standin.h): zeros, a binding's range.
+        constants_standin_ = vk::Context::get().create_buffer(vk::kMaterialConstantRange,
+                                                              VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, "constants stand-in");
+        if (constants_standin_ && constants_standin_->mapped != nullptr) {
+            std::memset(constants_standin_->mapped, 0, static_cast<std::size_t>(constants_standin_->size));
+        }
+        encoding.standin = constants_standin_ ? constants_standin_->buffer : VK_NULL_HANDLE;
         encoding.constants_set = [](void* renderer, const VkBuffer* buffers, gpu::Address rows, gpu::Address instances,
                                     gpu::Address lists) {
             return static_cast<RendererVk*>(renderer)->constants_set(buffers, rows, instances, lists);
@@ -1835,6 +1842,7 @@ void RendererVk::shutdown() {
 #endif
         turn_source_ = VK_NULL_HANDLE;
         zero_vertices_.reset();
+        constants_standin_.reset();
         frame_pass_targets_.clear();
         for (std::vector<RecordCommands>& records : record_commands_) {
             for (RecordCommands& record : records) {
