@@ -125,6 +125,16 @@ private:
     return on_vsync ? vsync_slot : host_due;
 }
 
+// Whether the game's steps leave the vsync grid to the host's own clock (VsyncGrid::next_slot's `variable`): on a
+// variable refresh display, and while the presents' proof holds the presents at its probe rate (`probe_hz` above 1:
+// render/variable_refresh.h, galaxy::render::g_refresh_probe_hz), as Direct3D's schedule follows the pacer's clock then
+// (RenderCore::ScheduleView::variable_refresh). Locked to a 60 Hz grid while the proof held presents at 48 a second,
+// the steps fell behind the pictures and a quarter second of them was dropped in the seconds after each load (P-363,
+// KDE Plasma's Wayland on a CachyOS laptop's panel at 60 Hz, Intel's and NVIDIA's drivers).
+[[nodiscard]] constexpr bool steps_off_grid(bool variable, double probe_hz) noexcept {
+    return variable || probe_hz > 1.0;
+}
+
 // A display's refreshes from when its presents completed (Linux, I-005: platform/sdl/display_clock.cpp): the stamps of
 // presents the render thread saw complete (present wait) or present timing's own times, fitted to the display mode's
 // period. Presents complete on refreshes but not on every one, and a stamp taken by a thread that woke comes after its

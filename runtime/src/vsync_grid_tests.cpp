@@ -460,6 +460,24 @@ void test_grid_that_comes_and_goes() {
     check(steps_with_flickering_grid(1, 1, false) > 610, "the old loop ran steps again where the grid came back (the test sees it)");
 }
 
+// While the presents' proof holds presents at its probe rate, the steps leave the grid for the host's clock (P-363).
+void test_steps_off_grid_while_probing() {
+    using galaxy::VsyncGrid;
+    VsyncGrid grid;
+    const std::int64_t last = 10 * kHz60;
+    grid.note(last, kHz60);
+    std::int64_t slot = 0;
+    std::int64_t frame_period = 0;
+    check(galaxy::steps_off_grid(false, 48.0), "a probe at 48 Hz takes the steps off the grid");
+    check(galaxy::steps_off_grid(true, 0.0), "a variable refresh display takes them off the grid");
+    check(!galaxy::steps_off_grid(false, 0.0), "no probe, a fixed display: the steps keep the grid");
+    check(!galaxy::steps_off_grid(false, 0.5), "no probe below 1 Hz");
+    check(!grid.next_slot(kGamePeriod, 0, last + 1000, false, galaxy::steps_off_grid(false, 48.0), slot, frame_period),
+          "while probing, no slot: the host's clock runs the step");
+    check(grid.next_slot(kGamePeriod, 0, last + 1000, false, galaxy::steps_off_grid(false, 0.0), slot, frame_period),
+          "once the proof is done, the grid's slots again");
+}
+
 int main() {
     test_steady();
     test_skipped_callbacks();
@@ -470,6 +488,7 @@ int main() {
     test_present_stamps();
     test_android_any_rate();
     test_grid_that_comes_and_goes();
+    test_steps_off_grid_while_probing();
     if (failures == 0) {
         std::printf("vsync grid tests: all pass\n");
     }
