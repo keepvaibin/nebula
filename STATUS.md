@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-07 08:44. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-07 09:02. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -546,7 +546,7 @@ No tool was mended.
 - 2026-12-05 N-1017: the full-screen switch is also proved by one visible run, with the owner's leave of 12-05: tests/visible/borderless-switch, played by hand under the gate lock, never by the gate (because windowed -> borderless (3840x2160, the monitor) -> windowed from the settings' DISPLAY MODE row, each applied and kept, passed on Direct3D 12 (D:/NebulaWork/build/n1017-visible); the gate's runs stay hidden)
 - 2026-12-05 N-1083: the game scene's layout folders are read ahead whole (23 MB of the US disc's, 1.6 MB of its language's) when a scene change is asked, not a list of the layouts a scene opens: no table of the game names them (each class opens its own), and a list kept by hand goes stale (because the read-ahead thread reads them during the scenario select, before the scene's first load; pages already in the file cache cost no drive read at the next ask, and the system may drop them; the tablet's cold load gained with it (initAfterScenarioChosen 346 -> 234 ms))
 
-## Checks changed during the run (345)
+## Checks changed during the run (346)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -893,6 +893,7 @@ No tool was mended.
 - 2026-12-07 N-2043 tools/gate/tests/scope_test.py: the two mods-off tests take the mods = full rule: each level's mod checks are named exactly (quick, main, long, final, a landing) and --mods off takes every one out (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
 - 2026-12-07 N-2043 tools/gate/tests/long_pieces_test.py: the tablet track's test stubs mod_tests and counts the mods/tablet piece apart from the stops' pieces (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
 - 2026-12-07 N-2043 tools/gate/gate.py: GAME_CHECKS names two-mods (the two-mod tests start the game through mod_tests; 46a2ca5664 added the check without a class) (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
+- 2026-12-07 N-2043 tools/gate/tests/plan_rerun_test.py: test_the_real_table_names_real_steps_and_the_known_checks expects fuzz among plan.ALSO_CHECKS, the gate's also part since 0363c96892 (12-02) (allowed by the owner's 12-07 authorization (agent-board.md): the stale self-tests of tools/gate/tests to fuzz_part; the quick gate of 65d21dec5a found this seventh)
 
 ## Tool faults
 
