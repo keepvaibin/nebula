@@ -46,6 +46,7 @@ log lines are quoted. What this machine cannot show is listed at the end, and th
 | 35c36a332 | While a fatal error's message box was up (NEB-S06 and the like) SIGTERM, SIGINT and SIGHUP were never heard (SDL makes them a quit event the box does not read): only SIGKILL ended the game | galaxy_crash_log_tests |
 | 564cb974d | P-363: every [pace] line under X11 read refresh_ms=0.000 (no present timing, so no period reported); now the display's stated period, pictures left unjudged | galaxy_pacing_tests |
 | 021e9d4eb | P-363: Intel's present wait stamps under X11 at 239.94 Hz still gave the grid now and then (runs of tight stamps that echoed the presents), 59.92 to 59.98 in those windows; a load's loose stamps cost Intel's at 60 Hz its grid for a whole run | galaxy_vsync_grid_tests (nine planted faults) |
+| a9cf96bcd | P-363: while KWin showed fewer pictures than the steps made (NVIDIA by PRIME on the scaled 59.96 Hz mode; NVIDIA under Wayland at 60 Hz), every queued picture waited its own turn to be presented and the steps, which wait for the render thread to take their lists, followed: 44 to 45 steps a second and 22 to 26 drops a run. Linux now presents only the newest picture made, its lists all walked | galaxy_render_queue_tests (seven planted faults) |
 
 ## Per row
 
@@ -152,13 +153,13 @@ and on the 59.96 Hz mode, run again 12-07 morning.
 | Mode | GPU, session | Before: steps a second, drops | After: steps a second, drops, pictures in flight |
 |---|---|---|---|
 | 60.000 Hz | Intel, Wayland | 31.9 30.7, 69 (30 s) | 59.9999 59.9999 59.9998, 0, two |
-| 60.000 Hz | NVIDIA, Wayland | not run before the change | 59.9993 60.0003 60.0002, 0, two |
+| 60.000 Hz | NVIDIA, Wayland | not run before the change; 12-07 midday, a9cf96bcd's rule off, two runs: 58.30 to 58.50, 4 and 2 | 59.9993 60.0003 60.0002, 0, two; a9cf96bcd, three runs: 59.7986 to 60.0007, 0 |
 | 60.000 Hz | Intel, X11 | 59.985, 1 (30 s) | 021e9d4eb, three runs: 59.985 to 59.994 then 59.997 to 60.0003 (the display's 59.99 on the grid), 0, one |
 | 60.000 Hz | NVIDIA, X11 | 47.2 48.8 47.1, 33 | 60.0000 60.0000 60.0000, 0, one |
 | 59.96 Hz | Intel, Wayland | 29.5 29.8 30.7 30.8, 109 | 60.0000 60.0000 60.0000, 0, three |
-| 59.96 Hz | NVIDIA, Wayland | 30.4 30.1 30.8 30.8, 108 | 60.0000 60.0000 60.0000; 021e9d4eb, six runs of 30 s: 0, 3, 1, 5, 2, 5 in the 1 to 2 s after the first scene (open, below), three |
+| 59.96 Hz | NVIDIA, Wayland | 30.4 30.1 30.8 30.8, 108; at 021e9d4eb, six runs of 30 s: 0, 3, 1, 5, 2, 5 drops in the 1 to 2 s after the first scene; 12-07 midday, a9cf96bcd's rule off, five runs: 43.6 to 45.2, 22 to 26 | a9cf96bcd, eleven runs: 59.9990 to 60.0018, 0, three (459 of 601 pictures a window presented: what KWin took) |
 | 59.91 Hz (that mode under X11) | Intel, X11 | not run before | 021e9d4eb, one run: 59.985 59.995 60.0000, 2 (during the first scene's start), one |
-| 59.91 Hz (that mode under X11) | NVIDIA, X11 | not run before | 021e9d4eb, seven runs: six 60.0000 past the load's window with 0 to 3 at its end; one 48.5 45.1 60.0000 60.0000 with 24 (open, below), one |
+| 59.91 Hz (that mode under X11) | NVIDIA, X11 | at 021e9d4eb, seven runs: six 60.0000 past the load's window with 0 to 3 at its end; one 48.5 45.1 60.0000 60.0000 with 24; a9cf96bcd's rule off, three runs: 60.0000, 1, 0, 5 | a9cf96bcd, four runs: 60.0000, 0, one |
 | 240.000 Hz | Intel, Wayland | not run before with VSync on | 59.996 60.0012 60.0012, 0, one |
 | 240.000 Hz | NVIDIA, Wayland | 59.99 to 60.10 (P-344's run A) | 59.994 60.0011 60.0011, 0, one |
 | 239.94 Hz | Intel, X11 | 61 to 62 before 2b791b5ac; 59.6 to 59.8 at 38958cea9; at fcc0f4356 59.994 59.975 60.0000 and 59.944 60.0000 59.921 | 021e9d4eb: nine runs and two of 180 s, every window 60.0000, 0, one |
@@ -203,6 +204,25 @@ and on the 59.96 Hz mode, run again 12-07 morning.
 - 564cb974d: under X11 no picture's moment is reported (no present timing), so [pace] had no period: refresh_ms=0.000. It now
   gives the display's stated period (4.168 at 239.94 Hz) with displayed=0, so the gate can hold the pictures shown against the
   rate asked; on_time, missed and doubled stay unjudged there, as nothing on X11 says when a picture was shown.
+- a9cf96bcd: each present waits for the one as many back as are in flight to be shown (present_in_flight.h), and each step
+  waits for the render thread to take its list (render_queue.h). On the scaled 59.96 Hz mode KWin showed NVIDIA's (PRIME)
+  pictures 30 a second for 1 to 2 s after the first scene (the debug build's trace: each present wait at three in flight
+  blocked 32.8 ms, the presents 33.3 ms apart, the display clock's slots 16.7 ms apart), so every queued picture took its
+  own wait, the steps fell 16.7 ms further behind each and a quarter second was dropped at 262 ms: 0 to 5 times a run, and
+  once under X11 45 steps a second for 12 s. Not the GPUs (NVIDIA at 1605 MHz and 10 to 20 % busy, Intel's mostly asleep,
+  sampled every 100 to 250 ms), not the processor (97 % idle from the first scene on), not the depth (a depth that jumps to
+  three at once, 6 runs each, gave 11 and 16 drops: not kept). By midday the compositor took about 46 of NVIDIA's pictures
+  a second at that mode throughout, and the build before the change ran 44 to 45 steps a second there. Now, on desktop
+  Linux only (render_queue.h kPresentNewestOnly), a picture whose present would come before another present already queued
+  is not presented; its list is walked (its operations, the pictures' history) and the present behind it shows the newest
+  picture made. Not with in-between pictures, frame generation or a black present. Same build, the rule off against on:
+  NVIDIA at 59.96 Hz under Wayland 43.6 to 45.2 steps a second and 22 to 26 drops a run (5 runs) against 59.999 to 60.002
+  and 0 (11 runs), the compositor taking 459 of 601 pictures a window either way; under X11 1, 0 and 5 drops against 0 (4
+  runs); NVIDIA at 60 Hz under Wayland 58.3 to 58.5 and 2 to 4 drops against 60.00 and 0. Elsewhere it takes pictures only
+  while the render thread is behind, the load's catch-up above all: Intel at 59.96 and 60 Hz, both GPUs at 60 and 240 Hz
+  under Wayland and X11, the default settings and FSR 3's frame generation, 0 drops and every picture of a steady window
+  presented. Under Wayland at 240 Hz the pictures KWin shows a refresh late vary from run to run either way (Intel 95 to
+  114 a window with the rule off, 38 to 116 on; NVIDIA 3 to 19 off, 19 to 45 on), with no picture left by the rule there.
 
 The window after the load (the first one counted) varies under Wayland at 240 Hz: 59.991 to 60.012 on both GPUs, at
 9ff536262 as now; later windows read 59.9998.
@@ -215,17 +235,6 @@ here: no "[pacing] vrr" line, and nothing went wrong.
 
 Open, found here, not fixed in this branch:
 
-- NVIDIA on the scaled 59.96 Hz mode (PRIME: the RTX's pictures shown on the Intel GPU's panel, scaled by KWin): in the 1 to
-  2 s after the first scene KWin shows the game's pictures 30 a second. The debug build's trace of a run with three drops:
-  each present wait at three in flight blocked 32.8 ms and the presents came 33.3 ms apart, while the display clock's slots
-  went on at 16.7 ms; a step waits for the render thread to take the picture before it, so the steps fell 16.7 ms further
-  behind each and were dropped at 262 ms, two or three times. Not the GPUs (NVIDIA at 1605 MHz and 10 to 20 % busy, Intel's
-  mostly asleep, sampled every 100 to 250 ms), not the processor (97 % idle from the first scene on), not the depth (three in
-  flight was set before the scene; an A/B of a depth that jumps to three at once, 6 runs each, gave 11 and 16 drops: not
-  kept). Intel's own pictures at that mode: 0 drops. Under X11 at that mode NVIDIA has no present wait (P-344) and the host's
-  clock runs: 0 to 3 drops at the load's end in six runs, and in one of seven, 45 pictures and steps a second for 12 s (24
-  drops). The steps are bound to the pictures (one frame list a step, the render thread takes each); letting the steps go on
-  while the compositor takes fewer pictures is the render core's design, shared with Windows and Android, not a Linux fix.
 - [pace] under X11 judges no picture on time (564cb974d gives its period only): Vulkan on X11 reports no picture's moment,
   and present wait's return there is not one (above).
 
@@ -248,7 +257,8 @@ Open, found here, not fixed in this branch:
 
 - The unit build (cmake/unit_tests.cmake, clang 23): 109 of 109 pass, galaxy_present_in_flight_tests among them; at 021e9d4eb
   with galaxy_launch_args_tests, galaxy_crash_log_tests, galaxy_pacing_tests and galaxy_vsync_grid_tests grown for the four
-  fixes of 12-07 morning, each run against its planted faults.
+  fixes of 12-07 morning, each run against its planted faults; at a9cf96bcd galaxy_render_queue_tests too (the newest
+  picture's rule, seven planted faults). The game build's ctest: 59 of 59 at a9cf96bcd.
 - The game build's native tests (ctest): 59 of 59 pass.
 - cargo test --release --locked -p nebula-import -p luma-validate: every suite passes (382 in nebula-import's main suite).
 - driver_key_tests, built by hand: pass.
