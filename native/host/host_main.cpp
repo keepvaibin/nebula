@@ -37,6 +37,7 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/async_read.h"
 #include "galaxy/save_files.h"
+#include "galaxy/crash_folder.h"
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
 #include "galaxy/luma_guard_host.h"
@@ -365,14 +366,17 @@ void gather_crash_facts(galaxy::crash::Facts::Kind kind, const char* text, bool 
     gCrashFacts.mods_change_game = galaxy::crash::session_mods_change_game();
 }
 
-// Crash dumps and reports: --crash-dumps, else crashes\ in Nebula's data folder for the player's executable and crashes\
-// in the working directory for the headless host.
+// Crash dumps and reports: --crash-dumps, else crashes\ in Nebula's data folder for the player's executable (Windows' and
+// the Linux SDL host's) and crashes\ in the working directory for the headless host (galaxy/crash_folder.h).
 fs::path crash_folder() {
-    if (!::galaxy::launch_args().crash_dumps.empty()) return ::galaxy::launch_args().crash_dumps;
-#if defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
-    if (const fs::path data = ::galaxy::nebula_data_directory(); !data.empty()) return data / "crashes";
+#if (defined(_WIN32) && defined(NEBULA_HOST_RENDERER)) || \
+    (defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__))
+    constexpr bool kPlayersProgram = true;
+#else
+    constexpr bool kPlayersProgram = false;
 #endif
-    return fs::path("crashes");
+    return ::galaxy::crash::crash_folder_for(::galaxy::launch_args().crash_dumps,
+                                             kPlayersProgram ? ::galaxy::nebula_data_directory() : fs::path{}, kPlayersProgram);
 }
 
 // The player sees the report; a hidden start (a test) and the headless host keep it in its file.
