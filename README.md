@@ -149,8 +149,8 @@ archives and checks each by SHA-256.
 
 ```powershell
 cargo build --release --locked -p nebula-import
-.\target\release\nebula-import.exe --key common.key identify D:\Games\SMG.rvz
-.\target\release\nebula-import.exe --key common.key import D:\Games\SMG.rvz --output D:\nebula\content
+.\target\release\nebula-import.exe identify D:\Games\SMG.rvz
+.\target\release\nebula-import.exe import D:\Games\SMG.rvz --output D:\nebula\content
 ```
 
 `identify` must report RMGE01, RMGP01 or RMGJ01. An extracted game folder also works. The content folder then holds
@@ -187,6 +187,23 @@ sh platform/linux/build_linux.sh -d deps -l <LLVM folder> -w build/linux
 `build_linux.sh` builds the host (`nebula`), the game module (`libsmg_game.so` and `libsmg_game_plain.so`) and the
 game importer into `build/linux/bin`, with clang from LLVM 21 or later. It also needs the development packages of
 SDL's system libraries (X11, Wayland, ALSA, PulseAudio, D-Bus and udev).
+
+### Build on macOS
+
+Needs a Mac with Xcode (its command-line tools and Metal compiler) and none of the steps need an administrator: every
+tool goes in a folder of your own. Tools: CMake 3.24 or later and Ninja on `PATH` (the CMake app's universal download
+and Ninja's release binary both work from your home folder), Rust from rustup, and a release of LLVM 21 or later
+unpacked into `<tools>/toolchain/llvm` together with the same release's source (for libc++).
+
+```sh
+sh tools/fetch_build_deps.sh <tools>/deps apple
+sh platform/apple/build_libcxx.sh <llvm source> <tools>/toolchain/llvm <tools>/toolchain/libcxx macos arm64
+LLVM_ROOT=<tools>/toolchain/llvm sh platform/apple/build_macos.sh -t <tools> -w build/macos
+```
+
+`build_macos.sh` builds `build/macos/Nebula.app` (the Metal renderer, the game module and the game importer) and
+`Nebula-macOS.zip`. `-a "arm64 x86_64"` makes a universal app for Intel Macs too (build libc++ for `x86_64` first and
+add the `x86_64-apple-darwin` Rust target). Open `Nebula.app` and choose your disc image: the first start imports it.
 
 ### Run
 
