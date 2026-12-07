@@ -3502,6 +3502,7 @@ bool RendererVk::draw_shown_frame_pass(const FramePassRequest& params, const Dis
 }
 
 void RendererVk::finish_pictures() {
+    vk::Context::end_play();
     wait_for_gpu_idle();
     debug_log_backbuffer_readback();
     wait_picture_files();

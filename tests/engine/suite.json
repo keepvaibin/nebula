@@ -48,6 +48,7 @@
     "file-select",
     "ending-movie",
     "fsr-generation-resize",
+    "upscaler-switch-no-drain",
     "msaa-scene"
   ]
 }

@@ -77,7 +77,7 @@ Any key that is not on this page, anywhere in the file, stops the test with an e
 | `visible` | No | `true` shows the game's window. The default is a hidden window. Use it only to measure how pictures are shown. |
 | `settings` | No | Game settings for the run, as a list of `"GALAXY_NAME=value"` (`"GALAXY_VSYNC_INTERVAL=1"`). Each name must be one the game's settings file takes; the list is `tools/verify/settings_args.py` in Nebula's source. Any other name stops the test with a harness error. |
 | `diagnostics` | No | The game's own records for the run, as a list of the names its `--diagnostics` option takes (`present-stats`, `frame-times`, `timeline`; the list is `runtime/include/galaxy/launch_args.h`). With `timeline`, the record is the run folder's `timeline.bin`. |
-| `bare` | No | `true` runs the game with no test code in it. Only `wait`, `picture`, `key`, `text`, `settings` and `end` steps are allowed, and only log, picture and sound checks. A bare test has no mods. |
+| `bare` | No | `true` runs the game with no test code in it. Only `wait`, `picture`, `key`, `text`, `settings`, `row` and `end` steps are allowed, and only log, picture and sound checks. A bare test has no mods. |
 | `hide_game_files` | No | Paths inside the game's folder that the run's copy of the game leaves out. |
 | `systems` | No | Any of `windows`, `linux`, `macos`, `android` and `ios`: the systems the test runs on. Elsewhere its result is `not-run`, naming them. |
 
@@ -171,6 +171,7 @@ A fact condition takes any check from [Fact checks](#fact-checks) except `far`. 
 | `key` | `{"key": "enter"}` | Presses a key in Nebula's own menus: `up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space` or `backspace`. While a mod's text box is open, `enter`, `esc`, `backspace`, `left` and `right` edit it. |
 | `text` | `{"text": "Gold Mario"}` | Types into the open text box, 1 to 256 characters. |
 | `settings` | `{"settings": "mods"}` | Opens Nebula's settings on a page: `display`, `graphics`, `controls`, `audio`, `general`, `mods`, `system` or `advanced`. Then `key` steps move in it. |
+| `row` | `{"row": "RUN BENCHMARK"}` | Chooses the open settings page's row with that label, as the arrow keys would. A page's rows differ from one computer to another (a graphics card choice only where there are two), so name the row rather than counting `down` presses. A page with no such row fails the test. |
 | `picture` | `{"picture": "after-spin"}` | Saves the next frame shown as `pictures/NAME.png`. Each name is used once in a test. |
 | `call` | `{"call": "MR::getPlayerPos", "signature": "Vec3f *()", "args": [], "fact": "pos"}` | Calls a game function by name. See [Calling game functions](#calling-game-functions). |
 | `read` | `{"read": "Mario.mVelocity", "of": "player", "type": "TVec3f", "fact": "speed"}` | Reads a field by name, from `"player"` or `"object:NAME#N"`, and records it as a fact. Types: `f32`, `s32`, `u32`, `u16`, `s16`, `u8`, `bool`, `TVec3f`, `Vec3f` and `const char *`. |

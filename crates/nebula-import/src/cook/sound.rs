@@ -1881,10 +1881,16 @@ pub fn archive(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The game's sound names (its BSTN, the names `replace` of a mod's sound effect takes) from a cooked NSND, in the
-/// table's order. A name the table has twice is listed once.
+/// table's order. A name the table has twice is listed once. The archive is the game's store's, read while a mod's
+/// file cooks: not `cooked`, whose refusal of a cooked form is for a mod's own files (M-168), so `replace` is held
+/// to the game's names in a mod's cook too.
 pub fn sound_names(nsnd: &[u8]) -> Result<Vec<String>> {
-    if !cooked(nsnd, ARCHIVE_MAGIC, ARCHIVE_VERSION)? {
+    if nsnd.len() < 8 || &nsnd[..4] != ARCHIVE_MAGIC {
         bail!("not a cooked sound archive");
+    }
+    let found = u32::from_le_bytes(nsnd[4..8].try_into().unwrap());
+    if found != ARCHIVE_VERSION {
+        bail!("a NSND file of version {found}, not {ARCHIVE_VERSION} (import the game again)");
     }
     let word = |i: usize| -> Result<usize> {
         let at = 4 * i;

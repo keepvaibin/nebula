@@ -290,6 +290,8 @@ fn a_cooked_archives_sound_names_are_read_in_order() {
         let _from_a_mod = crate::cook::refuse::mod_cook();
         let refused = archive(&file).unwrap_err();
         assert_eq!(crate::cook::refuse::said(&refused).0, "Cook.Cooked");
+        // The game's store's archive, read while the mod's file cooks (a sound effect's `replace`), still names its sounds.
+        assert_eq!(sound_names(&file).unwrap(), ["SE_B", "SE_A"]);
     }
     assert_eq!(sound_names(&file).unwrap(), ["SE_B", "SE_A"]);
     // A name past the names, or an archive cut short, is an error, not a guess.

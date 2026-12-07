@@ -121,6 +121,9 @@ void note_present_shown(std::int64_t stamp, bool exact) noexcept;
 void native_settings_present();
 // Opens the settings menu on that page (a tab's number), its first row chosen.
 void open_native_settings(unsigned page);
+// The open page's first row of that label chosen (not a heading), as the arrow keys choose one. False, and nothing
+// changes, when the menu is closed or its page has no such row.
+bool choose_native_settings_row(const std::string& label);
 // The settings menu on MODS, whose question then asks about the first mod that is on with code the player hasn't
 // answered for (one imported outside the game: Android's launcher, the mods folder). False, and nothing opens, when
 // none waits.

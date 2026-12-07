@@ -1755,6 +1755,7 @@ RendererVk::Kept RendererVk::take_apart_lost_device() {
 }
 
 void RendererVk::shutdown() {
+    vk::Context::end_play();
     vk::Context& context = vk::Context::get();
     if (gpu_window_.recorded != 0u && ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
         report_window();  // a run shorter than the window reports too
@@ -2002,6 +2003,8 @@ void RendererVk::wait_for_fence_value(std::uint64_t fence_value) {
 
 void RendererVk::begin_frame() {
     frame_setup_ = true;  // new targets' layouts wait for the frame's upload commands (enter_attachment_layouts)
+    // From the second frame on, a GPU drain is play's (P-030): the first frame's swap chain and targets are the start's.
+    vk::Context::note_play_frame(frame_index_);
     host_window::watch_render_config_file();
     if (!streamline_frame_open_) {
         vk::streamline_vk::open_frame(swapchain_fsr_);

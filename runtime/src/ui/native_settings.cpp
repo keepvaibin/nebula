@@ -6245,6 +6245,21 @@ void open_native_settings(unsigned page) {
     set_native_settings_visible(true);
 }
 
+bool choose_native_settings_row(const std::string& label) {
+    const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
+    const unsigned tab = s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount;
+    if (!s_native_settings_visible.load(std::memory_order_relaxed) || !settings_page_tab(tab)) return false;
+    const std::vector<ui::SettingsRow> page = settings_page(tab, s_settings_draft, s_runtime_draft, get_render_feature_caps());
+    for (std::size_t row = 0u; row < page.size(); ++row) {
+        if (page[row].heading || page[row].label != label) continue;
+        end_controls_capture();
+        s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
+        s_native_settings_row.store(static_cast<unsigned>(row), std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
 bool open_native_settings_for_waiting_code() {
     {
         const std::lock_guard<std::mutex> lock(s_mods_mutex);

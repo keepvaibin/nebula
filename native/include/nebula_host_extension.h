@@ -138,6 +138,11 @@ typedef struct NebulaHostForExtension {
        does): taken out with the mods that use it, loaded again, then they are; the harness fact reload.<id> once it
        ends. Null in a host without mods. */
     void (*reload_mod)(void* host, const char* mod_id);
+    /* The open Nebula Settings page's first row named `label` (as the page shows it, UTF-8) chosen, as the arrow keys
+       choose a row: a page's rows differ by device (a GPU picker only where there are two), so a run names the row, not
+       its place. Nonzero when chosen; 0, and nothing changes, when the open page has no such row or none is open. Null
+       in a host without Nebula Settings. */
+    uint32_t (*choose_settings_row)(void* host, const char* label);
 } NebulaHostForExtension;
 
 /* What the extension offers. Each function may be null. */

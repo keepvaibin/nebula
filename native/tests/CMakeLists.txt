@@ -237,6 +237,14 @@ native_test(native_luma_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_tabl
 # A mod's text read as code points by the draw and ui services (Game/System/LumaTextPoints.hpp, header only; P-374).
 native_test(native_luma_text_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_text_points_tests.cpp")
 
+# The actors that draw for themselves (P-194): each file defining draw() const classed, each class's row fixed
+# (tools/verify/self_draw_inventory.py), and the check's own planted faults refused.
+add_test(NAME native_self_draw_inventory_check
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/self_draw_inventory.py"
+            "${CMAKE_CURRENT_LIST_DIR}/../..")
+add_test(NAME native_self_draw_inventory_self_test
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/self_draw_inventory.py" --self-test)
+
 # Windows 7 SP1 x64: the game modules import nothing Windows 7 lacks (tools/check_win7_imports.py).
 if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(native_win7_modules "$<TARGET_FILE:smg_game>")

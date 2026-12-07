@@ -11,19 +11,7 @@
     },
     {
       "at": 460,
-      "key": "down"
-    },
-    {
-      "at": 480,
-      "key": "down"
-    },
-    {
-      "at": 500,
-      "key": "down"
-    },
-    {
-      "at": 520,
-      "key": "down"
+      "row": "RUN BENCHMARK"
     },
     {
       "at": 570,

@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2241-live-pause-benchmark",
-  "about": "set_live_pause 1.1: a mod holds the live pause at the title; the settings menu's Run benchmark (System, as title-reset-benchmark presses it) is refused with its reason and the benchmark does not start",
+  "about": "set_live_pause 1.1: a mod holds the live pause at the title; the settings menu's Run benchmark (System, its row chosen by its label, as title-reset-benchmark chooses it: the rows above it differ by PC, a GRAPHICS CARD choice only with two GPUs) is refused with its reason and the benchmark does not start",
   "proves": [
     "services.system"
   ],
@@ -25,19 +25,7 @@
     },
     {
       "at": 460,
-      "key": "down"
-    },
-    {
-      "at": 480,
-      "key": "down"
-    },
-    {
-      "at": 500,
-      "key": "down"
-    },
-    {
-      "at": 520,
-      "key": "down"
+      "row": "RUN BENCHMARK"
     },
     {
       "at": 570,

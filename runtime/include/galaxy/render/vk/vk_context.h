@@ -105,6 +105,12 @@ public:
     // --diagnostics gpu-passes: the draws and attachment clears recorded since the device was made, on any thread (volk's
     // command pointers counted); 0 always otherwise. A scene pass that ends with this unchanged recorded nothing (P-053).
     [[nodiscard]] static std::uint64_t pass_commands() noexcept;
+    // GPU drains in play (P-030): every vkDeviceWaitIdle and vkQueueWaitIdle, the libraries' too, is counted while the
+    // game plays, from note_play_frame with a frame number past 0 to end_play, which reports the count; the first few are
+    // reported with their frame as they come. A run that only changes settings at frames' starts reads 0.
+    static void note_play_frame(std::uint64_t frame) noexcept;
+    static void end_play() noexcept;
+    [[nodiscard]] static std::uint64_t play_drains() noexcept;
 
     // `chosen_gpu`: the GPU chosen in Nebula Settings (RenderConfig::gpu, gpu_identity), taken first when present.
     // A discrete GPU comes first otherwise. `validation` (--gpu-validation) loads the

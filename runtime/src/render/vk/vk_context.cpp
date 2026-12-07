@@ -55,6 +55,7 @@ namespace galaxy::render::vk {
 namespace {
 std::array<std::atomic<std::int64_t>, static_cast<unsigned>(DriverCall::Count)> g_driver_cpu{};
 void count_pass_commands() noexcept;  // below: --diagnostics gpu-passes
+void count_drains() noexcept;         // below: GPU drains in play
 }  // namespace
 
 std::int64_t thread_cpu_ns() noexcept {
@@ -1367,6 +1368,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         return fail("vkCreateDevice failed");
     }
     volkLoadDevice(device_);
+    count_drains();
     if (::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
         count_pass_commands();
     }
@@ -1855,6 +1857,43 @@ void count_pass_commands() noexcept {
     vkCmdClearAttachments = counted_clear_attachments;
 }
 
+// GPU drains in play (Context::note_play_frame): volk's two wait-idle pointers wrapped, so a drain made through either
+// is counted wherever it is made (the FFX library's through ffx_vk_forward too); none is skipped.
+std::atomic<std::uint64_t> g_play_frame{0};  // the frame in play; 0: not playing
+std::atomic<std::uint64_t> g_play_drains{0};
+std::atomic<std::uint64_t> g_play_frames{0};  // the last frame noted, for end_play's line
+PFN_vkDeviceWaitIdle g_device_wait_idle = nullptr;
+PFN_vkQueueWaitIdle g_queue_wait_idle = nullptr;
+constexpr std::uint64_t kDrainsReported = 8u;
+
+void note_drain(const char* call) noexcept {
+    const std::uint64_t frame = g_play_frame.load(std::memory_order_relaxed);
+    if (frame == 0u) return;
+    if (g_play_drains.fetch_add(1u, std::memory_order_relaxed) < kDrainsReported) {
+        std::fprintf(stderr, "[vulkan] a GPU drain in play: %s at frame %llu\n", call, static_cast<unsigned long long>(frame));
+    }
+}
+VkResult VKAPI_PTR counted_device_wait_idle(VkDevice device) {
+    note_drain("vkDeviceWaitIdle");
+    return g_device_wait_idle(device);
+}
+VkResult VKAPI_PTR counted_queue_wait_idle(VkQueue queue) {
+    note_drain("vkQueueWaitIdle");
+    return g_queue_wait_idle(queue);
+}
+
+// After volkLoadDevice, which sets the pointers again.
+void count_drains() noexcept {
+    if (vkDeviceWaitIdle != counted_device_wait_idle) {
+        g_device_wait_idle = vkDeviceWaitIdle;
+        vkDeviceWaitIdle = counted_device_wait_idle;
+    }
+    if (vkQueueWaitIdle != counted_queue_wait_idle) {
+        g_queue_wait_idle = vkQueueWaitIdle;
+        vkQueueWaitIdle = counted_queue_wait_idle;
+    }
+}
+
 const char* fault_address_type(VkDeviceFaultAddressTypeEXT type) noexcept {
     switch (type) {
     case VK_DEVICE_FAULT_ADDRESS_TYPE_NONE_EXT: return "none";
@@ -1872,6 +1911,22 @@ const char* fault_address_type(VkDeviceFaultAddressTypeEXT type) noexcept {
 
 std::uint64_t Context::pass_commands() noexcept {
     return g_pass_commands.load(std::memory_order_relaxed);
+}
+
+void Context::note_play_frame(std::uint64_t frame) noexcept {
+    g_play_frame.store(frame, std::memory_order_relaxed);
+    if (frame != 0u) g_play_frames.store(frame, std::memory_order_relaxed);
+}
+
+void Context::end_play() noexcept {
+    if (g_play_frame.exchange(0u, std::memory_order_relaxed) == 0u) return;
+    std::fprintf(stderr, "[vulkan] GPU drains in play: %llu in frames 1 to %llu\n",
+                 static_cast<unsigned long long>(g_play_drains.load(std::memory_order_relaxed)),
+                 static_cast<unsigned long long>(g_play_frames.load(std::memory_order_relaxed)));
+}
+
+std::uint64_t Context::play_drains() noexcept {
+    return g_play_drains.load(std::memory_order_relaxed);
 }
 
 // vkGetDeviceFaultInfoEXT twice, as the extension asks: the counts first, then the arrays sized by them (capped, so a driver

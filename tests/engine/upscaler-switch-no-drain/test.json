@@ -1,0 +1,128 @@
+{
+  "harness": 1,
+  "name": "upscaler-switch-no-drain",
+  "about": "Vulkan with FSR 3, its upscaler changed by the player in Nebula Settings every 120 steps for 1200 steps (Graphics, UPSCALING: FSR 1 and back, applied with Enter): each change retires the old context with its frame slot and makes the new one at a frame's start, so no GPU drain (vkDeviceWaitIdle, vkQueueWaitIdle, the FFX library's included) comes while the game plays (P-030; before R7.7 each change waited for the whole GPU in the middle of the frame). The count is the Vulkan context's (volk's two wait-idle pointers wrapped); the first frame's start is not play.",
+  "renderers": [
+    "vulkan"
+  ],
+  "systems": [
+    "windows"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "BattleShipGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "settings": [
+    "GALAXY_UPSCALER=2"
+  ],
+  "steps": [
+    {
+      "at": 100,
+      "settings": "graphics"
+    },
+    {
+      "at": 110,
+      "row": "UPSCALING"
+    },
+    {
+      "at": 220,
+      "key": "left"
+    },
+    {
+      "at": 225,
+      "key": "enter"
+    },
+    {
+      "at": 340,
+      "key": "right"
+    },
+    {
+      "at": 345,
+      "key": "enter"
+    },
+    {
+      "at": 460,
+      "key": "left"
+    },
+    {
+      "at": 465,
+      "key": "enter"
+    },
+    {
+      "at": 580,
+      "key": "right"
+    },
+    {
+      "at": 585,
+      "key": "enter"
+    },
+    {
+      "at": 700,
+      "key": "left"
+    },
+    {
+      "at": 705,
+      "key": "enter"
+    },
+    {
+      "at": 820,
+      "key": "right"
+    },
+    {
+      "at": 825,
+      "key": "enter"
+    },
+    {
+      "at": 940,
+      "key": "left"
+    },
+    {
+      "at": 945,
+      "key": "enter"
+    },
+    {
+      "at": 1060,
+      "key": "right"
+    },
+    {
+      "at": 1065,
+      "key": "enter"
+    },
+    {
+      "at": 1180,
+      "key": "left"
+    },
+    {
+      "at": 1185,
+      "key": "enter"
+    },
+    {
+      "at": 1300,
+      "key": "right"
+    },
+    {
+      "at": 1305,
+      "key": "enter"
+    },
+    {
+      "at": 1460,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[Renderer\\] FSR 3\\.1 [0-9]+x[0-9]+ -> [0-9]+x[0-9]+",
+      "times": 6
+    },
+    {
+      "log": "\\[vulkan\\] GPU drains in play: 0 in frames 1 to [0-9]+"
+    },
+    {
+      "no_log": "\\[vulkan\\] a GPU drain in play"
+    }
+  ]
+}

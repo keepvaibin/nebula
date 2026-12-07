@@ -4945,6 +4945,9 @@ uint32_t extension_menu_open(void*) {
 void extension_open_settings(void*, uint32_t page) {
     galaxy::render::host_window::open_native_settings(page);
 }
+uint32_t extension_choose_settings_row(void*, const char* label) {
+    return label != nullptr && galaxy::render::host_window::choose_native_settings_row(label) ? 1u : 0u;
+}
 void extension_resize_window(void*, uint32_t width, uint32_t height) {
     galaxy::render::host_window::resize_window_client(width, height);
     if (!deterministic_mode()) {
@@ -5023,6 +5026,7 @@ void attach_extensions() {
     host.menu_key = extension_menu_key;
     host.menu_open = extension_menu_open;
     host.open_settings = extension_open_settings;
+    host.choose_settings_row = extension_choose_settings_row;
     host.resize_window = extension_resize_window;
     host.lose_gpu_device = extension_lose_gpu_device;
     host.type_text = extension_type_text;

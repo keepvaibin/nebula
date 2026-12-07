@@ -794,7 +794,7 @@ def read_steps(t, bare, classes, rate=None):
     out = []
     ends = 0
     pictures = set()
-    actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "picture", "call", "read", "stage", "wait", "hash",
+    actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "row", "picture", "call", "read", "stage", "wait", "hash",
                "end", "take_out", "reload", "forget", "copy_file", "load_file", "erase_file", "new_file", "window",
                "lose_device"}
     for i, s in enumerate(steps):
@@ -862,8 +862,8 @@ def read_steps(t, bare, classes, rate=None):
         for key in needs:
             if key not in s:
                 raise HarnessError("%s: %s needs %s" % (path, action, key))
-        if bare and action not in ("wait", "picture", "key", "text", "settings", "window", "lose_device", "end"):
-            raise HarnessError("%s: a bare test has only wait, picture, key, text, settings, window, lose_device and end steps" % path)
+        if bare and action not in ("wait", "picture", "key", "text", "settings", "row", "window", "lose_device", "end"):
+            raise HarnessError("%s: a bare test has only wait, picture, key, text, settings, row, window, lose_device and end steps" % path)
         v = s[action]
         if action == "hold":
             if not isinstance(v, list) or not v or not all(isinstance(b, str) and b in BUTTONS for b in v):
@@ -898,6 +898,12 @@ def read_steps(t, bare, classes, rate=None):
             if not isinstance(v, str) or v not in SETTINGS_PAGES:
                 raise HarnessError("%s.settings must name a page: %s" % (path, " ".join(sorted(SETTINGS_PAGES))))
             step["line"] = "settings %d" % SETTINGS_PAGES[v]
+        elif action == "row":
+            # The open Settings page's row of that label chosen, as the arrow keys choose it: a page's rows differ by device
+            # (a GPU picker only where there are two), so a run names the row, not how many presses reach it.
+            if not isinstance(v, str) or not v or len(v) > 64 or any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 for c in v):
+                raise HarnessError("%s.row is a row's label, 1 to 64 characters, none a control character" % path)
+            step["line"] = "settings_row %s" % v.encode("utf-8").hex()
         elif action == "picture":
             name = plain(text(s, "picture", path), path + ".picture")
             if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):

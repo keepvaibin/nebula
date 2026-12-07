@@ -379,8 +379,8 @@ std::string json_string(std::string_view text) {
 
 // --- The plan ------------------------------------------------------------------------------------------------------
 
-enum class Action { Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, Picture, Wait, End, Game, TakeOut, Reload, Forget,
-                    Window, LoseDevice };
+enum class Action { Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, SettingsRow, Picture, Wait, End, Game, TakeOut,
+                    Reload, Forget, Window, LoseDevice };
 
 struct Cond {
     bool log = false;
@@ -732,9 +732,9 @@ bool read_line(const std::string& line, std::string& why) {
                 why = "step " + std::to_string(s.number) + ": no key " + args[0];
                 return false;
             }
-        } else if (a == "text" && args.size() == 1u) {
-            // The runner writes the text as hex of its UTF-8 (a line splits at spaces).
-            s.action = Action::Text;
+        } else if ((a == "text" || a == "settings_row") && args.size() == 1u) {
+            // The runner writes the text (a settings row's label) as hex of its UTF-8 (a line splits at spaces).
+            s.action = a == "text" ? Action::Text : Action::SettingsRow;
             s.text.clear();
             const std::string& hex = args[0];
             const auto nibble = [](char c) -> int {
@@ -747,7 +747,7 @@ bool read_line(const std::string& line, std::string& why) {
                 s.text.push_back(static_cast<char>(hi * 16 + lo));
             }
             if (!good) {
-                why = "step " + std::to_string(s.number) + ": text takes the hex of non-empty UTF-8";
+                why = "step " + std::to_string(s.number) + ": " + a + " takes the hex of non-empty UTF-8";
                 return false;
             }
         } else if (a == "settings" && args.size() == 1u) {
@@ -998,6 +998,18 @@ void run_step(Step& s, std::int64_t now) {
             return;
         }
         g.host->open_settings(g.host->host, s.key);
+        break;
+    case Action::SettingsRow:
+        if (g.host == nullptr ||
+            g.host->size < offsetof(NebulaHostForExtension, choose_settings_row) + sizeof(g.host->choose_settings_row) ||
+            g.host->choose_settings_row == nullptr) {
+            finish("harness-error", "step " + std::to_string(s.number) + ": this host cannot choose a Settings row");
+            return;
+        }
+        if (g.host->choose_settings_row(g.host->host, s.text.c_str()) == 0u) {
+            finish("fail", "step " + std::to_string(s.number) + ": the open Settings page has no row " + s.text);
+            return;
+        }
         break;
     case Action::Picture: g.pictures.push_back({g.game_frame, s.text}); break;
     case Action::Wait: break;
