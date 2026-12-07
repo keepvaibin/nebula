@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace galaxy::render::mtl {
 
@@ -111,9 +112,12 @@ private:
         Format color = Format::None;
         unsigned samples = 0;
         bool additive = false;
-        Object pipeline = nullptr;  // id<MTLRenderPipelineState>
+        Object pipeline = nullptr;  // id<MTLRenderPipelineState>; null with failed set: made once and not made again
+        bool failed = false;
     };
-    std::array<Composite, 24> composites_{};
+    // One entry per key asked for, never evicted: the keys are the scene's formats and sample counts and the two modes, a
+    // few dozen at most, and a pipeline a frame in flight uses is never let go of.
+    std::vector<Composite> composites_;
     // The pending composite (prepare to finish).
     bool pending_ = false;
     bool pending_additive_ = false;

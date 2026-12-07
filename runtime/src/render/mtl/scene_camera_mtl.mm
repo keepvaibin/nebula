@@ -67,6 +67,11 @@ bool SceneCamera::initialize(Format depth_format) {
         depth.depthCompareFunction = MTLCompareFunctionAlways;
         depth.depthWriteEnabled = NO;
         no_depth_ = own([device() newDepthStencilStateWithDescriptor:depth]);
+        if (no_depth_ == nullptr) {
+            std::cerr << "[scene-camera] the depth state could not be made\n";
+            shutdown();
+            return false;
+        }
     }
     exposure_ = Context::get().create_texture(2u, 1u, 1u, Format::R32f, kUseWrite | kUseSample, Storage::Private,
                                               "scene camera exposure");
@@ -88,8 +93,8 @@ void SceneCamera::shutdown() noexcept {
     no_depth_ = nullptr;
     for (Made& made : pipelines_) {
         release(made.pipeline);
-        made = Made{};
     }
+    pipelines_.clear();
     for (Object& compiled : functions_) {
         release(compiled);
         compiled = nullptr;
@@ -111,18 +116,15 @@ void SceneCamera::prepare_pipelines(std::span<const ScenePassFormat> scene_passe
 }
 
 Object SceneCamera::pipeline(Kind kind, Format color_format, unsigned samples) {
-    Made* free_slot = nullptr;
-    for (Made& made : pipelines_) {
-        if (made.pipeline != nullptr && made.kind == kind && made.color == color_format && made.samples == samples) {
-            return made.pipeline;
-        }
-        if (made.pipeline == nullptr && free_slot == nullptr) {
-            free_slot = &made;
+    for (const Made& made : pipelines_) {
+        if (made.kind == kind && made.color == color_format && made.samples == samples) {
+            return made.pipeline;  // null for a key that could not be made: reported once, not tried again
         }
     }
     const Object vs = function(kVs);
     const Object ps = function(kind == kWiden ? kWidenPs : kind == kCameraSamples ? kSamplesPs : kind == kCameraResolve ? kResolvePs : kPs);
-    if (free_slot == nullptr || vs == nullptr || ps == nullptr) {
+    if (vs == nullptr || ps == nullptr) {
+        pipelines_.push_back(Made{kind, color_format, samples, nullptr, true});
         return nullptr;
     }
     @autoreleasepool {
@@ -140,11 +142,12 @@ Object SceneCamera::pipeline(Kind kind, Format color_format, unsigned samples) {
         if (state == nil) {
             std::fprintf(stderr, "[scene-camera] pipeline failed for %u samples: %s\n", samples,
                          error != nil ? error.localizedDescription.UTF8String : "");
+            pipelines_.push_back(Made{kind, color_format, samples, nullptr, true});
             return nullptr;
         }
-        *free_slot = Made{kind, color_format, samples, own(state)};
+        pipelines_.push_back(Made{kind, color_format, samples, own(state), false});
     }
-    return free_slot->pipeline;
+    return pipelines_.back().pipeline;
 }
 
 void SceneCamera::full_screen(Object encoder, Object pipeline_state, const Texture& sampled, unsigned width, unsigned height) const {
@@ -181,9 +184,12 @@ void SceneCamera::meter(Object commands, const Texture& wide, const Texture& dep
     constants.width = static_cast<float>(std::min(width, wide.width));
     constants.height = static_cast<float>(std::min(height, wide.height));
     constants.seconds = exposure_ready_ ? seconds : -1.0f;
-    exposure_ready_ = true;
     @autoreleasepool {
         id<MTLComputeCommandEncoder> const compute = [(__bridge id<MTLCommandBuffer>)commands computeCommandEncoder];
+        if (compute == nil) {
+            return;  // no encoder (memory, or a lost device): the exposure is not measured this frame, and starts afresh next
+        }
+        exposure_ready_ = true;
         compute.label = @"scene camera meter";
         [compute setComputePipelineState:(__bridge id<MTLComputePipelineState>)meter_];
         [compute setTexture:metal(wide) atIndex:0];

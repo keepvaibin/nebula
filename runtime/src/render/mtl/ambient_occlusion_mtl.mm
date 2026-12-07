@@ -80,6 +80,11 @@ bool AmbientOcclusion::initialize(Format depth_format) {
         depth.depthCompareFunction = MTLCompareFunctionAlways;
         depth.depthWriteEnabled = NO;
         no_depth_ = own([device() newDepthStencilStateWithDescriptor:depth]);
+        if (no_depth_ == nullptr) {
+            std::cerr << "[ambient-occlusion] the multiply's depth state could not be made\n";
+            shutdown();
+            return false;
+        }
     }
     ready_ = true;
     return true;
@@ -97,8 +102,8 @@ void AmbientOcclusion::shutdown() noexcept {
     }
     for (Apply& apply : apply_) {
         release(apply.pipeline);
-        apply = Apply{};
     }
+    apply_.clear();
     for (Object& compiled : functions_) {
         release(compiled);
         compiled = nullptr;
@@ -118,18 +123,15 @@ void AmbientOcclusion::prepare_pipelines(std::span<const ScenePassFormat> passes
 
 // The multiply: the shader's output times the scene target's colour (RGB; the game's alpha stays), no depth.
 Object AmbientOcclusion::apply_pipeline(Format color_format, unsigned samples, bool fused) {
-    Apply* free_slot = nullptr;
-    for (Apply& apply : apply_) {
-        if (apply.pipeline != nullptr && apply.color == color_format && apply.samples == samples && apply.fused == fused) {
-            return apply.pipeline;
-        }
-        if (apply.pipeline == nullptr && free_slot == nullptr) {
-            free_slot = &apply;
+    for (const Apply& apply : apply_) {
+        if (apply.color == color_format && apply.samples == samples && apply.fused == fused) {
+            return apply.pipeline;  // null for a key that could not be made: reported once, not tried again
         }
     }
     const Object vs = function(kApplyVs);
     const Object ps = function(fused ? kApplyFusedPs : kApplyPs);
-    if (free_slot == nullptr || vs == nullptr || ps == nullptr) {
+    if (vs == nullptr || ps == nullptr) {
+        apply_.push_back(Apply{color_format, samples, fused, nullptr, true});
         return nullptr;
     }
     @autoreleasepool {
@@ -154,11 +156,12 @@ Object AmbientOcclusion::apply_pipeline(Format color_format, unsigned samples, b
         if (state == nil) {
             std::fprintf(stderr, "[ambient-occlusion] the multiply's pipeline: %s\n",
                          error != nil ? error.localizedDescription.UTF8String : "");
+            apply_.push_back(Apply{color_format, samples, fused, nullptr, true});
             return nullptr;
         }
-        *free_slot = Apply{color_format, samples, fused, own(state)};
+        apply_.push_back(Apply{color_format, samples, fused, own(state), false});
     }
-    return free_slot->pipeline;
+    return apply_.back().pipeline;
 }
 
 bool AmbientOcclusion::ensure(std::shared_ptr<Texture>& target, unsigned width, unsigned height, Format format, const char* name) {
@@ -238,6 +241,9 @@ bool AmbientOcclusion::prepare(Object commands, const Texture& depth, unsigned p
     tiles_offset_ = tiles_at.offset;
     @autoreleasepool {
         id<MTLComputeCommandEncoder> const compute = [(__bridge id<MTLCommandBuffer>)commands computeCommandEncoder];
+        if (compute == nil) {
+            return false;  // no encoder (memory, or a lost device): the frame goes without the occlusion
+        }
         compute.label = @"ambient occlusion";
         const Object encoder = (__bridge void*)compute;
         if (mark) mark(Stage::Distance);

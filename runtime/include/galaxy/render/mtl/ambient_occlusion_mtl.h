@@ -66,9 +66,12 @@ private:
         Format color = Format::None;
         unsigned samples = 0;
         bool fused = false;         // makes the multiplier from the denoised occlusion (AO_PASS_apply_ps)
-        Object pipeline = nullptr;  // id<MTLRenderPipelineState>
+        Object pipeline = nullptr;  // id<MTLRenderPipelineState>; null for a key that could not be made (not tried again)
+        bool failed = false;
     };
-    std::array<Apply, 24> apply_{};
+    // One entry per key asked for, never evicted: a few dozen keys at most, and a pipeline a frame in flight uses is
+    // never let go of.
+    std::vector<Apply> apply_;
     // This frame's occlusion is one pixel per scene target pixel: no multiplier image or pass; the multiply reads the
     // denoised occlusion.
     bool fused_ = false;
