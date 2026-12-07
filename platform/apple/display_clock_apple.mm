@@ -470,6 +470,11 @@ void metal_link_layer(void* layer) noexcept {
         on_link_thread(^{
             place_metal_link(metal_layer);
         });
+        // Waited for (a second at most), as the link's letting go is: a caller that took the layer's own drawable before
+        // the link's thread placed it would wait in nextDrawable for good once the link is on the layer (run 47854685261:
+        // the link placed again on a stalled layer, and the next frame never let go of).
+        std::unique_lock<std::mutex> lock(g_link_mutex);
+        g_link_ready.wait_for(lock, std::chrono::seconds(1), [] { return g_link_runs; });
     }
 }
 
