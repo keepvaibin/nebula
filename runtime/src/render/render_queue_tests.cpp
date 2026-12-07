@@ -4,8 +4,11 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 
+using galaxy::render::present_left_for_newer;
 using galaxy::render::queue_place;
+using galaxy::render::QueuedPresent;
 
 namespace {
 
@@ -66,6 +69,38 @@ int main() {
     check(queued_by(kDepth, t0, t0, t0 + 2 * kStall) == kStalled, "held inside a list: the game runs ahead");
     check(queued_by(kDepth, 0, t0, t0 + 2 * kStall) == kStalled, "held outside a list: the game runs ahead");
     check(queued_by(kDepth, 0, t0, t0 + 1'700'000'000u) == kStalled, "held 1.7 s: the stalled depth, no more");
+    // The newest picture's rule: a picture is left for a present queued behind it that shows the newest picture.
+    const auto same = [](const QueuedPresent& queued) { return queued; };
+    const QueuedPresent list_present{true, false, false};
+    const QueuedPresent list_alone{false, false, false};  // a list whose present is not asked (yet)
+    const QueuedPresent black{true, true, false};
+    const QueuedPresent lost{true, false, true};
+    const std::initializer_list<QueuedPresent> none{};
+    const std::initializer_list<QueuedPresent> newer{list_alone, list_present};
+    const std::initializer_list<QueuedPresent> lists_alone{list_alone, list_alone};
+    const std::initializer_list<QueuedPresent> black_only{black};
+    const std::initializer_list<QueuedPresent> lost_only{lost};
+    const std::initializer_list<QueuedPresent> behind_others{black, lost, list_present};
+    check(present_left_for_newer(true, false, false, newer, same),
+          "a present queued behind: the picture is left for it");
+    check(!present_left_for_newer(true, false, false, none, same), "nothing queued behind: the picture is presented");
+    check(!present_left_for_newer(true, false, false, lists_alone, same),
+          "lists queued behind with no present asked: the picture is presented");
+    check(!present_left_for_newer(true, false, false, black_only, same),
+          "a black present queued behind shows no picture: this one is presented");
+    check(!present_left_for_newer(true, false, false, lost_only, same),
+          "a present made for a lost card is never presented: this one is");
+    check(present_left_for_newer(true, false, false, behind_others, same),
+          "a picture's present behind the black and the lost ones: left for it");
+    check(!present_left_for_newer(true, false, true, newer, same),
+          "with in-between pictures (or frame generation) every present is the sequence's: presented");
+    check(!present_left_for_newer(true, true, false, newer, same), "a black present is never left");
+    check(!present_left_for_newer(false, false, false, newer, same), "a chunk that presents nothing: nothing left");
+#if defined(__linux__) && !defined(__ANDROID__)
+    check(galaxy::render::kPresentNewestOnly, "desktop Linux follows the newest picture's rule");
+#else
+    check(!galaxy::render::kPresentNewestOnly, "only desktop Linux follows the newest picture's rule");
+#endif
     if (failures != 0) {
         std::printf("%d failures\n", failures);
         return 1;
