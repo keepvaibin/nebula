@@ -110,10 +110,23 @@ void main(uint3 id : SV_DispatchThreadID) {
     // A surface whose painted reflection is its look, past the preset's roughness: its map alone, no ray (the lobe so
     // wide that the map's own blur is what it mirrors, as the game draws it). Any other: one ray; where it meets nothing,
     // the sky along it or its map, whichever is brighter.
+    // The painted reflection is what the game shows of the surface's mirror (its map by its tint, at its share of the
+    // look; all of it for a metal), so where it stands for the light along a ray it is that over the surface's own
+    // mirror albedo, which rt_reflect_out.hlsl multiplies back: the picture then shows the game's own reflection. As
+    // the ray's light it went through the albedo too: a metal whose colour is its painted tint showed the tint twice
+    // and half of it (Space Junk's teal chrome a near-black navy over open space).
+    const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, mirror_word(here));
+    const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
+    const uint item_here = g_item_map.Load(here).x;
+    const float painted_share = item_here != 0u ? float(g_items.Load(g_at.x + (item_here - 1u) * kItemBytes + 48u) >> 24u) / 255.0f : 0.0f;
+    const float3 painted_light = max(painted_share, saturate(m.metal)) / max(lobes.mirror, float3(0.05f, 0.05f, 0.05f));
     float3 seen;
     float far_ = kReflectReach;
     const bool painted_only = painted && roughness > (high ? kTracedRoughHigh : kTracedRoughMedium);
-    if (!painted_only || !environment_seen(here, s.smooth_, roughness, seen)) {
+    const bool map_alone = painted_only && environment_seen(here, s.smooth_, roughness, seen);
+    if (map_alone) {
+        seen *= painted_light;
+    } else {
         const uint rays = g_pass.y >= 3u && roughness >= 0.03f ? 2u : 1u;
         float3 seen_sum = float3(0.0f, 0.0f, 0.0f);
         for (uint ray_ = 0u; ray_ < rays; ++ray_) {
@@ -151,7 +164,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:
             // Space Junk's chrome, never black where the game shows it bright), a channel at a time.
             if (!look_.hit && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, painted)) {
-                end = max(end, painted);
+                end = max(end, painted * painted_light);
             }
             if (look_.hit) {
                 float3 o = rt_sky_mean();
@@ -175,8 +188,6 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         seen = seen_sum / float(rays);
     }
-    const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, mirror_word(here));
-    const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
     if ((g_pass.z & 4u) != 0u) {
         seen += g_lights_spec.Load(here).rgb / max(lobes.mirror, 0.02f);
     }

@@ -25,6 +25,7 @@ constexpr std::uint8_t kRtmtPaintedLit2 = 1u << 0u;  // HIT2_PAINTED_LIT: a pain
 constexpr std::uint8_t kRtmtTwin2 = 1u << 1u;     // HIT2_TWIN_BACKFACE: the back sheet of a coplanar water or fall pair
 constexpr std::uint8_t kRtmtLens2 = 1u << 2u;     // HIT2_LENS: a black hole's core
 constexpr std::uint8_t kRtmtHidden2 = 1u << 3u;   // HIT2_HIDDEN: a stand-in the tracer replaces
+constexpr std::uint8_t kRtmtColourUnlit2 = 1u << 4u;  // HIT2_COLOUR_UNLIT: lit, but its colour does not rise with light
 constexpr std::uint32_t kRtmtWaveScaleAt = 102u;  // HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
 constexpr std::uint32_t kRtmtThroughAt = 103u;    // the sun's share on its far side x 255
 constexpr std::uint32_t kRtmtBodyAt = 104u;       // f32 body: a clear thing's painted body over what passes (0 to 1); below 0 the class's own
@@ -96,6 +97,10 @@ struct RtLook {
     // for (rt_glue.cpp rt_item_light). `ambient_known` false: no program, or a channel the lights do not reach.
     float ambient[3]{};
     bool ambient_known = false;
+    // Lit, but its colour does not rise with light (HIT2_COLOUR_UNLIT): the raster shows its colour whole on every side
+    // (Ghostly's tower and the Galaxy Reactor's stone: their light only adds a glow through the alpha on the faces
+    // turned from it). rt_glue.cpp gives such a lit draw an ambient of white.
+    bool colour_unlit = false;
     bool glow_cooked_known = false;
     float glow_cooked[3]{};
 };
@@ -166,6 +171,7 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.twin = (record[kRtmtFlags2At] & kRtmtTwin2) != 0u;
     look.hidden = (record[kRtmtFlags2At] & kRtmtHidden2) != 0u || look.twin;
     look.lens = (record[kRtmtFlags2At] & kRtmtLens2) != 0u;
+    look.colour_unlit = (record[kRtmtFlags2At] & kRtmtColourUnlit2) != 0u;
     const bool environment = (flags & kRtmtEnvironment) != 0u && record[kRtmtEnvCoordAt] != 0u;
     look.environment = environment ? record[kRtmtEnvMapAt] : std::uint8_t{0xFFu};
     look.env_coord = environment ? record[kRtmtEnvCoordAt] : std::uint8_t{0u};

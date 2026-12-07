@@ -35,6 +35,8 @@ Texture2D<float4> g_motion : register(t11);   // its motion (w: the smooth surfa
 Texture2D<float4> g_through : register(t12);  // T (rt_transmit.hlsl): rgb in light units, a its share where traced
 Texture2D<float4> g_sun_seen : register(t13); // the sun's visibility on it (rt_sun.hlsl's second layer)
 Texture2D<float4> g_material : register(t14);  // its material (r the roughness: water's the waves' filtered slope)
+Texture2D<float4> g_layer_base : register(t15);  // its colour (rt_surface.hlsl g_base, display values)
+Texture2D<float4> g_framed : register(t16);      // glass over the frame's copy: its colour with the copy black, a 1
 Texture3D<float4> g_scatter : register(t18);   // the air in front (rt_scatter.hlsl, rt_air_seen), where g_pass.z bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
@@ -112,9 +114,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float rough = max(material_rough, water || foam ? kWaterGlint : kGlassGlint);
     // Met nothing: its painted reflection where brighter than the sky, a channel at a time, through the clear faces passed.
     float3 painted;
-    if (!l.hit && environment_seen(here, n, rough, painted)) {
+    const bool has_painted = environment_seen(here, n, rough, painted);
+    if (!l.hit && has_painted) {
         r = max(r, l.added + l.tint * painted);
     }
+    // The game's painted sheen at its own share of the look (item word 12, bits 24-31: how far the look moves between
+    // a white and a black reflection map), never under it: the traced mirror where it is brighter. By the Fresnel
+    // share alone (a few percent face on) Space Junk's glass bubbles read as black holes over open space, where the
+    // game draws them bright.
+    const float sheen_share = float(g_items.Load(at + 48u) >> 24u) / 255.0f;
+    const float3 sheen = has_painted ? sheen_share * painted : float3(0.0f, 0.0f, 0.0f);
     const ShadeMaterial m = shade_material(float3(0.0f, 0.0f, 0.0f), rough, 0.0f, ior,
                                            float3(0.0f, 0.0f, 0.0f), 0u);
     const ShadeLobes lobes = shade_lobes(m, max(c, kShadeNvLeast));
@@ -125,7 +134,30 @@ void main(uint3 id : SV_DispatchThreadID) {
     // A fall's sheet: its foam white water lit by the sun (its visibility; through the sheet from behind, a share) and
     // the sky, over what its clear streaks let through (T: the rock behind, the pool).
     float3 under = t;
-    if (foam) {
+    const float4 framed = g_framed.Load(here);
+    // A surface the game draws over a picture of the frame: what its program lays over that picture, as it shows it (a
+    // constant the raster does not light: lit by the tracer the cages went dim and the ice green under the aurora),
+    // and the picture's share of it (its colour with the picture white less with it black) of what that picture is:
+    // over a copy of the frame (crystal cages) the traced view through; over a mirror's view (Freezeflame's ice) the
+    // traced mirror, of the things it meets (the mirror's view draws no sky), in place of the Fresnel mirror, as the
+    // game's own mix holds its reflection. By the optics alone the ice showed the pool floor clear and the cages
+    // vanished; by the view through the ice showed the dark path under it where the game mirrors the rocks above.
+    // Mixed as the program mixes, in the display's encoding (the picture encoded, the sum decoded): summed in linear
+    // light the crystal over Freezeflame's coin showed 0.6 of the game's teal (0.3 + 0.6 x a copy of 0.8 is 0.78
+    // encoded, 0.57 linear; summed linear 0.43).
+    const bool framed_through = framed.a > 0.75f && !foam;
+    const bool framed_mirror = framed.a > 0.25f && framed.a <= 0.75f && !foam;
+    // A glass shell whose colour is its painted reflection (rt_surface.hlsl): its program's colour over the view
+    // through by its alpha, as the game blends it, the Fresnel mirror of what is there over both.
+    const bool framed_shell = framed.a > 0.0f && framed.a <= kRtShellMost + 0.5f / 255.0f && !water && !foam;
+    const float3 framed_share = saturate(g_layer_base.Load(here).rgb - framed.rgb);
+    if (framed_through) {
+        under = rt_lin(framed.rgb + framed_share * rt_enc(t));
+    } else if (framed_mirror) {
+        under = rt_lin(framed.rgb + framed_share * rt_enc(l.hit ? r : float3(0.0f, 0.0f, 0.0f)));
+    } else if (framed_shell) {
+        under = lerp(t, rt_lin(framed.rgb), saturate((framed.a - kRtShellLeast) / (kRtShellMost - kRtShellLeast)));
+    } else if (foam) {
         const float density = saturate((material_rough - kFallGloss) / (1.0f - kFallGloss));
         const float facing = dot(n, g_sun.xyz);
         const float3 lit = (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v +
@@ -138,7 +170,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             under = lerp(rt_clear_art(at) * lit, t, clear_);
         }
     }
-    float3 colour = view == 2u ? (1.0f - f) * under : view == 5u ? f * r + glint : f * r + glint + (1.0f - f) * under;
+    const float3 mirrored = framed_mirror ? sheen : framed_shell ? f * r : max(f * r, sheen);
+    const float keep = framed_mirror ? 1.0f : 1.0f - f;  // the mirror's view holds its reflection: no Fresnel share off it
+    float3 colour = view == 2u ? keep * under : view == 5u ? mirrored + glint : mirrored + glint + keep * under;
     if ((g_pass.z & 2u) != 0u && view == 0u) {
         const float4 air = rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z);
         colour = colour * saturate(air.a) + max(air.rgb, 0.0f);

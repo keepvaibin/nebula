@@ -99,7 +99,7 @@ enum class RtRes : std::uint8_t {
     // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it, T
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
     // its alpha (rt_clear.hlsl: rgb in the display's range, a 1 where it covers; RenderCore::rt_clear_over).
-    ItemMap2, Guide2, Normals2, Motion2, Material2, Base2, LayerItem, SunRaw2, Transmit, Clear,
+    ItemMap2, Guide2, Normals2, Motion2, Material2, Base2, LayerItem, Framed2, SunRaw2, Transmit, Clear,
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
     // then the air in front of each cell integrated from the eye (rt_scatter.hlsl: rgb the light the air scatters toward
@@ -245,7 +245,8 @@ inline constexpr RtNode kRtNodes[] = {
      false, false, false, false, true},
     {RtShader::PrimaryVis, "primary-vis-clear", {}, {RtRes::ItemMap2}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     {RtShader::Surface, "surface-clear", {},
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2, RtRes::Base2, RtRes::LayerItem}, RtCache::None, RtGrid::Pixels,
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2, RtRes::Base2, RtRes::LayerItem, RtRes::Framed2}, RtCache::None,
+     RtGrid::Pixels,
      0u, 0u, false, false, false, true},
     {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
      RtGrid::Pixels, 0u, 0u, false, false, false, true},
@@ -256,8 +257,8 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::TransmitReference, "transmit-paths", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2},
      {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::None, RtRes::None, RtRes::None,
-      RtRes::Scatter},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::Framed2,
+      RtRes::None, RtRes::Scatter},
      {RtRes::Clear},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // The traced colour, and on a frame with the game's lamps what they add (rt_plan takes one of the two). I (t16)
@@ -475,7 +476,7 @@ struct RtFrameInput {
     rt::BufferView mesh[rt::kPassMeshBuffers]{};
     std::uint32_t mesh_at[rt::kPassMeshBuffers]{};
     std::span<const std::uint32_t> items;  // kRtItemWords an item, by the instances' ids
-    std::span<const float> sets;           // t2: four floats a light set (its lamp's place and radius); may be empty
+    std::span<const float> sets;           // t2: eight floats a light set (its fill: rt_glue.cpp rt_set_fills); may be empty
     std::span<const RtInstanceIn> instances;
     std::span<const RtSkinIn> skins;
     // The frame's emitters, their tiles and their links to the frame before (rt_emitters.h), finished, binned and linked;
@@ -615,6 +616,7 @@ public:
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
     std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its first draw lit by
+    std::vector<float> frame_set_fills;            // each light set's fill for the shaders (t2; rt_glue.cpp rt_set_fills)
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
     // The game's drop shadows this walk: the slots of the volumes' draws the raster leaves out (sorted: the tracer draws
     // those shadows), and the landing cue's line in the world (the feet, the body's radius; the drop's way, its length).
@@ -653,6 +655,7 @@ public:
     std::uint32_t frame_blended = 0u;  // instances of the second layer (blended draws: glass, water, a translucent sheet)
     std::uint32_t frame_site_water = 0u;  // of them, code-drawn water (rt_glue.cpp rt_site_water) posed by the skin pass
     std::uint32_t frame_site_solid = 0u;  // code-drawn meshes drawn into the depth, posed by the skin pass (opaque)
+    std::vector<std::uint32_t> frame_mirror_targets;  // targets a mirror's view draws (NEBULA_LAYER_MIRROR), sorted
     std::uint32_t frame_framed_glass = 0u;  // of the second layer, glass drawn opaque over the frame's copy (rt_glue.cpp)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.

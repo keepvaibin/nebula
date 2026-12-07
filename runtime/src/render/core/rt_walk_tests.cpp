@@ -1219,6 +1219,11 @@ bool a_record_reads_back_whole() {
     flagged[kRtmtFlags2At] = kRtmtLens2 | kRtmtHidden2;
     rt_look_of_record(flagged, twin);
     ok &= expect(twin.lens && twin.hidden && !twin.twin, "a black hole's core: a lens, hidden");
+    // Lit, its colour not rising with light (HIT2_COLOUR_UNLIT): read as such, and only by its bit.
+    ok &= expect(!twin.colour_unlit, "no colour-unlit bit: lit as its ambient says");
+    flagged[kRtmtFlags2At] = kRtmtColourUnlit2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.colour_unlit && !twin.hidden && !twin.lens, "the colour-unlit bit: colour unlit, nothing else");
     // A painted material shows itself unless the cook de-baked it (HIT2_PAINTED_LIT); no other class ever does.
     flagged[0] = kRtmtPainted;
     flagged[kRtmtFlags2At] = 0u;

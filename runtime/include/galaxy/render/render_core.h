@@ -271,6 +271,7 @@ private:
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
                 core::RtFrameInput& in);
+    void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
     // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
     bool rt_takes_lamps();

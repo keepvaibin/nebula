@@ -38,7 +38,8 @@ float3 rt_eye_dir(float3 w) {
 }
 // A lit draw's own light against the frame's (item word 22, rt_glue.cpp rt_item_light): the game lights each draw by
 // its own set's key and its material's ambient, the traced sun and sky are the set most draws read. Its sky over the
-// frame's sky, channel by channel, and its sun over the frame's sun; 1 where the word is 0.
+// frame's sky, channel by channel (a byte each: 16 steps a doubling, 1 at 128), and its sun over the frame's sun (x 32);
+// 1 where the word is 0.
 struct RtItemLight {
     float3 sky;
     float sun;
@@ -46,7 +47,8 @@ struct RtItemLight {
 RtItemLight rt_item_light(uint at) {
     const uint word = g_items.Load(at + 88u);
     RtItemLight own;
-    own.sky = word != 0u ? float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) / 32.0f : float3(1.0f, 1.0f, 1.0f);
+    own.sky = word != 0u ? exp2((float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) - 128.0f) / 16.0f)
+                         : float3(1.0f, 1.0f, 1.0f);
     own.sun = word != 0u ? float(word >> 24u & 127u) / 32.0f : 1.0f;
     return own;
 }
@@ -59,10 +61,45 @@ RtItemLight rt_item_light_frame() {
     own.sun = 1.0f;
     return own;
 }
-float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
-    return held * min(own.sky, 1.0f) + sky * open_ * max(own.sky - 1.0f, 0.0f);
+// The extra (own.sky the ratio of the raster's own ambient to the frame's) is in the frame's ambient colour
+// (g_sun_curve[0], the display's) at the lighting sky's strength; the sky's where it is not known. In the sky's colour a character lit
+// mostly by its own high ambient (the key adds little before the raster's clamp) took the sky picture's hue: Sea
+// Slide's penguins lavender, their navy and white gone, Mario's face blue.
+float3 rt_frame_ambient(float3 sky) {
+    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+    const float3 a = pow(saturate(g_sun_curve[0].rgb), 2.2f);
+    // its hue, at the sky's strength (the frame's lighting sky is the art's ambient share at the dome's hue)
+    return g_sun_curve[0].w != 0.0f && dot(a, luma) > 1e-5f ? a * (dot(max(sky, 0.0f), luma) / dot(a, luma)) : sky;
 }
-ByteAddressBuffer g_sets : register(t2);   // 16 bytes a set: its lamp's place and radius (0: none)
+float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
+    return held * min(own.sky, 1.0f) + rt_frame_ambient(sky) * open_ * max(own.sky - 1.0f, 0.0f);
+}
+ByteAddressBuffer g_sets : register(t2);   // 32 bytes a light set: its fill (rt_glue.cpp rt_set_fills; rt_fill_light)
+
+// Item word 1 bit 25 (rt_glue.cpp kRtItemFill): its material's colour channel sums its light set's fill (light 1). Its
+// light set from 1 in bits 8-24.
+static const uint kItemFill = 1u << 25u;
+// The fill's light on a face of the item at `at` whose shading normal is `n` (the eye's space), in linear light, as the
+// raster sums it (program.hlsli light_term): the ambient A and the fill F by n.l in the display's encoding, clamped at
+// white, lin(sat(A + F n.l)) - lin(A) over the ambient the sky gives already. A its own (the frame's A by its own share,
+// rt_item_light). Unshadowed, as the game's: the near field's openness takes it where the caller has it. None where the
+// item does not sum the fill, its set has none, or the frame's ambient is not known.
+float3 rt_fill_light(uint at, float3 n, RtItemLight own) {
+    const uint flags = g_items.Load(at + 4u);
+    const uint set = flags >> 8u & 0x1FFFFu;
+    if ((flags & kItemFill) == 0u || set == 0u || g_sun_curve[0].w == 0.0f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float4 toward = asfloat(g_sets.Load4((set - 1u) * 32u));
+    if (toward.w == 0.0f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float3 fill = max(asfloat(g_sets.Load4((set - 1u) * 32u + 16u)).rgb, 0.0f);
+    const float3 shade = pow(max(saturate(g_sun_curve[0].rgb), 1e-6f), 2.2f) * own.sky;
+    const float3 a = pow(max(shade, 1e-9f), 1.0f / 2.2f);
+    const float facing = saturate(dot(n, toward.xyz));
+    return max(pow(max(saturate(a + fill * facing), 1e-6f), 2.2f) - min(shade, 1.0f), 0.0f);
+}
 ByteAddressBuffer g_drops : register(t3);  // the emitters (48 bytes each, from g_glow.x) and the reservoirs' remap (g_kept.x)
 ByteAddressBuffer g_tiles : register(t4);  // the emitters' tiles (two uints a tile: first entry, how many) and entries
 Texture2D<float> g_depth_map : register(t5);
@@ -326,7 +363,8 @@ static const uint kRtLiveFlag = 1u << 31u;
 // its footprint (a map's level: 0.5 log2(lod.x x its texels) + lod.y, at least 0), for a stage that reads another map
 // through that coordinate (kRtStageSameCoord: Mario's face's second map, a decal over a body); any other map its mean.
 // The colour the game draws, before light, 0 to 1.
-float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod) {
+float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
+                              out float alpha) {
     const uint4 h0 = arena_words4(arena, at), h5 = arena_words4(arena, at + 80u), h6 = arena_words4(arena, at + 96u);
     uint4 h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u), h3 = arena_words4(arena, at + 48u),
           h4 = arena_words4(arena, at + 64u);
@@ -441,7 +479,13 @@ float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint li
     // 1.2), read white.
     const float3 out_colour = max(reg[0].rgb, 0.0f);
     const float most = max(out_colour.r, max(out_colour.g, out_colour.b));
+    alpha = saturate(reg[0].a);
     return most > 1.0f ? out_colour / most : out_colour;
+}
+// The program's colour alone.
+float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod) {
+    float alpha;
+    return rt_program_colour_alpha(arena, at, map, vertex, live, maps, uv, lod, alpha);
 }
 
 // The first byte of the six rows that place vertex `vertex` of a mesh: the item's row, or the matrix the vertex names
@@ -793,8 +837,68 @@ float3 rt_env_tint(uint at) {
     return (word & 0x1000000u) != 0u ? rt_lin(float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) / 255.0f)
                                      : float3(1.0f, 1.0f, 1.0f);
 }
+// A surface's painted reflection's map as its draw reads it (rt_environment.hlsli environment_seen: the coordinate
+// from the smooth normal `n`, the eye's, through the draw's matrix rows), the sample as the map holds it (display
+// values and alpha), for the item at `at`. False where the item names no painted reflection.
+bool rt_environment_sample(uint at, float3 n, float roughness, out float4 sample_) {
+    sample_ = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const uint block = g_items.Load(at + 84u);
+    if (block == 0u) {
+        return false;
+    }
+    const uint4 head = g_items.Load4(block);
+    if ((head.w & kCoordEnvironment) == 0u) {
+        return false;
+    }
+    const float4 c0 = asfloat(g_items.Load4(block + 16u)), c1 = asfloat(g_items.Load4(block + 32u)), c2 = asfloat(g_items.Load4(block + 48u));
+    // The draw's matrix (word 7): its place rows, or for a draw whose vertices name their own (word 10) the first
+    // matrix's normal rows, as program.hlsli eye_normal_skinned reads them. Its scale is the cube root of its volume.
+    const uint row = mesh_at(8u) + g_items.Load(at + 28u) * 16u + (g_items.Load(at + 40u) != 0u ? 48u : 0u);
+    const float3x3 m = float3x3(asfloat(g_rows.Load3(row)), asfloat(g_rows.Load3(row + 16u)), asfloat(g_rows.Load3(row + 32u)));
+    const float scale = pow(max(abs(determinant(m)), 1e-12f), 1.0f / 3.0f);
+    const uint space = head.y & 3u;
+    float3 e = n * scale;  // ENV_EYE
+    if (space == 1u) {
+        e = normalize(mul(n, m));  // the model's own: the place rows turned back (transpose), unit as its vertices hold it
+    } else if (space == 2u) {
+        e = rt_world_dir(n) * scale;
+    }
+    const float4 c = float4(e, 1.0f);
+    const float q = (head.y & 4u) != 0u ? dot(c, c2) : 1.0f;
+    if (!(abs(q) > 1e-6f)) {
+        return false;
+    }
+    float2 uv = float2(dot(c, c0), dot(c, c1)) / q;
+    const uint map = head.x;
+    uint map_width, map_height;
+    g_textures[NonUniformResourceIndex(map)].GetDimensions(map_width, map_height);
+    // Addressed as the draw samples its map (block word 2: s | t << 2; 0 clamp, 1 repeat, 2 mirror), the passes' own
+    // sampler repeating: a large model's coordinate runs far past the map, and a clamped map reads its edge there where
+    // a repeated one reads its streaks again (Space Junk's chrome sides: dark with light streaks, the raster's silver).
+    [unroll] for (uint axis = 0u; axis < 2u; ++axis) {
+        const uint mode = head.z >> (axis * 2u) & 3u;
+        const float size = float(max(axis == 0u ? map_width : map_height, 1u));
+        if (mode == 0u) {
+            uv[axis] = clamp(uv[axis], 0.5f / size, 1.0f - 0.5f / size);
+        } else if (mode == 2u) {
+            const float folded = uv[axis] - 2.0f * floor(uv[axis] * 0.5f);  // 0 to 2
+            uv[axis] = folded > 1.0f ? 2.0f - folded : folded;
+        }
+    }
+    const float level = roughness * log2(float(max(max(map_width, map_height), 1u)));
+    sample_ = g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, uv, level);
+    return rt_is_finite(sample_);
+}
 // A clear thing's art under full light (item word 12) in linear light, held under 0.9 a channel as the hit shading holds
 // an albedo.
+// Item word 20 of glass the game draws over a copy of the frame (rt_glue.cpp kRtFramedCopy; its word 8 no map).
+static const uint kRtFramedCopy = 0xFFFFFFFEu;
+// The same over a mirror's view (rt_glue.cpp kRtFramedMirror): its share mixes the traced mirror's light.
+static const uint kRtFramedMirror = 0xFFFFFFFDu;
+// The clear layer's framed alpha (rt_surface.hlsl g_framed, rt_clear.hlsl): over 0.75 glass over the frame's copy, 0.25
+// to 0.75 over a mirror's view, kRtShellLeast to kRtShellMost a glass shell whose colour is its painted reflection, its
+// program's alpha from the least to the most (0 none).
+static const float kRtShellLeast = 4.0f / 255.0f, kRtShellMost = 60.0f / 255.0f;
 float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);

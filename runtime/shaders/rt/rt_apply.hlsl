@@ -55,9 +55,13 @@ static const float kLandingCue = 0.30f;
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
 
 // A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within
-// kLensReach R of its centre is bent toward it, kLensBendMost at the horizon falling as (R / b)^2, eased by (1 - x^2)^3
-// (x: where b stands from R to kLensReach R) to exactly none at kLensReach R with no step in it or its first two slopes.
-// The bent ray goes on from its nearest point to the centre and shows what it meets (the reflections' walk,
+// kLensReach R of its centre is bent toward it as a point mass bends light: what is seen at b from the centre comes
+// from b - R^2 / b (the point lens's map, its Einstein ring at the horizon: there the light from straight behind the
+// hole, drawn round it), the pull eased by (1 - x^2)^3 (x: where b stands from R to kLensReach R) to exactly none at
+// kLensReach R with no step in it or its first two slopes. The stars and the faces behind stretch round the horizon
+// and close up at its edge, every side alike. By a fixed bend (0.3 rad at the horizon, far past the hole's own width
+// on the screen) the ray crossed to the far side and showed the sky beside the tower: a blue crescent in the disc.
+// The bent ray goes on from the hole's plane and shows what it meets (the reflections' walk,
 // rt_mirror_seen: the stars and the nebula of the sky picture, the geometry behind the hole), over the game's own
 // pixel by the same ease (`share`): whole at the horizon, none where the bend ends, so no edge shows where the lens
 // stops and the scene's own light carries on. A ray passing inside R is swallowed: black, its edge eased over a tenth
@@ -66,8 +70,7 @@ static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
 // hard round seam. `far_`: how far the pixel's own surface is along the ray (0: none, the sky): a surface nearer than
 // the hole's middle is not bent. False: no lens bends the ray.
 static const uint kLensesMost = 4u;          // g_lens: rt_glue.cpp kRtLensesMost
-static const float kLensBendMost = 0.3f;     // radians, at the horizon
-static const float kLensReach = 4.0f;        // of R
+static const float kLensReach = 3.0f;        // of R: where the game's warp ends (rt_glue.cpp kRtLensWarpReach)
 static const float kLensRimSheen = 0.12f;    // the photon ring's lift of what is seen
 static const float kLensRimWidth = 0.12f;    // of R
 bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float share) {
@@ -95,13 +98,12 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         }
         const float x = saturate((b - r) / ((kLensReach - 1.0f) * r));
         const float ease = (1.0f - x * x) * (1.0f - x * x) * (1.0f - x * x);
-        const float bend = kLensBendMost * (r / b) * (r / b) * ease;
-        const float3 toward = off / b;
-        const float3 bent = normalize(dir * cos(bend) + toward * sin(bend));
+        const float source_b = b - (r * r / b) * ease;  // at or past 0 for b at or past R
+        const float3 source = lens.xyz - (off / b) * source_b;  // on the hole's plane, where the light seen comes from
+        const float3 bent = normalize(source);
         uint seed = rt_seed(pixel, g_more.y, 71u);
-        // From past the lens's reach along the bent ray: from its closest approach the ray met the hole's own swirl
-        // (its art, within kLensReach R) and showed it opaque, a hard red disc at the core.
-        const float3 behind = rt_mirror_seen(dir * t + bent * (kLensReach * r), bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed);
+        // From the hole's plane on (its core and dust are out of the tracer's scene): what stands behind it.
+        const float3 behind = rt_mirror_seen(source, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed);
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
         seen = behind * (1.0f + kLensRimSheen * exp(-rim * rim)) * smoothstep(r, 1.1f * r, b);
         share = ease;
@@ -240,6 +242,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         own = rt_item_light(g_at.x + (own_item - 1u) * kItemBytes);
     }
     sky_seen = rt_item_sky(own, sky_seen, sky, open_);
+    // The fill the raster lights it by besides the key (a character's camera light, a planet's second light).
+    if (own_item != 0u) {
+        sky_seen += rt_fill_light(g_at.x + (own_item - 1u) * kItemBytes, smooth_, own) * open_;
+    }
     // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
     const float4 base = g_base.Load(pixel);
     const float3 lamps = (g_pass.w & 2u) != 0u ? max(g_lamps.Load(pixel).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);

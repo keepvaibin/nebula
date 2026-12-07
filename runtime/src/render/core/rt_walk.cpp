@@ -107,6 +107,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Material", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Base", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Layer Item", ImageFormat::Rg16f, RtSize::Full, false},
+    {"Nebula RT Clear Framed", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},

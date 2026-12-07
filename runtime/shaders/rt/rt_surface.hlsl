@@ -14,6 +14,10 @@ RT_FORMAT(rgba8) RWTexture2D<float4> g_base : register(u4);
 // The second layer's item at the pixel, from 1 (0: none), as its low ten bits and the rest, each exact in a half: the
 // blended draws own this layer's light where it is theirs (program.hlsli traced_mirror_own). Bound on that layer only.
 RT_FORMAT(rg16f) RWTexture2D<float2> g_layer_item : register(u5);
+// Glass drawn over a copy of the frame (item word 20 kRtFramedCopy): its program's colour with the copy read black, a 1;
+// over a mirror's view (kRtFramedMirror) a 0.5 (0 elsewhere). g_base holds it with the copy read white; rt_clear.hlsl lays the view through by the difference, as
+// the game lays its copy of the frame. Bound on the second layer only.
+RT_FORMAT(rgba8) RWTexture2D<float4> g_framed : register(u6);
 
 // The surface's own normal from the depth around the pixel: across and down, each from the neighbour nearer in
 // depth, so an edge takes its own side.
@@ -178,6 +182,9 @@ void no_surface(uint2 id, bool second) {
     g_motion[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     g_material[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     g_base[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (second) {
+        g_framed[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
 }
 
 // The item map's triangle where the prepass could not name it (a Vulkan device without geometry shaders).
@@ -285,6 +292,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     if (second && item == 0u) {
         g_guide[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no blended surface here: its filters leave the pixel
+        g_framed[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;  // and the picture keeps the opaque layer's light
     }
     const float depth = g_depth_map.Load(int3(pixel, 0));
@@ -420,6 +428,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Its material's program (item word 18; rt_hit_read): on the map's sample and the vertex's colour, the light painted
     // into whichever carries it taken out first.
     const uint program = g_items.Load(at_item + 72u);
+    float4 framed = float4(0.0f, 0.0f, 0.0f, 0.0f);
     if ((program & kRtProgramFlag) != 0u && shaded.z < kMeshNone) {
         float4 vertex = vertex_colour;
         if (gains != 0u) {
@@ -432,6 +441,31 @@ void main(uint3 id : SV_DispatchThreadID) {
         const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
         base.rgb = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
                                      g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, 0.0f));
+        // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
+        // program lays over it whatever shows through (Freezeflame's cyan lake and crystal cages: lerp(K, copy, ras)).
+        const uint framed_word = g_items.Load(at_item + 80u);
+        if (second && (framed_word == kRtFramedCopy || framed_word == kRtFramedMirror)) {
+            framed = float4(saturate(rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
+                                                       float4(0.0f, 0.0f, 0.0f, sample_.a), vertex, g_items.Load(at_item + 64u),
+                                                       g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, 0.0f))),
+                            framed_word == kRtFramedMirror ? 0.5f : 1.0f);
+        }
+        // A glass shell whose colour is its painted reflection (its colour map is its environment map: the air bubbles
+        // of Space Junk and StarDust, lerp(C1, C0, env x env)): its program on that map read as the draw reads it (the
+        // normal's coordinate, not the mesh's), with its alpha, for the clear layer to lay over the view through as the
+        // game blends it. Read through the mesh's coordinate the shells traced as dark glass with a grey rim.
+        if (second && framed.a == 0.0f && class_ == kClassGlass) {
+            const uint shell_block = g_items.Load(at_item + 84u);
+            float4 shell_map;
+            if (shell_block != 0u && g_items.Load(shell_block) == third.x &&
+                rt_environment_sample(at_item, normalize(smooth_), 0.0f, shell_map)) {
+                float shell_alpha;
+                const float3 shell = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, shell_map,
+                                                             vertex, g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
+                                                             float2(map_per_pixel, 0.0f), shell_alpha);
+                framed = float4(saturate(shell), kRtShellLeast + (kRtShellMost - kRtShellLeast) * saturate(shell_alpha));
+            }
+        }
     }
     // Falling water and foam (WaterFoam) as what they are: water, its streaks clear and glossy (water's Fresnel mirror
     // of the sky and the sun's glint on the ribbons and the lip), its aerated white rough (droplets scatter light every
@@ -483,4 +517,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // a: 1 where the colour is the mesh's own (its maps and vertices read at the pixel), 0 where only the record's is
     // known (no triangle, or a skinned draw: rt_apply.hlsl).
     g_base[id.xy] = rt_finite(float4(saturate(base.rgb), shaded.z < kMeshNone ? 1.0f : 0.0f));
+    if (second) {
+        g_framed[id.xy] = rt_finite(framed);
+    }
 }

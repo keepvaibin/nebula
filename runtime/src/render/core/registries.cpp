@@ -579,9 +579,11 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
     model.mesh_count = view.mesh_count;
     model.material_names.resize(view.material_count);
     model.material_hashes.resize(view.material_count);
+    model.material_light_masks.resize(view.material_count);
     for (std::uint32_t m = 0; m < view.material_count; ++m) {
         const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, m);
         model.material_hashes[m] = matl.name_hash;
+        model.material_light_masks[m] = matl.light_masks[0];
         model.material_names[m] = lower_name_at(file, view, matl.name_at);
     }
 

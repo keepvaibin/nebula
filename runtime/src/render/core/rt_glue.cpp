@@ -153,7 +153,21 @@ void rt_keep_glow_lamps(core::RtWalk& rt, std::vector<std::uint32_t>& items) {
 }
 // rt_sharc.hlsli kItemDynamic: a thing that moves on its own (a skinned body, a character) reads the radiance cache and
 // never writes it, so it leaves no light behind it in the air. The light set's number keeps bits 8 to 25.
-constexpr std::uint32_t kRtItemDynamic = 1u << 26u, kRtLightSetsMost = (1u << 18u) - 1u;
+constexpr std::uint32_t kRtItemDynamic = 1u << 26u, kRtLightSetsMost = (1u << 17u) - 1u;
+// Item word 1 bit 25: its material's colour channel sums its light set's light 1, the fill (rt_common.hlsli
+// rt_fill_light; the set's fill in t2, RenderCore::rt_set_fills).
+constexpr std::uint32_t kRtItemFill = 1u << 25u;
+// The ambient of a lit draw whose colour does not rise with light (rt_record.h RtLook::colour_unlit).
+// Word 22's ambient ratio bytes (rt_item_light; rt_common.hlsli rt_item_light): the byte of a ratio of 1, and steps a
+// doubling.
+constexpr float kRtOwnOne = 128.0f, kRtOwnSteps = 16.0f;
+constexpr float kRtAmbientWhite[3] = {1.0f, 1.0f, 1.0f};
+// A light set's light the raster lights a channel by besides the key (light 0): light 1, the fill (lights 2 and 3 light
+// an alpha channel or nothing in the game's programs; 4 and from 8 on are point lights, the lamps' own).
+constexpr std::uint32_t kRtFillLight = 1u;
+// The fill table's floats a set (t2, rt_common.hlsli g_sets): its direction in the eye's space (unit) and 1, its colour
+// (0-1 a channel, as the game's 0-255) and 0.
+constexpr std::size_t kRtSetFillFloats = 8u;
 // The radiance cache's anchor (rt_frame.hlsli g_sharc_anchor): the camera snapped to this many units (the near cells'
 // 15 by 2^10), moved only when the camera goes past it; the near cells' size.
 constexpr double kRtSharcAnchorStep = 15360.0;
@@ -184,6 +198,13 @@ constexpr float kRtSkyOfSun = 0.08f, kRtSkyHue = 0.55f, kRtSkyRatio = 2.2f;
 // what is drawn in it takes no drop shadow.
 constexpr std::uint8_t kRtPhaseNoShadow = 1u;
 constexpr std::uint32_t kRtNoMap = 0xFFFFFFFFu;
+// Item word 20 of a clear-layer draw over the frame's copy (framed glass, a lake; its word 8 kRtNoMap): rt_surface.hlsl's second layer
+// writes its program's colour with the copy read black as well (Framed2), rt_clear.hlsl lays the traced view through
+// by the difference, the game's own mix (rt_common.hlsli kRtFramedCopy).
+constexpr std::uint32_t kRtFramedCopy = 0xFFFFFFFEu;
+// The same where that picture is a mirror's view (a target a NEBULA_LAYER_MIRROR pass draws: Freezeflame's ice): its
+// share mixes the traced mirror's light in place of the view through.
+constexpr std::uint32_t kRtFramedMirror = 0xFFFFFFFDu;
 // The share of a lit face's light the sun gives, the rest the lighting sky's, where no key light is named.
 constexpr float kRtSunShare = 0.7f;
 // Frames between the tracer's summary lines in the log.
@@ -235,6 +256,7 @@ struct DrawMap {
     std::uint32_t environment = kRtNoMap;
     std::uint32_t environment_wrap = 0u;  // its map's addressing as the draw samples it: s | t << 2 (TexWrap: 0 clamp, 1 repeat, 2 mirror)
     bool map_target = false;  // its colour map is a target's picture (the frame's copy a crystal's IndTex warps)
+    std::uint32_t target_texture = 0u;  // that target's texture id
 };
 
 // Whether one of the mesh's forms (its material's, core::FormMap) is drawn by these programs.
@@ -273,9 +295,14 @@ float rt_key_share(float ambient, float key) noexcept {
 // the key light and ambient of the light set most draws read (rt_sun); the game lights each draw by its own set's key
 // and its material's ambient, and those differ (Ghostly's green pod and tower read an ambient far over the stage's, so
 // the raster shows them bright on every side). Its ambient in linear light over the frame's, channel by channel (bytes
-// 0-2, x 32: 1 is 32, at most 7.97), and its key's share in linear light (rt_key_share), over the frame's by
+// 0-2, kRtOwnSteps a doubling from 1 at kRtOwnOne: 1/256 to 240, a step 4.4%; x 32 capped the ratio at 7.97, and a
+// white ambient under the Bowser stages' dark one, 37 times it, took a fifth of its light), and its key's share in
+// linear light (rt_key_share), over the frame's by
 // luminance (byte 3 bits 0-6, x 32; bit 7 set: the word is given). 0: the frame's light (no ambient or key known).
-// `packed`: the draw's ambient as the item loop leaves it in word 22 (RGB8, bit 31 set; 0 none).
+// `packed`: the draw's ambient as the item loop leaves it in word 22 (RGB8, bit 31 set; 0 none; bit 30: its colour does
+// not rise with light, RtLook::colour_unlit). Such a draw's ambient is white and leaves its key no share by the raster's
+// sum, yet the tracer's fill gives a face turned from the sun kRtAmbientShare of it: the sun gives the rest, so a face
+// square to it shows the art whole and its shadows stay (the owner's Good Egg: long shadows over a lit shade).
 std::uint32_t rt_item_light(const NebulaFrameList& list, std::uint32_t packed, std::uint32_t set, const float frame_shade[3],
                             float frame_sun) {
     if ((packed >> 31u) == 0u || !(frame_sun > 1e-4f)) {
@@ -293,14 +320,16 @@ std::uint32_t rt_item_light(const NebulaFrameList& list, std::uint32_t packed, s
         }
     }
     constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
+    const bool colour_unlit = (packed >> 30u & 1u) != 0u;
     std::uint32_t word = 1u << 31u;
     float sun = 0.0f;
     for (int c = 0; c < 3; ++c) {
         const float a = std::isfinite(ambient[c]) ? std::clamp(ambient[c], 0.0f, 4.0f) : 0.0f;
         const float shade = std::pow(a, kRtAmbientGamma);
         const float ratio = shade / std::max(frame_shade[c], 1e-4f);
-        word |= static_cast<std::uint32_t>(std::clamp(ratio * 32.0f + 0.5f, 0.0f, 255.0f)) << (8u * static_cast<unsigned>(c));
-        sun += kLuma[c] * rt_key_share(a, key[c]);
+        const float steps = ratio > 0.0f ? kRtOwnOne + kRtOwnSteps * std::log2(ratio) : 0.0f;
+        word |= static_cast<std::uint32_t>(std::clamp(steps + 0.5f, 0.0f, 255.0f)) << (8u * static_cast<unsigned>(c));
+        sun += kLuma[c] * (colour_unlit ? 1.0f - kRtAmbientShare : rt_key_share(a, key[c]));
     }
     return word | static_cast<std::uint32_t>(std::clamp(sun / frame_sun * 32.0f + 0.5f, 0.0f, 127.0f)) << 24u;
 }
@@ -468,6 +497,7 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
         const std::size_t map_at = std::size_t{form.map} * 2u;
         out.map_target = form.map != 0xFFu && form.map < table.count && map_at + 1u < table.list_pairs.size() &&
                          (table.list_pairs[map_at] & core::kTargetMap) != 0u;
+        out.target_texture = out.map_target && form.map < table.list.size() ? table.list[form.map].texture : 0u;
         if (out.map != kRtNoMap && (form.alpha == NEBULA_FORM_ALPHA_GREATER || form.alpha == NEBULA_FORM_ALPHA_GEQUAL)) {
             out.cutout = true;
             out.from = form.alpha == NEBULA_FORM_ALPHA_GREATER ? std::nextafter(form.cutoff, 2.0f) : form.cutoff;
@@ -475,6 +505,23 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
         return out;
     }
     return out;
+}
+
+// A draw over a mirror's view: its colour map a target a mirror's passes draw (NEBULA_LAYER_MIRROR). It is the game's
+// own reflection, never a stand-in the tracer replaces, whatever its review row says: Freezeflame's lake sheet
+// (iceringiceplanet BackFaceMat, a row's screen-warp layer) draws the mirror's view through a warp, and hidden, the
+// clear layer showed the path under the ice where the game mirrors the rocks above.
+bool rt_over_mirror_view(core::Registries& registries, const NebulaFrameList& list, const NebulaFrameItem& item, const core::GpuMesh& mesh) {
+    const DrawMap map = draw_map_of(registries, item, mesh);
+    if (!map.map_target || map.target_texture == 0u) {
+        return false;
+    }
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        if (list.passes[p].layer == NEBULA_LAYER_MIRROR && list.passes[p].target == map.target_texture) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // A colour program's maps 0-7 among the renderer's textures, as its draw binds them (a material's map n is its texture
@@ -1109,10 +1156,12 @@ void RenderCore::rt_review_hidden() {
                 continue;
             }
             // Drawn blended or opaque (crystalcagestick's dust layer is drawn opaque): a stand-in is the review's whatever
-            // its draw's state.
+            // its draw's state. A black hole's core is drawn still, out of the tracer's scene: its program lays the copy
+            // of the traced frame under its tint, black at the middle (BKMat: 2 lerp(K, 0, map) x copy), over the dust
+            // drawn before it, as the game lays it. Left out, the dust ring stood a hard red disc about a small black dot.
             const core::GpuMesh& mesh = registries_.mesh(item.mesh);
             const core::RtLook& look = rt_material_mesh(registries_, *rt_, item, item.mesh, mesh).look;
-            if (look.hidden) {
+            if (look.hidden && !look.lens && !rt_over_mirror_view(registries_, list, item, mesh)) {
                 hidden.push_back(i);
             }
         }
@@ -1453,6 +1502,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_site_water = 0u;
     rt_->frame_site_solid = 0u;
     rt_->frame_framed_glass = 0u;
+    rt_->frame_mirror_targets.clear();
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        if (list.passes[p].layer == NEBULA_LAYER_MIRROR && list.passes[p].target != 0u) {
+            rt_->frame_mirror_targets.push_back(list.passes[p].target);
+        }
+    }
+    std::sort(rt_->frame_mirror_targets.begin(), rt_->frame_mirror_targets.end());
     rt_->frame_water_words.clear();
     rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
@@ -1757,7 +1813,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // warp fills (its largest side under the bound's scale), where the lens's whole bend ends (3R: rt_apply.hlsl
             // rt_lens); its horizon R a third of it (at the mesh's own width the black disc and its ring stood four
             // times the console's dark disc, the tower behind it swallowed).
-            if (look.hidden) {
+            if (look.hidden && (look.lens || !rt_over_mirror_view(registries_, list, item, registries_.mesh(item.mesh)))) {
                 std::array<float, 4> bound =
                     i < walk_.now->item_bound.size() ? walk_.now->item_bound[i] : std::array<float, 4>{0.0f, 0.0f, 0.0f, -1.0f};
                 float side = 0.0f, diagonal = 0.0f;
@@ -1849,9 +1905,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                                              list.constants[item.constants].ambient < list.ambient_count && list.ambients != nullptr
                                          ? list.ambients[std::size_t{list.constants[item.constants].ambient} * 2u]
                                          : nullptr;
-                const float* own = named != nullptr ? named : look.ambient_known ? look.ambient : nullptr;
+                // A lit draw whose colour does not rise with light (the cook's HIT2_COLOUR_UNLIT) shows its colour
+                // whole on every side: the raster's A + K is 1 however the face turns, an ambient of white with no
+                // key's share. The ambient the game names at it is not what its colour reads: Ghostly's tower and the
+                // Galaxy Reactor's stone took the stage's 0.42 and traced black on every face turned from the sun.
+                const float* own = look.colour_unlit ? kRtAmbientWhite : named != nullptr ? named : look.ambient_known ? look.ambient : nullptr;
                 if (own != nullptr) {
-                    words[22] = 1u << 31u;
+                    words[22] = 1u << 31u | (look.colour_unlit ? 1u << 30u : 0u);
                     for (unsigned c = 0; c < 3u; ++c) {
                         const float a = std::isfinite(own[c]) ? std::clamp(own[c], 0.0f, 1.0f) : 0.0f;
                         words[22] |= static_cast<std::uint32_t>(a * 255.0f + 0.5f) << (8u * c);
@@ -1867,6 +1927,17 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                        (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
                        item_set_kind(item) | (skinned || item_set_kind(item) == kRtItemSetCharacter ? kRtItemDynamic : 0u) |
                        (dome ? kRtItemSky : 0u);
+            // Its material sums the fill (its colour channel's light mask, MATL): the raster lights its faces turned from
+            // the key by it (a character's light that follows the camera; a planet's second light). The tracer, lighting
+            // by the key alone, showed those faces in the sky's light alone: Ghostly's tower and the Galaxy Reactor's
+            // stone black, Mario's face grey.
+            if (material.material != NEBULA_MODEL_NONE) {
+                const core::GpuModel& material_model = registries_.model(material.model);
+                if (material.material < material_model.material_light_masks.size() &&
+                    (material_model.material_light_masks[material.material] >> kRtFillLight & 1u) != 0u) {
+                    words[1] |= kRtItemFill;
+                }
+            }
             words[2] = slot;
             if (slot != kRtMeshNone) {
                 words[3] = offset(mesh.attributes);
@@ -1891,7 +1962,16 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             words[14] = look.through;
             words[15] = look.index;
             std::memcpy(&words[17], &look.thickness, sizeof(float));
+            // A clear-layer draw over the frame's copy (framed glass) or over a mirror's view (a lake's ice): its marker.
             words[20] = words[8];
+            if (second && words[8] == kRtNoMap) {
+                const DrawMap framed = draw_map_of(registries_, item, drawn_mesh);
+                if (framed.map_target) {
+                    words[20] = std::binary_search(rt_->frame_mirror_targets.begin(), rt_->frame_mirror_targets.end(), framed.target_texture)
+                                    ? kRtFramedMirror
+                                    : kRtFramedCopy;
+                }
+            }
             words[23] = look.optics;    // its transmission, body and shine (rt_record.h)
             words[24] = look.env_tint;  // its painted reflection's colour
             // Its coordinates (rt_coordinates: its painted reflection's, its colour map's where a matrix moves it): word
@@ -2135,13 +2215,56 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
         const std::uint32_t set = (words[1] >> 8u & kRtLightSetsMost) - 1u;
         words[22] = lit ? rt_item_light(list, words[22], set, frame_shade, frame_sun) : 0u;
         own_lit += words[22] != 0u ? 1u : 0u;
-        own_brighter += words[22] != 0u && (words[22] & 0xFFu) > 40u ? 1u : 0u;
+        own_brighter += words[22] != 0u && static_cast<float>(words[22] & 0xFFu) > kRtOwnOne + kRtOwnSteps * std::log2(1.25f) ? 1u : 0u;
     }
     rt_->frame_own_light[0] = own_lit;
     rt_->frame_own_light[1] = own_brighter;
     rt_->frame_own_light[2] = own_given;
     rt_->frame_own_sun = frame_sun;
     return key_set;
+}
+
+// Each light set's fill (its light kRtFillLight) for the shaders (t2, rt_common.hlsli rt_fill_light): its direction in
+// the eye's space, toward the light (a light that follows the camera is given there; a world light's place taken
+// through the view, as the key's is in rt_sun), and its colour. The raster sums it by n.l with the ambient and the key
+// before its clamp (program.hlsli light_term: a directional light's way from the surface to its place, which stands
+// far away). A set without one, or a light at the eye, gives none.
+void RenderCore::rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in) {
+    std::vector<float>& fills = rt_->frame_set_fills;
+    const std::size_t sets = std::min<std::size_t>(list.light_set_count, kRtLightSetsMost);
+    fills.assign(sets * kRtSetFillFloats, 0.0f);
+    for (std::size_t s = 0; s < sets; ++s) {
+        const NebulaFrameLightSet& set = list.light_sets[s];
+        if (set.count <= kRtFillLight || set.first + kRtFillLight >= list.light_count) {
+            continue;
+        }
+        const NebulaFrameLight& light = list.lights[set.first + kRtFillLight];
+        const std::uint32_t word = set.follow_first + kRtFillLight / 32u;
+        const bool follows = word < list.light_follow_count && (list.light_follow[word] >> (kRtFillLight % 32u) & 1u) != 0u;
+        float toward[3]{};
+        if (follows) {
+            std::memcpy(toward, light.position, sizeof(toward));
+        } else {
+            affine_transform_point(view_now, light.position, toward);
+        }
+        const float length = vector_length(toward);
+        float colour[3]{};
+        float most = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            colour[c] = std::isfinite(light.color[c]) ? std::clamp(light.color[c] / 255.0f, 0.0f, 4.0f) : 0.0f;
+            most = std::max(most, colour[c]);
+        }
+        if (!(length > 1e-3f) || !std::isfinite(length) || !(most > 1.0f / 255.0f)) {
+            continue;
+        }
+        float* out = fills.data() + s * kRtSetFillFloats;
+        for (int c = 0; c < 3; ++c) {
+            out[c] = toward[c] / length;
+            out[4 + c] = colour[c];
+        }
+        out[3] = 1.0f;
+    }
+    in.sets = fills;
 }
 
 // The sun the tracer traces, in the eye's space: the game's visible sun where it names one (the bridge's record,
@@ -2259,6 +2382,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         in.sun_curve[1][c] = stage_named ? key_light[c] : 0.0f;
     }
     in.sun_curve[0][3] = stage_named ? 1.0f : 0.0f;
+    rt_set_fills(list, view_now, in);
     // A stage with air (its row's, rt_stages.tsv) sees its sun through it: lower, warmer, at the same brightness (a
     // white sun 19 degrees up over a painted gold sand under a blue sky lit it sage). Space keeps the key's colour.
     const float up_length = vector_length(in.up);
