@@ -11,6 +11,7 @@
 #include "galaxy/whole_lines.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/vk/streamline_vk.h"
+#include "galaxy/render/vk/present_refresh.h"
 #include "galaxy/render/vk/swapchain_extent.h"
 #if defined(_WIN32)
 #include "galaxy/render/streamline_bridge.h"
@@ -2938,6 +2939,13 @@ void RendererVk::report_present_times() {
             swapchain_.refresh_qpc = varies ? 0
                                             : static_cast<std::int64_t>(static_cast<double>(timing.refreshDuration) *
                                                                         static_cast<double>(galaxy::qpc_frequency()) / 1e9);
+            // Once for each change: what the driver says of the display (a tester's log names the refresh it paced to).
+            std::fprintf(stderr, "[vulkan] present timing: refreshDuration %llu ns, refreshInterval %llu ns: %s\n",
+                         static_cast<unsigned long long>(timing.refreshDuration),
+                         static_cast<unsigned long long>(timing.refreshInterval),
+                         varies ? "variable"
+                         : swapchain_.refresh_kind == RefreshKind::kFixed ? "fixed"
+                                                                         : "not known");
         }
     }
     const std::uint32_t count = std::min(properties.presentationTimingCount, kResults);
@@ -2961,7 +2969,12 @@ void RendererVk::report_present_times() {
                         std::llround(since_ns * static_cast<double>(galaxy::qpc_frequency()) / 1e9);
             }
             present_check_.reported(r.presentId, galaxy::qpc_to_ns(shown), read_ns);
-            galaxy::pacing::displayed(r.presentId, shown, swapchain_.refresh_qpc);
+            // The period judged by: present timing's, else the window system's where the driver says "not known"
+            // (present_refresh.h); the display model keeps the swap chain's own.
+            galaxy::pacing::displayed(r.presentId, shown,
+                                      vk::pacing_refresh_qpc(swapchain_.refresh_qpc,
+                                                             swapchain_.refresh_kind == RefreshKind::kVariable || variable_refresh_,
+                                                             display_refresh_hz_, galaxy::qpc_frequency()));
             host_window::note_present_shown(shown, true);  // Linux's display clock (I-005)
             refresh_answer_.shown(r.presentId, shown);     // the presents' proof (G2.3.5 point 7)
             display_model_.displayed(r.presentId, shown, swapchain_.refresh_qpc);  // 0 under a variable refresh
