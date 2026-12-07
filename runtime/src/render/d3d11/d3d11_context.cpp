@@ -365,7 +365,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
         }
     }
     if (fence_ == nullptr) {
-        fence_queries_.resize(8u);
+        fence_queries_.resize(kFenceQueries);
         D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0u};
         for (ComPtr<ID3D11Query>& q : fence_queries_) {
             if (FAILED(device_->CreateQuery(&query, &q))) {

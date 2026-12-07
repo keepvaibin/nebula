@@ -12,6 +12,7 @@
 
 #include <d3dcompiler.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -258,9 +259,17 @@ int main() {
         passed &= whole_pieces(context, plain_whole.Get(), 1u, 600u, "plain: one frame of 600 pieces");
         const std::size_t after_one = context.plain_buffers();
         passed &= whole_pieces(context, plain_whole.Get(), 60u, 150u, "plain: frames reusing the pool");
-        // Each frame takes 150 buffers of 64 KB; the fence frees a frame's behind it, so the pool stays near what the
-        // first frame made, whatever the count of frames.
-        passed &= expect(context.plain_buffers() <= after_one + 4u * 150u, "plain: the pool's buffers are taken again");
+        // Each frame takes 150 buffers of 64 KB and a buffer is taken again once the fence passed its frame; the pool
+        // grows only while every buffer in it waits. The plain path's fence is event queries, and signal waits once
+        // Context::kFenceQueries frames are in flight, so however far a busy device lags, the waiting buffers are those
+        // of the recording frame and the kFenceQueries before it: at most the 600-piece frame's and 8 frames of 150
+        // (the first 9 frames), else 9 frames of 150. A pool growing with the frames passes that well before the 60th.
+        const std::size_t bound = after_one + Context::kFenceQueries * 150u;
+        const bool bounded = context.plain_buffers() <= bound;
+        if (!bounded) {
+            std::cerr << "plain: " << context.plain_buffers() << " buffers, at most " << bound << " allowed\n";
+        }
+        passed &= expect(bounded, "plain: the pool's buffers are taken again");
         passed &= rounding_zeroed(context, plain_rounding.Get());
         passed &= plain_copy(context, plain_rounding.Get());
     } else {

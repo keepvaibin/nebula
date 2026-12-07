@@ -245,6 +245,9 @@ public:
     // `bytes` of `data` and zeros after them, bound whole by the draws recorded before the next signal. Null when it
     // cannot be had.
     [[nodiscard]] ID3D11Buffer* plain_constants(const void* data, std::size_t bytes, std::size_t shown);
+    // The event queries that stand in for ID3D11Fence: signal waits once that many frames are in flight, so the frames
+    // not yet passed are at most this many, with the one being recorded beside them.
+    static constexpr std::size_t kFenceQueries = 8u;
     // How many buffers the plain path's pool holds (its buffers made so far, all sizes).
     [[nodiscard]] std::size_t plain_buffers() const noexcept { return plain_made_; }
     // The ring's generation: one more each time a ring is made (the first, and each growth). A piece's place names a
