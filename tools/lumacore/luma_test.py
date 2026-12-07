@@ -28,6 +28,10 @@ On Linux (the container suite) the same with the platform's names: nebula (Vulka
 vulkan), libsmg_game.so (and libsmg_game_plain.so), libnebula_test_extension.so, luma-test.so, libnebula_import.so and
 nebula-import; the mods' code is code/linux-x64/mod.so, and the game runs on whatever X display DISPLAY names (a
 virtual one in the container).
+On macOS the same with the app's files taken out of Nebula.app: Nebula (Metal only: give --renderer metal),
+libsmg_game.dylib (and libsmg_game_plain.dylib) and the three .metallib files of its Resources, which a program outside
+an app reads from its own folder; libnebula_test_extension.so and luma-test.dylib; no importer library, since the
+importer is linked into the program (platform/apple/metal.cmake). The mods' code is code/macos-arm64/mod.dylib.
 """
 import argparse
 import datetime
@@ -62,6 +66,11 @@ HOSTS = {
     "Linux": {"platform": "linux-x64", "exes": {"vulkan": "nebula"}, "game": "libsmg_game.so", "plain": "libsmg_game_plain.so",
               "extension": "libnebula_test_extension.so", "importer": "libnebula_import.so",
               "importer_exe": "nebula-import", "half": "luma-test.so", "ending": ".so"},
+    # The importer is in the program; the Metal libraries go beside the run's copy of it, out of the app.
+    "Darwin": {"platform": "macos-arm64" if platform.machine() == "arm64" else "macos-x64", "exes": {"metal": "Nebula"},
+               "game": "libsmg_game.dylib", "plain": "libsmg_game_plain.dylib", "extension": "libnebula_test_extension.so",
+               "importer": None, "importer_exe": "nebula-import", "half": "luma-test.dylib", "ending": ".dylib",
+               "beside": ("programs_2_4.metallib", "programs_3_0.metallib", "utility.metallib")},
 }
 HOST = HOSTS.get(platform.system(), HOSTS["Windows"])
 HOST["code"] = "code/%s/mod%s" % (HOST["platform"], HOST["ending"])
@@ -1868,7 +1877,7 @@ def asked_store_version(library, function=STORE_VERSION_FUNCTION):
 def build_store_version(bin_folder):
     """(the store version the game data of this build must have, whose it is): the one its own importer writes, so that an older
     build is played with its own data; this tree's store_version.inc where the importer cannot be asked."""
-    asked = asked_store_version(pathlib.Path(bin_folder) / HOST["importer"])
+    asked = asked_store_version(pathlib.Path(bin_folder) / HOST["importer"]) if HOST["importer"] else None
     if asked is not None:
         return asked, "this build's, from its own importer,"
     return int((TREE / "runtime" / "include" / "galaxy" / "store_version.inc").read_text(encoding="utf-8").strip()), "this tree's"
@@ -1902,7 +1911,7 @@ def run_one(test, renderer, args, run_folder, previous):
     if not extension.is_file():
         raise HarnessError("%s is not there (the test extension)" % extension)
     # nebula_import.dll gives refusals their words; a run without it would prove only codes, so it is required.
-    for need in (exe, bin_folder / HOST["game"], bin_folder / HOST["importer"]):
+    for need in [exe, bin_folder / HOST["game"]] + ([bin_folder / HOST["importer"]] if HOST["importer"] else []):
         if not need.is_file():
             raise HarnessError("the bin folder has no %s" % need.name)
     # The pak must be of the store version of the build it is played with (the host refuses another at its start: "need importing
@@ -1932,7 +1941,7 @@ def run_one(test, renderer, args, run_folder, previous):
     frozen = {}
     # The plain module when the bin folder has it: without it the game loads the rows module and says so.
     plain = (HOST["plain"],) if (bin_folder / HOST["plain"]).is_file() else ()
-    for name in (exe.name, HOST["game"]) + plain:
+    for name in (exe.name, HOST["game"]) + plain + HOST.get("beside", ()):
         shutil.copy2(bin_folder / name, run_folder / "bin" / name)  # copy2: the program keeps its mode on Linux
         frozen[name] = sha256(run_folder / "bin" / name)
     copy_sanitizer_runtime(bin_folder, run_folder / "bin", frozen)
@@ -1949,8 +1958,9 @@ def run_one(test, renderer, args, run_folder, previous):
         shutil.copy2(bin_folder / HOST["importer_exe"], run_folder / "bin" / HOST["importer_exe"])
     # The game loads the importer's library from its own folder (mod_plugins.cpp validate_message): a run without it
     # gets refusals as codes, so it is frozen with the rest.
-    shutil.copyfile(bin_folder / HOST["importer"], run_folder / "bin" / HOST["importer"])
-    frozen[HOST["importer"]] = sha256(run_folder / "bin" / HOST["importer"])
+    if HOST["importer"]:
+        shutil.copyfile(bin_folder / HOST["importer"], run_folder / "bin" / HOST["importer"])
+        frozen[HOST["importer"]] = sha256(run_folder / "bin" / HOST["importer"])
     # The mods the game comes with (LumaKit), where Setup puts them: the game installs them into the run's mods folder
     # at start, as it does for a player (host_main.cpp, install_shipped_mods).
     shipped = sorted((bin_folder / "luma" / "mods").glob("*.luma"))
@@ -3459,7 +3469,7 @@ def run_tests(args):
                     all_pass = False
                 if verdict not in ("crashed",) and (run_folder / "bin").exists():
                     for p in (run_folder / "bin").iterdir():
-                        if p.is_file() and (p.suffix in (".exe", ".dll", ".pdb", ".so") or p.name in EXES.values()
+                        if p.is_file() and (p.suffix in (".exe", ".dll", ".pdb", ".so", ".dylib") or p.name in EXES.values()
                                             or p.name == HOST["importer_exe"]):
                             held = remove_binary(p, test["limit"])
                             if held is not None:

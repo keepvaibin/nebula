@@ -16,8 +16,7 @@
 #   -B  no build: the apps already in <work> are checked.
 #
 # Each check prints PASS, FAIL, SKIP or LOOK (a picture or number for a person to judge); summary.txt has them all.
-# Exit 1 when any is FAIL. The Terminal needs Screen Recording (System Settings, Privacy & Security) for the Beach
-# Bowl pictures; macOS asks the first time.
+# Exit 1 when any is FAIL. The pictures are the renderer's own (the test extension's harness): no Screen Recording.
 set -u
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 tools=$HOME/nebula-tools
@@ -119,20 +118,39 @@ run() {
     rm -rf "$d"
     mkdir -p "$d/data" "$d/settings"
     printf '%b' "$config" > "$d/settings/config.ini"
-    "$nebula" --data "$d/data" --settings "$d/settings" --crash-dumps "$d" "$@" > "$out/$name.log" 2>&1 &
-    pid=$!
+    # Started through LaunchServices (open), so the game is the active app as a player's is. Started from a shell its window
+    # shows with the Terminal still active, and macOS paces it worse: on an M1 Max at 60 Hz with VSync on, 0.82 of the
+    # pictures were within 1 ms of their animation time against 1.00 as the active app, and an app beneath the Terminal
+    # presents nothing (the renderer's unseen window). open passes no environment: the run's variables go with --env.
+    log=$out/$name.log
+    : > "$log"
+    set -- --args --data "$d/data" --settings "$d/settings" --crash-dumps "$d" "$@"
+    for variable in HOME MTL_DEBUG_LAYER MTL_DEBUG_LAYER_ERROR_MODE NEBULA_METAL_AS_INTEL NEBULA_WORK NEBULA_SETTINGS \
+                    NEBULA_APPDATA NEBULA_SAVES LUMA_HARNESS_PLAN; do
+        eval "given=\${$variable+set} value=\${$variable-}"
+        [ -n "$given" ] && set -- --env "$variable=$value" "$@"
+    done
+    open -n -W -o "$log" --stderr "$log" -a "$app" "$@" &
+    opener=$!
+    # The game's own process (its settings folder is the run's): the time limit is its.
+    pid=
     waited=0
-    while kill -0 "$pid" 2> /dev/null && [ "$waited" -lt "$most" ]; do
+    while [ -z "$pid" ] && [ "$waited" -lt 20 ]; do
+        sleep 1
+        waited=$((waited + 1))
+        pid=$(pgrep -n -f "$d/settings")
+    done
+    while [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null && [ "$waited" -lt "$most" ]; do
         sleep 1
         waited=$((waited + 1))
     done
-    if kill -0 "$pid" 2> /dev/null; then
+    if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
         kill "$pid" 2> /dev/null
         sleep 2
         kill -9 "$pid" 2> /dev/null
-        echo "[lab] stopped after $most s" >> "$out/$name.log"
+        echo "[lab] stopped after $most s" >> "$log"
     fi
-    wait "$pid" 2> /dev/null
+    wait "$opener" 2> /dev/null
     return 0
 }
 gpu_errors() {  # the validation layer's and Metal's own faults in a log
@@ -140,11 +158,13 @@ gpu_errors() {  # the validation layer's and Metal's own faults in a log
 }
 
 # ---- starts with Metal's validation layer: the Apple GPU, the Intel paths, the Intel program ----
-MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=nslog run start 120 '' -- --start-check 300
+# Each run that sets variables has its own subshell: sh (bash 3.2 on macOS) keeps an assignment before a function's
+# name set after the function returns, so NEBULA_METAL_AS_INTEL and the validation layer reached every later run.
+(MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=nslog run start 120 '' -- --start-check 300)
 grep -E -q '^\[metal\] renderer shaders: [1-9][0-9]* from utility\.metallib, 0 compiled from their text, 0 failed' "$out/start.log" &&
     ! gpu_errors "$out/start.log" > /dev/null
 verdict start-validation $? "$(grep -m1 '^\[metal\] renderer shaders' "$out/start.log")"
-NEBULA_METAL_AS_INTEL=1 MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=nslog run start-intel 120 '' -- --start-check 300
+(NEBULA_METAL_AS_INTEL=1 MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=nslog run start-intel 120 '' -- --start-check 300)
 grep -q '^\[metal\] .*as an Intel Mac' "$out/start-intel.log" && grep -q '^start check: [0-9]* frames drawn' "$out/start-intel.log" &&
     ! gpu_errors "$out/start-intel.log" > /dev/null
 verdict intel-caps-switch $? "$(grep -m1 'as an Intel Mac' "$out/start-intel.log")"
@@ -170,22 +190,45 @@ else
         mkdir -p "$saves"
     fi
 
-    # The benchmark: Beach Bowl to the end, the GPU's own times; pictures of Beach Bowl taken from the screen as it plays
-    # (its first window, after the travel there), at 25 to 65 seconds.
-    run benchmark 900 'display_mode=borderless\n' -- --pak "$pak" --saves "$saves" --benchmark 1 \
-        --benchmark-out "$out/benchmark.json" &
-    runner=$!
-    sleep 15
-    for at in 25 35 45 55 65; do
-        sleep 10
-        screencapture -x "$out/beach-bowl-$at.png" 2> /dev/null
-    done
-    wait "$runner"
+    # The benchmark: its stages to the end, the GPU's own times. Its pictures are the renderer's own, kept by the test
+    # extension's harness (tools/test_driver/apple) every 5 s of the game's clock from the title: no Screen Recording, which
+    # a managed Mac may not grant. Those taken in Beach Bowl (HeavenlyBeachGalaxy, from its [benchmark] line to the next
+    # stage's) are kept as beach-bowl-<frame>.png. The harness's end step lies past the benchmark's own end, which quits.
+    extension=$work/test-extension/libnebula_test_extension.so
+    if [ -n "$build" ] || [ ! -f "$extension" ]; then
+        { cmake -S "$root/tools/test_driver/apple" -B "$work/test-extension" -G Ninja -DCMAKE_BUILD_TYPE=Release &&
+            cmake --build "$work/test-extension"; } > "$out/build-test-extension.log" 2>&1
+    fi
+    harness=$out/benchmark-harness
+    rm -rf "$harness"
+    mkdir -p "$harness/pictures" "$out/runs/benchmark-home" "$out/runs/benchmark-saves"
+    {
+        printf 'harness 1\nout %s\nbare 1\nclock title\ntime real\n' "$harness"
+        frame=300
+        while [ "$frame" -le 9000 ]; do
+            printf 'step %d picture p%d\n' "$frame" "$frame"
+            frame=$((frame + 300))
+        done
+        printf 'step 1000000 end\n'
+    } > "$out/benchmark-plan.txt"
+    # The extension's data guard: every folder of the run, the saves and the home folder inside NEBULA_WORK.
+    (
+        NEBULA_WORK=$out NEBULA_SETTINGS=$out/runs/benchmark/settings NEBULA_APPDATA=$out/runs/benchmark/data
+        NEBULA_SAVES=$out/runs/benchmark-saves HOME=$out/runs/benchmark-home LUMA_HARNESS_PLAN=$out/benchmark-plan.txt
+        export NEBULA_WORK NEBULA_SETTINGS NEBULA_APPDATA NEBULA_SAVES HOME LUMA_HARNESS_PLAN
+        run benchmark 900 'display_mode=borderless\n' -- --pak "$pak" --saves "$out/runs/benchmark-saves" --benchmark 1 \
+            --benchmark-out "$out/benchmark.json" --extension "$extension"
+    )
     times=$(sed -n 's/.*GPU times for \([0-9]*\).*/\1/p' "$out/benchmark.log" | head -1)
     [ -n "$times" ] && [ "$times" -gt 0 ]
     verdict benchmark-gpu-times $? "$(grep -m1 'GPU times for' "$out/benchmark.log")"
     ! gpu_errors "$out/benchmark.log" > /dev/null
     verdict benchmark-no-gpu-errors $? ""
+    awk '/^\[benchmark\] [0-9]+\/[0-9]+ / { beach = /HeavenlyBeachGalaxy/ }
+         beach && /^\[snapshot\] / { print $2 }' "$out/benchmark.log" | while read -r picture; do
+        name=$(basename "$picture" .ppm)
+        sips -s format png "$picture" --out "$out/beach-bowl-${name#p}.png" > /dev/null 2>&1
+    done
     shots=$(ls "$out"/beach-bowl-*.png 2> /dev/null | wc -l | tr -d ' ')
     if [ "$shots" -gt 0 ]; then
         say LOOK beach-bowl-pictures "$shots pictures: $out/beach-bowl-*.png (the shallow water at the spawn: blue to turquoise)"
@@ -214,11 +257,11 @@ EOF
         bluest=$(awk '{ if ($7 - $3 > best) { best = $7 - $3; line = $0 } } END { print line }' "$out/beach-bowl-colour.txt")
         say LOOK beach-bowl-water "bottom third, the bluest: $bluest"
     else
-        say FAIL beach-bowl-pictures "no picture taken: give the Terminal Screen Recording and run again"
+        say FAIL beach-bowl-pictures "no picture kept in Beach Bowl: $out/benchmark.log, $harness"
     fi
 
     # MSAA 4x with the validation layer: the scene's samples resolved where the scene ends.
-    MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=nslog run msaa4 60 'msaa_samples=4\nupscaler=bilinear\n' -- --pak "$pak" --saves "$saves" --seconds 40
+    (MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=nslog run msaa4 60 'msaa_samples=4\nupscaler=bilinear\n' -- --pak "$pak" --saves "$saves" --seconds 40)
     ! gpu_errors "$out/msaa4.log" > /dev/null && grep -q '^\[pace\]' "$out/msaa4.log"
     verdict msaa-4x $? "$(grep -m1 '^\[msaa-store\]' "$out/msaa4.log")"
 
