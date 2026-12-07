@@ -61,6 +61,31 @@ bool triangle_place(uint4 first, uint4 second, uint stream, uint triangle_, floa
     return true;
 }
 
+// A map's level as the raster's sampler takes it (trilinear: the longer of the footprint's two axes in texels, which the
+// quad's differences of the coordinate the draw reads give it; the settings' anisotropy is 1). `f1`, `f2`: the
+// footprint's steps on the map's coordinate as the draw moves it (its matrix and its warp, rt_surface main). By the
+// mesh coordinate's area alone a scrolled, warped map (Honeyhive's falls: the Fall map moved by WaterIndirect) was read
+// levels finer than the raster reads it: fine dark streaks the raster blurs into its broad ones.
+float rt_footprint_level(uint texture, float2 f1, float2 f2) {
+    uint width, height;
+    g_textures[NonUniformResourceIndex(texture)].GetDimensions(width, height);
+    const float2 size = float2(width, height);
+    const float longer = max(dot(f1 * size, f1 * size), dot(f2 * size, f2 * size));
+    return max(0.5f * log2(max(longer, 1e-12f)), 0.0f);
+}
+
+// How many levels coarser the raster reads a map by the footprint's longer axis (rt_footprint_level, unclamped) than
+// by its area (`per_pixel`, the map's share of the coordinate a pixel covers): the level the game's program adds to
+// every other map it reads through the same coordinate (rt_program_colour's lod.y). By the area alone Honeyhive's fall
+// took its second map levels finer than the raster: the streaks the raster blurs stood as fine dark lines.
+float rt_footprint_bias(uint texture, float2 f1, float2 f2, float per_pixel) {
+    uint width, height;
+    g_textures[NonUniformResourceIndex(texture)].GetDimensions(width, height);
+    const float2 size = float2(width, height);
+    const float longer = max(dot(f1 * size, f1 * size), dot(f2 * size, f2 * size));
+    return max(0.5f * log2(max(longer, 1e-12f)) - 0.5f * log2(max(per_pixel * size.x * size.y, 1e-12f)), 0.0f);
+}
+
 // The surface as its mesh shades it at the pixel, in the eye's space: its triangle's three vertex normals by where the
 // pixel lies among the corners, through the mesh's matrix (`geometric` where the item gives no triangle, a skinned or
 // frame-made mesh, or the numbers fail; it faces the way `geometric` does).
@@ -71,10 +96,12 @@ bool triangle_place(uint4 first, uint4 second, uint stream, uint triangle_, floa
 // `before`: where the pixel's point was in the frame before's eye space (its corners through the rows of the frame
 // before, `row_before`), and `known` whether the mesh gave it. `coordinate`, `vertex_colour`: the vertices' first map
 // coordinate and colour at the pixel; `texels_per_pixel` how much of the map (in its own units: multiply by its size)
-// a pixel covers there.
+// a pixel covers there; `map_axes` the pixel's footprint on that coordinate as two steps (xy across the look, zw along
+// it: the pixel's width, and that over the facing), 0 where the triangle gives none.
 float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, uint triangle_, float3 at, float3 geometric,
                       uint gains, out float3 lifted, out float3 before, out bool known, out float2 coordinate,
-                      out float4 vertex_colour, out float map_per_pixel, out float3 gain, out float3 along_u, out float3 along_v) {
+                      out float4 vertex_colour, out float map_per_pixel, out float3 gain, out float3 along_u, out float3 along_v,
+                      out float4 map_axes) {
     gain = float3(1.0f, 1.0f, 1.0f);
     along_u = float3(0.0f, 0.0f, 0.0f);
     along_v = float3(0.0f, 0.0f, 0.0f);
@@ -84,6 +111,7 @@ float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, u
     coordinate = float2(0.0f, 0.0f);
     vertex_colour = float4(1.0f, 1.0f, 1.0f, 1.0f);
     map_per_pixel = 0.0f;
+    map_axes = float4(0.0f, 0.0f, 0.0f, 0.0f);
     const uint arena = first.z;
     if (arena >= kMeshNone) {
         return geometric;
@@ -131,10 +159,12 @@ float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, u
     // Its corners' screen places would not do: a corner behind the eye (a large floor's) has none.
     const float2 m1 = uv[1] - uv[0], m2 = uv[2] - uv[0];
     // The surface's way along the map's two directions (eye space, unit): e0 = m1.x Pu + m1.y Pv, e1 = m2.x Pu + m2.y Pv.
+    float3 pu = float3(0.0f, 0.0f, 0.0f), pv = float3(0.0f, 0.0f, 0.0f);
     {
         const float det = m1.x * m2.y - m1.y * m2.x;
         if (abs(det) > 1e-12f) {
-            const float3 pu = (e0 * m2.y - e1 * m1.y) / det, pv = (e1 * m1.x - e0 * m2.x) / det;
+            pu = (e0 * m2.y - e1 * m1.y) / det;
+            pv = (e1 * m1.x - e0 * m2.x) / det;
             along_u = dot(pu, pu) > 1e-18f ? normalize(pu) : along_u;
             along_v = dot(pv, pv) > 1e-18f ? normalize(pv) : along_v;
         }
@@ -147,6 +177,21 @@ float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, u
         const float facing = max(abs(dot(across, at)) / (area * max(length(at), 1e-6f)), 0.05f);
         const float width = rt_cone_width(at, 0.0f, 0.0f) / facing;
         map_per_pixel = abs(m1.x * m2.y - m1.y * m2.x) / area * width * width;
+        // The footprint's two steps on the surface (across the look the pixel's width, along it that over the facing),
+        // as steps of the coordinate: F = a pu + b pv solved over the plane (its Gram matrix).
+        const float g00 = dot(pu, pu), g01 = dot(pu, pv), g11 = dot(pv, pv);
+        const float gram = g00 * g11 - g01 * g01;
+        if (gram > 1e-24f * max(g00 * g11, 1e-30f)) {
+            const float3 ng = across / area;
+            const float3 look = at / max(length(at), 1e-6f);
+            const float3 slant = look - ng * dot(look, ng);
+            const float3 along = dot(slant, slant) > 1e-12f ? normalize(slant) : normalize(e0);
+            const float3 side = cross(ng, along);
+            const float2 r_side = float2(dot(pu, side), dot(pv, side)) * (width * facing);
+            const float2 r_along = float2(dot(pu, along), dot(pv, along)) * width;
+            map_axes = float4(float2(g11 * r_side.x - g01 * r_side.y, g00 * r_side.y - g01 * r_side.x),
+                              float2(g11 * r_along.x - g01 * r_along.y, g00 * r_along.y - g01 * r_along.x)) / gram;
+        }
     }
     float3 n = normal[0] * u + normal[1] * v + normal[2] * w;
     const float size = dot(n, n);
@@ -242,17 +287,32 @@ static const float kFoamSolid = 0.6f, kFoamNear = 3.0f, kFoamStreakLow = 0.03f, 
 // pixel's footprint; the highlight a band one step of the map's red wide (the raster's is a pixel's: no screen
 // derivatives here). Its painted environment (kRtSeaEnvironment) added as its shader adds it, by the model's normal
 // (`n` the eye's, the item's at `at`). Its shore mask (kRtSeaMask) multiplies its alpha, as its shader's does.
-float4 sea_paint(uint block, float2 uv, float map_per_pixel, float vertex_alpha, uint at, float3 n) {
+// `steps`: the footprint's two steps on `uv` (rt_surface main's map_steps), where known: each map read at the level the
+// raster's sampler takes for it (the longer axis in its texels, rt_footprint_level), its own coordinate's rows turning
+// the steps. By the area alone a sea seen at a slant (Sea Slide's ring, Tear Drop's sphere, Loopdeeswoop's slide) read
+// its pattern levels finer than the game: dark sparkle along the waves where the game's are smooth.
+float sea_level(float4 s_row, float4 t_row, float4 steps, float2 size) {
+    const float2 a = float2(dot(s_row.xy, steps.xy), dot(t_row.xy, steps.xy)) * size;
+    const float2 b = float2(dot(s_row.xy, steps.zw), dot(t_row.xy, steps.zw)) * size;
+    return max(0.5f * log2(max(max(dot(a, a), dot(b, b)), 1e-12f)), 0.0f);
+}
+float4 sea_paint(uint block, float2 uv, float map_per_pixel, float4 steps, float vertex_alpha, uint at, float3 n) {
     const uint4 head = g_items.Load4(block);
     const float4 highlight = asfloat(g_items.Load4(block + 16u));
     const float4 c = float4(uv, 1.0f, 1.0f);
-    const float2 uv0 = float2(dot(c, asfloat(g_items.Load4(block + 96u))), dot(c, asfloat(g_items.Load4(block + 112u))));
-    const float2 uv1 = float2(dot(c, asfloat(g_items.Load4(block + 128u))), dot(c, asfloat(g_items.Load4(block + 144u))));
+    const float4 s0 = asfloat(g_items.Load4(block + 96u)), t0_row = asfloat(g_items.Load4(block + 112u));
+    const float4 s1 = asfloat(g_items.Load4(block + 128u)), t1_row = asfloat(g_items.Load4(block + 144u));
+    const float2 uv0 = float2(dot(c, s0), dot(c, t0_row));
+    const float2 uv1 = float2(dot(c, s1), dot(c, t1_row));
     uint map_width, map_height;
     g_textures[NonUniformResourceIndex(head.y)].GetDimensions(map_width, map_height);
+    const bool stepped = any(steps != 0.0f);
+    const float2 size = float2(map_width, map_height);
     const float level = 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
-    const float3 t0 = g_textures[NonUniformResourceIndex(head.y)].SampleLevel(g_wrap, uv0, level).rgb;
-    const float3 t1 = g_textures[NonUniformResourceIndex(head.y)].SampleLevel(g_wrap, uv1, level).rgb;
+    const float level0 = stepped ? sea_level(s0, t0_row, steps, size) : level;
+    const float level1 = stepped ? sea_level(s1, t1_row, steps, size) : level;
+    const float3 t0 = g_textures[NonUniformResourceIndex(head.y)].SampleLevel(g_wrap, uv0, level0).rgb;
+    const float3 t1 = g_textures[NonUniformResourceIndex(head.y)].SampleLevel(g_wrap, uv1, level1).rgb;
     float3 colour;
     if (head.x == kRtSeaSphere) {
         const float3 base = saturate(t1 * (t0 * asfloat(g_items.Load3(block + 48u))) * 2.0f);
@@ -277,7 +337,8 @@ float4 sea_paint(uint block, float2 uv, float map_per_pixel, float vertex_alpha,
         const float2 edge = 0.5f / float2(mask_width, mask_height);  // held inside its edge texels: one mask, not tiled
         const float2 uv_mask = clamp(float2(dot(c, s_row), dot(c, t_row)), edge, 1.0f - edge);
         const float mask_area = abs(s_row.x * t_row.y - s_row.y * t_row.x);
-        const float mask_level = 0.5f * log2(max(map_per_pixel * mask_area * float(mask_width) * float(mask_height), 1.0f));
+        const float mask_level = stepped ? sea_level(s_row, t_row, steps, float2(mask_width, mask_height))
+                                         : 0.5f * log2(max(map_per_pixel * mask_area * float(mask_width) * float(mask_height), 1.0f));
         alpha *= g_textures[NonUniformResourceIndex(mask)].SampleLevel(g_wrap, uv_mask, mask_level).a;
     }
     return float4(saturate(colour), saturate(alpha));
@@ -290,8 +351,10 @@ float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, floa
     // at a line of changed waves along the reef.
     const float3 at_world = rt_wave_world(place);
     const float3 n_world = rt_world_dir(smooth_);
-    // The pixel's footprint on the surface, in units.
-    const float pixel = -place.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(place))), 0.05f);
+    // The pixel's footprint on the surface, in units: stretched along the look by 1 / cos, to a hundred times (a sea's
+    // limb, a ring's far side). Held at twenty, the waves past it stayed under the footprint's filter and their
+    // normals turned from pixel to pixel: Tear Drop's limb and Sea Slide's far ring showed dark moire stripes.
+    const float pixel = -place.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(place))), 0.01f);
     // The bed under the surface: the nearest solid or cut-out thing along the normal down, to kOpenDepth.
     uint met;
     const float bed = occluder_at(place + smooth_ * kShoreLift, -smooth_, kOpenDepth + kShoreLift, kMaskSolid | kMaskCutout, false, met) -
@@ -396,22 +459,35 @@ void main(uint3 id : SV_DispatchThreadID) {
     float4 vertex_colour;
     float map_per_pixel;
     float3 gain, along_u, along_v;
+    float4 map_axes;
     const uint gains = shaded.z < kMeshNone ? g_items.Load(at_item + 76u) : 0u;  // item word 19
     const float3 smooth_ = shading_normal(shaded, mesh, third.z, fourth.y, triangle_, at, normal, gains, lifted, before,
-                                          before_known, coordinate, vertex_colour, map_per_pixel, gain, along_u, along_v);
+                                          before_known, coordinate, vertex_colour, map_per_pixel, gain, along_u, along_v, map_axes);
+    // The footprint's steps on the coordinate the colour map is read through (`map_steps`, xy and zw): the mesh's
+    // steps (map_axes) taken through the same matrix and warp as the pixel's own coordinate; 0 where it has none.
+    float4 map_steps = float4(0.0f, 0.0f, 0.0f, 0.0f);
     {
         float stretch;  // the colour map's coordinate as the draw moves it (a scrolling fall's)
         const float2 own = coordinate;           // the mesh's first coordinate, which the warp map is read through
         const float own_per_pixel = map_per_pixel;
+        const bool stepped = any(map_axes != 0.0f);
+        float step_stretch;
         coordinate = rt_base_coordinate(at_item, coordinate, stretch);
+        float2 c1 = rt_base_coordinate(at_item, own + map_axes.xy, step_stretch);
+        float2 c2 = rt_base_coordinate(at_item, own + map_axes.zw, step_stretch);
         map_per_pixel *= stretch;
         // Moved by its warp (rt_warp_coordinate: a fall's fine streaks), in texels of its first map.
         if (third.x != 0xFFFFFFFFu) {
             uint map_width, map_height;
             g_textures[NonUniformResourceIndex(third.x)].GetDimensions(map_width, map_height);
-            coordinate = rt_warp_coordinate(at_item, g_items.Load(at_item + 72u), own, coordinate, float2(map_width, map_height),
-                                            own_per_pixel);
+            const uint program = g_items.Load(at_item + 72u);
+            coordinate = rt_warp_coordinate(at_item, program, own, coordinate, float2(map_width, map_height), own_per_pixel, map_axes);
+            if (stepped) {
+                c1 = rt_warp_coordinate(at_item, program, own + map_axes.xy, c1, float2(map_width, map_height), own_per_pixel, map_axes);
+                c2 = rt_warp_coordinate(at_item, program, own + map_axes.zw, c2, float2(map_width, map_height), own_per_pixel, map_axes);
+            }
         }
+        map_steps = stepped ? float4(c1 - coordinate, c2 - coordinate) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
     {
         // Where the point was the frame before (both layers: each follows its own surfaces).
@@ -452,19 +528,33 @@ void main(uint3 id : SV_DispatchThreadID) {
     // the vertex's colour where the material takes it.
     float4 base = float4(float(fourth.x & 255u), float(fourth.x >> 8u & 255u), float(fourth.x >> 16u & 255u), 255.0f) / 255.0f;
     float4 sample_ = float4(1.0f, 1.0f, 1.0f, 1.0f);  // the map's colour at the pixel, for the program
+    float level_bias = 0.0f;  // the program's other maps' levels past the area's (rt_footprint_bias)
     if (third.x != 0xFFFFFFFFu) {
         uint map_width, map_height;
         g_textures[NonUniformResourceIndex(third.x)].GetDimensions(map_width, map_height);
-        const float level = 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
+        const bool stepped = any(map_steps != 0.0f);
+        level_bias = stepped ? rt_footprint_bias(third.x, map_steps.xy, map_steps.zw, map_per_pixel) : 0.0f;
+        // The census of footprints (rt_glue.cpp's coverage line): pixels with a map read by its steps, of the clear
+        // layer's, and the clear layer's with a map.
+        rt_count_sum(46u, stepped ? 1u : 0u);
+        rt_count_sum(47u, second && stepped ? 1u : 0u);
+        rt_count_sum(51u, second ? 1u : 0u);
+        // At the raster's level: the footprint's, and the bias its sampler adds (rt_map_bias: the material's own, a
+        // hand-drawn map's lines). Without it Reverse's and Honeyhive's falls (their map's bias past a level) read their
+        // streaks fine and dark where the game's are broad and soft.
+        const float level = max((stepped ? rt_footprint_level(third.x, map_steps.xy, map_steps.zw)
+                                         : 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f))) +
+                                    rt_map_bias(at_item),
+                                0.0f);
         float4 m = g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate, level);
         // Its colour from the map whose colour it shows (item word 20; rt_shade.hlsli rt_hit_read), its alpha from
         // the first.
         const uint colour_map = g_items.Load(at_item + 80u);
         if (colour_map != third.x && colour_map != 0xFFFFFFFFu) {
             g_textures[NonUniformResourceIndex(colour_map)].GetDimensions(map_width, map_height);
-            m.rgb = g_textures[NonUniformResourceIndex(colour_map)]
-                        .SampleLevel(g_wrap, coordinate, 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f)))
-                        .rgb;
+            const float colour_level = stepped ? rt_footprint_level(colour_map, map_steps.xy, map_steps.zw)
+                                               : 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
+            m.rgb = g_textures[NonUniformResourceIndex(colour_map)].SampleLevel(g_wrap, coordinate, colour_level).rgb;
         }
         // Read through the normal's coordinate (rt_map_painted): black under the program, the record's colour whole.
         const bool painted_map = (colour_map == third.x || colour_map == 0xFFFFFFFFu) && rt_map_painted(at_item, third.x);
@@ -500,7 +590,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float program_alpha;
         base.rgb = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
                                           g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
-                                          float2(map_per_pixel, 0.0f), program_alpha, over);
+                                          float2(map_per_pixel, level_bias), program_alpha, over);
         paint_alpha = program_alpha;
         // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
         // program lays over it whatever shows through (Freezeflame's cyan lake and crystal cages: lerp(K, copy, ras)).
@@ -508,7 +598,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (second && (framed_word == kRtFramedCopy || framed_word == kRtFramedMirror)) {
             framed = float4(saturate(rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
                                                        float4(0.0f, 0.0f, 0.0f, sample_.a), vertex, g_items.Load(at_item + 64u),
-                                                       g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, 0.0f))),
+                                                       g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, level_bias))),
                             framed_word == kRtFramedMirror ? 0.5f : 1.0f);
         }
         // A glass shell whose colour is its painted reflection (its colour map is its environment map: the air bubbles
@@ -531,7 +621,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 float shell_alpha;
                 const float3 shell = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, shell_map,
                                                              vertex, g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
-                                                             float2(map_per_pixel, 0.0f), shell_alpha);
+                                                             float2(map_per_pixel, level_bias), shell_alpha);
                 framed = float4(saturate(shell), kRtShellLeast + (kRtShellMost - kRtShellLeast) * saturate(shell_alpha));
             }
         }
@@ -547,14 +637,15 @@ void main(uint3 id : SV_DispatchThreadID) {
                 float sea_alpha;
                 base.rgb = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sea_map, vertex,
                                                    g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
-                                                   float2(map_per_pixel, 0.0f), sea_alpha);
+                                                   float2(map_per_pixel, level_bias), sea_alpha);
                 paint_alpha = sea_alpha;
             }
         }
     }
     // A code-drawn sea (its draw a site's own shader: no program) in the colour and at the alpha its shader paints it.
     if (second && class_ == kClassWater && (g_items.Load(at_item + 92u) & kRtOpticsSea) != 0u && shaded.z < kMeshNone) {
-        const float4 paint = sea_paint(g_items.Load(at_item + 68u), coordinate, map_per_pixel, vertex_colour.a, at_item, normalize(smooth_));
+        const float4 paint = sea_paint(g_items.Load(at_item + 68u), coordinate, map_per_pixel, map_steps, vertex_colour.a, at_item,
+                                       normalize(smooth_));
         base.rgb = paint.rgb;
         paint_alpha = paint.a;
     }
@@ -563,7 +654,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     // way). The art's scrolling map says which is where, by its brightness: the foam's density (kFoamClear to
     // kFoamWhite, luminance), the roughness from kFallGloss to 1. The streaks are relief too: the map's brightness as a
     // height, its slope across the map (one texel either way at the pixel's level, along the map's directions on the
-    // surface) tilting the shading normal by kFoamRelief, so the ribbons catch the light along their length.
+    // surface) tilting the shading normal by kFoamRelief, so the ribbons catch the light along their length. A slope is
+    // the height's change over its step: at a coarser level the step is that many texels of the first level wide, the
+    // tilt that much less (the relief filtered with the map). By the change alone a far fall kept its near tilt at every
+    // pixel, each mirroring its own patch of sky: Reverse's and Honeyhive's falls a speckle of white and blue where the
+    // game's are soft streaks.
     if (class_ == kClassWaterFoam && third.x != 0xFFFFFFFFu && dot(along_u, along_u) > 0.0f && dot(along_v, along_v) > 0.0f) {
         // The map whose colour the sheet shows (item word 20): its streaks and their cover. Honeyhive's fall reads its
         // streaked map (Fall, intensity as alpha) as its second, warped by its first (an indirect warp map, smooth):
@@ -572,14 +667,18 @@ void main(uint3 id : SV_DispatchThreadID) {
         const uint foam_map = shown != 0xFFFFFFFFu ? shown : third.x;
         uint map_width, map_height;
         g_textures[NonUniformResourceIndex(foam_map)].GetDimensions(map_width, map_height);
-        const float level = 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
+        // At the level the raster reads it (rt_footprint_level), as the sheet's colour is read.
+        const float level = max((any(map_steps != 0.0f) ? rt_footprint_level(foam_map, map_steps.xy, map_steps.zw)
+                                                        : 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f))) +
+                                    (foam_map == third.x ? rt_map_bias(at_item) : 0.0f),
+                                0.0f);
         const float2 texel = exp2(level) / float2(max(map_width, 1u), max(map_height, 1u));
         const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
         const float hu = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(texel.x, 0.0f), level).rgb, luma) -
                          dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(texel.x, 0.0f), level).rgb, luma);
         const float hv = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(0.0f, texel.y), level).rgb, luma) -
                          dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(0.0f, texel.y), level).rgb, luma);
-        const float3 relief = smooth_ - kFoamRelief * 0.5f * (hu * along_u + hv * along_v);
+        const float3 relief = smooth_ - kFoamRelief * 0.5f * exp2(-level) * (hu * along_u + hv * along_v);
         const float3 bumped = dot(relief, relief) > 1e-12f ? normalize(relief) : smooth_;
         g_normals[id.xy] = rt_finite(float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal)));
         // Its foam where the fall shows white: the colour its program gives (the raster's) by its least channel, as

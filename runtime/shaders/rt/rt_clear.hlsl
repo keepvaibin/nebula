@@ -108,7 +108,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float g = 1.0f - c;
     const float f = f0 + (1.0f - f0) * g * g * g * g * g;
     // R: the mirror ray's light, the radiance cache's at its hit where it holds that place, else the open sky's mean.
-    const float3 dir = reflect(look, n);
+    // A wave's normal far off the plane at a grazing look sends the mirror under the water's own surface: turned up
+    // over it, as the reflections' rays are (rt_reflect.hlsl). Left under it, the ray started below the sheet and met
+    // the dark under the sea: Tear Drop's far water showed dark stripes along every crest where the game shows the sky.
+    float3 dir = reflect(look, n);
+    if (dot(dir, s.normal) <= 0.0f) {
+        dir = reflect(dir, s.normal);
+    }
     uint seed = rt_seed(id.xy, g_more.y, 59u);
     const RtLook l = rt_look(rt_ray_origin(s, dir), dir, kMirrorReach, abs(g_ray.x), kClearFaces, true);
     float3 o = rt_sky_mean();
@@ -164,7 +170,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     } else if (framed_mirror) {
         under = rt_lin(framed.rgb + framed_share * rt_enc(l.hit ? r : float3(0.0f, 0.0f, 0.0f)));
     } else if (framed_shell) {
-        under = lerp(t, rt_lin(framed.rgb), saturate((framed.a - kRtShellLeast) / (kRtShellMost - kRtShellLeast)));
+        const float shell_a = saturate((framed.a - kRtShellLeast) / (kRtShellMost - kRtShellLeast));
+        under = rt_blend_shown(t, (1.0f - shell_a).xxx, rt_lin(framed.rgb), shell_a);
     } else if (foam) {
         const float density = saturate((material_rough - kFallGloss) / (1.0f - kFallGloss));
         const float facing = dot(n, g_sun.xyz);
@@ -176,7 +183,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 layer = g_layer_base.Load(here);
         if (layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint)) {
             const bool fall_lit = (g_items.Load(at + 4u) & kItemLit) != 0u;
-            under = lerp(t, rt_lin(layer.rgb) * (fall_lit ? lit : float3(1.0f, 1.0f, 1.0f)), density);
+            under = rt_blend_shown(t, (1.0f - density).xxx, rt_lin(layer.rgb) * (fall_lit ? lit : float3(1.0f, 1.0f, 1.0f)), density);
         } else {
             under = lerp(t, kFoamAlbedo * lit, density * kFoamMost);
         }
@@ -205,5 +212,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 air = rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z);
         colour = colour * saturate(air.a) + max(air.rgb, 0.0f);
     }
-    g_out[id.xy] = rt_finite(float4(rt_tone(colour), saturate(through.a)));  // over the opaque layer by its share (a shore's edge)
+    // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
+    const float3 shown = view == 0u ? rt_fogged(at, rt_tone(colour), -s.at.z) : rt_tone(colour);
+    g_out[id.xy] = rt_finite(float4(shown, saturate(through.a)));  // over the opaque layer by its share (a shore's edge)
 }

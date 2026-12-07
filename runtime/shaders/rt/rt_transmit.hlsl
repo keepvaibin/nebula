@@ -304,7 +304,7 @@ float3 sheets_under(uint self, float3 look, float from_t, float reach, float con
         const float a = saturate(h.paint_alpha);
         const float3 lit = (h.item_flags & kItemLit) != 0u ? rt_sun_facing(saturate(dot(h.ns, g_sun.xyz))) * sun_v + max(g_sky_light.rgb, 0.0f)
                                                           : float3(1.0f, 1.0f, 1.0f);
-        behind = behind * (1.0f - a) + a * rt_lin(saturate(h.base)) * lit;
+        behind = rt_blend_shown(behind, (1.0f - a).xxx, rt_lin(saturate(h.base)) * lit, a);
     }
     return behind;
 }
@@ -685,7 +685,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float solid_way = occluder_at(s.at, look, kSheetsReach, kMaskSolid | kMaskCutout, false, solid_met);
                 const float solid_far = surface_far + (solid_way >= 0.0f ? solid_way : kSheetsReach);
                 const float3 behind = sheets_under(self, look, surface_far - kSheetsFront, solid_far, cone, sun_v, lerp(seen, t, kPaintedWay));
-                t = behind * rt_paint_keeps(at, a) + a * rt_lin(layer.rgb) * lit;
+                t = rt_blend_shown(behind, rt_paint_keeps(at, a), rt_lin(layer.rgb) * lit, a);
             }
         } else if (way_kind == kWayWalls) {
             t = factor * seen;

@@ -1104,6 +1104,14 @@ waterbazooka	WaterBazooka2_v														0.5
 waterbazookacapsule	WBCapsuleFrame_Mat_v														0.5
 waterbazookacapsule	WBCapsuleFrame_Mat_v(2)														0.5
 
+# Dark art the game shows dark on every face, by its picture: dark paint (a median linear luminance under 0.16) that
+# auto lifts to the 4x cap at 39 % of the vertices or more, its directional fit notwithstanding. Kept as painted, 0.
+# Skull Shark's spiked ring (Bonefin's arena): the game shows it black under a navy painted sheen on every side; lifted
+# 3.3 times (45 % at the cap) it traced light grey stone, the largest item of the view (p95 80 against RT-off). Its
+# spikes (SandA_v): black in the game but for a lit edge; lifted 2.8 times (39 % at the cap) they traced light grey.
+submarinevolcanoplanet	CutStoneB_v														0
+submarinevolcanoplanet	SandA_v														0
+submarinevolcanoplanetlow	CutStoneB_v														0
 # The full-game census (rt_census.rs; rt-work/assets/full-material-audit.md): every model and material pair the cook
 # reads, by family, against what the family must be. Rows below are the census's findings; a later row wins field by field.
 # Crystal cages: the body and its facets one clear crystal (index 1.78, roughness 0.015, 0.05 of the art's tint through

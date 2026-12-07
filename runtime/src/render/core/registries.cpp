@@ -443,6 +443,11 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
             look.warp_coord = 0u;
             look.warp_matrix = 0u;
         }
+        if (look.warp_coord != 0u) {
+            std::uint32_t warp_head = 0u;
+            std::memcpy(&warp_head, at<std::uint8_t>(file, static_cast<std::uint32_t>(program_end)), sizeof(warp_head));
+            look.warp_map = static_cast<std::uint8_t>(warp_head & 7u);
+        }
         // The row its glow's colour comes from, as cooked (the program head's values): what the game's change to that
         // row is measured against (rt_record.h rt_live_glow).
         if (look.program_at != 0u && look.glow[3] != 0.0f) {
@@ -590,7 +595,8 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
     for (std::uint32_t m = 0; m < view.material_count; ++m) {
         const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, m);
         model.material_hashes[m] = matl.name_hash;
-        model.material_light_masks[m] = matl.light_masks[0];
+        model.material_light_masks[m] = std::uint32_t{matl.light_masks[0]} | std::uint32_t{matl.light_masks[1]} << 8u |
+                                         std::uint32_t{matl.light_masks[2]} << 16u | std::uint32_t{matl.light_masks[3]} << 24u;
         model.material_names[m] = lower_name_at(file, view, matl.name_at);
     }
 

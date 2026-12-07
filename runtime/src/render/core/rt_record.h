@@ -98,6 +98,8 @@ struct RtLook {
     // stages (registries.cpp rt_looks_of checks it is there).
     std::uint8_t warp_coord = 0u;
     std::uint8_t warp_matrix = 0u;
+    // Its warp map (0-7, the warp block's first word; registries.cpp rt_looks_of), 0xFF none.
+    std::uint8_t warp_map = 0xFFu;
     // The light it gives (glow, bytes 72-87): colour (largest channel 1), then candela, below 0 a luminance the
     // renderer makes an intensity by the part's size; 0 no light. Its row (glow_source's low 5 bits: 1 + the
     // program head's value, registers 1-3, constants 4-7, material colours 8-9; 16 the vertex colour; 0 none) and why

@@ -136,7 +136,7 @@ struct GpuModel {
     std::vector<std::uint32_t> material_hashes;
     // Each material's colour channel's lights (NebulaModelMatl.light_masks[0]: bit n light n; 0 unlit): which of its
     // light set's lights the raster sums for it (rt_glue.cpp: the tracer's fill light, kRtItemFill).
-    std::vector<std::uint8_t> material_light_masks;
+    std::vector<std::uint32_t> material_light_masks;
     ModelTables tables{};
     std::uint32_t first_mesh = 0u, mesh_count = 0u;
     std::uint32_t arena = 0u;

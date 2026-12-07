@@ -1113,7 +1113,9 @@ pub fn pbr_reading(p: &PbrMaterial, means: &PbrMeans) -> Reading {
     let blend = p.alpha_mode == PBR_BLEND;
     let base = [p.base_color[0], p.base_color[1], p.base_color[2]].map(|v| v.clamp(0.0, 1.0));
     let metal = (p.metal * means.metal).clamp(0.0, 1.0);
-    let roughness = (p.roughness * means.roughness).clamp(0.0, 1.0);
+    // Under the game's matte (shade_core.hlsli kShadeMatte, 0.95): a fully rough PBR dielectric keeps its Fresnel.
+    const PBR_ROUGH_MOST: f32 = 0.94;
+    let roughness = (p.roughness * means.roughness).clamp(0.0, PBR_ROUGH_MOST);
     // KHR_materials_unlit: the base colour is what it shows, with no light.
     let emission = if unlit { base } else { [0, 1, 2].map(|k| (p.emissive[k] * means.emissive[k]).max(0.0)) };
     let transmission = p.transmission.unwrap_or(if blend { 1.0 - p.base_color[3].clamp(0.0, 1.0) } else { 0.0 });

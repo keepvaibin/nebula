@@ -205,3 +205,6 @@ vrorbit	Space_Mat_v	C	0.5	257	0.1245	1.000	4.000	0.1245	0.6351	0.2136	no	0.0000	
 waterbazooka	WaterBazooka2_v	C	0.5	1806	0.7193	1.129	4.000	0.1334	0.3419	0.0000	no	0.0000	1.120
 waterbazookacapsule	WBCapsuleFrame_Mat_v	C	0.5	896	0.6763	1.066	4.000	0.0681	0.4678	0.0000	no	0.0000	1.053
 waterbazookacapsule	WBCapsuleFrame_Mat_v(2)	C	0.5	896	0.6763	1.066	4.000	0.0681	0.4678	0.0000	no	0.0000	1.053
+submarinevolcanoplanet	CutStoneB_v	D	0	2713	0.9362	3.263	3.988	0.4467	0.0931	0.0482	held		
+submarinevolcanoplanet	SandA_v	D	0	652	0.9433	2.788	3.983	0.3911	0.1500	0.0428	held		
+submarinevolcanoplanetlow	CutStoneB_v	D	0	444	0.9707	3.974	3.996	0.6644	0.0467	0.0830	held		

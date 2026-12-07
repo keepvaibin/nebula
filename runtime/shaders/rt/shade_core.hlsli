@@ -37,6 +37,13 @@ static const float kShadeBaseMost = 0.85f;  // a closed room's sum of bounces, s
 // Index of refraction of water and the default of a dielectric.
 static const float kShadeIorWater = 1.33f;
 static const float kShadeIorDefault = 1.5f;
+// A surface the game shows matte: a lit opaque material with no highlight and no painted reflection (grass, earth,
+// sand, stone; the cook's roughness 1, hit_record.rs) and white water's foam. Its art is all the light it sends back,
+// as the game sums it (ambient and lights by n.l, no mirror), so it mirrors nothing: a clear coat of 4% over it took
+// the sky's grey and blue into dark and deep-hued art (lava rock, Tamakoro's cyan floor, the honey hive's walls), as
+// bright as the rock's own red, and the sun's grazing sheen paled Dusty Dune's sand. A PBR material's roughness stops
+// under it (pbr_reading), so a mod's rough plastic keeps its Fresnel; a metal always mirrors.
+static const float kShadeMatte = 0.95f;
 
 // What lies behind a surface (ShadeMaterial::behind).
 static const uint kShadeBehindOpaque = 0u;  // nothing is seen through it
@@ -164,7 +171,18 @@ struct ShadeLobes {
     float3 boost;
 };
 
+bool shade_matte(ShadeMaterial m) {
+    return m.rough >= kShadeMatte && m.metal < 0.5f;
+}
+
 ShadeLobes shade_lobes(ShadeMaterial m, float nv) {
+    if (shade_matte(m)) {
+        ShadeLobes matte;
+        matte.mirror = float3(0.0f, 0.0f, 0.0f);
+        matte.diffuse = m.base * (1.0f - m.metal);
+        matte.boost = float3(0.0f, 0.0f, 0.0f);
+        return matte;
+    }
     const float2 dfg = shade_dfg(nv, m.rough);
     const float3 f0 = shade_f0(m);
     const float3 single = f0 * dfg.x + float3(dfg.y, dfg.y, dfg.y);  // F E: the single-scattering share
@@ -201,7 +219,7 @@ float shade_smith_vis(float nv, float nl, float alpha) {
 float3 shade_highlight(ShadeMaterial m, ShadeLobes lobes, float3 n, float3 v, float3 l, float spread) {
     const float nl = dot(n, l);
     const float nv = dot(n, v);
-    if (nl <= 0.0f || nv <= 0.0f) {
+    if (nl <= 0.0f || nv <= 0.0f || shade_matte(m)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const float3 h = normalize(l + v);

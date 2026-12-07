@@ -341,5 +341,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     rt_count_sum(32u, dot(light, kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
-    apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_tone(shaded), 0.0f));
+    // The game's fog over the draw's colour, as its program lays it (rt_fogged): the traced colour in its place.
+    float3 shown = rt_tone(shaded);
+    if (own_item != 0u) {
+        shown = rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, -place_at(pixel.xy).z);
+    }
+    apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(shown, 0.0f));
 }

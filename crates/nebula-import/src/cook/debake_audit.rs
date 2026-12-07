@@ -318,11 +318,16 @@ mod tests {
                     assert!(number(row, "at_cap_after") <= 0.05, "{stem} {material}: still {} at the cap", number(row, "at_cap_after"));
                     assert!(number(row, "median_gain_after") >= 1.0 && number(row, "median_gain_after") <= number(row, "median_gain") + 1e-9);
                 }
+                "D" => {
+                    // Dark art the game shows dark, by its picture: dark paint auto lifts to the cap.
+                    assert_eq!(value, 0.0);
+                    assert!(level < 0.16 && cap >= 0.39 && lifted >= 0.50, "{stem} {material}: {level} {cap} {lifted}");
+                }
                 other => panic!("{stem} {material}: group {other}"),
             }
             *groups.entry(row["group"].clone()).or_default() += 1;
         }
-        assert_eq!(groups.len(), 3, "every group has rows: {groups:?}");
+        assert_eq!(groups.len(), 4, "every group has rows: {groups:?}");
     }
 
     /// The materials of the US disc that de-bake, as the audit counted them (6221 rows, one a material of a model).

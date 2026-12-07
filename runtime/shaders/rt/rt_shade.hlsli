@@ -439,9 +439,9 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             g_textures[NonUniformResourceIndex(w2.x)].GetDimensions(map_width, map_height);
             // Moved by its warp (rt_warp_coordinate), as the surface pass moves it.
             h.uv = rt_warp_coordinate(at, g_items.Load(at + 72u), own_uv, h.uv, float2(map_width, map_height),
-                                      abs(e1.x * e2.y - e1.y * e2.x) / area * wide * wide);
+                                      abs(e1.x * e2.y - e1.y * e2.x) / area * wide * wide, float4(0.0f, 0.0f, 0.0f, 0.0f));
             const float level = max(0.5f * log2(max(abs(e1.x * e2.y - e1.y * e2.x) * stretch * float(map_width) * float(map_height) / area, 1e-12f)) +
-                                        log2(wide),
+                                        log2(wide) + rt_map_bias(at),
                                     0.0f);
             const float4 m = g_textures[NonUniformResourceIndex(w2.x)].SampleLevel(g_wrap, h.uv, level);
             // Read through the normal's coordinate (rt_map_painted): black under the program, the record's colour

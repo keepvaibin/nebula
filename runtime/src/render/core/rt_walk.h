@@ -377,8 +377,8 @@ struct RtSkinIn {
     std::uint32_t kind = 0u;         // rt::kKind*
 };
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 26 words an item.
-inline constexpr std::size_t kRtItemWords = 26u;
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 28 words an item.
+inline constexpr std::size_t kRtItemWords = 28u;
 
 // Upload memory of this frame (the renderer's constant ring): written by the CPU, read by the GPU.
 struct RtUpload {
@@ -626,12 +626,17 @@ public:
     std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the live ones
     std::vector<std::uint32_t> frame_program_maps;  // rt_glue.cpp rt_program_maps: the blocks, after the coordinates
     std::vector<std::uint32_t> frame_seas;          // rt_glue.cpp rt_sea_block: code-drawn seas' paint, after the maps
+    std::vector<std::uint32_t> frame_fogs;          // rt_glue.cpp rt_fog: the draws' fog, after the seas
     std::vector<std::uint32_t> frame_sea_items;     // the items whose word 17 names one of them
     std::vector<RtInstanceIn> frame_instances;
     std::vector<RtSkinIn> frame_skins;
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
+    std::vector<float> frame_set_screen;           // the share of the view its draws' world bounds cover, summed
+    std::uint32_t frame_key_set = 0xFFFFFFFFu;     // the key set taken (rt_glue.cpp), for the light's census
+    std::uint32_t frame_key_seen = 0xFFFFFFFFu;    // the set whose draws cover the most of the view
+    bool frame_key_follows = false;                // the key set's key follows the camera
     std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its draws name most
     struct SetAmbient {
         std::uint32_t set, colour, pair;  // a draw's light set, the ambient it names (RGB8) and its pair
