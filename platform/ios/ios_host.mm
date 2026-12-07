@@ -2,6 +2,7 @@
 // The iPhone and iPad host's own pieces beside SDL's (ios_host.h).
 #include "ios_host.h"
 
+#import <AVFAudio/AVFAudio.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -266,6 +267,36 @@ std::vector<std::filesystem::path> files_folder_imports() {
         }
     }
     return out;
+}
+
+void set_audio_session(void (*headphones_out)()) noexcept {
+    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "AVAudioSessionCategorySoloAmbient");
+    if (headphones_out == nullptr) {
+        return;
+    }
+    @autoreleasepool {
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:AVAudioSessionRouteChangeNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification* note) {
+                      const NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+                      if (reason != AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
+                          return;
+                      }
+                      std::fprintf(stderr, "[ios] the sound's output is gone (headphones out): the game stops at its HOME Menu\n");
+                      headphones_out();
+                    }];
+        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification* note) {
+                                                      const NSUInteger type =
+                                                          [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+                                                      std::fprintf(stderr, "[ios] audio interruption %s\n",
+                                                                   type == AVAudioSessionInterruptionTypeBegan ? "began" : "ended");
+                                                    }];
+    }
 }
 
 void set_orientations() noexcept {

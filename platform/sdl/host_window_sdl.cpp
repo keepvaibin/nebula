@@ -1526,6 +1526,14 @@ bool start() noexcept {
 #if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
     // iPhone and iPad: the window follows the device in every orientation it can take, and the game fills its shape.
     galaxy::ios::set_orientations();
+    // The game's sound in the audio session as a game's (ios_host.h set_audio_session); headphones taken out press
+    // the HOME button once, as Android's back gesture does, so that the game stops at its HOME Menu.
+    galaxy::ios::set_audio_session([] {
+        std::lock_guard<std::mutex> lock(g_input_mutex);
+        if (!galaxy::render::home_menu_visible() && !galaxy::render::native_window_input_captured()) {
+            g_touch_pressed |= kTouchHome;
+        }
+    });
 #endif
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     // The host stops the game's clocks itself while the app is out of sight (in_background, from the activity);

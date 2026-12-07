@@ -146,7 +146,7 @@ else()
     target_sources(nebula_metal PRIVATE ${nebula_ios_host_sources})
     set_source_files_properties(${nebula_ios_host_sources} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_include_directories(nebula_metal PRIVATE "${nebula_root}/platform/ios")
-    target_link_libraries(nebula_metal PRIVATE "-framework UniformTypeIdentifiers")
+    target_link_libraries(nebula_metal PRIVATE "-framework UniformTypeIdentifiers" "-framework AVFAudio")
     # The program alone (CMake makes an iOS program an app bundle of its own by default): build_ios.sh packs the app.
     set_target_properties(nebula_metal PROPERTIES MACOSX_BUNDLE OFF
         BUILD_RPATH "@executable_path;@executable_path/Frameworks")

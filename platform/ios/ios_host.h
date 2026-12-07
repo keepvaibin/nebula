@@ -33,6 +33,13 @@ void export_copy(const std::filesystem::path& file, std::function<void(int)> don
 // than 16:9, Vert+ narrower than 4:3).
 void set_orientations() noexcept;
 
+// The audio session, before SDL opens the sound: solo ambient, a game's (the silent switch silences it, other apps'
+// sound stops while it plays; SDL's own default would play through the switch and mix). SDL pauses and resumes the
+// sound for an interruption (a call, an alarm) and follows the route to the new output. `headphones_out` runs (on the
+// main thread) when the output the sound went to is gone (headphones or a Bluetooth headset taken away), so that the
+// game stops before it plays aloud.
+void set_audio_session(void (*headphones_out)()) noexcept;
+
 // After SDL made the window (an SDL_Window*): the test orientation NEBULA_IOS_ORIENTATION names, if any.
 void window_made(void* sdl_window) noexcept;
 
