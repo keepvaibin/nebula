@@ -201,6 +201,13 @@ run_import() {
     LD_LIBRARY_PATH="$target${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$target/nebula-import" import "$1" --output "$2"
 }
 
+# `$1` as one argument of a desktop entry's Exec (the Desktop Entry Specification, "The Exec key"): in double quotes, with ",
+# `, $ and \ escaped by a backslash for the quoting, every backslash then doubled for the string the value is (so a backslash
+# is four, a quote \\"), and % doubled (a field code otherwise).
+desktop_quoted() {
+    printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')"
+}
+
 say "Nebula $version"
 if [ -z "$portable" ] && [ "$ask" = 1 ] && [ "$windows" = 0 ]; then
     say ""
@@ -327,10 +334,24 @@ if [ -z "$portable" ]; then
     # The menu entry, the icon, .luma files and nebula:// links opening in Nebula, and nebula-launch on PATH.
     share=${XDG_DATA_HOME:-$HOME/.local/share}
     mkdir -p "$share/applications" "$share/mime/packages" "$share/icons/hicolor/256x256/apps" "$HOME/.local/bin"
-    sed "s#^Exec=nebula-launch#Exec=\"$root/nebula-launch\"#" "$support/dev.nebula.galaxy.desktop" > "$share/applications/dev.nebula.galaxy.desktop"
+    # The entry's Exec names the install folder's scripts, quoted by the Desktop Entry rules (desktop_quoted): any folder name
+    # (a space, &, #, a quote, $, %, a backslash) starts the same scripts. Copied line by line: no sed replacement holds the path.
+    # A % in the path is a field code to KDE's and GLib's launchers, %% too (they look for the program before they read it):
+    # the entry names the link on PATH instead, which leads to the install, and has no Uninstall action.
+    launch=$(desktop_quoted "$root/nebula-launch")
+    case $root in *%*) launch=$(desktop_quoted "$HOME/.local/bin/nebula-launch") ;; esac
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+            Exec=nebula-launch*) printf 'Exec=%s%s\n' "$launch" "${line#Exec=nebula-launch}" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done < "$support/dev.nebula.galaxy.desktop" > "$share/applications/dev.nebula.galaxy.desktop"
     # "Uninstall Nebula" among the menu entry's actions (uninstall.sh asks what to remove in a window).
-    printf 'Actions=uninstall;\n\n[Desktop Action uninstall]\nName=Uninstall Nebula\nExec="%s/uninstall.sh"\n' "$root" \
-        >> "$share/applications/dev.nebula.galaxy.desktop"
+    case $root in
+        *%*) say "The menu entry has no Uninstall action: the folder's name holds a %, which app menus cannot start. To uninstall, run $root/uninstall.sh." ;;
+        *) printf 'Actions=uninstall;\n\n[Desktop Action uninstall]\nName=Uninstall Nebula\nExec=%s\n' "$(desktop_quoted "$root/uninstall.sh")" \
+            >> "$share/applications/dev.nebula.galaxy.desktop" ;;
+    esac
     # The .luma type: a package with no mod support has no type file.
     [ ! -f "$support/dev.nebula.galaxy.xml" ] || cp "$support/dev.nebula.galaxy.xml" "$share/mime/packages/dev.nebula.galaxy.xml"
     cp "$support/dev.nebula.galaxy.png" "$share/icons/hicolor/256x256/apps/dev.nebula.galaxy.png"
