@@ -427,6 +427,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         // map where they are the same.
         const uint colour_map = g_items.Load(at + 80u);
         float2 lod = float2(0.0f, 0.0f);  // the colour map's footprint (rt_program_colour)
+        bool painted_map = false;          // the colour map read through the normal's coordinate (rt_map_painted)
         if (w2.x != 0xFFFFFFFFu && area > 1e-9f) {
             const float2 e1 = coordinate[1] - coordinate[0], e2 = coordinate[2] - coordinate[0];
             const float wide = rt_cone_width(origin, far_, cone) / max(abs(dot(h.ng, direction)), 0.05f);
@@ -437,7 +438,10 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                                         log2(wide),
                                     0.0f);
             const float4 m = g_textures[NonUniformResourceIndex(w2.x)].SampleLevel(g_wrap, h.uv, level);
-            map = m.rgb;
+            // Read through the normal's coordinate (rt_map_painted): black under the program, the record's colour
+            // whole.
+            painted_map = (colour_map == w2.x || colour_map == 0xFFFFFFFFu) && rt_map_painted(at, w2.x);
+            map = painted_map ? float3(1.0f, 1.0f, 1.0f) : m.rgb;
             h.alpha = m.a;
             if (colour_map != w2.x && colour_map != 0xFFFFFFFFu) {
                 g_textures[NonUniformResourceIndex(colour_map)].GetDimensions(map_width, map_height);
@@ -450,7 +454,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         }
         // A mesh painted by its map alone (gains, no vertex colour): its map de-lit as the raster's traced form,
         // bounded by its largest channel (traced_map_shown).
-        if ((h.flags & kRtHitVertexColour) == 0u && gains != 0u) {
+        if ((h.flags & kRtHitVertexColour) == 0u && gains != 0u && !painted_map) {
             map = rt_gained(map, rt_map_gain(gain[0]) * u + rt_map_gain(gain[1]) * v + rt_map_gain(gain[2]) * w);
         }
         // Its material's program (item word 18) on the map's sample and the vertex's colour, de-lit as above.
@@ -463,7 +467,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                           (k == 0u ? u : k == 1u ? v : w);
             }
             const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
-            programmed_colour = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, float4(map, h.alpha), vertex,
+            programmed_colour = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
+                                                  float4(painted_map ? float3(0.0f, 0.0f, 0.0f) : map, h.alpha), vertex,
                                                   g_items.Load(at + 64u), g_items.Load(at + 100u), h.uv, lod);
             programmed = true;
         }

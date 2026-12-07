@@ -1224,6 +1224,10 @@ bool a_record_reads_back_whole() {
     flagged[kRtmtFlags2At] = kRtmtColourUnlit2;
     rt_look_of_record(flagged, twin);
     ok &= expect(twin.colour_unlit && !twin.hidden && !twin.lens, "the colour-unlit bit: colour unlit, nothing else");
+    ok &= expect(!twin.raster, "no raster bit: in the tracer's scene");
+    flagged[kRtmtFlags2At] = kRtmtRaster2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.raster && !twin.hidden && !twin.colour_unlit, "the raster bit: left to the game, not hidden");
     // A painted material shows itself unless the cook de-baked it (HIT2_PAINTED_LIT); no other class ever does.
     flagged[0] = kRtmtPainted;
     flagged[kRtmtFlags2At] = 0u;
@@ -1232,10 +1236,15 @@ bool a_record_reads_back_whole() {
     flagged[kRtmtFlags2At] = kRtmtPaintedLit2;
     rt_look_of_record(flagged, twin);
     ok &= expect((twin.index & kRtLookShowsItself) == 0u, "painted and de-baked: lit as any surface");
+    ok &= expect(twin.painted_lit && !twin.colour_unlit, "painted and de-baked: shown whole, lit again");
     flagged[0] = 0u;  // a dielectric
     flagged[kRtmtFlags2At] = 0u;
     rt_look_of_record(flagged, twin);
     ok &= expect(twin.index == 0u, "a dielectric never shows itself");
+    flagged[kRtmtFlags2At] = kRtmtPaintedLit2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(!twin.painted_lit, "a dielectric is never a de-baked painted one, whatever its bit");
+    flagged[kRtmtFlags2At] = 0u;
     // Water's wave scale (byte 102) in word 15 bits 20-27, a water class's alone.
     flagged[0] = kRtmtWater;
     flagged[kRtmtWaveScaleAt] = 115u;

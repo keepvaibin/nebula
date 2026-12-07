@@ -71,8 +71,17 @@ float3 rt_frame_ambient(float3 sky) {
     // its hue, at the sky's strength (the frame's lighting sky is the art's ambient share at the dome's hue)
     return g_sun_curve[0].w != 0.0f && dot(a, luma) > 1e-5f ? a * (dot(max(sky, 0.0f), luma) / dot(a, luma)) : sky;
 }
+// A draw's own ambient over the frame's gives a face turned from the sun the art's fill (g_sun_curve[1].w: the frame's
+// ambient share in linear light, before the sky's floor) by its ratio, less what the sky gives it already. By the
+// floored sky times the ratio a white ambient on a day stage (Heavenly Beach's sand and grass, the sky raised to a share
+// of the sun) took 7 times a sky already brighter than the art's fill: white sand, flat lime grass, 1.4 times the game.
+// Where the art's fill is not known, the sky by the ratio.
 float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
-    return held * min(own.sky, 1.0f) + rt_frame_ambient(sky) * open_ * max(own.sky - 1.0f, 0.0f);
+    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+    const float sky_luma = dot(max(sky, 0.0f), luma);
+    const float3 more = g_sun_curve[1].w > 0.0f ? max(own.sky * g_sun_curve[1].w - sky_luma, 0.0f) : max(own.sky - 1.0f, 0.0f) * sky_luma;
+    const float3 extra = sky_luma > 1e-6f ? rt_frame_ambient(sky) * (more / sky_luma) : float3(0.0f, 0.0f, 0.0f);
+    return held * min(own.sky, 1.0f) + extra * open_;
 }
 ByteAddressBuffer g_sets : register(t2);   // 32 bytes a light set: its fill (rt_glue.cpp rt_set_fills; rt_fill_light)
 
@@ -888,6 +897,16 @@ bool rt_environment_sample(uint at, float3 n, float roughness, out float4 sample
     const float level = roughness * log2(float(max(max(map_width, map_height), 1u)));
     sample_ = g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, uv, level);
     return rt_is_finite(sample_);
+}
+// Whether the item at `at` reads its map `map` through the normal's coordinate: its painted reflection's map (item word
+// 21's block, kCoordEnvironment) is that map. No mesh coordinate reads it, so its sample through the mesh's first
+// coordinate is a pattern the game never draws (Koopa Vs1's iron walls black with green rims, its tower in yellow and
+// blue spots, for the raster's even teal: ras + lerp(C0, C1, env)). The cook reads such a map black under the program
+// (hit_record.rs environment_maps: the traced reflection, and the map along the ray where it meets nothing, are its
+// light), and the record's colour is its colour without it: the surface pass and the hit read it the same.
+bool rt_map_painted(uint at, uint map) {
+    const uint block = g_items.Load(at + 84u);
+    return map != 0xFFFFFFFFu && block != 0u && g_items.Load(block) == map && (g_items.Load(block + 12u) & kCoordEnvironment) != 0u;
 }
 // A clear thing's art under full light (item word 12) in linear light, held under 0.9 a channel as the hit shading holds
 // an albedo.

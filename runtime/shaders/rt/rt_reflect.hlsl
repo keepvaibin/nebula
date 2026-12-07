@@ -159,13 +159,6 @@ void main(uint3 id : SV_DispatchThreadID) {
                 far_ = look_.far_;
             }
             float3 end = look_.shown;
-            float3 painted;
-            // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
-            // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:
-            // Space Junk's chrome, never black where the game shows it bright), a channel at a time.
-            if (!look_.hit && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, painted)) {
-                end = max(end, painted * painted_light);
-            }
             if (look_.hit) {
                 float3 o = rt_sky_mean();
                 float3 d_seen = float3(0.0f, 0.0f, 0.0f);
@@ -183,6 +176,17 @@ void main(uint3 id : SV_DispatchThreadID) {
                               rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
                 }
                 end = rt_hit_radiance_with(look_.h, kRtShadeSunRay | kRtShadeLightRay, o, d_known, d_seen, seed);
+            }
+            // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
+            // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:
+            // Space Junk's chrome, never black where the game shows it bright), a channel at a time. One whose painted
+            // reflection is its look (painted_look) keeps that floor where the ray meets a thing too, as the clear layer
+            // keeps a glass's sheen (rt_clear.hlsl): the traced mirror where it is brighter. Met things only, Bowser's
+            // first arena's green walls and yellow and blue tower mirrored each other and the floor dark olive where the game paints
+            // them bright, and Battlerock's saucers mirrored the rock brown.
+            float3 painted_seen;
+            if ((!look_.hit || painted) && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, painted_seen)) {
+                end = max(end, painted_seen * painted_light);
             }
             seen_sum += look_.added + look_.tint * end;
         }

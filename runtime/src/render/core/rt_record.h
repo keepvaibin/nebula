@@ -25,6 +25,7 @@ constexpr std::uint8_t kRtmtPaintedLit2 = 1u << 0u;  // HIT2_PAINTED_LIT: a pain
 constexpr std::uint8_t kRtmtTwin2 = 1u << 1u;     // HIT2_TWIN_BACKFACE: the back sheet of a coplanar water or fall pair
 constexpr std::uint8_t kRtmtLens2 = 1u << 2u;     // HIT2_LENS: a black hole's core
 constexpr std::uint8_t kRtmtHidden2 = 1u << 3u;   // HIT2_HIDDEN: a stand-in the tracer replaces
+constexpr std::uint8_t kRtmtRaster2 = 1u << 5u;  // HIT2_RASTER: a blended overlay left to the game
 constexpr std::uint8_t kRtmtColourUnlit2 = 1u << 4u;  // HIT2_COLOUR_UNLIT: lit, but its colour does not rise with light
 constexpr std::uint32_t kRtmtWaveScaleAt = 102u;  // HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
 constexpr std::uint32_t kRtmtThroughAt = 103u;    // the sun's share on its far side x 255
@@ -76,6 +77,9 @@ struct RtLook {
     bool hidden = false;
     bool twin = false;
     bool lens = false;
+    // `raster` (HIT2_RASTER, rt_materials.tsv traced raster): a blended overlay the tracer leaves out of its scene and
+    // the game draws over the traced picture (a crystal cage's painted highlight).
+    bool raster = false;
     // The material's slot of the map it reads through the normal (the record's env_map, byte 100: its painted
     // reflection), 0xFF none; the coordinate it reads it through (byte 116, from 1) and what that coordinate reads
     // (byte 117: rt_measure.rs ENV_*, bit 2 three rows). A record without the coordinate names no map.
@@ -101,6 +105,9 @@ struct RtLook {
     // (Ghostly's tower and the Galaxy Reactor's stone: their light only adds a glow through the alpha on the faces
     // turned from it). rt_glue.cpp gives such a lit draw an ambient of white.
     bool colour_unlit = false;
+    // A painted material the cook de-baked (HIT2_PAINTED_LIT): its colour channel takes no light, so the raster shows
+    // it whole on every side, its shade painted in; the tracer lights it again, as it lights a colour_unlit one.
+    bool painted_lit = false;
     bool glow_cooked_known = false;
     float glow_cooked[3]{};
 };
@@ -171,7 +178,9 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.twin = (record[kRtmtFlags2At] & kRtmtTwin2) != 0u;
     look.hidden = (record[kRtmtFlags2At] & kRtmtHidden2) != 0u || look.twin;
     look.lens = (record[kRtmtFlags2At] & kRtmtLens2) != 0u;
+    look.raster = (record[kRtmtFlags2At] & kRtmtRaster2) != 0u;
     look.colour_unlit = (record[kRtmtFlags2At] & kRtmtColourUnlit2) != 0u;
+    look.painted_lit = klass == kRtmtPainted && (record[kRtmtFlags2At] & kRtmtPaintedLit2) != 0u;
     const bool environment = (flags & kRtmtEnvironment) != 0u && record[kRtmtEnvCoordAt] != 0u;
     look.environment = environment ? record[kRtmtEnvMapAt] : std::uint8_t{0xFFu};
     look.env_coord = environment ? record[kRtmtEnvCoordAt] : std::uint8_t{0u};

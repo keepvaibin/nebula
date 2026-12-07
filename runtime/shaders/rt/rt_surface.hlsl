@@ -412,8 +412,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                         .SampleLevel(g_wrap, coordinate, 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f)))
                         .rgb;
         }
-        base *= (hit_flags & kHitBaseAlone) != 0u ? float4(1.0f, 1.0f, 1.0f, m.a) : m;
-        sample_ = m;
+        // Read through the normal's coordinate (rt_map_painted): black under the program, the record's colour whole.
+        const bool painted_map = (colour_map == third.x || colour_map == 0xFFFFFFFFu) && rt_map_painted(at_item, third.x);
+        base *= (hit_flags & kHitBaseAlone) != 0u || painted_map ? float4(1.0f, 1.0f, 1.0f, m.a) : m;
+        sample_ = painted_map ? float4(0.0f, 0.0f, 0.0f, m.a) : m;
     }
     // The vertex colour as the hit record reads it (kVertexGrey: the cooker read it mid grey; rt_hit_read the same); its
     // alpha as it is. A colour that is the record's alone takes neither colour.

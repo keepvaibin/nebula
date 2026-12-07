@@ -295,6 +295,9 @@ private:
     // At a left-out draw's turn: the clear layer's colour over the scene where the draw is one of the clear layer's (a
     // draw the review hides is not).
     void rt_clear_over_at(std::uint32_t draw);
+    // A blended overlay the review leaves to the game (RtLook::raster) while the clear layer's colour is not yet drawn:
+    // at its turn that colour is drawn first (rt_clear_over_at), then the draw over it.
+    [[nodiscard]] bool rt_lays_clear(std::uint32_t draw) const noexcept;
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass& pass) const noexcept;
 #else
     bool rt_takes_lamps() noexcept { return false; }
@@ -303,6 +306,7 @@ private:
     void rt_clear_over() noexcept {}
     void rt_reactive() noexcept {}
     void rt_clear_over_at(std::uint32_t) noexcept {}
+    [[nodiscard]] bool rt_lays_clear(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
     void rt_stop() noexcept {}

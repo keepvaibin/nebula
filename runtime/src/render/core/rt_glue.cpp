@@ -157,10 +157,10 @@ constexpr std::uint32_t kRtItemDynamic = 1u << 26u, kRtLightSetsMost = (1u << 17
 // Item word 1 bit 25: its material's colour channel sums its light set's light 1, the fill (rt_common.hlsli
 // rt_fill_light; the set's fill in t2, RenderCore::rt_set_fills).
 constexpr std::uint32_t kRtItemFill = 1u << 25u;
-// The ambient of a lit draw whose colour does not rise with light (rt_record.h RtLook::colour_unlit).
 // Word 22's ambient ratio bytes (rt_item_light; rt_common.hlsli rt_item_light): the byte of a ratio of 1, and steps a
 // doubling.
 constexpr float kRtOwnOne = 128.0f, kRtOwnSteps = 16.0f;
+// The ambient of a draw the raster shows whole on every side (rt_record.h RtLook::colour_unlit, painted_lit).
 constexpr float kRtAmbientWhite[3] = {1.0f, 1.0f, 1.0f};
 // A light set's light the raster lights a channel by besides the key (light 0): light 1, the fill (lights 2 and 3 light
 // an alpha channel or nothing in the game's programs; 4 and from 8 on are point lights, the lamps' own).
@@ -854,6 +854,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             for (unsigned c = 0; c < 3u; ++c) {
                 in.sky_light[c] = std::max(hue[c] * fill_luma, kRtStarlight);
             }
+            // The art's fill before any floor, for a draw's own ambient (rt_common.hlsli rt_item_sky): its light is the
+            // art's fill by its ratio, not the floored sky by it.
+            in.sun_curve[1][3] = art_fill;
         }
         // Black holes' cores in the eye's space (world_from_eye is a turn and a move: its turn's transpose takes a
         // world offset to the eye), the nearest first.
@@ -936,6 +939,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             std::sort(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end());
             rt_->frame_hidden_clear.erase(std::unique(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end()),
                                           rt_->frame_hidden_clear.end());
+            std::sort(rt_->frame_raster_over.begin(), rt_->frame_raster_over.end());
+            rt_->frame_raster_over.erase(std::unique(rt_->frame_raster_over.begin(), rt_->frame_raster_over.end()),
+                                         rt_->frame_raster_over.end());
         }
         // The draws the review hides while tracing stay left out (rt_review_hidden, the walk's start: frame_hidden_review).
         if (frame_index_ >= rt_->next_summary) {
@@ -1031,6 +1037,7 @@ bool RenderCore::rt_takes_lamps() {
     lamps.clear();
     rt_->frame_hidden_volumes.clear();
     rt_->frame_hidden_clear.clear();
+    rt_->frame_raster_over.clear();
     rt_->frame_hidden_review.clear();
     rt_->frame_clear_picture = nullptr;
     rt_->frame_cue_on = false;
@@ -1181,8 +1188,14 @@ bool RenderCore::rt_hides_clear(std::uint32_t draw) const noexcept {
             std::binary_search(rt_->frame_hidden_review.begin(), rt_->frame_hidden_review.end(), draw));
 }
 
+bool RenderCore::rt_lays_clear(std::uint32_t draw) const noexcept {
+    return rt_ != nullptr && rt_->frame_clear_picture != nullptr &&
+           std::binary_search(rt_->frame_raster_over.begin(), rt_->frame_raster_over.end(), draw);
+}
+
 void RenderCore::rt_clear_over_at(std::uint32_t draw) {
-    if (rt_ != nullptr && std::binary_search(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end(), draw)) {
+    if (rt_ != nullptr && (std::binary_search(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end(), draw) ||
+                           rt_lays_clear(draw))) {
         rt_clear_over();
     }
 }
@@ -1223,8 +1236,11 @@ bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {
     if (rt_ == nullptr || rt_->frame_clear_picture == nullptr) {
         return false;
     }
-    const auto first = std::lower_bound(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end(), pass.first_item);
-    return first != rt_->frame_hidden_clear.end() && *first < pass.first_item + pass.item_count;
+    const auto within = [&pass](const std::vector<std::uint32_t>& draws) {
+        const auto first = std::lower_bound(draws.begin(), draws.end(), pass.first_item);
+        return first != draws.end() && *first < pass.first_item + pass.item_count;
+    };
+    return within(rt_->frame_hidden_clear) || within(rt_->frame_raster_over);
 }
 
 // The scene's opaque draws the tracer places, from the scene's begin to this opaque end: a registered mesh whose structure
@@ -1663,6 +1679,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // Its material: its mesh's, or the one the game drew it with (rt_material_mesh: Mario's face and hands).
             const core::GpuMesh& material = rt_material_mesh(registries_, *rt_, item, item.mesh, mesh);
             const core::RtLook& look = material.look;
+            // A blended overlay the review leaves to the game (RtLook::raster): not of the tracer's scene, so not of the
+            // clear layer either; the game draws it over the traced picture (a crystal cage's painted highlight).
+            if (second && look.raster && !look.hidden) {
+                ++rt_->frame_left[2];
+                rt_->frame_raster_over.push_back(i);
+                continue;
+            }
             // A code-drawn mesh (a site's own shader: no model, no material record): water of the second layer
             // (rt_site_water), or any drawn into the depth (a flag, a rail, a moving platform) as a plain surface under
             // its draw's first map. A blended one that is not water (a beam, a glow sheet) stays the raster's.
@@ -1909,9 +1932,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // whole on every side: the raster's A + K is 1 however the face turns, an ambient of white with no
                 // key's share. The ambient the game names at it is not what its colour reads: Ghostly's tower and the
                 // Galaxy Reactor's stone took the stage's 0.42 and traced black on every face turned from the sun.
-                const float* own = look.colour_unlit ? kRtAmbientWhite : named != nullptr ? named : look.ambient_known ? look.ambient : nullptr;
+                // A de-baked painted draw (RtLook::painted_lit) is the same: its colour channel takes no light and its
+                // shade is painted in, so the raster shows it whole; by the frame's light the Galaxy Reactor's castle
+                // wall traced at a fifth of the game's brightness on every face turned from the key.
+                const bool whole = look.colour_unlit || look.painted_lit;
+                const float* own = whole ? kRtAmbientWhite : named != nullptr ? named : look.ambient_known ? look.ambient : nullptr;
                 if (own != nullptr) {
-                    words[22] = 1u << 31u | (look.colour_unlit ? 1u << 30u : 0u);
+                    words[22] = 1u << 31u | (whole ? 1u << 30u : 0u);
                     for (unsigned c = 0; c < 3u; ++c) {
                         const float a = std::isfinite(own[c]) ? std::clamp(own[c], 0.0f, 1.0f) : 0.0f;
                         words[22] |= static_cast<std::uint32_t>(a * 255.0f + 0.5f) << (8u * c);
@@ -2210,10 +2237,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
         std::uint32_t* words = &items[n * core::kRtItemWords];
         // Lit: its material's colour channel sums lights (the record's HIT_LIT, word 11's flags byte bit 0). GX lights a
         // channel per vertex, so a draw's pixel program seldom sums the key itself (kRtItemLit).
+        // A painted draw the raster shows whole (word 22 bit 30 with no lit channel: RtLook::painted_lit) is lit by
+        // the same rule as a lit one whose colour does not rise.
         const bool lit = (words[11] >> 8u & 1u) != 0u;
-        own_given += (words[22] >> 31u) != 0u && lit ? 1u : 0u;
+        const bool whole = (words[22] >> 31u) != 0u && (words[22] >> 30u & 1u) != 0u;
+        own_given += (words[22] >> 31u) != 0u && (lit || whole) ? 1u : 0u;
         const std::uint32_t set = (words[1] >> 8u & kRtLightSetsMost) - 1u;
-        words[22] = lit ? rt_item_light(list, words[22], set, frame_shade, frame_sun) : 0u;
+        words[22] = lit || whole ? rt_item_light(list, words[22], set, frame_shade, frame_sun) : 0u;
         own_lit += words[22] != 0u ? 1u : 0u;
         own_brighter += words[22] != 0u && static_cast<float>(words[22] & 0xFFu) > kRtOwnOne + kRtOwnSteps * std::log2(1.25f) ? 1u : 0u;
     }

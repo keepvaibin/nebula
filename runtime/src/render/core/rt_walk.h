@@ -406,7 +406,9 @@ struct RtFrameConstants {
     std::uint32_t sharc[4];
     float water[4];
     float lens[4][4];  // g_lens: black holes' cores, centre in the eye's space and radius (0: none), the nearest first
-    float sun_curve[2][4];  // g_sun_curve: the raster's ambient and key the sun's light follows (rt_frame.hlsli rt_sun_facing)
+    // g_sun_curve: the raster's ambient and key the sun's light follows (rt_frame.hlsli rt_sun_facing); [0][3] 1 where
+    // they are known, [1][3] the art's fill (luminance, before the sky's floor: rt_common.hlsli rt_item_sky).
+    float sun_curve[2][4];
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -633,6 +635,10 @@ public:
     std::uint32_t frame_lens_why = 0u;  // the last core's: bit 0 the walk bounded it, bits 1-2 its calc mode, bit 3 joints given  // black holes' cores drawn (RtLook::lens), a lens or not
     float frame_lens_told[4]{};  // the first lens as the frame input has it (the summary)
     std::vector<std::uint32_t> frame_hidden_clear;
+    // The blended overlays the review leaves to the game (RtLook::raster), by their draws: the clear layer's colour is
+    // drawn over the scene no later than the first of them, so the game draws them over it (a crystal cage's painted
+    // highlight drawn before Freezeflame's lake, the first hidden clear draw, was covered by the lake's picture).
+    std::vector<std::uint32_t> frame_raster_over;
     // Every blended draw of the list the review hides (rt_review_hidden), from the walk's start: left out before the
     // tracer's point too, so its depth never stands where the tracer's scene holds nothing.
     std::vector<std::uint32_t> frame_hidden_review;

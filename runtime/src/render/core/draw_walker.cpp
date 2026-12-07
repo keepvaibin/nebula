@@ -1873,6 +1873,10 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 ++i;
                 continue;
             }
+            // An overlay the game draws over the clear layer (rt_lays_clear): that layer's colour first.
+            if (scene_picture && rt_lays_clear(i)) {
+                rt_clear_over_at(i);
+            }
             // The tracer's sky picture: the sky's items alone (rt_sky_capture).
             if (rt_sky_walk_ && !core::item_draws_sky_picture(item)) {
                 ++i;
@@ -1953,7 +1957,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                         next_culled = item_culled(next, pass, state, mesh);
                     }
                     if (next_culled || (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(next.slot)) ||
-                        (scene_picture && rt_hides_clear(i + instances))) {
+                        (scene_picture && (rt_hides_clear(i + instances) || rt_lays_clear(i + instances)))) {
                         break;  // a traced drop shadow's volume: left out when its turn comes
                     }
                     ++instances;
