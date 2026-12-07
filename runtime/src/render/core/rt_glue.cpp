@@ -54,12 +54,12 @@ constexpr std::uint64_t kRtPlainForm = std::uint64_t{1} << 40u;
 
 // A developer's view of the composite (core::RtFrameInput::view): --diagnostics rt-view-* (launch_args.h).
 std::uint32_t rt_view() {
-    return static_cast<std::uint32_t>((::galaxy::launch_args().diagnostics & ::galaxy::kDiagnoseRtView) >> ::galaxy::kDiagnoseRtViewShift);
+    return static_cast<std::uint32_t>((::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseView) >> ::galaxy::kRtDiagnoseViewShift);
 }
 
 // The census of items (--diagnostics rt-items, launch_args.h).
 bool rt_count_items() {
-    return (::galaxy::launch_args().diagnostics & ::galaxy::kDiagnoseRtItems) != 0u;
+    return (::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseItems) != 0u;
 }
 
 // The census's bins (rt_apply.hlsl): three words a row, from the occluder bins' first, its pixels and the sums of their
@@ -833,7 +833,7 @@ void RenderCore::rt_follow_setting() {
     } tell_at_end{tell_game};
     // rt-toggle: off and on again every kRtToggleFrames frames while the setting is on.
     const bool wanted = get_render_config().ray_tracing_enabled &&
-                        !(::galaxy::diagnosing(::galaxy::kDiagnoseRtToggle) && frame_index_ / ::galaxy::kRtToggleFrames % 2u == 1u);
+                        !(::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) && frame_index_ / ::galaxy::kRtToggleFrames % 2u == 1u);
     rt::set_rt_wanted(wanted);
     if (rt_ != nullptr) {
         rt_ready_told();
@@ -1002,11 +1002,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             // Where the game's camera cut (the cut stops' frames, tools/rt_verify/capture.py).
             std::fprintf(stderr, "[rt] camera cut at game frame %u\n", static_cast<unsigned>(list.game_frame));
         }
-        in.reference = ::galaxy::diagnosing(::galaxy::kDiagnoseRtReference);
-        in.paths = ::galaxy::diagnosing(::galaxy::kDiagnoseRtPaths);
+        in.reference = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference);
+        in.paths = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePaths);
         const rt::Denoiser* const outside = renderer_.rt_denoiser();
         in.guides = outside != nullptr && outside->raw_signals() != 0u;
-        in.no_history = ::galaxy::diagnosing(::galaxy::kDiagnoseRtNoHistory);
+        in.no_history = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoHistory);
         in.budget_triangles = kRtBuildBudget;
         if (list.sky_up_known != 0u) {
             std::memcpy(in.up, list.sky_up, sizeof(list.sky_up));
@@ -1445,7 +1445,7 @@ bool RenderCore::rt_takes_lamps() {
         return false;
     }
     rt_drops(signals);
-    if (::galaxy::diagnosing(::galaxy::kDiagnoseRtReference)) {
+    if (::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference)) {
         return false;  // the reference is the sun's and the sky's: the raster's lamps stay
     }
     rt_light_volumes();

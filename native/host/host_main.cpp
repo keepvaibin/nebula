@@ -6562,10 +6562,12 @@ void read_launch_args(int argc, char** argv) {
         } else if (key == "--diagnostics") {
             std::string_view unknown;
             std::uint64_t what = 0u;
-            if (!galaxy::diagnostics_from_text(argv[i + 1], what, args.hint_share, unknown)) {
+            std::uint32_t rt_what = 0u;
+            if (!galaxy::diagnostics_from_text(argv[i + 1], what, rt_what, args.hint_share, unknown)) {
                 die("--diagnostics: %.*s is not a diagnostic's name or a value it takes (docs/using-nebula/diagnostics.md)", static_cast<int>(unknown.size()), unknown.data());
             }
             args.diagnostics |= what;
+            args.rt_diagnostics |= rt_what;
         }
     }
     // A restart of a start whose window took its --import files (they were imported then).

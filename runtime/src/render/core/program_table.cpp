@@ -249,7 +249,7 @@ std::uint64_t program_set_identity() noexcept {
 
 bool dev_shader_file(const char* name, std::vector<unsigned char>& into) {
     into.clear();
-    if (::galaxy::launch_args().diagnostics == 0u) {
+    if (::galaxy::launch_args().diagnostics == 0u && ::galaxy::launch_args().rt_diagnostics == 0u) {
         return false;
     }
     const std::filesystem::path folder = ::galaxy::program_directory();

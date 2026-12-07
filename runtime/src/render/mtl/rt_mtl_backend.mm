@@ -363,7 +363,7 @@ bool Backend::start(gpu::Device*, void*) {
         // has them on macOS from Metal 2.1, on iOS on Apple7 GPUs by the feature set tables), a read-write rgba16f
         // texture (rt_reflect_out: tier 2), and the texture table as an argument buffer of a runtime array (tier 2).
 #if !TARGET_OS_OSX
-        if (![device supportsFamily:MTLGPUFamilyApple7]) {
+        if (mtl::Context::get().caps().apple_family < 7u) {  // the device's answer (mtl_context.mm caps_of)
             return refuse("the device's GPU family has no SIMD-group reductions");
         }
 #endif
@@ -1141,22 +1141,16 @@ bool shaders_load(gpu::Device*) {
 #endif
 }
 
-// The Metal denoiser hook (rt_denoiser.h, tier 3): MTLFXTemporalDenoisedScaler (Metal 4's neural denoiser and upscaler),
-// macOS 16 and later and only on a device whose descriptor says it takes it. Asked by name at run time, so a build made
-// with an older SDK still links; on macOS 14 and 15, and on any device the descriptor refuses, the answer is false and the
-// tracer's spatiotemporal filters feed the plain MTLFXTemporalScaler (kMetalFallbackName).
+// The Metal denoiser hook (rt_denoiser.h, tier 3): Metal 4's neural denoiser and upscaler, macOS 16 and later and only
+// on a device whose descriptor says it takes it (the device's answer, mtl_context.mm caps_of: asked by name at run time,
+// so a build made with an older SDK still links). On macOS 14 and 15, on an Intel Mac and on any device the descriptor
+// refuses, the answer is false and the tracer's spatiotemporal filters feed the plain temporal scaler (kMetalFallbackName).
 bool metalfx_denoised_scaler_available() noexcept {
 #if defined(GALAXY_RT_METAL)
-    if (@available(macOS 16.0, *)) {
-        id<MTLDevice> device = (__bridge id<MTLDevice>)mtl::Context::get().device();
-        Class descriptor = NSClassFromString(@"MTLFXTemporalDenoisedScalerDescriptor");
-        if (device != nil && descriptor != nil && [descriptor respondsToSelector:@selector(supportsDevice:)]) {
-            return reinterpret_cast<BOOL (*)(id, SEL, id<MTLDevice>)>(objc_msgSend)(descriptor, @selector(supportsDevice:), device) ==
-                   YES;
-        }
-    }
-#endif
+    return mtl::Context::get().ready() && mtl::Context::get().caps().metalfx_denoised;
+#else
     return false;
+#endif
 }
 
 // Opacity micromaps (5.3 G-2): none on this back end (no Metal call for them is known here), so cutouts are asked at

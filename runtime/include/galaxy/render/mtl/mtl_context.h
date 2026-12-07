@@ -124,6 +124,7 @@ struct DeviceCaps {
     bool metalfx_spatial = false;      // MTLFXSpatialScaler
     bool metalfx_temporal = false;     // MTLFXTemporalScaler
     bool metalfx_interpolation = false;  // MTLFXFrameInterpolator (OS 26)
+    bool metalfx_denoised = false;     // MTLFXTemporalDenoisedScaler (macOS 16): the ray tracer's denoiser (rt_denoiser.h)
     bool binary_archives = false;      // MTLBinaryArchive: compiled pipelines kept on disk
     bool edr = false;                  // the layer can show values past white (extended dynamic range)
     std::uint64_t max_buffer_bytes = 0u;
