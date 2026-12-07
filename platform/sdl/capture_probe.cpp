@@ -14,6 +14,7 @@
 //   --busy-main MS          the main thread pumps no events for the first MS milliseconds (a host still loading)
 //   --close-while-waiting   a camera closed while its part waits for the main thread: its thread must end by itself
 //   --reopen-gap MS         the game frames between a close and the next open (default 100; 0: the next frame)
+//   --trace                 each camera event's moment, and SDL's camera removals
 //   --window                a window of 320 x 240 is open while it runs (SDL's video on Wayland or X11, as the host's)
 //
 // SDL's own drivers are chosen as usual (SDL_AUDIO_DRIVER, SDL_CAMERA_DRIVER, SDL_VIDEODRIVER). Each line it prints is one
@@ -241,9 +242,14 @@ struct CameraSeen {
     int time_backwards = 0;
 };
 
+bool g_trace = false;  // --trace: each event's moment
+Clock::time_point g_start = Clock::now();
+double since_start_ms() { return std::chrono::duration<double, std::milli>(Clock::now() - g_start).count(); }
+
 void on_camera(void* user, const LumaEvent* event) {
     auto* seen = static_cast<CameraSeen*>(user);
     if (event->handle != seen->handle) return;
+    if (g_trace) std::printf("%9.1f ms: camera event %u status %d\n", since_start_ms(), event->kind, event->status);
     if (event->kind == LUMA_CAPTURE_CAMERA_EVENT_FRAME) {
         if (seen->frames++ == 0) seen->first = Clock::now();
         if (event->status == LUMA_E_BUSY) seen->busy++;
@@ -389,12 +395,13 @@ int main(int argc, char** argv) {
         else if (a == "--close-while-waiting") o.close_while_waiting = true;
         else if (a == "--reopen-gap" && i + 1 < argc) g_reopen_gap_ms = std::max(0, std::atoi(argv[++i]));
         else if (a == "--window") o.window = true;
+        else if (a == "--trace") g_trace = true;
         else if (a == "mic") o.mic = true;
         else if (a == "camera") o.camera = true;
         else if (a == "all") o.mic = o.camera = true;
         else {
             std::fprintf(stderr, "usage: nebula_capture_probe [--seconds S] [--repeat N] [--busy-main MS] [--close-while-waiting] "
-                                 "[--reopen-gap MS] [--window] mic|camera|all\n");
+                                 "[--reopen-gap MS] [--trace] [--window] mic|camera|all\n");
             return 2;
         }
     }
@@ -427,6 +434,7 @@ int main(int argc, char** argv) {
         if (SDL_WaitEventTimeout(&event, 1000)) {
             if (event.type == SDL_EVENT_CAMERA_DEVICE_APPROVED) std::printf("SDL: the camera's use approved\n");
             if (event.type == SDL_EVENT_CAMERA_DEVICE_DENIED) std::printf("SDL: the camera's use denied\n");
+            if (event.type == SDL_EVENT_CAMERA_DEVICE_REMOVED) std::printf("%9.1f ms: SDL: camera removed\n", since_start_ms());
             if (event.type == SDL_EVENT_CAMERA_DEVICE_ADDED && SDL_WasInit(SDL_INIT_CAMERA) != 0u) {
                 std::printf("SDL: camera added (driver %s): %s\n",
                             SDL_GetCurrentCameraDriver() != nullptr ? SDL_GetCurrentCameraDriver() : "none",

@@ -139,6 +139,8 @@ galaxy_test(galaxy_luma_tests SOURCES ${rt}/luma_tests.cpp ${rt}/luma.cpp)
 galaxy_test(galaxy_luma_net_reach_tests SOURCES ${rt}/luma_net_reach_tests.cpp ${rt}/luma_net_reach.cpp)
 # A swap chain's size where the surface sets none (Wayland): follows the window (galaxy/render/vk/swapchain_extent.h).
 galaxy_test(galaxy_vk_swapchain_extent_tests SOURCES ${rt}/render/vk/swapchain_extent_tests.cpp)
+# The devices the system took away: an unplugged camera SDL still lists while open ends with LUMA_E_IO (galaxy/capture_removals.h).
+galaxy_test(galaxy_capture_removals_tests SOURCES ${rt}/capture_removals_tests.cpp)
 # Where crash dumps and reports go: the data folder for a player's program, the Linux SDL host's too (galaxy/crash_folder.h).
 galaxy_test(galaxy_crash_folder_tests SOURCES ${rt}/crash_folder_tests.cpp)
 # The camera's hand-over from a closed opener to the next (galaxy/capture_handover.h, M-012 on Linux).
