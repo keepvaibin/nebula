@@ -23,6 +23,9 @@
 #if !defined(NEBULA_HOST_NATIVE_APPLE)
 #include <SDL3/SDL.h>
 #endif
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -637,6 +640,10 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     }
 #if defined(__ANDROID__)
     const bool by_finger = result.pointer_owner == in::PointerSource::Mouse;
+    g_touch_pointer_state.store(!by_finger ? 1u : context == in::PlayContext::Menu ? 3u : 2u, std::memory_order_relaxed);
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    // As Android's; a mouse (or a trackpad) on an iPad points as a mouse does, the guidance's "move the pointer" with it.
+    const bool by_finger = result.pointer_owner == in::PointerSource::Mouse && !state.mouse_pointer;
     g_touch_pointer_state.store(!by_finger ? 1u : context == in::PlayContext::Menu ? 3u : 2u, std::memory_order_relaxed);
 #endif
     return snapshot;

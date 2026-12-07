@@ -40,7 +40,8 @@ void set_orientations() noexcept;
 // game stops before it plays aloud.
 void set_audio_session(void (*headphones_out)()) noexcept;
 
-// After SDL made the window (an SDL_Window*): the test orientation NEBULA_IOS_ORIENTATION names, if any.
+// After SDL made the window (an SDL_Window*): the test orientation NEBULA_IOS_ORIENTATION names, and the test controller
+// NEBULA_IOS_TEST_PAD, if any.
 void window_made(void* sdl_window) noexcept;
 
 // The first start (ios_setup.mm), as a Mac's (apple_host.h ensure_game_data): with no game.pak at --pak that this

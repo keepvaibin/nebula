@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The iPhone and iPad host's own pieces beside SDL's (ios_host.h).
 #include "ios_host.h"
+#include "ios_touch.h"
 
 #import <AVFAudio/AVFAudio.h>
 #import <UIKit/UIKit.h>
@@ -305,8 +306,90 @@ void set_orientations() noexcept {
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
 }
 
+namespace {
+
+// A test run's controller (NEBULA_IOS_TEST_PAD, steps "<seconds>:<what>" apart by commas, the seconds from the window):
+// an SDL virtual gamepad connecting ("connect"), going ("remove"), or one of its buttons pressed for a fifth of a second
+// (a, b, x, y, start, back, guide, up, down, left, right, lb, rb), as a controller in the player's hand comes, plays
+// and goes; a Simulator has no controller of its own unless the Mac lends one. "touch-<control>" is a thumb on the
+// on-screen controls instead (ios_touch.h touch_test_press).
+void test_pad(const std::string& text) {
+    static SDL_JoystickID s_id = 0;
+    static SDL_Joystick* s_joystick = nullptr;
+    const auto after = [](double seconds, dispatch_block_t work) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), work);
+    };
+    static constexpr std::pair<const char*, SDL_GamepadButton> kButtons[] = {
+        {"a", SDL_GAMEPAD_BUTTON_SOUTH},        {"b", SDL_GAMEPAD_BUTTON_EAST},
+        {"x", SDL_GAMEPAD_BUTTON_WEST},         {"y", SDL_GAMEPAD_BUTTON_NORTH},
+        {"start", SDL_GAMEPAD_BUTTON_START},    {"back", SDL_GAMEPAD_BUTTON_BACK},
+        {"guide", SDL_GAMEPAD_BUTTON_GUIDE},    {"up", SDL_GAMEPAD_BUTTON_DPAD_UP},
+        {"down", SDL_GAMEPAD_BUTTON_DPAD_DOWN}, {"left", SDL_GAMEPAD_BUTTON_DPAD_LEFT},
+        {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT}, {"lb", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER},
+        {"rb", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}};
+    std::size_t from = 0;
+    while (from < text.size()) {
+        const std::size_t end = std::min(text.find(',', from), text.size());
+        const std::string step = text.substr(from, end - from);
+        from = end + 1;
+        const std::size_t colon = step.find(':');
+        const double at = std::atof(step.c_str());
+        if (colon == std::string::npos || at <= 0.0) {
+            continue;
+        }
+        const std::string what = step.substr(colon + 1);
+        if (what.rfind("touch-", 0) == 0) {
+            const std::string control = what.substr(6);
+            after(at, ^{
+              (void)touch_test_press(control);
+            });
+        } else if (what == "connect") {
+            after(at, ^{
+              if (s_joystick != nullptr) return;
+              SDL_VirtualJoystickDesc desc;
+              SDL_INIT_INTERFACE(&desc);
+              desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+              desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+              desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+              desc.name = "Nebula test controller";
+              s_id = SDL_AttachVirtualJoystick(&desc);
+              s_joystick = s_id != 0 ? SDL_OpenJoystick(s_id) : nullptr;
+              std::fprintf(stderr, "[ios] test controller connected (%s)\n", s_joystick != nullptr ? "ok" : SDL_GetError());
+            });
+        } else if (what == "remove") {
+            after(at, ^{
+              if (s_joystick == nullptr) return;
+              SDL_CloseJoystick(s_joystick);
+              s_joystick = nullptr;
+              SDL_DetachVirtualJoystick(s_id);
+              std::fprintf(stderr, "[ios] test controller gone\n");
+            });
+        } else {
+            for (const auto& [name, button] : kButtons) {
+                if (what != name) continue;
+                const SDL_GamepadButton pressed = button;
+                const char* const label = name;
+                after(at, ^{
+                  if (s_joystick == nullptr) return;
+                  SDL_SetJoystickVirtualButton(s_joystick, pressed, true);
+                  std::fprintf(stderr, "[ios] test controller: %s\n", label);
+                });
+                after(at + 0.2, ^{
+                  if (s_joystick != nullptr) SDL_SetJoystickVirtualButton(s_joystick, pressed, false);
+                });
+            }
+        }
+    }
+}
+
+
+}  // namespace
+
 void window_made(void* sdl_window) noexcept {
     g_window = static_cast<SDL_Window*>(sdl_window);
+    if (const char* const pad = std::getenv("NEBULA_IOS_TEST_PAD"); pad != nullptr && pad[0] != '\0') {
+        test_pad(pad);
+    }
     const char* const asked = std::getenv("NEBULA_IOS_ORIENTATION");
     if (asked == nullptr || asked[0] == '\0') {
         return;

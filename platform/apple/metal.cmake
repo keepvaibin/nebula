@@ -149,7 +149,8 @@ else()
     # app's Frameworks folder, the program at the bundle's top.
     target_link_libraries(nebula_metal PRIVATE "-framework UIKit")
     # The iOS host's own pieces beside SDL's (platform/ios/ios_host.mm).
-    set(nebula_ios_host_sources "${nebula_root}/platform/ios/ios_host.mm" "${nebula_root}/platform/ios/ios_setup.mm")
+    set(nebula_ios_host_sources "${nebula_root}/platform/ios/ios_host.mm" "${nebula_root}/platform/ios/ios_setup.mm"
+        "${nebula_root}/platform/ios/ios_touch.mm")
     target_sources(nebula_metal PRIVATE ${nebula_ios_host_sources})
     set_source_files_properties(${nebula_ios_host_sources} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_include_directories(nebula_metal PRIVATE "${nebula_root}/platform/ios")
