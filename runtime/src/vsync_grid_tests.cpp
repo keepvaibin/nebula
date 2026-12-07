@@ -598,7 +598,7 @@ void test_stamps_off_refreshes() {
     check(!echo.on_refreshes(), "then anywhere in the refresh: the grid lost");
     int echo_on = 0;
     for (int i = 1; i <= 2000; ++i) {
-        (void)echo.note(5000000000 + i * 16666667 + 3300000, false);
+        (void)echo.note(5000000000 + i * kHz60 + 3300000, false);
         echo_on += echo.on_refreshes() ? 1 : 0;
     }
     check(echo_on == 0, "then the presents' own cadence: the grid not taken back on the mode");
