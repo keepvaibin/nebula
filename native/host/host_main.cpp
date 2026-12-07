@@ -146,6 +146,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/frame_due.h"
+#include "galaxy/vsync_grid.h"
 #include "galaxy/first_start_note.h"
 #include "galaxy/start_watch.h"
 #include "galaxy/precise_wait.h"
@@ -1320,6 +1321,8 @@ void svc_frame_wait(void*) {
         } else {
             due_qpc = galaxy::qpc_from_ns(kept.ns);
             galaxy::PreciseWait::for_this_thread().until(due_qpc);
+            // The display clock's next slot follows this step, not the last vsync before the grid lapsed (vsync_grid.h).
+            vsync_ns = galaxy::display_clock_last(false, vsync_ns, kept.ns);
         }
 #if defined(NEBULA_HOST_RENDERER)
         galaxy::timeline::record(galaxy::timeline::Event::StepWaitEnd, 0u, 0u);

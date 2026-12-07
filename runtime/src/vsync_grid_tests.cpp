@@ -412,6 +412,54 @@ void test_android_any_rate() {
     }
 }
 
+// The host's frame loop (native/host/host_main.cpp) over ten seconds at 240 Hz (Xwayland's 239.94), its grid there for
+// `on` steps and gone for `off` (present wait's stamps under X11 hold it only now and then): a step on the grid sleeps to
+// its slot, one off it to the host clock's due moment (FrameDue), each step 1 ms of work. `handover`: the display
+// clock's last slot after a host step is that step's due moment (display_clock_last), else the last vsync (the old
+// loop). Returns the steps run.
+int steps_with_flickering_grid(int on, int off, bool handover) {
+    constexpr std::int64_t interval = 4167709;
+    constexpr std::int64_t start = 1000000000;
+    constexpr std::int64_t end = start + 10 * std::int64_t{1000000000};
+    galaxy::VsyncGrid grid;
+    grid.note(start - interval, interval);
+    galaxy::FrameDue due;
+    std::int64_t now = start, last = 0;
+    int steps = 0;
+    for (int i = 0; now < end; ++i) {
+        const bool grid_there = i % (on + off) < on;
+        if (grid_there) {
+            grid.note(start + (now - start) / interval * interval, interval);  // the latest refresh, as the stamps give it
+        }
+        const galaxy::FrameDue::Due kept = due.due(now, kGamePeriod);
+        std::int64_t slot = 0, frame_period = 0, dropped = 0;
+        if (grid_there && grid.next_slot(kGamePeriod, last, now, false, false, slot, frame_period, &dropped)) {
+            now = std::max(now, slot);
+            last = slot;
+            due.set_next(now + kGamePeriod);
+        } else {
+            now = std::max(now, kept.ns);
+            (void)due.waited(now, kGamePeriod);
+            if (handover) {
+                last = galaxy::display_clock_last(false, last, kept.ns);
+            }
+        }
+        ++steps;
+        now += 1000000;  // the step's work
+    }
+    return steps;
+}
+
+void test_grid_that_comes_and_goes() {
+    for (const int on : {1, 2, 5, 10}) {
+        for (const int off : {1, 2, 5}) {
+            const int steps = steps_with_flickering_grid(on, off, true);
+            check(steps >= 598 && steps <= 601, "a grid that comes and goes: 60 steps a second (the host's step hands over)");
+        }
+    }
+    check(steps_with_flickering_grid(1, 1, false) > 610, "the old loop ran steps again where the grid came back (the test sees it)");
+}
+
 int main() {
     test_steady();
     test_skipped_callbacks();
@@ -421,6 +469,7 @@ int main() {
     test_every_rate();
     test_present_stamps();
     test_android_any_rate();
+    test_grid_that_comes_and_goes();
     if (failures == 0) {
         std::printf("vsync grid tests: all pass\n");
     }
