@@ -382,6 +382,14 @@ void Context::completed(std::uint64_t value, bool failed, std::string what) {
     }
     {
         const std::lock_guard<std::mutex> lock(wait_mutex_);
+        if (failed) {
+            // Each failed buffer's words: the first reported is often an innocent victim of a fault in another one.
+            static unsigned logged = 0u;
+            if (logged++ < 8u) {
+                std::fprintf(stderr, "[metal] command buffer %llu failed: %s\n", static_cast<unsigned long long>(value),
+                             what.c_str());
+            }
+        }
         if (failed && !failed_) {
             failed_ = true;
             failed_what_ = std::move(what);
