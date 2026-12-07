@@ -1607,6 +1607,7 @@ bool start() noexcept {
 #if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
     // iPhone and iPad: the window follows the device in every orientation it can take, and the game fills its shape.
     galaxy::ios::set_orientations();
+    galaxy::ios::watch_opened_files();
     // The game's sound in the audio session as a game's (ios_host.h set_audio_session); headphones taken out press
     // the HOME button once, as Android's back gesture does, so that the game stops at its HOME Menu.
     galaxy::ios::set_audio_session([] {

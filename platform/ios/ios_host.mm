@@ -5,6 +5,7 @@
 
 #import <AVFAudio/AVFAudio.h>
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <SDL3/SDL.h>
@@ -156,6 +157,42 @@ NSMutableSet<NebulaIosPick*>* g_open_picks = nil;  // main thread
 
 @end
 
+namespace {
+
+// A file the system lent with `url`: copied while the access is open, and the copy's URL (the tmp folder needs none).
+// Not lent (inside the container, or not a file: a nebula:// link) or not readable: `url` as it came.
+NSURL* lent_copy(NSURL* url) {
+    if (url == nil || !url.isFileURL) {
+        return url;
+    }
+    const BOOL scoped = [url startAccessingSecurityScopedResource];
+    if (!scoped) {
+        return url;
+    }
+    NSURL* result = url;
+    @try {
+        NSFileManager* const files = NSFileManager.defaultManager;
+        NSURL* const folder = [[NSURL fileURLWithPath:NSTemporaryDirectory()]
+            URLByAppendingPathComponent:[@"opened-files/" stringByAppendingString:NSUUID.UUID.UUIDString]
+                            isDirectory:YES];
+        NSError* failure = nil;
+        NSURL* const copy = [folder URLByAppendingPathComponent:url.lastPathComponent];
+        if ([files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&failure] &&
+            [files copyItemAtURL:url toURL:copy error:&failure]) {
+            std::fprintf(stderr, "[ios] %s opened from another app goes to the importer\n", url.lastPathComponent.UTF8String);
+            result = copy;
+        } else {
+            std::fprintf(stderr, "[ios] %s opened from another app could not be read: %s\n", url.lastPathComponent.UTF8String,
+                         failure.localizedDescription.UTF8String);
+        }
+    } @finally {
+        [url stopAccessingSecurityScopedResource];
+    }
+    return result;
+}
+
+}  // namespace
+
 namespace galaxy::ios {
 
 void pick_documents(bool folder, bool many, std::function<void(galaxy::PickedFiles)> done) {
@@ -297,6 +334,41 @@ void set_audio_session(void (*headphones_out)()) noexcept {
                                                       std::fprintf(stderr, "[ios] audio interruption %s\n",
                                                                    type == AVAudioSessionInterruptionTypeBegan ? "began" : "ended");
                                                     }];
+    }
+}
+
+void watch_opened_files() noexcept {
+    // SDL's UIKit delegate turns a file the system opened Nebula with (Open in Nebula, a share sheet, a launch URL) into
+    // a drop of its path, and the access the system lent with the URL is lost with the URL. Both of its ways in
+    // (the scene delegate's handleURL:, for launch and scene URLs; the app delegate's sendDropFileForURL:) get the URL first: a file lent
+    // from outside the container is read inside startAccessingSecurityScopedResource / stopAccessingSecurityScopedResource,
+    // copied to the app's tmp folder, and the copy goes on as the dropped file.
+    struct Way {
+        const char* delegate;
+        SEL selector;
+    };
+    const Way ways[] = {{"SDLUIKitSceneDelegate", NSSelectorFromString(@"handleURL:")},
+                        {"SDLUIKitDelegate", NSSelectorFromString(@"sendDropFileForURL:fromSourceApplication:")}};
+    for (const Way& way : ways) {
+        const SEL selector = way.selector;
+        Class const delegate = NSClassFromString(@(way.delegate));
+        Method const method = delegate == Nil ? nullptr : class_getInstanceMethod(delegate, selector);
+        if (method == nullptr) {
+            continue;
+        }
+        const IMP original = method_getImplementation(method);
+        const bool with_source = method_getNumberOfArguments(method) == 4;
+        id replacement;
+        if (with_source) {
+            replacement = ^(id self_, NSURL* url, NSString* source) {
+              reinterpret_cast<void (*)(id, SEL, NSURL*, NSString*)>(original)(self_, selector, lent_copy(url), source);
+            };
+        } else {
+            replacement = ^(id self_, NSURL* url) {
+              reinterpret_cast<void (*)(id, SEL, NSURL*)>(original)(self_, selector, lent_copy(url));
+            };
+        }
+        method_setImplementation(method, imp_implementationWithBlock(replacement));
     }
 }
 

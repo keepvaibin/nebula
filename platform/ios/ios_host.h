@@ -27,6 +27,10 @@ void export_copy(const std::filesystem::path& file, std::function<void(int)> don
 // screens). A file left in Documents is imported at the next start.
 [[nodiscard]] std::vector<std::filesystem::path> files_folder_imports();
 
+// Before SDL's delegate gets a file other apps open Nebula with (Open in Nebula, share, launch URL): a file lent from
+// outside the app is read inside the system's security-scoped access and handed on as a copy in the app's tmp folder.
+void watch_opened_files() noexcept;
+
 // The orientations the window may take, as SDL_HINT_ORIENTATIONS names them, set before SDL makes the window: every
 // one on an iPad (portrait, upside down, both landscapes), and on an iPhone both landscapes and portrait (SDL leaves
 // out upside down on a phone, for answering calls). The game fills any of these shapes (display_aspect.h: Hor+ wider
