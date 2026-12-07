@@ -99,10 +99,6 @@ bool RendererMtl::initialize(int window_width, int window_height, const FrameMap
                     depth_copy_format_ = mtl::Format::R32f;
                 }
             }
-            for (Frame& made : frames_) {
-                made.gpu_time = std::make_shared<std::array<std::atomic<double>, 2>>();
-                made.pass_time = std::make_shared<std::array<std::atomic<double>, kGpuPassCount>>();
-            }
             // The rings are Metal buffers with addresses in the renderer's own space; their sizes follow the other
             // renderers'. The vertex and row rings keep the last frame readable for motion.
             gpu::Device* const device = this->device();
@@ -480,6 +476,8 @@ void RendererMtl::shutdown() {
                 mtl::release(list);
             }
             frame.lists.clear();
+            frame.list_passes.clear();
+            release_timed(frame);
             frame.tables.clear();
             frame.tables_used = 0u;
             frame.fence = 0u;
@@ -630,6 +628,42 @@ void pipeline_compile_stats(std::uint64_t out[5]) noexcept;  // pipelines_mtl.mm
 }
 
 
+void RendererMtl::release_timed(Frame& frame) noexcept {
+    for (Frame::Timed& timed : frame.timed) {
+        mtl::release(timed.commands);
+    }
+    frame.timed.clear();
+}
+
+// The slot's last frame, its fence passed: each committed buffer's GPU start and end (MTLCommandBuffer GPUStartTime and
+// GPUEndTime, the host's seconds; Apple's documentation gives them for a completed buffer only). The fence's event is
+// signalled by the frame's last buffer, so every one of them has run; Metal may not have marked one Completed yet, and
+// waitUntilCompleted then returns as soon as it does. A buffer that failed gives nothing. `start` and `end` stay 0 when
+// none says.
+void RendererMtl::read_timed(Frame& frame, double& start, double& end, GpuPassMs& pass_ms) {
+    start = end = 0.0;
+    for (Frame::Timed& timed : frame.timed) {
+        id<MTLCommandBuffer> const commands = (__bridge id<MTLCommandBuffer>)timed.commands;
+        if (commands.status == MTLCommandBufferStatusCommitted || commands.status == MTLCommandBufferStatusScheduled) {
+            [commands waitUntilCompleted];
+        }
+        if (commands.status != MTLCommandBufferStatusCompleted) {
+            continue;
+        }
+        const CFTimeInterval began = commands.GPUStartTime, ended = commands.GPUEndTime;
+        if (began <= 0.0 || ended < began) {
+            continue;
+        }
+        start = start == 0.0 ? began : std::min(start, began);
+        end = std::max(end, ended);
+        const auto at = static_cast<std::size_t>(timed.pass);
+        if (at < kGpuPassCount) {
+            pass_ms[at] += (ended - began) * 1000.0;
+        }
+    }
+    release_timed(frame);
+}
+
 void RendererMtl::next_command_buffer(GpuPass pass) {
     @autoreleasepool {
         id<MTLCommandBuffer> const made = [queue() commandBuffer];
@@ -638,19 +672,9 @@ void RendererMtl::next_command_buffer(GpuPass pass) {
             throw std::runtime_error("device lost: the Metal queue gave no command buffer");
         }
         list_pass_ = pass == GpuPass::Count ? GpuPass::Scene : pass;
-        if (profile_frame_) {
-            made.label = @(kGpuPassPageNames[static_cast<std::size_t>(list_pass_)]);
-            const auto times = frame_->pass_time;
-            const std::size_t at = static_cast<std::size_t>(list_pass_);
-            [made addCompletedHandler:^(id<MTLCommandBuffer> done) {
-                if (done.GPUEndTime > done.GPUStartTime && done.GPUStartTime > 0.0) {
-                    (*times)[at].fetch_add(done.GPUEndTime - done.GPUStartTime, std::memory_order_relaxed);
-                }
-            }];
-        } else {
-            made.label = @"frame";
-        }
+        made.label = profile_frame_ ? @(kGpuPassPageNames[static_cast<std::size_t>(list_pass_)]) : @"frame";
         frame_->lists.push_back(own(made));
+        frame_->list_passes.push_back(list_pass_);
         commands_ = frame_->lists.back();
     }
 }
@@ -694,18 +718,16 @@ void RendererMtl::begin_frame_in_pool() {
         if (timeline_slot_wait) {
             galaxy::timeline::record(galaxy::timeline::Event::SlotWaitEnd, frame.fence);
         }
-        // The GPU's time on the slot's last frame: from its first command buffer's start to its last one's end.
-        const double start = (*frame.gpu_time)[0].exchange(0.0, std::memory_order_acq_rel);
-        const double end = (*frame.gpu_time)[1].exchange(0.0, std::memory_order_acq_rel);
+        // The GPU's time on the slot's last frame: from its first command buffer's start to its last one's end, read from
+        // the buffers themselves now that the fence has passed (WP-C1).
+        GpuPassMs frame_ms{};
+        double start = 0.0, end = 0.0;
+        read_timed(frame, start, end, frame_ms);
         if (start > 0.0 && end >= start) {
             const double gpu_ms = (end - start) * 1000.0;
             frame_gpu_.add(gpu_ms, frame_scene_drawn_[frame_slot_], frame_generated_[frame_slot_]);
             if (frame.pass_timed) {
                 // The slot's last frame by pass (gpu_pass_times.h).
-                GpuPassMs frame_ms{};
-                for (std::size_t pass = 0u; pass < kGpuPassCount; ++pass) {
-                    frame_ms[pass] = (*frame.pass_time)[pass].exchange(0.0, std::memory_order_acq_rel) * 1000.0;
-                }
                 pass_times_.add_frame(frame_ms, frame_scene_drawn_[frame_slot_] && !frame_generated_[frame_slot_]);
             }
             stats_.gpu_ms += gpu_ms;
@@ -736,21 +758,13 @@ void RendererMtl::begin_frame_in_pool() {
                                                gpu_timing_wanted_.load(std::memory_order_relaxed));
     profile_frame_ = timed;
     frame.pass_timed = timed;
+    gpu_capture_.frame_begins(mtl::Context::get().queue(), frame_index_);
     @autoreleasepool {
         id<MTLCommandBuffer> const uploads = [queue() commandBuffer];
         if (uploads == nil) {
             throw std::runtime_error("device lost: the Metal queue gave no command buffer for the texture uploads");
         }
         uploads.label = @"texture uploads";
-        if (timed) {
-            const auto times = frame.pass_time;
-            [uploads addCompletedHandler:^(id<MTLCommandBuffer> done) {
-                if (done.GPUEndTime > done.GPUStartTime && done.GPUStartTime > 0.0) {
-                    (*times)[static_cast<std::size_t>(GpuPass::Uploads)].fetch_add(done.GPUEndTime - done.GPUStartTime,
-                                                                                  std::memory_order_relaxed);
-                }
-            }];
-        }
         frame.uploads = own(uploads);
         frame.upload_blit = own([uploads blitCommandEncoder]);
     }
@@ -796,19 +810,14 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
         [(__bridge id<MTLBlitCommandEncoder>)frame.upload_blit endEncoding];
         drop(frame.upload_blit);
         // A frame that copied nothing sends no buffer for it: the empty one is released uncommitted.
+        // The slot's buffers before (read at begin_frame) are gone; this frame's are kept for its next turn. Only a
+        // committed buffer is kept: an uncommitted one never completes.
+        release_timed(frame);
         if (mirrored_store_ != nullptr && mirrored_store_->backend().take_uploaded()) {
             (void)context.commit(frame.uploads);
+            frame.timed.push_back(Frame::Timed{std::exchange(frame.uploads, nullptr), GpuPass::Uploads});
         }
         drop(frame.uploads);
-        const std::shared_ptr<std::array<std::atomic<double>, 2>> times = frame.gpu_time;
-        (*times)[0].store(0.0, std::memory_order_release);
-        (*times)[1].store(0.0, std::memory_order_release);
-        [commands_of(frame.lists.front()) addCompletedHandler:^(id<MTLCommandBuffer> done) {
-            (*times)[0].store(done.GPUStartTime, std::memory_order_release);
-        }];
-        [commands_of(frame.lists.back()) addCompletedHandler:^(id<MTLCommandBuffer> done) {
-            (*times)[1].store(done.GPUEndTime, std::memory_order_release);
-        }];
         if (presenting) {
             // On a variable refresh display with VSync on the pacer holds every present whole under the cap
             // (paced_present_rate); a frame under the cap goes out as soon as it is ready. Interpolated pictures are paced
@@ -898,13 +907,15 @@ std::uint64_t RendererMtl::end_frame(bool present_swap_chain, SubmissionCallback
             (void)context.commit(frame.lists[i]);
         }
         fence = context.commit_frame(frame.lists.back());
-        for (mtl::Object& list : frame.lists) {
-            mtl::release(list);
+        for (std::size_t i = 0; i < frame.lists.size(); ++i) {
+            frame.timed.push_back(Frame::Timed{frame.lists[i], i < frame.list_passes.size() ? frame.list_passes[i] : GpuPass::Scene});
         }
         frame.lists.clear();
+        frame.list_passes.clear();
         commands_ = nullptr;
         drop(drawable_);
     }
+    gpu_capture_.frame_ends();
     surface_lock_ = {};
     frame.fence = fence;
     last_submitted_ = fence;

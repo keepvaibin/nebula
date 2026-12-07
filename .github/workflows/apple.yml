@@ -31,8 +31,14 @@ jobs:
         run: |
           brew install ninja
           cmake -S tests/unit -B "$RUNNER_TEMP/unit" -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/unit"
-          ctest --test-dir "$RUNNER_TEMP/unit" --output-on-failure -j 3
+          cmake --build "$RUNNER_TEMP/unit" -- -k 0
+          # One at a time, as on Linux: some tests measure a thread's processor time against the clock.
+          ctest --test-dir "$RUNNER_TEMP/unit" --output-on-failure --timeout 600
+      - name: The game's unit tests
+        run: |
+          cmake -S native -B "$RUNNER_TEMP/game" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/game" --target native_tests
+          ctest --test-dir "$RUNNER_TEMP/game" --output-on-failure --timeout 600
       - name: Tree checks
         run: |
           python3 -X utf8 -I tools/check_apple_gpu_features.py

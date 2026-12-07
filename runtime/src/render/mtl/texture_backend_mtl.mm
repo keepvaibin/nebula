@@ -142,9 +142,12 @@ void TextureBackend::write_view(std::uint32_t index, mtl::Object texture) {
     if (texture != nullptr) {
         loose_[index] = texture;
         if (open_pass_ != nullptr && array_) {
-            [(__bridge id<MTLRenderCommandEncoder>)open_pass_ useResource:(__bridge id<MTLTexture>)texture
-                                                                    usage:MTLResourceUsageRead
-                                                                   stages:MTLRenderStageFragment];
+            id<MTLTexture> const view = (__bridge id<MTLTexture>)texture;
+            id<MTLRenderCommandEncoder> const pass = (__bridge id<MTLRenderCommandEncoder>)open_pass_;
+            [pass useResource:view usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            if (view.parentTexture != nil) {
+                [pass useResource:view.parentTexture usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            }
         }
     } else {
         loose_.erase(index);
@@ -233,7 +236,15 @@ void TextureBackend::use_textures(mtl::Object render_encoder, const mtl::Object*
             drawn_into = drawn_into || (__bridge void*)whole == targets[i] || texture == targets[i];
         }
         if (!drawn_into) {
-            [encoder useResource:picture usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            // A channel view (publish_picture: a capture read as aaaa or rrrr) is named with the texture whose memory it
+            // reads: residency is the memory's, and Metal's documentation names no rule that the view alone carries it.
+            // The grey textures' views showed the class (d2bdcd38c2: a view under useHeaps read as zero).
+            if (whole != picture) {
+                id<MTLResource> const both[2] = {picture, whole};
+                [encoder useResources:both count:2 usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            } else {
+                [encoder useResource:picture usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            }
         }
     }
 }

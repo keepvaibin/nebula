@@ -295,7 +295,14 @@ void report(int signal, const siginfo_t* info, const void* context) noexcept {
     const signal_stack::Bounds bounds = signal_stack::bounds();
     if (bounds.high != 0u) line.text(" stack ").hex(bounds.low).text("-").hex(bounds.high);
     line.put();
-    if (bounds.high != 0u && regs.sp >= bounds.low && regs.sp < bounds.low + 4096u * 4u) {
+    // At the stack's low end: the last 16 KB of it, or the guard pages below it. macOS on Apple silicon faults with the
+    // stack pointer already in the guard page under the bounds pthread reports (sp and the address both below `low`).
+    const auto near_low = [&bounds](std::uintptr_t at) {
+        constexpr std::uintptr_t kAbove = 4096u * 4u, kGuard = 64u * 1024u;
+        return at + kGuard >= bounds.low && at < bounds.low + kAbove;
+    };
+    const auto fault = info != nullptr ? reinterpret_cast<std::uintptr_t>(info->si_addr) : std::uintptr_t{0};
+    if (bounds.high != 0u && (near_low(regs.sp) || (fault != 0u && near_low(fault)))) {
         line.text("[crash] the stack is used up (a stack overflow)").put();
     }
     // The modules before the walk: a record that faults on its read (one the checks let through) ends the report but

@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <utility>
 
 namespace galaxy::render::mtl {
@@ -156,6 +158,45 @@ DeviceCaps caps_of(id<MTLDevice> device) {
     return caps;
 }
 
+// The test switch NEBULA_METAL_AS_INTEL (WP-B9): an Apple GPU answers as an Intel Mac's GPU would, so the paths an Intel
+// Mac takes run on Apple silicon: no Apple family (no tile memory, MetalFX or ASTC), the renderer's own upscaling.
+// "1" or "intel": an Intel GPU (one memory; each draw's own table of sixteen textures, as argument buffers tier 1).
+// "amd": a discrete AMD GPU (its own memory: CPU-written textures managed; the texture arrays of tier 2).
+// Anything else, or unset: the device's own answers. The device's log line says which.
+enum class IntelForm { None, Intel, Amd };
+
+IntelForm intel_form() noexcept {
+    const char* const asked = std::getenv("NEBULA_METAL_AS_INTEL");
+    if (asked == nullptr) {
+        return IntelForm::None;
+    }
+    if (std::strcmp(asked, "amd") == 0) {
+        return IntelForm::Amd;
+    }
+    return std::strcmp(asked, "1") == 0 || std::strcmp(asked, "intel") == 0 ? IntelForm::Intel : IntelForm::None;
+}
+
+void answer_as_intel(DeviceCaps& caps, IntelForm form) noexcept {
+    if (form == IntelForm::None) {
+        return;
+    }
+    const render::AppleGpuFeatures features = render::apple_gpu_features(render::AppleGpuAnswers{});
+    caps.apple_family = 0u;
+    caps.apple_gpu = false;
+    caps.memoryless = features.memoryless;
+    caps.metalfx_spatial = features.metalfx_spatial;
+    caps.metalfx_temporal = features.metalfx_temporal;
+    caps.metalfx_interpolation = features.metalfx_interpolation;
+    caps.max_texture_size = 16384u;
+    if (form == IntelForm::Amd) {
+#if TARGET_OS_OSX
+        caps.unified_memory = false;  // Storage::Managed is real on a Mac's Apple GPU too: its writes are told
+#endif
+    } else {
+        caps.texture_arrays = false;
+    }
+}
+
 std::string identity_of(id<MTLDevice> device) {
     char text[32]{};
     std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(device.registryID));
@@ -228,9 +269,12 @@ bool Context::initialize(const std::string& chosen_gpu) {
         std::vector<GpuChoice> choices;  // for the System page's GRAPHICS CARD choice
         for (id<MTLDevice> candidate in devices) {
             choices.push_back(GpuChoice{identity_of(candidate), candidate.name.UTF8String ?: ""});
-            std::fprintf(stderr, "[metal] GPU: %s (%s%s%s)\n", candidate.name.UTF8String,
-                         candidate.isLowPower ? "integrated" : "discrete", candidate.isRemovable ? ", external" : "",
-                         candidate.isHeadless ? ", no display" : "");
+            // Apple silicon's GPU is neither integrated (the low-power one of two) nor discrete: one memory with the CPU.
+            const char* const kind = candidate.isLowPower           ? "integrated"
+                                     : candidate.hasUnifiedMemory ? "unified memory"
+                                                                  : "discrete";
+            std::fprintf(stderr, "[metal] GPU: %s (%s%s%s)\n", candidate.name.UTF8String, kind,
+                         candidate.isRemovable ? ", external" : "", candidate.isHeadless ? ", no display" : "");
         }
         record_gpu_choices(std::move(choices));
         if (!chosen_gpu.empty()) {
@@ -267,6 +311,12 @@ bool Context::initialize(const std::string& chosen_gpu) {
         }
         queue.label = @"Nebula";
         caps_ = caps_of(device);
+        const IntelForm as_intel = intel_form();
+        answer_as_intel(caps_, as_intel);
+        if (as_intel != IntelForm::None) {
+            std::fprintf(stderr, "[metal] answering as an Intel Mac's GPU (%s): Apple family, tile memory and MetalFX off\n",
+                         as_intel == IntelForm::Amd ? "AMD, its own memory" : "Intel, one memory, tables of sixteen");
+        }
         device_name_ = device.name.UTF8String ?: "";
         gpu_id_ = identity_of(device);
         device_ = (__bridge_retained void*)device;

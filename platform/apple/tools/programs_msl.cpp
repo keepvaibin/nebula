@@ -6,7 +6,11 @@
 //   programs_msl <programs_spirv.bin> <programs_msl.bin> macos|ios
 #include "galaxy/render/mtl/shader_msl.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cstdlib>
+#include <string_view>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -37,7 +41,80 @@ struct Stage {
     bool pixel = false, bound = false;
     std::string msl, error;
     std::uint32_t placed = 0u;
+    unsigned material_pixel = 0u;  // MaterialPixel blocks found at their index (the check's own count)
 };
+
+// What every converted stage must hold (WP-A1, WP-A7): the draw's blocks at shader_msl.h's indices, the rewrite of a
+// projective sample applied, and the arrays of every texture and sampler without a length. A break here is a build that
+// stops, never a program that reads its material's rows from another buffer or links on one GPU only.
+// Each `constant <Block>& <name> [[buffer(<n>)]]` SPIRV-Cross writes for a cbuffer: the block's name to its index.
+struct BlockIndex {
+    const char* name;
+    std::uint32_t index;
+};
+constexpr BlockIndex kBlocks[] = {
+    {"View", galaxy::render::mtl::kBufferView},
+    {"MaterialVertex", galaxy::render::mtl::kBufferVertexRows},
+    {"MaterialPixel", galaxy::render::mtl::kBufferPixelRows},
+    {"Draw", galaxy::render::mtl::kBufferDraw},
+};
+
+std::string check_stage(Stage& stage) {
+    const std::string& text = stage.msl;
+    constexpr std::string_view kBuffer = "[[buffer(";
+    for (std::size_t at = text.find(kBuffer); at != std::string::npos; at = text.find(kBuffer, at + 1u)) {
+        const std::size_t line = text.rfind('\n', at);
+        const std::string_view head(text.data() + (line == std::string::npos ? 0u : line + 1u),
+                                    at - (line == std::string::npos ? 0u : line + 1u));
+        const std::size_t amp = head.rfind('&');
+        if (amp == std::string_view::npos || head.find("constant ") == std::string_view::npos) {
+            continue;
+        }
+        // `constant <type>& <name> ` before the attribute: the type is the word before the ampersand.
+        std::size_t begin = amp;
+        while (begin > 0u && (std::isalnum(static_cast<unsigned char>(head[begin - 1u])) || head[begin - 1u] == '_')) {
+            --begin;
+        }
+        std::string_view type = head.substr(begin, amp - begin);
+        if (type.substr(0u, 5u) == "type_") {
+            type.remove_prefix(5u);
+        }
+        const std::uint32_t index = static_cast<std::uint32_t>(std::strtoul(text.c_str() + at + kBuffer.size(), nullptr, 10));
+        for (const BlockIndex& block : kBlocks) {
+            if (type == block.name) {
+                if (index != block.index) {
+                    return std::string(block.name) + " is at buffer " + std::to_string(index) + ", not " +
+                           std::to_string(block.index);
+                }
+                if (block.index == galaxy::render::mtl::kBufferPixelRows) {
+                    ++stage.material_pixel;
+                }
+            }
+        }
+    }
+    // shader_msl.cpp without_fused_projection: no `in.m_N.xy / float2(in.m_N.z|w)` is left for Apple's compiler to fuse.
+    for (std::size_t at = text.find(".xy / float2(in.m_"); at != std::string::npos; at = text.find(".xy / float2(in.m_", at + 1u)) {
+        std::size_t begin = at;
+        while (begin > 0u && std::isdigit(static_cast<unsigned char>(text[begin - 1u]))) {
+            --begin;
+        }
+        // The same interpolant's z or w after the divide: what the rewrite turns into a reciprocal multiply.
+        const std::string name = text.substr(begin, at - begin);
+        const std::string operand = "in.m_" + name + ".";
+        const std::size_t after = at + std::string_view(".xy / float2(").size();
+        const bool interpolant = begin >= 5u && text.compare(begin - 5u, 5u, "in.m_") == 0;
+        if (interpolant && !name.empty() && text.compare(after, operand.size(), operand) == 0 && after + operand.size() < text.size() &&
+            (text[after + operand.size()] == 'z' || text[after + operand.size()] == 'w')) {
+            return "a projective sample is left as a divide (the reciprocal rewrite did not apply)";
+        }
+    }
+    // shader_msl.cpp with_runtime_arrays: the array form reads every texture and sampler through arrays without a length.
+    if (stage.pixel && !stage.bound &&
+        (text.find("array<texture2d<float>, 1>") != std::string::npos || text.find("array<sampler, 1>") != std::string::npos)) {
+        return "an array of every texture or sampler has the length 1 (the runtime-array patch did not apply)";
+    }
+    return {};
+}
 
 }  // namespace
 
@@ -119,6 +196,24 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%zu of %zu stages failed\n", failed, stages.size());
         return 1;
     }
+    std::size_t refused = 0u, material_pixel = 0u, pixel_stages = 0u;
+    for (Stage& stage : stages) {
+        const std::string why = check_stage(stage);
+        material_pixel += stage.material_pixel;
+        pixel_stages += stage.pixel ? 1u : 0u;
+        if (!why.empty() && refused++ < 20u) {
+            std::fprintf(stderr, "REFUSED %s stage at %u (%s): %s\n", stage.pixel ? "pixel" : "vertex", stage.offset,
+                         stage.bound ? "bound tables" : "arrays", why.c_str());
+        }
+    }
+    // The check has to have seen what it checks: the generated pixel programs read their rows from MaterialPixel.
+    if (refused != 0u || (pixel_stages != 0u && material_pixel == 0u)) {
+        std::fprintf(stderr, "programs msl check: %zu stages refused; %zu MaterialPixel blocks seen in %zu pixel stages\n",
+                     refused, material_pixel, pixel_stages);
+        return 1;
+    }
+    std::printf("programs msl check: %zu stages, %zu MaterialPixel blocks at buffer %u, no fused projection, arrays unbounded\n",
+                stages.size(), material_pixel, galaxy::render::mtl::kBufferPixelRows);
 
     std::vector<unsigned char> out(in.begin(), in.begin() + static_cast<std::ptrdiff_t>(kHeader + rows * kRow));
     for (Stage& stage : stages) {

@@ -31,6 +31,7 @@
 #include "galaxy/render/mtl/compose_rows_mtl.h"
 #include "galaxy/render/mtl/draw_types.h"
 #include "galaxy/render/mtl/fx_mtl.h"
+#include "galaxy/render/mtl/gpu_capture_mtl.h"
 #include "galaxy/render/mtl/mtl_context.h"
 #include "galaxy/render/mtl/temporal_upscaler_mtl.h"
 #include "galaxy/render/mtl/utility_msl.h"
@@ -382,11 +383,16 @@ private:
         // A draw's own tables this frame (no arrays): reused each frame.
         std::deque<mtl::BoundTextures> tables;
         std::size_t tables_used = 0;
-        // GPU start and end times of the frame's command buffers, written by their completion (seconds; 0: none).
-        std::shared_ptr<std::array<std::atomic<double>, 2>> gpu_time;
-        // With the passes timed (profile_frame_): the GPU's seconds on the frame's command buffers by the pass each was
-        // begun for, summed by their completions; GpuPass::Uploads is the frame's texture uploads.
-        std::shared_ptr<std::array<std::atomic<double>, kGpuPassCount>> pass_time;
+        // The pass each of `lists` was begun for (gpu_pass_times.h).
+        std::vector<GpuPass> list_passes;
+        // The slot's last frame's committed command buffers (retained), each with its pass: read at the slot's next turn,
+        // once its fence has passed and each says Completed, for the GPU's start and end (GPUStartTime, GPUEndTime: valid
+        // only then). Read there and never in a completed handler, which Metal runs on its own thread after the fence.
+        struct Timed {
+            mtl::Object commands = nullptr;  // id<MTLCommandBuffer>
+            GpuPass pass = GpuPass::Scene;
+        };
+        std::vector<Timed> timed;
         bool pass_timed = false;
     };
     struct FramePassTarget {
@@ -488,6 +494,10 @@ private:
     // The frame's next command buffer: the one being recorded is done (the scene pass ended).
     // With the passes timed, the buffer's GPU time counts as `pass`'s.
     void next_command_buffer(GpuPass pass);
+    // WP-C1: the slot's last frame's GPU times from its retained command buffers (start, end: host seconds, 0 when none
+    // said; pass_ms: each pass's sum), then the buffers let go. release_timed lets them go unread.
+    void read_timed(Frame& frame, double& start, double& end, GpuPassMs& pass_ms);
+    static void release_timed(Frame& frame) noexcept;
 
     // Frame recording.
     void begin_scene_pass(const SceneClearValues* clear = nullptr, const char* caller = __builtin_FUNCTION());
@@ -775,6 +785,7 @@ private:
     std::uint64_t measured_present_count_ = 0;
     std::uint64_t window_size_refused_ms_ = 0;
     PresentPacer present_pacer_;
+    mtl::GpuCapture gpu_capture_;  // WP-A2: one frame as a GPU trace when asked
     std::array<bool, kFramesInFlight> frame_generated_{};
     FrameGpuTime frame_gpu_;  // the frame's GPU time: the governor's and the interpolation's measures
     bool scene_drawn_ = false;
