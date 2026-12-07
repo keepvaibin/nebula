@@ -582,8 +582,8 @@ bool rt_names_material(const core::Registries& registries, const core::RtWalk& r
            core::rt_name_hash_on(known.hash, model.material_names[mesh.material]) == item.source_hash;
 }
 
-// The mesh whose material a draw shows: its own, unless the game drew it with another model's material (J3D's
-// copyMaterial and useTexturesOf: Mario's face and hands draw MarioFace.bdl's, LuigiFace.bdl's and MarioHand*.bdl's
+// The mesh whose material a draw shows: its own, unless the game drew it with another model's material (the model
+// library's copyMaterial and useTexturesOf: Mario's face and hands draw MarioFace.bdl's, LuigiFace.bdl's and MarioHand*.bdl's
 // geometry with Mario.bdl's Face0, HandL0 and HandR0 and their maps, the files' own material a flat grey stand-in, and
 // Mario.bdl's own Face0 joint hidden). Then the draw's programs name none of its own forms, and the placed mesh whose
 // form they name is the material's: its record (class, colour, roughness) and its colour map's entry in the draw's
