@@ -45,8 +45,9 @@ pub const HIT_DRAWN_SHEEN: u8 = 1 << 7; // a painted sheen drawn as an added lay
 /// The material is painted (Class::Painted: its vertex colour or texture is its light, not lit) and its vertex colour
 /// holds light painted by the game's artists that debake.rs takes out (debake::debakes): once de-baked it is a surface
 /// like any other, so the tracer shades it as a diffuse surface in bounce light (the sun, the sky and the lights land
-/// on it) and not as unlit emission. The same holds for a painted material whose light is painted in its map
-/// (debake_map::debakes_map). A painted material that does not de-bake keeps its colour as what it shows.
+/// on it) and not as unlit emission. The same holds for a painted material whose light is painted in its map and taken
+/// out on some mesh (model_write::map_debaked). A painted material that does not de-bake keeps its colour as what it
+/// shows.
 pub const HIT2_PAINTED_LIT: u8 = 1 << 0;
 /// Bit 1 of flags 2: the material is the back-face twin of a coplanar front and back pair of water sheets (data/rt_water.tsv
 /// `twin_backface`: CxSeaMat and FxSeaMatBuckFace, GxCupMat and BxCupMatBackFace, WaterFace and WaterBack, the waterfalls'
@@ -68,6 +69,9 @@ pub const HIT2_COLOUR_UNLIT: u8 = 1 << 4;
 /// Reading::traced_raster): never in its scene, drawn over the traced picture as the game draws it (a crystal cage's
 /// painted highlight, which by the traced Fresnel mirror alone left the cage a flat teal under a dark sky).
 pub const HIT2_RASTER: u8 = 1 << 5;
+/// Bit 6 of flags 2: its painted reflection is multiplied by the vertex colour (Signals::environment_by_vertex): the
+/// tracer tints it by the art's hue at the pixel (rt_common.hlsli rt_env_tint_art), not the record's tint alone.
+pub const HIT2_ENV_BY_VERTEX: u8 = 1 << 6;
 
 /// Where the record keeps a water surface's wave scale (data/rt_water.tsv `wave_scale`): byte 102, the record's second
 /// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a flat surface. Every
@@ -206,6 +210,9 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
                 let top = tint[0].max(tint[1]).max(tint[2]);
                 if top > 1e-4 {
                     r.env_tint = tint.map(|v| v / top);
+                    if r.class == Class::Metal && r.base == r.signals.environment_tint {
+                        r.base = metal_base_of_map(r.base, r.env_tint);
+                    }
                 }
             }
             if matches!(r.class, Class::Metal | Class::Gloss) {
@@ -218,6 +225,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     // What it shows with its own maps (each map's level 0 mean, RGBA): a glow's colour.
     let means = map_means(ir, m);
     r.shown = hit_record::shown_with_maps(m, &|n| means.get(usize::from(n)).copied().flatten());
+    hit_record::art_over_dark_rule(m, r);
     let ray = &m.ray;
     hit_record::finish_with(stem, &m.name, thickness, ray, r);
     // A far twin looks as its near model does.
@@ -244,7 +252,18 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     }
     // A metal's F0 by its kind, the art a tint.
     hit_record::metal_finish(stem, &m.name, r);
+    // An unlit tone shows itself, whatever a review row named it (hit_record::unlit_tone_rule).
+    hit_record::unlit_tone_rule(m, r);
     audit_row(stem, &m.name, r);
+}
+
+/// A metal whose colour a rule took from its painted reflection's tint (hit_record.rs: the reflection carries the look
+/// over a dark base) in that reflection's colour as the game paints it, its map by the tint: the map's hue (`hue`, the
+/// tint by the map's mean, its largest channel 1) at the tint's brightness. By the tint alone (the map read white)
+/// the Pull-Star capsules' teal and Dreadnought's green cannons traced as white chrome.
+pub(crate) fn metal_base_of_map(base: [f32; 3], hue: [f32; 3]) -> [f32; 3] {
+    let top = base[0].max(base[1]).max(base[2]);
+    hue.map(|v| (v * top).clamp(0.0, 1.0))
 }
 
 /// Each of a material's maps' level 0 mean (RGBA, 0 to 1), by its map number; None where the map cannot be read.
@@ -274,8 +293,9 @@ fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
 /// the Dusty Dune sands do, has no such colour). Little-endian words; the head (RTMT_PROGRAM_HEAD_BYTES):
 /// ```text
 ///   0 stage count (bits 0-7), the map the hit samples (8-15: the first stage's that reads a map's colour, as the
-///     form's base_slot; 255 none), colour channels (16-23), RTMT_PROGRAM_MARK (24-31: a reader of the older stage
-///     copies finds none)
+///     form's base_slot; where none does, the first stage's that reads a map's alpha (a glass shell whose look is its
+///     painted reflection's alpha over a register's colour, rt_surface.hlsl); 255 none), colour channels (16-23),
+///     RTMT_PROGRAM_MARK (24-31: a reader of the older stage copies finds none)
 ///   1-4 the swap tables, a byte a channel      5-10 registers C0-C2, signed 16 bits a channel (x 255), r g then b a
 ///  11-14 the constant colours (RGBA8)          15-16 the material colours    17-18 the ambient colours
 ///  19 the channels' bits, four a channel (COLOR0 ALPHA0 COLOR1 ALPHA1): 1 enabled, 2 from the vertex, 4 lit
@@ -291,7 +311,13 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<
     let stages = &m.stages[..count.min(m.stages.len())];
     let environment = hit_record::environment_maps(m);
     let colour_stage = stages.iter().find(|s| s.map != 0xFF && s.color_in.contains(&8));
-    let colour_slot = colour_stage.map_or(0xFF, |s| s.map);
+    // Where no stage reads a map's colour, the map whose alpha a stage reads (its colour then reads no map: only the
+    // shell's alpha takes it). Space Junk's and Good Egg's glass bubbles (FaceMat: C0 white by its reflection map's
+    // alpha) named none, and the tracer's shell never read their reflection: black glass where the game draws a pale veil.
+    let colour_slot = colour_stage.map_or_else(
+        || stages.iter().find(|s| s.map != 0xFF && s.alpha_in.contains(&4)).map_or(0xFF, |s| s.map),
+        |s| s.map,
+    );
     let same_coord = |s: &super::model_ir::StageIr| -> bool {
         let Some(c) = colour_stage else { return false };
         if s.map == 0xFF || s.map == c.map || s.coord == 0xFF || c.coord == 0xFF || environment.contains(&s.map) {
@@ -469,15 +495,17 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
 }
 
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT,
-/// HIT2_RASTER).
-pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
-    let painted_lit = r.class == Class::Painted && (super::debake::debakes(m) || super::debake_map::debakes_map(m));
+/// HIT2_RASTER, HIT2_ENV_BY_VERTEX). An unlit tone (hit_record::unlit_tone_rule) is never painted and lit: it shows
+/// itself. `map_debaked`: the de-baking takes its light out of its map on some mesh (model_write::map_debaked).
+pub fn flags2(m: &MaterialIr, r: &Reading, map_debaked: bool) -> u8 {
+    let painted_lit = r.class == Class::Painted && r.rule != hit_record::UNLIT_TONE && (super::debake::debakes(m) || map_debaked);
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
         | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
         | (if r.traced_lens { HIT2_LENS } else { 0 })
         | (if r.traced_hidden { HIT2_HIDDEN } else { 0 })
         | (if hit_record::colour_unlit(m) { HIT2_COLOUR_UNLIT } else { 0 })
         | (if r.traced_raster { HIT2_RASTER } else { 0 })
+        | (if r.signals.environment && r.signals.environment_by_vertex && r.env_map != 0xFF { HIT2_ENV_BY_VERTEX } else { 0 })
 }
 
 /// One material's record (RTMT_BYTES): nebula_model.h's old NebulaModelHit, field for field.
@@ -636,7 +664,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
         let env = env_coordinate(m, r.env_map);
         let coords = [env[0], env[1], base_coordinate(m)];
-        let flags = [flags, flags2(m, &r)];
+        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::map_debaked(ir, stem, meshes, i))];
         census_row(stem, &m.name, &r, flags, glow, rule);
         records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
@@ -742,6 +770,16 @@ mod tests {
         for (stem, name) in [("marioshadow", "kagenasi_v"), ("testmodel", "Rock_v"), ("jumpbeamer", "Beam")] {
             assert_eq!(record_of(stem, name)[2] & HIT_DRAWN_SHADOW, 0, "{stem} {name}");
         }
+    }
+
+    /// A metal whose colour is its painted reflection's tint takes that reflection's map's hue at the tint's brightness:
+    /// a teal map's capsule is teal, a grey map's chrome keeps its tint.
+    #[test]
+    fn a_metal_painted_by_its_reflection_takes_its_maps_hue() {
+        let teal = metal_base_of_map([0.99, 0.98, 0.96], [0.2, 0.9, 1.0]);
+        assert!((teal[0] - 0.198).abs() < 1e-3 && (teal[1] - 0.891).abs() < 1e-3 && (teal[2] - 0.99).abs() < 1e-3, "{teal:?}");
+        let grey = metal_base_of_map([0.76, 0.78, 0.78], [0.97, 1.0, 1.0]);
+        assert!((grey[1] - 0.78).abs() < 1e-3 && (grey[0] - 0.7566).abs() < 1e-3, "{grey:?}");
     }
 
     /// A colour a rule took from the painted reflection's tint (over the dark base its map is) is the record's alone;
@@ -938,15 +976,15 @@ mod tests {
     #[test]
     fn a_packs_material_rows_change_a_game_materials_class_and_numbers() {
         use super::super::pack_tables::{test_scope, Kind::Materials};
-        // The shipped row: arrowswitch Metal_v, a metal of roughness 0.29 and metal 1.
-        let shipped = record_of("arrowswitch", "Metal_v");
-        assert_eq!((shipped[0], float(&shipped, 4), float(&shipped, 8)), (Class::Metal as u8, 0.29, 1.0));
-        let other = record_of("arrowswitch", "Other_v");
+        // The shipped row: breakablecage tethu_v*, a metal of roughness 0.15 and metal 1.
+        let shipped = record_of("breakablecage", "tethu_v");
+        assert_eq!((shipped[0], float(&shipped, 4), float(&shipped, 8)), (Class::Metal as u8, 0.15, 1.0));
+        let other = record_of("breakablecage", "Other_v");
         {
-            let _pack = test_scope(&[(Materials, "model\tmaterial\tclass\troughness\tnote\narrowswitch\tmetal_v\tgloss\t0.6\tits own\n")]);
-            let over = record_of("arrowswitch", "Metal_v");
+            let _pack = test_scope(&[(Materials, "model\tmaterial\tclass\troughness\tnote\nbreakablecage\ttethu_v\tgloss\t0.6\tits own\n")]);
+            let over = record_of("breakablecage", "tethu_v");
             assert_eq!((over[0], float(&over, 4), float(&over, 8)), (Class::Gloss as u8, 0.6, 1.0), "class and roughness are the pack's, metal stays");
-            assert_eq!(record_of("arrowswitch", "Other_v"), other, "a material the pack's rows are not for");
+            assert_eq!(record_of("breakablecage", "Other_v"), other, "a material the pack's rows are not for");
         }
         // Its own model: no shipped row; the plain white material is not a glass before.
         let plain = record_of("packmodel", "Wall_v");

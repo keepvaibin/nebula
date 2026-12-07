@@ -21,6 +21,11 @@ namespace galaxy::render::core {
 inline constexpr float kRtUnitsPerMetre = 100.0f;
 inline constexpr std::uint32_t kRtEmitterTile = 16u;  // pixels a tile's side (g_grid.z)
 inline constexpr std::size_t kRtMostEmitters = 512u;  // NEBULA_RT_MAX_LIGHTS
+// A lamp's beam (RtEmitter::kind): a disc that sends its light one way, as wide as itself (a searchlight's), soft at
+// its edge and fading to its reach (rt_common.hlsli emitter_light). Its colour is the share of a surface's colour it
+// adds in the beam, not a candela; its shape bits 0-2 kRtShapeBeam, bits 4-31 its way (octahedral, 14 bits each).
+inline constexpr std::uint32_t kRtEmitterBeam = 3u;
+inline constexpr std::uint32_t kRtShapeBeam = 6u;
 
 // One emitter, 48 bytes (rt_common.hlsli emitter_light reads it so).
 struct RtEmitter {
@@ -28,8 +33,8 @@ struct RtEmitter {
     float colour[3]{}, reach = 0.0f;   // collected: linear colour x candela; finished: the share of a surface's colour
                                        // at the source's radius; where its light ends
     std::uint32_t slot = 0xFFFFFFFFu;  // the draw slot of the body it belongs to (none: a lamp of no body)
-    std::uint32_t kind = 0u;           // 0 a lamp the game asked, 1 a glowing mesh, 2 a particle effect's draw
-    std::uint32_t shape = 0u;          // a glowing mesh's shape (bits 0-2: 5 a disc); 0 a sphere
+    std::uint32_t kind = 0u;           // 0 a lamp the game asked, 1 a glowing mesh, 2 a particle effect's draw, 3 a beam
+    std::uint32_t shape = 0u;          // a glowing mesh's shape (bits 0-2: 5 a disc) or a beam's; 0 a sphere
     std::uint32_t id = 0u;             // what it is from one frame to the next
 };
 static_assert(sizeof(RtEmitter) == 48u);
@@ -45,6 +50,7 @@ struct RtLamp {
     float candela = 0.0f;
     std::uint32_t kind = 0u;            // RtEmitter::kind
     std::uint32_t slot = 0xFFFFFFFFu;   // the body it is (a glowing mesh's object): it never lights that body
+    float direction[3]{};               // a beam's way from its disc (unit length, the world's)
 };
 
 // How much a lamp lights the view: its brightest channel by its candela (or its reach squared, the game's falloff,

@@ -27,6 +27,9 @@ constexpr std::uint8_t kRtmtLens2 = 1u << 2u;     // HIT2_LENS: a black hole's c
 constexpr std::uint8_t kRtmtHidden2 = 1u << 3u;   // HIT2_HIDDEN: a stand-in the tracer replaces
 constexpr std::uint8_t kRtmtRaster2 = 1u << 5u;  // HIT2_RASTER: a blended overlay left to the game
 constexpr std::uint8_t kRtmtColourUnlit2 = 1u << 4u;  // HIT2_COLOUR_UNLIT: lit, but its colour does not rise with light
+constexpr std::uint8_t kRtmtEnvByVertex2 = 1u << 6u;  // HIT2_ENV_BY_VERTEX: its painted reflection times the vertex colour
+// Item word 24's bit 25: the painted reflection takes the art's hue at the pixel (kRtmtEnvByVertex2; rt_env_tint_art).
+constexpr std::uint32_t kRtEnvTintArt = 1u << 25u;
 constexpr std::uint32_t kRtmtWaveScaleAt = 102u;  // HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
 constexpr std::uint32_t kRtmtThroughAt = 103u;    // the sun's share on its far side x 255
 constexpr std::uint32_t kRtmtBodyAt = 104u;       // f32 body: a clear thing's painted body over what passes (0 to 1); below 0 the class's own
@@ -103,7 +106,8 @@ struct RtLook {
     bool ambient_known = false;
     // Lit, but its colour does not rise with light (HIT2_COLOUR_UNLIT): the raster shows its colour whole on every side
     // (Ghostly's tower and the Galaxy Reactor's stone: their light only adds a glow through the alpha on the faces
-    // turned from it). rt_glue.cpp gives such a lit draw an ambient of white.
+    // turned from it). rt_glue.cpp lights it by the frame's light, as the scene around it (the owner's Good Egg
+    // reference), never by the ambient the game names at the draw, which it does not light it by.
     bool colour_unlit = false;
     // A painted material the cook de-baked (HIT2_PAINTED_LIT): its colour channel takes no light, so the raster shows
     // it whole on every side, its shade painted in; the tracer lights it again, as it lights a colour_unlit one.
@@ -180,6 +184,7 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.lens = (record[kRtmtFlags2At] & kRtmtLens2) != 0u;
     look.raster = (record[kRtmtFlags2At] & kRtmtRaster2) != 0u;
     look.colour_unlit = (record[kRtmtFlags2At] & kRtmtColourUnlit2) != 0u;
+    look.env_tint |= (record[kRtmtFlags2At] & kRtmtEnvByVertex2) != 0u ? kRtEnvTintArt : 0u;
     look.painted_lit = klass == kRtmtPainted && (record[kRtmtFlags2At] & kRtmtPaintedLit2) != 0u;
     const bool environment = (flags & kRtmtEnvironment) != 0u && record[kRtmtEnvCoordAt] != 0u;
     look.environment = environment ? record[kRtmtEnvMapAt] : std::uint8_t{0xFFu};

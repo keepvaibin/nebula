@@ -69,6 +69,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const uint at = g_at.x + (item - 1u) * kItemBytes;
+    // The census of items (rt_apply.hlsl): the clear layer's item counts its pixels too, so the census names a glass, a
+    // crystal or water over the opaque surface it shows.
+    if ((g_more.z & kRtCountItems) != 0u && item < kRtItemCensusRows) {
+        const uint census_at = kOccluderFirst + item * 3u;
+        InterlockedAdd(g_counters[census_at], 1u);
+        InterlockedAdd(g_counters[census_at + 1u], id.x >> 3u);
+        InterlockedAdd(g_counters[census_at + 2u], id.y >> 3u);
+    }
     const uint klass = g_items.Load(at + 44u) & 255u;
     const bool water = klass == kClassWater;
     const bool foam = klass == kClassWaterFoam;
@@ -114,7 +122,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float rough = max(material_rough, water || foam ? kWaterGlint : kGlassGlint);
     // Met nothing: its painted reflection where brighter than the sky, a channel at a time, through the clear faces passed.
     float3 painted;
-    const bool has_painted = environment_seen(here, n, rough, painted);
+    const bool has_painted = environment_seen(here, n, rough, rt_lin(g_layer_base.Load(here).rgb), painted);
     if (!l.hit && has_painted) {
         r = max(r, l.added + l.tint * painted);
     }
@@ -162,12 +170,32 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float facing = dot(n, g_sun.xyz);
         const float3 lit = (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v +
                            max(g_sky_light.rgb, 0.0f);
-        under = lerp(t, kFoamAlbedo * lit, density * kFoamMost);
+        // Where the game's program paints the fall (rt_surface.hlsl: its density that program's alpha), in the colour it
+        // paints, lit as it lights it (whole where it takes no light: Honeyhive's fall is its vertex colour, white; lit
+        // by the sun and the sky it read a grey column in the cliff's shade), at that alpha as the game blends it.
+        const float4 layer = g_layer_base.Load(here);
+        if (layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint)) {
+            const bool fall_lit = (g_items.Load(at + 4u) & kItemLit) != 0u;
+            under = lerp(t, rt_lin(layer.rgb) * (fall_lit ? lit : float3(1.0f, 1.0f, 1.0f)), density);
+        } else {
+            under = lerp(t, kFoamAlbedo * lit, density * kFoamMost);
+        }
     } else if (glass) {
         const float clear_ = saturate(optics.clear_ * (1.0f - optics.body));
         if (clear_ < 1.0f) {
-            const float3 lit = (sun_traced ? rt_sun_facing(dot(n, g_sun.xyz)) : float3(0.0f, 0.0f, 0.0f)) * v + sky;
-            under = lerp(rt_clear_art(at) * lit, t, clear_);
+            // Its body lit as its program lights it: by the sun and the sky where its colour sums the lights (item word
+            // 1, kItemLit), as the game draws it where it takes none (a crystal's tint the program gives whole): lit by
+            // the tracer, Space Junk's crystals went black on every face turned from the sun in open space, where the
+            // game shows them teal.
+            const bool body_lit = (g_items.Load(at + 4u) & kItemLit) != 0u;
+            const float3 lit = body_lit ? (sun_traced ? rt_sun_facing(dot(n, g_sun.xyz)) : float3(0.0f, 0.0f, 0.0f)) * v + sky
+                                        : float3(1.0f, 1.0f, 1.0f);
+            // Its painted body in the colour its own program gives at the pixel (its maps and vertex colour, a = 1 where
+            // the mesh's own is known), as the game paints it; the record's colour where only that is known. By the
+            // record's alone Space Junk's crystal ring, teal by its vertex colour, showed a white body.
+            const float4 layer = g_layer_base.Load(here);
+            const float3 body = layer.a > 0.5f * kRtLayerOwn ? min(rt_lin(layer.rgb), 0.9f) : rt_clear_art(at);
+            under = lerp(body * lit, t, clear_);
         }
     }
     const float3 mirrored = framed_mirror ? sheen : framed_shell ? f * r : max(f * r, sheen);

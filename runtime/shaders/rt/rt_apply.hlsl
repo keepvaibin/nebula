@@ -53,6 +53,21 @@ static const float kLandingCue = 0.30f;
 // The sun a leaf's far side takes: a crown of leaves this share of its own (the cook's 0.6: some 0.36), a card or a
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
+// The share of a character's own raster light (rt_common.hlsli rt_eye_key) a face the sun does not reach is floored at:
+// the game's look there, its key following the camera (a character is lit for the player to read it, whatever the
+// sun), a little under it so a shadow on it still reads. Sea Slide's backlit penguins showed their white bellies at
+// 0.29 of the light, grey green, where the game shows them white (213 224 244).
+static const float kEyeKeyShare = 0.85f;
+// The share of the near field's occlusion the art's fill floor (rt_common.hlsli rt_fill_floor) takes: the game's
+// ambient reaches every face alike, and by the whole openness Bowser's Star Reactor's arena walls (a trench that sees
+// a quarter of the sky) took 0.025 of light, near black, where the game shows them green; at half the contact shade
+// in corners and under things still reads (game engines' ambient occlusion at a share).
+static const float kFillOcclusion = 0.5f;
+// The most light a surface takes from the sun, the sky, the bounce and the fill together, a channel at a time: the
+// raster clamps each channel's light at white (GX's channel clamp, program.hlsli light_term's saturate), so a surface the
+// game shows fully lit shows its art. Summed past it the sun and a bright sky drove sunlit stone past white (the Dark
+// Room's path 18 % white where the game shows 3 %). The lamps, the mirror and the sun's highlight stay over it.
+static const float kLightMost = 1.0f;
 
 // A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within
 // kLensReach R of its centre is bent toward it as a point mass bends light: what is seen at b from the centre comes
@@ -209,6 +224,17 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
+    // The census of items (--diagnostics rt-items; rt_glue.cpp rt_print_items): the pixel's item, its pixels and the
+    // sums of their place over 8, three words an item in the occluder bins.
+    if ((g_more.z & kRtCountItems) != 0u) {
+        const uint census_item = g_item_map.Load(pixel).x;
+        if (census_item < kRtItemCensusRows) {  // row 0: a traced pixel the item map names no item
+            const uint at = kOccluderFirst + census_item * 3u;
+            InterlockedAdd(g_counters[at], 1u);
+            InterlockedAdd(g_counters[at + 1u], id.x >> 3u);
+            InterlockedAdd(g_counters[at + 2u], id.y >> 3u);
+        }
+    }
     const float3 smooth_ = rt_unoct(g_normals.Load(pixel).rg);
     const uint flags = uint(g_material.Load(pixel).b * 255.0f + 0.5f);
     if ((flags & kSurfaceEmissive) != 0u) {
@@ -242,9 +268,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         own = rt_item_light(g_at.x + (own_item - 1u) * kItemBytes);
     }
     sky_seen = rt_item_sky(own, sky_seen, sky, open_);
+    sky_seen = max(sky_seen, rt_fill_floor(own, sky) * lerp(1.0f, open_, kFillOcclusion));
     // The fill the raster lights it by besides the key (a character's camera light, a planet's second light).
     if (own_item != 0u) {
-        sky_seen += rt_fill_light(g_at.x + (own_item - 1u) * kItemBytes, smooth_, own) * open_;
+        sky_seen += rt_fill_light(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own) * open_;
     }
     // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
     const float4 base = g_base.Load(pixel);
@@ -262,8 +289,17 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float most = max(colour.r, max(colour.g, colour.b));
         sun_tint = most > 1e-4f ? lerp(sun_tint, colour / most, 0.5f) : sun_tint;
     }
-    const float3 sun = (sun_traced ? rt_sun_facing(facing) : float3(0.0f, 0.0f, 0.0f)) * own.sun;  // by n.l, the raster's curve
+    const float3 sun = rt_own_sun(own, (sun_traced ? rt_sun_facing(facing) : float3(0.0f, 0.0f, 0.0f)) * own.sun);  // by n.l, the raster's curve
     float3 light = sun * sun_tint * v + sky_seen;
+    // A character's own raster light (rt_eye_key) floors its light where the sun does not reach it: by the share of a
+    // face square to the sun that this one takes, none where it is sunlit.
+    if (own_item != 0u) {
+        const float most = dot(rt_sun_facing(1.0f) * own.sun, kLuminance);
+        const float reach = sun_traced && most > 1e-4f ? saturate(dot(sun * v, kLuminance) / most) : 0.0f;
+        const float3 game = rt_own_sun(own, rt_eye_key(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own)) * (kEyeKeyShare * open_);
+        light = lerp(light, max(light, game), 1.0f - reach);
+    }
+    light = min(light, kLightMost);
     if (g_lens[0].w > 0.0f) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
     }
@@ -285,8 +321,20 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         return;
     }
-    // The traced shading in place of the scene's: the diffuse by its share, the specular picture over it.
-    float3 shaded = colour * saturate(mirror.a) * (light * cue + lamps) + max(mirror.rgb, 0.0f) * cue;
+    // The traced shading in place of the scene's: the diffuse by its share, the specular picture over it. A character's
+    // colour its program passes white by (S.base's alpha, rt_base_over: a lit channel doubled) takes its light that
+    // many times again, each channel clamped at white as the game's stage clamps it: a Sea Slide penguin's belly white
+    // at half light (it read grey, its white by the traced light alone). A character's light is the game's own light
+    // set's (rt_eye_key), in the game's units; the world's traced light is held to its look under full light (1 its
+    // art as drawn), where the factor again lit Good Egg's sunlit boards orange (e53). The factor on the display's
+    // values, in linear light.
+    const bool character = own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 4u) & kItemSetCharacter) != 0u;
+    const float over = character ? rt_base_over(base.a) : 1.0f;
+    float3 lit = colour * (light * cue + lamps);
+    if (over > 1.0f) {
+        lit = min(lit * rt_lin(over.xxx).x, 1.0f);
+    }
+    float3 shaded = lit * saturate(mirror.a) + max(mirror.rgb, 0.0f) * cue;
     if ((g_pass.w & 16u) != 0u) {
         const float4 air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -place_at(pixel.xy).z);
         shaded = shaded * saturate(air.a) + max(air.rgb, 0.0f);

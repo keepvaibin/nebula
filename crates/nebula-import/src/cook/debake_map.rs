@@ -311,6 +311,20 @@ mod tests {
     }
 
     #[test]
+    fn a_map_that_holds_light_makes_its_painted_material_lit() {
+        // The map's light taken out on its mesh: the tracer lights it as a surface (HIT2_PAINTED_LIT). Read through a
+        // texture matrix the map holds none (map_colours): it shows itself.
+        use super::super::rt_measure::{rtmt, HIT2_PAINTED_LIT, RTMT_BYTES};
+        let (mut ir, meshes) = map_model(1.0, false);
+        let record = rtmt(&ir, "testmodel", &meshes, 0).unwrap();
+        assert_eq!((record[0], record[101] & HIT2_PAINTED_LIT), (7, HIT2_PAINTED_LIT), "painted, its map de-baked: lit");
+        ir.materials[0].coords[0].matrix = 0;
+        let record = rtmt(&ir, "testmodel", &meshes, 0).unwrap();
+        assert_eq!(record[101] & HIT2_PAINTED_LIT, 0, "its map holds no light: it shows itself");
+        assert_eq!(record.len() % RTMT_BYTES, 0);
+    }
+
+    #[test]
     fn only_a_plain_coordinate_of_the_mesh_is_the_maps_unwrapping() {
         let (mut ir, meshes) = map_model(1.0, false);
         assert!(map_colours(&ir, 0, &meshes[0]).is_some());

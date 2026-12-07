@@ -41,6 +41,7 @@ Texture2D<float4> g_guide : register(t9);     // the second layer's guide (r its
 Texture2D<float4> g_normals : register(t10);  // the second layer's normals
 Texture2D<float4> g_motion : register(t11);   // the second layer's motion (w: the smooth surface's lift)
 Texture2D<float4> g_sun_seen : register(t13); // the second layer's sun visibility V (its filter's), where traced
+Texture2D<float4> g_layer_base : register(t14);  // the second layer's colour (rt_surface.hlsl g_base: a the game's alpha)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 #if RT_TRANSMIT_REFERENCE
 Texture2D<float4> g_t_before : register(t12);               // the reference's T sums, the walk before's
@@ -59,6 +60,8 @@ static const float kUnderDiffuse = 0.5f;  // the sun's share spread into diffuse
 // Water left by its own far face onto nothing: under kThroughWays clear ways inside, a body in the open seen through;
 // past kBottomlessWays, a sea over the void, deep (rt_water_view keeps under a tenth of the green past 2).
 static const float kThroughWays = 1.5f, kBottomlessWays = 4.0f;
+// Of a painted body of water's traced way, what its paint lays over keeps this share of the way's loss and colour.
+static const float kPaintedWay = 0.2f;
 // The least light about a bed `way` units under water, the sun's visibility at the surface `sun_v` (transmit_shade).
 float3 under_fill(float way, float3 sun_v) {
     return rt_water_scattered(1e30f, sun_v) + g_sun_light.rgb * sun_v * (kUnderDiffuse / 3.14159265f) * rt_water_absorb(way);
@@ -214,12 +217,13 @@ float3 transmit_shade(TransmitLook k, float3 fill, inout uint seed) {
 #endif
 }
 
-// The nearest face of instance `self` on the ray (blended, both sides), its distance; false where none (an open mesh).
-bool own_face(uint self, float3 from, float3 dir, float reach, out uint triangle_, out float2 where_, out float far_) {
+// The nearest face of instance `self` on the ray past `least` (blended, both sides), its distance; false where none (an
+// open mesh).
+bool own_face(uint self, float3 from, float3 dir, float least, float reach, out uint triangle_, out float2 where_, out float far_) {
     RayDesc ray;
     ray.Origin = from;
     ray.Direction = dir;
-    ray.TMin = 0.0f;
+    ray.TMin = least;
     ray.TMax = reach;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
@@ -247,6 +251,9 @@ bool own_face(uint self, float3 from, float3 dir, float reach, out uint triangle
 static const uint kWayWater = 0u, kWayWalls = 1u, kWayBody = 2u;
 static const uint kWalkSteps = kInsideSegments + 1u;
 // A step's phases: the first (an own face and a look), the water's fallback (an own face alone), the last look alone.
+// How far past the pixel's place, in its skins, the walk's first face is looked for (own_face's least): the place
+// rebuilt from the depth or the guide's distance stands off the traced triangle by up to that.
+static const float kOwnLeastSkins = 3.0f;
 static const uint kStepFirst = 0u, kStepSheet = 1u, kStepLast = 2u;
 
 [numthreads(8, 8, 1)]
@@ -430,8 +437,15 @@ void main(uint3 id : SV_DispatchThreadID) {
             float2 own_where = float2(0.0f, 0.0f);
             float own_far = own_reach;
             bool own_met = false;
+            // The walk's first face leaves from the pixel's place, rebuilt from the depth or the guide's distance, a
+            // skin behind it: where that place stands in front of the traced triangle by more than the skin (a curved
+            // shell of few faces, the steps of the guide's distance) the walk met its own entry face again, and a body
+            // turned out through it or back inside, pixel by pixel (the dots and stripes over Space Junk's crystal
+            // cylinder and the planet in its glass ball, e53). That face is passed by kOwnLeastSkins skins; a face met
+            // after another starts from that traced hit and passes none.
             if (phase != kStepLast) {
-                own_met = own_face(self, own_from, sheet ? look : dir, own_reach, own_triangle, own_where, own_far);
+                const float least = !sheet && segment == 0u && phase == kStepFirst ? kOwnLeastSkins * s.skin : 0.0f;
+                own_met = own_face(self, own_from, sheet ? look : dir, least, own_reach, own_triangle, own_where, own_far);
             }
             if (sheet) {
                 if (own_met) {
@@ -580,6 +594,26 @@ void main(uint3 id : SV_DispatchThreadID) {
             // rt_water_view), and what the water sends back in its own colour over that way.
             const float3 through = seen * rt_water_view(way) + rt_water_scattered(way, sun_v);
             t = bottomless >= 1.0f ? rt_water_scattered(1e30f, sun_v) : lerp(through, rt_water_scattered(1e30f, sun_v), bottomless);
+            // The game's own paint of the water over that, as its draw blends it (its program's colour and alpha, or a
+            // code-drawn sea's: rt_surface.hlsl sea_paint): what shows through kept by 1 - a (and a sea's tint of the
+            // frame behind), its colour added at a, lit as its draw lights it (by the sun and the sky where its program
+            // sums the lights, item word 1 kItemLit; whole where it takes none). By one colour for every body of water
+            // (kWaterBody) Tear Drop's and Sea Slide's seas read green, Loopdeeswoop's slide grey and Beach Bowl's
+            // pale, where the game paints each its own cyan. Under its paint the way is the game's: what lies behind
+            // the surface as it is drawn (its tint and alpha are the water's colour and depth), kPaintedWay of the
+            // traced way's own (its loss and colour, the open water's where it is bottomless: its depth cue). With the
+            // way's whole loss under the paint as well, or the open water's colour whole where the way is long (a ring
+            // or a tube over the sky), Sea Slide's ring, Tear Drop's sea and Loopdeeswoop's slide took the water's
+            // blue twice, navy and grey where the game's are cyan over the sky.
+            const float4 layer = g_layer_base.Load(here);
+            if (layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint)) {
+                const float a = saturate((layer.a - kRtLayerPaint) / (1.0f - kRtLayerPaint));
+                const float3 lit = (g_items.Load(at + 4u) & kItemLit) != 0u
+                                       ? rt_sun_facing(saturate(dot(n, g_sun.xyz))) * sun_v + max(g_sky_light.rgb, 0.0f)
+                                       : float3(1.0f, 1.0f, 1.0f);
+                const float3 behind = lerp(seen, t, kPaintedWay);
+                t = behind * rt_paint_keeps(at, a) + a * rt_lin(layer.rgb) * lit;
+            }
         } else if (way_kind == kWayWalls) {
             t = factor * seen;
             if (fall) {

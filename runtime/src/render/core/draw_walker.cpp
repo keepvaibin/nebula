@@ -1861,8 +1861,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     encoder.occluder(item.block, item.mesh);
                 }
             }
-            // A drop shadow's stencil volume whose shadow the tracer draws (rt_drops) is left out.
-            if (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(item.slot)) {
+            // A drop shadow's stencil volume whose shadow the tracer draws (rt_drops) is left out, and a lamp beam's
+            // volume with its colour draw where the tracer lights by the beam (rt_light_volumes).
+            if (scene_layer && state_stencil(state) && (state_color_write(state) ? rt_hides_light(item.slot) : rt_hides(item.slot))) {
                 ++i;
                 continue;
             }
@@ -1956,7 +1957,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     } else {
                         next_culled = item_culled(next, pass, state, mesh);
                     }
-                    if (next_culled || (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(next.slot)) ||
+                    if (next_culled ||
+                        (scene_layer && state_stencil(state) && (state_color_write(state) ? rt_hides_light(next.slot) : rt_hides(next.slot))) ||
                         (scene_picture && (rt_hides_clear(i + instances) || rt_lays_clear(i + instances)))) {
                         break;  // a traced drop shadow's volume: left out when its turn comes
                     }

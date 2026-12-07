@@ -823,6 +823,22 @@ bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, Texture2
 // half of the world, the limit of a rough mirror (the radiance cache refines both). Sky-only (Low): no hit is shaded,
 // the gather is occlusion in the sky's light.
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed);
+// What a hit's mirror brings where no ray is traced for it (a hit the walk shades: through glass and water, in a mirror,
+// the bounce): the light about it `d` (the sky and bounce light over its half of the world, the limit of a rough lobe, as
+// rt_reflect_out.hlsl takes I for a lobe it does not trace) and the local lights' `o`; a surface with a painted
+// reflection (kRtHitEnvironment) at least its own map of it along its normal as the game draws it, over its mirror albedo
+// (rt_reflect.hlsl painted_light). With `o` alone a metal met by a ray mirrored nothing: Bowser's first arena's coins and
+// tower panels behind their glass panes a dark teal where the game shows them gold, blue and yellow.
+float3 rt_hit_mirrored(RtHit h, ShadeMaterial m, ShadeLobes lobes, float3 d, float3 o) {
+    float3 mirrored = d + o;
+    const uint at = g_at.x + h.item * kItemBytes;
+    float4 painted;
+    if ((h.flags & kRtHitEnvironment) != 0u && rt_environment_sample(at, h.ns, h.roughness, painted)) {
+        const float3 painted_light = max(h.share, m.metal) / max(lobes.mirror, float3(0.05f, 0.05f, 0.05f));
+        mirrored = max(mirrored, rt_lin(painted.rgb) * rt_env_tint_art(at, h.vertex) * painted_light);
+    }
+    return mirrored;
+}
 float3 rt_hit_radiance(RtHit h, uint options, float3 o, inout uint seed) {
     return rt_hit_radiance_with(h, options, o, false, float3(0.0f, 0.0f, 0.0f), seed);
 }
@@ -849,8 +865,8 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
                                  rt_sky_mean(), 1.0f);
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, own);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + o, o, highlight);
+    const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + o, rt_hit_mirrored(h, m, lobes, d, o), highlight);
 }
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water,
@@ -872,8 +888,8 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
                                  rt_sky_mean(), 1.0f);
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, own);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + o, o, highlight);
+    const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + o, rt_hit_mirrored(h, m, lobes, d, o), highlight);
 }
 
 // ---- What a mirrored ray sees: one function for every mirror the passes trace.

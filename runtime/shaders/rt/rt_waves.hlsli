@@ -10,11 +10,13 @@
 // The sea's waves under ray tracing, every body of water alike: a height field of kSeaWaves directional waves, a
 // wind sea's equilibrium range (elevation spectrum k^-3: each wave the same slope variance, its length a geometric step
 // below the last's and jittered inside its step, so no two are commensurate and the field never repeats as a grid),
-// spread wide about one wind (a short-crested sea: a far view keeps only the longest waves, and they cross), each its
+// their crests' ways spread evenly over the half turn, all running downwind (+x) (the golden ratio's sequence down
+// the lengths, so every run of lengths crosses every way: spread about one wind, three quarters of them within 45
+// degrees of it, Beach Bowl's shallows showed ruled parallel lines), each its
 // own phase, moving by deep water's dispersion (omega^2 = g k, g kSeaGravity units a second squared: longer waves run faster) on the game's time.
 // Lengths 920 units (some six Marios) down to 35; the slopes sum to 0.17 root mean square, a light breeze's over open
 // water (Cox and Munk 1954: slope variance 0.003 + 0.00512 U, U 5 m/s): the mirror and the bed seen through the water
-// bend as a calm sea's do. Table: tools/wave_table.py's output, fixed seed.
+// bend as a calm sea's do. Table: lengths, steepness and phases a fixed seed's; way i at (0.5 + 0.618 i) mod 1 of the half turn.
 // `at`: the point on one of the mesh's three planes, in its units (sea_field), so the waves stand still on the water
 // as the eye moves. The slope (dh/da, dh/db). A wave shorter than kWaveFootprints pixels' footprints (`pixel`, units)
 // fades out over the next doubling, and the slope it no longer gives goes to `variance` (half its steepness squared a
@@ -24,39 +26,39 @@ static const uint kSeaWaves = 32u;
 static const float kSeaGravity = 980.0f;  // a unit a centimetre: Mario stands some 160 units
 static const float kWaveFootprints = 3.0f;
 static const float4 kSeaWave[kSeaWaves] = {
-    // x, y: direction on the water's plane (the wind along x); z: length (units); w: steepness (a k)
-    float4(0.7490f, 0.6626f, 919.1f, 0.0425f),
-    float4(1.0000f, -0.0089f, 786.3f, 0.0425f),
-    float4(0.6915f, 0.7224f, 757.6f, 0.0425f),
-    float4(0.9588f, -0.2842f, 658.1f, 0.0425f),
-    float4(0.8090f, 0.5879f, 594.0f, 0.0425f),
-    float4(0.9923f, -0.1242f, 533.1f, 0.0425f),
-    float4(0.7700f, 0.6381f, 475.5f, 0.0425f),
-    float4(0.4911f, -0.8711f, 436.4f, 0.0425f),
-    float4(0.7772f, 0.6293f, 400.7f, 0.0425f),
-    float4(0.7470f, -0.6648f, 366.4f, 0.0425f),
-    float4(0.8573f, 0.5148f, 326.7f, 0.0425f),
-    float4(0.7934f, -0.6087f, 286.5f, 0.0425f),
-    float4(0.3147f, 0.9492f, 265.2f, 0.0425f),
-    float4(-0.3443f, -0.9389f, 233.4f, 0.0425f),
-    float4(0.9585f, 0.2850f, 204.0f, 0.0425f),
-    float4(0.6253f, -0.7804f, 187.9f, 0.0425f),
-    float4(0.9971f, 0.0763f, 167.7f, 0.0425f),
-    float4(0.9675f, -0.2528f, 158.4f, 0.0425f),
-    float4(0.7839f, 0.6209f, 137.6f, 0.0425f),
-    float4(0.1999f, -0.9798f, 120.7f, 0.0425f),
-    float4(-0.0029f, 1.0000f, 110.8f, 0.0425f),
-    float4(0.9069f, -0.4212f, 98.3f, 0.0425f),
-    float4(0.9532f, 0.3022f, 90.1f, 0.0425f),
-    float4(0.9738f, -0.2272f, 85.3f, 0.0425f),
-    float4(0.8827f, 0.4698f, 74.8f, 0.0425f),
-    float4(0.9783f, -0.2072f, 69.6f, 0.0425f),
-    float4(-0.0751f, 0.9972f, 58.7f, 0.0425f),
-    float4(0.9431f, -0.3325f, 54.5f, 0.0425f),
-    float4(0.9825f, 0.1860f, 50.7f, 0.0425f),
-    float4(0.5406f, -0.8413f, 45.6f, 0.0425f),
-    float4(0.9981f, 0.0610f, 39.2f, 0.0425f),
-    float4(0.0944f, -0.9955f, 35.5f, 0.0425f),
+    // x, y: direction on the water's plane (downwind, +x, within a half turn); z: length (units); w: steepness (a k)
+    float4(1.0000f, 0.0000f, 919.1f, 0.0425f),
+    float4(0.3624f, -0.9320f, 786.3f, 0.0425f),
+    float4(0.7374f, 0.6755f, 757.6f, 0.0425f),
+    float4(0.8968f, -0.4425f, 658.1f, 0.0425f),
+    float4(0.0874f, 0.9962f, 594.0f, 0.0425f),
+    float4(0.9601f, 0.2795f, 533.1f, 0.0425f),
+    float4(0.6084f, -0.7936f, 475.5f, 0.0425f),
+    float4(0.5192f, 0.8547f, 436.4f, 0.0425f),
+    float4(0.9847f, -0.1742f, 400.7f, 0.0425f),
+    float4(0.1945f, -0.9809f, 366.4f, 0.0425f),
+    float4(0.8438f, 0.5367f, 326.7f, 0.0425f),
+    float4(0.8060f, -0.5919f, 286.5f, 0.0425f),
+    float4(0.2596f, 0.9657f, 265.2f, 0.0425f),
+    float4(0.9942f, 0.1080f, 233.4f, 0.0425f),
+    float4(0.4609f, -0.8874f, 204.0f, 0.0425f),
+    float4(0.6601f, 0.7512f, 187.9f, 0.0425f),
+    float4(0.9393f, -0.3430f, 167.7f, 0.0425f),
+    float4(0.0207f, -0.9998f, 158.4f, 0.0425f),
+    float4(0.9243f, 0.3816f, 137.6f, 0.0425f),
+    float4(0.6906f, -0.7233f, 120.7f, 0.0425f),
+    float4(0.4238f, 0.9057f, 110.8f, 0.0425f),
+    float4(0.9978f, -0.0668f, 98.3f, 0.0425f),
+    float4(0.2993f, -0.9542f, 90.1f, 0.0425f),
+    float4(0.7809f, 0.6247f, 85.3f, 0.0425f),
+    float4(0.8652f, -0.5014f, 74.8f, 0.0425f),
+    float4(0.1538f, 0.9881f, 69.6f, 0.0425f),
+    float4(0.9767f, 0.2147f, 58.7f, 0.0425f),
+    float4(0.5540f, -0.8325f, 54.5f, 0.0425f),
+    float4(0.5751f, 0.8181f, 50.7f, 0.0425f),
+    float4(0.9709f, -0.2396f, 45.6f, 0.0425f),
+    float4(0.1285f, -0.9917f, 39.2f, 0.0425f),
+    float4(0.8777f, 0.4791f, 35.5f, 0.0425f),
 };
 static const float kSeaPhase[kSeaWaves] = {
     2.5417f, 2.0214f, 0.0412f, 6.2296f, 3.2735f, 5.2301f, 2.7313f, 2.9287f,

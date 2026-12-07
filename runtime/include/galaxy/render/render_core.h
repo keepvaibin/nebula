@@ -281,8 +281,12 @@ private:
     // The blended draws the review hides while tracing (RtLook::hidden), found at the walk's start so the raster leaves
     // them out before the tracer's point as well as after it (their depth never stands where the scene holds nothing).
     void rt_review_hidden();
+    // The game's lamp beams (a LightCylinder's volume, VolumeModelDrawer) as the tracer's lights this walk.
+    void rt_light_volumes();
     // A slot whose drop shadow the tracer draws this walk: its stencil volume's draws are left out (draw_walker.cpp).
     [[nodiscard]] bool rt_hides(std::uint32_t slot) const noexcept;
+    // A slot whose lamp beam the tracer lights by this walk (rt_light_volumes): its colour draw too is left out.
+    [[nodiscard]] bool rt_hides_light(std::uint32_t slot) const noexcept;
     // A draw (its item's place in the frame's list) of water or glass whose colour the tracer gave this walk
     // (rt_clear.hlsl): left out after the tracer's point (draw_walker.cpp).
     [[nodiscard]] bool rt_hides_clear(std::uint32_t draw) const noexcept;
@@ -302,6 +306,7 @@ private:
 #else
     bool rt_takes_lamps() noexcept { return false; }
     [[nodiscard]] bool rt_hides(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_hides_light(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
     void rt_clear_over() noexcept {}
     void rt_reactive() noexcept {}

@@ -43,13 +43,19 @@ float3 rt_eye_dir(float3 w) {
 struct RtItemLight {
     float3 sky;
     float sun;
+    bool whole;  // lit whole (kRtOwnWhole): the sun's strength alone, not its hue (rt_own_sun)
 };
+// Word 22 of a draw the game shows whole on every side that the tracer lights by the frame's light (rt_glue.cpp
+// kRtOwnWhole: a colour that does not rise with light, a de-baked painted one): the frame's own light (ratios 1, sun 1),
+// bit 31 clear where every draw's own light has it set.
+static const uint kRtOwnWhole = 0x20808080u;
 RtItemLight rt_item_light(uint at) {
     const uint word = g_items.Load(at + 88u);
     RtItemLight own;
     own.sky = word != 0u ? exp2((float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) - 128.0f) / 16.0f)
                          : float3(1.0f, 1.0f, 1.0f);
     own.sun = word != 0u ? float(word >> 24u & 127u) / 32.0f : 1.0f;
+    own.whole = word == kRtOwnWhole;
     return own;
 }
 // The sky and bounce light `held` as a draw with its own ambient takes it: less of it where the ambient is lower; where
@@ -59,7 +65,14 @@ RtItemLight rt_item_light_frame() {
     RtItemLight own;
     own.sky = float3(1.0f, 1.0f, 1.0f);
     own.sun = 1.0f;
+    own.whole = false;
     return own;
+}
+// The sun as a draw takes it: a draw lit whole its strength alone (its luminance, grey), as the game shows its colour
+// whole by no light: by the frame's key's hue Lava Reactor's de-baked rocks lost their blue to its orange key (1, 0.66,
+// 0) where the game shows them blue-grey. Its shade, the lamps' and lava's own coloured light, as they are.
+float3 rt_own_sun(RtItemLight own, float3 sun) {
+    return own.whole ? dot(sun, float3(0.2126f, 0.7152f, 0.0722f)).xxx : sun;
 }
 // The extra (own.sky the ratio of the raster's own ambient to the frame's) is in the frame's ambient colour
 // (g_sun_curve[0], the display's) at the lighting sky's strength; the sky's where it is not known. In the sky's colour a character lit
@@ -83,7 +96,8 @@ float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
     const float3 extra = sky_luma > 1e-6f ? rt_frame_ambient(sky) * (more / sky_luma) : float3(0.0f, 0.0f, 0.0f);
     return held * min(own.sky, 1.0f) + extra * open_;
 }
-ByteAddressBuffer g_sets : register(t2);   // 32 bytes a light set: its fill (rt_glue.cpp rt_set_fills; rt_fill_light)
+ByteAddressBuffer g_sets : register(t2);   // 64 bytes a light set: its fill, then its key where that follows the eye (rt_glue.cpp rt_set_fills)
+static const uint kSetBytes = 64u;
 
 // Item word 1 bit 25 (rt_glue.cpp kRtItemFill): its material's colour channel sums its light set's fill (light 1). Its
 // light set from 1 in bits 8-24.
@@ -93,21 +107,68 @@ static const uint kItemFill = 1u << 25u;
 // white, lin(sat(A + F n.l)) - lin(A) over the ambient the sky gives already. A its own (the frame's A by its own share,
 // rt_item_light). Unshadowed, as the game's: the near field's openness takes it where the caller has it. None where the
 // item does not sum the fill, its set has none, or the frame's ambient is not known.
-float3 rt_fill_light(uint at, float3 n, RtItemLight own) {
+// The way toward a set's light (g_sets: its place in the eye's space, rt_glue.cpp rt_set_fills) from the place `from`
+// (the eye's space), as the raster lights a vertex: from the vertex to the light. None where the two meet.
+float3 rt_set_toward(float3 light, float3 from) {
+    const float3 d = light - from;
+    const float l = length(d);
+    return l > 1e-3f && rt_is_finite(d) ? d / l : float3(0.0f, 0.0f, 0.0f);
+}
+float3 rt_fill_light(uint at, float3 n, float3 from, RtItemLight own) {
     const uint flags = g_items.Load(at + 4u);
     const uint set = flags >> 8u & 0x1FFFFu;
     if ((flags & kItemFill) == 0u || set == 0u || g_sun_curve[0].w == 0.0f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    const float4 toward = asfloat(g_sets.Load4((set - 1u) * 32u));
+    const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes));
     if (toward.w == 0.0f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    const float3 fill = max(asfloat(g_sets.Load4((set - 1u) * 32u + 16u)).rgb, 0.0f);
+    const float3 fill = max(asfloat(g_sets.Load4((set - 1u) * kSetBytes + 16u)).rgb, 0.0f);
     const float3 shade = pow(max(saturate(g_sun_curve[0].rgb), 1e-6f), 2.2f) * own.sky;
     const float3 a = pow(max(shade, 1e-9f), 1.0f / 2.2f);
-    const float facing = saturate(dot(n, toward.xyz));
+    const float facing = saturate(dot(n, rt_set_toward(toward.xyz, from)));
     return max(pow(max(saturate(a + fill * facing), 1e-6f), 2.2f) - min(shade, 1.0f), 0.0f);
+}
+// A character's light as the raster gives it by its light set's key (light 0, following the camera or standing in the
+// world apart from the traced sun: Sea Slide's penguins' stands at the world's 1 1 1): its own ambient and that key on
+// the raster's curve,
+// lin(sat(A + K n.l)), as rt_fill_light sums its fill. The tracer's key is the sun; where the sun does not reach a
+// character (backlit, in a shadow) the caller floors its light at this by its share (rt_apply.hlsl kEyeKeyShare).
+// Without it a backlit character took its own ambient alone in the sky's hue: Sea Slide's penguins lavender (an ambient
+// 3.7 5.2 9.1 times the frame's, which the game's key lifts to white on the raster's clamp), Drip Drop's a deep blue.
+// As the key's part alone over the tracer's sky light (lin(sat(A + K n.l)) - lin(A)) their white bellies took 0.39 of
+// light, grey green: the sky the tracer gives them is far below the ambient the game does. None (0) for an item not a
+// character's, or whose set has no key.
+float3 rt_eye_key(uint at, float3 n, float3 from, RtItemLight own) {
+    const uint flags = g_items.Load(at + 4u);
+    const uint set = flags >> 8u & 0x1FFFFu;
+    if ((flags & kItemSetCharacter) == 0u || set == 0u || g_sun_curve[0].w == 0.0f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes + 32u));
+    if (toward.w == 0.0f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float3 key = max(asfloat(g_sets.Load4((set - 1u) * kSetBytes + 48u)).rgb, 0.0f);
+    const float3 shade = pow(max(saturate(g_sun_curve[0].rgb), 1e-6f), 2.2f) * own.sky;
+    const float3 a = pow(max(shade, 1e-9f), 1.0f / 2.2f);
+    const float facing = saturate(dot(n, rt_set_toward(toward.xyz, from)));
+    return pow(max(saturate(a + key * facing), 1e-6f), 2.2f);
+}
+// The least sky and bounce light a surface the eye sees takes (rt_apply.hlsl): the art's fill (g_sun_curve[1].w, the
+// frame's ambient share in linear light) by its own ambient's ratio, in the frame's ambient hue; the near field's
+// openness takes it where the caller has it. The traced light a face turned from the sun takes is what it sees of the
+// sky picture: in space that is the star field, and Ghostly's tower, the Galaxy Reactor's walls and stone and the fire
+// rings' cores traced near black (0.02 of light where the art's fill is 0.09) though the game shows them in its ambient
+// and the owner's order keeps dark and space stages lit. On a day stage the sky gives more than this (Good Egg's shade
+// is its blue sky's), so there it changes nothing.
+float3 rt_fill_floor(RtItemLight own, float3 sky) {
+    const float sky_luma = dot(max(sky, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
+    if (!(g_sun_curve[1].w > 0.0f) || !(sky_luma > 1e-6f)) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    return rt_frame_ambient(sky) * (own.sky * (g_sun_curve[1].w / sky_luma));
 }
 ByteAddressBuffer g_drops : register(t3);  // the emitters (48 bytes each, from g_glow.x) and the reservoirs' remap (g_kept.x)
 ByteAddressBuffer g_tiles : register(t4);  // the emitters' tiles (two uints a tile: first entry, how many) and entries
@@ -138,6 +199,10 @@ SamplerState g_wrap : register(s0);
 // kOccluderTurned the surface turned from the sun (no ray), kOccluderBlended no solid blocker but the blended things on
 // the ray let through under 5%, kOccluderPast an item past the bins.
 static const uint kOccluderFirst = 64u, kOccluderBins = 4096u;
+// The census of items (g_more.z bit 20, rt_walk.h kRtCountItems; rt_apply.hlsl): three words an item from the bins'
+// first, the rows they hold.
+static const uint kRtCountItems = 1u << 20u;
+static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
 static const uint kOccluderReached = kOccluderBins - 4u, kOccluderTurned = kOccluderBins - 3u;
 static const uint kOccluderBlended = kOccluderBins - 2u, kOccluderPast = kOccluderBins - 1u;
@@ -335,6 +400,18 @@ float rt_program_alpha_input(uint sel, bool operand, float4 reg[4], float4 t, fl
     return sel == 4u ? t.a : sel == 5u ? ras.a : sel == 6u ? k : 0.0f;
 }
 
+// The most a program's colour passes white by that the light multiplies again (S.base's alpha, rt_base_over: 0.5 +
+// 0.5 / over in eight bits).
+static const float kRtOverMost = 4.0f;
+// S.base's alpha (rt_surface.hlsl): 0 where only the record's colour is known; else 0.5 + 0.5 / over, over the factor its
+// program passed white by (1: none). rt_base_over its factor (1 for a record's colour).
+float rt_base_alpha(bool own, float over) {
+    return own ? 0.5f + 0.5f / clamp(over, 1.0f, kRtOverMost) : 0.0f;
+}
+float rt_base_over(float a) {
+    return a > 0.5f ? clamp(0.5f / max(a - 0.5f, 1e-3f), 1.0f, kRtOverMost) : 1.0f;
+}
+
 float rt_program_finish(float v, uint bias, uint scale, bool clamp_) {
     const uint b = bias % 3u;
     v += b == 1u ? 128.0f / 255.0f : b == 2u ? -128.0f / 255.0f : 0.0f;
@@ -371,9 +448,10 @@ static const uint kRtLiveFlag = 1u << 31u;
 // 0-7 among the textures, rt_glue.cpp rt_program_maps; 0 none), `uv` the colour map's coordinate at the hit and `lod`
 // its footprint (a map's level: 0.5 log2(lod.x x its texels) + lod.y, at least 0), for a stage that reads another map
 // through that coordinate (kRtStageSameCoord: Mario's face's second map, a decal over a body); any other map its mean.
-// The colour the game draws, before light, 0 to 1.
-float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
-                              out float alpha) {
+// The colour the game draws, before light, 0 to 1; `over` what its last stage multiplies past white before its clamp
+// (1 where none: rt_program_colour_alpha).
+float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
+                              out float alpha, out float over) {
     const uint4 h0 = arena_words4(arena, at), h5 = arena_words4(arena, at + 80u), h6 = arena_words4(arena, at + 96u);
     uint4 h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u), h3 = arena_words4(arena, at + 48u),
           h4 = arena_words4(arena, at + 64u);
@@ -407,6 +485,7 @@ float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, u
     }
     const float4 fixed_colours[4] = {rt_rgba8(h2.w), rt_rgba8(h3.x), rt_rgba8(h3.y), rt_rgba8(h3.z)};
     float4 material[2] = {rt_rgba8(h3.w), rt_rgba8(h4.x)};
+    float3 raw = reg[0].rgb;  // the output register's colour before the clamp of the stage that wrote it last
     float4 ambient[2] = {rt_rgba8(h4.y), rt_rgba8(h4.z)};
     const uint bits = h4.w;
     const float4 means[8] = {rt_rgba8(h5.x), rt_rgba8(h5.y), rt_rgba8(h5.z), rt_rgba8(h5.w),
@@ -448,11 +527,13 @@ float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, u
         const uint op = s.z & 255u, bias = s.z >> 8u & 15u, scale = s.z >> 12u & 15u;
         const bool clamp_ = (s.z >> 16u & 1u) != 0u;
         float3 out_;
+        float3 unclamped = float3(0.0f, 0.0f, 0.0f);
         if (op <= 1u) {
             const float3 mix = a + (b - a) * c;
             const float3 v = op == 1u ? d - mix : d + mix;
-            out_ = float3(rt_program_finish(v.r, bias, scale, clamp_), rt_program_finish(v.g, bias, scale, clamp_),
-                          rt_program_finish(v.b, bias, scale, clamp_));
+            unclamped = float3(rt_program_finish(v.r, bias, scale, false), rt_program_finish(v.g, bias, scale, false),
+                               rt_program_finish(v.b, bias, scale, false));
+            out_ = clamp_ ? saturate(unclamped) : unclamped;
         } else {
             const uint group = op & ~1u;
             const uint n = group == 8u ? 1u : group == 10u ? 2u : group == 12u ? 3u : 0u;
@@ -464,6 +545,7 @@ float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, u
                     passes = (op & 1u) == 0u ? rt_key_greater(a, b, n) : rt_key_equal(a, b, n);
                 }
                 const float v = d[ch] + (passes ? c[ch] : 0.0f);
+                unclamped[ch] = v;
                 out_[ch] = clamp_ ? saturate(v) : v;
             }
         }
@@ -481,15 +563,26 @@ float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, u
             alpha_out = aclamp ? saturate(v) : v;
         }
         reg[s.z >> 20u & 3u].rgb = out_;
+        if ((s.z >> 20u & 3u) == 0u) {
+            raw = unclamped;
+        }
         reg[s4 >> 20u & 3u].a = alpha_out;
     }
     // Past white under full light (a lit channel doubled, the console's light at half: Mario's face is twice his skin's
-    // map by the light), its hue kept: scaled by its brightest channel. Each channel clamped, his peach skin, (1.9, 1.5,
-    // 1.2), read white.
-    const float3 out_colour = max(reg[0].rgb, 0.0f);
+    // map by the light, a Sea Slide penguin's belly twice its white), its hue kept: scaled by its brightest channel,
+    // that factor `over` for the light to multiply again (rt_apply.hlsl: the game's light at half saturates it). The
+    // last stage's colour before its clamp: clamped, the penguins' white read white under full light and grey under
+    // the traced light; each channel clamped, his peach skin, (1.9, 1.5, 1.2), read white.
+    const float3 out_colour = max(raw, 0.0f);
     const float most = max(out_colour.r, max(out_colour.g, out_colour.b));
     alpha = saturate(reg[0].a);
+    over = clamp(most, 1.0f, kRtOverMost);
     return most > 1.0f ? out_colour / most : out_colour;
+}
+float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
+                              out float alpha) {
+    float over;
+    return rt_program_colour_over(arena, at, map, vertex, live, maps, uv, lod, alpha, over);
 }
 // The program's colour alone.
 float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod) {
@@ -846,6 +939,26 @@ float3 rt_env_tint(uint at) {
     return (word & 0x1000000u) != 0u ? rt_lin(float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) / 255.0f)
                                      : float3(1.0f, 1.0f, 1.0f);
 }
+// rt_env_tint, and for a draw whose stage multiplies its reflection by the vertex colour (bit 25: rt_record.h
+// kRtEnvTintArt) the art's hue at the point too: `art` its colour in linear light (the vertex colour, or the surface's
+// colour where that is all the pass has), largest channel 1. Bowser's Star Reactor's green walls and yellow and blue
+// tower, by the material's one tint, mirrored a grey teal over their dim art.
+float3 rt_env_tint_art(uint at, float3 art) {
+    const float3 tint = rt_env_tint(at);
+    if ((g_items.Load(at + 96u) & 0x2000000u) == 0u) {
+        return tint;
+    }
+    art = max(art, 0.0f);
+    return tint * art / max(max(art.r, max(art.g, art.b)), 1e-3f);
+}
+// An eye-space way `n` in the model's own space for the item at `at`: its draw's place rows (word 7) turned back,
+// unit length (rt_environment_sample's space 1).
+float3 rt_model_dir(uint at, float3 n) {
+    const uint row = mesh_at(8u) + g_items.Load(at + 28u) * 16u + (g_items.Load(at + 40u) != 0u ? 48u : 0u);
+    const float3x3 m = float3x3(asfloat(g_rows.Load3(row)), asfloat(g_rows.Load3(row + 16u)), asfloat(g_rows.Load3(row + 32u)));
+    const float3 e = mul(n, m);
+    return dot(e, e) > 1e-12f ? normalize(e) : n;
+}
 // A surface's painted reflection's map as its draw reads it (rt_environment.hlsli environment_seen: the coordinate
 // from the smooth normal `n`, the eye's, through the draw's matrix rows), the sample as the map holds it (display
 // values and alpha), for the item at `at`. False where the item names no painted reflection.
@@ -918,6 +1031,20 @@ static const uint kRtFramedMirror = 0xFFFFFFFDu;
 // to 0.75 over a mirror's view, kRtShellLeast to kRtShellMost a glass shell whose colour is its painted reflection, its
 // program's alpha from the least to the most (0 none).
 static const float kRtShellLeast = 4.0f / 255.0f, kRtShellMost = 60.0f / 255.0f;
+// The clear layer's colour alpha (rt_surface.hlsl g_base for the second layer; rt_clear.hlsl, rt_transmit.hlsl): 0 the
+// record's colour alone, kRtLayerOwn the mesh's own (its maps and vertex colour) with no alpha the game blends it by,
+// from kRtLayerPaint to 1 the game's own colour (its program's, a code-drawn sea's) with that alpha from 0 to 1.
+static const float kRtLayerOwn = 0.25f, kRtLayerPaint = 0.5f;
+// A code-drawn sea's own paint (rt_glue.cpp rt_sea_block): item word 23's flag, word 17 its block (a byte in g_items).
+static const uint kRtOpticsSea = 1u << 31u;
+static const uint kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u, kRtSeaEnvironment = 2u;
+// What of the light that shows through a body of water its draw keeps, by the game's blend at its paint's alpha `a`:
+// 1 - a of it, and where a code-drawn sea adds the frame behind it tinted (its block's row 2), that tint's share of a.
+float3 rt_paint_keeps(uint at, float a) {
+    const bool sea = (g_items.Load(at + 92u) & kRtOpticsSea) != 0u;
+    const float3 tint = sea ? saturate(asfloat(g_items.Load3(g_items.Load(at + 68u) + 32u))) : float3(0.0f, 0.0f, 0.0f);
+    return (1.0f - a) + a * tint;
+}
 float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
@@ -1149,10 +1276,18 @@ bool blocked_but(float3 origin, float3 direction, float reach, uint mask, uint o
 // is a light's body, 0xFFFFFFFF none: a light of no body, slot NEBULA_NONE32, is no receiver's own) nor past its reach.
 // `place`: the light's centre and radius, for its own-body sphere (shadow_walk), its shadow ray's spread
 // (rt_toward_light) and a highlight's widening, a disc's too.
+// A lamp's beam (rt_emitters.h kRtEmitterBeam): lit from the disc's point over the surface, along its way only, as
+// wide as the disc with an edge that softens with the distance (an extended source's penumbra: kBeamEdge of its radius
+// at the disc, kBeamSpread of the way past it), fading to its reach as (1 - (d / reach)^2)^2; its colour the share it
+// adds in the beam, at any distance in it (a searchlight's light runs on parallel).
+static const uint kRtEmitterBeam = 3u;
+static const float kBeamEdge = 0.15f, kBeamSpread = 0.06f;
 float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out float4 place, out uint slot) {
     place = asfloat(g_drops.Load4(emitter));
     const float4 colour = asfloat(g_drops.Load4(emitter + 16u));
     slot = g_drops.Load(emitter + 32u);
+    const bool beam = g_drops.Load(emitter + 36u) == kRtEmitterBeam;
+    float beam_share = 1.0f;
     // A disc (a glowing mesh's kind 1, its word 40 bits 0-2 = 5): lit from its point nearest the surface (Karis 2013,
     // area lights' representative point), by its own cosine there, one-sided unless bit 3. The centre stays `place`:
     // a sphere or a spread about the nearest point would leave up to half the disc out and take its far side as a
@@ -1160,7 +1295,7 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     float3 lit_from = place.xyz;
     float disc_cosine = 1.0f;
     const uint shape = g_drops.Load(emitter + 40u);
-    if (g_drops.Load(emitter + 36u) == 1u && (shape & 7u) == 5u) {
+    if ((g_drops.Load(emitter + 36u) == 1u && (shape & 7u) == 5u) || beam) {
         float3 n = float3(float2(shape >> 4u & 0x3FFFu, shape >> 18u) * (2.0f / 16383.0f) - 1.0f, 0.0f);
         n.z = 1.0f - abs(n.x) - abs(n.y);
         const float fold = saturate(-n.z);
@@ -1173,7 +1308,14 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
         lit_from += across;
         const float3 back = at - lit_from;
         const float c = dot(back, n) * rsqrt(max(dot(back, back), 1e-4f));
-        disc_cosine = (shape & 8u) != 0u ? abs(c) : max(c, 0.0f);
+        disc_cosine = beam ? 1.0f : (shape & 8u) != 0u ? abs(c) : max(c, 0.0f);
+        if (beam) {
+            const float along = dot(off, n);
+            const float soft = kBeamEdge * place.w + kBeamSpread * max(along, 0.0f);
+            const float end = along / max(colour.w, 1.0f);
+            const float fade = saturate(1.0f - end * end);
+            beam_share = along > 0.0f ? (1.0f - smoothstep(place.w - soft, place.w + soft, wide)) * fade * fade : 0.0f;
+        }
     }
     const float3 to = lit_from - at;
     const float far2 = dot(to, to);
@@ -1182,6 +1324,9 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
         return float3(0.0f, 0.0f, 0.0f);
     }
     const float facing_it = max(dot(facing, to) * rsqrt(max(far2, 1e-4f)), 0.0f);
+    if (beam) {
+        return colour.rgb * (facing_it * beam_share);
+    }
     const float fade = 1.0f - far2 / (colour.w * colour.w);
     // r^2 / (d^2 + r^2): finite where a light of no size stands on the point itself (0 there, as everywhere for it).
     const float near_ = place.w * place.w;

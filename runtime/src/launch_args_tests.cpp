@@ -70,8 +70,10 @@ int main() {
                         kDiagnoseNoDxgi14 | kDiagnoseFailSwapCreate | kDiagnoseFailSwapQuery),
                  "P-367's planted failures have their names");
     // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
-    // line is every == (kDiagnoseRtToggle | (kDiagnoseRtToggle - 1u)): every bit up to the highest, rt-toggle's.
-    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseRtToggle | (kDiagnoseRtToggle - 1u)), "every diagnostic has a name");
+    // line is every == (kDiagnoseRtItems | (kDiagnoseRtItems - 1u)): every bit up to the highest, rt-items'.
+    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseRtItems | (kDiagnoseRtItems - 1u)), "every diagnostic has a name");
+    ok &= expect(parses("rt-items", kDiagnoseRtItems) && (kDiagnoseRtItems & (kDiagnoseRtView | kDiagnoseRtToggle)) == 0u,
+                 "the tracer's census of items has its name, apart from the views' bits");
     ok &= expect(parses("overlay-probe", kDiagnoseOverlayProbe) && (LaunchArgs{}.diagnostics & kDiagnoseOverlayProbe) == 0u,
                  "the touch controls' probe has its name and is off by default");
     // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.

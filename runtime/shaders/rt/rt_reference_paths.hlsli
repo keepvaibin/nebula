@@ -106,7 +106,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, inout u
         const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
         const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
         const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
-        result += weight * (lobes.diffuse * (rt_sun_facing(facing) * own.sun * v + d + rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, own)) + highlight + m.emit);
+        result += weight * (lobes.diffuse * (rt_sun_facing(facing) * own.sun * v + d + rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own)) + highlight + m.emit);
         // The next direction, by the lobes' albedos.
         const float pd = rt_lum(lobes.diffuse), ps = rt_lum(lobes.mirror);
         if (!(pd + ps > 0.0f)) {

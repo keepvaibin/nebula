@@ -1152,6 +1152,24 @@ fn shape_deforms(ir: &ModelIr, shape: &ShapeIr) -> bool {
     })
 }
 
+/// Whether the de-baking takes a material's light out of its map on some mesh of the model (debake_gains_in's map
+/// path: the material may hold light in its map, the override does not keep it as painted, the model is not jointed,
+/// and a mesh's map holds light, debake_map::map_colours). A material that may but whose map holds none on every mesh
+/// (Bowser's Star Reactor's fire bar cores, a fire map on a card) keeps its colour as what it shows.
+pub(super) fn map_debaked(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], material: usize) -> bool {
+    let Some(m) = ir.materials.get(material) else {
+        return false;
+    };
+    super::debake_map::debakes_map(m)
+        && super::pack_tables::debake_strength(stem, &m.name) != super::debake::Strength::Fixed(0.0)
+        && !model_deforms(ir)
+        && ir
+            .shapes
+            .iter()
+            .zip(meshes)
+            .any(|(shape, s)| shape.material as usize == material && super::debake_map::map_colours(ir, material, s).is_some())
+}
+
 /// Whether a model is jointed as a character is: a shape of it deforms (shape_deforms). Its rigid parts move and turn
 /// with its joints as its skin does (Mario's head on its one joint, his face's peach the vertex colour its lit channel
 /// takes as material and ambient), so none of them holds light baked from a fixed sun either.
@@ -1188,12 +1206,37 @@ fn debake_gains_in(
             if by_map { super::debake_map::map_colours(ir, shape.material as usize, s).unwrap_or_default() } else { Vec::new() }
         })
         .collect();
-    let inputs: Vec<super::debake::Mesh> = ir
+    // The vertex colours judged as their material's program shows them (hit_record::vertex_shown, past 1 only): the
+    // light a vertex colour holds is the vertex colour by what its stages multiply it by. Judged bare, a dim colour a
+    // program shows four times over read as deep shade and was lifted toward the lit level and past white once shown
+    // (Dark Room's stone traced white, its grain gone, e52); the clip guard (debake.rs) holds the shown colour under 1.
+    // The map path judges the map's own colour.
+    let shown: Vec<Vec<u32>> = ir
         .shapes
         .iter()
         .zip(meshes)
         .zip(&maps)
         .map(|((shape, s), map)| {
+            let factor = ir.materials.get(shape.material as usize).map_or(1.0, super::hit_record::vertex_shown);
+            if !map.is_empty() || factor <= 1.0 {
+                return Vec::new();
+            }
+            s.colors
+                .iter()
+                .map(|&c| {
+                    let up = |shift: u32| ((((c >> shift) & 255) as f32 * factor).round().min(255.0) as u32) << shift;
+                    up(24) | up(16) | up(8) | (c & 255)
+                })
+                .collect()
+        })
+        .collect();
+    let inputs: Vec<super::debake::Mesh> = ir
+        .shapes
+        .iter()
+        .zip(meshes)
+        .zip(&maps)
+        .zip(&shown)
+        .map(|(((shape, s), map), shown)| {
             let taken = !map.is_empty()
                 || (s.attributes & MESH_COLOR0 != 0
                     && ir.materials.get(shape.material as usize).is_some_and(super::debake::debakes)
@@ -1201,7 +1244,7 @@ fn debake_gains_in(
             super::debake::Mesh {
                 positions: if taken { &s.positions } else { &none },
                 normals: if s.attributes & MESH_NORMAL != 0 { &s.normals } else { &none },
-                colors: &s.colors,
+                colors: if shown.is_empty() { &s.colors } else { shown },
                 indices: &s.indices,
                 material: shape.material,
                 map,
@@ -1630,7 +1673,9 @@ mod tests {
         let flag = |ir: &ModelIr, i: usize| rtmt(ir, "testmodel", &meshes, 0).unwrap()[i * RTMT_BYTES + 101];
         assert_eq!(rtmt(&ir, "testmodel", &meshes, 0).unwrap()[0], 7, "painted: not lit, opaque");
         assert_eq!((flag(&ir, 0), flag(&ir, 1)), (HIT2_PAINTED_LIT, 0));
-        // Material 1 given a map stage (its light painted in a map, debake_map::debakes_map): painted lit as well.
+        // Material 1 given a map stage (debake_map::debakes_map: its light may be painted in its map) whose map holds
+        // no light on any mesh (none readable here): not de-baked, so it shows itself (a fire bar's core went black,
+        // relit with the sun behind it in space).
         let mapped = &mut ir;
         if mapped.materials[1].stages.is_empty() {
             mapped.materials[1].stages.push(Default::default());
@@ -1639,7 +1684,7 @@ mod tests {
         mapped.materials[1].stages[0].coord = 0;
         assert!(super::super::debake_map::debakes_map(&mapped.materials[1]));
         assert_eq!(rtmt(&mapped, "testmodel", &meshes, 0).unwrap()[RTMT_BYTES], 7, "a mapped unlit colour is still painted");
-        assert_eq!(flag(&mapped, 1), HIT2_PAINTED_LIT);
+        assert_eq!(flag(&mapped, 1), 0, "a map that holds no light is not de-baked: it shows itself");
         // Lit by the game's lights, its colour the vertex's: de-baked but a lit class, not Painted.
         ir.materials[0].channels[0].enable = 1;
         ir.materials[0].channels[0].light_mask = 1;

@@ -237,6 +237,40 @@ static const float kFoamClear = 0.55f, kFoamWhite = 0.9f, kFoamRelief = 6.0f;
 // sheet (a veil, the rock behind it through its gaps); a streak (the map brighter than its own neighbourhood, its
 // level kFoamNear coarser, by kFoamStreakLow to kFoamStreakHigh of luminance) whole wherever it runs.
 static const float kFoamSolid = 0.6f, kFoamNear = 3.0f, kFoamStreakLow = 0.03f, kFoamStreakHigh = 0.18f;
+// A code-drawn sea's own paint at the pixel (rt_glue.cpp rt_sea_block; its shader's own steps): its colour (display
+// values) and alpha. Its water map read at its two coordinates (both from the one its corners carry), at the level of the
+// pixel's footprint; the highlight a band one step of the map's red wide (the raster's is a pixel's: no screen
+// derivatives here). Its painted environment (kRtSeaEnvironment) added as its shader adds it, by the model's normal
+// (`n` the eye's, the item's at `at`).
+float4 sea_paint(uint block, float2 uv, float map_per_pixel, float vertex_alpha, uint at, float3 n) {
+    const uint4 head = g_items.Load4(block);
+    const float4 highlight = asfloat(g_items.Load4(block + 16u));
+    const float4 c = float4(uv, 1.0f, 1.0f);
+    const float2 uv0 = float2(dot(c, asfloat(g_items.Load4(block + 96u))), dot(c, asfloat(g_items.Load4(block + 112u))));
+    const float2 uv1 = float2(dot(c, asfloat(g_items.Load4(block + 128u))), dot(c, asfloat(g_items.Load4(block + 144u))));
+    uint map_width, map_height;
+    g_textures[NonUniformResourceIndex(head.y)].GetDimensions(map_width, map_height);
+    const float level = 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
+    const float3 t0 = g_textures[NonUniformResourceIndex(head.y)].SampleLevel(g_wrap, uv0, level).rgb;
+    const float3 t1 = g_textures[NonUniformResourceIndex(head.y)].SampleLevel(g_wrap, uv1, level).rgb;
+    float3 colour;
+    if (head.x == kRtSeaSphere) {
+        const float3 base = saturate(t1 * (t0 * asfloat(g_items.Load3(block + 48u))) * 2.0f);
+        const float3 shade = base + highlight.rgb * saturate((0.5f / 255.0f - abs(base.r - highlight.a)) * 255.0f + 0.5f);
+        const float3 wrapped = shade - floor(shade * 255.0f / 256.0f) * 256.0f / 255.0f;  // low8, as the game's register wraps
+        colour = lerp(asfloat(g_items.Load3(block + 64u)), asfloat(g_items.Load3(block + 80u)), wrapped);
+    } else {
+        const float3 pattern = t0 * t1 * 0.5f;
+        colour = pattern + highlight.rgb * saturate((0.5f / 255.0f - abs(pattern.r - highlight.a)) * 255.0f + 0.5f);
+    }
+    if ((head.w & kRtSeaEnvironment) != 0u) {
+        const float4 e = float4(rt_model_dir(at, n), 1.0f);
+        const float2 uv_env = saturate(float2(dot(e, asfloat(g_items.Load4(block + 160u))), dot(e, asfloat(g_items.Load4(block + 176u)))));
+        colour += g_textures[NonUniformResourceIndex(g_items.Load(block + 192u))].SampleLevel(g_wrap, uv_env, 0.0f).rgb;
+    }
+    const float alpha = asfloat(head.z) * ((head.w & kRtSeaVertexAlpha) != 0u ? vertex_alpha : 1.0f);
+    return float4(saturate(colour), saturate(alpha));
+}
 float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, float3 place, float3 smooth_, float calm_body,
                     out float wave_variance) {
     wave_variance = 0.0f;
@@ -431,6 +465,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     // into whichever carries it taken out first.
     const uint program = g_items.Load(at_item + 72u);
     float4 framed = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float over = 1.0f;  // what its program passes white by (rt_program_colour_over)
+    float paint_alpha = -1.0f;  // the alpha the game blends its colour by, where that colour is the game's own
     if ((program & kRtProgramFlag) != 0u && shaded.z < kMeshNone) {
         float4 vertex = vertex_colour;
         if (gains != 0u) {
@@ -441,8 +477,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
-        base.rgb = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
-                                     g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, 0.0f));
+        float program_alpha;
+        base.rgb = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
+                                          g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
+                                          float2(map_per_pixel, 0.0f), program_alpha, over);
+        paint_alpha = program_alpha;
         // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
         // program lays over it whatever shows through (Freezeflame's cyan lake and crystal cages: lerp(K, copy, ras)).
         const uint framed_word = g_items.Load(at_item + 80u);
@@ -458,9 +497,17 @@ void main(uint3 id : SV_DispatchThreadID) {
         // game blends it. Read through the mesh's coordinate the shells traced as dark glass with a grey rim.
         if (second && framed.a == 0.0f && class_ == kClassGlass) {
             const uint shell_block = g_items.Load(at_item + 84u);
+            // Its reflection's map the map its program samples: the item's colour map, or, where its colour reads no map
+            // (the bubbles' FaceMat: a register's white by the reflection's alpha), none, its program's map that alpha's.
+            const bool own_map = shell_block != 0u && (g_items.Load(shell_block) == third.x || third.x == 0xFFFFFFFFu);
             float4 shell_map;
-            if (shell_block != 0u && g_items.Load(shell_block) == third.x &&
-                rt_environment_sample(at_item, normalize(smooth_), 0.0f, shell_map)) {
+            const bool sampled = own_map && rt_environment_sample(at_item, normalize(smooth_), 0.0f, shell_map);
+            // The census of the glass shells (rt_glue.cpp): candidates, with a block, its map the colour map, sampled.
+            rt_count_sum(40u, 1u);
+            rt_count_sum(41u, shell_block != 0u ? 1u : 0u);
+            rt_count_sum(42u, own_map ? 1u : 0u);
+            rt_count_sum(43u, sampled ? 1u : 0u);
+            if (sampled) {
                 float shell_alpha;
                 const float3 shell = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, shell_map,
                                                              vertex, g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
@@ -468,6 +515,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                 framed = float4(saturate(shell), kRtShellLeast + (kRtShellMost - kRtShellLeast) * saturate(shell_alpha));
             }
         }
+    }
+    // A code-drawn sea (its draw a site's own shader: no program) in the colour and at the alpha its shader paints it.
+    if (second && class_ == kClassWater && (g_items.Load(at_item + 92u) & kRtOpticsSea) != 0u && shaded.z < kMeshNone) {
+        const float4 paint = sea_paint(g_items.Load(at_item + 68u), coordinate, map_per_pixel, vertex_colour.a, at_item, normalize(smooth_));
+        base.rgb = paint.rgb;
+        paint_alpha = paint.a;
     }
     // Falling water and foam (WaterFoam) as what they are: water, its streaks clear and glossy (water's Fresnel mirror
     // of the sky and the sun's glint on the ribbons and the lip), its aerated white rough (droplets scatter light every
@@ -511,14 +564,23 @@ void main(uint3 id : SV_DispatchThreadID) {
         // the first: the same).
         const float cover = foam_map == third.x ? base.a
                                                 : fine_sample.a * ((hit_flags & 8u) != 0u && (hit_flags & kHitBaseAlone) == 0u ? vertex_colour.a : 1.0f);
-        const float foam = saturate(kFoamSolid * smoothstep(kFoamClear, kFoamWhite, white) + streak) * saturate(cover);
+        // Where the game's program paints the fall, its density is the alpha that program blends it by (Honeyhive's: the
+        // streaked map's alpha by the vertex's), as the game shows it: by whiteness and streaks the whole column read
+        // foam, a grey slab (e54).
+        const float foam = paint_alpha >= 0.0f ? saturate(paint_alpha)
+                                               : saturate(kFoamSolid * smoothstep(kFoamClear, kFoamWhite, white) + streak) * saturate(cover);
         g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                              float(fourth.x >> 24u)) / 255.0f);
     }
     rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked
-    // a: 1 where the colour is the mesh's own (its maps and vertices read at the pixel), 0 where only the record's is
-    // known (no triangle, or a skinned draw: rt_apply.hlsl).
-    g_base[id.xy] = rt_finite(float4(saturate(base.rgb), shaded.z < kMeshNone ? 1.0f : 0.0f));
+    // a: over 0.5 where the colour is the mesh's own (its maps and vertices read at the pixel; 0.5 + 0.5 / what its
+    // program passes white by, rt_base_alpha), 0 where only the record's is known (no triangle, or a skinned draw:
+    // rt_apply.hlsl).
+    // The clear layer's: kRtLayerOwn, or from kRtLayerPaint by the game's alpha where its colour is the game's own
+    // (rt_common.hlsli; rt_transmit.hlsl lays it over the way through, rt_clear.hlsl a fall's foam and a body of glass).
+    const float layer_alpha = shaded.z >= kMeshNone ? 0.0f : paint_alpha >= 0.0f ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint_alpha)
+                                                                                 : kRtLayerOwn;
+    g_base[id.xy] = rt_finite(float4(saturate(base.rgb), second ? layer_alpha : rt_base_alpha(shaded.z < kMeshNone, over)));
     if (second) {
         g_framed[id.xy] = rt_finite(framed);
     }

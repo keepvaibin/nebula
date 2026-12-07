@@ -52,6 +52,7 @@
 #include <functional>
 #include <iterator>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -250,11 +251,11 @@ inline constexpr RtNode kRtNodes[] = {
      0u, 0u, false, false, false, true},
     {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
      RtGrid::Pixels, 0u, 0u, false, false, false, true},
-    {RtShader::Transmit, "transmit", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::None, RtRes::SunRaw2}, {RtRes::Transmit},
+    {RtShader::Transmit, "transmit", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::None, RtRes::SunRaw2, RtRes::Base2}, {RtRes::Transmit},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
-    {RtShader::TransmitReference, "transmit-paths", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2},
+    {RtShader::TransmitReference, "transmit-paths", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2},
      {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::Framed2,
@@ -437,7 +438,7 @@ static_assert(sizeof(RtPassConstants) == 64u);
 
 // The flags of RtFrameConstants::more.z the walk sets.
 inline constexpr std::uint32_t kRtSunTraced = 1u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u, kRtViewShift = 16u,
-                                 kRtWideScene = 1u << 19u;
+                                 kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
 // indirect, reflect, transmit, volume from the low bits), by its quality (RenderConfig::ray_tracing_quality):
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
@@ -531,6 +532,9 @@ struct RtFrameInput {
     // The scene's target keeps light past white (the wide scene: HDR output): the traced colour goes as it is;
     // else it bends into the display's range by the shoulder that keeps its hue (rt_tone.hlsli rt_tone).
     bool wide = false;
+    // The census of items (--diagnostics rt-items): rt_apply.hlsl counts each item's pixels and their place in the
+    // counters' bins.
+    bool count_items = false;
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
 
@@ -609,9 +613,15 @@ public:
     bool cut_seen = false;
     // The caller's lists of a frame (RtFrameInput::items, instances), kept here so a frame allocates nothing new.
     std::vector<std::uint32_t> frame_items;
+    // The census's names (--diagnostics rt-items): each item's material, by its row, this frame's and those of the
+    // frame each frame slot last ran (whose counts the slot's counters hold).
+    std::vector<std::string> frame_item_names;
+    std::array<std::vector<std::string>, 8u> slot_item_names;
     std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the blocks, before they join the items
     std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the live ones
     std::vector<std::uint32_t> frame_program_maps;  // rt_glue.cpp rt_program_maps: the blocks, after the coordinates
+    std::vector<std::uint32_t> frame_seas;          // rt_glue.cpp rt_sea_block: code-drawn seas' paint, after the maps
+    std::vector<std::uint32_t> frame_sea_items;     // the items whose word 17 names one of them
     std::vector<RtInstanceIn> frame_instances;
     std::vector<RtSkinIn> frame_skins;
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
@@ -620,6 +630,9 @@ public:
     std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its first draw lit by
     std::vector<float> frame_set_fills;            // each light set's fill for the shaders (t2; rt_glue.cpp rt_set_fills)
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
+    // The game's lamp beams of this walk (rt_light_volumes): as lights, and the slots of their volumes' draws, sorted.
+    std::vector<RtLamp> frame_beam_lamps;
+    std::vector<std::uint32_t> frame_hidden_lights;
     // The game's drop shadows this walk: the slots of the volumes' draws the raster leaves out (sorted: the tracer draws
     // those shadows), and the landing cue's line in the world (the feet, the body's radius; the drop's way, its length).
     std::vector<std::uint32_t> frame_hidden_volumes;
@@ -706,7 +719,7 @@ public:
     float frame_own_sun = 0.0f;          // the frame's key share the draws' own light is measured against
     std::uint32_t frame_own_named = 0u;  // draws whose ambient the game names (the list's pair), not their material's
     std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u;
-    std::uint32_t frame_lamps_game = 0u, frame_lamps_glows = 0u, frame_lamps_effects = 0u;
+    std::uint32_t frame_lamps_game = 0u, frame_lamps_glows = 0u, frame_lamps_effects = 0u, frame_lamps_beams = 0u;
     std::uint32_t frame_domes = 0u;  // the sky's dome draws placed for the rays that look for the sky (rt::kMaskSky)
     std::uint32_t frame_looks = 0u;    // items with their material's record (core::RtLook known)
     std::uint32_t frame_painted[3]{};  // items whose record names a painted reflection, whose draw has its map, that have its block

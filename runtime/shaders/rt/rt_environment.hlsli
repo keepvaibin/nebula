@@ -14,7 +14,8 @@
 // roughness. What a traced reflection that meets nothing shows where it is brighter than the sky, and the whole
 // reflection past the preset's roughness: the dome alone mirrored open space's black (Space Junk's chrome, black where
 // the game shows it bright). False where the item names no such block.
-bool environment_seen(int3 here, float3 n, float roughness, out float3 seen) {
+// `art`: the surface's colour in linear light, for a reflection that takes its hue (rt_env_tint_art).
+bool environment_seen(int3 here, float3 n, float roughness, float3 art, out float3 seen) {
     seen = float3(0.0f, 0.0f, 0.0f);
     const uint item = g_item_map.Load(here).x;
     const uint at = item != 0u ? g_at.x + (item - 1u) * kItemBytes : 0u;
@@ -22,7 +23,7 @@ bool environment_seen(int3 here, float3 n, float roughness, out float3 seen) {
     if (item == 0u || !rt_environment_sample(at, n, roughness, sample_)) {
         return false;
     }
-    seen = rt_lin(sample_.rgb) * rt_env_tint(at);
+    seen = rt_lin(sample_.rgb) * rt_env_tint_art(at, art);
     return rt_is_finite(seen);
 }
 

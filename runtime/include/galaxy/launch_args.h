@@ -153,6 +153,9 @@ enum Diagnostic : std::uint64_t {
     // is stopped and started again every kRtToggleFrames rendered frames (RenderCore::rt_follow_setting), as a player
     // turning the setting off and on
     kDiagnoseRtToggle = std::uint64_t{1} << 60u,
+    // rt-items (a developer's census, not a setting): each traced item's pixels on screen, the middle of them and its
+    // material, written with the tracer's summary (rt_glue.cpp rt_print_items): which draw a picture's pixel is
+    kDiagnoseRtItems = std::uint64_t{1} << 61u,
 };
 inline constexpr std::uint64_t kRtToggleFrames = 90u;
 inline constexpr unsigned kDiagnoseRtViewShift = 57u;  // kDiagnoseRtView's lowest bit
@@ -224,6 +227,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"rt-no-history", kDiagnoseRtNoHistory},
     {"rt-paths", kDiagnoseRtPaths},
     {"rt-toggle", kDiagnoseRtToggle},
+    {"rt-items", kDiagnoseRtItems},
     {"rt-view-source", std::uint64_t{1} << kDiagnoseRtViewShift},
     {"rt-view-colour", std::uint64_t{2} << kDiagnoseRtViewShift},
     {"rt-view-light", std::uint64_t{3} << kDiagnoseRtViewShift},

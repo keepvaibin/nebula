@@ -123,7 +123,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 seen;
     float far_ = kReflectReach;
     const bool painted_only = painted && roughness > (high ? kTracedRoughHigh : kTracedRoughMedium);
-    const bool map_alone = painted_only && environment_seen(here, s.smooth_, roughness, seen);
+    const float3 art = mirror_lin(g_base.Load(here).rgb);
+    const bool map_alone = painted_only && environment_seen(here, s.smooth_, roughness, art, seen);
     if (map_alone) {
         seen *= painted_light;
     } else {
@@ -183,9 +184,10 @@ void main(uint3 id : SV_DispatchThreadID) {
             // reflection is its look (painted_look) keeps that floor where the ray meets a thing too, as the clear layer
             // keeps a glass's sheen (rt_clear.hlsl): the traced mirror where it is brighter. Met things only, Bowser's
             // first arena's green walls and yellow and blue tower mirrored each other and the floor dark olive where the game paints
-            // them bright, and Battlerock's saucers mirrored the rock brown.
+            // them bright, and Battlerock's saucers mirrored the rock brown. A metal keeps it too, whatever its share: the
+            // painted reflection is all of its look (painted_light), as a ray's hit takes it (rt_shade.hlsli rt_hit_mirrored).
             float3 painted_seen;
-            if ((!look_.hit || painted) && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, painted_seen)) {
+            if ((!look_.hit || painted || m.metal >= 0.5f) && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
                 end = max(end, painted_seen * painted_light);
             }
             seen_sum += look_.added + look_.tint * end;

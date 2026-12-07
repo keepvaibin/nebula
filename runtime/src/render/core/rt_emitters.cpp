@@ -29,6 +29,20 @@ std::uint32_t emitter_id(std::uint64_t id) noexcept {
     return folded != 0u ? folded : 1u;
 }
 
+// A unit way on the octahedral map, 14 bits a coordinate from bit 4 (rt_common.hlsli emitter_light reads it back).
+std::uint32_t octahedral_way(const float way[3]) noexcept {
+    const float sum = std::fabs(way[0]) + std::fabs(way[1]) + std::fabs(way[2]);
+    float x = sum > 0.0f ? way[0] / sum : 0.0f, y = sum > 0.0f ? way[1] / sum : 0.0f;
+    if (way[2] < 0.0f) {
+        const float fx = (1.0f - std::fabs(y)) * (x >= 0.0f ? 1.0f : -1.0f);
+        const float fy = (1.0f - std::fabs(x)) * (y >= 0.0f ? 1.0f : -1.0f);
+        x = fx;
+        y = fy;
+    }
+    const auto bits = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v * 0.5f + 0.5f, 0.0f, 1.0f) * 16383.0f)); };
+    return bits(x) << 4u | bits(y) << 18u;
+}
+
 }  // namespace
 
 float rt_stage_exposure(float ambient, float key, float low, float high) noexcept {
@@ -123,6 +137,34 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
     if (emitters_.size() >= kRtMostEmitters || !is_light(lamp)) {
         return false;
     }
+    if (lamp.kind == kRtEmitterBeam) {
+        // A beam: its share in the beam, its reach as given, its way in the eye's space.
+        float way[3];
+        for (unsigned r = 0; r < 3u; ++r) {
+            way[r] = eye[r * 4u] * lamp.direction[0] + eye[r * 4u + 1u] * lamp.direction[1] + eye[r * 4u + 2u] * lamp.direction[2];
+        }
+        const float size = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+        if (!(size > 1e-6f) || !(lamp.candela > 0.0f) || !(lamp.reach > 0.0f) || !std::isfinite(size + lamp.direction[0] + lamp.direction[1] + lamp.direction[2])) {
+            return false;
+        }
+        for (float& w : way) {
+            w /= size;
+        }
+        RtEmitter& e = emitters_.emplace_back();
+        float linear[3];
+        linear_colour(lamp.colour, linear);
+        for (unsigned r = 0; r < 3u; ++r) {
+            e.centre[r] = eye[r * 4u] * lamp.position[0] + eye[r * 4u + 1u] * lamp.position[1] + eye[r * 4u + 2u] * lamp.position[2] + eye[r * 4u + 3u];
+            e.colour[r] = linear[r] * lamp.candela;
+        }
+        e.radius = std::clamp(lamp.radius, 5.0f, 2000.0f);
+        e.reach = std::min(lamp.reach, 20000.0f);
+        e.shape = kRtShapeBeam | octahedral_way(way);
+        e.id = emitter_id(lamp.id);
+        e.kind = kRtEmitterBeam;
+        e.slot = lamp.slot;
+        return true;
+    }
     // Its intensity: the caller's, or from the game's own falloff: its light is half at `reach`, and the game means a
     // surface there well lit (a quarter of a bright day's exposure: 37.5 lux at that distance).
     const float half_metres = lamp.reach / kRtUnitsPerMetre;
@@ -148,6 +190,9 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
 void RtEmitterList::finish(float exposure_lux) noexcept {
     const float exposure = std::isfinite(exposure_lux) ? std::max(exposure_lux, 1.0f) : 150.0f;
     for (RtEmitter& e : emitters_) {
+        if (e.kind == kRtEmitterBeam) {
+            continue;  // a share and a reach already
+        }
         const float metres = e.radius / kRtUnitsPerMetre;
         const float candela = std::max({e.colour[0], e.colour[1], e.colour[2], 0.0f});
         // emitter_light adds colour x r^2 / (d^2 + r^2): the colour is what it gives at d = 0, I / r^2 (in metres), over

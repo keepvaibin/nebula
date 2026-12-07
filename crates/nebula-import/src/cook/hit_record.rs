@@ -109,6 +109,9 @@ pub struct Signals {
     pub environment_tint: [f32; 3],
     pub environment_hue: f32,
     pub environment_saturation: f32,
+    /// The painted reflection is multiplied by the vertex colour (environment_by_vertex): its hue is the art's at each
+    /// vertex, not one tint for the whole material.
+    pub environment_by_vertex: bool,
 }
 
 /// The class, its numbers and the rules that chose it.
@@ -807,6 +810,33 @@ fn ramp_maps(m: &MaterialIr) -> bool {
 /// Colour channel `code` as the rasteriser hands it over, with `light` of the lights' sum (0 none, 1 full): the
 /// material colour (the register, or mid grey where it is the vertex's) times ambient plus light, clamped.
 fn raster_colour(m: &MaterialIr, code: u8, light: f32) -> [f32; 4] {
+    raster_colour_with(m, code, light, 0.5)
+}
+
+/// The most times a material's program shows its vertex colour (the light a vertex colour holds as the game draws
+/// it), at least 1: what its stages multiply the vertex colour by, as its output's slope between a vertex colour of
+/// 1/32 and 1/16 grey under full light with every map white (a constant added to it moves no slope; a stage that
+/// clamps there only lowers it). A program that doubles its vertex colour twice shows it four times over, Dark
+/// Room's stone 2.5 times (twice a register's 0.64 by the vertex colour, then twice again), the common map by vertex
+/// colour by two twice. At most VERTEX_SHOWN_MOST; 1 where no stage reads a vertex colour.
+pub fn vertex_shown(m: &MaterialIr) -> f32 {
+    let count = (m.pixel_stage_count as usize).min(m.stages.len());
+    if !m.stages[..count].iter().any(|s| s.color_in.iter().any(|&i| i == RASTER_COLOUR)) {
+        return 1.0;
+    }
+    let white = |_: u8| [1.0f32; 4];
+    let at = |vertex: f32| {
+        let out = evaluate(m, &white, &|code| raster_colour_with(m, code, 1.0, vertex));
+        (out[0] + out[1] + out[2]) / 3.0
+    };
+    let slope = (at(1.0 / 16.0) - at(1.0 / 32.0)) * 32.0;
+    if slope.is_finite() { slope.clamp(1.0, VERTEX_SHOWN_MOST) } else { 1.0 }
+}
+/// The most vertex_shown gives (debake.rs GAIN_CAP's octaves).
+pub const VERTEX_SHOWN_MOST: f32 = 4.0;
+
+/// raster_colour with the vertex colour at `vertex` (grey, 0 to 1) where a channel reads it.
+fn raster_colour_with(m: &MaterialIr, code: u8, light: f32, vertex: f32) -> [f32; 4] {
     let channels = 2 * (m.channel_count as usize).min(2);
     let n = match code {
         0 | 4 => 0usize,
@@ -818,7 +848,7 @@ fn raster_colour(m: &MaterialIr, code: u8, light: f32) -> [f32; 4] {
     }
     let colour = &m.channels[n * 2];
     let base = if colour.material_source != 0 {
-        [0.5f32, 0.5, 0.5, 1.0]
+        [vertex, vertex, vertex, 1.0]
     } else {
         let c = m.material_color[n & 1];
         [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, f32::from(c[3]) / 255.0]
@@ -833,6 +863,30 @@ fn raster_colour(m: &MaterialIr, code: u8, light: f32) -> [f32; 4] {
         }
     }
     out
+}
+
+/// The dark-base rules' reading where its own maps show the art bright. The rules judge the base with every map at mid
+/// grey; with its maps at their own means and the painted reflection away (`shown`), a lit art bright enough (the
+/// rules' own 0.2) is the colour and the reflection a sheen on it: a strong gloss over that art (the base as the class
+/// reads it, maps mid grey, x 2). As a mirror metal (no diffuse) such a surface traced what it faced: TearDrop's Koopa
+/// shell a grey rock, Lubba's body, the Bomb planets' ground, the review's floors and stones; 147 materials took
+/// the rule, the art bright under many. One whose art stays dark under its own maps (chrome, a dark body) keeps it, as
+/// does one with no map but its reflection (Bowser's gold plates). The review's rows come after (finish_with).
+pub fn art_over_dark_rule(m: &MaterialIr, r: &mut Reading) {
+    const METAL: &str = "the painted reflection carries half the look or more over a dark base";
+    const TINT: &str = "a painted reflection carries half the look or more over a dark base, not a metal's hue: its tint is the colour";
+    if r.rule != METAL && r.rule != TINT {
+        return;
+    }
+    let Some(art) = r.shown else { return };
+    if luminance(art) < 0.2 {
+        return;
+    }
+    let Some(full) = shown_with_maps(m, &|_| Some([0.5, 0.5, 0.5, 1.0])) else { return };
+    r.class = Class::Gloss;
+    r.metal = 0.0;
+    r.base = full.map(|v| (v * 2.0).clamp(0.0, 1.0));
+    r.rule = "a strong painted reflection over its art, which its own maps show bright (the dark base was its maps at mid grey)";
 }
 
 /// What the material shows under full light with map n at `mean(n)` (RGBA 0-1; None: mid grey), its environment
@@ -853,6 +907,46 @@ pub fn shown_with_maps(m: &MaterialIr, mean: &dyn Fn(u8) -> Option<[f32; 4]>) ->
     let out = evaluate(m, &map, &|code| raster_colour(m, code, 1.0));
     Some([out[0], out[1], out[2]].map(|v| v.clamp(0.0, 1.0)))
 }
+
+/// The rule of an unlit tone (unlit_tone_rule).
+pub const UNLIT_TONE: &str =
+    "an unlit tone: its vertex colour added as an offset (a stylised metal or glow, not painted light), shown as the game draws it";
+
+/// An unlit tone: a draw whose colour channel takes no light and whose program adds its vertex colour as an offset (a
+/// stage's added input the raster colour, less a half) is a stylised tone the game shows the same on every side, not
+/// a colour lit by painted light: Bowser's Star Reactor's arena (the vertex colour, a teal by its glow map, the
+/// reflection by the vertex colour, less a half each) and Space Junk's rolling cylinder. Read as a lit gloss (its
+/// reflection half its look) the tracer lit it: in space its faces turned from the sun went black (the cylinder a black
+/// pillar where the game shows it teal, the arena's green walls 0.15 of the game's), and de-baked as painted light it
+/// was lit as well. Painted, not de-baked (rt_measure.rs flags2): it shows its colour as the game draws it. After the
+/// review: its rows named it a gloss by its look, not by its program. A class that shows itself or is clear keeps its.
+pub fn unlit_tone_rule(m: &MaterialIr, r: &mut Reading) {
+    let channels = 2 * (m.channel_count as usize).min(2);
+    if channels == 0 || m.channels[0].enable != 0 || m.channels[0].material_source == 0 {
+        return;
+    }
+    // An unlit draw is shown as the game draws it already, its painted reflection over it (a coin's gold): only a lit
+    // one would have its offset relit.
+    if !matches!(r.class, Class::Dielectric | Class::Gloss | Class::Metal) || r.signals.blend != 0 || !r.signals.lit {
+        return;
+    }
+    // The raster colour added (a stage's d) and a half taken off there or at a later stage: Bowser's Star Reactor's
+    // walls add it at their glow stage and take the half off with their environment stage.
+    let count = (m.pixel_stage_count as usize).min(m.stages.len());
+    let added = m.stages[..count].iter().position(|s| s.color_in[3] == RASTER_COLOUR);
+    let offset = added.is_some_and(|first| m.stages[first..count].iter().any(|s| s.color_bias == BIAS_LESS_HALF));
+    if !offset {
+        return;
+    }
+    r.class = Class::Painted;
+    r.metal = 0.0;
+    r.roughness = 0.9;
+    r.rule = UNLIT_TONE;
+}
+
+/// A stage's colour input that is the raster colour, and the bias that takes a half away (GX TEV).
+const RASTER_COLOUR: u8 = 10;
+const BIAS_LESS_HALF: u8 = 2;
 
 /// Colour channel n as the rasteriser hands it over (raster_colour) with its alpha channel lit too: the alpha's own
 /// material and ambient alpha, the light added where its channel sums lights.
@@ -920,6 +1014,18 @@ pub fn signals(m: &MaterialIr) -> Signals {
     let share = luminance(tint) / luminance([mirrored[0], mirrored[1], mirrored[2]].map(|v| v.clamp(0.0, 1.0))).max(1e-3);
     let (hue, saturation) = hue_saturation(tint);
     let count = (m.pixel_stage_count as usize).min(m.stages.len());
+    // The reflection a darker vertex colour leaves: one the program multiplies by the vertex colour (Bowser's Star
+    // Reactor's arena: vertex colour + its glow + the map x the vertex colour - a half) takes the art's hue at each
+    // vertex, its green walls and yellow and blue tower, where one tint for the material (grey under the vertex grey
+    // the rules judge by) drew them all a grey teal over a dim base.
+    let vertex_colour = channels != 0 && m.channels[0].material_source != 0;
+    let by_vertex = vertex_colour && !environment.is_empty() && luminance(tint) > 0.02 && {
+        let dim = |code: u8| -> [f32; 4] { raster_colour_with(m, code, 1.0, 0.25) };
+        let full_dim = evaluate(m, &map(0.0), &dim);
+        let mirrored_dim = evaluate(m, &map(1.0), &dim);
+        let tint_dim = [mirrored_dim[0] - full_dim[0], mirrored_dim[1] - full_dim[1], mirrored_dim[2] - full_dim[2]].map(|v| v.max(0.0));
+        luminance(tint_dim) <= VERTEX_FOLLOW * luminance(tint)
+    };
     Signals {
         lit,
         specular: (0..channels).any(|k| lit_channel(k) && m.channels[k].attenuation == 0),
@@ -946,8 +1052,13 @@ pub fn signals(m: &MaterialIr) -> Signals {
         environment_tint: tint.map(|v| v.clamp(0.0, 1.0)),
         environment_hue: hue,
         environment_saturation: saturation,
+        environment_by_vertex: by_vertex,
     }
 }
+
+/// A reflection that falls to this share of itself or less when the vertex colour halves follows the vertex colour
+/// (a product halves it; a sum leaves it whole).
+const VERTEX_FOLLOW: f32 = 0.75;
 
 /// Whether the alpha test passes whatever the alpha (nebula_model.h `nebula_alpha_test_always`).
 fn alpha_test_always(m: &MaterialIr) -> bool {
@@ -1518,12 +1629,10 @@ fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str
         if roughness.is_none() && ior < 1.7 {
             r.thickness = 0.0;
         }
-        // A pale crystal (the Pull Star Path pillars, base 0.81 1 1) has no hue of its own: its
-        // base and its reflection's tint white. A crystal coloured on purpose (saturation 0.5 and over) keeps its colour.
-        if ior >= 1.7 && hue_saturation(r.base).1 < 0.5 {
-            r.base = [1.0, 1.0, 1.0];
-            r.env_tint = [1.0, 1.0, 1.0];
-        }
+        // A crystal keeps the colour its program gives: the Pull Star Path pillars read pale (0.81 1 1, the vertex
+        // colour mid grey) are the game's teal-green over their vertex colours (a constant 0 1 0.52 plus a lerp of a
+        // register and the highlight map by the vertex colour). Made white as a crystal with no hue, the base was no
+        // longer the program's and the program went with it (rt_measure.rs): Space Junk's ring a white glass (e53).
     }
     r.through = foliage_through(&stem, &name.to_ascii_lowercase(), r);
     // An eye read as metal (an environment map's) is a small gloss, never a mirror ball; a lit opaque eye a wet
@@ -2008,6 +2117,116 @@ mod tests {
         m.swaps = [[0, 1, 2, 3]; 4];
         m.material_color = [[255; 4]; 2];
         m
+    }
+
+    #[test]
+    fn a_reflection_times_the_vertex_colour_follows_it_and_an_added_one_does_not() {
+        // Bowser's Star Reactor's arena: the vertex colour, then that colour times the reflection map added to it (a
+        // zero, b the raster colour, c the map, d the previous). An unlit vertex-coloured channel.
+        let arena = |second: [u8; 4]| {
+            let mut m = painted();
+            m.channels[0].material_source = 1;
+            m.coords.push(super::super::model_ir::CoordIr { kind: 1, source: 1, matrix: NONE });
+            let mut s = stage(second, [7, 7, 7, 0]);
+            s.channel = 0;
+            s.coord = 0;
+            s.map = 0;
+            m.stages.push(s);
+            m.pixel_stage_count = 2;
+            m
+        };
+        let product = signals(&arena([15, 10, 8, 0]));
+        assert!(product.environment && product.environment_by_vertex, "the map times the vertex colour takes its hue");
+        // The map added on its own (a the map, b and c zero, d the previous): one tint for the material.
+        let added = signals(&arena([8, 15, 15, 0]));
+        assert!(added.environment && !added.environment_by_vertex, "an added map keeps the material's tint");
+        // A material colour (no vertex colour) never follows one.
+        let mut fixed = arena([15, 10, 8, 0]);
+        fixed.channels[0].material_source = 0;
+        assert!(!signals(&fixed).environment_by_vertex);
+    }
+
+    #[test]
+    fn a_program_shows_its_vertex_colour_by_what_its_stages_multiply_it_by() {
+        // The vertex colour passed as it is: shown once. By the map, doubled: twice. Doubled again at a second stage
+        // (Dark Room's stone): four times. A constant added to it moves no slope; none past VERTEX_SHOWN_MOST; a program
+        // that reads no vertex colour 1.
+        let vertex = || {
+            let mut m = painted();
+            m.channels[0].material_source = 1;
+            m
+        };
+        assert_eq!(vertex_shown(&vertex()), 1.0, "passed as it is");
+        let mut doubled = vertex();
+        doubled.stages[0] = stage([15, 8, 10, 15], [7, 7, 7, 5]);
+        doubled.stages[0].channel = 0;
+        doubled.stages[0].map = 0;
+        doubled.stages[0].color_scale = 1;
+        assert!((vertex_shown(&doubled) - 2.0).abs() < 1e-4, "{}", vertex_shown(&doubled));
+        let mut twice = doubled.clone();
+        twice.stages.push(stage([15, 15, 15, 0], [7, 7, 7, 0]));
+        twice.stages[1].color_scale = 1;
+        twice.pixel_stage_count = 2;
+        assert!((vertex_shown(&twice) - 4.0).abs() < 1e-4, "{}", vertex_shown(&twice));
+        let mut offset = doubled.clone();
+        offset.stages[0].color_in[3] = 2;
+        offset.registers[0] = [32, 32, 32, 255];
+        assert!((vertex_shown(&offset) - 2.0).abs() < 1e-4, "an added constant: {}", vertex_shown(&offset));
+        let mut eight = twice.clone();
+        eight.stages[1].color_scale = 2;
+        assert_eq!(vertex_shown(&eight), VERTEX_SHOWN_MOST, "eight times held at the most");
+        let mut none = doubled.clone();
+        none.stages[0].color_in = [15, 15, 15, 8];
+        assert_eq!(vertex_shown(&none), 1.0, "no vertex colour read");
+    }
+
+    #[test]
+    fn a_vertex_colour_added_as_an_offset_is_an_unlit_tone() {
+        // Bowser's Star Reactor's arena and Space Junk's cylinder: the vertex colour plus a lerp of two registers by the
+        // glow map, less a half (a c0, b c1, c the map, d the raster colour, bias a half less), on an unlit
+        // vertex-coloured channel, its alpha channel lit. Read as a gloss (its reflection's rules or a review row).
+        let tone = |d: u8, bias: u8| {
+            let mut m = painted();
+            m.channels[0].material_source = 1;
+            m.channels[1].enable = 1;
+            m.channels[1].light_mask = 1;
+            m.stages[0] = stage([2, 4, 8, d], [7, 7, 7, 5]);
+            m.stages[0].channel = 0;
+            m.stages[0].map = 0;
+            m.stages[0].color_bias = bias;
+            m
+        };
+        let as_gloss = |m: &MaterialIr| {
+            let mut r = read(m);
+            r.class = Class::Gloss;
+            unlit_tone_rule(m, &mut r);
+            r
+        };
+        let arena = as_gloss(&tone(10, 2));
+        assert_eq!((arena.class, arena.rule), (Class::Painted, UNLIT_TONE), "the offset tone shows as the game draws it");
+        assert_eq!(as_gloss(&tone(10, 0)).class, Class::Gloss, "the vertex colour added whole is a colour, not an offset");
+        assert_eq!(as_gloss(&tone(0, 2)).class, Class::Gloss, "no raster colour added");
+        // Added whole at one stage, the half taken off at the next (the walls' environment stage).
+        let mut walls = tone(10, 0);
+        walls.stages.push(stage([15, 10, 8, 0], [7, 7, 7, 5]));
+        walls.stages[1].color_bias = 2;
+        walls.pixel_stage_count = 2;
+        assert_eq!(as_gloss(&walls).class, Class::Painted, "the half taken off at a later stage");
+        let mut before = walls.clone();
+        before.stages.swap(0, 1);
+        before.stages[0].color_in = [15, 15, 15, 0];
+        assert_eq!(as_gloss(&before).class, Class::Gloss, "a half taken off before the colour is added is no offset of it");
+        let mut lit = tone(10, 2);
+        lit.channels[0].enable = 1;
+        lit.channels[0].light_mask = 1;
+        assert_eq!(as_gloss(&lit).class, Class::Gloss, "a lit colour channel is lit");
+        let mut coin = tone(10, 2);
+        coin.channels[1].enable = 0;
+        assert_eq!(as_gloss(&coin).class, Class::Gloss, "an unlit draw (a coin) is shown as drawn already, its mirror kept");
+        let mut glass = read(&tone(10, 2));
+        glass.class = Class::Glass;
+        unlit_tone_rule(&tone(10, 2), &mut glass);
+        assert_eq!(glass.class, Class::Glass, "a clear class keeps its");
     }
 
     #[test]

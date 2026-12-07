@@ -414,6 +414,51 @@ bool the_light_grid_lists_each_emitter_where_it_reaches() {
     return ok;
 }
 
+// A lamp's beam (rt_emitters.h kRtEmitterBeam, the game's light volumes): one emitter whose way turns with the eye
+// and comes back from its octahedral bits as the shader reads them, whose colour stays the share the game's alpha
+// gives (finish leaves it, as its reach) and which is no light without a way or a share.
+bool a_beam_keeps_its_way_share_and_reach() {
+    bool ok = true;
+    const float eye[12] = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, -500};  // the world's z is the eye's -y: a turn about x
+    RtEmitterList list;
+    list.begin();
+    RtLamp beam;
+    beam.id = 0xBEA;
+    beam.kind = kRtEmitterBeam;
+    beam.position[1] = 300.0f;
+    beam.direction[2] = 1.0f;  // along the world's z: the eye's -y
+    beam.radius = 150.0f;
+    beam.reach = 1600.0f;
+    beam.candela = 1.2f;
+    beam.colour[0] = beam.colour[1] = beam.colour[2] = 1.0f;
+    ok &= expect(list.add_lamp(beam, eye), "a beam with a way, a share and a reach is a light");
+    RtLamp wayless = beam;
+    wayless.direction[2] = 0.0f;
+    ok &= expect(!list.add_lamp(wayless, eye), "a beam with no way is none");
+    RtLamp dark = beam;
+    dark.candela = 0.0f;
+    ok &= expect(!list.add_lamp(dark, eye), "a beam with no share is none");
+    ok &= expect(list.emitters().size() == 1u, "one emitter");
+    const float shared_before = list.emitters()[0].colour[2];
+    list.finish(rt_stage_exposure(0.2f, 0.5f));
+    const RtEmitter& e = list.emitters()[0];
+    ok &= expect(e.kind == kRtEmitterBeam && (e.shape & 7u) == kRtShapeBeam, "its kind and shape");
+    ok &= expect(e.reach == 1600.0f && e.radius == 150.0f, "finish keeps its reach and radius");
+    ok &= expect(e.colour[2] == shared_before && std::fabs(e.colour[2] - 1.2f) < 1e-4f, "finish keeps its share (white at 1.2)");
+    ok &= expect(e.centre[1] == 0.0f && e.centre[2] == -200.0f, "its disc in the eye's space");
+    // The shader's decoding (rt_common.hlsli emitter_light).
+    float n[3] = {static_cast<float>(e.shape >> 4u & 0x3FFFu) * (2.0f / 16383.0f) - 1.0f,
+                  static_cast<float>(e.shape >> 18u) * (2.0f / 16383.0f) - 1.0f, 0.0f};
+    n[2] = 1.0f - std::fabs(n[0]) - std::fabs(n[1]);
+    const float fold = std::clamp(-n[2], 0.0f, 1.0f);
+    n[0] += n[0] >= 0.0f ? -fold : fold;
+    n[1] += n[1] >= 0.0f ? -fold : fold;
+    const float size = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    ok &= expect(std::fabs(n[0] / size) < 1e-3f && std::fabs(n[1] / size + 1.0f) < 1e-3f && std::fabs(n[2] / size) < 1e-3f,
+                 "its way comes back as the eye's -y");
+    return ok;
+}
+
 // The emitter list (rt_emitters.h): a game lamp becomes one emitter in the eye's space, its colour the share of a
 // surface's colour it adds at its radius at the stage's exposure, its reach where that falls under a fiftieth; the tiles
 // list it where it reaches; the frame before's are linked by what they are.
@@ -1296,6 +1341,7 @@ int main() {
     ok &= the_air_plans_its_passes();
     ok &= the_light_grid_lists_each_emitter_where_it_reaches();
     ok &= the_emitters_are_finished_binned_and_linked();
+    ok &= a_beam_keeps_its_way_share_and_reach();
     ok &= the_stage_rows_are_read();
     ok &= the_effect_rows_are_read();
     if (!ok) {
