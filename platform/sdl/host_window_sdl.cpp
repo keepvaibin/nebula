@@ -67,6 +67,7 @@ namespace galaxy::render::vk {
 #include <SDL3/SDL_metal.h>
 #if defined(__APPLE__) && TARGET_OS_IPHONE
 #include "galaxy/render/mtl/mtl_context.h"
+#include "ios_host.h"
 #endif
 #else
 #include <SDL3/SDL_vulkan.h>
@@ -1522,6 +1523,10 @@ bool start() noexcept {
 #endif
     // Landscape either way up: the game lays out for shapes from 4:3 wide; taller ones come with Vert+ framing.
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+    // iPhone and iPad: the window follows the device in every orientation it can take, and the game fills its shape.
+    galaxy::ios::set_orientations();
+#endif
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     // The host stops the game's clocks itself while the app is out of sight (in_background, from the activity);
     // SDL's thread keeps pumping events instead of blocking in them.
@@ -2436,7 +2441,9 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
 #else
     SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    // The whole screen, with no status bar (SDL's view controller hides it for a full screen window). On an iPad the
+    // window is still the scene's: Split View and Stage Manager resize it, and the game follows (update_window_size).
     flags |= SDL_WINDOW_FULLSCREEN;
 #endif
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
@@ -2464,6 +2471,9 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
         std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
         galaxy::sdl::g_window = window;
     }
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+    galaxy::ios::window_made(window);
+#endif
 #if defined(NEBULA_SDL_DESKTOP)
     if (placement) {
         galaxy::sdl::place_on_display(*placement, displays);
@@ -2961,7 +2971,16 @@ void* metal_layer(NativeWindow window) {
     return view != nullptr ? SDL_Metal_GetLayer(view) : nullptr;
 }
 void metal_link_layer(void* layer) noexcept {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // Not on an iPhone or iPad yet: the renderer sets the layer's drawable count again at each new window size
+    // (renderer_mtl.mm configure_layer), and a layer the Metal display link holds raises an exception for that
+    // ("-setMaximumDrawableCount should not be called when using CAMetalDisplayLink"). On iOS the window's size changes
+    // as the device turns, so the first turn ended the game. The layer's own drawables, timed by the older display
+    // link, until the renderer leaves a linked layer's count alone.
+    (void)layer;
+#else
     galaxy::sdl::metal_link_layer(layer);
+#endif
 }
 bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns) noexcept {
     return galaxy::sdl::metal_link_drawable(drawable, shown_at, wait_ns);

@@ -141,6 +141,12 @@ else()
     # The iPhone and iPad app (platform/ios/build_ios.sh): SDL's UIKit window and lifecycle. The game module is in the
     # app's Frameworks folder, the program at the bundle's top.
     target_link_libraries(nebula_metal PRIVATE "-framework UIKit")
+    # The iOS host's own pieces beside SDL's (platform/ios/ios_host.mm).
+    set(nebula_ios_host_sources "${nebula_root}/platform/ios/ios_host.mm" "${nebula_root}/platform/ios/ios_setup.mm")
+    target_sources(nebula_metal PRIVATE ${nebula_ios_host_sources})
+    set_source_files_properties(${nebula_ios_host_sources} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_include_directories(nebula_metal PRIVATE "${nebula_root}/platform/ios")
+    target_link_libraries(nebula_metal PRIVATE "-framework UniformTypeIdentifiers")
     # The program alone (CMake makes an iOS program an app bundle of its own by default): build_ios.sh packs the app.
     set_target_properties(nebula_metal PROPERTIES MACOSX_BUNDLE OFF
         BUILD_RPATH "@executable_path;@executable_path/Frameworks")

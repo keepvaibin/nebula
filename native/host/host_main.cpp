@@ -179,6 +179,10 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #endif
 #if defined(NEBULA_HOST_APPLE)
 #include "apple_host.h"
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include "ios_host.h"
+#endif
 #endif
 
 #include <algorithm>
@@ -6658,6 +6662,12 @@ int main(int argc, char** argv) {
 #if defined(NEBULA_HOST_NATIVE_APPLE)
     // The first start: the player's disc image becomes the game's data, or the player leaves.
     if (!galaxy::apple::ensure_game_data(argc, argv)) {
+        return 0;
+    }
+#elif defined(NEBULA_HOST_APPLE) && TARGET_OS_IPHONE
+    // An iPhone's or iPad's first start (platform/ios/ios_setup.mm): the game's data from Nebula's folder in the Files
+    // app, or from the disc image the player chooses. The screen stays until it is done.
+    if (!galaxy::ios::ensure_game_data(argc, argv)) {
         return 0;
     }
 #endif

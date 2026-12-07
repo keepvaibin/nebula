@@ -66,20 +66,24 @@
          (host_window_sdl.cpp kShownWithFirstPicture). -->
     <key>UILaunchScreen</key>
     <dict/>
-    <!-- The game is played in landscape, on the whole screen: iPad's Split View and Slide Over are not offered. -->
-    <key>UIRequiresFullScreen</key>
-    <true/>
+    <!-- The window follows the device in every orientation, and the game fills its shape (Hor+ wider than 16:9, Vert+
+         narrower than 4:3: display_aspect.h). An iPad's window may also be any size Split View and Stage Manager give it
+         (no UIRequiresFullScreen); a phone leaves out upside down, for answering calls. The status bar is hidden by
+         the game's full screen window (ios_host.mm). -->
     <key>UIStatusBarHidden</key>
     <true/>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
+        <string>UIInterfaceOrientationPortrait</string>
     </array>
     <key>UISupportedInterfaceOrientations~ipad</key>
     <array>
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
     </array>
     <!-- The app's Documents folder in the Files app and in the Finder's device page: where the player puts a disc image
          to set the game up, and takes saves and logs from. -->
