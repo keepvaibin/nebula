@@ -186,6 +186,7 @@ CHECK_WORDS = (
     ("replays/rates", re.compile(r"time rate", re.I)),
     ("speed/anchor", re.compile(r"`speed/anchor`", re.I)),   # the package's last step asks for it by rule (plan_names_test), not by a phrase
     ("pace/tablet", re.compile(r"`pace/tablet`", re.I)),
+    ("fuzz", re.compile(r"`fuzz`", re.I)),  # the fuzz targets (gate.py fuzz_part, N-2046), asked by name only
 )
 
 

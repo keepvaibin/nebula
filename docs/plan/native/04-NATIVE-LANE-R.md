@@ -1158,7 +1158,7 @@ Today the game draws the frame in the console's order and each renderer decides 
 - **Proof.**
   1. The gate's pictures of both paths are equal on every stop and renderer.
   2. For P-026: the gate's pictures the same on Direct3D 12 and a CPU timing of `present()` and `game_bloom()` before and after (timeline or PIX, idle PC); the row notes these two as still owed.
-  3. `post_process_tests` `view_cache_on_warp` still passes (made once, a new format is a new view, null and UAV views, the reference held, the drop, growth).
+  3. `post_process_tests` `write_view_on_warp` still passes (views of every kind written in their slots over 80 frames, none holding its resource, the device alive; it took the place of `view_cache_on_warp` when P-026 removed the view cache, 12-05).
   4. The game step's and the walk's time on the PC and the tablet before and after.
 - **For a player.** Nothing visible: it is how the code is built (less processor time per frame on Direct3D 12).
 - **Read first.** The sources do not say how the planner's attachments hold their views beyond the row's design (a staging view made when the target is made; the ring copies it). Read the row and `write_view` first.
