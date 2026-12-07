@@ -460,6 +460,43 @@ void test_grid_that_comes_and_goes() {
     check(steps_with_flickering_grid(1, 1, false) > 610, "the old loop ran steps again where the grid came back (the test sees it)");
 }
 
+// Stamps that follow the presents and not the refreshes (Intel's present wait under X11: anywhere in a 240 Hz refresh)
+// give no grid; stamps on refreshes keep it, a late wake now and then among them too (P-363).
+void test_stamps_off_refreshes() {
+    constexpr std::int64_t period = 4166667;  // 240 Hz
+    std::mt19937 random(20261207u);
+    std::uniform_int_distribution<std::int64_t> anywhere(0, period - 1);
+    std::uniform_int_distribution<std::int64_t> wake(0, 250000);
+    // On refreshes: one present in four refreshes, a wake of up to 0.25 ms, every tenth a third of a period late.
+    galaxy::PresentStampFit on;
+    on.mode(period);
+    bool kept = true;
+    for (int i = 1; i <= 2000; ++i) {
+        (void)on.note(1000000000 + 4 * i * period + wake(random) + (i % 10 == 3 ? period / 3 : 0), false);
+        kept = kept && on.on_refreshes();
+    }
+    check(kept, "stamps on refreshes with late wakes among them: always on refreshes");
+    // Anywhere in the refresh: one present in four refreshes, each stamp at a random point of its refresh.
+    galaxy::PresentStampFit spread;
+    spread.mode(period);
+    int first_off = -1;
+    int on_count = 0;
+    for (int i = 1; i <= 2000; ++i) {
+        (void)spread.note(1000000000 + 4 * i * period + anywhere(random), false);
+        if (!spread.on_refreshes() && first_off < 0) first_off = i;
+        on_count += spread.on_refreshes() ? 1 : 0;
+    }
+    check(first_off > 0 && first_off <= 64, "stamps anywhere in their refresh: off the refreshes within 64 stamps");
+    check(on_count < 100, "and held off: no grid from them");
+    // The stamps on refreshes again: the grid back after a full judgement.
+    int back = -1;
+    for (int i = 2001; i <= 2200; ++i) {
+        (void)spread.note(1000000000 + 4 * i * period + wake(random), false);
+        if (spread.on_refreshes() && back < 0) back = i - 2000;
+    }
+    check(back >= 1 && back <= 70, "stamps on refreshes again: on refreshes within 70 stamps");
+}
+
 // While the presents' proof holds presents at its probe rate, the steps leave the grid for the host's clock (P-363).
 void test_steps_off_grid_while_probing() {
     using galaxy::VsyncGrid;
@@ -489,6 +526,7 @@ int main() {
     test_android_any_rate();
     test_grid_that_comes_and_goes();
     test_steps_off_grid_while_probing();
+    test_stamps_off_refreshes();
     if (failures == 0) {
         std::printf("vsync grid tests: all pass\n");
     }
