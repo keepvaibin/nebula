@@ -56,142 +56,146 @@ void RendererMtl::lose_device() {
 }
 
 bool RendererMtl::initialize(int window_width, int window_height, const FrameMap& frame) {
-    *live_map_ = frame;
-    *live_extent_ = scene_extent_ = scene_rectangle_ = frame;
-    frame_slot_ = 0;
-    frame_index_ = 0;
-    if (const char* const delay = std::getenv("NEBULA_TEST_RENDER_DELAY_MS"); delay != nullptr) {
-        test_delay_ms_ = static_cast<unsigned>(std::strtoul(delay, nullptr, 10));
-        std::fprintf(stderr, "[metal] test: the render thread sleeps %u ms before every 30th drawable\n", test_delay_ms_);
-    }
-    if (window_ != nullptr) {
-        window_shown_ = true;
-    } else {
-        const host_window::OpenedWindow opened = host_window::open_game_window(*window_owner_, window_width, window_height);
-        if (opened.window == nullptr) {
-            return false;
+    // The start runs on the thread that called it, which has no pool around this: what the window, the device and the
+    // layer autorelease goes with the start.
+    @autoreleasepool {
+        *live_map_ = frame;
+        *live_extent_ = scene_extent_ = scene_rectangle_ = frame;
+        frame_slot_ = 0;
+        frame_index_ = 0;
+        if (const char* const delay = std::getenv("NEBULA_TEST_RENDER_DELAY_MS"); delay != nullptr) {
+            test_delay_ms_ = static_cast<unsigned>(std::strtoul(delay, nullptr, 10));
+            std::fprintf(stderr, "[metal] test: the render thread sleeps %u ms before every 30th drawable\n", test_delay_ms_);
         }
-        window_ = opened.window;
-        window_shown_ = opened.shown;
-    }
-    try {
-        if (!create_device() || !create_layouts() || !configure_layer()) {
-            shutdown();
-            return false;
-        }
-        report_adapter();
-        choose_first_start_scale();
-        if (!create_scene_targets(*live_map_, wanted_msaa_samples())) {
-            shutdown();
-            return false;
-        }
-        // The cooked refined meshes, drawn by the shared walker (curved_surfaces).
-        set_curved_surfaces_offered(true);
-        // The scene in a part of its targets, every pass reading that part (dynamic_resolution.h).
-        set_dynamic_resolution_offered(true);
-        // The scene's depth as a picture (publish_scene_depth_copy): R32 float where the device filters it.
-        depth_copy_format_ = mtl::Format::R16f;
-        if (@available(macOS 11.0, iOS 14.0, *)) {
-            if ([(__bridge id<MTLDevice>)mtl::Context::get().device() supports32BitFloatFiltering]) {
-                depth_copy_format_ = mtl::Format::R32f;
+        if (window_ != nullptr) {
+            window_shown_ = true;
+        } else {
+            const host_window::OpenedWindow opened = host_window::open_game_window(*window_owner_, window_width, window_height);
+            if (opened.window == nullptr) {
+                return false;
             }
+            window_ = opened.window;
+            window_shown_ = opened.shown;
         }
-        for (Frame& made : frames_) {
-            made.gpu_time = std::make_shared<std::array<std::atomic<double>, 2>>();
-            made.pass_time = std::make_shared<std::array<std::atomic<double>, kGpuPassCount>>();
-        }
-        // The rings are Metal buffers with addresses in the renderer's own space; their sizes follow the other
-        // renderers'. The vertex and row rings keep the last frame readable for motion.
-        gpu::Device* const device = this->device();
-        const auto ring = [&](UploadRing& target, const char* name, unsigned segments, bool chunks) {
-            return target.initialize(device, name, UploadRing::budget(kFirstRingBytes, segments), segments, kFirstRingBytes, chunks);
-        };
-        vertex_ring_.set_place(gpu::UploadPlace::GpuLocal);
-        constant_ring_.set_place(gpu::UploadPlace::GpuLocal);
-        if (!ring(vertex_ring_, "vertex", kRingSegments, true) || !ring(index_ring_, "index", kFramesInFlight, true) ||
-            !ring(constant_ring_, "constant", kFramesInFlight, true) || !ring(matrix_ring_, "matrix", kRingSegments, false)) {
-            std::cerr << "[Renderer] upload rings unavailable\n";
-            shutdown();
-            return false;
-        }
-        if (!compose_.initialize() || !matrix_ring_.writable()) {
-            std::cerr << "[Renderer] the compose pass cannot run on this device: it makes every model's matrices\n";
-            shutdown();
-            return false;
-        }
-        gpu::Encoder::Layout encoding{};
-        encoding.texture_arrays = bindless_;
-        encoder_.configure(encoding);
-        encoding_layout_ = encoding;
-        reset_sampler_frame();
-        // The renderer's own passes, made here at the start (P-065; P-052 makes Direct3D 12's and Vulkan's so): every
-        // function taken from utility.metallib and the renderer's own pipelines on one worker, the bloom's passes on a
-        // second, the post-process's on a third, while ambient occlusion's and the scene camera's are made on this
-        // thread. The scene passes' pipelines are made for each pass the renderer can open (8-bit and wide colour at each
-        // sample count, and the texture targets' pass). All are joined before the first frame (a future of std::async
-        // waits in its destructor too, so an exception here leaves none running); then the post-process's self-test
-        // waits for the GPU here, outside any frame.
-        {
-            const std::vector<unsigned> samples = scene_sample_counts();
-            std::vector<mtl::ScenePassFormat> scene_passes;
-            std::vector<mtl::ScenePassFormat> wide_passes;
-            for (const unsigned count : samples) {
-                scene_passes.push_back({draw_layout_.scene_color, count});
-                wide_passes.push_back({draw_layout_.wide_color, count});
+        try {
+            if (!create_device() || !create_layouts() || !configure_layer()) {
+                shutdown();
+                return false;
             }
-            std::vector<mtl::ScenePassFormat> every_pass = scene_passes;
-            every_pass.insert(every_pass.end(), wide_passes.begin(), wide_passes.end());
-            std::vector<mtl::ScenePassFormat> bloom_passes = every_pass;
-            bloom_passes.push_back({draw_layout_.target_color, 1u});
-            const std::uint64_t passes_began_ms = galaxy::steady_ms();
-            std::future<void> own_passes = std::async(std::launch::async, [this] {
-                mtl::prepare_renderer_functions();
-                prepare_utility_pipelines();
-            });
-            std::future<bool> bloom = std::async(std::launch::async, [this, &bloom_passes] {
-                return bloom_.initialize(draw_layout_.depth, bloom_passes);
-            });
-            const RenderConfig cfg = get_render_config();
-            std::future<bool> post;
-            if (cfg.post_process) {
-                post_.initialize(post_process_settings_from(cfg), draw_layout_.scene_color, draw_layout_.depth);
-                post = std::async(std::launch::async, [this, &samples] { return post_.build(samples, layer_.format); });
-                if (!ao_.initialize(draw_layout_.depth)) {
-                    std::cerr << "[ambient-occlusion] off on this device" << std::endl;
-                } else {
-                    ao_.prepare_pipelines(every_pass);
+            report_adapter();
+            choose_first_start_scale();
+            if (!create_scene_targets(*live_map_, wanted_msaa_samples())) {
+                shutdown();
+                return false;
+            }
+            // The cooked refined meshes, drawn by the shared walker (curved_surfaces).
+            set_curved_surfaces_offered(true);
+            // The scene in a part of its targets, every pass reading that part (dynamic_resolution.h).
+            set_dynamic_resolution_offered(true);
+            // The scene's depth as a picture (publish_scene_depth_copy): R32 float where the device filters it.
+            depth_copy_format_ = mtl::Format::R16f;
+            if (@available(macOS 11.0, iOS 14.0, *)) {
+                if ([(__bridge id<MTLDevice>)mtl::Context::get().device() supports32BitFloatFiltering]) {
+                    depth_copy_format_ = mtl::Format::R32f;
                 }
-                if (!scene_camera_.initialize(draw_layout_.depth)) {
-                    std::cerr << "[scene-camera] off on this device" << std::endl;
-                } else {
-                    scene_camera_.prepare_pipelines(scene_passes, wide_passes);
+            }
+            for (Frame& made : frames_) {
+                made.gpu_time = std::make_shared<std::array<std::atomic<double>, 2>>();
+                made.pass_time = std::make_shared<std::array<std::atomic<double>, kGpuPassCount>>();
+            }
+            // The rings are Metal buffers with addresses in the renderer's own space; their sizes follow the other
+            // renderers'. The vertex and row rings keep the last frame readable for motion.
+            gpu::Device* const device = this->device();
+            const auto ring = [&](UploadRing& target, const char* name, unsigned segments, bool chunks) {
+                return target.initialize(device, name, UploadRing::budget(kFirstRingBytes, segments), segments, kFirstRingBytes, chunks);
+            };
+            vertex_ring_.set_place(gpu::UploadPlace::GpuLocal);
+            constant_ring_.set_place(gpu::UploadPlace::GpuLocal);
+            if (!ring(vertex_ring_, "vertex", kRingSegments, true) || !ring(index_ring_, "index", kFramesInFlight, true) ||
+                !ring(constant_ring_, "constant", kFramesInFlight, true) || !ring(matrix_ring_, "matrix", kRingSegments, false)) {
+                std::cerr << "[Renderer] upload rings unavailable\n";
+                shutdown();
+                return false;
+            }
+            if (!compose_.initialize() || !matrix_ring_.writable()) {
+                std::cerr << "[Renderer] the compose pass cannot run on this device: it makes every model's matrices\n";
+                shutdown();
+                return false;
+            }
+            gpu::Encoder::Layout encoding{};
+            encoding.texture_arrays = bindless_;
+            encoder_.configure(encoding);
+            encoding_layout_ = encoding;
+            reset_sampler_frame();
+            // The renderer's own passes, made here at the start (P-065; P-052 makes Direct3D 12's and Vulkan's so): every
+            // function taken from utility.metallib and the renderer's own pipelines on one worker, the bloom's passes on a
+            // second, the post-process's on a third, while ambient occlusion's and the scene camera's are made on this
+            // thread. The scene passes' pipelines are made for each pass the renderer can open (8-bit and wide colour at each
+            // sample count, and the texture targets' pass). All are joined before the first frame (a future of std::async
+            // waits in its destructor too, so an exception here leaves none running); then the post-process's self-test
+            // waits for the GPU here, outside any frame.
+            {
+                const std::vector<unsigned> samples = scene_sample_counts();
+                std::vector<mtl::ScenePassFormat> scene_passes;
+                std::vector<mtl::ScenePassFormat> wide_passes;
+                for (const unsigned count : samples) {
+                    scene_passes.push_back({draw_layout_.scene_color, count});
+                    wide_passes.push_back({draw_layout_.wide_color, count});
                 }
-            } else {
-                PostProcessStatus off{};
-                std::snprintf(off.skip_reason.data(), off.skip_reason.size(), "CONFIG OFF");
-                set_post_process_status(off);
-                std::cerr << "[post-process] off; presenting with the plain blit\n";
+                std::vector<mtl::ScenePassFormat> every_pass = scene_passes;
+                every_pass.insert(every_pass.end(), wide_passes.begin(), wide_passes.end());
+                std::vector<mtl::ScenePassFormat> bloom_passes = every_pass;
+                bloom_passes.push_back({draw_layout_.target_color, 1u});
+                const std::uint64_t passes_began_ms = galaxy::steady_ms();
+                std::future<void> own_passes = std::async(std::launch::async, [this] {
+                    mtl::prepare_renderer_functions();
+                    prepare_utility_pipelines();
+                });
+                std::future<bool> bloom = std::async(std::launch::async, [this, &bloom_passes] {
+                    return bloom_.initialize(draw_layout_.depth, bloom_passes);
+                });
+                const RenderConfig cfg = get_render_config();
+                std::future<bool> post;
+                if (cfg.post_process) {
+                    post_.initialize(post_process_settings_from(cfg), draw_layout_.scene_color, draw_layout_.depth);
+                    post = std::async(std::launch::async, [this, &samples] { return post_.build(samples, layer_.format); });
+                    if (!ao_.initialize(draw_layout_.depth)) {
+                        std::cerr << "[ambient-occlusion] off on this device" << std::endl;
+                    } else {
+                        ao_.prepare_pipelines(every_pass);
+                    }
+                    if (!scene_camera_.initialize(draw_layout_.depth)) {
+                        std::cerr << "[scene-camera] off on this device" << std::endl;
+                    } else {
+                        scene_camera_.prepare_pipelines(scene_passes, wide_passes);
+                    }
+                } else {
+                    PostProcessStatus off{};
+                    std::snprintf(off.skip_reason.data(), off.skip_reason.size(), "CONFIG OFF");
+                    set_post_process_status(off);
+                    std::cerr << "[post-process] off; presenting with the plain blit\n";
+                }
+                own_passes.get();
+                const bool bloom_ready = bloom.get();
+                const bool post_built = post.valid() && post.get();
+                std::cerr << "[pipelines] Metal's passes made at the start in " << galaxy::steady_ms() - passes_began_ms
+                          << " ms: bloom " << (bloom_ready ? "ready" : "off") << ", post-process " << (post_built ? "built" : "off")
+                          << '\n';
+                mtl::report_renderer_functions();
+                if (cfg.post_process) {
+                    post_.finish_build();
+                    set_post_process_status(post_.status());
+                }
             }
-            own_passes.get();
-            const bool bloom_ready = bloom.get();
-            const bool post_built = post.valid() && post.get();
-            std::cerr << "[pipelines] Metal's passes made at the start in " << galaxy::steady_ms() - passes_began_ms
-                      << " ms: bloom " << (bloom_ready ? "ready" : "off") << ", post-process " << (post_built ? "built" : "off")
-                      << '\n';
-            mtl::report_renderer_functions();
-            if (cfg.post_process) {
-                post_.finish_build();
-                set_post_process_status(post_.status());
-            }
+        } catch (const std::exception& error) {
+            std::cerr << "[Renderer] Metal initialize failed: " << error.what() << '\n';
+            init_error_ = error.what();
+            shutdown();
+            return false;
         }
-    } catch (const std::exception& error) {
-        std::cerr << "[Renderer] Metal initialize failed: " << error.what() << '\n';
-        init_error_ = error.what();
-        shutdown();
-        return false;
+        std::cout << "[Renderer] Metal scene target=" << live_map_->width << 'x' << live_map_->height << " depth=D32FS8\n";
+        return true;
     }
-    std::cout << "[Renderer] Metal scene target=" << live_map_->width << 'x' << live_map_->height << " depth=D32FS8\n";
-    return true;
 }
 
 bool RendererMtl::create_device() {

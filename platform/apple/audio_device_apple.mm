@@ -113,6 +113,7 @@ public:
     [[nodiscard]] std::uint32_t queued_frames() const override { return latency_frames_.load(std::memory_order_relaxed); }
 
     void start(Render render) override {
+      @autoreleasepool {
         render_ = std::move(render);
         bool started = false;
         if (unit_ != nullptr) {
@@ -142,6 +143,7 @@ public:
             watch_output();
         }
         running_ = started;
+      }
     }
 
     void set_paused(bool paused) override {
@@ -224,7 +226,10 @@ private:
 }  // namespace
 
 std::unique_ptr<AudioDevice> open_audio_device() {
-    return std::make_unique<AppleAudioDevice>();
+    // Core Audio and the system's services behind it autorelease on this thread, which has no pool of its own.
+    @autoreleasepool {
+        return std::make_unique<AppleAudioDevice>();
+    }
 }
 
 void set_audio_thread_name() {}
