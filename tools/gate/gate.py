@@ -3926,8 +3926,8 @@ def tablet_after(g, stops):
 
 # The checks of a run that start the game (on this computer or the tablet), and those that never do: a run whose checks are all of
 # the second kind (documents, tools, builds) asks nothing of the machine. A test pins that every check of every level is in one.
-GAME_CHECKS = ("start/", "engine/", "tour", "mods", "soak", "coverage", "android/", "tablet/", "measure/", "speed/", "validate/", "stress/",
-               "pace/")
+GAME_CHECKS = ("start/", "engine/", "tour", "mods", "two-mods", "soak", "coverage", "android/", "tablet/", "measure/", "speed/", "validate/",
+               "stress/", "pace/")
 NO_GAME_CHECKS = ("repo/", "build/", "data/", "unit/", "rust", "fuzz/", "lumalink", "import/", "harness/", "description/",
                   "pictures/", "replays/", "github", "part/", "lane/", "gate/")
 # The locks a held gate, long run or measure keeps: a game process that one of them may own is never ended as a leftover.
