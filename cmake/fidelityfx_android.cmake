@@ -30,6 +30,18 @@ function(nebula_fidelityfx_android headers portable names)
     # Only MSVC's code gets away with that; nothing in them needs it.
     file(READ "${sdk}/src/backends/vk/ffx_vk.cpp" backend_source)
     string(REPLACE "typedef struct alignas(32) EffectContext" "typedef struct EffectContext" backend_source "${backend_source}")
+    # The memory type: device-local memory that is all host-visible (lavapipe, a Mali) had none, and the context failed
+    # (P-366). The SDK's function calls runtime/src/render/vk/ffx_memory_type.h, which keeps its rule; its own body is left
+    # unused. The configure stops if the SDK's text is not there.
+    set(find_memory "uint32_t findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequirements memRequirements, VkMemoryPropertyFlags requestedProperties, VkMemoryPropertyFlags& outProperties)\n{")
+    string(FIND "${backend_source}" "${find_memory}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "FidelityFX's ffx_vk.cpp has no findMemoryTypeIndex as 1.1.4 has it: cmake/fidelityfx_android.cmake's memory-type fix cannot apply")
+    endif()
+    set(memory_rule "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../runtime/src/render/vk/ffx_memory_type.h")
+    string(REPLACE "${find_memory}"
+        "#include \"${memory_rule}\"\nuint32_t findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequirements memRequirements, VkMemoryPropertyFlags requestedProperties, VkMemoryPropertyFlags& outProperties)\n{\n    VkPhysicalDeviceMemoryProperties memProperties;\n    vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memProperties);\n    return galaxy::render::vk::ffx_memory_type(memProperties, memRequirements.memoryTypeBits, requestedProperties, outProperties);\n}\n[[maybe_unused]] static uint32_t nebula_sdk_findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequirements memRequirements, VkMemoryPropertyFlags requestedProperties, VkMemoryPropertyFlags& outProperties)\n{"
+        backend_source "${backend_source}")
     set(backend_copy "${CMAKE_CURRENT_BINARY_DIR}/ffx_vk_unaligned.cpp")
     file(WRITE "${backend_copy}.new" "${backend_source}")
     configure_file("${backend_copy}.new" "${backend_copy}" COPYONLY)

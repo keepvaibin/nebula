@@ -269,7 +269,9 @@ bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_b
     // it back to back (FrameDue::catch_up_limit, G10.13);
     // only a drop beyond the quarter second, or one in play, is told.
     const bool covered = galaxy::render::g_step_clock_held.load(std::memory_order_relaxed);
-    if (!grid.next_slot(period_ns, last_ns, monotonic_ns(), in_between, galaxy::render::g_variable_refresh.load(std::memory_order_relaxed), target, frame_period, &dropped,
+    const bool off_grid = galaxy::steps_off_grid(galaxy::render::g_variable_refresh.load(std::memory_order_relaxed),
+                                                 galaxy::render::g_refresh_probe_hz.load(std::memory_order_relaxed));
+    if (!grid.next_slot(period_ns, last_ns, monotonic_ns(), in_between, off_grid, target, frame_period, &dropped,
                         galaxy::FrameDue::catch_up_limit(covered, period_ns))) {
         g_frame_slot_ns.store(0, std::memory_order_relaxed);
         return false;
@@ -354,7 +356,15 @@ std::int64_t monotonic_ns() noexcept {
 void note_present_shown(std::int64_t stamp_ns, std::int64_t mode_period_ns, bool exact) noexcept {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_fit.mode(mode_period_ns);
-    if (g_fit.note(stamp_ns, exact) && g_fit.interval_ns > 0) {
+    // A load's present wait stamps (the step clock held) are a pause, not judged (PresentStampFit::pause); present
+    // timing's own times are the display's even then.
+    if (!exact && galaxy::render::g_step_clock_held.load(std::memory_order_relaxed)) {
+        g_fit.pause(stamp_ns, exact);
+        return;
+    }
+    // Stamps that do not sit on refreshes give no grid (PresentStampFit::on_refreshes): it lapses, the host's clock
+    // runs.
+    if (g_fit.note(stamp_ns, exact) && g_fit.interval_ns > 0 && g_fit.on_refreshes()) {
         g_grid.note(g_fit.vsync_ns, g_fit.interval_ns);
     }
 }
@@ -372,7 +382,9 @@ bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_b
     // it back to back (FrameDue::catch_up_limit, G10.13);
     // only a drop beyond the quarter second, or one in play, is told.
     const bool covered = galaxy::render::g_step_clock_held.load(std::memory_order_relaxed);
-    if (!grid.next_slot(period_ns, last_ns, monotonic_ns(), in_between, galaxy::render::g_variable_refresh.load(std::memory_order_relaxed), target, frame_period, &dropped,
+    const bool off_grid = galaxy::steps_off_grid(galaxy::render::g_variable_refresh.load(std::memory_order_relaxed),
+                                                 galaxy::render::g_refresh_probe_hz.load(std::memory_order_relaxed));
+    if (!grid.next_slot(period_ns, last_ns, monotonic_ns(), in_between, off_grid, target, frame_period, &dropped,
                         galaxy::FrameDue::catch_up_limit(covered, period_ns))) {
         g_frame_slot_ns.store(0, std::memory_order_relaxed);
         return false;

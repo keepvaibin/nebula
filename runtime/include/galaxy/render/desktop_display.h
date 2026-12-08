@@ -225,6 +225,13 @@ struct Pixels {
     return close(display.width, reported.width) && close(display.height, reported.height) ? display : reported;
 }
 
+// The window's pixels the start check holds the swap chain to (P-345): SDL's pixel size, except for a full screen window, whose
+// size SDL makes from whole points times the scale (KDE's Wayland at 150 % on a 2560 x 1600 panel: 1707 x 1067 points, 2561 x
+// 1601 pixels): there the display's own pixels, by fullscreen_pixels, as the host's update_window_size gives the renderer.
+[[nodiscard]] inline Pixels expected_window_pixels(bool fullscreen, Pixels display, Pixels reported, double density) noexcept {
+    return fullscreen ? fullscreen_pixels(display, reported, density) : reported;
+}
+
 // A client size in pixels as the window system's own units at a density of pixels to a point (a window of 854 pixels at
 // 1.5 is 569 points, which is 854 pixels again).
 [[nodiscard]] inline unsigned window_points(unsigned pixels, double density) noexcept {

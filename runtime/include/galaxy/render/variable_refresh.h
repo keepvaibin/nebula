@@ -53,6 +53,18 @@ inline constexpr double kStartMarginSeconds = 1.0 / 3600.0;
     return shortest_s > 0.0 ? 1.0 / (shortest_s + (margin_s > 0.0 ? margin_s : 0.0)) : 0.0;
 }
 
+// Whether the presents' proof may hold presents at its probe rate on a mode of `mode_hz` without holding the game back
+// (Vulkan; RendererVk::present_swapchain_image): the probe rate (1.25 mode periods, below) at or above the game's
+// steps a second. A game step waits for the render thread to take the picture before it, so presents held at 48 a
+// second on a 60 Hz mode held the steps to 48 a second: the step clock fell a quarter second behind every 1.3 s and
+// dropped it, for as long as the proof ran (5 s where it answered, 12 to 15 s where it did not: KDE Plasma at 60 and
+// 59.96 Hz, Intel's and NVIDIA's drivers, P-363). A mode of 75 Hz or more keeps the probe at 60 or above. Variable
+// refresh at a top rate of the game's own changes nothing worth the proof, so under it the answer stays not known
+// (fixed).
+[[nodiscard]] constexpr bool probe_keeps_steps(double mode_hz, double steps_per_second) noexcept {
+    return mode_hz > 0.0 && mode_hz / 1.25 >= steps_per_second - 0.01;
+}
+
 // The presents' proof (point 5, Windows and Linux): presents held at the probe rate (`probe_period`, 1.25 mode periods:
 // between the mode's rate and half of it, never a whole number of refreshes), each with how long it stayed up. A fixed
 // display shows each for whole mode periods (1 and 2 refreshes at the probe), a variable one for the presents' own
@@ -160,11 +172,15 @@ public:
     [[nodiscard]] RefreshKind system() const noexcept { return system_; }
     [[nodiscard]] RefreshKind proved() const noexcept { return proof_.answer(); }
     [[nodiscard]] bool varies(bool can_vary) const noexcept { return refresh_varies(can_vary, system_, proof_.answer()); }
-    // Presents are held at the probe rate: the presents decide (a present can be shown at once, the system says nothing,
-    // no answer held) and each present waits for a refresh (VSync on; VSync off shows every present at once on either
-    // kind of display, which proves nothing).
-    [[nodiscard]] bool probing(bool can_vary, bool vsync) const noexcept {
-        return can_vary && vsync && system_ == RefreshKind::kUnknown && proof_.probing() && presents_ < kProbePresents;
+    // Presents are held at the probe rate: the presents decide (a present can be shown at once, the system says
+    // nothing, no answer held), each present waits for a refresh (VSync on; VSync off shows every present at once on
+    // either kind of display, which proves nothing) and the renderer hears when one was shown (`hears`: Vulkan's
+    // present wait or present timing). Held with no way to hear, the proof never answered and its presents were never
+    // counted: on NVIDIA's Linux driver, its present wait left out (device_quirks_vk.h), a 60 Hz panel held every
+    // present at 48 Hz for the whole run, 48 steps a second (P-363, a CachyOS laptop's panel under X11).
+    [[nodiscard]] bool probing(bool can_vary, bool vsync, bool hears = true) const noexcept {
+        return can_vary && vsync && hears && system_ == RefreshKind::kUnknown && proof_.probing() &&
+               presents_ < kProbePresents;
     }
     [[nodiscard]] double probe_hz(std::int64_t frequency) const noexcept {
         const std::int64_t period = proof_.probe_period();

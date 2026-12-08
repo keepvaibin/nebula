@@ -1324,6 +1324,24 @@ bool RenderCore::present_rate_leaves_out() {
     return now + period / 4 + period / 8 < next_rate_present_qpc_;
 }
 
+bool RenderCore::newer_present_queued(const FrameChunk& chunk) {
+    const bool in_between = interp_on_ || interp_stopping_ || frame_generation_running();
+    bool newer = false;
+    {
+        const std::lock_guard<std::mutex> lock(queue_mutex_);
+        const std::uint64_t epoch = device_gate_.epoch();
+        newer = present_left_for_newer(true, chunk.black, in_between, frame_queue_, [epoch](const FrameChunk& queued) {
+            const bool present = queued.present_only || (queued.list != nullptr && queued.present_swap_chain);
+            return QueuedPresent{present, queued.black, queued.list != nullptr && queued.device_epoch != epoch};
+        });
+    }
+    if (newer && ++presents_left_for_newer_ % 600u == 1u) {
+        std::cerr << "[present] pictures left unpresented for a newer one queued behind them: "
+                  << presents_left_for_newer_ << '\n';
+    }
+    return newer;
+}
+
 bool RenderCore::list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list) {
     if (interp_on_ || interp_stopping_ || chunk.black || calibration_.stage != 0u || native_settings_overlay_visible() ||
         frame_generation_running() || galaxy::extensions::keeps_pictures()) {
@@ -2583,9 +2601,14 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     const bool duplicate_display_present =
         selected_display != nullptr && selected_display->picture_number == last_presented_picture_.load(std::memory_order_relaxed);
     const bool skip_duplicate_present = presents && duplicate_display_present && !native_settings_overlay_visible();
-    const bool skip_rate_present =
-        presents && selected_display != nullptr && !skip_duplicate_present && !native_settings_overlay_visible() && skip_for_present_rate();
-    const bool present_swap_chain = presents && selected_display != nullptr && !skip_duplicate_present && !skip_rate_present;
+    // Desktop Linux: a present queued behind this one shows this picture or a newer (render_queue.h, the newest
+    // picture's rule). Before the present rate's judgement, which counts the presents it lets through.
+    const bool skip_newer_present = kPresentNewestOnly && presents && selected_display != nullptr &&
+                                    !skip_duplicate_present && newer_present_queued(chunk);
+    const bool skip_rate_present = presents && selected_display != nullptr && !skip_duplicate_present &&
+                                   !skip_newer_present && !native_settings_overlay_visible() && skip_for_present_rate();
+    const bool present_swap_chain =
+        presents && selected_display != nullptr && !skip_duplicate_present && !skip_newer_present && !skip_rate_present;
     const bool present_black = chunk.present_swap_chain && chunk.black;
     if (!present_black && presents) {
         black_shown_ = false;

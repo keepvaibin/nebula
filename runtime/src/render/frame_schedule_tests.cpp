@@ -1565,6 +1565,20 @@ void test_refresh_proof() {
         question.ask(mode);
         check(still && stopped && question.probing(true, true), "an unreported window stops probing after its presents");
     }
+    // A renderer that cannot hear a present shown (Vulkan with neither present wait nor present timing: NVIDIA's Linux
+    // driver) never holds presents for the proof: they would never be counted (P-363).
+    {
+        RefreshQuestion question;
+        question.ask(std::llround(kFrequency / 60.0));
+        check(question.probing(true, true, true) && !question.probing(true, true, false),
+              "no present wait and no present timing: no probe");
+    }
+    // A probe under the game's 60 steps a second holds them back: none on a mode under 75 Hz (P-363).
+    check(!probe_keeps_steps(60.0, 60.0) && !probe_keeps_steps(59.96, 60.0) && !probe_keeps_steps(72.0, 60.0),
+          "60, 59.96 and 72 Hz: the probe (48 to 57.6 Hz) would hold the steps back");
+    check(probe_keeps_steps(75.0, 60.0) && probe_keeps_steps(120.0, 60.0) && probe_keeps_steps(240.0, 60.0),
+          "75 Hz and up: the probe keeps 60 steps a second");
+    check(!probe_keeps_steps(0.0, 60.0), "no mode known: no probe");
     // Point 7: what Vulkan's present timing says outright, and the system's word over the presents'.
     check(vulkan_refresh_kind(std::numeric_limits<std::uint64_t>::max(), 4166667u) == RefreshKind::kVariable,
           "refreshInterval UINT64_MAX: variable");

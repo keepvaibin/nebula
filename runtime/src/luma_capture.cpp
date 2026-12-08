@@ -62,11 +62,15 @@
 // Linux: SDL3's recording and camera (the Linux host is the SDL host).
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_camera.h>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_surface.h>
 
 #include <cmath>
+
+#include "galaxy/capture_handover.h"
+#include "galaxy/capture_removals.h"
 #endif
 
 namespace galaxy::luma_capture {
@@ -883,8 +887,19 @@ void microphone_thread(std::shared_ptr<Item> item) {
 // 0: not asked, 1: asked, 2: started, 3: refused.
 std::atomic<int> g_camera_part{0};
 
+// The cameras the system took away (galaxy/capture_removals.h): SDL keeps an unplugged camera that is open in its list,
+// making blank frames, until it is closed; its removal comes as an event on the thread that pumps SDL's events.
+galaxy::capture::RemovedDevices& g_removed_cameras = *new galaxy::capture::RemovedDevices;
+
+bool SDLCALL watch_camera_removals(void*, SDL_Event* event) {
+    if (event->type == SDL_EVENT_CAMERA_DEVICE_REMOVED) g_removed_cameras.mark(event->cdevice.which);
+    return true;  // the watch only looks
+}
+
 void start_camera_part(void*) {
-    g_camera_part.store(SDL_InitSubSystem(SDL_INIT_CAMERA) ? 2 : 3, std::memory_order_release);
+    const bool started = SDL_InitSubSystem(SDL_INIT_CAMERA);
+    if (started) SDL_AddEventWatch(watch_camera_removals, nullptr);
+    g_camera_part.store(started ? 2 : 3, std::memory_order_release);
 }
 
 // False when the camera part cannot start, or the item closed while it was waited for.
@@ -936,6 +951,12 @@ SDL_CameraSpec nearest_format(SDL_CameraID id, std::uint32_t width, std::uint32_
     return chosen;
 }
 
+// The camera's device, held by one thread at a time (capture_handover.h): a thread whose item was closed lets it go some
+// milliseconds after the close, and an open in between would be refused (ABSENT on a machine with a camera). Made once and
+// never destroyed, as g_lock.
+galaxy::capture::DeviceHandover& g_camera_handover = *new galaxy::capture::DeviceHandover;
+constexpr auto kHandoverWait = std::chrono::seconds(2);
+
 bool camera_present(SDL_CameraID id) {
     int count = 0;
     SDL_CameraID* ids = SDL_GetCameras(&count);
@@ -948,6 +969,7 @@ bool camera_present(SDL_CameraID id) {
 void camera_thread(std::shared_ptr<Item> item) {
     std::int32_t status = LUMA_E_ABSENT;
     SDL_Camera* camera = nullptr;
+    bool holds = false;  // in g_camera_handover, from the claim (or the open after its bound) to the let-go
     std::vector<std::uint8_t> picture;
     do {
         if (!camera_part(*item)) {
@@ -960,11 +982,21 @@ void camera_thread(std::shared_ptr<Item> item) {
         if (id == 0) {
             break;
         }
+        // A camera closed just before (the same mod's, opening it again at another size) lets the device go first; the claim
+        // is made before the open, so a close during the open makes this thread the one the next open waits for.
+        holds = g_camera_handover.claim(item.get(), item->stop, std::chrono::steady_clock::now() + kHandoverWait);
+        if (!holds && item->stop.load(std::memory_order_acquire)) {
+            break;  // closed before or while it waited: no event follows a close
+        }
         SDL_CameraSpec spec = nearest_format(id, item->width, item->height, item->fps);
         spec.format = SDL_PIXELFORMAT_RGBA32;  // bytes R, G, B, A in memory
         camera = SDL_OpenCamera(id, spec.width > 0 ? &spec : nullptr);
         if (camera == nullptr) {
             break;
+        }
+        if (!holds) {  // the bound passed with a closed holder still there, and the open worked all the same
+            g_camera_handover.hold(item.get(), &item->stop);
+            holds = true;
         }
         // The system may ask the player (PipeWire's camera portal): until then no frame comes.
         SDL_CameraPermissionState permission = SDL_CAMERA_PERMISSION_STATE_PENDING;
@@ -978,7 +1010,12 @@ void camera_thread(std::shared_ptr<Item> item) {
         status = LUMA_OK;
         auto looked = std::chrono::steady_clock::now();
         while (!item->stop.load(std::memory_order_acquire)) {
-            // An unplugged camera gives blank frames until closed: its leaving the list is the end.
+            // An unplugged camera gives blank frames until closed (SDL's zombie, still in its list while open): its removal
+            // event is the end, looked for before each frame; its leaving the list too, once a second.
+            if (g_removed_cameras.removed(id)) {
+                status = LUMA_E_IO;
+                break;
+            }
             const auto now = std::chrono::steady_clock::now();
             if (now - looked >= std::chrono::seconds(1)) {
                 looked = now;
@@ -1030,6 +1067,9 @@ void camera_thread(std::shared_ptr<Item> item) {
     }
     if (camera != nullptr) {
         SDL_CloseCamera(camera);
+    }
+    if (holds) {
+        g_camera_handover.let_go(item.get());  // after the device is closed (or its open failed): the next open may have it
     }
 }
 

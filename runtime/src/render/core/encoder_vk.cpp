@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/gpu_encoder.h"
+#include "render/core/constants_standin.h"
 
 namespace galaxy::render::gpu {
 
@@ -52,7 +53,8 @@ void Encoder::flush_constants() noexcept {
     if (pixel_buffer_ == VK_NULL_HANDLE) {
         pixel_buffer_ = view_buffer_;
     }
-    const std::array<VkBuffer, 3> buffers{view_buffer_, vertex_buffer_, pixel_buffer_};
+    std::array<VkBuffer, 3> buffers{view_buffer_, vertex_buffer_, pixel_buffer_};
+    core::stand_in_unnamed(buffers, offsets_, layout_.standin);
     if (set0_ == VK_NULL_HANDLE || buffers != set_buffers_ || rows_ != bound_rows_ || instances_ != bound_instances_ ||
         lists_ != bound_lists_) {
         set0_ = layout_.constants_set(layout_.renderer, buffers.data(), rows_, instances_, lists_);

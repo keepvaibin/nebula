@@ -531,6 +531,8 @@ public:
                                          Address lists) = nullptr;
         void (*resolve)(void* renderer, Address address, VkBuffer& buffer, VkDeviceSize& offset) = nullptr;
         void* renderer = nullptr;
+        // Zeros, at least a constant binding's range: set 0's buffer that no draw named since a reset (core/constants_standin.h).
+        VkBuffer standin = VK_NULL_HANDLE;
     };
     void configure(const Layout& layout) noexcept { layout_ = layout; }
     void attach(VkCommandBuffer commands) noexcept {

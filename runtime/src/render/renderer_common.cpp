@@ -481,8 +481,8 @@ double RefreshAnswer::cap_hz(double mode_hz) const {
     return question_.cap_hz(mode_hz, galaxy::PreciseWait::for_this_thread().lateness().percentile_999_s(kStartMarginSeconds));
 }
 
-double RefreshAnswer::probe(bool can_vary, bool vsync) {
-    const double hz = question_.probing(can_vary, vsync) ? question_.probe_hz(galaxy::qpc_frequency()) : 0.0;
+double RefreshAnswer::probe(bool can_vary, bool vsync, bool hears) {
+    const double hz = question_.probing(can_vary, vsync, hears) ? question_.probe_hz(galaxy::qpc_frequency()) : 0.0;
     g_refresh_probe_hz.store(hz, std::memory_order_relaxed);
     return hz;
 }

@@ -39,6 +39,7 @@ struct Recorder {
     std::int64_t window_first_step = 0;
     std::int64_t last_step = 0;             // game thread only: the moment of the step under way, 0 when done
     std::int64_t period_qpc = 0;            // the display's refresh period, from the latest report
+    std::int64_t stated_qpc = 0;            // the period the window system states (stated_period), where none is reported
     galaxy::ProcessCpuStamp cpu_from;       // the process's processor time at the window's first step
     std::size_t (*work_reader)(galaxy::ThreadCpuSample*, std::size_t) = nullptr;
     galaxy::ThreadCpuSample work_from[kMaxFrameThreads];  // the frame threads' work at the window's first step
@@ -129,7 +130,7 @@ void step(std::int64_t moment_qpc) noexcept {
             galaxy::ThreadCpuSample work_to[kMaxFrameThreads];
             const std::size_t work_count = r.read_work(work_to);
             r.window.set_thread_work(r.work_over(work_to, work_count, cpu_to));
-            text = line(r.window.summarize(r.period_qpc, frequency));
+            text = line(r.window.summarize(r.period_qpc > 0 ? r.period_qpc : r.stated_qpc, frequency));
             r.window.next();
             r.cpu_from = cpu_to;
             std::memcpy(r.work_from, work_to, sizeof(work_to));
@@ -240,6 +241,12 @@ void not_shown(std::uint64_t id) noexcept {
     r.settle(galaxy::qpc_now());
 }
 
+void stated_period(std::int64_t period_qpc) noexcept {
+    Recorder& r = recorder();
+    const std::lock_guard<std::mutex> lock(r.mutex);
+    r.stated_qpc = period_qpc > 0 ? period_qpc : 0;
+}
+
 std::string line(const Summary& s) {
     char text[896];
     int used = std::snprintf(text, sizeof(text),
@@ -291,6 +298,7 @@ void reset_for_test(void (*write)(const std::string& line)) noexcept {
     r.work_reader = nullptr;
     r.last_step = 0;
     r.period_qpc = 0;
+    r.stated_qpc = 0;
     r.waiting.clear();
     r.last_id = 0;
     r.newest_reported = 0;

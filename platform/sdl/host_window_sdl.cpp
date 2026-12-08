@@ -2009,6 +2009,8 @@ void show_fatal(const char* message) noexcept {
     }
     // A message box is Java's on Android: only SDL's thread may show it. From another, the launcher shows the file.
     if (std::this_thread::get_id() == g_sdl_thread) {
+        // The game ends after the box: a stop asked meanwhile ends it now (the box reads no quit event).
+        end_on_stop_signals();
         (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Nebula", message, g_window);
     }
 }

@@ -142,6 +142,17 @@ galaxy_test(galaxy_luma_tests SOURCES ${rt}/luma_tests.cpp ${rt}/luma.cpp)
 galaxy_test(galaxy_luma_net_reach_tests SOURCES ${rt}/luma_net_reach_tests.cpp ${rt}/luma_net_reach.cpp)
 # A swap chain's size where the surface sets none (Wayland): follows the window (galaxy/render/vk/swapchain_extent.h).
 galaxy_test(galaxy_vk_swapchain_extent_tests SOURCES ${rt}/render/vk/swapchain_extent_tests.cpp)
+# The devices the system took away: an unplugged camera SDL still lists while open ends with LUMA_E_IO (galaxy/capture_removals.h).
+galaxy_test(galaxy_capture_removals_tests SOURCES ${rt}/capture_removals_tests.cpp)
+# Where crash dumps and reports go: the data folder for a player's program, the Linux SDL host's too (galaxy/crash_folder.h).
+galaxy_test(galaxy_crash_folder_tests SOURCES ${rt}/crash_folder_tests.cpp)
+# The camera's hand-over from a closed opener to the next (galaxy/capture_handover.h, M-012 on Linux).
+galaxy_test(galaxy_capture_handover_tests SOURCES ${rt}/capture_handover_tests.cpp)
+# The refresh period the pacing recorder judges a timed swap chain's presents by: the window system's rate where present timing
+# gives none (galaxy/render/vk/present_refresh.h, P-363 on NVIDIA's Linux driver).
+galaxy_test(galaxy_vk_present_refresh_tests SOURCES ${rt}/render/vk/present_refresh_tests.cpp)
+# The pictures in flight on a FIFO swap chain held by present wait: more, up to three, while a wait costs a refresh.
+galaxy_test(galaxy_present_in_flight_tests SOURCES ${rt}/render/present_in_flight_tests.cpp)
 # The desktop SDL host's displays and the window's choice and placement (galaxy/render/desktop_display.h).
 galaxy_test(galaxy_desktop_display_tests SOURCES ${render_src}/desktop_display_tests.cpp)
 # Mod support in a build, and the settings pages it takes away (galaxy/mod_support.h).
@@ -246,6 +257,12 @@ target_include_directories(galaxy_frame_list_release_tests PRIVATE "${galaxy_roo
 # What a recorded draw pass may leave out (pass_cull.h, header-only; G2.8): out of the view at every t of the pair.
 galaxy_test(galaxy_pass_cull_tests SOURCES ${render_src}/core/pass_cull_tests.cpp)
 target_include_directories(galaxy_pass_cull_tests PRIVATE "${galaxy_root}/runtime/src")
+# FSR 3's memory type on Vulkan: a device whose device-local memory is all host-visible (lavapipe) has one (P-366).
+galaxy_test(galaxy_ffx_memory_type_tests SOURCES ${render_src}/vk/ffx_memory_type_tests.cpp)
+# Set 0's constant buffers on Vulkan: one no draw named since a reset is the renderer's stand-in, never null.
+galaxy_test(galaxy_constants_standin_tests SOURCES ${render_src}/core/constants_standin_tests.cpp)
+# The dynamic state of each part of a graphics pipeline library: a fading draw's stencil reference is the fragment part's.
+galaxy_test(galaxy_pipeline_part_state_tests SOURCES ${render_src}/core/pipeline_part_state_tests.cpp)
 # The pipeline cache files' headers (header-only; both backends' caches).
 galaxy_test(galaxy_pipeline_cache_file_tests SOURCES ${render_src}/core/pipeline_cache_file_tests.cpp)
 target_include_directories(galaxy_pipeline_cache_file_tests PRIVATE "${galaxy_root}/runtime/src")

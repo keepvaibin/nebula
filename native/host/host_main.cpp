@@ -37,6 +37,7 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/async_read.h"
 #include "galaxy/save_files.h"
+#include "galaxy/crash_folder.h"
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
 #include "galaxy/luma_guard_host.h"
@@ -61,6 +62,7 @@
 #include "galaxy/mod_crash.h"
 #include <luma_input.h>
 #include <luma_refs.h>
+#include "galaxy/render/desktop_display.h"
 #include "galaxy/render/host_window.h"
 #include "galaxy/render/os_hdr.h"
 #include "galaxy/mod_log.h"
@@ -145,6 +147,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/frame_due.h"
+#include "galaxy/vsync_grid.h"
 #include "galaxy/first_start_note.h"
 #include "galaxy/start_watch.h"
 #include "galaxy/precise_wait.h"
@@ -365,14 +368,17 @@ void gather_crash_facts(galaxy::crash::Facts::Kind kind, const char* text, bool 
     gCrashFacts.mods_change_game = galaxy::crash::session_mods_change_game();
 }
 
-// Crash dumps and reports: --crash-dumps, else crashes\ in Nebula's data folder for the player's executable and crashes\
-// in the working directory for the headless host.
+// Crash dumps and reports: --crash-dumps, else crashes\ in Nebula's data folder for the player's executable (Windows' and
+// the Linux SDL host's) and crashes\ in the working directory for the headless host (galaxy/crash_folder.h).
 fs::path crash_folder() {
-    if (!::galaxy::launch_args().crash_dumps.empty()) return ::galaxy::launch_args().crash_dumps;
-#if defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
-    if (const fs::path data = ::galaxy::nebula_data_directory(); !data.empty()) return data / "crashes";
+#if (defined(_WIN32) && defined(NEBULA_HOST_RENDERER)) || \
+    (defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__))
+    constexpr bool kPlayersProgram = true;
+#else
+    constexpr bool kPlayersProgram = false;
 #endif
-    return fs::path("crashes");
+    return ::galaxy::crash::crash_folder_for(::galaxy::launch_args().crash_dumps,
+                                             kPlayersProgram ? ::galaxy::nebula_data_directory() : fs::path{}, kPlayersProgram);
 }
 
 // The player sees the report; a hidden start (a test) and the headless host keep it in its file.
@@ -1316,6 +1322,8 @@ void svc_frame_wait(void*) {
         } else {
             due_qpc = galaxy::qpc_from_ns(kept.ns);
             galaxy::PreciseWait::for_this_thread().until(due_qpc);
+            // The display clock's next slot follows this step, not the last vsync before the grid lapsed (vsync_grid.h).
+            vsync_ns = galaxy::display_clock_last(false, vsync_ns, kept.ns);
         }
 #if defined(NEBULA_HOST_RENDERER)
         galaxy::timeline::record(galaxy::timeline::Event::StepWaitEnd, 0u, 0u);
@@ -2385,9 +2393,25 @@ int run_start_check(unsigned frames) {
         const unsigned chain_width = galaxy::render::host_window::backbuffer_width;
         const unsigned chain_height = galaxy::render::host_window::backbuffer_height;
         if (SDL_GetWindowSizeInPixels(window, &width, &height) && width > 0 && height > 0) {
-            const bool same = chain_width == static_cast<unsigned>(width) && chain_height == static_cast<unsigned>(height);
-            std::printf("start check: the swap chain is %u x %u, the window %d x %d pixels%s\n", chain_width, chain_height, width,
-                        height, same ? ": the same" : ": they differ");
+            // Full screen at a scale that is not whole: SDL's size is the points rounded, a pixel past the display's; the
+            // swap chain is the display's own pixels, as the host gives them (desktop_display.h expected_window_pixels).
+            galaxy::render::desktop_display::Pixels display_pixels{};
+            const SDL_DisplayMode* const mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
+            const double density = mode != nullptr && mode->pixel_density > 0.0f ? static_cast<double>(mode->pixel_density) : 1.0;
+            if (mode != nullptr && mode->w > 0 && mode->h > 0) {
+                display_pixels = {static_cast<unsigned>(std::lround(mode->w * density)),
+                                  static_cast<unsigned>(std::lround(mode->h * density))};
+            }
+            const galaxy::render::desktop_display::Pixels expected = galaxy::render::desktop_display::expected_window_pixels(
+                (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0u, display_pixels,
+                {static_cast<unsigned>(width), static_cast<unsigned>(height)}, static_cast<double>(SDL_GetWindowPixelDensity(window)));
+            const bool same = chain_width == expected.width && chain_height == expected.height;
+            if (expected.width != static_cast<unsigned>(width) || expected.height != static_cast<unsigned>(height)) {
+                std::printf("start check: full screen at a scale of %.4g: the window %d x %d pixels by SDL, the display's %u x %u\n",
+                            density, width, height, expected.width, expected.height);
+            }
+            std::printf("start check: the swap chain is %u x %u, the window %u x %u pixels%s\n", chain_width, chain_height,
+                        expected.width, expected.height, same ? ": the same" : ": they differ");
             if (!same) {
                 galaxy::whole_lines::flush();
                 std::fflush(stdout);
@@ -6493,6 +6517,12 @@ void read_launch_args(int argc, char** argv) {
                 args.shipped_mods = path_at(++i);
             }
         }
+    }
+    // The folders wherever they stand: a start that ends on an option it does not know still reports into them.
+    if (!(argc >= 2 && is_mods_tool(argv[1]))) {
+        if (const int at = galaxy::option_value_at(argc, argv, "--data"); at > 0) args.data = path_at(at);
+        if (const int at = galaxy::option_value_at(argc, argv, "--settings"); at > 0) args.settings = path_at(at);
+        if (const int at = galaxy::option_value_at(argc, argv, "--crash-dumps"); at > 0) args.crash_dumps = path_at(at);
     }
     for (int i = 1; i + 1 < argc && !(argc >= 2 && is_mods_tool(argv[1])); i += 2) {
         const std::string_view key = argv[i];
