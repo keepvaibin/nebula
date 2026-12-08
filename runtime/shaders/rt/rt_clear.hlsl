@@ -121,11 +121,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     uint seed = rt_seed(id.xy, g_more.y, 59u);
     const RtLook l = rt_look(rt_ray_origin(s, dir), dir, kMirrorReach, abs(g_ray.x), kClearFaces, true);
-    float3 o = rt_sky_mean();
-    float3 cached;
-    if (l.hit && rt_sharc_find_smooth(l.h.at, l.h.ns, cached)) {
-        o = cached;
-    }
+    const float3 o = l.hit ? rt_sharc_find_smooth(l.h.at, l.h.ns, rt_sky_mean()) : rt_sky_mean();
     float3 r = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay, o, seed);
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
@@ -185,11 +181,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         // splash read a solid white wall. Its colour the art's where its program paints it (white water white, a tint
         // where the art has one), kFoamAlbedo else; at most kFoamMost of the sheet, its spray a veil over the pool.
         const float facing = dot(n, g_sun.xyz);
-        float3 around = max(g_sky_light.rgb, 0.0f);
-        float3 cached_here;
-        if (rt_sharc_find_smooth(s.at, n, cached_here)) {
-            around = max(around, cached_here);
-        }
+        const float3 sky_around = max(g_sky_light.rgb, 0.0f);
+        const float3 around = max(sky_around, rt_sharc_find_smooth(s.at, n, sky_around));
         const float3 lit = (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v +
                            around;
         // White water is white: the art's colour at the pixel (its cyan bands and white streaks, warped into teeth) is
