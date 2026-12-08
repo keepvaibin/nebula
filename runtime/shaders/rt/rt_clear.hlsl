@@ -165,6 +165,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // through by its alpha, as the game blends it, the Fresnel mirror of what is there over both.
     const bool framed_shell = framed.a > 0.0f && framed.a <= kRtShellMost + 0.5f / 255.0f && !water && !foam;
     const float3 framed_share = saturate(g_layer_base.Load(here).rgb - framed.rgb);
+    float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     if (framed_through) {
         under = rt_lin(framed.rgb + framed_share * rt_enc(t));
     } else if (framed_mirror) {
@@ -175,9 +176,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     } else if (foam) {
         // A fall's sheet as the game paints it: its art's colour (rt_surface.hlsl g_base: its program's at the pixel,
         // the cyan bands and the white streaks) over what lies behind by the game's alpha (its fading edges, the gaps
-        // its art leaves: T, the rock and the pool through them), whole where the colour is the mesh's own with no
-        // alpha the game blends it by or where the game draws it opaque. With white water's albedo in its place the
-        // art's cyan was gone, and with at most 0.78 of the sheet covered falls read a grey veil over their rock.
+        // its art leaves), whole where the colour is the mesh's own with no alpha the game blends it by or where the
+        // game draws it opaque. Behind: T, its other sheets (rt_transmit.hlsl), over the frame as the opaque layer
+        // shows it, by the share they let through (T's a: 1 - half of it), laid under this layer's picture by its
+        // alpha (below). With white water's albedo in its place the art's cyan was gone, and with at most 0.78 of
+        // the sheet covered falls read a grey veil over their rock.
         const float4 layer = g_layer_base.Load(here);
         const float cover = layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint) ? rt_paint_cover(at, (layer.a - kRtLayerPaint) / (1.0f - kRtLayerPaint))
                                                                             : 1.0f;
@@ -187,6 +190,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 lit = body_lit ? (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v + sky
                                     : lerp(kFallShade, 1.0f, dot(v, float3(0.2126f, 0.7152f, 0.0722f))).xxx;
         under = rt_blend_shown(t, (1.0f - cover).xxx, art * lit, cover);
+        frame_share = (1.0f - cover) * saturate(2.0f * (1.0f - through.a));
     } else if (glass) {
         const float clear_ = saturate(optics.clear_ * (1.0f - optics.body));
         if (clear_ < 1.0f) {
@@ -224,7 +228,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         colour = rt_eye_medium(colour, air, air_traced, length(s.at));
     }
+    // A fall over the opaque layer's picture by its alpha, 1 less the frame's share under it (what its sheets and the
+    // mirror's share leave of it), as the game blends the fall's draw over the frame: its colour over that alpha, the
+    // game's fog over that (the fall's draw fogs its own colour, the frame under it holds its own fog).
+    const float sheet_a = 1.0f - keep * frame_share;
+    const float3 toned = foam ? rt_tone(colour) / max(sheet_a, 1.0f / 255.0f) : rt_tone(colour);
     // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
-    const float3 shown = view == 0u ? rt_fogged(at, rt_tone(colour), -s.at.z) : rt_tone(colour);
-    g_out[id.xy] = rt_finite(float4(shown, saturate(through.a)));  // over the opaque layer by its share (a shore's edge)
+    const float3 shown = view == 0u ? rt_fogged(at, toned, -s.at.z) : toned;
+    // Over the opaque layer by its share (a shore's edge; a fall's alpha).
+    g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : saturate(through.a)));
 }
