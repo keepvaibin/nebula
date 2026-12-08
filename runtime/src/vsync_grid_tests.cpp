@@ -538,7 +538,22 @@ void test_stamps_off_refreshes() {
         (void)load.note(1000000000 + 4 * i * period + wake(random), false);
         if (load.on_refreshes() && after_load < 0) after_load = i - 100;
     }
-    check(after_load == first - 1, "a load's stamps are pauses: a grid from the 64th gap after it (from its last)");
+    check(after_load == first, "a load's stamps are pauses: a grid from the 64th gap after the first stamp past it");
+    // Whatever the load's last stamp's place in its refresh (the draws above differ between standard libraries): the
+    // gap from it is never judged.
+    for (const std::int64_t at : {std::int64_t{0}, period / 8 + 1, period / 4 + 1, period / 2, period - 1}) {
+        galaxy::PresentStampFit placed;
+        placed.mode(period);
+        for (int i = 1; i <= 10; ++i) {
+            placed.pause(1000000000 + 4 * i * period + at, false);
+        }
+        int after = -1;
+        for (int i = 11; i <= 200; ++i) {
+            (void)placed.note(1000000000 + 4 * i * period + wake(random), false);
+            if (placed.on_refreshes() && after < 0) after = i - 10;
+        }
+        check(after == first, "a load's last stamp anywhere in its refresh: the grid from the 64th gap after it");
+    }
     // A mode whose stamps were loose (a tenth of the gaps, as Intel's under X11 at 239.94 Hz), then tight for 200 gaps
     // in a row: its history holds them back, no grid; only once the tight gaps outweigh the loose 64 to 1.
     galaxy::PresentStampFit history;
