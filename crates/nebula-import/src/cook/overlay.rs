@@ -760,7 +760,7 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
             // What merge/ may hold is the validator's one list (L309): the branches below take each kind it allows.
             let path = lower(&change.path);
             if !luma_validate::mergeable(&path) {
-                bail!("only tables (.json; ray tracing's NebulaData/Rt*.tsv), messages (message.bmg.json, messages.json) and particles (.jpc, .jpc.json) can be added to");
+                bail!("only tables (.json; the lighting tables NebulaData/Rt*.tsv), messages (message.bmg.json, messages.json) and particles (.jpc, .jpc.json) can be added to");
             }
             // A table of the shelved ray tracing: not read, written nowhere, said.
             if luma_validate::IGNORED_TABLES.contains(&path.as_str()) {
@@ -838,7 +838,7 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
                 let cooked = super::cook_file(&change.path, bytes, stats)?.context("not a particle file")?;
                 merged.insert(key, super::merge::add_particles(&current, &cooked, first)?);
             } else {
-                bail!("only tables (.json; ray tracing's NebulaData/Rt*.tsv), messages (message.bmg.json, messages.json) and particles (.jpc, .jpc.json) can be added to");
+                bail!("only tables (.json; the lighting tables NebulaData/Rt*.tsv), messages (message.bmg.json, messages.json) and particles (.jpc, .jpc.json) can be added to");
             }
             Ok(())
         })();

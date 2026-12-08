@@ -78,7 +78,7 @@ The content in `layers/`.
 | L306 | Error | {mod}: "{entry}" is not in files/, patches/, merge/ or assets/, nor a .png or .dds in textures/. |
 | L307 | Error | {mod}: layer "{layer}" is chosen by the mod's code, which does not run on {platform}. |
 | L308 | Error | {mod}: {file}: hides "{found}", which is no model of the game. |
-| L309 | Error | {mod}: "{entry}" is in merge/, which adds only to tables (.json), messages (.json), particles (.jpc, .jpc.json) and ray tracing rows (NebulaData/Rt*.tsv). |
+| L309 | Error | {mod}: "{entry}" is in merge/, which adds only to tables (.json), messages (.json), particles (.jpc, .jpc.json) and lighting rows (NebulaData/Rt*.tsv). |
 
 ## Table patches (L400)
 
@@ -808,7 +808,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Post.TooLarge` | {file} is {value} bytes; a screen pass has at most {max} |
 | `Cook.Post.TooManyParams` | {file}: the parameters take {count} floats; a screen pass has {max}, in 4 rows of 4, and a parameter never crosses a row |
 | `Cook.Post.Twice` | {file}: the name "{name}" is given twice |
-| `Cook.RayData` | ray tracing data: read and not used by this game (a note: shader.json `ray`, a glTF material's `extras.nebula.ray`, or a `merge/NebulaData/Rt*.tsv` table; none of them is read) |
+| `Cook.RayData` | lighting data: read and not used by this game (a note: shader.json `ray`, a glTF material's `extras.nebula.ray`, or a `merge/NebulaData/Rt*.tsv` table; none of them is read) |
 | `Cook.Shader.Compile` | {file} line {line} does not compile for {target}: {detail} |
 | `Cook.Shader.CompileProgram` | the material {material} with the shader {file} does not compile for {target} where the shader's code meets the material's: {detail} |
 | `Cook.Shader.Compiler` | the shader compiler {file} did not run: {detail} |
