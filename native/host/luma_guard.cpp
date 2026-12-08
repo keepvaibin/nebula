@@ -758,6 +758,22 @@ void chain_by_records(Chain& chain, const LumaGuardFrame* frame, const Registers
     chain.broken();
 }
 
+// Whether the fault may be resumed by what lies between it and the boundary: on aarch64 by the frame records
+// (luma_guard_words.h walk_records), the words only where the records cannot be read; elsewhere by the words.
+const char* why_not_between(const LumaGuardFrame* frame, const Registers& regs) noexcept {
+#if defined(__aarch64__)
+    switch (walk_records(regs.sp, regs.fp, static_cast<std::uintptr_t>(frame->regs[LUMA_GUARD_SP]), regs.lr, frame->call_return,
+                         CodeSpan{g_game.begin, g_game.end}, CodeSpan{g_host.begin, g_host.end},
+                         [frame](std::uintptr_t at) { return in_mod_code(frame, at); })) {
+    case Records::ModOnly: return nullptr;
+    case Records::GameBetween: return kGameBetween;
+    case Records::OtherBetween: return "other code (the system's or a library's that is no mod's) is between the boundary and the fault";
+    case Records::Unreadable: break;
+    }
+#endif
+    return why_not_words(frame, regs.sp, regs.lr);
+}
+
 void resume_at(ucontext_t* context, LumaGuardFrame* frame) noexcept {
     const auto sp = static_cast<std::uintptr_t>((frame->regs[LUMA_GUARD_SP] - 512u) & ~std::uint64_t{15});
     const auto resume = reinterpret_cast<std::uintptr_t>(frame->resume);
@@ -864,7 +880,7 @@ void on_stop(int signal, siginfo_t* info, void* raw) noexcept {
         Chain chain(thread, frame, regs.pc);
         chain_by_records(chain, frame, regs);
         const char* why = why_not_here(thread, frame, LUMA_GUARD_STUCK, regs.pc, regs.sp);
-        if (why == nullptr) why = why_not_words(frame, regs.sp, regs.lr);
+        if (why == nullptr) why = why_not_between(frame, regs);
         if (why == nullptr) {
             frame->fault = LUMA_GUARD_STUCK;
             frame->pc = regs.pc;
@@ -922,7 +938,7 @@ void on_signal(int signal, siginfo_t* info, void* raw) {
     Chain chain(thread, frame, regs.pc);
     chain_by_records(chain, frame, regs);
     const char* why = why_not_here(thread, frame, fault, regs.pc, regs.sp);
-    if (why == nullptr) why = why_not_words(frame, regs.sp, regs.lr);
+    if (why == nullptr) why = why_not_between(frame, regs);
     if (why != nullptr) {
         // Not resumed: the game ends, so its crash lines go out now, whichever handler ends it, and the crash record
         // names the mod (mod_crash.h: the platform's handler after this one leaves it).
