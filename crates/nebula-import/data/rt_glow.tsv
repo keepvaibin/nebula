@@ -65,9 +65,9 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.50 0.15	300
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	0.60 0.80 1.0	250
-electricrailmoving	0.60 0.80 1.0	250
-electricrailpoint	0.60 0.80 1.0	300
+electricrail	own	250
+electricrailmoving	own	250
+electricrailpoint	own	300
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.60 0.25	150
 phantomcandlestand	0.55 0.75 1.0	150
