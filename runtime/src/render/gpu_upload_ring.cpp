@@ -30,12 +30,14 @@ void UploadRing::reset() noexcept {
     const std::size_t floor_capacity = floor_capacity_;
     const std::size_t kept_bytes = kept_bytes_;
     const bool kept_forgone = kept_forgone_;
+    const std::size_t span_limit = span_limit_;
     // A buffer a worker still makes is waited for and dropped (never used by the GPU) as the future goes.
     *this = UploadRing{};
     place_ = place;
     floor_capacity_ = floor_capacity;
     kept_bytes_ = kept_bytes;
     kept_forgone_ = kept_forgone;
+    span_limit_ = span_limit;
 }
 
 void UploadRing::release_into(std::vector<gpu::BufferRef>& out) {
@@ -61,6 +63,13 @@ bool UploadRing::initialize(
     }
     // Everything that can fail runs before the current buffer is replaced.
     const std::size_t total = std::max(bytes_per_frame * frames_in_flight, capacity);
+    if (span_limit_ != 0u && total > span_limit_) {
+        return false;
+    }
+    // The kept region takes what the span limit leaves past the segments (a whole number of pages), and asks for no more.
+    if (span_limit_ != 0u && total + kept_bytes_ > span_limit_) {
+        kept_bytes_ = (span_limit_ - total) & ~std::size_t{4095u};
+    }
     const std::size_t kept = kept_bytes_;
     gpu::UploadMemory memory = gpu::create_upload_memory(device, total + kept, name, place_);
     if (!memory) {
@@ -298,7 +307,16 @@ UploadRing::Kept UploadRing::keep(std::size_t size, std::size_t alignment) noexc
         }
         // Room for eight such blocks (a list's, held over the lists and frames in flight) with the next buffer.
         constexpr std::size_t kStep = std::size_t{1} << 20u;
-        kept_bytes_ = std::max(kept_bytes_, (size * 8u + kStep - 1u) / kStep * kStep);
+        std::size_t want = (size * 8u + kStep - 1u) / kStep * kStep;
+        if (span_limit_ != 0u) {
+            // As much as the span limit leaves past the segments; none asked when not even this block would fit.
+            const std::size_t room = span_limit_ > capacity_ ? (span_limit_ - capacity_) & ~std::size_t{4095u} : 0u;
+            want = std::min(want, room);
+            if (want < size) {
+                return {};
+            }
+        }
+        kept_bytes_ = std::max(kept_bytes_, want);
         return {};
     }
     kept_tail_ = at + size;

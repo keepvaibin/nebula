@@ -503,6 +503,36 @@ int main() {
             room.reset();
         }
         {
+            // A span limit (Vulkan's largest storage binding, which phones' GPUs hold to 128 MB): growth and the kept region
+            // together never pass it; a frame that still fits is served, and the ring asks for nothing it cannot have.
+            UploadRing capped;
+            constexpr std::size_t limit = 8u << 20u;
+            capped.set_span_limit(limit);
+            passed &= expect(capped.initialize(device.Get(), "preflight-span", UploadRing::budget(initial, 2u), 2u, initial),
+                             "upload ring setup under a span limit");
+            capped.require_frame_bytes(2u << 20u);  // unlimited, twice this budget would take a 16 MB ring
+            const std::size_t capped_grown = capped.grown_capacity(2u);
+            passed &= expect(capped_grown == limit && UploadRing::budget(capped_grown, 2u) >= (2u << 20u),
+                             "growth stops at the span limit, whose budget still holds the frame");
+            passed &= expect(capped.keep(1u << 20u, 16u).at.cpu == nullptr && capped.kept_short(),
+                             "a kept block asks for a region in what the limit leaves past the segments");
+            const std::size_t with_kept = capped.grown_capacity(2u);
+            passed &= expect(with_kept == limit,
+                             "a frame the room beside the kept region cannot hold takes the whole limit (the frame first)");
+            passed &= expect(capped.initialize(device.Get(), "preflight-span", UploadRing::budget(with_kept, 2u), 2u, with_kept) &&
+                                 capped.capacity() == limit && !capped.kept_short() &&
+                                 capped.keep(1u << 20u, 16u).at.cpu == nullptr && !capped.kept_short(),
+                             "the next buffer stays inside the limit, its kept region what is left, and asks for no more");
+            capped.require_frame_bytes(1u << 20u);
+            passed &= expect(UploadRing::budget(capped.capacity(), 2u) >= (2u << 20u), "the frame's budget holds what it asked");
+            UploadRing over;
+            over.set_span_limit(limit);
+            passed &= expect(!over.initialize(device.Get(), "preflight-span-over", UploadRing::budget(limit * 2u, 2u), 2u, limit * 2u),
+                             "a ring is never made past its span limit");
+            capped.reset();
+            passed &= expect(capped.span_limit() == limit, "reset keeps the span limit");
+        }
+        {
             // The kept region (a frame list's compose inputs): none until a block asks for it, then made with the ring's
             // next buffer; blocks given back first in, first out, each once the frames in flight that read it are done.
             UploadRing kept;
