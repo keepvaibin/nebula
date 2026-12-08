@@ -15,6 +15,18 @@
 #include <utility>
 #include <vector>
 
+// The thread sanitizer writes its shadow on every read (P-302's view check below cannot be made under it).
+#if defined(__SANITIZE_THREAD__)
+#define NEBULA_THREAD_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define NEBULA_THREAD_SANITIZER 1
+#endif
+#endif
+#ifndef NEBULA_THREAD_SANITIZER
+#define NEBULA_THREAD_SANITIZER 0
+#endif
+
 #if defined(__linux__)
 #include <chrono>
 #include <thread>
@@ -327,7 +339,14 @@ int main() {
                 std::cout << "asset_store: 96 MB read through the view: resident +" << resident_rise / kMiB << " MB, own +"
                           << own_rise / kMiB << " MB\n";
                 passed &= expect(resident_rise >= 48u * kMiB, "a store's pages read through the view are resident");
+#if NEBULA_THREAD_SANITIZER
+                // TSan records each read in its shadow, anonymous memory the process owns: one shadow page for each page
+                // read here (measured on Linux: own +96 MB for 96 MB read), so the file's pages cannot be told from it.
+                std::cout << "asset_store: under the thread sanitizer the view's own-memory check is not made (its shadow "
+                             "of each page read is the process's own)\n";
+#else
                 passed &= expect(own_rise <= 16u * kMiB, "a store's pages read through the view are not the process's own memory");
+#endif
             }
         }
         std::filesystem::remove(big_path);
