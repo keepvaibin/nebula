@@ -287,18 +287,25 @@ int main() {
     {
         constexpr std::size_t kFiller = std::size_t{96} << 20u;
         constexpr std::uint64_t kMiB = std::uint64_t{1} << 20u;
-        std::vector<std::uint8_t> big = bytes;
-        big.insert(big.begin() + 64, kFiller, std::uint8_t{0xA5});
+        // Written a piece at a time: a 96 MB buffer freed here would stay in Apple's allocator's cache of large blocks, still
+        // counted in the footprint, and the planted leak below would take that block again and show no rise.
+        std::vector<std::uint8_t> head(bytes.begin(), bytes.begin() + 64);
         for (const std::size_t at : {std::size_t{16}, std::size_t{24}, std::size_t{32}}) {
             std::uint64_t offset = 0;
-            std::memcpy(&offset, big.data() + at, sizeof(offset));
+            std::memcpy(&offset, head.data() + at, sizeof(offset));
             offset += kFiller;
-            std::memcpy(big.data() + at, &offset, sizeof(offset));
+            std::memcpy(head.data() + at, &offset, sizeof(offset));
         }
         const auto big_path = galaxy::test_temp_path("nebula_asset_store_memory.pak");
-        std::ofstream(big_path, std::ios::binary).write(reinterpret_cast<const char*>(big.data()), static_cast<std::streamsize>(big.size()));
-        big.clear();
-        big.shrink_to_fit();
+        {
+            std::ofstream out(big_path, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(head.data()), static_cast<std::streamsize>(head.size()));
+            const std::vector<std::uint8_t> piece(std::size_t{1} << 20u, std::uint8_t{0xA5});
+            for (std::size_t written = 0; written < kFiller; written += piece.size()) {
+                out.write(reinterpret_cast<const char*>(piece.data()), static_cast<std::streamsize>(piece.size()));
+            }
+            out.write(reinterpret_cast<const char*>(bytes.data() + 64), static_cast<std::streamsize>(bytes.size() - 64u));
+        }
         const std::optional<std::uint64_t> own_before = galaxy::own_memory_bytes();
         const std::optional<std::uint64_t> resident_before = galaxy::resident_memory_bytes();
         passed &= expect(own_before.has_value() && resident_before.has_value(), "the process's own and resident memory are read");
