@@ -17,6 +17,7 @@
 #include "galaxy/luma_net_service.h"
 #include "galaxy/luma_mod_memory.h"
 #include "galaxy/luma_net_reach.h"
+#include "galaxy/luma_net_walk.h"
 
 #include "galaxy/luma.h"
 #include "galaxy/mods.h"
@@ -2807,12 +2808,9 @@ void io_loop() {
                 }
                 turn_locked(polled[i], fds[i].revents);
             }
-            // Sockets made since the poll's list (none polled yet) and those the mod closed with nothing queued.
-            for (Socket* socket : g_sockets) {
-                if (std::find(polled.begin(), polled.end(), socket) == polled.end()) {
-                    turn_locked(socket, 0);
-                }
-            }
+            // Sockets made since the poll's list (none polled yet) and those the mod closed with nothing queued; a
+            // listener's turn adds to g_sockets (galaxy/luma_net_walk.h).
+            turn_unpolled(g_sockets, polled, [](Socket* socket) { turn_locked(socket, 0); });
             try {
                 for (Socket* socket : g_sockets) {
                     if (!socket->system_closed && socket->kind == Kind::Open &&

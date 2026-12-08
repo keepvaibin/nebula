@@ -4,8 +4,11 @@
 // injected one: an address the system would let a socket bind to, as with Linux's nonlocal bind, is not own unless
 // listed), read again at most once a second.
 #include "galaxy/luma_net_reach.h"
+#include "galaxy/luma_net_walk.h"
 
 #include <cstdio>
+#include <cstddef>
+#include <utility>
 #include <cstring>
 #include <cstdint>
 #include <initializer_list>
@@ -73,6 +76,68 @@ void own(galaxy::luma_net::OwnAddresses& list, const char* text, std::uint64_t n
 }
 
 }  // namespace
+
+// The I/O thread's pass over the sockets it did not poll (galaxy/luma_net_walk.h): a turn that adds to the list (a
+// listener that accepts) moves its storage. The list's allocator keeps each block it gives back, filled with 0xDD,
+// until the end, so a pass that read from the old storage gets a pointer to nothing in the list.
+template <class T>
+struct Poisoning {
+    using value_type = T;
+    static std::vector<std::pair<void*, std::size_t>>& kept() {
+        static std::vector<std::pair<void*, std::size_t>> blocks;
+        return blocks;
+    }
+    Poisoning() = default;
+    template <class U>
+    Poisoning(const Poisoning<U>&) noexcept {}
+    T* allocate(std::size_t n) { return static_cast<T*>(::operator new(n * sizeof(T))); }
+    void deallocate(T* p, std::size_t n) noexcept {
+        std::memset(static_cast<void*>(p), 0xDD, n * sizeof(T));
+        kept().emplace_back(p, n * sizeof(T));
+    }
+    template <class U>
+    bool operator==(const Poisoning<U>&) const noexcept { return true; }
+    template <class U>
+    bool operator!=(const Poisoning<U>&) const noexcept { return false; }
+};
+
+void walk_while_accepting() {
+    struct Item { int id; };
+    Item items[16];
+    for (int i = 0; i < 16; i++) items[i].id = i;
+    std::vector<Item*, Poisoning<Item*>> list;
+    list.reserve(3);
+    list.push_back(&items[0]);  // a listener: its turn accepts 6
+    list.push_back(&items[1]);  // polled: its turn was the poll's
+    list.push_back(&items[2]);
+    const std::vector<Item*> polled{&items[1]};
+    int added = 0;
+    int turned[16] = {};
+    int strangers = 0;
+    galaxy::luma_net::turn_unpolled(list, polled, [&](Item* item) {
+        if (item < &items[0] || item >= &items[16]) {
+            ++strangers;  // not in the list: read from storage the list gave back
+            return;
+        }
+        ++turned[item->id];
+        if (item->id == 0) {
+            for (int k = 0; k < 6; k++) list.push_back(&items[3 + added++]);
+        }
+    });
+    for (int i = 0; i < 9; i++) {
+        const int want = i == 1 ? 0 : 1;
+        if (turned[i] != want) {
+            std::fprintf(stderr, "FAILED: turn_unpolled gave socket %d %d turns (want %d)\n", i, turned[i], want);
+            ++failed;
+        }
+    }
+    if (strangers != 0) {
+        std::fprintf(stderr, "FAILED: turn_unpolled gave %d turns to pointers read from the list's old storage\n", strangers);
+        ++failed;
+    }
+    for (const auto& block : Poisoning<Item*>::kept()) ::operator delete(block.first);
+    Poisoning<Item*>::kept().clear();
+}
 
 int main() {
 #if defined(_WIN32)
@@ -151,6 +216,7 @@ int main() {
         std::fprintf(stderr, "FAILED: an address of no family is local\n");
         ++failed;
     }
+    walk_while_accepting();
 #if defined(_WIN32)
     WSACleanup();
 #endif
