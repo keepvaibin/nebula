@@ -14,7 +14,7 @@ model	material	class	roughness	metal	ior	thickness	tint keep	body	shine	emission
 starduststartplanet	CryA_v				1.8						Pull Star Path pillar: a crystal, ior 1.8; its program's teal-green over its vertex colours kept
 tshapeplanet	crystal_v				1.8						Pull Star Path pillar: a crystal, ior 1.8; its program's colour over its vertex colours kept
 itembubble	LifeBubble_Mat									0 0 0	item bubble (Space Junk's star chips): the game adds its bubble map (LifeBubble_Env through the mesh's own coordinate, not a reflection) over what is behind it, a teal-white shell; drawn by the game over the traced picture. As a clear shell with no sheen it showed black space and a Fresnel rim alone (e50)	raster
-airbubble	LifeBubble_Mat	glass	0.02	0	1.33	0	0			0 0 0	air bubble: a clear shell, not milky
+airbubble	LifeBubble_Mat	glass	0.02	0	1.01	0	0			0 0 0	air bubble: air in water (rt_shade.hlsli rt_ior_seen: an index under 1.05 is air, against water 0.76), a clear ball whose rim turns the light back whole past the critical angle, a bright silver ring; as glass of 1.33 in air it read a flat grey disc
 ufokinoko	lambert4_v	glass	0.02	0	1.5	0	0			0 0 0	the Starshroom's dome: a clear shell, not a glowing light
 ufokinokolanding	lambert4_v	glass	0.02	0	1.5	0	0			0 0 0	the Starshroom's dome: a clear shell, not a glowing light
 bluestarcupsuleplanet	BackMat_v	painted									pull-star bubble: its opaque painted inside, unlit violet blue (its material colour 49 46 75, doubled), seen through the traced glass with the glass's sheen over it as the game blends it. Hidden, the bubbles over open space showed black space through them, black holes with a grey rim where the game shows them teal and white (e33)	

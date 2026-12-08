@@ -454,7 +454,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool fall = foam || (way_kind == kWayWalls && rt_clear_fall(at));
     const uint colours = way_kind == kWayBody && ior >= 1.7f ? 3u : 1u;
     [loop] for (uint c = 0u; c < colours; ++c) {
-        const float c_ior = colours == 3u ? ior + 0.02f * (float(c) - 1.0f) : ior;
+        // Glass bends by its index against the medium about it (rt_ior_seen); water by its own.
+        const float seen_ior = water || foam ? ior : rt_ior_seen(ior);
+        const float c_ior = colours == 3u ? seen_ior + 0.02f * (float(c) - 1.0f) : seen_ior;
         float3 from = rt_ray_origin(s, look), dir = look;  // walls: straight on
         float3 out_normal = n;  // a body: the last face's normal toward the outside
         float inside = 0.0f;    // a body: the way inside
@@ -486,6 +488,16 @@ void main(uint3 id : SV_DispatchThreadID) {
         } else {
             dir = refract(look, n, 1.0f / c_ior);
             from = s.at - n * s.skin;
+            // Turned back whole at the face (air in water past the critical angle): nothing passes; the mirror is
+            // rt_clear.hlsl's (its Fresnel share 1 there).
+            if (dot(dir, dir) < 0.5f) {
+                if (colours == 3u) {
+                    t[c] = 0.0f;
+                } else {
+                    t = float3(0.0f, 0.0f, 0.0f);
+                }
+                continue;
+            }
         }
         float3 seen = float3(0.0f, 0.0f, 0.0f);
         bool deep = false;       // water: no bed, the way endless
