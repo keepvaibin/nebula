@@ -50,7 +50,7 @@
       "row_3": "Graphics",
       "cell_3": "Direct3D 12 or 11 on Windows, Vulkan on Linux, Metal on macOS, Vulkan 1.1 on Android.",
       "row_4": "Memory",
-      "cell_4": "8 GB RAM (Windows, Linux, macOS)",
+      "cell_4": "4 GB RAM (Windows, Linux, macOS)",
       "row_5": "Storage",
       "cell_5": "8 GB free for setup",
       "row_6": "Your game",
