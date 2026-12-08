@@ -322,6 +322,8 @@ namespace SiteTextures {
     // A sampler decoded at the cook (a model's texture): the site's sampler is this one; the filter numbers
     // (NEBULA_FILTER_*) are kept for the interface's readers (TexMap).
     void setSampler(SiteTexture* pTexture, const NebulaModelSampler& rSampler);
+    // The sampler again from the site's wrap and filter numbers, after a caller set them (GameTexture::setSampling).
+    void resample(SiteTexture* pTexture);
 }  // namespace SiteTextures
 
 // Everything a site's draws take: a written shader, its constants and textures, its fixed state. A plain value the site

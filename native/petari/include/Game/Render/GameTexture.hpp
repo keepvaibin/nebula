@@ -5,6 +5,10 @@
 #include <nebula_frame_list.h>
 #include <nebula_math.h>
 
+namespace SiteTextures {
+    void resample(SiteTexture* pTexture);  // Game/Render/TypedDraw.hpp
+}
+
 // Input edge for BTI and particle files; never a model's native texture API.
 struct CookedResTIMG {
     u8 format, transparency;
@@ -116,11 +120,13 @@ public:
         mSite.mWrapT = wrapT;
         mSite.mMinFilter = minFilter;
         mSite.mMagFilter = magFilter;
+        SiteTextures::resample(&mSite);  // the frame reads mSite.mSampler, not the numbers (since R4.9)
         decide();
     }
     void setFilter(u8 minFilter, u8 magFilter) {
         mSite.mMinFilter = minFilter;
         mSite.mMagFilter = magFilter;
+        SiteTextures::resample(&mSite);
         decide();
     }
     // Its image moved (a copy the game made of it).
