@@ -71,7 +71,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float share = max(cover_to - cover_from, 0.0f);
             const float air_v = g_air.Load(int4(id.xy, w, 0)).a;
             const float4 lamps = g_air_lamps.Load(int4(id.xy, w, 0));
-            water_light += share * (water_stage * (g_sky_light.rgb + g_sun_light.rgb * (sun ? air_v : 1.0f)) + 0.25f * lamps.rgb);
+            // The sky by the froxel's share of it (rt_volume.hlsl: its way down through the water), the sun by its
+            // visibility (the same way, and what stands toward it), or by that share where it is not traced.
+            water_light += share * (water_stage * (g_sky_light.rgb * lamps.a + g_sun_light.rgb * (sun ? air_v : lamps.a)) + 0.25f * lamps.rgb);
             t_from = t_to;
             cover_from = cover_to;
             g_scatter[uint3(id.xy, w)] = rt_finite(float4(water_light, 1.0f - cover_to));

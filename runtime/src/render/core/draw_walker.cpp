@@ -63,6 +63,8 @@ namespace {
 // The state word's fields (nebula_model.h).
 constexpr bool state_stencil(std::uint32_t s) noexcept { return ((s >> 20u) & 3u) != 0u; }
 constexpr bool state_color_write(std::uint32_t s) noexcept { return (s & NEBULA_STATE_COLOR_WRITE) != 0u; }
+// The game's draw3D phase of the drop shadows' volumes (MotionSignal::ScenePhase_OpaBeforeVolumeShadow, DrawType_ShadowVolume).
+constexpr std::uint8_t kPhaseVolumes = 0u;
 
 
 // A material form's record (FRAME-MODEL 2.11): no rows of its own, the form's registered block by `slot`.
@@ -2052,9 +2054,12 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     encoder.occluder(item.block, item.mesh);
                 }
             }
-            // A drop shadow's stencil volume whose shadow the tracer draws (rt_drops) is left out, and a lamp beam's
-            // volume with its colour draw where the tracer lights by the beam (rt_light_volumes).
-            if (scene_layer && state_stencil(state) && (state_color_write(state) ? rt_hides_light(item.slot) : rt_hides(item.slot))) {
+            // A drop shadow's stencil volume whose shadow the tracer draws (rt_drops) is left out, in the game's volume
+            // phase alone: the player's mark where a surface hides him (DrawType_PlayerSilhouette, the phase after) writes
+            // the same stencil, and left out with the volumes it took his shape from the fill. A lamp beam's volume with
+            // its colour draw is left out where the tracer lights by the beam (rt_light_volumes).
+            if (scene_layer && state_stencil(state) &&
+                (state_color_write(state) ? rt_hides_light(item.slot) : pass.phase == kPhaseVolumes && rt_hides(item.slot))) {
                 ++i;
                 continue;
             }

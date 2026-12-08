@@ -173,7 +173,7 @@ float3 sea_field(float3 at, float3 n, float pixel, float calm, out float varianc
 // crossed by short chatter where the sheet breaks up as it speeds. A field on the sheet's own plane: `at` = (across,
 // down) in units in the world (rt_surface.hlsl falls_at: the sheet's tangent along the fall, gravity's way on it), so the
 // pattern stands on the fall as the eye moves and runs down it on the game's time.
-//   ribbons: kFallRibbons waves whose crests run down the fall (their ways within 30 degrees of across), 140 units
+//   ribbons: kFallRibbons waves whose crests run down the fall (their ways within kFallRibbonTurn of across), 140 units
 //            down to 9, long along it; they move down with the water (kFallSpeed, faster for the shorter: the sheet
 //            accelerates and its fine texture is its fastest part);
 //   chatter: kFallChatter short waves (40 units to 6) whose crests lie across the fall, running down at the fall's
@@ -187,6 +187,9 @@ static const uint kFallRibbons = 8u, kFallChatter = 6u;
 static const float kFallSpeed = 520.0f;    // units a second: a sheet some metres into its fall
 static const float kFallStretch = 7.0f;    // a ribbon's run along the fall over its width
 static const float kFallSteep = 0.11f;     // a ribbon's steepness (the chatter's half)
+// The ribbons' ways about across, either side (radians): the flow draws every disturbance out down the fall. At 30
+// degrees the short ribbons crossed each other into a diagonal hatch over Beach Bowl's sheet.
+static const float kFallRibbonTurn = 0.15f;
 float fall_hash(uint i) {
     uint h = i * 0x9E3779B9u + 0x7F4A7C15u;
     h ^= h >> 16u;
@@ -204,7 +207,7 @@ void fall_waves_at(float2 at, float pixel, out float2 slope, out float variance,
         const float step = float(j) / float(ribbon ? kFallRibbons - 1u : kFallChatter - 1u);
         const float length_ = ribbon ? 140.0f * pow(9.0f / 140.0f, step) : 40.0f * pow(6.0f / 40.0f, step);
         const float jitter = (fall_hash(i * 3u + 1u) - 0.5f) * 0.3f;
-        const float turn = ribbon ? (fall_hash(i * 3u) - 0.5f) * 1.05f : 1.5708f + (fall_hash(i * 3u) - 0.5f) * 0.9f;
+        const float turn = ribbon ? (fall_hash(i * 3u) - 0.5f) * 2.0f * kFallRibbonTurn : 1.5708f + (fall_hash(i * 3u) - 0.5f) * 0.9f;
         const float2 way = float2(cos(turn), sin(turn));
         const float k = 6.2831853f / (length_ * (1.0f + jitter));
         const float speed = kFallSpeed * (ribbon ? 1.0f + 0.6f * step : 1.3f);
