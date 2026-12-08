@@ -28,6 +28,7 @@
 #include "galaxy/benchmark_cover.h"
 #include "galaxy/cpu_count.h"
 #include "galaxy/memory_saves.h"
+#include "galaxy/own_memory.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/render/galaxy_select.h"
@@ -437,6 +438,9 @@ struct Window {
     std::uint32_t game_frames = 0u;                 // the game frames it measured
     std::vector<std::int64_t> steps;                // steady_ns of each game step it measured (scene_frame)
     std::uint64_t gpu_memory_peak = 0u, process_peak = 0u;
+    // The process's own memory as the window ends (own_memory.h): what a leak grows, unlike process_peak (the resident
+    // high-water, a mapped pak's pages included). 0 where the system does not say.
+    std::uint64_t process_own = 0u;
     double pixels = 0.0;                    // the scene's pixels at the item's settings and the output below
     unsigned output_w = 0u, output_h = 0u;  // the output (back buffer) when the window began
     bool output_moved = false;              // the output's size changed inside the window
@@ -703,6 +707,7 @@ void end_window(Window& window) {
     window.audio_end = slot_fine(g_audio);
     window.output_moved = output_width() != window.output_w || output_lines() != window.output_h;
     window.process_peak = process_peak_bytes();
+    window.process_own = galaxy::own_memory_bytes().value_or(0u);
     window.gpu_memory_peak = g_gpu_peak.load(std::memory_order_relaxed);
     const std::lock_guard<std::mutex> lock(g_picture_mutex);
     window.pictures.swap(g_pictures);
@@ -1121,6 +1126,7 @@ void write_scene(JsonWriter& j, const Item& item, const Window& w, const Analysi
     j.end_object();
     j.whole("gpu_memory_peak_mb", w.gpu_memory_peak >> 20u);
     j.whole("process_peak_mb", w.process_peak >> 20u);
+    j.whole("process_mb", w.process_own >> 20u);
     j.begin_array("slowest_frames");
     for (const SlowFrame& s : a.slowest) {
         j.begin_object();
@@ -1415,6 +1421,8 @@ void write_result(bool complete) {
         j.number("pixels", run.windows[i].pixels);
         write_spread(j, "gpu_ms", analyses[i].gpu);
         j.number("average_fps", analyses[i].frames.average_fps);
+        // The probe's cases load the same stage again: their own memory in order is the run's check for a leak (P-302).
+        j.whole("process_mb", run.windows[i].process_own >> 20u);
         j.end_object();
     }
     j.end_array();

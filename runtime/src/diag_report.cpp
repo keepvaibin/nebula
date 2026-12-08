@@ -191,6 +191,7 @@ const Rule& benchmark_schema() {
              {"render_parts", parts_to(object({{"average", n}, {"p99", n}, {"worst", n}}))},
              {"gpu_memory_peak_mb", integer()},
              {"process_peak_mb", integer()},
+             {"process_mb", integer()},
              {"slowest_frames", list(slow_frame, 10)}},
             frames));
         const Rule run = object({
@@ -200,7 +201,7 @@ const Rule& benchmark_schema() {
             {"scenes", list(scene, 16)},
         });
         const Rule probe_run = object({{"case", text(48)}, {"settings_held", boolean()}, {"pixels", n},
-                                       {"gpu_ms", spread}, {"average_fps", n}});
+                                       {"gpu_ms", spread}, {"average_fps", n}, {"process_mb", integer()}});
         return object({
             {"schema", [](const Value& v) {
                  return v.type == Value::Number && v.integer && v.number == static_cast<double>(bench::kResultSchema)

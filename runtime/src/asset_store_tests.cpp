@@ -2,6 +2,7 @@
 // entries in order, 64-bit positions, malformed stores refused.
 #include "galaxy/asset_store.h"
 #include "galaxy/luma_game_store.h"
+#include "galaxy/own_memory.h"
 #include "galaxy/test_temp.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -275,6 +277,79 @@ int main() {
         std::filesystem::remove(big_path);
     }
 #endif
+
+    // P-302: what a store's pages cost the process. The game reads its pak through one view of the whole file; each page read
+    // comes into the process's resident memory (Activity Monitor's and ps's figure, what the M1 Max lab sampled: 4.0 to 9.3 GB
+    // over 15 stages with a 4.0 GB pak) but is the file's, not the process's own (private bytes, Apple's physical footprint,
+    // RssAnon: what the soak judges). A store with 96 MB between its header and its index, every page of that read through
+    // the view: the resident figure rises by most of it and the process's own memory by none of it. Then a planted leak, 96 MB
+    // allocated and written, which the process's own memory shows and the soak's judge (memory_rise) refuses.
+    {
+        constexpr std::size_t kFiller = std::size_t{96} << 20u;
+        constexpr std::uint64_t kMiB = std::uint64_t{1} << 20u;
+        std::vector<std::uint8_t> big = bytes;
+        big.insert(big.begin() + 64, kFiller, std::uint8_t{0xA5});
+        for (const std::size_t at : {std::size_t{16}, std::size_t{24}, std::size_t{32}}) {
+            std::uint64_t offset = 0;
+            std::memcpy(&offset, big.data() + at, sizeof(offset));
+            offset += kFiller;
+            std::memcpy(big.data() + at, &offset, sizeof(offset));
+        }
+        const auto big_path = galaxy::test_temp_path("nebula_asset_store_memory.pak");
+        std::ofstream(big_path, std::ios::binary).write(reinterpret_cast<const char*>(big.data()), static_cast<std::streamsize>(big.size()));
+        big.clear();
+        big.shrink_to_fit();
+        const std::optional<std::uint64_t> own_before = galaxy::own_memory_bytes();
+        const std::optional<std::uint64_t> resident_before = galaxy::resident_memory_bytes();
+        passed &= expect(own_before.has_value() && resident_before.has_value(), "the process's own and resident memory are read");
+        {
+            AssetStore store;
+            passed &= expect(store.open(big_path), "the 96 MB store opens");
+            const std::uint8_t* const view = store.map(64, kFiller);
+            passed &= expect(view != nullptr, "the 96 MB store's filler is mapped");
+            if (view != nullptr && own_before && resident_before) {
+                std::uint64_t sum = 0u;
+                for (std::size_t at = 0; at < kFiller; at += 4096u) {
+                    sum += *static_cast<const volatile std::uint8_t*>(view + at);
+                }
+                passed &= expect(sum == std::uint64_t{0xA5} * (kFiller / 4096u), "every page of the view reads the file's byte");
+                const std::uint64_t own_after = galaxy::own_memory_bytes().value_or(0u);
+                const std::uint64_t resident_after = galaxy::resident_memory_bytes().value_or(0u);
+                const std::uint64_t own_rise = own_after > *own_before ? own_after - *own_before : 0u;
+                const std::uint64_t resident_rise = resident_after > *resident_before ? resident_after - *resident_before : 0u;
+                std::cout << "asset_store: 96 MB read through the view: resident +" << resident_rise / kMiB << " MB, own +"
+                          << own_rise / kMiB << " MB\n";
+                passed &= expect(resident_rise >= 48u * kMiB, "a store's pages read through the view are resident");
+                passed &= expect(own_rise <= 16u * kMiB, "a store's pages read through the view are not the process's own memory");
+            }
+        }
+        std::filesystem::remove(big_path);
+        // The planted leak: readings of the process's own memory before, during and after 96 MB is allocated and written a
+        // page at a time (a value a page, so no page is left untouched or folded with another).
+        std::vector<std::uint64_t> readings;
+        for (int i = 0; i < 4; ++i) {
+            readings.push_back(galaxy::own_memory_bytes().value_or(0u));
+        }
+        std::vector<std::uint8_t> leak(kFiller);
+        for (std::size_t at = 0; at < leak.size(); at += 4096u) {
+            leak[at] = static_cast<std::uint8_t>(1u + (at >> 12u) % 251u);
+            if (at % (std::size_t{8} << 20u) == 0u) {
+                readings.push_back(galaxy::own_memory_bytes().value_or(0u));
+            }
+        }
+        for (int i = 0; i < 4; ++i) {
+            readings.push_back(galaxy::own_memory_bytes().value_or(0u));
+        }
+        const std::uint64_t rise = galaxy::memory_rise(readings);
+        std::cout << "asset_store: a planted leak of 96 MB: own memory rose " << rise / kMiB << " MB\n";
+        passed &= expect(leak[4096] != 0u && rise >= 64u * kMiB && rise > 32u * kMiB,
+                         "a planted leak of 96 MB is refused by the soak's judge (a rise over 32 MB)");
+        // The judge itself: a flat series with a passing peak rises 0; a short one is not judged.
+        const std::vector<std::uint64_t> flat = {100u, 100u, 101u, 900u, 100u, 99u, 100u, 100u};
+        const std::vector<std::uint64_t> short_series = {1u, 2u, 900u};
+        passed &= expect(galaxy::memory_rise(flat) <= 1u && galaxy::memory_rise(short_series) == 0u,
+                         "the soak's judge passes a passing peak and judges no short series");
+    }
 
     // A language pack: a mod's EuGerman on a US disc is a language the setting offers, and a file the pack leaves out
     // comes from the disc's own English.

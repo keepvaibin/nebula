@@ -180,8 +180,8 @@ fi
 
 # ---- with the game ----
 if [ -z "$pak" ] || [ ! -f "$pak" ]; then
-    for check in benchmark-gpu-times beach-bowl-pictures beach-bowl-water msaa-4x metalfx-temporal hdr-edr pacing-vsync-on \
-                 pacing-vsync-off lod-bias; do
+    for check in benchmark-gpu-times memory-stages beach-bowl-pictures beach-bowl-water msaa-4x metalfx-temporal hdr-edr \
+                 pacing-vsync-on pacing-vsync-off lod-bias; do
         say SKIP "$check" "no game.pak (-p)"
     done
 else
@@ -224,6 +224,27 @@ else
     verdict benchmark-gpu-times $? "$(grep -m1 'GPU times for' "$out/benchmark.log")"
     ! gpu_errors "$out/benchmark.log" > /dev/null
     verdict benchmark-no-gpu-errors $? ""
+    # P-302: the probe's cases load one stage again and again. The process's own memory at the end of each
+    # (benchmark.json probe.runs[].process_mb: Apple's physical footprint, own_memory.h), judged as the soak judges a run:
+    # the lowest of the last quarter (three at least) less the lowest of the first, at most 32 MB. Not the resident size
+    # (process_peak_mb), which grows by the mapped pak's pages as stages read them: 4.0 to 9.3 GB in the first visit.
+    # This run has no validation layer, whose own records grew with it then.
+    memory=$(/usr/bin/python3 -I -c '
+import json, sys
+runs = (json.load(open(sys.argv[1])).get("probe") or {}).get("runs") or []
+own = [r.get("process_mb") for r in runs if isinstance(r.get("process_mb"), int) and r["process_mb"] > 0]
+peak = max([s.get("process_peak_mb", 0) for p in json.load(open(sys.argv[1])).get("runs") or [] for s in p.get("scenes") or []] or [0])
+if len(own) < 6:
+    print("none %d cases with their own memory" % len(own))
+else:
+    k = max(3, len(own) // 4)
+    print("%d rose %d MB over %d loads of the stage (own memory %s MB; resident high-water %d MB)" %
+          (min(own[-k:]) - min(own[:k]), min(own[-k:]) - min(own[:k]), len(own), " ".join(map(str, own)), peak))
+' "$out/benchmark.json" 2> /dev/null)
+    case "$memory" in
+        none*|'') say FAIL memory-stages "${memory:-benchmark.json not read}" ;;
+        *) [ "${memory%% *}" -le 32 ]; verdict memory-stages $? "${memory#* }" ;;
+    esac
     awk '/^\[benchmark\] [0-9]+\/[0-9]+ / { beach = /HeavenlyBeachGalaxy/ }
          beach && /^\[snapshot\] / { print $2 }' "$out/benchmark.log" | while read -r picture; do
         name=$(basename "$picture" .ppm)
