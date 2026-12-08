@@ -1685,6 +1685,19 @@ void RenderCore::rt_review_hidden() {
             const core::RtLook& look = rt_material_mesh(registries_, *rt_, item, item.mesh, mesh).look;
             if (look.hidden && !look.lens && !rt_over_mirror_view(registries_, list, item, mesh)) {
                 hidden.push_back(i);
+                continue;
+            }
+            // Water the game draws opaque (a shore's shallows, faded into the sand by an alpha test on a coarse
+            // transparency map: Beach Bowl's lagoon) is the clear layer's as its blended water is, and its draw is left
+            // out of the raster too where the tracer holds its structure. Drawn, its depth stood where the test let it
+            // and the bed where it did not: the clear layer's shore share (rt_transmit.hlsl, the ground against the
+            // sheet) read the sheet as ground, the game's art showed in those squares and the traced water in the
+            // rest, a grid of teal and sand over the shallows. Left out, the depth holds the bed, the water thins
+            // into the sand by the ground's own place, and the player under it is seen through it, not as a mark.
+            const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
+            if ((look.look & 255u) == kRtClassWater && (state & kRtBlendBits) == 0u &&
+                (state & kRtDepthWrite) != 0u && rt_->geometry().name(std::uint64_t{item.mesh}) != 0u) {
+                hidden.push_back(i);
             }
         }
     }
