@@ -97,6 +97,43 @@ std::uint32_t world_lights(const NebulaFrameList& list) noexcept {
     return count;
 }
 
+std::size_t compose_inputs_bound(const NebulaFrameList& list, const std::vector<const GpuModel*>& models) noexcept {
+    std::size_t jobs = 0u, records = 0u, mixes = 0u, motions = 0u, binds = 0u, bases = 0u;
+    std::vector<const GpuModel*> bound_models;
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        const NebulaFrameBlock& block = list.blocks[b];
+        if (block.calc_mode > 2u || block.joint_count == 0u) {
+            continue;  // select_compose leaves it out
+        }
+        const GpuModel* model = b < models.size() ? models[b] : nullptr;
+        const std::size_t matrices = model != nullptr
+            ? std::max<std::size_t>(model->draw_matrices.size(), model->tables.draw_matrix_count) : block.joint_count;
+        jobs += matrices * 3u;  // its eye job, its world job and a shared normal job (normal_source) for each
+        records += block.joint_count;
+        motions += std::size_t{block.joint_count} * compose::kMotionRows;
+        bases += 6u;
+        if (model != nullptr) {
+            for (const NebulaModelDrawMatrix& matrix : model->draw_matrices) {
+                if (matrix.weighted != 0u && matrix.index < model->envelopes.size()) {
+                    mixes += model->envelopes[matrix.index].mix_count;
+                }
+            }
+            bound_models.push_back(model);
+        }
+    }
+    // Inverse binds, once a model, as pack_compose places them.
+    std::sort(bound_models.begin(), bound_models.end());
+    bound_models.erase(std::unique(bound_models.begin(), bound_models.end()), bound_models.end());
+    for (const GpuModel* model : bound_models) {
+        binds += std::max<std::size_t>(model->inverse_binds.size() / 12u, model->tables.inverse_bind_count) * 3u;
+    }
+    for (std::uint32_t s = 0; s < list.light_set_count; ++s) {
+        jobs += list.light_sets[s].count;  // world_lights at most
+    }
+    const std::size_t rows = jobs * compose::kJobRows + records * compose::kRecordRows + mixes + motions + binds + bases;
+    return rows * 16u;
+}
+
 std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*>& models) {
     const NebulaFrameList& list = *now.list;
     now.gpu_block.assign(list.block_count, 0u);

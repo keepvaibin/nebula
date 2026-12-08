@@ -308,6 +308,19 @@ UploadRing::Kept UploadRing::keep(std::size_t size, std::size_t alignment) noexc
                 kept_tail_};
 }
 
+bool UploadRing::kept_fits(std::size_t size, std::size_t alignment) const noexcept {
+    if (mapped_ == nullptr || size == 0u || alignment == 0u || (alignment & (alignment - 1u)) != 0u || size > kept_size_) {
+        return false;
+    }
+    // keep()'s placement: aligned at the tail, and past the region's end to its start where the block would wrap.
+    std::uint64_t at = kept_tail_ + ((std::uint64_t{0} - kept_tail_) & (alignment - 1u));
+    const std::size_t offset = static_cast<std::size_t>(at % kept_size_);
+    if (offset + size > kept_size_) {
+        at += kept_size_ - offset;
+    }
+    return at + size - kept_head_ <= kept_size_;
+}
+
 void UploadRing::release_kept(std::uint64_t end) {
     // The block of that end, newest first (a list gives back its own block, most often a recent one).
     for (auto block = kept_blocks_.rbegin(); block != kept_blocks_.rend(); ++block) {

@@ -32,6 +32,8 @@
 #include "galaxy/portable.h"
 #include "galaxy/render/render_core.h"
 #include "render/core/frame_plan.h"
+#include "render/core/compose_plan.h"
+#include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/present_pointer.h"
 #include "galaxy/render/render_queue.h"
 #include "galaxy/launch_args.h"
@@ -2159,13 +2161,15 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         }
         std::sort(incoming.begin(), incoming.end());
     }
+    std::vector<const core::GpuModel*> block_models(list.block_count, nullptr);
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const auto& block = list.blocks[b];
         std::size_t matrices = block.joint_count;
         if (block.model != 0u) {
             const auto found = std::lower_bound(incoming.begin(), incoming.end(), std::pair{block.model, 0u});
-            matrices = found != incoming.end() && found->first == block.model ? models[found->second].second.draw_matrices.size()
-                : registries_.model(block.model).draw_matrices.size();
+            block_models[b] = found != incoming.end() && found->first == block.model ? &models[found->second].second
+                : &registries_.model(block.model);
+            matrices = block_models[b]->draw_matrices.size();
         }
         matrix_bytes += matrices * core::kRowsPerMatrix * 16u * 2u;
     }
@@ -2174,6 +2178,21 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         matrix_bytes += std::size_t{core::light_set_rows(list.light_sets[s].count)} * 16u;
     }
     matrix_bytes += std::size_t{list.instance_row_count} * 16u;
+    // Past its rows and instance table a walk puts in the ring: the instance table's alignment, the compose pass's cameras and
+    // their inverses, the page its next write starts on, and the pass's inputs where the ring's kept region has no room for
+    // them (the walk copies them into its frame, keep_compose_inputs). The ring has no chunks (the pass writes into it): a
+    // frame these do not fit makes it again before the frame, not on a worker (UploadRing::must_grow_now).
+    matrix_bytes += 256u + std::size_t{list.camera_count} * 6u * 16u + compose::kPageBytes + 16u;
+    {
+        const UploadRing& rows_ring = renderer_.matrix_ring();
+        const core::ListData& listed = entry.data;
+        if (!(listed.compose_kept && listed.compose_kept_identity == rows_ring.kept_identity())) {
+            const std::size_t inputs = core::compose_inputs_bound(list, block_models);
+            if (inputs != 0u && !rows_ring.kept_fits(inputs, 16u)) {
+                matrix_bytes += inputs;
+            }
+        }
+    }
     std::size_t constant_bytes = std::size_t{list.view_count} * (sizeof(core::ViewRows) + 255u);
     for (std::uint32_t c = 0; c < list.constants_count; ++c) {
         const auto& constants = list.constants[c];
