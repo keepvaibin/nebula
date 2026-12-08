@@ -57,6 +57,15 @@ bool painted_look(int3 here, uint bits) {
     return float(g_items.Load(g_at.x + (item - 1u) * kItemBytes + 48u) >> 24u) / 255.0f >= kPaintedLook;
 }
 
+// Whether the pixel has a painted reflection at any share of its look (item word 12, bits 24-31 over 0).
+bool painted_any(int3 here, uint bits) {
+    const uint item = g_item_map.Load(here).x;
+    if ((bits & kSurfaceEnvironment) == 0u || item == 0u) {
+        return false;
+    }
+    return (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 48u) >> 24u) != 0u;
+}
+
 // Whether the reflections pass writes a surface's reflection under the preset: glass and water always, a lit surface
 // whose painted reflection is its look always (`painted`: past the preset's roughness its map alone, environment_seen),
 // any other lit class up to the preset's roughness (rt_mirror.hlsli kTracedRough*).
@@ -81,7 +90,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint bits = uint(material.b * 255.0f + 0.5f);
     const bool high = g_pass.y >= 2u;
     const bool painted = painted_look(here, bits);
-    if (guide.a == 0.0f || !reflects(bits, material.r, high, painted)) {
+    // Past the preset's roughness any painted reflection shows as its map alone at its share (painted_light), as the
+    // game draws it: by the traced ray alone, or none, a surface whose look is part painted lost that part. The Skull
+    // Shark's lip rim (its colour 29 of 255, the game's painted sheen raising it to 72) traced black.
+    const bool mapped = painted || painted_any(here, bits);
+    const bool rough_ = material.r > (high ? kTracedRoughHigh : kTracedRoughMedium);
+    if (guide.a == 0.0f || !reflects(bits, material.r, high, painted || (mapped && rough_))) {
         g_raw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
@@ -122,9 +136,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 painted_light = max(painted_share, saturate(m.metal)) / max(lobes.mirror, float3(0.05f, 0.05f, 0.05f));
     float3 seen;
     float far_ = kReflectReach;
-    const bool painted_only = painted && roughness > (high ? kTracedRoughHigh : kTracedRoughMedium);
+    const bool painted_only = mapped && rough_;
     const float3 art = mirror_lin(g_base.Load(here).rgb);
     const bool map_alone = painted_only && environment_seen(here, s.smooth_, roughness, art, seen);
+    if (painted_only && !map_alone && !painted && !reflects(bits, material.r, high, false)) {
+        // a rough surface reflected only for its map, whose map is not seen here: no reflection, as before
+        g_raw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return;
+    }
     if (map_alone) {
         seen *= painted_light;
     } else {

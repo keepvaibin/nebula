@@ -68,9 +68,10 @@ static const float kFillOcclusion = 0.5f;
 // together (the near field's occlusion by kFillOcclusion): the owner's reference 1 (Good Egg) shows a shade a third of
 // its sunlit face. By the art's fill alone a space stage's shade was a tenth of its sun (0.106 against 0.849 on 22 of
 // the 44 stages): the Skull Shark's lip rim and the pipe's inside black where the game shows them grey and green,
-// Koopa Jr.'s hull and the Astro Dome's floor crushed. Not by a draw's own ambient past the frame's: a character's
-// high ambient on top would light it as by a lamp.
-static const float kShadeOfSun = 0.25f;
+// Koopa Jr.'s hull and the Astro Dome's floor crushed. At 0.25 Koopa Jr.'s hull (its colour the game's, 84 45 0)
+// still read 34 15 0 where the game shows 79 43 0. Not by a draw's own ambient past the frame's: a character's high
+// ambient on top would light it as by a lamp.
+static const float kShadeOfSun = 0.33f;
 // The most light a surface takes from the sun, the sky, the bounce and the fill together, by its luminance: a surface
 // the game shows fully lit shows its art (GX clamps its light at white, program.hlsli light_term's saturate). Summed past
 // it the sun and a bright sky drove sunlit stone past white (the Dark Room's path 18 % white where the game shows 3 %).
@@ -285,6 +286,12 @@ void main(uint3 id : SV_DispatchThreadID) {
             sky_seen = max(sky_seen, rt_frame_ambient(sky) * (min(own.sky, 1.0f) * (kShadeOfSun * square / sky_luma)) *
                                          lerp(1.0f, open_, kFillOcclusion));
         }
+    }
+    // A character's shade in the frame's ambient colour at its own strength: the game lights a character by its own
+    // light set, never in the sky picture's colour. In the blue sky's hue Sea Slide's penguins' white bellies read
+    // lavender (144 158 202 where the game shows 255 255 255) once the eye key fell to a trace.
+    if (own_item != 0u && rt_item_character(g_at.x + (own_item - 1u) * kItemBytes)) {
+        sky_seen = rt_frame_ambient(sky_seen);
     }
     // The fill the raster lights it by besides the key (a character's camera light, a planet's second light).
     if (own_item != 0u) {
