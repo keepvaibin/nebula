@@ -880,9 +880,10 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
 
 
 def take_back(back, run_folder, name):
-    """The run's folder as the device left it, from the tar `back` (its files under `name`): the saves and settings the
-    tar holds replace the run folder's whole, so a file the game removed stays removed (a crash record it took, M-031:
-    kept, a test continued from this one started with it again). Only the run's own files (no absolute path, no ".."). Each
+    """The run's folder as the device left it, from the tar `back` (its files under `name`): the saves, settings and
+    appdata the tar holds replace the run folder's whole, so a file the game removed stays removed (a crash record it
+    took, M-031: kept, a test continued from this one started with it again; a mod's data folder FORGET removed, 12-08:
+    kept from the carried copy, 2258d-dotted-after-forget read it on the tablet). Only the run's own files (no absolute path, no ".."). Each
     file keeps the time the device gave it, so a continued test's mods are the files the game cooked (DEVICE_FOLDER)."""
     with tarfile.open(back) as tar:
         members = []
@@ -891,7 +892,7 @@ def take_back(back, run_folder, name):
             if not parts or parts[0] != name or ".." in parts or not (member.isfile() or member.isdir()):
                 continue
             members.append((member, parts[1:]))
-        for sub in ("saves", "settings"):
+        for sub in ("saves", "settings", "appdata"):
             if any(rest[:1] == (sub,) for _, rest in members) and (run_folder / sub).exists():
                 shutil.rmtree(run_folder / sub)
         for member, rest in members:
