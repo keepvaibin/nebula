@@ -2814,6 +2814,8 @@ def queue_order(lock, alive):
 def locks_for(mode, patterns, gate_lock, long_lock):
     """The locks a gate of this level takes: the gate lock at every level but the long run (--only runs too), the long
     lock for the long and final runs of all their checks."""
+    if device_only(mode, patterns):
+        return []
     locks = [gate_lock] if mode in ("quick", "main", "final", LAND_LEVEL) else []
     if mode in ("long", "final") and not patterns:
         locks.append(long_lock)
@@ -3791,13 +3793,25 @@ def tablet_needs():
 
 
 # The mod tests on the tablet (N-2043, file 04 sections 3.2 and 3.3): the quick set in the main level's tablet part, every
-# test in the long run's and the final check's. Only with the mods switch on (tools/gate/scope.tsv or --mods).
-TABLET_MODS = {"main": "mods/tablet-quick", "long": "mods/tablet", "final": "mods/tablet"}
+# test in the long run's. Only with the mods switch on (tools/gate/scope.tsv or --mods). The final check (the owner's split of
+# 12-07): its tablet part plays the quick set, so the gate lock frees with the PC's checks; every test on the tablet is a run of
+# its own, --final --only mods/tablet (DEVICE_ONLY), which takes the tablet's lock and not the gate lock, beside the PC's work.
+TABLET_MODS = {"main": "mods/tablet-quick", "long": "mods/tablet", "final": "mods/tablet-quick"}
+DEVICE_ONLY = ("mods/tablet",)
+
+
+def device_only(mode, patterns):
+    """True for a final run of the tablet's checks alone (--final --only mods/tablet): no gate lock, the tablet's lock only."""
+    return mode == "final" and bool(patterns) and all(p in DEVICE_ONLY for p in patterns)
 
 
 def tablet_mods_check(g):
     """The name of the tablet's mod check for this run's level, or None (no mods, or a level without it)."""
-    return TABLET_MODS.get(g.level) if mods_on(g) else None
+    if not mods_on(g):
+        return None
+    if device_only(g.level, [s.strip() for s in (getattr(g.args, "only", "") or "").split(",") if s.strip()]):
+        return "mods/tablet"
+    return TABLET_MODS.get(g.level)
 
 
 def tablet_part(g, stops, device=None, pc_tail=True):

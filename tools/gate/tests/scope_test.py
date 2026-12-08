@@ -255,13 +255,32 @@ class Mods(unittest.TestCase):
         carried = {"quick": {"lumalink", "mods/d3d12"},
                    "main": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods/tablet-quick"},
                    "long": {"mods-asan/d3d12", "mods/tablet"},
-                   "final": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods-asan/d3d12", "mods/tablet"}}
+                   "final": {"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods-asan/d3d12", "mods/tablet-quick"}}
         for level, want in carried.items():
             got = {n for n in self.needs(level) if (self.is_mod(n) or n == "two-mods") and n not in planned}
             self.assertEqual(got, want, level)
             off = {n for n in self.needs(level, "--mods", "off") if (self.is_mod(n) or n == "two-mods") and n not in planned}
             self.assertEqual(off, set(), "%s with --mods off" % level)
         self.assertNotIn("mods/d3d12", self.needs("long"), "the long run's tours carry the mod tests on the sanitizer build")
+
+    def test_the_final_tablet_mods_are_a_run_of_their_own(self):
+        """The owner's split of 12-07: the final check's tablet part plays the quick set; --final --only mods/tablet plays every
+        test on the tablet, under the tablet's lock alone (no gate lock, no long lock); any other --only keeps the gate lock."""
+        known, planned, _ = gate.read_lists()
+        args = gate.parser().parse_args(["--final", "--tablet", "T", "--only", "mods/tablet"])
+        needs = set(gate.run_checks(args, known, planned, dry=True).needs)
+        self.assertIn("mods/tablet", needs)
+        self.assertNotIn("mods/tablet-quick", needs)
+        chosen = gate.select(gate.run_checks(args, known, planned, dry=True).needs, ["mods/tablet"])
+        self.assertTrue({"mods/tablet", "tablet/prepare", "tablet/remove", "build/android"} <= chosen, sorted(chosen))
+        self.assertFalse({"tour/tablet", "tour/d3d12", "mods/d3d12", "measure/full"} & chosen, sorted(chosen))
+        self.assertEqual(gate.locks_for("final", ["mods/tablet"], "G", "L"), [])
+        self.assertEqual(gate.locks_for("final", ["mods/tablet", "tour/tablet"], "G", "L"), ["G"])
+        self.assertEqual(gate.locks_for("main", ["mods/tablet"], "G", "L"), ["G"])
+        self.assertEqual(gate.locks_for("final", [], "G", "L"), ["G", "L"])
+        whole = self.needs("final")
+        self.assertIn("mods/tablet-quick", whole)
+        self.assertNotIn("mods/tablet", whole, "the final check's gate lock never waits on every mod test on the tablet")
 
     def test_the_switch_brings_them_back(self):
         main = self.needs("main", "--mods", "short")

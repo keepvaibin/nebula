@@ -167,13 +167,15 @@ def main():
         check({n for n in lg if n.startswith("speed/")} == {"speed/anchor"} and set(long_needs.get("speed/anchor", ())) == set(gate.DATA),
               "long: speed/anchor and no other speed check: %s %s" % (sorted(n for n in lg if n.startswith("speed/")), long_needs.get("speed/anchor")))
         # The table's mods line (package T4) is full since the owner's 12-05: every mod suite, the two-mod tests and the tablet's quick
-        # set at the main level; the sanitizer build's and the tablet's full set in the long run; both in the final check; none in the
-        # quick level's dry run here (its quick set is the landing's own choice).
+        # set at the main level; the sanitizer build's and the tablet's full set in the long run; the sanitizer build's and the tablet's
+        # quick set in the final check (its full set is a run of its own, the owner's 12-07); none in the quick level's dry run here
+        # (its quick set is the landing's own choice).
         modded = {n for n in q | m | lg | f if n.startswith("mods") or n in ("lumalink", "two-mods")}
         check(gate.table_mods() == "full", "the table says mods = full: %s" % gate.table_mods())
         check({"lumalink", "mods/d3d12", "mods/vulkan", "mods/d3d11", "two-mods", "mods/tablet-quick"} <= m and "mods/tablet" not in m
               and {"mods-asan/d3d12", "mods/tablet"} <= lg and "mods/tablet-quick" not in lg
-              and {"lumalink", "mods/d3d12", "two-mods", "mods-asan/d3d12", "mods/tablet"} <= f, "mods = full: %s" % sorted(modded))
+              and {"lumalink", "mods/d3d12", "two-mods", "mods-asan/d3d12", "mods/tablet-quick"} <= f and "mods/tablet" not in f,
+              "mods = full: %s" % sorted(modded))
         off = {lv: set(gate.run_checks(args_for("--" + lv, "--tablet", "T", "--work", str(work), "--mods", "off"), known, planned,
                                        dry=True).needs) for lv in ("main", "long", "final")}
         check(not any(n.startswith("mods") or n in ("lumalink", "two-mods") for lv in off for n in off[lv] if n not in planned),
@@ -202,7 +204,8 @@ def main():
         # long run's and the final check's soak plays beside them (a machine that is never quiet).
         pace = {"pace/pc"}
         check(pace <= m and not pace & (q | lg | f), "the pace check is the main level's alone: %s" % sorted(pace & (q | lg | f)))
-        check((m | lg) - step - pace <= f | {"pictures/tablet", "mods/tablet-quick"} and "measure/full" in f, "final has main's and long's: %s" % sorted((m | lg) - f))
+        # The final check's tablet part plays the quick set (the owner's split of 12-07): every mod test on the tablet is its own run.
+        check((m | lg) - step - pace <= f | {"pictures/tablet", "mods/tablet"} and "measure/full" in f, "final has main's and long's: %s" % sorted((m | lg) - f))
         # The final check's full measures (N-1043) are built: checks of the final level alone, nothing of them planned.
         full = {"measure/full", "measure/full/tablet"}
         check(full <= f and not full & (q | m | lg) and not any(r["check"].startswith("measure/full") for r in gate.read_lists()[1].values()),
