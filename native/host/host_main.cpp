@@ -5540,6 +5540,18 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     write_module_counts();
     galaxy::whole_lines::flush();
 #if defined(_WIN32)
+    // A fault on another thread (a driver's or an overlay's thread no frame handled) is being reported: its report
+    // ends the process (finish_crash_report, exit 4). Ended here instead, the dump would be cut short, the report
+    // never written and a crashed run would end with exit 0 (R-011: an overlay's thread faulted at 3.2 s, the game
+    // ended at 5.0 s mid-dump).
+    if (gCrashing.load() != 0 && gCrashDone != nullptr) {
+        log_line("host:", "the game ended while a fault is being reported: the report ends the process");
+        galaxy::whole_lines::flush();
+        WaitForSingleObject(gCrashDone, 90000);  // the dump (at most 30 s) and the report; the writer then ends it
+        Sleep(10000);
+        TerminateProcess(GetCurrentProcess(), 4);
+        std::_Exit(4);
+    }
     if (restart) {
 #if defined(NEBULA_HOST_RENDERER)
         if (gOneGame != nullptr) {
