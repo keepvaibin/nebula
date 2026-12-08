@@ -32,7 +32,7 @@ std::vector<std::uint8_t> compile_mod_shader_stage(const std::string& source, co
     // (program.hlsli TABLE_BIAS, NEBULA_METAL_TABLE_BIAS).
     std::vector<const char*> metal_defines = defines;
     if (bound_tables) {
-        metal_defines.push_back("NEBULA_METAL_TABLE_BIAS");
+        metal_defines.push_back("NEBULA_METAL_TABLE_BIAS=1");
     }
     const std::vector<std::uint32_t> spirv = vk::compile_mod_stage(source, includes, pixel, metal_defines, problem, bound_tables);
     if (spirv.empty()) {

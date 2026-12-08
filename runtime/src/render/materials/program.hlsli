@@ -86,13 +86,13 @@ uint map_slot(uint x) { return x >= 0x80000000u ? draw_tables[draw_maps + (x & 0
 // Only Metal's bound-table form declares it (NEBULA_METAL_TABLE_BIAS: the Apple build's programs, compile_programs.py
 // GALAXY_PROGRAMS_METAL, and Metal's mod programs): Vulkan's bound tables have no binding at t18, and Vulkan, Direct3D
 // and the array forms take the bias in their samplers, so their programs keep BIAS(n) as it was, byte for byte.
-#define VIEW_BIAS(n) (BIAS_KIND(n) == 1u ? view_map_bias.x : BIAS_KIND(n) == 2u ? view_map_bias.y : 0.0)
+#define KIND_BIAS(n) (BIAS_KIND(n) == 1u ? view_map_bias.x : BIAS_KIND(n) == 2u ? view_map_bias.y : 0.0)
 #if NEBULA_BOUND_TABLES && defined(NEBULA_METAL_TABLE_BIAS)
 StructuredBuffer<float> table_bias : register(t18);
 #define TABLE_BIAS(n) ((draw_flags & 0x800u) != 0u ? table_bias[n] : 0.0)
-#define BIAS(n) (TABLE_BIAS(n) + VIEW_BIAS(n))
+#define BIAS(n) (TABLE_BIAS(n) + KIND_BIAS(n))
 #else
-#define BIAS(n) VIEW_BIAS(n)
+#define BIAS(n) KIND_BIAS(n)
 #endif
 // FORM(n, c): what map n read as c gives through its view's channels (the view's own swizzle elsewhere).
 #if NEBULA_VIEW_FORMS
