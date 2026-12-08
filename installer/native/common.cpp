@@ -432,7 +432,7 @@ bool DirExists(const wstring& path) {
 long long FileSize(const wstring& path) {
     WIN32_FILE_ATTRIBUTE_DATA data;
     if (!GetFileAttributesExW(NativePath(path).c_str(), GetFileExInfoStandard, &data)) FailWin32(GetLastError(), path);
-    return (long long(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+    return (static_cast<long long>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
 }
 
 bool IsReparsePoint(const wstring& path) {

@@ -397,7 +397,7 @@ static void Transfer(const wstring& url, const wstring& partial, long long expec
         if (cancel.IsCanceled()) throw Error(ErrorKind::Canceled, L"The operation was canceled.");
         DWORD written = 0;
         if (!WriteFile(output, buffer.data(), DWORD(read), &written, nullptr)) FailWin32(GetLastError(), partial);
-        total += long long(read);
+        total += static_cast<long long>(read);
         if (expectedSize > 0 && total > expectedSize) Fail(ErrorKind::InvalidData, DisplayName(url) + L" is larger than the release says.");
         if (onBytes) onBytes(total);
     }
