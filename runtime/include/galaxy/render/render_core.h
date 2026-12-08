@@ -501,6 +501,7 @@ private:
     std::uint64_t stat_items_culled_ = 0u, stat_draws_no_pipeline_ = 0u;
     // The compose pass's jobs dispatched, and the walks whose compose blocks the CPU made (the renderer could not run it).
     std::uint64_t stat_compose_jobs_ = 0u, stat_compose_missed_walks_ = 0u;
+    unsigned compose_room_missed_ = 0u;  // walks the matrix ring had no room for the compose pass in (logged five times)
     std::vector<const core::ModelTables*> compose_models_;  // plan_compose's: each block's tables, or null
     std::uint64_t stat_rows_qpc_ = 0u, stat_rows_walks_ = 0u;  // the walks' time to the end of their rows, and how many
     // --diagnostics gpu-passes: what the walks drew against what the lists asked, summed over kDrawCountWalks walks
