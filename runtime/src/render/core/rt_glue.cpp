@@ -2132,6 +2132,19 @@ bool RenderCore::rt_program_live(const NebulaFrameList& list, const NebulaFrameI
             block[7u + (n - 3u)] = byte(v[0]) | byte(v[1]) << 8u | byte(v[2]) << 16u | byte(v[3]) << 24u;
         }
     }
+    // Word 15: the alpha its set's lights give a lit alpha channel (GX sums each light's colour alpha by its facing; the
+    // tracer takes them under full light), 0-255 summed and held, bit 8 set: given (mask bit 11). Skull Shark's lip's
+    // lights carry none, Mario's 255 (rt_common.hlsli rt_program_raster).
+    if (item.light_set < list.light_set_count) {
+        const NebulaFrameLightSet& set = list.light_sets[item.light_set];
+        float sum = 0.0f;
+        for (std::uint32_t l = 0; l < set.count && set.first + l < list.light_count; ++l) {
+            const float a = list.lights[set.first + l].color[3];
+            sum += std::isfinite(a) ? std::max(a, 0.0f) : 0.0f;
+        }
+        block[0] |= 1u << 11u;
+        block[15] = static_cast<std::uint32_t>(std::lround(std::min(sum, 255.0f))) | 256u;
+    }
     if (block[0] == 0u) {
         return false;
     }
