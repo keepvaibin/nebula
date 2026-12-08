@@ -135,6 +135,7 @@ void walk_while_accepting() {
         std::fprintf(stderr, "FAILED: turn_unpolled gave %d turns to pointers read from the list's old storage\n", strangers);
         ++failed;
     }
+    std::vector<Item*, Poisoning<Item*>>().swap(list);  // the list's last storage joins the kept blocks, freed below
     for (const auto& block : Poisoning<Item*>::kept()) ::operator delete(block.first);
     Poisoning<Item*>::kept().clear();
 }
