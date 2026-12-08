@@ -454,14 +454,28 @@ def pc_start_only(test: dict):
     return ""
 
 
-def device_left_out(tests: dict, name: str):
-    """Why the suite's test `name` is not run on an Android device ("" when it is): its own pc_start_only, else that of a test
-    it continues from (continue_from, followed back): a test that starts where a test left out here ended has nothing to
-    start from (12-08: consent/6401c-import-loads failed its setup on the tablet after 6401-import was left out)."""
+def device_disc(serial):
+    """The disc of the game the test app on the device `serial` carries (its game.pak's header, luma_test_android.py
+    prepare installs it), or None when it has none or does not answer."""
+    import luma_test
+    import luma_test_android
+    return luma_test.pak_disc_of(luma_test_android.Device(serial).pak_header())
+
+
+def device_left_out(tests: dict, name: str, disc=None):
+    """Why the suite's test `name` is not run on an Android device ("" when it is): its own pc_start_only, or a disc it
+    needs that is not `disc`, the device's game (the test app carries one game: the computers prove a test of another disc
+    with that disc's pak; 12-08: safestart/6606 and 6607 came back not-run, env, on the tablet, so the check was never
+    judged), else either of a test it continues from (continue_from, followed back): a test that starts where a test left
+    out here ended has nothing to start from (12-08: consent/6401c-import-loads failed its setup on the tablet after
+    6401-import was left out)."""
     seen = set()
     while isinstance(name, str) and name in tests and name not in seen:
         seen.add(name)
         why = pc_start_only(tests[name])
+        needs = tests[name].get("disc")
+        if not why and disc and isinstance(needs, str) and needs != disc:
+            why = "needs disc %s: the device's game is %s" % (needs, disc)
         if why:
             return why if not seen - {name} else "it continues from %s, left out: %s" % (name, why)
         name = follows(tests, name)
@@ -485,6 +499,7 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
     """What one origin's suites run: (rows already known, units, the tests to judge). A test the selection takes
     brings the tests it continues from. Each test's run folder is emptied first."""
     rows, units, judged = [], [], []
+    disc = device_disc(args.device) if getattr(args, "device", None) else None
     for suite_json in sorted(copy.glob("*/suite.json")):
         suite = suite_json.parent
         label = prefix + suite.name
@@ -507,8 +522,8 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
             if sanitizer_finds(test, getattr(args, "bin", None)):
                 print("mod_tests: %s/%s left out of this build: %s" % (label, name, sanitizer_finds(test, args.bin)), flush=True)
                 continue
-            if getattr(args, "device", None) and device_left_out(tests, name):
-                print("mod_tests: %s/%s left out on a device: %s" % (label, name, device_left_out(tests, name)), flush=True)
+            if getattr(args, "device", None) and device_left_out(tests, name, disc):
+                print("mod_tests: %s/%s left out on a device: %s" % (label, name, device_left_out(tests, name, disc)), flush=True)
                 continue
             broken = [m for m in test_mods(folder, test) if m in build_failed]
             if broken:
