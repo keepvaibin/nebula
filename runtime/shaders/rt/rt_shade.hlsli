@@ -577,6 +577,7 @@ void rt_count_dome(float3 dome) {
 // the same set (threads 0 to 63 by 0 to 63), so both divide by the same number and open ground at the player reads 1.
 // A direction that meets no dome is not counted.
 static const uint kDomeDirections = 4096u;
+static const float kSunOverMean = 4.0f, kSunWeightMost = 64.0f, kSunUnit = 256.0f;  // the dome's brightest part
 void rt_count_dome_directions(uint2 id) {
     if (any(id >= uint2(64u, 64u)) || !(dot(g_up.xyz, g_up.xyz) > 0.25f)) {
         return;
@@ -592,7 +593,21 @@ void rt_count_dome_directions(uint2 id) {
     }
     RtHit h;
     rt_hit_read(item, triangle_, where_, far_, float3(0.0f, 0.0f, 0.0f), dir, 0.05f, h);
-    rt_count_dome(rt_dome_light(h));  // the mean in linear light, as every ratio to it
+    const float3 dome = rt_dome_light(h);
+    rt_count_dome(dome);  // the mean in linear light, as every ratio to it
+    // The dome's brightest part, where its painted sun is (counters 53 to 56): each direction by how far its light
+    // stands over kSunOverMean times the dome's mean, in the world (fixed point, kSunUnit a unit, a weight held to
+    // kSunWeightMost: 4096 directions sum inside 31 bits), for the host's traced sun where the stage's key follows
+    // the camera (rt_glue.cpp rt_sun).
+    const float mean = rt_dome_mean_lum();
+    if (mean > 1e-4f) {
+        const float weight = clamp(rt_lum(dome) / mean - kSunOverMean, 0.0f, kSunWeightMost);
+        const float3 world = rt_world_dir(dir) * (weight * kSunUnit);
+        rt_count_sum(53u, asuint(int(round(world.x))));
+        rt_count_sum(54u, asuint(int(round(world.y))));
+        rt_count_sum(55u, asuint(int(round(world.z))));
+        rt_count_sum(56u, uint(weight * kSunUnit + 0.5f));
+    }
 }
 
 

@@ -484,6 +484,7 @@ enum {
 enum {
     NEBULA_FRAME_HAS_SCENE = 1u << 1,  /* draws a 3D scene */
     NEBULA_FRAME_HOLD = 1u << 2,       /* nothing new to show: the picture shown stays */
+    NEBULA_FRAME_CAMERA_IN_WATER = 1u << 3, /* the scene's camera is inside a body of water (the game's water areas) */
 };
 
 /* Draws the game orders far to near at a camera (FRAME-MODEL 2.15, R7.2): a run of `entry_count` entries from

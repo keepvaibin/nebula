@@ -767,6 +767,11 @@ public:
     std::uint32_t dome_stage = 0xFFFFFFFFu;        // the stage the dome's mean is of
     float sun_world[3]{};                          // the game's sun as it last named it, in the world (rt_sun)
     std::uint32_t sun_world_stage = 0xFFFFFFFFu;   // the stage it named it on
+    float sky_sun[3]{};                            // the dome's brightest part, in the world (rt_count_dome_directions)
+    float sky_sun_weight = 0.0f;                   // its running weight (0: none seen)
+    std::uint32_t sky_sun_stage = 0xFFFFFFFFu;     // the stage it is of
+    float key_world[3]{};                          // the last key that stayed in the world, in the world (rt_sun)
+    std::uint32_t key_world_stage = 0xFFFFFFFFu;   // the stage it is of
     double sharc_anchor[3]{};
     bool sharc_anchored = false;
     std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)

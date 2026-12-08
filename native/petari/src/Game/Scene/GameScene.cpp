@@ -609,6 +609,9 @@ void GameScene::draw3D() const {
     MotionSignal::sceneCamera(sceneCamera);
     NebulaHost::gameStage(MR::getCurrentStageName());
     Frame::sceneBegin(sceneCamera);
+    if (MR::isCameraInWater()) {
+        Frame::sceneInWater();  // ray tracing's view from inside the water (its medium, Snell's window)
+    }
     GameLightSignal::frame();    // the ray-tracing record opens (the game's own lamps, the sun, the landing cue's input)
     luma::draw::light::frame();  // the mods' lights (draw.light); one load while no mod has one
     CategoryList::execute(MR::DrawType_AstroDomeSkyClear);

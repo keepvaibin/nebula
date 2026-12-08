@@ -274,8 +274,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // Its own light against the frame's (rt_item_light): the raster's ambient and key for its draw.
     RtItemLight own = rt_item_light_frame();
+    const bool character_ = own_item != 0u && rt_item_character(g_at.x + (own_item - 1u) * kItemBytes);
     if (own_item != 0u) {
         own = rt_item_light(g_at.x + (own_item - 1u) * kItemBytes);
+    }
+    // A character's own ambient no brighter than the frame's: the game's high ambient on a character (Sea Slide's
+    // penguins 3.7 to 9.1 times the frame's, Mario's own) is its rig's, which lifts it to white wherever the camera
+    // stands; over the traced sky it lit Toy Time's Mario whole in the shade where the Gearmo beside him lay dark.
+    if (character_) {
+        own.sky = min(own.sky, 1.0f);
     }
     sky_seen = rt_item_sky(own, sky_seen, sky, open_);
     sky_seen = max(sky_seen, rt_fill_floor(own, sky) * lerp(1.0f, open_, kFillOcclusion));
@@ -290,11 +297,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     // A character's shade in the frame's ambient colour at its own strength: the game lights a character by its own
     // light set, never in the sky picture's colour. In the blue sky's hue Sea Slide's penguins' white bellies read
     // lavender (144 158 202 where the game shows 255 255 255) once the eye key fell to a trace.
-    if (own_item != 0u && rt_item_character(g_at.x + (own_item - 1u) * kItemBytes)) {
+    if (character_) {
         sky_seen = rt_frame_ambient(sky_seen);
     }
-    // The fill the raster lights it by besides the key (a character's camera light, a planet's second light).
-    if (own_item != 0u) {
+    // The fill the raster lights it by besides the key (a planet's second light). Not a character's: its fill is its
+    // rig's light by the camera (light 1), unshadowed, and on Toy Time's Mario it lit his back whole in the shade.
+    if (own_item != 0u && !character_) {
         sky_seen += rt_fill_light(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own) * open_;
     }
     // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
@@ -317,9 +325,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 light = sun * sun_tint * v + sky_seen;
     // A character's own raster light (rt_eye_key) floors its light where the sun does not reach it: by the share of a
     // face square to the sun that this one takes, none where it is sunlit.
+    float reach = 1.0f;
     if (own_item != 0u) {
         const float most = dot(rt_sun_facing(1.0f) * own.sun, kLuminance);
-        const float reach = sun_traced && most > 1e-4f ? saturate(dot(sun * v, kLuminance) / most) : 0.0f;
+        reach = sun_traced && most > 1e-4f ? saturate(dot(sun * v, kLuminance) / most) : 0.0f;
         const float3 game = rt_own_sun(own, rt_eye_key(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own)) * (kEyeKeyShare * open_);
         light = lerp(light, max(light, game), 1.0f - reach);
     }
@@ -353,15 +362,19 @@ void main(uint3 id : SV_DispatchThreadID) {
     // art as drawn), where the factor again lit Good Egg's sunlit boards orange (e53). The factor on the display's
     // values, in linear light.
     const bool character = own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 4u) & kItemSetCharacter) != 0u;
-    const float over = character ? rt_base_over(base.a) : 1.0f;
+    // By the sun's reach: the factor is the game's lit channel doubled under its key, never in the shade (by the
+    // whole factor, 2^2.2 in linear light, Mario's cap and overalls shone out of a shadow).
+    const float over = character ? lerp(1.0f, rt_base_over(base.a), reach) : 1.0f;
     float3 lit = colour * (light * cue + lamps);
     if (over > 1.0f) {
         lit = min(lit * rt_lin(over.xxx).x, 1.0f);
     }
     float3 shaded = lit * saturate(mirror.a) + max(mirror.rgb, 0.0f) * cue;
-    if ((g_pass.w & 16u) != 0u) {
-        const float4 air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -place_at(pixel.xy).z);
-        shaded = shaded * saturate(air.a) + max(air.rgb, 0.0f);
+    {
+        const bool air_traced = (g_pass.w & 16u) != 0u;
+        const float3 seen_at = place_at(pixel.xy);
+        const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -seen_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+        shaded = rt_eye_medium(shaded, air, air_traced, length(seen_at));
     }
     rt_count_sum(32u, dot(light, kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour

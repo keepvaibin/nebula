@@ -93,12 +93,16 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_out[id.xy] = rt_finite(float4(rt_display(t * 0.25f), 1.0f));  // a developer's view: T's walk (rt_transmit.hlsl transmit_why)
         return;
     }
-    if (water && (g_more.z & 4096u) != 0u) {
-        g_out[id.xy] = rt_finite(float4(rt_tone(t), 1.0f));
-        return;
-    }
     rt_shade_begin(g_pass.w);
     const RtSurface s = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
+    if (water && (g_more.z & 4096u) != 0u) {
+        // The surface seen from inside (rt_transmit.hlsl: what reaches its underside), through the water between it
+        // and the eye (rt_eye_medium).
+        const bool air_traced = (g_pass.z & 2u) != 0u;
+        const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+        g_out[id.xy] = rt_finite(float4(rt_tone(rt_eye_medium(t, air, air_traced, length(s.at))), 1.0f));
+        return;
+    }
     const float3 look = normalize(s.at);
     const float3 n = dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
@@ -208,9 +212,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 mirrored = framed_mirror ? sheen : framed_shell ? f * r : max(f * r, sheen);
     const float keep = framed_mirror ? 1.0f : 1.0f - f;  // the mirror's view holds its reflection: no Fresnel share off it
     float3 colour = view == 2u ? keep * under : view == 5u ? mirrored + glint : mirrored + glint + keep * under;
-    if ((g_pass.z & 2u) != 0u && view == 0u) {
-        const float4 air = rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z);
-        colour = colour * saturate(air.a) + max(air.rgb, 0.0f);
+    if (view == 0u) {
+        const bool air_traced = (g_pass.z & 2u) != 0u;
+        const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+        colour = rt_eye_medium(colour, air, air_traced, length(s.at));
     }
     // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
     const float3 shown = view == 0u ? rt_fogged(at, rt_tone(colour), -s.at.z) : rt_tone(colour);
