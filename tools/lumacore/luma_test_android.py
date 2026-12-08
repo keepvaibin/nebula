@@ -576,6 +576,18 @@ def apk_package(apk):
     return None
 
 
+# The test app's runtime permissions (platform/android/app/src/main/AndroidManifest.xml), granted before each run as
+# `adb install -g` grants them: a test that opens the microphone or a camera would otherwise leave the system's question
+# over the game screen, unanswered on an unattended device, and no later start would draw (12-07: 96 runs, 5 hours).
+RUNTIME_PERMISSIONS = ("android.permission.RECORD_AUDIO", "android.permission.CAMERA",
+                       "android.permission.POST_NOTIFICATIONS")  # Android 13 on; refused harmlessly before
+
+
+def grant_permissions(device):
+    for permission in RUNTIME_PERMISSIONS:
+        device.shell("pm grant %s %s" % (PACKAGE, permission))
+
+
 def install_test_app(device, apk):
     """adb install -r of `apk` once its own id is PACKAGE: adb installs by the APK's id, so a player's build (dev.nebula.galaxy)
     would replace the player's game. Returns adb's last line; raises SystemExit, before adb is asked, for any other APK."""
@@ -673,6 +685,17 @@ def write_window(test, run_folder):
         path.unlink()
 
 
+def carry_device_data(lt, previous, run_folder):
+    """continue_from on a device: the mods' data and the Exchange folder as the test before left them (lt.CARRIED_DATA).
+    The test app keeps them in the run's appdata itself (appdata/mod-data, as the device's run folder comes back), not in
+    appdata/Nebula as a computer's game (lt.run_data_folder): carried from there, a continued test found none (12-07:
+    2258b-dotted-data-next and 2314-written-at-end read LUMA_E_NOT_FOUND on the tablet)."""
+    for sub in lt.CARRIED_DATA:
+        source = previous / "appdata" / sub
+        if source.is_dir():
+            shutil.copytree(source, run_folder / "appdata" / sub, symlinks=True)
+
+
 def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time, sleep=time.sleep):
     for m in test["mods"]:
         if m["install"] == "import":
@@ -699,7 +722,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
         for sub in ("saves", "settings"):
             shutil.rmtree(run_folder / sub)
             shutil.copytree(previous / sub, run_folder / sub)
-        lt.carry_data(previous, run_folder)
+        carry_device_data(lt, previous, run_folder)
     lt.place_saves(test, run_folder)
     # The libraries the app carries are the ones the run starts; their hashes are the bin folder's, built with them.
     frozen = {name: lt.sha256(bin_folder / name) for name in (lt.HOST["game"], lt.HOST["extension"])}
@@ -738,6 +761,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     if code != 0:
         raise lt.SetupFailed("the run's folder could not be unpacked on the device: %s" % out.strip()[:200])
 
+    grant_permissions(device)
     device.shell("am force-stop " + PACKAGE)
     device.adb("logcat", "-c")
     began = clock()

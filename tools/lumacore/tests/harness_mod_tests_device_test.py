@@ -8,6 +8,8 @@ python -X utf8 -I tools/lumacore/tests/harness_mod_tests_device_test.py
 3. pc_start_only: a test of a start only a computer's game makes (import by start argument, hidden game files, a safe start
    asked), or whose "systems" leave Android out, is named, so a device run leaves it out; every other test is run.
 4. run_unit: a device run gives the runner --device (and --device-lock when given) and no --pak; a computer's run gives --pak.
+5. DARK_RUNS: on a device, once 3 runs in a row drew no frame (timeout, frames -1) the rest are not started and judge names
+   why; a run that drew resets the count; a computer's runs are never stopped.
 The runner is not started: subprocess.run is replaced by one that records what it was given.
 Exit 0 when every case holds.
 """
@@ -87,6 +89,51 @@ def main():
               "a device run: --device and --device-lock, no --pak: %s" % dev)
         check("--device" not in pc and "--pak" in pc and "--device" not in old and "--pak" in old,
               "a computer's run: --pak, no --device (and an args without the device fields)")
+
+    # 5. Dark runs: the fake runner files each test's result, drawn or not as `dark` says.
+    with tempfile.TemporaryDirectory() as tmp:
+        t = pathlib.Path(tmp)
+        started = []
+        dark = {}
+
+        def runner(cmd, **kw):
+            name = cmd[cmd.index("--test") + 1]
+            started.append(name)
+            folder = t / "runs" / "runs" / "guard" / name / "vulkan"
+            folder.mkdir(parents=True, exist_ok=True)
+            result = {"verdict": "timeout", "frames": -1} if dark[name] else {"verdict": "pass", "frames": 900}
+            (folder / "result.json").write_text(json.dumps(result), encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        def go(names, device):
+            started.clear()
+            args = argparse.Namespace(bin="B", renderer="vulkan", commit="c", wait_while=None, pak="P.pak", device=device,
+                                      device_lock=None)
+            for i, name in enumerate(names):
+                unit = {"origin": "", "suite": t / "guard", "index": i, "tag": "", "tests": [name], "run_root": t / "runs"}
+                mod_tests.run_unit(args, unit, t / ("w-%s-%s" % (device, i)))
+            return args
+
+        real = subprocess.run
+        subprocess.run = runner
+        try:
+            names = ["a", "b", "c", "d", "e", "f", "g"]
+            dark.update({"a": True, "b": False, "c": True, "d": True, "e": True, "f": True, "g": True})
+            args = go(names, "SER")
+            check(started == ["a", "b", "c", "d", "e"], "three dark runs in a row stop the device's run, b reset it: %s" % started)
+            check("3 runs in a row on SER drew no frame (the last guard/e)" in getattr(args, "dark_stop", ""),
+                  "the reason names the device and the last dark run: %r" % getattr(args, "dark_stop", ""))
+            log = t / "w-SER-5" / "logs" / "guard-vulkan-5.log"
+            check(log.exists() and "not started" in log.read_text(encoding="utf-8"), "a test not started says so in its log")
+            rows = mod_tests.judge(args, [("guard", t / "guard", "f", None, False)], t / "runs", {})
+            check(rows and rows[0][2] == "no-result" and rows[0][3].startswith("not started: 3 runs in a row"),
+                  "judge's row for a test not started gives the reason: %s" % rows)
+            for name in names:
+                (t / "runs" / "runs" / "guard" / name / "vulkan" / "result.json").unlink(missing_ok=True)
+            go(names, None)
+            check(started == names, "a computer's dark runs never stop the run: %s" % started)
+        finally:
+            subprocess.run = real
 
     for f in failures:
         print("FAIL:", f)

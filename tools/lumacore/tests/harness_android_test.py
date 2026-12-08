@@ -36,6 +36,7 @@ python -X utf8 -I tools/lumacore/tests/harness_android_test.py [--work <folder>]
 Exit 0 when every case holds.
 """
 import importlib.util
+import inspect
 import io
 import pathlib
 import shutil
@@ -371,6 +372,28 @@ def main():
     clean = StartDevice(alive=2, record=RECORD % (1, 0))
     code, seen = android.start_check(clean, 300, 120, clock=clean.clock, sleep=clean.sleep)
     check(code == 0 and "the activity's life" not in seen, "a clean start check reads no events: %s" % seen)
+    with tempfile.TemporaryDirectory() as tmp:
+        before, after = pathlib.Path(tmp) / "before", pathlib.Path(tmp) / "after"
+        (before / "appdata" / "mod-data" / "dot.ids").mkdir(parents=True)
+        (before / "appdata" / "mod-data" / "dot.ids" / "kept.bin").write_bytes(b"x")
+        (before / "appdata" / "Exchange").mkdir()
+        (after / "appdata").mkdir(parents=True)
+        android.carry_device_data(luma_test, before, after)
+        check((after / "appdata" / "mod-data" / "dot.ids" / "kept.bin").read_bytes() == b"x"
+              and (after / "appdata" / "Exchange").is_dir(),
+              "a continued device run starts with the mods' data and Exchange where the test app keeps them (appdata/)")
+    body = inspect.getsource(android.run_on_device)
+    check("carry_device_data(lt, previous, run_folder)" in body and "lt.carry_data(" not in body,
+          "a device run carries from the device's layout, not a computer's (appdata/Nebula)")
+    granted = StartDevice(alive=2, record=RECORD % (1, 0))
+    android.grant_permissions(granted)
+    asked = [c for c in granted.commands if c.startswith("pm grant ")]
+    check(asked == ["pm grant %s %s" % (android.PACKAGE, p) for p in android.RUNTIME_PERMISSIONS]
+          and {"android.permission.RECORD_AUDIO", "android.permission.CAMERA"} <= set(android.RUNTIME_PERMISSIONS),
+          "the test app's microphone and camera are granted, as adb install -g would: %s" % asked)
+    body = inspect.getsource(android.run_on_device)
+    check(0 <= body.find("grant_permissions(device)") < body.find("device.start_activity("),
+          "a device run grants them before its start, so no system question covers the game screen")
     hung = StartDevice(alive=-1, record="")
     code, seen = android.start_check(hung, 300, 120, clock=hung.clock, sleep=hung.sleep)
     hung_seen = seen

@@ -300,13 +300,29 @@ def test_mods(folder: pathlib.Path, test: dict):
     return out
 
 
+# A device's runs in a row that never drew a frame (verdict timeout, frames -1) before its run stops: past them the device
+# no longer starts the game (12-07: a system question left over the game screen by a test that opened the microphone,
+# then 96 tests of 3 minutes each, 5 hours with the gate's lock held), and every later test would wait out its limit too.
+DARK_RUNS = 3
+
+
+def dark_run(result):
+    """A device's run that never drew a frame: the game screen never came up."""
+    return result is not None and result.get("verdict") == "timeout" and result.get("frames") == -1
+
+
 def run_unit(args, unit, work):
     """One runner on some tests of one suite (luma_test.py run <the copy's suite.json> --test ...), with its own lock
-    and log: the runner's exit code and log. Units run side by side; each test has its own run folder."""
+    and log: the runner's exit code and log. Units run side by side; each test has its own run folder. On a device,
+    once DARK_RUNS runs in a row drew no frame, the rest are not started: their log says why (judge's no-result rows)."""
     log = work / "logs" / ("%s%s-%s-%d%s.log" % (unit["origin"], unit["suite"].name, args.renderer, unit["index"], unit["tag"]))
     lock = work / "locks" / log.with_suffix(".lock").name
     log.parent.mkdir(parents=True, exist_ok=True)
     lock.parent.mkdir(parents=True, exist_ok=True)
+    device = getattr(args, "device", None)
+    if device and getattr(args, "dark_stop", ""):
+        log.write_text("mod_tests: not started: %s\n" % args.dark_stop, encoding="utf-8")
+        return 2, log
     cmd = [sys.executable, str(RUNNER), "run", str(unit["suite"] / "suite.json"), "--bin", args.bin,
            "--work", str(unit["run_root"]), "--renderer", args.renderer, "--who", "mod_tests", "--commit", args.commit,
            "--lock", str(lock)]
@@ -320,6 +336,14 @@ def run_unit(args, unit, work):
         time.sleep(30)
     with open(log, "w", encoding="utf-8") as out:
         r = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT)
+    if device:  # one unit at a time on a device (--parallel 1): the count is the device's runs in their order
+        for name in unit["tests"]:
+            result, _ = read_result(unit["run_root"], unit["suite"], name, args.renderer)
+            args.dark_count = getattr(args, "dark_count", 0) + 1 if dark_run(result) else 0
+            if args.dark_count >= DARK_RUNS and not getattr(args, "dark_stop", ""):
+                args.dark_stop = ("%d runs in a row on %s drew no frame (the last %s/%s): the device no longer starts the game"
+                                  % (DARK_RUNS, device, unit["suite"].name, name))
+                print("mod_tests: %s; the rest are not started" % args.dark_stop, flush=True)
     return r.returncode, log
 
 
@@ -489,7 +513,9 @@ def judge(args, judged, run_root, logs_by_suite):
     for label, suite, name, expected, twice in judged:
         result, folder = read_result(run_root, suite, name, args.renderer)
         if result is None:
-            rows.append((label, name, "no-result", "the runner left no result.json (log: %s)" % logs_by_suite.get(suite, "?")))
+            why = ("not started: %s" % args.dark_stop) if getattr(args, "dark_stop", "") else (
+                "the runner left no result.json (log: %s)" % logs_by_suite.get(suite, "?"))
+            rows.append((label, name, "no-result", why))
             continue
         if expected is None:
             rows.append((label, name, result["verdict"], result.get("reason", "")))
