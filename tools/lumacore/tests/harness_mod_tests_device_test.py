@@ -7,7 +7,8 @@ python -X utf8 -I tools/lumacore/tests/harness_mod_tests_device_test.py
    device's (the game refuses a mod naming a platform whose library is missing); one naming only others keeps them.
 3. pc_start_only: a test of a start only a computer's game makes (import by start argument, hidden game files, a safe start
    asked), or whose "systems" leave Android out, is named, so a device run leaves it out; every other test is run.
-   device_left_out: a test continuing from one left out is left out, naming it (tests/mods: consent/6401c-import-loads).
+   device_left_out: a test continuing from one left out is left out, naming it (tests/mods: consent/6401c-import-loads); so
+   is a test needing a disc other than the device's game (tests/mods: safestart/6606 and 6607 on the US disc).
 4. run_unit: a device run gives the runner --device (and --device-lock when given) and no --pak; a computer's run gives --pak.
 5. DARK_RUNS: on a device, once 3 runs in a row drew no frame (timeout, frames -1) the rest are not started and judge names
    why; a run that drew resets the count; a computer's runs are never stopped.
@@ -78,9 +79,26 @@ def main():
                          for n in ("6401-import", "6401c-import-loads")}
         check("continues from 6401-import" in mod_tests.device_left_out(consent_tests, "6401c-import-loads"),
               "tests/mods: consent/6401c-import-loads is left out on a device with 6401-import")
-        check("device_left_out(tests, name)" in inspect.getsource(mod_tests.plan_origin)
-              and "pc_start_only(test)" not in inspect.getsource(mod_tests.plan_origin),
-              "a device run leaves out by device_left_out (the chain), not by the test alone")
+        discs = {"j": {"name": "j", "disc": "RMGJ01"}, "k": {"name": "k", "continue_from": "j"}, "u": {"name": "u", "disc": "RMGE01"},
+                 "n": {"name": "n"}}
+        check(mod_tests.device_left_out(discs, "j", "RMGE01") == "needs disc RMGJ01: the device's game is RMGE01"
+              and "continues from j" in mod_tests.device_left_out(discs, "k", "RMGE01")
+              and mod_tests.device_left_out(discs, "u", "RMGE01") == mod_tests.device_left_out(discs, "n", "RMGE01") == ""
+              and mod_tests.device_left_out(discs, "j", "RMGJ01") == "" and "needs disc RMGE01" in mod_tests.device_left_out(discs, "u", "RMGJ01")
+              and mod_tests.device_left_out(discs, "j") == mod_tests.device_left_out(discs, "j", None) == "",
+              "a test needing a disc other than the device's game is left out (and one continuing from it), naming both; "
+              "the device's own disc, no disc named and an unknown device game run")
+        safestart = mod_tests.TESTS / "safestart"
+        safestart_tests = {n: json.loads((safestart / n / "test.json").read_text(encoding="utf-8"))
+                           for n in ("6605-notice-narrow", "6606-notice-unspaced", "6607-notice-long-words")}
+        check("needs disc RMGJ01" in mod_tests.device_left_out(safestart_tests, "6606-notice-unspaced", "RMGE01")
+              and "needs disc RMGP01" in mod_tests.device_left_out(safestart_tests, "6607-notice-long-words", "RMGE01")
+              and mod_tests.device_left_out(safestart_tests, "6605-notice-narrow", "RMGE01") == "",
+              "tests/mods: safestart/6606 and 6607 are left out on a device whose game is the US disc; 6605 runs")
+        plan = inspect.getsource(mod_tests.plan_origin)
+        check("device_left_out(tests, name, disc)" in plan and "disc = device_disc(args.device)" in plan
+              and "pc_start_only(test)" not in plan,
+              "a device run leaves out by device_left_out (the chain and the device's disc), not by the test alone")
         listed = sorted("%s/%s" % (p.parent.parent.name, p.parent.name) for p in mod_tests.TESTS.glob("*/*/test.json")
                         if mod_tests.pc_start_only(json.loads(p.read_text(encoding="utf-8"))))
         # The eleven divide-fault guard tests name windows and linux (12-07): an integer divide by zero does not trap on arm64.

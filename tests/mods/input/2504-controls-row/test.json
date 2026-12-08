@@ -2,6 +2,11 @@
   "harness": 1,
   "name": "2504-controls-row",
   "about": "in-follow's spin2 follows its control (bound 0) until its row in Settings > Controls is given Tab and applied: then it is bound (1)",
+  "systems": [
+    "windows",
+    "linux",
+    "macos"
+  ],
   "proves": [
     "services.input"
   ],
