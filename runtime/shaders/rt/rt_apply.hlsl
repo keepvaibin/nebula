@@ -168,6 +168,54 @@ static float3 g_lens_seen = float3(0.0f, 0.0f, 0.0f);
 
 // The pixel's factor and added colour, the lens's view over them by its share. The clear layer (rt_clear.hlsl) is drawn
 // over them by the renderer where the game drew its first water or glass (RenderCore::rt_clear_over).
+// A hot body's moving crust (lava, a sun: item word 1 kRtItemHot): molten rock cools to dark plates that the flow under
+// them breaks and drifts apart, the melt glowing in the cracks between; the art's own glow scaled by it, about its own
+// mean so the body lights its place as before. Cells kCrustCell units wide (3D, the world's: a fall of lava or a sun's
+// ball as a pool), drifting at kCrustDrift units a second; a crack kCrackWidth of a cell wide; the plates at kCrustDim
+// of the glow, the cracks kMeltHot, each plate breathing by kCrustBreath at its own pace. Faded to 1 where a cell is
+// under kCrustPixels pixels across, so the far lava never shimmers.
+static const float kCrustCell = 170.0f, kCrustDrift = 9.0f, kCrackWidth = 0.18f, kCrustDim = 0.62f, kMeltHot = 1.9f,
+                   kCrustBreath = 0.12f, kCrustPixels = 6.0f;
+float crust_hash(float3 c) {
+    return frac(sin(dot(c, float3(127.1f, 311.7f, 74.7f))) * 43758.5453f);
+}
+float3 crust_point(float3 c) {
+    return float3(crust_hash(c), crust_hash(c + 19.19f), crust_hash(c + 47.47f));
+}
+float lava_crust(float3 world, float footprint) {
+    const float fade = saturate((kCrustCell / max(footprint, 1e-3f) - kCrustPixels) / kCrustPixels);
+    if (fade <= 0.0f) {
+        return 1.0f;
+    }
+    const float seconds = g_stage.z;
+    const float3 q = world / kCrustCell + float3(0.37f, -0.21f, 0.29f) * (seconds * kCrustDrift / kCrustCell);
+    const float3 cell = floor(q);
+    float nearest = 8.0f, second = 8.0f;
+    float3 nearest_cell = cell;
+    [unroll] for (int z = -1; z <= 1; ++z) {
+        [unroll] for (int y = -1; y <= 1; ++y) {
+            [unroll] for (int x = -1; x <= 1; ++x) {
+                const float3 c = cell + float3(x, y, z);
+                const float3 d = c + crust_point(c) - q;
+                const float d2 = dot(d, d);
+                if (d2 < nearest) {
+                    second = nearest;
+                    nearest = d2;
+                    nearest_cell = c;
+                } else if (d2 < second) {
+                    second = d2;
+                }
+            }
+        }
+    }
+    // The way to the plate's edge (F2 - F1 of the distances): the melt where it is under kCrackWidth.
+    const float edge = sqrt(second) - sqrt(nearest);
+    const float melt = 1.0f - smoothstep(0.0f, kCrackWidth, edge);
+    const float breath = 1.0f + kCrustBreath * sin(6.2831853f * (crust_hash(nearest_cell + 3.3f) + seconds * (0.05f + 0.1f * crust_hash(nearest_cell))));
+    const float glow = lerp(kCrustDim * breath, kMeltHot, melt);
+    return lerp(1.0f, glow, fade);
+}
+
 void apply_put(uint2 id, float4 factor, float4 added) {
     if (g_lens_share > 0.0f) {
         factor.rgb *= 1.0f - g_lens_share;
@@ -248,7 +296,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 smooth_ = rt_unoct(g_normals.Load(pixel).rg);
     const uint flags = uint(g_material.Load(pixel).b * 255.0f + 0.5f);
     if ((flags & kSurfaceEmissive) != 0u) {
-        apply_put(id.xy, float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));  // shows itself
+        // It shows itself; a hot body by its moving crust (lava_crust).
+        const uint hot_item = g_item_map.Load(pixel).x;
+        float hot = 1.0f;
+        if (hot_item != 0u && (g_items.Load(g_at.x + (hot_item - 1u) * kItemBytes + 4u) & kRtItemHot) != 0u) {
+            const float3 hot_at = place_at(pixel.xy);
+            hot = lava_crust(rt_wave_world(hot_at), length(hot_at) * abs(g_ray.x));
+        }
+        apply_put(id.xy, float4(hot, hot, hot, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
         g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }

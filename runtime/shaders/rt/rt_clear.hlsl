@@ -108,9 +108,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
     const float ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (water || foam ? kWaterIor : kGlassIor);
     const float c = saturate(-dot(n, look));
-    const float f0 = (ior - 1.0f) / (ior + 1.0f) * ((ior - 1.0f) / (ior + 1.0f));
-    const float g = 1.0f - c;
-    const float f = f0 + (1.0f - f0) * g * g * g * g * g;
+    // Glass by its index against the medium about it (rt_ior_seen: air in water turns its rim to a mirror); water and
+    // foam against air.
+    const float f = rt_fresnel_seen(water || foam ? ior : rt_ior_seen(ior), c);
     // R: the mirror ray's light, the radiance cache's at its hit where it holds that place, else the open sky's mean.
     // A wave's normal far off the plane at a grazing look sends the mirror under the water's own surface: turned up
     // over it, as the reflections' rays are (rt_reflect.hlsl). Left under it, the ray started below the sheet and met

@@ -272,11 +272,105 @@ constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u <
 // add_lamp); the share of its bound's disc a part fills; a particle point's radius, units.
 constexpr std::size_t kRtGlowLampsMost = 128u;
 constexpr float kRtGlowMostRadius = 400.0f, kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
+// A glowing part the game draws from its own vertices that is wider than one emitter (an electric rail's spark: long
+// and thin, its bound a sphere about all of it) is a chain of emitters along its vertices (rt_glow_chain): a cell's
+// side, units; the most a part makes (the cell grows until it fits); a link's least radius, units.
+constexpr float kRtGlowChainCell = 300.0f, kRtGlowChainNarrowest = 25.0f;
+constexpr std::size_t kRtGlowChainMost = 16u;
 // rt_shade.hlsli: item word 1's glowing kinds. An area light (a glowing part no emitter stands for: wider than one, or
 // with no bound): the rays that light something take its light where they meet it. A being's glowing body (a
 // character's, or skinned: a Luma, a Tico): lit as its material, its glow over that. A hot body (lava, a sun: the
 // record's glow rule GLOW_NAME): it shows its own colour whatever light reaches it.
 constexpr std::uint32_t kRtItemArea = 32u, kRtItemBeing = 1u << 30u, kRtItemHot = 1u << 31u;
+
+// A glowing part's chain of emitters (kRtGlowChainCell): its vertices (`count` places of three floats `stride` bytes
+// apart) taken to the world by `rows` (3 rows of 4) and gathered by cell; a link at each cell's mean, its radius the
+// farthest of its vertices from that mean. Its length there (twice the radius, in metres) scales a candela strength:
+// rt_glow.tsv gives a long thin model's value a metre of its length. Empty where a place is not a number.
+struct RtGlowLink {
+    float at[3];
+    float radius;
+};
+std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const float (*rows)[4]) {
+    std::vector<std::array<float, 3>> world;
+    world.reserve(count);
+    float lo[3] = {INFINITY, INFINITY, INFINITY}, hi[3] = {-INFINITY, -INFINITY, -INFINITY};
+    for (std::uint32_t v = 0; v < count; ++v) {
+        float p[3];
+        std::memcpy(p, vertices + std::size_t{v} * stride, sizeof(p));
+        std::array<float, 3> w{};
+        for (unsigned r = 0; r < 3u; ++r) {
+            w[r] = rows[r][0] * p[0] + rows[r][1] * p[1] + rows[r][2] * p[2] + rows[r][3];
+            lo[r] = std::min(lo[r], w[r]);
+            hi[r] = std::max(hi[r], w[r]);
+        }
+        if (!std::isfinite(w[0] + w[1] + w[2])) {
+            return {};
+        }
+        world.push_back(w);
+    }
+    if (world.empty()) {
+        return {};
+    }
+    const float longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    float cell = std::max(kRtGlowChainCell, longest / static_cast<float>(kRtGlowChainMost));
+    struct Gathered {
+        std::int32_t key[3];
+        double sum[3];
+        std::uint32_t count;
+    };
+    std::vector<Gathered> cells;
+    for (;;) {
+        cells.clear();
+        bool fits = true;
+        for (const std::array<float, 3>& w : world) {
+            std::int32_t key[3];
+            for (unsigned r = 0; r < 3u; ++r) {
+                key[r] = static_cast<std::int32_t>(std::floor((w[r] - lo[r]) / cell));
+            }
+            auto found = std::find_if(cells.begin(), cells.end(), [&](const Gathered& g) {
+                return g.key[0] == key[0] && g.key[1] == key[1] && g.key[2] == key[2];
+            });
+            if (found == cells.end()) {
+                if (cells.size() == kRtGlowChainMost) {
+                    fits = false;
+                    break;
+                }
+                cells.push_back({{key[0], key[1], key[2]}, {0.0, 0.0, 0.0}, 0u});
+                found = cells.end() - 1;
+            }
+            for (unsigned r = 0; r < 3u; ++r) {
+                found->sum[r] += w[r];
+            }
+            ++found->count;
+        }
+        if (fits) {
+            break;
+        }
+        cell *= 2.0f;
+    }
+    std::vector<RtGlowLink> links(cells.size());
+    for (std::size_t c = 0; c < cells.size(); ++c) {
+        for (unsigned r = 0; r < 3u; ++r) {
+            links[c].at[r] = static_cast<float>(cells[c].sum[r] / cells[c].count);
+        }
+        links[c].radius = kRtGlowChainNarrowest;
+    }
+    for (const std::array<float, 3>& w : world) {
+        std::int32_t key[3];
+        for (unsigned r = 0; r < 3u; ++r) {
+            key[r] = static_cast<std::int32_t>(std::floor((w[r] - lo[r]) / cell));
+        }
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            if (cells[c].key[0] == key[0] && cells[c].key[1] == key[1] && cells[c].key[2] == key[2]) {
+                const float dx = w[0] - links[c].at[0], dy = w[1] - links[c].at[1], dz = w[2] - links[c].at[2];
+                links[c].radius = std::min(std::max(links[c].radius, std::sqrt(dx * dx + dy * dy + dz * dz)), kRtGlowMostRadius);
+                break;
+            }
+        }
+    }
+    return links;
+}
 
 // The glowing parts that are lamps this frame: the kRtGlowLampsMost candidates that light the view most, each listed
 // on its item (word 14 bits 24-25); every other candidate an area light (kRtItemArea), lit by the rays that meet it.
@@ -365,6 +459,9 @@ constexpr float kRtSkyLitShare = 0.1f;
 // The game's draw3D phase after the shadow volumes (NebulaFramePass.phase, MotionSignal::ScenePhase_OpaBeforeSilhouette):
 // what is drawn in it takes no drop shadow.
 constexpr std::uint8_t kRtPhaseNoShadow = 1u;
+// Its phase of the fill (MotionSignal::ScenePhase_SilhouetteAndFillShadow): half black where the stencil is set, by the
+// drop shadows' volumes the tracer leaves to the game and by the player's mark where a surface hides him.
+constexpr std::uint8_t kRtPhaseFill = 6u;
 constexpr std::uint32_t kRtNoMap = 0xFFFFFFFFu;
 // Item word 20 of a clear-layer draw over the frame's copy (framed glass, a lake; its word 8 kRtNoMap): rt_surface.hlsl's second layer
 // writes its program's colour with the copy read black as well (Framed2), rt_clear.hlsl lays the traced view through
@@ -1364,11 +1461,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(-turn[10]), static_cast<double>(turn[1]), static_cast<double>(turn[5]), static_cast<double>(turn[9]),
                          static_cast<double>(turn[3]), static_cast<double>(turn[7]), static_cast<double>(turn[11]));
             std::fprintf(stderr,
-                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws; %u past the cap made area lights), %u "
+                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws, %u of them chains; %u past the cap made area lights), %u "
                          "particle effects as lamps (of %u draws of a lit effect, %u particles), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam); "
                          "%u area lights (the farthest side of a bound %.0f units from the eye%s)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
-                         rt_->frame_glow_draws, rt_->frame_glow_left, rt_->frame_lamps_effects, rt_->frame_effect_draws,
+                         rt_->frame_glow_draws, rt_->frame_glow_chains, rt_->frame_glow_left, rt_->frame_lamps_effects, rt_->frame_effect_draws,
                          rt_->frame_effect_particles, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
                          rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
                          rt_->frame_far_glow ? ", past the gathered rays' reach: they look on for it" : "");
@@ -1597,10 +1694,19 @@ void RenderCore::rt_review_hidden() {
     // (the first opaque end): the clear layer's colour, drawn over the scene after them, covered them, and Melty
     // Molten's crystals lost their green sheen to read as pink stone. The walk holds them back and draws them over that
     // colour (rt_draw_held_overlays).
+    // The fill too (kRtPhaseFill): drawn before the opaque end, the traced picture covered it, and the player hidden
+    // behind a wall or under sand was lost where the game shows his shape; the stencil keeps his mark (and a drop
+    // shadow's volume the tracer left to the game) until the fill, held back, draws over the traced picture.
     std::vector<std::uint32_t>& held = rt_->frame_held_overlays;
     for (std::uint32_t p = 0; p < list.pass_count && list.passes[p].kind != NEBULA_PASS_OPAQUE_END; ++p) {
         const NebulaFramePass& draws = list.passes[p];
         if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE || draws.target != 0u) {
+            continue;
+        }
+        if (draws.phase == kRtPhaseFill) {
+            for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+                held.push_back(i);
+            }
             continue;
         }
         for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
@@ -2335,7 +2441,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_glow_lamps.clear();
     rt_->frame_glow_candidates.clear();
     rt_->frame_effect_lamps.clear();
-    rt_->frame_glow_draws = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
+    rt_->frame_glow_draws = rt_->frame_glow_chains = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
     rt_->frame_looks = 0u;
     std::fill_n(rt_->frame_painted, 3u, 0u);
     rt_->frame_seen.clear();
@@ -2963,8 +3069,10 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // a luminance by the part's size (I = L pi r^2 over the share of its bound's disc it fills, kRtGlowShare).
             // Listed and a glowing body (word 14 bits 24, 25): a ray that lights something takes its light through the
             // list alone, and it never lights its own object. A part with no bound (skinned) or wider than an emitter
-            // may be (a lava sea) is an area light (kRtItemArea): it lights by the rays that meet it.
-            if (look.glow[3] != 0.0f && !dome && !second) {
+            // may be (a lava sea) is an area light (kRtItemArea): it lights by the rays that meet it; one the game draws
+            // from its own vertices (an electric rail's spark) a chain of emitters along them (rt_glow_chain). A
+            // blended glowing part (the rail's spark, a star's halo) lights as an opaque one does.
+            if (look.glow[3] != 0.0f && !dome) {
                 ++rt_->frame_glow_draws;
                 const std::array<float, 4> bound =
                     i < walk_.now->item_bound.size() ? walk_.now->item_bound[i] : std::array<float, 4>{0.0f, 0.0f, 0.0f, -1.0f};
@@ -2982,7 +3090,37 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 float colour[3];
                 const float strength = core::rt_live_glow(look, live_glow, colour);
                 const bool lamp_fits = bound[3] > 0.0f && bound[3] <= kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
-                if (strength != 0.0f && lamp_fits) {
+                // Its chain, where it is not one lamp and the game drew it from its own vertices under one world matrix.
+                std::vector<RtGlowLink> chain;
+                if (strength != 0.0f && !lamp_fits && mesh.site_stride >= 12u) {
+                    const NebulaFrameBlock& block = list.blocks[item.block];
+                    if (block.calc_mode == 0u && block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u &&
+                        item.matrix < block.joint_count && block.joints != nullptr) {
+                        const float(*rows)[4] = block.joints + 3u * item.matrix;
+                        registries_.with_live_mesh(item.mesh, [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride,
+                                                                  const std::uint32_t*, std::uint32_t) {
+                            if (stride == mesh.site_stride) {
+                                chain = rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
+                            }
+                        });
+                    }
+                }
+                for (std::size_t c = 0; c < chain.size(); ++c) {
+                    core::RtLamp lamp;
+                    lamp.id = std::uint64_t{1} << 63u | std::uint64_t{c & 127u} << 56u | std::uint64_t{item.block & 0xFFFFFFu} << 32u | item.mesh;
+                    std::copy_n(chain[c].at, 3u, lamp.position);
+                    lamp.radius = chain[c].radius;
+                    std::copy_n(colour, 3u, lamp.colour);
+                    const float metres = chain[c].radius / core::kRtUnitsPerMetre;
+                    lamp.candela = strength > 0.0f ? strength * 2.0f * metres : -strength * 3.14159265f * metres * metres * kRtGlowShare;
+                    lamp.kind = 1u;
+                    lamp.slot = item.block;
+                    rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
+                                                          core::rt_lamp_score(lamp, in.world_from_eye)});
+                }
+                if (!chain.empty()) {
+                    ++rt_->frame_glow_chains;
+                } else if (strength != 0.0f && lamp_fits) {
                     core::RtLamp lamp;
                     lamp.id = std::uint64_t{1} << 63u | std::uint64_t{item.block} << 32u | item.mesh;
                     std::copy_n(bound.data(), 3u, lamp.position);
@@ -2996,7 +3134,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     // listed bits, or kRtItemArea, set on this item then.
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
-                } else if (strength != 0.0f) {
+                } else if (strength != 0.0f && !second) {
                     words[1] |= kRtItemArea;
                     ++rt_->frame_area_lights;
                     // Its bound's far side past the gathered rays' reach from the eye (Bowser Jr.'s Lava Reactor's lava
