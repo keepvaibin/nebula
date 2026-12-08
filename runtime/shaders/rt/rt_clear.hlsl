@@ -44,7 +44,7 @@ static const float kWaterIor = 1.333f, kGlassIor = 1.5f;
 // A fall's foam (rt_surface.hlsl: its density as the roughness from kFallGloss to 1): white water's albedo (aerated
 // water scatters back most of what reaches it, the art's tint none), and the share of the sun it takes through the
 // sheet from behind (its droplets scatter forward as much as back).
-static const float kFoamAlbedo = 0.8f, kFoamThrough = 0.5f;
+static const float kFoamAlbedo = 0.9f, kFoamThrough = 0.5f;
 // The most of a fall's sheet its foam covers: a veil of falling water is never a wall (its spray has gaps; at full
 // density Honeyhive's fall read as a grey concrete slab, its rock and the sun's glint behind it gone).
 static const float kFoamMost = 0.78f;

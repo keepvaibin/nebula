@@ -125,6 +125,21 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             s = kSkyHidden;
         }
     }
+    // The eye under water (g_more.z bit 12): the sun's and the sky's light reach the froxel down through the water over
+    // it, its way up to the surface (the nearest blended sheet toward the sun, else up) taking what rt_water_absorb
+    // takes of a beam (by its luminance: the volume holds one visibility). Whole at every depth, Bonefin's ball of
+    // water 1500 units over the fortress read as a bright teal haze where the game paints deep blue, and the light
+    // about its vents was lost in it.
+    if ((g_more.z & 4096u) != 0u) {
+        const float3 toward = rt_sun_traced() ? g_sun.xyz : dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : float3(0.0f, 0.0f, 0.0f);
+        if (dot(toward, toward) > 0.25f) {
+            uint met;
+            const float up_way = occluder_at(at, toward, kRtFarAway, kMaskBlended, false, met);
+            const float kept = up_way > 0.0f ? dot(rt_water_absorb(up_way), float3(0.2126f, 0.7152f, 0.0722f)) : 1.0f;
+            v *= kept;
+            s *= kept;
+        }
+    }
     // The emitters alone (--diagnostics rt-added, g_more.z bit 7): no sun, no sky in the air either. Else the
     // stage's light's share in linear light, the model's under the relight.
     const float3 share = (g_more.z & 128u) != 0u ? float3(0.0f, 0.0f, 0.0f) : rt_air_share(s, v);
