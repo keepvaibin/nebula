@@ -173,6 +173,10 @@ float3 rt_fill_light(uint at, float3 n, float3 from, RtItemLight own) {
 // As the key's part alone over the tracer's sky light (lin(sat(A + K n.l)) - lin(A)) their white bellies took 0.39 of
 // light, grey green: the sky the tracer gives them is far below the ambient the game does. None (0) for an item not a
 // character's, or whose set has no key.
+// Whether the item at `at` is a character's (its light set's key follows the camera: rt_glue.cpp kRtItemSetCharacter).
+bool rt_item_character(uint at) {
+    return (g_items.Load(at + 4u) & kItemSetCharacter) != 0u;
+}
 float3 rt_eye_key(uint at, float3 n, float3 from, RtItemLight own) {
     const uint flags = g_items.Load(at + 4u);
     const uint set = flags >> 8u & 0x1FFFFu;
