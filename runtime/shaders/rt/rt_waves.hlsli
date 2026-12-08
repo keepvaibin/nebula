@@ -24,7 +24,7 @@
 // in life.
 static const uint kSeaWaves = 32u;
 static const float kSeaGravity = 980.0f;  // a unit a centimetre: Mario stands some 160 units
-static const float kWaveFootprints = 3.0f;
+static const float kWaveFootprints = 4.0f;
 static const float4 kSeaWave[kSeaWaves] = {
     // x, y: direction on the water's plane (downwind, +x, within a half turn); z: length (units); w: steepness (a k)
     float4(1.0000f, 0.0000f, 919.1f, 0.0425f),
