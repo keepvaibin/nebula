@@ -16,11 +16,151 @@
     <link rel="stylesheet" href="../reference-ui.css" />
     <link rel="stylesheet" href="../player-site.css" />
     <link rel="canonical" href="https://nebula.keepvaibin.com/help/" />
+    <meta name="robots" content="index, follow" />
+    <meta name="author" content="keepvaibin" />
     <meta property="og:site_name" content="Nebula" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://nebula.keepvaibin.com/help/" />
-    <meta property="og:image" content="https://nebula.keepvaibin.com/icon-192.png" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://nebula.keepvaibin.com/share-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The Nebula icon by laihco" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Help &amp; bug reports — Nebula" />
+    <meta name="twitter:description" content="Common problems, error codes and bug reports." />
+    <meta name="twitter:image" content="https://nebula.keepvaibin.com/share-card.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is Nebula an emulator or a native PC port?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Nebula is a native port, not an emulator. Nebula v2 builds Super Mario Galaxy from SMGCommunity’s Petari decompilation into native code for each system, and draws it with Direct3D 12, Direct3D 11, Vulkan or Metal. You need your own copy of the game."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What changed from Nebula v1 to Nebula v2?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Nebula v1 was a static recompilation of the game’s Wii program, for Windows only. Nebula v2 is built from the Petari decompilation and replaces the console-era graphics, audio, loading, menus and input with native ones. The gameplay, physics and 60 Hz game logic stay as they were. Nebula v2 adds Linux, macOS and Android, menus in all 14 of the game’s languages, mods and achievements."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which platforms does Nebula support?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Nebula v2 runs on Windows 7 SP1 or newer (64-bit), on Linux on x86-64 including Steam Deck, on macOS 12 or newer with Apple silicon or Intel, and on Android 8 or newer with 64-bit ARM. An iPhone and iPad version is in development. Nebula v1.0.2 runs on Windows."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Setup rejects my game",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Nebula v2 reads the North American (RMGE01), European (RMGP01) and Japanese (RMGJ01) releases. Nebula v1.0.2 needs the North American release, RMGE01, revision 0. Modified or patched disc images fail the check."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "The game is slow",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Lower the internal resolution or the interpolation target, use an upscaler, or choose the Performance preset. See performance settings."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "My controller is not detected",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Reconnect the controller and set Input to Auto on the CONTROLS page. The Switch 2 Pro Controller needs the WinUSB driver on Windows. Check your controller."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "DLSS is missing",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "DLSS needs an NVIDIA RTX GPU and a one-time download from NVIDIA, then a restart. The SYSTEM page shows what this computer supports."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "The game crashes with mods",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Turn the mods off on the MODS page (on Windows, you can also hold Shift while Nebula starts), then turn them on one at a time. Read the mod guide."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "The game will not start",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Update your graphics driver. On a PC with two graphics cards, choose the other one under Graphics card on the SYSTEM page. If an error code appears, look it up below."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "A replacement movie stutters",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "4K movies need hardware video decoding. Use a lower-resolution video."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Audio skips during play",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Close programs using a lot of CPU time and try again. Include your hardware and background programs if the issue continues."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "My save is missing",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Check the dated saves-backup folders beside your saves folder. To bring a save back, use Import saves on the GENERAL page instead of copying files. Save backup and import guide."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Security warning on download",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it."
+            }
+          }
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Nebula",
+            "item": "https://nebula.keepvaibin.com/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Help & bug reports",
+            "item": "https://nebula.keepvaibin.com/help/"
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="inner-page">
     <a class="skip" href="#main-content">Skip to content</a>
@@ -45,9 +185,42 @@
         <p>Common problems, error codes and bug reports.</p>
       </div>
       <nav class="page-toc" aria-label="On this page">
-        <a href="#troubleshooting">COMMON PROBLEMS</a><a href="#error-codes">ERROR CODES</a
-        ><a href="#report">REPORT A BUG</a>
+        <a href="#about">ABOUT NEBULA</a><a href="#troubleshooting">COMMON PROBLEMS</a
+        ><a href="#error-codes">ERROR CODES</a><a href="#report">REPORT A BUG</a>
       </nav>
+      <section class="content" id="about">
+        <div class="section-label">ABOUT NEBULA</div>
+        <div class="section-body">
+          <h2>About Nebula</h2>
+          <details class="help-topic">
+            <summary>Is Nebula an emulator or a native PC port?</summary>
+            <p>
+              Nebula is a native port, not an emulator. Nebula v2 builds Super Mario Galaxy from
+              SMGCommunity’s Petari decompilation into native code for each system, and draws it
+              with Direct3D 12, Direct3D 11, Vulkan or Metal. You need your own copy of the game.
+            </p>
+          </details>
+          <details class="help-topic">
+            <summary>What changed from Nebula v1 to Nebula v2?</summary>
+            <p>
+              Nebula v1 was a static recompilation of the game’s Wii program, for Windows only.
+              Nebula v2 is built from the Petari decompilation and replaces the console-era
+              graphics, audio, loading, menus and input with native ones. The gameplay, physics and
+              60 Hz game logic stay as they were. Nebula v2 adds Linux, macOS and Android, menus in
+              all 14 of the game’s languages, mods and achievements.
+            </p>
+          </details>
+          <details class="help-topic">
+            <summary>Which platforms does Nebula support?</summary>
+            <p>
+              Nebula v2 runs on Windows 7 SP1 or newer (64-bit), on Linux on x86-64 including Steam
+              Deck, on macOS 12 or newer with Apple silicon or Intel, and on Android 8 or newer with
+              64-bit ARM. An iPhone and iPad version is in development. Nebula v1.0.2 runs on
+              Windows.
+            </p>
+          </details>
+        </div>
+      </section>
       <section class="content" id="troubleshooting">
         <div class="section-label">COMMON PROBLEMS</div>
         <div class="section-body">
@@ -164,7 +337,7 @@
           </ul>
           <p>
             For a crash, attach the newest .txt and .dmp files from
-            <code>%LOCALAPPDATA%\Nebula\crashes</code>on Windows, or the crashes folder in Nebula’s
+            <code>%LOCALAPPDATA%\Nebula\crashes</code> on Windows, or the crashes folder in Nebula’s
             data folder elsewhere.
           </p>
           <p>
@@ -221,6 +394,11 @@
       <p class="legal-line">
         © 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and
         Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.
+      </p>
+      <p class="credit-line">
+        Made by
+        <a class="text-link" href="https://keepvaibin.com/">keepvaibin</a>. Website and artwork by
+        <a class="text-link" href="https://github.com/laihco">laihco</a>.
       </p>
     </footer>
     <script type="module" src="../site.js"></script>

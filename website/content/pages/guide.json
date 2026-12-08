@@ -45,7 +45,7 @@
       "column_1": "Requirement",
       "column_2": "Nebula v2",
       "row_1": "Operating system",
-      "cell_1": "Windows 10 (1803 or newer) or Windows 11, 64-bit; Linux with glibc 2.38 or newer (for example Ubuntu 24.04 or Fedora 39); macOS 12 or newer; Android 12 or newer",
+      "cell_1": "Windows 7 SP1 or newer, 64-bit (Direct3D 12 needs Windows 10); Linux on x86-64 with glibc 2.39 or newer (for example Ubuntu 24.04 or Fedora 40); macOS 12 or newer; Android 8 or newer",
       "row_2": "Processor",
       "cell_2": "x86-64 with SSE4.2, or ARM64. Processors with AVX2 use a faster build.",
       "row_3": "Graphics",
@@ -127,7 +127,7 @@
       "paragraph_1": "Nebula checks for updates at startup and shows them on the home screen. The SYSTEM page has Check for updates, and Check at start turns the startup check off. Updates and uninstalling keep your saves and settings.",
       "item_1": "Windows: choose Update. Nebula closes and Setup installs the new version. Run Setup again to repair, restore the previous version or uninstall.",
       "item_2": "macOS: choose Update, then Restart.",
-      "item_3": "Linux: download the new package and run ./install.sh again.",
+      "item_3": "Linux: choose Update, then Restart. This works for the AppImage and for a copy installed with install.sh.",
       "item_4": "Android: install the new app over the old one.",
       "paragraph_2": "Before a major update, choose Export saves on the GENERAL page.",
       "link_1": "Back up or import saves"
@@ -153,7 +153,12 @@
       "link_13": "Legal & privacy",
       "link_16": "Donate",
       "link_14": "GitHub ↗",
-      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo."
+      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
+      "credit_1": "Made by",
+      "credit_2": "keepvaibin",
+      "credit_3": ". Website and artwork by",
+      "credit_4": "laihco",
+      "credit_5": "."
     }
   },
   "messages": {

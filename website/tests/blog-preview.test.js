@@ -40,7 +40,11 @@ test('every post with an image has its preview file at the address its share tag
     const address = tag[1];
     assert.ok(address.startsWith(site.url), `${post.slug}: the address is absolute, on the site`);
     const path = address.slice(site.url.length);
-    assert.equal(path, `${post.path}${post.image}`, `${post.slug}: the file's own name, not a hashed one`);
+    assert.equal(
+      path,
+      `${post.path}${post.image}`,
+      `${post.slug}: the file's own name, not a hashed one`,
+    );
     const preview = files.get(path);
     assert.ok(preview, `${post.slug}: the build is told to emit ${path}`);
     assert.equal(preview.url, address);

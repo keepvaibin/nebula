@@ -1,7 +1,7 @@
 {
   "page": "/v2/",
   "metadata": {
-    "title": "Nebula v2",
+    "title": "Nebula v2 — Native Super Mario Galaxy PC Port",
     "description": "Native code from the Petari decompilation, every language, four platforms, more controllers, mods and 35 achievements."
   },
   "text": {
@@ -39,7 +39,7 @@
     "overview": {
       "div_1": "OVERVIEW",
       "heading_1": "Built from the decompilation",
-      "paragraph_1": "Nebula v2 runs Super Mario Galaxy as native code built from SMGCommunity’s Petari decompilation.",
+      "paragraph_1": "Nebula v1 began as a static recompilation of Super Mario Galaxy. Nebula v2 runs the game as native code built from SMGCommunity’s Petari decompilation, not in an emulator.",
       "paragraph_2": "Setup reads your disc image and prepares the game files. It no longer compiles the game.",
       "label_1": "✦",
       "emphasis_1": "The v2 trailer",
@@ -59,7 +59,7 @@
       "div_1": "WHAT’S NEW",
       "heading_1": "What’s new in v2",
       "item_1": "All US, PAL and JP languages, each through its own language’s ISO.",
-      "item_2": "Windows (Direct3D 12 and 11), Linux and Android (Vulkan), and macOS (Metal).",
+      "item_2": "Windows (Direct3D 12, Direct3D 11 and Vulkan), Linux and Steam Deck, Android (Vulkan) and macOS (Metal).",
       "item_3": "A home screen with Play, Settings, Benchmark and Quit, and in-app updates.",
       "item_4": "DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX upscaling.",
       "item_5": "MSAA, SMAA and FXAA anti-aliasing, SSAO and GTAO ambient occlusion, enhanced lighting and HDR.",
@@ -72,8 +72,7 @@
       "item_12": "Mii import for file icons.",
       "item_13": "Discord status with your current galaxy and mission.",
       "item_14": "Save import and export in the game, from a Wii, Dolphin or the Switch release.",
-      "item_15": "Menus in all 14 of the game’s languages, and error codes with a saved report.",
-      "item_16": "Ray-traced lighting is being worked on and will come in a very soon release."
+      "item_15": "Menus in all 14 of the game’s languages, and error codes with a saved report."
     },
     "achievements": {
       "div_1": "ACHIEVEMENTS",
@@ -108,7 +107,12 @@
       "link_13": "Legal & privacy",
       "link_16": "Donate",
       "link_14": "GitHub ↗",
-      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo."
+      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
+      "credit_1": "Made by",
+      "credit_2": "keepvaibin",
+      "credit_3": ". Website and artwork by",
+      "credit_4": "laihco",
+      "credit_5": "."
     }
   },
   "messages": {

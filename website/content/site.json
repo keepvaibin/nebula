@@ -1,5 +1,39 @@
 {
   "name": "Nebula",
   "url": "https://nebula.keepvaibin.com/",
-  "image": "icon-192.png"
+  "image": "icon-192.png",
+  "card": {
+    "file": "share-card.png",
+    "width": 1200,
+    "height": 630,
+    "alt": "The Nebula icon by laihco"
+  },
+  "version": "2.0.0",
+  "alternateNames": [
+    "Nebula by keepvaibin",
+    "Nebula Super Mario Galaxy",
+    "Super Mario Galaxy PC Port",
+    "Mario Galaxy Recomp",
+    "SMG PC Port"
+  ],
+  "description": "Nebula is a free, native PC port of Super Mario Galaxy for Windows, Linux, Steam Deck, macOS and Android, built from SMGCommunity's Petari decompilation. You need your own copy of the game.",
+  "platforms": [
+    { "name": "Windows", "released": true },
+    { "name": "Linux", "released": true },
+    { "name": "macOS", "released": true },
+    { "name": "Android", "released": true },
+    { "name": "iOS", "released": false }
+  ],
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "repository": "https://github.com/keepvaibin/nebula",
+  "author": {
+    "name": "keepvaibin",
+    "url": "https://keepvaibin.com/",
+    "sameAs": [
+      "https://github.com/keepvaibin",
+      "https://github.com/keepvaibin/nebula",
+      "https://keepvaibin.com/"
+    ]
+  },
+  "artist": { "name": "laihco", "url": "https://github.com/laihco" }
 }

@@ -31,10 +31,17 @@
     },
     "contents": {
       "aria_label_1": "On this page",
-      "link_1": "THE GAME",
-      "link_2": "DECOMPILATION",
-      "link_4": "ARTWORK",
-      "link_3": "LIBRARIES"
+      "link_1": "NEBULA",
+      "link_2": "THE GAME",
+      "link_3": "DECOMPILATION",
+      "link_4": "ART & WEBSITE",
+      "link_5": "LIBRARIES"
+    },
+    "author": {
+      "div_1": "NEBULA",
+      "heading_1": "keepvaibin",
+      "paragraph_1": "keepvaibin makes Nebula and LumaLink.",
+      "link_1": "keepvaibin.com ↗"
     },
     "game": {
       "div_1": "THE GAME",
@@ -50,7 +57,7 @@
     "art": {
       "div_1": "ART & WEBSITE",
       "heading_1": "Icons, brand art and website",
-      "paragraph_1": "Nebula’s icons, brand artwork and website were created by laihco. No AI was used for any icons or artwork.",
+      "paragraph_1": "laihco made Nebula’s icons, its brand artwork and this website. No AI was used for any icons or artwork.",
       "link_1": "laihco on GitHub ↗"
     },
     "thanks": {
@@ -82,7 +89,12 @@
       "link_13": "Legal & privacy",
       "link_16": "Donate",
       "link_14": "GitHub ↗",
-      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo."
+      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
+      "credit_1": "Made by",
+      "credit_2": "keepvaibin",
+      "credit_3": ". Website and artwork by",
+      "credit_4": "laihco",
+      "credit_5": "."
     }
   },
   "messages": {

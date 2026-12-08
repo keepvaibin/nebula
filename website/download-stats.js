@@ -20,7 +20,9 @@ const PACKAGE_ENDINGS = {
   linux: ['deb', 'rpm', 'appimage', 'flatpak', 'snap'],
   archives: ['zip', '7z', 'tar', 'tgz', 'tbz2', 'txz', 'tar.gz', 'tar.bz2', 'tar.xz', 'tar.zst'],
 };
-const PACKAGE_SUFFIXES = Object.values(PACKAGE_ENDINGS).flat().map((ending) => `.${ending}`);
+const PACKAGE_SUFFIXES = Object.values(PACKAGE_ENDINGS)
+  .flat()
+  .map((ending) => `.${ending}`);
 
 /** True when a release file, by its name, is a package of the game (see above). */
 export function isPackage(name) {
