@@ -12,10 +12,10 @@ own copy of the game.
 
 Website: [nebula.keepvaibin.com](https://nebula.keepvaibin.com/)
 
-The current release is [Nebula 2.0.0](https://github.com/keepvaibin/nebula/releases/tag/v2.0.0) (Windows, Linux, macOS, Android).
+The current release is [Nebula 2.0.0](https://github.com/keepvaibin/nebula/releases/latest) (Windows, Linux, macOS, Android).
 [Nebula 1.0.2](https://github.com/keepvaibin/nebula/releases/tag/v1.0.2) (Windows) stays available. This branch (`main`) is Nebula 2.
 
-[Download 2.0.0](https://github.com/keepvaibin/nebula/releases/tag/v2.0.0) ·
+[Download 2.0.0](https://github.com/keepvaibin/nebula/releases/latest) ·
 [Download 1.0.2](https://github.com/keepvaibin/nebula/releases/tag/v1.0.2) ·
 [Install](docs/using-nebula/installing-nebula.md) ·
 [Controls](docs/using-nebula/keyboard-and-controller-controls.md) ·

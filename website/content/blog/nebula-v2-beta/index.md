@@ -38,7 +38,7 @@ Here are the system requirements:
 - **macOS:** 12 or later, Intel or Apple silicon.
 - **Android:** 12 or later, 64-bit ARM, Vulkan 1.1.
 
-The install steps for each system are in the [release notes](https://github.com/keepvaibin/nebula/releases/tag/v2.0.0-beta.1). One thing worth knowing up front: Nebula isn't signed by Apple, so on a Mac the first open goes through System Settings > Privacy & Security > Open Anyway (the download has a "How to open Nebula.txt" with the steps).
+The install steps for each system are in the [release notes](https://github.com/keepvaibin/nebula/releases/tag/v2.0.0-beta.1). Nebula isn't signed by Apple, so on a Mac the first open goes through System Settings > Privacy & Security > Open Anyway (the download has a "How to open Nebula.txt" with the steps).
 
 ## What it has actually been run on
 
