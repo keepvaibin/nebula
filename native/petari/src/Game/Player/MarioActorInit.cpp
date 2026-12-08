@@ -252,6 +252,7 @@ void MarioActor::initMember() {
     mBlurTexture = 0;
     mMaskTextures[0] = 0;
     mMaskTextures[1] = 0;
+    mWallShadeTexture = 0;
     mMaskIndex = 0;
     mNullAnimation = nullptr;
     mAnimationFrozen = 0;

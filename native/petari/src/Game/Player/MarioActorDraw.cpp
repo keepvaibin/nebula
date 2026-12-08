@@ -126,6 +126,8 @@ void MarioActor::initDrawAndModel() {
             mMaskTextures[i] = new GameTexture(8, 8, NEBULA_TEXTURE_LINEAR_LA8);
             mMaskTextures[i]->setSampling(1, 1, 0, 0);
         }
+        mWallShadeTexture = new GameTexture(8, 8, NEBULA_TEXTURE_LINEAR_LA8);
+        mWallShadeTexture->setSampling(1, 1, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
 
         mMaskIndex = 0;
         updateRandomTexture(1000.0f);

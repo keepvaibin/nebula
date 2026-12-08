@@ -414,6 +414,23 @@ void MarioActor::updateRandomTexture(f32 distance) {
     }
 
     RenderTexture::linear(image, NEBULA_TEXTURE_LINEAR_LA8, 8, 8, 1);
+
+    // The wall shade is drawn at the mask's mean opacity, one level over the whole disc: the console tiled the 8 x 8
+    // random mask over it point-sampled, a stipple whose coverage was this mean. Its modern form (the owner, 12-08: no
+    // dots): the same shade and the same fade with the distance, smooth. The mask stays for the dark mask's stencil.
+    if (mWallShadeTexture != nullptr) {
+        u32 sum = 0;
+        for (u32 i = 0; i < 8 * 8; i++) {
+            sum += image[i * 2 + 1];
+        }
+        const u8 level = static_cast< u8 >((sum + 32) / 64);
+        u8* shade = mWallShadeTexture->image();
+        for (u32 i = 0; i < 8 * 8; i++) {
+            shade[i * 2] = 0;
+            shade[i * 2 + 1] = level;
+        }
+        RenderTexture::linear(shade, NEBULA_TEXTURE_LINEAR_LA8, 8, 8, 1);
+    }
 }
 
 namespace {
@@ -431,7 +448,7 @@ void MarioActor::drawWallShade(const Vec3f& rPosition, const Vec3f& rNormal, f32
     material.constants[0] = 0.0f;
     material.constants[1] = 1.0f;
     material.setDepth(true, NEBULA_COMPARE_GREATER, false);
-    material.setTexture(0, mMaskTextures[mMaskIndex]);
+    material.setTexture(0, mWallShadeTexture != nullptr ? mWallShadeTexture : mMaskTextures[mMaskIndex]);
     Vec3f tangent(0.0f, rNormal.z, -rNormal.y);
 
     if (MR::isNearZero(tangent)) {
