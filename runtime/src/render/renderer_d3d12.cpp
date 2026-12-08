@@ -1638,9 +1638,10 @@ void RendererD3D12::apply_dynamic_resolution() {
             alt_scene_.map = alt_scene_.extent;
         }
     } else if (live_->extent == scene_extent_ && live_->map != live_->extent) {
+        // Bound by the frame's walk (RenderCore::begin_walk_frame's bind_scene) once begin_frame has opened the list:
+        // here, before its reset, the list is the last frame's, closed (a resize's 4380 debug-layer errors, id 547).
         live_->map = live_->extent;
         invalidate_draw_bindings();
-        bind_scene();
     }
 }
 
