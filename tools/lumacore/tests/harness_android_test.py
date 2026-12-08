@@ -451,10 +451,12 @@ def main():
     (run / "settings" / "mods" / ".crash").write_bytes(b"nebula crash 1\nphase play\ncode 1\n")
     (run / "saves").mkdir()
     (run / "saves" / "old.bin").write_bytes(b"old")
+    (run / "appdata" / "mod-data" / "dot.ids" / "dot").mkdir(parents=True)  # carried in; FORGET removed it on the device
+    (run / "appdata" / "mod-data" / "dot.ids" / "dot" / "number.txt").write_bytes(b"7")
     back = work / "take-back.tar"
     with tarfile.open(back, "w") as tar:
         for path, data in (("run-1/settings/config.ini", b"vsync=0\n"), ("run-1/saves/new.bin", b"new"),
-                           ("run-1/run.log", b"log"), ("../escape.txt", b"no")):
+                           ("run-1/run.log", b"log"), ("run-1/appdata/logs/game.log", b"game"), ("../escape.txt", b"no")):
             info = tarfile.TarInfo(path)
             info.size = len(data)
             info.mtime = 1796552017
@@ -468,6 +470,8 @@ def main():
     check((run / "settings" / "config.ini").read_bytes() == b"vsync=0\n" and (run / "saves" / "new.bin").is_file()
           and not (run / "saves" / "old.bin").exists() and (run / "run.log").is_file(),
           "the device's saves and settings replace the run folder's")
+    check(not (run / "appdata" / "mod-data" / "dot.ids").exists() and (run / "appdata" / "logs" / "game.log").is_file(),
+          "a mod's data folder the game removed on the device (FORGET) is gone from the run folder")
     check(not (work / "escape.txt").exists(), "a member outside the run's name is not taken")
     check(int((run / "settings" / "config.ini").stat().st_mtime) == 1796552017,
           "a file read back keeps the device's time (the game's mod cook names each file by its time)")

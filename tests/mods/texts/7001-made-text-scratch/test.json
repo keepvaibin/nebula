@@ -13,6 +13,7 @@
     "scenario": 1
   },
   "memory": 1,
+  "limit_seconds": 600,
   "steps": [
     {
       "at": 30600,

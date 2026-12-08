@@ -835,6 +835,7 @@ public:
     Clip* mEyeRes;
     GameTexture* mBlurTexture; // the full-screen blur's target
     GameTexture* mMaskTextures[2];  // the mask's two buffers
+    GameTexture* mWallShadeTexture;  // the wall shade's level: every texel the mask's mean opacity (updateRandomTexture)
     u16 mMaskIndex;  // the mask texture drawn (0 or 1)
     MarioNullBck* mNullAnimation;
     bool mAnimationFrozen;  // animation changes are ignored (game over, press, freeze, talk, demo)

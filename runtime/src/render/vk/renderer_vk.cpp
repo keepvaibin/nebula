@@ -292,6 +292,13 @@ bool RendererVk::initialize(int window_width, int window_height, const FrameMap&
         // where the device has it (vk::Context::device_mapped_memory); the others stay in host memory.
         vertex_ring_.set_place(gpu::UploadPlace::GpuLocal);
         constant_ring_.set_place(gpu::UploadPlace::GpuLocal);
+        // The draws and the compose pass bind the rows, instance table and texture lists as storage buffers to the ring's
+        // end (VK_WHOLE_SIZE): no ring grows past the device's largest storage binding (UploadRing::set_span_limit).
+        const std::size_t span = static_cast<std::size_t>(vk::Context::get().properties().limits.maxStorageBufferRange);
+        for (UploadRing* limited : {&vertex_ring_, &index_ring_, &constant_ring_, &matrix_ring_}) {
+            limited->set_span_limit(span);
+        }
+        std::cout << "[gpu-rings] largest ring: " << (span >> 20u) << " MB (the device's largest storage binding)\n";
         if (!ring(vertex_ring_, "vertex", kVertexRingBytes, kRingSegments, true) ||
             !ring(index_ring_, "index", kIndexRingBytes, kFramesInFlight, true) ||
             !ring(constant_ring_, "constant", kConstantRingBytes, kFramesInFlight, true) ||

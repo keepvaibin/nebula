@@ -454,6 +454,20 @@ def pc_start_only(test: dict):
     return ""
 
 
+def device_left_out(tests: dict, name: str):
+    """Why the suite's test `name` is not run on an Android device ("" when it is): its own pc_start_only, else that of a test
+    it continues from (continue_from, followed back): a test that starts where a test left out here ended has nothing to
+    start from (12-08: consent/6401c-import-loads failed its setup on the tablet after 6401-import was left out)."""
+    seen = set()
+    while isinstance(name, str) and name in tests and name not in seen:
+        seen.add(name)
+        why = pc_start_only(tests[name])
+        if why:
+            return why if not seen - {name} else "it continues from %s, left out: %s" % (name, why)
+        name = follows(tests, name)
+    return ""
+
+
 def sanitizer_finds(test: dict, bin_folder):
     """Why a test is left out of a sanitizer build's run ("" when it is not): a sanitizer the bin folder's sanitize.txt names
     (build_windows.ps1 -Sanitize) is one of the test's "sanitizers_find", which stop its planted fault first, as they should,
@@ -493,8 +507,8 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
             if sanitizer_finds(test, getattr(args, "bin", None)):
                 print("mod_tests: %s/%s left out of this build: %s" % (label, name, sanitizer_finds(test, args.bin)), flush=True)
                 continue
-            if getattr(args, "device", None) and pc_start_only(test):
-                print("mod_tests: %s/%s left out on a device: %s" % (label, name, pc_start_only(test)), flush=True)
+            if getattr(args, "device", None) and device_left_out(tests, name):
+                print("mod_tests: %s/%s left out on a device: %s" % (label, name, device_left_out(tests, name)), flush=True)
                 continue
             broken = [m for m in test_mods(folder, test) if m in build_failed]
             if broken:

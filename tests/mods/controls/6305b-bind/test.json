@@ -2,6 +2,11 @@
   "harness": 1,
   "name": "6305b-bind",
   "about": "Enter on spin2's row, then Tab: the draft shows Tab; Space applies it and the mod reads spin2 bound",
+  "systems": [
+    "windows",
+    "linux",
+    "macos"
+  ],
   "proves": [
     "controls.mod_actions"
   ],

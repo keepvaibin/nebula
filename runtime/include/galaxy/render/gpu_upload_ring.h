@@ -129,6 +129,9 @@ public:
     [[nodiscard]] std::size_t requested() const noexcept { return requested_; }
     // The capacity whose budget for `segments` is twice the high-water mark: the current one when it suffices, 0
     // when the host address space cannot represent the allocation.
+    // Under a span limit (set_span_limit) the capacity stops where it and the kept region fill the limit; where that would
+    // not hold the frame, at the limit itself (the frame first: initialize gives the kept region what is left). Never below
+    // the current one.
     [[nodiscard]] std::size_t grown_capacity(unsigned segments) const {
         const std::size_t needed = std::max(high_water_, requested_);
         if (needed > std::numeric_limits<std::size_t>::max() / 2u || capacity_ == 0u) { return 0u; }
@@ -139,8 +142,21 @@ public:
             }
             capacity *= 2u;
         }
+        if (span_limit_ != 0u) {
+            std::size_t room = span_limit_ > kept_bytes_ ? (span_limit_ - kept_bytes_) & ~std::size_t{0xFFFFu} : 0u;
+            if (budget(room, segments) < needed) {
+                room = span_limit_ & ~std::size_t{0xFFFFu};
+            }
+            capacity = std::min(capacity, std::max(room, capacity_));
+        }
         return capacity;
     }
+    // The most bytes the ring's buffer may hold, segments, spill and kept region together (0: no limit). A backend that binds
+    // the whole buffer past an offset sets it to the device's largest binding: Vulkan's maxStorageBufferRange, 128 MB on
+    // phones' GPUs, where a binding past it reads zeros (12-08: draw/2402-draw-args on the tablet, whose 20,000 rectangles
+    // grew the matrix ring to 288 MB, drew a black frame). Kept across reset().
+    void set_span_limit(std::size_t bytes) noexcept { span_limit_ = bytes; }
+    [[nodiscard]] std::size_t span_limit() const noexcept { return span_limit_; }
     // After a quiet window, kQuietFrames frames in a row and kQuietNs of time, in which no frame used more than a quarter of the
     // budget (and none was asked to), the ring can give memory back: shrunk_capacity() is the smallest capacity, a halving of
     // this one at a time and never under the capacity the ring first had, whose budget is still twice the quiet window's peak.
@@ -271,6 +287,7 @@ private:
     // first held byte and its end (they only grow); its blocks, oldest first: each one's end and the frame (frame_count_)
     // it was released in, or none.
     std::size_t kept_bytes_ = 0;
+    std::size_t span_limit_ = 0;
     bool kept_forgone_ = false;  // forgo_kept: kept across reset
     std::size_t kept_size_ = 0;
     std::size_t kept_base_ = 0;

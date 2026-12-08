@@ -7,6 +7,7 @@ python -X utf8 -I tools/lumacore/tests/harness_mod_tests_device_test.py
    device's (the game refuses a mod naming a platform whose library is missing); one naming only others keeps them.
 3. pc_start_only: a test of a start only a computer's game makes (import by start argument, hidden game files, a safe start
    asked), or whose "systems" leave Android out, is named, so a device run leaves it out; every other test is run.
+   device_left_out: a test continuing from one left out is left out, naming it (tests/mods: consent/6401c-import-loads).
 4. run_unit: a device run gives the runner --device (and --device-lock when given) and no --pak; a computer's run gives --pak.
 5. DARK_RUNS: on a device, once 3 runs in a row drew no frame (timeout, frames -1) the rest are not started and judge names
    why; a run that drew resets the count; a computer's runs are never stopped.
@@ -14,6 +15,7 @@ The runner is not started: subprocess.run is replaced by one that records what i
 Exit 0 when every case holds.
 """
 import argparse
+import inspect
 import json
 import pathlib
 import subprocess
@@ -64,6 +66,21 @@ def main():
         check(mod_tests.pc_start_only({"systems": ["windows", "linux", "macos"]}) != ""
               and mod_tests.pc_start_only({"systems": ["windows", "android"]}) == "",
               "a test whose systems leave Android out is left out on a device; one that names Android runs")
+        chain = {"a": {"name": "a", "mods": [{"path": "../m", "install": "import"}]}, "b": {"name": "b", "continue_from": "a"},
+                 "c": {"name": "c", "continue_from": "b"}, "d": {"name": "d"}, "e": {"name": "e", "continue_from": "d"}}
+        check(mod_tests.device_left_out(chain, "a") == mod_tests.pc_start_only(chain["a"]) != ""
+              and "continues from a" in mod_tests.device_left_out(chain, "b")
+              and "continues from a" in mod_tests.device_left_out(chain, "c")
+              and mod_tests.device_left_out(chain, "d") == mod_tests.device_left_out(chain, "e") == "",
+              "a test continuing (at any distance) from one left out on a device is left out, naming it; others run")
+        consent = mod_tests.TESTS / "consent"
+        consent_tests = {n: json.loads((consent / n / "test.json").read_text(encoding="utf-8"))
+                         for n in ("6401-import", "6401c-import-loads")}
+        check("continues from 6401-import" in mod_tests.device_left_out(consent_tests, "6401c-import-loads"),
+              "tests/mods: consent/6401c-import-loads is left out on a device with 6401-import")
+        check("device_left_out(tests, name)" in inspect.getsource(mod_tests.plan_origin)
+              and "pc_start_only(test)" not in inspect.getsource(mod_tests.plan_origin),
+              "a device run leaves out by device_left_out (the chain), not by the test alone")
         listed = sorted("%s/%s" % (p.parent.parent.name, p.parent.name) for p in mod_tests.TESTS.glob("*/*/test.json")
                         if mod_tests.pc_start_only(json.loads(p.read_text(encoding="utf-8"))))
         # The eleven divide-fault guard tests name windows and linux (12-07): an integer divide by zero does not trap on arm64.
