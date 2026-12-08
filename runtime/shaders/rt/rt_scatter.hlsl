@@ -41,9 +41,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     rt_shade_begin(g_pass.w);
-    // The eye under water (g_more.z bit 12): the water is the medium the eye's way crosses, not air (one
-    // medium; the game's fog has the eye's way there). Nothing scattered, everything let through.
-    const float sigma = (g_more.z & 4096u) != 0u ? 0.0f : g_pass_value[0].x;
+    // The air's extinction (the eye under water takes the water's below: one medium on the eye's way).
+    const float sigma = g_pass_value[0].x;
     const float2 pixel = g_viewport.xy + (float2(id.xy) + 0.5f) / float2(kAirCells.xy) * g_viewport.zw;
     const float3 look = normalize(rt_eye_ray(g_ray, pixel));
     const float phase = hg4pi(dot(look, g_sun.xyz), kForward);
@@ -54,6 +53,31 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 sky_share = rt_air_share(1.0f, float3(0.0f, 0.0f, 0.0f)) * stage;  // the sky's part at s = 1
     const float3 sun_share = rt_air_sun() * (0.25f * (sun ? phase : 1.0f)) * stage;  // the sun's at V = 1, by pi p
     const float3 colour = saturate(g_pass_value[0].yzw);  // the air's colour (rt_stages.tsv "air colour")
+    if ((g_more.z & 4096u) != 0u) {
+        // The eye under water: the water is the medium (rt_water_view, rt_water_cover). Over each slice the share of
+        // the picture the water takes away, cover(t1) - cover(t0), comes back as the water's own light: its colour
+        // (kWaterBody) under the stage's light, the sun by the froxel's visibility (a cave's water dark, open water
+        // lit), so the deep limit is rt_water_scattered's and no seam runs where the clear layer's deep water meets
+        // it; and as the air takes a lamp's quarter (a light reaches the medium as E / 4 pi, a ground as E / pi), the
+        // lamps' light the froxel holds (rt_volume.hlsl: every light of its cell, a vent's, lava's, a lamp's) by the
+        // same share: the glow about a light under water. What it lets through is by colour, so the reader takes
+        // rt_water_view at its own way (rt_eye_medium); a here its luminance.
+        float3 water_light = float3(0.0f, 0.0f, 0.0f);
+        float t_from = 0.0f, cover_from = 0.0f;
+        const float3 water_stage = kWaterBody * stage;
+        for (uint w = 0u; w < kAirCells.z; ++w) {
+            const float t_to = air_slice_depth(float(w) + 0.5f) / max(-look.z, 0.05f);
+            const float cover_to = rt_water_cover(t_to);
+            const float share = max(cover_to - cover_from, 0.0f);
+            const float air_v = g_air.Load(int4(id.xy, w, 0)).a;
+            const float4 lamps = g_air_lamps.Load(int4(id.xy, w, 0));
+            water_light += share * (water_stage * (g_sky_light.rgb + g_sun_light.rgb * (sun ? air_v : 1.0f)) + 0.25f * lamps.rgb);
+            t_from = t_to;
+            cover_from = cover_to;
+            g_scatter[uint3(id.xy, w)] = rt_finite(float4(water_light, 1.0f - cover_to));
+        }
+        return;
+    }
     float3 light = float3(0.0f, 0.0f, 0.0f);
     float through = 1.0f, from = 0.0f;
     for (uint z = 0u; z < kAirCells.z; ++z) {

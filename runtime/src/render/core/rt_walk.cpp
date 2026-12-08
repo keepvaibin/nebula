@@ -709,7 +709,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
-    plan_in.volume = in.air > 0.0f && std::isfinite(in.air) && volume_level(in.parts) != 0u;
+    // The light volume where the stage has air, and wherever the camera is under water (the water the medium on the
+    // eye's way, rt_scatter.hlsl: its scattered light and the lamps' glow in it, in a stage with no air too).
+    plan_in.volume = ((in.air > 0.0f && std::isfinite(in.air)) || in.under_water) && volume_level(in.parts) != 0u;
     const RtPlan plan = rt_plan(plan_in);
     if (plan.count == 0u) {
         tell(scene_why != nullptr && plan_in.depth ? scene_why : plan.why != nullptr ? plan.why : "nothing to trace");

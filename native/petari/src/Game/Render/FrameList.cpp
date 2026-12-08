@@ -1557,6 +1557,10 @@ namespace Frame {
         }
     }
 
+    void sceneInWater() {
+        store()->mList.flags |= NEBULA_FRAME_CAMERA_IN_WATER;
+    }
+
     void sceneView() {
         Recorder& R = rec();
         if (R.mSceneBegin == NEBULA_NONE32) {

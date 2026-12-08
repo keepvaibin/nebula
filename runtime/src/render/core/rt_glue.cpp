@@ -1011,6 +1011,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         if (list.sky_up_known != 0u) {
             std::memcpy(in.up, list.sky_up, sizeof(list.sky_up));
         }
+        in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
         const std::uint32_t key_set = rt_scene_items(pass, in);
         rt_sun(list, pass, key_set, view_now, in);
         rt_->sun_traced = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
@@ -1153,6 +1154,27 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             for (unsigned c = 0; c < 3u; ++c) {
                 const float channel = static_cast<float>(counted[48u + c]) / kDomeUnit / samples;
                 rt_->dome_colour[c] = rt_->dome_colour[c] > 0.0f ? rt_->dome_colour[c] + (channel - rt_->dome_colour[c]) * kRtDomeStep : channel;
+            }
+        }
+        // The dome's brightest part (counters 53 to 56, signed, kSunUnit 256 a unit): a running mean of its way in the
+        // world, started again on a new stage; held where the dome shows none this frame.
+        if (stage_now != rt_->sky_sun_stage) {
+            rt_->sky_sun_stage = stage_now;
+            rt_->sky_sun_weight = 0.0f;
+            std::fill_n(rt_->sky_sun, 3u, 0.0f);
+        }
+        if (counts && counted[56] > 4u * 256u) {
+            float way[3]{};
+            for (unsigned c = 0; c < 3u; ++c) {
+                way[c] = static_cast<float>(static_cast<std::int32_t>(counted[53u + c]));
+            }
+            const float size = vector_length(way);
+            if (size > 1e-3f && std::isfinite(size)) {
+                const float step = rt_->sky_sun_weight > 0.0f ? kRtDomeStep : 1.0f;
+                for (unsigned c = 0; c < 3u; ++c) {
+                    rt_->sky_sun[c] += (way[c] / size - rt_->sky_sun[c]) * step;
+                }
+                rt_->sky_sun_weight += (static_cast<float>(counted[56]) / 256.0f - rt_->sky_sun_weight) * step;
             }
         }
         in.dome_mean = rt_->dome_mean;
@@ -3543,7 +3565,35 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
             affine_transform_point(view_now, key.position, key_toward);
         }
     }
-    const bool painted = found && stage.sun != Sun::Fixed;  // the game's visible sun (or the last one it named)
+    bool painted = found && stage.sun != Sun::Fixed;  // the game's visible sun (or the last one it named)
+    // A key that follows the camera is a rig, never the sun (rt_scene_items' key set: every set's key followed it):
+    // traced from it every shadow turns as the camera turns, and Toy Time's fell from behind the camera with its
+    // painted sun high in the sky picture. In its place the dome's brightest part (its painted sun:
+    // rt_count_dome_directions), else the last key of this stage that stayed in the world.
+    const bool key_follows = key_found && list.light_sets[key_set].follow_first < list.light_follow_count &&
+                             (list.light_follow[list.light_sets[key_set].follow_first] & 1u) != 0u;
+    if (key_found && !key_follows) {
+        const float size = vector_length(key_toward);
+        if (size > 1e-6f && std::isfinite(size)) {
+            for (unsigned c = 0; c < 3u; ++c) {
+                rt_->key_world[c] = in.world_from_eye[c][0] * key_toward[0] / size + in.world_from_eye[c][1] * key_toward[1] / size +
+                                    in.world_from_eye[c][2] * key_toward[2] / size;
+            }
+            rt_->key_world_stage = stage_hash;
+        }
+    }
+    if (!found && stage.sun == Sun::Auto && key_follows) {
+        const bool sky_seen = rt_->sky_sun_stage == stage_hash && rt_->sky_sun_weight > 0.0f;
+        const float* world = sky_seen ? rt_->sky_sun : rt_->key_world_stage == stage_hash ? rt_->key_world : nullptr;
+        if (world != nullptr) {
+            for (unsigned r = 0; r < 3u; ++r) {
+                toward[r] = view_now[r * 4u] * world[0] + view_now[r * 4u + 1u] * world[1] + view_now[r * 4u + 2u] * world[2];
+            }
+            found = true;
+            painted = sky_seen;
+            source = sky_seen ? "the sky's brightest part (the key follows the camera)" : "the stage's last world key (the key follows the camera)";
+        }
+    }
     if (!found && (stage.sun == Sun::Auto || stage.sun == Sun::Key) && key_found) {
         std::memcpy(toward, key_toward, sizeof(toward));
         found = true;

@@ -34,4 +34,17 @@ float4 rt_air_seen(Texture3D<float4> scatter, SamplerState linear_, float2 pixel
     return scatter.SampleLevel(linear_, inner, 0.0f);
 }
 
+// The medium on the eye's way to what a pixel shows, `way` units off along the ray (`air`: rt_air_seen's at its depth,
+// `traced` whether the integral ran). In air the integral's light over what it lets through. With the camera under
+// water (g_more.z bit 12) the water: what it lets through of the picture by colour (rt_water_view: red taken first,
+// Beer-Lambert over the way) and the light it scatters toward the eye, the integral's (the stage's light and every
+// lamp in it: rt_scatter.hlsl), else its own over the way with the stage's whole light (rt_water_scattered; no
+// volume on Low). Under water the raster's water draws are left out (the clear layer's), so this is all of its look.
+float3 rt_eye_medium(float3 colour, float4 air, bool traced, float way) {
+    if ((g_more.z & 4096u) != 0u) {
+        return colour * rt_water_view(way) + (traced ? max(air.rgb, 0.0f) : rt_water_scattered(way, float3(1.0f, 1.0f, 1.0f)));
+    }
+    return traced ? colour * saturate(air.a) + max(air.rgb, 0.0f) : colour;
+}
+
 #endif
