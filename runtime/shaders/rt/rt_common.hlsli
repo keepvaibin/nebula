@@ -414,7 +414,7 @@ float4 rt_low8(float4 x) {
 
 // Colour channel `code` as the rasteriser hands it over under full light (material_marks.rs raster_colour, hit_record.rs):
 // the material colour (the register, or the vertex's), by the ambient alone where the channel is on and sums no light.
-float4 rt_program_raster(uint code, uint channels, uint bits, float4 material[2], float4 ambient[2], float4 vertex) {
+float4 rt_program_raster(uint code, uint channels, uint bits, float4 material[2], float4 ambient[2], float4 vertex, float light_alpha) {
     const uint n = (code == 0u || code == 4u) ? 0u : (code == 1u || code == 5u) ? 1u : 2u;
     if (n == 2u) {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -428,14 +428,15 @@ float4 rt_program_raster(uint code, uint channels, uint bits, float4 material[2]
     if ((colour & 5u) == 1u) {
         out_.rgb *= ambient[n].rgb;
     }
-    // The alpha channel by its ambient whether or not it sums lights: the game's lights add to a colour channel, and
-    // to an alpha channel only by their own alpha, which they do not carry; under "full light" a lit alpha channel read
-    // whole (1) and every stage that blends by it took the wrong side. Skull Shark's lip (BigCalamOp: its rim added by
-    // the map's alpha over the channel's, 2 (TEXA (1 - RASA) + RASA / 4 - 0.35), x 2 again) read a tenth of the game's
-    // light, black, where by its ambient alpha (0.5) the rim lifts it as the game draws it.
+    // A lit alpha channel as GX lights it: its ambient's alpha, and where it sums lights (bit 4) theirs too, each light
+    // by its own colour's alpha (`light_alpha`: the draw's set's, summed and held to 1, rt_glue.cpp rt_program_live; 1
+    // where the draw gives none), under full light. Mario's and the Toy Time's lights carry alpha 255, so their lit
+    // alpha is whole; Skull Shark's lip's carry none, so its channel reads its ambient alone (0.5), and its rim (BigCalamOp:
+    // 2 (TEXA (1 - RASA) + RASA / 4 - 0.35), x 2 again) lifts it as the game draws it. By the ambient alone for every lit
+    // alpha (the lights' left out) Mario and Toy Time's toys fell to the record's flat colour, washed out to white.
     out_.a = (alpha & 2u) != 0u ? vertex.a : material[n].a;
     if ((alpha & 1u) != 0u) {
-        out_.a *= ambient[n].a;
+        out_.a *= (alpha & 4u) != 0u ? saturate(ambient[n].a + light_alpha) : ambient[n].a;
     }
     return out_;
 }
@@ -558,6 +559,12 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
     float3 raw = reg[0].rgb;  // the output register's colour before the clamp of the stage that wrote it last
     float4 ambient[2] = {rt_rgba8(h4.y), rt_rgba8(h4.z)};
     const uint bits = h4.w;
+    // The draw's lights' alpha (block word 15, bit 8 given): 1 where it gives none.
+    float light_alpha = 1.0f;
+    if ((live & kRtLiveFlag) != 0u) {
+        const uint lights_word = g_items.Load(g_at.x + (live & ~kRtLiveFlag) + 60u);
+        light_alpha = (lights_word & 256u) != 0u ? float(lights_word & 255u) / 255.0f : 1.0f;
+    }
     const float4 means[8] = {rt_rgba8(h5.x), rt_rgba8(h5.y), rt_rgba8(h5.z), rt_rgba8(h5.w),
                              rt_rgba8(h6.x), rt_rgba8(h6.y), rt_rgba8(h6.z), rt_rgba8(h6.w)};
     [loop] for (uint i = 0u; i < count; ++i) {
@@ -599,7 +606,7 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
             }
             t = rt_swapped(read, swaps[s.x >> 20u & 3u]);
         }
-        const float4 ras = rt_swapped(rt_program_raster(s.x >> 8u & 255u, channels, bits, material, ambient, vertex), swaps[s.x >> 16u & 3u]);
+        const float4 ras = rt_swapped(rt_program_raster(s.x >> 8u & 255u, channels, bits, material, ambient, vertex, light_alpha), swaps[s.x >> 16u & 3u]);
         // The constants: a fraction, a constant colour or one channel of one.
         const uint kc = s.x >> 24u, ka = s.z >> 24u;
         float3 k = float3(0.0f, 0.0f, 0.0f);
