@@ -46,6 +46,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #else
+#include <fcntl.h>
 #include <link.h>
 #include <ucontext.h>
 #endif
@@ -413,10 +414,47 @@ Range code_at(const void* address) noexcept {
 struct Find {
     std::uintptr_t address;
     Range range;
+    const char* path;
 };
 
+// The code inside an image's executable segments, by its file's sections (SHF_ALLOC and SHF_EXECINSTR: .text, .plt):
+// a link that puts the read-only data in the code's segment (the NDK passes --no-rosegment below API 29, and the mods
+// target android24) would otherwise count the mod's data as its code, and a service given a pointer to that data as a
+// callback would call it (2808-bad-pointers on the tablet: an instruction the processor refuses). Kept only when the
+// sections lie inside the segments; any failure to read the file keeps the segments' range.
+Range code_sections(const char* path, const Range& segments) noexcept {
+    if (path == nullptr || path[0] == '\0') return segments;
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return segments;
+    Range out;
+    bool whole = false;
+    ElfW(Ehdr) eh{};
+    if (pread(fd, &eh, sizeof eh, 0) == static_cast<ssize_t>(sizeof eh) && std::memcmp(eh.e_ident, ELFMAG, SELFMAG) == 0 &&
+        eh.e_shentsize == sizeof(ElfW(Shdr)) && eh.e_shnum > 0 && eh.e_shnum < 4096u) {
+        whole = true;
+        for (ElfW(Half) i = 0; i < eh.e_shnum && whole; ++i) {
+            ElfW(Shdr) sh{};
+            const off_t at = static_cast<off_t>(eh.e_shoff + static_cast<ElfW(Off)>(i) * sizeof sh);
+            if (pread(fd, &sh, sizeof sh, at) != static_cast<ssize_t>(sizeof sh)) {
+                whole = false;
+                break;
+            }
+            constexpr ElfW(Xword) kCode = SHF_ALLOC | SHF_EXECINSTR;
+            if ((sh.sh_flags & kCode) != kCode || sh.sh_size == 0) continue;
+            const std::uintptr_t begin = segments.base + static_cast<std::uintptr_t>(sh.sh_addr);
+            const std::uintptr_t end = begin + static_cast<std::uintptr_t>(sh.sh_size);
+            if (out.begin == 0 || begin < out.begin) out.begin = begin;
+            if (end > out.end) out.end = end;
+        }
+    }
+    close(fd);
+    if (!whole || out.begin == 0 || out.begin < segments.begin || out.end > segments.end) return segments;
+    out.base = segments.base;
+    return out;
+}
+
 Range code_at(const void* address) noexcept {
-    Find find{reinterpret_cast<std::uintptr_t>(address), {}};
+    Find find{reinterpret_cast<std::uintptr_t>(address), {}, nullptr};
     if (address == nullptr) return {};
     dl_iterate_phdr(
         [](dl_phdr_info* info, std::size_t, void* data) -> int {
@@ -436,10 +474,11 @@ Range code_at(const void* address) noexcept {
             if (!here) return 0;
             range.base = info->dlpi_addr;
             f->range = range;
+            f->path = info->dlpi_name;
             return 1;
         },
         &find);
-    return find.range;
+    return find.range.begin != 0 ? code_sections(find.path, find.range) : find.range;
 }
 #endif
 
