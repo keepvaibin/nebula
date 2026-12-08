@@ -213,15 +213,15 @@ bool rt_sharc_find_key(uint2 key, out float3 light) {
     return false;
 }
 
-// The cache's light about a point on one level: the eight cells about it, weighed trilinearly by the point's place
-// between their middles (those the cache does not hold left out, the rest weighed up). False where it holds none.
-bool rt_sharc_smooth_level(float3 w, uint level, uint side, out float3 light) {
-    light = float3(0.0f, 0.0f, 0.0f);
+// The cache's light about a point on one level: the eight cells about it, each by its trilinear weight (the point's
+// place between their middles), those it holds alone; `weight` the share they hold (0..1), the rest left to the caller.
+float3 rt_sharc_smooth_level(float3 w, uint level, uint side, out float weight) {
+    float3 light = float3(0.0f, 0.0f, 0.0f);
+    weight = 0.0f;
     const uint tail = side | (level << 3u);
     const float3 g = w / rt_sharc_size(level);
     const float3 low = floor(g - 0.5f);
     const float3 f = g - 0.5f - low;
-    float weight = 0.0f;
     [unroll] for (uint k = 0u; k < 8u; ++k) {
         const int3 cell = int3(low) + int3(int(k & 1u), int(k >> 1u & 1u), int(k >> 2u));
         const float wk = ((k & 1u) != 0u ? f.x : 1.0f - f.x) * ((k & 2u) != 0u ? f.y : 1.0f - f.y) * ((k & 4u) != 0u ? f.z : 1.0f - f.z);
@@ -231,30 +231,32 @@ bool rt_sharc_smooth_level(float3 w, uint level, uint side, out float3 light) {
             weight += wk;
         }
     }
-    if (!(weight > 1e-4f)) {
-        return false;
-    }
-    light /= weight;
-    return true;
+    return light;
 }
 
 // The cache's light at a point seen directly (through water or glass, in a mirror), where a cell's flat mean would
-// show the grid: its level's eight cells about it (rt_sharc_smooth_level), else the next level's, coarser. Weighed in
-// the plane its normal faces alone, a curved face (a planet seen through Space Junk's glass ball) crossed a layer of
-// cells along that axis at every height step and read the open sky's mean wherever the layer's cell was not held:
-// dark dots along the planet's contour lines (e18). False where neither level holds any.
-bool rt_sharc_find_smooth(float3 eye_at, float3 eye_n, out float3 light) {
-    light = float3(0.0f, 0.0f, 0.0f);
+// show the grid: its level's eight cells about it (rt_sharc_smooth_level), the share they do not hold the next
+// level's (coarser) about it, and what neither holds `fallback`. Weighed in the plane its normal faces alone, a curved
+// face (a planet seen through Space Junk's glass ball) crossed a layer of cells along that axis at every height step
+// and read the open sky's mean wherever the layer's cell was not held: dark dots along the planet's contour lines (e18).
+// The held cells weighed up to the whole, a place the cache holds sparsely (Beach Bowl's lagoon floor, reached by a
+// few bounces alone) jumped at every cell's middle between a held cell's mean and `fallback`: a coarse checker of teal
+// and sand under the water. Every cell's weight its own, the light runs smoothly from one to the other.
+float3 rt_sharc_find_smooth(float3 eye_at, float3 eye_n, float3 fallback) {
     if (!rt_sharc_on()) {
-        return false;
+        return fallback;
     }
     const float3 w = rt_sharc_world(eye_at);
     const uint level = rt_sharc_level(w);
     const uint side = rt_sharc_side(rt_sharc_world_dir(eye_n));
-    if (rt_sharc_smooth_level(w, level, side, light)) {
-        return true;
+    float fine_weight;
+    const float3 fine = rt_sharc_smooth_level(w, level, side, fine_weight);
+    float3 coarse = fallback;
+    if (fine_weight < 0.9999f && level < kSharcLevels) {
+        float coarse_weight;
+        coarse = rt_sharc_smooth_level(w, level + 1u, side, coarse_weight) + fallback * saturate(1.0f - coarse_weight);
     }
-    return level < kSharcLevels && rt_sharc_smooth_level(w, level + 1u, side, light);
+    return fine + coarse * saturate(1.0f - fine_weight);
 }
 #endif
 

@@ -208,11 +208,7 @@ float3 transmit_shade(TransmitLook k, float3 fill, inout uint seed) {
 #else
     // What the thing met takes of the light around it: the radiance cache's where it holds that place (an exit's
     // floor, the bed, the room behind the glass), else the open sky's mean.
-    float3 o = rt_sky_mean();
-    float3 cached;
-    if (k.l.hit && rt_sharc_find_smooth(k.l.h.at, k.l.h.ns, cached)) {
-        o = cached;
-    }
+    const float3 o = k.l.hit ? rt_sharc_find_smooth(k.l.h.at, k.l.h.ns, rt_sky_mean()) : rt_sky_mean();
     return rt_look_shaded(k.l, kRtShadeSunRay | kRtShadeLightRay, max(o, fill), seed);
 #endif
 }
@@ -644,11 +640,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // refracted into the water (water_sun, bed_sun). Its depth: the way along the refracted ray by its
                 // cosine to the surface's normal.
                 const float3 fill = under_fill(way, sun_v) + bed_light(last, n, way, sun_v);
-                float3 o = rt_sky_mean();
-                float3 cached;
-                if (rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, cached)) {
-                    o = cached;
-                }
+                const float3 o = rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, max(rt_sky_mean(), fill));
                 const float3 toward = water_sun(n);
                 const float3 v = bed_sun(last.l.h, n, toward, way * saturate(-dot(dir, n)), sun_v);
                 seen = last.l.added + last.l.tint * rt_hit_radiance_sun(last.l.h, kRtShadeLightRay, max(o, fill), toward, v, seed);
