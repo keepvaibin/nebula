@@ -2,6 +2,10 @@
   "harness": 1,
   "name": "1615-start-divide",
   "about": "guard-5-3 faults in its start (divide): the start is refused (Validator.Lib.StartFaulted), the mod log has its GUARD entry, the game goes on",
+  "systems": [
+    "windows",
+    "linux"
+  ],
   "proves": [
     "kernel.guard.resume",
     "kernel.guard.boundaries"

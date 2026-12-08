@@ -46,6 +46,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #else
+#include <fcntl.h>
 #include <link.h>
 #include <ucontext.h>
 #endif
@@ -413,10 +414,47 @@ Range code_at(const void* address) noexcept {
 struct Find {
     std::uintptr_t address;
     Range range;
+    const char* path;
 };
 
+// The code inside an image's executable segments, by its file's sections (SHF_ALLOC and SHF_EXECINSTR: .text, .plt):
+// a link that puts the read-only data in the code's segment (the NDK passes --no-rosegment below API 29, and the mods
+// target android24) would otherwise count the mod's data as its code, and a service given a pointer to that data as a
+// callback would call it (2808-bad-pointers on the tablet: an instruction the processor refuses). Kept only when the
+// sections lie inside the segments; any failure to read the file keeps the segments' range.
+Range code_sections(const char* path, const Range& segments) noexcept {
+    if (path == nullptr || path[0] == '\0') return segments;
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return segments;
+    Range out;
+    bool whole = false;
+    ElfW(Ehdr) eh{};
+    if (pread(fd, &eh, sizeof eh, 0) == static_cast<ssize_t>(sizeof eh) && std::memcmp(eh.e_ident, ELFMAG, SELFMAG) == 0 &&
+        eh.e_shentsize == sizeof(ElfW(Shdr)) && eh.e_shnum > 0 && eh.e_shnum < 4096u) {
+        whole = true;
+        for (ElfW(Half) i = 0; i < eh.e_shnum && whole; ++i) {
+            ElfW(Shdr) sh{};
+            const off_t at = static_cast<off_t>(eh.e_shoff + static_cast<ElfW(Off)>(i) * sizeof sh);
+            if (pread(fd, &sh, sizeof sh, at) != static_cast<ssize_t>(sizeof sh)) {
+                whole = false;
+                break;
+            }
+            constexpr ElfW(Xword) kCode = SHF_ALLOC | SHF_EXECINSTR;
+            if ((sh.sh_flags & kCode) != kCode || sh.sh_size == 0) continue;
+            const std::uintptr_t begin = segments.base + static_cast<std::uintptr_t>(sh.sh_addr);
+            const std::uintptr_t end = begin + static_cast<std::uintptr_t>(sh.sh_size);
+            if (out.begin == 0 || begin < out.begin) out.begin = begin;
+            if (end > out.end) out.end = end;
+        }
+    }
+    close(fd);
+    if (!whole || out.begin == 0 || out.begin < segments.begin || out.end > segments.end) return segments;
+    out.base = segments.base;
+    return out;
+}
+
 Range code_at(const void* address) noexcept {
-    Find find{reinterpret_cast<std::uintptr_t>(address), {}};
+    Find find{reinterpret_cast<std::uintptr_t>(address), {}, nullptr};
     if (address == nullptr) return {};
     dl_iterate_phdr(
         [](dl_phdr_info* info, std::size_t, void* data) -> int {
@@ -436,10 +474,11 @@ Range code_at(const void* address) noexcept {
             if (!here) return 0;
             range.base = info->dlpi_addr;
             f->range = range;
+            f->path = info->dlpi_name;
             return 1;
         },
         &find);
-    return find.range;
+    return find.range.begin != 0 ? code_sections(find.path, find.range) : find.range;
 }
 #endif
 
@@ -516,7 +555,37 @@ int32_t code_range(void* library, std::uintptr_t* base, std::uintptr_t* begin, s
 #define LUMA_GUARD_HANDLER 1
 DWORD g_slot = TLS_OUT_OF_INDEXES;
 
+// An AddressSanitizer test build (build_windows.ps1 -Sanitize): the game module brings the sanitizer's runtime into this
+// process, and the runtime commits its shadow memory as instrumented code first touches it, from a vectored handler of its own
+// that comes after the guard's. Such an access fault is the runtime's, never a mod's: it is passed on before any check, so it
+// claims no note (the one note is the crash record's) and turns no mod off. The shadow's place is read from the runtime once
+// it is loaded (thread_enter, before a thread first runs a mod's code); a player's build has none.
+std::atomic<std::uintptr_t> g_shadow_begin{0};
+std::atomic<std::uintptr_t> g_shadow_end{0};
+
+void find_sanitizer_shadow() noexcept {
+    if (g_shadow_end.load(std::memory_order_acquire) != 0u) return;
+    HMODULE const runtime = GetModuleHandleW(L"clang_rt.asan_dynamic-x86_64.dll");
+    if (runtime == nullptr) return;
+    using Mapping = void (*)(std::size_t* scale, std::size_t* offset);
+    const auto mapping = reinterpret_cast<Mapping>(GetProcAddress(runtime, "__asan_get_shadow_mapping"));
+    if (mapping == nullptr) return;
+    std::size_t scale = 0, offset = 0;
+    mapping(&scale, &offset);
+    if (scale == 0u || scale > 7u || offset == 0u) return;
+    g_shadow_begin.store(offset, std::memory_order_relaxed);
+    g_shadow_end.store(offset + (std::uintptr_t{1} << 47 >> scale), std::memory_order_release);  // the shadow of user space
+}
+
+bool sanitizer_shadow_fault(const EXCEPTION_RECORD* record) noexcept {
+    const std::uintptr_t end = g_shadow_end.load(std::memory_order_acquire);
+    if (end == 0u || record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record->NumberParameters < 2) return false;
+    const auto at = static_cast<std::uintptr_t>(record->ExceptionInformation[1]);
+    return at >= g_shadow_begin.load(std::memory_order_relaxed) && at < end;
+}
+
 int32_t thread_enter(LumaGuardThread* thread) {
+    find_sanitizer_shadow();
     // Leave room for the vectored handler and crash reporter when a mod exhausts this thread's stack.
     ULONG stack_bytes = 64 * 1024;
     SetThreadStackGuarantee(&stack_bytes);
@@ -594,6 +663,7 @@ LONG on_stop(EXCEPTION_POINTERS* info) noexcept {
 }
 
 LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
+    if (sanitizer_shadow_fault(info->ExceptionRecord)) return EXCEPTION_CONTINUE_SEARCH;
     std::uint32_t fault = LUMA_GUARD_NONE;
     switch (info->ExceptionRecord->ExceptionCode) {
     case EXCEPTION_SINGLE_STEP: return on_stop(info);
@@ -719,6 +789,22 @@ void chain_by_records(Chain& chain, const LumaGuardFrame* frame, const Registers
     chain.broken();
 }
 
+// Whether the fault may be resumed by what lies between it and the boundary: on aarch64 by the frame records
+// (luma_guard_words.h walk_records), the words only where the records cannot be read; elsewhere by the words.
+const char* why_not_between(const LumaGuardFrame* frame, const Registers& regs) noexcept {
+#if defined(__aarch64__)
+    switch (walk_records(regs.sp, regs.fp, static_cast<std::uintptr_t>(frame->regs[LUMA_GUARD_SP]), regs.lr, frame->call_return,
+                         CodeSpan{g_game.begin, g_game.end}, CodeSpan{g_host.begin, g_host.end},
+                         [frame](std::uintptr_t at) { return in_mod_code(frame, at); })) {
+    case Records::ModOnly: return nullptr;
+    case Records::GameBetween: return kGameBetween;
+    case Records::OtherBetween: return "other code (the system's or a library's that is no mod's) is between the boundary and the fault";
+    case Records::Unreadable: break;
+    }
+#endif
+    return why_not_words(frame, regs.sp, regs.lr);
+}
+
 void resume_at(ucontext_t* context, LumaGuardFrame* frame) noexcept {
     const auto sp = static_cast<std::uintptr_t>((frame->regs[LUMA_GUARD_SP] - 512u) & ~std::uint64_t{15});
     const auto resume = reinterpret_cast<std::uintptr_t>(frame->resume);
@@ -825,7 +911,7 @@ void on_stop(int signal, siginfo_t* info, void* raw) noexcept {
         Chain chain(thread, frame, regs.pc);
         chain_by_records(chain, frame, regs);
         const char* why = why_not_here(thread, frame, LUMA_GUARD_STUCK, regs.pc, regs.sp);
-        if (why == nullptr) why = why_not_words(frame, regs.sp, regs.lr);
+        if (why == nullptr) why = why_not_between(frame, regs);
         if (why == nullptr) {
             frame->fault = LUMA_GUARD_STUCK;
             frame->pc = regs.pc;
@@ -883,7 +969,7 @@ void on_signal(int signal, siginfo_t* info, void* raw) {
     Chain chain(thread, frame, regs.pc);
     chain_by_records(chain, frame, regs);
     const char* why = why_not_here(thread, frame, fault, regs.pc, regs.sp);
-    if (why == nullptr) why = why_not_words(frame, regs.sp, regs.lr);
+    if (why == nullptr) why = why_not_between(frame, regs);
     if (why != nullptr) {
         // Not resumed: the game ends, so its crash lines go out now, whichever handler ends it, and the crash record
         // names the mod (mod_crash.h: the platform's handler after this one leaves it).

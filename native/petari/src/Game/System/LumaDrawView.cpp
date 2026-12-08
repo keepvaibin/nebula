@@ -1,4 +1,5 @@
 #include "Game/System/LumaDrawView.hpp"
+#include "Game/System/LumaModEnum.hpp"
 #include "Game/Player/Mario.hpp"
 #include "Game/Player/MarioAccess.hpp"
 #include "Game/Player/MarioActor.hpp"
@@ -478,7 +479,7 @@ namespace luma {
                     if (pCamera == nullptr) {
                         return "camera";
                     }
-                    if (static_cast< u32 >(pCamera->rig) > static_cast< u32 >(LUMA_DRAW_VIEW_RIG_WORLD)) {
+                    if (modEnum(pCamera->rig) > static_cast< u32 >(LUMA_DRAW_VIEW_RIG_WORLD)) {
                         return "rig";
                     }
                     if (!fovOk(pCamera->fov_y)) {

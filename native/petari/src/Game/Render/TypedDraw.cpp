@@ -56,6 +56,10 @@ namespace SiteTextures {
         pTexture->mSampler = rSampler;
     }
 
+    void resample(SiteTexture* pTexture) {
+        decide(pTexture);
+    }
+
     NebulaFrameTexture frameOf(const SiteTexture& rTexture, u32 id) {
         NebulaFrameTexture out;
         memset(&out, 0, sizeof(out));

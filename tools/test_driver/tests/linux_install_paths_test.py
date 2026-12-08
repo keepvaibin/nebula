@@ -157,8 +157,12 @@ def gio_commandline(path):
     return list(argv) if ok else []
 
 
+# The folders' cases need Linux's folder names: Windows refuses a " or a backslash in one (WinError 123), and Git's sh there
+# hands paths back in the code page. They run where the package runs (Linux; Icarus's WSL); the reader's checks run everywhere.
+LINUX_NAMES = os.name == "posix"
 shell = shutil.which("sh")
-check(shell is not None and (LINUX / "install.sh").is_file(), "install.sh and a shell are there")
+if LINUX_NAMES:
+    check(shell is not None and (LINUX / "install.sh").is_file(), "install.sh and a shell are there")
 
 
 def case(base, name):
@@ -229,9 +233,12 @@ def case(base, name):
     check(not (xdg / "applications" / "dev.nebula.galaxy.desktop").exists(), "a portable install writes no menu entry" + where)
 
 
-with tempfile.TemporaryDirectory(prefix="linux-install-paths-") as folder:
-    for name in (STRANGE, PERCENT):
-        case(pathlib.Path(folder), name)
+if LINUX_NAMES:
+    with tempfile.TemporaryDirectory(prefix="linux-install-paths-") as folder:
+        for name in (STRANGE, PERCENT):
+            case(pathlib.Path(folder), name)
+else:
+    print("linux_install_paths_test.py: the folders' cases need Linux's folder names; only the reader's checks run here")
 
 # The rules read as they should (the test's own reader).
 check(exec_arguments('"/a b/c\\\\"d" --import %u') == ['/a b/c"d', "--import", "%u"], "the reader takes a quote escaped by the rules")

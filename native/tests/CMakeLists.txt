@@ -245,8 +245,9 @@ add_test(NAME native_self_draw_inventory_check
 add_test(NAME native_self_draw_inventory_self_test
     COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/self_draw_inventory.py" --self-test)
 
-# Windows 7 SP1 x64: the game modules import nothing Windows 7 lacks (tools/check_win7_imports.py).
-if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+# Windows 7 SP1 x64: the game modules import nothing Windows 7 lacks (tools/check_win7_imports.py). Not in a sanitizer
+# build, whose modules import the sanitizer's runtime by design and never ship; the release build runs the check.
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT NEBULA_SANITIZE)
     set(native_win7_modules "$<TARGET_FILE:smg_game>")
     if(TARGET smg_game_plain)
         list(APPEND native_win7_modules "$<TARGET_FILE:smg_game_plain>")

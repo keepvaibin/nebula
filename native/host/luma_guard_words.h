@@ -50,4 +50,44 @@ enum class Words { ModOnly, GameBetween, Unreadable };
     return Words::ModOnly;
 }
 
+// The frame records' verdict, where every mod keeps them (aarch64: LumaLink builds each mod with frame pointers, and the
+// ABI's x29 points at the record, x30 saved beside it). The word scan reads words left by calls that returned: on aarch64
+// a call the mod made into the game leaves the game's return addresses below its own saved x30 into the mod, in the frame
+// a later callee reuses, and such a fault was never resumed (12-07: guard/1645-callback-direct on the tablet, the mod's
+// callback called plainly in its after hook). The records are the real chain: a mod function the game's code called keeps
+// that return address in its record, or in the link register while it is a leaf, so a frame of the game between the
+// fault and the boundary is always seen.
+// `sp`, `fp`, `lr`: the fault's registers; `boundary`: the stack pointer luma_guard_call saved; `call_return`: its
+// return address, the boundary's end of the chain; `is_mod`: whether an address is in a mod's code. ModOnly: every frame
+// up to luma_guard_call's return is a mod's; GameBetween; OtherBetween: a return into code that is neither the game's,
+// the host's nor a mod's; Unreadable (the caller reads the words instead): a record outside [sp, boundary), not aligned,
+// or one that does not move up the stack.
+enum class Records { ModOnly, GameBetween, OtherBetween, Unreadable };
+
+template <typename IsMod>
+[[nodiscard]] Records walk_records(std::uintptr_t sp, std::uintptr_t fp, std::uintptr_t boundary, std::uintptr_t lr,
+                                   std::uintptr_t call_return, CodeSpan game, CodeSpan host, IsMod is_mod) noexcept {
+    const auto judge = [&](std::uintptr_t at) {
+        if (game.has(at) || host.has(at)) return Records::GameBetween;
+        return is_mod(at) ? Records::ModOnly : Records::OtherBetween;
+    };
+    if (lr == call_return) return Records::ModOnly;  // a function luma_guard_call called, that has called nothing yet
+    if (lr != 0) {
+        const Records said = judge(lr);
+        if (said != Records::ModOnly) return said;
+    }
+    if (boundary < 16u) return Records::Unreadable;
+    std::uintptr_t record = fp;
+    for (unsigned n = 0; n < 4096u; ++n) {
+        if (record < sp || record > boundary - 16u || (record & 7u) != 0u) return Records::Unreadable;
+        const auto* const pair = reinterpret_cast<const std::uintptr_t*>(record);
+        if (pair[1] == call_return) return Records::ModOnly;
+        const Records said = judge(pair[1]);
+        if (said != Records::ModOnly) return said;
+        if (pair[0] <= record) return Records::Unreadable;
+        record = pair[0];
+    }
+    return Records::Unreadable;
+}
+
 }  // namespace galaxy::luma_guard

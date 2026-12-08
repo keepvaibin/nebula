@@ -2,6 +2,10 @@
   "harness": 1,
   "name": "1618-stop-divide",
   "about": "guard-6-3 faults (divide) in its stop when the harness takes it out: caught, the take-out completes, the game goes on",
+  "systems": [
+    "windows",
+    "linux"
+  ],
   "proves": [
     "kernel.guard.resume",
     "kernel.guard.boundaries"

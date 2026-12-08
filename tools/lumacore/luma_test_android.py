@@ -576,6 +576,18 @@ def apk_package(apk):
     return None
 
 
+# The test app's runtime permissions (platform/android/app/src/main/AndroidManifest.xml), granted before each run as
+# `adb install -g` grants them: a test that opens the microphone or a camera would otherwise leave the system's question
+# over the game screen, unanswered on an unattended device, and no later start would draw (12-07: 96 runs, 5 hours).
+RUNTIME_PERMISSIONS = ("android.permission.RECORD_AUDIO", "android.permission.CAMERA",
+                       "android.permission.POST_NOTIFICATIONS")  # Android 13 on; refused harmlessly before
+
+
+def grant_permissions(device):
+    for permission in RUNTIME_PERMISSIONS:
+        device.shell("pm grant %s %s" % (PACKAGE, permission))
+
+
 def install_test_app(device, apk):
     """adb install -r of `apk` once its own id is PACKAGE: adb installs by the APK's id, so a player's build (dev.nebula.galaxy)
     would replace the player's game. Returns adb's last line; raises SystemExit, before adb is asked, for any other APK."""
@@ -673,6 +685,34 @@ def write_window(test, run_folder):
         path.unlink()
 
 
+def carry_device_data(lt, previous, run_folder):
+    """continue_from on a device: the mods' data and the Exchange folder as the test before left them (lt.CARRIED_DATA).
+    The test app keeps them in the run's appdata itself (appdata/mod-data, as the device's run folder comes back), not in
+    appdata/Nebula as a computer's game (lt.run_data_folder): carried from there, a continued test found none (12-07:
+    2258b-dotted-data-next and 2314-written-at-end read LUMA_E_NOT_FOUND on the tablet)."""
+    for sub in lt.CARRIED_DATA:
+        source = previous / "appdata" / sub
+        if source.is_dir():
+            shutil.copytree(source, run_folder / "appdata" / sub, symlinks=True)
+
+
+# The device folder a run played in (harness/<name>), kept in its run folder: a test continued from it plays in the same
+# folder. The game's cook of the mods (host_main.cpp, mods.signature) names each source file by its path and time, so a
+# continued test in a folder of another name found every mod changed and prepared their files again, then started again
+# (12-07: 1171-choose-again started twice and 1173-option-changed restarted for the cook, not for the layers, on the tablet).
+DEVICE_FOLDER = "device-folder.txt"
+
+
+def device_folder_name(test, previous, now=None):
+    """The run's folder name on the device: the continued test's own (previous's DEVICE_FOLDER), else <test>-<HHMMSS>."""
+    if previous is not None and (previous / DEVICE_FOLDER).is_file():
+        kept = (previous / DEVICE_FOLDER).read_text(encoding="utf-8").strip()
+        if kept and kept[0].isalnum() and all(c.isalnum() or c in "._-" for c in kept):
+            return kept
+    now = now or datetime.datetime.now()
+    return "".join(c if c.isalnum() or c in "._-" else "_" for c in ("%s-%s" % (test["name"], now.strftime("%H%M%S")))[:64])
+
+
 def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time, sleep=time.sleep):
     for m in test["mods"]:
         if m["install"] == "import":
@@ -699,7 +739,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
         for sub in ("saves", "settings"):
             shutil.rmtree(run_folder / sub)
             shutil.copytree(previous / sub, run_folder / sub)
-        lt.carry_data(previous, run_folder)
+        carry_device_data(lt, previous, run_folder)
     lt.place_saves(test, run_folder)
     # The libraries the app carries are the ones the run starts; their hashes are the bin folder's, built with them.
     frozen = {name: lt.sha256(bin_folder / name) for name in (lt.HOST["game"], lt.HOST["extension"])}
@@ -718,8 +758,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     if diagnostics:
         (run_folder / "diagnostics.txt").write_text(",".join(diagnostics) + "\n", encoding="utf-8", newline="\n")
     write_window(test, run_folder)
-    name = "".join(c if c.isalnum() or c in "._-" else "_" for c in
-                   ("%s-%s" % (test["name"], datetime.datetime.now().strftime("%H%M%S")))[:64])
+    name = device_folder_name(test, previous)
     app_files = device.files()
     remote = "%s/harness/%s" % (app_files, name)
     (run_folder / "plan.txt").write_text(lt.plan_text(test, remote), encoding="utf-8", newline="\n")
@@ -738,6 +777,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     if code != 0:
         raise lt.SetupFailed("the run's folder could not be unpacked on the device: %s" % out.strip()[:200])
 
+    grant_permissions(device)
     device.shell("am force-stop " + PACKAGE)
     device.adb("logcat", "-c")
     began = clock()
@@ -831,6 +871,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     back.write_bytes(r.stdout)
     take_back(back, run_folder, name)
     back.unlink()
+    (run_folder / DEVICE_FOLDER).write_text(name + "\n", encoding="utf-8", newline="\n")
     device.run_as("rm -rf %s/harness/%s" % (app_files, name))
     log = device.adb("logcat", "-d", "-v", "raw", "-s", *LOG_TAGS).stdout
     (run_folder / "run.log").write_bytes(log.replace(b"\r\n", b"\n"))
@@ -841,7 +882,8 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
 def take_back(back, run_folder, name):
     """The run's folder as the device left it, from the tar `back` (its files under `name`): the saves and settings the
     tar holds replace the run folder's whole, so a file the game removed stays removed (a crash record it took, M-031:
-    kept, a test continued from this one started with it again). Only the run's own files (no absolute path, no "..")."""
+    kept, a test continued from this one started with it again). Only the run's own files (no absolute path, no ".."). Each
+    file keeps the time the device gave it, so a continued test's mods are the files the game cooked (DEVICE_FOLDER)."""
     with tarfile.open(back) as tar:
         members = []
         for member in tar.getmembers():
@@ -860,6 +902,7 @@ def take_back(back, run_folder, name):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with tar.extractfile(member) as source, open(target, "wb") as out_file:
                     shutil.copyfileobj(source, out_file)
+                os.utime(target, (member.mtime, member.mtime))
 
 
 def prepare(args):

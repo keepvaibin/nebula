@@ -2,6 +2,10 @@
   "harness": 1,
   "name": "1612-replace-divide",
   "about": "guard-4-3 faults (divide) in a replace hook on MarioActor::control, before it proceeds: caught at the boundary, the mod off and taken out at the next frame, GUARD in the log and the mod log, the game goes on",
+  "systems": [
+    "windows",
+    "linux"
+  ],
   "proves": [
     "kernel.guard.resume",
     "kernel.guard.boundaries"

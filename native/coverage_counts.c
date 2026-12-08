@@ -4,9 +4,10 @@
    LLVM_PROFILE_FILE; where it names nothing (an Android app has no environment of its own), `folder`/game-%m-%p.profraw,
    the folder the host gives (its settings folder's counts/, which a test run's folder brings back), as tools/gate/pgo.py
    names them. */
+#include <stdlib.h>
+
 int __llvm_profile_write_file(void);
 void __llvm_profile_set_filename(const char* name);
-char* getenv(const char* name);
 
 #if defined(_WIN32)
 __declspec(dllexport)

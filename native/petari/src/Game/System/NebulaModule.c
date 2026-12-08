@@ -10,6 +10,20 @@ void nebula_game_main(void); /* Game/System/GameSystem.cpp: the game's main */
 
 static const NebulaHostServices* sHost;
 
+#if defined(_WIN32) && defined(__has_feature)
+#if __has_feature(address_sanitizer)
+/* An AddressSanitizer test build (build_windows.ps1 -Sanitize; this module brings the sanitizer's runtime into the host's
+   process): the runtime takes the process's unhandled-exception filter and writes its own report for an access, stack,
+   instruction or division fault, so the host's crash reporter (the crash record, the dump, the guard's sentence for a mod's
+   fault) never ran. Those faults are left to the host, as in a player's build; what the sanitizer finds by its own checks
+   (overflows, uses after free) it still reports. ASAN_OPTIONS, when set, still has the last word. */
+const char* __asan_default_options(void);
+const char* __asan_default_options(void) {
+    return "handle_segv=0:handle_sigill=0:handle_sigfpe=0";
+}
+#endif
+#endif
+
 #if defined(_WIN32) && !defined(NEBULA_MODULE_WITH_CRT)
 void nebula_run_constructors(void);
 

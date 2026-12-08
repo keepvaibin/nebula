@@ -467,3 +467,14 @@ void operator delete[](void* pData) {
 #ifdef NEBULA_ARENA_INSTRUMENTED
 #error "NebulaArena.cpp is compiled with the address sanitizer: native/CMakeLists.txt must give this file (and the rows module's copy of it) -fno-sanitize=address"
 #endif
+
+// The sized forms, which a program built with sized deallocation (the unit tests' C++ library: std::allocator) calls for
+// blocks the arena's operator new gave; the module builds with -fno-sized-deallocation and never calls them. Without
+// them those calls reach the C runtime's (or the address sanitizer's) delete, which frees memory it never gave.
+void operator delete(void* pData, size_t) {
+    NebulaArena::free(pData, nullptr);
+}
+
+void operator delete[](void* pData, size_t) {
+    NebulaArena::free(pData, nullptr);
+}

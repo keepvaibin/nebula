@@ -1,4 +1,5 @@
 #include "Game/System/LumaDraw.hpp"
+#include "Game/System/LumaModEnum.hpp"
 #include "Game/System/LumaGrowTable.hpp"
 
 #include "Game/Render/FrameList.hpp"
@@ -603,7 +604,7 @@ namespace luma {
                 if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                     return status;
                 }
-                const u32 p = static_cast< u32 >(point);
+                const u32 p = modEnum(point);
                 if (p >= kPoints) {
                     return badArgument(pMod, pWhere, "point");
                 }
@@ -917,7 +918,7 @@ namespace luma {
                 if (!finite(x) || !finite(y)) {
                     return badArgument(pMod, pWhere, "position");
                 }
-                if (static_cast< u32 >(align) > LUMA_DRAW_RIGHT) {
+                if (modEnum(align) > LUMA_DRAW_RIGHT) {
                     return badArgument(pMod, pWhere, "align");
                 }
                 if (pAdvance != nullptr && luma_out_ready(sKernel, pMod, pAdvance) != LUMA_OK) {

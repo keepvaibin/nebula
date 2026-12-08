@@ -1,4 +1,5 @@
 #include "Game/System/LumaPlayer.hpp"
+#include "Game/System/LumaModEnum.hpp"
 
 #include "Game/LiveActor/AllLiveActorGroup.hpp"
 #include "Game/Player/MarioAccess.hpp"
@@ -173,7 +174,7 @@ namespace luma {
                     report(pMod, pWhere, 103u, "LumaPlayerInit", found, expected);
                     return LUMA_E_ARGUMENT;
                 }
-                const u32 input = static_cast< u32 >(pInit->input);
+                const u32 input = modEnum(pInit->input);
                 const char* pWrong = input > static_cast< u32 >(LUMA_PLAYER_INPUT_NONE)                            ? "input"
                                      : input == static_cast< u32 >(LUMA_PLAYER_INPUT_PAD) ? (pInit->pad != 1 ? "pad" : nullptr)
                                      : pInit->pad != 0                                                            ? "pad"

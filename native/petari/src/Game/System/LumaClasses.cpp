@@ -20,6 +20,16 @@
 #include <nebula_module.h>
 #include <stdlib.h>
 
+// AddressSanitizer test builds change the compiler's thunks for member pointers to virtuals (slotOfVirtual).
+#if defined(_WIN32) && defined(__x86_64__) && defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define LUMA_CLASSES_ASAN 1
+#endif
+#endif
+#ifndef LUMA_CLASSES_ASAN
+#define LUMA_CLASSES_ASAN 0
+#endif
+
 namespace luma {
     namespace classes {
         namespace {
@@ -578,6 +588,76 @@ namespace luma {
                 return value;
             }
 
+#if LUMA_CLASSES_ASAN
+            bool sameBytes(const unsigned char* p, const unsigned char* pWant, u32 count) {
+                for (u32 i = 0; i < count; i++) {
+                    if (p[i] != pWant[i]) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            // AddressSanitizer's form of the Microsoft x64 thunk (clang -fsanitize=address): a frame (with frame pointers, push rbp
+            // first and lea rbp after), a shadow check of rcx, the slot's address in rax ("mov rax, [rcx]" then "add rax, imm8" or
+            // "sub rax, -128", or "mov eax, imm32; add rax, [rcx]"), a shadow check of it through r11, its load, the frame's end
+            // and "jmp rax".
+            bool asanThunkDisplacement(const unsigned char* p, s32* pDisplacement) {
+                static constexpr unsigned char cFrame[] = {0x48, 0x83, 0xEC};
+                static constexpr unsigned char cFramePointer[] = {0x48, 0x8D, 0x6C, 0x24};
+                static constexpr unsigned char cShadowBase[] = {0x4C, 0x8B, 0x15};
+                static constexpr unsigned char cCheckThis[] = {0x48, 0x89, 0xC8, 0x48, 0xC1, 0xE8, 0x03, 0x42, 0x80, 0x3C, 0x10, 0x00, 0x75};
+                static constexpr unsigned char cCheckSlot[] = {0x49, 0x89, 0xC3, 0x49, 0xC1, 0xEB, 0x03, 0x43, 0x80, 0x3C, 0x13, 0x00, 0x75};
+                static constexpr unsigned char cLoadEnd[] = {0x48, 0x8B, 0x00, 0x48, 0x83, 0xC4};
+                const bool framed = p[0] == 0x55;
+                p += framed ? 1 : 0;
+                if (!sameBytes(p, cFrame, sizeof(cFrame))) {
+                    return false;
+                }
+                const u8 frame = p[3];
+                p += 4;
+                if (framed) {
+                    if (!sameBytes(p, cFramePointer, sizeof(cFramePointer)) || p[4] != frame) {
+                        return false;
+                    }
+                    p += 5;
+                }
+                if (!sameBytes(p, cShadowBase, sizeof(cShadowBase)) || !sameBytes(p + 7, cCheckThis, sizeof(cCheckThis))) {
+                    return false;
+                }
+                p += 7 + sizeof(cCheckThis) + 1;
+                s32 displacement = 0;
+                if (p[0] == 0x48 && p[1] == 0x8B && p[2] == 0x01) {
+                    p += 3;
+                    if (p[0] == 0x48 && p[1] == 0x83 && p[2] == 0xC0) {
+                        displacement = static_cast<signed char>(p[3]);
+                        p += 4;
+                    } else if (p[0] == 0x48 && p[1] == 0x83 && p[2] == 0xE8) {
+                        displacement = -static_cast<s32>(static_cast<signed char>(p[3]));
+                        p += 4;
+                    }
+                } else if (p[0] == 0xB8 && p[5] == 0x48 && p[6] == 0x03 && p[7] == 0x01) {
+                    __builtin_memcpy(&displacement, p + 1, sizeof(displacement));
+                    p += 8;
+                } else {
+                    return false;
+                }
+                if (!sameBytes(p, cCheckSlot, sizeof(cCheckSlot)) || !sameBytes(p + sizeof(cCheckSlot) + 1, cLoadEnd, sizeof(cLoadEnd))) {
+                    return false;
+                }
+                p += sizeof(cCheckSlot) + 1 + sizeof(cLoadEnd);
+                if (p[0] != frame || (framed && p[1] != 0x5D)) {
+                    return false;
+                }
+                p += framed ? 2 : 1;
+                if (!(p[0] == 0x48 && p[1] == 0xFF && p[2] == 0xE0)) {
+                    return false;
+                }
+                *pDisplacement = displacement;
+                return true;
+            }
+#endif
+
             // The slot (from the address point) a member pointer to a virtual calls through, per ABI, or -1 when it is
             // not one of the table at the object's start (an adjustment of `this`) or its code is not the compiler's
             // own form. Microsoft's x64: the pointer is a thunk, "mov rax, [rcx]" then the slot's load and a jump
@@ -605,30 +685,35 @@ namespace luma {
                     __builtin_memcpy(&rel, p + 1, sizeof(rel));
                     p += 5 + rel;
                 }
-                if (!(p[0] == 0x48 && p[1] == 0x8B && p[2] == 0x01)) {
-                    return -1;
-                }
-                p += 3;
                 s32 displacement = 0;
                 bool jumped = false;
-                if (p[0] == 0x48 && p[1] == 0x8B && (p[2] == 0x00 || p[2] == 0x40 || p[2] == 0x80)) {
-                    if (p[2] == 0x40) {
-                        displacement = static_cast<signed char>(p[3]);
-                        p += 4;
-                    } else if (p[2] == 0x80) {
-                        __builtin_memcpy(&displacement, p + 3, sizeof(displacement));
-                        p += 7;
-                    } else {
-                        p += 3;
+#if LUMA_CLASSES_ASAN
+                jumped = asanThunkDisplacement(p, &displacement);
+#endif
+                if (!jumped) {
+                    if (!(p[0] == 0x48 && p[1] == 0x8B && p[2] == 0x01)) {
+                        return -1;
                     }
-                    jumped = (p[0] == 0x48 && p[1] == 0xFF && p[2] == 0xE0) || (p[0] == 0xFF && p[1] == 0xE0);
-                } else if (p[0] == 0xFF && (p[1] == 0x20 || p[1] == 0x60 || p[1] == 0xA0)) {
-                    if (p[1] == 0x60) {
-                        displacement = static_cast<signed char>(p[2]);
-                    } else if (p[1] == 0xA0) {
-                        __builtin_memcpy(&displacement, p + 2, sizeof(displacement));
+                    p += 3;
+                    if (p[0] == 0x48 && p[1] == 0x8B && (p[2] == 0x00 || p[2] == 0x40 || p[2] == 0x80)) {
+                        if (p[2] == 0x40) {
+                            displacement = static_cast<signed char>(p[3]);
+                            p += 4;
+                        } else if (p[2] == 0x80) {
+                            __builtin_memcpy(&displacement, p + 3, sizeof(displacement));
+                            p += 7;
+                        } else {
+                            p += 3;
+                        }
+                        jumped = (p[0] == 0x48 && p[1] == 0xFF && p[2] == 0xE0) || (p[0] == 0xFF && p[1] == 0xE0);
+                    } else if (p[0] == 0xFF && (p[1] == 0x20 || p[1] == 0x60 || p[1] == 0xA0)) {
+                        if (p[1] == 0x60) {
+                            displacement = static_cast<signed char>(p[2]);
+                        } else if (p[1] == 0xA0) {
+                            __builtin_memcpy(&displacement, p + 2, sizeof(displacement));
+                        }
+                        jumped = true;
                     }
-                    jumped = true;
                 }
                 if (!jumped || displacement < 0) {
                     return -1;

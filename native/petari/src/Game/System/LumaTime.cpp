@@ -1,4 +1,5 @@
 #include "Game/System/LumaTime.hpp"
+#include "Game/System/LumaModEnum.hpp"
 #include "Game/System/LumaGrowTable.hpp"
 
 #include "Game/AudioLib/AudSystem.hpp"
@@ -714,11 +715,7 @@ namespace luma {
                 if (const s32 status = enter(pMod, pWhere, false); status != LUMA_OK) {
                     return status;
                 }
-                // The mod's 4 bytes as they came: a value outside the enum is the mod's mistake to report, not a value
-                // the compiler may assume away.
-                static_assert(sizeof(clockGiven) == sizeof(u32), "LumaTimeClock is 4 bytes");
-                u32 clock;
-                __builtin_memcpy(&clock, &clockGiven, sizeof(clock));
+                const u32 clock = modEnum(clockGiven);
                 // out is checked before the timer is made, so an out that cannot be written leaves no timer behind.
                 const char* pWrong = clock > LUMA_TIME_NANOSECONDS                                   ? "clock"
                                      : after == 0                                                    ? "after"

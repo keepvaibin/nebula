@@ -87,7 +87,7 @@ namespace {
                 __atomic_store_n(pStatus, static_cast< s32 >(NEBULA_READ_BUSY), __ATOMIC_RELEASE);
                 return NEBULA_READ_BUSY;
             }
-            self->mQueue.push_back(Request{file, offset, size, pDst, pStatus});
+            self->mQueue.push_back(Request{file, offset, size, pDst, pStatus, std::chrono::steady_clock::now()});
             self->mWake.notify_all();
             return NEBULA_READ_PENDING;
         }
@@ -114,6 +114,18 @@ namespace {
             std::lock_guard< std::mutex > lock(mLock);
             return mRefused;
         }
+        // The reader behind its own pace, which only a thread the machine does not run is (a loaded PC, a sanitizer build
+        // beside 28 others): its oldest read asked longer ago than every outstanding read takes, and 5 ms more. The ring
+        // runs about a second of blocks ahead, so a read this late is the machine's, never a read the ring asked late.
+        bool starved() {
+            std::lock_guard< std::mutex > lock(mLock);
+            const size_t outstanding = mQueue.size() + (mBusy ? 1 : 0);
+            if (mHold || outstanding == 0) {
+                return false;
+            }
+            const auto oldest = mBusy ? mServing : mQueue.front().mAsked;
+            return std::chrono::steady_clock::now() - oldest > std::chrono::microseconds(mDelayUs * outstanding + 5000);
+        }
 
     private:
         struct Request {
@@ -122,6 +134,7 @@ namespace {
             u32 mSize;
             void* mDst;
             s32* mStatus;
+            std::chrono::steady_clock::time_point mAsked;
         };
 
         void run() {
@@ -135,6 +148,8 @@ namespace {
                     }
                     request = mQueue.front();
                     mQueue.pop_front();
+                    mBusy = true;
+                    mServing = request.mAsked;
                 }
                 std::this_thread::sleep_for(std::chrono::microseconds(mDelayUs));
                 s32 result = NEBULA_READ_FAILED;
@@ -149,6 +164,8 @@ namespace {
                     result = static_cast< s32 >(request.mSize);
                 }
                 __atomic_store_n(request.mStatus, result, __ATOMIC_RELEASE);
+                std::lock_guard< std::mutex > lock(mLock);
+                mBusy = false;
             }
         }
 
@@ -163,6 +180,8 @@ namespace {
         u32 mRefused = 0;
         u64 mFailAt = ~0ull;
         u32 mReads = 0;
+        bool mBusy = false;
+        std::chrono::steady_clock::time_point mServing;
         std::thread mThread;
     };
 
@@ -210,6 +229,12 @@ namespace {
     void play(StreamRing& rRing, Reader& rReader, Mix& rMix, u32 ticks, u32 perTick, bool realTime = true) {
         const StreamFile& header = rRing.header();
         for (u32 t = 0; t < ticks && !rMix.mEnded; t++) {
+            // The mix's clock stands while the machine does not run the reader (Reader::starved), at most 10 s a tick: the
+            // ring is judged on the drive's pace it was given, not on the PC's load.
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (realTime && rReader.starved() && std::chrono::steady_clock::now() < until) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
             rRing.service(Reader::submit, &rReader, rMix.mStarted, true);
             if (!rMix.mStarted && rRing.primed()) {
                 rMix.mStarted = true;

@@ -67,6 +67,8 @@ HOST = HOSTS.get(platform.system(), HOSTS["Windows"])
 HOST["code"] = "code/%s/mod%s" % (HOST["platform"], HOST["ending"])
 # The system a check's "systems" names (read_expect): the platform's first part.
 SYSTEMS = {"windows", "linux", "macos", "android", "ios"}
+# The sanitizers a test build can have (build_windows.ps1 -Sanitize; the bin folder's sanitize.txt names them).
+SANITIZERS = {"address", "undefined", "thread"}
 HOST_SYSTEM = HOST["platform"].split("-")[0]
 
 
@@ -347,7 +349,7 @@ def read_test(folder, types=None):
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
                        "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
-                       "systems", "near"})
+                       "systems", "near", "sanitizers_find"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
             raise HarnessError("the test has no %s" % key)
@@ -378,6 +380,13 @@ def read_test(folder, types=None):
     if systems is not None and (not isinstance(systems, list) or not systems or not all(isinstance(x, str) for x in systems)
                                 or not set(systems) <= SYSTEMS):
         raise HarnessError("systems is a list of %s" % ", ".join(sorted(SYSTEMS)))
+    # The sanitizers that stop the test's planted fault first (a null actor given to the game's code: undefined's null check), as
+    # they should: in a build with one of them the path the test proves is never reached, and mod_tests leaves the test out of
+    # that build's run (sanitizer_finds). The plain build's runs prove it.
+    finds = t.get("sanitizers_find")
+    if finds is not None and (not isinstance(finds, list) or not finds or not all(isinstance(x, str) for x in finds)
+                              or not set(finds) <= SANITIZERS):
+        raise HarnessError("sanitizers_find is a list of %s" % ", ".join(sorted(SANITIZERS)))
     # The game's clock: fixed steps (the default; two runs match frame for frame) or real time, where the game steps on
     # the host's clock and the display paces the pictures (pacing is measured in these).
     clock = text(t, "time", "") if "time" in t else "steps"

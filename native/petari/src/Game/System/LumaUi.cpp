@@ -1,4 +1,5 @@
 #include "Game/System/LumaUi.hpp"
+#include "Game/System/LumaModEnum.hpp"
 #include "Game/System/LumaTextPoints.hpp"
 #include "Game/System/LumaGrowTable.hpp"
 
@@ -592,7 +593,7 @@ namespace luma {
                     report(pMod, pWhere, 101u, "layout", nullptr);
                     return LUMA_E_ARGUMENT;
                 }
-                const u32 placed = static_cast< u32 >(layer);
+                const u32 placed = modEnum(layer);
                 const char* const pWrong = pLayout == nullptr || pLayout[0] == 0                ? "layout"
                                            : placed > LUMA_UI_PAUSE                             ? "layer"
                                            : luma_out_ready(sKernel, pMod, pOut) != LUMA_OK     ? "out"
