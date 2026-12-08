@@ -25,4 +25,14 @@ static inline int32_t nebula_f32_to_s32_console(float value) {
     return value != value ? INT32_MIN : (int32_t)value;
 }
 
+/* The console's conversion (fctiwz) for every value, out of range ones included, with no cast past the type's range:
+   NaN and the bottom and below give the bottom, the top and above the top. For code where such a value is the game's
+   (a placed speed of 0 makes a time infinite); the plain form above stays on hot paths. */
+static inline int32_t nebula_f64_to_s32_saturate(double value) {
+    if (value != value || value <= -2147483649.0) {
+        return INT32_MIN;
+    }
+    return value >= 2147483648.0 ? INT32_MAX : (int32_t)value;
+}
+
 #endif /* NEBULA_FLOAT_CAST_H */

@@ -214,8 +214,10 @@ void Takobo::exeMove() {
             mMoveEnd = -mMoveRange + along;
         }
 
-        mMoveStep = (mMoveEnd - mMoveStart) / mMoveSpeed;
-        mMoveStep *= 1.3;
+        // A placed speed of 0 makes the time infinite: the console's conversion saturates it to the top and the 1.3 times
+        // keeps it there, so the enemy stands (init). Explicit here, where the plain cast past int's range is undefined.
+        mMoveStep = nebula_f64_to_s32_saturate((mMoveEnd - mMoveStart) / mMoveSpeed);
+        mMoveStep = nebula_f64_to_s32_saturate(mMoveStep * 1.3);
     }
 
     f32 rate = MR::calcNerveRate(this, mMoveStep);
