@@ -133,6 +133,10 @@ eye (A1 below). The "bluest" field is empty because no picture is bluer than it 
    only clamp the level, not add to it, so the clamp makes all of the sea opaque. The exact fix adds a texture's own bias
    in the programs: a bias per sampler slot read in `BIAS(n)` (`runtime/src/render/materials/program.hlsli`), for Metal,
    filled where `sampler_for` makes the sampler, and the shader libraries rebuilt.
+   **Done in code (12-07, Agent 4W):** the bound-table programs read the sixteen biases at buffer 5 when the probe
+   finds `lodBias` ignored. Look again at `beach-bowl-*` at step 3300: the shallows lighter than deep water.
+4. **P-302's memory.** Run LAB-VERIFY again with the validation layer off: `memory-stages` judges own memory
+   (`phys_footprint`, benchmark.json `process_mb`), not resident size, which counts the mapped game.pak's pages.
 2. **The texture array's fault (P-390):** find the read that faults with the array, then turn the array back on and run
    the 10-start test again.
 3. Measure the tables' frame rate against the array, and a normal start, on this Mac.

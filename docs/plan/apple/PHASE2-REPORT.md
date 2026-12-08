@@ -27,6 +27,8 @@ Branch `apple/track-b-100pct`. All of this was written on Windows without a Mac.
 | A6 | draw.post on Metal, multisampled with its resolve | mod_post_mtl.mm | Built |
 | A7 | SPIRV-Cross patch guard: a projective divide left in, or a one-slot texture/sampler array, stops the build | programs_msl.cpp | **CI** (the build runs the check on all 17,571 stages) |
 | A8 | Settings parity (see below); AO stage times on Metal | settings_table.tsv | **CI** (`settings_table.py --check`) |
+| P-391 | Beach Bowl's shallows: each map's own level bias added in the bound-table programs (`BIAS(n)`, t18, `draw_flags` bit 11) where the sampler ignores `lodBias` | program.hlsli TABLE_BIAS; renderer_mtl_draw.mm sampler_table_for; encoder_mtl.mm bind_tables | **CI** (programs_msl checks every stage); the picture: **Lab** |
+| P-302 | Memory judged as own memory (`phys_footprint`), not resident size, which counts the mapped game.pak | own_memory.h; benchmark.cpp `process_mb`; asset_store_tests; LAB-VERIFY `memory-stages` | **CI** (unit test with a planted leak); the 15 stages: **Lab** |
 
 **A8 settings parity.** runtime/src/ui/settings_table.tsv has 77 rows:
 - 59 are offered on macOS.
@@ -120,6 +122,12 @@ The Metal upscalers are 0, 1, 5 and 6.
 5. **Quitting on a system log out, restart or shut down uses NSTerminateNow after a bounded save.** NSTerminateLater would block the host loop, which runs on the main thread.
 6. **The gyro is still read once per pump (B5's C4).** `GCMotion.valueChangedHandler` was not added.
 7. **Every step of the Apple workflow is strict.** The Intel and Rosetta steps since be72069563 (both passed in run 47808631774); the Simulator step since the commit after run 47829715928, where it passed.
+8. **P-302: no Metal object was found held across stage unloads, so nothing in the renderer was changed for it.**
+   - The lab's 4.0 to 9.3 GB was resident size, which counts every page of the 4 GB game.pak mapping the game has
+     touched, and the validation layer was on.
+   - The meter now judges own memory, as the Windows soak does, and the lab's next run decides.
+9. **P-391's bias buffer is declared only in Metal's programs.** Vulkan's bound tables have no binding at t18, so a
+   shared declaration would fail their pipelines; Direct3D and Vulkan keep their programs unchanged.
 
 ## For the lab visit
 
