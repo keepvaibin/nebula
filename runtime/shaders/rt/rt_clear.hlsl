@@ -41,13 +41,15 @@ Texture3D<float4> g_scatter : register(t18);   // the air in front (rt_scatter.h
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
 static const float kWaterIor = 1.333f, kGlassIor = 1.5f;
-// A fall's foam (rt_surface.hlsl: its density as the roughness from kFallGloss to 1): white water's albedo (aerated
-// water scatters back most of what reaches it, the art's tint none), and the share of the sun it takes through the
-// sheet from behind (its droplets scatter forward as much as back).
-static const float kFoamAlbedo = 0.9f, kFoamThrough = 0.5f;
-// The most of a fall's sheet its foam covers: a veil of falling water is never a wall (its spray has gaps; at full
-// density Honeyhive's fall read as a grey concrete slab, its rock and the sun's glint behind it gone).
-static const float kFoamMost = 0.78f;
+// A fall's sheet lit as its program lights it where it takes no light (item word 1 kItemLit unset: the game shows its
+// art whole), darkened only where the traced sun is held off it, to kFallShade (the sky's share of a day's light): the
+// cliff's shadow across Beach Bowl's fall. Where its program takes the lights: the sun by its visibility, from behind a
+// kFoamThrough share (its droplets scatter forward: a backlit fall glows), and the sky.
+static const float kFallShade = 0.75f, kFoamThrough = 0.5f;
+// The share of a water sheet's paint cover that is the game's own picture of its sky (its painted environment, its
+// highlight band): the traced mirror is laid over the rest. Over deep water the paint covers nearly whole; at the share
+// of the shallows' paint alone (kWaterPaintShare) Buoy Base's sea took the night sky's mirror whole and read navy.
+static const float kWaterPaintSky = 0.6f;
 // The glint's roughness: water's surface carries waves below a pixel's size; polished glass and crystal a trace of
 // scratches (0.02: the sun's disc mirrored crisp, not a blur).
 static const float kWaterGlint = 0.15f, kGlassGlint = 0.02f;
@@ -145,8 +147,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     const RtOptics optics = rt_optics(at);
     const bool glass = !water && !foam;
     const float3 glint = shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * sun * v * (glass ? optics.shine : 1.0f);
-    // A fall's sheet: its foam white water lit by the sun (its visibility; through the sheet from behind, a share) and
-    // the sky, over what its clear streaks let through (T: the rock behind, the pool).
     float3 under = t;
     const float4 framed = g_framed.Load(here);
     // A surface the game draws over a picture of the frame: what its program lays over that picture, as it shows it (a
@@ -173,22 +173,20 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float shell_a = saturate((framed.a - kRtShellLeast) / (kRtShellMost - kRtShellLeast));
         under = rt_blend_shown(t, (1.0f - shell_a).xxx, rt_lin(framed.rgb), shell_a);
     } else if (foam) {
-        const float density = saturate((material_rough - kFallGloss) / (kFoamRough - kFallGloss));
-        // White water lit as what it is, the same light as the rocks beside it: the sun by its visibility (the cliff's
-        // shadow across the sheet), through the sheet from behind a share (its droplets scatter forward: a backlit
-        // fall glows), and the sky and the bounce about it (the radiance cache at the sheet where it holds the place,
-        // the open sky's mean else). Never whole by no light: unlit, Beach Bowl's fall ignored the cliff's shade and its
-        // splash read a solid white wall. Its colour the art's where its program paints it (white water white, a tint
-        // where the art has one), kFoamAlbedo else; at most kFoamMost of the sheet, its spray a veil over the pool.
+        // A fall's sheet as the game paints it: its art's colour (rt_surface.hlsl g_base: its program's at the pixel,
+        // the cyan bands and the white streaks) over what lies behind by the game's alpha (its fading edges, the gaps
+        // its art leaves: T, the rock and the pool through them), whole where the colour is the mesh's own with no
+        // alpha the game blends it by or where the game draws it opaque. With white water's albedo in its place the
+        // art's cyan was gone, and with at most 0.78 of the sheet covered falls read a grey veil over their rock.
+        const float4 layer = g_layer_base.Load(here);
+        const float cover = layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint) ? rt_paint_cover(at, (layer.a - kRtLayerPaint) / (1.0f - kRtLayerPaint))
+                                                                            : 1.0f;
+        const float3 art = layer.a > 0.5f * kRtLayerOwn ? rt_lin(layer.rgb) : rt_clear_art(at);
+        const bool body_lit = (g_items.Load(at + 4u) & kItemLit) != 0u;
         const float facing = dot(n, g_sun.xyz);
-        const float3 sky_around = max(g_sky_light.rgb, 0.0f);
-        const float3 around = max(sky_around, rt_sharc_find_smooth(s.at, n, sky_around));
-        const float3 lit = (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v +
-                           around;
-        // White water is white: the art's colour at the pixel (its cyan bands and white streaks, warped into teeth) is
-        // the game's picture of a fall, not the foam's albedo.
-        const float3 white_water = kFoamAlbedo.xxx;
-        under = rt_blend_shown(t, (1.0f - density * kFoamMost).xxx, white_water * lit, density * kFoamMost);
+        const float3 lit = body_lit ? (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v + sky
+                                    : lerp(kFallShade, 1.0f, dot(v, float3(0.2126f, 0.7152f, 0.0722f))).xxx;
+        under = rt_blend_shown(t, (1.0f - cover).xxx, art * lit, cover);
     } else if (glass) {
         const float clear_ = saturate(optics.clear_ * (1.0f - optics.body));
         if (clear_ < 1.0f) {
@@ -207,8 +205,19 @@ void main(uint3 id : SV_DispatchThreadID) {
             under = lerp(body * lit, t, clear_);
         }
     }
-    const float3 mirrored = framed_mirror ? sheen : framed_shell ? f * r : max(f * r, sheen);
-    const float keep = framed_mirror ? 1.0f : 1.0f - f;  // the mirror's view holds its reflection: no Fresnel share off it
+    // Water's traced mirror over the share its paint leaves (kWaterPaintSky of the game's cover), a fall's over the share
+    // its art leaves: the paint carries the game's own picture of the surface, its sky with it. Over the paint as well,
+    // Buoy Base's sea read navy and Beach Bowl's lagoon a royal blue where the game shows them teal, and Beach Bowl's
+    // fall a grey sheet with a navy band along its lip (the cliff and the sky mirrored at a grazing look) where the
+    // game shows its cyan art. The sun's glint stays.
+    const float4 water_layer = g_layer_base.Load(here);
+    const bool water_painted = water_layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint);
+    const float water_cover = water_painted ? rt_paint_cover(at, (water_layer.a - kRtLayerPaint) / (1.0f - kRtLayerPaint)) : 0.0f;
+    const float paint_share = water ? kWaterPaintSky * water_cover : foam ? (water_painted ? water_cover : 1.0f) : 0.0f;
+    const float3 mirrored = framed_mirror ? sheen : framed_shell ? f * r : max(f * r * (1.0f - paint_share), sheen);
+    // The mirror's view holds its reflection: no Fresnel share off it. A painted share carries its own surface's picture:
+    // what the mirror takes from it there is not taken (by 1 - F whole Beach Bowl's fall went grey at its grazing edges).
+    const float keep = framed_mirror ? 1.0f : 1.0f - f * (1.0f - paint_share);
     float3 colour = view == 2u ? keep * under : view == 5u ? mirrored + glint : mirrored + glint + keep * under;
     if (view == 0u) {
         const bool air_traced = (g_pass.z & 2u) != 0u;
