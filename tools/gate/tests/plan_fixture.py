@@ -123,7 +123,10 @@ def setUpModule():
     root = pathlib.Path(tempfile.mkdtemp(prefix="plan-test-template-")).resolve()
     TEMPLATE["root"] = root
     config = root / "gitconfig"
-    config.write_text("", encoding="utf-8")
+    # No housekeeping of git's own: each commit, fetch and push would start its gc and maintenance checks, more processes
+    # in tests that start thousands (the final level's load made them several times slower: plan_ahead_test, 12-07).
+    config.write_text("\n".join(["[gc]", "auto = 0", "[maintenance]", "auto = false", "[fetch]", "writeCommitGraph = false",
+                                 "showForcedUpdates = false", "[core]", "fsmonitor = false", ""]), encoding="utf-8")
     TEMPLATE["config"] = config
     with mock.patch.dict(os.environ, git_env(config)):
         git_run("init", "--bare", "-b", "main", str(root / "origin.git"))
