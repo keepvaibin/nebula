@@ -192,8 +192,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         const float3 lit = (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v +
                            around;
-        const float4 layer = g_layer_base.Load(here);
-        const float3 white_water = layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint) ? rt_lin(layer.rgb) : kFoamAlbedo.xxx;
+        // White water is white: the art's colour at the pixel (its cyan bands and white streaks, warped into teeth) is
+        // the game's picture of a fall, not the foam's albedo.
+        const float3 white_water = kFoamAlbedo.xxx;
         under = rt_blend_shown(t, (1.0f - density * kFoamMost).xxx, white_water * lit, density * kFoamMost);
     } else if (glass) {
         const float clear_ = saturate(optics.clear_ * (1.0f - optics.body));
