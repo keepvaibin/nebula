@@ -282,6 +282,10 @@ static const float kFoamClear = 0.55f, kFoamWhite = 0.9f, kFoamRelief = 6.0f;
 // sheet (a veil, the rock behind it through its gaps); a streak (the map brighter than its own neighbourhood, its
 // level kFoamNear coarser, by kFoamStreakLow to kFoamStreakHigh of luminance) whole wherever it runs.
 static const float kFoamSolid = 0.6f, kFoamNear = 3.0f, kFoamStreakLow = 0.03f, kFoamStreakHigh = 0.18f;
+// The coarse map's whiteness over which a stretch churns (kFoamCoarseClear to kFoamCoarseWhite: an average over
+// kFoamNear levels, lower than a texel's), and the share of the sheet's own streaks that are foam where it does not
+// (white ribbons down the clear middle, as the game's fall shows them).
+static const float kFoamCoarseClear = 0.35f, kFoamCoarseWhite = 0.75f, kFoamStreaks = 0.6f;
 // A code-drawn sea's own paint at the pixel (rt_glue.cpp rt_sea_block; its shader's own steps): its colour (display
 // values) and alpha. Its water map read at its two coordinates (both from the one its corners carry), at the level of the
 // pixel's footprint; the highlight a band one step of the map's red wide (the raster's is a pixel's: no screen
@@ -714,12 +718,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         // art's alpha and the vertex's (the fall's fading edges) shape the sheet's outline alone, read coarse too.
         const float coarse_level = level + kFoamNear;
         const float4 coarse = g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate, coarse_level);
-        const bool programmed = (program & kRtProgramFlag) != 0u && shaded.z < kMeshNone;
-        const float white = programmed ? min(base.r, min(base.g, base.b)) : dot(coarse.rgb, luma);
-        const float churn = smoothstep(kFoamClear, kFoamWhite, lerp(white, dot(coarse.rgb, luma), 0.5f));
+        // By the coarse map alone (its least channel and its luminance): the program's colour at the pixel carries
+        // the art's warped streaks whole, and through it Beach Bowl's foam kept their zig-zag teeth.
+        const float churn = smoothstep(kFoamCoarseClear, kFoamCoarseWhite, 0.5f * (min(coarse.r, min(coarse.g, coarse.b)) + dot(coarse.rgb, luma)));
         const float edge = coarse.a * ((hit_flags & 8u) != 0u && (hit_flags & kHitBaseAlone) == 0u ? vertex_colour.a : 1.0f);
         const float outline = paint_alpha >= 0.0f ? saturate(max(paint_alpha, edge)) : saturate(foam_map == third.x ? max(base.a, edge) : edge);
-        const float foam = saturate(kFoamSolid * churn + fall_foam * (0.35f + 0.65f * churn)) * saturate(outline);
+        const float foam = saturate(kFoamSolid * churn + fall_foam * (kFoamStreaks + (1.0f - kFoamStreaks) * churn)) * saturate(outline);
         // The roughness: the sheet's (kFallGloss to kFoamRough by its foam) over the waves the footprint filtered away.
         g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, kFoamRough, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                              float(fourth.x >> 24u)) / 255.0f);

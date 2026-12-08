@@ -3106,7 +3106,6 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // Its chain, where it is not one lamp and the game drew it from its own vertices under one world matrix.
                 std::vector<RtGlowLink> chain;
                 if (strength != 0.0f && !lamp_fits && mesh.site_stride >= 12u) {
-                    const NebulaFrameBlock& block = list.blocks[item.block];
                     if (block.calc_mode == 0u && block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u &&
                         item.matrix < block.joint_count && block.joints != nullptr) {
                         const float(*rows)[4] = block.joints + 3u * item.matrix;
