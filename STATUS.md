@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-07 10:10. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-07 21:09. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -546,7 +546,7 @@ No tool was mended.
 - 2026-12-05 N-1017: the full-screen switch is also proved by one visible run, with the owner's leave of 12-05: tests/visible/borderless-switch, played by hand under the gate lock, never by the gate (because windowed -> borderless (3840x2160, the monitor) -> windowed from the settings' DISPLAY MODE row, each applied and kept, passed on Direct3D 12 (D:/NebulaWork/build/n1017-visible); the gate's runs stay hidden)
 - 2026-12-05 N-1083: the game scene's layout folders are read ahead whole (23 MB of the US disc's, 1.6 MB of its language's) when a scene change is asked, not a list of the layouts a scene opens: no table of the game names them (each class opens its own), and a list kept by hand goes stale (because the read-ahead thread reads them during the scenario select, before the scene's first load; pages already in the file cache cost no drive read at the next ask, and the system may drop them; the tablet's cold load gained with it (initAfterScenarioChosen 346 -> 234 ms))
 
-## Checks changed during the run (346)
+## Checks changed during the run (353)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -894,6 +894,13 @@ No tool was mended.
 - 2026-12-07 N-2043 tools/gate/tests/long_pieces_test.py: the tablet track's test stubs mod_tests and counts the mods/tablet piece apart from the stops' pieces (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
 - 2026-12-07 N-2043 tools/gate/gate.py: GAME_CHECKS names two-mods (the two-mod tests start the game through mod_tests; 46a2ca5664 added the check without a class) (allowed by the owner's 12-07 authorization (agent-board.md): the six stale self-tests of tools/gate/tests to the 12-05 mods = full rule (46a2ca5664), fuzz_part, --work, P-260)
 - 2026-12-07 N-2043 tools/gate/tests/plan_rerun_test.py: test_the_real_table_names_real_steps_and_the_known_checks expects fuzz among plan.ALSO_CHECKS, the gate's also part since 0363c96892 (12-02) (allowed by the owner's 12-07 authorization (agent-board.md): the stale self-tests of tools/gate/tests to fuzz_part; the quick gate of 65d21dec5a found this seventh)
+- 2026-12-07 P-353 tools/test_driver/tests/linux_appimage_test.py: the docstring's case list names the new case (one line rewrapped onto two); the first start also checks that an import that went well leaves no import.log (allowed by docs/plan/linux-verify-report.md (Track B bare-metal verification, P-353 AppImage))
+- 2026-12-07 P-353 tools/test_driver/tests/linux_install_windows_test.py: the KDE stand-in's qdbus script is written as qdbus6 too (install.sh takes qdbus6 first); the docstring says so (allowed by docs/plan/linux-verify-report.md (Track B bare-metal verification, P-353/P-354 install windows))
+- 2026-12-07 N-2043 tools/gate/tests/scope_test.py: the final level's carried mod checks name mods/tablet-quick in place of mods/tablet; a new case: --final --only mods/tablet selects every mod test on the tablet with its install, remove and Android build and no PC check, takes no lock (gate or long), any other --only or level keeps the gate lock, and the whole final run has no mods/tablet (allowed by the owner's 12-07 order (agent-board.md, Coordinator 17:08): the final check's full mods/tablet runs apart from the gate lock, under the tablet's lock only)
+- 2026-12-07 N-2043 tools/gate/tests/gate_levels_test.py: the final level's mod checks hold mods/tablet-quick and not mods/tablet; the long run's mods/tablet is the one check of main's and long's the final level may leave out (in place of mods/tablet-quick); the comment says so (allowed by the owner's 12-07 order (agent-board.md, Coordinator 17:08): the final check's full mods/tablet runs apart from the gate lock, under the tablet's lock only)
+- 2026-12-07 N-2043 tools/lumacore/tests/harness_mod_tests_device_test.py: the check of the tests left out on a device holds the eleven divide-fault guard tests apart: exactly 11 of them, every guard test left out is one of them, the rest still under 20 (was: all of them under 20) (allowed by the owner's 12-07 order (agent-board.md, Coordinator 17:08): the 11 guard-*-3 mods that failed to build for android-arm64 in the tablet's mods run)
+- 2026-12-07 N-2043 tools/lumacore/tests/harness_sanitizer_runtime_test.py: two new cases, every old check kept: finds (a test whose sanitizers_find names a sanitizer of the bin folder's sanitize.txt is left out of that build's run, the sanitizer named; a build without it, a plain build, or a test without the key keeps it) and read (read_test takes sanitizers_find only as a non-empty list of address, undefined, thread) (allowed by the owner's 12-07 order (agent-board.md, Coordinator 17:08): fix the mods-asan/d3d12 failures of final run 20261207-093417-5d22841bf7)
+- 2026-12-07 P-353 tools/test_driver/tests/linux_install_paths_test.py: the folders' cases run where Linux's folder names exist (os.name posix); on Windows only the Exec reader's 4 checks run, with a line saying so (allowed by Agent 3's note of 12-07 20:16 on the board)
 
 ## Tool faults
 
