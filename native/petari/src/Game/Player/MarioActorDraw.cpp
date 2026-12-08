@@ -595,6 +595,12 @@ static u32 findEyeLidTexture(ModelData* pModelData, u32 textureNum, u32 texNo) {
     return texNo;
 }
 
+// The model's texture `texNo` + `k`'s image, or none (the eyelid stays as drawn) where the model has no texture there: a
+// model without its eyelid texture takes the index the one before found, which can lie past its own textures (as Luigi).
+static const void* eyeLidImage(ModelData* pModelData, u32 texNo, u32 k) {
+    return texNo + k < pModelData->getTextureCount() ? MR::getModelTexture(pModelData, static_cast< int >(texNo + k))->mImage : nullptr;
+}
+
 // Each model's four eyelid pictures, read from that model's own textures (P-250: the bee's and the hopper's were written
 // into a table sized for Mario's model). A model without its eyelid texture uses the index the one before found.
 void MarioActor::swapTextureInit() {
@@ -605,14 +611,14 @@ void MarioActor::swapTextureInit() {
     u32 texNo = findEyeLidTexture(actorData, actorData->getTextureCount(), 0);
     mEyeLidTexBase = texNo;
     for (u32 k = 0; k < 4; k++) {
-        mSwapImages[k] = MR::getModelTexture(this, texNo + k)->mImage;
+        mSwapImages[k] = eyeLidImage(actorData, texNo, k);
     }
 
     if (mBeeModel != nullptr) {
         ModelData* beeData = MR::getModelData(mBeeModel);
         texNo = findEyeLidTexture(beeData, beeData->getTextureCount(), texNo);
         for (u32 k = 0; k < 4; k++) {
-            mSwapImages[4 + k] = MR::getModelTexture(mBeeModel, texNo + k)->mImage;
+            mSwapImages[4 + k] = eyeLidImage(beeData, texNo, k);
         }
     }
 
@@ -620,7 +626,7 @@ void MarioActor::swapTextureInit() {
         ModelData* hopperData = MR::getModelData(mHopperModel);
         texNo = findEyeLidTexture(hopperData, hopperData->getTextureCount(), texNo);
         for (u32 k = 0; k < 4; k++) {
-            mSwapImages[8 + k] = MR::getModelTexture(mHopperModel, texNo + k)->mImage;
+            mSwapImages[8 + k] = eyeLidImage(hopperData, texNo, k);
         }
     }
 
