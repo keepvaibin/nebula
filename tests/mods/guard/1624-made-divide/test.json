@@ -2,6 +2,10 @@
   "harness": 1,
   "name": "1624-made-divide",
   "about": "guard-8-3 faults (divide) in its class GuardShell's made (a JetTurtle made in place of every Kuribo): caught at the boundary, the mod off and taken out at the next frame, GUARD in the log and the mod log, the game goes on",
+  "systems": [
+    "windows",
+    "linux"
+  ],
   "proves": [
     "kernel.guard.resume",
     "kernel.guard.boundaries"

@@ -2,6 +2,10 @@
   "harness": 1,
   "name": "1621-timer-divide",
   "about": "guard-7-3 faults (divide) in a time service timer's event, 2 frames after start: caught at the boundary, the mod off and taken out at the next frame, GUARD in the log and the mod log, the game goes on",
+  "systems": [
+    "windows",
+    "linux"
+  ],
   "proves": [
     "kernel.guard.resume",
     "kernel.guard.boundaries"

@@ -2,6 +2,10 @@
   "harness": 1,
   "name": "1603-before-divide",
   "about": "guard-1-3 faults (divide) in a before hook on MarioActor::control: caught at the boundary, the mod off and taken out at the next frame, GUARD in the log and the mod log, the game goes on",
+  "systems": [
+    "windows",
+    "linux"
+  ],
   "proves": [
     "kernel.guard.resume",
     "kernel.guard.boundaries"

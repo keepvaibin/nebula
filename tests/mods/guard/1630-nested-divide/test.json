@@ -2,6 +2,10 @@
   "harness": 1,
   "name": "1630-nested-divide",
   "about": "Nested boundaries: guard-nest-a's after hook on MarioActor::control calls MR::getRandom(777, 778), where guard-nest-b-3's before hook faults (divide). The innermost boundary names guard-nest-b-3, which is taken out; guard-nest-a goes on calling, never taken out",
+  "systems": [
+    "windows",
+    "linux"
+  ],
   "proves": [
     "kernel.guard.resume",
     "kernel.guard.nested"
