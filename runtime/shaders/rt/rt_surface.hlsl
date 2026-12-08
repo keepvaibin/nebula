@@ -276,16 +276,8 @@ static const float kShoreLift = 2.0f;
 // (0.45) against its code-drawn sea (1) met at a straight line along the reef, both over the void there.
 static const float kLagoonDepth = 400.0f, kOpenDepth = 1600.0f;
 static const float kSlopeMost = 1.7320508f;  // tan 60 degrees: the steepest a wave tilts the normal
-// A fall's sheet (main): its foam's density by how white it shows, its clear streaks' roughness, its streaks' relief.
-static const float kFoamClear = 0.55f, kFoamWhite = 0.9f, kFoamRelief = 6.0f;
-// A fall's foam by its art: white water over the whole of a stretch (the lip, the splash) at most kFoamSolid of the
-// sheet (a veil, the rock behind it through its gaps); a streak (the map brighter than its own neighbourhood, its
-// level kFoamNear coarser, by kFoamStreakLow to kFoamStreakHigh of luminance) whole wherever it runs.
-static const float kFoamSolid = 0.6f, kFoamNear = 3.0f, kFoamStreakLow = 0.03f, kFoamStreakHigh = 0.18f;
-// The coarse map's whiteness over which a stretch churns (kFoamCoarseClear to kFoamCoarseWhite: an average over
-// kFoamNear levels, lower than a texel's), and the share of the sheet's own streaks that are foam where it does not
-// (white ribbons down the clear middle, as the game's fall shows them).
-static const float kFoamCoarseClear = 0.35f, kFoamCoarseWhite = 0.75f, kFoamStreaks = 0.6f;
+// A fall's sheet (main): the art's least channel (display values) from kFoamClear (clear water) to kFoamWhite (foam).
+static const float kFoamClear = 0.55f, kFoamWhite = 0.9f;
 // A code-drawn sea's own paint at the pixel (rt_glue.cpp rt_sea_block; its shader's own steps): its colour (display
 // values) and alpha. Its water map read at its two coordinates (both from the one its corners carry), at the level of the
 // pixel's footprint; the highlight a band one step of the map's red wide (the raster's is a pixel's: no screen
@@ -656,76 +648,16 @@ void main(uint3 id : SV_DispatchThreadID) {
         base.rgb = paint.rgb;
         paint_alpha = paint.a;
     }
-    // Falling water and foam (WaterFoam) as what they are: water, its streaks clear and glossy (water's Fresnel mirror
-    // of the sky and the sun's glint on the ribbons and the lip), its aerated white rough (droplets scatter light every
-    // way). The art's scrolling map says which is where, by its brightness: the foam's density (kFoamClear to
-    // kFoamWhite, luminance), the roughness from kFallGloss to 1. The streaks are relief too: the map's brightness as a
-    // height, its slope across the map (one texel either way at the pixel's level, along the map's directions on the
-    // surface) tilting the shading normal by kFoamRelief, so the ribbons catch the light along their length. A slope is
-    // the height's change over its step: at a coarser level the step is that many texels of the first level wide, the
-    // tilt that much less (the relief filtered with the map). By the change alone a far fall kept its near tilt at every
-    // pixel, each mirroring its own patch of sky: Reverse's and Honeyhive's falls a speckle of white and blue where the
-    // game's are soft streaks.
-    if (class_ == kClassWaterFoam && third.x != 0xFFFFFFFFu && dot(along_u, along_u) > 0.0f && dot(along_v, along_v) > 0.0f) {
-        // The map whose colour the sheet shows (item word 20): its streaks and their cover. Honeyhive's fall reads its
-        // streaked map (Fall, intensity as alpha) as its second, warped by its first (an indirect warp map, smooth):
-        // by the first the sheet had no streaks and one cover, a flat cream column (e18).
-        const uint shown = g_items.Load(at_item + 80u);
-        const uint foam_map = shown != 0xFFFFFFFFu ? shown : third.x;
-        uint map_width, map_height;
-        g_textures[NonUniformResourceIndex(foam_map)].GetDimensions(map_width, map_height);
-        // At the level the raster reads it (rt_footprint_level), as the sheet's colour is read.
-        const float foot = any(map_steps != 0.0f) ? rt_footprint_level(foam_map, map_steps.xy, map_steps.zw)
-                                                  : 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
-        const float foam_bias = foam_map == third.x ? rt_map_bias(at_item) : 0.0f;
-        const float level = max(foot + foam_bias, 0.0f);
-        // The relief at the footprint's level where the map is read at its first level only (kRtFirstLevelBias): the
-        // tilt is the tracer's own, filtered by what the pixel covers; at the first level a far fall's every pixel
-        // tilted by its own texels.
-        const float relief_level = foam_bias <= kRtFirstLevelBias + 0.5f ? max(foot, 0.0f) : level;
-        const float2 texel = exp2(relief_level) / float2(max(map_width, 1u), max(map_height, 1u));
-        const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
-        // The sheet's own surface (rt_waves.hlsli fall_waves_at): its way down (gravity's way on the sheet, the
-        // player's down; where the sheet lies level, the map's v), the field on the sheet's plane in the world, so the
-        // ribbons stand on the fall and run down it. The art's map is the fall's colour and cover, never its relief: its
-        // scrolled, warped streaks as a height tilted the sheet into zig-zag teeth.
-        float3 down = -g_up.xyz - smooth_ * dot(-g_up.xyz, smooth_);
-        if (!(dot(down, down) > 0.04f)) {
-            down = along_v - smooth_ * dot(along_v, smooth_);
-        }
-        down = dot(down, down) > 1e-12f ? normalize(down) : float3(0.0f, -1.0f, 0.0f);
-        const float3 across = cross(smooth_, down);
-        const float3 at_world = rt_wave_world(at);
-        const float2 sheet_at = float2(dot(at_world, rt_world_dir(across)), dot(at_world, rt_world_dir(down)));
-        const float fall_pixel = -at.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(at))), 0.05f);
-        float2 fall_slope;
-        float fall_variance, fall_foam;
-        fall_waves_at(sheet_at, fall_pixel, fall_slope, fall_variance, fall_foam);
-        const float3 tilted = smooth_ - (fall_slope.x * across + fall_slope.y * down);
-        const float3 bumped = dot(tilted, tilted) > 1e-12f ? normalize(tilted) : smooth_;
-        g_normals[id.xy] = rt_finite(float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal)));
-        // Its foam where the fall shows white: the colour its program gives (the raster's) by its least channel, as
-        // white water is white in every channel and the clear streaks' cyan is not; the map's luminance where no
-        // program draws it. By the map's luminance alone Beach Bowl's fall read foam nowhere: a smooth cyan sheet.
-        // Where the streaks are in the map's alpha (white art the game blends by it: Honeyhive's fall), the foam is
-        // only where that alpha (the map's by the vertex's: a fall's fading edge) covers: by whiteness alone the whole
-        // sheet read foam, a grey slab; a map without alpha reads 1. Whiteness alone gave nothing down Beach Bowl's cyan
-        // middle (its white-water streaks gone) and all of its lip and splash (solid white walls): it gives the stretch's
-        // veil (kFoamSolid), the streaks (the map over its neighbourhood) give the rest.
-        // Its foam: the art says where the water churns (the lip, the splash: where the fall shows white over a
-        // stretch), read coarse (kFoamNear levels over the footprint: where, never its drawn streaks' teeth); the
-        // sheet's own streaks (fall_waves_at, by the flow) carry it down the face, more of them where it churns. The
-        // art's alpha and the vertex's (the fall's fading edges) shape the sheet's outline alone, read coarse too.
-        const float coarse_level = level + kFoamNear;
-        const float4 coarse = g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate, coarse_level);
-        // By the coarse map alone (its least channel and its luminance): the program's colour at the pixel carries
-        // the art's warped streaks whole, and through it Beach Bowl's foam kept their zig-zag teeth.
-        const float churn = smoothstep(kFoamCoarseClear, kFoamCoarseWhite, 0.5f * (min(coarse.r, min(coarse.g, coarse.b)) + dot(coarse.rgb, luma)));
-        const float edge = coarse.a * ((hit_flags & 8u) != 0u && (hit_flags & kHitBaseAlone) == 0u ? vertex_colour.a : 1.0f);
-        const float outline = paint_alpha >= 0.0f ? saturate(max(paint_alpha, edge)) : saturate(foam_map == third.x ? max(base.a, edge) : edge);
-        const float foam = saturate(kFoamSolid * churn + fall_foam * (kFoamStreaks + (1.0f - kFoamStreaks) * churn)) * saturate(outline);
-        // The roughness: the sheet's (kFallGloss to kFoamRough by its foam) over the waves the footprint filtered away.
-        g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, kFoamRough, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
+    // Falling water and foam (WaterFoam): the sheet the game paints, its scrolling art (the program's colour and alpha at
+    // the pixel: its cyan bands, its white streaks, the lip and the splash) its face (rt_clear.hlsl lays it). Smooth, its
+    // shading normal the mesh's: the streaks are paint, not relief. Tilted by a field of ribbons and its colour taken
+    // for white water's, Beach Bowl's fall showed a fine grain of grey lines with the rock through it where the game's
+    // is a cyan sheet with white streaks. Its roughness by how white the art is there (its least channel: white water is
+    // white in every channel, the clear cyan is not), kFallGloss where clear to kFoamRough where white: the clear
+    // stretches mirror the sky crisp, the aerated water scatters it.
+    if (class_ == kClassWaterFoam) {
+        const float white = smoothstep(kFoamClear, kFoamWhite, min(base.r, min(base.g, base.b)));
+        g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, kFoamRough, white) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                              float(fourth.x >> 24u)) / 255.0f);
     }
     rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked

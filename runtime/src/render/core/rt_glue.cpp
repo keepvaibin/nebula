@@ -113,6 +113,10 @@ constexpr std::uint32_t kRtClassGlass = 3u, kRtClassWater = 9u, kRtClassWaterFoa
 constexpr bool rt_class_clear(std::uint32_t look_class) noexcept {
     return look_class == kRtClassGlass || look_class == kRtClassWater || look_class == kRtClassWaterFoam;
 }
+// Water and falling water: the clear layer's however the game draws them (opaque too).
+constexpr bool rt_class_water(std::uint32_t look_class) noexcept {
+    return look_class == kRtClassWater || look_class == kRtClassWaterFoam;
+}
 // Code-drawn water: a site's own shader for a body of water, not a model's material (OceanBowl, OceanSphere, OceanRing:
 // Sea Slide's sea, WaterRoad). Its vertices are the game's each frame (a ring's near parts are sent again as the waves
 // move them), so it has no standing structure: each draw's corners are copied as a mesh in the tracer's layout
@@ -149,6 +153,8 @@ constexpr std::uint32_t kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha
 constexpr float kRtOceanBowlMaskPerCoord = (5.0f / 120.0f) / 0.05f;
 constexpr std::uint32_t kRtSeaNoMap = 0xFFFFFFFFu;
 constexpr std::uint32_t kRtOpticsSea = 1u << 31u;  // rt_common.hlsli kRtOpticsSea (word 23's bits 0-23 are its optics)
+// Word 23: a clear layer's draw the game draws opaque (no blend: its alpha covers nothing; rt_common.hlsli).
+constexpr std::uint32_t kRtOpticsDrawnOpaque = 1u << 30u;
 
 std::uint32_t rt_site_shader(std::uint64_t vertex_program) noexcept {
     return static_cast<std::uint32_t>((vertex_program & ~NEBULA_PROGRAM_SITE) >> 1u);
@@ -1694,8 +1700,10 @@ void RenderCore::rt_review_hidden() {
             // sheet) read the sheet as ground, the game's art showed in those squares and the traced water in the
             // rest, a grid of teal and sand over the shallows. Left out, the depth holds the bed, the water thins
             // into the sand by the ground's own place, and the player under it is seen through it, not as a mark.
+            // Falling water drawn opaque too (Beach Bowl's fall, ExFallMatSplash_v): met as ground, it was lit as rock
+            // by the tracer, a dull grey sheet where the game shows its cyan art.
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
-            if ((look.look & 255u) == kRtClassWater && (state & kRtBlendBits) == 0u &&
+            if (rt_class_water(look.look & 255u) && (state & kRtBlendBits) == 0u &&
                 (state & kRtDepthWrite) != 0u && rt_->geometry().name(std::uint64_t{item.mesh}) != 0u) {
                 hidden.push_back(i);
             }
@@ -2619,7 +2627,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // depth holds such a sheet the visibility pass names it as the second layer's (rt_primary_vis.hlsl
             // second_on_depth) and the clear layer covers it.
             const core::GpuMesh& drawn_mesh = registries_.mesh(item.mesh);
-            const bool water_body = (drawn_mesh.look.look & 255u) == kRtClassWater;
+            const bool water_body = rt_class_water(drawn_mesh.look.look & 255u);
             // A draw of the clear layer is left out of the raster once its structure is built (frame_clear_draws): no walk
             // writes its texture list, and after the registries' idle frames its table retires, its maps' places gone.
             // Space Junk's crystals and bubbles then read no colour map and no painted reflection (the census: entry 0
@@ -3041,6 +3049,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 }
             }
             words[23] = look.optics;    // its transmission, body and shine (rt_record.h)
+            words[23] |= second && (state & kRtBlendBits) == 0u ? kRtOpticsDrawnOpaque : 0u;
             words[24] = look.env_tint;  // its painted reflection's colour
             // Its coordinates (rt_coordinates: its painted reflection's, its colour map's where a matrix moves it): word
             // 21 names its block from 1, a byte offset after the items.

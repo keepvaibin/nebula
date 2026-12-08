@@ -1046,9 +1046,12 @@ float rt_water_clear() {
     return g_look.w > 0.0f ? g_look.w : 1770.0f;
 }
 static const float kWaterLayer = 2.0f;  // water hits this near one another are one sheet of it drawn twice
-// Pure water's absorption against green's (Pope and Fry 1997: 0.340, 0.0565, 0.0092 per metre at 650, 550, 450 nm):
-// the way is in units of the stage's water clear, green's 1/e way.
-static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.0092f) / 0.0565f;
+// Water's absorption against green's: pure water's red and green (Pope and Fry 1997: 0.340, 0.0565 per metre at 650 and
+// 550 nm) and a tropical sea's blue (0.035 at 450 nm: pure water's 0.0092 and the dissolved matter of a coastal or reef
+// sea, Jerlov's coastal types), so a long way reads turquoise, as the game's seas are. By pure water's blue a few metres
+// of it turned a white bed royal blue and the open sea navy where the game shows them cyan and teal. The way is in
+// units of the stage's water clear, green's 1/e way.
+static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.035f) / 0.0565f;
 // Water's colour, every body of it alike: what its way absorbs, at kWaterHue of its hue. Whole (1): the way's own
 // absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
 // half, red came back halfway toward grey and Beach Bowl's lagoon read a grey violet over its sand).
@@ -1083,8 +1086,10 @@ float rt_water_cover(float way) {
 // to 0.05 in the open ocean, more over a pale bed: a lagoon's sand and lime); at 0.3 deep water read as pale paint over
 // its bed, hiding what lies under it (Beach Bowl's sunken arch, its shells and weed) and the sky its surface mirrors; at
 // 0.12 it read dim and grey beside the sky its surface mirrors, the sum a cobalt where the game's water is turquoise;
-// at 0.16 Beach Bowl's open water read 0.24 in linear luminance with its mirrored sky where the game shows 0.35.
-static const float3 kWaterBody = float3(0.0734f, 0.2738f, 0.3986f);
+// at 0.16 Beach Bowl's open water read 0.24 in linear luminance with its mirrored sky where the game shows 0.35. Its hue
+// turquoise, near the game's open water as it shows it (Beach Bowl's: 0.02 : 0.83 : 1 in linear light; red kept a little
+// over it): by the art's sky-blue 0x76D7FF the deep water read a royal blue beside the game's.
+static const float3 kWaterBody = float3(0.0300f, 0.2960f, 0.3560f);
 // The light a body of water scatters at the place `at` of its surface, in light units: the lighting sky and the sun by
 // its visibility there `v`, with no facing (water scatters what enters it the same every way: by the surface's n.l a
 // ball of water showed its facets), over `way` units of it.
@@ -1229,6 +1234,8 @@ static const float kRtShellLeast = 4.0f / 255.0f, kRtShellMost = 60.0f / 255.0f;
 static const float kRtLayerOwn = 0.25f, kRtLayerPaint = 0.5f;
 // A code-drawn sea's own paint (rt_glue.cpp rt_sea_block): item word 23's flag, word 17 its block (a byte in g_items).
 static const uint kRtOpticsSea = 1u << 31u;
+// Item word 23 (rt_glue.cpp kRtOpticsDrawnOpaque): a clear layer's draw the game draws opaque, its alpha covering nothing.
+static const uint kRtOpticsDrawnOpaque = 1u << 30u;
 static const uint kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u, kRtSeaEnvironment = 2u, kRtSeaMask = 4u;
 // What of the light that shows through a body of water its draw keeps, by the game's blend at its paint's alpha `a`:
 // 1 - a of it, and where a code-drawn sea adds the frame behind it tinted (its block's row 2), that tint's share of a.
@@ -1236,6 +1243,32 @@ float3 rt_paint_keeps(uint at, float a) {
     const bool sea = (g_items.Load(at + 92u) & kRtOpticsSea) != 0u;
     const float3 tint = sea ? saturate(asfloat(g_items.Load3(g_items.Load(at + 68u) + 32u))) : float3(0.0f, 0.0f, 0.0f);
     return (1.0f - a) + a * tint;
+}
+// What of what lies behind a water sheet its paint covers, as the game draws it (`alpha` its program's at the place,
+// `at` the item's first byte): blended, by that alpha; drawn opaque (kRtOpticsDrawnOpaque), whole, or where its program
+// alpha-tests (kItemAlphaTested) whole where the alpha passes the material's threshold (item word 9) and nothing where it
+// fails. Blended by its alpha, Beach Bowl's lagoon sheets (cxseamat, drawn opaque and faded into the sand by their test)
+// laid a teal veil over the shallows where the game shows the sand through clear water.
+// The share of what a water sheet's paint covers (rt_paint_cover) that it keeps under ray tracing where a bed lies near
+// under it: the traced way (its loss and colour, rt_transmit.hlsl kPaintedWay) and the traced mirror carry the rest.
+// Over shallows the game's paint stands for the water's depth and its sky together, which the tracer gives; whole, it
+// laid a flat turquoise the bed hardly showed through (Beach Bowl's shallows teal over the sand). Over deep water the
+// paint is the sea's body as the game shows it: its share rises to whole as the way under it loses its bed (the square
+// of rt_water_cover: a lagoon's few metres stay clear; rt_transmit.hlsl). At half over every sea Buoy Base's read half
+// the game's brightness, near navy, and Beach Bowl's lagoon still a flat teal over its sand.
+static const float kWaterPaintShare = 0.2f;
+float rt_water_paint_share(float way, float bottomless) {
+    const float deep = rt_water_cover(way);
+    return lerp(kWaterPaintShare, 1.0f, max(saturate(bottomless), deep * deep));
+}
+float rt_paint_cover(uint at, float alpha) {
+    if ((g_items.Load(at + 92u) & kRtOpticsDrawnOpaque) == 0u) {
+        return saturate(alpha);
+    }
+    if ((g_items.Load(at + 4u) & kItemAlphaTested) == 0u) {
+        return 1.0f;
+    }
+    return alpha >= asfloat(g_items.Load(at + 36u)) ? 1.0f : 0.0f;
 }
 float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
@@ -1326,13 +1359,12 @@ float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
 }
 
 // Aerated water: a waterfall's sheet, foam, spray (NEBULA_HIT class 10; and falling water the old cook made clear glass
-// at index 1.33 and roughness 8: rt_clear_fall). Never a metre of sea: a veil kFoamVeil units through, lit as a diffuse
-// surface by the same sun and bounce as the rocks beside it (rt_clear.hlsl); its pixels are reactive for the upscalers.
-// Its class: rt_frame.hlsli kClassWaterFoam. A fall is water: its clear sheet glossy (kFallGloss: the Fresnel mirror
-// of the sky, the cliffs and the sun's glint, as the pools above and below it), its thickest aerated foam no rougher
-// than kFoamRough (wet droplets still glint); the foam's density rides on the roughness between the two
-// (rt_surface.hlsl writes lerp(kFallGloss, kFoamRough, foam), rt_clear.hlsl reads it back). At 1 for full foam the
-// sheet's streaks read as flat chalk with no mirror and no glint between two mirroring pools.
+// at index 1.33 and roughness 8: rt_clear_fall). Never a metre of sea: a veil kFoamVeil units through where its art
+// leaves gaps; in the clear layer its face is its art as the game paints it (rt_clear.hlsl); its pixels are reactive
+// for the upscalers. Its class: rt_frame.hlsli kClassWaterFoam. A fall is water: its clear stretches glossy
+// (kFallGloss: the Fresnel mirror of the sky, the cliffs and the sun's glint, as the pools above and below it), its
+// white water no rougher than kFoamRough (wet droplets still glint), by the art's whiteness between the two
+// (rt_surface.hlsl).
 static const float kFallGloss = 0.08f, kFoamRough = 0.45f;
 static const float kFoamVeil = 18.0f;  // units at normal incidence (10 to 25: a fall's clear gaps)
 static const float kFoamReactive = 0.85f;

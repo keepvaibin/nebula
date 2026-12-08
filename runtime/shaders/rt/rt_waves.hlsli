@@ -168,65 +168,6 @@ float3 sea_field(float3 at, float3 n, float pixel, float calm, out float varianc
     }
     return gradient;
 }
-// Falling water under ray tracing, every waterfall alike (kClassWaterFoam): a sheet of water falls fast and smooth,
-// its surface drawn out along the fall into long glassy ribbons (the flow stretches every disturbance it carries),
-// crossed by short chatter where the sheet breaks up as it speeds. A field on the sheet's own plane: `at` = (across,
-// down) in units in the world (rt_surface.hlsl falls_at: the sheet's tangent along the fall, gravity's way on it), so the
-// pattern stands on the fall as the eye moves and runs down it on the game's time.
-//   ribbons: kFallRibbons waves whose crests run down the fall (their ways within kFallRibbonTurn of across), 140 units
-//            down to 9, long along it; they move down with the water (kFallSpeed, faster for the shorter: the sheet
-//            accelerates and its fine texture is its fastest part);
-//   chatter: kFallChatter short waves (40 units to 6) whose crests lie across the fall, running down at the fall's
-//            speed: the sheet's surface breaking as it falls.
-// Each wave's height wanders along the fall (a noise drawn out kFallStretch times down it, moving with the water), so
-// no ribbon runs the whole height and the sheet never shows a grid. A wave shorter than kWaveFootprints pixels'
-// footprints fades over the next doubling, its slope going to `variance` (Toksvig, as the sea's): no shimmer, no acne.
-// `foam`: the sheet's aerated streaks by the same flow (two noises drawn out down the fall, moving with it), 0 to 1,
-// filtered to its mean (0.35) where a pixel holds many of them.
-static const uint kFallRibbons = 8u, kFallChatter = 6u;
-static const float kFallSpeed = 520.0f;    // units a second: a sheet some metres into its fall
-static const float kFallStretch = 7.0f;    // a ribbon's run along the fall over its width
-static const float kFallSteep = 0.11f;     // a ribbon's steepness (the chatter's half)
-// The ribbons' ways about across, either side (radians): the flow draws every disturbance out down the fall. At 30
-// degrees the short ribbons crossed each other into a diagonal hatch over Beach Bowl's sheet.
-static const float kFallRibbonTurn = 0.15f;
-float fall_hash(uint i) {
-    uint h = i * 0x9E3779B9u + 0x7F4A7C15u;
-    h ^= h >> 16u;
-    h *= 0x85EBCA6Bu;
-    h ^= h >> 13u;
-    return float(h & 0xFFFFu) / 65535.0f;
-}
-void fall_waves_at(float2 at, float pixel, out float2 slope, out float variance, out float foam) {
-    slope = float2(0.0f, 0.0f);
-    variance = 0.0f;
-    const float seconds = g_stage.z;
-    [unroll] for (uint i = 0u; i < kFallRibbons + kFallChatter; ++i) {
-        const bool ribbon = i < kFallRibbons;
-        const uint j = ribbon ? i : i - kFallRibbons;
-        const float step = float(j) / float(ribbon ? kFallRibbons - 1u : kFallChatter - 1u);
-        const float length_ = ribbon ? 140.0f * pow(9.0f / 140.0f, step) : 40.0f * pow(6.0f / 40.0f, step);
-        const float jitter = (fall_hash(i * 3u + 1u) - 0.5f) * 0.3f;
-        const float turn = ribbon ? (fall_hash(i * 3u) - 0.5f) * 2.0f * kFallRibbonTurn : 1.5708f + (fall_hash(i * 3u) - 0.5f) * 0.9f;
-        const float2 way = float2(cos(turn), sin(turn));
-        const float k = 6.2831853f / (length_ * (1.0f + jitter));
-        const float speed = kFallSpeed * (ribbon ? 1.0f + 0.6f * step : 1.3f);
-        const float2 moving = at - float2(0.0f, speed * seconds);
-        // The wave's height wandering along the fall (and across, a little), carried down with the water.
-        const float2 cell = float2(moving.x / (length_ * 2.0f), moving.y / (length_ * kFallStretch)) + float2(13.1f, 7.7f) * float(i);
-        const float steep = kFallSteep * (ribbon ? 1.0f : 0.5f) * (0.25f + 1.5f * sea_noise(cell));
-        const float kept = saturate(length_ / (kWaveFootprints * max(pixel, 1e-3f)) - 1.0f);
-        if (kept > 0.0f) {
-            const float phase = k * dot(way, moving) + 6.2831853f * fall_hash(i * 3u + 2u);
-            slope += kept * steep * cos(phase) * way;
-        }
-        variance += (1.0f - kept * kept) * 0.5f * steep * steep;
-    }
-    const float2 run = at - float2(0.0f, kFallSpeed * 1.2f * seconds);
-    const float streaks = 0.6f * sea_noise(float2(run.x / 28.0f, run.y / 260.0f)) + 0.4f * sea_noise(float2(run.x / 75.0f + 31.0f, run.y / 520.0f));
-    foam = lerp(0.35f, smoothstep(0.45f, 0.8f, streaks), saturate(28.0f / (2.0f * max(pixel, 1e-3f))));
-}
-
 // The waves' curvature on the plane a surface faces most (its mesh's space; `n` its normal there), as sea_field
 // places the planes: (d2h/da2, d2h/dadb, d2h/db2). `pixel`: the footprint the caustic is seen at (waves shorter than
 // it focus nothing that shows).
