@@ -32,8 +32,15 @@ function(galaxy_program_blob out_var backend)
             DEPENDS ${sources} "${galaxy_programs_root}/tools/dev/compile_programs.py"
             VERBATIM)
     else()
+        # On Apple systems the SPIR-V is the Metal renderer's source (programs_msl): its bound-table form carries the maps'
+        # own level biases (program.hlsli TABLE_BIAS). Elsewhere it is Vulkan's, unchanged.
+        set(metal_programs 0)
+        if(APPLE)
+            set(metal_programs 1)
+        endif()
         add_custom_command(OUTPUT "${blob}"
-            COMMAND "${Python3_EXECUTABLE}" "${galaxy_programs_root}/tools/dev/compile_programs.py" spirv "${blob}"
+            COMMAND ${CMAKE_COMMAND} -E env "GALAXY_PROGRAMS_METAL=${metal_programs}"
+                "${Python3_EXECUTABLE}" "${galaxy_programs_root}/tools/dev/compile_programs.py" spirv "${blob}"
                 "$<TARGET_FILE:galaxy_native_spirv>"
             DEPENDS ${sources} "${galaxy_programs_root}/tools/dev/compile_programs.py" galaxy_native_spirv
             VERBATIM)

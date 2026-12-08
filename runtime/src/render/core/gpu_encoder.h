@@ -45,6 +45,9 @@ inline constexpr unsigned kDrawRootWords = sizeof(DrawRoot) / 4u;
 static_assert(sizeof(DrawRoot) == 24u);
 // A texture list entry's sampler slot (draw_tables .y): the slot below this bit, the map's SamplerFrameBias from it.
 inline constexpr unsigned kTableBiasShift = 30u;
+// DrawRoot::flags: the draw's bound sampler table carries its maps' own level biases at t18 (program.hlsli TABLE_BIAS,
+// 0x800 there), for a sampler that adds none. Set by the encoder that binds such a table (Metal's), never by the walker.
+inline constexpr std::uint32_t kDrawTableBias = 1u << 11u;
 
 struct ViewportRect {
     float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f, min_depth = 0.0f, max_depth = 1.0f;
@@ -91,6 +94,7 @@ public:
         slots_[kSlotLists].wanted = 0u;
         constants_valid_ = false;
         textures_ = samplers_ = 0u;
+        table_bias_ = false;
         root_valid_ = scissor_valid_ = viewport_valid_ = index_valid_ = false;
         scissor_empty_ = false;
         for (StreamView& s : streams_) s = StreamView{};
@@ -116,19 +120,32 @@ public:
         want(kSlotVertexRows, vertex_rows);
         want(kSlotPixelRows, pixel_rows);
     }
+    // The root as the programs read it: kDrawTableBias added while the bound sampler table carries biases.
     void set_root(const DrawRoot& root) noexcept {
-        if (!root_valid_ || root != root_) {
-            root_ = root;
+        DrawRoot wanted = root;
+        wanted.flags = (root.flags & ~kDrawTableBias) | (table_bias_ ? kDrawTableBias : 0u);
+        if (!root_valid_ || wanted != root_) {
+            root_ = wanted;
             root_valid_ = true;
             push_root();
         }
     }
-    // A draw's own tables: mtl::BoundTextures and mtl::BoundSamplers behind the tables' ptr.
+    // A draw's own tables: mtl::BoundTextures and mtl::BoundSamplers behind the tables' ptr. A sampler table with its maps'
+    // own biases (mtl::BoundSamplers::biased) binds them at t18 and turns kDrawTableBias on in the root, also for a root
+    // already pushed (a replay may set the tables after the root).
     void set_tables(Table textures, Table samplers) noexcept {
         if (textures.ptr != textures_ || samplers.ptr != samplers_) {
             bind_tables(textures.ptr != textures_ ? textures.ptr : 0u, samplers.ptr != samplers_ ? samplers.ptr : 0u);
             textures_ = textures.ptr;
             samplers_ = samplers.ptr;
+            const bool biased = samplers.ptr != 0u && table_biased(samplers.ptr);
+            if (biased != table_bias_) {
+                table_bias_ = biased;
+                if (root_valid_) {
+                    root_.flags = (root_.flags & ~kDrawTableBias) | (biased ? kDrawTableBias : 0u);
+                    push_root();
+                }
+            }
         }
     }
     // Every texture and every sampler (the arrays' buffers behind the tables' ptr, bound once per list of bindings) and
@@ -139,11 +156,23 @@ public:
             textures_ = textures.ptr;
             samplers_ = samplers.ptr;
         }
+        // The arrays' samplers carry no table of biases (t18 holds the lists).
+        if (table_bias_) {
+            table_bias_ = false;
+            if (root_valid_) {
+                root_.flags &= ~kDrawTableBias;
+                push_root();
+            }
+        }
         want(kSlotLists, lists);
     }
     void set_rows(Address rows, Address instances) noexcept {
         want(kSlotRows, rows);
         want(kSlotInstances, instances);
+    }
+    // Whether the sampler table behind `samplers` (an mtl::BoundSamplers) carries its maps' own biases.
+    [[nodiscard]] static bool table_biased(std::uint64_t samplers) noexcept {
+        return reinterpret_cast<const mtl::BoundSamplers*>(static_cast<std::uintptr_t>(samplers))->biased;
     }
     void set_scissor(const Rect& rect) noexcept {
         if (!scissor_valid_ || rect.left != scissor_.left || rect.top != scissor_.top || rect.right != scissor_.right ||
@@ -200,6 +229,7 @@ private:
     Slot slots_[kSlotCount]{};
     bool constants_valid_ = false;
     std::uint64_t textures_ = 0u, samplers_ = 0u;
+    bool table_bias_ = false;  // the bound sampler table carries biases (set_tables): kDrawTableBias in the root
     DrawRoot root_{};
     Rect scissor_{};
     ViewportRect viewport_{};

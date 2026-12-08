@@ -21,6 +21,9 @@ STORE = os.path.join(ROOT, "runtime", "include", "galaxy")
 DXC = os.environ.get("GALAXY_DXC", "dxc")
 FXC = os.environ.get("GALAXY_FXC", "fxc")  # dxbc: Direct3D 11, shader model 5.0
 JOBS = int(os.environ.get("JOBS", "24"))
+# spirv for the Metal renderer (the Apple build: its programs are this file turned to MSL, platform/apple/tools/programs_msl):
+# the bound-table form also adds each map's own level bias where Metal's sampler adds none (program.hlsli TABLE_BIAS).
+METAL = os.environ.get("GALAXY_PROGRAMS_METAL") == "1"
 SITE = 1 << 63
 
 WRITTEN = """whirlpool ocean_bowl screen_blur flat_color - big_bubble whirlpool_accelerator spin_driver_path spider_thread
@@ -221,7 +224,7 @@ def main():
         jobs[key] = (source, stage, entry, defines)
         rows.setdefault((stage, row), {})[variant] = key
         if backend == "spirv" and stage == "ps" and bound_form:
-            bound = defines + ["NEBULA_BOUND_TABLES"]
+            bound = defines + ["NEBULA_BOUND_TABLES"] + (["NEBULA_METAL_TABLE_BIAS"] if METAL else [])
             bound_key = hashlib.sha1(("\0".join([tool_id, headers, text, stage, entry] + bound)).encode()).hexdigest()
             jobs[bound_key] = (source, stage, entry, bound)
             rows[(stage, row)][variant + BOUND_OFFSET] = bound_key

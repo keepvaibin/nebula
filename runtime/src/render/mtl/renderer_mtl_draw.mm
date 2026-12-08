@@ -131,6 +131,16 @@ float settings_lod_bias(const RenderConfig& cfg) noexcept {
     return static_cast<float>(std::clamp(cfg.texture_lod_bias, 0u, 8u)) * 0.5f;
 }
 
+// A map's own level bias as a sampler would add it (sampler_for: lodBias within [-16, 15.984375]), for the programs to add
+// (program.hlsli TABLE_BIAS); none for a sampler without levels, which draws the first level whatever the bias.
+float table_lod_bias(const SamplerKey& key) noexcept {
+    const std::uint32_t minf = (key.filter >> 5u) & 7u;
+    if ((minf & 3u) == 0u) {
+        return 0.0f;
+    }
+    return std::clamp(key.lod_bias, -16.0f, 15.984375f);
+}
+
 void note_lod_bias_form(bool sampler) {
     static bool noted = false;
     if (!noted) {
@@ -206,11 +216,11 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
         if (mip_mode != 0u) {
             float min_lod = key.min_lod;
             float max_lod = key.max_lod > key.min_lod ? key.max_lod : key.min_lod;
-            if (!sampler_bias && key.lod_bias != 0.0f) {
-                // No bias in the sampler: the texture's own bias moves the end of the level range it points past, so
-                // the level drawn at the range's start is the one the bias picks there. Beach Bowl's sea takes its
-                // opacity from a map whose first level is clear and whose fourth is opaque, read with a bias of 3.2:
-                // without this the near sea drew no colour at all.
+            if (!sampler_bias && bindless_ && key.lod_bias != 0.0f) {
+                // The array form, whose programs take no bias of the sampler's own (the bound tables carry it to them,
+                // TABLE_BIAS): the texture's own bias moves the end of the level range it points past, so the level
+                // drawn at the range's start is the one the bias picks there. Close, not exact: a level the bias would
+                // pick only further in is cut off (Beach Bowl's shallows draw as opaque as the deep sea).
                 if (key.lod_bias > 0.0f) {
                     min_lod = std::min(max_lod, min_lod + key.lod_bias);
                 } else {
@@ -234,8 +244,9 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
             static bool noted = false;
             if (!noted) {
                 noted = true;
-                std::fprintf(stderr, "[samplers] a texture's own lod bias (%.2f) moves its level range: the sampler takes none\n",
-                             static_cast<double>(key.lod_bias));
+                std::fprintf(stderr, "[samplers] a texture's own lod bias (%.2f) %s: the sampler takes none\n",
+                             static_cast<double>(key.lod_bias),
+                             bindless_ ? "moves its level range" : "goes to the programs with the draw's table");
             }
         }
         descriptor.supportArgumentBuffers = bindless_ ? YES : NO;
@@ -353,8 +364,13 @@ gpu::Table RendererMtl::sampler_table_for(const SamplerKey* keys, unsigned count
         return gpu::Table{reinterpret_cast<std::uint64_t>(it->second.get())};
     }
     auto table = std::make_unique<mtl::BoundSamplers>();
+    // Where the samplers add no bias, each map's own goes to the programs with the table (program.hlsli TABLE_BIAS).
+    const bool program_bias = !sampler_takes_lod_bias();
     for (unsigned i = 0; i < mtl::kBoundTableSlots; ++i) {
-        table->samplers[i] = sampler_for(i < count ? keys[i] : kDefaultSamplerKey, cfg);
+        const SamplerKey& key = i < count ? keys[i] : kDefaultSamplerKey;
+        table->samplers[i] = sampler_for(key, cfg);
+        table->lod_bias[i] = program_bias ? table_lod_bias(key) : 0.0f;
+        table->biased = table->biased || table->lod_bias[i] != 0.0f;
     }
     const gpu::Table made{reinterpret_cast<std::uint64_t>(table.get())};
     sampler_tables_.emplace(std::move(table_key), std::move(table));

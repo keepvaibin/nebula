@@ -28,7 +28,13 @@ std::string mod_shader_compiler_missing(const std::filesystem::path&) {
 
 std::vector<std::uint8_t> compile_mod_shader_stage(const std::string& source, const std::filesystem::path& includes, bool pixel,
                                                    const std::vector<const char*>& defines, std::string& problem, bool bound_tables) {
-    const std::vector<std::uint32_t> spirv = vk::compile_mod_stage(source, includes, pixel, defines, problem, bound_tables);
+    // The bound-table form adds each map's own level bias where Metal's sampler adds none, as the game's programs do
+    // (program.hlsli TABLE_BIAS, NEBULA_METAL_TABLE_BIAS).
+    std::vector<const char*> metal_defines = defines;
+    if (bound_tables) {
+        metal_defines.push_back("NEBULA_METAL_TABLE_BIAS");
+    }
+    const std::vector<std::uint32_t> spirv = vk::compile_mod_stage(source, includes, pixel, metal_defines, problem, bound_tables);
     if (spirv.empty()) {
         return {};
     }

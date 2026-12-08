@@ -42,6 +42,7 @@ struct Stage {
     std::string msl, error;
     std::uint32_t placed = 0u;
     unsigned material_pixel = 0u;  // MaterialPixel blocks found at their index (the check's own count)
+    bool table_bias = false;       // a bound-table stage that reads its maps' own biases at buffer 5 (TABLE_BIAS)
 };
 
 // What every converted stage must hold (WP-A1, WP-A7): the draw's blocks at shader_msl.h's indices, the rewrite of a
@@ -127,6 +128,14 @@ std::string check_stage(Stage& stage, const unsigned char* spirv) {
             (text[after + operand.size()] == 'z' || text[after + operand.size()] == 'w')) {
             return "a projective sample is left as a divide (the reciprocal rewrite did not apply)";
         }
+    }
+    // program.hlsli TABLE_BIAS (P-391): in the bound-table form a sample with a level bias adds the map's own, read from
+    // the sampler table's biases at t18 (buffer 5), for a Metal device whose samplers add none.
+    if (stage.pixel && stage.bound && text.find("bias(") != std::string::npos) {
+        if (text.find(" [[buffer(" + std::to_string(galaxy::render::mtl::kBufferTextureLists) + ")]]") == std::string::npos) {
+            return "a sample with a level bias reads no map biases at buffer 5 (program.hlsli TABLE_BIAS)";
+        }
+        stage.table_bias = true;
     }
     // shader_msl.cpp with_runtime_arrays: the array form reads every texture and sampler through arrays without a length.
     if (stage.pixel && !stage.bound &&
@@ -216,20 +225,23 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%zu of %zu stages failed\n", failed, stages.size());
         return 1;
     }
-    std::size_t refused = 0u, material_pixel = 0u, pixel_stages = 0u;
+    std::size_t refused = 0u, material_pixel = 0u, pixel_stages = 0u, table_bias = 0u;
     for (Stage& stage : stages) {
         const std::string why = check_stage(stage, in.data() + stage.offset);
         material_pixel += stage.material_pixel;
         pixel_stages += stage.pixel ? 1u : 0u;
+        table_bias += stage.table_bias ? 1u : 0u;
         if (!why.empty() && refused++ < 20u) {
             std::fprintf(stderr, "REFUSED %s stage at %u (%s): %s\n", stage.pixel ? "pixel" : "vertex", stage.offset,
                          stage.bound ? "bound tables" : "arrays", why.c_str());
         }
     }
     // The check has to have seen what it checks: the generated pixel programs read their rows from MaterialPixel (b2).
-    if (refused != 0u || (pixel_stages != 0u && material_pixel == 0u)) {
-        std::fprintf(stderr, "programs msl check: %zu stages refused; %zu MaterialPixel blocks seen in %zu pixel stages\n",
-                     refused, material_pixel, pixel_stages);
+    if (refused != 0u || (pixel_stages != 0u && (material_pixel == 0u || table_bias == 0u))) {
+        std::fprintf(stderr,
+                     "programs msl check: %zu stages refused; %zu MaterialPixel blocks seen in %zu pixel stages; %zu bound "
+                     "stages read their maps' biases\n",
+                     refused, material_pixel, pixel_stages, table_bias);
         // What the check looked for, against what SPIRV-Cross wrote: the first pixel stage with a b2 block.
         for (const Stage& stage : stages) {
             if (!stage.pixel) {
@@ -252,8 +264,9 @@ int main(int argc, char** argv) {
         }
         return 1;
     }
-    std::printf("programs msl check: %zu stages, %zu MaterialPixel blocks at buffer %u, no fused projection, arrays unbounded\n",
-                stages.size(), material_pixel, galaxy::render::mtl::kBufferPixelRows);
+    std::printf("programs msl check: %zu stages, %zu MaterialPixel blocks at buffer %u, no fused projection, arrays unbounded, "
+                "%zu bound-table stages add their maps' own biases\n",
+                stages.size(), material_pixel, galaxy::render::mtl::kBufferPixelRows, table_bias);
 
     std::vector<unsigned char> out(in.begin(), in.begin() + static_cast<std::ptrdiff_t>(kHeader + rows * kRow));
     for (Stage& stage : stages) {
