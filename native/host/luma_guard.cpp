@@ -555,7 +555,37 @@ int32_t code_range(void* library, std::uintptr_t* base, std::uintptr_t* begin, s
 #define LUMA_GUARD_HANDLER 1
 DWORD g_slot = TLS_OUT_OF_INDEXES;
 
+// An AddressSanitizer test build (build_windows.ps1 -Sanitize): the game module brings the sanitizer's runtime into this
+// process, and the runtime commits its shadow memory as instrumented code first touches it, from a vectored handler of its own
+// that comes after the guard's. Such an access fault is the runtime's, never a mod's: it is passed on before any check, so it
+// claims no note (the one note is the crash record's) and turns no mod off. The shadow's place is read from the runtime once
+// it is loaded (thread_enter, before a thread first runs a mod's code); a player's build has none.
+std::atomic<std::uintptr_t> g_shadow_begin{0};
+std::atomic<std::uintptr_t> g_shadow_end{0};
+
+void find_sanitizer_shadow() noexcept {
+    if (g_shadow_end.load(std::memory_order_acquire) != 0u) return;
+    HMODULE const runtime = GetModuleHandleW(L"clang_rt.asan_dynamic-x86_64.dll");
+    if (runtime == nullptr) return;
+    using Mapping = void (*)(std::size_t* scale, std::size_t* offset);
+    const auto mapping = reinterpret_cast<Mapping>(GetProcAddress(runtime, "__asan_get_shadow_mapping"));
+    if (mapping == nullptr) return;
+    std::size_t scale = 0, offset = 0;
+    mapping(&scale, &offset);
+    if (scale == 0u || scale > 7u || offset == 0u) return;
+    g_shadow_begin.store(offset, std::memory_order_relaxed);
+    g_shadow_end.store(offset + (std::uintptr_t{1} << 47 >> scale), std::memory_order_release);  // the shadow of user space
+}
+
+bool sanitizer_shadow_fault(const EXCEPTION_RECORD* record) noexcept {
+    const std::uintptr_t end = g_shadow_end.load(std::memory_order_acquire);
+    if (end == 0u || record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record->NumberParameters < 2) return false;
+    const auto at = static_cast<std::uintptr_t>(record->ExceptionInformation[1]);
+    return at >= g_shadow_begin.load(std::memory_order_relaxed) && at < end;
+}
+
 int32_t thread_enter(LumaGuardThread* thread) {
+    find_sanitizer_shadow();
     // Leave room for the vectored handler and crash reporter when a mod exhausts this thread's stack.
     ULONG stack_bytes = 64 * 1024;
     SetThreadStackGuarantee(&stack_bytes);
@@ -633,6 +663,7 @@ LONG on_stop(EXCEPTION_POINTERS* info) noexcept {
 }
 
 LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
+    if (sanitizer_shadow_fault(info->ExceptionRecord)) return EXCEPTION_CONTINUE_SEARCH;
     std::uint32_t fault = LUMA_GUARD_NONE;
     switch (info->ExceptionRecord->ExceptionCode) {
     case EXCEPTION_SINGLE_STEP: return on_stop(info);
