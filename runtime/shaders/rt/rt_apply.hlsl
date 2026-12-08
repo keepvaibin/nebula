@@ -54,19 +54,28 @@ static const float kLandingCue = 0.30f;
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
 // The share of a character's own raster light (rt_common.hlsli rt_eye_key) a face the sun does not reach is floored at:
-// the game's look there, its key following the camera (a character is lit for the player to read it, whatever the
-// sun), a little under it so a shadow on it still reads. Sea Slide's backlit penguins showed their white bellies at
-// 0.29 of the light, grey green, where the game shows them white (213 224 244).
-static const float kEyeKeyShare = 0.85f;
+// a trace of the game's key that follows the camera, so a character in deep shade still reads, never the key itself.
+// At 0.85 (12-07, for Sea Slide's backlit penguins) the key, nearly white on a face toward the camera, lit Mario's
+// shaded back and every backlit character as by a headlight: a flat cut-out over the ground the sun lights, where the
+// owner's reference shows him shaded as the scene around him. At 0.2 a shade still reads as shade.
+static const float kEyeKeyShare = 0.2f;
 // The share of the near field's occlusion the art's fill floor (rt_common.hlsli rt_fill_floor) takes: the game's
 // ambient reaches every face alike, and by the whole openness Bowser's Star Reactor's arena walls (a trench that sees
 // a quarter of the sky) took 0.025 of light, near black, where the game shows them green; at half the contact shade
 // in corners and under things still reads (game engines' ambient occlusion at a share).
 static const float kFillOcclusion = 0.5f;
-// The most light a surface takes from the sun, the sky, the bounce and the fill together, a channel at a time: the
-// raster clamps each channel's light at white (GX's channel clamp, program.hlsli light_term's saturate), so a surface the
-// game shows fully lit shows its art. Summed past it the sun and a bright sky drove sunlit stone past white (the Dark
-// Room's path 18 % white where the game shows 3 %). The lamps, the mirror and the sun's highlight stay over it.
+// The least share of a face square to the sun's light a face the sun does not reach takes, from the sky and the bounce
+// together (the near field's occlusion by kFillOcclusion): the owner's reference 1 (Good Egg) shows a shade a third of
+// its sunlit face. By the art's fill alone a space stage's shade was a tenth of its sun (0.106 against 0.849 on 22 of
+// the 44 stages): the Skull Shark's lip rim and the pipe's inside black where the game shows them grey and green,
+// Koopa Jr.'s hull and the Astro Dome's floor crushed. Not by a draw's own ambient past the frame's: a character's
+// high ambient on top would light it as by a lamp.
+static const float kShadeOfSun = 0.25f;
+// The most light a surface takes from the sun, the sky, the bounce and the fill together, by its luminance: a surface
+// the game shows fully lit shows its art (GX clamps its light at white, program.hlsli light_term's saturate). Summed past
+// it the sun and a bright sky drove sunlit stone past white (the Dark Room's path 18 % white where the game shows 3 %).
+// Held by its luminance, not a channel at a time, a warm sun keeps its hue: clamped per channel its red stopped at white
+// while green and blue rose, and the sunlit ground went pale. The lamps, the mirror and the sun's highlight stay over it.
 static const float kLightMost = 1.0f;
 
 // A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within
@@ -269,6 +278,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     sky_seen = rt_item_sky(own, sky_seen, sky, open_);
     sky_seen = max(sky_seen, rt_fill_floor(own, sky) * lerp(1.0f, open_, kFillOcclusion));
+    if (sun_traced) {
+        const float sky_luma = dot(sky, kLuminance);
+        const float square = dot(rt_own_sun(own, rt_sun_facing(1.0f) * own.sun), kLuminance);
+        if (sky_luma > 1e-6f) {
+            sky_seen = max(sky_seen, rt_frame_ambient(sky) * (min(own.sky, 1.0f) * (kShadeOfSun * square / sky_luma)) *
+                                         lerp(1.0f, open_, kFillOcclusion));
+        }
+    }
     // The fill the raster lights it by besides the key (a character's camera light, a planet's second light).
     if (own_item != 0u) {
         sky_seen += rt_fill_light(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own) * open_;
@@ -299,7 +316,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 game = rt_own_sun(own, rt_eye_key(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own)) * (kEyeKeyShare * open_);
         light = lerp(light, max(light, game), 1.0f - reach);
     }
-    light = min(light, kLightMost);
+    light *= min(kLightMost / max(dot(light, kLuminance), 1e-6f), 1.0f);
     if (g_lens[0].w > 0.0f) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
     }
@@ -346,5 +363,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (own_item != 0u) {
         shown = rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, -place_at(pixel.xy).z);
     }
+    // pixels whose light or colour is not finite (a NaN or an infinity; apply_put's rt_finite shows them black)
+    rt_count_sum(52u, rt_is_finite(light) && rt_is_finite(shown) ? 0u : 1u);
     apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(shown, 0.0f));
 }
