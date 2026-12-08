@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2505-game",
-  "about": "in-game reads player 0 as the game read it (A held 30 frames shows in buttons), the device kind (keyboard and mouse, the harness's default), no rumble on a keyboard, and the refusals",
+  "about": "in-game reads player 0 as the game read it (A held 30 frames shows in buttons), the device kind (keyboard and mouse on a computer, the harness's default; touch on a device with no keyboard), no rumble on either, and the refusals",
   "proves": [
     "services.input"
   ],
@@ -47,7 +47,19 @@
     },
     {
       "fact": "mod.in-game.game_device",
-      "is": 1
+      "is": 1,
+      "systems": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "fact": "mod.in-game.game_device",
+      "is": 3,
+      "systems": [
+        "android"
+      ]
     },
     {
       "fact": "mod.in-game.game_injected",
@@ -71,7 +83,19 @@
     },
     {
       "fact": "mod.in-game.device_kind",
-      "is": 1
+      "is": 1,
+      "systems": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    {
+      "fact": "mod.in-game.device_kind",
+      "is": 3,
+      "systems": [
+        "android"
+      ]
     },
     {
       "fact": "mod.in-game.device_same",
