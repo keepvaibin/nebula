@@ -454,6 +454,19 @@ def pc_start_only(test: dict):
     return ""
 
 
+def sanitizer_finds(test: dict, bin_folder):
+    """Why a test is left out of a sanitizer build's run ("" when it is not): a sanitizer the bin folder's sanitize.txt names
+    (build_windows.ps1 -Sanitize) is one of the test's "sanitizers_find", which stop its planted fault first, as they should,
+    so the path the test proves is never reached there. The plain build's runs prove it."""
+    named = test.get("sanitizers_find") or []
+    marker = pathlib.Path(bin_folder) / "sanitize.txt" if bin_folder else None
+    if not named or marker is None or not marker.is_file():
+        return ""
+    built = {s.strip() for s in marker.read_text(encoding="utf-8").split(",") if s.strip()}
+    found = sorted(built & set(named))
+    return "the sanitizer build's %s stops its planted fault first" % ", ".join(found) if found else ""
+
+
 def plan_origin(args, prefix, copy, run_root, build_failed):
     """What one origin's suites run: (rows already known, units, the tests to judge). A test the selection takes
     brings the tests it continues from. Each test's run folder is emptied first."""
@@ -476,6 +489,9 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
             folder = suite / name
             test = tests[name]
             if test.get("renderers") and args.renderer not in test["renderers"]:
+                continue
+            if sanitizer_finds(test, getattr(args, "bin", None)):
+                print("mod_tests: %s/%s left out of this build: %s" % (label, name, sanitizer_finds(test, args.bin)), flush=True)
                 continue
             if getattr(args, "device", None) and pc_start_only(test):
                 print("mod_tests: %s/%s left out on a device: %s" % (label, name, pc_start_only(test)), flush=True)

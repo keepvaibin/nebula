@@ -2,6 +2,9 @@
   "harness": 1,
   "name": "1651-crash-names-callback-next",
   "about": "The next start after 1650: guard-cb-bad is off for it; guard-cb-lib starts",
+  "sanitizers_find": [
+    "undefined"
+  ],
   "proves": [
     "mods.after_crash.named"
   ],

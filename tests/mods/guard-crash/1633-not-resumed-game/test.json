@@ -2,6 +2,9 @@
   "harness": 1,
   "name": "1633-not-resumed-game",
   "about": "guard-game: a fault in the game's code (a null actor passed to MR::isDead from its after hook) is not resumed: the game ends with a crash line naming the mod, never silently; its minidump is written by the crash watcher on Windows; on Linux and macOS the crash line names the signal",
+  "sanitizers_find": [
+    "undefined"
+  ],
   "proves": [
     "kernel.guard.not_resumed"
   ],
