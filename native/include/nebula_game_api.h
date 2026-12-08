@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 177u
+#define NEBULA_GAME_API_VERSION 1u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1224,7 +1224,7 @@ enum {
 
 #define NEBULA_MOVIE_AUDIO_QUEUE_FRAMES 20
 
-/* Returns NEBULA_GAME_API_VERSION, or 0 if the host's services are too old. */
+/* Returns NEBULA_GAME_API_VERSION, or 0 if the host's services are of another version or too small. */
 NEBULA_GAME_API uint32_t nebula_game_attach(const NebulaHostServices* host);
 /* Runs the game on the calling thread, the game thread. Does not return. */
 NEBULA_GAME_API void nebula_game_run(void);

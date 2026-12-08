@@ -395,6 +395,10 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
         say("the game module has no plugin interface");
         return 0;
     }
+    if (game_api->version != NEBULA_MOD_API_VERSION) {
+        say("the game module's plugin interface is of another version");
+        return 0;
+    }
     g_api = *game_api;
     // The rows of the layers in use: after every mod's layers call was answered and the host kept the start going.
     const auto apply_rows = [&] {

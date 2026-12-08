@@ -62,7 +62,7 @@ const NebulaHostServices* nebula_host(void) {
 }
 
 NEBULA_GAME_API uint32_t nebula_game_attach(const NebulaHostServices* host) {
-    if (host == NULL || host->version < NEBULA_GAME_API_VERSION || host->size < sizeof(NebulaHostServices)) {
+    if (host == NULL || host->version != NEBULA_GAME_API_VERSION || host->size < sizeof(NebulaHostServices)) {
         return 0;
     }
     sHost = host;

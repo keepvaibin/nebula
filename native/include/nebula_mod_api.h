@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 /* The table's layout: the host and the game module are built together, so a different number is refused. */
-#define NEBULA_MOD_API_VERSION 5u
+#define NEBULA_MOD_API_VERSION 1u
 
 /* An object in the game (a LiveActor in the game's code), as an event names it. */
 typedef struct NebulaActor NebulaActor;
