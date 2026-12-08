@@ -12,8 +12,10 @@ A task is code that runs across several frames. It can wait for frames, time, a 
 ```lumascript
 task blink(h: ref<LiveActor>) {
     for i in 0..6 {
+        if not holds("stage") { stop }    // after a wait, the stage may be gone
         if let a = h.get() { MR::hideModel(a) } else { stop }
         wait 5 frames
+        if not holds("stage") { stop }
         if let a = h.get() { MR::showModel(a) } else { stop }
         wait 5 frames
     }

@@ -106,7 +106,7 @@ You can also change the folder LumaLink is installed in. When you run Setup agai
 | The window | Start menu: **LumaLink** | Applications menu: **LumaLink** | `~/Applications/LumaLink.app` |
 | Uninstalling | **Settings** > **Apps** > **Installed apps** | `~/.local/share/lumalink/LumaLink-Setup --uninstall` | `~/Library/LumaLink/LumaLink-Setup --uninstall` |
 
-Uninstalling LumaLink leaves your mods where they are.
+Uninstalling LumaLink leaves your mods where they are. It removes the targets you added and the game files you imported with LumaLink.
 
 ### How Setup changes PATH
 
@@ -154,9 +154,21 @@ LumaLink runs a downloaded Setup only when it is signed with the LumaLink releas
 
 ## Connecting LumaLink to the game
 
-LumaLink reads the installed game's self-description, which Nebula Setup installs in the `luma` folder of Nebula's version folder. The `check`, `build`, `pack`, `run` and `test` commands need it.
+LumaLink comes with the mod SDK of the Nebula release it was made with: the game's self-description, the headers for C mods and LumaKit. This is its target. With it, `new`, `build`, `check` and `pack` work on a computer with no Nebula installed. To see the targets LumaLink has, run:
 
-On a computer without Nebula installed, pass the game's files with `--game` and `--names`. For more information, see [lumalink check](../reference/lumalink-commands/check.md).
+```shell
+lumalink target list
+```
+
+The rules that read the game's own files need your game files. When the installed Nebula is the target's release, LumaLink reads its files. Otherwise, import them once from your own disc image:
+
+```shell
+lumalink import "Super Mario Galaxy.iso"
+```
+
+`lumalink run` and `lumalink test` start the installed Nebula only when it is the target's release. With another release installed, they stop and name the release to install.
+
+To make mods for another Nebula release, add its mod SDK with `lumalink target add`. For more information, see [lumalink target](../reference/lumalink-commands/target.md) and [lumalink import](../reference/lumalink-commands/import.md).
 
 ## Next steps
 

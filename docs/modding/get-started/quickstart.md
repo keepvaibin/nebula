@@ -12,8 +12,8 @@ In this quickstart, you make a mod that shows how many times Mario has jumped, i
 
 ## Prerequisites
 
-* Nebula, installed with Nebula Setup.
 * LumaLink. For more information, see [Installing LumaLink](installing-lumalink.md).
+* Nebula 2.0.0, installed with Nebula Setup, to test and play the mod. LumaLink builds, checks and packs the mod without it.
 
 ## Creating the mod
 
@@ -23,7 +23,7 @@ In this quickstart, you make a mod that shows how many times Mario has jumped, i
    lumalink new jump-counter --id jump-counter --name "Jump Counter" --summary "Counts Mario's jumps in the top left corner." --author YOUR-NAME
    ```
 
-   Replace YOUR-NAME with your name. LumaLink writes `jump-counter/luma.json` with the mod's name, ID and version, and creates an empty `base` layer.
+   Replace YOUR-NAME with your name. LumaLink writes `jump-counter/luma.json` with the mod's name, ID, version and the Nebula releases it runs on (`"nebula": ">=2.0.0"`), and creates an empty `base` layer.
 
 1. Add LumaKit to the mod's needs. LumaKit draws the counter.
 

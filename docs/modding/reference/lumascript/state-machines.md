@@ -12,7 +12,7 @@ A state machine runs one state at a time and moves between states, the way the g
 ```lumascript
 states Phases for GoldBall {               // one machine per GoldBall object, stored with its fields
     state Fly {
-        enter { MR::startAction(self, "Fly") }
+        enter { if holds("stage") { MR::startAction(self, "Fly") } }
         update { if MR::isBindedWall(self) { go Burst } }
     }
     state Burst {

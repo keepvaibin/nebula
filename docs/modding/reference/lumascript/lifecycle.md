@@ -34,10 +34,8 @@ on layers -> list<text> { return [] }           // which `when.code` layers are 
   changed it), the game starts again once, by itself, before it shows anything. If the answer changes again in that
   start, the prepared layers stay until the next start and the mod log says so. A fault in `on layers` turns the mod
   off, as one in `on start` does. It is not run again when the mod is reloaded while the game runs. A mod without
-  `on layers` has none of these layers on.
-
-  LumaLink cannot build `on layers` yet: it refuses the handler with S0800 (see [Build codes](build-codes.md)).
-  Until it can, a mod chooses these layers in C, with the `layers` function of its `luma_mod` table (`luma.h`).
+  `on layers` has none of these layers on. A mod has one `on layers`, and its result is a `list<text>`. A mod in C
+  chooses these layers with the `layers` function of its `luma_mod` table (`luma.h`).
 
 - What of the game exists when each event runs:
 

@@ -358,7 +358,6 @@ S0800 is a construct that LumaScript has and LumaLink cannot build yet. These ar
 * `not`
 * on draw at this point
 * on draw without the draw service's header
-* `on layers`
 * on option without the mods service's header
 * on stage with a name made while running
 * on step without the time service's header

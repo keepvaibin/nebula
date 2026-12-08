@@ -1,7 +1,7 @@
 ---
 title: lumalink new
 shortTitle: new
-intro: Start a mod - a folder with its luma.json and an empty base layer.
+intro: Start a mod: a folder with its luma.json and an empty base layer.
 contentType: reference
 ---
 
@@ -31,12 +31,13 @@ lumalink new --id <ID> --name <NAME> --summary <TEXT> --author <AUTHOR>... [OPTI
 
 | Option | Description |
 |---|---|
-| `--id <ID>` | The mod's id: 3 to 64 of a-z, 0-9, '-' and '.', starting with a letter. |
+| `--id <ID>` | The mod's id: 3 to 64 of a-z, 0-9, '-' and '.', starting with a letter, with no '..' and not ending in '.'. |
 | `--name <NAME>` | The mod's name, as players see it. |
 | `--summary <TEXT>` | One line on what the mod does. |
 | `--author <AUTHOR>` | Who made it (repeat for several). |
 | `-h, --help` | Print this help. |
 | `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
+| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
 
 Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
 
