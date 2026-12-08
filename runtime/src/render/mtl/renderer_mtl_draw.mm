@@ -19,6 +19,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace galaxy::render {
 
@@ -39,12 +40,88 @@ constexpr unsigned kUpscalerMetalFx = 6u;
 #define NEBULA_MTL_SAMPLER_LOD_BIAS 0
 #endif
 
+#if NEBULA_MTL_SAMPLER_LOD_BIAS
+// Whether the device applies a sampler's lodBias: one pixel drawn at level 0 of a texture whose level 2 is white, through
+// a sampler biased by 2. macOS 26.6 on an M1 Max takes the property and ignores it (the level drawn stays 0), so the
+// system version alone does not say.
+API_AVAILABLE(macos(26.0), ios(26.0))
+bool device_applies_lod_bias() {
+    static const char* const kSource =
+        "#include <metal_stdlib>\n"
+        "using namespace metal;\n"
+        "struct V { float4 pos [[position]]; float2 uv; };\n"
+        "vertex V probe_vs(uint id [[vertex_id]]) {\n"
+        "    const float2 p = float2((id << 1) & 2, id & 2);\n"
+        "    V o; o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0); o.uv = p; return o;\n"
+        "}\n"
+        "fragment float4 probe_fs(V i [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n"
+        "    return t.sample(s, i.uv, bias(0.0));\n"
+        "}\n";
+    @autoreleasepool {
+        id<MTLDevice> const device = metal_device();
+        NSError* error = nil;
+        id<MTLLibrary> const library = [device newLibraryWithSource:@(kSource) options:nil error:&error];
+        if (library == nil) {
+            return false;
+        }
+        MTLRenderPipelineDescriptor* const pipeline = [MTLRenderPipelineDescriptor new];
+        pipeline.vertexFunction = [library newFunctionWithName:@"probe_vs"];
+        pipeline.fragmentFunction = [library newFunctionWithName:@"probe_fs"];
+        pipeline.colorAttachments[0].pixelFormat = MTLPixelFormatR8Unorm;
+        id<MTLRenderPipelineState> const state = [device newRenderPipelineStateWithDescriptor:pipeline error:&error];
+        constexpr unsigned kSize = 16u;
+        MTLTextureDescriptor* const levels =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:kSize height:kSize mipmapped:YES];
+        id<MTLTexture> const texture = [device newTextureWithDescriptor:levels];
+        MTLTextureDescriptor* const one =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:kSize height:kSize mipmapped:NO];
+        one.usage = MTLTextureUsageRenderTarget;
+        one.storageMode = MTLStorageModeShared;
+        id<MTLTexture> const target = [device newTextureWithDescriptor:one];
+        MTLSamplerDescriptor* const biased = [MTLSamplerDescriptor new];
+        biased.minFilter = biased.magFilter = MTLSamplerMinMagFilterNearest;
+        biased.mipFilter = MTLSamplerMipFilterNearest;
+        biased.lodBias = 2.0f;
+        id<MTLSamplerState> const sampler = [device newSamplerStateWithDescriptor:biased];
+        id<MTLCommandQueue> const queue = [device newCommandQueue];
+        if (state == nil || texture == nil || target == nil || sampler == nil || queue == nil) {
+            return false;
+        }
+        for (NSUInteger level = 0; level < texture.mipmapLevelCount; ++level) {
+            const unsigned side = std::max(1u, kSize >> level);
+            const std::vector<std::uint8_t> texels(std::size_t{side} * side, level == 2u ? 255u : 0u);
+            [texture replaceRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:level withBytes:texels.data() bytesPerRow:side];
+        }
+        MTLRenderPassDescriptor* const pass = [MTLRenderPassDescriptor new];
+        pass.colorAttachments[0].texture = target;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLCommandBuffer> const commands = [queue commandBuffer];
+        id<MTLRenderCommandEncoder> const encoder = [commands renderCommandEncoderWithDescriptor:pass];
+        [encoder setRenderPipelineState:state];
+        [encoder setFragmentTexture:texture atIndex:0];
+        [encoder setFragmentSamplerState:sampler atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [encoder endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        if (commands.status != MTLCommandBufferStatusCompleted) {
+            return false;
+        }
+        std::uint8_t texel = 0u;
+        [target getBytes:&texel bytesPerRow:kSize fromRegion:MTLRegionMake2D(kSize / 2u, kSize / 2u, 1, 1) mipmapLevel:0];
+        return texel > 127u;
+    }
+}
+#endif
+
 // Whether the samplers take a level bias. Otherwise the settings' bias goes to the programs (program_mip_bias), and a
-// texture's own bias (the game's, a replacement's) is not applied.
+// texture's own bias (the game's, a replacement's) is folded into the sampler's level range (sampler_for).
 bool sampler_takes_lod_bias() noexcept {
 #if NEBULA_MTL_SAMPLER_LOD_BIAS
     if (@available(macOS 26.0, iOS 26.0, *)) {
-        return true;
+        static const bool applied = device_applies_lod_bias();
+        return applied;
     }
 #endif
     return false;
@@ -127,8 +204,21 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
                                : mip_mode == 2u || use_anisotropic ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest;
         descriptor.maxAnisotropy = use_anisotropic ? anisotropy : 1u;
         if (mip_mode != 0u) {
-            descriptor.lodMinClamp = key.min_lod;
-            descriptor.lodMaxClamp = key.max_lod > key.min_lod ? key.max_lod : key.min_lod;
+            float min_lod = key.min_lod;
+            float max_lod = key.max_lod > key.min_lod ? key.max_lod : key.min_lod;
+            if (!sampler_bias && key.lod_bias != 0.0f) {
+                // No bias in the sampler: the texture's own bias moves the end of the level range it points past, so
+                // the level drawn at the range's start is the one the bias picks there. Beach Bowl's sea takes its
+                // opacity from a map whose first level is clear and whose fourth is opaque, read with a bias of 3.2:
+                // without this the near sea drew no colour at all.
+                if (key.lod_bias > 0.0f) {
+                    min_lod = std::min(max_lod, min_lod + key.lod_bias);
+                } else {
+                    max_lod = std::max(min_lod, max_lod + key.lod_bias);
+                }
+            }
+            descriptor.lodMinClamp = min_lod;
+            descriptor.lodMaxClamp = max_lod;
         }
         // The level bias, in the sampler where Metal takes one (lodBias, S4.6 within [-16, 15.999]); before macOS 26 and
         // iOS 26 the programs add the settings' part (program_mip_bias, the scene-kind maps' frame bias).
@@ -144,7 +234,7 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
             static bool noted = false;
             if (!noted) {
                 noted = true;
-                std::fprintf(stderr, "[samplers] a texture's own lod bias (%.2f) needs macOS 26 or iOS 26\n",
+                std::fprintf(stderr, "[samplers] a texture's own lod bias (%.2f) moves its level range: the sampler takes none\n",
                              static_cast<double>(key.lod_bias));
             }
         }

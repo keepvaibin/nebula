@@ -118,9 +118,13 @@ DeviceCaps caps_of(id<MTLDevice> device) {
     }
     caps.apple_gpu = caps.apple_family != 0u;
     caps.metal3 = [device supportsFamily:static_cast<MTLGPUFamily>(5001)];
-    const bool tier2 = device.argumentBuffersSupport == MTLArgumentBuffersTier2;
     if (@available(macOS 13.0, iOS 16.0, *)) {
-        caps.texture_arrays = tier2;  // resource ids written to a buffer (gpuResourceID)
+        // The textures go through bound tables of sixteen (what an Intel Mac's GPU takes), not one array of every texture's
+        // resource id (argument buffers tier 2): with the array, about half of the benchmark's starts on an M1 Max had a
+        // command buffer of the scene's draws fault on a GPU address at the first picture of the 3D scene, and the device
+        // reset after it left every surface with another's texture (LAB-SIGNOFF.md: 4 of 7 shipped starts, 3 of 6 with
+        // tile memory and MetalFX off; with the tables, 0 of 6 and 0 of 10). Tables until the array's fault is understood.
+        caps.texture_arrays = false;
         caps.language_major = 3u;
         caps.language_minor = 0u;
         caps.recommended_memory = device.recommendedMaxWorkingSetSize;

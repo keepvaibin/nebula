@@ -46,9 +46,9 @@ eye (A1 below). The "bluest" field is empty because no picture is bluer than it 
 
 | Item | Verdict | Proof on this Mac |
 |---|---|---|
-| **Textures after a GPU fault (new, P1)** | **FAIL, open** | See "The P1 found here". 3 of 6 identical starts drew the whole game with the wrong textures; two fixes tried and ruled out, not fixed |
-| A1 Beach Bowl water | **FAIL** | The renderer's own pictures: the shallow water at the spawn is sand-coloured; the far sea is blue. `--diagnostics material-rows` across the benchmark: 613 models, 0 rows differ, so the cooked rows are right and the fault is on the Metal side |
-| A3 lod bias | LOOK | `[samplers] lod bias: sampler` (Metal's own on macOS 26); textures looked sharp in the pictures |
+| **Textures after a GPU fault (new, P1, P-390)** | **Fixed by a path change; root cause in the texture array open** | See "The P1 found here". Before: 4 of 7 shipped benchmark starts faulted. After (Metal on bound texture tables): 10 of 10 starts clean, tile memory, MetalFX and the water fix all on |
+| A1 Beach Bowl water (P-391) | **Partly fixed** | The blue sea sheet (`CxSeaMat`) was drawn but fully clear: its opacity map is read with a texture lod bias of +3.2, and this Mac ignores `MTLSamplerDescriptor.lodBias` (a standalone Metal test: the level drawn stays 0). Now a start-up probe finds that, and the texture's bias moves its level range instead. The sea is blue again (`~/nebula-lab/water/r10/out/pictures/p3300.png` against `r2`). **Left:** the shallows are as saturated as the deep water; see "Left to do" |
+| A3 lod bias | Fixed with A1 | `lodBias` is taken but ignored on this Mac (macOS 26.6.2, M1 Max), so the settings' lod bias did nothing; the start-up probe now sends it through the programs (`[samplers] lod bias: program`) |
 | A4 MetalFX temporal | PASS | `reactive=1`, no GPU error |
 | A5 HDR10 / EDR | Not testable here | SDR display; the PQ layer is not offered (`edr=0`), the gate holds |
 | C1 GPU times | PASS | `GPU times for 781`; `gpu-samples` in every pacing run |
@@ -67,38 +67,38 @@ eye (A1 below). The "bluest" field is empty because no picture is bluer than it 
 | iOS Simulator (B1) | PASS | `sim_start_check.sh`: arrange, hit tests at stick and D-pad, press, tap, 900 frames |
 | iPhone / iPad build | Built | `build_ios.sh -p iphoneos` rc=0: Info.plist, PrivacyInfo.xcprivacy, app icons packed, ad hoc signed. 116 compiler warnings in its log (not 0). On a device: not testable here (none connected) |
 
-## The P1 found here: the wrong texture everywhere after a GPU fault
+## The P1 found here: the wrong texture everywhere after a GPU fault (P-390)
 
-- **What a player sees.** Some starts draw the whole game with each surface taking another's texture: Mario black and
-  white, the HUD's letters as blocks, the Lumas' light as white squares, the grass tiled with unrelated pictures. It holds
-  for the whole run (60 consecutive pictures alike), it does not flicker. The owner saw it on screen too.
-- **How often.** 3 of 6 starts of the same app with the same command line (the benchmark, borderless), and again in the
-  P-030 run (VSync on): 4 of 7 benchmark starts.
-- **What the log shows in every bad start, and in no good one.**
-  1. `[gpu-rings] grow matrix ... mb=2->8 (made by a worker)`, then `[ring] name=matrix ... kept-bytes=1048576`
-  2. at once: `[metal] command buffer N failed: ... Caused GPU Address Fault Error (kIOGPUCommandBufferCallbackErrorPageFault)`
-  3. `[render] the graphics card was reset: device lost ...`, `[render] a new device in 18 ms`
-  4. from there on, every texture is wrong (`[texture-heap] ... placed=654` is printed by the reset's shutdown).
-- **So there are two faults.** (a) A command buffer reads an address outside any buffer at the frame where the cutscene
-  ends and the rings grow. (b) The device reset that follows restores the textures to the wrong slots of the texture array
-  in some starts, not all: with the fault in all of 3 starts of one build, 1 of the 3 then drew the wrong textures.
-- **What it is not (tried here, each on a patched copy of the app, then taken out again; no code change is in this commit).**
-  1. *The old ring buffer released too early.* Holding every remade ring's old buffer until a frame that wrote the vertex or
-     matrix ring had been submitted (present-only frames draw the last walk again from where it was written, the comment at
-     renderer_mtl.mm:823): the fault came in the first start.
-  2. *The rings made by workers, or only some of them.* Remaking all four rings together and at once whenever one was due,
-     as `--diagnostics ring-stress` does (`(made now)` in the log): the fault came in 3 of 3 starts.
-  3. *The address table.* `Context::register_address` and `release_address` (mtl_context.mm:584-616) take one mutex, and a
-     released address id waits for the frame's fence before reuse.
-  4. `--diagnostics ring-stress` alone (every ring remade together, 83,595 times) gave no fault, but its rings were already
-     at their large sizes; under `MTL_SHADER_VALIDATION=1` the frames are slower, no ring grew, and there was no fault.
-- **The lead left.** The frame where the cutscene ends asks the matrix ring for 710 KB against a 384 KB budget
-  (`asked-kb=710 budget-kb=384`), before the grown ring exists. Command buffers report their failure only once they
-  complete, after later log lines, so the faulting buffer can be that frame's or the one before. Next step: read what
-  `UploadRing` hands out for a request past its frame's budget before the grow is taken (`must_grow_now`, the matrix
-  ring's kept region at the end of the buffer), and run that frame with `MTL_SHADER_VALIDATION=1` forced to the same sizes.
-- **To reproduce:** start the benchmark six times (`Nebula --benchmark 1`, borderless) and look for `PageFault` in the log;
-  `docs/plan/apple/LAB-VERIFY.sh` now keeps the renderer's own pictures, which show the wrong textures.
+- **What a player saw.** In about half of starts, at the first picture of the 3D scene (as Mario comes on screen), a GPU
+  address fault reset the device; after the reset every surface could take another's texture (Mario black and white, the
+  HUD's letters as blocks) for the rest of the run. The text before the scene drew right.
+- **Where it is.** Metal's error report per encoder (`MTLCommandBufferErrorOptionEncoderExecutionStatus`, a temporary
+  diagnostic) named the scene's draws (`draw_frame_pass`, state Faulted) in every bad start. Each test below is 6 to 10
+  benchmark starts of the same build:
+
+  | Build | Starts with the fault |
+  |---|---|
+  | shipped | 4 of 7 |
+  | the rings at 16 MB from the start (no ring grows at all) | 5 of 6 |
+  | address ids never reused | 5 of 6 |
+  | old ring buffers held until a walked frame | 1 of 1 |
+  | every ring remade together and at once | 3 of 3 |
+  | new texture heaps held out of the array until their frame completed | 9 of 10 |
+  | `NEBULA_METAL_AS_INTEL=amd` (texture array on; tile memory, MetalFX, Apple family off) | 3 of 6 |
+  | `NEBULA_METAL_AS_INTEL=1` (bound texture tables; the same off) | **0 of 6** |
+  | **this commit: bound texture tables, everything else on** | **0 of 10** |
+
+  No binding ever resolved to a missing buffer (a temporary log in the encoder: 0 in every run). Under
+  `MTL_SHADER_VALIDATION=1` there was no fault and no report: the slower frames hide it.
+- **So:** the ring growth and the 710 KB frame are not the cause (they happen at the same moment, the first full scene),
+  and nor are buffer addresses. The fault follows the one array of every texture's resource id (argument buffers tier 2).
+- **The change (mtl_context.mm):** Metal's caps report no texture arrays, so the textures go through bound tables of
+  sixteen, the path an Intel Mac's GPU takes (already checked by LAB-VERIFY's intel runs). Which read of the array faults
+  is not found; until it is, the array stays off.
+- **Not measured before the push:** the frame rate of the tables against the array, and a normal start (title, menus,
+  play with VSync on). Both were running when this was written (`~/nebula-lab/final`).
+- **Also open:** after any device reset the texture array is restored to the wrong slots (seen in the bad starts above);
+  with the fault gone it is not reached, but it is a separate defect in the reset path.
 
 ## Bugs found and fixed in this visit (the lab kit)
 
@@ -125,6 +125,17 @@ eye (A1 below). The "bluest" field is empty because no picture is bluer than it 
   proven.
 - **A diagnostic build of the game module** (a log in `MaterialDraw::pipelineOf`) showed the same wrong textures; the six
   starts above show that was the P1, not the change.
+
+## Left to do
+
+1. **Beach Bowl's shallows (P-391).** The game picks the sea's opacity by mip level: the mask is magnified over the
+   shallows (a low level, clear) and minified over deep water (a high level, opaque), plus its bias of +3.2. A sampler can
+   only clamp the level, not add to it, so the clamp makes all of the sea opaque. The exact fix adds a texture's own bias
+   in the programs: a bias per sampler slot read in `BIAS(n)` (`runtime/src/render/materials/program.hlsli`), for Metal,
+   filled where `sampler_for` makes the sampler, and the shader libraries rebuilt.
+2. **The texture array's fault (P-390):** find the read that faults with the array, then turn the array back on and run
+   the 10-start test again.
+3. Measure the tables' frame rate against the array, and a normal start, on this Mac.
 
 ## Left for a person at a Mac
 
