@@ -437,6 +437,35 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
     expect(core::select_compose(now, s.models) == list.block_count, "every block of the scene is the pass's");
     core::pack_compose(now, &s.before, packed_moving, s.models, rows, world, light_rows);
     result.jobs = now.compose_jobs;
+    {
+        // The bound the frame's estimate counts before the walk packs (compose_inputs_bound): never under the packing.
+        std::vector<const core::ModelTables*> distinct(s.models.begin(), s.models.end());
+        std::sort(distinct.begin(), distinct.end());
+        distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+        distinct.erase(std::remove(distinct.begin(), distinct.end(), nullptr), distinct.end());
+        std::vector<core::GpuModel> held(distinct.size());
+        for (std::size_t i = 0; i < distinct.size(); ++i) {
+            const core::ModelTables& tables = *distinct[i];
+            core::GpuModel& g = held[i];
+            g.draw_matrices.assign(tables.draw_matrices, tables.draw_matrices + tables.draw_matrix_count);
+            std::uint32_t envelopes = 0u;
+            for (const NebulaModelDrawMatrix& m : g.draw_matrices) {
+                if (m.weighted != 0u) envelopes = std::max(envelopes, m.index + 1u);
+            }
+            if (envelopes != 0u) g.envelopes.assign(tables.envelopes, tables.envelopes + envelopes);
+            if (tables.inverse_bind_count != 0u) {
+                g.inverse_binds.assign(&tables.inverse_binds[0][0], &tables.inverse_binds[0][0] + std::size_t{tables.inverse_bind_count} * 12u);
+            }
+            g.tables = tables;
+        }
+        std::vector<const core::GpuModel*> gpu(list.block_count, nullptr);
+        for (std::uint32_t b = 0; b < list.block_count; ++b) {
+            const auto at = std::lower_bound(distinct.begin(), distinct.end(), s.models[b]);
+            if (s.models[b] != nullptr && at != distinct.end() && *at == s.models[b]) gpu[b] = &held[static_cast<std::size_t>(at - distinct.begin())];
+        }
+        expect(core::compose_inputs_bound(list, gpu) >= now.compose_inputs.size() * sizeof(float),
+               "the inputs' bound holds the packing (the frame's estimate counts it where the kept region has no room)");
+    }
     result.light_jobs = core::world_lights(list);
 
     std::vector<Affine34> cameras(list.camera_count);

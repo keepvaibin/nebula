@@ -190,6 +190,8 @@ public:
         std::uint64_t end = 0;  // the position release_kept takes
     };
     [[nodiscard]] Kept keep(std::size_t size, std::size_t alignment) noexcept;
+    // keep(size, alignment) would place the block now (it takes nothing).
+    [[nodiscard]] bool kept_fits(std::size_t size, std::size_t alignment) const noexcept;
     void release_kept(std::uint64_t end);
     [[nodiscard]] std::uint64_t kept_identity() const noexcept { return kept_identity_; }
     [[nodiscard]] bool kept_short() const noexcept { return kept_bytes_ > kept_size_; }

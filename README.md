@@ -75,7 +75,7 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 
 - Super Mario Galaxy (revision 0) as a disc image (ISO, RVZ, WIA, WBFS, CISO, GCZ) or extracted folder:
   North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01)
-- Windows 7 SP1 or later, 64-bit (Direct3D 12 needs Windows 10); a CPU with SSE4.2; 8 GB of RAM; a GPU with Direct3D 12 or
+- Windows 7 SP1 or later, 64-bit (Direct3D 12 needs Windows 10); a CPU with SSE4.2; 4 GB of RAM; a GPU with Direct3D 12 or
   Direct3D 11
 - Linux (x86-64 or ARM64) with Vulkan
 - macOS 12 or later

@@ -89,7 +89,7 @@
       "heading_1": "Getting started",
       "label_1": "01",
       "subheading_1": "Check your specs",
-      "paragraph_1": "Windows 10 (1803 or newer) or 11 (64-bit), an x86-64 CPU with SSE4.2, a Direct3D 12 or 11 GPU, 8 GB RAM and 8 GB of free space for setup.",
+      "paragraph_1": "Windows 7 SP1 or later (64-bit; Direct3D 12 needs Windows 10), an x86-64 CPU with SSE4.2, a Direct3D 12 or 11 GPU, 4 GB RAM and 8 GB of free space for setup.",
       "label_2": "02",
       "subheading_2": "Get your game",
       "paragraph_2": "You need Super Mario Galaxy for Wii (North America RMGE01, Europe RMGP01 or Japan RMGJ01). Import your ISO, RVZ or extracted game folder.",

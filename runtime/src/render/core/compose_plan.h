@@ -33,6 +33,12 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
 // The world lights of the list's sets under a camera: the light jobs pack_compose makes.
 [[nodiscard]] std::uint32_t world_lights(const NebulaFrameList& list) noexcept;
 
+// The most bytes pack_compose can make of `list`'s inputs, known before the walk packs them: every block of joints the
+// pass's, a world job and a shared normal job for each draw matrix, a motion for every joint and a base pair for every
+// block. `models`: each block's model, or null. begin_walk_frame counts it where the matrix ring's kept region has no room
+// for it, since the walk then copies the inputs into its frame (keep_compose_inputs).
+[[nodiscard]] std::size_t compose_inputs_bound(const NebulaFrameList& list, const std::vector<const GpuModel*>& models) noexcept;
+
 // R5.7's cull bound (FRAME-MODEL 2.13): a world sphere (x, y, z, radius) that holds the box (lo, hi) under a joint at
 // every t from 0 to 1 of its motion (affine_motion_at: the translation on a line, the turn on the sphere, the stretch on
 // a line, or every value on a line), or under the joint alone when it has none. Through a view V it holds the sphere the

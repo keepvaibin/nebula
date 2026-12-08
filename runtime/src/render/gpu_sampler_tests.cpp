@@ -513,6 +513,7 @@ int main() {
             bool failed = false;
             constexpr std::size_t block = 256u << 10u;
             const std::uint64_t first_identity = kept.kept_identity();
+            passed &= expect(!kept.kept_fits(block / 8u, 16u), "kept_fits: no region holds no block");
             passed &= expect(kept.keep(block / 8u, 16u).at.cpu == nullptr && kept.kept_short() && kept.wants_new_size(),
                              "a ring with no kept region refuses a block and asks for one");
             bool taken = false;
@@ -548,6 +549,7 @@ int main() {
             next_frame();
             next_frame();
             next_frame();
+            passed &= expect(!kept.kept_fits(block, 16u), "kept_fits says what keep does: no room behind the oldest held");
             passed &= expect(kept.keep(block, 16u).at.cpu == nullptr,
                              "a block released before an older one still held is not placed over (first in, first out)");
             kept.release_kept(kept_a.end);
@@ -555,6 +557,8 @@ int main() {
             passed &= expect(kept.keep(block, 16u).at.cpu == nullptr,
                              "a released block stays until the frames in flight that read it are done");
             next_frame();
+            passed &= expect(kept.kept_fits(block, 16u) && kept.kept_fits(block, 16u),
+                             "kept_fits says what keep does, and takes nothing: room once the oldest is done");
             const UploadRing::Kept kept_e = kept.keep(block, 16u);
             passed &= expect(kept_e.at.cpu != nullptr && kept_a.at.cpu != nullptr && kept_e.at.offset == kept_a.at.offset,
                              "once they are done, the next block takes the oldest's place");
