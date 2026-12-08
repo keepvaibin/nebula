@@ -246,11 +246,13 @@ bool own_face(uint self, float3 from, float3 dir, float least, float reach, out 
 // `behind`, the farthest first, each at the alpha its program gives (as its draw blends it), lit as its draw lights it
 // (by the sun and the sky where its program sums the lights, whole where it takes none). The kSheetsUnder nearest past
 // `from_t` and short of `reach`, the sheet shown (`self`) and any but water passed. By the shown sheet's paint alone
-// Beach Bowl's sea read a pale mint over the sand, where the game's sheets together paint a deep turquoise.
+// Beach Bowl's sea read a pale mint over the sand, where the game's sheets together paint a deep turquoise. `passed`
+// takes the share of `behind` they let through (the product of their 1 - a).
 static const uint kSheetsUnder = 3u;
 static const float kSheetsReach = 2000.0f;  // how far past its surface they are looked for where nothing solid is drawn behind
 static const float kSheetsFront = 200.0f;   // how far in front of the shown sheet's surface they are looked for
-float3 sheets_under(uint self, float3 look, float from_t, float reach, float cone, float3 sun_v, float3 behind, uint klass, float share) {
+float3 sheets_under(uint self, float3 look, float from_t, float reach, float cone, float3 sun_v, float3 behind, uint klass, float share,
+                    inout float passed) {
     RayDesc ray;
     ray.Origin = float3(0.0f, 0.0f, 0.0f);
     ray.Direction = look;
@@ -302,6 +304,7 @@ float3 sheets_under(uint self, float3 look, float from_t, float reach, float con
         const float3 lit = (h.item_flags & kItemLit) != 0u ? rt_sun_facing(saturate(dot(h.ns, g_sun.xyz))) * sun_v + max(g_sky_light.rgb, 0.0f)
                                                           : float3(1.0f, 1.0f, 1.0f);
         behind = rt_blend_shown(behind, (1.0f - a).xxx, rt_lin(saturate(h.base)) * lit, a);
+        passed *= 1.0f - a;
     }
     return behind;
 }
@@ -424,6 +427,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool why = water && (g_more.z & 65536u) != 0u;
     float3 why_colour = float3(1.0f, 0.0f, 1.0f);
     bool traced = true;
+    float foam_passed = 1.0f;  // a fall: what of the frame behind it its sheets let through (rt_clear.hlsl)
     const uint self = item - 1u;
     // Water: under the surface (the eye's ray refracted, at cosine cos_t to the normal), from `above` (a ray
     // from under the surface starts inside shallow ground) and `below` (the skin under it, for the body's own faces,
@@ -503,7 +507,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         float shore_way = 0.0f;
         TransmitLook last;
         uint phase = kStepFirst;
-        [loop] for (uint step = 0u; step < kWalkSteps; ++step) {
+        // A fall's sheet walks nothing: what lies behind it is the opaque layer's picture, under it (below).
+        const uint walk_steps = foam ? 0u : kWalkSteps;
+        [loop] for (uint step = 0u; step < walk_steps; ++step) {
             // The step's own face: the first step's along the walk's ray (water's from under the surface), the
             // sheet's along the eye's ray through the surface; the last step has none.
             const bool sheet = phase == kStepSheet;
@@ -698,10 +704,29 @@ void main(uint3 id : SV_DispatchThreadID) {
                 uint solid_met;
                 const float solid_way = occluder_at(s.at, look, kSheetsReach, kMaskSolid | kMaskCutout, false, solid_met);
                 const float solid_far = surface_far + (solid_way >= 0.0f ? solid_way : kSheetsReach);
+                float sheets_passed = 1.0f;
                 const float3 behind = sheets_under(self, look, surface_far - kSheetsFront, solid_far, cone, sun_v,
-                                                   lerp(seen, t, sphere_deep ? 1.0f : kPaintedWay), kClassWater, paint_share);
+                                                   lerp(seen, t, sphere_deep ? 1.0f : kPaintedWay), kClassWater, paint_share,
+                                                   sheets_passed);
                 t = rt_blend_shown(behind, rt_paint_keeps(at, a), rt_lin(layer.rgb) * lit, a);
             }
+        } else if (foam) {
+            // A fall's sheet as the game draws it: over the frame behind it (the opaque layer's own picture, lit as
+            // the scene beside it is), by its alpha. T is its veil's own light and its other sheets behind it, to
+            // the nearest solid or cut-out thing, in their art as the game lays them (a blended sheet over the one
+            // drawn opaque: Beach Bowl's ExFallMatSplash_v_x over its _v), over none; `foam_passed` what of the frame
+            // they and the veil's water (kFoamVeil units of it) let through, which rt_clear.hlsl lays its picture
+            // over. By the walk's own look the cliffs behind Honeyhive's and ReverseKingdomGalaxy's falls,
+            // lit by the radiance cache alone, showed slate grey through the clear stretches where the game shows
+            // their brown rock; passed by, the opaque sheet's cyan was lost behind the blended one.
+            const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
+            const float surface_far = length(s.at);
+            uint solid_met;
+            const float solid_way = occluder_at(s.at, look, kSheetsReach, kMaskSolid | kMaskCutout, false, solid_met);
+            const float solid_far = surface_far + (solid_way >= 0.0f ? solid_way : kSheetsReach);
+            foam_passed = dot(rt_water_absorb(sheet), float3(0.2126f, 0.7152f, 0.0722f));
+            t = sheets_under(self, look, surface_far + 2.0f * s.skin, solid_far, cone, sun_v, rt_water_scattered(sheet, sun_v),
+                             kClassWaterFoam, 1.0f, foam_passed);
         } else if (way_kind == kWayWalls) {
             t = factor * seen;
             if (fall) {
@@ -709,16 +734,6 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // medium with the sea, kFoamVeil units of it: the wet cliff behind shows through the clear gaps.
                 const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
                 t = t * rt_water_absorb(sheet) + rt_water_scattered(sheet, sun_v);
-            }
-            if (foam) {
-                // The fall's other sheets behind this one, to the nearest solid or cut-out thing, in their art as the game
-                // lays them (a blended sheet over the one drawn opaque: Beach Bowl's ExFallMatSplash_v_x over its _v).
-                // Passed by, the opaque sheet's cyan was lost behind the blended one and the rock showed through its gaps.
-                const float surface_far = length(s.at);
-                uint solid_met;
-                const float solid_way = occluder_at(s.at, look, kSheetsReach, kMaskSolid | kMaskCutout, false, solid_met);
-                const float solid_far = surface_far + (solid_way >= 0.0f ? solid_way : kSheetsReach);
-                t = sheets_under(self, look, surface_far + 2.0f * s.skin, solid_far, cone, sun_v, t, kClassWaterFoam, 1.0f);
             }
         } else {
             const float3 sigma = -log(colour) / max(thickness, 1e-4f) * kGlassTint;
@@ -769,5 +784,6 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
 #endif
-    g_out[id.xy] = float4(rt_radiance(t, 64.0f), rt_finite(share));
+    // A fall: a its frame's share, 1 - foam_passed / 2 (from a half, all of the frame passed, to 1, none).
+    g_out[id.xy] = float4(rt_radiance(t, 64.0f), foam ? 1.0f - 0.5f * saturate(foam_passed) : rt_finite(share));
 }
