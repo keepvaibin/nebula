@@ -2183,14 +2183,13 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     // them (the walk copies them into its frame, keep_compose_inputs). The ring has no chunks (the pass writes into it): a
     // frame these do not fit makes it again before the frame, not on a worker (UploadRing::must_grow_now).
     matrix_bytes += 256u + std::size_t{list.camera_count} * 6u * 16u + compose::kPageBytes + 16u;
+    // Inputs kept already count too: the walk packs them again when their motions are first ready or the placed views change
+    // (plan_compose), and keeps that packing anew.
     {
         const UploadRing& rows_ring = renderer_.matrix_ring();
-        const core::ListData& listed = entry.data;
-        if (!(listed.compose_kept && listed.compose_kept_identity == rows_ring.kept_identity())) {
-            const std::size_t inputs = core::compose_inputs_bound(list, block_models);
-            if (inputs != 0u && !rows_ring.kept_fits(inputs, 16u)) {
-                matrix_bytes += inputs;
-            }
+        const std::size_t inputs = core::compose_inputs_bound(list, block_models);
+        if (inputs != 0u && !rows_ring.kept_fits(inputs, 16u)) {
+            matrix_bytes += inputs;
         }
     }
     std::size_t constant_bytes = std::size_t{list.view_count} * (sizeof(core::ViewRows) + 255u);
