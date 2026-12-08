@@ -696,6 +696,23 @@ def carry_device_data(lt, previous, run_folder):
             shutil.copytree(source, run_folder / "appdata" / sub, symlinks=True)
 
 
+# The device folder a run played in (harness/<name>), kept in its run folder: a test continued from it plays in the same
+# folder. The game's cook of the mods (host_main.cpp, mods.signature) names each source file by its path and time, so a
+# continued test in a folder of another name found every mod changed and prepared their files again, then started again
+# (12-07: 1171-choose-again started twice and 1173-option-changed restarted for the cook, not for the layers, on the tablet).
+DEVICE_FOLDER = "device-folder.txt"
+
+
+def device_folder_name(test, previous, now=None):
+    """The run's folder name on the device: the continued test's own (previous's DEVICE_FOLDER), else <test>-<HHMMSS>."""
+    if previous is not None and (previous / DEVICE_FOLDER).is_file():
+        kept = (previous / DEVICE_FOLDER).read_text(encoding="utf-8").strip()
+        if kept and kept[0].isalnum() and all(c.isalnum() or c in "._-" for c in kept):
+            return kept
+    now = now or datetime.datetime.now()
+    return "".join(c if c.isalnum() or c in "._-" else "_" for c in ("%s-%s" % (test["name"], now.strftime("%H%M%S")))[:64])
+
+
 def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time, sleep=time.sleep):
     for m in test["mods"]:
         if m["install"] == "import":
@@ -741,8 +758,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     if diagnostics:
         (run_folder / "diagnostics.txt").write_text(",".join(diagnostics) + "\n", encoding="utf-8", newline="\n")
     write_window(test, run_folder)
-    name = "".join(c if c.isalnum() or c in "._-" else "_" for c in
-                   ("%s-%s" % (test["name"], datetime.datetime.now().strftime("%H%M%S")))[:64])
+    name = device_folder_name(test, previous)
     app_files = device.files()
     remote = "%s/harness/%s" % (app_files, name)
     (run_folder / "plan.txt").write_text(lt.plan_text(test, remote), encoding="utf-8", newline="\n")
@@ -855,6 +871,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     back.write_bytes(r.stdout)
     take_back(back, run_folder, name)
     back.unlink()
+    (run_folder / DEVICE_FOLDER).write_text(name + "\n", encoding="utf-8", newline="\n")
     device.run_as("rm -rf %s/harness/%s" % (app_files, name))
     log = device.adb("logcat", "-d", "-v", "raw", "-s", *LOG_TAGS).stdout
     (run_folder / "run.log").write_bytes(log.replace(b"\r\n", b"\n"))
@@ -865,7 +882,8 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
 def take_back(back, run_folder, name):
     """The run's folder as the device left it, from the tar `back` (its files under `name`): the saves and settings the
     tar holds replace the run folder's whole, so a file the game removed stays removed (a crash record it took, M-031:
-    kept, a test continued from this one started with it again). Only the run's own files (no absolute path, no "..")."""
+    kept, a test continued from this one started with it again). Only the run's own files (no absolute path, no ".."). Each
+    file keeps the time the device gave it, so a continued test's mods are the files the game cooked (DEVICE_FOLDER)."""
     with tarfile.open(back) as tar:
         members = []
         for member in tar.getmembers():
@@ -884,6 +902,7 @@ def take_back(back, run_folder, name):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with tar.extractfile(member) as source, open(target, "wb") as out_file:
                     shutil.copyfileobj(source, out_file)
+                os.utime(target, (member.mtime, member.mtime))
 
 
 def prepare(args):

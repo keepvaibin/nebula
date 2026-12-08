@@ -66,8 +66,11 @@ def main():
               "a test whose systems leave Android out is left out on a device; one that names Android runs")
         listed = sorted("%s/%s" % (p.parent.parent.name, p.parent.name) for p in mod_tests.TESTS.glob("*/*/test.json")
                         if mod_tests.pc_start_only(json.loads(p.read_text(encoding="utf-8"))))
-        check("import/6102-import-refused" in listed and "draw/2404-draw-text" not in listed and len(listed) < 20,
-              "tests/mods: the import tests are left out on a device, the drawing ones are not: %s" % listed)
+        # The eleven divide-fault guard tests name windows and linux (12-07): an integer divide by zero does not trap on arm64.
+        divide = [n for n in listed if n.startswith("guard/") and n.endswith("divide") or n.endswith("divide-bare")]
+        check("import/6102-import-refused" in listed and "draw/2404-draw-text" not in listed and "guard/1642-walk-leaf" not in listed
+              and len(divide) == 11 and len(listed) - len(divide) < 20,
+              "tests/mods: the import tests and the divide faults are left out on a device, the drawing ones are not: %s" % listed)
 
         seen = []
         real = subprocess.run

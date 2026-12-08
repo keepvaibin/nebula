@@ -457,6 +457,7 @@ def main():
                            ("run-1/run.log", b"log"), ("../escape.txt", b"no")):
             info = tarfile.TarInfo(path)
             info.size = len(data)
+            info.mtime = 1796552017
             tar.addfile(info, io.BytesIO(data))
         info = tarfile.TarInfo("run-1/settings/mods")
         info.type = tarfile.DIRTYPE
@@ -468,6 +469,22 @@ def main():
           and not (run / "saves" / "old.bin").exists() and (run / "run.log").is_file(),
           "the device's saves and settings replace the run folder's")
     check(not (work / "escape.txt").exists(), "a member outside the run's name is not taken")
+    check(int((run / "settings" / "config.ini").stat().st_mtime) == 1796552017,
+          "a file read back keeps the device's time (the game's mod cook names each file by its time)")
+    first = work / "folder-first"
+    first.mkdir(exist_ok=True)
+    (first / android.DEVICE_FOLDER).write_text("1170-choose-first-114116\n", encoding="utf-8")
+    import datetime as _dt
+    at = _dt.datetime(2026, 12, 7, 11, 41, 43)
+    check(android.device_folder_name({"name": "1171-choose-again"}, first, at) == "1170-choose-first-114116",
+          "a continued test plays in the device folder of the test it continues from")
+    check(android.device_folder_name({"name": "1171-choose-again"}, None, at) == "1171-choose-again-114143",
+          "a first test plays in a folder of its own name and time")
+    (first / android.DEVICE_FOLDER).write_text("../x\n", encoding="utf-8")
+    check(android.device_folder_name({"name": "1171 b"}, first, at) == "1171_b-114143", "a kept name with a path in it is not used")
+    body = inspect.getsource(android.run_on_device)
+    check("device_folder_name(test, previous)" in body and body.find("take_back(") < body.find("DEVICE_FOLDER"),
+          "a device run names its folder from the test it continues and keeps that name after its read-back")
 
     check(android.host_for("arm64-v8a")["code"] == "code/android-arm64/mod.so", "arm64 code path")
     check(android.host_for("x86_64")["platform"] == "android-x64", "x86_64 platform")
