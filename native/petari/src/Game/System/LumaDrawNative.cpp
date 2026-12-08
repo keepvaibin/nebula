@@ -1,4 +1,5 @@
 #include "Game/System/LumaDrawNative.hpp"
+#include "Game/System/LumaModEnum.hpp"
 
 #include "Game/Render/FrameList.hpp"
 #include "Game/System/LumaHook.hpp"
@@ -133,7 +134,7 @@ namespace luma {
                     if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                         return status;
                     }
-                    const u32 p = static_cast< u32 >(point);
+                    const u32 p = modEnum(point);
                     if (!nativePoint(p)) {
                         return badArgument(pMod, pWhere, "point");
                     }

@@ -1,4 +1,5 @@
 #include "Game/System/LumaContentModel.hpp"
+#include "Game/System/LumaModEnum.hpp"
 
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/LodCtrl.hpp"
@@ -605,7 +606,7 @@ namespace luma {
                         }
                     }
                     LiveActor* const pHost = lumacore::liveActorOf(actor);
-                    const u32 followed = static_cast< u32 >(follow);
+                    const u32 followed = modEnum(follow);
                     const char* pWrong = pHost == nullptr                                    ? "actor"
                                          : name == nullptr || name[0] == 0                   ? "model"
                                          : followed > LUMA_CONTENT_MODEL_SKELETON            ? "follow"

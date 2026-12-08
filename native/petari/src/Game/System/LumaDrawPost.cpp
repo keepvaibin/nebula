@@ -1,4 +1,5 @@
 #include "Game/System/LumaDrawPost.hpp"
+#include "Game/System/LumaModEnum.hpp"
 #include "Game/System/LumaGrowTable.hpp"
 
 #include "Game/Render/FrameList.hpp"
@@ -312,7 +313,7 @@ namespace luma {
                     if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                         return status;
                     }
-                    if (static_cast< u32 >(stage) >= LUMA_DRAW_POST_STAGES) {
+                    if (modEnum(stage) >= LUMA_DRAW_POST_STAGES) {
                         return badArgument(pMod, pWhere, "stage");
                     }
                     const u32 s = static_cast< u32 >(stage);
@@ -353,7 +354,7 @@ namespace luma {
                     if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                         return status;
                     }
-                    if (static_cast< u32 >(stage) >= LUMA_DRAW_POST_STAGES) {
+                    if (modEnum(stage) >= LUMA_DRAW_POST_STAGES) {
                         return badArgument(pMod, pWhere, "stage");
                     }
                     if (count > kParams) {
