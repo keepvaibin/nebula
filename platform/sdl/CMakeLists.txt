@@ -316,6 +316,15 @@ set(host_sources
     "${CMAKE_CURRENT_SOURCE_DIR}/thread_sampler.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/crash_log.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/native_game_host_sdl.cpp")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    # A real Wii Remote over hidraw (wiimote_hid.h over wiimote_link_linux.cpp): paired with BlueZ, or on a DolphinBar.
+    list(APPEND host_sources
+        "${CMAKE_CURRENT_SOURCE_DIR}/wiimote_link_linux.cpp"
+        ${rt}/wiimote_hid.cpp
+        ${rt}/wiimote_protocol.cpp
+        ${rt}/input/wiimote_input.cpp
+        ${rt}/input/wiimote_motion_pointer.cpp)
+endif()
 if(ANDROID)
     # A real Wii Remote on a DolphinBar (wiimote_hid.h over wiimote_link_android.cpp).
     list(APPEND host_sources

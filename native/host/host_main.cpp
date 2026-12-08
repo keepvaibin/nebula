@@ -106,8 +106,10 @@
 #include "galaxy/achievements.h"
 #include "galaxy/achievement_hook.h"
 #include "galaxy/stats.h"
-#if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__)
-// A real Wii Remote (wiimote_hid.h): over Windows HID, or on a DolphinBar through Android's USB host.
+#if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__) || \
+    (defined(__linux__) && defined(NEBULA_HOST_SDL) && defined(NEBULA_HOST_RENDERER))
+// A real Wii Remote (wiimote_hid.h): over Windows HID, on a DolphinBar through Android's USB host, or over hidraw on
+// Linux (platform/sdl/wiimote_link_linux.cpp).
 #define NEBULA_REAL_WIIMOTE 1
 #include "galaxy/input/wiimote_input.h"
 #include "galaxy/input/wiimote_motion_pointer.h"

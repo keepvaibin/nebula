@@ -1,0 +1,8 @@
+# Nebula: a real Wii Remote over hidraw (platform/sdl/wiimote_link_linux.cpp). Install: README.md in this folder.
+#
+# 1. A Wii Remote on Bluetooth is bound to hid-generic, not to the kernel's hid-wiimote (blacklisted by
+#    nebula-wiimote.conf), so Nebula is the only one talking to it. "unbind" too: when another HID driver module
+#    loads later, the kernel re-probes the remote and leaves it with no driver.
+ACTION=="add|unbind", SUBSYSTEM=="hid", ENV{HID_ID}=="0005:0000057E:00000306|0005:0000057E:00000330", RUN+="/usr/local/libexec/nebula-wiimote-bind %k"
+# 2. The logged-in user may open the remote's hidraw node (a DolphinBar's too, on USB).
+SUBSYSTEM=="hidraw", KERNELS=="0005:057E:0306.*|0005:057E:0330.*|0003:057E:0306.*|0003:057E:0330.*", TAG+="uaccess"
