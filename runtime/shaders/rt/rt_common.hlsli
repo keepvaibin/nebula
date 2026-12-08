@@ -428,8 +428,13 @@ float4 rt_program_raster(uint code, uint channels, uint bits, float4 material[2]
     if ((colour & 5u) == 1u) {
         out_.rgb *= ambient[n].rgb;
     }
+    // The alpha channel by its ambient whether or not it sums lights: the game's lights add to a colour channel, and
+    // to an alpha channel only by their own alpha, which they do not carry; under "full light" a lit alpha channel read
+    // whole (1) and every stage that blends by it took the wrong side. Skull Shark's lip (BigCalamOp: its rim added by
+    // the map's alpha over the channel's, 2 (TEXA (1 - RASA) + RASA / 4 - 0.35), x 2 again) read a tenth of the game's
+    // light, black, where by its ambient alpha (0.5) the rim lifts it as the game draws it.
     out_.a = (alpha & 2u) != 0u ? vertex.a : material[n].a;
-    if ((alpha & 5u) == 1u) {
+    if ((alpha & 1u) != 0u) {
         out_.a *= ambient[n].a;
     }
     return out_;
@@ -1316,8 +1321,12 @@ float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
 // Aerated water: a waterfall's sheet, foam, spray (NEBULA_HIT class 10; and falling water the old cook made clear glass
 // at index 1.33 and roughness 8: rt_clear_fall). Never a metre of sea: a veil kFoamVeil units through, lit as a diffuse
 // surface by the same sun and bounce as the rocks beside it (rt_clear.hlsl); its pixels are reactive for the upscalers.
-// Its class: rt_frame.hlsli kClassWaterFoam. A fall's clear streaks' roughness (its foam's from there to 1, rt_surface.hlsl).
-static const float kFallGloss = 0.22f;
+// Its class: rt_frame.hlsli kClassWaterFoam. A fall is water: its clear sheet glossy (kFallGloss: the Fresnel mirror
+// of the sky, the cliffs and the sun's glint, as the pools above and below it), its thickest aerated foam no rougher
+// than kFoamRough (wet droplets still glint); the foam's density rides on the roughness between the two
+// (rt_surface.hlsl writes lerp(kFallGloss, kFoamRough, foam), rt_clear.hlsl reads it back). At 1 for full foam the
+// sheet's streaks read as flat chalk with no mirror and no glint between two mirroring pools.
+static const float kFallGloss = 0.08f, kFoamRough = 0.45f;
 static const float kFoamVeil = 18.0f;  // units at normal incidence (10 to 25: a fall's clear gaps)
 static const float kFoamReactive = 0.85f;
 

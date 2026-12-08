@@ -177,20 +177,24 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float shell_a = saturate((framed.a - kRtShellLeast) / (kRtShellMost - kRtShellLeast));
         under = rt_blend_shown(t, (1.0f - shell_a).xxx, rt_lin(framed.rgb), shell_a);
     } else if (foam) {
-        const float density = saturate((material_rough - kFallGloss) / (1.0f - kFallGloss));
+        const float density = saturate((material_rough - kFallGloss) / (kFoamRough - kFallGloss));
+        // White water lit as what it is, the same light as the rocks beside it: the sun by its visibility (the cliff's
+        // shadow across the sheet), through the sheet from behind a share (its droplets scatter forward: a backlit
+        // fall glows), and the sky and the bounce about it (the radiance cache at the sheet where it holds the place,
+        // the open sky's mean else). Never whole by no light: unlit, Beach Bowl's fall ignored the cliff's shade and its
+        // splash read a solid white wall. Its colour the art's where its program paints it (white water white, a tint
+        // where the art has one), kFoamAlbedo else; at most kFoamMost of the sheet, its spray a veil over the pool.
         const float facing = dot(n, g_sun.xyz);
-        const float3 lit = (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v +
-                           max(g_sky_light.rgb, 0.0f);
-        // Where the game's program paints the fall (rt_surface.hlsl: its density that program's alpha), in the colour it
-        // paints, lit as it lights it (whole where it takes no light: Honeyhive's fall is its vertex colour, white; lit
-        // by the sun and the sky it read a grey column in the cliff's shade), at that alpha as the game blends it.
-        const float4 layer = g_layer_base.Load(here);
-        if (layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint)) {
-            const bool fall_lit = (g_items.Load(at + 4u) & kItemLit) != 0u;
-            under = rt_blend_shown(t, (1.0f - density).xxx, rt_lin(layer.rgb) * (fall_lit ? lit : float3(1.0f, 1.0f, 1.0f)), density);
-        } else {
-            under = lerp(t, kFoamAlbedo * lit, density * kFoamMost);
+        float3 around = max(g_sky_light.rgb, 0.0f);
+        float3 cached_here;
+        if (rt_sharc_find_smooth(s.at, n, cached_here)) {
+            around = max(around, cached_here);
         }
+        const float3 lit = (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v +
+                           around;
+        const float4 layer = g_layer_base.Load(here);
+        const float3 white_water = layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint) ? rt_lin(layer.rgb) : kFoamAlbedo.xxx;
+        under = rt_blend_shown(t, (1.0f - density * kFoamMost).xxx, white_water * lit, density * kFoamMost);
     } else if (glass) {
         const float clear_ = saturate(optics.clear_ * (1.0f - optics.body));
         if (clear_ < 1.0f) {

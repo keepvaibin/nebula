@@ -681,12 +681,24 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float relief_level = foam_bias <= kRtFirstLevelBias + 0.5f ? max(foot, 0.0f) : level;
         const float2 texel = exp2(relief_level) / float2(max(map_width, 1u), max(map_height, 1u));
         const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
-        const float hu = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(texel.x, 0.0f), relief_level).rgb, luma) -
-                         dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(texel.x, 0.0f), relief_level).rgb, luma);
-        const float hv = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(0.0f, texel.y), relief_level).rgb, luma) -
-                         dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(0.0f, texel.y), relief_level).rgb, luma);
-        const float3 relief = smooth_ - kFoamRelief * 0.5f * exp2(-relief_level) * (hu * along_u + hv * along_v);
-        const float3 bumped = dot(relief, relief) > 1e-12f ? normalize(relief) : smooth_;
+        // The sheet's own surface (rt_waves.hlsli fall_waves_at): its way down (gravity's way on the sheet, the
+        // player's down; where the sheet lies level, the map's v), the field on the sheet's plane in the world, so the
+        // ribbons stand on the fall and run down it. The art's map is the fall's colour and cover, never its relief: its
+        // scrolled, warped streaks as a height tilted the sheet into zig-zag teeth.
+        float3 down = -g_up.xyz - smooth_ * dot(-g_up.xyz, smooth_);
+        if (!(dot(down, down) > 0.04f)) {
+            down = along_v - smooth_ * dot(along_v, smooth_);
+        }
+        down = dot(down, down) > 1e-12f ? normalize(down) : float3(0.0f, -1.0f, 0.0f);
+        const float3 across = cross(smooth_, down);
+        const float3 at_world = rt_wave_world(at);
+        const float2 sheet_at = float2(dot(at_world, rt_world_dir(across)), dot(at_world, rt_world_dir(down)));
+        const float fall_pixel = -at.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(at))), 0.05f);
+        float2 fall_slope;
+        float fall_variance, fall_foam;
+        fall_waves_at(sheet_at, fall_pixel, fall_slope, fall_variance, fall_foam);
+        const float3 tilted = smooth_ - (fall_slope.x * across + fall_slope.y * down);
+        const float3 bumped = dot(tilted, tilted) > 1e-12f ? normalize(tilted) : smooth_;
         g_normals[id.xy] = rt_finite(float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal)));
         // Its foam where the fall shows white: the colour its program gives (the raster's) by its least channel, as
         // white water is white in every channel and the clear streaks' cyan is not; the map's luminance where no
@@ -696,22 +708,20 @@ void main(uint3 id : SV_DispatchThreadID) {
         // sheet read foam, a grey slab; a map without alpha reads 1. Whiteness alone gave nothing down Beach Bowl's cyan
         // middle (its white-water streaks gone) and all of its lip and splash (solid white walls): it gives the stretch's
         // veil (kFoamSolid), the streaks (the map over its neighbourhood) give the rest.
-        const float white = (program & kRtProgramFlag) != 0u && shaded.z < kMeshNone ? min(base.r, min(base.g, base.b))
-                                                                                      : dot(sample_.rgb, luma);
-        const float4 fine_sample = g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate, level);
-        const float fine = dot(fine_sample.rgb, luma);
-        const float near_ = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate, level + kFoamNear).rgb, luma);
-        const float streak = smoothstep(kFoamStreakLow, kFoamStreakHigh, fine - near_);
-        // Its cover: the shown map's alpha by the vertex's where the material takes it (base.a where the shown map is
-        // the first: the same).
-        const float cover = foam_map == third.x ? base.a
-                                                : fine_sample.a * ((hit_flags & 8u) != 0u && (hit_flags & kHitBaseAlone) == 0u ? vertex_colour.a : 1.0f);
-        // Where the game's program paints the fall, its density is the alpha that program blends it by (Honeyhive's: the
-        // streaked map's alpha by the vertex's), as the game shows it: by whiteness and streaks the whole column read
-        // foam, a grey slab (e54).
-        const float foam = paint_alpha >= 0.0f ? saturate(paint_alpha)
-                                               : saturate(kFoamSolid * smoothstep(kFoamClear, kFoamWhite, white) + streak) * saturate(cover);
-        g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
+        // Its foam: the art says where the water churns (the lip, the splash: where the fall shows white over a
+        // stretch), read coarse (kFoamNear levels over the footprint: where, never its drawn streaks' teeth); the
+        // sheet's own streaks (fall_waves_at, by the flow) carry it down the face, more of them where it churns. The
+        // art's alpha and the vertex's (the fall's fading edges) shape the sheet's outline alone, read coarse too.
+        const float coarse_level = level + kFoamNear;
+        const float4 coarse = g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate, coarse_level);
+        const bool programmed = (program & kRtProgramFlag) != 0u && shaded.z < kMeshNone;
+        const float white = programmed ? min(base.r, min(base.g, base.b)) : dot(coarse.rgb, luma);
+        const float churn = smoothstep(kFoamClear, kFoamWhite, lerp(white, dot(coarse.rgb, luma), 0.5f));
+        const float edge = coarse.a * ((hit_flags & 8u) != 0u && (hit_flags & kHitBaseAlone) == 0u ? vertex_colour.a : 1.0f);
+        const float outline = paint_alpha >= 0.0f ? saturate(max(paint_alpha, edge)) : saturate(foam_map == third.x ? max(base.a, edge) : edge);
+        const float foam = saturate(kFoamSolid * churn + fall_foam * (0.35f + 0.65f * churn)) * saturate(outline);
+        // The roughness: the sheet's (kFallGloss to kFoamRough by its foam) over the waves the footprint filtered away.
+        g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, kFoamRough, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                              float(fourth.x >> 24u)) / 255.0f);
     }
     rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked
