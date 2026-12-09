@@ -1412,6 +1412,10 @@ pub fn media_problem(data: &[u8], what: MediaUse, minor: u32) -> Option<&'static
     if kind == "webp" && webp_animated(data) {
         return Some("Media.Animated");
     }
+    // A file cut short, or whose parts run past its end, can't be read by the game (MODQA-011).
+    if !picture_whole(kind, data) {
+        return Some("Media.Unreadable");
+    }
     match what {
         MediaUse::Icon if minor < 1 && kind != "png" => Some("Media.NotPng"),
         MediaUse::Icon if w != h || !(64..=1024).contains(&w) => Some("Media.IconSize"),
@@ -1582,6 +1586,66 @@ pub(crate) fn media(m: &mut M, root: &Value, facts: &Facts) {
 /// Whether a WebP is animated: an extended one (VP8X) with its animation flag.
 fn webp_animated(data: &[u8]) -> bool {
     data.len() >= 21 && &data[12..16] == b"VP8X" && data[20] & 0x02 != 0
+}
+
+/// Whether a picture's parts are all there, walked as the game's decoders read them (not decoded): a PNG's chunks to
+/// IEND, with its pixels (IDAT); a JPEG's segments to its scan (SOS), then the end of the picture (EOI) after it; a
+/// WebP's chunks to the end its RIFF header gives, with its pixels (VP8 or VP8L). A picture cut short fails (MODQA-011:
+/// a WebP cut to a third passed, and the player's ABOUT page could not show it).
+pub fn picture_whole(kind: &str, data: &[u8]) -> bool {
+    let be32 = |at: usize| data.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let le32 = |at: usize| data.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    match kind {
+        "png" => {
+            let (mut at, mut pixels) = (8usize, false);
+            while let Some(length) = be32(at) {
+                let Some(end) = at.checked_add(12).and_then(|e| e.checked_add(length)).filter(|e| *e <= data.len()) else { return false };
+                match &data[at + 4..at + 8] {
+                    b"IDAT" => pixels = true,
+                    b"IEND" => return pixels,
+                    _ => {}
+                }
+                at = end;
+            }
+            false
+        }
+        "jpeg" => {
+            let mut at = 2usize;
+            while at + 4 <= data.len() {
+                if data[at] != 0xff {
+                    return false;
+                }
+                let marker = data[at + 1];
+                if marker == 0xff {
+                    at += 1;
+                    continue;
+                }
+                let length = u16::from_be_bytes([data[at + 2], data[at + 3]]) as usize;
+                if length < 2 || at + 2 + length > data.len() {
+                    return false;
+                }
+                at += 2 + length;
+                if marker == 0xda {
+                    return data[at..].windows(2).any(|w| w == [0xff, 0xd9]);
+                }
+            }
+            false
+        }
+        "webp" => {
+            let Some(end) = le32(4).and_then(|size| size.checked_add(8)).filter(|e| *e <= data.len() && *e >= 12) else { return false };
+            let (mut at, mut pixels) = (12usize, false);
+            while at < end {
+                let Some(length) = le32(at + 4) else { return false };
+                let Some(next) = at.checked_add(8).and_then(|n| n.checked_add(length + (length & 1))).filter(|n| *n <= end) else { return false };
+                if matches!(&data[at..at + 4], b"VP8 " | b"VP8L") && length > 0 {
+                    pixels = true;
+                }
+                at = next;
+            }
+            pixels
+        }
+        _ => false,
+    }
 }
 
 /// The kind and size of a PNG, JPEG or WebP from its header (no decoding).

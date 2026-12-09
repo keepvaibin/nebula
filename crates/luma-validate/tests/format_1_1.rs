@@ -25,39 +25,57 @@ fn says(r: &Report) -> Vec<String> {
 
 const V11: (&str, &str) = ("format", r#""1.1""#);
 
-/// A PNG's first bytes: enough for the validator, which reads sizes from headers only.
+/// A PNG whose chunks are whole (IHDR, an IDAT, IEND; checksums and pixels not checked): enough for the validator,
+/// which reads its size from IHDR and walks its chunks.
 fn png(w: u32, h: u32) -> Vec<u8> {
     let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
     v.extend_from_slice(&w.to_be_bytes());
     v.extend_from_slice(&h.to_be_bytes());
     v.extend_from_slice(&[8, 6, 0, 0, 0]);
+    v.extend_from_slice(&[0; 4]); // IHDR's checksum
+    v.extend_from_slice(b"\0\0\0\x02IDAT\x78\x9c\0\0\0\0");
+    v.extend_from_slice(b"\0\0\0\0IEND\xae\x42\x60\x82");
     v
 }
 
-/// A lossless WebP's header.
+/// `chunks` as a WebP file: RIFF, its size, WEBP, then the chunks.
+fn riff(chunks: &[u8]) -> Vec<u8> {
+    let mut v = b"RIFF".to_vec();
+    v.extend_from_slice(&(4 + chunks.len() as u32).to_le_bytes());
+    v.extend_from_slice(b"WEBP");
+    v.extend_from_slice(chunks);
+    v
+}
+
+/// A lossless picture's chunk (VP8L: the signature, 14 bits each of width - 1 and height - 1; 13 bytes, then a pad).
+fn vp8l(w: u32, h: u32) -> Vec<u8> {
+    let mut v = b"VP8L\x0d\0\0\0\x2f".to_vec();
+    v.extend_from_slice(&((w - 1) | ((h - 1) << 14)).to_le_bytes());
+    v.extend_from_slice(&[0; 9]);
+    v
+}
+
+/// A lossless WebP.
 fn webp(w: u32, h: u32) -> Vec<u8> {
-    let mut v = b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x2f".to_vec();
-    let bits = (w - 1) | ((h - 1) << 14);
-    v.extend_from_slice(&bits.to_le_bytes());
-    v.extend_from_slice(&[0; 8]);
-    v
+    riff(&vp8l(w, h))
 }
 
-/// An extended WebP's header (VP8X: 24-bit canvas sizes).
+/// An extended WebP (VP8X: 24-bit canvas sizes; its flags at byte 20), then its picture.
 fn webp_x(w: u32, h: u32) -> Vec<u8> {
-    let mut v = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0".to_vec();
+    let mut v = b"VP8X\x0a\0\0\0\0\0\0\0".to_vec();
     v.extend_from_slice(&(w - 1).to_le_bytes()[..3]);
     v.extend_from_slice(&(h - 1).to_le_bytes()[..3]);
-    v.extend_from_slice(&[0; 4]);
-    v
+    v.extend_from_slice(&vp8l(w, h));
+    riff(&v)
 }
 
-/// A baseline JPEG's first segments.
+/// A baseline JPEG's segments (one component), its scan and its end.
 fn jpeg(w: u16, h: u16) -> Vec<u8> {
     let mut v = vec![0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8];
     v.extend_from_slice(&h.to_be_bytes());
     v.extend_from_slice(&w.to_be_bytes());
-    v.extend_from_slice(&[3, 0, 0]);
+    v.extend_from_slice(&[1, 1, 0x11, 0]);
+    v.extend_from_slice(&[0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0x00, 0xff, 0xd9]);
     v
 }
 
@@ -211,6 +229,34 @@ fn media_kinds_and_sizes() {
     moving[20] |= 0x02;
     assert_eq!(codes(&one("pictures", r#"["media/m.webp"]"#, moving, "media/m.webp")), vec![209]);
     assert!(one("pictures", r#"["media/m.webp"]"#, webp_x(640, 480), "media/m.webp").passed());
+    // A picture cut short (MODQA-011: a WebP cut to a third passed) or whose parts run past its end can't be read.
+    let unreadable = |name: &str, data: Vec<u8>| {
+        let r = one("pictures", &format!(r#"["media/{name}"]"#), data, &format!("media/{name}"));
+        codes(&r) == vec![209] && r.findings.iter().any(|f| f.args.iter().any(|(_, a)| format!("{a:?}").contains("Media.Unreadable")))
+    };
+    for (name, whole) in [("c.webp", webp(640, 480)), ("x.webp", webp_x(640, 480)), ("c.png", png(640, 480)), ("c.jpg", jpeg(640, 480))] {
+        assert!(one("pictures", &format!(r#"["media/{name}"]"#), whole.clone(), &format!("media/{name}")).passed(), "{name} whole");
+        for cut in [whole.len() - 1, (whole.len() * 2 / 3).max(30), 32] {
+            assert!(unreadable(name, whole[..cut].to_vec()), "{name} cut to {cut}");
+        }
+    }
+    // A WebP whose chunk says more than its RIFF holds; one with no picture chunk; a PNG with no IDAT.
+    let mut long = webp(640, 480);
+    long[16] = 0x40;
+    assert!(unreadable("l.webp", long));
+    assert!(unreadable("n.webp", riff(&webp_x(640, 480)[12..30])));
+    let p = png(640, 480);
+    let mut no_pixels = p[..33].to_vec();
+    no_pixels.extend_from_slice(&p[p.len() - 12..]);
+    assert!(unreadable("n.png", no_pixels));
+    // Cut where a part ends: a PNG without its IEND (the game's PNG reader refuses it), a WebP without its last chunk
+    // (its RIFF header says more; libwebp refuses it).
+    assert!(unreadable("e.png", p[..p.len() - 12].to_vec()));
+    let mut chunks = webp_x(640, 480)[12..].to_vec();
+    chunks.extend_from_slice(b"EXIF\x02\0\0\0ab");
+    let with_exif = riff(&chunks);
+    assert!(one("pictures", r#"["media/e.webp"]"#, with_exif.clone(), "media/e.webp").passed());
+    assert!(unreadable("e.webp", with_exif[..with_exif.len() - 10].to_vec()));
     assert_eq!(codes(&one("pictures", r#"["media/x.gif"]"#, b"GIF89a".to_vec(), "media/x.gif")), vec![209]);
     // 1.0's icon is a PNG only.
     let r = check(&luma(&[("icon", r#""media/i.webp""#)], &[file("media/i.webp", &webp(64, 64))]));
