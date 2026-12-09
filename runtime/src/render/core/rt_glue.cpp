@@ -2784,7 +2784,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
         }
     }
-    // The opaque scene draws after the tracer's point: in the picture, never in its scene (counted for the audit).
+    // The opaque scene draws after the tracer's point: in the picture, never in its scene (counted for the audit; under
+    // rt-items named, their material and category, when the list changes).
+    std::string later_names;
     for (std::uint32_t p = static_cast<std::uint32_t>(&pass - list.passes) + 1u; p < list.pass_count; ++p) {
         const NebulaFramePass& later = list.passes[p];
         if (later.kind == NEBULA_PASS_SCENE_BEGIN) {
@@ -2793,8 +2795,30 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
         if (later.kind == NEBULA_PASS_DRAW && later.layer == NEBULA_LAYER_SCENE && later.target == 0u) {
             for (std::uint32_t i = later.first_item; i < later.first_item + later.item_count; ++i) {
                 const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
-                rt_->frame_left[4] += (state & kRtBlendBits) == 0u && (state & kRtDepthWrite) != 0u ? 1u : 0u;
+                const bool opaque = (state & kRtBlendBits) == 0u && (state & kRtDepthWrite) != 0u;
+                rt_->frame_left[4] += opaque ? 1u : 0u;
+                if (opaque && rt_count_items()) {
+                    const NebulaFrameItem& item = list.items[i];
+                    std::string name = "(the frame's own vertices)";
+                    if ((item.flags & kRtItemNotPlaced) == 0u) {
+                        const core::GpuMesh& mesh = registries_.mesh(item.mesh);
+                        const core::GpuModel* const model = mesh.material != NEBULA_MODEL_NONE ? &registries_.model(mesh.model) : nullptr;
+                        name = model != nullptr && mesh.material < model->material_names.size() && !model->material_names[mesh.material].empty()
+                                   ? model->material_names[mesh.material]
+                                   : std::string("(no name)");
+                        name += " (model " + std::to_string(mesh.model) + ")";
+                    }
+                    name += " category " + std::to_string((item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT);
+                    later_names += later_names.empty() ? name : "; " + name;
+                }
             }
+        }
+    }
+    if (later_names != rt_->later_told) {
+        rt_->later_told = later_names;
+        if (!later_names.empty()) {
+            std::fprintf(stderr, "[rt] frame %llu: opaque draws after the tracer's point: %s\n",
+                         static_cast<unsigned long long>(frame_index_), later_names.c_str());
         }
     }
     rt_effect_lamps(list, pass, begin);
