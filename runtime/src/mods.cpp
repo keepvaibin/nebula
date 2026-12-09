@@ -1033,6 +1033,36 @@ std::vector<RiivDisc> mod_discs(const ModLayout& layout, const SavedMod* saved, 
 
 }  // namespace
 
+std::vector<ModInfo> merge_rescan(const std::vector<ModInfo>& drafted, const std::vector<ModInfo>& fresh) {
+    std::vector<ModInfo> merged;
+    merged.reserve(fresh.size());
+    for (const ModInfo& draft : drafted) {
+        const auto it = std::find_if(fresh.begin(), fresh.end(), [&](const ModInfo& m) { return m.id == draft.id; });
+        if (it == fresh.end()) continue;
+        ModInfo mod = *it;
+        mod.enabled = draft.enabled;
+        mod.own_text = draft.own_text;
+        for (std::size_t o = 0; o < mod.options.size() && mod.options.size() == draft.options.size(); ++o) {
+            mod.options[o].selected = draft.options[o].selected;
+            if (mod.options[o].key == draft.options[o].key) mod.options[o].text = draft.options[o].text;
+        }
+        merged.push_back(std::move(mod));
+    }
+    // The new ones on go on top, one after another in the scan's order (each at the very top would turn them round).
+    std::size_t top = 0;
+    for (const ModInfo& mod : fresh) {
+        if (std::any_of(merged.begin(), merged.end(), [&](const ModInfo& m) { return m.id == mod.id; })) continue;
+        if (mod.enabled) {
+            merged.insert(merged.begin() + static_cast<std::ptrdiff_t>(top++), mod);
+        } else {
+            merged.push_back(mod);
+        }
+    }
+    std::stable_partition(merged.begin(), merged.end(), [](const ModInfo& m) { return m.enabled; });
+    for (std::size_t i = 0; i < merged.size(); ++i) merged[i].order = static_cast<unsigned>(i + 1u);
+    return merged;
+}
+
 std::string change_kinds(const ModInfo& mod) {
     const bool files = mod.files || mod.loose || (mod.changes != nullptr && !mod.changes->paths.empty());
     // What it sets, by its keys (luma::setting_keys, merge_keys): a message's lines and flows are its text, a table's

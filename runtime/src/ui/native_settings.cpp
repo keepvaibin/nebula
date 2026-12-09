@@ -2881,29 +2881,7 @@ void refresh_overlaps_locked();
 void reread_mods_locked() {
     std::vector<galaxy::mods::ModInfo> fresh = galaxy::mods::scan_mods();
     mark_refused(fresh);
-    std::vector<galaxy::mods::ModInfo> merged;
-    for (const galaxy::mods::ModInfo& drafted : s_mods) {
-        const auto it = std::find_if(fresh.begin(), fresh.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == drafted.id; });
-        if (it == fresh.end()) continue;
-        galaxy::mods::ModInfo mod = *it;
-        mod.enabled = drafted.enabled;
-        mod.own_text = drafted.own_text;
-        for (std::size_t o = 0; o < mod.options.size() && mod.options.size() == drafted.options.size(); ++o) {
-            mod.options[o].selected = drafted.options[o].selected;
-            if (mod.options[o].key == drafted.options[o].key) mod.options[o].text = drafted.options[o].text;
-        }
-        merged.push_back(std::move(mod));
-    }
-    for (const galaxy::mods::ModInfo& mod : fresh) {
-        if (std::none_of(merged.begin(), merged.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == mod.id; })) {
-            merged.insert(mod.enabled ? merged.begin() : merged.end(), mod);
-        }
-    }
-    std::stable_partition(merged.begin(), merged.end(), [](const galaxy::mods::ModInfo& m) { return m.enabled; });
-    for (std::size_t i = 0; i < merged.size(); ++i) {
-        merged[i].order = static_cast<unsigned>(i + 1u);
-    }
-    s_mods = std::move(merged);
+    s_mods = galaxy::mods::merge_rescan(s_mods, fresh);
     s_mods_saved = std::move(fresh);
     s_mods_scanned = true;
     s_mods_kept_read = false;  // a folder that came back, or went

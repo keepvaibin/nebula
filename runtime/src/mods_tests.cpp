@@ -1014,6 +1014,26 @@ bool texture_names() {
     }
     ok &= expect(said.size() == 1u && said[0].first == "tex.mod" && said[0].second == "layers/base/textures/Coin/CoinBody.png",
                  "the picture is said once, by the mod and its file");
+    // A new scan with the lists open (MODQA-031): new mods on go above the drafted ones in the scan's order, not
+    // turned round; the draft keeps its own order and on/off; new mods off go last.
+    {
+        const auto made = [](const char* id, bool on) {
+            galaxy::mods::ModInfo m;
+            m.id = id;
+            m.enabled = on;
+            return m;
+        };
+        const std::vector<galaxy::mods::ModInfo> drafted = {made("old.b", true), made("old.a", true), made("gone", true), made("old.c", false)};
+        const std::vector<galaxy::mods::ModInfo> fresh = {made("p+coins", true), made("p+text", true), made("p+hud", true),
+                                                          made("old.a", true), made("old.b", false), made("old.c", true),
+                                                          made("p+size", false)};
+        const std::vector<galaxy::mods::ModInfo> merged = galaxy::mods::merge_rescan(drafted, fresh);
+        std::string ids;
+        for (const galaxy::mods::ModInfo& one : merged) ids += one.id + (one.enabled ? "+" : "-") + std::to_string(one.order) + " ";
+        ok &= expect(ids == "p+coins+1 p+text+2 p+hud+3 old.b+4 old.a+5 old.c-6 p+size-7 ",
+                     "new mods on above the draft in the scan's order");
+        if (ids != "p+coins+1 p+text+2 p+hud+3 old.b+4 old.a+5 old.c-6 p+size-7 ") std::fprintf(stderr, "  merged: %s\n", ids.c_str());
+    }
     // The validator's Notes on which of two mods' changes is used are dropped for a mod that is off (MODQA-033).
     static_assert(galaxy::mods::overlap_note(305u) && galaxy::mods::overlap_note(404u));
     static_assert(!galaxy::mods::overlap_note(801u) && !galaxy::mods::overlap_note(805u) && !galaxy::mods::overlap_note(403u));

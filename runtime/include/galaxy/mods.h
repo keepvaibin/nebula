@@ -235,6 +235,11 @@ bool set_mod_blocked(const std::string& id, bool blocked);
 // The mods found, with their saved choices (Riivolution defaults when nothing is saved): enabled mods in load order
 // (first wins), then disabled mods by name. An empty `game_id` means the one given to set_mods_folder.
 [[nodiscard]] std::vector<ModInfo> scan_mods(const std::string& game_id = {});
+// The settings' lists after a new scan (`fresh`, scan_mods) while the player's draft (`drafted`) is open: the drafted
+// mods still there in the draft's order with its on/off and choices; the new ones on above them in the scan's order (a
+// modpack's members as pack.json lists them, MODQA-031); the new ones off at the end; every mod on before every mod
+// off; `order` from 1.
+[[nodiscard]] std::vector<ModInfo> merge_rescan(const std::vector<ModInfo>& drafted, const std::vector<ModInfo>& fresh);
 // The library mods among `mods` (each gives functions to other mods: it ships code/<id>.lumi), by luma id. `idle` are
 // the ones whose luma.json says "library": true that no mod that runs needs, directly or through another needed
 // library: they are not loaded and their code does not count. A mod that gives functions without saying it is a
