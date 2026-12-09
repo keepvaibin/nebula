@@ -36,6 +36,27 @@ A mod can be a folder, an archive (`.zip`, `.7z`, or `.rar`), or a single file.
 * An option that only picks the game's region is resolved for you: what all regions share is always used, and what differs is used only for that region.
 * Patches written for the European or Japanese release are mapped to the matching places in the game.
 
+### Tables and messages
+
+With Nebula installed, a game table or message file that the mod replaces whole is written as only what it changes. Another mod can then change other rows or lines of the same file, and both apply.
+
+* A table (`.bcsv`) becomes a patch in `layers/LAYER/patches/`, with the rows it changes, adds and removes. A table the same as the game's is left out.
+* A language's message archive (`LANGUAGE/MessageData/Message.arc`) becomes merges. The game's lines it changes go in `layers/LAYER/merge/LANGUAGE/MessageData/Message.arc/message.bmg.json`, with only the talk settings that differ. Its new lines go in `layers/LAYER/merge/MessageData/messages.json`, so every language has them: a language the mod has no words for shows the English ones.
+* Before it writes a merge, LumaLink adds it to your game's messages as the game does. It names a merge the game refuses, and counts any line that doesn't come back as the mod has it.
+* A message archive with no `messageid.tbl` has no ids for its lines, so the game could find none of them. It is a loss: convert names it with its first words, and you write its lines in a merge.
+* Talk flows that differ from the game's aren't converted, and the conversion says so. Write them in the merge's `flows`. For more information, see [Lines and talk flows](../reference/luma-file-format.md#lines-and-talk-flows).
+
+### Music
+
+Music in the game's stream folder (`AudioRes/Stream/`) as a BRSTM, BCSTM, BFSTM, WAV, FLAC or Ogg Vorbis file becomes a stream sound in `layers/LAYER/assets/`: the file, and a `NAME.sound.json` beside it.
+
+* When your game has a track of the same name, the stream replaces it. For example, `AudioRes/Stream/SMG_astrodome02_strm.brstm` replaces the Observatory's music.
+* Otherwise it is a track of the mod's own, which the mod's code plays with `audio.music("NAME", FADE)`.
+* The file's loop points are kept to the sample, and the conversion says them. A file without loop points loops whole.
+* A file the game can't play, for example one with more than 6 channels or a loop past its end, is a loss and is named.
+
+For more information, see [Adding sounds and music](adding-sounds-and-music.md).
+
 ### Gecko codes and Dolphin settings
 
 LumaLink reads each plain memory write in a code list as a change to the game, the same way it reads a Riivolution memory patch. In a Dolphin game settings file, it reads the codes in `[Gecko]`, `[ActionReplay]` and `[OnFrame]` that are turned on.
