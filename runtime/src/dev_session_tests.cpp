@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Official Dev Mode's session file (dev_session.h): its form, its parent, its age, its place, and the start's take.
+#include "galaxy/dev_session.h"
+#include "galaxy/test_temp.h"
+
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <string>
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace ds = galaxy::dev_session;
+
+int failed = 0;
+
+void check(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "FAILED: %s\n", what);
+        ++failed;
+    }
+}
+
+constexpr const char* kNonce = "0123456789abcdef0123456789abcdef";
+constexpr std::int64_t kCreated = 1796763600;  // 2026-12-08T21:00:00Z
+
+#if defined(_WIN32)
+constexpr const char* kRoot = "C:/";
+#else
+constexpr const char* kRoot = "/";
+#endif
+
+// A session of the form, `more` (members, each with its leading comma) after the required ones.
+std::string session(std::uint64_t pid, const std::string& more = "", const std::string& created = "2026-12-08T21:00:00Z") {
+    return std::string(R"({"format":1,"nonce":")") + kNonce + R"(","parent_pid":)" + std::to_string(pid) + R"(,"created":")" + created +
+           "\"" + more + "}";
+}
+
+bool refused(const std::string& text) {
+    std::string why;
+    return !ds::parse(text, why).has_value() && !why.empty();
+}
+
+void form() {
+    std::string why;
+    const std::string root = kRoot;
+    const std::string full = session(4242, R"(,"dev_mods":["my-mod","other"],"watch":[")" + root + R"(mods/my-mod"],"save":"main","mandatory":[")" +
+                                               root + R"(kit/lumakit-dev-toolkit.luma"])");
+    const std::optional<ds::Session> s = ds::parse(full, why);
+    check(s.has_value(), "the session's whole form reads");
+    if (s) {
+        check(s->nonce == kNonce && s->parent_pid == 4242u && s->created == kCreated, "nonce, parent and time as written");
+        check(s->dev_mods.size() == 2u && s->dev_mods[0] == "my-mod" && s->dev_mods[1] == "other", "dev_mods in order");
+        check(s->watch.size() == 1u && s->mandatory.size() == 1u && s->mandatory[0].filename() == "lumakit-dev-toolkit.luma", "paths as written");
+        check(s->saves == ds::Saves::Main, "save main");
+    }
+    const std::optional<ds::Session> least = ds::parse(session(7), why);
+    check(least.has_value() && least->saves == ds::Saves::Isolated && least->dev_mods.empty() && least->mandatory.empty(),
+          "the least session: isolated saves, no mods");
+    check(ds::parse(session(7, R"(,"save":"preset:120stars")"), why).value_or(ds::Session{}).saves == ds::Saves::Preset120, "the 120-star preset");
+
+    check(refused("[]") && refused("{") && refused(""), "not an object");
+    check(refused(R"({"format":2,"nonce":"0123456789abcdef0123456789abcdef","parent_pid":1,"created":"2026-12-08T21:00:00Z"})"), "format 2");
+    check(refused(R"({"format":1,"parent_pid":1,"created":"2026-12-08T21:00:00Z"})"), "no nonce");
+    check(refused(R"({"format":1,"nonce":"0123456789ABCDEF0123456789ABCDEF","parent_pid":1,"created":"2026-12-08T21:00:00Z"})"), "an upper-case nonce");
+    check(refused(R"({"format":1,"nonce":"0123456789abcdef","parent_pid":1,"created":"2026-12-08T21:00:00Z"})"), "a short nonce");
+    check(refused(session(0)) && refused(R"({"format":1,"nonce":"0123456789abcdef0123456789abcdef","parent_pid":7.5,"created":"2026-12-08T21:00:00Z"})"),
+          "parent_pid 0 or not whole");
+    check(refused(session(7, R"(,"extra":1)")), "a key the form lacks");
+    check(refused(session(7, R"(,"save":"main","save":"main")")), "a key twice");
+    check(refused(session(7, R"(,"save":"elsewhere")")), "a save of no kind");
+    check(refused(session(7, R"(,"dev_mods":["Bad Id"])")) && refused(session(7, R"(,"dev_mods":"my-mod")")), "dev_mods not ids");
+    check(refused(session(7, R"(,"watch":["relative/folder"])")), "a watch path not absolute");
+    check(refused(session(7, R"(,"mandatory":[")" + root + R"(kit/toolkit.zip"])")), "a mandatory file not .luma");
+    check(refused(session(7, "", "2026-12-08 21:00:00")) && refused(session(7, "", "2026-02-29T00:00:00Z")), "created not a UTC time");
+    std::string many = R"(,"dev_mods":[)";
+    for (int i = 0; i < 65; ++i) many += (i != 0 ? ",\"m" : "\"m") + std::to_string(i) + "\"";
+    check(refused(session(7, many + "]")), "more than 64 dev mods");
+}
+
+void times() {
+    check(ds::utc_seconds("1970-01-01T00:00:00Z") == 0, "the epoch");
+    check(ds::utc_seconds("2026-12-08T21:00:00Z") == kCreated, "the contract's example");
+    check(ds::utc_seconds("2000-02-29T23:59:59Z") == 951868799, "a leap day");
+    check(ds::utc_seconds("2026-12-08T21:00:00.123Z") == kCreated, "a fraction of a second");
+    check(!ds::utc_seconds("2026-12-08T21:00:00+01:00") && !ds::utc_seconds("2026-13-01T00:00:00Z") &&
+              !ds::utc_seconds("2026-12-08T24:00:00Z") && !ds::utc_seconds("2026-12-08T21:00:00.Z"),
+          "not UTC, a thirteenth month, hour 24, an empty fraction");
+}
+
+void place_and_age() {
+    const fs::path base = galaxy::test_temp_path("nebula-dev-session");
+    std::error_code error;
+    fs::remove_all(base, error);
+    fs::create_directories(base / "allowed" / "deeper");
+    fs::create_directories(base / "other");
+    ds::Facts facts;
+    facts.parent_pid = 4242;
+    facts.now = kCreated + 30;
+    facts.folders = {base / "allowed"};
+    const std::string text = session(4242);
+
+    check(ds::check(base / "allowed" / "s.json", text, facts).ok, "a session in the allowed folder");
+    check(ds::check(base / "allowed" / "deeper" / "s.json", text, facts).ok, "a session under it");
+    check(!ds::check(base / "other" / "s.json", text, facts).ok, "a session elsewhere");
+    check(!ds::check(base / "allowed" / ".." / "other" / "s.json", text, facts).ok, "a way out through ..");
+    check(!ds::check(base / "allowed2" / "s.json", text, facts).ok, "a folder whose name only starts the same");
+    check(!ds::check(base / "allowed" / "s.json", session(4243), facts).ok, "another start's parent");
+    ds::Facts unknown = facts;
+    unknown.parent_pid = 0;
+    check(!ds::check(base / "allowed" / "s.json", session(0), unknown).ok, "an unknown parent matches nothing");
+    ds::Facts late = facts;
+    late.now = kCreated + ds::kMostAgeSeconds + 1;
+    check(!ds::check(base / "allowed" / "s.json", text, late).ok, "older than 120 s");
+    late.now = kCreated + ds::kMostAgeSeconds;
+    check(ds::check(base / "allowed" / "s.json", text, late).ok, "120 s exactly");
+    ds::Facts early = facts;
+    early.now = kCreated - ds::kMostAheadSeconds - 1;
+    check(!ds::check(base / "allowed" / "s.json", text, early).ok, "made ahead of the clock");
+    fs::remove_all(base, error);
+}
+
+void take() {
+    // The start's own facts: its temporary folder is allowed; the session names this process's parent and now.
+    const ds::Facts facts = ds::this_start();
+    check(facts.parent_pid != 0, "this process's parent is known");
+    check(!facts.folders.empty(), "the temporary folder is allowed");
+    const fs::path base = galaxy::test_temp_path("nebula-dev-take");
+    std::error_code error;
+    fs::remove_all(base, error);
+    fs::create_directories(base);
+    const auto write = [](const fs::path& path, const std::string& text) {
+        std::ofstream out(path, std::ios::binary);
+        out << text;
+    };
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    std::time_t now = std::time(nullptr);
+    char stamp[32] = {};
+    std::tm parts{};
+#if defined(_WIN32)
+    gmtime_s(&parts, &now);
+#else
+    gmtime_r(&now, &parts);
+#endif
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &parts);
+
+    const fs::path wrong = base / "wrong.json";
+    write(wrong, session(facts.parent_pid + 1, "", stamp));
+    const ds::Verdict refused_one = ds::take(wrong);
+    check(!refused_one.ok && !refused_one.why.empty(), "another start's session is refused");
+    check(fs::exists(wrong) && !fs::exists(base / "wrong.json.ack"), "a refused session is left, with no .ack");
+
+    const fs::path large = base / "large.json";
+    write(large, std::string(ds::kMostBytes + 1, ' '));
+    check(!ds::take(large).ok, "a file over 64 KiB is refused");
+    check(!ds::take(base / "absent.json").ok, "an absent file is refused");
+
+    const fs::path good = base / "good.json";
+    write(good, session(facts.parent_pid, R"(,"dev_mods":["my-mod"])", stamp));
+    const ds::Verdict taken = ds::take(good);
+    check(taken.ok, "this start's session is taken");
+    check(read(base / "good.json.ack") == kNonce, "its .ack holds the nonce");
+    check(!fs::exists(good), "the session file is removed");
+    check(taken.session.dev_mods.size() == 1u && taken.session.dev_mods[0] == "my-mod", "the session's mods");
+    fs::remove_all(base, error);
+}
+
+void saves() {
+    check(ds::saves_folder(ds::Saves::Isolated) == "dev" && ds::saves_folder(ds::Saves::Main).empty() &&
+              ds::saves_folder(ds::Saves::Preset120) == "dev-preset-120stars",
+          "the saves' folders");
+    check(ds::saves_named("isolated") == ds::Saves::Isolated && !ds::saves_named("Isolated") && !ds::saves_named(""), "save names");
+}
+
+}  // namespace
+
+int main() {
+    form();
+    times();
+    place_and_age();
+    take();
+    saves();
+    if (failed != 0) {
+        std::fprintf(stderr, "%d dev session check(s) failed\n", failed);
+        return 1;
+    }
+    std::puts("dev session tests passed");
+    return 0;
+}

@@ -207,6 +207,7 @@ add_library(galaxy_native_host STATIC
     runtime/src/mii_import.cpp
     runtime/src/mod_xml.cpp
     runtime/src/luma.cpp
+    runtime/src/dev_session.cpp
     runtime/src/mod_log.cpp
     runtime/src/mod_check.cpp
     runtime/src/luma_game_store.cpp

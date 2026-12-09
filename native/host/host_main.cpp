@@ -29,6 +29,7 @@
 #include "galaxy/luma_assets_service.h"
 #include "galaxy/luma_audio_service.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/dev_session.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/path_text.h"
 #include "galaxy/platform_paths.h"
@@ -6508,6 +6509,67 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
 
 namespace {
 
+// Official Dev Mode (dev_session.h): what the start made of --dev-mode, for the log once it is open, and the saves it
+// plays on. Desktop only; a phone or tablet takes none of it.
+struct DevStart {
+    bool asked = false;  // --dev-mode 1, or another Dev Mode option without it
+    bool on = false;
+    std::string why;     // why Dev Mode is off, when asked
+    galaxy::dev_session::Saves saves = galaxy::dev_session::Saves::Isolated;
+    std::vector<fs::path> mandatory;
+};
+DevStart gDevStart;
+
+void take_dev_session() {
+    const galaxy::LaunchArgs& args = galaxy::launch_args();
+    gDevStart.asked = args.dev_mode || !args.dev_session.empty() || !args.mandatory_mods.empty() || !args.dev_save.empty();
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    if (gDevStart.asked) gDevStart.why = "this device has no Dev Mode";
+    return;
+#else
+    if (!gDevStart.asked) return;
+    if (!args.dev_mode) {
+        gDevStart.why = "--dev-session, --mandatory-mod and --dev-save are taken only with --dev-mode 1";
+        return;
+    }
+    if (args.dev_session.empty()) {
+        gDevStart.why = "--dev-mode 1 needs --dev-session, the session file LumaLink writes";
+        return;
+    }
+    std::optional<galaxy::dev_session::Saves> saves;
+    if (!args.dev_save.empty()) {
+        saves = galaxy::dev_session::saves_named(args.dev_save);
+        if (!saves) {
+            gDevStart.why = "--dev-save is not isolated, main or preset:120stars";
+            return;
+        }
+    }
+    galaxy::dev_session::Verdict verdict = galaxy::dev_session::take(args.dev_session);
+    if (!verdict.ok) {
+        gDevStart.why = "the session file was not taken: " + verdict.why;
+        return;
+    }
+    gDevStart.on = true;
+    gDevStart.saves = saves.value_or(verdict.session.saves);
+    gDevStart.mandatory = args.mandatory_mods;
+    for (const fs::path& file : verdict.session.mandatory) {
+        if (std::find(gDevStart.mandatory.begin(), gDevStart.mandatory.end(), file) == gDevStart.mandatory.end()) gDevStart.mandatory.push_back(file);
+    }
+    std::vector<std::string> ids = args.mod_dev;
+    for (const std::string& id : verdict.session.dev_mods) {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    galaxy::g_launch_args.mod_dev = std::move(ids);
+#endif
+}
+
+// The save folder a start plays on: the player's, or Dev Mode's own under it.
+fs::path dev_save_root(const fs::path& saves) {
+    if (!gDevStart.on || saves.empty()) return saves;
+    const std::string_view folder = galaxy::dev_session::saves_folder(gDevStart.saves);
+    return folder.empty() ? saves : saves / folder;
+}
+
 // The command line's launch arguments (launch_args.h, docs/using-nebula/command-line-arguments.md), before anything reads them. Paths come
 // from the UTF-16 command line on Windows: argv is in the system's code page, which cannot hold every folder name.
 void read_launch_args(int argc, char** argv) {
@@ -6599,6 +6661,14 @@ void read_launch_args(int argc, char** argv) {
 #if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
             args.mod_dev.emplace_back(argv[i + 1]);  // desktop only: no dev mode on a phone or tablet
 #endif
+        } else if (key == "--dev-mode") {
+            args.dev_mode = argv[i + 1][0] == '1';
+        } else if (key == "--dev-session") {
+            args.dev_session = path_at(i + 1);
+        } else if (key == "--mandatory-mod") {
+            args.mandatory_mods.push_back(path_at(i + 1));
+        } else if (key == "--dev-save") {
+            args.dev_save = argv[i + 1];
         } else if (key == "--seconds") {
             args.timed = std::atof(argv[i + 1]) > 0.0;
         } else if (key == "--start-check") {
@@ -6704,7 +6774,11 @@ int main(int argc, char** argv) {
     }
 #endif
     read_launch_args(argc, argv);
-    if (galaxy::mod_support()) galaxy::mods::set_dev_mods(::galaxy::launch_args().mod_dev);
+    take_dev_session();
+    if (galaxy::mod_support()) {
+        galaxy::mods::set_dev_mods(::galaxy::launch_args().mod_dev);
+        galaxy::mods::set_dev_mode(gDevStart.on);
+    }
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
 #if defined(NEBULA_DIAG_REPORTS)
     const bool report_mode = argc >= 2 && galaxy::diag::is_command_mode(argv[1]);
@@ -6925,6 +6999,7 @@ int main(int argc, char** argv) {
                    key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
                    key == "--imports-taken" ||
                    key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
+                   key == "--dev-mode" || key == "--dev-session" || key == "--mandatory-mod" || key == "--dev-save" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
                    key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
                    key == "--software-device") {
@@ -6982,8 +7057,20 @@ int main(int argc, char** argv) {
     if (module.empty()) {
         module = default_module();
     }
-    gSaveRoot = saves;
+    gSaveRoot = dev_save_root(saves);
     std::error_code error;
+    if (gDevStart.on) {
+        const std::string said = "on; saves in " + galaxy::path_text(gSaveRoot);
+        log_line("dev mode:", said.c_str());
+        if (gSaveRoot != saves) {
+            // The mods' own saves stay in the session's folder too: a dev session never writes a player's save.
+            fs::create_directories(gSaveRoot, error);
+            if (galaxy::mod_support()) galaxy::mods::set_mod_saves_folder(gSaveRoot / "mod-saves");
+        }
+    } else if (gDevStart.asked) {
+        const std::string said = "off: " + gDevStart.why;
+        log_line("dev mode:", said.c_str());
+    }
     if (!open_pak(pak)) return 2;
     galaxy::luma_assets::set_store(&gPak.store);  // the assets service reads it (services/assets.md)
     galaxy::luma_audio::set_store(&gPak.store);   // and the audio service a mod's cooked sounds (services/audio.md)
@@ -7019,6 +7106,22 @@ int main(int argc, char** argv) {
                 const std::string said = mod.ok ? mod.id + " " + mod.version + " installed from " + mod.file
                                                 : mod.file + " was not installed: " + mod.message;
                 log_line("mods:", said.c_str());
+            }
+            // Dev Mode's mandatory mods (--mandatory-mod): imported for this session into a hidden folder of their own,
+            // the last session's cleared first; first in the list and on, never in the player's choices.
+            if (gDevStart.on && !gDevStart.mandatory.empty()) {
+                const fs::path session_mods = mods_folder / ".dev-mandatory";
+                fs::remove_all(session_mods, error);
+                fs::create_directories(session_mods, error);
+                std::vector<fs::path> folders;
+                for (const fs::path& file : gDevStart.mandatory) {
+                    const galaxy::mods::ImportResult imported = galaxy::mods::import_mod(file, session_mods);
+                    const std::string said = imported.ok ? "mandatory " + imported.id + " from " + galaxy::path_text(file)
+                                                         : galaxy::path_text(file) + " was not loaded: " + imported.message;
+                    log_line("dev mode:", said.c_str());
+                    if (imported.ok) folders.push_back(session_mods / galaxy::text_path(imported.id));
+                }
+                galaxy::mods::set_mandatory_mods(std::move(folders));
             }
             // The placement facts the stage cook reads (a stage patch's arguments by name): where the package keeps
             // them, which is not beside the cooker in an installed game or on Android.

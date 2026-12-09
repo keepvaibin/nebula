@@ -227,6 +227,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/mii_formats.cpp
     ${rt}/mod_xml.cpp
     ${rt}/luma.cpp
+    ${rt}/dev_session.cpp
     ${rt}/mod_log.cpp
     ${rt}/mod_check.cpp
     ${rt}/luma_game_store.cpp

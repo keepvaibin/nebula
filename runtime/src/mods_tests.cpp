@@ -1560,6 +1560,63 @@ bool load_sentences() {
     return ok;
 }
 
+// Official Dev Mode's mandatory mods: first and on whatever the player's list says, never written to it; the player's mod
+// of the same folder name off for the session with its own choice kept; neither changed by set_mod_enabled; each a dev
+// mod (its code and permissions allowed). And the session's folder for the mods' own saves.
+bool dev_mode_mandatory() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_mandatory");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    write(root / "mods" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "player");
+    write(root / "session" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "session");
+    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\n[kit]\nenabled=1\norder=2\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    galaxy::mods::set_mandatory_mods({root / "session" / "kit"});
+    std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    const auto index_of = [&mods](bool mandatory) {
+        for (std::size_t i = 0; i < mods.size(); ++i) {
+            if (mods[i].id == "kit" && mods[i].mandatory == mandatory) return i;
+        }
+        return mods.size();
+    };
+    ok &= expect(mods.size() == 3u && mods[0].mandatory && mods[0].enabled && mods[0].path == root / "session" / "kit",
+                 "the mandatory mod is first and on, from the session's folder");
+    const std::size_t player = index_of(false);
+    ok &= expect(player < mods.size() && mods[player].shadowed && !mods[player].enabled && mods[player].saved_enabled,
+                 "the player's mod of its name is off for the session, its choice kept");
+    ok &= expect(galaxy::mods::mandatory_mod("kit") && !galaxy::mods::mandatory_mod("Alpha") && galaxy::mods::dev_mod("kit"),
+                 "a mandatory mod counts as a dev mod");
+    galaxy::mods::set_mod_enabled(mods, 0, false);
+    ok &= expect(mods[0].mandatory && mods[0].enabled, "a mandatory mod cannot be turned off");
+    galaxy::mods::set_mod_enabled(mods, index_of(false), true);
+    ok &= expect(index_of(false) < mods.size() && !mods[index_of(false)].enabled, "the mod it stands in for cannot be turned on");
+    ok &= expect(galaxy::mods::save_mod_settings(mods), "the choices are written");
+    std::ifstream in(root / "mods.ini", std::ios::binary);
+    const std::string ini{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    in.close();
+    const std::size_t first = ini.find("[kit]");
+    ok &= expect(first != std::string::npos && ini.find("[kit]", first + 1) == std::string::npos &&
+                     ini.find("enabled=1", first) == first + 6u && ini.find("session") == std::string::npos,
+                 "the player's own kit is written once, still on; the mandatory one not at all");
+    galaxy::mods::set_mandatory_mods({});
+    mods = galaxy::mods::scan_mods();
+    ok &= expect(mods.size() == 2u && std::all_of(mods.begin(), mods.end(), [](const galaxy::mods::ModInfo& m) { return m.enabled && !m.shadowed; }),
+                 "without the session the player's kit is on again");
+    // The mods' own saves: the session's folder in place of <mods>/.saves.
+    const galaxy::assets::AssetStore store;
+    galaxy::mods::set_mod_saves_folder(root / "dev" / "mod-saves");
+    galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", galaxy::mods::scan_mods());
+    ok &= expect(plan.save_folder.parent_path() == root / "dev" / "mod-saves", "a dev session's mod saves stay in its folder");
+    galaxy::mods::set_mod_saves_folder({});
+    plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", galaxy::mods::scan_mods());
+    ok &= expect(plan.save_folder.parent_path() == root / "mods" / ".saves", "and the player's beside the mods");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+
 // mods 1.2's session_hash and the Mods page's STACK pill: FNV-1a 64 of the version and each mod, its top 32 bits.
 bool stack_fingerprints() {
     using galaxy::mods::ModInfo;
@@ -1605,7 +1662,7 @@ int main(int argc, char** argv) {
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
-                            stack_fingerprints()};
+                            stack_fingerprints(), dev_mode_mandatory()};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';

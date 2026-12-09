@@ -821,8 +821,15 @@ Settings& settings() {
     return s;
 }
 
+// Official Dev Mode's folder for the mods' own saves (set_mod_saves_folder); empty: beside the mods.
+fs::path s_mod_saves_folder;
+// Official Dev Mode's mandatory mods' folders (set_mandatory_mods), in their order; set once at launch.
+std::vector<fs::path> s_mandatory_folders;
+std::vector<std::string> s_mandatory_ids;
+
 // Where a family's saves are kept: beside the mods and not in one, so updating or removing a mod keeps them.
 fs::path saves_of(const std::string& tag) {
+    if (!s_mod_saves_folder.empty()) return s_mod_saves_folder / from_utf8(tag);
     Settings& s = settings();
     const std::lock_guard<std::mutex> lock(s.mutex);
     return s.folder / ".saves" / from_utf8(tag);
@@ -1275,6 +1282,10 @@ namespace {
 std::atomic<bool> s_dev_mode{false};
 }
 
+void set_mod_saves_folder(fs::path folder) {
+    s_mod_saves_folder = std::move(folder);
+}
+
 void set_dev_mode(bool on) {
     s_dev_mode.store(on, std::memory_order_release);
 }
@@ -1335,6 +1346,8 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         std::fprintf(stderr, "[mods] the mods folder could not be read in full: %s\n", galaxy::path_text(folder).c_str());
     }
     std::sort(dirs.begin(), dirs.end());
+    // Dev Mode's mandatory mods come first; the player's mod of one's folder name is off for the session.
+    dirs.insert(dirs.begin(), s_mandatory_folders.begin(), s_mandatory_folders.end());
     const std::string region_id = game_id.empty() ? std::string("RMGE01") : game_id;
     // What each mod changes, by its id: disc paths ("name:x.arc" for a file name alone) and texture names.
     std::map<std::string, std::set<std::string>> changed_paths;
@@ -1342,10 +1355,13 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
     // And what its rows and merges set (luma::setting_keys, luma::merge_keys).
     std::map<std::string, std::set<std::string>> changed_settings;
     std::set<std::string> new_mods;
-    for (const fs::path& dir : dirs) {
+    for (std::size_t dir_at = 0; dir_at < dirs.size(); ++dir_at) {
+        const fs::path& dir = dirs[dir_at];
         ModInfo mod;
         mod.id = utf8_name(dir);
         mod.path = dir;
+        mod.mandatory = dir_at < s_mandatory_folders.size();
+        mod.shadowed = !mod.mandatory && mandatory_mod(mod.id);
         const ModLayout layout = layout_of(dir);
         mod.riivolution = !layout.xmls.empty();
         mod.files = !layout.files_root.empty();
@@ -1353,9 +1369,12 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         mod.movies = !layout.movies.empty();
         mod.loose = !layout.loose.empty();
         mod.package = !layout.package.empty();
-        const auto it = saved.find(mod.id);
+        const auto it = mod.mandatory ? saved.end() : saved.find(mod.id);
         const SavedMod* s = it != saved.end() ? &it->second : nullptr;
         mod.enabled = s == nullptr || s->enabled;
+        mod.saved_enabled = mod.enabled;
+        if (mod.mandatory) mod.enabled = true;
+        if (mod.shadowed) mod.enabled = false;
         mod.own_text = s == nullptr || s->own_text;
         mod.categories_off = s != nullptr ? s->categories_off : 0u;
         mod.install_ask_never = s != nullptr && s->install_ask_never;
@@ -1376,7 +1395,8 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
             }
         }
         // A mod new to the list goes on top (above every saved place), new ones by name.
-        mod.order = s != nullptr && s->has_order ? s->order + 1000000u : static_cast<unsigned>(mods.size());
+        mod.order = mod.mandatory ? static_cast<unsigned>(dir_at)
+                    : s != nullptr && s->has_order ? s->order + 1000000u : static_cast<unsigned>(mods.size());
         if (mod.riivolution) {
             for (const RiivDisc& d : mod_discs(layout, s, game_id, &mod.problem)) {
                 for (const Section& sec : d.sections) {
@@ -1690,6 +1710,8 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
             if (them != mods.end() && self < them) std::rotate(self, self + 1, them + 1);
         }
     }
+    // Dev Mode's mandatory mods stay first, in their order, whatever a new mod's load_after asked.
+    std::stable_partition(mods.begin(), mods.end(), [](const ModInfo& m) { return m.mandatory; });
     // What each mod changes, kept with it: the list settles again whenever the player changes it (settle_mods).
     for (ModInfo& mod : mods) {
         mod.own_problem = mod.problem;
@@ -1866,6 +1888,7 @@ void settle_mods(std::vector<ModInfo>& mods) {
 
 void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled) {
     if (index >= mods.size() || mods[index].enabled == enabled) return;
+    if (mods[index].mandatory || mods[index].shadowed) return;  // Dev Mode's: on, and off, for the session
     ModInfo mod = std::move(mods[index]);
     mods.erase(mods.begin() + static_cast<std::ptrdiff_t>(index));
     mod.enabled = enabled;
@@ -1930,8 +1953,9 @@ bool save_mod_settings(std::span<const ModInfo> mods) {
     std::ostringstream out;
     out << "; Nebula mods: their place in the list (order 1 is the top and wins), on/off and choices.\n";
     for (const ModInfo& mod : mods) {
+        if (mod.mandatory) continue;  // Dev Mode's, for the session only
         out << '[' << escape_key(mod.id) << "]\n";
-        out << "enabled=" << (mod.enabled ? 1 : 0) << '\n';
+        out << "enabled=" << ((mod.shadowed ? mod.saved_enabled : mod.enabled) ? 1 : 0) << '\n';
         out << "order=" << mod.order << '\n';
         if (!mod.own_text) out << "text=game\n";
         if (mod.categories_off != 0u) out << "textures_off=" << mod.categories_off << '\n';
@@ -2112,7 +2136,17 @@ const std::vector<std::string>& dev_mods() {
 }
 
 bool dev_mod(std::string_view id) {
-    return std::find(g_dev_mods.begin(), g_dev_mods.end(), id) != g_dev_mods.end();
+    return std::find(g_dev_mods.begin(), g_dev_mods.end(), id) != g_dev_mods.end() || mandatory_mod(id);
+}
+
+void set_mandatory_mods(std::vector<fs::path> folders) {
+    s_mandatory_ids.clear();
+    for (const fs::path& folder : folders) s_mandatory_ids.push_back(utf8_name(folder));
+    s_mandatory_folders = std::move(folders);
+}
+
+bool mandatory_mod(std::string_view id) {
+    return std::find(s_mandatory_ids.begin(), s_mandatory_ids.end(), id) != s_mandatory_ids.end();
 }
 
 bool harness_half(std::string_view id) {

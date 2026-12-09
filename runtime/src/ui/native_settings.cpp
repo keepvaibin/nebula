@@ -3176,6 +3176,7 @@ void place_mod_locked(const std::string& id, bool on, std::size_t index) {
     };
     auto it = find();
     if (it == s_mods.end()) return;
+    if (it->mandatory || it->shadowed) return;  // Dev Mode's mandatory mods stay on and first; the mods they stand in for stay off
     if (it->enabled != on) {
         galaxy::mods::set_mod_enabled(s_mods, static_cast<std::size_t>(it - s_mods.begin()), on);
         it = find();
@@ -3183,8 +3184,10 @@ void place_mod_locked(const std::string& id, bool on, std::size_t index) {
     if (on) {
         const std::size_t enabled = static_cast<std::size_t>(
             std::count_if(s_mods.begin(), s_mods.end(), [](const galaxy::mods::ModInfo& m) { return m.enabled; }));
+        const std::size_t pinned = static_cast<std::size_t>(
+            std::count_if(s_mods.begin(), s_mods.end(), [](const galaxy::mods::ModInfo& m) { return m.mandatory; }));
         const std::size_t from = static_cast<std::size_t>(it - s_mods.begin());
-        const std::size_t to = std::min(index, enabled - 1u);
+        const std::size_t to = std::max(pinned, std::min(index, enabled - 1u));
         if (from < to) {
             std::rotate(s_mods.begin() + from, s_mods.begin() + from + 1, s_mods.begin() + to + 1);
         } else if (from > to) {

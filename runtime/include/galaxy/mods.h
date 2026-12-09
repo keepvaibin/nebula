@@ -100,6 +100,11 @@ struct ModInfo {
     bool movies = false;
     bool loose = false;
     bool package = false;  // a .luma: luma.json plus layers of files
+    // Official Dev Mode (set_mandatory_mods): a mandatory mod, first in the list and kept on for the session; or the
+    // player's mod of the same id, off for the session with its own choice (`saved_enabled`) kept.
+    bool mandatory = false;
+    bool shadowed = false;
+    bool saved_enabled = false;
     std::shared_ptr<const galaxy::luma::Manifest> luma;
     bool luma_changes_game = false;  // it or its active layers set something read at game start (luma::manifest_sets_game)
     std::vector<std::filesystem::path> luma_textures;  // textures/ of its active layers, in order
@@ -222,6 +227,15 @@ void set_shipped_mods(std::set<std::string> ids);
 // permission it declares count as allowed without asking (nothing is saved), a crash in the last run leaves its code
 // on, and its code reloads while the game runs (mod_plugins.h dev_frame). Set once at launch, before any scan.
 void set_dev_mods(std::vector<std::string> ids);
+// Official Dev Mode's mandatory mods (--mandatory-mod, dev_session.h): their folders, imported for the session outside
+// the mods folder. Each is listed first, in this order, kept on, its code and every permission it declares allowed for
+// the session (as a dev mod's), and never written to the player's choices; a player's mod of the same folder name is off
+// for the session, its choices kept. Set once at launch, before any scan.
+void set_mandatory_mods(std::vector<std::filesystem::path> folders);
+[[nodiscard]] bool mandatory_mod(std::string_view id);
+// Official Dev Mode's saves (dev_session.h): when not empty, the folder the mods' own save folders go under for this
+// start (in place of <mods>/.saves), so a dev session never writes a player's mod save. Set once at launch.
+void set_mod_saves_folder(std::filesystem::path folder);
 [[nodiscard]] const std::vector<std::string>& dev_mods();
 [[nodiscard]] bool dev_mod(std::string_view id);
 // The harness's own game half (luma-test, placed by tools/lumacore/luma_test.py in a harness run, which sets

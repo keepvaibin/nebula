@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/luma.h"
 
+#include "galaxy/dev_session.h"
+#include "galaxy/path_text.h"
+
 #include <cstdio>
 
 #if defined(__APPLE__)
@@ -1470,3 +1473,183 @@ std::vector<std::string> merge_keys(std::string_view path, std::string_view json
 }
 
 }  // namespace galaxy::luma
+
+// ---- Official Dev Mode's session file (dev_session.h), read with the manifest's JSON reader --------------------------
+
+namespace galaxy::dev_session {
+
+namespace {
+
+constexpr std::size_t kMostListed = 64;  // dev_mods, watch, mandatory: each at most this many
+
+bool lower_hex(std::string_view text) noexcept {
+    for (const char c : text) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+// A list of texts, each passing `good`; false (and `why`) for anything else.
+template <typename Good>
+bool text_list(const luma::Value* value, std::string_view key, std::vector<std::string>& out, std::string& why, Good good) {
+    if (value == nullptr) return true;
+    const luma::Array* items = value->array();
+    if (items == nullptr) {
+        why = std::string(key) + " is not a list";
+        return false;
+    }
+    if (items->size() > kMostListed) {
+        why = std::string(key) + " lists more than 64";
+        return false;
+    }
+    for (const luma::Value& item : *items) {
+        const std::string* text = item.string();
+        if (text == nullptr || !good(*text)) {
+            why = std::string(key) + " holds an entry that is not of its form";
+            return false;
+        }
+        out.push_back(*text);
+    }
+    return true;
+}
+
+bool absolute_path(const std::string& text) {
+    return !text.empty() && text.size() <= 4096u && text.find('\0') == std::string::npos && text_path(text).is_absolute();
+}
+
+// Days from 1970-01-01 to the date (the proleptic Gregorian calendar).
+std::int64_t days_from_civil(std::int64_t year, unsigned month, unsigned day) noexcept {
+    year -= month <= 2 ? 1 : 0;
+    const std::int64_t era = (year >= 0 ? year : year - 399) / 400;
+    const unsigned year_of_era = static_cast<unsigned>(year - era * 400);
+    const unsigned day_of_year = (153u * (month + (month > 2 ? static_cast<unsigned>(-3) : 9u)) + 2u) / 5u + day - 1u;
+    const unsigned day_of_era = year_of_era * 365u + year_of_era / 4u - year_of_era / 100u + day_of_year;
+    return era * 146097 + static_cast<std::int64_t>(day_of_era) - 719468;
+}
+
+}  // namespace
+
+std::optional<Saves> saves_named(std::string_view name) {
+    if (name == "isolated") return Saves::Isolated;
+    if (name == "main") return Saves::Main;
+    if (name == "preset:120stars") return Saves::Preset120;
+    return std::nullopt;
+}
+
+std::string_view saves_folder(Saves saves) {
+    switch (saves) {
+        case Saves::Main:
+            return "";
+        case Saves::Preset120:
+            return "dev-preset-120stars";
+        case Saves::Isolated:
+            break;
+    }
+    return "dev";
+}
+
+std::optional<std::int64_t> utc_seconds(std::string_view text) {
+    // YYYY-MM-DDTHH:MM:SS, then an optional fraction, then Z.
+    if (text.size() < 20u || text.back() != 'Z') return std::nullopt;
+    const auto digits = [&](std::size_t at, std::size_t count, unsigned& out) {
+        out = 0;
+        for (std::size_t i = at; i < at + count; ++i) {
+            if (text[i] < '0' || text[i] > '9') return false;
+            out = out * 10u + static_cast<unsigned>(text[i] - '0');
+        }
+        return true;
+    };
+    unsigned year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+    if (!digits(0, 4, year) || text[4] != '-' || !digits(5, 2, month) || text[7] != '-' || !digits(8, 2, day) ||
+        (text[10] != 'T' && text[10] != 't') || !digits(11, 2, hour) || text[13] != ':' || !digits(14, 2, minute) ||
+        text[16] != ':' || !digits(17, 2, second)) {
+        return std::nullopt;
+    }
+    std::string_view rest = text.substr(19, text.size() - 20u);
+    if (!rest.empty()) {
+        if (rest.size() < 2u || rest.size() > 10u || rest[0] != '.') return std::nullopt;
+        for (const char c : rest.substr(1)) {
+            if (c < '0' || c > '9') return std::nullopt;
+        }
+    }
+    static constexpr unsigned kMonthDays[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool leap = (year % 4u == 0u && year % 100u != 0u) || year % 400u == 0u;
+    if (month < 1u || month > 12u || day < 1u || day > kMonthDays[month - 1u] || (month == 2u && day == 29u && !leap) ||
+        hour > 23u || minute > 59u || second > 59u) {
+        return std::nullopt;
+    }
+    return days_from_civil(year, month, day) * 86400 + static_cast<std::int64_t>(hour) * 3600 +
+           static_cast<std::int64_t>(minute) * 60 + static_cast<std::int64_t>(second);
+}
+
+std::optional<Session> parse(std::string_view text, std::string& why) {
+    const std::optional<luma::Value> root = luma::Parser(text).whole();
+    const luma::Object* fields = root ? root->object() : nullptr;
+    if (fields == nullptr) {
+        why = "it is not a JSON object";
+        return std::nullopt;
+    }
+    static constexpr std::string_view kKeys[] = {"format", "nonce", "parent_pid", "dev_mods", "watch", "save", "mandatory", "created"};
+    for (std::size_t i = 0; i < fields->size(); ++i) {
+        const std::string& name = (*fields)[i].first;
+        if (std::find(std::begin(kKeys), std::end(kKeys), name) == std::end(kKeys)) {
+            why = "it has a key the session's form lacks: " + name.substr(0, 64);
+            return std::nullopt;
+        }
+        for (std::size_t j = 0; j < i; ++j) {
+            if ((*fields)[j].first == name) {
+                why = "it names " + name + " twice";
+                return std::nullopt;
+            }
+        }
+    }
+    Session session;
+    const double* format = root->get("format") != nullptr ? root->get("format")->number() : nullptr;
+    if (format == nullptr || *format != 1.0) {
+        why = "its format is not 1";
+        return std::nullopt;
+    }
+    const std::string* nonce = root->get("nonce") != nullptr ? root->get("nonce")->string() : nullptr;
+    if (nonce == nullptr || nonce->size() != 32u || !lower_hex(*nonce)) {
+        why = "its nonce is not 32 lower-case hex digits";
+        return std::nullopt;
+    }
+    session.nonce = *nonce;
+    const double* pid = root->get("parent_pid") != nullptr ? root->get("parent_pid")->number() : nullptr;
+    if (pid == nullptr || !(*pid >= 1.0 && *pid <= 4294967295.0) || *pid != std::floor(*pid)) {
+        why = "its parent_pid is not a process id";
+        return std::nullopt;
+    }
+    session.parent_pid = static_cast<std::uint64_t>(*pid);
+    if (!text_list(root->get("dev_mods"), "dev_mods", session.dev_mods, why, [](const std::string& id) { return luma::valid_mod_id(id); })) {
+        return std::nullopt;
+    }
+    std::vector<std::string> texts;
+    if (!text_list(root->get("watch"), "watch", texts, why, absolute_path)) return std::nullopt;
+    for (const std::string& path : texts) session.watch.push_back(text_path(path));
+    texts.clear();
+    const auto luma_file = [](const std::string& path) {
+        return absolute_path(path) && path.size() > 5u && path.compare(path.size() - 5u, 5u, ".luma") == 0;
+    };
+    if (!text_list(root->get("mandatory"), "mandatory", texts, why, luma_file)) return std::nullopt;
+    for (const std::string& path : texts) session.mandatory.push_back(text_path(path));
+    if (const luma::Value* save = root->get("save"); save != nullptr) {
+        const std::string* name = save->string();
+        const std::optional<Saves> saves = name != nullptr ? saves_named(*name) : std::nullopt;
+        if (!saves) {
+            why = "its save is not isolated, main or preset:120stars";
+            return std::nullopt;
+        }
+        session.saves = *saves;
+    }
+    const std::string* created = root->get("created") != nullptr ? root->get("created")->string() : nullptr;
+    const std::optional<std::int64_t> seconds = created != nullptr ? utc_seconds(*created) : std::nullopt;
+    if (!seconds) {
+        why = "its created is not a UTC time (YYYY-MM-DDTHH:MM:SSZ)";
+        return std::nullopt;
+    }
+    session.created = *seconds;
+    return session;
+}
+
+}  // namespace galaxy::dev_session
