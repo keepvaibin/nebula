@@ -7054,7 +7054,11 @@ DroppedFiles sort_dropped_files(std::vector<std::filesystem::path> files) {
                 continue;
             }
         }
-        if (std::filesystem::is_directory(path, error) || galaxy::mods::is_mod_archive(path)) {
+        std::string extension = galaxy::path_text(path.extension());
+        for (char& c : extension) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        // A .luma or .lumas is a mod by its name: one that is not a zip is refused as a broken mod, on the import's page.
+        if (extension == ".luma" || extension == ".lumas" || std::filesystem::is_directory(path, error) ||
+            galaxy::mods::is_mod_archive(path)) {
             sorted.mods.push_back(std::move(path));
         } else {
             sorted.miis.push_back(std::move(path));

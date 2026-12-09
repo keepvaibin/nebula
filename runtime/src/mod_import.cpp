@@ -633,6 +633,26 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         result.message = "NOT FOUND: " + utf8(source.filename());
         return result;
     }
+    // A .luma is a package by its name (luma.md 2): one that is not a zip, or holds no luma.json, is refused as a broken
+    // mod, never placed as files. The validator says why in its own words on the file the player gave (L100, L200).
+    const bool luma_file = !folder && lower(utf8(source.extension())) == ".luma";
+    const auto refuse_luma = [&]() {
+        result.ok = false;
+        result.id.clear();
+        result.title = utf8(source.filename());
+        result.findings.clear();
+        if (!check || check(source, std::string(), result) || !result.refused) {
+            result.refused = true;
+            if (result.findings.empty()) {
+                result.findings.push_back({true, 200u, result.title, result.title + " has no luma.json.", 0u, 0u});
+            }
+        }
+        result.message = "NOT IMPORTED: " + result.title;
+        return result;
+    };
+    if (luma_file && !is_mod_archive(source)) {
+        return refuse_luma();
+    }
     if (!folder && !is_mod_archive(source)) {
         result.message = "NOT AN ARCHIVE NEBULA READS (ZIP, 7Z, RAR OR TAR): " + utf8(source.filename());
         return result;
@@ -658,6 +678,11 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         return result;
     }
     const bool copied = folder ? copy_folder(source, writer, result) : extract_archive(source, writer, result);
+    if (luma_file && copied && (result.files == 0u || !fs::is_regular_file(writer.staging / "luma.json", error))) {
+        // Its luma.json at the top (a .luma has no folder above it to lift).
+        fs::remove_all(writer.staging, error);
+        return refuse_luma();
+    }
     if (!copied || result.files == 0u) {
         if (copied) result.message = folder ? "THE FOLDER HOLDS NO FILES" : "THE ARCHIVE HOLDS NO FILES";
         fs::remove_all(writer.staging, error);

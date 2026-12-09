@@ -388,10 +388,28 @@ fs::path crash_folder() {
                                              kPlayersProgram ? ::galaxy::nebula_data_directory() : fs::path{}, kPlayersProgram);
 }
 
-// The player sees the report; a hidden start (a test) and the headless host keep it in its file.
+// Started by a script or a terminal that reads what it writes (MODQA-004): its stdout a pipe, a file or a console (on
+// Windows, not NUL), or --console-log 1. A start from a shortcut, the Start menu, a file manager or a desktop entry has
+// none of these.
+bool output_is_read() {
+    if (::galaxy::launch_args().console_log) return true;
+#if defined(_WIN32)
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out == nullptr || out == INVALID_HANDLE_VALUE) return false;
+    const DWORD type = GetFileType(out);
+    DWORD mode = 0;
+    return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK || (type == FILE_TYPE_CHAR && GetConsoleMode(out, &mode) != 0);
+#else
+    struct stat facts {};
+    return isatty(STDOUT_FILENO) != 0 || (fstat(STDOUT_FILENO, &facts) == 0 && S_ISFIFO(facts.st_mode));
+#endif
+}
+
+// The player sees the report; a hidden start (a test), a start whose output a script or terminal reads (the report is
+// in its log lines there, and no window waits on it) and the headless host keep it in its file.
 bool crash_dialog_wanted() {
 #if defined(NEBULA_HOST_RENDERER) || defined(NEBULA_HOST_SDL)
-    return !::galaxy::launch_args().started_hidden;
+    return !::galaxy::launch_args().started_hidden && !output_is_read();
 #else
     return false;
 #endif
@@ -5979,9 +5997,18 @@ void svc_app_restart(void*) {
 }
 
 
-// The mod tools (run_mods_tool): the first argument names one.
-bool is_mods_tool(std::string_view first) {
-    return galaxy::mod_support() && (first == "--import-mod" || first == "--list-mods" || first == "--remove-mod");
+// The mod tools (run_mods_tool): an argument names one.
+bool is_mods_tool(std::string_view word) {
+    return galaxy::mod_support() && (word == "--import-mod" || word == "--list-mods" || word == "--remove-mod");
+}
+
+// Where the mods tool's option stands among the arguments, wherever it is (the folder options may come first, as a
+// script writes them); 0 for a start of the game.
+int mods_tool_at(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (is_mods_tool(argv[i])) return i;
+    }
+    return 0;
 }
 
 // The launch arguments a mods tool takes too: the folders it works in.
@@ -6516,9 +6543,13 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     std::string game_id = "RMGE01";
     std::vector<fs::path> sources;
     fs::path pak;
-    const bool list = !args.empty() && args[0] == "--list-mods";
-    const bool remove = !args.empty() && args[0] == "--remove-mod";
-    for (std::size_t i = 1; i < args.size(); ++i) {
+    std::size_t tool = 0;
+    while (tool < args.size() && !is_mods_tool(utf8_of(args[tool]))) ++tool;
+    const bool list = tool < args.size() && args[tool] == "--list-mods";
+    const bool remove = tool < args.size() && args[tool] == "--remove-mod";
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (i == tool) continue;
+        const std::string word = utf8_of(args[i]);
         if (args[i] == "--game" && i + 1u < args.size()) {
             game_id = utf8_of(args[++i]);
         } else if (args[i] == "--pak" && i + 1u < args.size()) {
@@ -6527,11 +6558,20 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
             if (read_game_id(pak, id)) {
                 game_id = id;
             }
-        } else if (is_tool_folder_option(utf8_of(args[i])) && i + 1u < args.size()) {
+        } else if (is_tool_folder_option(word) && i + 1u < args.size()) {
             ++i;  // read_launch_args took it: not a mod to import
+        } else if (word.rfind("--", 0) == 0) {
+            // An option the tools do not take: said, nothing done (a word for the game is no mod to import).
+            std::printf("{\"ok\":false,\"message\":%s}\n", json_text("unknown option " + word).c_str());
+            return 2;
         } else {
             sources.push_back(args[i]);
         }
+    }
+    if (!list && sources.empty()) {
+        std::printf("{\"ok\":false,\"message\":%s}\n",
+                    json_text(remove ? "--remove-mod needs a mod id" : "--import-mod needs a file or folder").c_str());
+        return 2;
     }
     const fs::path settings_folder = galaxy::runtime_settings_folder();
     if (settings_folder.empty()) {
@@ -6724,8 +6764,8 @@ void read_launch_args(int argc, char** argv) {
     // A mods tool (--import-mod a.luma b.luma --pak P --data D) has its own words between the options, so only its
     // folder options are read, wherever they are (LumaLink's `run` names the data folder it found); a start's
     // arguments are pairs.
-    if (argc >= 2 && is_mods_tool(argv[1])) {
-        for (int i = 2; i + 1 < argc; ++i) {
+    if (mods_tool_at(argc, argv) > 0) {
+        for (int i = 1; i + 1 < argc; ++i) {
             const std::string_view key = argv[i];
             if (key == "--data") {
                 args.data = path_at(++i);
@@ -6739,12 +6779,12 @@ void read_launch_args(int argc, char** argv) {
         }
     }
     // The folders wherever they stand: a start that ends on an option it does not know still reports into them.
-    if (!(argc >= 2 && is_mods_tool(argv[1]))) {
+    if (mods_tool_at(argc, argv) == 0) {
         if (const int at = galaxy::option_value_at(argc, argv, "--data"); at > 0) args.data = path_at(at);
         if (const int at = galaxy::option_value_at(argc, argv, "--settings"); at > 0) args.settings = path_at(at);
         if (const int at = galaxy::option_value_at(argc, argv, "--crash-dumps"); at > 0) args.crash_dumps = path_at(at);
     }
-    for (int i = 1; i + 1 < argc && !(argc >= 2 && is_mods_tool(argv[1])); i += 2) {
+    for (int i = 1; i + 1 < argc && mods_tool_at(argc, argv) == 0; i += 2) {
         const std::string_view key = argv[i];
         if (key == "--data") {
             args.data = path_at(i + 1);
@@ -7129,7 +7169,7 @@ int main(int argc, char** argv) {
     install_crash_reporter();
 #endif
 #if defined(NEBULA_HOST_RENDERER)
-    if (argc >= 2 && is_mods_tool(argv[1])) {
+    if (mods_tool_at(argc, argv) > 0) {
         return run_mods_tool(argc, argv);
     }
 #endif

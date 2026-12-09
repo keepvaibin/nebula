@@ -192,6 +192,29 @@ bool importing() {
     ok &= expect(galaxy::mods::remove_mod(root / "mods", "Pack copy", nullptr), "the second pack removed");
     const galaxy::mods::ImportResult fake = galaxy::mods::import_mod(root / "fake.zip", root / "mods");
     ok &= expect(!fake.ok && !fake.message.empty(), "a file that is no archive is refused with a reason");
+    // A .luma is a package by its name (MODQA-005): one holding no luma.json, or one that is no zip, is refused and nothing
+    // is placed; a check, when given, says why on the file the player gave.
+    make(root / "empty.luma", ARCHIVE_FORMAT_ZIP, {{"readme.txt", "hi"}});
+    write(root / "fake.luma", "PNG, not a zip");
+    const galaxy::mods::ImportResult empty_luma = galaxy::mods::import_mod(root / "empty.luma", root / "mods");
+    ok &= expect(!empty_luma.ok && empty_luma.refused && empty_luma.id.empty() && empty_luma.title == "empty.luma" &&
+                     empty_luma.findings.size() == 1u && empty_luma.findings[0].error && empty_luma.findings[0].code == 200u &&
+                     !fs::exists(root / "mods" / "empty"),
+                 "a .luma with no luma.json is refused, by its file's name, and not placed");
+    const galaxy::mods::ImportResult fake_luma = galaxy::mods::import_mod(root / "fake.luma", root / "mods");
+    ok &= expect(!fake_luma.ok && fake_luma.refused && fake_luma.title == "fake.luma" && !fs::exists(root / "mods" / "fake"),
+                 "a .luma that is no zip is refused as a mod");
+    std::string checked;
+    const galaxy::mods::ImportCheck says = [&](const fs::path& file, const std::string&, galaxy::mods::ImportResult& r) {
+        checked = file.filename().string();
+        r.checked = true;
+        r.refused = true;
+        r.findings.push_back({true, 100u, checked, checked + " is not a .luma", 0u, 0u});
+        return false;
+    };
+    const galaxy::mods::ImportResult said = galaxy::mods::import_mod(root / "fake.luma", root / "mods", {}, nullptr, says);
+    ok &= expect(!said.ok && said.refused && checked == "fake.luma" && said.findings.size() == 1u && said.findings[0].code == 100u,
+                 "the check's words, on the file the player gave");
     std::vector<std::string> left;
     for (const auto& entry : fs::directory_iterator(root / "mods", ec)) left.push_back(entry.path().filename().string());
     std::sort(left.begin(), left.end());
