@@ -35,7 +35,7 @@ A panel grows to its widest row, up to 32% of the screen's width. A row that is 
 | [`value`](#value) | Function | A label at the left and its value at the right. |
 | [`bar`](#bar) | Function | A label and a bar filled from 0 to 1 (outside that, the nearest end), with a value at its right ("" for none). |
 | [`separator`](#separator) | Function | A thin line between groups of rows. |
-| [`keys`](#keys) | Function | Keys and what they do: `keys` as "key:f5", "key:w", "mouse:middle", or "action:<option key>" for one of the mod's own key options, drawn as the player bound it. |
+| [`keys`](#keys) | Function | Keys and what they do: `keys` as "key:f5", "key:w", "mouse:middle", or "action:<option key>" for one of the mod's own key options, drawn as the player bound it (the kit names the mod for the game: "action:<mod id>/<option key>"). |
 | [`line`](#line) | Function | One line of plain text. |
 | [`Panel`](#panel) | Struct | A panel's handle. Its functions are also module functions (`panel.set_rows(p, rows)`). |
 | [`open`](#open) | Function | A panel in `corner` with `rows`, shown: it is the corner's newest, so it shows over any other there. |
@@ -104,7 +104,7 @@ A thin line between groups of rows.
 pub fn keys(keys: list<text>, hint: text) -> Row
 ```
 
-Keys and what they do: `keys` as "key:f5", "key:w", "mouse:middle", or "action:<option key>" for one of the mod's own key options, drawn as the player bound it.
+Keys and what they do: `keys` as "key:f5", "key:w", "mouse:middle", or "action:<option key>" for one of the mod's own key options, drawn as the player bound it (the kit names the mod for the game: "action:<mod id>/<option key>").
 
 ### `line`
 
