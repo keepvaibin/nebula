@@ -96,7 +96,7 @@ struct ManifestCheck {
     std::size_t count = 0;
     std::string why;
 };
-// A tables or messages reload's cook (set_overlay_recook), on a thread of its own: done once `result` is set.
+// A tables, messages or shaders reload's cook (set_overlay_recook), on a thread of its own: done once `result` is set.
 struct RecookJob {
     std::atomic<bool> done{false};
     OverlayRecook result;
@@ -112,7 +112,7 @@ struct ContentReload {
     std::uint32_t frames = 0;
     std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
     std::shared_ptr<ManifestCheck> check;  // manifest
-    std::shared_ptr<RecookJob> recook;     // tables, messages
+    std::shared_ptr<RecookJob> recook;     // tables, messages, shaders
     std::uint32_t asked_at = 0;            // tables, messages: the frame the game was asked to read its messages again
 };
 std::optional<ContentReload> g_content;
@@ -124,8 +124,8 @@ std::vector<std::pair<std::string, galaxy::dev_session::ReloadRequest>> g_later;
 std::atomic<std::uint64_t> g_textures_asked{0};
 std::atomic<std::uint64_t> g_textures_served{0};
 std::atomic<bool> g_textures_packs_on{true};
-// Tables and messages (set_overlay_recook, text_reload_asked).
-std::atomic<OverlayRecook (*)()> g_recook{nullptr};
+// Tables, messages and shaders (set_overlay_recook, text_reload_asked).
+std::atomic<OverlayRecook (*)(bool)> g_recook{nullptr};
 std::atomic<std::uint64_t> g_text_asked{0};
 std::atomic<std::uint64_t> g_text_served{0};
 
@@ -1283,16 +1283,23 @@ void begin_overlay(ContentReload& c) {
         end_content(false, c.id + " is not one of this session's mods");
         return;
     }
-    OverlayRecook (*const recook)() = g_recook.load(std::memory_order_acquire);
+    OverlayRecook (*const recook)(bool) = g_recook.load(std::memory_order_acquire);
     if (recook == nullptr) {
         end_content(false, "this Nebula cooks no mods");
         return;
     }
     c.recook = std::make_shared<RecookJob>();
-    std::thread([job = c.recook, recook] {
-        job->result = recook();
+    const bool shaders = c.request.kind == galaxy::dev_session::ReloadKind::Shaders;
+    std::thread([job = c.recook, recook, shaders] {
+        job->result = recook(shaders);
         job->done.store(true, std::memory_order_release);
     }).detach();
+}
+
+// What a shaders reload says with its ok result: a material takes its program when its model is read, so a model in
+// the stage now shows the new one when the stage loads again.
+std::string shaders_why(const OverlayRecook& r) {
+    return r.programs == 0u ? "no shader's text changed" : "the new shaders show once the stage loads again";
 }
 
 // What a tables or messages reload says with its ok result.
@@ -1314,10 +1321,13 @@ void overlay_step(ContentReload& c) {
             return;
         }
         const OverlayRecook& r = c.recook->result;
-        c.count = r.changed;
+        const bool shaders = c.request.kind == galaxy::dev_session::ReloadKind::Shaders;
+        c.count = shaders ? r.programs : r.changed;
         c.restart = r.restart;
         if (!r.ok || r.restart) {
             end_content(r.ok, r.why);
+        } else if (shaders) {
+            end_content(true, shaders_why(r));
         } else if (r.messages) {
             c.ticket = g_text_asked.fetch_add(1u, std::memory_order_acq_rel) + 1u;
             c.asked_at = c.frames;
@@ -1360,6 +1370,7 @@ void begin_request(std::string id, galaxy::dev_session::ReloadRequest request) {
             break;
         case ReloadKind::Tables:
         case ReloadKind::Messages:
+        case ReloadKind::Shaders:
             begin_overlay(*g_content);
             break;
         default:
@@ -1417,7 +1428,7 @@ void texture_reload_served(std::uint64_t asked, bool packs_on) noexcept {
     g_textures_served.store(asked, std::memory_order_release);
 }
 
-void set_overlay_recook(OverlayRecook (*recook)()) noexcept {
+void set_overlay_recook(OverlayRecook (*recook)(bool shaders)) noexcept {
     g_recook.store(recook, std::memory_order_release);
 }
 

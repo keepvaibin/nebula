@@ -109,6 +109,8 @@ galaxy_test(galaxy_stats_tests SOURCES ${rt}/stats_tests.cpp LIBS galaxy_runtime
 galaxy_test(galaxy_controls_tests SOURCES ${rt}/controls_tests.cpp LIBS galaxy_runtime_settings galaxy_native_input)
 galaxy_test(galaxy_mod_actions_tests SOURCES ${rt}/input/mod_actions_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_rich_text_tests SOURCES ${rt}/ui/rich_text_tests.cpp LIBS galaxy_runtime_settings)
+# Mods' programs loaded at the start and while the game runs (Dev Mode's shader reload), read from another thread.
+galaxy_test(galaxy_mod_shaders_tests SOURCES ${render_src}/mod_shaders.cpp ${render_src}/mod_shaders_tests.cpp)
 galaxy_test(galaxy_keyboard_layout_tests SOURCES ${rt}/input/keyboard_layout_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_keyboard_state_tests SOURCES ${rt}/input/keyboard_state_tests.cpp)
 # A key event of a host whose keys are physical places (SDL) against the default layout: W A S D, Space and Control.

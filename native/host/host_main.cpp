@@ -5831,7 +5831,7 @@ std::string gDevCookLanguage;
 fs::path gDevCookFolder;      // <settings>/mods/.cooked
 std::uint32_t gDevCooks = 0;  // reload-<n>.pak: this session's cooks for reloads (one reload at a time)
 bool dev_mode_on();
-galaxy::mods::OverlayRecook dev_recook();
+galaxy::mods::OverlayRecook dev_recook(bool shaders);
 
 // Ends the background cook's wait: with a plan made from a changed answer, or with none (cook as planned).
 void layers_answered(std::optional<galaxy::mods::ModPlan> plan) {
@@ -6333,7 +6333,7 @@ void count_recooked(const galaxy::assets::AssetStore& fresh, std::int32_t folder
 // again on the game's own files (game.pak opened again alone, as the start planned on it) and cooked to a store of their
 // own, which then stands for the attached one (AssetStore::replace_overlay). What changed is what a find now gives
 // differently.
-galaxy::mods::OverlayRecook dev_recook() {
+galaxy::mods::OverlayRecook dev_recook(bool shaders) {
     galaxy::mods::OverlayRecook out;
     if (!gPak.store.has_overlay()) {
         out.ok = true;
@@ -6370,6 +6370,31 @@ galaxy::mods::OverlayRecook dev_recook() {
             return out;
         }
         count_recooked(fresh, 0, std::string(), out, 0u);
+    }
+    if (shaders) {
+        // The programs whose text changed (a program is its text's hash: the others are loaded already and skipped),
+        // built and loaded before the cooked files are put in place, so a compile error leaves the last cook and its
+        // programs as they were (CONTRACT 8.3). A model takes the new ones when it is read again.
+        fs::path sources = overlay;
+        sources.replace_extension("sources");
+        std::vector<fs::path> brought;
+        for (const fs::path& mod : plan.luma_folders) {
+            brought.push_back(mod / "shaders" / galaxy::render::program_file_name());
+        }
+        const fs::path programs = gDevCookFolder / (name + ".shaders");
+        const galaxy::render::ModShaderBuild built = galaxy::render::build_missing_mod_shaders(sources, brought, programs, {});
+        if (!built.problem.empty()) {
+            out = {};
+            out.why = built.problem;
+            return out;
+        }
+        if (built.built != 0u && galaxy::render::load_mod_shaders(programs) != galaxy::render::ModShadersResult::Loaded) {
+            out = {};
+            out.why = "the mods' new shaders could not be read";
+            return out;
+        }
+        galaxy::render::load_mod_program_flags(sources / "flags.tsv");
+        out.programs = built.built;
     }
     if (!gPak.store.replace_overlay(overlay)) {
         out = {};

@@ -17,14 +17,16 @@
 namespace galaxy::render {
 
 enum class ModShadersResult { Loaded, Unreadable, OtherInterface };
-// Loads one file before the renderer starts; anything else adds nothing. OtherInterface: compiled for a build whose program
-// headers differ: the mod must be converted again.
+// Loads one file; anything else adds nothing. Before the renderer starts, or while it runs (Dev Mode's shader reload):
+// the program table's readers on any thread see the programs before the load or after it, never locked. A program
+// already loaded keeps its bytes (the same text in two mods is one program). OtherInterface: compiled for a build whose
+// program headers differ: the mod must be converted again.
 ModShadersResult load_mod_shaders(const std::filesystem::path& file);
 [[nodiscard]] ProgramBytes mod_program_bytes(std::uint64_t id, unsigned variant, bool pixel) noexcept;
 // A mod's program has no program_table row: what the table keeps a row for (its flags: 1 reads the world, 2 lit, 4 sums
 // the key; a vertex stage's coordinates) comes from the cook's flags.tsv beside the texts (one line a text:
-// "<v|p><16 hex digits>\t<flags>\t<coords>"). Loaded once before the renderer starts, with load_mod_shaders; a line
-// that is not one of those is skipped. False when the file is absent or unreadable.
+// "<v|p><16 hex digits>\t<flags>\t<coords>"). Loaded with load_mod_shaders, as it is; a line that is not one of those
+// is skipped. False when the file is absent or unreadable.
 bool load_mod_program_flags(const std::filesystem::path& file);
 struct ModProgramFlags {
     bool known = false;  // flags.tsv names the program

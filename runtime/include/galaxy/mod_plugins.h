@@ -236,9 +236,13 @@ struct OverlayRecook {
     std::size_t changed = 0;  // files and archives whose bytes differ from what a find gave before
     bool stage = false;       // one of them is a stage's (StageData)
     bool messages = false;    // one of them is a language's messages (<Language>/MessageData)
-    std::string why;          // not ok, or restart: why
+    std::size_t programs = 0; // shaders: the mods' programs built and loaded (those whose text changed)
+    std::string why;          // not ok, or restart: why (a shader's compile error: the compiler's words)
 };
-void set_overlay_recook(OverlayRecook (*recook)()) noexcept;
+// The host's cook of the session's mods again (Dev Mode's tables, messages and shaders reloads), on a thread of its own.
+// `shaders`: the mods' programs whose text changed are built and loaded before the cooked files are put in place; a
+// compile error leaves the last cook and its programs as they were.
+void set_overlay_recook(OverlayRecook (*recook)(bool shaders)) noexcept;
 // When a recook changed messages, the game reads them again (game thread): whenever text_reload_asked() is not the number
 // it last took, it reads its messages from the store as it is now and says text_reload_served with that number.
 [[nodiscard]] std::uint64_t text_reload_asked() noexcept;

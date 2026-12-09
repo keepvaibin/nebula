@@ -16,7 +16,7 @@ pub const CAPABILITIES_SCHEMA: u32 = 1;
 /// The hot-reload kinds a Dev Mode Nebula serves (CONTRACT-M1-M2 8.3), as `reload_kinds` says them: LumaLink asks only
 /// for these; a request of another kind is answered not ok. The game's own list is dev_session.h kReloadKindsServed:
 /// keep the two alike.
-pub const RELOAD_KINDS: [&str; 5] = ["code", "textures", "tables", "messages", "manifest"];
+pub const RELOAD_KINDS: [&str; 6] = ["code", "textures", "shaders", "tables", "messages", "manifest"];
 
 /// What both files are made from.
 pub struct TargetInput<'a> {
