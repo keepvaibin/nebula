@@ -148,6 +148,14 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("locale_en_us", same(f.locale, "en-US"));
         lt_fact("os_empty", f.os[0] == 0);
         lt_fact("gpu_empty", f.gpu[0] == 0);
+        /* 1.2: off outside a verified dev session; reserved 0. A 1.0 or 1.1 mod's 320-byte struct gets no more. */
+        lt_fact("dev_mode", f.dev_mode);
+        lt_fact("reserved2", f.reserved2);
+        LumaSystemFacts old;
+        for (unsigned i = 0; i < sizeof(old); i++) ((unsigned char*)&old)[i] = 0xAB;
+        old.size = 320;
+        lt_fact("facts_320", sys->facts(lt_mod, &old));
+        lt_fact("facts_320_untouched", old.dev_mode == 0xABABABABu && old.reserved2 == 0xABABABABu);
         LumaSystemDisplay d = {.size = sizeof(LumaSystemDisplay)};
         lt_fact("display", sys->display(lt_mod, &d));
         lt_fact("width_some", d.width > 0);

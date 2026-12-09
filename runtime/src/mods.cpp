@@ -1271,6 +1271,18 @@ std::string played_language() {
     return s_played_language;
 }
 
+namespace {
+std::atomic<bool> s_dev_mode{false};
+}
+
+void set_dev_mode(bool on) {
+    s_dev_mode.store(on, std::memory_order_release);
+}
+
+bool dev_mode() {
+    return s_dev_mode.load(std::memory_order_acquire);
+}
+
 std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
     // (The packs' categories wait for start_texture_sorting's index and are counted again when it is ready.)
     fs::path folder;

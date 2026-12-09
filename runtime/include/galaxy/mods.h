@@ -317,6 +317,10 @@ struct ModPlan {
 void set_played_language(std::string folder);
 // The folder set_played_language gave (UsEnglish before it); any thread.
 [[nodiscard]] std::string played_language();
+// Dev Mode: on only when the host verified a LumaLink dev session at start (--dev-session); set once before the mods
+// load, read on any thread (system facts' dev_mode, the title badge, the dev corner panel).
+void set_dev_mode(bool on);
+[[nodiscard]] bool dev_mode();
 // Builds the plan from the list scan_mods(game_id) returned at start, so the start scans only once. Call
 // set_played_language first.
 [[nodiscard]] ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::string& game_id,

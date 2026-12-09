@@ -12,7 +12,7 @@ extern "C" {
 
 #define LUMA_SYSTEM_NAME "system"
 #define LUMA_SYSTEM_MAJOR 1u
-#define LUMA_SYSTEM_MINOR 1u
+#define LUMA_SYSTEM_MINOR 2u
 #define LUMA_SYSTEM_CLIPBOARD_NAME "system.clipboard"
 #define LUMA_SYSTEM_CLIPBOARD_MAJOR 1u
 #define LUMA_SYSTEM_CLIPBOARD_MINOR 0u
@@ -31,8 +31,8 @@ typedef enum LumaSystemPlatform {
 } LumaSystemPlatform;
 typedef enum LumaSystemArch { LUMA_SYSTEM_X64 = 0, LUMA_SYSTEM_ARM64 = 1 } LumaSystemArch;
 typedef enum LumaSystemRenderer { LUMA_SYSTEM_D3D12 = 0, LUMA_SYSTEM_VULKAN = 1, LUMA_SYSTEM_METAL = 2 } LumaSystemRenderer;
-/* The disc's region: RMGE01, RMGP01, RMGJ01. */
-typedef enum LumaSystemRegion { LUMA_SYSTEM_US = 0, LUMA_SYSTEM_EU = 1, LUMA_SYSTEM_JP = 2 } LumaSystemRegion;
+/* The disc's region: RMGE01, RMGP01, RMGJ01, RMGK01 (1.2). */
+typedef enum LumaSystemRegion { LUMA_SYSTEM_US = 0, LUMA_SYSTEM_EU = 1, LUMA_SYSTEM_JP = 2, LUMA_SYSTEM_KR = 3 } LumaSystemRegion;
 
 /* What does not change in a session. Strings are UTF-8, NUL-terminated, cut at a character's end to fit. */
 typedef struct LumaSystemFacts {
@@ -50,7 +50,10 @@ typedef struct LumaSystemFacts {
     char locale[40];          /* the player's system locale, BCP 47: "en-US", "pt-BR", "zh-Hant-TW" */
     char os[64];              /* the system's name and version for people, e.g. "Windows 11 (26200)"; "" when unknown */
     char gpu[128];            /* the renderer's device, e.g. "NVIDIA GeForce RTX 4070"; "" when unknown */
-} LumaSystemFacts;          /* 1.0: 320 bytes */
+    /* 1.2 (a mod built for 1.0 or 1.1 passes size 320 and is given only the fields above). */
+    uint32_t dev_mode;        /* 1: Nebula runs in Dev Mode, started by LumaLink's verified dev session; else 0 */
+    uint32_t reserved2;       /* 0 */
+} LumaSystemFacts;          /* 1.0: 320 bytes; 1.2: 328 */
 
 /* The game window's display now. Pixels are the window's drawable pixels (what the game renders into). */
 typedef struct LumaSystemDisplay {
@@ -68,7 +71,8 @@ typedef struct LumaSystemDisplay {
 
 typedef struct LumaSystemService {
     LumaServiceTable base;
-    /* 1.0. Any thread. Fills `out` (out->size bytes, whole fields). LUMA_OK. A null out, or a size below 1.0's (320):
+    /* 1.0. Any thread. Fills `out` (out->size bytes, whole fields: 320 gives 1.0's, 328 1.2's). LUMA_OK. A null out,
+       or a size below 1.0's (320):
        LUMA_E_ARGUMENT, reported (Service.Argument "out", Service.StructSize). */
     int32_t (*facts)(const LumaMod* mod, LumaSystemFacts* out);
     /* 1.0. Game thread. The display now. LUMA_OK. `changes` 0: the host gave no snapshot yet (and every other field 0;
