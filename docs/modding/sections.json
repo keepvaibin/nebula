@@ -54,6 +54,7 @@
       "icon": "≡",
       "pages": [
         "luma-json.md",
+        "rich-text.md",
         "luma-file-format.md",
         "table-keys.md",
         "test-files.md",

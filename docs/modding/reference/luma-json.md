@@ -9,6 +9,13 @@ contentType: reference
 
 `luma.json` is the manifest at the top of every mod. It says who made the mod, which game it is for, and what it brings. It is UTF-8 JSON with no comments and no duplicate keys, at most 1 MiB.
 
+There are two formats, and `format` says which one a manifest uses:
+
+* **1.1**, which `lumalink new` writes. It adds a banner, a description in [Nebula Rich Text](rich-text.md), captioned pictures, credits, categories and tags, a save mode, keyboard and mouse defaults for `key` options, the Korean disc, and a Nebula version condition for layers.
+* **1.0**. Every 1.0 manifest stays valid and loads as it always has.
+
+A key or value that only 1.1 has, in a manifest that says `"format": "1.0"`, is an error (L222, "needs format 1.1"). A Nebula older than the format refuses the mod (L205).
+
 `lumalink new` writes the smallest valid manifest:
 
 ```shell
@@ -17,13 +24,14 @@ lumalink new moon-jump --id moon.jump --name "Moon jump" --summary "Hold jump to
 
 ```json
 {
-  "format": "1.0",
+  "format": "1.1",
   "id": "moon.jump",
   "version": "0.1.0",
   "name": "Moon jump",
   "summary": "Hold jump to rise.",
   "authors": ["me"],
-  "game": {"id": "RMG", "regions": ["RMGE01", "RMGP01", "RMGJ01"]}
+  "game": {"id": "RMG", "regions": ["RMGE01", "RMGP01", "RMGJ01", "RMGK01"]},
+  "nebula": ">=2.0.0"
 }
 ```
 
@@ -33,19 +41,24 @@ lumalink new moon-jump --id moon.jump --name "Moon jump" --summary "Hold jump to
 
 ```json
 {
-  "format": "1.0",
+  "format": "1.1",
   "id": "gold-flower",
   "version": "1.0.0",
   "name": "Gold Flower",
   "summary": "Gold Mario throws gold balls; enemies they hit turn to coins.",
+  "description": "media/description.md",
   "text": { "JpJapanese": { "name": "ゴールドフラワー", "summary": "...",
                             "permissions": { "net.internet": "..." } } },
   "authors": ["keepvaibin"],
+  "credits": [ { "name": "keepvaibin", "role": "Code and art" } ],
   "license": "GPL-3.0-only",
-  "links": { "home": "https://example.org/gold-flower" },
+  "links": { "home": "https://example.org/gold-flower", "discord": "https://discord.gg/example" },
+  "categories": ["Gameplay"],
+  "tags": ["power-up", "coins"],
   "icon": "media/icon.png",
-  "pictures": ["media/shot1.png"],
-  "game": { "id": "RMG", "regions": ["RMGE01", "RMGP01", "RMGJ01"] },
+  "banner": "media/banner.webp",
+  "pictures": ["media/shot1.png", { "path": "media/shot2.webp", "caption": "A gold ball turns a Goomba into coins." }],
+  "game": { "id": "RMG", "regions": ["RMGE01", "RMGP01", "RMGJ01", "RMGK01"] },
   "nebula": ">=2.0.0",
   "needs": [ { "id": "lumakit", "version": ">=1.0.0" } ],
   "conflicts": [ { "id": "other-flower", "why": "Both change the Fire Flower." } ],
@@ -54,7 +67,8 @@ lumalink new moon-jump --id moon.jump --name "Moon jump" --summary "Hold jump to
   "options": [
     { "key": "balls", "kind": "number", "default": 3, "min": 1, "max": 10, "step": 1, "name": "Balls at once" },
     { "key": "look", "kind": "choice", "default": "shiny", "values": ["shiny", "matte"], "name": "Look",
-      "value_names": { "shiny": "Shiny", "matte": "Matte" } }
+      "value_names": { "shiny": "Shiny", "matte": "Matte" } },
+    { "key": "throw", "kind": "key", "default": { "keyboard": "key:f", "pad": "b" }, "name": "Throw a ball" }
   ],
   "permissions": [ { "name": "net.internet", "hosts": ["api.example.org"], "why": "Uploads your best times." } ],
   "layers": [
@@ -76,18 +90,23 @@ A key not on this list is an error (L202), and a missing required key is an erro
 
 | Key | Required | Meaning and rules |
 |---|---|---|
-| `format` | Yes | The format version the mod needs, such as `"1.0"`. A game older than that refuses the mod (L205). |
+| `format` | Yes | `"1.1"` or `"1.0"`: the format the manifest is written in. A game older than that refuses the mod (L205). |
 | `id` | Yes | 3 to 64 characters: lowercase letters, digits, `-` and `.`, starting with a letter (L206). |
 | `version` | Yes | A semantic version, `MAJOR.MINOR.PATCH`, with an optional `-PRERELEASE`. Compared by semantic versioning rules. |
 | `name` | Yes | 1 to 64 characters on one line. |
 | `summary` | Yes | 1 to 200 characters on one line. |
+| `description` | No | Format 1.1. The mod's longer description, shown on its page in the game, in [Nebula Rich Text](rich-text.md): the text itself, up to 16 KiB, or the path of a `media/NAME.md` file, up to 64 KiB. Translated with `text`. In format 1.0, `description` is the previous format's name for `summary` (L220). |
 | `text` | No | The mod's text in other languages. For more information, see [text](#text). |
 | `authors` | Yes | 1 to 16 names. |
+| `credits` | No | Format 1.1. Up to 32 people, each `{ "name": ..., "role": ... }`, 1 to 64 characters each. |
 | `license` | No | An SPDX license expression. |
-| `links` | No | `home`, `source` and `issues`: each an `https` URL. |
-| `icon` | No | A square PNG under `media/`, 64 to 1024 pixels. |
-| `pictures` | No | Up to 8 PNG or JPEG files under `media/`, each at most 4096 pixels on a side. A file under `media/` that neither `icon` nor `pictures` names is an error. |
-| `game` | Yes | `id`: `"RMG"` (Super Mario Galaxy). Any other game is refused, with the game named. `regions`: the discs the mod works with (`RMGE01`, `RMGP01`, `RMGJ01`). The default is all three. A player with another region sees the mod as off, with the reason. |
+| `links` | No | `home`, `source` and `issues`, and in format 1.1 `donate` and `discord`: each an `https` URL. |
+| `categories` | No | Format 1.1. Up to 3, each once: `Gameplay`, `Stages`, `Graphics`, `Textures`, `Audio`, `UI`, `Characters`, `Quality of Life`, `Library` or `Dev Tools`. |
+| `tags` | No | Format 1.1. Up to 8 words of your own, each once: 1 to 24 of `a-z`, `0-9` and `-`, not starting or ending with `-`. |
+| `icon` | No | A square picture under `media/`, 64 to 1024 pixels: PNG, or in format 1.1 also JPEG or WebP. |
+| `banner` | No | Format 1.1. A wide picture under `media/` for the top of the mod's page: PNG, JPEG or WebP, 16 to 2048 pixels wide and 16 to 1024 high. |
+| `pictures` | No | Pictures under `media/`, each at most 4096 pixels on a side. Format 1.0: up to 8, PNG or JPEG, each a path. Format 1.1: up to 12, PNG, JPEG or WebP, each a path or `{ "path": ..., "caption": ... }` with a caption of 1 to 120 characters. A file under `media/` that nothing names is an error: not `icon`, `banner`, `pictures`, the description file or a picture in the description. |
+| `game` | Yes | `id`: `"RMG"` (Super Mario Galaxy). Any other game is refused, with the game named. `regions`: the discs the mod works with: `RMGE01`, `RMGP01`, `RMGJ01`, and in format 1.1 `RMGK01` (the Korean disc). The default is every disc the format names. A player with another region sees the mod as off, with the reason. |
 | `library` | No | `true`: the mod gives functions to other mods (its build writes `code/MOD-ID.lumi`) and runs only while a mod that is on needs it, directly or through another library. Until then, it adds nothing. The default is `false`: a mod that gives functions still runs on its own. |
 | `nebula` | No | A semantic version range of Nebula releases. The default is any release that reads this format. |
 | `needs` | No | Other mods by `id`, each with a `version` range. Each must be installed, on and loaded before this mod, or this mod is off with the reason. |
@@ -100,6 +119,7 @@ A key not on this list is an error (L202), and a missing required key is an erro
 | `layers` | No | The layers, in the order they apply. For more information, see [layers](#layers). |
 | `code` | When `code/` exists | `platforms`: the platforms built. `libraries`: for each platform, extra library file names in `code/PLATFORM/`, in the order they load. Any extra library needs the `native` permission. |
 | `saves` | When `saves/` exists | Each save: `region`, `file` (under `saves/REGION/`) and `why` (one line, which the player sees when asked). |
+| `save_mode` | No | Format 1.1. Which save the game plays while the mod is on: `shared` (the default), the player's own save; `own`, a fresh save of the mod's own; or `copy`, a save of the mod's own that starts as a copy of the player's. |
 | `kit` | When `kit/` exists | Each kit module's ID and the version of its data schema. The module's schema checks the data. |
 | `build` | When LumaLink built `code/` | What `lumalink verify` needs: the LumaLink version and commit, and the self-description the build used. |
 | `pre_standard` | No | Keys of the previous mod format. For more information, see [Keys of the previous format](#keys-of-the-previous-format). |
@@ -111,6 +131,7 @@ A key not on this list is an error (L202), and a missing required key is an erro
 Each language can have:
 
 * `name` and `summary`.
+* `description`, in format 1.1: the text itself or the path of a `media/NAME.md` file, as the top-level key.
 * For each option, `name` and `value_names`.
 * `permissions`: each permission's `why`, by the permission's name, 1 to 200 characters. A permission the mod does not ask for is an error (L202).
 
@@ -130,7 +151,21 @@ Each option has a `key` (the same characters as `id`), a `kind`, a `default` and
 
 A `default` outside its own range is an error (L210).
 
-A `key` option is one of the mod's input actions. Its `default` is one of the game's controls, as the input bindings name them, without regard to case: `a`, `b`, `one`, `two`, `plus`, `minus`, `home`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `stick_up`, `stick_down`, `stick_left`, `stick_right`, `c`, `z`, `shake`, `nunchuk_shake`, `pointer_up`, `pointer_down`, `pointer_left`, `pointer_right`, `pointer_recenter` or `jump_back`. Anything else is an error (L210 `Option.KeyDefaultUnknown`). The action follows that control until the player binds it on the **CONTROLS** page, and the player's binding is kept only in the game's settings.
+A `key` option is one of the mod's input actions. The action follows its `default` until the player binds it on the **CONTROLS** page. The player's binding is kept only in the game's settings, and removing it brings the default back. A `default` is one of these:
+
+| Form | Example | Format |
+|---|---|---|
+| One of the game's controls, without regard to case: `a`, `b`, `one`, `two`, `plus`, `minus`, `home`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `stick_up`, `stick_down`, `stick_left`, `stick_right`, `c`, `z`, `shake`, `nunchuk_shake`, `pointer_up`, `pointer_down`, `pointer_left`, `pointer_right`, `pointer_recenter` or `jump_back`. | `"a"` | 1.0 |
+| 2 or 3 of the game's controls joined by `+`, each once. The action is down while all of them are held. | `"minus+plus"` | 1.1 |
+| A key of the keyboard: `key:` and its name. | `"key:f5"` | 1.1 |
+| A mouse button: `mouse:left`, `mouse:right`, `mouse:middle`, `mouse:x1` or `mouse:x2`. | `"mouse:middle"` | 1.1 |
+| One default for each kind of device. `keyboard` takes a `key:` or `mouse:` default, and `pad` takes a control or a chord. Either can be left out, not both. | `{ "keyboard": "key:f5", "pad": "minus+plus" }` | 1.1 |
+
+The keyboard's names are `f1` to `f12`, `a` to `z`, `0` to `9`, `space`, `lshift`, `rshift`, `lctrl`, `rctrl`, `lalt`, `ralt`, `tab`, `grave`, `enter`, `backspace`, `escape`, `bracket_left`, `bracket_right`, `period`, `comma`, `minus`, `equals`, `slash`, `backslash`, `semicolon`, `apostrophe`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `insert`, `delete`, and the keypad's `kp_0` to `kp_9`, `kp_plus`, `kp_minus`, `kp_enter` and `kp_period`, all in lowercase. A letter names the key at that place on a US keyboard, so `key:w` is the key the game's own movement uses on any layout.
+
+Anything else is an error (L210 `Option.KeyDefaultUnknown`). A mod reads an option's default as text: the keyboard's when it gives one, else the pad's.
+
+On the **CONTROLS** page, an action the player has not bound shows its default for the device in use: its key on a keyboard ("F5"), or "Same as Minus + Plus" on a pad.
 
 A layer whose `when.option` names a `text` or `key` option is an error (L301 `Layer.OptionNotChoosing`): the mod reads those options itself, and they choose no layer.
 
@@ -205,6 +240,7 @@ A layer is on when every condition in its `when` holds:
 | `language` | A list of language folders. |
 | `platform` | A list of platforms. |
 | `code` | `true`: the layer is on only when the mod's code chooses it. |
+| `nebula` | Format 1.1. A version range of Nebula, such as `">=2.1.0"`. The layer is on when the running Nebula's version is in it. |
 
 A `code` layer is chosen by the mod's C code, `luma.h`'s `layers` (LumaScript's `on layers` block), which the game asks once at each start, before any mod starts. The game prepares its files with the answer. If a later answer differs from the one the files were prepared with, the game starts again once, before it reads them. A mod with no such block has none of its `code` layers on. A `code` layer on a platform the mod has no code for is an error.
 
@@ -250,6 +286,7 @@ A row's `script`, and the keys `objects` and `scripts`, belong to the previous f
 
 ## Further reading
 
+* [Nebula Rich Text](rich-text.md)
 * [The .luma file format](luma-file-format.md)
 * [Validator rules](validator-rules.md)
 * [lumalink new](lumalink-commands/new.md)
