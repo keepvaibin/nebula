@@ -96,7 +96,7 @@ lumalink build galaxy-theme
 lumalink check galaxy-theme
 ```
 
-`check` checks the sound's description. Nebula cooks the sound file for its own mixer when the game starts with the mod. The last line of the `check` output is `Errors: 0`.
+`check` cooks the sound as the game will, so a sound file the game couldn't read is an error here, before you play. The last line of the `check` output starts with `Errors: 0`.
 
 ## Testing the mod
 
