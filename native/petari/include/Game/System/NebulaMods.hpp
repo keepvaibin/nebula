@@ -72,6 +72,12 @@ namespace NebulaMods {
     // they do not take.
     int32_t setCometSchedule(int32_t dome, const char* const* ppGalaxies, const int32_t* pCoins, int32_t count);
     int32_t setCometTimeLimit(const char* pGalaxy, int32_t mission, int32_t seconds);
+    // The old mod API's add_galaxy, add_hungry_luma, set_event_flag and set_object_change, as above (add_galaxy: -2 for
+    // no scenario archive).
+    int32_t addGalaxy(const NebulaGalaxy* pGalaxy);
+    int32_t addHungryLuma(const char* pGalaxy, int32_t slot, int32_t starBits);
+    int32_t setEventFlag(const char* pName, int32_t kind, int32_t a, int32_t b, const char* pFirst, const char* pSecond);
+    int32_t setObjectChange(int32_t where, const char* pObject, const char* pBecomes);
     // The journey, if a mod says: the stage named, or the game's own.
     const char* firstStage();
     s32 firstMission();

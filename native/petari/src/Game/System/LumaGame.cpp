@@ -2,6 +2,8 @@
 
 #include "Game/Player/MarioConst.hpp"
 #include "Game/System/GalaxyCometScheduler.hpp"
+#include "Game/System/GameEventFlagTable.hpp"
+#include "Game/System/NebulaDataTables.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/System/ScenarioDataParser.hpp"
 #include <luma.h>
@@ -10,9 +12,15 @@
 #include <nebula_format.h>
 #include <cmath>
 
-// The game service (luma_game.h). Game thread throughout. It sets what the old mod API's rows set (NebulaMods: a
-// dome's schedule for GalaxyCometScheduler, a comet mission's time limit; MarioConst's tables), so a converted mod's
-// pre_standard rows and a mod's own calls land in the same place. Nothing is kept here.
+// The game service (luma_game.h). Game thread throughout. It sets what the old mod API's rows set (NebulaMods: added
+// galaxies and their hungry Lumas, progression rows, object swaps, a dome's schedule for GalaxyCometScheduler, a comet
+// mission's time limit; MarioConst's tables), so a converted mod's pre_standard rows and a mod's own calls land in the
+// same place. Nothing is kept here past a call.
+
+// The sizes luma_game.h states for 1.0: a mod built against it passes these, so they never change within 1.x.
+static_assert(sizeof(LumaGameComet) == 72, "LumaGameComet 1.0 is 72 bytes");
+static_assert(sizeof(LumaGameGalaxy) == 352, "LumaGameGalaxy 1.0 is 352 bytes");
+static_assert(sizeof(LumaGameFlag) == 208, "LumaGameFlag 1.0 is 208 bytes");
 
 namespace luma {
     namespace game {
@@ -27,6 +35,8 @@ namespace luma {
             const u32 kTooLate = 720u;
             const u32 kNoGalaxy = 721u;
             const u32 kDomeGap = 722u;
+            const u32 kNoScenario = 723u;
+            const u32 kNameTaken = 724u;
 
             void report(const LumaMod* pMod, const char* pWhere, u32 code, const char* pArg0, const char* pArg1) {
                 const char* args[2] = {pArg0, pArg1};
@@ -69,6 +79,177 @@ namespace luma {
                 return pParser == nullptr || pParser->getScenarioData(pName) != nullptr;
             }
 
+            // Whether the mods' start is over: the host applies the rows and starts each mod before the game builds
+            // its progression and its tables (the comet scheduler is the first made; the galaxy table is read later,
+            // but a table read early must not miss a galaxy added after it).
+            bool startOver() {
+                return GalaxyCometScheduler::isMade() || NebulaDataTables::isGalaxyInfoTableMade();
+            }
+
+            s32 tooLate(const LumaMod* pMod, const char* pWhere) {
+                report(pMod, pWhere, kTooLate, nullptr, nullptr);
+                return LUMA_E_STATE;
+            }
+
+            // A struct the mod passes, read whole after its size is checked against 1.0's.
+            template < typename T >
+            s32 structIn(const LumaMod* pMod, const char* pWhere, const char* pType, const T* pFrom, T* pOut) {
+                u32 size = 0;
+                if (pFrom == nullptr) {
+                    return badArgument(pMod, pWhere, pType);
+                }
+                if (luma_struct_size(sKernel, pMod, pFrom, &size) != LUMA_OK || size < sizeof(T)) {
+                    char foundText[16];
+                    char expectedText[16];
+                    nebula_snprintf(foundText, sizeof(foundText), "%u", size);
+                    nebula_snprintf(expectedText, sizeof(expectedText), "%u", static_cast< u32 >(sizeof(T)));
+                    const char* args[3] = {pType, foundText, expectedText};
+                    sKernel->report(pMod, pWhere, 103u, args, 3);
+                    return LUMA_E_ARGUMENT;
+                }
+                if (sKernel->copy_in(pMod, pOut, pFrom, sizeof(T)) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, pType);
+                }
+                return LUMA_OK;
+            }
+
+            // A fixed text field ended inside its room: false when it fills it (too long to be a name).
+            template < size_t N >
+            bool ended(const char (&rText)[N]) {
+                for (size_t i = 0; i < N; i++) {
+                    if (rText[i] == 0) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // A text field as the old API takes it: null for "".
+            template < size_t N >
+            const char* orNull(const char (&rText)[N]) {
+                return rText[0] != 0 ? rText : nullptr;
+            }
+
+            int32_t svcAddGalaxy(const LumaMod* pMod, const LumaGameGalaxy* pGalaxy) {
+                const char* const pWhere = "game.add_galaxy";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (startOver()) {
+                    return tooLate(pMod, pWhere);
+                }
+                LumaGameGalaxy galaxy;
+                if (const s32 status = structIn(pMod, pWhere, "LumaGameGalaxy", pGalaxy, &galaxy); status != LUMA_OK) {
+                    return status;
+                }
+                if (!ended(galaxy.name) || galaxy.name[0] == 0) {
+                    return badArgument(pMod, pWhere, "name");
+                }
+                if (!ended(galaxy.map_pane) || !ended(galaxy.open_conditions[0]) || !ended(galaxy.open_conditions[1]) ||
+                    !ended(galaxy.open_conditions[2])) {
+                    return badArgument(pMod, pWhere, "galaxy");
+                }
+                if (galaxy.stars_to_open > 255u) {
+                    return badArgument(pMod, pWhere, "stars_to_open");
+                }
+                if (galaxy.dome > LUMA_GAME_DOMES_MOST) {
+                    return badArgument(pMod, pWhere, "dome");
+                }
+                if (galaxy.has_map_position > 1u || !std::isfinite(galaxy.map_position[0]) || !std::isfinite(galaxy.map_position[1])) {
+                    return badArgument(pMod, pWhere, "map_position");
+                }
+                const bool hungry = galaxy.hungry_slot != -1;
+                if (hungry && (galaxy.hungry_slot < 0 || galaxy.hungry_slot > 200 || galaxy.hungry_star_bits == 0u || galaxy.hungry_star_bits > 32767u)) {
+                    return badArgument(pMod, pWhere, "hungry_slot");
+                }
+                // Each name checked before anything is added, so a refusal leaves nothing behind.
+                char luma[sizeof("StarPiece") + sizeof(galaxy.name)];
+                nebula_snprintf(luma, sizeof(luma), "StarPiece%s", galaxy.name);
+                if (!GameEventFlagTable::isNameFree(galaxy.name) || (hungry && !GameEventFlagTable::isNameFree(luma))) {
+                    report(pMod, pWhere, kNameTaken, hungry && GameEventFlagTable::isNameFree(galaxy.name) ? luma : galaxy.name, nullptr);
+                    return LUMA_E_EXISTS;
+                }
+                NebulaGalaxy row = {};
+                row.size = sizeof(NebulaGalaxy);
+                row.name = galaxy.name;
+                row.map_pane = orNull(galaxy.map_pane);
+                for (int i = 0; i < 3; i++) {
+                    row.open_condition[i] = orNull(galaxy.open_conditions[i]);
+                }
+                row.stars_to_open = static_cast< int32_t >(galaxy.stars_to_open);
+                row.dome = static_cast< int32_t >(galaxy.dome);
+                row.has_map_position = static_cast< int32_t >(galaxy.has_map_position);
+                row.map_position[0] = galaxy.map_position[0];
+                row.map_position[1] = galaxy.map_position[1];
+                const int32_t added = NebulaMods::addGalaxy(&row);
+                if (added == -2) {
+                    report(pMod, pWhere, kNoScenario, galaxy.name, nullptr);
+                    return LUMA_E_NOT_FOUND;
+                }
+                if (added != 0) {
+                    return badArgument(pMod, pWhere, "galaxy");
+                }
+                // Its name was free and is the galaxy's own: the Luma's row cannot clash now.
+                if (hungry) {
+                    (void)NebulaMods::addHungryLuma(galaxy.name, galaxy.hungry_slot, static_cast< int32_t >(galaxy.hungry_star_bits));
+                }
+                return LUMA_OK;
+            }
+
+            int32_t svcSetEventFlag(const LumaMod* pMod, const LumaGameFlag* pFlag) {
+                const char* const pWhere = "game.set_event_flag";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (startOver()) {
+                    return tooLate(pMod, pWhere);
+                }
+                LumaGameFlag flag;
+                if (const s32 status = structIn(pMod, pWhere, "LumaGameFlag", pFlag, &flag); status != LUMA_OK) {
+                    return status;
+                }
+                if (!ended(flag.name) || flag.name[0] == 0) {
+                    return badArgument(pMod, pWhere, "name");
+                }
+                if (flag.kind < LUMA_GAME_FLAG_STARS || flag.kind > LUMA_GAME_FLAG_STORY_SYNC) {
+                    return badArgument(pMod, pWhere, "kind");
+                }
+                if (flag.a > 65535u || flag.b > 65535u) {
+                    return badArgument(pMod, pWhere, flag.a > 65535u ? "a" : "b");
+                }
+                if (!ended(flag.first) || !ended(flag.second)) {
+                    return badArgument(pMod, pWhere, !ended(flag.first) ? "first" : "second");
+                }
+                return NebulaMods::setEventFlag(flag.name, static_cast< int32_t >(flag.kind), static_cast< int32_t >(flag.a),
+                                                static_cast< int32_t >(flag.b), orNull(flag.first), orNull(flag.second)) == 0
+                           ? LUMA_OK
+                           : badArgument(pMod, pWhere, "flag");
+            }
+
+            int32_t svcSetObjectChange(const LumaMod* pMod, uint32_t where, const char* pObject, const char* pBecomes) {
+                const char* const pWhere = "game.set_object_change";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (startOver()) {
+                    return tooLate(pMod, pWhere);
+                }
+                if (where > LUMA_GAME_OBJECTS_TREASURE_BOX) {
+                    return badArgument(pMod, pWhere, "where");
+                }
+                char object[96];
+                if (!textIn(pMod, pObject, object, sizeof(object)) || object[0] == 0) {
+                    return badArgument(pMod, pWhere, "object");
+                }
+                char becomes[96] = {};
+                if (pBecomes != nullptr && !textIn(pMod, pBecomes, becomes, sizeof(becomes))) {
+                    return badArgument(pMod, pWhere, "becomes");
+                }
+                return NebulaMods::setObjectChange(static_cast< int32_t >(where), object, orNull(becomes)) == 0
+                           ? LUMA_OK
+                           : badArgument(pMod, pWhere, "object");
+            }
+
             int32_t svcSetCometSchedule(const LumaMod* pMod, uint32_t dome, const LumaGameComet* pComets, uint32_t count) {
                 const char* const pWhere = "game.set_comet_schedule";
                 if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
@@ -83,9 +264,8 @@ namespace luma {
                 if (pComets == nullptr) {
                     return badArgument(pMod, pWhere, "comets");
                 }
-                if (GalaxyCometScheduler::isMade()) {
-                    report(pMod, pWhere, kTooLate, nullptr, nullptr);
-                    return LUMA_E_STATE;
+                if (startOver()) {
+                    return tooLate(pMod, pWhere);
                 }
                 if (dome > 7 && !GalaxyCometScheduler::hasTimePaper(static_cast< s32 >(dome) - 2)) {
                     char domeText[16];
@@ -93,16 +273,12 @@ namespace luma {
                     report(pMod, pWhere, kDomeGap, domeText, nullptr);
                     return LUMA_E_ARGUMENT;
                 }
+                // Each comet's size is the first's: the array is of one build.
                 u32 size = 0;
-                if (luma_struct_size(sKernel, pMod, pComets, &size) != LUMA_OK || size < sizeof(LumaGameComet)) {
-                    char foundText[16];
-                    char expectedText[16];
-                    nebula_snprintf(foundText, sizeof(foundText), "%u", size);
-                    nebula_snprintf(expectedText, sizeof(expectedText), "%u", static_cast< u32 >(sizeof(LumaGameComet)));
-                    const char* args[3] = {"LumaGameComet", foundText, expectedText};
-                    sKernel->report(pMod, pWhere, 103u, args, 3);
-                    return LUMA_E_ARGUMENT;
+                if (const s32 status = structIn(pMod, pWhere, "LumaGameComet", pComets, &sComets[0]); status != LUMA_OK) {
+                    return status;
                 }
+                (void)luma_struct_size(sKernel, pMod, pComets, &size);
                 // Each comet read whole first: nothing is set unless every one is good.
                 LumaGameComet* const comets = sComets;
                 const char** const galaxies = sGalaxies;
@@ -199,6 +375,9 @@ namespace luma {
 
             const LumaGameService cTable = {
                 {sizeof(LumaGameService), LUMA_GAME_MAJOR, LUMA_GAME_MINOR},
+                svcAddGalaxy,
+                svcSetEventFlag,
+                svcSetObjectChange,
                 svcSetCometSchedule,
                 svcSetCometTimeLimit,
                 svcSetPlayerConstant,
@@ -209,6 +388,8 @@ namespace luma {
                 {kTooLate, "Game.TooLate", {"where", nullptr, nullptr, nullptr}},
                 {kNoGalaxy, "Game.NoGalaxy", {"where", "galaxy", nullptr, nullptr}},
                 {kDomeGap, "Game.DomeGap", {"where", "dome", nullptr, nullptr}},
+                {kNoScenario, "Game.NoScenario", {"where", "galaxy", nullptr, nullptr}},
+                {kNameTaken, "Game.NameTaken", {"where", "name", nullptr, nullptr}},
             };
 
             void registered(void* pUser, const LumaServiceKernel* pKernel) {

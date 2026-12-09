@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "7201-game-rules",
-  "about": "game 1.0: a dome's comets and a comet mission's time limit set in the mod's start, a comet schedule refused once the game read them, a player constant read, set and set back; each planted mistake answered and reported",
+  "about": "game 1.0: a progression row, an object swap, a dome's comets and a comet mission's time limit set in the mod's start; galaxies refused for no scenario file and a taken name; every start-only call refused once the game built its tables; a player constant read, set and set back; each planted mistake answered and reported",
   "proves": [
     "services.game",
     "kernel.services.mod_memory"
@@ -114,13 +114,78 @@
       "is": -1
     },
     {
+      "fact": "mod.game-rules.galaxy_no_scenario",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-rules.galaxy_taken",
+      "is": -8
+    },
+    {
+      "fact": "mod.game-rules.galaxy_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.galaxy_slot",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.galaxy_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.flag",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-rules.flag_kind",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.flag_b",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.swap",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-rules.swap_where",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.swap_empty",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.late_galaxy",
+      "is": -18
+    },
+    {
+      "fact": "mod.game-rules.late_flag",
+      "is": -18
+    },
+    {
+      "fact": "mod.game-rules.late_swap",
+      "is": -18
+    },
+    {
       "log": "game-rules: game\\.set_comet_schedule sets dome 9 while the dome before it has no schedule\\."
     },
     {
       "log": "game-rules: game\\.set_comet_schedule names NoSuchGalaxy, which is not a galaxy of the game or of a mod\\."
     },
     {
-      "log": "game-rules: game\\.set_comet_schedule came after the game read the comet schedules: set them in the mod's start\\."
+      "log": "game-rules: game\\.set_comet_schedule came after the mods' start, once the game had built its tables: call it in the mod's start\\."
+    },
+    {
+      "log": "game-rules: game\\.add_galaxy came after the mods' start, once the game had built its tables: call it in the mod's start\\."
+    },
+    {
+      "log": "game-rules: game\\.add_galaxy: the galaxy GameRulesNoFilesGalaxy has no StageData/GameRulesNoFilesGalaxy/GameRulesNoFilesGalaxyScenario\\.arc in a mod\\."
+    },
+    {
+      "log": "game-rules: game\\.add_galaxy: EggStarGalaxy is a name the game or a mod has already\\."
     }
   ]
 }
