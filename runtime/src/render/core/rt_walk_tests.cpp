@@ -276,7 +276,9 @@ bool the_indirect_light_plans_its_passes() {
                                   (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter || res == RtRes::NearAverage ||
                                    (res == RtRes::SunOut && !node.reference))) ||
                                  (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
-                                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw)) ||
+                                 (node.shader == RtShader::RrGuides &&
+                                  (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
+                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem)) ||
                                  (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
