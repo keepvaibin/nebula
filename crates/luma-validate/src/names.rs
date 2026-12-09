@@ -151,12 +151,14 @@ pub const PERMISSIONS: [&str; 12] = [
     "inspect.progress",
 ];
 
-/// The permission an import of the service `name` shows in use (for L218, with or without a catalog): the two
-/// services whose permission is not their name, else the name itself.
+/// The permission an import of the service `name` shows in use (for L218, with or without a catalog): the three
+/// services whose permission is not their name (the SDK headers' LUMA_<X>_PERMISSION beside or under LUMA_<X>_NAME;
+/// inspect's is for one function, set_grand_stars, MODQA-024), else the name itself.
 pub fn service_permission(name: &str) -> &str {
     match name {
         "draw.native" => "native",
         "input.dev" => "input.devices",
+        "inspect" => "inspect.progress",
         other => other,
     }
 }
