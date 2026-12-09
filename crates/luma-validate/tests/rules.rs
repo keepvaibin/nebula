@@ -724,6 +724,10 @@ fn a_start_takes_the_whole_file_findings_from_the_kept_report_and_runs_the_rest(
     // Nor a form 4 report (before `runtime_layouts` touches): a library mod's runtime layout would be read as none.
     let form4 = String::from_utf8(kept_form(&full, 4)).unwrap();
     assert!(Saved::parse(form4.as_bytes()).is_none());
+    // Nor a form 6 report (before `export_permissions` touches): a library's functions' permissions would be read as
+    // none (MODQA-049).
+    let form6 = String::from_utf8(kept_form(&full, 6)).unwrap();
+    assert!(Saved::parse(form6.as_bytes()).is_none());
     assert!(Saved::parse(b"not a kept report").is_none());
     // Cut at any byte, or any byte changed: it does not read.
     let kept = Saved::from_report(&full, "game").to_bytes();

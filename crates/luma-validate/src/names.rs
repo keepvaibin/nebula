@@ -151,6 +151,46 @@ pub const PERMISSIONS: [&str; 12] = [
     "inspect.progress",
 ];
 
+/// What a library's interface file (`code/<id>.lumi`, LumaLink's compiled-form) says each of its functions needs of the
+/// mod that calls it: each `pub fn` or `pub task` under a `module <path>` line whose comment (the `//` lines right over
+/// it) says "the permission <name>", as the export's name (the module's path with dots, the function's name:
+/// `player.state.play`) and the permission, each pair once, in the file's order. LumaLink's check reads the same words
+/// (S0164); here they show the permission in use (L218, MODQA-049).
+pub fn interface_permissions(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut module: Option<String> = None;
+    let mut comment = String::new();
+    for line in text.split('\n') {
+        let l = line.trim_end_matches('\r');
+        if let Some(path) = l.strip_prefix("module ").filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '/')) {
+            module = Some(path.replace('/', "."));
+            comment.clear();
+            continue;
+        }
+        let Some(module) = module.as_deref() else { continue };
+        let l = l.trim();
+        if let Some(c) = l.strip_prefix("//") {
+            comment.push_str(c.trim());
+            comment.push(' ');
+            continue;
+        }
+        let decl = l.strip_prefix("pub fn ").or_else(|| l.strip_prefix("pub task "));
+        if let Some(name) = decl.map(|d| d.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("")).filter(|n| !n.is_empty()) {
+            let mut rest = comment.as_str();
+            while let Some(at) = rest.find("the permission ") {
+                rest = &rest[at + "the permission ".len()..];
+                let word: String = rest.trim_start_matches('"').chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.').collect();
+                let row = (format!("{module}.{name}"), word.trim_end_matches('.').to_string());
+                if !row.1.is_empty() && !out.contains(&row) {
+                    out.push(row);
+                }
+            }
+        }
+        comment.clear();
+    }
+    out
+}
+
 /// The permission an import of the service `name` shows in use (for L218, with or without a catalog): the three
 /// services whose permission is not their name (the SDK headers' LUMA_<X>_PERMISSION beside or under LUMA_<X>_NAME;
 /// inspect's is for one function, set_grand_stars, MODQA-024), else the name itself.

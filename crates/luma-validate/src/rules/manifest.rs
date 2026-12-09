@@ -369,8 +369,9 @@ pub(crate) struct Facts {
     pub permissions: BTreeSet<String>,
     /// Each permission of the closed list asked for, once, with where (for L218, said after the code is read).
     pub permission_at: Vec<(String, json::Pos, String)>,
-    /// The services any entry library imports (kind 5, optional or not), and how many entry libraries' imports were
-    /// read (L218, said by the code block).
+    /// The permissions the entry libraries' imports show in use: a service's (kind 5, optional or not;
+    /// names::service_permission) and a needed library's function's (kind 6, as its interface file names it:
+    /// `Touches::export_permissions`); and how many entry libraries' imports were read (L218, said by the code block).
     pub services_imported: BTreeSet<String>,
     pub entries_read: usize,
     pub needs: Vec<(String, Option<Range>)>,

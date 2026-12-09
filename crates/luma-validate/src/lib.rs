@@ -305,6 +305,12 @@ pub struct Touches {
     /// Each platform's LumaScript runtime layout (LumaModInfo's `runtime_layout`) when it is not 0: platform and number,
     /// joined by U+001F. A mod of another non-zero layout that imports one of its functions is refused (L513).
     pub runtime_layouts: Vec<String>,
+    /// The permissions this library mod's functions need of the mod that calls them, as its interface file
+    /// (`code/<id>.lumi`) names them in each function's comment ("... the permission inspect.progress",
+    /// names::interface_permissions): the export's name (`progress.set_grand_stars`) and the permission, joined by
+    /// U+001F. A mod that imports the function has the permission in use (L218, MODQA-049); LumaLink's check reads the
+    /// same comments (S0164).
+    pub export_permissions: Vec<String>,
 }
 
 /// The layers of a zone, and the folders whose tables the game links by key across them (table-keys.md section 13).

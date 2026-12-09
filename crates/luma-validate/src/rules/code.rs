@@ -166,7 +166,8 @@ pub(crate) fn check(ctx: &mut Ctx) {
     }
     // L218: a permission asked for that nothing of the mod needs (services/registry.md 5.2, a Note): `native` with no
     // extra library and no import of draw.native; any other when no entry library imports its service
-    // (names::service_permission: the permission each imported service shows in use).
+    // (names::service_permission: the permission each imported service shows in use) nor a needed library's function
+    // that needs it (MODQA-049: LumaKit's progress.set_grand_stars needs inspect.progress of the mod that calls it).
     // Said only when every entry library's imports were read (one that was not is an error already).
     let native_used = libraries.values().any(|l| !l.is_empty());
     let all_read = ctx.facts.entries_read == listed.len();
@@ -375,6 +376,17 @@ fn library(ctx: &mut Ctx, plat: &str, file: &str, is_entry: bool, format: Format
                     ctx.add(512, &name, None, None, vec![("why", p("Lib.ImportRowBad")), ("row", t(i.to_string()))]);
                     continue;
                 };
+                // The function's permission, as the needed library's interface file names it (its report's
+                // export_permissions): in use (L218), the import optional or not.
+                let prefix = format!("{export}{SEP}");
+                let needed: Vec<String> = ctx
+                    .input
+                    .installed
+                    .iter()
+                    .filter(|o| o.id == m)
+                    .flat_map(|o| o.touches.export_permissions.iter().filter_map(|r| r.strip_prefix(prefix.as_str()).map(str::to_string)))
+                    .collect();
+                ctx.facts.services_imported.extend(needed);
                 if row.flags & LUMA_OPTIONAL != 0 {
                     continue;
                 }

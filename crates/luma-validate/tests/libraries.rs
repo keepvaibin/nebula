@@ -307,6 +307,49 @@ fn check_among(bytes: &[u8], platform: &str, installed: &[luma_validate::Install
 }
 
 #[test]
+fn a_needed_library_function_s_permission_is_in_use() {
+    // MODQA-049: the library's interface file names what a function needs of the mod that calls it; kept in its
+    // report, it shows the permission in use for a mod that imports the function (no L218), as LumaLink's S0164 reads it.
+    let platform = "windows-x64";
+    let interface = "// The library's interface.\n// the permission net.local (a header comment, of no module)\nmodule hud\n\
+                     // The meter. In dev mode, or for a calling mod the player\n// granted the permission inspect.progress; nothing otherwise.\n\
+                     pub fn meter(v: u32)  // lumi1:0123456789abcdef\n// A bar.\npub fn bar()  // lumi1:aaaaaaaaaaaaaaaa\n\
+                     // the permission system.links\nlet x = 1\npub fn after_a_line()  // lumi1:01\n\
+                     module player/state\n// Needs the permission \"input.inject\".\npub task play()  // lumi1:02\n";
+    let code = format!(r#"{{"platforms": ["{platform}"]}}"#);
+    let kit_bytes = luma(
+        &[("id", "\"lumakit\""), ("code", code.as_str())],
+        &[file(&format!("code/{platform}/mod.dll"), &lib("pe-x64/library_mod.dll")), file("code/lumakit.lumi", interface.as_bytes())],
+    );
+    let kit = check_among(&kit_bytes, platform, &[]);
+    assert!(kit.findings.is_empty(), "{:?}", kit.findings);
+    assert_eq!(kit.touches.export_permissions, vec!["hud.meter\u{1f}inspect.progress".to_string(), "player.state.play\u{1f}input.inject".to_string()]);
+    // As the game keeps it in the library's report, and as LumaLink takes it from the mod folder.
+    let again = luma_validate::Saved::parse(&luma_validate::Saved::from_report(&kit, "game").to_bytes()).unwrap();
+    let installed = [again.installed("lumakit.luma", true).unwrap()];
+    assert_eq!(installed[0].touches.export_permissions, kit.touches.export_permissions);
+
+    // mod_function imports lumakit/hud.meter (and hud.dial, optional).
+    let asking = |permission: &str| {
+        let permissions = format!(r#"[{{"name": "{permission}", "why": "The meter it shows."}}]"#);
+        luma(
+            &[("id", "\"test.mod\""), ("code", code.as_str()), ("needs", r#"[{"id": "lumakit", "version": ">=1.0.0"}]"#), ("permissions", permissions.as_str())],
+            &[file(&format!("code/{platform}/mod.dll"), &lib("pe-x64/mod_function.dll"))],
+        )
+    };
+    let r = check_among(&asking("inspect.progress"), platform, &installed);
+    assert!(r.findings.is_empty(), "the permission hud.meter needs is in use: {:?}", r.findings);
+    // One that no function it imports needs (play's, a function it does not import) is still unused.
+    let r = check_among(&asking("input.inject"), platform, &installed);
+    assert_eq!(codes(&r), vec![218], "{:?}", r.findings);
+    // A library without the interface file says nothing of it: L218 as before.
+    let mut plain = installed[0].clone();
+    plain.touches.export_permissions.clear();
+    let r = check_among(&asking("inspect.progress"), platform, &[plain]);
+    assert_eq!(codes(&r), vec![218], "{:?}", r.findings);
+}
+
+#[test]
 fn a_needed_mod_s_exports_bind_its_imports() {
     // Each format's library mod and the mods importing from it: the exports are read from LumaModInfo through the
     // format's relocations (PE base relocations, ELF RELA, Mach-O rebase opcodes and chained fixups), kept in the
