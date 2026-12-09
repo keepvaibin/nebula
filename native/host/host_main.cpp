@@ -6082,7 +6082,17 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         const fs::path mine = gSaveRoot / gSaveDataPath.substr(1);
         const fs::path theirs = plan.save_folder / gSaveDataPath.substr(1);
         std::error_code save_error;
-        if (!fs::exists(theirs, save_error)) {
+        // Copy Vanilla Save Here (a pack's own saves): the player's main save in place of the pack's, which is kept
+        // beside until the next such copy.
+        if (galaxy::mods::take_main_save_copy(plan.save_folder) && fs::exists(mine, save_error)) {
+            const fs::path kept = theirs.parent_path() / (theirs.filename().native() + fs::path(".before-copy").native());
+            fs::remove_all(kept, save_error);
+            fs::rename(theirs, kept, save_error);
+            save_error.clear();
+            fs::create_directories(theirs, save_error);
+            fs::copy(mine, theirs, fs::copy_options::recursive | fs::copy_options::overwrite_existing, save_error);
+            log_line("mods:", save_error ? "the main save could not be copied to the pack's saves" : "the main save was copied to the pack's saves");
+        } else if (!fs::exists(theirs, save_error)) {
             fs::create_directories(theirs, save_error);
             if (!plan.save_start.empty()) {
                 fs::copy(plan.save_start, plan.save_folder, fs::copy_options::recursive | fs::copy_options::skip_existing, save_error);

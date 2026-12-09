@@ -172,7 +172,7 @@ namespace {
     // The questions the host asks over the page (NEBULA_SETTINGS_STATUS_*), with their answers: each one's word, what it
     // sends and the key or button that gives it; and when its status has two, which one its number picks.
     enum { QuestionAny, QuestionNumberOne, QuestionNumberOther, QuestionSendable, QuestionNotSendable, QuestionHdrPeak,
-           QuestionHdrBlack, QuestionHdrPaper };
+           QuestionHdrBlack, QuestionHdrPaper, QuestionNumberBelowTwo, QuestionNumberTwo, QuestionNumberThree };
     struct Question {
         u32 mStatus;
         const char* mText;     // with {n}: the status's number
@@ -249,11 +249,19 @@ namespace {
          {"SettingsChoicePrevious", "SettingsChoiceNext", "SettingsBack"},
          {NEBULA_SETTINGS_REVERT, NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE},
          {KeyUndo, KeyApply, KeyBack}},
-        // To the recycle bin (1) or deleted (0).
+        // To the recycle bin (1) or deleted (0); a modpack with all its members, deleted (2) or to the recycle bin (3).
         {NEBULA_SETTINGS_STATUS_MOD_REMOVE_ASK, "SettingsModRemoveAsk", "SettingsModRemoveAskBin", 2,
          {"SettingsChoiceRemove", "SettingsChoiceKeep", nullptr},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
-         {KeyApply, KeyBack, 0}},
+         {KeyApply, KeyBack, 0}, QuestionNumberBelowTwo},
+        {NEBULA_SETTINGS_STATUS_MOD_REMOVE_ASK, "SettingsPackRemoveAsk", "SettingsPackRemoveAsk", 2,
+         {"SettingsChoiceRemove", "SettingsChoiceKeep", nullptr},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
+         {KeyApply, KeyBack, 0}, QuestionNumberTwo},
+        {NEBULA_SETTINGS_STATUS_MOD_REMOVE_ASK, "SettingsPackRemoveAskBin", "SettingsPackRemoveAskBin", 2,
+         {"SettingsChoiceRemove", "SettingsChoiceKeep", nullptr},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
+         {KeyApply, KeyBack, 0}, QuestionNumberThree},
         // A removed mod's kept numbers and saved data (services/mods.md 8): its id above the question (fillTexts).
         {NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK, "SettingsModForgetAsk", "SettingsModForgetAsk", 2,
          {"SettingsChoiceForget", "SettingsChoiceKeep", nullptr},
@@ -373,6 +381,12 @@ namespace {
             return (number & NEBULA_HDR_STEP_MASK) == NEBULA_HDR_STEP_BLACK;
         case QuestionHdrPaper:
             return (number & NEBULA_HDR_STEP_MASK) == NEBULA_HDR_STEP_PAPER_WHITE;
+        case QuestionNumberBelowTwo:
+            return number < 2;
+        case QuestionNumberTwo:
+            return number == 2;
+        case QuestionNumberThree:
+            return number == 3;
         default:
             return true;
         }

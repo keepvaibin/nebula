@@ -2948,6 +2948,33 @@ galaxy::mods::ModInfo* first_code_to_allow_locked() {
     return nullptr;
 }
 
+// With s_mods_mutex held: the mods one consent question asks about. The first that waits (first_code_to_allow_locked)
+// and, when it is a modpack's member, every other member of that pack that is on and waits, in the list's order: a
+// pack is allowed with one answer, not one question per member. Empty when none waits.
+std::vector<galaxy::mods::ModInfo*> consent_group_locked() {
+    std::vector<galaxy::mods::ModInfo*> group;
+    galaxy::mods::ModInfo* const first = first_code_to_allow_locked();
+    if (first == nullptr) return group;
+    if (first->pack_id.empty()) {
+        group.push_back(first);
+        return group;
+    }
+    for (galaxy::mods::ModInfo& mod : s_mods) {
+        if (mod.pack_id == first->pack_id && mod.enabled && mod.problem.empty() && galaxy::mods::consent_needed(mod)) {
+            group.push_back(&mod);
+        }
+    }
+    return group;
+}
+
+// The key of the player's choice for one mod's permission while choosing (s_consent_chosen).
+std::string consent_choice_key(std::string_view mod, std::string_view permission) {
+    std::string key(mod);
+    key += '\n';
+    key += permission;
+    return key;
+}
+
 // With s_mods_mutex held: the question shows (or stays), its focus on Not now.
 void open_consent_locked() {
     if (!s_consent_open) {
@@ -2963,25 +2990,25 @@ void open_consent_locked() {
 
 enum class ConsentAnswer { Allow, Chosen, NotNow };
 
-// The player's answer for the mod the question shows (consent.md 2.3): Allow grants its code and every permission and
-// keeps it on; Chosen grants its code, the required permissions and the ones chosen; Not now records the code's no for
-// this token, leaves the permissions not asked and turns it off. Then the next mod's question, or the restart.
+// The player's answer for the mods the question shows (consent.md 2.3; a modpack's waiting members together): Allow
+// grants each one's code and every permission and keeps it on; Chosen grants the code, the required permissions and
+// the ones chosen; Not now records the code's no for this token, leaves the permissions not asked and turns it off.
+// Then the next question, or the restart.
 void answer_consent(ConsentAnswer answer) {
-    std::string fact_key;
-    std::string fact_json;
+    std::vector<std::pair<std::string, std::string>> facts_out;
     {
         const std::lock_guard<std::mutex> lock(s_mods_mutex);
-        if (galaxy::mods::ModInfo* mod = first_code_to_allow_locked()) {
+        const std::vector<galaxy::mods::ModInfo*> group = consent_group_locked();
+        for (galaxy::mods::ModInfo* const mod : group) {
             const galaxy::mods::ModConsent facts = galaxy::mods::consent_facts(*mod);
             const bool yes = answer != ConsentAnswer::NotNow;
             if (facts.code) galaxy::mods::record_code_answer(*mod, yes);
-            fact_key = "consent.answer." + mod->id;
-            fact_json = std::string("{\"code\":\"") + (yes ? "yes" : "no") + "\",\"permissions\":{";
+            std::string fact_json = std::string("{\"code\":\"") + (yes ? "yes" : "no") + "\",\"permissions\":{";
             bool first = true;
             for (const galaxy::mods::PermissionFacts& permission : facts.permissions) {
                 std::string said = "not asked";
                 if (yes) {
-                    const auto chosen = s_consent_chosen.find(permission.name);
+                    const auto chosen = s_consent_chosen.find(consent_choice_key(mod->id, permission.name));
                     const bool granted = answer == ConsentAnswer::Allow || permission.required ||
                                          chosen == s_consent_chosen.end() || chosen->second;
                     (void)galaxy::mods::record_answer(*mod, permission.name, granted);
@@ -2995,8 +3022,9 @@ void answer_consent(ConsentAnswer answer) {
             }
             fact_json += "}}";
             mod->enabled = yes;
-            save_mods();
+            facts_out.emplace_back("consent.answer." + mod->id, std::move(fact_json));
         }
+        if (!group.empty()) save_mods();
         s_consent_choosing = false;
         s_consent_chosen.clear();
         s_consent_facts_for.clear();
@@ -3010,7 +3038,7 @@ void answer_consent(ConsentAnswer answer) {
             s_mods_scanned = false;
         }
     }
-    if (!fact_key.empty()) galaxy::modlog::fact(fact_key, fact_json);
+    for (const auto& [key, json] : facts_out) galaxy::modlog::fact(key, json);
 }
 
 // With s_mods_mutex held: the draft to mods.ini; `ask`: the menu asks to restart when this session started otherwise.
@@ -3047,6 +3075,7 @@ galaxy::mods::ModInfo* crashed_mod_locked() {
 }
 
 void ask_mod_remove();
+void reset_open_pack();
 void select_mods_row(const RenderConfig& render, const std::string& key);
 
 enum class CrashAnswer { KeepOff, TurnOn, Remove, Closed };
@@ -3922,82 +3951,109 @@ void open_mod_log_locked() {
     s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
 }
 
-// The consent question for `mod` as rows (consent.md 2.2): its name and version; the code's warning (and that this
-// version changes the code); each declared permission in the manifest's order (`native` first): its short name (new
-// when asked again), whether the mod needs it to start, and as the help line what it does with the hosts and the mod's
-// own words; then Allow, Choose (with an optional permission) and Not now, the focus on Not now. Choosing, each
-// optional permission turns between allowed and not allowed, and Done records them. Every word is in the played
-// language (row_words), shown as it is. With s_mods_mutex held.
-std::vector<SettingsRow> consent_page(const galaxy::mods::ModInfo& mod) {
+// The consent question as rows (consent.md 2.2) for `group` (consent_group_locked): for one mod, its name and version;
+// the code's warning (and that this version changes the code); each declared permission in the manifest's order
+// (`native` first): its short name (new when asked again), whether the mod needs it to start, and as the help line
+// what it does with the hosts and the mod's own words. For a modpack's members, the pack's name and one warning for
+// them all, then each member's name and version with its own permissions. Then Allow, Choose (with an optional
+// permission) and Not now, the focus on Not now: one answer for every mod shown. Choosing, each optional permission
+// turns between allowed and not allowed, and Done records them. Every word is in the played language (row_words),
+// shown as it is. With s_mods_mutex held.
+std::vector<SettingsRow> consent_page(const std::vector<galaxy::mods::ModInfo*>& group) {
     std::vector<SettingsRow> rows;
-    const galaxy::mods::ModConsent facts = galaxy::mods::consent_facts(mod);
-    const std::string id = mod.id;
-    const auto words = [&id](const char* row, std::vector<std::pair<std::string, std::string>> values = {}) {
-        return galaxy::modlog::row_words(row, id, values);
-    };
+    const galaxy::mods::ModInfo& lead = *group.front();
+    const bool pack = group.size() > 1u;
     const auto line = [&rows](std::string text) {
         SettingsRow row{std::move(text), {}, nullptr, {}, true};
         row.names = 1u;
         rows.push_back(std::move(row));
     };
-    std::string title = mod_title(mod);
-    if (mod.luma != nullptr && !mod.luma->version.empty()) title += "  " + mods_ui_text(mod.luma->version, 24u);
-    line(std::move(title));
-    if (facts.code) {
-        if (facts.code_changed) line(words("Consent.CodeChanged"));
-        line(words("SettingsModsCodeAsk"));
+    const auto titled = [](const galaxy::mods::ModInfo& mod) {
+        std::string title = mod_title(mod);
+        if (mod.luma != nullptr && !mod.luma->version.empty()) title += "  " + mods_ui_text(mod.luma->version, 24u);
+        return title;
+    };
+    if (pack) {
+        line(mods_ui_text(lead.pack_name.empty() ? lead.pack_id : lead.pack_name, 64u));
+        bool code = false;
+        for (const galaxy::mods::ModInfo* const mod : group) code = code || galaxy::mods::consent_facts(*mod).code;
+        if (code) line(galaxy::modlog::row_words("Consent.PackAsk", lead.id, {}));
     }
     bool optional = false;
-    std::string fact_rows;
-    for (const galaxy::mods::PermissionFacts& permission : facts.permissions) {
-        optional = optional || !permission.required;
-        const bool fresh = permission.changed ||
-                           (permission.answer == galaxy::mods::Answer::NotAsked && facts.code_answer == galaxy::mods::Answer::Granted);
-        std::string label = words(permission.row.c_str());
-        if (label.empty()) label = permission.name;
-        // The aside as the language writes one (full-width brackets in Japanese and Chinese; F-C27-3).
-        if (fresh) label = words("SettingsJoinAside", {{"0", label}, {"1", words("Consent.New")}});
-        const std::string hosts = permission.hosts == "*" ? words("Permission.net.internet.Any") : permission.hosts;
-        std::string help = words(permission.text_row.c_str(), {{"hosts", hosts}});
-        if (!permission.roots.empty()) help += ' ' + words("Consent.Roots", {{"roots", permission.roots}});
-        if (!permission.why.empty()) {
-            help += ' ' + words("Consent.Why") + " \u201C" + mods_ui_text(permission.why, 200u) + "\u201D";
+    std::string shown_for;
+    std::vector<std::pair<std::string, std::string>> shown;
+    for (const galaxy::mods::ModInfo* const member : group) {
+        const galaxy::mods::ModInfo& mod = *member;
+        const galaxy::mods::ModConsent facts = galaxy::mods::consent_facts(mod);
+        const std::string id = mod.id;
+        const auto words = [&id](const char* row, std::vector<std::pair<std::string, std::string>> values = {}) {
+            return galaxy::modlog::row_words(row, id, values);
+        };
+        line(titled(mod));
+        if (facts.code) {
+            if (facts.code_changed) line(words("Consent.CodeChanged"));
+            if (!pack) line(words("SettingsModsCodeAsk"));
         }
-        const auto chosen = s_consent_chosen.find(permission.name);
-        const bool allowed = chosen == s_consent_chosen.end() || chosen->second;
-        std::string value;
-        std::function<void(RenderConfig&, int)> change;
-        if (permission.required) {
-            value = words("Consent.Required");
-        } else if (s_consent_choosing) {
-            value = words(allowed ? "Consent.Allowed" : "Consent.Denied");
-            const std::string name = permission.name;
-            change = [name](RenderConfig&, int delta) {
-                if (delta == 0) return;
-                const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
-                const auto at = s_consent_chosen.find(name);
-                s_consent_chosen[name] = at != s_consent_chosen.end() && !at->second;
-            };
-        } else {
-            value = words("Consent.Optional");
+        std::string fact_rows;
+        for (const galaxy::mods::PermissionFacts& permission : facts.permissions) {
+            optional = optional || !permission.required;
+            const bool fresh = permission.changed || (permission.answer == galaxy::mods::Answer::NotAsked &&
+                                                      facts.code_answer == galaxy::mods::Answer::Granted);
+            std::string label = words(permission.row.c_str());
+            if (label.empty()) label = permission.name;
+            // The aside as the language writes one (full-width brackets in Japanese and Chinese; F-C27-3).
+            if (fresh) label = words("SettingsJoinAside", {{"0", label}, {"1", words("Consent.New")}});
+            const std::string hosts = permission.hosts == "*" ? words("Permission.net.internet.Any") : permission.hosts;
+            std::string help = words(permission.text_row.c_str(), {{"hosts", hosts}});
+            if (!permission.roots.empty()) help += ' ' + words("Consent.Roots", {{"roots", permission.roots}});
+            if (!permission.why.empty()) {
+                help += ' ' + words("Consent.Why") + " \u201C" + mods_ui_text(permission.why, 200u) + "\u201D";
+            }
+            const std::string key = consent_choice_key(id, permission.name);
+            const auto chosen = s_consent_chosen.find(key);
+            const bool allowed = chosen == s_consent_chosen.end() || chosen->second;
+            std::string value;
+            std::function<void(RenderConfig&, int)> change;
+            if (permission.required) {
+                value = words("Consent.Required");
+            } else if (s_consent_choosing) {
+                value = words(allowed ? "Consent.Allowed" : "Consent.Denied");
+                change = [key](RenderConfig&, int delta) {
+                    if (delta == 0) return;
+                    const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
+                    const auto at = s_consent_chosen.find(key);
+                    s_consent_chosen[key] = at != s_consent_chosen.end() && !at->second;
+                };
+            } else {
+                value = words("Consent.Optional");
+            }
+            SettingsRow row{label, value, std::move(change), help};
+            row.names = 1u | 2u | 4u;
+            rows.push_back(std::move(row));
+            // The harness's view of the row (consent.md 2.6).
+            if (!fact_rows.empty()) fact_rows += ',';
+            fact_rows += "{\"name\":";
+            galaxy::modlog::append_json_text(fact_rows, permission.name);
+            fact_rows += ",\"label\":";
+            galaxy::modlog::append_json_text(fact_rows, label);
+            fact_rows += ",\"text\":";
+            galaxy::modlog::append_json_text(fact_rows, words(permission.text_row.c_str(), {{"hosts", hosts}}));
+            fact_rows += ",\"why\":";
+            galaxy::modlog::append_json_text(fact_rows, permission.why);
+            fact_rows += ",\"roots\":";
+            galaxy::modlog::append_json_text(fact_rows, permission.roots);
+            fact_rows += std::string(",\"required\":") + (permission.required ? "true" : "false") +
+                         ",\"new\":" + (fresh ? "true" : "false") + '}';
         }
-        SettingsRow row{label, value, std::move(change), help};
-        row.names = 1u | 2u | 4u;
-        rows.push_back(std::move(row));
-        // The harness's view of the row (consent.md 2.6).
-        if (!fact_rows.empty()) fact_rows += ',';
-        fact_rows += "{\"name\":";
-        galaxy::modlog::append_json_text(fact_rows, permission.name);
-        fact_rows += ",\"label\":";
-        galaxy::modlog::append_json_text(fact_rows, label);
-        fact_rows += ",\"text\":";
-        galaxy::modlog::append_json_text(fact_rows, words(permission.text_row.c_str(), {{"hosts", hosts}}));
-        fact_rows += ",\"why\":";
-        galaxy::modlog::append_json_text(fact_rows, permission.why);
-        fact_rows += ",\"roots\":";
-        galaxy::modlog::append_json_text(fact_rows, permission.roots);
-        fact_rows += std::string(",\"required\":") + (permission.required ? "true" : "false") +
-                     ",\"new\":" + (fresh ? "true" : "false") + '}';
+        std::string json = std::string("{\"code\":") + (facts.code ? "true" : "false") +
+                           ",\"code_changed\":" + (facts.code_changed ? "true" : "false") + ",\"rows\":[" + fact_rows + "]";
+        if (pack) {
+            json += ",\"pack\":";
+            galaxy::modlog::append_json_text(json, mod.pack_id);
+        }
+        shown.emplace_back(id, std::move(json));
+        shown_for += id;
+        shown_for += '\n';
     }
     std::vector<std::string> buttons;
     std::vector<ConsentAnswer> answers;
@@ -4031,14 +4087,14 @@ std::vector<SettingsRow> consent_page(const galaxy::mods::ModInfo& mod) {
         s_native_settings_row.store(static_cast<unsigned>(rows.size() - 1u), std::memory_order_relaxed);
         select_settings_button(static_cast<unsigned>(buttons.size() - 1u));
     }
-    if (s_consent_facts_for != id) {
-        s_consent_facts_for = id;
-        std::string json = std::string("{\"code\":") + (facts.code ? "true" : "false") +
-                           ",\"code_changed\":" + (facts.code_changed ? "true" : "false") + ",\"rows\":[" + fact_rows +
-                           "],\"focus\":";
-        galaxy::modlog::append_json_text(json, buttons.back());
-        json += '}';
-        galaxy::modlog::fact("consent.shown." + id, json);
+    if (s_consent_facts_for != shown_for) {
+        s_consent_facts_for = shown_for;
+        for (auto& [id, json] : shown) {
+            json += ",\"focus\":";
+            galaxy::modlog::append_json_text(json, buttons.back());
+            json += '}';
+            galaxy::modlog::fact("consent.shown." + id, json);
+        }
     }
     return rows;
 }
@@ -4483,22 +4539,61 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
     }
     const bool about = mod_has_about(mod);
     // BLOCK: off in the draft and on the blocklist at once (it never starts again until UNBLOCK, even
-    // removed and imported again); UNBLOCK leaves it off for the player to turn on.
-    SettingsRow buttons = button_row({}, {about ? "ABOUT" : "-ABOUT", "REMOVE",
-                                          galaxy::mods::mod_blocked(mod.id) ? "UNBLOCK" : "BLOCK", "DONE"},
-                                     [](RenderConfig& draft, unsigned button) {
-                                         if (button == 0u) {
+    // removed and imported again); UNBLOCK leaves it off for the player to turn on. A modpack's member: REMOVE takes
+    // the pack, RESET PACK gives every member the author's choices again, and with the pack's own saves COPY MAIN SAVE
+    // (KEEP PACK SAVE takes that back before the start that would copy).
+    enum class ModButton { About, Remove, Block, ResetPack, CopySave, KeepSave, Done };
+    std::vector<std::string> words = {about ? "ABOUT" : "-ABOUT", "REMOVE", galaxy::mods::mod_blocked(mod.id) ? "UNBLOCK" : "BLOCK"};
+    std::vector<ModButton> actions = {ModButton::About, ModButton::Remove, ModButton::Block};
+    if (!mod.pack_id.empty()) {
+        words.push_back("RESET PACK");
+        actions.push_back(ModButton::ResetPack);
+        if (mod.pack_saves_own) {
+            const bool asked = galaxy::mods::main_save_copy_requested(mod.pack_id);
+            words.push_back(asked ? "KEEP PACK SAVE" : "COPY MAIN SAVE");
+            actions.push_back(asked ? ModButton::KeepSave : ModButton::CopySave);
+        }
+    }
+    words.push_back("DONE");
+    actions.push_back(ModButton::Done);
+    SettingsRow buttons = button_row({}, words,
+                                     [actions](RenderConfig& draft, unsigned button) {
+                                         if (button >= actions.size()) return;
+                                         switch (actions[button]) {
+                                         case ModButton::About:
                                              open_mod_about();
-                                         } else if (button == 1u) {
+                                             break;
+                                         case ModButton::Remove:
                                              ask_mod_remove();
-                                         } else if (button == 2u) {
+                                             break;
+                                         case ModButton::Block: {
                                              const std::lock_guard<std::mutex> lock(s_mods_mutex);
                                              const std::string id = s_mod_options;
                                              const bool blocked = galaxy::mods::mod_blocked(id);
                                              if (!blocked) place_mod_locked(id, false, 0u);
                                              if (galaxy::mods::set_mod_blocked(id, !blocked)) reread_mods_locked();
-                                         } else {
+                                             break;
+                                         }
+                                         case ModButton::ResetPack:
+                                             reset_open_pack();
+                                             break;
+                                         case ModButton::CopySave:
+                                         case ModButton::KeepSave: {
+                                             const std::lock_guard<std::mutex> lock(s_mods_mutex);
+                                             const galaxy::mods::ModInfo* const found = mod_by_id_locked(s_mod_options);
+                                             if (found == nullptr || found->pack_id.empty()) break;
+                                             if (actions[button] == ModButton::CopySave) {
+                                                 if (galaxy::mods::request_main_save_copy(found->pack_id)) {
+                                                     show_controls_message("THE MAIN SAVE IS COPIED HERE AT THE NEXT START");
+                                                 }
+                                             } else if (galaxy::mods::cancel_main_save_copy(found->pack_id)) {
+                                                 show_controls_message("THE PACK KEEPS ITS OWN SAVE");
+                                             }
+                                             break;
+                                         }
+                                         case ModButton::Done:
                                              close_mod_options(draft);
+                                             break;
                                          }
                                      },
                                      {});
@@ -4942,7 +5037,7 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
         }
     }
     if (s_consent_open) {
-        if (galaxy::mods::ModInfo* asked = first_code_to_allow_locked()) return consent_page(*asked);
+        if (const std::vector<galaxy::mods::ModInfo*> asked = consent_group_locked(); !asked.empty()) return consent_page(asked);
         s_consent_open = false;  // answered elsewhere (turned off, removed)
     }
     if (s_mod_log_open) {
@@ -6060,8 +6155,15 @@ void open_log_entry(std::size_t at) {
     s_mod_about = std::move(about);
 }
 
+// The modpack the mod `id` is a member of; empty for a mod of its own. With s_mods_mutex held.
+std::string pack_of_locked(const std::string& id) {
+    const galaxy::mods::ModInfo* const found = mod_by_id_locked(id);
+    return found != nullptr ? found->pack_id : std::string();
+}
+
 // REMOVE on the open mod page: asked first. A mod this session started with stays until the game restarts without it
-// (its files are read while the game plays).
+// (its files are read while the game plays); a modpack's member asks about the whole pack, which stays while any of
+// its members was started.
 void ask_mod_remove() {
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
     if (s_mod_options.empty()) return;
@@ -6071,11 +6173,37 @@ void ask_mod_remove() {
         return;
     }
     const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
-    if (std::find(session.active.begin(), session.active.end(), s_mod_options) != session.active.end()) {
+    const std::string pack = pack_of_locked(s_mod_options);
+    const std::string member_prefix = pack + "+";
+    const bool started = std::any_of(session.active.begin(), session.active.end(), [&](const std::string& active) {
+        return active == s_mod_options || (!pack.empty() && active.starts_with(member_prefix));
+    });
+    if (started) {
         show_controls_message("IN USE UNTIL NEBULA RESTARTS: TURN IT OFF AND RESTART FIRST");
         return;
     }
     s_mod_remove_ask = s_mod_options;
+}
+
+// RESET PACK on a modpack member's page: every member back to the pack author's choices (mods.h reset_pack_choices),
+// in the saved list and the draft alike; the answers about code and permissions stay.
+void reset_open_pack() {
+    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+    const std::string pack = pack_of_locked(s_mod_options);
+    if (pack.empty() || !galaxy::mods::reset_pack_choices(s_mods_saved, pack)) return;
+    const std::vector<galaxy::mods::ModInfo> fresh = galaxy::mods::scan_mods();
+    for (std::vector<galaxy::mods::ModInfo>* list : {&s_mods, &s_mods_saved}) {
+        for (galaxy::mods::ModInfo& mod : *list) {
+            if (mod.pack_id != pack) continue;
+            const auto it = std::find_if(fresh.begin(), fresh.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == mod.id; });
+            if (it == fresh.end()) continue;
+            mod.enabled = it->enabled;
+            mod.own_text = it->own_text;
+            mod.categories_off = it->categories_off;
+            mod.options = it->options;
+        }
+    }
+    show_controls_message("PACK RESET TO ITS DEFAULTS");
 }
 
 // Either is up on the MODS page. Left otherwise (the menu closed with F1 and opened on another page): both end.
@@ -6136,7 +6264,9 @@ bool mod_question_key(std::uintptr_t key, bool was_down) {
         const std::string id = s_mod_remove_ask;
         s_mod_remove_ask.clear();
         std::string message;
-        const bool removed = galaxy::mods::remove_mod(galaxy::mods::mods_folder(), id, &message);
+        const std::string pack = pack_of_locked(id);
+        const bool removed = pack.empty() ? galaxy::mods::remove_mod(galaxy::mods::mods_folder(), id, &message)
+                                          : galaxy::mods::remove_pack(galaxy::mods::mods_folder(), pack, &message);
         std::cerr << "[settings] mod remove: " << message << '\n';
         if (removed) {
             s_mod_options.clear();
@@ -6166,8 +6296,10 @@ bool fill_mod_question_view(NativeSettingsView& view) {
     }
     if (!s_mod_remove_ask.empty()) {
         view.status = NativeSettingsStatus::ModRemoveAsk;
+        // 2 more for a modpack's member: the question names the pack and its members.
+        view.status_number = pack_of_locked(s_mod_remove_ask).empty() ? 0 : 2;
 #if defined(_WIN32)
-        view.status_number = 1;
+        view.status_number += 1;
 #endif
         return true;
     }

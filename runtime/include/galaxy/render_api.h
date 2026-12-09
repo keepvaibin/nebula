@@ -286,7 +286,8 @@ enum class NativeSettingsStatus : unsigned {
     ModAbout,         // a mod's description and pictures, a page at a time: long_text and picture, status_number the
                       // page's from 1, or -(page * 4 + 1 loading, 2 unreadable, 3 missing) for a picture not shown
                       // (next: Apply, before: Revert, back: Close)
-    ModRemoveAsk,     // remove the mod whose page is open? status_number 1: to the recycle bin (yes: Apply, no: Close)
+    ModRemoveAsk,     // remove the mod whose page is open? status_number 1: to the recycle bin; 2 more: the modpack it is a
+                      // member of, with all its members (yes: Apply, no: Close)
     ModForgetAsk,     // forget what a removed mod kept? (status_text: its id; yes: Apply, no: Close)
     BenchmarkAsk,     // restart and run the benchmark? (yes: Apply, no: Close)
     BenchmarkResults, // the benchmark's results, a page at a time: status_text the title, long_text the table

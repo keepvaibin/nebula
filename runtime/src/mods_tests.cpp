@@ -1616,7 +1616,7 @@ bool pack_import() {
     ok &= expect(alpha && alpha->id == "pack-alpha" && beta && beta->id == "pack-beta", "each member unpacked for the game");
     r = galaxy::mods::import_pack(fixture, mods, passes);
     ok &= expect(r.ok && r.already && !r.replaced, "the same pack again is already there");
-    write(galaxy::mods::packs_folder(mods) / "test-pack.player.json", "{\"members\":{\"pack-beta\":true}}");
+    write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\n");
     write(pack / "pack.json", "{\"an\": \"older pack.json\"}");
     r = galaxy::mods::import_pack(fixture, mods, passes);
     std::ifstream shipped(pack / "pack.json", std::ios::binary);
@@ -1624,7 +1624,10 @@ bool pack_import() {
     shipped.close();
     ok &= expect(r.ok && r.replaced && !r.pending && shipped_text.find("\"test-pack\"") != std::string::npos,
                  "an update replaces the pack's folder");
-    ok &= expect(fs::is_regular_file(galaxy::mods::packs_folder(mods) / "test-pack.player.json"), "and keeps the player's choices");
+    std::ifstream choices(root / "mods.ini", std::ios::binary);
+    const std::string choices_text{std::istreambuf_iterator<char>(choices), std::istreambuf_iterator<char>()};
+    choices.close();
+    ok &= expect(choices_text == "[test-pack+pack-beta]\nenabled=1\n", "and keeps the player's choices");
     const galaxy::mods::PackCheck wrong_member = [&](const fs::path&, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
         facts_of(facts);
         facts.id = "other-pack";
@@ -1635,6 +1638,7 @@ bool pack_import() {
     r = galaxy::mods::import_pack(fixture, mods, wrong_member);
     ok &= expect(!r.ok && !fs::exists(galaxy::mods::packs_folder(mods) / "other-pack") && !staging_left(),
                  "a member that is not what pack.json names refuses the pack, leaving nothing");
+    fs::remove(root / "mods.ini", ec);  // the player has chosen nothing yet
     galaxy::mods::set_mods_folder(mods, root / "mods.ini", "RMGE01");
     const std::vector<galaxy::mods::ModInfo> listed = galaxy::mods::scan_mods();
     ok &= expect(std::none_of(listed.begin(), listed.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "packs"; }),
@@ -1659,6 +1663,46 @@ bool pack_import() {
     const galaxy::assets::AssetStore store;
     const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", chosen);
     ok &= expect(plan.save_folder == mods / ".saves" / "packs" / "test-pack", "a pack with its own saves plays on them");
+
+    // Reset Pack Defaults: the player's choices for the members go, the answers stay; each member follows the pack.
+    std::vector<galaxy::mods::ModInfo> answered = chosen;
+    for (galaxy::mods::ModInfo& mod : answered) {
+        if (mod.id == "test-pack+pack-beta") mod.install_ask_never = true;
+    }
+    ok &= expect(galaxy::mods::reset_pack_choices(answered, "test-pack"), "the pack's choices reset");
+    const std::vector<galaxy::mods::ModInfo> reset = galaxy::mods::scan_mods();
+    const auto reset_member = [&reset](const char* key) {
+        const auto it = std::find_if(reset.begin(), reset.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
+        return it != reset.end() ? &*it : nullptr;
+    };
+    const galaxy::mods::ModInfo* const reset_beta = reset_member("test-pack+pack-beta");
+    const galaxy::mods::ModInfo* const reset_alpha = reset_member("test-pack+pack-alpha");
+    ok &= expect(reset_beta != nullptr && !reset_beta->enabled && reset_beta->install_ask_never,
+                 "after the reset the optional member is off again, its answers kept");
+    ok &= expect(reset_alpha != nullptr && reset_alpha->enabled, "after the reset the required member is on");
+
+    // Copy Vanilla Save Here: asked once, taken once by the start that plays the pack's saves.
+    ok &= expect(!galaxy::mods::main_save_copy_requested("test-pack"), "no copy asked at first");
+    ok &= expect(galaxy::mods::request_main_save_copy("test-pack") && galaxy::mods::main_save_copy_requested("test-pack"),
+                 "the copy asked");
+    ok &= expect(!galaxy::mods::request_main_save_copy("../outside"), "a pack id that is no folder name is refused");
+    ok &= expect(galaxy::mods::take_main_save_copy(plan.save_folder), "the start takes the copy");
+    ok &= expect(!galaxy::mods::take_main_save_copy(plan.save_folder) && !galaxy::mods::main_save_copy_requested("test-pack"),
+                 "taken once");
+
+    // An update of the pack that waited for a running game: placed at the next start.
+    fs::create_directories(mods / "packs" / ".update-test-pack", ec);
+    write(mods / "packs" / ".update-test-pack" / "updated.txt", "new\n");
+    galaxy::mods::apply_pending_updates(mods);
+    ok &= expect(fs::is_regular_file(pack / "updated.txt") && !fs::exists(mods / "packs" / ".update-test-pack"),
+                 "a waiting pack update is placed at start");
+
+    // Removing the pack takes every member; its saves stay.
+    fs::create_directories(plan.save_folder, ec);
+    std::string removed;
+    ok &= expect(galaxy::mods::remove_pack(mods, "test-pack", &removed) && !fs::exists(pack), "the pack removed");
+    ok &= expect(fs::is_directory(plan.save_folder), "the pack's saves stay");
+    ok &= expect(!galaxy::mods::remove_pack(mods, "../test-pack", &removed), "only a pack by its id");
     fs::remove_all(root, ec);
     return ok;
 }

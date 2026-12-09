@@ -149,10 +149,14 @@ void note_shipped_mods(const std::filesystem::path& shipped, const std::filesyst
 // Removes a mod's folder, to the recycle bin where there is one. Its settings stay until the next save. A folder in
 // use is left untouched (IN USE); a mod is never half removed.
 bool remove_mod(const std::filesystem::path& mods_folder, const std::string& id, std::string* message);
+// Removes an installed .lumas (<mods>/packs/<pack-id>) as remove_mod removes a mod: every member goes with it. Its
+// saves (<mods>/.saves/packs/<pack-id>) and the players' choices stay.
+bool remove_pack(const std::filesystem::path& mods_folder, const std::string& pack_id, std::string* message);
 
-// Called at start before any mod is read. Applies waiting updates (.update-<name>); one still in use (another Nebula
-// running) waits again. Cleans up after an import, update or removal that a closed game cut short: a mod moved aside
-// for an update that never landed is put back, and staging folders are deleted.
+// Called at start before any mod is read. Applies waiting updates (.update-<name>), of mods and of packs
+// (packs_folder); one still in use (another Nebula running) waits again. Cleans up after an import, update or removal
+// that a closed game cut short: a mod moved aside for an update that never landed is put back, and staging folders
+// are deleted.
 void apply_pending_updates(const std::filesystem::path& mods_folder);
 
 }  // namespace galaxy::mods

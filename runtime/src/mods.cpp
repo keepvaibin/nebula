@@ -765,6 +765,7 @@ ModLayout layout_of(const fs::path& mod) {
 struct SavedMod {
     std::uint32_t categories_off = 0;
     bool enabled = true;
+    bool has_enabled = false;  // the player chose (a pack's member without one follows the pack's default)
     unsigned order = 0;
     bool has_order = false;
     bool own_text = true;
@@ -887,6 +888,7 @@ std::map<std::string, SavedMod> read_saved(const fs::path& file) {
         const std::string value = line.substr(eq + 1);
         if (key == "enabled") {
             current->enabled = value == "1";
+            current->has_enabled = true;
         } else if (key == "order") {
             current->order = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 10));
             current->has_order = true;
@@ -1416,7 +1418,7 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         mod.package = !layout.package.empty();
         const auto it = mod.mandatory ? saved.end() : saved.find(mod.id);
         const SavedMod* s = it != saved.end() ? &it->second : nullptr;
-        mod.enabled = s == nullptr ? (pack_member == nullptr || pack_member->on_by_default) : s->enabled;
+        mod.enabled = s == nullptr || !s->has_enabled ? (pack_member == nullptr || pack_member->on_by_default) : s->enabled;
         mod.saved_enabled = mod.enabled;
         if (mod.mandatory) mod.enabled = true;
         if (mod.shadowed) mod.enabled = false;
@@ -1998,7 +2000,57 @@ bool text_option_fits(std::string_view text, std::uint32_t max_length) noexcept 
     return true;
 }
 
+namespace {
+
+// The mods' settings as mods.ini holds them; the members of `reset_pack` (when not empty) keep only the answers.
+bool save_settings(std::span<const ModInfo> mods, std::string_view reset_pack);
+
+// The marker of a pack's Copy Vanilla Save Here in its save folder.
+constexpr std::string_view kMainSaveCopy = ".copy-main-save";
+
+}  // namespace
+
 bool save_mod_settings(std::span<const ModInfo> mods) {
+    return save_settings(mods, {});
+}
+
+bool reset_pack_choices(std::span<const ModInfo> mods, std::string_view pack_id) {
+    if (pack_id.empty()) return false;
+    return save_settings(mods, pack_id);
+}
+
+bool request_main_save_copy(std::string_view pack_id) {
+    if (pack_id.empty() || !safe_path_part(pack_id)) return false;
+    const fs::path folder = saves_of("packs/" + std::string(pack_id));
+    std::error_code error;
+    fs::create_directories(folder, error);
+    if (error) return false;
+    return io::write_file_atomically(folder / kMainSaveCopy, "copy the main save here at the next start\n");
+}
+
+bool cancel_main_save_copy(std::string_view pack_id) {
+    if (pack_id.empty() || !safe_path_part(pack_id)) return false;
+    std::error_code error;
+    fs::remove(saves_of("packs/" + std::string(pack_id)) / kMainSaveCopy, error);
+    return !error;
+}
+
+bool main_save_copy_requested(std::string_view pack_id) {
+    if (pack_id.empty() || !safe_path_part(pack_id)) return false;
+    std::error_code error;
+    return fs::is_regular_file(saves_of("packs/" + std::string(pack_id)) / kMainSaveCopy, error);
+}
+
+bool take_main_save_copy(const fs::path& save_folder) {
+    std::error_code error;
+    const fs::path marker = save_folder / kMainSaveCopy;
+    if (save_folder.empty() || !fs::is_regular_file(marker, error)) return false;
+    return fs::remove(marker, error) && !error;
+}
+
+namespace {
+
+bool save_settings(std::span<const ModInfo> mods, std::string_view reset_pack) {
     fs::path file;
     {
         Settings& s = settings();
@@ -2010,11 +2062,14 @@ bool save_mod_settings(std::span<const ModInfo> mods) {
     out << "; Nebula mods: their place in the list (order 1 is the top and wins), on/off and choices.\n";
     for (const ModInfo& mod : mods) {
         if (mod.mandatory) continue;  // Dev Mode's, for the session only
+        const bool reset = !reset_pack.empty() && mod.pack_id == reset_pack;
         out << '[' << escape_key(mod.id) << "]\n";
-        out << "enabled=" << ((mod.shadowed ? mod.saved_enabled : mod.enabled) ? 1 : 0) << '\n';
-        out << "order=" << mod.order << '\n';
-        if (!mod.own_text) out << "text=game\n";
-        if (mod.categories_off != 0u) out << "textures_off=" << mod.categories_off << '\n';
+        if (!reset) {
+            out << "enabled=" << ((mod.shadowed ? mod.saved_enabled : mod.enabled) ? 1 : 0) << '\n';
+            out << "order=" << mod.order << '\n';
+            if (!mod.own_text) out << "text=game\n";
+            if (mod.categories_off != 0u) out << "textures_off=" << mod.categories_off << '\n';
+        }
         if (mod.code_allowed) out << "code_ok=" << mod.code_token << '\n';
         if (mod.code_declined) out << "code_no=" << mod.code_token << '\n';
         if (mod.install_ask_never) out << "install.ask=no\n";
@@ -2035,6 +2090,7 @@ bool save_mod_settings(std::span<const ModInfo> mods) {
                 write_answer(name, answer);
             }
         }
+        if (reset) continue;  // its options at their defaults
         for (const ModOption& o : mod.options) {
             if (o.kind == "text" || o.kind == "key") {
                 // A key option is bound in input's store, not here; an empty text is the default's.
@@ -2054,6 +2110,8 @@ bool save_mod_settings(std::span<const ModInfo> mods) {
     }
     return io::write_file_atomically(file, out.str());
 }
+
+}  // namespace
 
 bool changes_game_files(const ModInfo& mod) noexcept {
     return mod.riivolution || mod.files || mod.loose || mod.luma_changes_game;

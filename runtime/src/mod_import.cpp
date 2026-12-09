@@ -949,7 +949,27 @@ bool remove_mod(const fs::path& mods_folder, const std::string& id, std::string*
     return true;
 }
 
+bool remove_pack(const fs::path& mods_folder, const std::string& pack_id, std::string* message) {
+    // The packs folder holds packs as the mods folder holds mods, with the same staging and pending names.
+    return remove_mod(packs_folder(mods_folder), pack_id, message);
+}
+
+namespace {
+
+void apply_pending_in(const fs::path& mods_folder);
+
+}  // namespace
+
 void apply_pending_updates(const fs::path& mods_folder) {
+    apply_pending_in(mods_folder);
+    std::error_code error;
+    const fs::path packs = packs_folder(mods_folder);
+    if (fs::is_directory(packs, error)) apply_pending_in(packs);
+}
+
+namespace {
+
+void apply_pending_in(const fs::path& mods_folder) {
     std::error_code error;
     std::vector<std::pair<fs::path, std::string>> waiting;
     // What an import or removal that was cut off (the game closed or crashed during it) left, by another run: its
@@ -1008,5 +1028,7 @@ void apply_pending_updates(const fs::path& mods_folder) {
         fs::remove_all(previous, move_error);
     }
 }
+
+}  // namespace
 
 }  // namespace galaxy::mods

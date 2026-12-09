@@ -264,6 +264,18 @@ void set_mod_saves_folder(std::filesystem::path folder);
 void grant_libraries_for_users(std::vector<PluginFile>& plugins, const std::set<std::string>& libraries);
 // Saves order, on/off state and choices for the next start. Returns false when the file could not be written.
 bool save_mod_settings(std::span<const ModInfo> mods);
+// Reset Pack Defaults: saves `mods` with the choices of `pack_id`'s members forgotten, so the next scan gives each the
+// pack author's: on or off by enabled_by_default, its options at their defaults, its place in the pack's order. The
+// player's answers about code and permissions stay.
+bool reset_pack_choices(std::span<const ModInfo> mods, std::string_view pack_id);
+
+// Copy Vanilla Save Here: a pack that plays from its own saves (pack_saves_own) takes the player's main save at the
+// next start, in place of its own (kept beside as "<folder>.before-copy"). take_main_save_copy is the start's: true
+// once when asked for `save_folder` (ModPlan::save_folder), the request then gone.
+bool request_main_save_copy(std::string_view pack_id);
+bool cancel_main_save_copy(std::string_view pack_id);
+[[nodiscard]] bool main_save_copy_requested(std::string_view pack_id);
+[[nodiscard]] bool take_main_save_copy(const std::filesystem::path& save_folder);
 // A text option's value as it may be kept (services-mods 8.4): UTF-8, no control character, at most `max_length` code
 // points.
 [[nodiscard]] bool text_option_fits(std::string_view text, std::uint32_t max_length) noexcept;
