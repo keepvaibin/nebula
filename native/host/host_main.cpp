@@ -6485,7 +6485,10 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
         return !found.refused;
     };
     for (std::size_t i = 0; i < sources.size(); ++i) {
-        const galaxy::mods::ImportResult result = galaxy::mods::import_mod(sources[i], settings_folder / "mods", {}, nullptr, check);
+        const galaxy::mods::ImportResult result =
+            galaxy::mods::is_pack_file(sources[i])
+                ? galaxy::mods::import_pack(sources[i], settings_folder / "mods", galaxy::modlog::check_pack_import())
+                : galaxy::mods::import_mod(sources[i], settings_folder / "mods", {}, nullptr, check);
         failed += result.ok ? 0 : 1;
         std::string findings;
         for (const galaxy::mods::ImportResult::Finding& f : result.findings) {

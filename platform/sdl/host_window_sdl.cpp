@@ -2988,7 +2988,7 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
          "mii;rcd;rsd;mae;miigx;ncd;nsd;cfcd;cfsd;ffcd;ffsd;charinfo;nfsd;nfcd;mnms;emnms;miic;dat;bin;txt"},
         {"All files", "*"}};
     static constexpr SDL_DialogFileFilter kMods[] = {
-        {"Mods and texture packs (luma, zip, 7z, rar, tar)", "luma;zip;7z;rar;tar;tgz;gz;txz;xz;tbz2;bz2;tzst;zst"},
+        {"Mods and texture packs (luma, zip, 7z, rar, tar)", "luma;lumas;zip;7z;rar;tar;tgz;gz;txz;xz;tbz2;bz2;tzst;zst"},
         {"All files", "*"}};
     static constexpr SDL_DialogFileFilter kSaves[] = {
         {"Saves (zip, Nebula.sav, GameData.bin, Wii SD data.bin)", "zip;sav;bin"},

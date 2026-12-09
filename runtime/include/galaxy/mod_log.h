@@ -4,6 +4,7 @@
 // and English. The module keeps them, shows them and writes the harness's facts (luma_modlog.h).
 #pragma once
 
+#include "galaxy/mod_import.h"
 #include <functional>
 #include <cstdint>
 #include <filesystem>
@@ -101,6 +102,8 @@ struct ImportCheck {
 // take them). Any thread; it reads the validator's library, the kept reports and the packages it has to check alone.
 // The work is mod_check.h's, which the Android launcher's import calls too.
 ImportCheck check_import(const std::filesystem::path& folder, const std::vector<StartPackage>& others);
+// The check at import of a .lumas modpack (mod_check.h pack_import) against the same game as check_import's.
+[[nodiscard]] galaxy::mods::PackCheck check_pack_import();
 
 namespace check {
 // A post program a mod's code gives while running (draw.post_register), checked as the cook checks a screen pass's

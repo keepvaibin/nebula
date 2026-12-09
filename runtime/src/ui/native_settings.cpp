@@ -3588,7 +3588,10 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
             } else {
                 // An exception out of this thread ends the process: a failed import is a result.
                 try {
-                    result = galaxy::mods::import_mod(sources[i], folder, progress, nullptr, check_import_package, allow_older);
+                    // A .lumas is a modpack: checked whole, placed in the packs folder (CONTRACT-M1-M2 6).
+                    result = galaxy::mods::is_pack_file(sources[i])
+                                 ? galaxy::mods::import_pack(sources[i], folder, galaxy::modlog::check_pack_import(), progress)
+                                 : galaxy::mods::import_mod(sources[i], folder, progress, nullptr, check_import_package, allow_older);
                 } catch (const std::exception&) {
                     result = galaxy::mods::ImportResult{};
                     result.message = "THE IMPORT FAILED";

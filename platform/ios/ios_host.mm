@@ -350,8 +350,8 @@ std::vector<std::filesystem::path> take_files_folder() {
         const fs::path staging = fs::temp_directory_path() / "files-folder-imports";
         std::error_code error;
         // As the settings menu's picker offers them (host_window_sdl.cpp kMods).
-        static const char* const kEndings[] = {".luma", ".zip", ".7z", ".rar", ".tar", ".tgz", ".gz",
-                                               ".txz",  ".xz",  ".tbz2", ".bz2", ".tzst", ".zst"};
+        static const char* const kEndings[] = {".luma", ".lumas", ".zip", ".7z", ".rar", ".tar", ".tgz", ".gz",
+                                               ".txz",  ".xz",    ".tbz2", ".bz2", ".tzst", ".zst"};
         std::vector<fs::path> found;
         for (auto it = fs::directory_iterator(documents, error); !error && it != fs::directory_iterator(); it.increment(error)) {
             const fs::path& entry = it->path();

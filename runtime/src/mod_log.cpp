@@ -1090,7 +1090,25 @@ bool package_refused(std::string_view id) {
     return false;
 }
 
+namespace {
+
+// The game an import's check reads: the last start's check's, else (before any) this build's platform, the mods
+// folder's game id and the played language, as that check would take them.
+CheckGame import_game();
+
+}  // namespace
+
 ImportCheck check_import(const std::filesystem::path& folder, const std::vector<StartPackage>& others) {
+    return check::import(folder, others, import_game(), [](std::string_view id) { return package_refused(id); });
+}
+
+galaxy::mods::PackCheck check_pack_import() {
+    return check::pack_import(import_game());
+}
+
+namespace {
+
+CheckGame import_game() {
     CheckGame side;
     {
         const std::lock_guard<std::mutex> lock(g_start_lock);
@@ -1109,8 +1127,10 @@ ImportCheck check_import(const std::filesystem::path& folder, const std::vector<
         if (!played.empty()) side.played = std::move(played);
 #endif
     }
-    return check::import(folder, others, side, [](std::string_view id) { return package_refused(id); });
+    return side;
 }
+
+}  // namespace
 
 const char* refused_sentence() {
     return "THIS MOD HAS ERRORS. ITS LOG SAYS WHY";
