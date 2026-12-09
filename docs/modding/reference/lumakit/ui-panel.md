@@ -21,6 +21,10 @@ Nebula's own corner panels (ui 1.4): a rounded dark frame in a corner of the win
 
 The module's source is `lumakit/source/ui/panel.lum`.
 
+### How wide a panel is
+
+A panel grows to its widest row, up to 32% of the screen's width. A row that is still wider is fitted inside the frame: a text is narrowed to 60% of its width at most, then cut short with an ellipsis; a value keeps up to half the panel; keycaps narrow in the same way, and a keycap that still doesn't fit isn't drawn. Nothing is drawn outside the frame. To show a whole text, keep it short or split it over two `line` rows.
+
 ## Declarations
 
 | Name | Kind | Description |

@@ -25,6 +25,16 @@ INTROS = {
     "ui.panel": "Panels in a corner of the screen in Nebula's own style: a title, values, bars, separators, key hints "
                 "and text lines, shown over the HUD.",
 }
+# What the game does with a module's work that the module's source can't say: a section of its own on the page.
+# ui.panel: the game draws the panels, and fits their rows (MODQA-026; NebulaPanelFit.hpp in Nebula).
+GAME_SIDE = {
+    "ui.panel": ("How wide a panel is",
+                 "A panel grows to its widest row, up to 32% of the screen's width. A row that is still wider is fitted "
+                 "inside the frame: a text is narrowed to 60% of its width at most, then cut short with an ellipsis; a "
+                 "value keeps up to half the panel; keycaps narrow in the same way, and a keycap that still doesn't fit "
+                 "isn't drawn. Nothing is drawn outside the frame. To show a whole text, keep it short or split it over "
+                 "two `line` rows."),
+}
 # The docs are written in US spelling; the kit's comments are not always.
 SPELLING = {"centred": "centered", "centre": "center", "colours": "colors", "colour": "color", "Colours": "Colors",
             "Colour": "Color", "behaviour": "behavior", "grey": "gray", "metres": "meters", "metre": "meter"}
@@ -138,6 +148,7 @@ def page(module, source, intro):
         "",
         "The module's source is `lumakit/source/%s.lum`." % module.replace(".", "/"),
         "",
+        *([f"### {GAME_SIDE[module][0]}", "", GAME_SIDE[module][1], ""] if module in GAME_SIDE else []),
         "## Declarations",
         "",
         "| Name | Kind | Description |",
