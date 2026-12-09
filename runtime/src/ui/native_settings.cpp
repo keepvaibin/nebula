@@ -174,7 +174,7 @@ bool restart_ask_key(std::uintptr_t key, bool was_down);
 bool mod_question_key(std::uintptr_t key, bool was_down);
 bool mod_question_up();
 bool mods_page_key(std::uintptr_t key, bool accept, bool was_down);
-std::vector<std::string> license_pages(const std::string& text);
+std::vector<std::string> license_pages(const std::string& text, std::size_t first_page_taken = 0u);
 void open_log_entry(std::size_t at);
 void open_text_page(const std::string& id, const std::string& text);
 unsigned mods_draft_changes();
@@ -2725,6 +2725,7 @@ struct ModAbout {
     std::vector<std::string> pages;
     std::vector<std::filesystem::path> pictures;
     std::vector<std::string> captions;  // each picture's, "" for none: the words above it on its page
+    std::shared_ptr<const NativeSettingsPicture> header;  // the banner over page 1's text, read as the window opens
     unsigned page = 0u;
     unsigned picture_page = ~0u;  // the page `picture` (or `reading`) is for
     std::shared_ptr<const NativeSettingsPicture> picture;
@@ -2751,6 +2752,8 @@ std::string mod_title(const galaxy::mods::ModInfo& mod) {
 // halved levels that fits, else shrunk to it (P-211). Files over 64 MB, and pictures over 4096 a side, are not read at
 // all.
 constexpr unsigned kMenuPictureSide = 1024u;
+// The rows the ABOUT window's first page keeps for a mod's banner over its text (nebula_game_api.h NEBULA_ABOUT_HEADER_ROWS).
+constexpr std::size_t kAboutHeaderRows = 6u;
 
 // RGBA8 pixels shrunk by a whole factor, each texel its block's mean (a block past the edge takes the edge's texels).
 std::vector<std::uint8_t> shrink_picture(const std::vector<std::uint8_t>& from, unsigned width, unsigned height,
@@ -6289,8 +6292,9 @@ void vendor_fail(const char* why) {
     std::cerr << "[download] not installed: " << why << '\n';
 }
 
-// The license in pages the menu's window holds, broken between words.
-std::vector<std::string> license_pages(const std::string& text) {
+// The license in pages the menu's window holds, broken between words; the first page `first_page_taken` rows shorter
+// (a header over it).
+std::vector<std::string> license_pages(const std::string& text, std::size_t first_page_taken) {
     // What the window holds (MODQA-032: pages counted in bytes alone put a page of headings, lists and callouts under
     // the buttons): at most kPageLines lines as the window breaks them, counting kLineChars characters a line (a
     // cautious count: the window at 900 units holds about 160 of the menu's text, a 4:3 screen's about 118; "Page N"
@@ -6378,7 +6382,9 @@ std::vector<std::string> license_pages(const std::string& text) {
     for (const Piece& piece : pieces) {
         if (page.empty() && piece.text.empty()) continue;  // no page starts with a blank line
         const std::size_t rows_of_piece = piece_rows(piece);
-        if (!page.empty() && (rows + rows_of_piece > kPageLines || bytes + piece.text.size() + 1u > kPageBytes)) {
+        // A piece is at most half a page: the first keeps room for one however much a header takes.
+        const std::size_t page_lines = pages.empty() ? std::max(kPageLines - std::min(first_page_taken, kPageLines), kPageLines / 2u) : kPageLines;
+        if (!page.empty() && (rows + rows_of_piece > page_lines || bytes + piece.text.size() + 1u > kPageBytes)) {
             // The page ends at its last blank line when that keeps at least half of it, so a paragraph stays whole.
             std::size_t keep = page.size();
             for (std::size_t i = page.size(); i-- > 1u;) {
@@ -6653,13 +6659,20 @@ void open_mod_about() {
             }
         }
     }
-    about.pages = license_pages(body.empty() ? head : head + "\n\n" + body);
-    // The banner, the icon, the listed pictures, then those the description shows; each once, with its caption
-    // (MODQA-032: a picture's page showed no words).
+    // The banner heads page 1 (rows of it kept for it, NEBULA_ABOUT_HEADER_ROWS). One that can't be read has a page of
+    // its own instead, which says why.
+    std::filesystem::path banner;
+    if (it->luma != nullptr && !it->luma->banner.empty()) {
+        banner = it->path / galaxy::text_path(it->luma->banner);
+        about.header = read_menu_picture(banner);
+    }
+    about.pages = license_pages(body.empty() ? head : head + "\n\n" + body, about.header != nullptr ? kAboutHeaderRows : 0u);
+    // The banner (when not over page 1), the icon, the listed pictures, then those the description shows; each once,
+    // with its caption (MODQA-032: a picture's page showed no words).
     if (it->luma != nullptr) {
-        const auto add = [&about, &it](const std::string& picture, const std::string& caption) {
+        const auto add = [&about, &it, &banner](const std::string& picture, const std::string& caption) {
             const std::filesystem::path file = it->path / galaxy::text_path(picture);
-            if (picture.empty()) return;
+            if (picture.empty() || (about.header != nullptr && file == banner)) return;
             const auto at = std::find(about.pictures.begin(), about.pictures.end(), file);
             if (at == about.pictures.end()) {
                 about.pictures.push_back(file);
@@ -6862,6 +6875,10 @@ bool fill_mod_question_view(NativeSettingsView& view) {
     view.status_number = static_cast<int>(about.page) + 1;
     if (about.page < about.pages.size()) {
         view.long_text = about.pages[about.page];
+        if (about.page == 0u && about.header != nullptr) {
+            view.picture = about.header;
+            view.picture_header = true;
+        }
         return true;
     }
     const std::size_t picture = about.page - about.pages.size();

@@ -341,6 +341,7 @@ struct NativeSettingsView {
     std::string status_text;
     std::string long_text;
     std::shared_ptr<const NativeSettingsPicture> picture;
+    bool picture_header = false;  // the picture goes over the page's text (a mod's banner on its first ABOUT page)
     NativeSettingsGraph graph;  // the picture's plot when it is the benchmark's frame-time graph
 };
 // The menu as it stands. The first call hands the drawing to the game: the overlay draws nothing of its own after.

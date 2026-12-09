@@ -353,10 +353,18 @@ void card() {
     // ABOUT (MODQA-032): every page fits the window (at most 18 lines of 100 characters, 1100 bytes), nothing of
     // the description is lost, and a picture's page has its caption.
     expect(press("ABOUT"), "its ABOUT opens");
+    // Its banner over page 1's text, not on a page of its own; page 1 shorter for it.
+    v = view();
+    expect(v.picture != nullptr && v.picture_header && v.picture->width == 8u && v.picture->height == 2u &&
+               v.picture->rgba.size() == 64u && v.picture->rgba[0] == 200u && v.picture->rgba[3] == 255u,
+           "the banner heads page 1");
     std::vector<std::string> pages;
     for (int turn = 0; turn < 40; ++turn) {
         v = view();
         if (v.status != galaxy::render::NativeSettingsStatus::ModAbout) break;
+        if (!pages.empty() && v.picture_header) {
+            expect(false, "only page 1 has a header");
+        }
         // Its number: status_number, or while a picture loads -(number * 4 + state).
         const int number = v.status_number > 0 ? v.status_number : -v.status_number / 4;
         if (static_cast<int>(pages.size()) >= number) break;
@@ -375,7 +383,7 @@ void card() {
             if (end == std::string::npos) break;
             from = end + 1u;
         }
-        fits = fits && lines <= 18u && page.size() <= 1100u && !page.empty() && page.front() != '\n';
+        fits = fits && lines <= (all.empty() ? 12u : 18u) && page.size() <= 1100u && !page.empty() && page.front() != '\n';
         if (lines > 18u || page.size() > 1100u) std::fprintf(stderr, "  page of %zu lines, %zu bytes\n", lines, page.size());
         all += page + "\n";
     }
@@ -506,7 +514,12 @@ int main() {
           R"("tags":["speedrun","hard"],"links":{"source":"https://s.example","issues":"https://i.example"},"nebula":">=2.0.0 <3.0.0",)"
           R"("options":[{"key":"show","kind":"toggle","name":"Show the panel","default":true}],)"
           R"("description":"media/about.md","pictures":[{"path":"media/one.png","caption":"The first picture"}],)"
-          R"("layers":[{"name":"layer"}]})");
+          R"("banner":"media/banner.png","layers":[{"name":"layer"}]})");
+    {
+        // Its banner, a PNG of 8 by 2 (red), read as the header over its first ABOUT page.
+        static const unsigned char kBanner[] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x65, 0x94, 0x9d, 0xed, 0x00, 0x00, 0x00, 0x15, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x3c, 0xa1, 0xa1, 0xf1, 0x9f, 0x01, 0x0f, 0x60, 0xc2, 0x27, 0x09, 0x92, 0x03, 0x00, 0x85, 0x28, 0x02, 0x1b, 0xa3, 0xbd, 0x69, 0xfa, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+        write(root / "mods" / "Card" / "media" / "banner.png", std::string(reinterpret_cast<const char*>(kBanner), sizeof(kBanner)));
+    }
     {
         // A description of many short lines and one long paragraph (MODQA-032), and a picture of its own.
         std::string about = "# Card\n\n> [!NOTE]\n> Read **this** [badge:red]NEW[/badge].\n\n";

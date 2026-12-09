@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 178u
+#define NEBULA_GAME_API_VERSION 179u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -688,7 +688,8 @@ enum {
                                                 hidden): save: APPLY, every control where the game places it: REVERT,
                                                 cancel: CLOSE */
     NEBULA_SETTINGS_STATUS_MOD_ABOUT,        /* a mod's description and pictures, a page at a time: `long_text` the page's
-                                                text, `picture` its picture (either may be empty), `status_number` its
+                                                text, `picture` its picture (either may be empty; over the text with
+                                                picture_header), `status_number` its
                                                 number from 1, or for a picture page whose picture is not shown
                                                 -(number * 4 + 1 it loads, 2 it can't be read, 3 it is missing);
                                                 next: APPLY, before: REVERT, back: CLOSE */
@@ -843,7 +844,13 @@ typedef struct NebulaSettingsView {
     /* 1: the scene plays under the menu (a mod's live pause), given no controls, so the menu does not hold it; it holds
        it again at 0. */
     uint32_t scene_live;
+    /* 1: `picture` is the page's header, over its text (a mod's banner on its first ABOUT page, at most
+       NEBULA_ABOUT_HEADER_ROWS - 1 of the page's rows high, the last row the room under it); 0: it goes under the text. */
+    uint32_t picture_header;
 } NebulaSettingsView;
+
+/* The rows of 18 units (the page's 12-unit letters, 1.5 apart) the ABOUT window's first page keeps for a header. */
+#define NEBULA_ABOUT_HEADER_ROWS 6u
 
 /* What a benchmark step measures (NebulaBenchmarkState). */
 enum {

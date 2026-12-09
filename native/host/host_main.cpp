@@ -2710,6 +2710,7 @@ struct SettingsContent {
     std::string long_text;
     // Held here while the view points at its pixels; the same pointer is the same picture.
     std::shared_ptr<const galaxy::render::NativeSettingsPicture> picture;
+    uint32_t picture_header = 0;
     galaxy::render::NativeSettingsGraph graph;
     uint32_t scene_live = 0;
     bool operator==(const SettingsContent&) const = default;
@@ -2831,6 +2832,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.status_text = source.status_text;
     next.long_text = source.long_text;
     next.picture = source.picture;
+    next.picture_header = source.picture != nullptr && source.picture_header ? 1u : 0u;
     next.graph = source.picture != nullptr ? source.graph : galaxy::render::NativeSettingsGraph{};
     next.scene_live = galaxy::live_pause::active() ? 1u : 0u;  // a mod's live pause: the scene plays under the menu
 
@@ -2871,6 +2873,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
         view->picture = content.picture->rgba.data();
         view->picture_width = content.picture->width;
         view->picture_height = content.picture->height;
+        view->picture_header = content.picture_header;
         const galaxy::render::NativeSettingsGraph& graph = content.graph;
         if (graph.right > graph.left && graph.bottom > graph.top && graph.right <= content.picture->width &&
             graph.bottom <= content.picture->height && graph.top_fps > 0.0f) {

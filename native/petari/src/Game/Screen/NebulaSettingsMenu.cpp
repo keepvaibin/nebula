@@ -5347,6 +5347,9 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         const bool about = rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT;
         const bool results = rView.status == NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS;
         const bool license = rView.status == NEBULA_SETTINGS_STATUS_LICENSE || about || results;
+        // A mod's banner over its first ABOUT page's text: the rows the host kept for it, the last the room under it.
+        const bool header = about && rView.picture != nullptr && rView.picture_header != 0;
+        const f32 headerRoom = header ? static_cast< f32 >(NEBULA_ABOUT_HEADER_ROWS) * cLicenseTextSize * NebulaRichPage::cLineGap : 0.0f;
         // The send asked from the results window: its question and screens in the window's place, at its size.
         const bool inResults = isSendScreen(rView.status) && (rView.status_number & NEBULA_BENCHMARK_FROM_RESULTS) != 0;
         const bool bar = rView.status == NEBULA_SETTINGS_STATUS_DLSS_INSTALLING || rView.status == NEBULA_SETTINGS_STATUS_XESS_INSTALLING;
@@ -5383,12 +5386,13 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         } else if (results) {
             placeResults(panelWidth, height, answersY);
         } else if (license) {
-            mQuestionText->mTranslate = Vec3f(-panelWidth * 0.5f + cQuestionMargin, top - mQuestionInk * 0.5f, 0.0f);
+            const f32 textTop = top - headerRoom;
+            mQuestionText->mTranslate = Vec3f(-panelWidth * 0.5f + cQuestionMargin, textTop - mQuestionInk * 0.5f, 0.0f);
             if (mRichStyled) {
-                const f32 room = top - (answersY + cButtonHeight * 0.5f + gap);
+                const f32 room = textTop - (answersY + cButtonHeight * 0.5f + gap);
                 const f32 high = mRichLayout->mHeight;
                 const f32 scale = high > room && room > 0.0f ? room / high : 1.0f;
-                mRichRoot->mTranslate = Vec3f(-panelWidth * 0.5f + cQuestionMargin, top, 0.0f);
+                mRichRoot->mTranslate = Vec3f(-panelWidth * 0.5f + cQuestionMargin, textTop, 0.0f);
                 mRichRoot->mScale = Vec2f(scale, scale);
             }
         } else {
@@ -5398,8 +5402,10 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         if (joycon) {
             placeJoyCon(top);
         }
-        // Between the page's text and the answers.
-        if (!results && !hdr) {
+        // Between the page's text and the answers; a header over the text.
+        if (header) {
+            placeModPicture(true, panelWidth - cQuestionMargin * 2.0f, top, top - headerRoom + cLicenseTextSize * NebulaRichPage::cLineGap);
+        } else if (!results && !hdr) {
             placeModPicture(about, panelWidth - cQuestionMargin * 2.0f, top - mQuestionInk - gap,
                             answersY + cButtonHeight * 0.5f + gap);
         }
