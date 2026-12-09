@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The MODS page with Official Dev Mode's toolkit (--mandatory-mod): its row says it is the Dev toolkit and always on,
+// the player's mod it stands in for says it is off while Dev Mode runs, and the toolkit's page offers neither REMOVE nor
+// BLOCK (both shown unavailable), as the menu's view gives them to the game.
+#include "galaxy/mods.h"
+#include "galaxy/render_api.h"
+#include "galaxy/test_temp.h"
+#include "galaxy/ui/settings_threads.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace {
+int s_failures = 0;
+void expect(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        ++s_failures;
+    }
+}
+
+void write(const std::filesystem::path& file, const std::string& text) {
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+using galaxy::render::NativeSettingsInput;
+using galaxy::render::NativeSettingsView;
+
+NativeSettingsView view() { return galaxy::render::native_settings_view(); }
+
+// The first row whose label starts with `label` and that is not a heading; -1 for none.
+int row_of(const NativeSettingsView& v, const std::string& label, int after = -1) {
+    for (std::size_t i = static_cast<std::size_t>(after + 1); i < v.rows.size(); ++i) {
+        if (!v.rows[i].heading && v.rows[i].label.rfind(label, 0) == 0) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// The buttons row holding `word`, and the word's place among its buttons.
+bool button_of(const NativeSettingsView& v, const std::string& word, int& row, int& place) {
+    for (std::size_t i = 0; i < v.rows.size(); ++i) {
+        if (!v.rows[i].buttons) continue;
+        const std::string& all = v.rows[i].value;
+        std::size_t from = 0;
+        for (int at = 0;; ++at) {
+            const std::size_t bar = all.find('|', from);
+            if (all.substr(from, bar == std::string::npos ? std::string::npos : bar - from) == word) {
+                row = static_cast<int>(i);
+                place = at;
+                return true;
+            }
+            if (bar == std::string::npos) break;
+            from = bar + 1u;
+        }
+    }
+    return false;
+}
+
+void dump(const NativeSettingsView& v) {
+    for (const auto& r : v.rows) std::fprintf(stderr, "  [%s] [%s]%s\n", r.label.c_str(), r.value.c_str(), r.buttons ? " buttons" : "");
+}
+}  // namespace
+
+int main() {
+    const std::filesystem::path root = galaxy::test_temp_path("nebula_settings_mods_toolkit");
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    write(root / "mods" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "player");
+    write(root / "session" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "session");
+    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\n[kit]\nenabled=1\norder=2\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    galaxy::mods::set_mandatory_mods({root / "session" / "kit"});
+
+    galaxy::render::native_settings_input(NativeSettingsInput::Open, 0);
+    NativeSettingsView v = view();
+    int mods_page = -1;
+    for (std::size_t i = 0; i < v.pages.size(); ++i) {
+        if (v.pages[i] == "MODS") mods_page = static_cast<int>(i);
+    }
+    expect(v.open && mods_page >= 0, "the menu opens with a MODS page");
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectPage, mods_page);
+    v = view();
+    // Both are named kit (the list tells them apart by folder): each told by its line under the page.
+    const int first = row_of(v, "kit");
+    const int second = first < 0 ? -1 : row_of(v, "kit", first);
+    expect(first >= 0 && second > first, "the toolkit and the player's kit are both listed");
+    int toolkit = -1;
+    int player = -1;
+    for (const int row : {first, second}) {
+        if (row < 0) continue;
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+        v = view();
+        if (v.help.rfind("DEV TOOLKIT. ALWAYS ON IN DEV MODE", 0) == 0) {
+            toolkit = row;
+        } else if (v.help == "OFF WHILE DEV MODE RUNS") {
+            player = row;
+        } else {
+            std::fprintf(stderr, "  row %d help: %s\n", row, v.help.c_str());
+        }
+    }
+    expect(toolkit >= 0, "the toolkit's line says it is the Dev toolkit, always on");
+    expect(player >= 0, "the player's kit says it is off while Dev Mode runs");
+    // The toolkit's page: DETAILS with it selected.
+    if (toolkit >= 0) {
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, toolkit);
+        v = view();
+        int row = -1;
+        int place = -1;
+        expect(button_of(v, "DETAILS", row, place), "the lists' buttons offer DETAILS");
+        if (row >= 0) {
+            galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+            galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
+            v = view();
+            int remove_row = -1;
+            int remove_place = -1;
+            const bool locked = button_of(v, "-REMOVE", remove_row, remove_place) && button_of(v, "-BLOCK", remove_row, remove_place);
+            expect(locked, "the toolkit's page shows REMOVE and BLOCK unavailable");
+            if (!locked) dump(v);
+            int open_row = -1;
+            int open_place = -1;
+            expect(!button_of(v, "REMOVE", open_row, open_place) && !button_of(v, "BLOCK", open_row, open_place),
+                   "and offers neither");
+        }
+    }
+    galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
+    galaxy::ui::finish_settings_threads(5000);
+    galaxy::mods::set_mandatory_mods({});
+    std::filesystem::remove_all(root, ec);
+    if (s_failures != 0) {
+        std::fprintf(stderr, "settings mods tests FAILED (%d)\n", s_failures);
+        return 1;
+    }
+    std::puts("settings mods tests passed");
+    return 0;
+}

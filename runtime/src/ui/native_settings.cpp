@@ -3738,6 +3738,13 @@ void select_mods_row(const RenderConfig& render, const std::string& key) {
 
 // What a mod changes, its conflicts by the draft's order, or why it does nothing: the line under the page.
 std::string mod_details(const galaxy::mods::ModInfo& mod) {
+    // Official Dev Mode's toolkit (--mandatory-mod): on and first for the session, never turned off, blocked or removed
+    // here. The player's own mod of its id stays off while it stands in.
+    if (mod.mandatory) {
+        const std::string kinds = galaxy::mods::change_kinds(mod);
+        return std::string("DEV TOOLKIT") + ". " + "ALWAYS ON IN DEV MODE" + (kinds.empty() ? "" : ". " + kinds);
+    }
+    if (mod.shadowed) return "OFF WHILE DEV MODE RUNS";
     // A .luma's problem is why it is refused (another region, a newer Nebula...): it does nothing, whatever it holds.
     if (!mod.problem.empty() && (mod.package || mod.unreadable || mod.pack_textures != nullptr || mod.code_patches != 0u || (!mod.files && !mod.textures && !mod.movies && !mod.loose))) {
         return mods_ui_text(mod.problem, 120u);
@@ -4561,7 +4568,9 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
     // the pack, RESET PACK gives every member the author's choices again, and with the pack's own saves COPY MAIN SAVE
     // (KEEP PACK SAVE takes that back before the start that would copy).
     enum class ModButton { About, Remove, Block, ResetPack, CopySave, KeepSave, Done };
-    std::vector<std::string> words = {about ? "ABOUT" : "-ABOUT", "REMOVE", galaxy::mods::mod_blocked(mod.id) ? "UNBLOCK" : "BLOCK"};
+    // Dev Mode's toolkit is neither removed nor blocked from here ('-': unavailable).
+    std::vector<std::string> words = {about ? "ABOUT" : "-ABOUT", mod.mandatory ? "-REMOVE" : "REMOVE",
+                                      mod.mandatory ? "-BLOCK" : galaxy::mods::mod_blocked(mod.id) ? "UNBLOCK" : "BLOCK"};
     std::vector<ModButton> actions = {ModButton::About, ModButton::Remove, ModButton::Block};
     if (!mod.pack_id.empty()) {
         words.push_back("RESET PACK");
@@ -4587,6 +4596,7 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
                                          case ModButton::Block: {
                                              const std::lock_guard<std::mutex> lock(s_mods_mutex);
                                              const std::string id = s_mod_options;
+                                             if (const galaxy::mods::ModInfo* const open = mod_by_id_locked(id); open != nullptr && open->mandatory) break;
                                              const bool blocked = galaxy::mods::mod_blocked(id);
                                              if (!blocked) place_mod_locked(id, false, 0u);
                                              if (galaxy::mods::set_mod_blocked(id, !blocked)) reread_mods_locked();
@@ -6417,6 +6427,10 @@ void ask_mod_remove() {
     // An import may be writing this mod's folder: removal waits for it to end.
     if (s_mod_import_busy.load(std::memory_order_acquire)) {
         show_controls_message("AN IMPORT IS RUNNING: TRY AGAIN WHEN IT ENDS");
+        return;
+    }
+    if (const galaxy::mods::ModInfo* const open = mod_by_id_locked(s_mod_options); open != nullptr && open->mandatory) {
+        show_controls_message("THE DEV TOOLKIT STAYS WHILE DEV MODE RUNS");
         return;
     }
     const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
