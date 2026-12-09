@@ -181,6 +181,8 @@ Codes S0901 and above are script errors while the game runs, not build codes. Fo
 | S0160 | error | {need} was built with another LumaLink (runtime layout {found}, this one {layout}); rebuild {need} with a current LumaLink |
 | S0161 | error | task `{found}` takes no `var` parameter: it runs on after the call, when the caller's value may be gone; give the value back as the task's result |
 | S0162 | error | `optional` goes before a call of a game function, such as `optional MR::f(x)`: only a game function can be missing from a game |
+| S0163 | error | the game reads `{field}` without testing it for none: write a `{expected}`. To clear it on purpose, do it in an `extern c fn` |
+| S0164 | note | `{call}` needs the permission "{permission}", and luma.json does not ask for it: {when}. Add it with lumalink add permission {permission} MOD-FOLDER --why "what it is for" |
 | S0800 | error | LumaLink cannot build {what} yet |
 
 ## What S0800 names
