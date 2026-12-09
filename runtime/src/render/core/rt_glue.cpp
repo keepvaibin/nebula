@@ -1493,6 +1493,21 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 }
             }
         }
+        if (in.parts != rt_->parts_told) {
+            // The preset and every part's level, named at the start and when they change (a capture says what drew it).
+            rt_->parts_told = in.parts;
+            static constexpr const char* kLevels[] = {"off", "low", "medium", "high", "ultra"};
+            static constexpr const char* kPresets[] = {"low", "medium", "high", "ultra"};
+            const RenderConfig& config = get_render_config();
+            const char* const preset = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) ? "rt-toggle"
+                                       : config.ray_tracing_custom                      ? "custom"
+                                                                                        : kPresets[config.ray_tracing_quality > 3u ? 3u : config.ray_tracing_quality];
+            std::fprintf(stderr, "[rt] parts: preset %s sun %s lights %s gi %s reflections %s clear %s volume %s (word 0x%05x)\n",
+                         preset, kLevels[core::rt_part_level(in.parts, 0u)], kLevels[core::rt_part_level(in.parts, 1u)],
+                         kLevels[core::rt_part_level(in.parts, 2u)], kLevels[core::rt_part_level(in.parts, 3u)],
+                         kLevels[core::rt_part_level(in.parts, 4u)], kLevels[core::rt_part_level(in.parts, 5u)],
+                         static_cast<unsigned>(in.parts));
+        }
         in.beams = !rt_->frame_beam_lamps.empty();
         in.wide = wide_scene_;
         in.clear = !rt_->frame_clear_draws.empty();

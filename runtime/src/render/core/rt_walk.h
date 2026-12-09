@@ -485,6 +485,11 @@ inline constexpr unsigned kRtPartCount = 6u;
     }
     return parts;
 }
+// A part's level in a parts word, as rt_parts_of_levels took it: 0 off to 3 high, 4 ultra (its Ultra bit).
+[[nodiscard]] constexpr unsigned rt_part_level(std::uint32_t parts, unsigned part) noexcept {
+    const unsigned level = (parts >> (part * 2u)) & 3u;
+    return level == 3u && (parts & (1u << (kRtPartUltraShift + part))) != 0u ? 4u : level;
+}
 
 // The reactive pass's call (RtWalk::reactive), at the scene's end: the frame's commands and the renderer's reactive
 // mask in the tracer's write use (u7: Direct3D 12 its resource and format; Vulkan a storage view, general layout).
@@ -813,6 +818,7 @@ public:
     std::uint32_t frame_glow_unshadowed = 0;  // glowing bodies this frame that cast no shadow (kMaskGlow)
     std::uint32_t frame_glow_cones = 0;       // glowing parts shaped as cones of light made spotlights (core::rt_cone_of)
     int denoiser_told = -1;
+    std::uint32_t parts_told = ~0u;  // the parts word last named in the log (rt_glue.cpp)
     std::uint64_t toggle_spell_told = ~0ull;  // rt-toggle: the spell whose parts the log last named  // the denoiser last named in the log: 0 the tracer's own filters, 1 DLSS Ray Reconstruction
     std::uint32_t moved_stage = 0xFFFFFFFFu;
     std::unordered_map<std::uint64_t, std::uint64_t> part_rows;
