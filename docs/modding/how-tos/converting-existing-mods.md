@@ -125,6 +125,9 @@ For every option, see [lumalink convert](../reference/lumalink-commands/convert.
 * Textures keep their Dolphin names. LumaLink found no installed game, or the game has none of those textures. Install Nebula with Nebula Setup, then convert again.
 * A Gecko code is left out. Nebula does what the code does with a setting, or the code needs to be written again in LumaScript. Follow the advice LumaLink shows for it.
 * "The game's instructions here are not known" in `source/code-patches.lum`. LumaLink reads them from your disc, which the imported game doesn't keep. Convert again with `--base` and your disc image or extracted game folder.
+* "the game has no such file and the patch does not create it" The patch was written for another game or another release, for example a Super Mario Galaxy 2 path. That part can't come across.
+* "the game's own bytes of it are needed" The patch writes part of a file, and the imported game keeps that file as Nebula changed it. Convert again with `--base` and your disc image or extracted game folder.
+* "cannot be read as this game" The path you gave with `--base` isn't there, or isn't a Super Mario Galaxy disc image or extracted game folder. Nothing is converted.
 
 ## Further reading
 
