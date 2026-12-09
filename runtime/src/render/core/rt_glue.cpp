@@ -276,6 +276,15 @@ constexpr std::uint32_t kRtCoordEnvironment = 1u, kRtCoordBase = 2u, kRtCoordWar
 constexpr std::uint32_t kRtItemLit = 1u, kRtItemGround = 2u, kRtItemThin = 8u, kRtItemSky = 16u,
                         kRtItemAlphaTested = 128u;  // rt_frame.hlsli kItem*
 constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u << 29u;
+// A map part its clip areas show (rt_frame.hlsli kItemClipped): a ray meets it only where clip_shows says.
+constexpr std::uint32_t kRtItemClipped = 64u;
+// The game's draws of its clip areas and of the fill over what they clip (MR::DrawType_ClipArea and
+// DrawType_FallOutFieldDraw, the category NEBULA_CATEGORY_DRAW + the draw type), the most volumes a frame, and the
+// words of one (rt_common.hlsli clip_shows: three rows, the shape, three spare).
+constexpr std::uint32_t kRtCategoryClipArea = NEBULA_CATEGORY_DRAW + 37u, kRtCategoryClipFill = NEBULA_CATEGORY_DRAW + 38u;
+constexpr std::size_t kRtClipsMost = 64u, kRtClipWords = 16u;
+// A clip volume's model past this many vertices is the game's sphere (ClipVolumeSphere), else its box (ClipVolumeBox).
+constexpr std::uint32_t kRtClipBoxVertices = 36u;
 // The glowing parts the emitter list takes, at most, and the widest (an emitter's largest radius, rt_emitters.cpp
 // add_lamp); the share of its bound's disc a part fills; a particle point's radius, units.
 constexpr std::size_t kRtGlowLampsMost = 128u;
@@ -1281,6 +1290,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // The dome as the bounce rays saw it (rt_shade.hlsli rt_count_dome: counters 44, 45 and 48 to 50), a running
         // mean, started again on a new stage.
         const std::uint32_t stage_now = core::rt_stage_now();
+        if (stage_now != rt_->moved_stage) {
+            rt_->moved_stage = stage_now;
+            rt_->part_rows.clear();
+            rt_->moved_parts.clear();
+        }
         if (stage_now != rt_->dome_stage) {
             rt_->dome_stage = stage_now;
             rt_->dome_mean = 0.0f;
@@ -2553,6 +2567,69 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_set_ambients.clear();
     rt_->frame_own_named = 0u;
     rt_->frame_far_glow = false;
+    // Matter Splatter's clip areas (ClipArea, ClipAreaDrop: the paint that shows the hidden platforms): the game draws
+    // each volume as its unit model (a sphere 100 units across, a box) under its world matrix into the stencil, and
+    // FallOutFieldDraw fills black over the clipped map parts outside them. Where the fill is drawn this frame, each
+    // volume is listed for the rays in the eye's space, its model's box made the unit shape, and the clipped map parts
+    // are met only inside one (rt_common.hlsli clip_shows); a part met everywhere cast shadows and showed in
+    // reflections where the game shows nothing.
+    rt_->frame_clip_active = false;
+    rt_->frame_clip_words.clear();
+    {
+        Affine34 world_from_eye{};
+        for (unsigned r = 0; r < 3u; ++r) {
+            for (unsigned c = 0; c < 4u; ++c) {
+                world_from_eye[r * 4u + c] = in.world_from_eye[r][c];
+            }
+        }
+        for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+            const NebulaFramePass& draws = list.passes[p];
+            if (draws.kind != NEBULA_PASS_DRAW) {
+                continue;
+            }
+            for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+                const NebulaFrameItem& item = list.items[i];
+                const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
+                if (category == kRtCategoryClipFill) {
+                    rt_->frame_clip_active = true;
+                    continue;
+                }
+                if (category != kRtCategoryClipArea || rt_->frame_clip_words.size() >= kRtClipsMost * kRtClipWords ||
+                    item.mesh >= registries_.mesh_count()) {
+                    continue;
+                }
+                const NebulaFrameBlock& block = list.blocks[item.block];
+                if (block.calc_mode != 0u || block.joints == nullptr || item.matrix >= block.joint_count) {
+                    continue;
+                }
+                const core::GpuMesh& mesh = registries_.mesh(item.mesh);
+                Affine34 world_from_local{};
+                std::copy_n(&block.joints[3u * item.matrix][0], 12u, world_from_local.begin());
+                Affine34 local_from_world{};
+                if (!affine_inverse(world_from_local, local_from_world)) {
+                    continue;
+                }
+                Affine34 unit_from_eye = affine_multiply(local_from_world, world_from_eye);
+                bool flat = false;
+                for (unsigned r = 0; r < 3u; ++r) {
+                    const float half = 0.5f * (mesh.max[r] - mesh.min[r]);
+                    const float middle = 0.5f * (mesh.max[r] + mesh.min[r]);
+                    flat |= !(half > 1e-3f);
+                    for (unsigned c = 0; c < 4u; ++c) {
+                        unit_from_eye[r * 4u + c] = (unit_from_eye[r * 4u + c] - (c == 3u ? middle : 0.0f)) / std::max(half, 1e-3f);
+                    }
+                }
+                if (flat) {
+                    continue;
+                }
+                std::uint32_t words[kRtClipWords]{};
+                std::memcpy(words, unit_from_eye.data(), sizeof(float) * 12u);
+                words[12] = mesh.vertex_count > kRtClipBoxVertices ? 0u : 1u;  // clip_shows: 0 a sphere, 1 a box
+                rt_->frame_clip_words.insert(rt_->frame_clip_words.end(), std::begin(words), std::end(words));
+            }
+        }
+    }
+    std::fill_n(in.clip, 3u, 0u);
     rt_->frame_area_lights = 0u;
     rt_->frame_area_reach = -1.0f;
     // A draw's light set counted, and the ambient its material reads (the set's: the one most of its draws name, after
@@ -3075,10 +3152,34 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // Its flags (rt_frame.hlsli): its program sums the key light at the pixel; it takes the game's drop shadows (drawn
             // before the shadow volumes' phase ends); a sheet drawn from both sides; and its light set from 1.
             const NebulaPipelineDesc& program = registries_.pipeline(item.pipeline).desc;
+            // A map part whose rows have changed since the stage began (a planet that turns, a lift, a door): dynamic
+            // for the radiance cache like a skinned body, so it never writes light into the cache's still cells.
+            bool moved_part = false;
+            if (!skinned && block.calc_mode == 0u && block.joints != nullptr) {
+                const core::ModelTables* model = compose_models_.size() > item.block ? compose_models_[item.block] : nullptr;
+                std::uint32_t joint = item.matrix;
+                if (model != nullptr && item.matrix < model->draw_matrix_count && model->draw_matrices[item.matrix].weighted == 0u) {
+                    joint = model->draw_matrices[item.matrix].index;
+                }
+                if (joint < block.joint_count) {
+                    std::uint64_t hash = 1469598103934665603ull;
+                    const auto* bytes = reinterpret_cast<const unsigned char*>(block.joints + 3u * joint);
+                    for (std::size_t n = 0; n < sizeof(float) * 12u; ++n) {
+                        hash = (hash ^ bytes[n]) * 1099511628211ull;
+                    }
+                    const std::uint64_t key = std::uint64_t{item.slot} << 32u | item.mesh;
+                    const auto [seen, first] = rt_->part_rows.try_emplace(key, hash);
+                    if (!first && seen->second != hash) {
+                        seen->second = hash;
+                        rt_->moved_parts.insert(key);
+                    }
+                    moved_part = rt_->moved_parts.count(key) != 0u;
+                }
+            }
             words[1] = kRtItemSurface | (program_lit(program.pixel) ? kRtItemLit : 0u) | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                        ((program.state >> 15u & 3u) == NEBULA_CULL_NONE ? kRtItemThin : 0u) |
                        (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
-                       item_set_kind(item) | (skinned || item_set_kind(item) == kRtItemSetCharacter ? kRtItemDynamic : 0u) |
+                       item_set_kind(item) | (skinned || moved_part || item_set_kind(item) == kRtItemSetCharacter ? kRtItemDynamic : 0u) |
                        (dome ? kRtItemSky : 0u);
             // Its material sums the fill (its colour channel's light mask, MATL): the raster lights its faces turned from
             // the key by it (a character's light that follows the camera; a planet's second light). The tracer, lighting
@@ -3103,6 +3204,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // map at each hit (rt_common.hlsli cutout_there, rt_shade.hlsli rt_hit_read).
             const DrawMap cut = slot != kRtMeshNone ? draw_map_of(registries_, item, material) : DrawMap{};
             words[1] |= cut.cutout ? kRtItemAlphaTested : 0u;
+            const bool clipped = rt_->frame_clip_active && !second &&
+                                 (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT == NEBULA_CATEGORY_CLIPPED_MAP_PARTS;
+            words[1] |= clipped ? kRtItemClipped : 0u;
             words[8] = cut.map;  // its colour and alpha; kRtNoMap: no map read
             {
                 const float map_bias = rt_map_bias(registries_, item, cut.map, walk_.mip_lines);
@@ -3459,8 +3563,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                                                                  : rt::Faces::Both;
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
-                                     : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout ? rt::kMaskCutout : rt::kMaskSolid);
-            instance.kind = cut.cutout && !dome && !second ? rt::kKindCutout : 0u;
+                                     : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
+            instance.kind = (cut.cutout || clipped) && !dome && !second ? rt::kKindCutout | (clipped ? rt::kKindClipped : 0u) : 0u;
             rt_->frame_cutouts += cut.cutout && !dome && !second ? 1u : 0u;
             rt_->frame_blended += second ? 1u : 0u;
             rt_->frame_framed_glass += framed_glass ? 1u : 0u;
@@ -3499,6 +3603,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     }
     rt_keep_glow_lamps(*rt_, items);
     const std::size_t item_count = items.size() / core::kRtItemWords;  // before the blocks join them
+    if (rt_->frame_clip_active) {
+        items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
+        in.clip[0] = static_cast<std::uint32_t>(items.size() * 4u);
+        in.clip[1] = static_cast<std::uint32_t>(rt_->frame_clip_words.size() / kRtClipWords);
+        in.clip[2] = 1u;  // the parts show inside the paint (FallOutFieldDraw fills over the rest)
+        items.insert(items.end(), rt_->frame_clip_words.begin(), rt_->frame_clip_words.end());
+    }
     if (!live.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
         const auto first = static_cast<std::uint32_t>(items.size() * 4u);

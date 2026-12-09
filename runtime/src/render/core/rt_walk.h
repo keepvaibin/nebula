@@ -566,6 +566,9 @@ struct RtFrameInput {
     // A glowing surface too wide to be an emitter (an area light: a lava sea, a lava sun) reaches past
     // kRtIndirectReach from the eye: a gathered ray that meets nothing nearer looks on for it (rt_indirect.hlsl).
     bool far_glow = false;
+    // The clip areas' volumes (rt_frame.hlsli g_clip, rt_common.hlsli clip_shows): their first byte in the item table,
+    // how many, and what shows of a clipped map part: 1 inside some volume, 2 outside every one (0: no clipping).
+    std::uint32_t clip[3]{};
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
 
@@ -781,6 +784,10 @@ public:
     float frame_own_sun = 0.0f;          // the frame's key share the draws' own light is measured against
     std::uint32_t frame_own_named = 0u;  // draws whose ambient the game names (the list's pair), not their material's
     bool frame_far_glow = false;         // an area light past the gathered rays' reach (RtFrameInput::far_glow)
+    // This frame's clip areas (Matter Splatter's paint, FallOutFieldDraw): the game fills over the clipped map parts
+    // where its volumes say; 16 words a volume (rows from the eye's space to the unit shape's, then the shape).
+    bool frame_clip_active = false;
+    std::vector<std::uint32_t> frame_clip_words;
     std::uint32_t frame_area_lights = 0u;  // glowing draws made area lights (kRtItemArea)
     float frame_area_reach = 0.0f;         // the farthest side of their bounds from the eye, units (-1: none bound)
     std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u, frame_glow_skinned = 0u;
@@ -794,6 +801,12 @@ public:
     // anchor (a point near the camera on a coarse grid, moved only when the camera goes far).
     float dome_mean = 0.0f, dome_colour[3]{};
     std::uint32_t dome_stage = 0xFFFFFFFFu;        // the stage the dome's mean is of
+    // The map parts (draw slot << 32 | mesh) whose rows this stage has seen: a hash of each one's rows as last seen, and
+    // those whose rows have changed since the stage began (a turning planet, a lift, a door): dynamic for the radiance
+    // cache (rt_sharc.hlsli kItemDynamic), so a moving part leaves no light behind in the cache's cells.
+    std::uint32_t moved_stage = 0xFFFFFFFFu;
+    std::unordered_map<std::uint64_t, std::uint64_t> part_rows;
+    std::unordered_set<std::uint64_t> moved_parts;
     float sun_world[3]{};                          // the game's sun as it last named it, in the world (rt_sun)
     std::uint32_t sun_world_stage = 0xFFFFFFFFu;   // the stage it named it on
     float sky_sun[3]{};                            // the dome's brightest part, in the world (rt_count_dome_directions)

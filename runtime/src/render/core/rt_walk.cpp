@@ -945,6 +945,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                   (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
                   (in.far_glow ? kRtFarGlow : 0u);
     fc.more[3] = in.parts;
+    fc.clip[0] = in.clip[0];
+    fc.clip[1] = in.clip[1];
+    fc.clip[2] = in.clip[2];
     std::memcpy(fc.sun, in.sun, sizeof(fc.sun));
     fc.stage[2] = in.stage_seconds;
     fc.stage[3] = 0.035f;  // the landing cue's edge (rt_frame.hlsli g_stage.w: kDropTan)
