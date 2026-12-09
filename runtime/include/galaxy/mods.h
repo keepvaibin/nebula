@@ -272,6 +272,29 @@ bool reset_pack_choices(std::span<const ModInfo> mods, std::string_view pack_id)
 // Copy Vanilla Save Here: a pack that plays from its own saves (pack_saves_own) takes the player's main save at the
 // next start, in place of its own (kept beside as "<folder>.before-copy"). take_main_save_copy is the start's: true
 // once when asked for `save_folder` (ModPlan::save_folder), the request then gone.
+// Mod Profiles: named sets of the player's choices (which mods are on, their order and their options), as mods.ini
+// keeps them, without the answers about code and permissions, which stay the player's whatever the profile. Kept in
+// <mods>/.profiles/<n>.ini; the Mods page names profile n "Profile n". Profile 0 (kOwnList) is the player's own
+// list, kept when a profile first takes its place. kVanilla stands for every mod off.
+inline constexpr unsigned kOwnList = 0u;
+inline constexpr unsigned kVanilla = 0xFFFFFFFFu;
+inline constexpr unsigned kMostProfiles = 32u;
+// The profiles there are, by number (kOwnList first when kept).
+[[nodiscard]] std::vector<unsigned> mod_profiles();
+// `mods` (the list as saved, in its order) as a new profile: its number, 0 when none could be written (kMostProfiles
+// there already, or the folder unwritable).
+[[nodiscard]] unsigned save_mod_profile(std::span<const ModInfo> mods);
+// `mods` as profile kOwnList (replacing the one kept).
+bool keep_own_list(std::span<const ModInfo> mods);
+// mods.ini made profile `n`'s (or kVanilla's): its mods on in its order with its options, every other mod off with
+// its options kept, every answer kept. The list is then read again (scan_mods).
+bool apply_mod_profile(unsigned n);
+bool delete_mod_profile(unsigned n);
+// The profile whose choices `mods` are now: kVanilla when every mod is off, a profile's number, else none.
+[[nodiscard]] std::optional<unsigned> matching_mod_profile(std::span<const ModInfo> mods);
+// The text of a profile of `mods` (what save_mod_profile writes).
+[[nodiscard]] std::string mod_profile_text(std::span<const ModInfo> mods);
+
 bool request_main_save_copy(std::string_view pack_id);
 bool cancel_main_save_copy(std::string_view pack_id);
 [[nodiscard]] bool main_save_copy_requested(std::string_view pack_id);

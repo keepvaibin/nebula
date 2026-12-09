@@ -4981,6 +4981,97 @@ const galaxy::mods::ScreenHooks kScreenHooks = {screens_screen_up, screens_ask_i
 // Given before main: the services ask only once mods start.
 [[maybe_unused]] const bool s_screen_hooks_given = (galaxy::mods::set_screen_hooks(&kScreenHooks), true);
 
+// The list's profile (mods.h Mod Profiles) as last matched: the profile text it was matched for, and the match.
+// Cleared when the profiles change. With s_mods_mutex held.
+std::string s_profile_text;
+std::optional<unsigned> s_profile_match;
+
+std::optional<unsigned> profile_now_locked() {
+    std::string text = galaxy::mods::mod_profile_text(s_mods_saved);
+    if (text != s_profile_text) {
+        s_profile_match = galaxy::mods::matching_mod_profile(s_mods_saved);
+        s_profile_text = std::move(text);
+    }
+    return s_profile_match;
+}
+
+std::string profile_name(std::optional<unsigned> n) {
+    const auto words = [](const char* row, std::vector<std::pair<std::string, std::string>> values = {}) {
+        return galaxy::modlog::row_words(row, {}, values);
+    };
+    if (!n) return words("Mods.ProfileUnsaved");
+    if (*n == galaxy::mods::kVanilla) return words("Mods.ProfileVanilla");
+    if (*n == galaxy::mods::kOwnList) return words("Mods.ProfileOwn");
+    return words("Mods.ProfileNumber", {{"n", std::to_string(*n)}});
+}
+
+// PROFILE's left and right: the next profile in turn (the player's own list when kept, Vanilla, then each profile by
+// number), applied at once. A list that matches no profile is kept as the own list first, so no choice is lost. The
+// draft must be applied or undone first. With s_mods_mutex held.
+void switch_mod_profile_locked(int delta) {
+    if (delta == 0) return;
+    if (mods_draft_changes_locked() != 0u) {
+        show_controls_message("APPLY OR UNDO YOUR CHANGES FIRST");
+        return;
+    }
+    const std::optional<unsigned> now = profile_now_locked();
+    if (!now && !galaxy::mods::keep_own_list(s_mods_saved)) return;
+    const std::vector<unsigned> profiles = galaxy::mods::mod_profiles();
+    std::vector<unsigned> turn;
+    if (std::find(profiles.begin(), profiles.end(), galaxy::mods::kOwnList) != profiles.end()) turn.push_back(galaxy::mods::kOwnList);
+    turn.push_back(galaxy::mods::kVanilla);
+    for (const unsigned n : profiles) {
+        if (n != galaxy::mods::kOwnList) turn.push_back(n);
+    }
+    const auto here = std::find(turn.begin(), turn.end(), now.value_or(galaxy::mods::kOwnList));
+    const std::size_t at = here != turn.end() ? static_cast<std::size_t>(here - turn.begin()) : 0u;
+    const std::size_t next = (at + (delta > 0 ? 1u : turn.size() - 1u)) % turn.size();
+    s_profile_text.clear();
+    if (turn[next] == now || !galaxy::mods::apply_mod_profile(turn[next])) return;
+    s_mods_scanned = false;
+    (void)mods_list();
+    apply_live_mods();
+    if (galaxy::mods::mods_differ_from_session(s_mods)) {
+        s_mods_restart_ask.store(true, std::memory_order_release);
+    }
+}
+
+// The PROFILE row and SAVE AS PROFILE / DELETE PROFILE under the lists. With s_mods_mutex held.
+void add_profile_rows_locked(std::vector<SettingsRow>& rows) {
+    const std::optional<unsigned> now = profile_now_locked();
+    SettingsRow profile{"PROFILE", profile_name(now),
+                        [](RenderConfig&, int delta) {
+                            const std::lock_guard<std::mutex> lock(s_mods_mutex);
+                            switch_mod_profile_locked(delta);
+                        },
+                        galaxy::modlog::row_words("Mods.ProfileHelp", {}, {})};
+    profile.names = 2u | 4u;
+    profile.key = "profile";
+    rows.push_back(std::move(profile));
+    const bool deletable = now && *now != galaxy::mods::kVanilla;
+    SettingsRow buttons = button_row({}, {"SAVE AS PROFILE", std::string(deletable ? "" : "-") + "DELETE PROFILE"},
+                                     [](RenderConfig&, unsigned button) {
+                                         const std::lock_guard<std::mutex> lock(s_mods_mutex);
+                                         if (mods_draft_changes_locked() != 0u) {
+                                             show_controls_message("APPLY OR UNDO YOUR CHANGES FIRST");
+                                             return;
+                                         }
+                                         s_profile_text.clear();
+                                         if (button == 0u) {
+                                             if (galaxy::mods::save_mod_profile(s_mods_saved) == 0u) {
+                                                 show_controls_message("NO ROOM FOR ANOTHER PROFILE");
+                                             }
+                                         } else if (const std::optional<unsigned> shown = profile_now_locked();
+                                                    shown && *shown != galaxy::mods::kVanilla) {
+                                             s_profile_text.clear();
+                                             (void)galaxy::mods::delete_mod_profile(*shown);
+                                         }
+                                     },
+                                     {});
+    buttons.key = "profile-buttons";
+    rows.push_back(std::move(buttons));
+}
+
 std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
 #if defined(__APPLE__)
     // Mods are not on Apple's systems: the page says so, and nothing on it is chosen.
@@ -5094,6 +5185,7 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
         s_mod_focus = rows[selected].key.substr(4u);
     }
     rows.push_back(mods_buttons_row());
+    add_profile_rows_locked(rows);
     return rows;
 #endif
 }

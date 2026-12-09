@@ -2004,6 +2004,52 @@ namespace {
 
 // The mods' settings as mods.ini holds them; the members of `reset_pack` (when not empty) keep only the answers.
 bool save_settings(std::span<const ModInfo> mods, std::string_view reset_pack);
+// A mod's choices (text, texture categories, options) and its answers (code, permissions, install), as mods.ini lines.
+void write_choices(std::ostream& out, const ModInfo& mod);
+void write_answers(std::ostream& out, const ModInfo& mod);
+
+// The profiles' folder, beside mods.ini.
+fs::path profiles_folder() {
+    Settings& s = settings();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    return s.folder.empty() ? fs::path() : s.folder / ".profiles";
+}
+
+fs::path profile_file(unsigned n) {
+    const fs::path folder = profiles_folder();
+    return folder.empty() ? fs::path() : folder / (std::to_string(n) + ".ini");
+}
+
+// A mods.ini as its sections in order: the section's line as written ("[<escaped id>]") and its lines.
+struct IniSection {
+    std::string head;
+    std::vector<std::string> lines;
+};
+
+std::vector<IniSection> ini_sections(const std::string& text) {
+    std::vector<IniSection> sections;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.size() >= 2u && line.front() == '[' && line.back() == ']') {
+            sections.push_back({line, {}});
+        } else if (!sections.empty() && !line.empty() && line[0] != ';' && line[0] != '#') {
+            sections.back().lines.push_back(line);
+        }
+    }
+    return sections;
+}
+
+// An answer's line (kept whatever the profile): code_ok, code_no, install.ask, permission.<name>.
+bool answer_line(std::string_view line) {
+    return line.starts_with("code_ok=") || line.starts_with("code_no=") || line.starts_with("install.ask=") ||
+           line.starts_with("permission.");
+}
+
+bool choice_order_line(std::string_view line) {
+    return line.starts_with("enabled=") || line.starts_with("order=");
+}
 
 // The marker of a pack's Copy Vanilla Save Here in its save folder.
 constexpr std::string_view kMainSaveCopy = ".copy-main-save";
@@ -2017,6 +2063,116 @@ bool save_mod_settings(std::span<const ModInfo> mods) {
 bool reset_pack_choices(std::span<const ModInfo> mods, std::string_view pack_id) {
     if (pack_id.empty()) return false;
     return save_settings(mods, pack_id);
+}
+
+std::string mod_profile_text(std::span<const ModInfo> mods) {
+    std::ostringstream out;
+    out << "; Nebula mod profile: the mods on, in their order (1 is the top and wins), with their choices.\n";
+    unsigned order = 0;
+    for (const ModInfo& mod : mods) {
+        if (mod.mandatory || !(mod.shadowed ? mod.saved_enabled : mod.enabled)) continue;
+        out << '[' << escape_key(mod.id) << "]\nenabled=1\norder=" << ++order << '\n';
+        write_choices(out, mod);
+    }
+    return out.str();
+}
+
+std::vector<unsigned> mod_profiles() {
+    std::vector<unsigned> found;
+    const fs::path folder = profiles_folder();
+    std::error_code error;
+    if (folder.empty()) return found;
+    for (auto it = fs::directory_iterator(folder, error); !error && it != fs::directory_iterator(); it.increment(error)) {
+        const std::string name = galaxy::path_text(it->path().filename());
+        if (!name.ends_with(".ini") || name.size() < 5u || name.size() > 6u) continue;
+        const std::string number = name.substr(0, name.size() - 4u);
+        if (number.find_first_not_of("0123456789") != std::string::npos || (number.size() > 1u && number[0] == '0')) continue;
+        const unsigned n = static_cast<unsigned>(std::stoul(number));
+        if (n <= kMostProfiles) found.push_back(n);
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+}
+
+unsigned save_mod_profile(std::span<const ModInfo> mods) {
+    const std::vector<unsigned> taken = mod_profiles();
+    for (unsigned n = 1; n <= kMostProfiles; ++n) {
+        if (std::find(taken.begin(), taken.end(), n) != taken.end()) continue;
+        std::error_code error;
+        fs::create_directories(profiles_folder(), error);
+        return io::write_file_atomically(profile_file(n), mod_profile_text(mods)) ? n : 0u;
+    }
+    return 0u;
+}
+
+bool keep_own_list(std::span<const ModInfo> mods) {
+    std::error_code error;
+    const fs::path file = profile_file(kOwnList);
+    if (file.empty()) return false;
+    fs::create_directories(file.parent_path(), error);
+    return io::write_file_atomically(file, mod_profile_text(mods));
+}
+
+bool delete_mod_profile(unsigned n) {
+    const fs::path file = n <= kMostProfiles ? profile_file(n) : fs::path();
+    std::error_code error;
+    return !file.empty() && fs::remove(file, error) && !error;
+}
+
+std::optional<unsigned> matching_mod_profile(std::span<const ModInfo> mods) {
+    const std::string text = mod_profile_text(mods);
+    if (text.find('[') == std::string::npos) return kVanilla;
+    // A numbered profile before the own list kept (the same choices are named by the profile the player saved).
+    std::vector<unsigned> profiles = mod_profiles();
+    std::stable_partition(profiles.begin(), profiles.end(), [](unsigned n) { return n != kOwnList; });
+    for (const unsigned n : profiles) {
+        if (read_text(profile_file(n)) == text) return n;
+    }
+    return std::nullopt;
+}
+
+bool apply_mod_profile(unsigned n) {
+    fs::path file;
+    {
+        Settings& s = settings();
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        file = s.file;
+    }
+    if (file.empty()) return false;
+    std::vector<IniSection> profile;
+    if (n != kVanilla) {
+        const fs::path source = n <= kMostProfiles ? profile_file(n) : fs::path();
+        std::error_code error;
+        if (source.empty() || !fs::is_regular_file(source, error)) return false;
+        profile = ini_sections(read_text(source));
+    }
+    const std::vector<IniSection> current = ini_sections(read_text(file));
+    std::ostringstream out;
+    out << "; Nebula mods: their place in the list (order 1 is the top and wins), on/off and choices.\n";
+    unsigned order = 0;
+    std::set<std::string> written;
+    // The profile's mods first, in its order, with its choices and the player's answers.
+    for (const IniSection& section : profile) {
+        if (!written.insert(section.head).second) continue;
+        out << section.head << "\nenabled=1\norder=" << ++order << '\n';
+        for (const std::string& line : section.lines) {
+            if (!answer_line(line) && !choice_order_line(line)) out << line << '\n';
+        }
+        const auto was = std::find_if(current.begin(), current.end(), [&](const IniSection& c) { return c.head == section.head; });
+        if (was == current.end()) continue;
+        for (const std::string& line : was->lines) {
+            if (answer_line(line)) out << line << '\n';
+        }
+    }
+    // Every other mod off, in its place after them, its choices and answers as they were.
+    for (const IniSection& section : current) {
+        if (!written.insert(section.head).second) continue;
+        out << section.head << "\nenabled=0\norder=" << ++order << '\n';
+        for (const std::string& line : section.lines) {
+            if (!choice_order_line(line)) out << line << '\n';
+        }
+    }
+    return io::write_file_atomically(file, out.str());
 }
 
 bool request_main_save_copy(std::string_view pack_id) {
@@ -2067,48 +2223,55 @@ bool save_settings(std::span<const ModInfo> mods, std::string_view reset_pack) {
         if (!reset) {
             out << "enabled=" << ((mod.shadowed ? mod.saved_enabled : mod.enabled) ? 1 : 0) << '\n';
             out << "order=" << mod.order << '\n';
-            if (!mod.own_text) out << "text=game\n";
-            if (mod.categories_off != 0u) out << "textures_off=" << mod.categories_off << '\n';
         }
-        if (mod.code_allowed) out << "code_ok=" << mod.code_token << '\n';
-        if (mod.code_declined) out << "code_no=" << mod.code_token << '\n';
-        if (mod.install_ask_never) out << "install.ask=no\n";
-        // Answers for the permissions it declares now, with the digest each was given for (a stale one is asked again);
-        // an answer for a permission it no longer declares is dropped here. A mod whose manifest was not read this start
-        // keeps every answer as read (consent.md 1.2).
-        const auto write_answer = [&out](const std::string& name, const PermissionAnswer& answer) {
-            out << "permission." << escape_key(name) << '=' << (answer.granted ? "yes " : "no ") << answer.digest << '\n';
-        };
-        if (mod.luma != nullptr) {
-            for (const luma::Permission& permission : mod.luma->permissions) {
-                const auto answer = mod.permission_answers.find(permission.name);
-                if (answer == mod.permission_answers.end()) continue;
-                write_answer(permission.name, answer->second);
-            }
-        } else {
-            for (const auto& [name, answer] : mod.permission_answers) {
-                write_answer(name, answer);
-            }
-        }
-        if (reset) continue;  // its options at their defaults
-        for (const ModOption& o : mod.options) {
-            if (o.kind == "text" || o.kind == "key") {
-                // A key option is bound in input's store, not here; an empty text is the default's.
-                if (o.kind == "text" && !o.text.empty()) out << "text." << escape_key(o.key) << '=' << escape_key(o.text) << '\n';
-                continue;
-            }
-            if (o.kind == "number") {
-                // The value itself (a range has no choice to number).
-                if (!o.text.empty()) out << "choice." << escape_key(o.key) << '=' << o.text << '\n';
-                continue;
-            }
-            out << "option." << escape_key(o.key) << '=' << o.selected << '\n';
-            if (!o.choice_ids.empty()) {
-                out << "choice." << escape_key(o.key) << '=' << (o.selected != 0u && o.selected <= o.choice_ids.size() ? o.choice_ids[o.selected - 1u] : std::string("off")) << '\n';
-            }
-        }
+        write_answers(out, mod);
+        if (!reset) write_choices(out, mod);
     }
     return io::write_file_atomically(file, out.str());
+}
+
+void write_answers(std::ostream& out, const ModInfo& mod) {
+    if (mod.code_allowed) out << "code_ok=" << mod.code_token << '\n';
+    if (mod.code_declined) out << "code_no=" << mod.code_token << '\n';
+    if (mod.install_ask_never) out << "install.ask=no\n";
+    // Answers for the permissions it declares now, with the digest each was given for (a stale one is asked again);
+    // an answer for a permission it no longer declares is dropped here. A mod whose manifest was not read this start
+    // keeps every answer as read (consent.md 1.2).
+    const auto write_answer = [&out](const std::string& name, const PermissionAnswer& answer) {
+        out << "permission." << escape_key(name) << '=' << (answer.granted ? "yes " : "no ") << answer.digest << '\n';
+    };
+    if (mod.luma != nullptr) {
+        for (const luma::Permission& permission : mod.luma->permissions) {
+            const auto answer = mod.permission_answers.find(permission.name);
+            if (answer == mod.permission_answers.end()) continue;
+            write_answer(permission.name, answer->second);
+        }
+    } else {
+        for (const auto& [name, answer] : mod.permission_answers) {
+            write_answer(name, answer);
+        }
+    }
+}
+
+void write_choices(std::ostream& out, const ModInfo& mod) {
+    if (!mod.own_text) out << "text=game\n";
+    if (mod.categories_off != 0u) out << "textures_off=" << mod.categories_off << '\n';
+    for (const ModOption& o : mod.options) {
+        if (o.kind == "text" || o.kind == "key") {
+            // A key option is bound in input's store, not here; an empty text is the default's.
+            if (o.kind == "text" && !o.text.empty()) out << "text." << escape_key(o.key) << '=' << escape_key(o.text) << '\n';
+            continue;
+        }
+        if (o.kind == "number") {
+            // The value itself (a range has no choice to number).
+            if (!o.text.empty()) out << "choice." << escape_key(o.key) << '=' << o.text << '\n';
+            continue;
+        }
+        out << "option." << escape_key(o.key) << '=' << o.selected << '\n';
+        if (!o.choice_ids.empty()) {
+            out << "choice." << escape_key(o.key) << '=' << (o.selected != 0u && o.selected <= o.choice_ids.size() ? o.choice_ids[o.selected - 1u] : std::string("off")) << '\n';
+        }
+    }
 }
 
 }  // namespace

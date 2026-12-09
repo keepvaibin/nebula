@@ -1708,6 +1708,74 @@ bool pack_import() {
 }
 
 
+// Mod Profiles: a profile keeps which mods are on, their order and choices, never the answers; applying one turns its
+// mods on in its order and every other off with its choices kept; the player's own list is kept as profile 0; the
+// list that matches a profile names it, every mod off is Vanilla.
+bool mod_profiles_test() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_profiles");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    write(root / "mods" / "Beta" / "StageData" / "BetaGalaxy" / "BetaGalaxyScenario.arc", "b");
+    write(root / "mods" / "Gamma" / "StageData" / "GammaGalaxy" / "GammaGalaxyScenario.arc", "c");
+    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\ncode_ok=token-a\n[Beta]\nenabled=1\norder=2\ntext=game\n"
+                             "[Gamma]\nenabled=0\norder=3\npermission.net.internet=yes digest\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    const auto read_file = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    };
+    const auto ids_on = [](const std::vector<galaxy::mods::ModInfo>& mods) {
+        std::string ids;
+        for (const galaxy::mods::ModInfo& mod : mods) {
+            if (mod.enabled) ids += mod.id + ' ';
+        }
+        return ids;
+    };
+    std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    ok &= expect(galaxy::mods::mod_profiles().empty() && !galaxy::mods::matching_mod_profile(mods), "no profile at first");
+    const unsigned first = galaxy::mods::save_mod_profile(mods);
+    ok &= expect(first == 1u && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
+                 "the list saved as profile 1, which it now matches");
+    const std::string text = read_file(root / "mods" / ".profiles" / "1.ini");
+    ok &= expect(text.find("[Alpha]") != std::string::npos && text.find("[Beta]") != std::string::npos &&
+                     text.find("text=game") != std::string::npos && text.find("[Gamma]") == std::string::npos &&
+                     text.find("code_ok") == std::string::npos && text.find("permission.") == std::string::npos,
+                 "a profile holds the mods on and their choices, no answers");
+    ok &= expect(std::none_of(mods.begin(), mods.end(), [](const galaxy::mods::ModInfo& m) { return m.id == ".profiles"; }),
+                 "the profiles' folder is not a mod");
+    // Vanilla: every mod off, every answer and choice kept; the own list kept first.
+    ok &= expect(galaxy::mods::keep_own_list(mods) && galaxy::mods::apply_mod_profile(galaxy::mods::kVanilla), "Vanilla applied");
+    mods = galaxy::mods::scan_mods();
+    const std::string vanilla_ini = read_file(root / "mods.ini");
+    ok &= expect(ids_on(mods).empty() && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(galaxy::mods::kVanilla),
+                 "Vanilla: every mod off");
+    ok &= expect(vanilla_ini.find("code_ok=token-a") != std::string::npos &&
+                     vanilla_ini.find("permission.net.internet=yes digest") != std::string::npos &&
+                     vanilla_ini.find("text=game") != std::string::npos,
+                 "Vanilla keeps the answers and the choices");
+    ok &= expect(galaxy::mods::mod_profiles() == std::vector<unsigned>{galaxy::mods::kOwnList, 1u}, "the own list kept as profile 0");
+    // A profile of Gamma alone, then profile 1 again: its mods on in its order, the rest off.
+    for (galaxy::mods::ModInfo& mod : mods) mod.enabled = mod.id == "Gamma";
+    ok &= expect(galaxy::mods::save_mod_profile(mods) == 2u, "a second profile");
+    ok &= expect(galaxy::mods::apply_mod_profile(1u), "profile 1 applied");
+    mods = galaxy::mods::scan_mods();
+    ok &= expect(ids_on(mods) == "Alpha Beta " && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
+                 "profile 1's mods on in its order");
+    const std::string applied = read_file(root / "mods.ini");
+    ok &= expect(applied.find("code_ok=token-a") != std::string::npos && applied.find("permission.net.internet=yes digest") != std::string::npos,
+                 "applying a profile keeps every answer");
+    ok &= expect(galaxy::mods::apply_mod_profile(2u) && ids_on(galaxy::mods::scan_mods()) == "Gamma ", "profile 2: Gamma alone");
+    ok &= expect(!galaxy::mods::apply_mod_profile(9u), "a profile that is not there changes nothing");
+    ok &= expect(ids_on(galaxy::mods::scan_mods()) == "Gamma ", "still Gamma alone");
+    ok &= expect(galaxy::mods::delete_mod_profile(2u) && galaxy::mods::mod_profiles() == std::vector<unsigned>{galaxy::mods::kOwnList, 1u},
+                 "a profile deleted");
+    ok &= expect(galaxy::mods::save_mod_profile(galaxy::mods::scan_mods()) == 2u, "its number is free again");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
 // Official Dev Mode's mandatory mods: first and on whatever the player's list says, never written to it; the player's mod
 // of the same folder name off for the session with its own choice kept; neither changed by set_mod_enabled; each a dev
 // mod (its code and permissions allowed). And the session's folder for the mods' own saves.
@@ -1810,7 +1878,7 @@ int main(int argc, char** argv) {
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
-                            stack_fingerprints(), dev_mode_mandatory(), pack_import()};
+                            stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test()};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';
