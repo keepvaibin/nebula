@@ -463,12 +463,14 @@ constexpr float kRtKeyAmbientLeast = 0.05f;
 // The least share of the view a set whose key stays in the world covers, of what the most seen set's draws cover, for
 // its key to be the sun (the key set, rt_scene_items).
 constexpr float kRtWorldKeyLeast = 0.25f;
-// The share of the game's ambient the lighting sky holds at least: the console's ambient stands for the sky and the
-// bounce together, and the bounce is traced. 0.7: at 0.5 Good Egg's shade read a quarter darker than the owner's
-// reference 1 (its stone 54 57 63 of 255 where the reference shows 67 67 81), and in space, where little is near to
-// bounce light, a face turned from the sun showed half the game's light: Battlerock's rock and machinery and Space
-// Junk's debris read black.
-constexpr float kRtAmbientShare = 0.7f;
+// The share of the game's ambient the lighting sky holds at least: all of it. The raster gives every face its ambient
+// whole, whatever it faces and whatever stands near; traced, a white face open to the whole sky shows the lighting
+// sky's mean, so at 1 a face in the open in shade shows the game's light exactly, and what hides its sky (a wall's lower
+// half, a corner, an underside) takes from that while the traced bounce gives some back. At 0.5 Good Egg's shade read a
+// quarter darker than the owner's reference 1 (its stone 54 57 63 of 255 where the reference shows 67 67 81); at 0.7
+// the shaded faces of the daylight stages read 0.25 to 0.4 of the game's (Breakdown's blocks, Flip-Swap's panels,
+// Dusty Dune's planks: RTQA-015) and the whole frame 0.70 to 0.84.
+constexpr float kRtAmbientShare = 1.0f;
 // The black holes' cores kept a frame (the frame constants bend rays about all four, the nearest first: rt_frame.hlsli g_lens).
 constexpr std::size_t kRtLensesMost = 4u;
 // A black hole core mesh's radius over its horizon's: the warp sphere ends where the whole bend does, 3R.
