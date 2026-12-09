@@ -466,6 +466,9 @@ int main() {
     mod("Helper", "helper", "Helper Mod", "");
     mod("Winner", "winner", "Winner Mod", "");
     mod("Loser", "loser", "Loser Mod", "");
+    // A library that comes with the game (as LumaKit): on whatever a list says, so no choice in a profile (MODQA-006).
+    mod("shipkit", "shipkit", "Ship Kit", R"("library":true,)");  // the scan names it by its folder
+    galaxy::mods::set_shipped_mods({"shipkit"});
     write(root / "mods" / "Card" / "luma.json",
           R"({"format":"1.1","id":"card","name":"Card Mod","version":"1.0.0","summary":"S","authors":["A"],"game":{"id":"RMG"},)"
           R"("credits":[{"name":"Ana","role":"Art"},{"name":"Bo","role":"Code"}],"categories":["Gameplay","Quality of Life"],)"
@@ -566,6 +569,7 @@ int main() {
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
+    galaxy::mods::set_shipped_mods({});
     std::filesystem::remove_all(root, ec);
     if (s_failures != 0) {
         std::fprintf(stderr, "settings mods tests FAILED (%d)\n", s_failures);

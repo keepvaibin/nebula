@@ -5542,6 +5542,14 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
                 mModGlide[0] = 0.0f;
                 mModGlide[1] = 0.0f;
             }
+        } else if (rView.selected_button != mShown.selected_button &&
+                   !(static_cast< s32 >(rView.selected) == mModButtonsRow
+                         ? static_cast< s32 >(rView.selected_button) == mHoverModButton
+                         : static_cast< s32 >(rView.selected) == mHoverRow && static_cast< s32 >(rView.selected_button) == mHoverRowButton)) {
+            // The keys or a controller moved along the row's buttons (not the pointer, on the button chosen): their focus
+            // shows. The row stayed, so after any use of the pointer no button showed it (MODQA-006).
+            mPointerMode = false;
+            mPointerHidden = true;
         } else {
             const NebulaSettingsRow* pNow = rowAt(rView, rView.selected);
             const NebulaSettingsRow* pBefore = rowAt(mShown, rView.selected);

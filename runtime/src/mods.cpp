@@ -2211,7 +2211,10 @@ std::string mod_profile_text(std::span<const ModInfo> mods) {
     out << "; Nebula mod profile: the mods on, in their order (1 is the top and wins), with their choices.\n";
     unsigned order = 0;
     for (const ModInfo& mod : mods) {
-        if (mod.mandatory || !(mod.shadowed ? mod.saved_enabled : mod.enabled)) continue;
+        // A library that comes with the game is on whatever a list says (built_in): no choice of the player's. Written
+        // here it was on in Vanilla too, so Vanilla matched no profile and PROFILE stuck on the own list it then kept
+        // (MODQA-006).
+        if (mod.mandatory || built_in(mod) || !(mod.shadowed ? mod.saved_enabled : mod.enabled)) continue;
         out << '[' << escape_key(mod.id) << "]\nenabled=1\norder=" << ++order << '\n';
         write_choices(out, mod);
     }
