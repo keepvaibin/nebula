@@ -7,6 +7,7 @@
 #include "galaxy/test_temp.h"
 #include "galaxy/ui/settings_threads.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -63,6 +64,58 @@ bool button_of(const NativeSettingsView& v, const std::string& word, int& row, i
 void dump(const NativeSettingsView& v) {
     for (const auto& r : v.rows) std::fprintf(stderr, "  [%s] [%s]%s\n", r.label.c_str(), r.value.c_str(), r.buttons ? " buttons" : "");
 }
+// Selects the list row named `label` and presses DETAILS: its page. False when either is missing.
+bool open_page(const std::string& label) {
+    NativeSettingsView v = view();
+    const int row = row_of(v, label);
+    if (row < 0) return false;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+    v = view();
+    int buttons = -1;
+    int place = -1;
+    if (!button_of(v, "DETAILS", buttons, place)) return false;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, buttons);
+    galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
+    return true;
+}
+
+// Presses `word` on the page shown; false when no row has it.
+bool press(const std::string& word) {
+    const NativeSettingsView v = view();
+    int row = -1;
+    int place = -1;
+    if (!button_of(v, word, row, place)) return false;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+    galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
+    return true;
+}
+
+std::string value_of(const std::string& label) {
+    const NativeSettingsView v = view();
+    const int row = row_of(v, label);
+    return row < 0 ? std::string("(no row)") : v.rows[static_cast<std::size_t>(row)].value;
+}
+
+// A mod's page, NEEDS and OVERLAPS: a need that is off is turned on from it, one not installed says so; a mod overridden
+// by another is moved above it, and then overrides it.
+void needs_and_overlaps() {
+    expect(open_page("Needer Mod"), "the needing mod's page opens");
+    NativeSettingsView v = view();
+    expect(row_of(v, "NEEDS") >= 0 || std::any_of(v.rows.begin(), v.rows.end(), [](const auto& r) { return r.heading && r.label == "NEEDS"; }),
+           "its page has NEEDS");
+    expect(value_of("absent") == "NOT INSTALLED", "a need not installed says so");
+    expect(value_of("Helper Mod") == "TURN ON", "a need that is off offers TURN ON");
+    if (value_of("Helper Mod") != "TURN ON") dump(v);
+    expect(press("TURN ON") && value_of("Helper Mod") == "ON", "TURN ON puts the need on");
+    expect(press("DONE"), "the page closes");
+
+    expect(open_page("Loser Mod"), "the overridden mod's page opens");
+    v = view();
+    expect(value_of("Winner Mod") == "MOVE ABOVE", "the mod that wins offers MOVE ABOVE");
+    if (value_of("Winner Mod") != "MOVE ABOVE") dump(v);
+    expect(press("MOVE ABOVE") && value_of("Winner Mod") == "OVERRIDES", "after MOVE ABOVE this mod overrides it");
+    expect(press("DONE"), "the page closes");
+}
 }  // namespace
 
 int main() {
@@ -72,7 +125,21 @@ int main() {
     write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
     write(root / "mods" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "player");
     write(root / "session" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "session");
-    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\n[kit]\nenabled=1\norder=2\n");
+    const auto mod = [&root](const char* folder, const char* id, const char* name, const char* more) {
+        write(root / "mods" / folder / "luma.json", std::string(R"({"format":"1.0","id":")") + id + R"(","name":")" + name +
+                                                        R"(","version":"1.0.0","game":{"id":"RMG"},)" + more + R"("layers":[{"name":"layer"}]})");
+        std::filesystem::create_directories(root / "mods" / folder / "layers" / "layer");
+    };
+    mod("Needer", "needer", "Needer Mod", R"("needs":[{"id":"helper"},{"id":"absent"}],)");
+    mod("Helper", "helper", "Helper Mod", "");
+    mod("Winner", "winner", "Winner Mod", "");
+    mod("Loser", "loser", "Loser Mod", "");
+    for (const char* folder : {"Winner", "Loser"}) {
+        write(root / "mods" / folder / "layers" / "layer" / "files" / "StageData" / "SameGalaxy" / "SameGalaxyScenario.arc", folder);
+    }
+    write(root / "mods.ini",
+          "[Alpha]\nenabled=1\norder=1\n[kit]\nenabled=1\norder=2\n[Winner]\nenabled=1\norder=3\n[Loser]\nenabled=1\norder=4\n"
+          "[Needer]\nenabled=1\norder=5\n[Helper]\nenabled=0\norder=6\n");
     galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
     galaxy::mods::set_mandatory_mods({root / "session" / "kit"});
 
@@ -127,6 +194,8 @@ int main() {
                    "and offers neither");
         }
     }
+    expect(press("DONE"), "the toolkit's page closes");
+    needs_and_overlaps();
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});

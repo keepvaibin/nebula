@@ -3737,6 +3737,19 @@ void select_mods_row(const RenderConfig& render, const std::string& key) {
 }
 
 // What a mod changes, its conflicts by the draft's order, or why it does nothing: the line under the page.
+// What two mods both change, counted: "2 FILES, 1 TEXTURE".
+std::string overlap_counts(const galaxy::mods::ModOverlap& overlap) {
+    std::string what;
+    if (overlap.files != 0u) what = std::to_string(overlap.files) + (overlap.files == 1u ? " FILE" : " FILES");
+    if (overlap.textures != 0u) {
+        what += (what.empty() ? "" : ", ") + std::to_string(overlap.textures) + (overlap.textures == 1u ? " TEXTURE" : " TEXTURES");
+    }
+    if (overlap.settings != 0u) {
+        what += (what.empty() ? "" : ", ") + std::to_string(overlap.settings) + (overlap.settings == 1u ? " SETTING" : " SETTINGS");
+    }
+    return what;
+}
+
 std::string mod_details(const galaxy::mods::ModInfo& mod) {
     // Official Dev Mode's toolkit (--mandatory-mod): on and first for the session, never turned off, blocked or removed
     // here. The player's own mod of its id stays off while it stands in.
@@ -3759,19 +3772,9 @@ std::string mod_details(const galaxy::mods::ModInfo& mod) {
         kinds += ". TEXT: " + languages;
     }
     for (const galaxy::mods::ModOverlap& overlap : mod.overlaps) {
-        std::string what;
-        if (overlap.files != 0u) what = std::to_string(overlap.files) + (overlap.files == 1u ? " FILE" : " FILES");
-        if (overlap.textures != 0u) {
-            what += (what.empty() ? "" : ", ") + std::to_string(overlap.textures) +
-                    (overlap.textures == 1u ? " TEXTURE" : " TEXTURES");
-        }
-        if (overlap.settings != 0u) {
-            what += (what.empty() ? "" : ", ") + std::to_string(overlap.settings) +
-                    (overlap.settings == 1u ? " SETTING" : " SETTINGS");
-        }
         // The other mod's name apart from the words, so that the menu can name both ("OVERRIDDEN BY: X (2 FILES)").
         kinds += std::string(overlap.other_above ? ". OVERRIDDEN BY: " : ". OVERRIDES: ") + mods_ui_text(overlap.other, 24u) +
-                 " (" + what + ")";
+                 " (" + overlap_counts(overlap) + ")";
     }
     return kinds.empty() ? std::string("NOTHING THIS GAME USES") : kinds;
 }
@@ -4364,6 +4367,62 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
         fact("WEBSITE", mods_ui_text(mod.luma->homepage, 60u), {});
     }
     fact("FOLDER", mods_ui_text(mod.id, 60u), {});
+    // NEEDS: each mod this one needs, as the list stands: on, off (TURN ON puts it on, at the end of the mods that are
+    // on), not installed, or of another version than the range asks.
+    if (mod.luma != nullptr && !mod.luma->needs.empty()) {
+        rows.push_back(SettingsRow{"NEEDS", {}, nullptr, {}, true});
+        for (const galaxy::luma::Dependency& need : mod.luma->needs) {
+            const auto them = std::find_if(s_mods.begin(), s_mods.end(), [&need](const galaxy::mods::ModInfo& other) {
+                return other.luma != nullptr && other.luma->id == need.id && !other.shadowed;
+            });
+            const bool installed = them != s_mods.end();
+            const std::string name = installed ? mod_title(*them) : mods_ui_text(need.id, 40u);
+            const int where = installed ? galaxy::luma::version_in_range(them->luma->version, need.version) : 0;
+            if (installed && where == 0 && !them->enabled) {
+                SettingsRow off = button_row(name, {"TURN ON"}, [other = them->id](RenderConfig&, unsigned) {
+                    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+                    place_mod_locked(other, true, s_mods.size());
+                }, "OFF");
+                off.names = 1u;
+                rows.push_back(std::move(off));
+                continue;
+            }
+            SettingsRow row{name,
+                            !installed    ? std::string("NOT INSTALLED")
+                            : where < 0   ? std::string("NEWER VERSION NEEDED")
+                            : where > 0   ? std::string("OLDER VERSION NEEDED")
+                            : !them->problem.empty() ? std::string("ON, WITH A PROBLEM")
+                                                     : std::string("ON"),
+                            nullptr,
+                            installed && !them->problem.empty() ? mods_ui_text(them->problem, 120u) : std::string()};
+            row.names = 1u;
+            rows.push_back(std::move(row));
+        }
+    }
+    // OVERLAPS: each mod that changes some of the same things, and which wins (the higher in the list). Where the other
+    // wins, MOVE ABOVE puts this mod just above it.
+    if (mod.enabled && !mod.overlaps.empty()) {
+        rows.push_back(SettingsRow{"OVERLAPS", {}, nullptr, {}, true});
+        for (const galaxy::mods::ModOverlap& overlap : mod.overlaps) {
+            const galaxy::mods::ModInfo* const other = mod_by_id_locked(overlap.other);
+            const std::string name = other != nullptr ? mod_title(*other) : mods_ui_text(overlap.other, 40u);
+            const std::string said = std::string(overlap.other_above ? "OVERRIDDEN BY: " : "OVERRIDES: ") + name + " (" +
+                                     overlap_counts(overlap) + ")";
+            if (overlap.other_above && other != nullptr && !other->mandatory) {
+                SettingsRow below = button_row(name, {"MOVE ABOVE"}, [self = mod.id, above = overlap.other](RenderConfig&, unsigned) {
+                    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+                    const auto at = std::find_if(s_mods.begin(), s_mods.end(), [&above](const galaxy::mods::ModInfo& m) { return m.id == above; });
+                    if (at != s_mods.end()) place_mod_locked(self, true, static_cast<std::size_t>(at - s_mods.begin()));
+                }, said);
+                below.names = 1u;
+                rows.push_back(std::move(below));
+                continue;
+            }
+            SettingsRow row{name, overlap.other_above ? std::string("OVERRIDDEN BY") : std::string("OVERRIDES"), nullptr, said};
+            row.names = 1u;
+            rows.push_back(std::move(row));
+        }
+    }
     // Key options are the mod's input actions, bound in CONTROLS (services/input.md 2), not here.
     if (std::any_of(mod.options.begin(), mod.options.end(), [](const galaxy::mods::ModOption& o) { return o.kind != "key"; })) {
         SettingsRow heading{"OPTIONS", {}, nullptr, {}, true};
