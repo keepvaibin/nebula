@@ -25,7 +25,7 @@ EXAMPLES = {
     "explain": ["lumalink explain L505"],
     "verify": ["lumalink verify moon-jump.luma --source moon-jump"],
     "build": ["lumalink build moon-jump"],
-    "run": ["lumalink run moon-jump", "lumalink run moon-jump --dev-save preset:120stars"],
+    "run": ["lumalink run moon-jump", "lumalink run moon-jump --dev-save preset:120stars", r"lumalink run moon-jump --bin D:\Games\Nebula-portable"],
     "pack-modpack": ["lumalink pack-modpack my-pack"],
     "profile": ["lumalink profile list",
                 'lumalink profile export Speedrun --id me.speedrun --summary "My speedrun mods." --author me'],

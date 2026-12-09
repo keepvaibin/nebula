@@ -21,7 +21,7 @@ An older Nebula, from before dev mode had its own saves, still plays your mod fo
 
 ## Prerequisites
 
-* Nebula, installed with Nebula Setup.
+* Nebula, installed with Nebula Setup, or a portable copy of Nebula with your game imported. For a portable copy, add `--bin` and the copy's folder to `lumalink run`, for example `lumalink run moon-jump --bin D:\Games\Nebula-portable`. The game keeps that copy's mods and saves in its own `data` folder.
 * LumaLink. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
 * A mod folder. For more information, see [Creating a mod](creating-a-mod.md).
 
