@@ -10,6 +10,7 @@ pub mod pack;
 pub mod rich;
 pub mod schema;
 pub mod semver;
+pub mod target;
 pub mod uri;
 pub mod zip;
 

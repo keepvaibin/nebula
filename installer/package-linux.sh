@@ -91,6 +91,9 @@ if [ -z "$nomods" ]; then
         mkdir -p "$files/luma/mods"
         cp "$shipped"/*.luma "$files/luma/mods/"
     fi
+    # What LumaLink matches this Nebula by (luma/target.json) and what it serves (luma/capabilities.json), read from the
+    # luma folder's own self-description and services list by the package's importer.
+    "$files/nebula-import" luma-target "$files/luma" "$version"
 fi
 for f in LICENSE THIRD-PARTY-NOTICES.md README.md; do cp "$repo/$f" "$files/"; done
 # The form of the game.pak this importer writes (galaxy/store_version.inc): nebula-launch, install.sh and AppRun prepare

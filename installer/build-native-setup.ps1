@@ -270,6 +270,11 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
     Copy-Item -LiteralPath (Join-Path $targetDir 'dist\nebula-import.exe') -Destination (Join-Path $app 'nebula-import.exe')
     Copy-Item -LiteralPath (Join-Path $targetDir 'dist\nebula_import.dll') -Destination (Join-Path $app 'nebula_import.dll')
+    # What LumaLink matches this Nebula by (luma\target.json) and what it serves (luma\capabilities.json), read from the
+    # luma folder's own self-description and services list by the importer just built.
+    if (-not $NoMods) {
+        Invoke-Checked (Join-Path $app 'nebula-import.exe') @('luma-target', $luma, $Version)
+    }
 
     # The native programs. miniz (third_party/miniz) reads and writes Setup's zip files.
     $miniz = Join-Path $repo 'third_party\miniz'
