@@ -51,7 +51,13 @@ struct RtLamp {
     std::uint32_t kind = 0u;            // RtEmitter::kind
     std::uint32_t slot = 0xFFFFFFFFu;   // the body it is (a glowing mesh's object): it never lights that body
     float direction[3]{};               // a beam's way from its disc (unit length, the world's)
+    bool macro = false;                 // a landmark's light (the Comet Observatory's star core): the macro caps below
 };
+// A lamp's caps: its candela, its body's radius, its reach (where it adds under a fiftieth of a lit surface). A
+// landmark's (RtLamp::macro) lights a whole plaza: the star core's light reached 4000 units, a quarter of the
+// Observatory's terraces, at a small lamp's caps.
+inline constexpr float kRtLampMostCandela = 5000.0f, kRtLampMostRadius = 400.0f, kRtLampMostReach = 4000.0f;
+inline constexpr float kRtMacroMostCandela = 200000.0f, kRtMacroMostRadius = 1200.0f, kRtMacroMostReach = 25000.0f;
 
 // How much a lamp lights the view: its brightest channel by its candela (or its reach squared, the game's falloff,
 // where it gives none) over its distance squared from the eye (`world_from_eye`'s last column), its own size added so
@@ -161,6 +167,7 @@ public:
 
 private:
     std::vector<RtEmitter> emitters_;
+    std::vector<bool> macro_;  // per emitter: a landmark's (its caps kRtMacroMost*)
     std::vector<RtEmitter> before_;  // the frame before's, finished, in its eye space
     std::uint32_t across_ = 0u, down_ = 0u;
     std::vector<std::uint32_t> tiles_, entries_, remap_;

@@ -289,7 +289,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 }
                 const float3 to = aim - s.at;
                 const float far_ = length(to);
-                const float short_of = far_ - min(max(kept_at.w, 10.0f), 60.0f);
+                const float short_of = rt_short_of_light(s.origin, to / max(far_, 1e-3f), far_, kept_at);
                 // Cutouts too: a railing, a card, leaves cast the lamp's shadow, their holes not.
                 // The light's own body (its model's glowing parts) is passed over, the model's other parts shadow beyond
                 // the light's radius (inside it they are the source itself).

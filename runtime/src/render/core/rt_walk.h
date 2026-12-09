@@ -138,7 +138,7 @@ struct RtNode {
     std::uint8_t last;  // b1 g_pass.z: 1 on a filter's last step
     bool reference = false;  // a node of the reference picture's frame alone
     bool indirect = false;   // a node of the sky and bounce light (planned where its part is on)
-    bool reflect = false;    // a node of the reflections (planned where their part and the sky and bounce light's are on)
+    bool reflect = false;    // a node of the reflections (planned where their part is on)
     bool clear = false;      // a node of the clear layer: t6 is its visibility buffer, g_pass.x 1 (planned with RtPlan::clear)
     bool volume = false;     // a node of the light in the air (planned with RtPlan::volume)
     bool paths = false;      // a node of the path-traced reference's frame alone (RtPlan::paths)
@@ -199,7 +199,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Indirect},
      RtCache::None, RtGrid::Pixels, 0u, 0u, false, true},
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
-    // cache, so with the sky and bounce light). R traced (I at t13 and the lamps' highlights at t14 where they ran this
+    // cache, which run for them whatever the sky and bounce light's part). R traced (I at t13 and the lamps' highlights at t14 where they ran this
     // frame: rt_optional_read), over time, over space.
     {RtShader::Reflect, "reflect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Indirect, RtRes::LightsSpec, RtRes::Base, RtRes::LampsSeenBefore},
@@ -238,7 +238,7 @@ inline constexpr RtNode kRtNodes[] = {
     // (rt_sun.hlsl's), T refracted and absorbed through it (rt_transmit.hlsl: the shading frame and the radiance cache),
     // then its colour: Fresnel's share of a mirror ray's light and the sun's glint, the rest T, in the display's range
     // (rt_clear.hlsl). The raster leaves those draws out (RenderCore::rt_hides_clear).
-    // The light in the air, where its part is on and the stage has air (RtPlan::volume): the stage's light and the lamps'
+    // The light in the air, where its part is on and the frame has air, water about the eye or a beam (RtPlan::volume): the stage's light and the lamps'
     // in each froxel, averaged over frames (rt_volume.hlsl); then the air integrated front to back (rt_scatter.hlsl).
     {RtShader::Volume, "volume", {RtRes::VolumeBefore, RtRes::VolumeLightsBefore}, {RtRes::Volume, RtRes::VolumeLights}, RtCache::None,
      RtGrid::Froxels, 0u, 0u, false, false, false, false, true},
@@ -288,8 +288,9 @@ inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
 // without it.
 [[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
     const bool traced = node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut;
-    return (node.shader == RtShader::Apply &&
-            (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter || res == RtRes::NearAverage)) ||
+    return (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter ||
+                                               res == RtRes::NearAverage || (res == RtRes::SunOut && !node.reference))) ||
+           (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
@@ -437,8 +438,11 @@ struct RtPassConstants {
 static_assert(sizeof(RtPassConstants) == 64u);
 
 // The flags of RtFrameConstants::more.z the walk sets.
-inline constexpr std::uint32_t kRtSunTraced = 1u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u, kRtViewShift = 16u,
-                                 kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u;
+// kRtRawSignals: an outside denoiser takes the signals as traced (the guides are made): the built-in space and time
+// filters copy them through (rt_sun_time.hlsl, rt_sun_blur.hlsl, rt_lights_space.hlsl, rt_lights_time.hlsl,
+// rt_near_time.hlsl, rt_reflect.hlsl, rt_reflect_space.hlsl, rt_reflect_time.hlsl), so nothing is filtered twice.
+inline constexpr std::uint32_t kRtSunTraced = 1u, kRtRawSignals = 1u << 11u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u,
+                                 kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u;
 // How far a gathered ray of the scene's light reaches (rt_shade.hlsli kIndirectReach), units.
 inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
@@ -449,11 +453,32 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //           roughness 0.5 (rt_mirror.hlsli kTracedRoughMedium);
 //   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
 //   Ultra   High with two reflection rays a pixel (kRtPartsTwoRays: half the noise on glossy metal).
+//   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): two
+//           reflection rays a pixel (kRtPartsTwoRays: half the noise on glossy metal), more segments inside a
+//           crystal, the volume's finer steps.
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
-inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays;
+inline constexpr std::uint32_t kRtPartUltraShift = 16u;
+inline constexpr std::uint32_t kRtPartsAllUltra = 0x3Fu << kRtPartUltraShift;
+inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays | kRtPartsAllUltra;
+inline constexpr unsigned kRtPartCount = 6u;
 [[nodiscard]] constexpr std::uint32_t rt_parts_of_quality(unsigned quality) noexcept {
     return quality == 0u ? kRtPartsLow : quality == 1u ? kRtPartsMedium : quality >= 3u ? kRtPartsUltra : kRtPartsHigh;
+}
+// The parts by each one's level as the menu sets it (RenderConfig::ray_tracing_levels, the order of rt_frame.hlsli's
+// kPartSun .. kPartVolume): 0 off, 1 low, 2 medium, 3 high, 4 ultra (high with the part's Ultra bit; the reflections'
+// also two rays a pixel). Past 4 is 4.
+[[nodiscard]] constexpr std::uint32_t rt_parts_of_levels(const unsigned (&levels)[kRtPartCount]) noexcept {
+    std::uint32_t parts = 0u;
+    for (unsigned p = 0; p < kRtPartCount; ++p) {
+        const unsigned level = levels[p] > 4u ? 4u : levels[p];
+        parts |= (level >= 3u ? 3u : level) << (p * 2u);
+        if (level == 4u) {
+            parts |= 1u << (kRtPartUltraShift + p);
+            parts |= p == 3u ? kRtPartsTwoRays : 0u;
+        }
+    }
+    return parts;
 }
 
 // The reactive pass's call (RtWalk::reactive), at the scene's end: the frame's commands and the renderer's reactive
@@ -515,6 +540,7 @@ struct RtFrameInput {
     float air = 0.0f;                      // the stage's air: its extinction per unit (the stage's row; 0 none: no light in the air)
     float air_colour[3] = {1.0f, 1.0f, 1.0f};  // the share of each colour its particles scatter (the stage's row)
     bool clear = false;                    // the scene holds water or glass of the second layer (the clear layer's nodes)
+    bool beams = false;                    // a lamp's beam shines this frame: the light volume runs for its dust (no air needed)
     // The radiance cache's world (rt_sharc.hlsli): `world_from_eye` from the anchor near the camera; the camera in it,
     // w the near cells' size; the key of the stage and the anchor (a new one: the cache is cleared).
     float sharc_anchor[4]{};
@@ -557,13 +583,15 @@ struct RtFrameReport {
     void* clear_texture = nullptr;   // with `factor`: the clear layer's colour (RtRes::Clear: rgb the display's, a 1 where it
                                      // covers) in the use the draws' programs sample, which the renderer draws over the scene
                                      // where the game's first water or glass was (null: no clear layer this frame)
-    // With `guides`: an outside denoiser's guides (RtRes::RrDiffuse, RrSpecular, RrNormalRoughness, RrHit), in the use
-    // the draws' programs sample (rt_denoiser.h DenoiseGuides).
+    // With `guides`: an outside denoiser's guides (RtRes::RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit,
+    // RrSpecularMotion), in the use the draws' programs sample (rt_denoiser.h DenoiseGuides).
     bool guides = false;
-    void* guide_textures[4]{};
+    void* guide_textures[6]{};
     const char* why = nullptr;       // the frame recorded no pass: why (null: it did)
     std::array<std::uint8_t, kRtNodeCount> ran{};  // per node: 1 recorded
 };
+
+struct RtPlan;
 
 class RtWalk {
 public:
@@ -755,7 +783,7 @@ public:
     bool frame_far_glow = false;         // an area light past the gathered rays' reach (RtFrameInput::far_glow)
     std::uint32_t frame_area_lights = 0u;  // glowing draws made area lights (kRtItemArea)
     float frame_area_reach = 0.0f;         // the farthest side of their bounds from the eye, units (-1: none bound)
-    std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u;
+    std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u, frame_glow_skinned = 0u;
     std::uint32_t frame_glow_chains = 0u;  // glowing draws made chains of lamps (rt_glue.cpp rt_glow_chain)
     std::uint32_t frame_lamps_game = 0u, frame_lamps_glows = 0u, frame_lamps_effects = 0u, frame_lamps_beams = 0u;
     std::uint32_t frame_domes = 0u;  // the sky's dome draws placed for the rays that look for the sky (rt::kMaskSky)
@@ -780,7 +808,12 @@ public:
     static constexpr std::uint32_t kGiveUpAfter = 30u;
 
 private:
-    bool ensure_images(unsigned width, unsigned height, bool reference, bool guides);
+    // The images the plan's nodes name, at this size: those it does not name go (freed once nothing recorded reads
+    // them), those it names and lacks are made. False when one could not be made.
+    bool ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index);
+    // The radiance cache's buffers while a planned pass reads them (made again, and cleared, when a part needs them
+    // back); retired when none does.
+    bool ensure_cache(bool wanted, std::uint64_t frame_index);
     bool ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_index);
     bool ensure_skin_buffer(std::uint64_t bytes, std::uint64_t frame_index);
     // The skinned draws posed into the skin buffer and named to the geometry as moving meshes; false when none could be.
@@ -800,8 +833,6 @@ private:
     std::uint64_t skin_capacity_ = 0u;
     std::array<std::uint32_t, kRtResCount> images_[2];
     unsigned images_width_ = 0u, images_height_ = 0u;
-    bool images_reference_ = false;
-    bool images_guides_ = false;
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights passes: their histories are its
@@ -839,11 +870,15 @@ struct RtPlanInput {
     bool reference = false;
     bool paths = false;  // the path-traced reference (over `reference`)
     bool guides = false;  // an outside denoiser's guides (the real-time graph alone)
-    bool lamps = false;  // the frame has emitters: the lights passes and the apply that adds their light
-    bool indirect = false;  // the sky and bounce light's part is on: the cache, the gather, its filters, I
-    bool reflect = false;   // the reflections' part is on: R traced and filtered (with the sky and bounce light alone)
-    bool clear = false;     // the frame holds water or glass and the clear layer's part is on (with the sky and bounce light)
-    bool volume = false;    // the stage has air and the volume's part is on (with the sky and bounce light: the shading frame)
+    bool lamps = false;  // the frame has emitters and the lights' part is on: the lights passes and the apply that adds their light
+    bool indirect = false;  // the sky and bounce light's part is on: the gather, its filters, I
+    bool reflect = false;   // the reflections' part is on: R traced and filtered
+    bool clear = false;     // the frame holds water or glass and the clear layer's part is on
+    bool volume = false;    // the frame has air, water about the eye or a beam, and the volume's part is on
+    // The sun's part is on: its rays and filter over the opaque layer. Off, the apply and the specular picture take the
+    // sun unshadowed (by the near field's openness) and the passes are not planned. Each part plans its own passes alone:
+    // the radiance cache and the shading frame run wherever any part that shades hits does (RtPlan::cache).
+    bool sun = true;
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
@@ -856,6 +891,8 @@ struct RtPlan {
     bool reflect = false;
     bool clear = false;
     bool volume = false;
+    bool sun = false;    // the sun's rays and filter over the opaque layer
+    bool cache = false;  // the radiance cache's passes (cleared, updated, resolved): the gather, the reflections or the clear layer read it
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;

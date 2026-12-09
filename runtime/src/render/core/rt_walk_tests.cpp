@@ -3,6 +3,7 @@
 // scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene
 // is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
 // none.
+#include "galaxy/render/render_config.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_walk.h"
@@ -10,6 +11,7 @@
 #include "render/rt/rt_backend_fake.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cmath>
 #include <cstring>
@@ -271,7 +273,9 @@ bool the_indirect_light_plans_its_passes() {
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
             const bool allowed = (node.shader == RtShader::Apply &&
-                                  (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter || res == RtRes::NearAverage)) ||
+                                  (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter || res == RtRes::NearAverage ||
+                                   (res == RtRes::SunOut && !node.reference))) ||
+                                 (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
                                  (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw)) ||
                                  (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
@@ -280,8 +284,8 @@ bool the_indirect_light_plans_its_passes() {
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
     }
-    // The clear layer: planned with water or glass and the sky and bounce light (its shading frame and radiance cache),
-    // its visibility first and its colour before the apply; never in the reference.
+    // The clear layer: planned with water or glass whatever the sky and bounce light's part (the shading frame and the
+    // radiance cache run for it), its visibility first and its colour before the apply; never in the reference.
     for (const bool with_indirect : {false, true}) {
         RtPlanInput clear_in{true, true, true};
         clear_in.clear = true;
@@ -298,8 +302,13 @@ bool the_indirect_light_plans_its_passes() {
             at_apply = node.shader == RtShader::Apply ? n : at_apply;
         }
         const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear"};
-        ok &= expect(clear_plan.clear == with_indirect && (with_indirect ? clear_names == expected && at_clear < at_apply : clear_names.empty()),
-                     with_indirect ? "water or glass: the clear layer's five passes before the apply" : "without the sky and bounce light: none");
+        bool cache = false;
+        for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
+            cache = cache || kRtNodes[clear_plan.nodes[n]].shader == RtShader::SharcUpdate;
+        }
+        ok &= expect(clear_plan.clear && clear_plan.cache && cache && clear_names == expected && at_clear < at_apply,
+                     with_indirect ? "water or glass: the clear layer's five passes before the apply"
+                                   : "water or glass without the sky and bounce light: the same five, the radiance cache for them");
     }
     RtPlanInput clear_reference{true, true, true};
     clear_reference.reference = true;
@@ -317,8 +326,8 @@ bool the_indirect_light_plans_its_passes() {
     return ok;
 }
 
-// The light in the air: planned where the stage has air and the sky and bounce light runs (its shading frame), the volume
-// then its integral before the clear layer and the apply that read it; never without either, never in the reference.
+// The light in the air: planned where the frame has air (or water about the eye, or a beam) whatever the sky and bounce
+// light's part, the volume then its integral before the clear layer and the apply that read it; never in the reference.
 // Its images are volumes of kRtFroxels, the volume's two with their frame before's.
 bool the_air_plans_its_passes() {
     bool ok = true;
@@ -343,11 +352,11 @@ bool the_air_plans_its_passes() {
                 at_clear = node.shader == RtShader::Clear ? n : at_clear;
                 at_apply = node.shader == RtShader::Apply ? n : at_apply;
             }
-            const bool planned = air && indirect;
+            const bool planned = air;
             const std::vector<std::string_view> expected{"volume", "scatter"};
             ok &= expect(plan.volume == planned && (planned ? names == expected && at_scatter < at_clear && at_clear < at_apply : names.empty()),
-                         planned ? "air and the sky's light: the volume, its integral, then the clear layer and the apply"
-                                 : "no air, or no shading frame: no volume");
+                         planned ? "air: the volume, its integral, then the clear layer and the apply, with or without the bounce"
+                                 : "no air: no volume");
         }
     }
     RtPlanInput reference{true, true, true};
@@ -462,6 +471,36 @@ bool a_beam_keeps_its_way_share_and_reach() {
 // The emitter list (rt_emitters.h): a game lamp becomes one emitter in the eye's space, its colour the share of a
 // surface's colour it adds at its radius at the stage's exposure, its reach where that falls under a fiftieth; the tiles
 // list it where it reaches; the frame before's are linked by what they are.
+// A landmark's lamp (RtLamp::macro: the star core) passes a small lamp's caps on candela, radius and reach; the same
+// lamp not marked is held to them.
+bool a_landmark_lamp_reaches_past_the_small_caps() {
+    bool ok = true;
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1000};
+    RtEmitterList list;
+    list.begin();
+    RtLamp big;
+    big.id = 0x77;
+    big.colour[0] = big.colour[1] = big.colour[2] = 1.0f;
+    big.radius = 600.0f;
+    big.candela = 40000.0f;
+    RtLamp core = big;
+    core.id = 0x78;
+    core.macro = true;
+    ok &= expect(list.add_lamp(big, eye) && list.add_lamp(core, eye), "both are lights");
+    list.finish(150.0f);
+    const RtEmitter& capped = list.emitters()[0];
+    const RtEmitter& landmark = list.emitters()[1];
+    ok &= expect(capped.radius == kRtLampMostRadius && capped.reach == kRtLampMostReach, "unmarked: held to a small lamp's caps");
+    ok &= expect(landmark.radius == 600.0f && landmark.reach > 10000.0f && landmark.reach <= kRtMacroMostReach,
+                 "a landmark keeps its size and reaches past 10,000 units");
+    list.begin();
+    ok &= expect(list.add_lamp(core, eye) && list.add_lamp(big, eye), "listed again, the other way round");
+    list.finish(150.0f);
+    ok &= expect(list.emitters()[0].reach > 10000.0f && list.emitters()[1].reach == kRtLampMostReach,
+                 "the mark follows its own lamp after a new frame's begin");
+    return ok;
+}
+
 bool the_emitters_are_finished_binned_and_linked() {
     bool ok = true;
     const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1000};  // the world 10 m in front of the eye
@@ -1034,10 +1073,45 @@ bool the_guides_are_made_when_asked() {
     for (void* texture : asked.guide_textures) {
         all = all && texture != nullptr;
     }
-    ok &= expect(asked.factor && all && walk.image(RtRes::RrSpecularMotion) != rt::kNoImage, "asked: the four guides handed over");
+    ok &= expect(asked.factor && all && walk.image(RtRes::RrSpecularMotion) != rt::kNoImage, "asked: the six guides handed over");
     ++world.frame_index;
     const RtFrameReport after = walk.frame(world.input());
     ok &= expect(!after.guides && walk.image(RtRes::RrDiffuse) == rt::kNoImage, "no longer asked: its images go");
+    walk.stop();
+    return ok;
+}
+
+// While an outside denoiser takes the signals (the guides are made), the built-in filters copy them through
+// (g_more.z kRtRawSignals); otherwise they filter. A reference frame never hands them over.
+bool the_signals_go_raw_only_with_the_guides() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto flags = [&](bool guides) -> std::uint32_t {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.guides = guides;
+        const RtAllocate inner = in.allocate;
+        RtFrameConstants* constants = nullptr;
+        in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+            const RtUpload up = inner(bytes, alignment);
+            if (constants == nullptr && bytes == kRtFrameConstantBytes) {
+                constants = static_cast<RtFrameConstants*>(up.cpu);
+            }
+            return up;
+        };
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.factor && constants != nullptr && report.guides == guides, "a frame with its constants");
+        return constants != nullptr ? constants->more[2] : 0u;
+    };
+    ok &= expect((flags(false) & kRtRawSignals) == 0u, "no outside denoiser: the built-in filters run");
+    ok &= expect((flags(true) & kRtRawSignals) != 0u, "an outside denoiser: the signals go raw");
+    ok &= expect((flags(false) & kRtRawSignals) == 0u, "no longer: filtered again");
     walk.stop();
     return ok;
 }
@@ -1317,6 +1391,71 @@ bool the_quality_presets_set_each_part() {
     ok &= expect(all_medium && all_high, "Medium every part at medium; High and Ultra every part at high");
     ok &= expect((ultra & kRtPartsTwoRays) != 0u && (high & kRtPartsTwoRays) == 0u, "Ultra alone traces two reflection rays");
     ok &= expect(rt_parts_of_quality(9u) == ultra && RtFrameInput{}.parts == high, "past Ultra is Ultra; a frame's own is High");
+    // The menu's levels: each preset's levels give the preset's own parts; Ultra every part's Ultra bit.
+    for (unsigned quality = 0u; quality < 4u; ++quality) {
+        unsigned levels[6]{};
+        galaxy::render::RenderConfig::ray_tracing_preset_levels(quality, levels);
+        ok &= expect(rt_parts_of_levels(levels) == rt_parts_of_quality(quality), "a preset's levels are its parts");
+    }
+    ok &= expect((ultra & kRtPartsAllUltra) == kRtPartsAllUltra && (high & kRtPartsAllUltra) == 0u, "Ultra sets every part's Ultra bit");
+    {
+        const unsigned custom[6] = {0u, 4u, 1u, 9u, 2u, 3u};
+        const std::uint32_t parts = rt_parts_of_levels(custom);
+        ok &= expect(level(parts, 0u) == 0u && level(parts, 1u) == 3u && level(parts, 2u) == 1u && level(parts, 3u) == 3u &&
+                         level(parts, 4u) == 2u && level(parts, 5u) == 3u,
+                     "custom levels: off, ultra at high, low, past ultra at high, medium, high");
+        ok &= expect((parts & (1u << (kRtPartUltraShift + 1u))) != 0u && (parts & (1u << (kRtPartUltraShift + 3u))) != 0u &&
+                         (parts & kRtPartsTwoRays) != 0u && (parts & (1u << (kRtPartUltraShift + 5u))) == 0u,
+                     "an ultra part has its bit; the reflections at ultra trace two rays");
+    }
+    return ok;
+}
+
+// Every mix of the parts plans a graph whose passes each find their inputs written earlier in the frame (or a pair's
+// frame before, or a read the pass may go without), and ends in the apply: no part needs another to run, and none
+// reads an image no pass of its frame wrote (no black output, no unwritten read). With a part off its passes are not
+// planned; the radiance cache and the shading frame run wherever a part that shades hits does.
+bool every_mix_of_parts_plans_a_whole_graph() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (unsigned mix = 0u; mix < 64u; ++mix) {
+        RtPlanInput in{true, true, true};
+        in.sun = (mix & 1u) != 0u;
+        in.lamps = (mix & 2u) != 0u;
+        in.indirect = (mix & 4u) != 0u;
+        in.reflect = (mix & 8u) != 0u;
+        in.clear = (mix & 16u) != 0u;
+        in.volume = (mix & 32u) != 0u;
+        const RtPlan plan = rt_plan(in);
+        std::array<bool, kRtResCount> written{};
+        bool whole = plan.count > 0u && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply;
+        bool sun = false, lights = false, indirect = false, reflect = false, clear = false, volume = false, cache = false;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtNode& node = kRtNodes[plan.nodes[n]];
+            for (const RtRes res : node.reads) {
+                if (res != RtRes::None && rt_res_base(res) == res && !rt_optional_read(node, res) && !written[static_cast<std::size_t>(res)]) {
+                    std::cerr << "  mix " << mix << ": " << node.name << " reads " << rt_res_info(res).name << " no pass wrote\n";
+                    whole = false;
+                }
+            }
+            for (const RtRes res : node.writes) {
+                written[static_cast<std::size_t>(res)] = res != RtRes::None || written[static_cast<std::size_t>(res)];
+            }
+            sun = sun || (node.shader == RtShader::SunBlur && !node.clear);
+            lights = lights || (node.shader == RtShader::Lights && !node.indirect);
+            indirect = indirect || node.shader == RtShader::Indirect;
+            reflect = reflect || node.shader == RtShader::Reflect;
+            clear = clear || node.shader == RtShader::Transmit;
+            volume = volume || node.shader == RtShader::Volume;
+            cache = cache || node.shader == RtShader::SharcUpdate;
+        }
+        ok &= expect(whole, "a mix of parts plans a graph with every input written");
+        ok &= expect(sun == in.sun && lights == in.lamps && indirect == in.indirect && reflect == in.reflect && clear == in.clear &&
+                         volume == in.volume && cache == (in.indirect || in.reflect || in.clear),
+                     "each part's passes are planned with it alone; the cache with any part that reads it");
+    }
     return ok;
 }
 
@@ -1324,6 +1463,7 @@ int main() {
     bool ok = true;
     ok &= a_record_reads_back_whole();
     ok &= the_quality_presets_set_each_part();
+    ok &= every_mix_of_parts_plans_a_whole_graph();
     ok &= the_graph_is_in_order();
     ok &= inactive_schedules_nothing_and_allocates_nothing();
     ok &= active_runs_the_graph();
@@ -1332,6 +1472,8 @@ int main() {
     ok &= the_reference_traces_every_sample();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_guides_are_made_when_asked();
+    ok &= the_signals_go_raw_only_with_the_guides();
+    ok &= a_landmark_lamp_reaches_past_the_small_caps();
     ok &= the_record_round_trips();
     ok &= the_material_names_undo();
     ok &= the_cache_ages_only_while_the_view_moves();

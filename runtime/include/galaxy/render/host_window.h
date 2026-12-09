@@ -160,6 +160,7 @@ void open_folder(const std::filesystem::path& folder);
 [[nodiscard]] bool folders_open() noexcept;
 struct UpscalerCaps {
     bool dlss = false, xess = false, frame_generation = false, frame_generation_dynamic = false, fsr_frame_generation = false;
+    bool dlss_rr = false;  // DLSS Ray Reconstruction (with the tracer and the DLSS upscaler)
     unsigned frame_generation_max = 0, frames_presented = 1;
 };
 [[nodiscard]] UpscalerCaps upscaler_caps() noexcept;

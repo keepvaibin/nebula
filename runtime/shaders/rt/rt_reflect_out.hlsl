@@ -13,7 +13,8 @@
 // n.v. A surface that shows itself (emissive, painted) has no lobe: 0. Glass and water on the second layer are the light
 // pass's (rt_apply.hlsl).
 // Pass constants: g_pass.w bit 0: R is the reference's mean, and the local lights' highlights join it here; bit 1 the
-// local lights' highlights are bound (t14), bit 2 I (t16), bit 3 R (t9): each where a pass wrote it this frame.
+// local lights' highlights are bound (t14), bit 2 I (t16), bit 3 R (t9), bit 4 the sun's V (t15): each where a pass
+// wrote it this frame (the sun's part off: V estimated from I, rt_untraced_v).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_mirror.hlsli"
@@ -85,7 +86,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, word);
     const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
     const float3 i = (g_pass.w & 4u) != 0u ? rt_indirect_held(g_indirect.Load(here).rgb) : g_sky_light.rgb;
-    const float3 v = (g_more.z & 1u) != 0u ? g_sun_v.Load(here).rgb : rt_untraced_v(i);
+    const float3 v = (g_more.z & 1u) != 0u && (g_pass.w & 16u) != 0u ? g_sun_v.Load(here).rgb : rt_untraced_v(i);
     const float3 sun = shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * g_sun_light.rgb * v;
     float4 r = (g_pass.w & 8u) != 0u ? g_reflect.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     float3 spec;

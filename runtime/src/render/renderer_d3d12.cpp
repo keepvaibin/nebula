@@ -4928,7 +4928,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
     // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
     // the tracer left no guides for).
 #if defined(NEBULA_RT_HOST)
-    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported();
+    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_reconstruction != 2u;
 #else
     const bool rr = false;
 #endif
@@ -5111,7 +5111,8 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
         // An outside denoiser's guides (DLSS Ray Reconstruction), from the shader-read layout the tracer left them in.
         if (const rt::Denoiser* denoiser = temporal_->denoiser()) {
             if (const rt::DenoiseGuides guides = denoiser->pending_guides(); guides.valid) {
-                for (void* guide : {guides.diffuse_albedo, guides.specular_albedo, guides.normal_roughness, guides.hit_distance}) {
+                for (void* guide : {guides.diffuse_albedo, guides.specular_albedo, guides.normal_roughness, guides.hit_distance,
+                                    guides.diffuse_hit_distance, guides.specular_motion}) {
                     handed.texture(static_cast<ID3D12Resource*>(guide), gpu::Use::ShaderRead, gpu::Use::Common);
                 }
             }

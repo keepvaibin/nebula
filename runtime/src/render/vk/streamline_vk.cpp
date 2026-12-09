@@ -646,6 +646,11 @@ private:
         sl::Resource specular = traced(guides.specular_albedo);
         sl::Resource normal = traced(guides.normal_roughness);
         sl::Resource hit = traced(guides.hit_distance);
+        sl::Resource diffuse_hit = traced(guides.diffuse_hit_distance);
+        sl::Resource specular_motion = traced(guides.specular_motion);
+        // The reactive mask as the bias toward this frame's colour (as the Direct3D 12 bridge's).
+        const bool biased = in.reactive.image != VK_NULL_HANDLE;
+        sl::Resource bias = biased ? resource(in.reactive, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) : sl::Resource{};
         sl::Extent render{};
         render.width = in.render_width;
         render.height = in.render_height;
@@ -660,8 +665,12 @@ private:
             sl::ResourceTag(&diffuse, sl::kBufferTypeAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
             sl::ResourceTag(&specular, sl::kBufferTypeSpecularAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
             sl::ResourceTag(&normal, sl::kBufferTypeNormalRoughness, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
-            sl::ResourceTag(&hit, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &render)};
-        bool recorded = g_api.set_tag_for_frame(token, viewport_, tags, 8u, in.commands) == sl::Result::eOk;
+            sl::ResourceTag(&hit, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&diffuse_hit, sl::kBufferTypeDiffuseHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&specular_motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate,
+                            &render),
+            sl::ResourceTag(&bias, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &render)};
+        bool recorded = g_api.set_tag_for_frame(token, viewport_, tags, biased ? 11u : 10u, in.commands) == sl::Result::eOk;
         if (!recorded) {
             failed("ray reconstruction tags");
         } else {

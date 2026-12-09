@@ -629,7 +629,7 @@ float3 rt_toward_light(float4 place, float3 from, float2 u, out float reach) {
     const float far_ = length(to);
     const float3 dir = to / max(far_, 1e-3f);
     const float3 aim = place.w > 50.0f ? rt_within(dir, place.w / max(far_, place.w), u) : dir;
-    reach = far_ - min(max(place.w, 10.0f), 60.0f);
+    reach = rt_short_of_light(from, aim, far_, place);
     return aim;
 }
 
@@ -804,7 +804,7 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
         if (shadowed) {
             const float3 to = place.xyz - from;
             const float far_ = length(to);
-            const float reach = far_ - min(max(place.w, 10.0f), 60.0f);
+            const float reach = rt_short_of_light(from, to / max(far_, 1e-3f), far_, place);
             if (reach > 1.0f) {
                 light *= rt_through(from, to / max(far_, 1e-3f), reach, slot, place);
             }
@@ -850,7 +850,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
         if (!(rt_lum(light * glint) > 0.0f)) {
             continue;
         }
-        const float reach = far_ - min(max(place.w, 10.0f), 60.0f);
+        const float reach = rt_short_of_light(from, l, far_, place);
         if (reach > 1.0f) {
             light *= rt_through(from, l, reach, slot, place);
         }

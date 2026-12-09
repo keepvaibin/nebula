@@ -166,20 +166,49 @@ int main() {
 
         config.aa_mode = 1u;
         rows = galaxy::ui::graphics_page(config, host);
-        check(!has(rows, "RAY TRACING") && has(rows, "SMAA QUALITY") && has(rows, "MSAA") && has(rows, "LIGHTING") &&
+        check(!has(rows, "RAY TRACING PRESET") && has(rows, "SMAA QUALITY") && has(rows, "MSAA") && has(rows, "LIGHTING") &&
                   has(rows, "AMBIENT OCCLUSION"),
               "no ray tracing row on a device that cannot trace; anti-aliasing, MSAA, lighting and occlusion are always offered");
         host.ray_tracing = true;
         config.ray_tracing_enabled = false;
         rows = galaxy::ui::graphics_page(config, host);
-        check(row(rows, "RAY TRACING").value == "OFF" && at(rows, "RAY TRACING") == at(rows, "AMBIENT OCCLUSION") + 1u,
-              "a device that can trace offers the row, off, after ambient occlusion");
-        row(rows, "RAY TRACING").change(config, 1);
-        check(config.ray_tracing_enabled, "the row turns ray tracing on");
+        check(row(rows, "RAY TRACING PRESET").value == "OFF" && at(rows, "RAY TRACING PRESET") == at(rows, "AMBIENT OCCLUSION") + 1u &&
+                  !has(rows, "  SUN SHADOWS"),
+              "a device that can trace offers the preset, off, after ambient occlusion, without its parts");
+        row(rows, "RAY TRACING PRESET").change(config, 1);
+        check(config.ray_tracing_enabled && !config.ray_tracing_custom && config.ray_tracing_quality == 0u, "the next preset is Low");
         rows = galaxy::ui::graphics_page(config, host);
-        check(row(rows, "RAY TRACING").value == "ON", "and shows it on");
-        row(rows, "RAY TRACING").change(config, -1);
-        check(!config.ray_tracing_enabled, "either way turns it back off");
+        check(row(rows, "RAY TRACING PRESET").value == "LOW" && row(rows, "  SUN SHADOWS").value == "MEDIUM" &&
+                  row(rows, "  FOG AND LIGHT BEAMS").value == "OFF" && row(rows, "  REFLECTIONS").value == "LOW",
+              "Low shows its parts: the sun at medium, reflections low, no fog");
+        row(rows, "RAY TRACING PRESET").change(config, -1);
+        row(rows, "RAY TRACING PRESET").change(config, -1);
+        rows = galaxy::ui::graphics_page(config, host);
+        check(!config.ray_tracing_enabled && row(rows, "RAY TRACING PRESET").value == "OFF" && !has(rows, "  SUN SHADOWS"),
+              "back past Off stays Off (the menu's steps stop at their ends)");
+        for (int s = 0; s < 6; ++s) {
+            row(rows, "RAY TRACING PRESET").change(config, 1);
+        }
+        rows = galaxy::ui::graphics_page(config, host);
+        check(config.ray_tracing_enabled && config.ray_tracing_quality == 3u && row(rows, "RAY TRACING PRESET").value == "ULTRA" &&
+                  row(rows, "  GLOBAL ILLUMINATION").value == "ULTRA",
+              "up past Ultra stays Ultra, every part at ultra");
+        // A part changed on its own: CUSTOM, the other parts as the preset had them.
+        row(rows, "  GLOBAL ILLUMINATION").change(config, -1);
+        rows = galaxy::ui::graphics_page(config, host);
+        check(config.ray_tracing_custom && config.ray_tracing_levels[2] == 3u && config.ray_tracing_levels[3] == 4u &&
+                  row(rows, "RAY TRACING PRESET").value == "CUSTOM" && row(rows, "  GLOBAL ILLUMINATION").value == "HIGH" &&
+                  row(rows, "  REFLECTIONS").value == "ULTRA",
+              "a part changed alone makes the preset custom and keeps the others' levels");
+        row(rows, "RAY TRACING PRESET").change(config, 1);
+        check(!config.ray_tracing_enabled && !config.ray_tracing_custom, "custom then forward: off");
+        config.ray_tracing_custom = true;
+        config.ray_tracing_enabled = true;
+        rows = galaxy::ui::graphics_page(config, host);
+        row(rows, "RAY TRACING PRESET").change(config, -1);
+        check(config.ray_tracing_enabled && !config.ray_tracing_custom && config.ray_tracing_quality == 3u, "custom then back: Ultra");
+        check(!has(rows, "  RAY RECONSTRUCTION"), "no reconstruction row without DLSS Ray Reconstruction");
+        config.ray_tracing_enabled = false;
         host.ray_tracing = false;
         // P-087: MSAA offers no more samples than the renderer's scene target takes, and shows the count that runs.
         host.msaa_max = 4;

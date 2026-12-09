@@ -561,6 +561,11 @@ private:
         sl::Resource specular(sl::ResourceType::eTex2d, guides.specular_albedo, kRead);
         sl::Resource normal(sl::ResourceType::eTex2d, guides.normal_roughness, kRead);
         sl::Resource hit(sl::ResourceType::eTex2d, guides.hit_distance, kRead);
+        sl::Resource diffuse_hit(sl::ResourceType::eTex2d, guides.diffuse_hit_distance, kRead);
+        sl::Resource specular_motion(sl::ResourceType::eTex2d, guides.specular_motion, kRead);
+        // The reactive mask (rt_reactive.hlsl: a changed lamp or reflection, foam, the blended draws' alpha) as the
+        // bias toward this frame's colour, so a flash or the scrolling foam leaves no trail.
+        sl::Resource bias(sl::ResourceType::eTex2d, in.reactive, target);
         sl::Extent render{};
         render.width = in.render_width;
         render.height = in.render_height;
@@ -575,8 +580,12 @@ private:
             sl::ResourceTag(&diffuse, sl::kBufferTypeAlbedo, sl::ResourceLifecycle::eOnlyValidNow, &render),
             sl::ResourceTag(&specular, sl::kBufferTypeSpecularAlbedo, sl::ResourceLifecycle::eOnlyValidNow, &render),
             sl::ResourceTag(&normal, sl::kBufferTypeNormalRoughness, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&hit, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eOnlyValidNow, &render)};
-        if (g_api.set_tag_for_frame(token, viewport_, tags, 8u, in.list) != sl::Result::eOk) {
+            sl::ResourceTag(&hit, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eOnlyValidNow, &render),
+            sl::ResourceTag(&diffuse_hit, sl::kBufferTypeDiffuseHitDistance, sl::ResourceLifecycle::eOnlyValidNow, &render),
+            sl::ResourceTag(&specular_motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eOnlyValidNow, &render),
+            sl::ResourceTag(&bias, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eOnlyValidNow, &render)};
+        const std::uint32_t tag_count = in.reactive != nullptr ? 11u : 10u;
+        if (g_api.set_tag_for_frame(token, viewport_, tags, tag_count, in.list) != sl::Result::eOk) {
             return failed("ray reconstruction tags");
         }
         const sl::BaseStructure* inputs[] = {&viewport_};

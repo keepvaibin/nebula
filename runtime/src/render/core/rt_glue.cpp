@@ -280,6 +280,9 @@ constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u <
 // add_lamp); the share of its bound's disc a part fills; a particle point's radius, units.
 constexpr std::size_t kRtGlowLampsMost = 128u;
 constexpr float kRtGlowMostRadius = 400.0f, kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
+// The star core's lamp at scale 1: its body's radius (units) and its intensity (candela): at a day's exposure it adds
+// a fiftieth of a lit surface some 11,500 units off, across the Observatory's plaza and terraces.
+constexpr float kRtStarCoreRadius = 400.0f, kRtStarCoreCandela = 40000.0f;
 // A particle's quad (the game's jpa_pos table, particle_quads.hlsli): 50 units a side, half of it from the particle's
 // place to its edge, before the particle's own scale (a billboard's size x and y, a world quad's matrix columns).
 constexpr float kRtParticleQuadHalf = 25.0f;
@@ -1435,7 +1438,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             }
         }
         in.view = rt_view();
-        in.parts = core::rt_parts_of_quality(get_render_config().ray_tracing_quality);
+        {
+            const RenderConfig& config = get_render_config();
+            in.parts = config.ray_tracing_custom ? core::rt_parts_of_levels(config.ray_tracing_levels)
+                                                 : core::rt_parts_of_quality(config.ray_tracing_quality);
+        }
+        in.beams = !rt_->frame_beam_lamps.empty();
         in.wide = wide_scene_;
         in.clear = !rt_->frame_clear_draws.empty();
         report = rt_->frame(in);
@@ -1501,11 +1509,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(-turn[10]), static_cast<double>(turn[1]), static_cast<double>(turn[5]), static_cast<double>(turn[9]),
                          static_cast<double>(turn[3]), static_cast<double>(turn[7]), static_cast<double>(turn[11]));
             std::fprintf(stderr,
-                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws, %u of them chains; %u past the cap made area lights), %u "
+                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws, %u of them chains, %u skinned bodies by their root; %u past the cap made area lights), %u "
                          "particle effects as lamps (of %u draws of a lit effect, %u particles), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam); "
                          "%u area lights (the farthest side of a bound %.0f units from the eye%s)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
-                         rt_->frame_glow_draws, rt_->frame_glow_chains, rt_->frame_glow_left, rt_->frame_lamps_effects, rt_->frame_effect_draws,
+                         rt_->frame_glow_draws, rt_->frame_glow_chains, rt_->frame_glow_skinned, rt_->frame_glow_left, rt_->frame_lamps_effects,
+                         rt_->frame_effect_draws,
                          rt_->frame_effect_particles, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
                          rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
                          rt_->frame_far_glow ? ", past the gathered rays' reach: they look on for it" : "");
@@ -1550,6 +1559,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 guides.specular_albedo = report.guide_textures[1];
                 guides.normal_roughness = report.guide_textures[2];
                 guides.hit_distance = report.guide_textures[3];
+                guides.diffuse_hit_distance = report.guide_textures[4];
+                guides.specular_motion = report.guide_textures[5];
                 std::memcpy(guides.world_to_view, in.eye_from_world, sizeof(guides.world_to_view));
                 guides.valid = true;
             }
@@ -1621,6 +1632,14 @@ bool RenderCore::rt_takes_lamps() {
         lamp.reach = light.reach;
         lamp.radius = light.radius;
         lamp.candela = light.candela;
+        if (light.kind == NEBULA_RT_LIGHT_STAR_CORE) {
+            // The Comet Observatory's star core (its place, `radius` its scale; the game gives it no light of its own):
+            // a landmark's lamp that reaches the plaza, the terraces and the domes about it (kRtMacroMost*).
+            const float scale = light.radius > 0.0f && std::isfinite(light.radius) ? light.radius : 1.0f;
+            lamp.macro = true;
+            lamp.radius = kRtStarCoreRadius * scale;
+            lamp.candela = kRtStarCoreCandela * scale * scale;
+        }
         if (core::RtEmitterList::is_light(lamp)) {
             lamps.push_back(lamp);
         }
@@ -2524,7 +2543,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_glow_lamps.clear();
     rt_->frame_glow_candidates.clear();
     rt_->frame_effect_lamps.clear();
-    rt_->frame_glow_draws = rt_->frame_glow_chains = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
+    rt_->frame_glow_draws = rt_->frame_glow_chains = rt_->frame_glow_skinned = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
     rt_->frame_looks = 0u;
     std::fill_n(rt_->frame_painted, 3u, 0u);
     rt_->frame_seen.clear();
@@ -2933,39 +2952,47 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // warp fills (its largest side under the bound's scale), where the lens's whole bend ends (3R: rt_apply.hlsl
             // rt_lens); its horizon R a third of it (at the mesh's own width the black disc and its ring stood four
             // times the console's dark disc, the tower behind it swallowed).
+            // Where the walk made no bound for a draw (a draw of weighted matrices: the walk bounds rigid draws alone),
+            // its joint's rows in the world (calc mode 0: the camera times the joint), the model's root for a weighted
+            // draw: its mesh's middle under them, half its box's diagonal by their largest scale.
+            const auto joint_bound_of = [&](std::array<float, 4>& bound, float diagonal) {
+                if (bound[3] > 0.0f || block.calc_mode != 0u || block.joints == nullptr) {
+                    return;
+                }
+                const core::ModelTables* model = compose_models_.size() > item.block ? compose_models_[item.block] : nullptr;
+                std::uint32_t joint = model == nullptr ? item.matrix : 0u;
+                if (model != nullptr && item.matrix < model->draw_matrix_count && model->draw_matrices[item.matrix].weighted == 0u) {
+                    joint = model->draw_matrices[item.matrix].index;
+                }
+                if (joint >= block.joint_count) {
+                    return;
+                }
+                const float (*rows)[4] = block.joints + 3u * joint;
+                float scale = 0.0f;
+                for (unsigned r = 0; r < 3u; ++r) {
+                    bound[r] = rows[r][3];
+                    for (unsigned c = 0; c < 3u; ++c) {
+                        bound[r] += rows[r][c] * 0.5f * (mesh.min[c] + mesh.max[c]);
+                    }
+                    scale = std::max(scale, std::sqrt(rows[0][r] * rows[0][r] + rows[1][r] * rows[1][r] + rows[2][r] * rows[2][r]));
+                }
+                bound[3] = 0.5f * diagonal * scale;
+            };
+            float mesh_side = 0.0f, mesh_diagonal = 0.0f;
+            for (unsigned c = 0; c < 3u; ++c) {
+                const float e = mesh.max[c] - mesh.min[c];
+                mesh_side = std::max(mesh_side, e);
+                mesh_diagonal += e * e;
+            }
+            mesh_diagonal = std::sqrt(mesh_diagonal);
             if (look.hidden && (look.lens || !rt_over_mirror_view(registries_, list, item, registries_.mesh(item.mesh)))) {
                 std::array<float, 4> bound =
                     i < walk_.now->item_bound.size() ? walk_.now->item_bound[i] : std::array<float, 4>{0.0f, 0.0f, 0.0f, -1.0f};
-                float side = 0.0f, diagonal = 0.0f;
-                for (unsigned c = 0; c < 3u; ++c) {
-                    const float e = mesh.max[c] - mesh.min[c];
-                    side = std::max(side, e);
-                    diagonal += e * e;
-                }
-                diagonal = std::sqrt(diagonal);
-                // Where the walk made no bound for it (a draw of weighted matrices: the walk bounds rigid draws alone),
-                // its joint's rows in the world (calc mode 0: the camera times the joint), the model's root for a
-                // weighted draw: its mesh's middle under them, half its box's diagonal by their largest scale.
+                const float side = mesh_side, diagonal = mesh_diagonal;
                 rt_->frame_lens_draws += look.lens ? 1u : 0u;
                 rt_->frame_lens_why = look.lens ? (bound[3] > 0.0f ? 1u : 0u) | block.calc_mode << 1u | (block.joints != nullptr ? 8u : 0u) : rt_->frame_lens_why;
-                if (look.lens && !(bound[3] > 0.0f) && block.calc_mode == 0u && block.joints != nullptr) {
-                    const core::ModelTables* model = compose_models_.size() > item.block ? compose_models_[item.block] : nullptr;
-                    std::uint32_t joint = model == nullptr ? item.matrix : 0u;
-                    if (model != nullptr && item.matrix < model->draw_matrix_count && model->draw_matrices[item.matrix].weighted == 0u) {
-                        joint = model->draw_matrices[item.matrix].index;
-                    }
-                    if (joint < block.joint_count) {
-                        const float (*rows)[4] = block.joints + 3u * joint;
-                        float scale = 0.0f;
-                        for (unsigned r = 0; r < 3u; ++r) {
-                            bound[r] = rows[r][3];
-                            for (unsigned c = 0; c < 3u; ++c) {
-                                bound[r] += rows[r][c] * 0.5f * (mesh.min[c] + mesh.max[c]);
-                            }
-                            scale = std::max(scale, std::sqrt(rows[0][r] * rows[0][r] + rows[1][r] * rows[1][r] + rows[2][r] * rows[2][r]));
-                        }
-                        bound[3] = 0.5f * diagonal * scale;
-                    }
+                if (look.lens) {
+                    joint_bound_of(bound, diagonal);
                 }
                 if (look.lens && bound[3] > 0.0f && diagonal > 0.0f && std::isfinite(bound[0] + bound[1] + bound[2] + bound[3]) &&
                     rt_->frame_lenses.size() < kRtLensesMost) {
@@ -3163,8 +3190,16 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // blended glowing part (the rail's spark, a star's halo) lights as an opaque one does.
             if (look.glow[3] != 0.0f && !dome) {
                 ++rt_->frame_glow_draws;
-                const std::array<float, 4> bound =
+                std::array<float, 4> bound =
                     i < walk_.now->item_bound.size() ? walk_.now->item_bound[i] : std::array<float, 4>{0.0f, 0.0f, 0.0f, -1.0f};
+                // A skinned glowing body (a Luma, Li'l Cinder, a Boo, an Amp, a powered-up Mario's glow) has no bound of
+                // the walk's: by its model's root it is a lamp of the list too, so its light reaches what is near it by
+                // the lamps' sampled rays, not only by the gathered rays that happen to meet it (an area light alone
+                // lit nothing a frame's few rays missed: the Lumas and Li'l Cinders gave no light).
+                if (skinned) {
+                    joint_bound_of(bound, mesh_diagonal);
+                    rt_->frame_glow_skinned += bound[3] > 0.0f ? 1u : 0u;
+                }
                 // Its row's colour at this draw, where the game gives the program's values (rt_program_live: mask, then
                 // the values) and that row among them.
                 float live_row[3];
