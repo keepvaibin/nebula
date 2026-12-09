@@ -2641,6 +2641,9 @@ bool s_mods_scanned = false;
 std::string s_mod_focus;    // the mod last selected in a list: the buttons' Options act on it
 std::string s_mod_held;     // a mod picked up to move with the arrows (empty: none)
 std::string s_mod_options;  // the mod whose page shows instead of the lists (empty: none)
+// The pages a modpack's CONTENTS went on from, the last on top: DONE on a member's page opened there goes back to the
+// page it was opened from. Emptied when a page is opened from the lists.
+std::vector<std::string> s_mod_options_back;
 bool s_mod_log_open = false;  // the log page shows instead of the lists (mod-log.md 4.2)
 bool s_mod_log_facts = false; // its rows were written as harness facts since it opened
 // The consent question: a page of rows shown instead of the lists while a mod on waits for an
@@ -3123,6 +3126,7 @@ void answer_crash(CrashAnswer answer) {
             s_mods_scanned = false;
         } else if (answer == CrashAnswer::Remove) {
             s_mod_options = id;
+            s_mod_options_back.clear();
             remove = true;
         }
     }
@@ -4423,6 +4427,45 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
             rows.push_back(std::move(row));
         }
     }
+    // CONTENTS: a modpack member's pack, every member in the pack's order, each with its own switch (ON or OFF, as the
+    // lists turn it) and, for the others, OPEN: that member's page, whose DONE comes back here. The line under the page
+    // says whether the pack needs it, its role and the pack author's note.
+    if (!mod.pack_id.empty()) {
+        std::vector<const galaxy::mods::ModInfo*> members;
+        for (const galaxy::mods::ModInfo& other : s_mods) {
+            if (other.pack_id == mod.pack_id && !other.shadowed) members.push_back(&other);
+        }
+        std::stable_sort(members.begin(), members.end(),
+                         [](const galaxy::mods::ModInfo* a, const galaxy::mods::ModInfo* b) { return a->pack_index < b->pack_index; });
+        const std::string pack = mods_ui_text(mod.pack_name.empty() ? mod.pack_id : mod.pack_name, 40u);
+        rows.push_back(SettingsRow{"CONTENTS", {}, nullptr, {}, true});
+        for (const galaxy::mods::ModInfo* member : members) {
+            std::string help;
+            for (const std::string& part : {galaxy::modlog::row_words(member->pack_required ? "Mods.PackRequired" : "Mods.PackOptional",
+                                                                      member->id, {{"pack", pack}}),
+                                            mods_ui_text(member->pack_role, 40u), mods_ui_text(member->pack_note, 120u)}) {
+                if (!part.empty()) help += (help.empty() ? "" : ". ") + part;
+            }
+            std::vector<std::string> words = {member->enabled ? "ON" : "OFF"};
+            if (member->id != mod.id) words.push_back("OPEN");
+            SettingsRow row = button_row(mod_title(*member), words, [target = member->id](RenderConfig&, unsigned button) {
+                const std::lock_guard<std::mutex> lock(s_mods_mutex);
+                const galaxy::mods::ModInfo* const found = mod_by_id_locked(target);
+                if (found == nullptr) return;
+                if (button == 0u) {
+                    place_mod_locked(target, !found->enabled, s_mods.size());
+                    return;
+                }
+                s_mod_options_back.push_back(s_mod_options);
+                s_mod_options = target;
+                s_native_settings_row.store(1u, std::memory_order_relaxed);
+                s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
+            }, help);
+            row.names = 1u | 4u;
+            row.key = "contents:" + member->id;
+            rows.push_back(std::move(row));
+        }
+    }
     // Key options are the mod's input actions, bound in CONTROLS (services/input.md 2), not here.
     if (std::any_of(mod.options.begin(), mod.options.end(), [](const galaxy::mods::ModOption& o) { return o.kind != "key"; })) {
         SettingsRow heading{"OPTIONS", {}, nullptr, {}, true};
@@ -4784,6 +4827,7 @@ SettingsRow mods_buttons_row() {
                                              [](const galaxy::mods::ModInfo& m) { return m.id == s_mod_focus; });
                 if (it != s_mods.end()) {
                     s_mod_options = s_mod_focus;
+                    s_mod_options_back.clear();
                     s_mod_held.clear();
                     s_native_settings_row.store(1u, std::memory_order_relaxed);
                     s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
@@ -5403,6 +5447,26 @@ void close_mod_options(const RenderConfig& render) {
     end_text_edit(false);
     std::string id;
     bool log = false;
+    {
+        // A member's page opened from a pack's CONTENTS: back to the page it was opened from, on that member's row.
+        std::string back;
+        {
+            const std::lock_guard<std::mutex> lock(s_mods_mutex);
+            while (!s_mod_log_open && !s_mod_options_back.empty() && back.empty()) {
+                std::string last = std::move(s_mod_options_back.back());
+                s_mod_options_back.pop_back();
+                if (mod_by_id_locked(last) != nullptr) back = std::move(last);
+            }
+            if (!back.empty()) {
+                id.swap(s_mod_options);
+                s_mod_options = back;
+            }
+        }
+        if (!back.empty()) {
+            select_mods_row(render, "contents:" + id);
+            return;
+        }
+    }
     {
         const std::lock_guard<std::mutex> lock(s_mods_mutex);
         id.swap(s_mod_options);

@@ -2,6 +2,7 @@
 // The MODS page with Official Dev Mode's toolkit (--mandatory-mod): its row says it is the Dev toolkit and always on,
 // the player's mod it stands in for says it is off while Dev Mode runs, and the toolkit's page offers neither REMOVE nor
 // BLOCK (both shown unavailable), as the menu's view gives them to the game.
+#include "galaxy/mod_import.h"
 #include "galaxy/mods.h"
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
@@ -116,6 +117,55 @@ void needs_and_overlaps() {
     expect(press("MOVE ABOVE") && value_of("Winner Mod") == "OVERRIDES", "after MOVE ABOVE this mod overrides it");
     expect(press("DONE"), "the page closes");
 }
+// The heading named `label`; -1 for none.
+int heading_of(const NativeSettingsView& v, const std::string& label) {
+    for (std::size_t i = 0; i < v.rows.size(); ++i) {
+        if (v.rows[i].heading && v.rows[i].label == label) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// A modpack member's page, CONTENTS: every member in the pack's order with its switch; the optional one is turned on
+// from it; OPEN shows that member's page, and its DONE comes back to the page it was opened from, on that member's row.
+void pack_contents() {
+    expect(open_page("Pack Alpha"), "the pack's first member's page opens");
+    NativeSettingsView v = view();
+    const int contents = heading_of(v, "CONTENTS");
+    expect(contents >= 0, "its page has CONTENTS");
+    const int alpha = row_of(v, "Pack Alpha", contents);
+    const int beta = row_of(v, "Pack Beta", contents);
+    expect(contents >= 0 && alpha > contents && beta > alpha, "both members, in the pack's order");
+    expect(alpha >= 0 && v.rows[static_cast<std::size_t>(alpha)].value == "ON", "this member: its switch, no OPEN");
+    expect(beta >= 0 && v.rows[static_cast<std::size_t>(beta)].value == "OFF|OPEN", "the optional member: OFF, and OPEN");
+    if (beta < 0 || v.rows[static_cast<std::size_t>(beta)].value != "OFF|OPEN") dump(v);
+    if (beta >= 0) {
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, beta);
+        // Its role from pack.json (whether the pack needs it is the game's words, Mods.PackOptional: none in a test).
+        const std::string line = view().help;
+        expect(line == "Optional", "its line gives its role in the pack");
+        if (line != "Optional") std::fprintf(stderr, "  help: %s\n", line.c_str());
+        galaxy::render::native_settings_input(NativeSettingsInput::Press, 0);
+        v = view();
+        const int now = row_of(v, "Pack Beta");
+        expect(now >= 0 && v.rows[static_cast<std::size_t>(now)].value == "ON|OPEN", "its switch turns it on");
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, now);
+        galaxy::render::native_settings_input(NativeSettingsInput::Press, 1);
+        v = view();
+        const int own = row_of(v, "Pack Beta");
+        expect(own >= 0 && v.rows[static_cast<std::size_t>(own)].value == "ON", "OPEN shows the other member's page");
+        if (own < 0 || v.rows[static_cast<std::size_t>(own)].value != "ON") dump(v);
+        expect(press("DONE"), "its DONE");
+        v = view();
+        const int back = row_of(v, "Pack Beta");
+        expect(back >= 0 && v.rows[static_cast<std::size_t>(back)].value == "ON|OPEN" &&
+                   v.selected == static_cast<unsigned>(back),
+               "comes back to the first member's page, on that member's row");
+        if (back < 0 || v.selected != static_cast<unsigned>(back)) dump(v);
+    }
+    expect(press("DONE"), "the first member's page closes");
+    v = view();
+    expect(row_of(v, "Pack Alpha") >= 0 && heading_of(v, "CONTENTS") < 0, "to the lists");
+}
 }  // namespace
 
 int main() {
@@ -140,6 +190,19 @@ int main() {
     write(root / "mods.ini",
           "[Alpha]\nenabled=1\norder=1\n[kit]\nenabled=1\norder=2\n[Winner]\nenabled=1\norder=3\n[Loser]\nenabled=1\norder=4\n"
           "[Needer]\nenabled=1\norder=5\n[Helper]\nenabled=0\norder=6\n");
+    // A .lumas installed as the import places one (its own check stands in for the validator's here).
+    const galaxy::mods::ImportResult packed = galaxy::mods::import_pack(
+        std::filesystem::path(MODS_FIXTURES_DIR) / "pack-fixture.lumas", root / "mods",
+        [](const std::filesystem::path&, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+            facts.id = "test-pack";
+            facts.version = "1.0.0";
+            facts.name = "Test Pack";
+            facts.members = {{"pack-alpha", "1.0.0", "mods/pack-alpha.luma", true, true, "Base", ""},
+                             {"pack-beta", "1.0.0", "mods/pack-beta.luma", false, false, "Optional", ""}};
+            result.checked = true;
+            return true;
+        });
+    expect(packed.ok, "the test pack installs");
     galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
     galaxy::mods::set_mandatory_mods({root / "session" / "kit"});
 
@@ -196,6 +259,7 @@ int main() {
     }
     expect(press("DONE"), "the toolkit's page closes");
     needs_and_overlaps();
+    pack_contents();
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
