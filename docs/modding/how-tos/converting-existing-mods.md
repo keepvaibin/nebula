@@ -70,6 +70,19 @@ To change the mod before you share it, convert it to a folder instead of a `.lum
 
 LumaLink writes the folder and checks it. The folder opens in LumaLink as "A mod you are making." Edit its files, then click **Play in Nebula** to try it, or make a `.luma` to share it. For more information, see [Packing and sharing a mod](packing-and-sharing-a-mod.md).
 
+### What the converted folder holds
+
+| Path | What it is |
+|---|---|
+| `luma.json` | The mod's manifest: its name, options and layers. A mod that adds a galaxy, or brings a save, plays on a save of its own (`save_mode`). |
+| `layers/` | Each layer's files, as the game reads them. |
+| `source/converted_patches.lum` | The rules of the game the mod changed: the galaxies it adds, progression rows, comet schedules and time limits, object swaps, and Mario's and Luigi's constants. The mod's code sets them again at its start with the [game service](../reference/services/game.md), each layer's rules only while that layer is on. |
+| `source/main.lum` | Code patches that are the game's numbers, set while the mod is on. |
+| `source/code-patches.lum` | Code changes LumaLink can't bring over, each with the game function it changes and a hook to start from. |
+| `source/convert-report.md` | What the conversion did: the layers and when each is on, what didn't come across and why, the files left out, and the code it wrote. The game never reads it. |
+
+The `source/` files are LumaScript, so you can read and change them like any mod's code. `lumalink pack` and **Make a .luma** build the code before they pack it. A layer whose rules depend on a language, a platform or the Korean disc can't be tested by the code, so LumaLink leaves those rules out and names the layer.
+
 ## Converting a mod from the command line
 
 1. Open a terminal.
