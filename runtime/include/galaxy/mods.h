@@ -350,6 +350,9 @@ void mark_needs(std::vector<ModInfo>& mods);
 // A pack's required members follow (MODQA-039): turning a member on turns them on, and turning one of them off turns
 // every member of its pack off.
 void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled);
+// Pack `pack_id`'s members that are on, together in the pack's order (pack.json's, as an import places them) from the
+// place of the highest of them (MODQA-046: turned on again from one member, that member was first).
+void keep_pack_order(std::vector<ModInfo>& mods, std::string_view pack_id);
 
 // The mods this run started with, as recorded by apply_mods, and what they changed.
 struct SessionMods {

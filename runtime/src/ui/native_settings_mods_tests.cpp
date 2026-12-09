@@ -444,9 +444,34 @@ void pack_contents() {
                "comes back to the first member's page, on that member's row");
         if (back < 0 || v.selected != static_cast<unsigned>(back)) dump(v);
     }
+    // The pack off from its required member, then on again from the optional one (MODQA-046): the members come back
+    // together in the pack's order where they were, which is no change.
+    v = view();
+    const unsigned changes = v.status == galaxy::render::NativeSettingsStatus::Pending ? static_cast<unsigned>(v.status_number) : 0u;
+    const int required = row_of(v, "Pack Alpha", heading_of(v, "CONTENTS"));
+    if (required >= 0) {
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, required);
+        galaxy::render::native_settings_input(NativeSettingsInput::Press, 0);
+        v = view();
+        const int optional = row_of(v, "Pack Beta", heading_of(v, "CONTENTS"));
+        expect(optional >= 0 && v.rows[static_cast<std::size_t>(optional)].value == "OFF|OPEN", "the required member off turns the pack off");
+        if (optional >= 0) {
+            galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, optional);
+            galaxy::render::native_settings_input(NativeSettingsInput::Press, 0);
+        }
+        v = view();
+        const unsigned after = v.status == galaxy::render::NativeSettingsStatus::Pending ? static_cast<unsigned>(v.status_number) : 0u;
+        expect(after == changes, "off and on again counts no change");
+        if (after != changes) std::fprintf(stderr, "  changes before %u, after %u\n", changes, after);
+    }
     expect(press("DONE"), "the first member's page closes");
     v = view();
     expect(row_of(v, "Pack Alpha") >= 0 && heading_of(v, "CONTENTS") < 0, "to the lists");
+    const int alpha_listed = row_of(v, "Pack Alpha");
+    const int beta_listed = row_of(v, "Pack Beta");
+    expect(alpha_listed >= 0 && beta_listed == alpha_listed + 1 && v.rows[static_cast<std::size_t>(beta_listed)].mod_list == 2u,
+           "the pack on again in its order, together");
+    if (alpha_listed < 0 || beta_listed != alpha_listed + 1) dump(v);
 }
 }  // namespace
 

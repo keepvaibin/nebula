@@ -3214,6 +3214,8 @@ void place_mod_locked(const std::string& id, bool on, std::size_t index) {
     auto it = find();
     if (it == s_mods.end()) return;
     if (it->mandatory || it->shadowed) return;  // Dev Mode's mandatory mods stay on and first; the mods they stand in for stay off
+    const bool turned_on = on && !it->enabled;
+    const std::string pack = it->pack_id;
     if (it->enabled != on) {
         galaxy::mods::set_mod_enabled(s_mods, static_cast<std::size_t>(it - s_mods.begin()), on);
         it = find();
@@ -3230,6 +3232,8 @@ void place_mod_locked(const std::string& id, bool on, std::size_t index) {
         } else if (from > to) {
             std::rotate(s_mods.begin() + to, s_mods.begin() + from, s_mods.begin() + from + 1);
         }
+        // A pack turned on from one member: its members where that one went, in the pack's order (MODQA-046).
+        if (turned_on) galaxy::mods::keep_pack_order(s_mods, pack);
     }
     for (std::size_t i = 0; i < s_mods.size(); ++i) {
         s_mods[i].order = static_cast<unsigned>(i + 1u);

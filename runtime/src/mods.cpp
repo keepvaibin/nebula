@@ -2098,6 +2098,27 @@ void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled
             }
         }
     }
+    if (enabled) keep_pack_order(mods, pack);
+}
+
+void keep_pack_order(std::vector<ModInfo>& mods, std::string_view pack_id) {
+    if (pack_id.empty()) return;
+    const auto member = [pack_id](const ModInfo& m) { return m.enabled && !m.mandatory && !m.shadowed && m.pack_id == pack_id; };
+    const auto first = std::find_if(mods.begin(), mods.end(), member);
+    if (first == mods.end()) return;
+    const auto place = first - mods.begin();
+    std::vector<ModInfo> members;
+    for (auto it = first; it != mods.end();) {
+        if (member(*it)) {
+            members.push_back(std::move(*it));
+            it = mods.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::stable_sort(members.begin(), members.end(), [](const ModInfo& a, const ModInfo& b) { return a.pack_index < b.pack_index; });
+    mods.insert(mods.begin() + place, std::make_move_iterator(members.begin()), std::make_move_iterator(members.end()));
+    for (std::size_t i = 0; i < mods.size(); ++i) mods[i].order = static_cast<unsigned>(i + 1u);
 }
 
 std::vector<OptionReset> option_resets() {
