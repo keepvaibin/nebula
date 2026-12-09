@@ -178,6 +178,49 @@ fn pack_json_findings_name_pack_json() {
     assert!(message(&r.findings[0], "UsEnglish").contains("pack.json line"), "{:?}", says(&r));
 }
 
+/// A member's overlap with an installed mod (L305) is said when the member is on, and not while it is off by
+/// default (MODQA-033): which change is used only matters once it is on.
+#[test]
+fn a_member_off_by_default_says_no_overlap() {
+    struct KuriboStore;
+    impl luma_validate::Store for KuriboStore {
+        fn path(&self, lower: &str) -> Option<String> {
+            (lower == "objectdata/kuribo.arc").then(|| "ObjectData/Kuribo.arc".to_string())
+        }
+        fn table(&self, _: &str) -> Option<luma_validate::Table> {
+            None
+        }
+        fn may_be_new(&self, _: &str) -> bool {
+            false
+        }
+    }
+    let store = KuriboStore;
+    let game = Game { nebula: Version::parse("2.0.0").unwrap(), region: Some("RMGE01"), extra_languages: &[], device_features: None, names: None, store: Some(&store) };
+    let layer = [("layers", r#"[{"name": "base"}]"#)];
+    let a = member("a.mod", "1.0.0", &layer, &[file("layers/base/files/ObjectData/Kuribo.arc", b"x")]);
+    let installed = luma_validate::Installed {
+        id: "other.mod".into(),
+        version: Version::parse("1.0.0").unwrap(),
+        on: true,
+        file: "other.mod.luma".into(),
+        conflicts: Vec::new(),
+        needs: Vec::new(),
+        touches: luma_validate::Touches { replaces: vec!["objectdata/kuribo.arc".into()], ..Default::default() },
+    };
+    let overlaps = |on: bool| -> Vec<String> {
+        let mut e = entry("a.mod", a.clone());
+        e.required = false;
+        e.on = on;
+        let bytes = pack(&[e], "", &[]);
+        let r = validate_pack(&PackInput { source: Source::Bytes(&bytes, "test.lumas"), game: Some(&game), installed: std::slice::from_ref(&installed), platforms: &["windows-x64"] });
+        r.findings.iter().filter(|f| luma_validate::overlap_note(f.code)).map(|f| message(f, "UsEnglish")).collect()
+    };
+    let on = overlaps(true);
+    assert_eq!(on.len(), 1, "{on:?}");
+    assert!(on[0].contains("other.mod"), "{on:?}");
+    assert!(overlaps(false).is_empty(), "{:?}", overlaps(false));
+}
+
 #[test]
 fn an_installed_pack_s_folder_is_checked_as_its_file() {
     let a = member("a.mod", "1.0.0", &[], &[]);

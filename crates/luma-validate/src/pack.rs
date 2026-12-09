@@ -386,7 +386,13 @@ pub fn validate_pack(input: &PackInput) -> PackReport {
         for f in &r.findings {
             // A conflict between two members is the pack's own (L907), and so is a file two members replace (L908):
             // each said once there.
-            if (f.code == 801 || f.code == 305) && f.args.iter().any(|(_, a)| matches!(a, crate::Arg::Text(x) if member_ids.contains(x))) {
+            // (By the other mod it names: the winner may be a member against one of the player's mods.)
+            if (f.code == 801 || f.code == 305) && f.args.iter().any(|(k, a)| *k == "other" && matches!(a, crate::Arg::Text(x) if member_ids.contains(x))) {
+                continue;
+            }
+            // Which of two mods' changes is used (L305, L404) matters once the member is on: a member off by default
+            // says it when the player turns it on, at the start's check (MODQA-033).
+            if crate::overlap_note(f.code) && !member.enabled_by_default {
                 continue;
             }
             let mut g = f.clone();

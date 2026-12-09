@@ -876,6 +876,10 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
             const bool worded = !placed[i].not_checked.empty();
             results.push_back({placed[i].package->id, std::move(placed[i].not_checked), !worded});
         } else if (checked[i]) {
+            // A mod that is off has no overlap to name: which change is used is said when it is turned on (MODQA-033).
+            if (!placed[i].package->on) {
+                std::erase_if(verdict_of[i], [](const Kept& k) { return galaxy::mods::overlap_note(k.code); });
+            }
             results.push_back({placed[i].package->id, std::move(verdict_of[i]), false});
         }
     }

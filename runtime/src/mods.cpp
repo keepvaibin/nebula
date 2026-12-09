@@ -1035,11 +1035,27 @@ std::vector<RiivDisc> mod_discs(const ModLayout& layout, const SavedMod* saved, 
 
 std::string change_kinds(const ModInfo& mod) {
     const bool files = mod.files || mod.loose || (mod.changes != nullptr && !mod.changes->paths.empty());
-    const bool settings = mod.changes != nullptr && !mod.changes->settings.empty();
+    // What it sets, by its keys (luma::setting_keys, merge_keys): a message's lines and flows are its text, a table's
+    // rows and cells (and patches by key) its tables, the rest its settings.
+    bool settings = false;
+    bool text = false;
+    bool tables = mod.luma_patches;
+    if (mod.changes != nullptr) {
+        for (const std::string& key : mod.changes->settings) {
+            if (key.starts_with("line\t") || key.starts_with("flow\t")) {
+                text = true;
+            } else if (key.starts_with("row\t") || key.starts_with("cell\t")) {
+                tables = true;
+            } else {
+                settings = true;
+            }
+        }
+    }
     std::string kinds;
     for (const auto& [on, name] : {std::pair{mod.riivolution, "RIIVOLUTION"}, std::pair{files, "FILES"},
-                                   std::pair{settings, "SETTINGS"}, std::pair{mod.textures, "TEXTURES"},
-                                   std::pair{mod.movies, "MOVIES"}, std::pair{!mod.code_token.empty(), "CODE"}}) {
+                                   std::pair{settings, "SETTINGS"}, std::pair{text, "TEXT"}, std::pair{tables, "TABLES"},
+                                   std::pair{mod.textures, "TEXTURES"}, std::pair{mod.movies, "MOVIES"},
+                                   std::pair{!mod.code_token.empty(), "CODE"}}) {
         if (on) kinds += kinds.empty() ? name : std::string(", ") + name;
     }
     return kinds;
@@ -1689,7 +1705,10 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
                     // mod's paths.
                     if (child_any_case(place, "assets", true)) mod.luma_changes_game = true;
                     // Patches by key change the game's tables; what two mods' patches share the applier names at the cook.
-                    if (child_any_case(place, "patches", true)) mod.luma_changes_game = true;
+                    if (child_any_case(place, "patches", true)) {
+                        mod.luma_changes_game = true;
+                        mod.luma_patches = true;
+                    }
                     if (std::optional<fs::path> files = child_any_case(place, "files", true)) {
                         mod.luma_changes_game = true;
                         list_files(*files, std::string(), changed_paths[mod.id]);

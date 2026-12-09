@@ -1014,6 +1014,22 @@ bool texture_names() {
     }
     ok &= expect(said.size() == 1u && said[0].first == "tex.mod" && said[0].second == "layers/base/textures/Coin/CoinBody.png",
                  "the picture is said once, by the mod and its file");
+    // The validator's Notes on which of two mods' changes is used are dropped for a mod that is off (MODQA-033).
+    static_assert(galaxy::mods::overlap_note(305u) && galaxy::mods::overlap_note(404u));
+    static_assert(!galaxy::mods::overlap_note(801u) && !galaxy::mods::overlap_note(805u) && !galaxy::mods::overlap_note(403u));
+    // What it changes, named by kind (MODQA-033): a messages merge is its text, a table merge or patch its tables.
+    write(mods / "mods" / "tex.mod" / "layers" / "base" / "merge" / "MessageData" / "messages.json",
+          R"({"lines": {"GalaxyName_EggStarGalaxy": "Good Egg"}})");
+    write(mods / "mods" / "tex.mod" / "layers" / "base" / "patches" / "StageData" / "x.json", "{}");
+    {
+        const std::vector<galaxy::mods::ModInfo> kinds = galaxy::mods::scan_mods();
+        const auto luma = std::find_if(kinds.begin(), kinds.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "tex.mod"; });
+        ok &= expect(luma != kinds.end() && galaxy::mods::change_kinds(*luma) == "TEXT, TABLES, TEXTURES",
+                     "a messages merge is text, a patch tables");
+        if (luma != kinds.end() && galaxy::mods::change_kinds(*luma) != "TEXT, TABLES, TEXTURES") {
+            std::fprintf(stderr, "  kinds: %s\n", galaxy::mods::change_kinds(*luma).c_str());
+        }
+    }
     galaxy::mods::set_unknown_texture_said(nullptr);
     fs::remove_all(pack, ec);
     fs::remove_all(mods, ec);

@@ -119,6 +119,7 @@ struct ModInfo {
     bool pack_saves_own = false;
     std::shared_ptr<const galaxy::luma::Manifest> luma;
     bool luma_changes_game = false;  // it or its active layers set something read at game start (luma::manifest_sets_game)
+    bool luma_patches = false;       // an active layer patches the game's tables by key (patches/)
     std::vector<std::filesystem::path> luma_textures;  // textures/ of its active layers, in order
     std::vector<std::filesystem::path> luma_movies;    // files/MovieData of its active layers, in order
     std::vector<std::string> languages;       // language folders it changes (UsEnglish, EuFrench, ...)
@@ -178,6 +179,9 @@ struct ModInfo {
 [[nodiscard]] std::vector<std::uint32_t> texture_folder_categories_off(std::span<const ModInfo> mods);
 // Recounts a pack's textures by category once the game's textures are sorted. Returns true when anything changed.
 bool update_pack_categories(ModInfo& mod);
+// A validator Note that only says which of a mod's change and another's is used (L305 a file, L404 a cell): for a
+// mod that is off, nothing to say until it is on (luma_validate::overlap_note).
+[[nodiscard]] constexpr bool overlap_note(std::uint32_t code) noexcept { return code == 305u || code == 404u; }
 // What says in the mod log each .luma picture left out because the game has no texture of its name (once a run per mod
 // and file; those found before it is set are said when it is). Null: none.
 void set_unknown_texture_said(void (*said)(const std::string& mod_id, const std::string& file));

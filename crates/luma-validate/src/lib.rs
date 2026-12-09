@@ -259,6 +259,12 @@ pub struct Installed {
     pub touches: Touches,
 }
 
+/// A Note that only says which of this mod's change and another's is used (L305 a file, L404 a cell): nothing to say
+/// for a mod that is off until it is on.
+pub fn overlap_note(code: u16) -> bool {
+    code == 305 || code == 404
+}
+
 /// What a mod changes in the game, so overlaps between mods can be named (L305, L404) without reading both again.
 /// The game keeps each mod's with its stored report.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

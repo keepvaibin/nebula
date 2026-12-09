@@ -3836,12 +3836,16 @@ void add_log_rows(std::vector<SettingsRow>& rows, const std::vector<galaxy::modl
     for (std::size_t e = 0; e < entries.size(); ++e) {
         const galaxy::modlog::PageEntry& entry = entries[e];
         if (entry.mod != mod.id) continue;
-        SettingsRow row{entry.text, log_place(entry), nullptr, {}};
-        row.names = 1u | 2u;
+        // Its words as the row, cut where they do not fit, and OPEN for the whole entry a page at a time
+        // (open_log_entry; A or Space on the row too): a finding runs longer than any row (MODQA-033).
+        SettingsRow row = button_row(entry.text, {"OPEN"}, [e](RenderConfig&, unsigned) { open_log_entry(e); }, {});
+        row.names = 1u;
         row.key = "log:" + std::to_string(e);
         if (rows.size() == selected) {
-            // One line under the page, cut where it does not fit; A or Space opens the entry whole (open_log_entry).
-            std::string help = log_source(entry);
+            // One line under the page: the file and line it names, then where it came from and its words.
+            std::string help = log_place(entry);
+            const std::string source = log_source(entry);
+            if (!source.empty()) help += (help.empty() ? "" : "  ") + source;
             if (!help.empty()) help += ": ";
             help += entry.text;
             row.help = std::move(help);

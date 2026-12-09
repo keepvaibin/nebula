@@ -2114,6 +2114,8 @@ const NebulaTextRow cNebulaTextRows[] = {
      {u"\u25A1", nullptr, u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1", u"\u25A1"}},
     {"S.Steam",
      {u"Steam", nullptr, u"Steam", u"Steam", u"Steam", u"Steam", u"Steam", u"Steam", u"Steam", u"Steam", u"Steam", u"Steam", u"Steam", u"Steam"}},
+    {"S.TABLES",
+     {u"Tables", nullptr, u"Tables", u"Tables", u"Tablas", u"Tablas", u"Tabellen", u"Tabelle", u"Tabellen", u"Tabelas", u"\u30C6\u30FC\u30D6\u30EB", u"\uD14C\uC774\uBE14", u"\u6570\u636E\u8868", u"\u8CC7\u6599\u8868"}},
     {"S.TAGS",
      {u"Tags", nullptr, u"\u00C9tiquettes", u"\u00C9tiquettes", u"Etiquetas", u"Etiquetas", u"Schlagw\u00F6rter", u"Tag", u"Tags", u"Tags", u"\u30BF\u30B0", u"\uD0DC\uADF8", u"\u6807\u7B7E", u"\u6A19\u7C64"}},
     {"S.TAKEN_OUT_WHILE_THE_GAME_RUNS",

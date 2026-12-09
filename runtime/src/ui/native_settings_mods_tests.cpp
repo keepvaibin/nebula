@@ -3,6 +3,7 @@
 // the player's mod it stands in for says it is off while Dev Mode runs, and the toolkit's page offers neither REMOVE nor
 // BLOCK (both shown unavailable), as the menu's view gives them to the game.
 #include "galaxy/mod_import.h"
+#include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
@@ -12,6 +13,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <cstring>
+#include <luma_modlog.h>
 #include <string>
 #include <vector>
 
@@ -95,6 +98,90 @@ std::string value_of(const std::string& label) {
     const NativeSettingsView v = view();
     const int row = row_of(v, label);
     return row < 0 ? std::string("(no row)") : v.rows[static_cast<std::size_t>(row)].value;
+}
+
+// The log's page (MODQA-033): an entry longer than any row has OPEN, which shows it whole.
+constexpr const char* kLongEntry =
+    "Words and Tables: objinfo row 12, column scale_x is also changed by Object Size; Words and Tables's change is used "
+    "(it is higher in the list).";
+const void* fake_next(const void* after, LumaModLogView* view) {
+    static const int kOne = 0;
+    if (after != nullptr) return nullptr;
+    if (view != nullptr) {
+        view->source = 1u;
+        view->level = 1u;
+        view->code = 404u;
+        view->count = 1u;
+        view->mod = "card.mod";
+        view->file = "luma.json";
+        view->text = kLongEntry;
+        view->english = kLongEntry;
+        view->code_name = "L404";
+    }
+    return &kOne;
+}
+const void* fake_next_mod(const void* after, const char** id, std::uint32_t* past) {
+    static const int kOne = 0;
+    if (after != nullptr) return nullptr;
+    *id = "card.mod";
+    *past = 0u;
+    return &kOne;
+}
+void* fake_symbol(const char* name) {
+    if (std::strcmp(name, "luma_modlog_next") == 0) return reinterpret_cast<void*>(&fake_next);
+    if (std::strcmp(name, "luma_modlog_next_mod") == 0) return reinterpret_cast<void*>(&fake_next_mod);
+    return nullptr;
+}
+
+void log_open() {
+    galaxy::modlog::begin(&fake_symbol, 1u);
+    NativeSettingsView v = view();
+    int row = -1;
+    int place = -1;
+    for (std::size_t i = 0; i < v.rows.size() && row < 0; ++i) {
+        if (v.rows[i].buttons && v.rows[i].value.find("LOG") != std::string::npos) {
+            const std::string& all = v.rows[i].value;
+            int at = 0;
+            for (std::size_t from = 0;; ++at) {
+                const std::size_t bar = all.find('|', from);
+                if (all.compare(from, 3, "LOG") == 0) {
+                    row = static_cast<int>(i);
+                    place = at;
+                    break;
+                }
+                if (bar == std::string::npos) break;
+                from = bar + 1u;
+            }
+        }
+    }
+    expect(row >= 0, "the lists have LOG");
+    if (row < 0) {
+        dump(v);
+        return;
+    }
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+    galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
+    v = view();
+    const int entry = row_of(v, "Words and Tables: objinfo");
+    expect(entry >= 0 && v.rows[static_cast<std::size_t>(entry)].buttons && v.rows[static_cast<std::size_t>(entry)].value == "OPEN",
+           "a log entry's row has OPEN");
+    if (entry < 0) {
+        dump(v);
+        return;
+    }
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, entry);
+    v = view();
+    expect(v.help.rfind("luma.json", 0) == 0 && v.help.find("is used") != std::string::npos,
+           "its line under the page names the file, then the entry");
+    galaxy::render::native_settings_input(NativeSettingsInput::Press, 0);
+    v = view();
+    expect(v.status == galaxy::render::NativeSettingsStatus::ModAbout && v.long_text.find("(it is higher in the list).") != std::string::npos,
+           "OPEN shows the entry whole");
+    galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+    v = view();
+    expect(v.status != galaxy::render::NativeSettingsStatus::ModAbout, "and closes back to the log");
+    expect(press("DONE"), "the log closes");
+    galaxy::modlog::begin(nullptr, 0u);
 }
 
 // A mod's page, NEEDS and OVERLAPS: a need that is off is turned on from it, one not installed says so; a mod overridden
@@ -289,6 +376,7 @@ int main() {
     needs_and_overlaps();
     pack_contents();
     card();
+    log_open();
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
