@@ -176,6 +176,7 @@ bool mod_question_up();
 bool mods_page_key(std::uintptr_t key, bool accept, bool was_down);
 std::vector<std::string> license_pages(const std::string& text);
 void open_log_entry(std::size_t at);
+void open_text_page(const std::string& id, const std::string& text);
 unsigned mods_draft_changes();
 void commit_mods_draft();
 void revert_mods_draft();
@@ -3937,9 +3938,13 @@ std::vector<SettingsRow> import_page() {
             takes.names = 1u;
             rows.push_back(std::move(takes));
         }
+        // Each finding with OPEN: the whole of it a page at a time, as a log entry (MODQA-012: a long one is cut on its
+        // row); the line under the page starts with its file.
         for (const galaxy::mods::ImportResult::Finding& f : o.findings) {
-            SettingsRow found{f.text, f.file, nullptr, f.text};
-            found.names = 1u | 2u | 4u;
+            const std::string whole = f.file.empty() ? f.text : f.file + "\n\n" + f.text;
+            SettingsRow found = button_row(f.text, {"OPEN"}, [id = o.id, whole](RenderConfig&, unsigned) { open_text_page(id, whole); },
+                                           f.file.empty() ? f.text : f.file + ": " + f.text);
+            found.names = 1u | 4u;
             rows.push_back(std::move(found));
         }
     }
@@ -6655,6 +6660,15 @@ void open_log_entry(std::size_t at) {
     about.id = entry.mod;
     about.pages = license_pages(head.empty() ? entry.text : head + "\n\n" + entry.text);
     galaxy::modlog::entry_fact(entry.mod, static_cast<std::uint32_t>(about.pages.size()), entry.text);
+    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+    s_mod_about = std::move(about);
+}
+
+// A text shown whole in the ABOUT window, a page at a time (an import's finding).
+void open_text_page(const std::string& id, const std::string& text) {
+    ModAbout about;
+    about.id = id;
+    about.pages = license_pages(text);
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
     s_mod_about = std::move(about);
 }

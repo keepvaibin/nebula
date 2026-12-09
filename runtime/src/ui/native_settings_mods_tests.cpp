@@ -10,12 +10,14 @@
 #include "galaxy/ui/settings_threads.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <cstring>
 #include <luma_modlog.h>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -233,6 +235,42 @@ void log_open() {
     expect(v.status != galaxy::render::NativeSettingsStatus::ModAbout, "and closes back to the log");
     expect(press("DONE"), "the log closes");
     galaxy::modlog::begin(nullptr, 0u);
+}
+
+// An import's result page (MODQA-012): a finding's row has OPEN, which shows the whole of it, its file first. A mod
+// dropped here is refused with a finding (no mod checker beside the tests), on the import's own thread.
+void import_finding_open(const std::filesystem::path& folder) {
+    write(folder / "luma.json", R"({"format":"1.0","id":"drop-mod","name":"Drop Mod","version":"1.0.0","game":{"id":"RMG"}})");
+    std::filesystem::create_directories(folder / "layers" / "layer");
+    galaxy::render::native_settings_files_dropped({folder});
+    NativeSettingsView v;
+    int found = -1;
+    for (int tries = 0; tries < 400 && found < 0; ++tries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        v = view();
+        for (std::size_t r = 0; r < v.rows.size(); ++r) {
+            if (v.rows[r].buttons && v.rows[r].value == "OPEN" && !v.rows[r].label.empty()) {
+                found = static_cast<int>(r);
+                break;
+            }
+        }
+    }
+    expect(found >= 0, "an import's finding has OPEN");
+    if (found < 0) {
+        dump(v);
+        return;
+    }
+    const std::string text = v.rows[static_cast<std::size_t>(found)].label;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, found);
+    galaxy::render::native_settings_input(NativeSettingsInput::Press, 0);
+    v = view();
+    expect(v.status == galaxy::render::NativeSettingsStatus::ModAbout && v.long_text.find(text) != std::string::npos,
+           "OPEN shows the finding whole");
+    if (v.long_text.find(text) == std::string::npos) std::fprintf(stderr, "  finding: %s\n  shown: %s\n", text.c_str(), v.long_text.c_str());
+    galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+    v = view();
+    expect(v.status != galaxy::render::NativeSettingsStatus::ModAbout, "and closes back to the result");
+    expect(press("DONE"), "the result page closes");
 }
 
 // A mod's page, NEEDS and OVERLAPS: a need that is off is turned on from it, one not installed says so; a mod overridden
@@ -493,6 +531,7 @@ int main() {
     pack_contents();
     card();
     log_open();
+    import_finding_open(root / "dropped" / "drop-mod");
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
