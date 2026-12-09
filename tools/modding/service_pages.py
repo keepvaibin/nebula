@@ -140,6 +140,8 @@ def clean(t):
     t = re.sub(r"[:,;]? ?\b(?:content|services|docs|design)/[\w./-]+\.md\b", "", t)
     # The import a header's description names: the page's table gives it from the header's version (M-176).
     t = re.sub(r" ?Import: `?LUMA_SERVICE\([^)]*\)`?(?: (?:or|and) `?LUMA_SERVICE\([^)]*\)`?)*\.?", "", t)
+    # A row of the project's own audit lists named in brackets ("today it changes nothing (M-073)"): not the reader's.
+    t = re.sub(r" ?\((?:[A-Z]-\d{3,4}(?:, ?)?)+\)", "", t)
     t = re.sub(r"\.; (\w)", lambda m: ". " + m.group(1).upper(), t)
     # A space left before punctuation by a removed reference, but not one before a file's extension (".bpk").
     t = re.sub(r" ([,.;:])(?=\s|$)", r"\1", t)

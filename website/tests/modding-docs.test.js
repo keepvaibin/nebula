@@ -32,7 +32,7 @@ test('in-page links point at headings that exist', () => {
 
 test('published pages contain no internal notes or repository paths', () => {
   const internal =
-    /INBOX-|agents\/luma|PLANS-UNSTARTED|Nebula-L\d|DECISIONS \d|State: generated from|contracts\/docs\.md|<!--|\]\(\.\.\/guides\/|^Not yet:|\bD\d+\.\d+\b|A\d\d[A-Z]-\d|`(?:language|format|lumalink|content)\/[a-z-]+\.md`/m;
+    /INBOX-|agents\/luma|PLANS-UNSTARTED|Nebula-L\d|DECISIONS \d|State: generated from|contracts\/docs\.md|<!--|\]\(\.\.\/guides\/|^Not yet:|\bD\d+\.\d+\b|A\d\d[A-Z]-\d|\([A-Z]-\d{3,4}\)|\bTests? (?:classes |gone )?\d{4}\b|\bcrates\/[a-z-]+\/(?:src|tests|data)\/|`(?:language|format|lumalink|content)\/[a-z-]+\.md`/m;
   for (const page of pages) assert.doesNotMatch(page.body, internal, page.key);
 });
 

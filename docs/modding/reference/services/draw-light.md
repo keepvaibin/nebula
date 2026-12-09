@@ -57,7 +57,7 @@ LumaCore's draw.light service: a mod's own lights in the world. A light is a poi
 | `float position[3]` | Its center in the world: each within `LUMA_DRAW_LIGHT_FAR`. |
 | `float colour[3]` | 0 to 1 each (sRGB, as the game's lights); all 0 is dark. |
 | `float candela` | Its intensity: above 0, at most `LUMA_DRAW_LIGHT_CANDELA_MOST`. |
-| `float radius` | Its body's radius: 0 for the default, else LEAST to MOST. Kept for a renderer that draws a lamp's body; the game's lamps are points, so today it changes nothing (M-073). |
+| `float radius` | Its body's radius: 0 for the default, else LEAST to MOST. Kept for a renderer that draws a lamp's body; the game's lamps are points, so today it changes nothing. |
 | `uint32_t flags` | `LUMA_DRAW_LIGHT_`*. |
 
 ## `draw.light` functions

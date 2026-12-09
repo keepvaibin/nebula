@@ -390,8 +390,7 @@ around `proceed` saves and restores it: `let was = current; current = self; proc
 
 ## What the checker reads
 
-Each item is what the checker (crates/lumascript, check/body*)
-does, tested in tests/body.rs; codes S0047 to S0100 are worded in LumaLink's rows in the 14 languages.
+Each item is what LumaLink's checker does with a function's body. Codes S0047 to S0100 are worded in the 14 languages.
 
 ## Strings
 

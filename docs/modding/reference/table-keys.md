@@ -35,7 +35,7 @@ A game path (in lowercase) takes the key of the first pattern it matches. In a p
 | `objectdata/*/light*.bcsv` | `AreaLightName`, `LightID` | None |
 | Keyframes (`objectdata/**/*.pa`), cutscene steps (`objectdata/**/demo*/*.bcsv`), rail points, `jmp/list/*`, `struct.tbl` and every other table | `#` | Rows by place. For more information, see [Rows by place](#rows-by-place). |
 
-The rules are in `crates/nebula-import/data/table-keys.tsv`, which nebula-import compiles in.
+These rules are part of the game's importer, so every Nebula of a release applies the same ones.
 
 Keys compare exactly, byte by byte.
 

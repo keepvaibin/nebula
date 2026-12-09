@@ -22,13 +22,13 @@ LumaLink compiles LumaScript to C, then to machine code in your mod's own librar
   , `lum/mod.c` (`luma_mod`, `start`, `stop`). The C is C17, no compiler extensions but those named
    here, so any clang of the pinned version compiles it the same way.
 3. Each platform of `code.platforms` is compiled and linked with LumaLink's own clang and lld (one pinned LLVM
-   version per LumaLink release; LLVM 22.1.6 now, the version `crates/luma-validate/tests/data/build.sh` uses), with
+   version per LumaLink release; LLVM 22.1.6 now), with
    the run-time support and the mod's C sources, into `code/<platform>/mod.<ending>`.
 4. The validator runs on the result before packing; a finding stops the pack, as for any mod.
 
 ## Targets and flags
 
-LumaLink's flags (`crates/lumascript/src/emit.rs` `C_FLAGS`, `crates/lumalink-core/src/build.rs` `TARGETS`).
+The flags LumaLink compiles a mod's C with:
 
 Common: `-std=c17 -O2 -nostdlib -ffreestanding -fno-stack-protector -fvisibility=hidden -fno-builtin-malloc
 -fno-common -Wall -Werror=implicit-function-declaration -Wframe-larger-than=4096 -Werror=frame-larger-than
@@ -64,9 +64,9 @@ and `ios-arm64` are built only when named with `--platform` or listed.
   `memset`, `memmove` and, on the MSVC targets, the stack probe, all given by `luma.h`'s freestanding helpers; F,
   1.1). A LumaScript mod with C sources is held to the same: its C may not call the C library either (no `malloc`,
   no `printf`); it has the run-time support's functions and `luma.h`.
-- The gate builds one mod for all nine and reads each library as its platform's loader will
-  (`tools/lumacore/check_luma_platforms.py`: its form, `luma_mod` exported, no import from the system, no executable
-  stack, constructors out of `.init_array`, 16 KiB pages on Android, the Mach-O platform and signature).
+- Each library is checked as its platform's loader will read it: its form, `luma_mod` exported, no import from the
+  system, no executable stack, constructors out of `.init_array`, 16 KiB pages on Android, the Mach-O platform and
+  signature.
 - On Windows the validator reads a library's unwind tables as the system's unwinder will, in a crash too: every
   `.pdata` entry in code, in order, and the unwind data it names in the library, of a known form, any chain ending.
   A library whose tables do not hold is a damaged PE file (L502) and is not loaded.
@@ -451,8 +451,7 @@ the checker types such a parameter and how the compiler and lumart pass it. Unma
 
 - Text: a `const char *` is marked `in` when the game's code proves it read during the call only: the
   function lets the address out nowhere (no member, global, static, return, lambda or initializer list holds it),
-  and every function it hands it to reads it only, as does every override of each (instrument.py's TextUses,
-  gen_types.py's prove_text_in, N-4002; tools/lumacore/texts_fixture_test.py). A function with no row of its own
+  and every function it hands it to reads it only, as does every override of each. A function with no row of its own
   (defined in a header, inline or static) is read where a unit sees its body, and so is an override defined in a
   header, and so is a class template instance's member (its instantiated body). A text handed past a game variadic
   function's named parameters is followed into its `...`: the va_list va_start fills may be read by va_arg (a
