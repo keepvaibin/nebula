@@ -230,6 +230,52 @@ void card() {
                v.rows[static_cast<std::size_t>(bo)].value == "Code",
            "CREDITS: each name with what they did, in order");
     if (credits < 0 || ana < 0) dump(v);
+    // ABOUT (MODQA-032): every page fits the window (at most 18 lines of 100 characters, 1100 bytes), nothing of
+    // the description is lost, and a picture's page has its caption.
+    expect(press("ABOUT"), "its ABOUT opens");
+    std::vector<std::string> pages;
+    for (int turn = 0; turn < 40; ++turn) {
+        v = view();
+        if (v.status != galaxy::render::NativeSettingsStatus::ModAbout) break;
+        // Its number: status_number, or while a picture loads -(number * 4 + state).
+        const int number = v.status_number > 0 ? v.status_number : -v.status_number / 4;
+        if (static_cast<int>(pages.size()) >= number) break;
+        pages.push_back(v.long_text);
+        galaxy::render::native_settings_input(NativeSettingsInput::Apply, 0);
+    }
+    bool fits = pages.size() >= 4u;
+    std::string all;
+    for (const std::string& page : pages) {
+        std::size_t lines = 0;
+        std::size_t from = 0;
+        for (;;) {
+            const std::size_t end = page.find('\n', from);
+            const std::size_t length = (end == std::string::npos ? page.size() : end) - from;
+            lines += length == 0u ? 1u : (length + 99u) / 100u;
+            if (end == std::string::npos) break;
+            from = end + 1u;
+        }
+        fits = fits && lines <= 18u && page.size() <= 1100u && !page.empty() && page.front() != '\n';
+        if (lines > 18u || page.size() > 1100u) std::fprintf(stderr, "  page of %zu lines, %zu bytes\n", lines, page.size());
+        all += page + "\n";
+    }
+    expect(fits, "each ABOUT page fits the window");
+    std::string words = all;
+    std::replace(words.begin(), words.end(), '\n', ' ');
+    bool every = words.find("Item 30 of the list.") != std::string::npos && words.find("word199 end.") != std::string::npos;
+    for (std::size_t i = 0, from = 0; i < 200u && every; ++i) {
+        const std::size_t at = words.find("word" + std::to_string(i) + " ", from);
+        every = at != std::string::npos;
+        from = at;
+    }
+    expect(every, "and the whole description is there, in order");
+    expect(std::find(pages.begin(), pages.end(), "The first picture") != pages.end() &&
+               std::find(pages.begin(), pages.end(), "The inline coin") != pages.end(),
+           "a picture's page has its caption");
+    if (!fits || std::find(pages.begin(), pages.end(), "The inline coin") == pages.end()) {
+        for (const std::string& page : pages) std::fprintf(stderr, "  ---- %s\n", page.substr(0, 80).c_str());
+    }
+    galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
     expect(press("DONE"), "the card mod's page closes");
 }
 
@@ -297,7 +343,17 @@ int main() {
           R"("credits":[{"name":"Ana","role":"Art"},{"name":"Bo","role":"Code"}],"categories":["Gameplay","Quality of Life"],)"
           R"("tags":["speedrun","hard"],"links":{"source":"https://s.example","issues":"https://i.example"},"nebula":">=2.0.0 <3.0.0",)"
           R"("options":[{"key":"show","kind":"toggle","name":"Show the panel","default":true}],)"
+          R"("description":"media/about.md","pictures":[{"path":"media/one.png","caption":"The first picture"}],)"
           R"("layers":[{"name":"layer"}]})");
+    {
+        // A description of many short lines and one long paragraph (MODQA-032), and a picture of its own.
+        std::string about = "# Card\n\n";
+        for (int i = 1; i <= 30; ++i) about += "- Item " + std::to_string(i) + " of the list.\n";
+        about += "\n";
+        for (int i = 0; i < 200; ++i) about += "word" + std::to_string(i) + " ";  // 1290 characters: under kMaxLine
+        about += "end.\n\n![The inline coin](media/inline.png)\n";
+        write(root / "mods" / "Card" / "media" / "about.md", about);
+    }
     std::filesystem::create_directories(root / "mods" / "Card" / "layers" / "layer");
     for (const char* folder : {"Winner", "Loser"}) {
         write(root / "mods" / folder / "layers" / "layer" / "files" / "StageData" / "SameGalaxy" / "SameGalaxyScenario.arc", folder);

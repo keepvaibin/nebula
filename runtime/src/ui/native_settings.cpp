@@ -2722,6 +2722,7 @@ struct ModAbout {
     std::string id;
     std::vector<std::string> pages;
     std::vector<std::filesystem::path> pictures;
+    std::vector<std::string> captions;  // each picture's, "" for none: the words above it on its page
     unsigned page = 0u;
     unsigned picture_page = ~0u;  // the page `picture` (or `reading`) is for
     std::shared_ptr<const NativeSettingsPicture> picture;
@@ -6247,7 +6248,13 @@ void vendor_fail(const char* why) {
 
 // The license in pages the menu's window holds, broken between words.
 std::vector<std::string> license_pages(const std::string& text) {
+    // What the window holds (MODQA-032: pages counted in bytes alone put a page of headings, lists and callouts under
+    // the buttons): at most kPageLines lines as the window breaks them, counting kLineChars characters a line (a
+    // cautious count: the window at 900 units holds about 160 of the menu's text, a 4:3 screen's about 118; "Page N"
+    // and its blank line come on top, and the window takes about 24), and at most kPageBytes bytes.
     constexpr std::size_t kPageBytes = 1100u;
+    constexpr std::size_t kPageLines = 18u;
+    constexpr std::size_t kLineChars = 100u;
     std::string clean;
     clean.reserve(text.size());
     for (const char c : text) {
@@ -6255,22 +6262,86 @@ std::vector<std::string> license_pages(const std::string& text) {
             clean.push_back(c == '\t' || c == '\f' ? ' ' : c);
         }
     }
+    const auto chars = [](std::string_view s) {
+        return static_cast<std::size_t>(std::count_if(s.begin(), s.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0u) != 0x80u; }));
+    };
+    const auto rows_of = [&chars](std::string_view s) { return std::max<std::size_t>(1u, (chars(s) + kLineChars - 1u) / kLineChars); };
+    // The text's lines; one too long for a page alone cut at spaces into pieces of at most half a page, each piece after
+    // the first going on with a space where it was cut.
+    struct Piece {
+        std::string_view text;
+        bool goes_on = false;  // the piece continues the line before it
+    };
+    std::vector<Piece> pieces;
+    constexpr std::size_t kPieceChars = kLineChars * (kPageLines / 2u);
+    for (std::size_t at = 0; at <= clean.size();) {
+        const std::size_t end = clean.find('\n', at);
+        std::string_view line = std::string_view(clean).substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? clean.size() + 1u : end + 1u;
+        bool goes_on = false;
+        while (chars(line) > kPieceChars || line.size() > kPageBytes / 2u) {
+            std::size_t cut = 0;
+            for (std::size_t i = 0, counted = 0; i < line.size() && counted < kPieceChars && i < kPageBytes / 2u; ++i) {
+                if ((static_cast<unsigned char>(line[i]) & 0xC0u) != 0x80u) ++counted;
+                if (line[i] == ' ') cut = i;
+            }
+            if (cut == 0) {
+                // No space: at a character's start.
+                cut = std::min(line.size(), kPageBytes / 2u);
+                while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0u) == 0x80u) --cut;
+                if (cut == 0) cut = line.size();
+            }
+            pieces.push_back({line.substr(0, cut), goes_on});
+            line = line.substr(cut + (cut < line.size() && line[cut] == ' ' ? 1u : 0u));
+            goes_on = true;
+        }
+        pieces.push_back({line, goes_on});
+    }
     std::vector<std::string> pages;
-    std::size_t at = 0u;
-    while (at < clean.size()) {
-        std::size_t end = std::min(at + kPageBytes, clean.size());
-        if (end < clean.size()) {
-            const std::size_t paragraph = clean.rfind("\n\n", end);
-            const std::size_t space = clean.rfind(' ', end);
-            if (paragraph != std::string::npos && paragraph > at + kPageBytes / 2u) {
-                end = paragraph + 2u;
-            } else if (space != std::string::npos && space > at) {
-                end = space + 1u;
+    std::vector<Piece> page;
+    std::size_t rows = 0;
+    std::size_t bytes = 0;
+    const auto flush = [&pages](std::vector<Piece>& lines) {
+        while (!lines.empty() && lines.back().text.empty()) lines.pop_back();
+        std::string out;
+        for (const Piece& p : lines) {
+            if (!out.empty() || p.goes_on) out += p.goes_on ? " " : "\n";
+            out += p.text;
+        }
+        if (!out.empty() && out.front() == ' ') out.erase(0, 1);
+        if (!out.empty()) pages.push_back(std::move(out));
+        lines.clear();
+    };
+    for (const Piece& piece : pieces) {
+        if (page.empty() && piece.text.empty()) continue;  // no page starts with a blank line
+        const std::size_t piece_rows = rows_of(piece.text);
+        if (!page.empty() && (rows + piece_rows > kPageLines || bytes + piece.text.size() + 1u > kPageBytes)) {
+            // The page ends at its last blank line when that keeps at least half of it, so a paragraph stays whole.
+            std::size_t keep = page.size();
+            for (std::size_t i = page.size(); i-- > 1u;) {
+                if (page[i].text.empty()) {
+                    if (i * 2u >= page.size()) keep = i;
+                    break;
+                }
+            }
+            std::vector<Piece> rest(page.begin() + static_cast<std::ptrdiff_t>(keep), page.end());
+            page.resize(keep);
+            flush(page);
+            while (!rest.empty() && rest.front().text.empty()) rest.erase(rest.begin());
+            page = std::move(rest);
+            rows = 0;
+            bytes = 0;
+            for (const Piece& p : page) {
+                rows += rows_of(p.text);
+                bytes += p.text.size() + 1u;
             }
         }
-        pages.push_back(clean.substr(at, end - at));
-        at = end;
+        if (page.empty() && piece.text.empty()) continue;
+        page.push_back(piece);
+        rows += piece_rows;
+        bytes += piece.text.size() + 1u;
     }
+    flush(page);
     return pages;
 }
 
@@ -6487,7 +6558,7 @@ void open_mod_about() {
         if (!words.empty()) head += "\n" + words;
     };
     std::string body = it->pack_description;
-    std::vector<std::string> text_pictures;
+    std::vector<std::pair<std::string, std::string>> text_pictures;  // the description's own: path, caption
     if (it->luma != nullptr) {
         line("Mods.AboutVersion", "version", it->luma->version);
         line("Mods.AboutBy", "authors", it->pack_author);
@@ -6514,23 +6585,31 @@ void open_mod_about() {
         if (!about_text.empty()) body = about_text;
         for (const galaxy::rich_text::Block& block : doc.blocks) {
             if (block.kind == galaxy::rich_text::Block::Kind::Picture && galaxy::rich_text::picture_path_ok(block.path)) {
-                text_pictures.push_back(block.path);
+                text_pictures.push_back({block.path, block.caption});
             }
         }
     }
     about.pages = license_pages(body.empty() ? head : head + "\n\n" + body);
-    // The banner, the icon, the listed pictures, then those the description shows; each once.
+    // The banner, the icon, the listed pictures, then those the description shows; each once, with its caption
+    // (MODQA-032: a picture's page showed no words).
     if (it->luma != nullptr) {
-        const auto add = [&about, &it](const std::string& picture) {
+        const auto add = [&about, &it](const std::string& picture, const std::string& caption) {
             const std::filesystem::path file = it->path / galaxy::text_path(picture);
-            if (!picture.empty() && std::find(about.pictures.begin(), about.pictures.end(), file) == about.pictures.end()) {
+            if (picture.empty()) return;
+            const auto at = std::find(about.pictures.begin(), about.pictures.end(), file);
+            if (at == about.pictures.end()) {
                 about.pictures.push_back(file);
+                about.captions.push_back(mods_ui_text(caption, 120u));
+            } else if (const std::size_t i = static_cast<std::size_t>(at - about.pictures.begin()); about.captions[i].empty()) {
+                about.captions[i] = mods_ui_text(caption, 120u);
             }
         };
-        add(it->luma->banner);
-        add(it->luma->icon);
-        for (const std::string& picture : it->luma->pictures) add(picture);
-        for (const std::string& picture : text_pictures) add(picture);
+        add(it->luma->banner, {});
+        add(it->luma->icon, {});
+        for (std::size_t p = 0; p < it->luma->pictures.size(); ++p) {
+            add(it->luma->pictures[p], p < it->luma->captions.size() ? it->luma->captions[p] : std::string());
+        }
+        for (const auto& [picture, caption] : text_pictures) add(picture, caption);
     }
     s_mod_about = std::move(about);
 }
@@ -6714,6 +6793,7 @@ bool fill_mod_question_view(NativeSettingsView& view) {
     }
     const std::size_t picture = about.page - about.pages.size();
     if (picture >= about.pictures.size()) return true;
+    if (picture < about.captions.size()) view.long_text = about.captions[picture];
     if (about.picture_page != about.page) {
         // A page turned while one was read: that one is waited for (it is never more than a moment).
         if (about.reading.valid()) about.reading.wait();
