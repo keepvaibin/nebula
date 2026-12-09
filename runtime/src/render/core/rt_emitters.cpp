@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace galaxy::render::core {
 
@@ -162,7 +163,13 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         e.reach = std::min(lamp.reach, 20000.0f);
         e.shape = kRtShapeBeam | octahedral_way(way);
         e.id = emitter_id(lamp.id);
-        e.kind = kRtEmitterBeam;
+        const float spread = std::isfinite(lamp.spread) ? std::clamp(lamp.spread, 0.0f, kRtBeamMostSpread) : 0.0f;
+        e.kind = kRtEmitterBeam | static_cast<std::uint32_t>(std::lround(spread * kRtBeamSpreadUnit)) << 16u;
+        if (spread > 0.0f) {
+            for (float& c : e.colour) {
+                c = std::min(c / lamp.candela, 1.0f) * std::min(lamp.candela, kRtLampMostCandela);
+            }
+        }
         e.slot = lamp.slot;
         macro_.push_back(false);
         return true;
@@ -191,12 +198,112 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
     return true;
 }
 
+bool rt_cone_of(const unsigned char* vertices, std::uint32_t count, std::uint32_t stride, const float lo[3], const float hi[3],
+                const float (*rows)[4], RtCone& cone) noexcept {
+    if (vertices == nullptr || count < 3u || stride < 12u) {
+        return false;
+    }
+    unsigned axis = 0u;
+    for (unsigned c = 1u; c < 3u; ++c) {
+        axis = hi[c] - lo[c] > hi[axis] - lo[axis] ? c : axis;
+    }
+    const float along_local = hi[axis] - lo[axis];
+    if (!(along_local > 0.0f) || !std::isfinite(along_local)) {
+        return false;
+    }
+    const unsigned a1 = (axis + 1u) % 3u, a2 = (axis + 2u) % 3u;
+    // Each end's middle across (the mean of its band's vertices), then its width about that middle.
+    double middle[2][2]{};
+    std::uint32_t in_band[2]{};
+    const auto place = [&](std::uint32_t v, float p[3]) {
+        std::memcpy(p, vertices + std::size_t{v} * stride, 3u * sizeof(float));
+        return std::isfinite(p[0] + p[1] + p[2]);
+    };
+    const auto band_of = [&](const float p[3]) {
+        const float t = (p[axis] - lo[axis]) / along_local;
+        return t <= kRtConeBand ? 0 : t >= 1.0f - kRtConeBand ? 1 : -1;
+    };
+    for (std::uint32_t v = 0; v < count; ++v) {
+        float p[3];
+        if (!place(v, p)) {
+            return false;
+        }
+        const int b = band_of(p);
+        if (b >= 0) {
+            middle[b][0] += p[a1];
+            middle[b][1] += p[a2];
+            ++in_band[b];
+        }
+    }
+    if (in_band[0] == 0u || in_band[1] == 0u) {
+        return false;
+    }
+    float width[2]{};
+    for (int b = 0; b < 2; ++b) {
+        middle[b][0] /= in_band[b];
+        middle[b][1] /= in_band[b];
+    }
+    for (std::uint32_t v = 0; v < count; ++v) {
+        float p[3];
+        place(v, p);
+        const int b = band_of(p);
+        if (b >= 0) {
+            const double d1 = p[a1] - middle[b][0], d2 = p[a2] - middle[b][1];
+            width[b] = std::max(width[b], static_cast<float>(std::sqrt(d1 * d1 + d2 * d2)));
+        }
+    }
+    const int narrow = width[0] <= width[1] ? 0 : 1, wide = 1 - narrow;
+    // The rows' scale along the axis and across it (the world's units a unit of the mesh's).
+    float scale[3]{};
+    for (unsigned c = 0; c < 3u; ++c) {
+        scale[c] = std::sqrt(rows[0][c] * rows[0][c] + rows[1][c] * rows[1][c] + rows[2][c] * rows[2][c]);
+    }
+    const float across = 0.5f * (scale[a1] + scale[a2]);
+    const float r_narrow = width[narrow] * across, r_wide = width[wide] * across, length = along_local * scale[axis];
+    if (!(r_wide >= kRtConeRatio * std::max(r_narrow, kRtConeNarrowest)) || !(length >= r_wide) || !std::isfinite(r_wide + length)) {
+        return false;
+    }
+    float apex_local[3]{}, run_local[3]{};
+    apex_local[axis] = narrow == 0 ? lo[axis] : hi[axis];
+    apex_local[a1] = static_cast<float>(middle[narrow][0]);
+    apex_local[a2] = static_cast<float>(middle[narrow][1]);
+    run_local[axis] = narrow == 0 ? 1.0f : -1.0f;
+    float size = 0.0f;
+    for (unsigned r = 0; r < 3u; ++r) {
+        cone.apex[r] = rows[r][0] * apex_local[0] + rows[r][1] * apex_local[1] + rows[r][2] * apex_local[2] + rows[r][3];
+        cone.way[r] = rows[r][0] * run_local[0] + rows[r][1] * run_local[1] + rows[r][2] * run_local[2];
+        size += cone.way[r] * cone.way[r];
+    }
+    size = std::sqrt(size);
+    if (!(size > 1e-6f) || !std::isfinite(size + cone.apex[0] + cone.apex[1] + cone.apex[2])) {
+        return false;
+    }
+    for (float& w : cone.way) {
+        w /= size;
+    }
+    cone.radius = std::max(r_narrow, kRtConeNarrowest);
+    cone.length = length;
+    cone.spread = std::min((r_wide - r_narrow) / length, kRtBeamMostSpread);
+    return true;
+}
+
 void RtEmitterList::finish(float exposure_lux) noexcept {
     const float exposure = std::isfinite(exposure_lux) ? std::max(exposure_lux, 1.0f) : 150.0f;
     for (std::size_t n = 0; n < emitters_.size(); ++n) {
         RtEmitter& e = emitters_[n];
-        if (e.kind == kRtEmitterBeam) {
-            continue;  // a share and a reach already
+        if ((e.kind & 0xFFFFu) == kRtEmitterBeam) {
+            // A cone: emitter_light gives colour x (r / R)^2 at a radius R along it, R = r + spread x d, so far along
+            // (R near spread x d) its light is I / d^2 over the exposure when the colour is I spread^2 / r^2 (metres)
+            // over it. A beam as wide as its disc: a share and a reach already.
+            const float spread = static_cast<float>(e.kind >> 16u) / kRtBeamSpreadUnit;
+            if (spread > 0.0f) {
+                const float metres = e.radius / kRtUnitsPerMetre;
+                const float at_source = spread * spread / (exposure * metres * metres);
+                for (float& c : e.colour) {
+                    c *= at_source;
+                }
+            }
+            continue;
         }
         const bool macro = n < macro_.size() && macro_[n];
         const float metres = e.radius / kRtUnitsPerMetre;

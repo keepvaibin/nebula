@@ -1640,16 +1640,20 @@ bool blocked_but(float3 origin, float3 direction, float reach, uint mask, uint o
 // `place`: the light's centre and radius, for its own-body sphere (shadow_walk), its shadow ray's spread
 // (rt_toward_light) and a highlight's widening, a disc's too.
 // A lamp's beam (rt_emitters.h kRtEmitterBeam): lit from the disc's point over the surface, along its way only, as
-// wide as the disc with an edge that softens with the distance (an extended source's penumbra: kBeamEdge of its radius
-// at the disc, kBeamSpread of the way past it), fading to its reach as (1 - (d / reach)^2)^2; its colour the share it
-// adds in the beam, at any distance in it (a searchlight's light runs on parallel).
+// wide as the disc and the spread (its kind word's bits 16-31, 1/4096 each) a unit along it, with an edge that softens
+// with the distance (an extended source's penumbra: kBeamEdge of its width there, kBeamSpread of the way past the
+// disc), fading to its reach as (1 - (d / reach)^2)^2; its colour the share it adds at the disc, at any distance in a
+// beam with no spread (a searchlight's light runs on parallel), over the cone's width squared in one with a spread (a
+// headlamp's spreads as it goes).
 static const uint kRtEmitterBeam = 3u;
 static const float kBeamEdge = 0.15f, kBeamSpread = 0.06f;
 float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out float4 place, out uint slot) {
     place = asfloat(g_drops.Load4(emitter));
     const float4 colour = asfloat(g_drops.Load4(emitter + 16u));
     slot = g_drops.Load(emitter + 32u);
-    const bool beam = g_drops.Load(emitter + 36u) == kRtEmitterBeam;
+    const uint kind_word = g_drops.Load(emitter + 36u);
+    const bool beam = (kind_word & 0xFFFFu) == kRtEmitterBeam;
+    const float beam_spread = beam ? float(kind_word >> 16u) * (1.0f / 4096.0f) : 0.0f;
     float beam_share = 1.0f;
     // A disc (a glowing mesh's kind 1, its word 40 bits 0-2 = 5): lit from its point nearest the surface (Karis 2013,
     // area lights' representative point), by its own cosine there, one-sided unless bit 3. The centre stays `place`:
@@ -1674,10 +1678,12 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
         disc_cosine = beam ? 1.0f : (shape & 8u) != 0u ? abs(c) : max(c, 0.0f);
         if (beam) {
             const float along = dot(off, n);
-            const float soft = kBeamEdge * place.w + kBeamSpread * max(along, 0.0f);
+            const float width = place.w + beam_spread * max(along, 0.0f);
+            const float soft = kBeamEdge * width + kBeamSpread * max(along, 0.0f);
             const float end = along / max(colour.w, 1.0f);
             const float fade = saturate(1.0f - end * end);
-            beam_share = along > 0.0f ? (1.0f - smoothstep(place.w - soft, place.w + soft, wide)) * fade * fade : 0.0f;
+            const float spread_over = place.w / max(width, 1e-3f);
+            beam_share = along > 0.0f ? (1.0f - smoothstep(width - soft, width + soft, wide)) * fade * fade * spread_over * spread_over : 0.0f;
         }
     }
     const float3 to = lit_from - at;

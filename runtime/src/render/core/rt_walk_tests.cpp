@@ -470,6 +470,74 @@ bool a_beam_keeps_its_way_share_and_reach() {
     return ok;
 }
 
+// A cone of light (rt_emitters.h rt_cone_of): a ring of 8 vertices of radius 10 at z 0 and one of radius 100 at z 400
+// is a cone from the narrow ring along +z, its radius 10, its length 400, its spread 90 / 400; taken through rows that
+// double it and move it, all of those doubled and moved. Its rings swapped it runs the other way. A cylinder (both rings
+// 100) and a short wide funnel (length under the wide radius) are none. As a lamp its spread rides in its kind word
+// (1/4096 a unit), it keeps a candela, and finish makes its colour I spread^2 / r^2 over the exposure.
+bool a_cone_of_light_is_measured_and_spreads() {
+    bool ok = true;
+    const auto rings = [](float near_r, float far_r, float far_z) {
+        std::vector<float> v;
+        for (int k = 0; k < 8; ++k) {
+            const float a = 0.785398f * static_cast<float>(k);
+            v.insert(v.end(), {near_r * std::cos(a), near_r * std::sin(a), 0.0f});
+            v.insert(v.end(), {far_r * std::cos(a), far_r * std::sin(a), far_z});
+        }
+        return v;
+    };
+    const float identity[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+    const float doubled[3][4] = {{2, 0, 0, 50}, {0, 2, 0, 0}, {0, 0, 2, 0}};
+    std::vector<float> cone_v = rings(10.0f, 100.0f, 400.0f);
+    const float lo[3] = {-100, -100, 0}, hi[3] = {100, 100, 400};
+    const auto bytes = [](const std::vector<float>& v) { return reinterpret_cast<const unsigned char*>(v.data()); };
+    RtCone cone;
+    ok &= expect(rt_cone_of(bytes(cone_v), 16u, 12u, lo, hi, identity, cone), "a cone is a cone");
+    ok &= expect(std::fabs(cone.radius - 10.0f) < 0.01f && std::fabs(cone.length - 400.0f) < 0.01f &&
+                     std::fabs(cone.spread - 90.0f / 400.0f) < 1e-4f && std::fabs(cone.way[2] - 1.0f) < 1e-5f && std::fabs(cone.apex[2]) < 1e-4f,
+                 "its radius, length, spread, way and apex");
+    RtCone big;
+    ok &= expect(rt_cone_of(bytes(cone_v), 16u, 12u, lo, hi, doubled, big) && std::fabs(big.radius - 20.0f) < 0.01f &&
+                     std::fabs(big.length - 800.0f) < 0.01f && std::fabs(big.spread - 90.0f / 400.0f) < 1e-4f && std::fabs(big.apex[0] - 50.0f) < 1e-3f,
+                 "through rows that double and move it");
+    std::vector<float> turned = rings(100.0f, 10.0f, 400.0f);
+    RtCone back;
+    ok &= expect(rt_cone_of(bytes(turned), 16u, 12u, lo, hi, identity, back) && std::fabs(back.way[2] + 1.0f) < 1e-5f &&
+                     std::fabs(back.apex[2] - 400.0f) < 1e-3f,
+                 "its rings swapped, it runs from the far end back");
+    std::vector<float> rod = rings(100.0f, 100.0f, 400.0f);
+    RtCone none;
+    ok &= expect(!rt_cone_of(bytes(rod), 16u, 12u, lo, hi, identity, none), "a cylinder is no cone");
+    std::vector<float> funnel = rings(10.0f, 100.0f, 60.0f);
+    const float lo_f[3] = {-100, -100, 0}, hi_f[3] = {100, 100, 60};
+    ok &= expect(!rt_cone_of(bytes(funnel), 16u, 12u, lo_f, hi_f, identity, none), "a short wide funnel is none");
+    // As a lamp.
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    RtEmitterList list;
+    list.begin();
+    RtLamp spot;
+    spot.id = 0x5907;
+    spot.kind = kRtEmitterBeam;
+    std::copy_n(cone.way, 3u, spot.direction);
+    spot.radius = cone.radius;
+    spot.spread = cone.spread;
+    spot.reach = 800.0f;
+    spot.candela = 400.0f;
+    spot.colour[0] = spot.colour[1] = spot.colour[2] = 1.0f;
+    ok &= expect(list.add_lamp(spot, eye), "a spotlight is a light");
+    const float exposure = 100.0f;
+    list.finish(exposure);
+    const RtEmitter& e = list.emitters()[0];
+    ok &= expect((e.kind & 0xFFFFu) == kRtEmitterBeam && (e.kind >> 16u) == static_cast<std::uint32_t>(std::lround(cone.spread * 4096.0f)),
+                 "its spread in its kind word");
+    const float want = 400.0f * cone.spread * cone.spread / (exposure * 0.1f * 0.1f);
+    ok &= expect(std::fabs(e.colour[0] - want) < want * 1e-3f && e.reach == 800.0f, "its colour from its candela, its reach kept");
+    // Far along it (the shader's (r / R)^2), I / d^2 over the exposure, within the apex's own few percent.
+    const float d = 2000.0f, width = e.radius + cone.spread * d, far_share = e.colour[0] * (e.radius / width) * (e.radius / width);
+    ok &= expect(std::fabs(far_share - 400.0f / (exposure * 20.0f * 20.0f)) < 0.05f * far_share, "I / d^2 far along it");
+    return ok;
+}
+
 // The emitter list (rt_emitters.h): a game lamp becomes one emitter in the eye's space, its colour the share of a
 // surface's colour it adds at its radius at the stage's exposure, its reach where that falls under a fiftieth; the tiles
 // list it where it reaches; the frame before's are linked by what they are.
@@ -1486,6 +1554,7 @@ int main() {
     ok &= the_light_grid_lists_each_emitter_where_it_reaches();
     ok &= the_emitters_are_finished_binned_and_linked();
     ok &= a_beam_keeps_its_way_share_and_reach();
+    ok &= a_cone_of_light_is_measured_and_spreads();
     ok &= the_stage_rows_are_read();
     ok &= the_effect_rows_are_read();
     if (!ok) {
