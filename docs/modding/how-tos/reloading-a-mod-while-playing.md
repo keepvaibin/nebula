@@ -69,7 +69,7 @@ To choose other saves, add `--dev-save`:
 lumalink run . --dev-save preset:120stars
 ```
 
-The LumaLink window always uses `isolated`.
+In the LumaLink window, choose the saves under **Dev Mode saves** on your mod folder's card, before you click **Play in Nebula**: **Saves of its own**, **Your saves** or **A file with every star**. The window shows the choice when the installed Nebula has Dev Mode.
 
 ## The dev toolkit
 
@@ -83,7 +83,13 @@ Dev toolkit: TARGET-FOLDER/dev-toolkit/lumakit-dev-toolkit.luma
 
 TARGET-FOLDER is the folder of the game target's mod SDK. `lumalink target list` shows it.
 
-To play without it, add `--no-toolkit`:
+When the game target has no dev toolkit, LumaLink says so and plays without it:
+
+```text
+This target has no dev toolkit, so Dev Mode runs without it.
+```
+
+To play without it, add `--no-toolkit`, or in the LumaLink window turn off **Load the dev toolkit**:
 
 ```shell
 lumalink run . --no-toolkit

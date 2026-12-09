@@ -36,6 +36,19 @@ test('published pages contain no internal notes or repository paths', () => {
   for (const page of pages) assert.doesNotMatch(page.body, internal, page.key);
 });
 
+test('every opened block on a page is closed, and its summary is plain text', () => {
+  for (const [path, html] of files) {
+    const opened = (html.match(/<details\b/g) || []).length;
+    assert.equal((html.match(/<\/details>/g) || []).length, opened, path);
+  }
+  for (const page of pages) {
+    const opens = (page.body.match(/^<details>/gm) || []).length;
+    assert.equal(opens, (page.body.match(/^<\/details>$/gm) || []).length, page.key);
+    for (const [line] of page.body.matchAll(/^<details>.*$/gm))
+      assert.match(line, /^<details><summary>[^<>]{1,80}<\/summary>$/, page.key);
+  }
+});
+
 test('old addresses redirect to pages that exist', () => {
   const routes = new Set(docRoutes());
   for (const [path, html] of files) {

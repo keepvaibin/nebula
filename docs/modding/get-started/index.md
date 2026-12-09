@@ -14,6 +14,7 @@ If you are new to modding Nebula, read these articles in order. When you finish 
 | [About modding Nebula](about-modding-nebula.md) | |
 | [Installing LumaLink](installing-lumalink.md) | |
 | [Quickstart for Nebula mods](quickstart.md) | |
+| [Learn LumaScript](learn-lumascript/index.md) | |
 | [Modding glossary](glossary.md) | |
 
 ## Further reading

@@ -98,7 +98,7 @@ function parseFrontMatter(source, file) {
   // source; the published page leaves them out.
   const body = source
     .slice(match[0].length)
-    .replace(/^<!-- sample(?: file)?: [^\r\n]*? -->\r?\n/gm, '');
+    .replace(/^[ \t]*<!-- sample(?: file)?: [^\r\n]*? -->\r?\n/gm, '');
   return { data, body };
 }
 
@@ -310,6 +310,10 @@ export function docRoutes() {
 
 const rel = (depth) => '../'.repeat(depth);
 const INLINE_HTML = /^<\/?(kbd|br|sup|sub)\s*\/?>$/i;
+// A block a reader opens, such as a challenge's solution: `<details>` with a one-line `<summary>`, the Markdown in
+// between, and `</details>`, each on lines of their own (as GitHub shows it too).
+const DETAILS_OPEN = /^<details>\s*<summary>([^<>\n]{1,80})<\/summary>$/i;
+const DETAILS_CLOSE = /^<\/details>$/i;
 
 function makeMarked() {
   const marked = new Marked({ gfm: true });
@@ -380,7 +384,13 @@ function makeMarked() {
         return `<a href="${escapeHtml(target)}"${title ? ` title="${escapeHtml(title)}"` : ''}${external ? ' rel="noopener"' : ''}${download}>${inner}</a>`;
       },
       html({ text }) {
-        return INLINE_HTML.test(text.trim()) ? text.trim() : escapeHtml(text);
+        const t = text.trim();
+        if (INLINE_HTML.test(t)) return t;
+        const open = DETAILS_OPEN.exec(t);
+        if (open)
+          return `<details class="docs-details"><summary>${escapeHtml(open[1])}</summary>\n`;
+        if (DETAILS_CLOSE.test(t)) return '</details>\n';
+        return escapeHtml(text);
       },
     },
   });
