@@ -215,12 +215,12 @@ static void apply_kv(RenderConfig& cfg, const char* key, const char* val) {
     else if (std::strcmp(key, "ray_tracing_quality") == 0) cfg.ray_tracing_quality = parse_rt_quality(val, cfg.ray_tracing_quality);
     else if (std::strcmp(key, "ray_tracing_custom") == 0) cfg.ray_tracing_custom = parse_bool(val, false);
     else if (std::strcmp(key, "ray_tracing_reconstruction") == 0) cfg.ray_tracing_reconstruction = std::min(parse_uint(val, cfg.ray_tracing_reconstruction), 2u);
-    else if (std::strcmp(key, kRtLevelKeys[0]) == 0) cfg.ray_tracing_levels[0] = parse_rt_level(val, cfg.ray_tracing_levels[0]);
-    else if (std::strcmp(key, kRtLevelKeys[1]) == 0) cfg.ray_tracing_levels[1] = parse_rt_level(val, cfg.ray_tracing_levels[1]);
-    else if (std::strcmp(key, kRtLevelKeys[2]) == 0) cfg.ray_tracing_levels[2] = parse_rt_level(val, cfg.ray_tracing_levels[2]);
-    else if (std::strcmp(key, kRtLevelKeys[3]) == 0) cfg.ray_tracing_levels[3] = parse_rt_level(val, cfg.ray_tracing_levels[3]);
-    else if (std::strcmp(key, kRtLevelKeys[4]) == 0) cfg.ray_tracing_levels[4] = parse_rt_level(val, cfg.ray_tracing_levels[4]);
-    else if (std::strcmp(key, kRtLevelKeys[5]) == 0) cfg.ray_tracing_levels[5] = parse_rt_level(val, cfg.ray_tracing_levels[5]);
+    else if (std::strcmp(key, "ray_tracing_sun") == 0) cfg.ray_tracing_levels[0] = parse_rt_level(val, cfg.ray_tracing_levels[0]);
+    else if (std::strcmp(key, "ray_tracing_lights") == 0) cfg.ray_tracing_levels[1] = parse_rt_level(val, cfg.ray_tracing_levels[1]);
+    else if (std::strcmp(key, "ray_tracing_gi") == 0) cfg.ray_tracing_levels[2] = parse_rt_level(val, cfg.ray_tracing_levels[2]);
+    else if (std::strcmp(key, "ray_tracing_reflections") == 0) cfg.ray_tracing_levels[3] = parse_rt_level(val, cfg.ray_tracing_levels[3]);
+    else if (std::strcmp(key, "ray_tracing_clear") == 0) cfg.ray_tracing_levels[4] = parse_rt_level(val, cfg.ray_tracing_levels[4]);
+    else if (std::strcmp(key, "ray_tracing_volume") == 0) cfg.ray_tracing_levels[5] = parse_rt_level(val, cfg.ray_tracing_levels[5]);
     else if (std::strcmp(key, "wide_scene") == 0) cfg.wide_scene = parse_bool(val, cfg.wide_scene);
     else if (std::strcmp(key, "bloom") == 0) cfg.bloom = std::min(parse_uint(val, cfg.bloom), kMaxBloom);
     else if (std::strcmp(key, "post_process") == 0) cfg.post_process = parse_bool(val, cfg.post_process);
