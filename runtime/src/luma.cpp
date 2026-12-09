@@ -1001,6 +1001,11 @@ std::string number_stepped(const Option& option, std::string_view text, double s
     return step_text(option, next);
 }
 
+bool is_about_file(std::string_view text) {
+    return text.starts_with("media/") && text.ends_with(".md") && text.find_first_of("\r\n") == std::string_view::npos &&
+           path_stays_inside(std::string(text));
+}
+
 std::optional<Manifest> parse_manifest(std::string_view text) {
     const std::optional<Value> root = Parser(text).whole();
     if (!root || root->object() == nullptr) return std::nullopt;
@@ -1023,8 +1028,23 @@ std::optional<Manifest> parse_manifest(std::string_view text) {
     if (const Value* links = root->get("links"); links != nullptr) out.homepage = text_field(*links, "home");
     out.icon = text_field(*root, "icon");
     if (!out.icon.empty() && !path_stays_inside(out.icon)) out.icon.clear();
-    for (std::string& picture : string_list(root->get("pictures"))) {
-        if (out.pictures.size() < kMaxPictures && !picture.empty() && path_stays_inside(picture)) out.pictures.push_back(std::move(picture));
+    // A picture is its path, or (1.1) {"path", "caption"}.
+    if (const Value* pictures = root->get("pictures"); pictures != nullptr && pictures->array() != nullptr) {
+        for (const Value& entry : *pictures->array()) {
+            const bool shaped = entry.object() != nullptr;
+            std::string picture = shaped ? text_field(entry, "path") : entry.string() != nullptr ? *entry.string() : std::string();
+            if (out.pictures.size() >= kMaxPictures || picture.empty() || !path_stays_inside(picture)) continue;
+            out.pictures.push_back(std::move(picture));
+            out.captions.push_back(shaped ? text_field(entry, "caption") : std::string());
+        }
+    }
+    if (out.format_minor >= 1u) {
+        out.banner = text_field(*root, "banner");
+        if (!out.banner.empty() && !path_stays_inside(out.banner)) out.banner.clear();
+        // Each language's description may be a file or text in its own right (text.<language>.description): `about`
+        // keeps them as given, and a reader takes a value that is a media/*.md path as that file.
+        out.about = form_text(root->get("description"), words, {"description"});
+        if (is_about_file(out.about.fallback)) out.about_file = out.about.fallback;
     }
     out.needs = dependency_list(root->get("needs"), "version");
     out.conflicts = dependency_list(root->get("conflicts"), "");

@@ -280,7 +280,14 @@ struct Manifest : Rows {
     std::string license;
     std::string homepage;  // links.home
     std::string icon;
-    std::vector<std::string> pictures;  // extra PNG pictures shown after the icon (up to kMaxPictures)
+    std::vector<std::string> pictures;  // extra pictures shown after the icon (up to kMaxPictures)
+    std::vector<std::string> captions;  // each picture's caption, "" for none (format 1.1 {path, caption}); as pictures
+    std::string banner;                 // format 1.1: media/<file>, the wide picture over its page; empty: none
+    // Format 1.1's description, Nebula Rich Text (rich_text.h): `about` as given in each language (text.<language>.
+    // description), each the text itself or a media/*.md file's path (is_about_file); `about_file` the default's path
+    // when it is one. Empty: none (`description` above is the summary).
+    std::string about_file;
+    Text about;
     std::vector<Achievement> achievements;  // pre_standard; up to kMaxAchievements, unique ids
     std::vector<Dependency> needs;
     std::vector<Dependency> conflicts;      // id only (the form's `why` is the mod's own words)
@@ -306,10 +313,10 @@ struct Manifest : Rows {
     std::vector<Permission> permissions;  // in the manifest's order
 };
 
-// The luma.json format this game reads: "1.0". A newer one is read no further than its format and id (the validator's
-// L205 refuses it).
+// The luma.json format this game reads: "1.1" (and 1.0, which it extends). A newer one is read no further than its
+// format and id (the validator's L205 refuses it).
 inline constexpr std::uint32_t kFormat = 1;
-inline constexpr std::uint32_t kFormatMinor = 0;
+inline constexpr std::uint32_t kFormatMinor = 1;
 // Most pictures a mod page shows besides the icon; extra ones are ignored.
 inline constexpr std::size_t kMaxPictures = 16;
 // Most achievements one mod can add; extra ones are ignored.
@@ -318,6 +325,8 @@ inline constexpr std::size_t kMaxAchievements = 64;
 // Null when luma.json is no JSON object, its format is not "<major>.<minor>", its id is not an id, or a pre_standard row
 // cannot be read. What else the form requires is the validator's to refuse.
 [[nodiscard]] std::optional<Manifest> parse_manifest(std::string_view text);
+// A description's value that names its file (format 1.1): media/<path>.md inside the package, one line.
+[[nodiscard]] bool is_about_file(std::string_view text);
 [[nodiscard]] std::optional<Manifest> read_manifest(const std::filesystem::path& folder);
 
 // What changed between two texts of a luma.json (Dev Mode's manifest reload, CONTRACT-M1-M2 8.3): its top-level keys

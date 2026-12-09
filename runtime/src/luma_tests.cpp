@@ -586,6 +586,34 @@ int main() {
         }
     }
 
+    // Format 1.1 is read whole: its name, layers and save_mode, the banner, the description (a file or the text) and
+    // captioned pictures. Before, the reader took a 1.1 luma.json as a newer format and read its format and id only.
+    {
+        const std::string head = R"({"format":"1.1","id":"rich","name":"Rich","version":"1.0.0","summary":"S","authors":["A"],)"
+                                 R"("game":{"id":"RMG"},"layers":[{"name":"base"}],"save_mode":"own","banner":"media/banner.webp",)"
+                                 R"("pictures":["media/a.png",{"path":"media/b.webp","caption":"The dome at dusk"}],)";
+        const auto rich = parse_manifest(head + R"("description":"media/about.md","text":{"EuFrench":{"description":"media/fr.md"}}})");
+        check(rich && rich->format_minor == 1u && rich->name.fallback == "Rich" && rich->layers.size() == 1u &&
+                  rich->save_mode == SaveMode::Own,
+              "a 1.1 luma.json is read whole: name, layers, save_mode");
+        check(rich && rich->banner == "media/banner.webp", "1.1: the banner");
+        check(rich && rich->pictures == std::vector<std::string>{"media/a.png", "media/b.webp"} &&
+                  rich->captions == std::vector<std::string>{"", "The dome at dusk"},
+              "1.1: a picture as a path or {path, caption}");
+        check(rich && rich->about_file == "media/about.md" && rich->about.in("fr") == "media/fr.md",
+              "1.1: a description file, and each language's");
+        const auto inline_text = parse_manifest(head + R"("description":"# Rich\n\nHand-painted **4K**."})");
+        check(inline_text && inline_text->about_file.empty() && inline_text->about.fallback == "# Rich\n\nHand-painted **4K**.",
+              "1.1: a description written in luma.json is its text");
+        const auto outside = parse_manifest(head + R"("description":"media/../../x.md"})");
+        check(outside && outside->about_file.empty(), "1.1: a description path leaving the package is no file");
+        const auto old = parse_manifest(one_form("old", R"(,"layers":[],"banner":"media/b.png","description":"Old")"));
+        check(old && old->banner.empty() && old->about.fallback.empty() && old->description.fallback == "S",
+              "1.0: banner and description are not read (description was the summary's old name, L220)");
+        check(!is_about_file("media/a.md\nx") && !is_about_file("about.md") && is_about_file("media/docs/about.md"),
+              "is_about_file: media/*.md on one line");
+    }
+
     if (failed == 0) std::puts("luma: all passed");
     return failed == 0 ? 0 : 1;
 }
