@@ -2263,14 +2263,38 @@ bool delete_mod_profile(unsigned n) {
     return !file.empty() && fs::remove(file, error) && !error;
 }
 
+namespace {
+std::set<std::string> shipped_ids();
+
+// A profile's text as matching compares it: its mods in order with their choices, the libraries that come with the game
+// left out with the order lines that counted them. A profile saved by drop 14 or 15 lists LumaKit (MODQA-006).
+std::string profile_compared(const std::string& text) {
+    std::set<std::string> shipped;
+    for (const std::string& id : shipped_ids()) shipped.insert('[' + escape_key(id) + ']');
+    std::string out;
+    for (const IniSection& section : ini_sections(text)) {
+        if (shipped.count(section.head) != 0u) continue;
+        out += section.head;
+        out += '\n';
+        for (const std::string& line : section.lines) {
+            if (line.starts_with("order=")) continue;
+            out += line;
+            out += '\n';
+        }
+    }
+    return out;
+}
+}  // namespace
+
 std::optional<unsigned> matching_mod_profile(std::span<const ModInfo> mods) {
     const std::string text = mod_profile_text(mods);
     if (text.find('[') == std::string::npos) return kVanilla;
+    const std::string compared = profile_compared(text);
     // A numbered profile before the own list kept (the same choices are named by the profile the player saved).
     std::vector<unsigned> profiles = mod_profiles();
     std::stable_partition(profiles.begin(), profiles.end(), [](unsigned n) { return n != kOwnList; });
     for (const unsigned n : profiles) {
-        if (read_text(profile_file(n)) == text) return n;
+        if (profile_compared(read_text(profile_file(n))) == compared) return n;
     }
     return std::nullopt;
 }
@@ -2564,6 +2588,11 @@ void add_layer_rows(ModPlan& plan, const ModInfo& mod, const std::string& langua
 namespace {
 std::mutex g_shipped_mutex;
 std::set<std::string> g_shipped;
+
+std::set<std::string> shipped_ids() {
+    const std::lock_guard<std::mutex> lock(g_shipped_mutex);
+    return g_shipped;
+}
 }  // namespace
 
 namespace {

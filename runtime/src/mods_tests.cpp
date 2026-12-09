@@ -1898,6 +1898,30 @@ bool pack_import() {
 // Mod Profiles: a profile keeps which mods are on, their order and choices, never the answers; applying one turns its
 // mods on in its order and every other off with its choices kept; the player's own list is kept as profile 0; the
 // list that matches a profile names it, every mod off is Vanilla.
+// A profile saved while the game's own libraries were written in one (drop 14 and 15: LumaKit) still names the list
+// it holds: the libraries, on whatever a list says, are left out of the comparison with their order lines (MODQA-006).
+bool profile_with_a_shipped_library() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_profile_shipped");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    write(root / "mods" / "Beta" / "StageData" / "BetaGalaxy" / "BetaGalaxyScenario.arc", "b");
+    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\n[Beta]\nenabled=0\norder=2\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    write(root / "mods" / ".profiles" / "1.ini",
+          "; Nebula mod profile: the mods on, in their order (1 is the top and wins), with their choices.\n"
+          "[lumakit]\nenabled=1\norder=1\n[Alpha]\nenabled=1\norder=2\n");
+    const std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    galaxy::mods::set_shipped_mods({"lumakit"});
+    ok &= expect(galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
+                 "a profile that lists the game's own library names the list without it");
+    galaxy::mods::set_shipped_mods({});
+    ok &= expect(!galaxy::mods::matching_mod_profile(mods), "a mod of the player's in a profile is no library of the game's");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
 bool mod_profiles_test() {
     bool ok = true;
     const fs::path root = galaxy::test_temp_path("nebula_mods_profiles");
@@ -2074,7 +2098,8 @@ int main(int argc, char** argv) {
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
-                            stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test()};
+                            stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),
+                            profile_with_a_shipped_library()};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';
