@@ -951,6 +951,12 @@ S.VERSION	Version		Version	Version	Versión	Versión	Version	Versione	Versie	Ver
 S.BY	By		Par	Par	Por	Por	Von	Di	Door	Por	作者	제작자	作者	作者
 S.LICENSE	License		Licence	Licence	Licencia	Licencia	Lizenz	Licenza	Licentie	Licença	ライセンス	라이선스	许可	授權
 S.WEBSITE	Website		Site web	Site web	Sitio web	Sitio web	Website	Sito web	Website	Site	ウェブサイト	웹사이트	网站	網站
+S.SOURCE	Source		Source	Source	Código fuente	Código fuente	Quellcode	Sorgente	Broncode	Código-fonte	ソース	소스	源代码	原始碼
+S.ISSUES	Issues		Problèmes	Problèmes	Problemas	Problemas	Probleme	Problemi	Problemen	Problemas	不具合報告	문제 보고	问题反馈	問題回報
+S.MADE_FOR	Made for		Conçu pour	Conçu pour	Hecho para	Hecho para	Gemacht für	Fatto per	Gemaakt voor	Feito para	対応バージョン	대상 버전	适用版本	適用版本
+S.CATEGORIES	Categories		Catégories	Catégories	Categorías	Categorías	Kategorien	Categorie	Categorieën	Categorias	カテゴリー	카테고리	类别	類別
+S.TAGS	Tags		Étiquettes	Étiquettes	Etiquetas	Etiquetas	Schlagwörter	Tag	Tags	Tags	タグ	태그	标签	標籤
+S.CREDITS	Credits		Crédits	Crédits	Créditos	Créditos	Mitwirkende	Riconoscimenti	Makers	Créditos	クレジット	제작진	制作人员	製作人員
 S.FOLDER	Folder		Dossier	Dossier	Carpeta	Carpeta	Ordner	Cartella	Map	Pasta	フォルダー	폴더	文件夹	資料夾
 S.ABOUT	About		À propos	À propos	Acerca de	Acerca de	Info	Informazioni	Over	Sobre	情報	정보	简介	簡介
 S.REMOVE	Remove		Supprimer	Supprimer	Quitar	Quitar	Entfernen	Rimuovi	Verwijderen	Remover	消す	제거	移除	移除
@@ -1899,6 +1905,16 @@ Mods.AboutHome	Home page: {link}		Page d'accueil : {link}	Page d'accueil : {link
 Mods.AboutNote	Note		Remarque	Remarque	Nota	Nota	Hinweis	Nota	Opmerking	Observação	メモ	참고	注意	注意
 Mods.AboutTip	Tip		Astuce	Astuce	Consejo	Consejo	Tipp	Suggerimento	Tip	Dica	ヒント	팁	提示	提示
 Mods.AboutWarning	Warning		Attention	Attention	Advertencia	Advertencia	Warnung	Attenzione	Waarschuwing	Aviso	警告	경고	警告	警告
+Mods.Category.Gameplay	Gameplay		Jouabilité	Jouabilité	Jugabilidad	Jugabilidad	Spielablauf	Giocabilità	Gameplay	Jogabilidade	ゲームプレイ	게임플레이	玩法	玩法
+Mods.Category.Stages	Stages		Niveaux	Niveaux	Niveles	Niveles	Levels	Livelli	Levels	Fases	ステージ	스테이지	关卡	關卡
+Mods.Category.Graphics	Graphics		Graphismes	Graphismes	Gráficos	Gráficos	Grafik	Grafica	Graphics	Gráficos	グラフィック	그래픽	画面	畫面
+Mods.Category.Textures	Textures		Textures	Textures	Texturas	Texturas	Texturen	Texture	Textures	Texturas	テクスチャ	텍스처	纹理	紋理
+Mods.Category.Audio	Audio		Audio	Audio	Audio	Audio	Audio	Audio	Audio	Áudio	オーディオ	오디오	音频	音訊
+Mods.Category.UI	Interface		Interface	Interface	Interfaz	Interfaz	Oberfläche	Interfaccia	Interface	Interface	インターフェース	인터페이스	界面	介面
+Mods.Category.Characters	Characters		Personnages	Personnages	Personajes	Personajes	Figuren	Personaggi	Personages	Personagens	キャラクター	캐릭터	角色	角色
+Mods.Category.QualityofLife	Quality of life		Confort	Confort	Comodidad	Comodidad	Komfort	Comodità	Gemak	Conforto	快適さ	편의 기능	便利功能	便利功能
+Mods.Category.Library	Library		Bibliothèque	Bibliothèque	Biblioteca	Biblioteca	Bibliothek	Libreria	Bibliotheek	Biblioteca	ライブラリ	라이브러리	库	程式庫
+Mods.Category.DevTools	Dev tools		Outils de dév.	Outils de dév.	Herramientas de desarrollo	Herramientas de desarrollo	Entwicklerwerkzeuge	Strumenti di sviluppo	Ontwikkeltools	Ferramentas de desenvolvimento	開発ツール	개발 도구	开发工具	開發工具
 Mods.PackRequired	Required by {pack}		Requis par {pack}	Requis par {pack}	Requerido por {pack}	Requerido por {pack}	Von {pack} benötigt	Richiesto da {pack}	Vereist door {pack}	Exigido por {pack}	{pack}に必要	{pack}에 필요	{pack} 必需	{pack} 必需
 Mods.PackOptional	Optional in {pack}		Facultatif dans {pack}	Facultatif dans {pack}	Opcional en {pack}	Opcional en {pack}	Optional in {pack}	Facoltativo in {pack}	Optioneel in {pack}	Opcional em {pack}	{pack}では任意	{pack}에서 선택	{pack} 中可选	{pack} 中可選
 Mods.ActionHelp	An action of {mod}. Until you bind it here it follows the game's {control}.		Une action de {mod}. Tant que vous ne l'assignez pas ici, elle suit le {control} du jeu.	Une action de {mod}. Tant que vous ne l'assignez pas ici, elle suit le {control} du jeu.	Una acción de {mod}. Hasta que la asignes aquí, sigue el {control} del juego.	Una acción de {mod}. Hasta que la asignes aquí, sigue el {control} del juego.	Eine Aktion von {mod}. Bis du sie hier belegst, folgt sie {control} des Spiels.	Un'azione di {mod}. Finché non la assegni qui, segue il {control} del gioco.	Een actie van {mod}. Tot je die hier toewijst, volgt ze {control} van het spel.	Uma ação de {mod}. Até você atribuí-la aqui, ela segue o {control} do jogo.	{mod}のアクションです。ここで割り当てるまで、ゲームの{control}と同じです。	{mod}의 동작입니다. 여기서 지정하기 전까지 게임의 {control}을(를) 따릅니다.	{mod} 的操作。在此分配之前，它跟随游戏的 {control}。	{mod} 的操作。在此指定之前，它跟隨遊戲的 {control}。

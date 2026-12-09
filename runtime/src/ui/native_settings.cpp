@@ -4370,7 +4370,39 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
     if (mod.luma != nullptr && (mod.luma->homepage.starts_with("https://") || mod.luma->homepage.starts_with("http://"))) {
         fact("WEBSITE", mods_ui_text(mod.luma->homepage, 60u), {});
     }
+    // The rest of its card: where its source and its issues are, the Nebula versions it is made for, its categories in
+    // the played language (Mods.Category.<the name without spaces>; the name as written when there is none) and its
+    // tags as written.
+    if (mod.luma != nullptr) {
+        const galaxy::luma::Manifest& card = *mod.luma;
+        const auto web = [](const std::string& link) { return link.starts_with("https://") || link.starts_with("http://"); };
+        if (web(card.source)) fact("SOURCE", mods_ui_text(card.source, 60u), {});
+        if (web(card.issues)) fact("ISSUES", mods_ui_text(card.issues, 60u), {});
+        if (!card.nebula.empty()) fact("MADE FOR", "Nebula " + mods_ui_text(card.nebula, 40u), {});
+        std::string categories;
+        for (const std::string& category : card.categories) {
+            std::string row = "Mods.Category.";
+            for (const char c : category) {
+                if (c != ' ') row += c;
+            }
+            const std::string words = galaxy::modlog::row_words(row.c_str(), mod.id, {});
+            categories += (categories.empty() ? "" : ", ") + (words.empty() ? mods_ui_text(category, 24u) : words);
+        }
+        if (!categories.empty()) fact("CATEGORIES", categories, {});
+        std::string tags;
+        for (const std::string& tag : card.tags) tags += (tags.empty() ? "" : ", ") + mods_ui_text(tag, 24u);
+        if (!tags.empty()) fact("TAGS", tags, {});
+    }
     fact("FOLDER", mods_ui_text(mod.id, 60u), {});
+    // CREDITS: who made it, each with what they did.
+    if (mod.luma != nullptr && !mod.luma->credits.empty()) {
+        rows.push_back(SettingsRow{"CREDITS", {}, nullptr, {}, true});
+        for (const galaxy::luma::Manifest::Credit& credit : mod.luma->credits) {
+            SettingsRow row{mods_ui_text(credit.name, 40u), mods_ui_text(credit.role, 40u), nullptr, {}};
+            row.names = 1u | 2u;
+            rows.push_back(std::move(row));
+        }
+    }
     // NEEDS: each mod this one needs, as the list stands: on, off (TURN ON puts it on, at the end of the mods that are
     // on), not installed, or of another version than the range asks.
     if (mod.luma != nullptr && !mod.luma->needs.empty()) {

@@ -288,6 +288,19 @@ struct Manifest : Rows {
     // when it is one. Empty: none (`description` above is the summary).
     std::string about_file;
     Text about;
+    // Format 1.1's credits (each a name and what they did, in order), categories (the validator's ten) and tags.
+    struct Credit {
+        std::string name;
+        std::string role;
+    };
+    std::vector<Credit> credits;
+    std::vector<std::string> categories;
+    std::vector<std::string> tags;
+    // links.source and links.issues (links.home is homepage), and "nebula": the range of Nebula versions it is made
+    // for, as written (empty: any).
+    std::string source;
+    std::string issues;
+    std::string nebula;
     std::vector<Achievement> achievements;  // pre_standard; up to kMaxAchievements, unique ids
     std::vector<Dependency> needs;
     std::vector<Dependency> conflicts;      // id only (the form's `why` is the mod's own words)
@@ -321,6 +334,10 @@ inline constexpr std::uint32_t kFormatMinor = 1;
 inline constexpr std::size_t kMaxPictures = 16;
 // Most achievements one mod can add; extra ones are ignored.
 inline constexpr std::size_t kMaxAchievements = 64;
+// Most credits, categories and tags read, as the validator allows them (L204 past these).
+inline constexpr std::size_t kMaxCredits = 32;
+inline constexpr std::size_t kMaxCategories = 3;
+inline constexpr std::size_t kMaxTags = 8;
 
 // Null when luma.json is no JSON object, its format is not "<major>.<minor>", its id is not an id, or a pre_standard row
 // cannot be read. What else the form requires is the validator's to refuse.

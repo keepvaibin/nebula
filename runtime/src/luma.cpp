@@ -1025,7 +1025,12 @@ std::optional<Manifest> parse_manifest(std::string_view text) {
     }
     out.authors = string_list(root->get("authors"));
     out.license = text_field(*root, "license");
-    if (const Value* links = root->get("links"); links != nullptr) out.homepage = text_field(*links, "home");
+    if (const Value* links = root->get("links"); links != nullptr) {
+        out.homepage = text_field(*links, "home");
+        out.source = text_field(*links, "source");
+        out.issues = text_field(*links, "issues");
+    }
+    out.nebula = text_field(*root, "nebula");
     out.icon = text_field(*root, "icon");
     if (!out.icon.empty() && !path_stays_inside(out.icon)) out.icon.clear();
     // A picture is its path, or (1.1) {"path", "caption"}.
@@ -1045,6 +1050,17 @@ std::optional<Manifest> parse_manifest(std::string_view text) {
         // keeps them as given, and a reader takes a value that is a media/*.md path as that file.
         out.about = form_text(root->get("description"), words, {"description"});
         if (is_about_file(out.about.fallback)) out.about_file = out.about.fallback;
+        if (const Value* credits = root->get("credits"); credits != nullptr && credits->array() != nullptr) {
+            for (const Value& entry : *credits->array()) {
+                if (out.credits.size() >= kMaxCredits || entry.object() == nullptr) continue;
+                Manifest::Credit credit{text_field(entry, "name"), text_field(entry, "role")};
+                if (!credit.name.empty()) out.credits.push_back(std::move(credit));
+            }
+        }
+        out.categories = string_list(root->get("categories"));
+        if (out.categories.size() > kMaxCategories) out.categories.resize(kMaxCategories);
+        out.tags = string_list(root->get("tags"));
+        if (out.tags.size() > kMaxTags) out.tags.resize(kMaxTags);
     }
     out.needs = dependency_list(root->get("needs"), "version");
     out.conflicts = dependency_list(root->get("conflicts"), "");

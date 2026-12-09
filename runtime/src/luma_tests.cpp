@@ -597,6 +597,19 @@ int main() {
                   rich->save_mode == SaveMode::Own,
               "a 1.1 luma.json is read whole: name, layers, save_mode");
         check(rich && rich->banner == "media/banner.webp", "1.1: the banner");
+        const auto card = parse_manifest(head + R"("credits":[{"name":"Ana","role":"Art"},{"role":"none"},{"name":"Bo","role":"Code"}],)"
+                                                R"("categories":["Gameplay","Quality of Life"],"tags":["speedrun","hard"],)"
+                                                R"("links":{"home":"https://h.example","source":"https://s.example","issues":"https://i.example"},)"
+                                                R"("nebula":">=2.0.0 <3.0.0"})");
+        check(card && card->credits.size() == 2u && card->credits[0].name == "Ana" && card->credits[0].role == "Art" &&
+                  card->credits[1].name == "Bo" && card->credits[1].role == "Code",
+              "1.1: credits, each a name and a role (one with no name is none)");
+        check(card && card->categories == std::vector<std::string>{"Gameplay", "Quality of Life"} &&
+                  card->tags == std::vector<std::string>{"speedrun", "hard"},
+              "1.1: categories and tags");
+        check(card && card->homepage == "https://h.example" && card->source == "https://s.example" && card->issues == "https://i.example" &&
+                  card->nebula == ">=2.0.0 <3.0.0",
+              "links home, source and issues, and the nebula range");
         check(rich && rich->pictures == std::vector<std::string>{"media/a.png", "media/b.webp"} &&
                   rich->captions == std::vector<std::string>{"", "The dome at dusk"},
               "1.1: a picture as a path or {path, caption}");

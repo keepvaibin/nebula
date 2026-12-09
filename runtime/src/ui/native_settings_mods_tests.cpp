@@ -125,6 +125,25 @@ int heading_of(const NativeSettingsView& v, const std::string& label) {
     return -1;
 }
 
+// A format 1.1 mod's page, its card: source and issues, the Nebula range, categories and tags, then CREDITS, each name
+// with what they did.
+void card() {
+    expect(open_page("Card Mod"), "the card mod's page opens");
+    NativeSettingsView v = view();
+    expect(value_of("SOURCE") == "https://s.example" && value_of("ISSUES") == "https://i.example", "its source and issues");
+    expect(value_of("MADE FOR") == "Nebula >=2.0.0 <3.0.0", "the Nebula versions it is made for");
+    expect(value_of("CATEGORIES") == "Gameplay, Quality of Life", "its categories");
+    expect(value_of("TAGS") == "speedrun, hard", "its tags");
+    const int credits = heading_of(v, "CREDITS");
+    const int ana = row_of(v, "Ana", credits);
+    const int bo = row_of(v, "Bo", credits);
+    expect(credits >= 0 && ana > credits && bo > ana && v.rows[static_cast<std::size_t>(ana)].value == "Art" &&
+               v.rows[static_cast<std::size_t>(bo)].value == "Code",
+           "CREDITS: each name with what they did, in order");
+    if (credits < 0 || ana < 0) dump(v);
+    expect(press("DONE"), "the card mod's page closes");
+}
+
 // A modpack member's page, CONTENTS: every member in the pack's order with its switch; the optional one is turned on
 // from it; OPEN shows that member's page, and its DONE comes back to the page it was opened from, on that member's row.
 void pack_contents() {
@@ -184,6 +203,12 @@ int main() {
     mod("Helper", "helper", "Helper Mod", "");
     mod("Winner", "winner", "Winner Mod", "");
     mod("Loser", "loser", "Loser Mod", "");
+    write(root / "mods" / "Card" / "luma.json",
+          R"({"format":"1.1","id":"card","name":"Card Mod","version":"1.0.0","summary":"S","authors":["A"],"game":{"id":"RMG"},)"
+          R"("credits":[{"name":"Ana","role":"Art"},{"name":"Bo","role":"Code"}],"categories":["Gameplay","Quality of Life"],)"
+          R"("tags":["speedrun","hard"],"links":{"source":"https://s.example","issues":"https://i.example"},"nebula":">=2.0.0 <3.0.0",)"
+          R"("layers":[{"name":"layer"}]})");
+    std::filesystem::create_directories(root / "mods" / "Card" / "layers" / "layer");
     for (const char* folder : {"Winner", "Loser"}) {
         write(root / "mods" / folder / "layers" / "layer" / "files" / "StageData" / "SameGalaxy" / "SameGalaxyScenario.arc", folder);
     }
@@ -260,6 +285,7 @@ int main() {
     expect(press("DONE"), "the toolkit's page closes");
     needs_and_overlaps();
     pack_contents();
+    card();
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
