@@ -10,6 +10,7 @@
 #include "galaxy/render/host_window.h"
 #include "galaxy/ui/benchmark_menu.h"
 #include "galaxy/ui/hdr_calibration.h"
+#include "galaxy/ui/rich_text.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/virtual_keys.h"
 #include "galaxy/path_text.h"
@@ -47,6 +48,7 @@
 #include "galaxy/mod_screens.h"
 #include "galaxy/luma_fs_service.h"
 #include "galaxy/input/mod_actions.h"
+#include "galaxy/luma.h"
 #include "galaxy/mods.h"
 #include "galaxy/game_paths.h"
 #include "galaxy/native_settings_pad.h"
@@ -3776,7 +3778,8 @@ void ask_mod_remove();
 
 // Whether a mod's ABOUT has anything to show: its description, icon or pictures.
 bool mod_has_about(const galaxy::mods::ModInfo& mod) {
-    return !mod.pack_description.empty() || (mod.luma != nullptr && (!mod.luma->icon.empty() || !mod.luma->pictures.empty()));
+    return !mod.pack_description.empty() || !mod.pack_about.empty() ||
+           (mod.luma != nullptr && (!mod.luma->icon.empty() || !mod.luma->pictures.empty() || !mod.luma->banner.empty()));
 }
 
 // With s_mods_mutex held: the draft's mod in that folder, or null (a rescan or an import that ended took it). A row's
@@ -6325,10 +6328,59 @@ void open_mod_about() {
     if (it == s_mods.end() || !mod_has_about(*it)) return;
     ModAbout about;
     about.id = it->id;
-    if (!it->pack_description.empty()) about.pages = license_pages(mod_title(*it) + "\n\n" + it->pack_description);
+    // Its name, version and authors, license and home page, then its description: format 1.1's Rich Text (read
+    // as luma-validate reads it, rich_text.h) when it has one, else its summary.
+    std::string head = mod_title(*it);
+    const auto line = [&head, &it](const char* row, const char* name, const std::string& value) {
+        if (value.empty()) return;
+        const std::string words = galaxy::modlog::row_words(row, it->id, {{name, value}});
+        if (!words.empty()) head += "\n" + words;
+    };
+    std::string body = it->pack_description;
+    std::vector<std::string> text_pictures;
     if (it->luma != nullptr) {
-        if (!it->luma->icon.empty()) about.pictures.push_back(it->path / galaxy::text_path(it->luma->icon));
-        for (const std::string& picture : it->luma->pictures) about.pictures.push_back(it->path / galaxy::text_path(picture));
+        line("Mods.AboutVersion", "version", it->luma->version);
+        line("Mods.AboutBy", "authors", it->pack_author);
+        line("Mods.AboutLicense", "license", it->luma->license);
+        line("Mods.AboutHome", "link", it->luma->homepage);
+    }
+    if (!it->pack_about.empty()) {
+        std::string text = it->pack_about;
+        if (galaxy::luma::is_about_file(text)) {
+            // The file as written in the package, at most the language's limit (a longer one reads as too long).
+            text.clear();
+            std::ifstream in(it->path / galaxy::text_path(it->pack_about), std::ios::binary);
+            char chunk[4096];
+            while (in && text.size() <= galaxy::rich_text::kMaxText) {
+                in.read(chunk, sizeof(chunk));
+                text.append(chunk, static_cast<std::size_t>(in.gcount()));
+            }
+        }
+        const galaxy::rich_text::Doc doc = galaxy::rich_text::parse(text);
+        const galaxy::rich_text::Labels labels{galaxy::modlog::row_words("Mods.AboutNote", it->id, {}),
+                                               galaxy::modlog::row_words("Mods.AboutTip", it->id, {}),
+                                               galaxy::modlog::row_words("Mods.AboutWarning", it->id, {})};
+        const std::string about_text = galaxy::rich_text::to_text(doc, labels);
+        if (!about_text.empty()) body = about_text;
+        for (const galaxy::rich_text::Block& block : doc.blocks) {
+            if (block.kind == galaxy::rich_text::Block::Kind::Picture && galaxy::rich_text::picture_path_ok(block.path)) {
+                text_pictures.push_back(block.path);
+            }
+        }
+    }
+    about.pages = license_pages(body.empty() ? head : head + "\n\n" + body);
+    // The banner, the icon, the listed pictures, then those the description shows; each once.
+    if (it->luma != nullptr) {
+        const auto add = [&about, &it](const std::string& picture) {
+            const std::filesystem::path file = it->path / galaxy::text_path(picture);
+            if (!picture.empty() && std::find(about.pictures.begin(), about.pictures.end(), file) == about.pictures.end()) {
+                about.pictures.push_back(file);
+            }
+        };
+        add(it->luma->banner);
+        add(it->luma->icon);
+        for (const std::string& picture : it->luma->pictures) add(picture);
+        for (const std::string& picture : text_pictures) add(picture);
     }
     s_mod_about = std::move(about);
 }

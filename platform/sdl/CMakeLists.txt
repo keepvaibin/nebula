@@ -204,6 +204,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/stats.cpp
     ${rt}/input_bindings.cpp
     ${rt}/input/mod_actions.cpp
+    ${rt}/ui/rich_text.cpp
     ${rt}/host_pointer_events.cpp
     ${rt}/input/wiimote_motion.cpp
     ${rt}/input/controls_engine.cpp

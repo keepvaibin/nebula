@@ -158,6 +158,9 @@ struct ModInfo {
     std::string pack_title;
     std::string pack_author;
     std::string pack_description;
+    // Format 1.1's description in the played language: Nebula Rich Text, or a media/*.md file's path in the package
+    // (luma::is_about_file). Empty: none, and the Mods page's ABOUT shows pack_description.
+    std::string pack_about;
     std::string problem;      // why it does nothing (another game, unreadable XML), or a conflict with the list
     std::string own_problem;  // its own problem, before conflicts with other mods (settle_mods)
     std::shared_ptr<const ModChanges> changes;
