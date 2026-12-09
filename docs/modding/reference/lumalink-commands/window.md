@@ -119,7 +119,7 @@ The same templates are in `lumalink new --template`. For more information, see [
 |---|---|
 | **Galaxies** | Each galaxy by its name in the game, with its stage folder and its stars. |
 | **Tables** | Each table, with its rows, its columns and the column a patch finds its rows by. |
-| **Models** | Each model, with its parts and textures. |
+| **Models** | Each model, with its textures as small pictures (point at one for its name and size), its parts and its animations. |
 | **Messages** | Each line of the game's words, by its id, in your language when the game has it. |
 | **Sounds** | The music tracks, by the name a stream sound's `replace` takes, and the sound effects. |
 | **Files** | Every file of the game, with its size. |
