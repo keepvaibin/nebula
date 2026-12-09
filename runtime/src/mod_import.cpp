@@ -493,10 +493,6 @@ fs::path packs_folder(const fs::path& mods_folder) {
     return mods_folder / "packs";
 }
 
-std::string pack_member_key(std::string_view pack_id, std::string_view member_id) {
-    return std::string(pack_id) + "/" + std::string(member_id);
-}
-
 ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, const PackCheck& check,
                          const std::function<void(const ImportProgress&)>& progress, const std::atomic<bool>* cancel) {
     ImportResult result;
@@ -573,7 +569,7 @@ ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, co
         }
         result.replaced = true;
         const std::vector<std::string> active = session_mods().active;
-        const std::string prefix = facts.id + "/";
+        const std::string prefix = facts.id + "+";
         const bool in_play = std::any_of(active.begin(), active.end(), [&](const std::string& id) { return id.starts_with(prefix); });
         fs::path previous;
         if (!in_play) {

@@ -1104,6 +1104,49 @@ std::optional<Manifest> parse_manifest(std::string_view text) {
 // A luma.json past this is not read: real ones are kilobytes.
 constexpr std::uintmax_t kManifestLimit = 16u << 20u;
 
+std::optional<PackManifest> parse_pack_manifest(std::string_view text) {
+    const std::optional<Value> root = Parser(text).whole();
+    if (!root || root->object() == nullptr) return std::nullopt;
+    const auto string_of = [](const Value* value) { return value != nullptr && value->string() != nullptr ? *value->string() : std::string(); };
+    const auto flag_of = [](const Value* value, bool otherwise) {
+        const bool* const flag = value != nullptr ? std::get_if<bool>(&value->data) : nullptr;
+        return flag != nullptr ? *flag : otherwise;
+    };
+    if (string_of(root->get("format")) != "1.0") return std::nullopt;
+    PackManifest pack;
+    pack.id = string_of(root->get("id"));
+    pack.name = string_of(root->get("name"));
+    pack.version = string_of(root->get("version"));
+    pack.saves_own = string_of(root->get("saves")) == "own";
+    if (!valid_mod_id(pack.id)) return std::nullopt;
+    const Value* const mods = root->get("mods");
+    const Array* const list = mods != nullptr ? mods->array() : nullptr;
+    if (list == nullptr) return std::nullopt;
+    for (const Value& entry : *list) {
+        PackManifest::Member member;
+        member.id = string_of(entry.get("id"));
+        if (!valid_mod_id(member.id)) return std::nullopt;
+        member.version = string_of(entry.get("version"));
+        member.file = string_of(entry.get("file"));
+        member.required = flag_of(entry.get("required"), true);
+        member.on_by_default = flag_of(entry.get("enabled_by_default"), true);
+        member.role = string_of(entry.get("role"));
+        member.note = string_of(entry.get("note"));
+        pack.members.push_back(std::move(member));
+    }
+    return pack;
+}
+
+std::optional<PackManifest> read_pack_manifest(const std::filesystem::path& folder) {
+    std::error_code size_error;
+    const std::uintmax_t size = std::filesystem::file_size(folder / "pack.json", size_error);
+    if (size_error || size > kManifestLimit) return std::nullopt;
+    std::ifstream in(folder / "pack.json", std::ios::binary);
+    if (!in) return std::nullopt;
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return parse_pack_manifest(text);
+}
+
 std::optional<Manifest> read_manifest(const std::filesystem::path& folder) {
     std::error_code size_error;
     const std::uintmax_t size = std::filesystem::file_size(folder / "luma.json", size_error);

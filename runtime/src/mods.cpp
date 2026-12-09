@@ -632,6 +632,8 @@ constexpr const char* kSavesOption = "nebula-saves";
 
 // The family of saves a .luma plays on, as things stand; empty: the player's normal saves.
 std::string own_saves_tag(const ModInfo& mod) {
+    // A pack that plays from its own saves: every member on its saves (<mods>/.saves/packs/<pack-id>).
+    if (mod.pack_saves_own) return "packs/" + mod.pack_id;
     if (!mod.luma || mod.luma->save_mode == luma::SaveMode::Shared) return {};
     for (const ModOption& option : mod.options) {
         if (option.key == kSavesOption && option.selected == 2u) return {};
@@ -1350,6 +1352,34 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
     std::sort(dirs.begin(), dirs.end());
     // Dev Mode's mandatory mods come first; the player's mod of one's folder name is off for the session.
     dirs.insert(dirs.begin(), s_mandatory_folders.begin(), s_mandatory_folders.end());
+    // The installed packs' members (mod_import.h import_pack), each by its folder under the pack, after the mods.
+    struct PackPlace {
+        const luma::PackManifest* pack;
+        std::size_t member;
+    };
+    std::vector<luma::PackManifest> packs;
+    std::map<fs::path, PackPlace> pack_places;
+    {
+        std::vector<fs::path> pack_dirs;
+        for (const auto& entry : entries_of(folder / "packs", nullptr)) {
+            const std::string name = utf8_name(entry.path());
+            if (entry.is_directory(error) && !name.starts_with('.')) pack_dirs.push_back(entry.path());
+        }
+        std::sort(pack_dirs.begin(), pack_dirs.end());
+        packs.reserve(pack_dirs.size());
+        for (const fs::path& pack_dir : pack_dirs) {
+            std::optional<luma::PackManifest> pack = luma::read_pack_manifest(pack_dir);
+            if (!pack || utf8_name(pack_dir) != pack->id) continue;
+            packs.push_back(std::move(*pack));
+            const luma::PackManifest& placed = packs.back();
+            for (std::size_t m = 0; m < placed.members.size(); ++m) {
+                const fs::path member_dir = pack_dir / "members" / from_utf8(placed.members[m].id);
+                if (placed.members[m].file.empty() || !fs::is_directory(member_dir, error)) continue;
+                dirs.push_back(member_dir);
+                pack_places.emplace(member_dir, PackPlace{&placed, m});
+            }
+        }
+    }
     const std::string region_id = game_id.empty() ? std::string("RMGE01") : game_id;
     // What each mod changes, by its id: disc paths ("name:x.arc" for a file name alone) and texture names.
     std::map<std::string, std::set<std::string>> changed_paths;
@@ -1364,6 +1394,19 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         mod.path = dir;
         mod.mandatory = dir_at < s_mandatory_folders.size();
         mod.shadowed = !mod.mandatory && mandatory_mod(mod.id);
+        const luma::PackManifest::Member* pack_member = nullptr;
+        if (const auto place = pack_places.find(dir); place != pack_places.end()) {
+            const luma::PackManifest& pack = *place->second.pack;
+            pack_member = &pack.members[place->second.member];
+            mod.id = pack_member_key(pack.id, pack_member->id);
+            mod.pack_id = pack.id;
+            mod.pack_name = pack.name.empty() ? pack.id : pack.name;
+            mod.pack_index = static_cast<unsigned>(place->second.member);
+            mod.pack_role = pack_member->role;
+            mod.pack_note = pack_member->note;
+            mod.pack_required = pack_member->required;
+            mod.pack_saves_own = pack.saves_own;
+        }
         const ModLayout layout = layout_of(dir);
         mod.riivolution = !layout.xmls.empty();
         mod.files = !layout.files_root.empty();
@@ -1373,7 +1416,7 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         mod.package = !layout.package.empty();
         const auto it = mod.mandatory ? saved.end() : saved.find(mod.id);
         const SavedMod* s = it != saved.end() ? &it->second : nullptr;
-        mod.enabled = s == nullptr || s->enabled;
+        mod.enabled = s == nullptr ? (pack_member == nullptr || pack_member->on_by_default) : s->enabled;
         mod.saved_enabled = mod.enabled;
         if (mod.mandatory) mod.enabled = true;
         if (mod.shadowed) mod.enabled = false;
@@ -1711,6 +1754,17 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
             const auto self = find_self();
             if (them != mods.end() && self < them) std::rotate(self, self + 1, them + 1);
         }
+    }
+    // A pack's members that are on load together at the pack's place (its highest member's), in the pack's order
+    // (CONTRACT-M1-M2 6: the pack is one row of the list).
+    for (std::size_t i = 0; i < mods.size(); ++i) {
+        if (mods[i].pack_id.empty() || !mods[i].enabled) continue;
+        const std::string pack = mods[i].pack_id;
+        const auto member_of_pack = [&pack](const ModInfo& m) { return m.enabled && m.pack_id == pack; };
+        const auto rest = std::stable_partition(mods.begin() + static_cast<std::ptrdiff_t>(i), mods.end(), member_of_pack);
+        std::stable_sort(mods.begin() + static_cast<std::ptrdiff_t>(i), rest,
+                         [](const ModInfo& a, const ModInfo& b) { return a.pack_index < b.pack_index; });
+        i = static_cast<std::size_t>(rest - mods.begin()) - 1u;
     }
     // Dev Mode's mandatory mods stay first, in their order, whatever a new mod's load_after asked.
     std::stable_partition(mods.begin(), mods.end(), [](const ModInfo& m) { return m.mandatory; });
@@ -2139,6 +2193,10 @@ const std::vector<std::string>& dev_mods() {
 
 bool dev_mod(std::string_view id) {
     return std::find(g_dev_mods.begin(), g_dev_mods.end(), id) != g_dev_mods.end() || mandatory_mod(id);
+}
+
+std::string pack_member_key(std::string_view pack_id, std::string_view member_id) {
+    return std::string(pack_id) + "+" + std::string(member_id);
 }
 
 void set_mandatory_mods(std::vector<fs::path> folders) {

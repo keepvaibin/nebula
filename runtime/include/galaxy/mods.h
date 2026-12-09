@@ -105,6 +105,17 @@ struct ModInfo {
     bool mandatory = false;
     bool shadowed = false;
     bool saved_enabled = false;
+    // A member of an installed .lumas (mod_import.h import_pack): its pack's id and name, its place and role in the
+    // pack, whether the pack needs it, and whether the pack plays from its own saves (<mods>/.saves/packs/<pack-id>).
+    // `id` is then "<pack-id>+<member-id>" (pack_member_key); off members follow the pack's default until the player
+    // chooses.
+    std::string pack_id;
+    std::string pack_name;
+    unsigned pack_index = 0;
+    std::string pack_role;
+    std::string pack_note;
+    bool pack_required = false;
+    bool pack_saves_own = false;
     std::shared_ptr<const galaxy::luma::Manifest> luma;
     bool luma_changes_game = false;  // it or its active layers set something read at game start (luma::manifest_sets_game)
     std::vector<std::filesystem::path> luma_textures;  // textures/ of its active layers, in order
@@ -231,6 +242,9 @@ void set_dev_mods(std::vector<std::string> ids);
 // the mods folder. Each is listed first, in this order, kept on, its code and every permission it declares allowed for
 // the session (as a dev mod's), and never written to the player's choices; a player's mod of the same folder name is off
 // for the session, its choices kept. Set once at launch, before any scan.
+// The name of a pack's member as the mods list and its settings know it: "<pack-id>+<member-id>" (no mod id holds a
+// "+", and it makes no subfolder where files are named by it).
+[[nodiscard]] std::string pack_member_key(std::string_view pack_id, std::string_view member_id);
 void set_mandatory_mods(std::vector<std::filesystem::path> folders);
 [[nodiscard]] bool mandatory_mod(std::string_view id);
 // Official Dev Mode's saves (dev_session.h): when not empty, the folder the mods' own save folders go under for this

@@ -316,6 +316,28 @@ inline constexpr std::size_t kMaxAchievements = 64;
 [[nodiscard]] std::optional<Manifest> parse_manifest(std::string_view text);
 [[nodiscard]] std::optional<Manifest> read_manifest(const std::filesystem::path& folder);
 
+// An installed .lumas modpack's pack.json (CONTRACT-M1-M2 6), as the mods' scan reads it: the pack was checked whole
+// at import (luma_validate_pack), so only what places its members is read. Nothing when pack.json is missing, larger
+// than a manifest may be, not of format 1.0, or its id or a member's id is not an id.
+struct PackManifest {
+    struct Member {
+        std::string id;
+        std::string version;
+        std::string file;  // "mods/<name>.luma"; empty for an external member
+        bool required = true;
+        bool on_by_default = true;
+        std::string role;
+        std::string note;
+    };
+    std::string id;
+    std::string name;
+    std::string version;
+    bool saves_own = false;
+    std::vector<Member> members;  // in pack order, the top first
+};
+[[nodiscard]] std::optional<PackManifest> parse_pack_manifest(std::string_view text);
+[[nodiscard]] std::optional<PackManifest> read_pack_manifest(const std::filesystem::path& folder);
+
 // Compares dotted versions part by part: 2.10 > 2.9, and 2.1 == 2.1.0 (the import's update message).
 [[nodiscard]] int compare_versions(std::string_view a, std::string_view b);
 

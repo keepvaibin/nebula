@@ -1639,6 +1639,26 @@ bool pack_import() {
     const std::vector<galaxy::mods::ModInfo> listed = galaxy::mods::scan_mods();
     ok &= expect(std::none_of(listed.begin(), listed.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "packs"; }),
                  "the packs folder is not a mod");
+    // The installed pack read as its members: each by "<pack>+<member>", on as pack.json says until the player chooses.
+    const auto member = [&listed](const char* key) {
+        const auto it = std::find_if(listed.begin(), listed.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
+        return it != listed.end() ? &*it : nullptr;
+    };
+    const galaxy::mods::ModInfo* const a = member("test-pack+pack-alpha");
+    const galaxy::mods::ModInfo* const b = member("test-pack+pack-beta");
+    ok &= expect(a != nullptr && a->enabled && a->pack_id == "test-pack" && a->pack_name == "Test Pack" && a->pack_required &&
+                     a->pack_role == "Base" && a->pack_index == 0u && a->pack_saves_own && a->path == pack / "members" / "pack-alpha",
+                 "the required member is on, with its pack's facts");
+    ok &= expect(b != nullptr && !b->enabled && !b->pack_required && b->pack_index == 1u, "the optional member is off by default");
+    // The player turns the optional one on: both load at the pack's place in the pack's order, on the pack's saves.
+    write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=1\norder=2\n");
+    const std::vector<galaxy::mods::ModInfo> chosen = galaxy::mods::scan_mods();
+    ok &= expect(chosen.size() >= 2u && chosen[0].id == "test-pack+pack-alpha" && chosen[1].id == "test-pack+pack-beta" &&
+                     chosen[1].enabled,
+                 "a pack's members on load in the pack's order");
+    const galaxy::assets::AssetStore store;
+    const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", chosen);
+    ok &= expect(plan.save_folder == mods / ".saves" / "packs" / "test-pack", "a pack with its own saves plays on them");
     fs::remove_all(root, ec);
     return ok;
 }

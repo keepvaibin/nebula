@@ -103,17 +103,15 @@ using PackCheck = std::function<bool(const std::filesystem::path& source, PackFa
 
 // True when `path` names a .lumas modpack (by its extension, any case).
 [[nodiscard]] bool is_pack_file(const std::filesystem::path& path);
-// Where installed packs are: <mods>/packs, each in <pack-id>/ with its player's choices in <pack-id>.player.json beside
-// it. The mods' scan does not read it as a mod.
+// Where installed packs are: <mods>/packs, each in <pack-id>/. The mods' scan reads each as its members, never the
+// folder as a mod.
 [[nodiscard]] std::filesystem::path packs_folder(const std::filesystem::path& mods_folder);
-// The name of a pack's member as the mods list and its settings know it: "<pack-id>/<member-id>" (no folder takes it).
-[[nodiscard]] std::string pack_member_key(std::string_view pack_id, std::string_view member_id);
 
 // Imports a .lumas into <mods>/packs/<pack-id>/ on the calling thread: pack.json, media/ and mods/*.luma as shipped,
 // and each bundled member unpacked under members/<member-id>/ for the game to read. `check` is required: without it, or
 // when it refuses (any Error), nothing is placed. The same pack again is "already"; an update replaces the pack's
-// folder (a pack this run plays waits in packs/.update-<id> for the next start, as a mod's update), and the player's
-// choices file beside it stays. result.id is the pack's id, result.title its name.
+// folder (a pack this run plays waits in packs/.update-<id> for the next start, as a mod's update); the player's
+// choices for its members (their own mods.ini sections) stay. result.id is the pack's id, result.title its name.
 [[nodiscard]] ImportResult import_pack(const std::filesystem::path& source, const std::filesystem::path& mods_folder,
                                        const PackCheck& check,
                                        const std::function<void(const ImportProgress&)>& progress = {},
