@@ -113,7 +113,7 @@ The same templates are in `lumalink new --template`. For more information, see [
 
 ## Exploring your game
 
-**Explore the game**, in **Settings** or on a mod's screen, shows what is in your game, by the names a mod uses for it. It reads the game files the window uses: the installed Nebula's, the `game.pak` you chose, or the ones you imported.
+**Explore the game**, in **Settings** or on a mod's screen, shows what is in your game, by the names a mod uses for it. It reads the game files the window uses: the installed Nebula's, the `game.pak` you chose, or the ones you imported. **Functions** reads the mod SDK and the LumaKit that come with the game instead.
 
 | Tab | What it lists |
 |---|---|
@@ -121,10 +121,11 @@ The same templates are in `lumalink new --template`. For more information, see [
 | **Tables** | Each table, with its rows, its columns and the column a patch finds its rows by. |
 | **Models** | Each model, with its textures as small pictures (point at one for its name and size), its parts and its animations. |
 | **Messages** | Each line of the game's words, by its id, in your language when the game has it. |
-| **Sounds** | The music tracks, by the name a stream sound's `replace` takes, and the sound effects. |
+| **Sounds** | The music tracks, by the name a stream sound's `replace` takes, and the sound effects. On Windows, select **Play** to hear a track; a track with layers plays its first. |
 | **Files** | Every file of the game, with its size. |
+| **Functions** | What a mod can call: each LumaCore service (`svc.ui`, `svc.inspect`...) with its functions as a script writes them, and each LumaKit module (`lumakit.actor`...) with its declarations. Each says what it does, the version that added it and any permission it needs. |
 
-Type in **Search** to narrow the list; it finds a name or a word of what it is. Select an item to see it in full, then select **Copy the name** to use it in your mod.
+Type in **Search** to narrow the list; it finds a name or a word of what it is. On **Functions**, a search for a function shows its service or module with that function alone. Select an item to see it in full, then select **Copy the name** to use it in your mod.
 
 Opened from a mod's screen, a table has **Make a patch of it in** *your mod*. It writes an empty patch, keyed as the table needs, to `layers/base/patches/`. A patch that is there already is never written over. For more information, see [`lumalink add patch`](add.md).
 
