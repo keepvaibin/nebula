@@ -53,6 +53,13 @@ kinopiogoodslight	1.0 0.95 0.80	400
 astrocore/coremat	1.0 0.80 0.50	-37.5
 astrocore/novamat_v_x	own	0
 astrocore/glowmat	own	0
+# The Observatory dome's underside: its painted bands show themselves (rt_materials.tsv, RTQA-018), no light.
+astrobasecentertop/pinkmetalmat_v	own	0
+astrobasecentertop/purplemetalmat_v	own	0
+astrobasecentertop/whitemetalmat_v	own	0
+astrobasecenterb/pinkmetalmat_v	own	0
+astrobasecenterb/purplemetalmat_v	own	0
+astrobasecenterb/whitemetalmat_v	own	0
 fireball	1.0 0.50 0.15	500
 firebubble	1.0 0.50 0.15	400
 firebarball	1.0 0.50 0.15	300
