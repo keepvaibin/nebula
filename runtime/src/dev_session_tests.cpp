@@ -202,7 +202,7 @@ void reload_requests() {
     check(ds::reload_kind_name(ds::ReloadKind::Shaders) == "shaders" && ds::reload_kind_named("tables") == ds::ReloadKind::Tables &&
               !ds::reload_kind_named("table"),
           "kind names");
-    check(ds::reload_kind_served(ds::ReloadKind::Code), "code reloads are served");
+    check(ds::reload_kind_served(ds::ReloadKind::Code) && ds::reload_kind_served(ds::ReloadKind::Textures), "code and textures reloads are served");
 }
 
 }  // namespace

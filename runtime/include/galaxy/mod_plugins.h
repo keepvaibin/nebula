@@ -219,6 +219,13 @@ void reload_later(std::string_view mod_id);
 // Game thread, once a frame at its start: a reload_later begun, every 30 frames each dev mod's request (<id>.request)
 // looked for, and a reload under way takes its next step. Without dev mods and with no reload, two tests.
 void dev_frame();
+// Dev Mode's textures reload (CONTRACT-M1-M2 8.3), between dev_frame (game thread) and the renderer (render thread).
+// The renderer builds its texture packs' index again, from the files as they are now, whenever texture_reload_asked()
+// is not the number it last took; once that index is live it says texture_reload_served with that number (at once, and
+// packs_on false, when texture packs are off in the settings). Every replacement is then looked up again: a changed
+// picture shows from its next upload, a few frames later.
+[[nodiscard]] std::uint64_t texture_reload_asked() noexcept;
+void texture_reload_served(std::uint64_t asked, bool packs_on) noexcept;
 // Sets where unlocked mod achievements are saved (galaxy::achievements::unlock_mod, which returns true when new). When
 // unset (the headless host), unlocks last only for the run.
 void set_achievement_store(bool (*unlock)(std::string_view key)) noexcept;

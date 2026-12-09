@@ -842,6 +842,9 @@ private:
     std::uint64_t texture_pack_cap_bytes_ = 0u;
     void cap_texture_packs();
     std::uint64_t texture_pack_mods_generation_ = ~0ull;
+    // Dev Mode's textures reload (mod_plugins.h): the number last taken from texture_reload_asked, and the last served.
+    std::uint64_t texture_reload_taken_ = 0u;
+    std::uint64_t texture_reload_served_ = 0u;
     std::vector<std::filesystem::path> texture_pack_mod_folders_;
     std::vector<std::uint32_t> texture_pack_mod_categories_off_;
     std::uint64_t frame_index_ = 0;

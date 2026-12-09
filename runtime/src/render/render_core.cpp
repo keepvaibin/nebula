@@ -47,6 +47,7 @@
 #include "galaxy/display_aspect.h"
 #include "galaxy/content_viewport.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/mod_plugins.h"
 #include "galaxy/windows_power.h"
 #include "galaxy/frame_timeline.h"
 #include "galaxy/render/idle_clock.h"
@@ -2239,6 +2240,10 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             texture_pack_mod_categories_off_ = texture_pack_mod_categories_off();
             mods_moved = true;
         }
+        if (const std::uint64_t asked = galaxy::mods::texture_reload_asked(); asked != texture_reload_taken_) {
+            texture_reload_taken_ = asked;
+            mods_moved = true;
+        }
         std::uint64_t budget_bytes = static_cast<std::uint64_t>(render.texture_pack_budget_mb) << 20u;
         if (texture_pack_cap_bytes_ != 0u && budget_bytes > texture_pack_cap_bytes_) {
             budget_bytes = texture_pack_cap_bytes_;
@@ -2255,6 +2260,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         settings.preload = render.texture_pack_preload;
         settings.dump = render.texture_dump;
         settings.budget_bytes = budget_bytes;
+        settings.reload = texture_reload_taken_;
         if (moved) {
             // Each mod's pack, the lowest in the mods list first (the last wins a texture).
             settings.packs = texture_pack_mod_folders_;
@@ -2265,6 +2271,14 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             texture_store_.configure_texture_packs(settings);
             texture_pack_settings_ = std::move(settings);
             texture_pack_settings_applied_ = true;
+        }
+        // A textures reload is served once the index built for it is live; with no pack folders there is none to build.
+        if (texture_reload_taken_ != texture_reload_served_ && texture_pack_settings_applied_) {
+            const bool on = texture_pack_settings_.enabled;
+            if (!on || texture_pack_settings_.packs.empty() || texture_store_.texture_pack_live_reload() == texture_reload_taken_) {
+                texture_reload_served_ = texture_reload_taken_;
+                galaxy::mods::texture_reload_served(texture_reload_served_, on);
+            }
         }
     }
     // HD movie replacements: the movies folder beside the settings, then the mods' movies/ folders.

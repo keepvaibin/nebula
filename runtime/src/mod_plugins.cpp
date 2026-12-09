@@ -86,10 +86,26 @@ struct Reload {
     std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();  // its time: mods 1.2's stats
 };
 std::optional<Reload> g_reload;
+// A content reload under way (8.3: every kind but code), one at a time, and never beside a code reload.
+struct ContentReload {
+    std::string id;
+    galaxy::dev_session::ReloadRequest request;
+    std::uint64_t ticket = 0;      // textures: the number asked of the renderer (texture_reload_asked)
+    std::size_t count = 0;
+    std::string why;               // said with an ok result (what is not in use until a restart)
+    bool restart = false;
+    std::uint32_t frames = 0;
+    std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+};
+std::optional<ContentReload> g_content;
 // The reloads asked and not begun: reload_later's (any thread) and those asked while another ran (M-154), each with its
-// request's number; dev_frame begins the first once no reload is under way.
+// request; dev_frame begins the first once no reload is under way.
 std::mutex g_later_mutex;
-std::vector<std::pair<std::string, std::string>> g_later;
+std::vector<std::pair<std::string, galaxy::dev_session::ReloadRequest>> g_later;
+// The textures reload's handoff (mod_plugins.h texture_reload_asked): the number asked, and the last the renderer served.
+std::atomic<std::uint64_t> g_textures_asked{0};
+std::atomic<std::uint64_t> g_textures_served{0};
+std::atomic<bool> g_textures_packs_on{true};
 
 // NebulaModEvent's names in lower case, in its order: what an achievement's "when" names.
 constexpr const char* kEventNames[] = {
@@ -1074,10 +1090,12 @@ void load_again() {
 
 // A reload asked: the mod taken out when it runs (with the mods that use it), else loaded at once.
 void begin_reload(std::string id, std::string n) {
-    if (g_reload) {
-        say(id + ": a reload asked while " + g_reload->id + "'s runs; asked again after it");
+    if (g_reload || g_content) {
+        say(id + ": a reload asked while " + (g_reload ? g_reload->id : g_content->id) + "'s runs; asked again after it");
+        galaxy::dev_session::ReloadRequest later;
+        later.n = std::move(n);
         const std::lock_guard<std::mutex> lock(g_later_mutex);
-        g_later.emplace_back(std::move(id), std::move(n));
+        g_later.emplace_back(std::move(id), std::move(later));
         return;
     }
     Reload r;
@@ -1093,6 +1111,124 @@ void begin_reload(std::string id, std::string n) {
     }
 }
 
+// A picture a texture pack reads (texture_pack.h): .png or .dds, in any case.
+bool pack_picture(const std::filesystem::path& file) {
+    std::string extension = file.extension().string();
+    for (char& c : extension) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    return extension == ".png" || extension == ".dds";
+}
+
+// A content reload's end: its result, as answer_now's, with what it did.
+void end_content(bool ok, const std::string& why) {
+    const ContentReload& c = *g_content;
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - c.began).count();
+    ResultFacts f;
+    f.ok = ok;
+    f.ms = took < 0 ? 0u : took > 0xFFFFFFFF ? 0xFFFFFFFFu : static_cast<std::uint32_t>(took);
+    f.count = ok ? c.count : 0u;
+    f.frames = c.frames;
+    f.why = why;
+    f.restart = c.restart;
+    const auto [result, facts] = result_json(c.request.n, c.request.kind, f);
+    write_whole(reload_folder() / (c.id + ".result"), result + "\n");
+    galaxy::luma_mods::reload_ended(c.id, result, f.ms, ok);
+    galaxy::modlog::fact("reload." + c.id, "{" + facts + "}");
+    say(c.id + ": " + std::string(galaxy::dev_session::reload_kind_name(c.request.kind)) + " reload " + (ok ? "done" : "failed") +
+        " in " + std::to_string(f.ms) + " ms" + (why.empty() ? std::string() : ": " + why));
+    g_content.reset();
+}
+
+// The textures of the mod as this session uses them (its active layers' textures/ folders, mods.h luma_textures): what
+// the request names, or all of them. The renderer reads them again (texture_reload_asked); a folder the session does
+// not use is named, with restart, as only a start finds it.
+void begin_textures(ContentReload& c) {
+    namespace fs = std::filesystem;
+    const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
+    const auto mod = std::find_if(session.started_with.begin(), session.started_with.end(),
+                                  [&](const galaxy::mods::ModInfo& m) { return m.id == c.id; });
+    if (mod == session.started_with.end()) {
+        end_content(false, c.id + " is not one of this session's mods");
+        return;
+    }
+    const auto in_use = [&](const fs::path& folder) {
+        std::error_code error;
+        return std::any_of(mod->luma_textures.begin(), mod->luma_textures.end(),
+                           [&](const fs::path& used) { return used == folder || fs::equivalent(used, folder, error); });
+    };
+    std::vector<std::string> unused;
+    if (c.request.paths.empty()) {
+        for (const fs::path& folder : mod->luma_textures) {
+            std::error_code error;
+            for (fs::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+                if (it->is_regular_file(error) && pack_picture(it->path())) ++c.count;
+            }
+        }
+    } else {
+        for (const std::string& path : c.request.paths) {
+            // layers/<layer>/textures/...: its layer's folder, in use or not.
+            const std::size_t layer_end = path.rfind("layers/", 0) == 0 ? path.find('/', 7u) : std::string::npos;
+            if (layer_end == std::string::npos || path.compare(layer_end, 10u, "/textures/") != 0 || !pack_picture(path)) continue;
+            const std::string folder = path.substr(0, layer_end + 9u);
+            if (in_use(mod->path / galaxy::text_path(folder))) {
+                ++c.count;
+            } else if (std::find(unused.begin(), unused.end(), folder) == unused.end()) {
+                unused.push_back(folder);
+            }
+        }
+    }
+    if (!unused.empty()) {
+        c.restart = true;
+        c.why = "not in use this session (a layer that is off, or a folder new since the start): ";
+        for (std::size_t i = 0; i < unused.size(); ++i) c.why += (i == 0 ? "" : ", ") + unused[i];
+    }
+    c.ticket = g_textures_asked.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+}
+
+// A request of a served kind: code reloads as 1.0; the others as content reloads, one at a time.
+void begin_request(std::string id, galaxy::dev_session::ReloadRequest request) {
+    using galaxy::dev_session::ReloadKind;
+    if (request.kind == ReloadKind::Code) {
+        begin_reload(std::move(id), std::move(request.n));
+        return;
+    }
+    if (g_reload || g_content) {
+        say(id + ": a reload asked while " + (g_reload ? g_reload->id : g_content->id) + "'s runs; asked again after it");
+        const std::lock_guard<std::mutex> lock(g_later_mutex);
+        g_later.emplace_back(std::move(id), std::move(request));
+        return;
+    }
+    ContentReload c;
+    c.id = std::move(id);
+    c.request = std::move(request);
+    say(c.id + ": " + std::string(galaxy::dev_session::reload_kind_name(c.request.kind)) + " reload (n " + c.request.n + ")");
+    g_content = std::move(c);
+    switch (g_content->request.kind) {
+        case ReloadKind::Textures:
+            begin_textures(*g_content);
+            break;
+        default:
+            end_content(false, "not served yet");
+            break;
+    }
+}
+
+// A content reload's next step (dev_frame, each frame): its end once what it waits for is done.
+void content_step() {
+    ContentReload& c = *g_content;
+    ++c.frames;
+    if (c.request.kind == galaxy::dev_session::ReloadKind::Textures) {
+        if (g_textures_served.load(std::memory_order_acquire) >= c.ticket) {
+            if (!g_textures_packs_on.load(std::memory_order_relaxed)) {
+                end_content(false, "texture packs are off in Nebula's graphics settings");
+            } else {
+                end_content(true, c.why);
+            }
+        } else if (c.frames > 600u) {
+            end_content(false, "the renderer did not read the textures again within 600 frames");
+        }
+    }
+}
+
 }  // namespace
 
 void reload(std::string_view mod_id) {
@@ -1101,12 +1237,25 @@ void reload(std::string_view mod_id) {
 
 void reload_later(std::string_view mod_id) {
     const std::lock_guard<std::mutex> lock(g_later_mutex);
-    g_later.emplace_back(std::string(mod_id), "null");
+    g_later.emplace_back(std::string(mod_id), galaxy::dev_session::ReloadRequest{});
+}
+
+std::uint64_t texture_reload_asked() noexcept {
+    return g_textures_asked.load(std::memory_order_acquire);
+}
+
+void texture_reload_served(std::uint64_t asked, bool packs_on) noexcept {
+    g_textures_packs_on.store(packs_on, std::memory_order_relaxed);
+    g_textures_served.store(asked, std::memory_order_release);
 }
 
 void dev_frame() {
+    if (g_content) {
+        content_step();
+        return;
+    }
     if (!g_reload) {
-        std::pair<std::string, std::string> next;
+        std::pair<std::string, galaxy::dev_session::ReloadRequest> next;
         {
             const std::lock_guard<std::mutex> lock(g_later_mutex);
             if (!g_later.empty()) {
@@ -1114,7 +1263,8 @@ void dev_frame() {
                 g_later.erase(g_later.begin());
             }
         }
-        if (!next.first.empty()) begin_reload(std::move(next.first), std::move(next.second));
+        if (!next.first.empty()) begin_request(std::move(next.first), std::move(next.second));
+        if (g_content) return;
     }
     if (g_reload) {
         Reload& r = *g_reload;
@@ -1152,7 +1302,7 @@ void dev_frame() {
             answer_now(id, asked->n, asked->kind, "not served yet");
             return;
         }
-        begin_reload(id, asked->n);
+        begin_request(id, *asked);
         return;
     }
 }

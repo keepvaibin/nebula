@@ -75,7 +75,7 @@ enum class ReloadKind : std::uint8_t { Code, Textures, Shaders, Tables, Messages
 [[nodiscard]] std::optional<ReloadKind> reload_kind_named(std::string_view name);
 // The kinds this Nebula reloads; a request of another kind is answered not ok ("not served yet"). luma/capabilities.json
 // says the same list as "reload_kinds" (crates/luma-validate target.rs RELOAD_KINDS): keep the two alike.
-inline constexpr ReloadKind kReloadKindsServed[] = {ReloadKind::Code};
+inline constexpr ReloadKind kReloadKindsServed[] = {ReloadKind::Code, ReloadKind::Textures};
 [[nodiscard]] bool reload_kind_served(ReloadKind kind);
 
 // The most paths one request names.

@@ -368,6 +368,38 @@ bool pump_until(TexturePacks& packs, std::vector<std::pair<std::uint32_t, Textur
     });
 }
 
+// Dev Mode's textures reload: the same folders with another reload number build the index again from the files as they
+// are now (a picture added since is found); the same number builds nothing.
+void test_reload(const std::filesystem::path& root) {
+    const std::filesystem::path folder = root / "reload-mod" / "textures";
+    std::filesystem::create_directories(folder);
+    std::vector<std::uint8_t> pixels(8u * 8u * 4u, 0x33u);
+    expect(write_png(folder / "ModTex.png", 8u, 8u, pixels.data()), "reload: first picture written");
+    TexturePacks packs;
+    TexturePackSettings settings{};
+    settings.packs = {folder};
+    settings.budget_bytes = 64ull << 20;
+    packs.configure(settings);
+    std::vector<std::pair<std::uint32_t, TexturePackPixels>> uploads;
+    expect(pump_until(packs, uploads, [&] { return packs.stats().names == 1u; }), "reload: first index, one texture");
+    expect(packs.live_reload() == 0u, "reload: the first index answers reload 0");
+    expect(write_png(folder / "IconCmpr.png", 8u, 8u, pixels.data()), "reload: second picture written");
+    packs.configure(settings);
+    for (int i = 0; i < 8; ++i) {
+        packs.begin_frame();
+        (void)packs.pump(uploads);
+    }
+    expect(packs.stats().names == 1u, "reload: the same settings build nothing");
+    settings.reload = 1u;
+    packs.configure(settings);
+    bool changed = false;
+    expect(pump_until(packs, uploads, [&] { return packs.live_reload() == 1u; }, &changed) && changed,
+           "reload: a new number builds the index again and the cache looks its textures up again");
+    expect(packs.stats().names == 2u && packs.find(name_hash("IconCmpr")) != TexturePacks::kNone,
+           "reload: the picture added since is found");
+    packs.shutdown();
+}
+
 void test_packs(Gpu& gpu, const std::filesystem::path& root) {
     // Files by the game's names: <model>/<texture> under any folders of the pack's own, <texture> for a texture file's.
     const std::filesystem::path game = root / "My Pack" / TexturePacks::kGameId;
@@ -989,6 +1021,7 @@ int main() {
     test_authored_levels();
     test_texture_blocks();
     test_priority(root);
+    test_reload(root);
     Gpu gpu;
     if (!gpu.create()) {
         std::cerr << "FAILED: WARP device\n";
