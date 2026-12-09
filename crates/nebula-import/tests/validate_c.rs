@@ -202,6 +202,7 @@ struct Got {
     errors: u32,
     kept: Vec<u8>,
     invalid: Option<String>,
+    tier: i32,
 }
 
 unsafe fn s(p: *const c_char) -> Option<String> {
@@ -223,7 +224,7 @@ fn c_call(input: Option<&LumaValidateInput>) -> Got {
         let mut size = 0u64;
         let k = luma_report_kept(r, &mut size);
         let kept = if k.is_null() { Vec::new() } else { std::slice::from_raw_parts(k, size as usize).to_vec() };
-        let got = Got { state: luma_report_state(r), findings, errors: luma_report_errors(r), kept, invalid: s(luma_report_invalid(r)) };
+        let got = Got { state: luma_report_state(r), findings, errors: luma_report_errors(r), kept, invalid: s(luma_report_invalid(r)), tier: luma_report_tier(r) };
         luma_report_free(r);
         got
     }
@@ -655,6 +656,8 @@ fn a_kept_report_is_read_without_a_check_and_gives_its_facts() {
     let mut call = Call::new(&path, "windows-x64");
     call.services = br#"{"services": [{"name": "net", "major": 1, "minor": 0, "permission": null}]}"#.to_vec();
     let full = c_call(Some(&call.input(None)));
+    // Its library imports a service alone: tier 2. Read back from the kept report alone: no tier.
+    assert_eq!(full.tier, 2);
     let rows = |r: *const LumaReport| unsafe {
         let mut out = Vec::new();
         for i in 0.. {
@@ -672,6 +675,7 @@ fn a_kept_report_is_read_without_a_check_and_gives_its_facts() {
         assert!(luma_report_invalid(r).is_null());
         assert_eq!(s(luma_report_id(r)).as_deref(), Some("test.mod"));
         assert_eq!(s(luma_report_version(r)).as_deref(), Some("1.0.0"));
+        assert_eq!(luma_report_tier(r), -1);
         let p = CString::new("windows-x64").unwrap();
         assert_eq!(s(luma_report_required_service(r, p.as_ptr(), 0)).as_deref(), Some("net"));
         assert!(luma_report_required_service(r, p.as_ptr(), 1).is_null());

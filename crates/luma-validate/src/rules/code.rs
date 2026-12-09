@@ -315,6 +315,9 @@ fn library(ctx: &mut Ctx, plat: &str, file: &str, is_entry: bool, format: Format
     // A library (it gives functions to other mods) uses an optional permissioned service for the mods that need it: the
     // game gives it their permissions and checks the calling mod's at each call, so it declares none of its own.
     let library = !info.exports.is_empty();
+    if info.imports.iter().any(|row| row.kind != 5 && row.kind != 6) {
+        ctx.facts.native_imports = true;
+    }
     for (i, row) in info.imports.iter().enumerate() {
         if row.kind >= IMPORT_KINDS || (row.kind == 4 && row.hook_kind >= HOOK_KINDS) || row.name.is_empty() {
             ctx.add(512, &name, None, None, vec![("why", p("Lib.ImportRowBad")), ("row", t(i.to_string()))]);

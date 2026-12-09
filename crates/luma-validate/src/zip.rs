@@ -56,6 +56,25 @@ impl Bytes for FileBytes {
     }
 }
 
+/// A run of another source's bytes, read as a whole of its own: a `.luma` stored (not compressed) inside a `.lumas`.
+pub struct Window<B: Bytes> {
+    pub inner: B,
+    pub start: u64,
+    pub len: u64,
+}
+
+impl<B: Bytes> Bytes for Window<B> {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&mut self, offset: u64, out: &mut [u8]) -> bool {
+        match offset.checked_add(out.len() as u64) {
+            Some(end) if end <= self.len => self.inner.read_at(self.start + offset, out),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     Stored,

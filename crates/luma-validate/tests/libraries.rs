@@ -1025,3 +1025,26 @@ fn every_byte_of_the_unwind_tables_changed_reads_or_is_refused() {
         }
     }
 }
+
+/// Tier 2 and 3 (CONTRACT-M1-M2 4), on real libraries: imports of services (kind 5) or another mod's functions
+/// (kind 6) alone are Tier 2; any import of the game's own (a function here) is Tier 3.
+#[test]
+fn a_mod_s_tier_is_what_its_libraries_import() {
+    for (variant, tier) in [
+        ("service", luma_validate::Tier::Services),
+        ("mod_function", luma_validate::Tier::Services),
+        ("no_imports", luma_validate::Tier::Services),
+        ("good", luma_validate::Tier::Native),
+    ] {
+        for platform in ["windows-x64", "linux-x64"] {
+            let folder = if platform.starts_with("windows") { "pe-x64" } else { "elf-x64" };
+            let ending = if platform.starts_with("windows") { "dll" } else { "so" };
+            let path = format!("{folder}/{variant}.{ending}");
+            if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(&path).exists() {
+                continue;
+            }
+            let r = check(&code_mod(platform, &lib(&path), &[], false), platform, true);
+            assert_eq!(r.tier, tier, "{path}");
+        }
+    }
+}

@@ -10,11 +10,17 @@ use std::collections::BTreeSet;
 
 const FILE: &str = "luma.json";
 pub const MAX_MANIFEST: u64 = 1 << 20;
-const TOP_KEYS: [&str; 27] = [
+const TOP_KEYS: [&str; 32] = [
     "format", "id", "version", "name", "summary", "text", "authors", "license", "links", "icon", "pictures", "game",
     "library", "nebula", "needs", "conflicts", "load", "takes_over", "options", "permissions", "renderer", "layers",
-    "code", "saves", "kit", "build", "pre_standard",
+    "code", "saves", "kit", "build", "pre_standard", "description", "banner", "credits", "categories", "tags",
 ];
+/// The keys format 1.1 adds at the top (CONTRACT-M1-M2 3): with "format": "1.0" each is L222, but `description`,
+/// which 1.0 reads as the previous engine's name of `summary` (L220).
+const KEYS_1_1: [&str; 5] = ["description", "banner", "credits", "categories", "tags"];
+/// The closed list of `categories` (CONTRACT-M1-M2 3), as the Mods screen's filter chips name them.
+pub const CATEGORIES: [&str; 10] =
+    ["Gameplay", "Stages", "Graphics", "Textures", "Audio", "UI", "Characters", "Quality of Life", "Library", "Dev Tools"];
 
 /// The previous engine's keys a package may still carry under `pre_standard`: each L221, a Note, never an error. The
 /// rows a layer has (`stages`, `text`...) may also be at the top, as the previous engine read them.
@@ -71,7 +77,60 @@ const GAME_CONTROLS: [&str; 25] = [
     "pointer_left", "pointer_right", "pointer_recenter", "jump_back",
 ];
 pub const MAX_OPTIONS: usize = 64;
-pub const MAX_PICTURES: usize = 8;
+/// The most pictures: 8 in format 1.0, 12 in 1.1.
+pub const MAX_PICTURES: usize = 12;
+const MAX_PICTURES_1_0: usize = 8;
+
+/// The keyboard keys a key option's default may name as `key:<name>` (format 1.1), as the host's bindings name them.
+pub const DESKTOP_KEYS: [&str; 46] = [
+    "space", "lshift", "rshift", "lctrl", "rctrl", "lalt", "ralt", "tab", "grave", "enter", "backspace", "escape",
+    "bracket_left", "bracket_right", "period", "comma", "minus", "equals", "slash", "backslash", "semicolon",
+    "apostrophe", "up", "down", "left", "right", "home", "end", "page_up", "page_down", "insert", "delete", "kp_0",
+    "kp_1", "kp_2", "kp_3", "kp_4", "kp_5", "kp_6", "kp_7", "kp_8", "kp_9", "kp_plus", "kp_minus", "kp_enter",
+    "kp_period",
+];
+/// The mouse buttons a key option's default may name as `mouse:<name>`.
+pub const MOUSE_BUTTONS: [&str; 5] = ["left", "right", "middle", "x1", "x2"];
+
+/// Whether `name` (after `key:`) is a keyboard key: one of DESKTOP_KEYS, `f1` to `f12`, a letter or a digit.
+pub fn desktop_key_ok(name: &str) -> bool {
+    let one = |c: u8| name.len() == 1 && name.as_bytes()[0] == c;
+    DESKTOP_KEYS.contains(&name)
+        || name.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| (1..=12).contains(&n) && !name.starts_with("f0"))
+        || (name.len() == 1 && (b'a'..=b'z').any(one))
+        || (name.len() == 1 && (b'0'..=b'9').any(one))
+}
+
+/// What a key option's default binds (CONTRACT-M1-M2 3): a game control, a chord of 2 or 3 of them joined by `+`,
+/// `key:<key>`, `mouse:<button>`. Ok(true) when it needs format 1.1 (anything but one game control), Err with why.
+pub fn key_default(text: &str) -> Result<bool, &'static str> {
+    let control = |s: &str| GAME_CONTROLS.iter().any(|c| c.eq_ignore_ascii_case(s));
+    if control(text) {
+        return Ok(false);
+    }
+    if let Some(k) = text.strip_prefix("key:") {
+        return if desktop_key_ok(k) { Ok(true) } else { Err("Option.KeyDefaultUnknown") };
+    }
+    if let Some(b) = text.strip_prefix("mouse:") {
+        return if MOUSE_BUTTONS.contains(&b) { Ok(true) } else { Err("Option.KeyDefaultUnknown") };
+    }
+    let parts: Vec<&str> = text.split('+').collect();
+    if (2..=3).contains(&parts.len()) && parts.iter().all(|p| control(p)) {
+        let mut seen: Vec<String> = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
+        seen.sort();
+        seen.dedup();
+        return if seen.len() == parts.len() { Ok(true) } else { Err("Option.KeyChordTwice") };
+    }
+    Err("Option.KeyDefaultUnknown")
+}
+
+/// A tag: 1 to 24 of a-z, 0-9 and `-`, not starting or ending with `-`.
+pub fn tag_ok(tag: &str) -> bool {
+    (1..=24).contains(&tag.len())
+        && tag.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !tag.starts_with('-')
+        && !tag.ends_with('-')
+}
 
 /// An id: 3 to 64 of lowercase letters, digits, `-` and `.`, starting with a letter, without `..` (luma.md 4),
 /// whose part before the first `.` is no name Windows keeps (con, prn, aux, nul, com1-9, lpt1-9: a folder of that
@@ -103,7 +162,7 @@ pub fn key_ok(key: &str) -> bool {
 }
 
 /// One line of text players read: no line breaks or other control characters, `min..=max` characters.
-fn line_ok(s: &str, min: usize, max: usize) -> bool {
+pub(crate) fn line_ok(s: &str, min: usize, max: usize) -> bool {
     let n = s.chars().count();
     (min..=max).contains(&n) && !s.chars().any(|c| c.is_control()) && s.trim() == s
 }
@@ -128,7 +187,7 @@ pub fn host_ok(host: &str) -> bool {
 }
 
 /// An `https` URL with a host and nothing a browser would refuse.
-fn url_ok(url: &str) -> bool {
+pub(crate) fn url_ok(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     url.len() <= 2048 && !url.chars().any(|c| c.is_control() || c == ' ') && host_ok(host) && host.contains('.')
@@ -172,13 +231,15 @@ pub fn spdx_ok(expr: &str) -> bool {
 
 pub(crate) struct M<'c, 'i, 'a> {
     pub ctx: &'c mut Ctx<'i, 'a>,
+    /// The JSON file the findings are in: luma.json, or a modpack's pack.json.
+    pub file: &'static str,
 }
 
 impl M<'_, '_, '_> {
-    fn at(&mut self, code: u16, v: &Value, ptr: &str, args: Vec<(&'static str, Arg)>) {
-        self.ctx.add(code, FILE, Some(v.pos), Some(ptr), args);
+    pub(crate) fn at(&mut self, code: u16, v: &Value, ptr: &str, args: Vec<(&'static str, Arg)>) {
+        self.ctx.add(code, self.file, Some(v.pos), Some(ptr), args);
     }
-    fn wrong(&mut self, v: &Value, ptr: &str, key: &str, expected: &'static str) {
+    pub(crate) fn wrong(&mut self, v: &Value, ptr: &str, key: &str, expected: &'static str) {
         let found = match &v.kind {
             Kind::String(s) if s.chars().count() <= 40 => t(format!("\"{s}\"")),
             Kind::Number(_, text) => t(text.clone()),
@@ -187,7 +248,7 @@ impl M<'_, '_, '_> {
         self.at(204, v, ptr, vec![("key", t(key)), ("found", found), ("expected", p(expected))]);
     }
     /// L202 for every key not in `allowed`.
-    fn keys(&mut self, obj: &Value, ptr: &str, allowed: &[&str]) {
+    pub(crate) fn keys(&mut self, obj: &Value, ptr: &str, allowed: &[&str]) {
         self.keys_in(obj, ptr, allowed, None);
     }
     /// L202 for a key not allowed; L220 when it is the previous engine's, naming what to write (`layer`: the layer's
@@ -197,18 +258,26 @@ impl M<'_, '_, '_> {
             if !allowed.contains(&m.key.as_str()) {
                 let at = format!("{ptr}/{}", seg(&m.key));
                 match old_key(ptr, &m.key, layer) {
-                    Some(new) => self.ctx.add(220, FILE, Some(m.key_pos), Some(&at), vec![("key", t(m.key.clone())), ("expected", t(new))]),
-                    None => self.ctx.add(202, FILE, Some(m.key_pos), Some(&at), vec![("key", t(m.key.clone()))]),
+                    Some(new) if self.file == FILE => self.ctx.add(220, FILE, Some(m.key_pos), Some(&at), vec![("key", t(m.key.clone())), ("expected", t(new))]),
+                    _ => self.ctx.add(202, self.file, Some(m.key_pos), Some(&at), vec![("key", t(m.key.clone()))]),
                 }
             }
         }
+    }
+    /// L222 when the manifest says format 1.0 and uses what 1.1 adds (`key` as shown).
+    fn needs_1_1(&mut self, minor: u32, v: &Value, ptr: &str, key: &str) -> bool {
+        if minor >= 1 {
+            return true;
+        }
+        self.at(222, v, ptr, vec![("key", t(key))]);
+        false
     }
     /// L221 (a Note) at a key of `pre_standard`, `shown` its dotted name.
     fn pre_standard_note(&mut self, m: &crate::json::Member, at: &str, shown: String) {
         self.ctx.add(221, FILE, Some(m.key_pos), Some(at), vec![("key", t(shown))]);
     }
     /// L203 for every key of `required` not there; `shown` is how the object is named (`options/2`).
-    fn required(&mut self, obj: &Value, ptr: &str, required: &[&str]) {
+    pub(crate) fn required(&mut self, obj: &Value, ptr: &str, required: &[&str]) {
         for key in required {
             if obj.get(key).is_none() {
                 let shown = if ptr.is_empty() { key.to_string() } else { format!("{}/{key}", &ptr[1..]) };
@@ -216,7 +285,7 @@ impl M<'_, '_, '_> {
             }
         }
     }
-    fn object<'v>(&mut self, v: &'v Value, ptr: &str, key: &str) -> Option<&'v Value> {
+    pub(crate) fn object<'v>(&mut self, v: &'v Value, ptr: &str, key: &str) -> Option<&'v Value> {
         if v.is_object() {
             Some(v)
         } else {
@@ -224,7 +293,7 @@ impl M<'_, '_, '_> {
             None
         }
     }
-    fn array<'v>(&mut self, v: &'v Value, ptr: &str, key: &str, min: usize, max: usize) -> Option<&'v [Value]> {
+    pub(crate) fn array<'v>(&mut self, v: &'v Value, ptr: &str, key: &str, min: usize, max: usize) -> Option<&'v [Value]> {
         if !v.is_array() {
             self.wrong(v, ptr, key, "Expect.Array");
             return None;
@@ -235,7 +304,7 @@ impl M<'_, '_, '_> {
         }
         Some(v.items())
     }
-    fn string<'v>(&mut self, v: &'v Value, ptr: &str, key: &str) -> Option<&'v str> {
+    pub(crate) fn string<'v>(&mut self, v: &'v Value, ptr: &str, key: &str) -> Option<&'v str> {
         match v.as_str() {
             Some(s) => Some(s),
             None => {
@@ -245,7 +314,7 @@ impl M<'_, '_, '_> {
         }
     }
     /// A one-line string of `min..=max` characters.
-    fn line<'v>(&mut self, v: &'v Value, ptr: &str, key: &str, min: usize, max: usize) -> Option<&'v str> {
+    pub(crate) fn line<'v>(&mut self, v: &'v Value, ptr: &str, key: &str, min: usize, max: usize) -> Option<&'v str> {
         let s = self.string(v, ptr, key)?;
         if !line_ok(s, min, max) {
             self.at(204, v, ptr, vec![("key", t(key)), ("found", p("Found.ThisText")), ("expected", p("Expect.Line")), ("min", t(min.to_string())), ("max", t(max.to_string()))]);
@@ -253,7 +322,7 @@ impl M<'_, '_, '_> {
         }
         Some(s)
     }
-    fn id<'v>(&mut self, v: &'v Value, ptr: &str, key: &str) -> Option<&'v str> {
+    pub(crate) fn id<'v>(&mut self, v: &'v Value, ptr: &str, key: &str) -> Option<&'v str> {
         let s = self.string(v, ptr, key)?;
         if !id_ok(s) {
             self.wrong(v, ptr, key, "Expect.Id");
@@ -261,7 +330,7 @@ impl M<'_, '_, '_> {
         }
         Some(s)
     }
-    fn range(&mut self, v: &Value, ptr: &str, key: &str) -> Option<Range> {
+    pub(crate) fn range(&mut self, v: &Value, ptr: &str, key: &str) -> Option<Range> {
         let s = self.string(v, ptr, key)?;
         let r = Range::parse(s);
         if r.is_none() {
@@ -291,6 +360,8 @@ impl M<'_, '_, '_> {
 /// What the other blocks need from the manifest, read once here.
 #[derive(Default, Debug)]
 pub(crate) struct Facts {
+    /// The format's minor: 0 for "1.0", 1 for "1.1" (and when `format` does not read, 1: no L222 on top of its own).
+    pub format_minor: u32,
     pub regions: Vec<String>,
     pub layers: Vec<(String, json::Pos, String)>,
     pub options: Vec<OptionFacts>,
@@ -304,6 +375,9 @@ pub(crate) struct Facts {
     pub needs: Vec<(String, Option<Range>)>,
     pub code_platforms: Vec<String>,
     pub has_code_key: bool,
+    /// An entry library imports something of the game's own (a function, hook, type, field, global, class number or
+    /// virtual call: import kinds other than 5 and 6), which makes the mod Tier 3.
+    pub native_imports: bool,
     pub touches: crate::Touches,
     /// A key this mod adds to a link group (group and key, joined by U+001F), and the tables (store paths, in the game's
     /// case) it adds it to.
@@ -355,14 +429,27 @@ pub(crate) fn check(ctx: &mut Ctx) {
     if let Some(id) = root.get("id").and_then(Value::as_str).filter(|id| id_ok(id)) {
         ctx.mod_id = Some(id.to_string());
     }
-    let mut m = M { ctx };
+    let mut m = M { ctx, file: FILE };
     if !root.is_object() {
         m.wrong(&root, "", "luma.json", "Expect.Object");
         return;
     }
+    let mut facts = Facts { format_minor: format_minor(&root), ..Facts::default() };
     m.keys(&root, "", &TOP_KEYS);
+    if facts.format_minor < 1 {
+        for member in root.members() {
+            if !KEYS_1_1.contains(&member.key.as_str()) {
+                continue;
+            }
+            let at = format!("/{}", seg(&member.key));
+            if member.key == "description" {
+                m.ctx.add(220, FILE, Some(member.key_pos), Some(&at), vec![("key", t(member.key.clone())), ("expected", t("summary"))]);
+            } else {
+                m.ctx.add(222, FILE, Some(member.key_pos), Some(&at), vec![("key", t(member.key.clone()))]);
+            }
+        }
+    }
     m.required(&root, "", &REQUIRED);
-    let mut facts = Facts::default();
     pre_standard(&mut m, &root);
 
     if let Some(v) = root.get("format") {
@@ -425,9 +512,12 @@ pub(crate) fn check(ctx: &mut Ctx) {
     }
     if let Some(v) = root.get("links") {
         if let Some(obj) = m.object(v, "/links", "links") {
-            m.keys(obj, "/links", &["home", "source", "issues"]);
+            m.keys(obj, "/links", &["home", "source", "issues", "donate", "discord"]);
             for member in obj.members() {
                 let ptr = format!("/links/{}", seg(&member.key));
+                if matches!(member.key.as_str(), "donate" | "discord") {
+                    m.needs_1_1(facts.format_minor, &member.value, &ptr, &format!("links/{}", member.key));
+                }
                 if let Some(s) = m.string(&member.value, &ptr, &member.key) {
                     if !url_ok(s) {
                         m.wrong(&member.value, &ptr, &member.key, "Expect.Https");
@@ -447,7 +537,8 @@ pub(crate) fn check(ctx: &mut Ctx) {
     renderer(&mut m, &root);
     layers(&mut m, &root, &mut facts);
     code_key(&mut m, &root, &mut facts);
-    media(&mut m, &root);
+    presentation(&mut m, &root);
+    media(&mut m, &root, &facts);
     saves(&mut m, &root, &facts);
     if let Some(v) = root.get("kit") {
         if let Some(obj) = m.object(v, "/kit", "kit") {
@@ -477,7 +568,16 @@ pub(crate) fn check(ctx: &mut Ctx) {
     m.ctx.facts = facts;
 }
 
-fn game(m: &mut M, root: &Value, facts: &mut Facts) {
+/// The format's minor as luma.json gives it: 0 for "1.0", 1 for "1.1", and 1 when it does not read (its own finding
+/// says so; no L222 is added for a format that is not there).
+fn format_minor(root: &Value) -> u32 {
+    match root.get("format").and_then(Value::as_str) {
+        Some("1.0") => 0,
+        _ => 1,
+    }
+}
+
+pub(crate) fn game(m: &mut M, root: &Value, facts: &mut Facts) {
     let Some(v) = root.get("game") else { return };
     let Some(obj) = m.object(v, "/game", "game") else { return };
     m.keys(obj, "/game", &["id", "regions"]);
@@ -585,6 +685,7 @@ fn references(m: &mut M, root: &Value, facts: &mut Facts) {
 }
 
 fn options(m: &mut M, root: &Value, facts: &mut Facts) {
+    let facts_minor = facts.format_minor;
     let Some(v) = root.get("options") else { return };
     let Some(items) = m.array(v, "/options", "options", 0, MAX_OPTIONS) else { return };
     for (i, o) in items.iter().enumerate() {
@@ -731,9 +832,40 @@ fn options(m: &mut M, root: &Value, facts: &mut Facts) {
             }
             "key" => {
                 if let Some(d) = default {
-                    if let Some(s) = m.string(d, &format!("{ptr}/default"), "options/default") {
-                        if !GAME_CONTROLS.iter().any(|c| c.eq_ignore_ascii_case(s)) {
-                            m.at(210, d, &format!("{ptr}/default"), vec![("key", t(shown.clone())), ("why", p("Option.KeyDefaultUnknown")), ("value", t(s))]);
+                    let dp = format!("{ptr}/default");
+                    // One binding, or (1.1) one for the keyboard and mouse and one for a pad.
+                    let mut each: Vec<(&Value, String, &str)> = Vec::new();
+                    match &d.kind {
+                        Kind::Object(_) => {
+                            if m.needs_1_1(facts_minor, d, &dp, "options/default") {
+                                m.keys(d, &dp, &["keyboard", "pad"]);
+                                if d.get("keyboard").is_none() && d.get("pad").is_none() {
+                                    m.at(210, d, &dp, vec![("key", t(shown.clone())), ("why", p("Option.KeyDefaultEmpty"))]);
+                                }
+                                for device in ["keyboard", "pad"] {
+                                    if let Some(x) = d.get(device) {
+                                        each.push((x, format!("{dp}/{device}"), device));
+                                    }
+                                }
+                            }
+                        }
+                        _ => each.push((d, dp.clone(), "")),
+                    }
+                    for (x, xp, device) in each {
+                        let Some(s) = m.string(x, &xp, "options/default") else { continue };
+                        let on_keyboard = s.starts_with("key:") || s.starts_with("mouse:");
+                        let fits = match device {
+                            "keyboard" => on_keyboard,
+                            "pad" => !on_keyboard,
+                            _ => true,
+                        };
+                        match key_default(s) {
+                            Ok(_) if !fits => m.at(210, x, &xp, vec![("key", t(shown.clone())), ("why", p("Option.KeyDefaultDevice")), ("value", t(s))]),
+                            Ok(true) => {
+                                m.needs_1_1(facts_minor, x, &xp, "options/default");
+                            }
+                            Ok(false) => {}
+                            Err(why) => m.at(210, x, &xp, vec![("key", t(shown.clone())), ("why", p(why)), ("value", t(s))]),
                         }
                     }
                 }
@@ -762,7 +894,10 @@ fn text(m: &mut M, root: &Value, facts: &Facts) {
             m.ctx.add(214, FILE, Some(member.key_pos), Some(&ptr), vec![("found", t(member.key.clone()))]);
         }
         let Some(lang) = m.object(&member.value, &ptr, &member.key) else { continue };
-        m.keys(lang, &ptr, &["name", "summary", "options", "permissions"]);
+        m.keys(lang, &ptr, &["name", "summary", "options", "permissions", "description"]);
+        if let Some(x) = lang.get("description") {
+            m.needs_1_1(facts.format_minor, x, &format!("{ptr}/description"), "text/description");
+        }
         if let Some(x) = lang.get("name") {
             m.line(x, &format!("{ptr}/name"), "text/name", 1, 64);
         }
@@ -1094,7 +1229,13 @@ fn layers(m: &mut M, root: &Value, facts: &mut Facts) {
         let Some(when) = obj.get("when") else { continue };
         let wp = format!("{ptr}/when");
         let Some(when) = m.object(when, &wp, "when") else { continue };
-        m.keys_in(when, &wp, &["option", "region", "language", "platform", "code"], Some(&name));
+        m.keys_in(when, &wp, &["option", "region", "language", "platform", "code", "nebula"], Some(&name));
+        if let Some(x) = when.get("nebula") {
+            let np = format!("{wp}/nebula");
+            if m.needs_1_1(facts.format_minor, x, &np, "when/nebula") {
+                m.range(x, &np, "when/nebula");
+            }
+        }
         if when.members().is_empty() {
             m.at(301, when, &wp, vec![("layer", t(name.clone())), ("why", p("Layer.EmptyWhen"))]);
         }
@@ -1189,25 +1330,199 @@ fn code_key(m: &mut M, root: &Value, facts: &mut Facts) {
     }
 }
 
-fn media(m: &mut M, root: &Value) {
-    let mut named: Vec<String> = Vec::new();
-    let mut entries: Vec<(String, &Value, String, bool)> = Vec::new();
-    if let Some(v) = root.get("icon") {
-        if let Some(s) = m.string(v, "/icon", "icon") {
-            entries.push((s.to_string(), v, "/icon".into(), true));
-        }
-    }
-    if let Some(v) = root.get("pictures") {
-        if let Some(items) = m.array(v, "/pictures", "pictures", 0, MAX_PICTURES) {
+/// L204 for `credits`, `categories` and `tags` (format 1.1; L222 with 1.0, said by the key check).
+pub(crate) fn presentation(m: &mut M, root: &Value) {
+    if let Some(v) = root.get("credits") {
+        if let Some(items) = m.array(v, "/credits", "credits", 1, 32) {
             for (i, x) in items.iter().enumerate() {
-                if let Some(s) = m.string(x, &format!("/pictures/{i}"), "pictures") {
-                    entries.push((s.to_string(), x, format!("/pictures/{i}"), false));
+                let ptr = format!("/credits/{i}");
+                let Some(obj) = m.object(x, &ptr, "credits") else { continue };
+                m.keys(obj, &ptr, &["name", "role"]);
+                m.required(obj, &ptr, &["name", "role"]);
+                for key in ["name", "role"] {
+                    if let Some(s) = obj.get(key) {
+                        m.line(s, &format!("{ptr}/{key}"), &format!("credits/{key}"), 1, 64);
+                    }
                 }
             }
         }
     }
-    for (path, v, ptr, is_icon) in entries {
-        let key = if is_icon { "icon" } else { "pictures" };
+    if let Some(v) = root.get("categories") {
+        if let Some(items) = m.array(v, "/categories", "categories", 1, 3) {
+            let mut seen: Vec<&str> = Vec::new();
+            for (i, x) in items.iter().enumerate() {
+                let ptr = format!("/categories/{i}");
+                let Some(s) = m.string(x, &ptr, "categories") else { continue };
+                if !CATEGORIES.contains(&s) {
+                    m.wrong(x, &ptr, "categories", "Expect.Category");
+                } else if seen.contains(&s) {
+                    m.at(204, x, &ptr, vec![("key", t("categories")), ("found", t(format!("\"{s}\""))), ("expected", p("Expect.Once"))]);
+                } else {
+                    seen.push(s);
+                }
+            }
+        }
+    }
+    if let Some(v) = root.get("tags") {
+        if let Some(items) = m.array(v, "/tags", "tags", 1, 8) {
+            let mut seen: Vec<&str> = Vec::new();
+            for (i, x) in items.iter().enumerate() {
+                let ptr = format!("/tags/{i}");
+                let Some(s) = m.string(x, &ptr, "tags") else { continue };
+                if !tag_ok(s) {
+                    m.wrong(x, &ptr, "tags", "Expect.Tag");
+                } else if seen.contains(&s) {
+                    m.at(204, x, &ptr, vec![("key", t("tags")), ("found", t(format!("\"{s}\""))), ("expected", p("Expect.Once"))]);
+                } else {
+                    seen.push(s);
+                }
+            }
+        }
+    }
+}
+
+/// What a media entry is for, which sets the kinds and sizes it may have.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MediaUse {
+    Icon,
+    Banner,
+    Picture,
+    /// A picture a description shows (`![caption](media/...)`).
+    Inline,
+}
+
+/// Why a picture's bytes do not fit their use, as a phrase, or None when they do (`minor`: the format's minor; 1.0's
+/// icon is a PNG only).
+pub fn media_problem(data: &[u8], what: MediaUse, minor: u32) -> Option<&'static str> {
+    let Some((kind, w, h)) = image_size(data) else {
+        return Some(if what == MediaUse::Icon && minor < 1 { "Media.NotPng" } else { "Media.NotPicture" });
+    };
+    match what {
+        MediaUse::Icon if minor < 1 && kind != "png" => Some("Media.NotPng"),
+        MediaUse::Icon if w != h || !(64..=1024).contains(&w) => Some("Media.IconSize"),
+        MediaUse::Banner if !(16..=2048).contains(&w) || !(16..=1024).contains(&h) => Some("Media.BannerSize"),
+        MediaUse::Picture | MediaUse::Inline if w == 0 || h == 0 || w > 4096 || h > 4096 => Some("Media.PictureSize"),
+        _ => None,
+    }
+}
+
+/// A description: Nebula Rich Text inline, or the path of a `media/*.md` file. The pictures it shows are named media.
+fn description(m: &mut M, v: &Value, ptr: &str, key: &str, named: &mut Vec<String>, minor: u32) {
+    let Some(s) = m.string(v, ptr, key) else { return };
+    let is_file = s.starts_with("media/") && s.ends_with(".md") && !s.contains('\n');
+    let (text, file) = if is_file {
+        named.push(s.to_string());
+        let fail = |m: &mut M, why: &'static str| m.at(209, v, ptr, vec![("key", t(key)), ("entry", t(s)), ("why", p(why))]);
+        if s.matches('/').count() != 1 {
+            fail(m, "Media.NotInMedia");
+            return;
+        }
+        let Some(index) = m.ctx.m.index_of(s) else {
+            fail(m, "Media.Missing");
+            return;
+        };
+        let data = match m.ctx.m.keep(index, crate::rich::MAX_TEXT as u64) {
+            Ok(d) => d.to_vec(),
+            Err(_) => {
+                fail(m, "Media.DescriptionTooLarge");
+                return;
+            }
+        };
+        match String::from_utf8(data) {
+            Ok(text) => (text, Some(s.to_string())),
+            Err(_) => {
+                fail(m, "Media.NotUtf8");
+                return;
+            }
+        }
+    } else {
+        if s.len() > crate::rich::MAX_INLINE {
+            m.at(204, v, ptr, vec![("key", t(key)), ("found", p("Found.ThisText")), ("expected", p("Expect.Line")), ("min", t("1")), ("max", t(crate::rich::MAX_INLINE.to_string()))]);
+            return;
+        }
+        (s.to_string(), None)
+    };
+    let doc = crate::rich::parse(&text);
+    for problem in &doc.problems {
+        let args = vec![("key", t(key)), ("row", t(problem.line.to_string())), ("why", p(problem.why)), ("found", t(problem.found.clone()))];
+        match &file {
+            Some(f) => m.ctx.add(223, f, Some(json::Pos { line: problem.line, column: problem.column }), None, args),
+            None => m.at(223, v, ptr, args),
+        }
+    }
+    for (path, line) in doc.pictures() {
+        if !crate::rich::picture_path_ok(path) {
+            continue;
+        }
+        named.push(path.to_string());
+        let fail = |m: &mut M, why: &'static str| {
+            let args = vec![("key", t(key)), ("entry", t(path)), ("why", p(why))];
+            match &file {
+                Some(f) => m.ctx.add(209, f, Some(json::Pos { line, column: 1 }), None, args),
+                None => m.at(209, v, ptr, args),
+            }
+        };
+        let Some(index) = m.ctx.m.index_of(path) else {
+            fail(m, "Media.Missing");
+            continue;
+        };
+        match m.ctx.m.keep(index, 64 << 20) {
+            Ok(d) => {
+                if let Some(why) = media_problem(d, MediaUse::Inline, minor) {
+                    fail(m, why);
+                }
+            }
+            Err(_) => fail(m, "Media.Unreadable"),
+        }
+    }
+}
+
+pub(crate) fn media(m: &mut M, root: &Value, facts: &Facts) {
+    let minor = facts.format_minor;
+    let mut named: Vec<String> = Vec::new();
+    let mut entries: Vec<(String, &Value, String, MediaUse)> = Vec::new();
+    if let Some(v) = root.get("icon") {
+        if let Some(s) = m.string(v, "/icon", "icon") {
+            entries.push((s.to_string(), v, "/icon".into(), MediaUse::Icon));
+        }
+    }
+    if let Some(v) = root.get("banner") {
+        if let Some(s) = m.string(v, "/banner", "banner") {
+            entries.push((s.to_string(), v, "/banner".into(), MediaUse::Banner));
+        }
+    }
+    if let Some(v) = root.get("pictures") {
+        let most = if minor >= 1 { MAX_PICTURES } else { MAX_PICTURES_1_0 };
+        if let Some(items) = m.array(v, "/pictures", "pictures", 0, most) {
+            for (i, x) in items.iter().enumerate() {
+                let ptr = format!("/pictures/{i}");
+                // A path, or (1.1) {path, caption}.
+                let path = if x.is_object() {
+                    if !m.needs_1_1(minor, x, &ptr, "pictures") {
+                        continue;
+                    }
+                    m.keys(x, &ptr, &["path", "caption"]);
+                    m.required(x, &ptr, &["path"]);
+                    if let Some(c) = x.get("caption") {
+                        m.line(c, &format!("{ptr}/caption"), "pictures/caption", 1, 120);
+                    }
+                    let Some(pv) = x.get("path") else { continue };
+                    m.string(pv, &format!("{ptr}/path"), "pictures/path").map(|s| (s, pv, format!("{ptr}/path")))
+                } else {
+                    m.string(x, &ptr, "pictures").map(|s| (s, x, ptr.clone()))
+                };
+                if let Some((s, pv, pp)) = path {
+                    entries.push((s.to_string(), pv, pp, MediaUse::Picture));
+                }
+            }
+        }
+    }
+    for (path, v, ptr, what) in entries {
+        let key = match what {
+            MediaUse::Icon => "icon",
+            MediaUse::Banner => "banner",
+            _ => "pictures",
+        };
         named.push(path.clone());
         let fail = |m: &mut M, why: &'static str| m.at(209, v, &ptr, vec![("key", t(key)), ("entry", t(path.clone())), ("why", p(why))]);
         if !path.starts_with("media/") || path.matches('/').count() != 1 {
@@ -1225,16 +1540,20 @@ fn media(m: &mut M, root: &Value) {
                 continue;
             }
         };
-        match image_size(&data) {
-            None => fail(m, if is_icon { "Media.NotPng" } else { "Media.NotPicture" }),
-            Some((kind, w, h)) => {
-                if is_icon && kind != "png" {
-                    fail(m, "Media.NotPng");
-                } else if is_icon && (w != h || !(64..=1024).contains(&w)) {
-                    fail(m, "Media.IconSize");
-                } else if !is_icon && (w == 0 || h == 0 || w > 4096 || h > 4096) {
-                    fail(m, "Media.PictureSize");
-                }
+        if let Some(why) = media_problem(&data, what, minor) {
+            fail(m, why);
+        }
+    }
+    if let Some(v) = root.get("description") {
+        if minor >= 1 {
+            description(m, v, "/description", "description", &mut named, minor);
+        }
+    }
+    if let Some(text) = root.get("text").filter(|v| v.is_object()) {
+        for member in text.members() {
+            if let Some(v) = member.value.get("description").filter(|_| minor >= 1) {
+                let ptr = format!("/text/{}/description", seg(&member.key));
+                description(m, v, &ptr, "text/description", &mut named, minor);
             }
         }
     }
@@ -1245,8 +1564,32 @@ fn media(m: &mut M, root: &Value) {
     }
 }
 
-/// The kind and size of a PNG or JPEG from its header (no decoding).
+/// The kind and size of a PNG, JPEG or WebP from its header (no decoding).
 pub fn image_size(data: &[u8]) -> Option<(&'static str, u32, u32)> {
+    if data.len() >= 30 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        let chunk = &data[12..16];
+        let body = &data[20..];
+        return match chunk {
+            // Lossy: a key frame's start code, then 14-bit width and height.
+            b"VP8 " if body.len() >= 10 && body[3..6] == [0x9d, 0x01, 0x2a] => {
+                let w = u16::from_le_bytes([body[6], body[7]]) as u32 & 0x3fff;
+                let h = u16::from_le_bytes([body[8], body[9]]) as u32 & 0x3fff;
+                Some(("webp", w, h))
+            }
+            // Lossless: the signature byte, then 14 bits each of width - 1 and height - 1.
+            b"VP8L" if body.len() >= 5 && body[0] == 0x2f => {
+                let bits = u32::from_le_bytes([body[1], body[2], body[3], body[4]]);
+                Some(("webp", (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+            }
+            // Extended: 24-bit canvas width - 1 and height - 1.
+            b"VP8X" if body.len() >= 10 => {
+                let w = u32::from_le_bytes([body[4], body[5], body[6], 0]) + 1;
+                let h = u32::from_le_bytes([body[7], body[8], body[9], 0]) + 1;
+                Some(("webp", w, h))
+            }
+            _ => None,
+        };
+    }
     if data.len() >= 24 && data.starts_with(b"\x89PNG\r\n\x1a\n") && &data[12..16] == b"IHDR" {
         let w = u32::from_be_bytes(data[16..20].try_into().ok()?);
         let h = u32::from_be_bytes(data[20..24].try_into().ok()?);

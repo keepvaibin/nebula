@@ -15,7 +15,12 @@ pub(crate) fn check(ctx: &mut Ctx) {
         match ctx.game() {
             Some(game) if !range.holds(&game.nebula) => {
                 let (pos, found) = (v.pos, game.nebula.to_string());
-                ctx.add(803, "luma.json", Some(pos), Some("/nebula"), vec![("expected", t(v.as_str().unwrap_or(""))), ("found", t(found))]);
+                // Past the range's top (the game is newer than the mod says it was built for): L809, a Note; the
+                // game runs a pure asset pack and asks before the rest (Compatibility Mode, CONTRACT-M1-M2 4).
+                // Below its start: L803.
+                let above = range.floor().map_or(true, |floor| floor <= game.nebula);
+                let code = if above { 809 } else { 803 };
+                ctx.add(code, "luma.json", Some(pos), Some("/nebula"), vec![("expected", t(v.as_str().unwrap_or(""))), ("found", t(found))]);
             }
             Some(_) => {}
             None => ctx.not_checked(803, "Missing.Game"),

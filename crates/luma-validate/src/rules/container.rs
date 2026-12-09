@@ -22,6 +22,8 @@ const TOP: [(&str, bool); 9] = [
     // TLS roots a net permission adds (services/net.md 7).
     ("certs", true),
 ];
+/// A `.lumas`'s top level (CONTRACT-M1-M2 6).
+const PACK_TOP: [(&str, bool); 3] = [("pack.json", false), ("media", true), ("mods", true)];
 
 /// The phrase for what is wrong with an entry name, if anything (luma.md 2, "Names").
 pub fn name_problem(name: &str) -> Option<&'static str> {
@@ -87,6 +89,7 @@ fn is_combining(c: char) -> bool {
 /// Whether the other rules will read this entry in full (kept while it is streamed, so it is read once).
 fn wanted(name: &str) -> bool {
     name == "luma.json"
+        || name == "pack.json"
         || name.starts_with("code/")
         || name.starts_with("media/")
         || name.starts_with("saves/")
@@ -177,7 +180,7 @@ pub(crate) fn check(ctx: &mut Ctx) {
     for item in &ctx.m.items {
         let top = item.name.split('/').next().unwrap_or("");
         let is_folder = item.name.contains('/') || item.kind == EntryKind::Folder;
-        let known = TOP.iter().any(|&(name, folder)| name == top && folder == is_folder);
+        let known = if ctx.pack { PACK_TOP.iter() } else { TOP.iter() }.any(|&(name, folder)| name == top && folder == is_folder);
         if !known {
             unknown.insert(if is_folder { format!("{top}/") } else { top.to_string() }, ());
         }

@@ -136,6 +136,11 @@ const char* luma_report_id(const LumaReport* report);
    cut to `capacity` bytes with its NUL. */
 int32_t luma_post_check(const uint8_t* text, uint64_t size, char* why, uint32_t capacity);
 const char* luma_report_version(const LumaReport* report);
+/* How far the mod reaches: 0 assets only, 1 data and stages, 2 code importing only services and other mods' functions,
+   3 code importing the game's own functions, hooks, records or fields. -1 with no report (luma_report_state below 0, or
+   a kept report read alone). A tier-0 mod runs on any later Nebula; 1 to 3 run there once the player turns on its
+   compatibility, and only when this check passed against the running game. */
+int32_t luma_report_tier(const LumaReport* report);
 /* The service number `index` (0 first) that the mod's entry library for `platform` imports without LUMA_OPTIONAL, in
    import order, each once: its name; null past the last. The same after a start's check that took the kept report. A
    permissioned service's permission is its name (services-registry 9). */

@@ -818,6 +818,20 @@ pub unsafe extern "C" fn luma_report_version(report: *const LumaReport) -> *cons
     report.as_ref().and_then(|r| r.version.as_ref()).map_or(std::ptr::null(), |c| c.as_ptr())
 }
 
+/// How far the mod reaches (CONTRACT-M1-M2 4): 0 assets only, 1 data and stages, 2 code that imports services and
+/// other mods' functions only, 3 code that imports the game's own. -1 with no report (an input that was not valid, a
+/// failed check, a kept report read alone).
+///
+/// # Safety
+/// As luma_report_state.
+#[no_mangle]
+pub unsafe extern "C" fn luma_report_tier(report: *const LumaReport) -> i32 {
+    match report.as_ref() {
+        Some(r) if !r.failed => r.report.as_ref().map_or(-1, |rep| rep.tier.number() as i32),
+        _ => -1,
+    }
+}
+
 /// # Safety
 /// `report` is null or from luma_validate, given back once.
 #[no_mangle]

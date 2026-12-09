@@ -6,6 +6,8 @@ pub mod budget;
 pub mod cross;
 pub mod json;
 pub mod names;
+pub mod pack;
+pub mod rich;
 pub mod schema;
 pub mod semver;
 pub mod uri;
@@ -25,9 +27,9 @@ pub use rules::{cooked_source, mergeable, save_problem, IGNORED_TABLES, SOURCE_E
 pub use saved::{About, Saved, FORM as KEPT_FORM};
 
 /// The validator's version: `<format major>.<rules minor>` (validator.md section 6).
-pub const VERSION: (u32, u32) = (1, 0);
+pub const VERSION: (u32, u32) = (1, 1);
 /// The highest format minor this validator reads (luma.md 8).
-pub const FORMAT: (u32, u32) = (1, 0);
+pub const FORMAT: (u32, u32) = (1, 1);
 
 /// The game's 14 languages, in the order of `localization/NebulaText.tsv`.
 pub const LANGUAGES: [&str; 14] = [
@@ -41,8 +43,26 @@ pub const PLATFORMS: [&str; 9] = [
     "android-x64", "ios-arm64",
 ];
 
-/// The three programs of the game (luma.md 4, `game.regions`).
-pub const REGIONS: [&str; 3] = ["RMGE01", "RMGP01", "RMGJ01"];
+/// The four programs of the game (luma.md 4, `game.regions`): the US, European, Japanese and Korean discs.
+pub const REGIONS: [&str; 4] = ["RMGE01", "RMGP01", "RMGJ01", "RMGK01"];
+
+/// How far a mod reaches into the game, which says what survives a Nebula update (CONTRACT-M1-M2 4): 0 pure assets,
+/// 1 data and stages, 2 code through services and libraries only, 3 code that names the game's own functions, types
+/// or fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tier {
+    #[default]
+    Assets = 0,
+    Data = 1,
+    Services = 2,
+    Native = 3,
+}
+
+impl Tier {
+    pub fn number(self) -> u8 {
+        self as u8
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
@@ -115,6 +135,8 @@ pub struct Report {
     pub fingerprint: Option<String>,
     /// Whether every rule ran (false: a start's check, with the whole-file rules' findings from the kept report).
     pub full: bool,
+    /// How far the mod reaches into the game (CONTRACT-M1-M2 4); Assets when luma.json did not read.
+    pub tier: Tier,
 }
 
 impl Report {
@@ -501,6 +523,7 @@ pub fn not_checked(file: &str, why: NotCheckedWhy) -> Report {
         about: None,
         fingerprint: None,
         full: false,
+        tier: Tier::Assets,
     }
 }
 
@@ -672,7 +695,7 @@ fn fill_by(template: &str, look: &dyn Fn(&str) -> Option<Val>, lang: usize, dept
 /// The level of each code (validator.md section 5): the Notes, everything else an Error.
 pub fn level_of(code: u16) -> Level {
     match code {
-        108 | 208 | 218 | 219 | 221 | 305 | 404 | 407 | 507 | 510 => Level::Note,
+        108 | 208 | 218 | 219 | 221 | 305 | 310 | 404 | 407 | 507 | 510 | 809 | 908 | 911 => Level::Note,
         _ => Level::Error,
     }
 }
@@ -680,6 +703,7 @@ pub fn level_of(code: u16) -> Level {
 /// Every code this validator can report, for the suite's "one broken mod per code" check.
 pub const CODES: &[u16] = &[
     100, 101, 102, 103, 104, 105, 106, 107, 108, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213,
-    214, 215, 216, 217, 218, 219, 220, 221, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 400, 401, 402, 403, 404, 405, 406, 407, 500, 501,
+    214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 400, 401, 402, 403, 404, 405, 406, 407, 500, 501,
     502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 700, 701, 702, 800, 801, 802, 803, 804, 805, 806, 807, 808,
+    809, 900, 901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911, 912,
 ];
