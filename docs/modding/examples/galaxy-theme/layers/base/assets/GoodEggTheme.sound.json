@@ -1,0 +1,7 @@
+{
+  "kind": "effect",
+  "file": "GoodEggTheme.wav",
+  "bus": "music",
+  "positioned": false,
+  "loop": true
+}
