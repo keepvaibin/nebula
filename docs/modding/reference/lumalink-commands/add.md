@@ -43,7 +43,7 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 | `--host <HOST>` | permission net.internet: a host it reaches (repeat for several). |
 | `--root <ROOT>` | permission fs.exchange: a root it reads or writes (repeat for several). |
 | `--kind <KIND>` | option: choice, number, toggle, text or key. |
-| `--default <VALUE>` | option: its value until the player sets one. |
+| `--default <VALUE>` | option: its value until the player sets one. For a key, a JSON object as in luma.json gives each device its own, for example keyboard key:q and pad dpad_up. |
 | `--name <TEXT>` | option: its name on the Mods screen; text: the mod's name in that language. |
 | `--summary <TEXT>` | text: the mod's summary in that language. |
 | `--min <NUMBER>` | option number: the least value. |
