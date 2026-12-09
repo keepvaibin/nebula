@@ -341,6 +341,8 @@ void settle_mods(std::vector<ModInfo>& mods);
 void mark_needs(std::vector<ModInfo>& mods);
 // Turns a mod on (moved to the top of the enabled mods) or off (placed among the disabled mods by name), then
 // renumbers the order.
+// A pack's required members follow (MODQA-039): turning a member on turns them on, and turning one of them off turns
+// every member of its pack off.
 void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled);
 
 // The mods this run started with, as recorded by apply_mods, and what they changed.

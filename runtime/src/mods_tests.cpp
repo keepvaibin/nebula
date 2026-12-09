@@ -1745,6 +1745,32 @@ bool pack_import() {
     ok &= expect(chosen.size() >= 2u && chosen[0].id == "test-pack+pack-alpha" && chosen[1].id == "test-pack+pack-beta" &&
                      chosen[1].enabled,
                  "a pack's members on load in the pack's order");
+    // A required member is on while its pack is (MODQA-039): a list saved with it off has it on again; turning it off
+    // turns the pack off; turning another member on turns it on.
+    {
+        const auto on = [](const std::vector<galaxy::mods::ModInfo>& mods, const char* key) {
+            const auto it = std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
+            return it != mods.end() && it->enabled;
+        };
+        const auto at = [](const std::vector<galaxy::mods::ModInfo>& mods, const char* key) {
+            return static_cast<std::size_t>(
+                std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; }) - mods.begin());
+        };
+        write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=0\norder=2\n");
+        std::vector<galaxy::mods::ModInfo> listed_now = galaxy::mods::scan_mods();
+        ok &= expect(on(listed_now, "test-pack+pack-alpha") && on(listed_now, "test-pack+pack-beta"),
+                     "a required member saved off is on while another member of its pack is");
+        galaxy::mods::set_mod_enabled(listed_now, at(listed_now, "test-pack+pack-alpha"), false);
+        ok &= expect(!on(listed_now, "test-pack+pack-alpha") && !on(listed_now, "test-pack+pack-beta"),
+                     "turning a required member off turns its pack off");
+        galaxy::mods::set_mod_enabled(listed_now, at(listed_now, "test-pack+pack-beta"), true);
+        ok &= expect(on(listed_now, "test-pack+pack-alpha") && on(listed_now, "test-pack+pack-beta"),
+                     "turning an optional member on turns the required one on");
+        galaxy::mods::set_mod_enabled(listed_now, at(listed_now, "test-pack+pack-beta"), false);
+        ok &= expect(on(listed_now, "test-pack+pack-alpha") && !on(listed_now, "test-pack+pack-beta"),
+                     "an optional member turns off alone");
+        write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=1\norder=2\n");
+    }
     const galaxy::assets::AssetStore store;
     const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", chosen);
     ok &= expect(plan.save_folder == mods / ".saves" / "packs" / "test-pack", "a pack with its own saves plays on them");

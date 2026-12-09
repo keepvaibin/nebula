@@ -1806,6 +1806,20 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         if (first_time && mod.luma) new_mods.insert(mod.id);
         mods.push_back(std::move(mod));
     }
+    // A pack's required members are on whenever any of its members is (MODQA-039): a list saved with one off has it
+    // on again, at the pack's place (below).
+    {
+        std::set<std::string> packs_on;
+        for (const ModInfo& m : mods) {
+            if (!m.pack_id.empty() && m.enabled) packs_on.insert(m.pack_id);
+        }
+        for (ModInfo& m : mods) {
+            if (m.pack_required && !m.enabled && !m.mandatory && !m.shadowed && packs_on.contains(m.pack_id) && !mod_blocked(m.id)) {
+                m.enabled = true;
+                m.saved_enabled = true;
+            }
+        }
+    }
     // Disabled mods have no place: they follow the enabled ones by name.
     std::stable_sort(mods.begin(), mods.end(), [](const ModInfo& a, const ModInfo& b) {
         if (a.enabled != b.enabled) return a.enabled;
@@ -2019,9 +2033,10 @@ void settle_mods(std::vector<ModInfo>& mods) {
     }
 }
 
-void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled) {
-    if (index >= mods.size() || mods[index].enabled == enabled) return;
-    if (mods[index].mandatory || mods[index].shadowed) return;  // Dev Mode's: on, and off, for the session
+namespace {
+
+// One mod on or off: on at the top, off among the others off by name.
+void set_one_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled) {
     ModInfo mod = std::move(mods[index]);
     mods.erase(mods.begin() + static_cast<std::ptrdiff_t>(index));
     mod.enabled = enabled;
@@ -2032,6 +2047,32 @@ void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled
     }
     mods.insert(at, std::move(mod));
     for (std::size_t i = 0; i < mods.size(); ++i) mods[i].order = static_cast<unsigned>(i + 1u);
+}
+
+}  // namespace
+
+void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled) {
+    if (index >= mods.size() || mods[index].enabled == enabled) return;
+    if (mods[index].mandatory || mods[index].shadowed) return;  // Dev Mode's: on, and off, for the session
+    const std::string id = mods[index].id;
+    const std::string pack = mods[index].pack_id;
+    const bool required = mods[index].pack_required;
+    set_one_enabled(mods, index, enabled);
+    // A pack's required members are on whenever any of its members is (pack.json "required", MODQA-039): one turned on
+    // turns them on; a required one turned off turns the whole pack off.
+    if (pack.empty() || !(enabled || required)) return;
+    for (bool more = true; more;) {
+        more = false;
+        for (std::size_t i = 0; i < mods.size(); ++i) {
+            const ModInfo& m = mods[i];
+            if (m.pack_id != pack || m.id == id || m.mandatory || m.shadowed) continue;
+            if (enabled ? (m.pack_required && !m.enabled && !mod_blocked(m.id)) : m.enabled) {
+                set_one_enabled(mods, i, enabled);
+                more = true;
+                break;
+            }
+        }
+    }
 }
 
 std::vector<OptionReset> option_resets() {
