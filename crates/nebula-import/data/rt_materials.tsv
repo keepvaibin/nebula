@@ -1187,3 +1187,5 @@ mirrormodelpeachcastle	MadoLight_v	emissive		0							census: the castle's lit wi
 twinfalllakeplanet	taki_v	water_foam	1.0	0	1.33		0				census: a waterfall sheet: foam (was opaque paint)	
 twinfalllakeplanetlow	taki_v	water_foam	1.0	0	1.33		0				census: a waterfall sheet: foam (was opaque paint)	
 firebubble	lambert17	gloss		0							census: the lava bubble's shell: its painted reflection over a dark base read as a metal; a shiny shell, lit by its own fire (rt_glow 400)
+surfingracesubgate	Colorset_v	painted	0.90	0							the Loopdeeswoop race's rainbow gates: the game draws their yellow, red and green bands at their painted brightness; as a lit gloss turned from the sun they read olive, brick and dark green (RTQA-011)
+surfingracetutorialparts	Colorset_v	painted	0.90	0							the Loopdeeswoop race's rainbow gates: the game draws their yellow, red and green bands at their painted brightness; as a lit gloss turned from the sun they read olive, brick and dark green (RTQA-011)
