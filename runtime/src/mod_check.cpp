@@ -510,6 +510,21 @@ ExportChoice choose_export(const std::vector<galaxy::mods::ModInfo>& mods) {
     return choice;
 }
 
+std::string export_summary(const PackExport& made) {
+    std::string line = (made.ok ? std::string("written") : made.why) + " (" + std::to_string(made.members) + " mods, " +
+                       std::to_string(made.left_out + made.with_errors.size()) + " left out";
+    const char* joiner = ": ";
+    if (made.left_out != 0u) {
+        line += joiner + std::to_string(made.left_out) + (made.left_out == 1u ? " is not a .luma" : " are not .luma files");
+        joiner = "; ";
+    }
+    for (const std::string& faulty : made.with_errors) {
+        line += joiner + faulty + " has errors";
+        joiner = "; ";
+    }
+    return line + ")";
+}
+
 PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std::filesystem::path& out,
                        std::string_view name, std::string_view id) {
     using check::validator;

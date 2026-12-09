@@ -5260,10 +5260,7 @@ void start_pack_export_locked(const std::vector<galaxy::mods::ModInfo>& list) {
             made.why = failure.what();
         }
         run->end();
-        std::cerr << "[mods] export as modpack: " << (made.ok ? "written" : made.why) << " (" << made.members << " mods, "
-                  << made.left_out << " left out";
-        for (const std::string& faulty : made.with_errors) std::cerr << "; " << faulty << " left out: it has errors";
-        std::cerr << ")\n";
+        std::cerr << "[mods] export as modpack: " << galaxy::modlog::export_summary(made) << '\n';
         if (!made.ok) {
             {
                 const std::lock_guard<std::mutex> lock(s_mod_import_mutex);

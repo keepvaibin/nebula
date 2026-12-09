@@ -127,6 +127,9 @@ struct ExportChoice {
     std::vector<std::string> with_errors;
 };
 [[nodiscard]] ExportChoice choose_export(const std::vector<galaxy::mods::ModInfo>& mods);
+// The run log's words for an export: "written (6 mods, 1 left out: qa.webp has errors)"; every mod left out is
+// counted (MODQA-052: those with errors were named but not counted).
+[[nodiscard]] std::string export_summary(const PackExport& made);
 [[nodiscard]] PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std::filesystem::path& out,
                                      std::string_view name, std::string_view id);
 

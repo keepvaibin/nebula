@@ -2,6 +2,7 @@
 // laid out as pieces of text and boxes, measured here with letters of a fixed width.
 #include "Game/Screen/NebulaRichPage.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -154,7 +155,8 @@ int main() {
         if (w.rfind(u"z", 0) == 0) z = &item;
     }
     expect(b && b->mBold && b->mColor == cStrong, "bold is strong and drawn twice");
-    expect(it && !it->mBold && it->mColor == cItalic, "italic has its own colour");
+    expect(it && !it->mBold && it->mColor == cBody && (it->mFlags & FlagItalic) != 0,
+           "italic is the body's colour, marked to be slanted");
     expect(co && co->mColor == cCode, "code has its own colour");
     expect(li && li->mColor == cLink, "a link has its own colour");
     expect(ko && ko->mColor == 0xFF8800FFu, "a colour mark draws its colour");
@@ -197,6 +199,26 @@ int main() {
         expect(colon && near(colon->mX, drawnAt(whole, 38, 10.0f)), "the text after an italic run of words is not drawn over it");
         expect(star && near(star->mX, drawnAt(whole, 44, 10.0f)) && stop && near(stop->mX, drawnAt(whole, 55, 10.0f)),
                "a coloured run, and the text after it, where the whole line has them");
+    }
+
+    // The slant (MODQA-052): the group's rotation and scale and the text's rotation, as a pane builds them (Pane.cpp
+    // CalculateMtxSelf: scale, then rotation about z, R = [c -s; s c]; a child's matrix after its parent's), are x + 0.2y.
+    {
+        const double pi = 3.14159265358979323846;
+        const double a = cSlantOuter * pi / 180.0;
+        const double b = cSlantInner * pi / 180.0;
+        // R(a) S
+        const double m00 = std::cos(a) * cSlantScaleX, m01 = -std::sin(a) * cSlantScaleY;
+        const double m10 = std::sin(a) * cSlantScaleX, m11 = std::cos(a) * cSlantScaleY;
+        // (R(a) S) R(b)
+        const double p00 = m00 * std::cos(b) + m01 * std::sin(b), p01 = -m00 * std::sin(b) + m01 * std::cos(b);
+        const double p10 = m10 * std::cos(b) + m11 * std::sin(b), p11 = -m10 * std::sin(b) + m11 * std::cos(b);
+        const auto same = [](double x, double y) { return x > y - 1e-5 && x < y + 1e-5; };
+        expect(same(p00, 1.0) && same(p01, cSlant) && same(p10, 0.0) && same(p11, 1.0),
+               "the panes draw italic slanted: x moves 0.2 a unit up, y and widths unchanged");
+        if (!(same(p00, 1.0) && same(p01, cSlant) && same(p10, 0.0) && same(p11, 1.0))) {
+            std::fprintf(stderr, "  slant [%f %f; %f %f]\n", p00, p01, p10, p11);
+        }
     }
 
     // Marks in marks: a link in bold keeps both.

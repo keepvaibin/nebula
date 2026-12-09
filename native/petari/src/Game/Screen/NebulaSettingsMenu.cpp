@@ -1538,6 +1538,7 @@ private:
     Pane* mRichOver;
     TextBox* mRichMeasure;
     MR::GrowBuffer< TextBox* > mRichTexts;
+    MR::GrowBuffer< Pane* > mRichTextGroups;  // each text's group: it places the text, and slants italic
     MR::GrowBuffer< Window* > mRichBoxes;
     MR::GrowBuffer< Window* > mRichOvers;
     u32 mRichTextsMade;
@@ -1819,6 +1820,7 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     mRichOver = nullptr;
     mRichMeasure = nullptr;
     memset(&mRichTexts, 0, sizeof(mRichTexts));
+    memset(&mRichTextGroups, 0, sizeof(mRichTextGroups));
     memset(&mRichBoxes, 0, sizeof(mRichBoxes));
     memset(&mRichOvers, 0, sizeof(mRichOvers));
     mRichTextsMade = 0;
@@ -3071,12 +3073,15 @@ bool NebulaSettingsScreen::drawRichPage() {
         return false;
     }
     while (mRichTextsMade < rLayout.mTexts) {
+        const MR::FormattedName groupName("NsRichG%d", static_cast< int >(mRichTextsMade));
+        Pane* const pGroup = makeGroup(mRichText, groupName.c_str());
         const MR::FormattedName name("NsRichT%d", static_cast< int >(mRichTextsMade));
-        TextBox* const pBox = makeText(mKits, mRichText, name.c_str(), cRichTextRoom);
+        TextBox* const pBox = pGroup != nullptr ? makeText(mKits, pGroup, name.c_str(), cRichTextRoom) : nullptr;
         if (pBox == nullptr) {
             return false;
         }
-        setInfluencedAlphaRecursive(pBox, 0);
+        setInfluencedAlphaRecursive(pGroup, 0);
+        mRichTextGroups.room(mRichTextsMade + 1)[mRichTextsMade] = pGroup;
         mRichTexts.room(mRichTextsMade + 1)[mRichTextsMade] = pBox;
         mRichTextsMade++;
     }
@@ -3114,21 +3119,29 @@ bool NebulaSettingsScreen::drawRichPage() {
         char16_t* const pCopy = mRichScratch.room(length + 1);
         memcpy(pCopy, mRichPage.mItems + rItem.mBegin, length * sizeof(char16_t));
         pCopy[length] = 0;
-        // Bold: the same letters again a little to the right.
+        // Bold: the same letters again a little to the right. Italic: slanted about the text's left middle by its group
+        // (NebulaRichPage::cSlant).
+        const bool italic = (rItem.mFlags & NebulaRichPage::FlagItalic) != 0;
         for (s32 pass = 0; pass < (rItem.mBold ? 2 : 1); pass++) {
+            Pane* const pGroup = mRichTextGroups[texts];
             TextBox* const pBox = mRichTexts[texts++];
             setTextStyle(pBox, rItem.mSize, rItem.mColor, rItem.mColor, 3);
             setText(pBox, pCopy);
             f32 width = 0.0f;
             f32 height = 0.0f;
             measure(pBox, 100000.0f, &width, &height);
-            pBox->mTranslate = Vec3f(rItem.mX + static_cast< f32 >(pass) * rItem.mSize * NebulaRichPage::cBoldShift,
-                                     textCentre(-rItem.mY, rItem.mSize), 0.0f);
+            const f32 y = textCentre(-rItem.mY, rItem.mSize);
+            pGroup->mTranslate = Vec3f(rItem.mX + static_cast< f32 >(pass) * rItem.mSize * NebulaRichPage::cBoldShift, y, 0.0f);
+            pGroup->mRotate.z = italic ? NebulaRichPage::cSlantOuter : 0.0f;
+            pGroup->mScale = italic ? Vec2f(NebulaRichPage::cSlantScaleX, NebulaRichPage::cSlantScaleY) : Vec2f(1.0f, 1.0f);
+            pBox->mTranslate = Vec3f(0.0f, 0.0f, 0.0f);
+            pBox->mRotate.z = italic ? NebulaRichPage::cSlantInner : 0.0f;
+            pGroup->SetVisible(true);
             pBox->SetVisible(true);
         }
     }
     for (u32 i = texts; i < mRichTextsMade; i++) {
-        mRichTexts[i]->SetVisible(false);
+        mRichTextGroups[i]->SetVisible(false);
     }
     for (u32 i = boxes; i < mRichBoxesMade; i++) {
         mRichBoxes[i]->SetVisible(false);

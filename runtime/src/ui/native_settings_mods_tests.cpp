@@ -159,6 +159,19 @@ void export_choice() {
     expect(choice.members.size() == 1u && choice.members[0] == &mods[0], "only the mod without errors goes in the pack");
     expect(choice.with_errors == std::vector<std::string>{"qa.webp", "qa.cut"}, "the refused and the unreadable are named");
     expect(choice.left_out == 1u, "a mod that is no .luma is counted as before");
+    // The run log's line counts every mod left out and names those with errors (MODQA-052).
+    galaxy::modlog::PackExport made;
+    made.ok = true;
+    made.members = 6u;
+    made.with_errors = {"qa.webp"};
+    expect(galaxy::modlog::export_summary(made) == "written (6 mods, 1 left out: qa.webp has errors)",
+           "the export's log line counts the mod with errors it names");
+    made.left_out = 2u;
+    expect(galaxy::modlog::export_summary(made) == "written (6 mods, 3 left out: 2 are not .luma files; qa.webp has errors)",
+           "and those that are no .luma with it");
+    if (galaxy::modlog::export_summary(made).find("3 left out") == std::string::npos) {
+        std::fprintf(stderr, "  export said: %s\n", galaxy::modlog::export_summary(made).c_str());
+    }
 }
 
 // A mod with errors is red on the lists (MODQA-051): Not A Mod holds no mod; the toolkit has no error.

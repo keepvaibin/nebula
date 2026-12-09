@@ -25,7 +25,6 @@ namespace NebulaRichPage {
     // The look, in the menu's units and colours (RGBA).
     const u32 cBody = 0x4A5274FF;    // the menu's text
     const u32 cStrong = 0x232A45FF;  // bold and headings
-    const u32 cItalic = 0x6B58B8FF;  // italic: the game's font has no slant, so a colour of its own
     const u32 cLink = 0x2F6FD0FF;    // with a line under it
     const u32 cCode = 0x9C3D6EFF;    // on a chip
     const u32 cCodeFill = 0xEEF1F7FF;
@@ -53,6 +52,18 @@ namespace NebulaRichPage {
     const f32 cChipRadius = 0.3f;  // for its height
     const f32 cBadgeAfter = 0.25f;  // room after a badge, for the line's size
     const f32 cBoldShift = 0.045f;  // bold: drawn again this far to the right, for the size
+
+    // Italic: the game's font has no slanted letters, so its letters are slanted where they are drawn, x moving
+    // cSlant across for each unit up (about 11 degrees) about the text's left middle (MODQA-052: drawn upright in a
+    // colour of its own, it read as a link). A pane takes a scale, then a rotation, then its parent's: a group rotated
+    // cSlantOuter degrees and scaled by cSlantScaleX and cSlantScaleY, holding the text rotated cSlantInner degrees,
+    // draws R(outer) S R(inner), which is the slant (the 2 by 2 matrix's singular value decomposition; the test checks
+    // the product).
+    const f32 cSlant = 0.2f;
+    const f32 cSlantOuter = 42.1447034f;
+    const f32 cSlantInner = -47.8552966f;
+    const f32 cSlantScaleX = 1.1049876f;
+    const f32 cSlantScaleY = 0.9049876f;
     const f32 cStrikeDrop = 0.06f;  // a struck line below the capitals' middle, for the size
     const f32 cUnderDrop = 0.62f;   // a link's line below the capitals' middle
     const f32 cThinLine = 0.075f;   // those lines' thickness, for the size (at least cThinnest)
@@ -453,8 +464,6 @@ namespace NebulaRichPage {
                     color = cLink;
                 } else if (code) {
                     color = cCode;
-                } else if ((rLook.mFlags & FlagItalic) != 0) {
-                    color = cItalic;
                 } else if ((rLook.mFlags & FlagBold) != 0) {
                     color = cStrong;
                 }
