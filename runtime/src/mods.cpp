@@ -1283,6 +1283,32 @@ bool dev_mode() {
     return s_dev_mode.load(std::memory_order_acquire);
 }
 
+std::string stack_fingerprint(const std::vector<ModInfo>& list) {
+    std::uint64_t hash = 0xCBF29CE484222325ull;
+    const auto add = [&](std::string_view text) {
+        for (const char c : text) {
+            hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001B3ull;
+        }
+    };
+    add(NEBULA_VERSION);
+    for (const ModInfo& mod : list) {
+        add("\n");
+        add(mod.id);
+        add("@");
+        add(mod.luma ? std::string_view(mod.luma->version) : std::string_view());
+        add(mod.enabled ? ":1" : ":0");
+    }
+    // "LUMA-XXXX-XXXX": a fixed head and hex digits, the same in every language (no text the menu translates).
+    static constexpr char kDigits[] = "0123456789ABCDEF";
+    const auto top = static_cast<std::uint32_t>(hash >> 32u);
+    std::string text = {'L', 'U', 'M', 'A', '-'};
+    for (int nibble = 7; nibble >= 0; --nibble) {
+        text += kDigits[(top >> (static_cast<unsigned>(nibble) * 4u)) & 0xFu];
+        if (nibble == 4) text += '-';
+    }
+    return text;
+}
+
 std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
     // (The packs' categories wait for start_texture_sorting's index and are counted again when it is ready.)
     fs::path folder;

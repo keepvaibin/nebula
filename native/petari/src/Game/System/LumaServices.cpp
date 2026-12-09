@@ -54,7 +54,7 @@ namespace luma {
                 {"system", 1, 2, nullptr, "services-system"},
                 {"system.clipboard", 1, 0, LUMA_SYSTEM_CLIPBOARD_PERMISSION, "services-system"},
                 {"system.links", 1, 0, LUMA_SYSTEM_LINKS_PERMISSION, "services-system"},
-                {"mods", 1, 1, nullptr, "services-mods"},
+                {"mods", 1, 2, nullptr, "services-mods"},
                 {"mods.ids", 1, 0, nullptr, "services-mods"},
                 {"mods.install", 1, 0, nullptr, "services-mods"},
                 {"content.fx", 1, 0, nullptr, "effects"},

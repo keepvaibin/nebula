@@ -8,11 +8,13 @@
 #include "galaxy/host_extension.h"
 #include "galaxy/luma_guard_host.h"
 #include "galaxy/luma_services_host.h"
+#include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mod_reload_rules.h"
 #include <luma_host.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <cstring>
@@ -79,6 +81,7 @@ struct Reload {
     std::vector<std::string> out;  // the ids taken out for it, as the game told them
     std::uint32_t frames = 0;      // frames since it was asked
     bool asked = false;            // a take-out was asked (the mod was running)
+    std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();  // its time: mods 1.2's stats
 };
 std::optional<Reload> g_reload;
 // The reloads asked and not begun: reload_later's (any thread) and those asked while another ran (M-154), each with its
@@ -908,8 +911,11 @@ void end_reload(bool ok, const LumaRefusal* refusal, const std::string& why, con
     }
     const std::string facts = "\"ok\": " + std::string(ok ? "true" : "false") + ", \"took_out\": " + json_list(r.out) +
                               ", \"started\": " + json_list(started) + ", \"frames\": " + std::to_string(r.frames) + ", \"why\": " + json_string(why);
-    write_whole(reload_folder() / (r.id + ".result"), "{\"n\": " + r.n + ", " + facts + ", \"code\": " + code + ", \"names\": " +
-                                                         json_list(names) + ", \"values\": " + json_list(values) + "}\n");
+    const std::string result = "{\"n\": " + r.n + ", " + facts + ", \"code\": " + code + ", \"names\": " + json_list(names) +
+                               ", \"values\": " + json_list(values) + "}";
+    write_whole(reload_folder() / (r.id + ".result"), result + "\n");
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - r.began).count();
+    galaxy::luma_mods::reload_ended(r.id, result, took < 0 ? 0u : took > 0xFFFFFFFF ? 0xFFFFFFFFu : static_cast<std::uint32_t>(took), ok);
     galaxy::modlog::fact("reload." + r.id, "{" + facts + "}");
     say(r.id + (ok ? " reloaded" : " not reloaded: " + why) + " (" + std::to_string(r.frames) + " frames)");
     g_reload.reset();

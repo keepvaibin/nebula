@@ -321,6 +321,10 @@ void set_played_language(std::string folder);
 // load, read on any thread (system facts' dev_mode, the title badge, the dev corner panel).
 void set_dev_mode(bool on);
 [[nodiscard]] bool dev_mode();
+// The session's stack fingerprint (mods 1.2's session_hash, the Mods page's STACK pill): FNV-1a 64 over Nebula's version
+// and each mod of `list` as "<id>@<version>:<1|0>" (on or off; a mod with no version gives ""), joined by "\n" in list
+// order, its top 32 bits as "LUMA-XXXX-XXXX" in upper-case hex. The same list on any machine gives the same text.
+[[nodiscard]] std::string stack_fingerprint(const std::vector<ModInfo>& list);
 // Builds the plan from the list scan_mods(game_id) returned at start, so the start scans only once. Call
 // set_played_language first.
 [[nodiscard]] ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::string& game_id,

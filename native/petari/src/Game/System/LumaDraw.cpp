@@ -26,6 +26,7 @@
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/LumaTextPoints.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include <nebula_game_api.h>
 #include "Game/Ui/Font.hpp"
 #include "Game/Ui/Rect.hpp"
 #include "Game/Ui/UiCommon.hpp"
@@ -93,6 +94,8 @@ namespace luma {
                 u32 slots[LUMA_DRAW_POINTS];  // Frame slots, one a point (given out when the mod's draw is made)
                 u32 frame;                    // the frame `primitives` counts
                 u32 primitives;
+                u32 lastFrame;                // the frame before `frame` that drew, and its primitives (mods 1.2's
+                u32 lastPrimitives;           // stats: luma_draw_primitives)
                 bool limitSaid;               // Service.Limit said this frame
                 u32 textures;
                 u64 textureBytes;
@@ -322,6 +325,8 @@ namespace luma {
                 }
                 const u32 frame = NebulaFrameClock::count();
                 if (pDraw->frame != frame) {
+                    pDraw->lastFrame = pDraw->frame;
+                    pDraw->lastPrimitives = pDraw->primitives;
                     pDraw->frame = frame;
                     pDraw->primitives = 0;
                     pDraw->limitSaid = false;
@@ -2123,5 +2128,23 @@ namespace luma {
         const LumaServiceProvider* provider() {
             return &cProvider;
         }
+
+        u32 primitivesLastFrame(const LumaMod* pMod) {
+            const ModDraw* const pDraw = modDraw(pMod, false);
+            if (pDraw == nullptr) {
+                return 0;
+            }
+            // The last whole frame: this one is still drawing.
+            const u32 last = NebulaFrameClock::count() - 1u;
+            return pDraw->frame == last ? pDraw->primitives : pDraw->lastFrame == last ? pDraw->lastPrimitives : 0u;
+        }
     }  // namespace draw
 }  // namespace luma
+
+extern "C" {
+// The primitives `mod` drew in the last whole frame: a figure of mods 1.2's stats, found by the host by name. Game
+// thread.
+NEBULA_GAME_API uint32_t luma_draw_primitives(const LumaMod* pMod) {
+    return luma::draw::primitivesLastFrame(pMod);
+}
+}

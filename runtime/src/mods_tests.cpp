@@ -1560,6 +1560,40 @@ bool load_sentences() {
     return ok;
 }
 
+// mods 1.2's session_hash and the Mods page's STACK pill: FNV-1a 64 of the version and each mod, its top 32 bits.
+bool stack_fingerprints() {
+    using galaxy::mods::ModInfo;
+    using galaxy::mods::stack_fingerprint;
+    const auto mod = [](const char* id, const char* version, bool enabled) {
+        ModInfo m;
+        m.id = id;
+        m.enabled = enabled;
+        if (version != nullptr) {
+            auto luma = std::make_shared<galaxy::luma::Manifest>();
+            luma->version = version;
+            m.luma = luma;
+        }
+        return m;
+    };
+    const std::vector<ModInfo> list = {mod("a", "1.0.0", true), mod("b", nullptr, false)};
+    // The same sum, spelled out: the version, then "\na@1.0.0:1\nb@:0".
+    std::uint64_t hash = 0xCBF29CE484222325ull;
+    for (const char c : std::string(NEBULA_VERSION) + "\na@1.0.0:1\nb@:0") {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001B3ull;
+    }
+    char want[16];
+    std::snprintf(want, sizeof(want), "%04X-%04X", static_cast<unsigned>(hash >> 48u), static_cast<unsigned>((hash >> 32u) & 0xFFFFu));
+    const std::string text = stack_fingerprint(list);
+    bool ok = true;
+    ok = expect(text.size() == 14u && text.compare(0, 5, "LUMA-") == 0 && text.substr(5) == want,
+                "the fingerprint is LUMA- and the top 32 bits of the sum, upper-case hex") && ok;
+    ok = expect(stack_fingerprint(list) == text, "the same list gives the same fingerprint") && ok;
+    ok = expect(stack_fingerprint({mod("a", "1.0.0", true), mod("b", nullptr, true)}) != text, "a mod turned on changes it") && ok;
+    ok = expect(stack_fingerprint({mod("b", nullptr, false), mod("a", "1.0.0", true)}) != text, "another order changes it") && ok;
+    ok = expect(stack_fingerprint({mod("a", "1.0.1", true), mod("b", nullptr, false)}) != text, "another version changes it") && ok;
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) {
         std::cout << "mods tests FAILED: give the hostile files' folder (tests/hostile)\n";
@@ -1570,7 +1604,8 @@ int main(int argc, char** argv) {
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
-                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences()};
+                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
+                            stack_fingerprints()};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';

@@ -100,12 +100,13 @@ std::int32_t argument(const LumaMod* mod, const char* where, const char* name) n
     return LUMA_E_ARGUMENT;
 }
 
-std::int32_t struct_size(const LumaMod* mod, const char* where, std::uint32_t found) noexcept {
+std::int32_t struct_size(const LumaMod* mod, const char* where, std::uint32_t found, const char* type = "LumaModsInfo",
+                         std::uint32_t least = kInfoLeast) noexcept {
     char found_text[16];
     char least_text[16];
     std::snprintf(found_text, sizeof(found_text), "%u", found);
-    std::snprintf(least_text, sizeof(least_text), "%u", kInfoLeast);
-    report(mod, where, 103u, "LumaModsInfo", found_text, least_text);  // Service.StructSize
+    std::snprintf(least_text, sizeof(least_text), "%u", least);
+    report(mod, where, 103u, type, found_text, least_text);  // Service.StructSize
     return LUMA_E_ARGUMENT;
 }
 
@@ -1499,10 +1500,238 @@ void kit_mod_gone(const LumaMod* mod) {
     g_kit_index_made = false;
 }
 
+// ---- mods 1.2: stats, session_hash, watch_reload --------------------------------------------------------------------
+
+constexpr std::uint32_t kStatsLeast = static_cast<std::uint32_t>(sizeof(LumaModsStats));  // 1.2's whole struct
+static_assert(sizeof(LumaModsStats) == 108u, "LumaModsStats is 108 bytes (luma_mods.h)");
+
+// The game module's figures (set_game): a mod's hooks now, its primitives in the last frame, the faults caught in its
+// code. Null: the module lacks the export, and the figure reads 0.
+using HookCountFn = std::uint32_t (*)(const void* owner);
+using DrawPrimitivesFn = std::uint32_t (*)(const LumaMod* mod);
+using GuardCaughtFn = std::int32_t (*)(const char* mod, std::uint32_t* count);
+std::atomic<HookCountFn> g_hook_count{nullptr};
+std::atomic<DrawPrimitivesFn> g_draw_primitives{nullptr};
+std::atomic<GuardCaughtFn> g_guard_caught{nullptr};
+
+// Each mod's hot reloads this session (game thread: reload_ended writes, stats reads).
+struct Reloads {
+    std::uint32_t count = 0;
+    std::uint32_t last_ms = 0;
+    std::int32_t last_ok = -1;
+};
+std::unordered_map<std::string, Reloads> g_reloads;
+
+struct ReloadWatch;
+struct ReloadNode {
+    LumaEventNode event;  // first, and both plain members: the kernel's node is the ReloadNode
+    ReloadWatch* owner;   // its entry in g_reload_watches (never erased, so it stays put)
+};
+struct ReloadTold {
+    std::string result;
+    std::uint32_t ms = 0;
+    bool ok = false;
+};
+// A running mod watching reloads: the reloads since its last delivery, in order.
+struct ReloadWatch {
+    const LumaMod* watcher = nullptr;
+    LumaEventFn fn = nullptr;
+    void* user = nullptr;
+    std::vector<ReloadTold> told;
+    ReloadNode node{};
+};
+std::vector<std::unique_ptr<ReloadWatch>> g_reload_watches;  // g_options_lock
+
+void deliver_reloads(LumaEventNode* node) {
+    ReloadWatch* const owner = reinterpret_cast<ReloadNode*>(node)->owner;
+    const LumaMod* mod = nullptr;
+    LumaEventFn fn = nullptr;
+    void* user = nullptr;
+    std::vector<ReloadTold> told;
+    {
+        const std::lock_guard<std::mutex> lock(g_options_lock);
+        if (owner->fn == nullptr) {
+            return;
+        }
+        mod = owner->watcher;
+        fn = owner->fn;
+        user = owner->user;
+        told.swap(owner->told);
+    }
+    const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+    for (const ReloadTold& one : told) {
+        LumaEvent event{};
+        event.size = sizeof(event);
+        event.kind = LUMA_MODS_EVENT_RELOAD;
+        event.status = one.ok ? LUMA_OK : LUMA_E_FORMAT;
+        event.data = one.result.c_str();
+        event.data_size = one.result.size();
+        event.value = one.ms;
+        if (kernel == nullptr || kernel->call(mod, LUMA_MODS_NAME, fn, user, &event) != LUMA_OK) {
+            return;  // the watcher is gone
+        }
+    }
+}
+
+void drop_reloads(LumaEventNode*) {}  // the node is the ReloadWatch's
+
+std::int32_t mods_watch_reload(const LumaMod* mod, LumaEventFn fn, void* user) {
+    if (const std::int32_t status = enter(mod, "mods.watch_reload"); status != LUMA_OK) {
+        return status;
+    }
+    if (fn != nullptr && !galaxy::mod_memory::code(mod_kernel(), mod, reinterpret_cast<const void*>(fn))) {
+        return argument(mod, "mods.watch_reload", "fn");
+    }
+    try {
+        const std::lock_guard<std::mutex> lock(g_options_lock);
+        ReloadWatch* watch = nullptr;
+        ReloadWatch* free_one = nullptr;
+        for (const std::unique_ptr<ReloadWatch>& one : g_reload_watches) {
+            if (one->watcher == mod) {
+                watch = one.get();
+            } else if (one->watcher == nullptr && one->node.event.state == 0u && free_one == nullptr) {
+                free_one = one.get();  // a gone mod's, not queued: used again
+            }
+        }
+        if (watch == nullptr && fn == nullptr) {
+            return LUMA_OK;
+        }
+        if (watch == nullptr) {
+            if (free_one == nullptr) {
+                g_reload_watches.push_back(std::make_unique<ReloadWatch>());
+                free_one = g_reload_watches.back().get();
+                free_one->node.owner = free_one;
+                free_one->node.event.deliver = deliver_reloads;
+                free_one->node.event.drop = drop_reloads;
+            }
+            watch = free_one;
+            watch->watcher = mod;
+            watch->node.event.mod = mod;
+            watch->told.clear();
+        }
+        watch->fn = fn;
+        watch->user = fn != nullptr ? user : nullptr;
+        if (fn == nullptr) {
+            watch->watcher = nullptr;
+            watch->told.clear();
+        }
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+    return LUMA_OK;
+}
+
+void reload_watch_gone(const LumaMod* mod) {
+    const std::lock_guard<std::mutex> lock(g_options_lock);
+    for (const std::unique_ptr<ReloadWatch>& watch : g_reload_watches) {
+        if (watch->watcher == mod) {
+            watch->watcher = nullptr;
+            watch->fn = nullptr;
+            watch->user = nullptr;
+            watch->told.clear();
+        }
+    }
+}
+
+// The running mod with code whose id is `id`, or null (a mod without code has no LumaMod).
+const LumaMod* running_mod(const LumaServiceKernel* kernel, const char* id) {
+    for (const LumaMod* other : g_kit_running) {
+        const char* const other_id = kernel->mod_id(other);
+        if (other_id != nullptr && std::strcmp(other_id, id) == 0 && kernel->mod_live(other) != 0) {
+            return other;
+        }
+    }
+    return nullptr;
+}
+
+std::uint32_t micros(std::uint64_t ns) {
+    const std::uint64_t us = ns / 1000u;
+    return us > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<std::uint32_t>(us);
+}
+
+std::int32_t mods_stats(const LumaMod* mod, LumaModsStats* out, std::uint32_t capacity, std::uint32_t* count) {
+    static constexpr const char* where = "mods.stats";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    if (luma_out_ready(mod_kernel(), mod, count) != LUMA_OK) {
+        return argument(mod, where, "count");
+    }
+    if (out == nullptr && capacity != 0u) {
+        return argument(mod, where, "out");
+    }
+    std::uint32_t size = 0;
+    if (capacity != 0u) {
+        if (luma_struct_size(mod_kernel(), mod, out, &size) != LUMA_OK) {
+            return argument(mod, where, "out");
+        }
+        if (size < kStatsLeast) {
+            return struct_size(mod, where, size, "LumaModsStats", kStatsLeast);
+        }
+    }
+    make_list();
+    const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+    const HookCountFn hook_count = g_hook_count.load(std::memory_order_acquire);
+    const DrawPrimitivesFn draw_primitives = g_draw_primitives.load(std::memory_order_acquire);
+    const GuardCaughtFn guard_caught = g_guard_caught.load(std::memory_order_acquire);
+    std::uint32_t running = 0;
+    for (const LumaModsInfo& info : g_list) {
+        if (info.state != LUMA_MODS_RUNNING) {
+            continue;
+        }
+        if (running < capacity) {
+            LumaModsStats stats{};
+            stats.order = info.order;
+            std::memcpy(stats.id, info.id, sizeof(stats.id));
+            if (const std::optional<galaxy::modlog::CodeTime> time = galaxy::modlog::code_time(info.id)) {
+                stats.frame_us = micros(time->average_ns);
+                stats.worst_us = micros(time->worst_ns);
+            }
+            if (const LumaMod* const running_one = running_mod(kernel, info.id)) {
+                stats.hooks = hook_count != nullptr ? hook_count(running_one) : 0u;
+                stats.draw_prims = draw_primitives != nullptr ? draw_primitives(running_one) : 0u;
+            }
+            if (guard_caught != nullptr) {
+                (void)guard_caught(info.id, &stats.guard_faults);
+            }
+            stats.last_reload_ok = -1;
+            if (const auto it = g_reloads.find(info.id); it != g_reloads.end()) {
+                stats.reloads = it->second.count;
+                stats.last_reload_ms = it->second.last_ms;
+                stats.last_reload_ok = it->second.last_ok;
+            }
+            // Each entry at the caller's stride (out[i].size, all the same).
+            auto* const at = reinterpret_cast<unsigned char*>(out) + static_cast<std::size_t>(running) * size;
+            if (luma_struct_out(mod_kernel(), mod, at, size, stats) != LUMA_OK) {
+                return argument(mod, where, "out");
+            }
+        }
+        running++;
+    }
+    (void)luma_value_out(mod_kernel(), mod, count, running);
+    return LUMA_OK;
+}
+
+std::int32_t mods_session_hash(const LumaMod* mod, char* buf, std::uint32_t size) {
+    static constexpr const char* where = "mods.session_hash";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    if (buf == nullptr || size < 15u) {
+        return argument(mod, where, "buf");
+    }
+    const std::string text = galaxy::mods::stack_fingerprint(galaxy::mods::session_mods().started_with);
+    if (mod_kernel()->copy_out(mod, buf, text.c_str(), text.size() + 1u) != LUMA_OK) {
+        return argument(mod, where, "buf");
+    }
+    return LUMA_OK;
+}
+
 // Every mod whose services began, when it is taken out (the kernel calls every provider's mod_gone; the id is valid
 // until its mod_end): its line reads TAKEN_OUT.
 void mods_mod_gone(void* user, const LumaMod* mod) {
     options_mod_gone(user, mod);
+    reload_watch_gone(mod);
     kit_mod_gone(mod);
     const LumaServiceKernel* const kernel = g_kernel.load(std::memory_order_acquire);
     if (const char* const id = kernel != nullptr ? kernel->mod_id(mod) : nullptr) {
@@ -1560,6 +1789,9 @@ const LumaModsService kMods = {
     kit_read,
     kit_needing,
     mods_of_mod,
+    mods_stats,
+    mods_session_hash,
+    mods_watch_reload,
 };
 
 // mods' report rows (section 5): {where} first, then the row's own.
@@ -1605,6 +1837,38 @@ const LumaServiceProvider* const kProviders[] = {&kModsProvider, &kIdsProvider, 
 std::span<const LumaServiceProvider* const> providers(void (*log)(const char*)) noexcept {
     g_log = log;
     return kProviders;
+}
+
+void set_game(void* (*find_symbol)(const char*)) noexcept {
+    if (find_symbol == nullptr) {
+        return;
+    }
+    g_hook_count.store(reinterpret_cast<HookCountFn>(find_symbol("luma_hook_count")), std::memory_order_release);
+    g_draw_primitives.store(reinterpret_cast<DrawPrimitivesFn>(find_symbol("luma_draw_primitives")), std::memory_order_release);
+    g_guard_caught.store(reinterpret_cast<GuardCaughtFn>(find_symbol("luma_guard_caught")), std::memory_order_release);
+}
+
+void reload_ended(std::string_view id, std::string_view result, std::uint32_t ms, bool ok) {
+    try {
+        Reloads& reloads = g_reloads[std::string(id)];
+        reloads.count++;
+        reloads.last_ms = ms;
+        reloads.last_ok = ok ? 1 : 0;
+        const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
+        if (kernel == nullptr) {
+            return;
+        }
+        const std::lock_guard<std::mutex> lock(g_options_lock);
+        for (const std::unique_ptr<ReloadWatch>& watch : g_reload_watches) {
+            if (watch->fn == nullptr || watch->watcher == nullptr || kernel->mod_live(watch->watcher) == 0) {
+                continue;
+            }
+            watch->told.push_back({std::string(result), ms, ok});
+            (void)kernel->post(&watch->node.event);  // queued already: the new one goes with it
+        }
+    } catch (...) {
+        // no memory: the reload is not counted, and watchers miss it
+    }
 }
 
 void options_applied(const galaxy::mods::ModInfo& mod) {

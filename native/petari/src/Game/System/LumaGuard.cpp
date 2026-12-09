@@ -30,6 +30,7 @@ NEBULA_GAME_API int32_t luma_guard_cost(const char* mod, uint64_t* avg_ns, uint6
 NEBULA_GAME_API int32_t luma_guard_blame(const LumaGuardThread* thread, const LumaGuardFrame* frame, char* mod, uint32_t mod_size,
                                          char* text, uint32_t text_size);
 NEBULA_GAME_API int32_t luma_guard_faults(const char* mod, uint32_t* count, char* callers, uint32_t callers_size);
+NEBULA_GAME_API int32_t luma_guard_caught(const char* mod, uint32_t* count);
 }
 
 static_assert(offsetof(LumaGuardFrame, fn) == 256 && offsetof(LumaGuardFrame, args) == 264 && offsetof(LumaGuardFrame, result) == 296,
@@ -409,6 +410,7 @@ namespace luma {
                 // faulting thread, whichever it is; any thread reads. The count is atomic; a caller's id is written while
                 // `writing` is held and published by `callersSet` (release): a reader reads only the ids below it.
                 u32 faultsUnder;
+                u32 caught;        // every fault caught in this mod's code this session (luma_guard_caught; mods 1.2's stats)
                 u32 commonSaid;    // the "common place" notice was given (claimed by exchange)
                 u32 writing;
                 u32 callersSet;
@@ -600,6 +602,10 @@ namespace luma {
             void caught(LumaMod* pBoundary, const LumaGuardFrame& rFrame, const Blame& rBlame) {
                 LumaMod* const pOff = rBlame.pOff;
                 __atomic_store_n(modFaulted(pOff), 1u, __ATOMIC_RELEASE);
+                // Counted to the mod whose code faulted (the turned-off one when the walk found no other).
+                if (CostSlot* const pCaughtIn = costSlotOf(rBlame.pFaulted != nullptr ? rBlame.pFaulted : pOff)) {
+                    __atomic_add_fetch(&pCaughtIn->caught, 1u, __ATOMIC_RELAXED);
+                }
                 const u32 kind = rFrame.boundary < LUMA_GUARD_BOUNDARY_COUNT ? rFrame.boundary : LUMA_GUARD_START;
                 const char* const pOffId = modId(pOff);
                 char place[160];
@@ -1240,6 +1246,29 @@ NEBULA_GAME_API int32_t luma_guard_faults(const char* mod, uint32_t* count, char
             }
         }
         return 0;
+    }
+    return -1;
+}
+
+// Every fault the guard caught in a mod's code this session, its own calls' and other mods' alike: their count. 0:
+// found; -1: no such mod this session. Any thread.
+NEBULA_GAME_API int32_t luma_guard_caught(const char* mod, uint32_t* count) {
+    using namespace luma::guard;
+    if (count != nullptr) {
+        *count = 0;
+    }
+    if (mod == nullptr) {
+        return -1;
+    }
+    const u32 used = __atomic_load_n(&sCostUsed, __ATOMIC_ACQUIRE);
+    for (u32 s = 0; s < used; s++) {
+        const CostSlot& rSlot = sCostSlots.at(s);
+        if (same(rSlot.id, mod)) {
+            if (count != nullptr) {
+                *count = __atomic_load_n(&rSlot.caught, __ATOMIC_RELAXED);
+            }
+            return 0;
+        }
     }
     return -1;
 }
