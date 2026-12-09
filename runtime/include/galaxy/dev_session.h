@@ -67,4 +67,29 @@ struct Verdict {
 // `<file>.ack` holding the nonce and removes the file. `why` says what stood in the way otherwise.
 [[nodiscard]] Verdict take(const std::filesystem::path& file);
 
+// A hot-reload request (CONTRACT-M1-M2 8.3): `<mods>/.reload/<id>.request`, which LumaLink writes after it built or
+// cooked the change into the installed mod. Its kind says what changed.
+enum class ReloadKind : std::uint8_t { Code, Textures, Shaders, Tables, Messages, Manifest };
+// "code", "textures", "shaders", "tables", "messages", "manifest".
+[[nodiscard]] std::string_view reload_kind_name(ReloadKind kind);
+[[nodiscard]] std::optional<ReloadKind> reload_kind_named(std::string_view name);
+// The kinds this Nebula reloads; a request of another kind is answered not ok ("not served yet"). luma/capabilities.json
+// says the same list as "reload_kinds" (crates/luma-validate target.rs RELOAD_KINDS): keep the two alike.
+inline constexpr ReloadKind kReloadKindsServed[] = {ReloadKind::Code};
+[[nodiscard]] bool reload_kind_served(ReloadKind kind);
+
+// The most paths one request names.
+inline constexpr std::size_t kMostReloadPaths = 4096u;
+
+struct ReloadRequest {
+    std::string n = "null";  // its number, as JSON: an integer, or null when it gave none
+    ReloadKind kind = ReloadKind::Code;
+    std::vector<std::string> paths;  // the package paths that changed ("layers/base/textures/a.png"); none: all of the kind
+};
+
+// A request's text: {"n": <integer>, "kind": <kind>, "paths": [<package path>...]}, each key optional ("kind" code, no
+// paths, n null), so 1.0's {"n": 7} is a code reload; keys it does not know are left alone. Nothing, and `why` in
+// English, for anything else: not an object, n not an integer, an unknown kind, a path that is absolute or climbs out.
+[[nodiscard]] std::optional<ReloadRequest> parse_reload_request(std::string_view text, std::string& why);
+
 }  // namespace galaxy::dev_session

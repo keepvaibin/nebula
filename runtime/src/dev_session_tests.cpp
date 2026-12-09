@@ -178,6 +178,33 @@ void saves() {
     check(ds::saves_named("isolated") == ds::Saves::Isolated && !ds::saves_named("Isolated") && !ds::saves_named(""), "save names");
 }
 
+void reload_requests() {
+    std::string why;
+    const auto request = [&why](const char* text) { return ds::parse_reload_request(text, why); };
+    const std::optional<ds::ReloadRequest> old = request(R"({"n": 7})");
+    check(old && old->n == "7" && old->kind == ds::ReloadKind::Code && old->paths.empty(), "1.0's {\"n\": 7}: a code reload");
+    const std::optional<ds::ReloadRequest> textures =
+        request(R"({"n": 2, "kind": "textures", "paths": ["layers/base/textures/a.png", "layers/base/textures/b.png"]})");
+    check(textures && textures->n == "2" && textures->kind == ds::ReloadKind::Textures && textures->paths.size() == 2u &&
+              textures->paths[1] == "layers/base/textures/b.png",
+          "a textures request with its paths");
+    const std::optional<ds::ReloadRequest> bare = request(R"({"kind": "manifest", "later": true})");
+    check(bare && bare->n == "null" && bare->kind == ds::ReloadKind::Manifest, "no n: null; a key it does not know left alone");
+    check(!request("[]") && !request("") && !request("{\"n\": 7"), "not an object: refused");
+    check(!request(R"({"n": 1.5})") && !request(R"({"n": "7"})"), "n not an integer: refused");
+    check(!request(R"({"kind": "sounds"})") && !request(R"({"kind": "Code"})") && !request(R"({"kind": 1})"), "an unknown kind: refused");
+    check(!request(R"({"paths": "layers/a.png"})"), "paths not a list: refused");
+    check(!request(R"({"paths": ["../luma.json"]})") && !request(R"({"paths": ["layers//a.png"]})") &&
+              !request(R"({"paths": ["/etc/passwd"]})") && !request(R"({"paths": ["C:/x.png"]})") &&
+              !request(R"({"paths": ["layers\\a.png"]})") && !request(R"({"paths": ["layers/./a.png"]})") &&
+              !request(R"({"paths": [""]})"),
+          "a path that is absolute, climbs out or is not of the form: refused");
+    check(ds::reload_kind_name(ds::ReloadKind::Shaders) == "shaders" && ds::reload_kind_named("tables") == ds::ReloadKind::Tables &&
+              !ds::reload_kind_named("table"),
+          "kind names");
+    check(ds::reload_kind_served(ds::ReloadKind::Code), "code reloads are served");
+}
+
 }  // namespace
 
 int main() {
@@ -186,6 +213,7 @@ int main() {
     place_and_age();
     take();
     saves();
+    reload_requests();
     if (failed != 0) {
         std::fprintf(stderr, "%d dev session check(s) failed\n", failed);
         return 1;

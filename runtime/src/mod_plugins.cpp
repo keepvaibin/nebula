@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/mod_plugins.h"
+#include "galaxy/dev_session.h"
 #include "galaxy/mod_load_sentence.h"
 #include "galaxy/path_text.h"
 #include "galaxy/mods.h"
@@ -78,6 +79,7 @@ std::size_t g_copies = 0;  // running copies made for reloads: the next one's nu
 struct Reload {
     std::string id;
     std::string n = "null";        // the request's number, as JSON
+    galaxy::dev_session::ReloadKind kind = galaxy::dev_session::ReloadKind::Code;
     std::vector<std::string> out;  // the ids taken out for it, as the game told them
     std::uint32_t frames = 0;      // frames since it was asked
     bool asked = false;            // a take-out was asked (the mod was running)
@@ -863,21 +865,14 @@ std::string json_list(const std::vector<std::string>& texts) {
     return out + "]";
 }
 
-// A request's number: the file is {"n": <integer>}; anything else is a reload with n null, said.
-std::string request_number(const std::filesystem::path& request, const std::string& id) {
+// A request file's text (at most 1 MiB read), as 8.3 gives it (dev_session::parse_reload_request).
+std::optional<galaxy::dev_session::ReloadRequest> read_request(const std::filesystem::path& request, std::string& why) {
     std::ifstream in(request, std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const std::size_t key = text.find("\"n\"");
-    const std::size_t colon = key == std::string::npos ? std::string::npos : text.find(':', key);
-    std::size_t at = colon == std::string::npos ? text.size() : text.find_first_not_of(" \t\r\n", colon + 1);
-    std::string digits;
-    if (at < text.size() && text[at] == '-') digits += text[at++];
-    while (at < text.size() && text[at] >= '0' && text[at] <= '9' && digits.size() < 19u) digits += text[at++];
-    if (digits.empty() || digits == "-") {
-        say(id + ": the reload request is not {\"n\": <integer>}; reloaded with n null");
-        return "null";
-    }
-    return digits;
+    std::string text;
+    text.resize(1u << 20);
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<std::size_t>(in.gcount()));
+    return galaxy::dev_session::parse_reload_request(text, why);
 }
 
 // A file written whole, then renamed into place: a reader sees the old one or the new one.
@@ -895,27 +890,71 @@ void write_whole(const std::filesystem::path& file, const std::string& text) {
     if (error) std::filesystem::remove(part, error);
 }
 
-// The reload's end: reload.result for LumaLink, the fact reload.<id>, one log line.
-void end_reload(bool ok, const LumaRefusal* refusal, const std::string& why, const std::vector<std::string>& started) {
-    const Reload& r = *g_reload;
+// A request's result (8.3), whole: its kind, ok, how long it took, how many it reloaded, the mods taken out and started
+// (a code reload's), the frames, why not, the validator's refusal (code, names, values) and whether only a restart
+// shows the change.
+struct ResultFacts {
+    bool ok = false;
+    std::uint32_t ms = 0;
+    std::size_t count = 0;
+    std::vector<std::string> took_out;
+    std::vector<std::string> started;
+    std::uint32_t frames = 0;
+    std::string why;
+    const LumaRefusal* refusal = nullptr;
+    bool restart = false;
+};
+
+// The result's JSON (one line) and its facts' part (the fact reload.<id>).
+std::pair<std::string, std::string> result_json(const std::string& n, galaxy::dev_session::ReloadKind kind, const ResultFacts& f) {
     std::string code = "null";
     std::vector<std::string> names;
     std::vector<std::string> values;
-    if (refusal != nullptr && refusal->code != 0u) {
-        code = std::to_string(refusal->code);
-        const std::uint32_t count = refusal->count < LUMA_REFUSAL_MOST ? refusal->count : LUMA_REFUSAL_MOST;
+    if (f.refusal != nullptr && f.refusal->code != 0u) {
+        code = std::to_string(f.refusal->code);
+        const std::uint32_t count = f.refusal->count < LUMA_REFUSAL_MOST ? f.refusal->count : LUMA_REFUSAL_MOST;
         for (std::uint32_t i = 0; i < count; ++i) {
-            names.emplace_back(refusal->names[i] != nullptr ? refusal->names[i] : "?");
-            values.emplace_back(refusal->values[i] != nullptr ? refusal->values[i] : "");
+            names.emplace_back(f.refusal->names[i] != nullptr ? f.refusal->names[i] : "?");
+            values.emplace_back(f.refusal->values[i] != nullptr ? f.refusal->values[i] : "");
         }
     }
-    const std::string facts = "\"ok\": " + std::string(ok ? "true" : "false") + ", \"took_out\": " + json_list(r.out) +
-                              ", \"started\": " + json_list(started) + ", \"frames\": " + std::to_string(r.frames) + ", \"why\": " + json_string(why);
-    const std::string result = "{\"n\": " + r.n + ", " + facts + ", \"code\": " + code + ", \"names\": " + json_list(names) +
-                               ", \"values\": " + json_list(values) + "}";
-    write_whole(reload_folder() / (r.id + ".result"), result + "\n");
+    const std::string facts = "\"kind\": " + json_string(galaxy::dev_session::reload_kind_name(kind)) + ", \"ok\": " +
+                              std::string(f.ok ? "true" : "false") + ", \"ms\": " + std::to_string(f.ms) +
+                              ", \"count\": " + std::to_string(f.count) + ", \"took_out\": " + json_list(f.took_out) +
+                              ", \"started\": " + json_list(f.started) + ", \"frames\": " + std::to_string(f.frames) +
+                              ", \"why\": " + json_string(f.why);
+    const std::string result = "{\"n\": " + n + ", " + facts + ", \"code\": " + code + ", \"names\": " + json_list(names) +
+                               ", \"values\": " + json_list(values) + ", \"restart\": " + (f.restart ? "true" : "false") + "}";
+    return {result, facts};
+}
+
+// A request answered at once, with no reload begun: a kind not served yet, or a request not of 8.3's form.
+void answer_now(const std::string& id, const std::string& n, galaxy::dev_session::ReloadKind kind, const std::string& why) {
+    ResultFacts f;
+    f.why = why;
+    const auto [result, facts] = result_json(n, kind, f);
+    write_whole(reload_folder() / (id + ".result"), result + "\n");
+    galaxy::luma_mods::reload_ended(id, result, 0u, false);
+    galaxy::modlog::fact("reload." + id, "{" + facts + "}");
+    say(id + ": " + std::string(galaxy::dev_session::reload_kind_name(kind)) + " not reloaded: " + why);
+}
+
+// The reload's end: reload.result for LumaLink, the fact reload.<id>, one log line.
+void end_reload(bool ok, const LumaRefusal* refusal, const std::string& why, const std::vector<std::string>& started) {
+    const Reload& r = *g_reload;
     const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - r.began).count();
-    galaxy::luma_mods::reload_ended(r.id, result, took < 0 ? 0u : took > 0xFFFFFFFF ? 0xFFFFFFFFu : static_cast<std::uint32_t>(took), ok);
+    ResultFacts f;
+    f.ok = ok;
+    f.ms = took < 0 ? 0u : took > 0xFFFFFFFF ? 0xFFFFFFFFu : static_cast<std::uint32_t>(took);
+    f.count = started.size();
+    f.took_out = r.out;
+    f.started = started;
+    f.frames = r.frames;
+    f.why = why;
+    f.refusal = refusal;
+    const auto [result, facts] = result_json(r.n, r.kind, f);
+    write_whole(reload_folder() / (r.id + ".result"), result + "\n");
+    galaxy::luma_mods::reload_ended(r.id, result, f.ms, ok);
     galaxy::modlog::fact("reload." + r.id, "{" + facts + "}");
     say(r.id + (ok ? " reloaded" : " not reloaded: " + why) + " (" + std::to_string(r.frames) + " frames)");
     g_reload.reset();
@@ -1102,9 +1141,18 @@ void dev_frame() {
         const std::filesystem::path request = reload_folder() / (id + ".request");
         std::error_code error;
         if (!std::filesystem::is_regular_file(request, error)) continue;
-        std::string n = request_number(request, id);
+        std::string why;
+        const std::optional<galaxy::dev_session::ReloadRequest> asked = read_request(request, why);
         std::filesystem::remove(request, error);
-        begin_reload(id, std::move(n));
+        if (!asked) {
+            answer_now(id, "null", galaxy::dev_session::ReloadKind::Code, "the request is not of its form: " + why);
+            return;
+        }
+        if (!galaxy::dev_session::reload_kind_served(asked->kind)) {
+            answer_now(id, asked->n, asked->kind, "not served yet");
+            return;
+        }
+        begin_reload(id, asked->n);
         return;
     }
 }

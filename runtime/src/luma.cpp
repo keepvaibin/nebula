@@ -1695,4 +1695,85 @@ std::optional<Session> parse(std::string_view text, std::string& why) {
     return session;
 }
 
+namespace {
+constexpr std::string_view kReloadKindNames[] = {"code", "textures", "shaders", "tables", "messages", "manifest"};
+
+// A package path: '/' between parts, no empty, "." or ".." part, no '\\' or ':' (not a drive), no 0.
+bool package_path(const std::string& text) {
+    if (text.empty() || text.size() > 1024u || text.find('\0') != std::string::npos || text.find('\\') != std::string::npos ||
+        text.find(':') != std::string::npos) {
+        return false;
+    }
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = std::min(text.find('/', start), text.size());
+        const std::string_view part(text.data() + start, end - start);
+        if (part.empty() || part == "." || part == "..") return false;
+        start = end + 1u;
+    }
+    return true;
+}
+}  // namespace
+
+std::string_view reload_kind_name(ReloadKind kind) {
+    const auto index = static_cast<std::size_t>(kind);
+    return index < std::size(kReloadKindNames) ? kReloadKindNames[index] : std::string_view("code");
+}
+
+std::optional<ReloadKind> reload_kind_named(std::string_view name) {
+    for (std::size_t i = 0; i < std::size(kReloadKindNames); ++i) {
+        if (kReloadKindNames[i] == name) return static_cast<ReloadKind>(i);
+    }
+    return std::nullopt;
+}
+
+bool reload_kind_served(ReloadKind kind) {
+    return std::find(std::begin(kReloadKindsServed), std::end(kReloadKindsServed), kind) != std::end(kReloadKindsServed);
+}
+
+std::optional<ReloadRequest> parse_reload_request(std::string_view text, std::string& why) {
+    const std::optional<luma::Value> root = luma::Parser(text).whole();
+    if (!root || root->object() == nullptr) {
+        why = "it is not a JSON object";
+        return std::nullopt;
+    }
+    ReloadRequest request;
+    if (const luma::Value* n = root->get("n"); n != nullptr && n->number() != nullptr) {
+        const double number = *n->number();
+        if (!(number >= -9007199254740991.0 && number <= 9007199254740991.0) || number != std::floor(number)) {
+            why = "its n is not an integer";
+            return std::nullopt;
+        }
+        request.n = std::to_string(static_cast<long long>(number));
+    } else if (n != nullptr && !std::holds_alternative<std::monostate>(n->data)) {
+        why = "its n is not an integer";
+        return std::nullopt;
+    }
+    if (const luma::Value* kind = root->get("kind"); kind != nullptr) {
+        const std::string* name = kind->string();
+        const std::optional<ReloadKind> named = name != nullptr ? reload_kind_named(*name) : std::nullopt;
+        if (!named) {
+            why = "its kind is not code, textures, shaders, tables, messages or manifest";
+            return std::nullopt;
+        }
+        request.kind = *named;
+    }
+    if (const luma::Value* paths = root->get("paths"); paths != nullptr) {
+        const luma::Array* items = paths->array();
+        if (items == nullptr || items->size() > kMostReloadPaths) {
+            why = "its paths are not a list of at most 4096";
+            return std::nullopt;
+        }
+        for (const luma::Value& item : *items) {
+            const std::string* path = item.string();
+            if (path == nullptr || !package_path(*path)) {
+                why = "its paths hold one that is not a package path";
+                return std::nullopt;
+            }
+            request.paths.push_back(*path);
+        }
+    }
+    return request;
+}
+
 }  // namespace galaxy::dev_session

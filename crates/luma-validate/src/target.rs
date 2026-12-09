@@ -13,6 +13,11 @@ pub const TARGET_SCHEMA: u32 = 2;
 /// capabilities.json's form.
 pub const CAPABILITIES_SCHEMA: u32 = 1;
 
+/// The hot-reload kinds a Dev Mode Nebula serves (CONTRACT-M1-M2 8.3), as `reload_kinds` says them: LumaLink asks only
+/// for these; a request of another kind is answered not ok. The game's own list is dev_session.h kReloadKindsServed:
+/// keep the two alike.
+pub const RELOAD_KINDS: [&str; 1] = ["code"];
+
 /// What both files are made from.
 pub struct TargetInput<'a> {
     /// This Nebula's version.
@@ -124,7 +129,10 @@ pub fn capabilities_json(input: &TargetInput) -> String {
     }
     let categories: Vec<String> = crate::rules::manifest::CATEGORIES.iter().map(|c| quoted(c)).collect();
     let _ = writeln!(out, "  \"categories\": [{}],", categories.join(", "));
-    let _ = writeln!(out, "  \"dev_mode\": {}", input.dev_mode);
+    let _ = writeln!(out, "  \"dev_mode\": {},", input.dev_mode);
+    // Hot reload is Dev Mode's: a build without it reloads nothing.
+    let kinds: Vec<String> = if input.dev_mode { RELOAD_KINDS.iter().map(|k| quoted(k)).collect() } else { Vec::new() };
+    let _ = writeln!(out, "  \"reload_kinds\": [{}]", kinds.join(", "));
     out.push_str("}\n");
     out
 }
@@ -175,6 +183,8 @@ mod tests {
         assert_eq!(root.get("permissions").and_then(|v| v.get("net")).and_then(|v| v.as_str()), Some("net"));
         assert_eq!(root.get("renderer_features").map(|v| v.items().len()), Some(2));
         assert_eq!(root.get("dev_mode").and_then(|v| v.as_bool()), Some(true));
+        let kinds: Vec<&str> = root.get("reload_kinds").map(|v| v.items().iter().filter_map(|k| k.as_str()).collect()).unwrap_or_default();
+        assert_eq!(kinds, RELOAD_KINDS);
         assert!(!c.contains('\r') && c.ends_with("}\n"));
     }
 
@@ -188,5 +198,6 @@ mod tests {
         assert_eq!(t.get("lumacore_api").and_then(|v| v.as_str()), Some("1.0"));
         let c = crate::json::parse(capabilities_json(&input).as_bytes()).unwrap();
         assert!(c.get("renderer_features").is_some_and(|v| !v.is_array()));
+        assert_eq!(c.get("reload_kinds").map(|v| v.items().len()), Some(0));
     }
 }
