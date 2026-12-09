@@ -211,8 +211,26 @@ void page_fact(std::uint32_t row, std::string_view label, std::string_view value
 void fact(const std::string& key, const std::string& json);
 // Whether this run has the harness, so a screen builds its facts' JSON only then.
 [[nodiscard]] bool facts_wanted();
-// `text` as a JSON string, quoted and escaped, appended to `out`.
-void append_json_text(std::string& out, std::string_view text);
+// `text` as a JSON string, quoted and escaped, appended to `out`. In the header: the Android launcher's import library
+// (libnebula_mods.so) has mod_check.cpp, whose modpack export writes JSON, without the rest of the log.
+inline void append_json_text(std::string& out, std::string_view text) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    out += '"';
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (byte < 0x20u) {
+            out += "\\u00";
+            out += kHex[byte >> 4];
+            out += kHex[byte & 0xFu];
+        } else {
+            out += c;
+        }
+    }
+    out += '"';
+}
 // In a harness run, an entry opened whole (A or Space on its row) as `modlog.entry {"mod", "pages", "text"}`: the
 // window's pages and the text they hold, all of it.
 void entry_fact(std::string_view mod, std::uint32_t pages, std::string_view text);

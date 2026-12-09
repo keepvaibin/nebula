@@ -66,22 +66,9 @@ LumaModLogFact harness_fact() {
     return harness->fact;
 }
 
-// `text` as a JSON string, quotes included.
+// `text` as a JSON string, quotes included (mod_log.h).
 void append_json(std::string& out, std::string_view text) {
-    out += '"';
-    for (const char c : text) {
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += c;
-        } else if (static_cast<unsigned char>(c) < 0x20u) {
-            char escaped[8];
-            std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
-            out += escaped;
-        } else {
-            out += c;
-        }
-    }
-    out += '"';
+    append_json_text(out, text);
 }
 
 void add(const LumaModLogEntry& entry) {
@@ -406,10 +393,6 @@ void fact(const std::string& key, const std::string& json) {
 
 bool facts_wanted() {
     return harness_fact() != nullptr;
-}
-
-void append_json_text(std::string& out, std::string_view text) {
-    append_json(out, text);
 }
 
 void page_fact(std::uint32_t row, std::string_view label, std::string_view value) {

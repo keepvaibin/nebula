@@ -174,6 +174,16 @@ void export_choice() {
     }
 }
 
+// The modpack's luma.json head names the pack as the player typed it: a JSON string whatever the name holds. The
+// escaper is in mod_log.h, for the Android launcher's import library, which builds the export without the log.
+void export_head_text() {
+    std::string out;
+    galaxy::modlog::append_json_text(out, std::string_view("My \"Pack\" C:\\mods\n\x01\x1f\x7f\xc3\xa9", 23));
+    expect(out == "\"My \\\"Pack\\\" C:\\\\mods\\u000a\\u0001\\u001f\x7f\xc3\xa9\"",
+           "a pack's name in JSON: quotes and backslashes escaped, control bytes as \\u00xx, the rest as given");
+    if (out.find("u000a") == std::string::npos) std::fprintf(stderr, "  JSON text was: %s\n", out.c_str());
+}
+
 // A mod with errors is red on the lists (MODQA-051): Not A Mod holds no mod; the toolkit has no error.
 void fault_marks(int toolkit) {
     const NativeSettingsView v = view();
@@ -667,6 +677,7 @@ int main() {
     expect(press("DONE"), "the toolkit's page closes");
     fault_marks(toolkit);
     export_choice();
+    export_head_text();
     needs_and_overlaps();
     pack_contents();
     card();
