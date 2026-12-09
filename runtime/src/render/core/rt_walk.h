@@ -457,10 +457,9 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
 //           roughness 0.5 (rt_mirror.hlsli kTracedRoughMedium);
 //   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
-//   Ultra   High with two reflection rays a pixel (kRtPartsTwoRays: half the noise on glossy metal).
 //   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): two
-//           reflection rays a pixel (kRtPartsTwoRays: half the noise on glossy metal), more segments inside a
-//           crystal, the volume's finer steps.
+//           reflection rays a pixel (kRtPartsTwoRays: half the noise on glossy metal), two rays to the sun's disc,
+//           16 lamp candidates, five bounce neighbours, four segments inside a crystal, two sun rays in the air.
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
@@ -693,6 +692,14 @@ public:
     std::uint32_t frame_whole = 0x20808080u;      // word 22 of a draw the game shows whole (rt_glue.cpp rt_whole_light)
     std::vector<float> frame_set_fills;            // each light set's fill for the shaders (t2; rt_glue.cpp rt_set_fills)
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
+    // The Observatory's star core's own glow draw this walk (rt_glue.cpp rt_scene_items): its live colour (0-1, the
+    // display's), its body in the world (radius in [3]) and its candela by its luminance and size. The landmark lamp
+    // takes them as the frame's lamps are finished; cleared by rt_takes_lamps.
+    bool frame_core_found = false;
+    float frame_core_colour[3]{};
+    float frame_core_body[4]{};
+    float frame_core_candela = 0.0f;
+    float core_told[4]{-1.0f, -1.0f, -1.0f, -1.0f};  // the colour and candela last logged
     // The game's lamp beams of this walk (rt_light_volumes): as lights, and the slots of their volumes' draws, sorted.
     std::vector<RtLamp> frame_beam_lamps;
     std::vector<std::uint32_t> frame_hidden_lights;

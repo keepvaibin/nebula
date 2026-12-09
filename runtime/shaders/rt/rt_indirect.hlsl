@@ -324,7 +324,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         own_at = r.at;
-        const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : mode == kModeHigh ? 3u : 1u;
+        const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : mode == kModeHigh ? (rt_part_ultra(kPartIndirect) ? 5u : 3u) : 1u;
         const float2 centre = before_half.x >= 0.0f ? before_half : float2(id.xy) + 0.5f;
         for (uint k = 0u; k < neighbours; ++k) {
             const float2 u = rt_random2(seed);

@@ -165,9 +165,10 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         e.id = emitter_id(lamp.id);
         const float spread = std::isfinite(lamp.spread) ? std::clamp(lamp.spread, 0.0f, kRtBeamMostSpread) : 0.0f;
         e.kind = kRtEmitterBeam | static_cast<std::uint32_t>(std::lround(spread * kRtBeamSpreadUnit)) << 16u;
-        if (spread > 0.0f) {
+        // A cone's candela within a lamp's most, its colour as it is (a colour over 1 keeps its hue and its share).
+        if (spread > 0.0f && lamp.candela > kRtLampMostCandela) {
             for (float& c : e.colour) {
-                c = std::min(c / lamp.candela, 1.0f) * std::min(lamp.candela, kRtLampMostCandela);
+                c *= kRtLampMostCandela / lamp.candela;
             }
         }
         e.slot = lamp.slot;

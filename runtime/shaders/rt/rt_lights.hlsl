@@ -112,7 +112,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             float kept_target = 0.0f;
             float4 kept_at = float4(0.0f, 0.0f, 0.0f, 0.0f);
             // This frame's candidates.
-            const uint tries = min(lights, level >= 2u ? 8u : 4u);
+            const uint tries = min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u);
             const uint strong = lights > tries ? tries / 2u : 0u;  // the list's first, the tile's strongest: each for certain
             const float each = float(lights - strong) / float(max(tries - strong, 1u));  // what one of the others stands for
             const float tried = rt_sample(id.xy, g_more.y, kSampleLightTry).x;  // where in its run each candidate is
@@ -317,7 +317,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float lamp_share = mesh_lamp ? smoothstep(0.05f, 0.2f, material.r) : 1.0f;
                 const float3 l = (kept_at.xyz - s.at) / max(length(kept_at.xyz - s.at), 1e-3f);
                 const float facing_l = dot(s.smooth_, l);
-                if (weight > 0.0f && level >= 3u && lamp_share > 0.0f && mirror_lit(bits) && facing_l > 1e-3f) {
+                // From Medium up: by High alone a Medium picture's lamps lit the floor but left no highlight on it.
+                if (weight > 0.0f && level >= 2u && lamp_share > 0.0f && mirror_lit(bits) && facing_l > 1e-3f) {
                     const uint item_ = g_item_map.Load(int3(pixel, 0)).x;
                     const uint word = item_ != 0u ? g_items.Load(g_at.x + (item_ - 1u) * kItemBytes + 60u) : 0u;
                     const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(int3(pixel, 0)).rgb, word);

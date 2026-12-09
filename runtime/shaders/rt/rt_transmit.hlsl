@@ -619,7 +619,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         // A fall's sheet walks its last step alone: one look on into the scene along the way its face bends
         // (`dir`: in by its rippled face, out by the sheet's own), past no clear face (g_look_bare), shaded as every
         // walk's end (below).
-        const uint walk_steps = foam ? 1u : kWalkSteps;
+        // Ultra: four segments inside a body (a crystal's light turned inside twice more before it leaves).
+        const uint inside_segments = rt_part_ultra(kPartTransmit) ? 2u * kInsideSegments : kInsideSegments;
+        const uint walk_steps = foam ? 1u : inside_segments + 1u;
         g_look_bare = foam;
         if (foam) {
             phase = kStepLast;
@@ -746,7 +748,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     from = h.at + h.ns * s.skin;
                     out_normal = h.ns;
                     ++segment;
-                    phase = segment < kInsideSegments ? kStepFirst : kStepLast;
+                    phase = segment < inside_segments ? kStepFirst : kStepLast;
                 }
             }
         }

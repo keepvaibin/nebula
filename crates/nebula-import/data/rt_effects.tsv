@@ -1195,7 +1195,7 @@ KouraShineGlow03	star sparkle	150	own
 KouraShineHandyGlow00	not added to the picture	0	steady
 KouraShineHandyGlow01	star sparkle	150	own
 KouraShineHandyGlow02	star sparkle	150	own
-KouraTailLamp00	not added to the picture	0	steady
+KouraTailLamp00	glow or lamp	150	steady
 KouraTailLamp01	not added to the picture	0	steady
 KuriboChiefWalkSmoke00	not added to the picture	0	steady
 LargeChainBreak00	not added to the picture	0	steady
@@ -1218,7 +1218,7 @@ LavaBreakRockD01	not added to the picture	0	steady
 LavaBreakRockD02	fire or lava	500	flicker
 LavaColumn00	not added to the picture	0	steady
 LavaColumn01	not added to the picture	0	steady
-LavaColumn02	not added to the picture	0	steady
+LavaColumn02	fire or lava	500	flicker
 LavaColumn03	not added to the picture	0	steady
 LavaColumn04	not added to the picture	0	steady
 LavaColumnL00	not added to the picture	0	steady
@@ -1963,7 +1963,7 @@ PrizeRingGet01	pick-up glow	100	flash
 PrizeRingGet02	pick-up glow	100	flash
 PrizeRingGet03	not added to the picture	0	steady
 PrizeRingGet04	not added to the picture	0	steady
-PrizeRingWaitLight00	not added to the picture	0	steady
+PrizeRingWaitLight00	pick-up glow	100	steady
 PrizeRingWaitLight01	not added to the picture	0	steady
 PukupukuLandSplash00	not added to the picture	0	steady
 PukupukuLandSplash01	water	0	steady
@@ -1980,7 +1980,7 @@ QuestionCoinGet00	not added to the picture	0	steady
 QuestionCoinGet01	pick-up glow	100	flash
 QuestionCoinGet02	not added to the picture	0	steady
 QuestionCoinGlow00	pick-up glow	100	flash
-QuestionCoinLight00	not added to the picture	0	steady
+QuestionCoinLight00	pick-up glow	100	steady
 RaceGoal00	glow or lamp	300	steady
 RaceStart00	not added to the picture	0	steady
 RaceStart01	glow or lamp	300	steady
@@ -2244,7 +2244,7 @@ StarDustVanish00	not added to the picture	0	steady
 StarDustVanish01	star sparkle	150	own
 StarFanIcon00	not added to the picture	0	steady
 StarFanIcon01	not added to the picture	0	steady
-StarGet00	not added to the picture	0	steady
+StarGet00	star sparkle	150	flash
 StarGet01	not added to the picture	0	steady
 StarPieceBreak00	not added to the picture	0	steady
 StarPieceBreak01	star sparkle	150	own

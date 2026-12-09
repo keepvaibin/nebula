@@ -121,6 +121,21 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             rt_count_occluder(on_water, dimmed ? kOccluderBlended : kOccluderReached);
         }
+        // Ultra: a second ray to another point of the sun's disc, the two averaged (half the noise in a penumbra before
+        // the filters), its blended things' tint the first ray's; the distance the nearer caster's.
+        if (rt_part_ultra(kPartSun)) {
+            const float3 toward2 = within(g_sun.xyz, g_sun.w, rt_sample(id.xy, g_more.y, kSampleSun | kSampleSecond));
+            uint met2;
+            g_ray_own_slot = own_item != 0u && (g_items.Load(own_at + 4u) & kItemSetCharacter) != 0u ? g_items.Load(own_at) : 0xFFFFFFFFu;
+            g_ray_own_reach = kCharacterSkin;
+            const float occluder2 = occluder_at_but(from_surface + toward2 * clear, toward2, 200000.0f,
+                                                    kMaskSolid | kMaskCutout | kMaskShadowOnly, false,
+                                                    own_item != 0u ? (own_item - 1u) | (clump ? kOwnWhole : 0u) : 0xFFFFFFFFu, met2);
+            g_ray_own_slot = 0xFFFFFFFFu;
+            const float3 seen2 = occluder2 >= 0.0f ? float3(0.0f, 0.0f, 0.0f) : occluder >= 0.0f ? float3(1.0f, 1.0f, 1.0f) : v.rgb;
+            const float w2 = occluder >= 0.0f || occluder2 < 0.0f ? v.w : min(occluder2 + clear, kFarthestOccluder);
+            v = float4(0.5f * (v.rgb + seen2), w2);
+        }
     } else {
         rt_count_occluder(on_water, kOccluderTurned);
     }
