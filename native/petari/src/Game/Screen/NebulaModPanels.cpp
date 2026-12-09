@@ -4,6 +4,7 @@
 #include "Game/Screen/LayoutActor.hpp"
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Screen/NebulaHomeMenu.hpp"
+#include "Game/Screen/NebulaPanelFit.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Screen/NebulaUi.hpp"
@@ -75,6 +76,68 @@ namespace {
         f32 height;
         measure(pText, 4000.0f, &width, &height);
         return width;
+    }
+
+    // A row text's fit (NebulaPanelFit, MODQA-026): its whole width as filled, the room it was last fitted to, and the
+    // width it is drawn at there.
+    struct Fit {
+        f32 full;
+        f32 room;
+        f32 drawn;
+    };
+
+    // `pText` (at most cLabelRoom units) in pBox, in `room`: whole, narrowed down to cLeastSqueeze, or its longest start
+    // that fits so with an ellipsis; nothing at all when not even the ellipsis fits. Only when the room changed.
+    void fitText(TextBox* pBox, const char16_t* pText, Fit& rFit, f32 room) {
+        if (room == rFit.room) {
+            return;
+        }
+        rFit.room = room;
+        setText(pBox, pText);
+        NebulaPanelFit::Squeeze squeeze = NebulaPanelFit::squeeze(rFit.full, room);
+        f32 width = rFit.full;
+        if (squeeze.cut) {
+            char16_t cut[cLabelRoom + 1];
+            s32 total = 0;
+            while (total < static_cast< s32 >(cLabelRoom) - 1 && pText[total] != 0) {
+                total++;
+            }
+            // The first `length` units, no space at their end, and an ellipsis.
+            auto shorten = [&](s32 length) {
+                s32 i = 0;
+                for (; i < length; i++) {
+                    cut[i] = pText[i];
+                }
+                while (i > 0 && cut[i - 1] == u' ') {
+                    i--;
+                }
+                cut[i++] = 0x2026;
+                cut[i] = 0;
+            };
+            s32 fits = 0;
+            s32 longest = total - 1;
+            while (fits < longest) {
+                const s32 length = (fits + longest + 1) / 2;
+                shorten(length);
+                setText(pBox, cut);
+                if (widthOf(pBox) * NebulaPanelFit::cLeastSqueeze <= room) {
+                    fits = length;
+                } else {
+                    longest = length - 1;
+                }
+            }
+            shorten(fits);
+            setText(pBox, cut);
+            width = widthOf(pBox);
+            squeeze = NebulaPanelFit::squeeze(width, room);
+            if (squeeze.cut) {
+                setText(pBox, u"");
+                width = 0.0f;
+                squeeze.scale = 1.0f;
+            }
+        }
+        pBox->mScale = Vec2f(squeeze.scale, 1.0f);
+        rFit.drawn = width * squeeze.scale;
     }
 
     // A keys item's keycap text: "key:f5" F5, "mouse:middle" MMB, "action:jump" the mod's action as the player presses
@@ -189,6 +252,8 @@ private:
         Window* cap[cCaps];
         TextBox* capText[cCaps];
         u32 capsSeen;  // its keycaps' texts as last filled (keysHash): an action's changes with the controller in use
+        Fit labelFit;
+        Fit valueFit;
     };
     struct PanelPanes {
         Pane* group;
@@ -330,6 +395,8 @@ private:
         setTextStyle(rRow.value, size, valueColour, valueColour, 5);
         setText(rRow.label, rData.label);
         setText(rRow.value, rData.value);
+        rRow.labelFit = Fit{widthOf(rRow.label), -1.0f, 0.0f};
+        rRow.valueFit = Fit{rData.value[0] != 0 ? widthOf(rRow.value) : 0.0f, -1.0f, 0.0f};
         s32 caps = 0;
         rRow.capsSeen = 0;
         if (rData.kind == LUMA_UI_ROW_KEYS) {
@@ -355,10 +422,10 @@ private:
             switch (rData.kind) {
             case LUMA_UI_ROW_TITLE:
             case LUMA_UI_ROW_VALUE:
-                need = widthOf(rRow.label) + (rData.value[0] != 0 ? cColumnGap + widthOf(rRow.value) : 0.0f);
+                need = rRow.labelFit.full + (rData.value[0] != 0 ? cColumnGap + rRow.valueFit.full : 0.0f);
                 break;
             case LUMA_UI_ROW_BAR:
-                need = widthOf(rRow.label) + cColumnGap + cBarLeast + (rData.value[0] != 0 ? cColumnGap + widthOf(rRow.value) : 0.0f);
+                need = rRow.labelFit.full + cColumnGap + cBarLeast + (rData.value[0] != 0 ? cColumnGap + rRow.valueFit.full : 0.0f);
                 break;
             case LUMA_UI_ROW_KEYS:
                 for (s32 c = 0; c < cCaps; c++) {
@@ -366,10 +433,10 @@ private:
                         need += widthOf(rRow.capText[c]) + cCapPad * 2.0f + cCapGap;
                     }
                 }
-                need += cColumnGap * 0.5f + widthOf(rRow.label);
+                need += cColumnGap * 0.5f + rRow.labelFit.full;
                 break;
             case LUMA_UI_ROW_TEXT:
-                need = widthOf(rRow.label);
+                need = rRow.labelFit.full;
                 break;
             default:
                 break;
@@ -459,28 +526,58 @@ private:
                 rRow.value->SetVisible(texts && rData.kind != LUMA_UI_ROW_KEYS && rData.kind != LUMA_UI_ROW_TEXT && rData.value[0] != 0);
                 rRow.track->SetVisible(rData.kind == LUMA_UI_ROW_BAR || rData.kind == LUMA_UI_ROW_SEPARATOR);
                 rRow.fill->SetVisible(rData.kind == LUMA_UI_ROW_BAR && rData.fill > 0.0f);
+                // Each text in its room (NebulaPanelFit): nothing of the row past the inner edges (MODQA-026).
+                const f32 innerRight = left + width - cPadX;
                 f32 labelX = left + cPadX;
+                f32 labelRoom = inner;
                 if (rData.kind == LUMA_UI_ROW_KEYS) {
+                    f32 capsFull = 0.0f;
+                    for (s32 c = 0; c < cCaps; c++) {
+                        if (rRow.cap[c]->IsVisible()) {
+                            capsFull += widthOf(rRow.capText[c]) + cCapPad * 2.0f + cCapGap;
+                        }
+                    }
+                    const f32 capScale = NebulaPanelFit::capsScale(capsFull - cCapGap, inner);
                     f32 x = left + cPadX;
+                    bool any = false;
                     for (s32 c = 0; c < cCaps; c++) {
                         if (!rRow.cap[c]->IsVisible()) {
                             continue;
                         }
-                        const f32 capWidth = widthOf(rRow.capText[c]) + cCapPad * 2.0f;
+                        const f32 capWidth = (widthOf(rRow.capText[c]) + cCapPad * 2.0f) * capScale;
+                        const bool fits = x + capWidth <= innerRight + 0.5f;
+                        rRow.cap[c]->SetAlpha(fits ? 1.0f : 0.0f);
+                        rRow.capText[c]->SetAlpha(fits ? 1.0f : 0.0f);
+                        if (!fits) {
+                            continue;
+                        }
+                        any = true;
                         shape(rRow.cap[c], x + capWidth * 0.5f, rowMid, capWidth, cKeyHeight, 5.0f);
                         rRow.capText[c]->mTranslate = Vec3f(x + capWidth * 0.5f, textCentre(rowMid, cCapSize), 0.0f);
-                        x += capWidth + cCapGap;
+                        rRow.capText[c]->mScale = Vec2f(capScale, 1.0f);
+                        x += capWidth + cCapGap * capScale;
                     }
-                    labelX = x + cColumnGap * 0.5f - cCapGap;
+                    labelX = any ? x + cColumnGap * 0.5f - cCapGap * capScale : x;
+                    labelRoom = innerRight - labelX;
+                    fitText(rRow.label, rData.label, rRow.labelFit, labelRoom > 0.0f ? labelRoom : 0.0f);
+                } else if (texts) {
+                    const f32 middle = rData.kind == LUMA_UI_ROW_BAR ? cBarLeast : 0.0f;
+                    const f32 valueFull = rData.kind == LUMA_UI_ROW_TEXT ? 0.0f : rRow.valueFit.full;
+                    const NebulaPanelFit::Rooms rooms =
+                        NebulaPanelFit::rooms(inner, rRow.labelFit.full, valueFull, cColumnGap, middle, 0.5f);
+                    fitText(rRow.label, rData.label, rRow.labelFit, rooms.label);
+                    if (valueFull > 0.0f) {
+                        fitText(rRow.value, rData.value, rRow.valueFit, rooms.value);
+                    }
                 }
                 rRow.label->mTranslate = Vec3f(labelX, textCentre(rowMid, size), 0.0f);
-                rRow.value->mTranslate = Vec3f(left + width - cPadX, textCentre(rowMid, size), 0.0f);
+                rRow.value->mTranslate = Vec3f(innerRight, textCentre(rowMid, size), 0.0f);
                 if (rData.kind == LUMA_UI_ROW_SEPARATOR) {
                     paint(rRow.track, cSeparator, cSeparator);
                     shape(rRow.track, midX, rowMid, inner, 2.0f, 1.0f);
                 } else if (rData.kind == LUMA_UI_ROW_BAR) {
-                    const f32 from = left + cPadX + widthOf(rRow.label) + cColumnGap;
-                    const f32 to = left + width - cPadX - (rData.value[0] != 0 ? widthOf(rRow.value) + cColumnGap : 0.0f);
+                    const f32 from = left + cPadX + rRow.labelFit.drawn + cColumnGap;
+                    const f32 to = innerRight - (rData.value[0] != 0 ? rRow.valueFit.drawn + cColumnGap : 0.0f);
                     const f32 track = to - from > 1.0f ? to - from : 1.0f;
                     paint(rRow.track, cTrack, cTrack);
                     shape(rRow.track, from + track * 0.5f, rowMid, track, cBarHeight, cBarHeight * 0.5f);
