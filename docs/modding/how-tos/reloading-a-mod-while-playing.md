@@ -135,7 +135,7 @@ LumaLink shows each step:
 | "This Nebula does not reload KIND while it runs: the change shows the next time the game starts." | Your Nebula doesn't reload that kind of file. Restart the game to see the change. |
 | "This change to luma.json shows the next time the game starts." | The change needs a restart. |
 | "The game did not reload it: REASON" | The game refused the change. After a failed code reload, the mod stays off until a build that passes. |
-| "The game was closed." | Dev mode ended. |
+| "The game was closed." | Dev mode ended. When the game starts itself again, for example after it prepares a mod's files, LumaLink follows the new start and goes on, so this line means the game really closed. |
 
 When the build fails, LumaLink shows the errors and the game keeps the code it has. Fix the errors and save again. When the mod doesn't pass its check, LumaLink shows the check's findings, and asks for the change again with your next save.
 
