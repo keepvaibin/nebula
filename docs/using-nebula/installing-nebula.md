@@ -19,7 +19,7 @@ Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/n
 | macOS | `Nebula-macOS.zip` | macOS 12 or later, on Apple silicon or Intel. |
 | Android | `Nebula-Android.apk` | Android 8 or later, 64-bit ARM, Vulkan 1.1. |
 
-An iPhone and iPad version is in development.
+There is no App Store version for iPhone and iPad: you build Nebula on a Mac and install it yourself. See [Nebula on iPhone and iPad](ios.md).
 
 ## Installing Nebula on Windows
 

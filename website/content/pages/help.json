@@ -44,7 +44,7 @@
       "question_2": "What changed from Nebula v1 to Nebula v2?",
       "paragraph_2": "Nebula v1 was a static recompilation of the game’s Wii program, for Windows only. Nebula v2 is built from the Petari decompilation and replaces the console-era graphics, audio, loading, menus and input with native ones. The gameplay, physics and 60 Hz game logic stay as they were. Nebula v2 adds Linux, macOS and Android, menus in all 14 of the game’s languages, mods and achievements.",
       "question_3": "Which platforms does Nebula support?",
-      "paragraph_3": "Nebula v2 runs on Windows 7 SP1 or newer (64-bit), on Linux on x86-64 including Steam Deck, on macOS 12 or newer with Apple silicon or Intel, and on Android 8 or newer with 64-bit ARM. An iPhone and iPad version is in development. Nebula v1.0.2 runs on Windows."
+      "paragraph_3": "Nebula v2 runs on Windows 7 SP1 or newer (64-bit), on Linux on x86-64 including Steam Deck, on macOS 12 or newer with Apple silicon or Intel, and on Android 8 or newer with 64-bit ARM. On iPhone and iPad with iOS 16 or later, you build Nebula on a Mac and install it yourself: there is no App Store version. Nebula v1.0.2 runs on Windows."
     },
     "troubleshooting": {
       "div_1": "COMMON PROBLEMS",
