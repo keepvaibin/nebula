@@ -18,6 +18,12 @@ pub const CAPABILITIES_SCHEMA: u32 = 1;
 /// keep the two alike.
 pub const RELOAD_KINDS: [&str; 6] = ["code", "textures", "shaders", "tables", "messages", "manifest"];
 
+/// The platforms this Nebula runs a mod's code on (capabilities.json `platforms`): every one of luma.md 6's but
+/// windows-arm64 (Windows on ARM runs the x64 game, so a mod's x64 code; M-006) and ios-arm64 (no mods there yet).
+/// LumaLink builds for these by default and checks a mod against them, so L507 notes only a platform a player can
+/// meet.
+pub const MOD_PLATFORMS: [&str; 7] = ["windows-x64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "android-arm64", "android-x64"];
+
 /// What both files are made from.
 pub struct TargetInput<'a> {
     /// This Nebula's version.
@@ -100,6 +106,8 @@ pub fn capabilities_json(input: &TargetInput) -> String {
     let _ = writeln!(out, "  \"validator\": \"{}.{}\",", crate::VERSION.0, crate::VERSION.1);
     let regions: Vec<String> = crate::REGIONS.iter().map(|r| quoted(r)).collect();
     let _ = writeln!(out, "  \"regions\": [{}],", regions.join(", "));
+    let platforms: Vec<String> = MOD_PLATFORMS.iter().map(|p| quoted(p)).collect();
+    let _ = writeln!(out, "  \"platforms\": [{}],", platforms.join(", "));
     // The catalog is by name then major; a name's last row is its highest major.
     let mut services: Vec<(&str, u16, u16, Option<&str>)> = Vec::new();
     for s in &input.services.rows {
@@ -177,6 +185,9 @@ mod tests {
         assert_eq!(root.get("luma_format").and_then(|v| v.as_str()), Some("1.1"));
         assert_eq!(root.get("pack_format").and_then(|v| v.as_str()), Some("1.0"));
         assert_eq!(root.get("regions").map(|v| v.items().len()), Some(4));
+        let platforms: Vec<&str> = root.get("platforms").map(|v| v.items().iter().filter_map(|p| p.as_str()).collect()).unwrap_or_default();
+        assert_eq!(platforms, MOD_PLATFORMS);
+        assert!(MOD_PLATFORMS.iter().all(|p| crate::PLATFORMS.contains(p)) && !platforms.contains(&"windows-arm64") && !platforms.contains(&"ios-arm64"));
         let svc = root.get("services").unwrap();
         assert_eq!(svc.get("ui").and_then(|v| v.as_str()), Some("1.4"));
         assert_eq!(svc.get("net").and_then(|v| v.as_str()), Some("1.0"));
