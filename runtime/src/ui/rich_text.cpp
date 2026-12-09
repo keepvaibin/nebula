@@ -345,30 +345,34 @@ struct Line {
     std::uint32_t number = 0;  // Heading: level; Numbered: its number
 };
 
+Line line_of(LineKind kind, View rest = {}, std::size_t column = 0u, std::uint32_t number = 0u) {
+    return Line{kind, rest, column, number};
+}
+
 Line classify(View line) {
-    if (trim(line).empty()) return {LineKind::Blank};
-    if (trim(line) == U"---") return {LineKind::Separator};
+    if (trim(line).empty()) return line_of(LineKind::Blank);
+    if (trim(line) == U"---") return line_of(LineKind::Separator);
     static constexpr std::pair<std::uint32_t, View> kHeadings[3] = {{3u, U"### "}, {2u, U"## "}, {1u, U"# "}};
     for (const auto& [level, prefix] : kHeadings) {
-        if (starts_with(line, prefix)) return {LineKind::Heading, line.substr(prefix.size()), prefix.size(), level};
+        if (starts_with(line, prefix)) return line_of(LineKind::Heading, line.substr(prefix.size()), prefix.size(), level);
     }
-    if (starts_with(line, U"- ") || starts_with(line, U"* ")) return {LineKind::Bullet, line.substr(2u), 2u};
+    if (starts_with(line, U"- ") || starts_with(line, U"* ")) return line_of(LineKind::Bullet, line.substr(2u), 2u);
     std::size_t digits = 0;
     while (digits < line.size() && ascii_digit(line[digits])) ++digits;
     if (digits >= 1u && digits <= 2u && starts_with(line.substr(digits), U". ")) {
         std::uint32_t n = 0;
         for (std::size_t k = 0; k < digits; ++k) n = n * 10u + static_cast<std::uint32_t>(line[k] - U'0');
-        if (n >= 1u && n <= 99u) return {LineKind::Numbered, line.substr(digits + 2u), digits + 2u, n};
+        if (n >= 1u && n <= 99u) return line_of(LineKind::Numbered, line.substr(digits + 2u), digits + 2u, n);
     }
-    if (starts_with(line, U"> ")) return {LineKind::Quote, line.substr(2u), 2u};
-    if (line == U">") return {LineKind::Quote, View{}, 1u};
-    if (starts_with(line, U"![") && !trim_end(line).empty() && trim_end(line).back() == U')') return {LineKind::Picture, trim_end(line)};
+    if (starts_with(line, U"> ")) return line_of(LineKind::Quote, line.substr(2u), 2u);
+    if (line == U">") return line_of(LineKind::Quote, View{}, 1u);
+    if (starts_with(line, U"![") && !trim_end(line).empty() && trim_end(line).back() == U')') return line_of(LineKind::Picture, trim_end(line));
     if (starts_with(line, U"  ")) {
         const View trimmed = trim_start(line);
         // rich.rs counts the indent in bytes (line.len() - trimmed.len()).
-        return {LineKind::Indented, trimmed, utf8_size(line) - utf8_size(trimmed)};
+        return line_of(LineKind::Indented, trimmed, utf8_size(line) - utf8_size(trimmed));
     }
-    return {LineKind::Text, line, 0u};
+    return line_of(LineKind::Text, line, 0u);
 }
 
 // A block's text being gathered from its lines: the text, and each character's column on its line.
