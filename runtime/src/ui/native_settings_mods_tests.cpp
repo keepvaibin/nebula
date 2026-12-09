@@ -104,6 +104,36 @@ std::string value_of(const std::string& label) {
 
 // The row under the lists (MODQA-006): the mods' buttons, then the profile's, every one in the row the menu draws;
 // PROFILE moves on to the next profile and says its name.
+// EXPORT AS MODPACK with a change to apply (MODQA-044): the list as shown is exported, not the one saved. Vanilla's
+// saved list has no mod on that can go in a modpack; Helper Mod turned on is one, so the export goes on to the checker
+// (none beside the tests: it fails there) and does not say that no mod is on. The change is undone after.
+void export_with_a_change(int buttons) {
+    NativeSettingsView v = view();
+    const int helper = row_of(v, "Helper Mod");
+    expect(helper >= 0, "Vanilla lists Helper Mod");
+    if (helper < 0) return;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, helper);
+    galaxy::render::native_settings_input(NativeSettingsInput::MoveMod, 2 << 16);  // dropped at the top of the mods on
+    v = view();
+    expect(v.status == galaxy::render::NativeSettingsStatus::Pending, "turning a mod on is a change to apply");
+    int row = -1;
+    int place = -1;
+    expect(button_of(v, "EXPORT AS MODPACK", row, place) && row == buttons, "EXPORT AS MODPACK is offered with it");
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+    galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
+    std::string said;
+    for (int tries = 0; tries < 400; ++tries) {
+        v = view();
+        said = v.help;
+        if (said.find("NOT BE EXPORTED") != std::string::npos || said.find("CAN GO IN A MODPACK") != std::string::npos) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    expect(said == "THE MODPACK COULD NOT BE EXPORTED", "EXPORT with a change to apply exports the list as shown");
+    if (said != "THE MODPACK COULD NOT BE EXPORTED") std::fprintf(stderr, "  export said: %s (status %d)\n", said.c_str(), static_cast<int>(v.status));
+    galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
+    expect(view().status != galaxy::render::NativeSettingsStatus::Pending, "and the change is undone");
+}
+
 void profile_buttons() {
     NativeSettingsView v = view();
     int row = -1;
@@ -148,6 +178,7 @@ void profile_buttons() {
     const auto vanilla = on();
     expect(before > 3 && vanilla < before, "PROFILE moves on to Vanilla: the mods off");
     if (vanilla >= before) std::fprintf(stderr, "  on before %d, after %d\n", static_cast<int>(before), static_cast<int>(vanilla));
+    export_with_a_change(row);
     for (int turn = 0; turn < 8 && on() != before; ++turn) next_profile();
     expect(on() == before, "and round again to the player's list");
     expect(view().status != galaxy::render::NativeSettingsStatus::ModsRestartAsk, "with no question left up");

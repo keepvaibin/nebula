@@ -2619,7 +2619,7 @@ void start_saves_export() {
             s_saves_step.store(ui::SavesStep::Idle, std::memory_order_release);
             return;
         }
-        host_window::save_copy(made.file, [folder](host_window::SaveCopy copied) {
+        host_window::save_copy(made.file, host_window::SaveKind::Saves, [folder](host_window::SaveCopy copied) {
             {
                 const std::lock_guard<std::mutex> lock(s_saves_mutex);
                 s_saves_export_status = copied == host_window::SaveCopy::Saved    ? "SAVES EXPORTED"
@@ -5215,24 +5215,27 @@ void switch_mod_profile_locked(int delta) {
     }
 }
 
-// EXPORT AS MODPACK: the list as saved (the mods on, in its order) as a .lumas (modlog::check::export_pack), made on a
-// thread of its own and offered to the system's save dialog as the saves' export is. Its state for the buttons' help:
-// under s_mod_import_mutex.
+// EXPORT AS MODPACK: a list (the mods on, in its order) as a .lumas (modlog::check::export_pack), made on a thread of
+// its own and offered to the system's save dialog as a modpack. Its state for the buttons' help: under
+// s_mod_import_mutex.
 std::atomic<bool> s_pack_export_busy{false};
 std::string s_pack_export_status;
 
-void start_pack_export_locked(std::optional<unsigned> profile) {
+void start_pack_export_locked(const std::vector<galaxy::mods::ModInfo>& list) {
     if (!opens_on_desktop("the save dialog")) return;
     if (s_pack_export_busy.exchange(true, std::memory_order_acq_rel)) return;
     {
         const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
         s_pack_export_status = "EXPORTING";
     }
-    std::string name = profile_name(profile);
+    // Named after a saved profile when the list is one; else "Nebula mods" (it was the profile button's "Unsaved list":
+    // MODQA-044).
+    const std::optional<unsigned> profile = galaxy::mods::matching_mod_profile(list);
     const bool numbered = profile && *profile != galaxy::mods::kVanilla && *profile != galaxy::mods::kOwnList;
+    std::string name = numbered ? profile_name(profile) : std::string("Nebula mods");
     std::string id = numbered ? "nebula-profile-" + std::to_string(*profile) : std::string("nebula-mods");
     std::string file = numbered ? "Nebula-Profile-" + std::to_string(*profile) + ".lumas" : std::string("Nebula-Mods.lumas");
-    std::thread([mods = s_mods_saved, name = std::move(name), id = std::move(id), file = std::move(file),
+    std::thread([mods = list, name = std::move(name), id = std::move(id), file = std::move(file),
                  run = s_writers.begin()] {
         const std::filesystem::path folder = galaxy::runtime_settings_folder() / ".export-pack";
         std::error_code error;
@@ -5259,7 +5262,7 @@ void start_pack_export_locked(std::optional<unsigned> profile) {
             return;
         }
         const bool left_out = made.left_out != 0u;
-        host_window::save_copy(folder / file, [folder, left_out](host_window::SaveCopy copied) {
+        host_window::save_copy(folder / file, host_window::SaveKind::Modpack, [folder, left_out](host_window::SaveCopy copied) {
             {
                 const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
                 s_pack_export_status = copied == host_window::SaveCopy::Saved
@@ -5304,12 +5307,14 @@ void add_profile_buttons_locked(SettingsRow& row) {
             switch_mod_profile_locked(1);
             return;
         }
-        if (mods_draft_changes_locked() != 0u) {
-            show_controls_message("APPLY OR UNDO YOUR CHANGES FIRST");
+        if (button == first + 3u) {
+            // The list as shown, its changes applied or not: with one to apply the press only showed a message the line
+            // under the page held a moment (MODQA-044).
+            start_pack_export_locked(mods_draft_changes_locked() != 0u ? s_mods : s_mods_saved);
             return;
         }
-        if (button == first + 3u) {
-            start_pack_export_locked(profile_now_locked());
+        if (mods_draft_changes_locked() != 0u) {
+            show_controls_message("APPLY OR UNDO YOUR CHANGES FIRST");
             return;
         }
         s_profile_text.clear();

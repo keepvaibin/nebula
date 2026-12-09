@@ -107,5 +107,7 @@ constexpr const char* kRows[][14] = {
     {"Import Miis", "", "Importer des Mii", "Importer des Mii", "Importar Mii", "Importar Mii", "Miis importieren", "Importa Mii", "Mii's importeren", "Importar Miis", "Mii を読み込む", "Mii 가져오기", "导入 Mii", "匯入 Mii"},
     {"Import saves", "", "Importer des sauvegardes", "Importer des sauvegardes", "Importar partidas guardadas", "Importar partidas guardadas", "Spielstände importieren", "Importa salvataggi", "Opgeslagen spellen importeren", "Importar jogos salvos", "セーブデータを読み込む", "저장 데이터 가져오기", "导入存档", "匯入存檔"},
     {"Export saves", "", "Exporter les sauvegardes", "Exporter les sauvegardes", "Exportar partidas guardadas", "Exportar partidas guardadas", "Spielstände exportieren", "Esporta salvataggi", "Opgeslagen spellen exporteren", "Exportar jogos salvos", "セーブデータを書き出す", "저장 데이터 내보내기", "导出存档", "匯出存檔"},
+    {"Export modpack", "", "Exporter le pack de mods", "Exporter le pack de mods", "Exportar paquete de mods", "Exportar paquete de mods", "Modpaket exportieren", "Esporta pacchetto di mod", "Modpakket exporteren", "Exportar pacote de mods", "MODパックを書き出す", "모드팩 내보내기", "导出模组包", "匯出模組包"},
+    {"Nebula modpack", "", "Pack de mods Nebula", "Pack de mods Nebula", "Paquete de mods de Nebula", "Paquete de mods de Nebula", "Nebula-Modpaket", "Pacchetto di mod Nebula", "Nebula-modpakket", "Pacote de mods do Nebula", "Nebula MODパック", "Nebula 모드팩", "Nebula 模组包", "Nebula 模組包"},
 };
 // clang-format on

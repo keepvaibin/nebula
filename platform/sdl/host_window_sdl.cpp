@@ -2855,7 +2855,7 @@ std::function<void(SaveCopy)> g_save_copy_done;
 std::string g_save_copy_file;
 }  // namespace
 
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+void save_copy(const std::filesystem::path& file, SaveKind, std::function<void(SaveCopy)> done) {
     bool busy = false;
     {
         const std::lock_guard<std::mutex> lock(g_save_copy_mutex);
@@ -2938,7 +2938,7 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
     galaxy::ios::pick_documents(kind == FilePick::ModFolders, kind != FilePick::Saves, std::move(done));
 }
 
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+void save_copy(const std::filesystem::path& file, SaveKind, std::function<void(SaveCopy)> done) {
     galaxy::ios::export_copy(file, [done = std::move(done)](int said) {
         done(said == 0 ? SaveCopy::Saved : said == 1 ? SaveCopy::Cancelled : SaveCopy::Failed);
     });
@@ -2997,11 +2997,14 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
     SDL_ShowOpenFileDialog(picked, request, galaxy::sdl::g_window, filters, 2, nullptr, kind != FilePick::Saves);
 }
 
-// SDL's save dialog; the file is copied where the player chose (a ".zip" added when the name has no extension).
+// SDL's save dialog; the file is copied where the player chose (the kind's extension added when the name has none).
 namespace {
 struct SaveRequest {
     std::filesystem::path file;
     std::function<void(SaveCopy)> done;
+    std::string kind_name;  // the filter's words and pattern, kept until the dialog answers
+    std::string extension;
+    SDL_DialogFileFilter filter{};
 };
 
 void SDLCALL save_chosen(void* userdata, const char* const* files, int) {
@@ -3015,18 +3018,20 @@ void SDLCALL save_chosen(void* userdata, const char* const* files, int) {
         return;
     }
     std::filesystem::path target(files[0]);
-    if (!target.has_extension()) target += ".zip";
+    if (!target.has_extension()) target += "." + request->extension;
     std::error_code error;
     std::filesystem::copy_file(request->file, target, std::filesystem::copy_options::overwrite_existing, error);
     request->done(error ? SaveCopy::Failed : SaveCopy::Saved);
 }
 }  // namespace
 
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
-    static constexpr SDL_DialogFileFilter kZip[] = {{"Zip archive", "zip"}};
-    auto* request = new SaveRequest{file, std::move(done)};
+void save_copy(const std::filesystem::path& file, SaveKind kind, std::function<void(SaveCopy)> done) {
+    const bool pack = kind == SaveKind::Modpack;
+    auto* request = new SaveRequest{file, std::move(done), std::string(galaxy::host_text(pack ? "Nebula modpack" : "Zip archive")),
+                                    pack ? "lumas" : "zip"};
+    request->filter = {request->kind_name.c_str(), request->extension.c_str()};
     const std::string name = galaxy::path_text(file.filename());
-    SDL_ShowSaveFileDialog(save_chosen, request, galaxy::sdl::g_window, kZip, 1, name.c_str());
+    SDL_ShowSaveFileDialog(save_chosen, request, galaxy::sdl::g_window, &request->filter, 1, name.c_str());
 }
 
 // The file manager at the folder (made first, as on Windows).

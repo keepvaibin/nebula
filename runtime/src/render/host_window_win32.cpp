@@ -1786,19 +1786,20 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
 }
 
 // The save dialog on its own thread, as the picker; the file is copied where the player chose.
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+void save_copy(const std::filesystem::path& file, SaveKind kind, std::function<void(SaveCopy)> done) {
     const HWND owner = reinterpret_cast<HWND>(settings_window.load(std::memory_order_acquire));
-    std::thread([owner, file, done = std::move(done)] {
+    std::thread([owner, file, kind, done = std::move(done)] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         SaveCopy result = SaveCopy::Failed;
         IFileSaveDialog* dialog = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
-            const std::wstring kind_name = said("Zip archive");
-            const COMDLG_FILTERSPEC filters[] = {{kind_name.c_str(), L"*.zip"}};
+            const bool pack = kind == SaveKind::Modpack;
+            const std::wstring kind_name = said(pack ? "Nebula modpack" : "Zip archive");
+            const COMDLG_FILTERSPEC filters[] = {{kind_name.c_str(), pack ? L"*.lumas" : L"*.zip"}};
             dialog->SetFileTypes(1u, filters);
-            dialog->SetDefaultExtension(L"zip");
+            dialog->SetDefaultExtension(pack ? L"lumas" : L"zip");
             dialog->SetFileName(file.filename().c_str());
-            dialog->SetTitle(said("Export saves").c_str());
+            dialog->SetTitle(said(pack ? "Export modpack" : "Export saves").c_str());
             DWORD options = 0u;
             dialog->GetOptions(&options);
             dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);

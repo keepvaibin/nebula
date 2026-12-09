@@ -496,11 +496,6 @@ PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std
     using check::validator;
     using check::Validator;
     PackExport result;
-    const Validator* const v = validator();
-    if (v == nullptr || v->export_pack == nullptr || v->export_error == nullptr) {
-        result.why = "the importer's library cannot export";
-        return result;
-    }
     struct Member {
         std::string id;
         std::string version;
@@ -520,6 +515,12 @@ PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std
     }
     if (chosen.empty()) {
         result.why = "no mod on can go in a modpack";
+        return result;
+    }
+    // The mods chosen before the library is asked for: "no mod on" is said without it.
+    const Validator* const v = validator();
+    if (v == nullptr || v->export_pack == nullptr || v->export_error == nullptr) {
+        result.why = "the importer's library cannot export";
         return result;
     }
     std::string head = "{\"format\":\"1.0\",\"id\":";
