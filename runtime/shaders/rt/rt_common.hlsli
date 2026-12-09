@@ -1382,10 +1382,10 @@ float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
 }
-float3 rt_clear_through(uint at) {
-    const uint colour = g_items.Load(at + 48u);
-    const float3 art = max(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f),
-                           0.002f);
+// By a given art colour (linear): the pixel's own, as its program gives it (its maps and vertex colour: rt_transmit.hlsl
+// takes the clear layer's), where the record's colour is the material's alone (rt_clear_through).
+float3 rt_clear_through_art(uint at, float3 art_given) {
+    const float3 art = max(art_given, 0.002f);
     const float ior = rt_clear_ior(at);
     const uint keep = g_items.Load(at + 60u) & 255u;
     const bool ice = ior >= 1.295f && ior <= 1.325f;
@@ -1397,6 +1397,10 @@ float3 rt_clear_through(uint at) {
         through = lum < 0.85f ? 1.0f - (1.0f - through) * (0.15f / max(1.0f - lum, 1e-4f)) : through;
     }
     return through;
+}
+float3 rt_clear_through(uint at) {
+    const uint colour = g_items.Load(at + 48u);
+    return rt_clear_through_art(at, rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f));
 }
 // What one face of a clear thing passes: half its body (the square root of its through-colour) and 1 - F head on by
 // its own index (Schlick's F0 = ((n - 1) / (n + 1))^2: glass 0.96, crystal 1.8 0.918, a bubble 1.33 0.98).

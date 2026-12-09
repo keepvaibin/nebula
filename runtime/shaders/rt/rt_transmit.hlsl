@@ -452,7 +452,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (lerp(white, art, k), rt_common.hlsli), not the art's whole colour.
     // Held off black: the body's absorption is -ln(colour) and the walls take colour's powers, so a black texel or a
     // record of 0 would make an infinite absorption and, times a way of 0, a NaN.
-    const float3 colour = max(rt_clear_through(at), 1e-4f);
+    // Its art colour the pixel's own where the clear layer knows it (rt_surface.hlsl g_base: its maps and vertex colour,
+    // a framed glass's copy taken as white), else its record's: Gusty Garden's Star Bit crystal is emerald by its
+    // vertex colour over a pale blue map, and by the record's colour alone its body took the blue (RTQA-002).
+    const float4 own_layer = g_layer_base.Load(here);
+    const float3 colour = max(!water && !foam && own_layer.a > 0.5f * kRtLayerOwn ? rt_clear_through_art(at, rt_lin(own_layer.rgb))
+                                                                                   : rt_clear_through(at),
+                              1e-4f);
     // The index (item word 15: bits 12-19 as (ior - 1) x 100; 0: the class's own).
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
     const float ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (water ? 1.33f : 1.5f);
