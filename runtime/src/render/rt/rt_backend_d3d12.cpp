@@ -7,6 +7,7 @@
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_shaders.h"
 #include "render/barriers_d3d12.h"
+#include "render/core/utility_pipeline_d3d12.h"
 
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -277,7 +278,9 @@ bool Backend::State::make_pipeline(unsigned index) {
     desc.pRootSignature = pass_root.Get();
     desc.CS = {code.data, code.size};
     desc.Flags = pipeline_flags;  // its ray queries meet micromaps where there are any
-    const HRESULT made = code.size != 0u ? device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipelines[index])) : E_FAIL;
+    // Through the driver cache the renderer's pipelines use: a later start, or ray tracing turned on again, loads the pass
+    // instead of compiling it.
+    const HRESULT made = code.size != 0u ? core::utility_pipeline(device.Get(), desc, &pipelines[index]) : E_FAIL;
     if (FAILED(made)) {
         refused[index] = true;
         std::fprintf(stderr, "[rt] pass %u: the driver refused its pipeline (%08lx)\n", index, static_cast<unsigned long>(made));
