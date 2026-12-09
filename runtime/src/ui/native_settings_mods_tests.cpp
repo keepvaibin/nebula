@@ -343,12 +343,20 @@ void pack_contents() {
     expect(alpha >= 0 && v.rows[static_cast<std::size_t>(alpha)].value == "ON", "this member: its switch, no OPEN");
     expect(beta >= 0 && v.rows[static_cast<std::size_t>(beta)].value == "OFF|OPEN", "the optional member: OFF, and OPEN");
     if (beta < 0 || v.rows[static_cast<std::size_t>(beta)].value != "OFF|OPEN") dump(v);
+    if (alpha >= 0) {
+        // Its role from pack.json, as written (whether the pack needs it, with the role set apart, is the game's words,
+        // Mods.PackRequiredRole: none in a test) (MODQA-038).
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, alpha);
+        const std::string line = view().help;
+        expect(line == "Base", "the required member's line gives its role");
+        if (line != "Base") std::fprintf(stderr, "  help: %s\n", line.c_str());
+    }
     if (beta >= 0) {
         galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, beta);
-        // Its role from pack.json (whether the pack needs it is the game's words, Mods.PackOptional: none in a test).
+        // Its role, "Optional", only says again that it is optional: left out.
         const std::string line = view().help;
-        expect(line == "Optional", "its line gives its role in the pack");
-        if (line != "Optional") std::fprintf(stderr, "  help: %s\n", line.c_str());
+        expect(line.empty(), "a role that repeats Optional is left out");
+        if (!line.empty()) std::fprintf(stderr, "  help: %s\n", line.c_str());
         galaxy::render::native_settings_input(NativeSettingsInput::Press, 0);
         v = view();
         const int now = row_of(v, "Pack Beta");

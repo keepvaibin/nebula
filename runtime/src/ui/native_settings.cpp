@@ -77,6 +77,7 @@
 #include <luma_services.h>
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -4461,11 +4462,21 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
         const std::string pack = mods_ui_text(mod.pack_name.empty() ? mod.pack_id : mod.pack_name, 40u);
         rows.push_back(SettingsRow{"CONTENTS", {}, nullptr, {}, true});
         for (const galaxy::mods::ModInfo* member : members) {
-            std::string help;
-            for (const std::string& part : {galaxy::modlog::row_words(member->pack_required ? "Mods.PackRequired" : "Mods.PackOptional",
-                                                                      member->id, {{"pack", pack}}),
-                                            mods_ui_text(member->pack_role, 40u), mods_ui_text(member->pack_note, 120u)}) {
-                if (!part.empty()) help += (help.empty() ? "" : ". ") + part;
+            // Its role set apart, as the pack author wrote it, after whether the pack needs it (MODQA-038); left out when
+            // it only says that again.
+            const std::string role = mods_ui_text(member->pack_role, 40u);
+            const auto said = [&role](std::string_view word) {
+                return role.size() == word.size() && std::equal(role.begin(), role.end(), word.begin(), [](char a, char b) {
+                           return std::tolower(static_cast<unsigned char>(a)) == b;
+                       });
+            };
+            const bool own_role = !role.empty() && !said("required") && !said("optional");
+            const char* const needs = member->pack_required ? (own_role ? "Mods.PackRequiredRole" : "Mods.PackRequired")
+                                                            : (own_role ? "Mods.PackOptionalRole" : "Mods.PackOptional");
+            std::string help = galaxy::modlog::row_words(needs, member->id, {{"pack", pack}, {"role", role}});
+            if (help.empty() && own_role) help = role;  // no words table (a test): the role alone
+            if (const std::string note = mods_ui_text(member->pack_note, 120u); !note.empty()) {
+                help += (help.empty() ? "" : ". ") + note;
             }
             std::vector<std::string> words = {member->enabled ? "ON" : "OFF"};
             if (member->id != mod.id) words.push_back("OPEN");
