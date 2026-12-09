@@ -347,6 +347,14 @@ fn a_needed_mod_s_exports_bind_its_imports() {
         let r = importer("mod_function_missing");
         assert_eq!(codes(&r), vec![505], "{library}: {:?}", r.findings);
         assert!(english(&r, 505).contains("\"lumakit/hud.dial\" of a mod that is on"), "{}", english(&r, 505));
+        // The needed mod installed with code for another platform only (MODQA-021): L505 says it has no code here, not
+        // that it lacks the function.
+        let mut elsewhere = installed[0].clone();
+        let other_platform = if platform == "ios-arm64" { "android-x64" } else { "ios-arm64" };
+        elsewhere.touches.exports = elsewhere.touches.exports.iter().map(|e| e.replacen(platform, other_platform, 1)).collect();
+        let r = check_among(&needing_mod(platform, &lib(&format!("{folder}/mod_function.{ext}")), "test.mod"), platform, std::slice::from_ref(&elsewhere));
+        assert!(!r.findings.is_empty() && r.findings.iter().all(|f| f.code == 505), "{library}: {:?}", r.findings);
+        assert!(english(&r, 505).contains(&format!("of lumakit, which has no code for {platform}.")), "{}", english(&r, 505));
         // The needed mod not installed: L800, not a guess about its exports.
         let alone = check_among(&needing_mod(platform, &lib(&format!("{folder}/mod_function_missing.{ext}")), "test.mod"), platform, &[]);
         assert_eq!(codes(&alone), vec![800], "{library}: {:?}", alone.findings);

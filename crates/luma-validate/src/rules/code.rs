@@ -383,6 +383,19 @@ fn library(ctx: &mut Ctx, plat: &str, file: &str, is_entry: bool, format: Format
                 } else if let Some(other) = ctx.input.installed.iter().find(|o| o.id == m) {
                     let theirs = runtime_layout(&other.touches.runtime_layouts, plat);
                     match exported(&other.touches.exports, plat, &export) {
+                        // The needed mod gives functions on other platforms and none on this one: it has no code here,
+                        // which the finding says (MODQA-021: it read as if the game lacked the function).
+                        None if !other.touches.exports.is_empty() && !other.touches.exports.iter().any(|e| e.split(SEP).next() == Some(plat)) => {
+                            let args = vec![
+                                ("kind", p("Name.ModNoCode")),
+                                ("found", t(row.name.clone())),
+                                ("sig", t(row.signature.clone().unwrap_or_default())),
+                                ("other", t(m.clone())),
+                                ("platform", t(plat.to_string())),
+                            ];
+                            ctx.add(505, &name, None, None, args);
+                            continue;
+                        }
                         None => Some("Name.ModFunction"),
                         Some(_) if info.runtime_layout != 0 && theirs != 0 && info.runtime_layout != theirs => {
                             let args = vec![
