@@ -1493,6 +1493,21 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 }
             }
         }
+        if (in.parts != rt_->parts_told) {
+            // The preset and every part's level, named at the start and when they change (a capture says what drew it).
+            rt_->parts_told = in.parts;
+            static constexpr const char* kLevels[] = {"off", "low", "medium", "high", "ultra"};
+            static constexpr const char* kPresets[] = {"low", "medium", "high", "ultra"};
+            const RenderConfig& config = get_render_config();
+            const char* const preset = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) ? "rt-toggle"
+                                       : config.ray_tracing_custom                      ? "custom"
+                                                                                        : kPresets[config.ray_tracing_quality > 3u ? 3u : config.ray_tracing_quality];
+            std::fprintf(stderr, "[rt] parts: preset %s sun %s lights %s gi %s reflections %s clear %s volume %s (word 0x%05x)\n",
+                         preset, kLevels[core::rt_part_level(in.parts, 0u)], kLevels[core::rt_part_level(in.parts, 1u)],
+                         kLevels[core::rt_part_level(in.parts, 2u)], kLevels[core::rt_part_level(in.parts, 3u)],
+                         kLevels[core::rt_part_level(in.parts, 4u)], kLevels[core::rt_part_level(in.parts, 5u)],
+                         static_cast<unsigned>(in.parts));
+        }
         in.beams = !rt_->frame_beam_lamps.empty();
         in.wide = wide_scene_;
         in.clear = !rt_->frame_clear_draws.empty();
@@ -2769,7 +2784,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
         }
     }
-    // The opaque scene draws after the tracer's point: in the picture, never in its scene (counted for the audit).
+    // The opaque scene draws after the tracer's point: drawn by the game over the traced picture, in the traced scene as
+    // solids (below; counted for the audit; under rt-items named, their material and category, when the list changes).
+    std::string later_names;
     for (std::uint32_t p = static_cast<std::uint32_t>(&pass - list.passes) + 1u; p < list.pass_count; ++p) {
         const NebulaFramePass& later = list.passes[p];
         if (later.kind == NEBULA_PASS_SCENE_BEGIN) {
@@ -2778,16 +2795,37 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
         if (later.kind == NEBULA_PASS_DRAW && later.layer == NEBULA_LAYER_SCENE && later.target == 0u) {
             for (std::uint32_t i = later.first_item; i < later.first_item + later.item_count; ++i) {
                 const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
-                rt_->frame_left[4] += (state & kRtBlendBits) == 0u && (state & kRtDepthWrite) != 0u ? 1u : 0u;
+                const bool opaque = (state & kRtBlendBits) == 0u && (state & kRtDepthWrite) != 0u;
+                rt_->frame_left[4] += opaque ? 1u : 0u;
+                if (opaque && rt_count_items()) {
+                    const NebulaFrameItem& item = list.items[i];
+                    std::string name = "(the frame's own vertices)";
+                    if ((item.flags & kRtItemNotPlaced) == 0u) {
+                        const core::GpuMesh& mesh = registries_.mesh(item.mesh);
+                        const core::GpuModel* const model = mesh.material != NEBULA_MODEL_NONE ? &registries_.model(mesh.model) : nullptr;
+                        name = model != nullptr && mesh.material < model->material_names.size() && !model->material_names[mesh.material].empty()
+                                   ? model->material_names[mesh.material]
+                                   : std::string("(no name)");
+                        name += " (model " + std::to_string(mesh.model) + ")";
+                    }
+                    name += " category " + std::to_string((item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT);
+                    later_names += later_names.empty() ? name : "; " + name;
+                }
             }
+        }
+    }
+    if (later_names != rt_->later_told) {
+        rt_->later_told = later_names;
+        if (!later_names.empty()) {
+            std::fprintf(stderr, "[rt] frame %llu: opaque draws after the tracer's point: %s\n",
+                         static_cast<unsigned long long>(frame_index_), later_names.c_str());
         }
     }
     rt_effect_lamps(list, pass, begin);
     const std::uint32_t base = walk_.rows_base;
-    // The scene's draws to its end: the opaque ones up to the tracer's point (what the depth holds), and the blended ones
-    // (glass, water, a translucent sheet) wherever they are drawn, the second layer a ray passes through (kMaskBlended:
-    // rt_common.hlsli let_through_from, rt_shade.hlsli, rt_transmit.hlsl). The opaque draws after the point are counted
-    // above.
+    // The scene's draws to its end: the opaque ones (up to the tracer's point what the depth holds; after it solids the
+    // rays meet), and the blended ones (glass, water, a translucent sheet) wherever they are drawn, the second layer a ray
+    // passes through (kMaskBlended: rt_common.hlsli let_through_from, rt_shade.hlsli, rt_transmit.hlsl).
     const auto tracer_at = static_cast<std::uint32_t>(&pass - list.passes);
     for (std::uint32_t p = begin; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
@@ -2805,9 +2843,12 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
             const std::uint32_t drawn_state = registries_.pipeline(item.pipeline).desc.state;
             const bool blended = (drawn_state & kRtBlendBits) != 0u || (drawn_state & kRtDepthWrite) == 0u;
-            if (later && !blended) {
-                continue;  // an opaque draw after the tracer's point: in the picture, never in its scene
-            }
+            // An opaque draw after the tracer's point is drawn by the game over the traced picture, but it is a solid of
+            // the world all the same, so it is in the traced scene: what the clear layer's view through glass and water
+            // meets, what a mirror shows and what casts a shadow. The game draws its indirect bucket there (category
+            // INDIRECT_NPC, _ENEMY, _PLANET: Rosalina at the Observatory, the Snow Cap globe's painted inside, whose
+            // glass showed the sky straight through: RTQA-003). Left out, as before, where it is the clear layer's
+            // (glass over the frame's copy, water drawn opaque) and the sky's dome drawn again (below).
             const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
             // The sky's dome is the lighting sky and what a mirror shows where nothing stands: placed for the rays
             // that look for it alone (rt::kMaskSky, item flag kItemSky: the dome's mean, the gather's sky leg, a
@@ -2852,8 +2893,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             const bool framed_glass = !blended && !dome && (drawn_mesh.look.look & 255u) == kRtClassGlass &&
                                       draw_map_of(registries_, item, drawn_mesh).map_target;
             const bool second = (blended || water_body || framed_glass) && !dome;
-            if (later && !second) {
-                continue;  // the sky's dome drawn again after the point: it stands once, from before it
+            if (later && (dome || (second && !blended))) {
+                continue;  // the sky's dome drawn again after the point (it stands once, from before it), or the clear layer
+                           // drawn opaque after it
             }
             if (second && ((state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u || (state >> 15u & 3u) == NEBULA_CULL_ALL)) {
                 ++rt_->frame_left[2];

@@ -1478,6 +1478,20 @@ bool the_quality_presets_set_each_part() {
                          (parts & kRtPartsTwoRays) != 0u && (parts & (1u << (kRtPartUltraShift + 5u))) == 0u,
                      "an ultra part has its bit; the reflections at ultra trace two rays");
     }
+    // The log's names read every part's level back from the word (rt_part_level), every level of every part.
+    bool read_back = true;
+    for (unsigned part = 0u; part < kRtPartCount; ++part) {
+        for (unsigned set = 0u; set <= 4u; ++set) {
+            unsigned levels[kRtPartCount] = {2u, 0u, 4u, 1u, 3u, 2u};
+            levels[part] = set;
+            const std::uint32_t parts = rt_parts_of_levels(levels);
+            for (unsigned p = 0u; p < kRtPartCount; ++p) {
+                read_back &= rt_part_level(parts, p) == levels[p];
+            }
+        }
+    }
+    ok &= expect(read_back && rt_part_level(ultra, 3u) == 4u && rt_part_level(high, 3u) == 3u && rt_part_level(low, 5u) == 0u,
+                 "every part's level reads back from the parts word, ultra apart from high");
     return ok;
 }
 
