@@ -4962,8 +4962,16 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
             rRow.mValue->mTranslate = Vec3f(mValueRight, textCentre(cEdgeDrop * 0.5f, cTextSize), 0.0f);
             labelRoom = start - labelX - 12.0f;
         } else {
-            // A value too long for the room its label leaves is narrowed to fit.
-            const f32 room = mValueRight - labelX - rRow.mLabelWidth - 24.0f;
+            // A value too long for the room its label leaves is narrowed to fit. A label too long for the row even beside
+            // its value at the narrowest (a mod's long refusal, MODQA-012) is narrowed, then cut, so that it ends before
+            // the value, which keeps up to a value box's width; nothing runs past the row. The focused row's whole text
+            // is its help line.
+            const f32 rowRoom = mValueRight - labelX - 24.0f;
+            const f32 valueFull = rRow.mValueLine.mFullWidth;
+            if (rRow.mLabelWidth + valueFull * cMinSqueeze > rowRoom) {
+                labelRoom = rowRoom - (valueFull > 0.0f ? (valueFull * cMinSqueeze < box ? valueFull * cMinSqueeze : box) + 24.0f : 0.0f);
+            }
+            const f32 room = rowRoom - (rRow.mLabelWidth < labelRoom ? rRow.mLabelWidth : labelRoom);
             rRow.mValue->mScale = Vec2f(fitLine(rRow.mValue, rRow.mValueLine, room), 1.0f);
             rRow.mValue->mTranslate = Vec3f(mValueRight, textCentre(0.0f, cTextSize), 0.0f);
         }
