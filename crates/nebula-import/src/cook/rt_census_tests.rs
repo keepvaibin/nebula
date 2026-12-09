@@ -123,7 +123,8 @@ fn fire_and_lava_are_never_metal() {
 /// 3. Crystal cages: their painted highlight left to the game over the traced glass, their dust layers left out while
 /// tracing; clear crystal and ice keep
 /// 0.15 of their art's tint at most (the Ice Flower's forms excepted: ICE_FORMS), a shell (thickness 0: its two walls
-/// take the colour once, not along a body's way) 0.35.
+/// take the colour once, not along a body's way) 0.35, a Star Bit crystal's body (CRYSTAL_BODIES) exactly
+/// CRYSTAL_BODY_TINT.
 #[test]
 fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     let (families, models) = census();
@@ -144,7 +145,9 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     for (model, material) in families.keys() {
         let Some(row) = review.merged(model, material) else { continue };
         let clear = row.class == Some(Class::Glass) || row.ior.is_some_and(|i| i >= 1.7 || (1.30..=1.32).contains(&i));
-        if clear && !ICE_FORMS.contains(&model.as_str()) {
+        if clear && CRYSTAL_BODIES.contains(&model.as_str()) && material.starts_with("IndTex") {
+            assert_eq!(row.tint_keep, Some(CRYSTAL_BODY_TINT), "{model} {material}: a Star Bit crystal keeps {CRYSTAL_BODY_TINT} of its colour");
+        } else if clear && !ICE_FORMS.contains(&model.as_str()) {
             let most = if row.thickness == Some(0.0) { 0.35 } else { 0.15 };
             assert!(row.tint_keep.is_none_or(|t| t <= most), "{model} {material}: clear glass keeps {:?} of its tint", row.tint_keep);
         }
@@ -258,7 +261,9 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if f == "waterfall or foam" && material.to_ascii_lowercase().contains("backface") && c[17] != "1" {
             faults.push(format!("{pair}: a fall's back face not a twin"));
         }
-        if matches!(class, "glass" | "translucent" | "water") && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > 0.15) {
+        let crystal = CRYSTAL_BODIES.contains(&model.as_str()) && material.starts_with("IndTex");
+        let most = if crystal { CRYSTAL_BODY_TINT } else { 0.15 };
+        if matches!(class, "glass" | "translucent" | "water") && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > most) {
             faults.push(format!("{pair}: {class} keeps {} of its tint", c[7]));
         }
         if (c[13] == "1" || c[14] == "1") && glow != 0.0 {
