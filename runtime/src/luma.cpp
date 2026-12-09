@@ -1029,6 +1029,13 @@ std::optional<Manifest> parse_manifest(std::string_view text) {
     const Value* pre = root->get("pre_standard");
     const Value* pre_layers = pre != nullptr ? pre->get("layers") : nullptr;
     if (pre != nullptr && !read_old_top(*pre, out)) return std::nullopt;
+    // Format 1.1's save_mode: the mod's own saves ("own"), its own started from the player's ("copy"), or the player's
+    // ("shared"). It takes the place of pre_standard.save's mode; the tag stays the mod's id.
+    if (const Value* mode = root->get("save_mode"); mode != nullptr && mode->string() != nullptr) {
+        const std::string& chosen = *mode->string();
+        out.save_mode = chosen == "own" ? SaveMode::Own : chosen == "copy" ? SaveMode::Copy : SaveMode::Shared;
+        if (out.save_tag.empty()) out.save_tag = out.id;
+    }
     if (const Value* layers = root->get("layers"); layers != nullptr && layers->array() != nullptr) {
         out.layers_listed = true;
         for (const Value& entry : *layers->array()) {

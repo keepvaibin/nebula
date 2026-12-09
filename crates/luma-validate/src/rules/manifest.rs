@@ -10,14 +10,15 @@ use std::collections::BTreeSet;
 
 const FILE: &str = "luma.json";
 pub const MAX_MANIFEST: u64 = 1 << 20;
-const TOP_KEYS: [&str; 32] = [
+const TOP_KEYS: [&str; 33] = [
     "format", "id", "version", "name", "summary", "text", "authors", "license", "links", "icon", "pictures", "game",
     "library", "nebula", "needs", "conflicts", "load", "takes_over", "options", "permissions", "renderer", "layers",
     "code", "saves", "kit", "build", "pre_standard", "description", "banner", "credits", "categories", "tags",
+    "save_mode",
 ];
 /// The keys format 1.1 adds at the top (CONTRACT-M1-M2 3): with "format": "1.0" each is L222, but `description`,
 /// which 1.0 reads as the previous engine's name of `summary` (L220).
-const KEYS_1_1: [&str; 5] = ["description", "banner", "credits", "categories", "tags"];
+const KEYS_1_1: [&str; 6] = ["description", "banner", "credits", "categories", "tags", "save_mode"];
 /// The closed list of `categories` (CONTRACT-M1-M2 3), as the Mods screen's filter chips name them.
 pub const CATEGORIES: [&str; 10] =
     ["Gameplay", "Stages", "Graphics", "Textures", "Audio", "UI", "Characters", "Quality of Life", "Library", "Dev Tools"];
@@ -540,6 +541,15 @@ pub(crate) fn check(ctx: &mut Ctx) {
     presentation(&mut m, &root);
     media(&mut m, &root, &facts);
     saves(&mut m, &root, &facts);
+    // 1.1: where the mod's game is saved (the runtime's SaveMode): the player's, its own, or its own started from the
+    // player's.
+    if let Some(v) = root.get("save_mode") {
+        if let Some(s) = m.string(v, "/save_mode", "save_mode") {
+            if !["shared", "own", "copy"].contains(&s) {
+                m.wrong(v, "/save_mode", "save_mode", "Expect.SaveMode");
+            }
+        }
+    }
     if let Some(v) = root.get("kit") {
         if let Some(obj) = m.object(v, "/kit", "kit") {
             for member in obj.members() {

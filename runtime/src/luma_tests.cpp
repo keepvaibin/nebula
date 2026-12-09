@@ -145,6 +145,19 @@ int main() {
           "normal saves unless pre_standard says");
     check(plain && plain->regions.empty(), "no game.regions: every disc");
     {
+        // Format 1.1's save_mode, at the top: the three modes, the tag the mod's id; it wins over pre_standard.save's mode.
+        const auto mode_of = [](const std::string& more) {
+            const std::optional<Manifest> m = parse_manifest(one_form("abc", R"(,"layers":[])" + more));
+            return m ? std::optional<std::pair<SaveMode, std::string>>({m->save_mode, m->save_tag}) : std::nullopt;
+        };
+        check(mode_of(R"(,"save_mode":"own")") == std::make_pair(SaveMode::Own, std::string("abc")), "save_mode own");
+        check(mode_of(R"(,"save_mode":"copy")") == std::make_pair(SaveMode::Copy, std::string("abc")), "save_mode copy");
+        check(mode_of(R"(,"save_mode":"shared")") == std::make_pair(SaveMode::Shared, std::string("abc")), "save_mode shared");
+        check(mode_of(R"(,"save_mode":"own","pre_standard":{"save":{"mode":"copy","tag":"family"}})") ==
+                  std::make_pair(SaveMode::Own, std::string("family")),
+              "save_mode over pre_standard.save's mode, its tag kept");
+    }
+    {
         // pre_standard's keys are read there only: the same keys at the top or in a form layer are not read.
         const std::optional<Manifest> top = parse_manifest(one_form("abc", R"(,"layers":[{"name":"l","tunables":{"A.b":1}}],"save":{"mode":"own"})"));
         check(top && top->layers.size() == 1u && top->layers[0].tunables.empty() && top->save_mode == SaveMode::Shared,

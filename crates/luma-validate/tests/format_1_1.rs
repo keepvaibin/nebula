@@ -118,6 +118,7 @@ fn what_1_1_adds_is_l222_under_1_0() {
         ("links", r#"{"donate": "https://example.com"}"#, vec![]),
         ("options", r#"[{"key": "fly", "kind": "key", "name": "Fly", "default": "key:f5"}]"#, vec![]),
         ("layers", r#"[{"name": "base", "when": {"nebula": ">=2.0.0"}}]"#, vec![file("layers/base/textures/a.png", &png(4, 4))]),
+        ("save_mode", r#""own""#, vec![]),
     ] {
         let r = check(&luma(&[(key, value)], &files));
         assert!(codes(&r).contains(&222), "{key}: {:?}", says(&r));
@@ -303,4 +304,19 @@ fn when_nebula_takes_a_range() {
     assert!(ok.passed(), "{:?}", says(&ok));
     let bad = check(&luma(&[V11, ("layers", r#"[{"name": "v2", "when": {"nebula": "two"}}]"#)], &files));
     assert_eq!(codes(&bad), vec![204]);
+}
+
+#[test]
+fn save_mode_takes_the_three_modes() {
+    for mode in ["shared", "own", "copy"] {
+        let value = format!("\"{mode}\"");
+        let r = check(&luma(&[V11, ("save_mode", &value)], &[]));
+        assert!(r.findings.is_empty(), "{mode}: {:?}", says(&r));
+    }
+    for bad in [r#""mine""#, "1", r#"["own"]"#] {
+        let r = check(&luma(&[V11, ("save_mode", bad)], &[]));
+        assert_eq!(codes(&r), vec![204], "{bad}: {:?}", says(&r));
+    }
+    let r = check(&luma(&[V11, ("save_mode", r#""mine""#)], &[]));
+    assert!(says(&r)[0].contains("\"copy\""), "{:?}", says(&r));
 }
