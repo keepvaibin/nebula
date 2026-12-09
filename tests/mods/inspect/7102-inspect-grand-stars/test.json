@@ -1,0 +1,67 @@
+{
+  "harness": 1,
+  "name": "7102-inspect-grand-stars",
+  "about": "inspect.set_grand_stars with inspect.progress granted: the session's count as set (grand_stars, stage_current), a count past 6 refused with no change, 0 shows none",
+  "proves": [
+    "services.inspect",
+    "services.inspect.progress",
+    "services.permissions"
+  ],
+  "mods": [
+    {
+      "path": "../mods/insp-stars",
+      "permissions": {
+        "inspect.progress": "allow"
+      }
+    }
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7102
+      ]
+    },
+    {
+      "at": 120,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.insp-stars.set_four",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-stars.four",
+      "is": 4
+    },
+    {
+      "fact": "mod.insp-stars.now_four",
+      "is": 4
+    },
+    {
+      "fact": "mod.insp-stars.set_seven",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-stars.still_four",
+      "is": 4
+    },
+    {
+      "fact": "mod.insp-stars.set_none",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-stars.none",
+      "is": 0
+    }
+  ]
+}

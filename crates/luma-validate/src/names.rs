@@ -134,8 +134,9 @@ pub fn service_version(text: &str) -> Option<(u16, u16)> {
 
 /// The permissions a mod may ask for (luma.md revision 3, services/registry.md 5.1): a closed list, the kernel's
 /// cPermissions (LumaServices.cpp). Most are the name of the one service that needs them; `native` is asked by extra
-/// libraries and by draw.native (docs/modding/reference/services/draw.md), `input.devices` by input.dev (services/input.md).
-pub const PERMISSIONS: [&str; 11] = [
+/// libraries and by draw.native (docs/modding/reference/services/draw.md), `input.devices` by input.dev (services/input.md),
+/// `inspect.progress` by inspect's set_grand_stars outside Dev Mode (luma_inspect.h).
+pub const PERMISSIONS: [&str; 12] = [
     "native",
     "fs.exchange",
     "net.local",
@@ -147,6 +148,7 @@ pub const PERMISSIONS: [&str; 11] = [
     "system.clipboard",
     "system.links",
     "save.game",
+    "inspect.progress",
 ];
 
 /// The permission an import of the service `name` shows in use (for L218, with or without a catalog): the two

@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "insp-stars",
+  "name": "insp-stars",
+  "version": "1.0.0",
+  "summary": "insp-stars (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "permissions": [
+    {
+      "name": "inspect.progress",
+      "why": "The inspect test sets the Grand Stars."
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "insp-look",
+  "name": "insp-look",
+  "version": "1.0.0",
+  "summary": "insp-look (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}
