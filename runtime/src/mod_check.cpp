@@ -491,6 +491,25 @@ galaxy::mods::PackCheck pack_import(const Game& game, std::function<std::vector<
 
 namespace galaxy::modlog {
 
+ExportChoice choose_export(const std::vector<galaxy::mods::ModInfo>& mods) {
+    ExportChoice choice;
+    std::set<std::string> ids;
+    for (const galaxy::mods::ModInfo& mod : mods) {
+        if (!(mod.shadowed ? mod.saved_enabled : mod.enabled) || mod.mandatory || galaxy::mods::built_in(mod)) continue;
+        if (!mod.package || mod.luma == nullptr || mod.luma->id.empty() || mod.luma->version.empty() ||
+            !ids.insert(mod.luma->id).second) {
+            ++choice.left_out;
+            continue;
+        }
+        if (mod.check_refused || mod.unreadable) {
+            choice.with_errors.push_back(mod.luma->id);
+            continue;
+        }
+        choice.members.push_back(&mod);
+    }
+    return choice;
+}
+
 PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std::filesystem::path& out,
                        std::string_view name, std::string_view id) {
     using check::validator;
@@ -502,16 +521,12 @@ PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std
         std::string source;
         std::string role;
     };
+    ExportChoice choice = choose_export(mods);
+    result.left_out = choice.left_out;
+    result.with_errors = std::move(choice.with_errors);
     std::vector<Member> chosen;
-    std::set<std::string> ids;
-    for (const galaxy::mods::ModInfo& mod : mods) {
-        if (!(mod.shadowed ? mod.saved_enabled : mod.enabled) || mod.mandatory || galaxy::mods::built_in(mod)) continue;
-        if (!mod.package || mod.luma == nullptr || mod.luma->id.empty() || mod.luma->version.empty() ||
-            !ids.insert(mod.luma->id).second) {
-            ++result.left_out;
-            continue;
-        }
-        chosen.push_back({mod.luma->id, mod.luma->version, galaxy::path_text(mod.path), mod.pack_role});
+    for (const galaxy::mods::ModInfo* mod : choice.members) {
+        chosen.push_back({mod->luma->id, mod->luma->version, galaxy::path_text(mod->path), mod->pack_role});
     }
     if (chosen.empty()) {
         result.why = "no mod on can go in a modpack";

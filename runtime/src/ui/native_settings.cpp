@@ -678,16 +678,18 @@ bool no_bindings(const galaxy::input::TargetBindings& bindings) {
     return std::all_of(bindings.begin(), bindings.end(), [](const galaxy::input::InputSource& s) { return s.empty(); });
 }
 
-// The game controls of an action's default, in the played language (each its CONTROLS label's S. row; a digit or a
-// sign as is), joined by " + " for a chord. Empty: it has none.
+// The game controls of an action's default, in the order luma.json gives them and the played language (each its
+// CONTROLS label's S. row; Plus and Minus by name, Mods.ControlPlus and Mods.ControlMinus, since their signs read as the
+// joiner (MODQA-007: "minus+plus" was "Same as + + -"); a digit as is), joined by " + " for a chord. Empty: it has none.
 std::string mod_action_control(const galaxy::input::mod_actions::Listed& action) {
     std::string controls;
-    for (std::size_t i = 0; i < galaxy::input::kGameInputCount; ++i) {
-        const auto target = static_cast<galaxy::input::GameInput>(i);
-        if ((action.chord & galaxy::input::game_input_bit(target)) == 0u) continue;
-        const std::string label = galaxy::input::game_input_label(target);
+    for (const galaxy::input::GameInput target : galaxy::input::mod_actions::chord_controls(action.chord, action.chord_order)) {
+        const std::string label = galaxy::input::mod_actions::chord_control_name(target);
         std::string control;
-        if (label.find_first_of("0123456789+-") == std::string::npos || label.find(' ') != std::string::npos) {
+        if (target == galaxy::input::GameInput::Plus || target == galaxy::input::GameInput::Minus) {
+            control = galaxy::modlog::row_words(target == galaxy::input::GameInput::Plus ? "Mods.ControlPlus" : "Mods.ControlMinus",
+                                                action.mod_id, {});
+        } else if (label.find_first_of("0123456789") == std::string::npos || label.find(' ') != std::string::npos) {
             std::string row = "S.";
             for (const char c : label) row += c == ' ' ? '_' : c;
             control = galaxy::modlog::row_words(row.c_str(), action.mod_id, {});
@@ -2817,9 +2819,9 @@ std::shared_ptr<const NativeSettingsPicture> read_menu_picture(const std::filesy
 // after.
 void mark_refused(std::vector<galaxy::mods::ModInfo>& mods) {
     for (galaxy::mods::ModInfo& mod : mods) {
-        if (mod.package && mod.problem.empty() && galaxy::modlog::package_refused(mod.id)) {
-            mod.problem = galaxy::modlog::refused_sentence();
-        }
+        if (!mod.package || !galaxy::modlog::package_refused(mod.id)) continue;
+        mod.check_refused = true;
+        if (mod.problem.empty()) mod.problem = galaxy::modlog::refused_sentence();
     }
 }
 
@@ -4826,6 +4828,8 @@ SettingsRow mod_row(const galaxy::mods::ModInfo& mod, const ModRowFacts& facts) 
     }
     row.list = mod.enabled ? 2u : 1u;
     row.held = s_mod_held == mod.id;
+    // A mod with errors is marked on the list, not only on its line (MODQA-051).
+    row.fault = !mod.problem.empty();
     return row;
 }
 
@@ -5257,7 +5261,9 @@ void start_pack_export_locked(const std::vector<galaxy::mods::ModInfo>& list) {
         }
         run->end();
         std::cerr << "[mods] export as modpack: " << (made.ok ? "written" : made.why) << " (" << made.members << " mods, "
-                  << made.left_out << " left out)\n";
+                  << made.left_out << " left out";
+        for (const std::string& faulty : made.with_errors) std::cerr << "; " << faulty << " left out: it has errors";
+        std::cerr << ")\n";
         if (!made.ok) {
             {
                 const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
@@ -5270,12 +5276,16 @@ void start_pack_export_locked(const std::vector<galaxy::mods::ModInfo>& list) {
             return;
         }
         const bool left_out = made.left_out != 0u;
-        host_window::save_copy(folder / file, host_window::SaveKind::Modpack, [folder, left_out](host_window::SaveCopy copied) {
+        const bool with_errors = !made.with_errors.empty();
+        const char* const exported =
+            with_errors && left_out ? "MODPACK EXPORTED: MODS WITH ERRORS AND MODS THAT ARE NOT LUMA FILES ARE LEFT OUT"
+            : with_errors           ? "MODPACK EXPORTED: MODS WITH ERRORS ARE LEFT OUT"
+            : left_out              ? "MODPACK EXPORTED: MODS THAT ARE NOT LUMA FILES ARE LEFT OUT"
+                                    : "MODPACK EXPORTED";
+        host_window::save_copy(folder / file, host_window::SaveKind::Modpack, [folder, exported](host_window::SaveCopy copied) {
             {
                 const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
-                s_pack_export_status = copied == host_window::SaveCopy::Saved
-                                           ? (left_out ? "MODPACK EXPORTED: MODS THAT ARE NOT LUMA FILES ARE LEFT OUT"
-                                                       : "MODPACK EXPORTED")
+                s_pack_export_status = copied == host_window::SaveCopy::Saved ? exported
                                        : copied == host_window::SaveCopy::Failed ? "THE MODPACK COULD NOT BE EXPORTED"
                                                                                  : "";
             }
@@ -6393,6 +6403,16 @@ std::vector<std::string> license_pages(const std::string& text, std::size_t firs
                     break;
                 }
             }
+            // A heading goes with the text under it: one left last on the page (and the blank lines after it) moves to
+            // the next page (MODQA-032: page 1 ended with "Golden Coins" and its text began page 2).
+            for (std::size_t last = keep; last > 1u;) {
+                while (last > 1u && page[last - 1u].text.empty()) --last;
+                if (last > 1u && page[last - 1u].tall && !page[last - 1u].goes_on) {
+                    keep = --last;
+                } else {
+                    break;
+                }
+            }
             std::vector<Piece> rest(page.begin() + static_cast<std::ptrdiff_t>(keep), page.end());
             page.resize(keep);
             flush(page);
@@ -7117,6 +7137,7 @@ NativeSettingsView build_native_settings_view() {
             shown.name = (page[row].names & 2u) != 0u;
             shown.mod_list = page[row].list;
             shown.held = page[row].held;
+            shown.shared = page[row].fault;
             shown.buttons = !page[row].buttons.empty();
             if (row == view.selected) {
                 view.help = page[row].help;

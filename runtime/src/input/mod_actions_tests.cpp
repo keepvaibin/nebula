@@ -53,6 +53,18 @@ int main() {
                (game_input_bit(GameInput::Minus) | game_input_bit(GameInput::DpadUp)) && first == GameInput::Minus,
            "minus+dpad_up is a chord of two, Minus first");
     expect(actions::parse_chord("z", &first) == game_input_bit(GameInput::Z) && first == GameInput::Z, "z is one control");
+    std::vector<GameInput> order;
+    expect(actions::parse_chord("minus+plus", nullptr, &order) != 0u && order == std::vector<GameInput>{GameInput::Minus, GameInput::Plus},
+           "a chord's controls are kept in the order given");
+    expect(actions::chord_controls(game_input_bit(GameInput::Minus) | game_input_bit(GameInput::Plus), order) == order,
+           "and shown in it");
+    expect(actions::chord_controls(game_input_bit(GameInput::Minus) | game_input_bit(GameInput::Plus), {}) ==
+               std::vector<GameInput>{GameInput::Plus, GameInput::Minus},
+           "a chord without its order: GameInput's");
+    expect(std::string(actions::chord_control_name(GameInput::Plus)) == "Plus" &&
+               std::string(actions::chord_control_name(GameInput::Minus)) == "Minus" &&
+               std::string(actions::chord_control_name(GameInput::Z)) == "Z",
+           "Plus and Minus are named, not signs");
     expect(actions::parse_chord("a+b+z", nullptr) != 0u, "a chord of three");
     for (const char* bad : {"a+a", "a+b+c+z", "a+", "+a", "", "key:f5", "f5", "a+b+c+z+one"}) {
         expect(actions::parse_chord(bad, nullptr) == 0u, bad);
@@ -61,7 +73,7 @@ int main() {
     // One action with both defaults (F5 on the keyboard, Minus + Plus held anywhere), one with a key only.
     actions::Declared both{"freecam.kit", "freecam", "Freecam"};
     both.key = *actions::parse_key_default("key:f5");
-    both.chord = actions::parse_chord("minus+plus", &both.follows);
+    both.chord = actions::parse_chord("minus+plus", &both.follows, &both.chord_order);
     actions::Declared key_only{"freecam.kit", "fly-up", "Up"};
     key_only.key = *actions::parse_key_default("key:space");
     std::vector<actions::Declared> list{both, key_only};
@@ -125,6 +137,8 @@ int main() {
                actions::shown_keys(ControlScheme::Xbox, "freecam.kit", "freecam") !=
                    format_input_source(ControlScheme::Keyboard, both.key),
            "an action with a pad chord shows the chord on a pad");
+    expect(actions::shown_keys(ControlScheme::Xbox, "freecam.kit", "freecam") == "Minus+Plus",
+           "a pad chord's keycap names its controls in luma.json's order (MODQA-007: it was \"++-\")");
     expect(actions::shown_keys(ControlScheme::Keyboard, "freecam.kit", "nothing").empty(), "an unknown action shows nothing");
 
     // A mod action on F10 (or any key after a lone Alt): the menu bar's mode never takes the next key (MODQA-025).

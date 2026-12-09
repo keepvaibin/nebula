@@ -15,6 +15,7 @@
 #include "Game/Screen/NebulaIcons.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaRichPage.hpp"
+#include "Game/Screen/NebulaRowButtons.hpp"
 #include "Game/Screen/NebulaRunParts.hpp"
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
@@ -73,8 +74,7 @@ namespace {
     const f32 cButtonGap = 10.0f;
     const f32 cRowButtonHeight = 36.0f;  // a row's own buttons (IMPORT, OPEN) and a setting's arrows
     const f32 cRowButtonSize = 14.0f;
-    const f32 cRowButtonGap = 8.0f;
-    const f32 cRowButtonMin = 76.0f;
+    const f32 cRowButtonGap = NebulaRowButtons::cGap;
     const f32 cArrowWidth = 58.0f;
     const f32 cArrowSize = 20.0f;
     const f32 cValueMin = 120.0f;  // a setting's value between its arrows, the same on every row
@@ -441,6 +441,7 @@ namespace {
     // One of a row's buttons: its word, whether it is unavailable, and where it was drawn.
     struct RowButton {
         MR::GrowBuffer< char16_t > mWord;
+        f32 mWordWidth;  // its word's width, as its button's text measures it
         bool mOff;
         f32 mX;
         f32 mWidth;
@@ -1378,8 +1379,8 @@ private:
     bool fillRichPage(const char16_t* pPage, u32 length, f32 width);
     bool drawRichPage();
     void hideRichPage();
+    static NebulaRichPage::f32 richBox(void* pUser, const char16_t* pText, NebulaRichPage::u32 length, NebulaRichPage::f32 size);
     static NebulaRichPage::f32 richWidth(void* pUser, const char16_t* pText, NebulaRichPage::u32 length, NebulaRichPage::f32 size);
-    f32 richSpace(f32 size);
     void setOff(Button& rButton, bool off);
     void fillLongQuestion(const NebulaSettingsView& rView, const Question& rQuestion);
     void fillResults(const NebulaSettingsView& rView);
@@ -1531,8 +1532,6 @@ private:
     f32 mRichWidth;
     bool mRichDrawn;   // the layout is in the panes
     bool mRichStyled;  // this page is shown styled
-    f32 mRichSpaceSize;
-    f32 mRichSpaceWidth;
     Pane* mRichRoot;
     Pane* mRichUnder;
     Pane* mRichText;
@@ -1814,8 +1813,6 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     mRichWidth = 0.0f;
     mRichDrawn = false;
     mRichStyled = false;
-    mRichSpaceSize = 0.0f;
-    mRichSpaceWidth = 0.0f;
     mRichRoot = nullptr;
     mRichUnder = nullptr;
     mRichText = nullptr;
@@ -2485,6 +2482,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                 rButton.mOff = off;
                 const u32 units = static_cast< u32 >(MR::textLength(translated.c_str())) + 1;
                 MR::copyText(rButton.mWord.room(units), translated.c_str(), units);
+                // A button's text is the same font at cRowButtonSize (makeChip; useRowChip measures it the same way).
+                rButton.mWordWidth = richBox(this, translated.c_str(), units - 1, cRowButtonSize);
                 pWord = pEnd != nullptr ? pEnd + 1 : pWord + length;
             }
             continue;
@@ -3014,18 +3013,10 @@ void NebulaSettingsScreen::fillLauncher(s32 view) {
 }
 
 // The benchmark's panes and the ones a question may have changed, back as the other questions want them.
-// A piece's width as the page's text draws it at `size` (NebulaRichPage's measure). The font's box leaves out a lone
-// space, so spaces are measured between letters.
-NebulaRichPage::f32 NebulaSettingsScreen::richWidth(void* pUser, const char16_t* pText, NebulaRichPage::u32 length,
-                                                    NebulaRichPage::f32 size) {
+// A piece's box as the page's text writer measures it at `size` (NebulaRichPage::WriterBox).
+NebulaRichPage::f32 NebulaSettingsScreen::richBox(void* pUser, const char16_t* pText, NebulaRichPage::u32 length,
+                                                  NebulaRichPage::f32 size) {
     NebulaSettingsScreen* const pScreen = static_cast< NebulaSettingsScreen* >(pUser);
-    u32 spaces = 0;
-    while (spaces < length && pText[spaces] == u' ') {
-        spaces++;
-    }
-    if (spaces == length) {
-        return pScreen->richSpace(size) * static_cast< f32 >(length);
-    }
     const u32 shown = length < cRichTextRoom ? length : cRichTextRoom;
     char16_t* const pCopy = pScreen->mRichScratch.room(shown + 1);
     memcpy(pCopy, pText, shown * sizeof(char16_t));
@@ -3038,13 +3029,11 @@ NebulaRichPage::f32 NebulaSettingsScreen::richWidth(void* pUser, const char16_t*
     return width;
 }
 
-f32 NebulaSettingsScreen::richSpace(f32 size) {
-    if (size != mRichSpaceSize) {
-        mRichSpaceSize = size;
-        mRichSpaceWidth = richWidth(this, u"x x", 3, size) - richWidth(this, u"xx", 2, size);
-        mRichSpaceWidth = mRichSpaceWidth > 0.0f ? mRichSpaceWidth : size * 0.3f;
-    }
-    return mRichSpaceWidth;
+// A piece's advance (NebulaRichPage's measure): its box and the writer's letter gap (setTextSize).
+NebulaRichPage::f32 NebulaSettingsScreen::richWidth(void* pUser, const char16_t* pText, NebulaRichPage::u32 length,
+                                                    NebulaRichPage::f32 size) {
+    const NebulaRichPage::WriterBox writer = {pUser, richBox, cCharSpace};
+    return NebulaRichPage::writerAdvance(writer, pText, length, size);
 }
 
 bool NebulaSettingsScreen::fillRichPage(const char16_t* pPage, u32 length, f32 width) {
@@ -4887,8 +4876,11 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
     mHighlight->SetVisible(selectedList >= 0 && mQuestionShown < 0);
     for (s32 i = 0; i < static_cast< s32 >(rView.total_rows); i++) {
         if (mItemList[i] >= 0 && mRows[i].mRoot->IsVisible()) {
-            setTextColor(mRows[i].mLabel, lifted && i == static_cast< s32 >(rView.selected) ? cAccent : cText,
-                         lifted && i == static_cast< s32 >(rView.selected) ? cAccent : cText);
+            // A mod with errors in red (MODQA-051), the one picked up in the accent.
+            const u32 color = lifted && i == static_cast< s32 >(rView.selected)              ? cAccent
+                              : (rView.rows[i].flags & NEBULA_SETTINGS_ROW_SHARED) != 0 ? cWarning
+                                                                                          : cText;
+            setTextColor(mRows[i].mLabel, color, color);
         }
     }
 
@@ -5084,8 +5076,7 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             }
             RowChip& rPooled = *pButton;
             Chip& rChip = rPooled.mChip;
-            const f32 word = rChip.mText->mSize.width;
-            const f32 width = word + 40.0f > cRowButtonMin ? word + 40.0f : cRowButtonMin;
+            const f32 width = NebulaRowButtons::width(rChip.mText->mSize.width);
             x -= width * 0.5f;
             rRow.mButtons[b].mX = x;
             rRow.mButtons[b].mWidth = width;
@@ -5215,6 +5206,12 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
             const f32 room = rowRoom - (rRow.mLabelWidth < labelRoom ? rRow.mLabelWidth : labelRoom);
             rRow.mValue->mScale = Vec2f(fitLine(rRow.mValue, rRow.mValueLine, room), 1.0f);
             rRow.mValue->mTranslate = Vec3f(mValueRight, textCentre(0.0f, cTextSize), 0.0f);
+            // The row's own buttons (placeRowButtons, from mRight - 8): the label ends before them.
+            f32 span = 0.0f;
+            for (s32 b = 0; b < rRow.mButtonCount; b++) {
+                span = NebulaRowButtons::more(span, rRow.mButtons[b].mWordWidth);
+            }
+            labelRoom = NebulaRowButtons::labelRoom(labelX, mRight - 8.0f, span, labelRoom);
         }
         rRow.mLabel->mScale = Vec2f(fitLine(rRow.mLabel, rRow.mLabelLine, labelRoom), 1.0f);
     }

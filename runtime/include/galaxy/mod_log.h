@@ -115,8 +115,18 @@ struct PackExport {
     bool ok = false;
     unsigned members = 0;
     unsigned left_out = 0;
+    std::vector<std::string> with_errors;  // the ids of mods on left out for their errors (ExportChoice)
     std::string why;
 };
+// The mods on in `mods` an export makes members of, in order: each .luma on (not mandatory, not built in, each id
+// once). Left out: the rest on that is no .luma, counted; and a .luma the start's check refused or that could not be
+// read, named (MODQA-051: it went in, and the pack's import refused the whole pack for it).
+struct ExportChoice {
+    std::vector<const galaxy::mods::ModInfo*> members;
+    unsigned left_out = 0;
+    std::vector<std::string> with_errors;
+};
+[[nodiscard]] ExportChoice choose_export(const std::vector<galaxy::mods::ModInfo>& mods);
 [[nodiscard]] PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std::filesystem::path& out,
                                      std::string_view name, std::string_view id);
 

@@ -49,6 +49,53 @@ namespace {
     bool near(float a, float b) {
         return a > b - 0.01f && a < b + 0.01f;
     }
+
+    // The menu's text writer: letters 0.5 of the size wide, a space 0.3, a letter gap of 0.05 between letters and none
+    // after the last; no box for spaces alone.
+    float letter(char16_t c, float size) {
+        return (c == u' ' ? 0.3f : 0.5f) * size;
+    }
+
+    float writerBox(void*, const char16_t* pText, unsigned length, float size) {
+        unsigned spaces = 0;
+        while (spaces < length && pText[spaces] == u' ') {
+            spaces++;
+        }
+        if (spaces == length) {
+            return 0.0f;
+        }
+        float box = 0.0f;
+        for (unsigned i = 0; i < length; i++) {
+            box += letter(pText[i], size) + (i != 0 ? 0.05f * size : 0.0f);
+        }
+        return box;
+    }
+
+    const NebulaRichPage::WriterBox sWriter = {nullptr, writerBox, 0.05f};
+
+    float writerWidth(void*, const char16_t* pText, unsigned length, float size) {
+        return NebulaRichPage::writerAdvance(sWriter, pText, length, size);
+    }
+
+    // Where the writer starts letter `at` of a line drawn whole.
+    float drawnAt(const std::u16string& rLine, unsigned at, float size) {
+        float x = 0.0f;
+        for (unsigned i = 0; i < at; i++) {
+            x += letter(rLine[i], size) + 0.05f * size;
+        }
+        return x;
+    }
+
+    // The text item whose letters begin with `pStart`.
+    const NebulaRichPage::Item* starting(const char16_t* pStart) {
+        for (unsigned i = 0; i < sLayout.mCount; i++) {
+            const NebulaRichPage::Item& item = sLayout.mItems[i];
+            if (item.mKind == NebulaRichPage::Item::Text && sText.compare(item.mBegin, std::char_traits< char16_t >::length(pStart), pStart) == 0) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
 }  // namespace
 
 int main() {
@@ -126,6 +173,32 @@ int main() {
            "struck text has a line through it, as wide as its letters");
     expect(under && li && under->mColor == cLink && near(under->mY, li->mY + 6.2f), "a link has a line under it");
     expect(sLayout.mBoxes == 2 && sLayout.mOvers == 2, "boxes counted under and over the text");
+    // A code run of several words is one chip; one wider than a line breaks at its words.
+    lay(u"a \u0002cone two three\u0003 z");
+    expect(sLayout.mBoxes == 1 && nth(K::Box, 0) && near(nth(K::Box, 0)->mW, 13.0f * 5.0f + 7.0f),
+           "a code run of three words is one chip as wide as them and its pads");
+    lay(u"a \u0002cone two three\u0003 z", 50.0f);
+    expect(sLayout.mBoxes == 3, "a code run wider than a line is a chip a word");
+
+    // Styled runs placed where the writer would draw the line whole (MODQA-032: "turnsgold", ":" over the "l"): the
+    // advance is the writer's box and a gap; a space between letters, the advance "x x" has over "xx".
+    {
+        const NebulaRichPage::Measure measure = {nullptr, writerWidth};
+        sText = u"A coin turns \u0002bgold\u0003, with \u0002ino code at all\u0003: one \u0002kFFC83Claunch star\u0003.";
+        NebulaRichPage::lay(sText.c_str(), static_cast< unsigned >(sText.size()), 1000.0f, 10.0f, measure, &sLayout);
+        const std::u16string whole = u"A coin turns gold, with no code at all: one launch star.";
+        const Item* gold = starting(u"gold");
+        const Item* with = starting(u", with");
+        const Item* colon = starting(u": one");
+        const Item* star = starting(u"launch");
+        const Item* stop = starting(u".");
+        expect(gold && near(gold->mX, drawnAt(whole, 13, 10.0f)), "a bold run starts after the space before it");
+        expect(with && near(with->mX, drawnAt(whole, 17, 10.0f)), "the text after a bold run starts where its letters end");
+        expect(colon && near(colon->mX, drawnAt(whole, 38, 10.0f)), "the text after an italic run of words is not drawn over it");
+        expect(star && near(star->mX, drawnAt(whole, 44, 10.0f)) && stop && near(stop->mX, drawnAt(whole, 55, 10.0f)),
+               "a coloured run, and the text after it, where the whole line has them");
+    }
+
     // Marks in marks: a link in bold keeps both.
     lay(u"\u0002b\u0002lboth\u0003 bold\u0003 plain");
     expect(sLayout.mItems[0].mKind == K::Text && words(sLayout.mItems[0]) == u"both" && sLayout.mItems[0].mBold &&

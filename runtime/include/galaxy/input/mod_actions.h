@@ -31,6 +31,7 @@ struct Declared {
     GameInput follows{};      // its first default game control (A when it has none): the binding rules of its target
     std::uint32_t chord = 0u; // its default game controls (GameInput bits), down while all are held; 0: none
     InputSource key{};        // its keyboard default (a key or mouse button); empty: none
+    std::vector<GameInput> chord_order;  // the chord's controls in the order luma.json gives them ("minus+plus")
 };
 
 // A key option's keyboard default, `key:<key>` or `mouse:<button>` in luma.json's names (the validator's DESKTOP_KEYS,
@@ -38,8 +39,13 @@ struct Declared {
 // French one for `key:w`), as the game's own W A S D. Empty optional: no such name.
 [[nodiscard]] std::optional<InputSource> parse_key_default(std::string_view text);
 // A key option's game-control default: one control or 2 to 3 joined by '+', each once. Its GameInput bits, with the
-// first in `first`; 0: not one.
-[[nodiscard]] std::uint32_t parse_chord(std::string_view text, GameInput* first);
+// first in `first` and all in their order in `order`; 0: not one.
+[[nodiscard]] std::uint32_t parse_chord(std::string_view text, GameInput* first, std::vector<GameInput>* order = nullptr);
+// A chord's controls as shown: in `order` when that names exactly the chord's controls, else in GameInput order.
+[[nodiscard]] std::vector<GameInput> chord_controls(std::uint32_t chord, const std::vector<GameInput>& order);
+// A control's name in a chord: Plus and Minus by name (MODQA-007: their signs, "+" and "-", read as the chord's
+// joiner: "Minus+Plus" was "++-"), the others as game_input_label names them.
+[[nodiscard]] const char* chord_control_name(GameInput control) noexcept;
 
 // The session's actions, in the Mods list's order; replaces what was declared. Past kPerModMost for one mod or kMost
 // in all, the rest are left out and named in the log (the validator keeps a mod to 64 options).
@@ -54,11 +60,12 @@ struct Listed {
     TargetBindings bindings{};  // empty: its defaults on this scheme
     std::uint32_t chord = 0u;
     InputSource key{};
+    std::vector<GameInput> chord_order;
 };
 [[nodiscard]] std::vector<Listed> list(ControlScheme scheme);
 
 // A mod's action as the player presses it on `scheme` (a panel's keycap, ui's action: items): its binding there, else its
-// default there (the keyboard's key, a pad's chord as "Minus+Plus"). An action with nothing on that scheme (a keyboard
+// default there (the keyboard's key, a pad's chord as "Minus+Plus", in the order luma.json gives). An action with nothing on that scheme (a keyboard
 // key only, while a pad is in use) gives its keyboard binding or key. Empty: the action is unknown, or has no input at
 // all (MODQA-023).
 [[nodiscard]] std::string shown_keys(ControlScheme scheme, std::string_view mod_id, std::string_view id);

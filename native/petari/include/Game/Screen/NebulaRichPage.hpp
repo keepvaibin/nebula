@@ -88,11 +88,40 @@ namespace NebulaRichPage {
         bool mOver;
     };
 
-    // A text's drawn width at a size, as the menu's font draws it.
+    // A text's advance at a size, as the menu's font draws it: from where its first letter starts to where a letter
+    // after it would (writerAdvance).
     struct Measure {
         void* mUser;
         f32 (*mWidth)(void* pUser, const char16_t* pText, u32 length, f32 size);
     };
+
+    // The menu's text writer (TextWriterBase) measures letters as a box from the first one's left to the last one's
+    // right, its letter gap between letters and none after the last, and has no box for spaces alone. The layout puts
+    // pieces one after another, so it needs advances: the box and one gap, and for spaces alone the advance each adds
+    // between two letters ("x x" less "xx"). MODQA-032: with the box alone, each piece and space took a gap too few, so
+    // a styled run started a little left of where the same line drawn whole would, and after a few words the space at
+    // its edge was gone ("turnsgold") or the letters after it ran into it.
+    struct WriterBox {
+        void* mUser;
+        f32 (*mBox)(void* pUser, const char16_t* pText, u32 length, f32 size);
+        f32 mGap;  // the writer's letter gap for a size of 1
+    };
+
+    inline f32 writerAdvance(const WriterBox& rWriter, const char16_t* pText, u32 length, f32 size) {
+        if (length == 0) {
+            return 0.0f;
+        }
+        u32 spaces = 0;
+        while (spaces < length && pText[spaces] == u' ') {
+            spaces++;
+        }
+        if (spaces == length) {
+            f32 one = rWriter.mBox(rWriter.mUser, u"x x", 3, size) - rWriter.mBox(rWriter.mUser, u"xx", 2, size);
+            one = one > 0.0f ? one : size * 0.3f;
+            return one * static_cast< f32 >(length);
+        }
+        return rWriter.mBox(rWriter.mUser, pText, length, size) + rWriter.mGap * size;
+    }
 
     const u32 cMostItems = 400;
     const u32 cMostOpen = 8;  // marks open at once; one past them is read and changes nothing
@@ -434,15 +463,28 @@ namespace NebulaRichPage {
                 color = cBadgeText[rLook.mBadge - 1];
             }
             const f32 space = mMeasure.mWidth(mMeasure.mUser, u" ", 1, size);
+            // A badge is one piece; so is a code run of several words that fits on a line (one chip, not one a word).
+            bool whole = badge;
+            if (code) {
+                u32 first = begin;
+                u32 last = end;
+                while (first < last && mText[first] == u' ') {
+                    first++;
+                }
+                while (last > first && mText[last - 1] == u' ') {
+                    last--;
+                }
+                whole = first < last && width(first, last, size) + pad <= mRight - mIndent;
+            }
             u32 at = begin;
             while (at < end) {
-                // A piece: its leading spaces, a word, its trailing spaces (a badge: all of it).
+                // A piece: its leading spaces, a word, its trailing spaces (a whole run: all of it).
                 u32 word = at;
                 while (word < end && mText[word] == u' ') {
                     word++;
                 }
                 u32 wordEnd = word;
-                if (badge) {
+                if (whole) {
                     wordEnd = end;
                     while (wordEnd > word && mText[wordEnd - 1] == u' ') {
                         wordEnd--;

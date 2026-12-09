@@ -170,6 +170,9 @@ struct ModInfo {
     std::string own_problem;  // its own problem, before conflicts with other mods (settle_mods)
     std::shared_ptr<const ModChanges> changes;
     bool unreadable = false;  // a folder in the mod could not be fully read (`problem` says so when nothing else does)
+    // The start's check refused this package (the Mods page's mark_refused; validator.md 2): an import would refuse it
+    // too, so it is never put in an exported modpack (MODQA-051).
+    bool check_refused = false;
 };
 
 // The kinds of change a mod makes, as the Mods page lists them ("FILES, SETTINGS, TEXTURES"). Empty when none.

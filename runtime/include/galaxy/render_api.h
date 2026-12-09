@@ -250,7 +250,8 @@ struct NativeSettingsViewRow {
     bool buttons = false;     // its value is its buttons' words, '|' between them
     unsigned mod_list = 0u;   // the MODS page's lists: 1 off, 2 on (a mod, or the list's title)
     bool held = false;        // a mod picked up to move
-    bool shared = false;      // a binding with an input another control is bound to as well (both act together)
+    bool shared = false;      // shown red: a binding with an input another control is bound to as well (both act
+                              // together), or a mod on the MODS page's lists with errors
     unsigned slider_steps = 0u;  // a setting along a range: its steps, and the one it is at
     unsigned slider_at = 0u;
 };

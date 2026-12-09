@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -108,20 +109,40 @@ std::optional<InputSource> parse_key_default(std::string_view text) {
     return std::nullopt;
 }
 
-std::uint32_t parse_chord(std::string_view text, GameInput* first) {
+std::uint32_t parse_chord(std::string_view text, GameInput* first, std::vector<GameInput>* order) {
     std::uint32_t bits = 0u;
-    unsigned count = 0u;
-    while (count < 4u) {
+    std::vector<GameInput> given;
+    while (given.size() < 4u) {
         const std::size_t plus = text.find('+');
         const std::optional<GameInput> control = parse_game_input(text.substr(0u, plus));
         if (!control || (bits & game_input_bit(*control)) != 0u) return 0u;
-        if (count == 0u && first != nullptr) *first = *control;
         bits |= game_input_bit(*control);
-        count++;
+        given.push_back(*control);
         if (plus == std::string_view::npos) break;
         text.remove_prefix(plus + 1u);
     }
-    return count <= 3u ? bits : 0u;
+    if (given.size() > 3u) return 0u;
+    if (first != nullptr) *first = given.front();
+    if (order != nullptr) *order = std::move(given);
+    return bits;
+}
+
+std::vector<GameInput> chord_controls(std::uint32_t chord, const std::vector<GameInput>& order) {
+    std::uint32_t named = 0u;
+    for (const GameInput control : order) named |= game_input_bit(control);
+    if (named == chord && order.size() == static_cast<std::size_t>(std::popcount(chord))) return order;
+    std::vector<GameInput> controls;
+    for (std::size_t i = 0; i < kGameInputCount; ++i) {
+        const auto control = static_cast<GameInput>(i);
+        if ((chord & game_input_bit(control)) != 0u) controls.push_back(control);
+    }
+    return controls;
+}
+
+const char* chord_control_name(GameInput control) noexcept {
+    if (control == GameInput::Plus) return "Plus";
+    if (control == GameInput::Minus) return "Minus";
+    return game_input_label(control);
 }
 
 void declare(std::vector<Declared> actions, void (*log)(const char*)) {
@@ -161,7 +182,7 @@ std::vector<Listed> list(ControlScheme scheme) {
     out.reserve(g_actions.size());
     for (const Action& action : g_actions) {
         Listed listed{action.declared.mod_id, action.declared.id, action.declared.name, action.declared.follows, {},
-                      action.declared.chord, action.declared.key};
+                      action.declared.chord, action.declared.key, action.declared.chord_order};
         if (const TargetBindings* bound = bindings_of(scheme, action.declared)) listed.bindings = *bound;
         out.push_back(std::move(listed));
     }
@@ -179,11 +200,9 @@ std::string shown_keys(ControlScheme scheme, std::string_view mod_id, std::strin
             } else if (on == ControlScheme::Keyboard) {
                 if (!listed.key.empty()) shown = format_input_source(on, listed.key);
             } else {
-                for (std::size_t i = 0; i < kGameInputCount; ++i) {
-                    const auto target = static_cast<GameInput>(i);
-                    if ((listed.chord & game_input_bit(target)) == 0u) continue;
+                for (const GameInput control : chord_controls(listed.chord, listed.chord_order)) {
                     if (!shown.empty()) shown += '+';
-                    shown += game_input_label(target);
+                    shown += chord_control_name(control);
                 }
             }
             break;

@@ -134,6 +134,42 @@ void export_with_a_change(int buttons) {
     expect(view().status != galaxy::render::NativeSettingsStatus::Pending, "and the change is undone");
 }
 
+// EXPORT AS MODPACK's members (MODQA-051): a .luma the start's check refused, or one that could not be read, is left
+// out and named; what is no .luma is counted; the rest goes in, in order.
+void export_choice() {
+    const auto manifest = [](const char* id) {
+        auto m = std::make_shared<galaxy::luma::Manifest>();
+        m->id = id;
+        m->version = "1.0.0";
+        return m;
+    };
+    std::vector<galaxy::mods::ModInfo> mods(5);
+    const char* const ids[] = {"qa.fine", "qa.webp", "loose", "qa.cut", "qa.off"};
+    for (std::size_t i = 0; i < mods.size(); ++i) {
+        mods[i].id = ids[i];
+        mods[i].enabled = true;
+        mods[i].package = i != 2u;
+        if (mods[i].package) mods[i].luma = manifest(ids[i]);
+    }
+    mods[1].check_refused = true;  // the check refused it at this start
+    mods[3].unreadable = true;
+    mods[4].enabled = false;
+    mods[4].check_refused = true;
+    const galaxy::modlog::ExportChoice choice = galaxy::modlog::choose_export(mods);
+    expect(choice.members.size() == 1u && choice.members[0] == &mods[0], "only the mod without errors goes in the pack");
+    expect(choice.with_errors == std::vector<std::string>{"qa.webp", "qa.cut"}, "the refused and the unreadable are named");
+    expect(choice.left_out == 1u, "a mod that is no .luma is counted as before");
+}
+
+// A mod with errors is red on the lists (MODQA-051): Not A Mod holds no mod; the toolkit has no error.
+void fault_marks(int toolkit) {
+    const NativeSettingsView v = view();
+    const int faulty = row_of(v, "Not A Mod");
+    expect(faulty >= 0 && v.rows[static_cast<std::size_t>(faulty)].shared, "a mod with errors is marked on its list");
+    if (faulty < 0) dump(v);
+    expect(toolkit >= 0 && !v.rows[static_cast<std::size_t>(toolkit)].shared, "a mod without errors is not");
+}
+
 void profile_buttons() {
     NativeSettingsView v = view();
     int row = -1;
@@ -388,6 +424,16 @@ void card() {
         all += page + "\n";
     }
     expect(fits, "each ABOUT page fits the window");
+    bool heading_last = false;
+    for (std::size_t i = 0; i + 1u < pages.size(); ++i) {
+        const std::size_t line = pages[i].rfind('\n');
+        const std::string last = pages[i].substr(line == std::string::npos ? 0u : line + 1u);
+        if (last.size() >= 2u && last[0] == '\x01' && last[1] >= '1' && last[1] <= '3') {
+            heading_last = true;
+            std::fprintf(stderr, "  page %zu ends with a heading: %s\n", i + 1u, last.c_str() + 2);
+        }
+    }
+    expect(!heading_last, "no ABOUT page ends with a heading: it goes with its text");
     std::string words = all;
     std::replace(words.begin(), words.end(), '\n', ' ');
     bool every = words.find("Item 30 of the list.") != std::string::npos && words.find("word199 end.") != std::string::npos;
@@ -503,6 +549,7 @@ int main() {
     };
     mod("Needer", "needer", "Needer Mod", R"("needs":[{"id":"helper"},{"id":"absent"}],)");
     mod("Helper", "helper", "Helper Mod", "");
+    write(root / "mods" / "Not A Mod" / "notes.txt", "no mod here");  // THIS DOESN'T LOOK LIKE A MOD
     mod("Winner", "winner", "Winner Mod", "");
     mod("Loser", "loser", "Loser Mod", "");
     // A library that comes with the game (as LumaKit): on whatever a list says, so no choice in a profile (MODQA-006).
@@ -524,7 +571,7 @@ int main() {
         // A description of many short lines and one long paragraph (MODQA-032), and a picture of its own.
         std::string about = "# Card\n\n> [!NOTE]\n> Read **this** [badge:red]NEW[/badge].\n\n";
         for (int i = 1; i <= 30; ++i) about += "- Item " + std::to_string(i) + " of the list.\n";
-        about += "\n";
+        about += "\n## Words\n\n";
         for (int i = 0; i < 200; ++i) about += "word" + std::to_string(i) + " ";  // 1290 characters: under kMaxLine
         about += "end.\n\n![The inline coin](media/inline.png)\n";
         write(root / "mods" / "Card" / "media" / "about.md", about);
@@ -605,6 +652,8 @@ int main() {
         }
     }
     expect(press("DONE"), "the toolkit's page closes");
+    fault_marks(toolkit);
+    export_choice();
     needs_and_overlaps();
     pack_contents();
     card();

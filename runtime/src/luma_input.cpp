@@ -741,7 +741,7 @@ void declare() {
             const std::optional<galaxy::input::InputSource> key =
                 action.keyboard.empty() ? std::nullopt : galaxy::input::mod_actions::parse_key_default(action.keyboard);
             if (key) declared.key = *key;
-            if (!action.pad.empty()) declared.chord = galaxy::input::mod_actions::parse_chord(action.pad, &declared.follows);
+            if (!action.pad.empty()) declared.chord = galaxy::input::mod_actions::parse_chord(action.pad, &declared.follows, &declared.chord_order);
             if ((!action.keyboard.empty() && !key) || (!action.pad.empty() && declared.chord == 0u) ||
                 (declared.key.empty() && declared.chord == 0u)) {
                 // The validator refuses a key option whose default names no key, button or game control; a mod past
