@@ -979,8 +979,8 @@ unsigned controls_changes() {
     return changes;
 }
 
-void show_controls_message(const char* message) {
-    s_controls_message = message;
+void show_controls_message(std::string message) {
+    s_controls_message = std::move(message);
     s_controls_message_until_ms = galaxy::steady_ms() + 2500u;
 }
 
@@ -5105,50 +5105,50 @@ void start_pack_export_locked(std::optional<unsigned> profile) {
     }).detach();
 }
 
-// The PROFILE row and SAVE AS PROFILE / DELETE PROFILE / EXPORT AS MODPACK under the lists. With s_mods_mutex held.
-void add_profile_rows_locked(std::vector<SettingsRow>& rows) {
+// The profile's buttons after the mods' own, in the one row of buttons under the lists (the game's MODS page draws one
+// there; MODQA-006): PROFILE with the profile in use, which a press moves on to the next (the player's own list when kept,
+// Vanilla, each saved profile, round again), then SAVE AS PROFILE, DELETE PROFILE and EXPORT AS MODPACK. An export's
+// progress is the row's line while it has one. With s_mods_mutex held.
+void add_profile_buttons_locked(SettingsRow& row) {
     const std::optional<unsigned> now = profile_now_locked();
-    SettingsRow profile{"PROFILE", profile_name(now),
-                        [](RenderConfig&, int delta) {
-                            const std::lock_guard<std::mutex> lock(s_mods_mutex);
-                            switch_mod_profile_locked(delta);
-                        },
-                        galaxy::modlog::row_words("Mods.ProfileHelp", {}, {})};
-    profile.names = 2u | 4u;
-    profile.key = "profile";
-    rows.push_back(std::move(profile));
     const bool deletable = now && *now != galaxy::mods::kVanilla;
-    std::string status;
+    const auto first = static_cast<unsigned>(row.buttons.size());
+    row.buttons.push_back("PROFILE: " + profile_name(now));
+    row.buttons.push_back("SAVE AS PROFILE");
+    row.buttons.push_back(std::string(deletable ? "" : "-") + "DELETE PROFILE");
+    row.buttons.push_back(std::string(s_pack_export_busy.load(std::memory_order_acquire) ? "-" : "") + "EXPORT AS MODPACK");
     {
         const std::lock_guard<std::mutex> import_lock(s_mod_import_mutex);
-        status = s_pack_export_status;
+        if (!s_pack_export_status.empty()) row.help = s_pack_export_status;
     }
-    SettingsRow buttons = button_row({}, {"SAVE AS PROFILE", std::string(deletable ? "" : "-") + "DELETE PROFILE",
-                                          std::string(s_pack_export_busy.load(std::memory_order_acquire) ? "-" : "") + "EXPORT AS MODPACK"},
-                                     [](RenderConfig&, unsigned button) {
-                                         const std::lock_guard<std::mutex> lock(s_mods_mutex);
-                                         if (mods_draft_changes_locked() != 0u) {
-                                             show_controls_message("APPLY OR UNDO YOUR CHANGES FIRST");
-                                             return;
-                                         }
-                                         if (button == 2u) {
-                                             start_pack_export_locked(profile_now_locked());
-                                             return;
-                                         }
-                                         s_profile_text.clear();
-                                         if (button == 0u) {
-                                             if (galaxy::mods::save_mod_profile(s_mods_saved) == 0u) {
-                                                 show_controls_message("NO ROOM FOR ANOTHER PROFILE");
-                                             }
-                                         } else if (const std::optional<unsigned> shown = profile_now_locked();
-                                                    shown && *shown != galaxy::mods::kVanilla) {
-                                             s_profile_text.clear();
-                                             (void)galaxy::mods::delete_mod_profile(*shown);
-                                         }
-                                     },
-                                     status);
-    buttons.key = "profile-buttons";
-    rows.push_back(std::move(buttons));
+    row.press = [own = std::move(row.press), first](RenderConfig& config, unsigned button) {
+        if (button < first) {
+            if (own) own(config, button);
+            return;
+        }
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        if (button == first) {
+            switch_mod_profile_locked(1);
+            return;
+        }
+        if (mods_draft_changes_locked() != 0u) {
+            show_controls_message("APPLY OR UNDO YOUR CHANGES FIRST");
+            return;
+        }
+        if (button == first + 3u) {
+            start_pack_export_locked(profile_now_locked());
+            return;
+        }
+        s_profile_text.clear();
+        if (button == first + 1u) {
+            const unsigned saved = galaxy::mods::save_mod_profile(s_mods_saved);
+            // Said with its name: the status line has it a few seconds (it was blank).
+            show_controls_message(saved == 0u ? std::string("NO ROOM FOR ANOTHER PROFILE") : "SAVED AS: " + profile_name(saved));
+        } else if (const std::optional<unsigned> shown = profile_now_locked(); shown && *shown != galaxy::mods::kVanilla) {
+            s_profile_text.clear();
+            (void)galaxy::mods::delete_mod_profile(*shown);
+        }
+    };
 }
 
 std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
@@ -5263,8 +5263,26 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
     if (selected < rows.size() && rows[selected].list != 0u && !rows[selected].heading) {
         s_mod_focus = rows[selected].key.substr(4u);
     }
-    rows.push_back(mods_buttons_row());
-    add_profile_rows_locked(rows);
+    SettingsRow buttons = mods_buttons_row();
+    add_profile_buttons_locked(buttons);
+    rows.push_back(std::move(buttons));
+    // The page shows something to act on selected (MODQA-006): a title or a line over the lists selected (the page just
+    // opened, an import's page closed, the rows moved under the selection) gives way to the first mod, else the buttons.
+    if (s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount == kModsTab) {
+        const unsigned at = s_native_settings_row.load(std::memory_order_relaxed);
+        if (at >= rows.size() || rows[at].heading || (rows[at].list == 0u && rows[at].buttons.empty())) {
+            unsigned pick = static_cast<unsigned>(rows.size() - 1u);
+            for (unsigned r = 0; r < rows.size(); ++r) {
+                if (rows[r].list != 0u && !rows[r].heading) {
+                    pick = r;
+                    break;
+                }
+            }
+            s_native_settings_row.store(pick, std::memory_order_relaxed);
+            s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
+            if (rows[pick].list != 0u) s_mod_focus = rows[pick].key.substr(4u);
+        }
+    }
     return rows;
 #endif
 }

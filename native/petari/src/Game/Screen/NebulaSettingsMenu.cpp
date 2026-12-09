@@ -4528,10 +4528,17 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
             measure(mModButtons[i].mText, 4000.0f, &mModButtons[i].mText->mSize.width, &height);
         }
     }
+    // As few lines as let every word be drawn no narrower than the narrowest a text is drawn, up to three (the mods' own
+    // buttons and the profile's share the row); the last line the shorter.
     mModButtonsPerRow = mModButtonCount;
-    for (s32 i = 0; i < mModButtonCount; i++) {
-        if (mModButtons[i].mText->mSize.width * cMinSqueeze > modButtonWidth(mModButtonCount) - 20.0f) {
-            mModButtonsPerRow = (mModButtonCount + 1) / 2;
+    for (s32 lines = 1; lines <= 3 && mModButtonCount > 0; lines++) {
+        const s32 perRow = (mModButtonCount + lines - 1) / lines;
+        bool fits = true;
+        for (s32 i = 0; i < mModButtonCount && fits; i++) {
+            fits = mModButtons[i].mText->mSize.width * cMinSqueeze <= modButtonWidth(perRow) - 20.0f;
+        }
+        mModButtonsPerRow = perRow;
+        if (fits) {
             break;
         }
     }
