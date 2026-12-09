@@ -17,7 +17,7 @@ LumaLink converts these kinds of mods:
 | Disc-layout folder | A folder laid out like the game disc, for example `files/StageData/...`. |
 | Loose files | Game files without a folder structure. LumaLink places each one against your game. |
 | Texture pack | Dolphin texture packs (`tex1_...` file names), loose or with a `manifest.json`, and packs that use Nebula's texture names. |
-| Gecko code list | `.gct` files and Dolphin game settings files. Plain memory writes become table changes. |
+| Gecko code list | `.gct` files and Dolphin game settings files (`GameSettings/<game id>.ini`). Plain memory writes become table changes. |
 
 A mod can be a folder, an archive (`.zip`, `.7z`, or `.rar`), or a single file.
 
@@ -36,14 +36,21 @@ A mod can be a folder, an archive (`.zip`, `.7z`, or `.rar`), or a single file.
 * An option that only picks the game's region is resolved for you: what all regions share is always used, and what differs is used only for that region.
 * Patches written for the European or Japanese release are mapped to the matching places in the game.
 
-### Gecko codes
+### Gecko codes and Dolphin settings
 
-LumaLink reads each plain memory write in a code list as a change to the game, the same way it reads a Riivolution memory patch.
+LumaLink reads each plain memory write in a code list as a change to the game, the same way it reads a Riivolution memory patch. In a Dolphin game settings file, it reads the codes in `[Gecko]`, `[ActionReplay]` and `[OnFrame]` that are turned on.
 
-Some codes are left out, and LumaLink says why for each one:
+`source/convert-report.md` names every code and setting, and says what happened to it:
 
-* Popular codes, such as moon jump, infinite health, or fast text, are recognized by their names. When Nebula has a setting that does the same, LumaLink names the setting. Otherwise, LumaLink tells you to write the behavior in LumaScript.
-* Codes with conditions, jumps, or inserted machine code can't be read as changes. LumaLink counts them. To bring that behavior over, write it in LumaScript in your mod's `source/` folder.
+* Popular codes, such as moon jump, infinite health, 60 FPS, widescreen or bloom, are recognized by their names. When Nebula has a setting that does the same, LumaLink names it. For example, a 60 FPS code points to **Frame rate limit**, and a widescreen code to **Aspect ratio**. Otherwise, the code gets an entry under its name in `source/code-patches.lum`, where you write the behavior in LumaScript.
+* A code that is turned off in the settings file is named and not converted.
+* Action Replay codes can't be read. Write what they do in LumaScript.
+* Codes with conditions, jumps, or inserted machine code can't be read as changes. They are counted under the code's name.
+* A `.gct` file doesn't name its codes. When a Dolphin settings file beside it has the same codes, LumaLink uses those names.
+* Dolphin's own settings, such as those in `[Core]` and `[Video_Settings]`, are not converted. When the player can make the same choice in Nebula, such as **Internal resolution**, the report names that setting.
+* Compiled code, such as Kamek `.bin` files, can't be converted.
+
+Each change in `source/code-patches.lum` names the code it comes from and the game function it changes. To see the game's own instructions at that place too, convert with `--base` and your disc image or extracted game folder.
 
 For more information on writing LumaScript, see [Creating a mod](creating-a-mod.md).
 
@@ -117,6 +124,7 @@ For every option, see [lumalink convert](../reference/lumalink-commands/convert.
 * "left out: FILE: REASON" The game can't use this file. The reason names the problem, for example a format the game doesn't read. Fix the file in the editable folder, or leave it out.
 * Textures keep their Dolphin names. LumaLink found no installed game, or the game has none of those textures. Install Nebula with Nebula Setup, then convert again.
 * A Gecko code is left out. Nebula does what the code does with a setting, or the code needs to be written again in LumaScript. Follow the advice LumaLink shows for it.
+* "The game's instructions here are not known" in `source/code-patches.lum`. LumaLink reads them from your disc, which the imported game doesn't keep. Convert again with `--base` and your disc image or extracted game folder.
 
 ## Further reading
 
