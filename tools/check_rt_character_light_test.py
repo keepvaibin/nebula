@@ -1,0 +1,112 @@
+"""check_rt_character_light.py's own checks, run by ctest (galaxy_rt_character_light_check_tests): the tree as it is
+passes, and each planted fault is refused (the camera key back as a floor in rt_apply, the lit colour multiplied for a
+character, a character's own light set in rt_item_light, its fill in rt_fill_light, a character boost in the hit shading,
+the key read from the set table, the table back at 64 bytes)."""
+import contextlib
+import io
+import pathlib
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import check_rt_character_light as checker  # noqa: E402
+
+APPLY = "runtime/shaders/rt/rt_apply.hlsl"
+COMMON = "runtime/shaders/rt/rt_common.hlsli"
+SHADE = "runtime/shaders/rt/rt_shade.hlsli"
+LIT = "    const float3 lit = colour * (light * cue + lamps);"
+
+
+class Tree:
+    """A copy of the shaders, to plant faults in."""
+
+    def __enter__(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.folder.name)
+        shutil.copytree(ROOT / checker.SHADERS, self.root / checker.SHADERS)
+        return self
+
+    def __exit__(self, *rest):
+        self.folder.cleanup()
+
+    def replace(self, name, old, new):
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            raise AssertionError(f"{name}: {old!r} found {text.count(old)} times (the plant must take effect)")
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def check(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = checker.main(["--root", str(self.root)])
+        return code, out.getvalue()
+
+
+class CharacterLight(unittest.TestCase):
+    def refused(self, plant, words):
+        with Tree() as tree:
+            plant(tree)
+            code, out = tree.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn(words, out)
+
+    def test_the_tree_passes(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = checker.main(["--root", str(ROOT)])
+        self.assertEqual(code, 0, out.getvalue())
+
+    def test_the_camera_key_as_a_floor(self):
+        self.refused(lambda t: t.replace(APPLY, LIT,
+                                         "    if ((g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 4u) & kItemSetCharacter) != 0u) {\n"
+                                         "        light = max(light, rt_eye_key(g_at.x, smooth_, place_at(pixel.xy), own) * 0.2f);\n"
+                                         "    }\n" + LIT),
+                     "rt_eye_key")
+
+    def test_a_character_boost_by_its_flag(self):
+        self.refused(lambda t: t.replace(APPLY, LIT,
+                                         LIT.replace("const float3", "float3") + "\n"
+                                         "    if ((g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 4u) & kItemSetCharacter) != 0u) {\n"
+                                         "        lit = min(lit * 4.59f, 1.0f);\n"
+                                         "    }"),
+                     "a character shaded apart from the ground")
+
+    def test_the_rig_multiply_by_its_old_name(self):
+        self.refused(lambda t: t.replace(APPLY, LIT, LIT + "\n    const float over = rt_base_over(base.a);"), "rt_base_over")
+
+    def test_a_character_boost_in_the_hit_shading(self):
+        def plant(t):
+            path = t.root / SHADE
+            path.write_text(path.read_text(encoding="utf-8") +
+                            "\nfloat3 rt_boost(uint at, float3 c) { return (g_items.Load(at + 4u) & kItemSetCharacter) != 0u ? c * 2.0f : c; }\n",
+                            encoding="utf-8")
+        self.refused(plant, "rt_shade.hlsli")
+
+    def test_its_own_light_set(self):
+        self.refused(lambda t: t.replace(COMMON,
+                                         "    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u ? 0u : g_items.Load(at + 88u);",
+                                         "    const uint word = g_items.Load(at + 88u);"),
+                     "rt_item_light has no character clause")
+
+    def test_its_rig_fill(self):
+        self.refused(lambda t: t.replace(COMMON, " || (flags & kItemSetCharacter) != 0u", ""), "rt_fill_light has no character clause")
+
+    def test_the_key_read_from_the_set_table(self):
+        self.refused(lambda t: t.replace(COMMON, "(set - 1u) * kSetBytes + 16u", "(set - 1u) * kSetBytes + 48u"), "past its fill")
+
+    def test_the_table_back_at_64_bytes(self):
+        self.refused(lambda t: t.replace(COMMON, "static const uint kSetBytes = 32u;", "static const uint kSetBytes = 64u;"), "kSetBytes 64")
+
+    def test_the_ray_skip_of_its_own_body_stays_allowed(self):
+        with Tree() as tree:
+            code, out = tree.check()
+        self.assertEqual(code, 0, out)
+
+
+if __name__ == "__main__":
+    unittest.main()

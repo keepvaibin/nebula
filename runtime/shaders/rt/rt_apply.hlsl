@@ -53,12 +53,6 @@ static const float kLandingCue = 0.30f;
 // The sun a leaf's far side takes: a crown of leaves this share of its own (the cook's 0.6: some 0.36), a card or a
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
-// The share of a character's own raster light (rt_common.hlsli rt_eye_key) a face the sun does not reach is floored at:
-// a trace of the game's key that follows the camera, so a character in deep shade still reads, never the key itself.
-// At 0.85 (12-07, for Sea Slide's backlit penguins) the key, nearly white on a face toward the camera, lit Mario's
-// shaded back and every backlit character as by a headlight: a flat cut-out over the ground the sun lights, where the
-// owner's reference shows him shaded as the scene around him. At 0.2 a shade still reads as shade.
-static const float kEyeKeyShare = 0.2f;
 // The share of the near field's occlusion the art's fill floor (rt_common.hlsli rt_fill_floor) takes: the game's
 // ambient reaches every face alike, and by the whole openness Bowser's Star Reactor's arena walls (a trench that sees
 // a quarter of the sky) took 0.025 of light, near black, where the game shows them green; at half the contact shade
@@ -346,17 +340,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((g_pass.w & 4u) != 0u) {
         sky_seen = rt_indirect_held(g_indirect.Load(pixel).rgb);
     }
-    // Its own light against the frame's (rt_item_light): the raster's ambient and key for its draw.
+    // Its own light against the frame's (rt_item_light): the raster's ambient and key for its draw; a character's the
+    // frame's, so it takes the light the ground under it takes.
     RtItemLight own = rt_item_light_frame();
-    const bool character_ = own_item != 0u && rt_item_character(g_at.x + (own_item - 1u) * kItemBytes);
     if (own_item != 0u) {
         own = rt_item_light(g_at.x + (own_item - 1u) * kItemBytes);
-    }
-    // A character's own ambient no brighter than the frame's: the game's high ambient on a character (Sea Slide's
-    // penguins 3.7 to 9.1 times the frame's, Mario's own) is its rig's, which lifts it to white wherever the camera
-    // stands; over the traced sky it lit Toy Time's Mario whole in the shade where the Gearmo beside him lay dark.
-    if (character_) {
-        own.sky = min(own.sky, 1.0f);
     }
     sky_seen = rt_item_sky(own, sky_seen, sky, open_);
     sky_seen = max(sky_seen, rt_fill_floor(own, sky) * lerp(1.0f, open_, kFillOcclusion));
@@ -368,15 +356,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                                          lerp(1.0f, open_, kFillOcclusion));
         }
     }
-    // A character's shade in the frame's ambient colour at its own strength: the game lights a character by its own
-    // light set, never in the sky picture's colour. In the blue sky's hue Sea Slide's penguins' white bellies read
-    // lavender (144 158 202 where the game shows 255 255 255) once the eye key fell to a trace.
-    if (character_) {
-        sky_seen = rt_frame_ambient(sky_seen);
-    }
-    // The fill the raster lights it by besides the key (a planet's second light). Not a character's: its fill is its
-    // rig's light by the camera (light 1), unshadowed, and on Toy Time's Mario it lit his back whole in the shade.
-    if (own_item != 0u && !character_) {
+    // The fill the raster lights it by besides the key (a planet's second light); none on a character (rt_fill_light).
+    if (own_item != 0u) {
         sky_seen += rt_fill_light(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own) * open_;
     }
     // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
@@ -397,15 +378,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float3 sun = rt_own_sun(own, (sun_traced ? rt_sun_facing(facing) : float3(0.0f, 0.0f, 0.0f)) * own.sun);  // by n.l, the raster's curve
     float3 light = sun * sun_tint * v + sky_seen;
-    // A character's own raster light (rt_eye_key) floors its light where the sun does not reach it: by the share of a
-    // face square to the sun that this one takes, none where it is sunlit.
-    float reach = 1.0f;
-    if (own_item != 0u) {
-        const float most = dot(rt_sun_facing(1.0f) * own.sun, kLuminance);
-        reach = sun_traced && most > 1e-4f ? saturate(dot(sun * v, kLuminance) / most) : 0.0f;
-        const float3 game = rt_own_sun(own, rt_eye_key(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own)) * (kEyeKeyShare * open_);
-        light = lerp(light, max(light, game), 1.0f - reach);
-    }
     light *= min(kLightMost / max(dot(light, kLuminance), 1e-6f), 1.0f);
     if (g_lens[0].w > 0.0f) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
@@ -428,21 +400,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         return;
     }
-    // The traced shading in place of the scene's: the diffuse by its share, the specular picture over it. A character's
-    // colour its program passes white by (S.base's alpha, rt_base_over: a lit channel doubled) takes its light that
-    // many times again, each channel clamped at white as the game's stage clamps it: a Sea Slide penguin's belly white
-    // at half light (it read grey, its white by the traced light alone). A character's light is the game's own light
-    // set's (rt_eye_key), in the game's units; the world's traced light is held to its look under full light (1 its
-    // art as drawn), where the factor again lit Good Egg's sunlit boards orange (e53). The factor on the display's
-    // values, in linear light.
-    const bool character = own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 4u) & kItemSetCharacter) != 0u;
-    // By the sun's reach: the factor is the game's lit channel doubled under its key, never in the shade (by the
-    // whole factor, 2^2.2 in linear light, Mario's cap and overalls shone out of a shadow).
-    const float over = character ? lerp(1.0f, rt_base_over(base.a), reach) : 1.0f;
-    float3 lit = colour * (light * cue + lamps);
-    if (over > 1.0f) {
-        lit = min(lit * rt_lin(over.xxx).x, 1.0f);
-    }
+    // The traced shading in place of the scene's: the diffuse by its share, the specular picture over it. A character
+    // is shaded as the ground is, its colour by the traced sun, sky, bounce and lamps alone: the game's character rig
+    // (a key that follows the camera, its program's lit channel doubled under it, up to 4.6 times in linear light)
+    // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
+    const float3 lit = colour * (light * cue + lamps);
     float3 shaded = lit * saturate(mirror.a) + max(mirror.rgb, 0.0f) * cue;
     {
         const bool air_traced = (g_pass.w & 16u) != 0u;
