@@ -1124,9 +1124,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
             } else if (node.shader == RtShader::RrGuides) {
                 // g_pass.w bit 0 R raw holds this frame's reflection rays, 1 the shading normals are bound, 2 I raw the
-                // bounce rays'; the values' rows the world's turn from the eye's.
+                // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18); the values' rows the world's turn
+                // from the eye's.
                 pc.pass[3] = (written[static_cast<std::size_t>(RtRes::ReflectRaw)] != 0u ? 1u : 0u) | 2u |
-                             (written[static_cast<std::size_t>(RtRes::IndirectRaw)] != 0u ? 4u : 0u);
+                             (written[static_cast<std::size_t>(RtRes::IndirectRaw)] != 0u ? 4u : 0u) |
+                             (written[static_cast<std::size_t>(RtRes::Guide2)] != 0u ? 8u : 0u);
                 for (int row = 0; row < 3; ++row) {
                     for (int col = 0; col < 3; ++col) {
                         pc.value[row][col] = in.world_from_eye[row][col];

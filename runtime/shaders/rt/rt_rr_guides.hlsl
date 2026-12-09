@@ -17,6 +17,12 @@
 //   the reflection's motion (rg: where the reflected point, seen at the surface's distance plus the reflection ray's
 //     length along the eye's ray, stood in the picture before, less where it stands: the mirror's own image moves as
 //     the camera does, not as the surface): DLSS-RR's specular motion vectors, so water and mirrors stay sharp.
+// Where the clear layer covers (water, glass, ice in front of the opaque surface: g_pass.w bit 3, its guide's a), the
+// picture the denoiser takes holds that layer drawn over the opaque one (RenderCore::rt_clear_over, before the
+// upscaler), so the guides there are the layer's: its shading normal (the waves') and roughness, its specular albedo
+// Fresnel's share at its index (Schlick, as rt_clear.hlsl weighs its mirror), the diffuse albedo the opaque surface's
+// seen through the rest, and its reflection's length unknown (rt_clear.hlsl keeps none): the sky's value, its
+// reflection's motion that of an image far off, so a calm sheet's mirror stays sharp as the camera turns.
 // Built as rt_metalfx_guides.hlsl (RT_GUIDES_METALFX) for MetalFX's MTLFXTemporalDenoisedScaler: the normal (rgb) and
 // the roughness (u6) apart, the rest the same.
 // The albedos in linear light in a UNORM target (the DLSS-RR Integration Guide 3.4.1-3.4.2: sRGB formats unsupported).
@@ -41,6 +47,12 @@ RT_FORMAT(r16f) RWTexture2D<float> g_roughness : register(u6);
 #endif
 ByteAddressBuffer g_items : register(t1);      // the item table (rt_common.hlsli's): word 15 bits 12-19 the index
 Texture2D<uint2> g_item_map : register(t6);    // the pixel's item, from 1
+Texture2D<float4> g_guide2 : register(t15);    // the clear layer's guide (a 0: none), where g_pass.w bit 3
+Texture2D<float4> g_normals2 : register(t16);  // its shading normal (rg rt_oct, the waves')
+Texture2D<float4> g_material2 : register(t17); // its material: r roughness
+Texture2D<float2> g_layer_item2 : register(t18);  // its item from 1, in two halves (rt_surface.hlsl g_layer_item)
+
+static const float kRrFarImage = 100000.0f;  // a reflection of unknown length: its image this far along the eye's ray
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -81,14 +93,38 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((g_pass.w & 1u) != 0u) {
         hit = max(g_reflect_raw.Load(here).a, 0.0f);
     }
+    float3 diffuse = lit ? saturate(lobes.diffuse) : float3(1.0f, 1.0f, 1.0f);
+    float3 specular = lit ? saturate(lobes.mirror) : float3(0.0f, 0.0f, 0.0f);
+    float3 guide_normal = world_normal;
+    float guide_roughness = roughness;
+    float image_at = hit;  // the reflected image's distance past the surface, for its motion
+    float surface_at = guide.r;
+    const float4 guide2 = (g_pass.w & 8u) != 0u ? g_guide2.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (guide2.a != 0.0f && guide2.r < guide.r) {
+        const float3 n2 = rt_unoct(g_normals2.Load(here).rg);
+        const float2 halves = g_layer_item2.Load(here);
+        const uint item2 = uint(halves.x + 0.5f) | uint(halves.y + 0.5f) << 10u;
+        const uint ior_bits = item2 != 0u ? g_items.Load(g_at.x + (item2 - 1u) * kItemBytes + 60u) >> 12u & 255u : 0u;
+        const float ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : 1.333f;
+        const float f0 = ((ior - 1.0f) / (ior + 1.0f)) * ((ior - 1.0f) / (ior + 1.0f));
+        const float c = saturate(abs(dot(n2, look)));
+        const float f = f0 + (1.0f - f0) * pow(1.0f - c, 5.0f);
+        diffuse *= 1.0f - f;
+        specular = float3(f, f, f);
+        guide_normal = normalize(float3(dot(g_pass_value[0].xyz, n2), dot(g_pass_value[1].xyz, n2), dot(g_pass_value[2].xyz, n2)));
+        guide_roughness = saturate(g_material2.Load(here).r);
+        hit = kNoOccluder;
+        image_at = kRrFarImage;
+        surface_at = guide2.r;
+    }
     // In linear light, as the specular guide and the radiance they divide (S.base holds the colour encoded).
-    g_diffuse[id.xy] = rt_finite(float4(lit ? saturate(lobes.diffuse) : float3(1.0f, 1.0f, 1.0f), 1.0f));
-    g_specular[id.xy] = rt_finite(float4(lit ? saturate(lobes.mirror) : float3(0.0f, 0.0f, 0.0f), 1.0f));
+    g_diffuse[id.xy] = rt_finite(float4(diffuse, 1.0f));
+    g_specular[id.xy] = rt_finite(float4(specular, 1.0f));
 #if RT_GUIDES_METALFX
-    g_normal_roughness[id.xy] = rt_finite(float4(world_normal, 0.0f));
-    g_roughness[id.xy] = rt_finite(roughness);
+    g_normal_roughness[id.xy] = rt_finite(float4(guide_normal, 0.0f));
+    g_roughness[id.xy] = rt_finite(guide_roughness);
 #else
-    g_normal_roughness[id.xy] = rt_finite(float4(world_normal, roughness));
+    g_normal_roughness[id.xy] = rt_finite(float4(guide_normal, guide_roughness));
 #endif
     // A miss is kNoOccluder in R raw (rt_reflect.hlsl), FP16_MAX: the guide's own sky value (DLSS-RR 3.4.9).
     g_hit[id.xy] = rt_finite(min(hit, kNoOccluder));
@@ -99,8 +135,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     // surface's distance plus the ray's length; where it stood the frame before (the camera's move, g_before), less
     // where it stands. None where nothing reflects or the reflection met nothing.
     float2 specular_motion = float2(0.0f, 0.0f);
-    if (hit > 0.0f && hit < kNoOccluder) {
-        const float3 seen_at = look * (guide.r + hit);
+    if (image_at > 0.0f && image_at < kNoOccluder) {
+        const float3 seen_at = look * (surface_at + image_at);
         const float4 h = float4(seen_at, 1.0f);
         const float3 before = float3(dot(g_before[0], h), dot(g_before[1], h), dot(g_before[2], h));
         if (before.z < -1.0f) {

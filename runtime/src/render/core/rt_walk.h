@@ -228,11 +228,6 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::ReflectOut, "reflect-out",
      {RtRes::Reflect, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LightsSpec, RtRes::SunOut, RtRes::Indirect},
      {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u},
-    // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
-    // and bounce rays' lengths where those ran this frame (rt_optional_read): rt_rr_guides.hlsl.
-    {RtShader::RrGuides, "rr-guides", {RtRes::Material, RtRes::Base, RtRes::Guide, RtRes::ReflectRaw, RtRes::Normals, RtRes::IndirectRaw},
-     {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion},
-     RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The clear layer, where its part is on and the frame holds water or glass (RtPlan::clear): its visibility buffer
     // (rt_primary_vis.hlsl's second layer), its surfaces with the waves' normals (rt_surface.hlsl's), the sun on it
     // (rt_sun.hlsl's), T refracted and absorbed through it (rt_transmit.hlsl: the shading frame and the radiance cache),
@@ -262,6 +257,15 @@ inline constexpr RtNode kRtNodes[] = {
       RtRes::None, RtRes::Scatter},
      {RtRes::Clear},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+    // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
+    // and bounce rays' lengths where those ran this frame, and the clear layer's surface where it covers (water, glass:
+    // the denoiser takes the picture with that layer drawn in, so its guides there are the layer's), all where written
+    // this frame (rt_optional_read): rt_rr_guides.hlsl.
+    {RtShader::RrGuides, "rr-guides",
+     {RtRes::Material, RtRes::Base, RtRes::Guide, RtRes::ReflectRaw, RtRes::Normals, RtRes::IndirectRaw, RtRes::Guide2, RtRes::Normals2,
+      RtRes::Material2, RtRes::LayerItem},
+     {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion},
+     RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The traced colour, and on a frame with the game's lamps what they add (rt_plan takes one of the two). I (t16)
     // and the specular picture (t17) are read where they were written this frame (rt_optional_read).
     {RtShader::Apply, "apply",
@@ -294,7 +298,8 @@ inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
            (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
-           (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw));
+           (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
+                                                  res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem));
 }
 // The reference picture's samples a pixel (even: the last mean is in MeanB).
 inline constexpr std::uint32_t kRtReferenceSamples = 1024u;
