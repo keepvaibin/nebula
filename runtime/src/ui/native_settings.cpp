@@ -3747,6 +3747,14 @@ std::string mod_details(const galaxy::mods::ModInfo& mod) {
         const std::string kinds = galaxy::mods::change_kinds(mod);
         return std::string("DEV TOOLKIT") + ". " + "ALWAYS ON IN DEV MODE" + (kinds.empty() ? "" : ". " + kinds);
     }
+    if (mod.shadowed && !mod.used_instead.empty()) {
+        // Another copy of its id is used (MODQA-037): which, and its version.
+        const auto used = std::find_if(s_mods.begin(), s_mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == mod.used_instead; });
+        const std::string name = used != s_mods.end() ? mod_title(*used) : mod.used_instead;
+        const std::string version = used != s_mods.end() && used->luma ? used->luma->version : std::string();
+        std::string line = galaxy::modlog::row_words("Mods.CopyUsed", mod.id, {{"other", name}, {"version", version}});
+        return line.empty() ? "NOT USED: " + name + " " + version + " IS USED" : line;
+    }
     if (mod.shadowed) return "OFF WHILE DEV MODE RUNS";
     // A .luma's problem is why it is refused (another region, a newer Nebula...): it does nothing, whatever it holds.
     if (!mod.problem.empty() && (mod.package || mod.unreadable || mod.pack_textures != nullptr || mod.code_patches != 0u || (!mod.files && !mod.textures && !mod.movies && !mod.loose))) {

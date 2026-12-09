@@ -6118,7 +6118,8 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
     }
     gStartPackages.clear();
     for (const galaxy::mods::ModInfo& mod : mods) {
-        if (mod.package) gStartPackages.push_back({mod.id, mod.path, mod.enabled});
+        // A copy set aside for another of its id (used_instead) does not run, and is not "another installed mod" of it.
+        if (mod.package && mod.used_instead.empty()) gStartPackages.push_back({mod.id, mod.path, mod.enabled});
     }
     // The validator's errors refuse a package at each start as at import (one reading, validator.md 2); its findings go
     // to the mod log once the log exists (add_start_findings).

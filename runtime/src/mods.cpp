@@ -1857,6 +1857,31 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
                          [](const ModInfo& a, const ModInfo& b) { return a.pack_index < b.pack_index; });
         i = static_cast<std::size_t>(rest - mods.begin()) - 1u;
     }
+    // Two copies of one mod on, one of them a modpack's member (MODQA-037: a pack that carries the LumaKit the game has
+    // installed): the newer is used, else the higher in the list; the other is off for the session with its own choice
+    // kept (`used_instead`), so neither refuses the other. Two copies outside any pack stay the validator's (L802).
+    bool set_aside = false;
+    for (std::size_t i = 0; i < mods.size(); ++i) {
+        if (!mods[i].enabled || mods[i].mandatory || mods[i].shadowed || !mods[i].luma) continue;
+        for (std::size_t j = i + 1u; j < mods.size(); ++j) {
+            ModInfo& a = mods[i];
+            ModInfo& b = mods[j];
+            if (!b.enabled || b.mandatory || b.shadowed || !b.luma || b.luma->id != a.luma->id) continue;
+            if (a.pack_id.empty() && b.pack_id.empty()) continue;
+            const bool b_newer = galaxy::luma::compare_versions(b.luma->version, a.luma->version) > 0;
+            ModInfo& unused = b_newer ? a : b;
+            unused.used_instead = b_newer ? b.id : a.id;
+            unused.shadowed = true;
+            unused.enabled = false;
+            set_aside = true;
+            if (b_newer) break;
+        }
+    }
+    if (set_aside) {
+        // The copies set aside join the mods off, by name.
+        const auto off = std::stable_partition(mods.begin(), mods.end(), [](const ModInfo& m) { return m.enabled; });
+        std::stable_sort(off, mods.end(), [](const ModInfo& a, const ModInfo& b) { return lower(a.id) < lower(b.id); });
+    }
     // Dev Mode's mandatory mods stay first, in their order, whatever a new mod's load_after asked.
     std::stable_partition(mods.begin(), mods.end(), [](const ModInfo& m) { return m.mandatory; });
     // What each mod changes, kept with it: the list settles again whenever the player changes it (settle_mods).
@@ -2559,6 +2584,12 @@ bool dev_mod(std::string_view id) {
 
 std::string pack_member_key(std::string_view pack_id, std::string_view member_id) {
     return std::string(pack_id) + "+" + std::string(member_id);
+}
+
+bool key_names_mod(std::string_view key, std::string_view id) noexcept {
+    if (key == id) return true;
+    const std::size_t plus = key.rfind('+');
+    return plus != std::string_view::npos && key.substr(plus + 1u) == id;
 }
 
 void set_mandatory_mods(std::vector<fs::path> folders) {

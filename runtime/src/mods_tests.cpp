@@ -1771,6 +1771,40 @@ bool pack_import() {
                      "an optional member turns off alone");
         write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=1\norder=2\n");
     }
+    // A member's id installed on its own too (MODQA-037: the game's LumaKit beside a pack's): the newer copy is used,
+    // the other off for the session with its own choice kept, naming the copy used; imports and needs find a member by
+    // its own id.
+    {
+        const auto find = [](const std::vector<galaxy::mods::ModInfo>& list, const char* key) -> const galaxy::mods::ModInfo* {
+            const auto it = std::find_if(list.begin(), list.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
+            return it != list.end() ? &*it : nullptr;
+        };
+        const auto own_copy = [&](const char* version) {
+            write(mods / "pack-alpha" / "luma.json", std::string(R"({"format":"1.0","id":"pack-alpha","version":")") + version +
+                                                         R"(","name":"Own Alpha","game":{"id":"RMG"}})");
+        };
+        own_copy("0.9.0");
+        std::vector<galaxy::mods::ModInfo> copies = galaxy::mods::scan_mods();
+        const galaxy::mods::ModInfo* solo = find(copies, "pack-alpha");
+        const galaxy::mods::ModInfo* in_pack = find(copies, "test-pack+pack-alpha");
+        ok &= expect(solo != nullptr && in_pack != nullptr && in_pack->enabled && in_pack->used_instead.empty() && !solo->enabled &&
+                         solo->shadowed && solo->saved_enabled && solo->used_instead == "test-pack+pack-alpha",
+                     "the pack's newer copy is used; the older one of its own is off for the session, its choice kept");
+        own_copy("2.0.0");
+        copies = galaxy::mods::scan_mods();
+        solo = find(copies, "pack-alpha");
+        in_pack = find(copies, "test-pack+pack-alpha");
+        ok &= expect(solo != nullptr && in_pack != nullptr && solo->enabled && solo->used_instead.empty() && !in_pack->enabled &&
+                         in_pack->used_instead == "pack-alpha",
+                     "a newer copy of its own is used over the pack's");
+        ok &= expect(galaxy::mods::key_names_mod("test-pack+pack-alpha", "pack-alpha") &&
+                         galaxy::mods::key_names_mod("pack-alpha", "pack-alpha") &&
+                         !galaxy::mods::key_names_mod("test-pack+pack-alpha", "alpha") &&
+                         !galaxy::mods::key_names_mod("pack-alpha-two", "pack-alpha"),
+                     "a pack's member answers to its own id, and only to it");
+        std::error_code gone;
+        fs::remove_all(mods / "pack-alpha", gone);
+    }
     const galaxy::assets::AssetStore store;
     const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", chosen);
     ok &= expect(plan.save_folder == mods / ".saves" / "packs" / "test-pack", "a pack with its own saves plays on them");

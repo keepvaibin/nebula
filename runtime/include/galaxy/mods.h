@@ -105,6 +105,9 @@ struct ModInfo {
     // player's mod of the same id, off for the session with its own choice (`saved_enabled`) kept.
     bool mandatory = false;
     bool shadowed = false;
+    // Another copy of its id is used this session: a modpack's member beside it, or it beside a modpack's member
+    // (MODQA-037). That copy's id; the mod is then `shadowed`, off for the session with its own choice kept.
+    std::string used_instead;
     bool saved_enabled = false;
     // A member of an installed .lumas (mod_import.h import_pack): its pack's id and name, its place and role in the
     // pack, whether the pack needs it, and whether the pack plays from its own saves (<mods>/.saves/packs/<pack-id>).
@@ -264,6 +267,9 @@ void set_dev_mods(std::vector<std::string> ids);
 // The name of a pack's member as the mods list and its settings know it: "<pack-id>+<member-id>" (no mod id holds a
 // "+", and it makes no subfolder where files are named by it).
 [[nodiscard]] std::string pack_member_key(std::string_view pack_id, std::string_view member_id);
+// Whether the mod listed as `key` is the one a mod's needs and imports call `id`: its own id, or a pack's member
+// "<pack-id>+<id>" (a pack that carries LumaKit gives LumaKit; MODQA-037).
+[[nodiscard]] bool key_names_mod(std::string_view key, std::string_view id) noexcept;
 void set_mandatory_mods(std::vector<std::filesystem::path> folders);
 [[nodiscard]] bool mandatory_mod(std::string_view id);
 // Official Dev Mode's saves (dev_session.h): when not empty, the folder the mods' own save folders go under for this

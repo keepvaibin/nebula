@@ -590,13 +590,13 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     std::vector<std::size_t> sequence;
     std::vector<bool> placed(plugins.size(), false);
     const auto listed = [&plugins](const std::string& id) {
-        return std::any_of(plugins.begin(), plugins.end(), [&id](const PluginFile& p) { return p.mod_id == id; });
+        return std::any_of(plugins.begin(), plugins.end(), [&id](const PluginFile& p) { return galaxy::mods::key_names_mod(p.mod_id, id); });
     };
     const auto ready = [&](std::size_t i) {
         for (const std::string& need : plugins[i].needs) {
             if (!listed(need)) continue;  // the host's own check (mods.cpp) has said it is missing
             for (std::size_t j = 0; j < plugins.size(); ++j) {
-                if (plugins[j].mod_id == need && j != i && !placed[j]) return false;  // a need on itself orders nothing
+                if (galaxy::mods::key_names_mod(plugins[j].mod_id, need) && j != i && !placed[j]) return false;  // a need on itself orders nothing
             }
         }
         return true;
@@ -617,9 +617,9 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     const auto cycle_through = [&plugins](std::size_t own) {
         const std::string& id = plugins[own].mod_id;
         const auto other_mod = [&plugins, &id](const std::string& want) -> const PluginFile* {
-            if (want == id) return nullptr;
+            if (galaxy::mods::key_names_mod(id, want)) return nullptr;
             for (const PluginFile& p : plugins) {
-                if (p.mod_id == want) return &p;
+                if (galaxy::mods::key_names_mod(p.mod_id, want)) return &p;
             }
             return nullptr;
         };
@@ -640,7 +640,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
         for (std::size_t q = 0; q < queue.size(); ++q) {
             const std::string at = queue[q];
             for (const std::string& n : other_mod(at)->needs) {
-                if (n == id) {
+                if (galaxy::mods::key_names_mod(id, n)) {
                     std::vector<std::string> chain{id, at};
                     for (std::string walk = at; *reached_from(walk) != id; walk = chain[1]) {
                         chain.insert(chain.begin() + 1, *reached_from(walk));
@@ -664,7 +664,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
             std::string other;
             for (const std::string& need : plugins[i].needs) {
                 for (std::size_t j = 0; j < plugins.size() && other.empty(); ++j) {
-                    if (plugins[j].mod_id == need && !placed[j]) other = need;
+                    if (galaxy::mods::key_names_mod(plugins[j].mod_id, need) && !placed[j]) other = need;
                 }
             }
             not_started(plugins[i], plugins[i].mod_id + " (" + galaxy::path_text(plugins[i].path.filename()) + ") not started: it needs " + other +
@@ -709,7 +709,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     const auto drop = reinterpret_cast<LumaDropBegun>(g_find_symbol != nullptr ? g_find_symbol("luma_drop_begun") : nullptr);
     std::vector<Begun> begun;
     const auto has_begun = [&](const std::string& id) {
-        return std::any_of(begun.begin(), begun.end(), [&](const Begun& b) { return plugins[b.index].mod_id == id; });
+        return std::any_of(begun.begin(), begun.end(), [&](const Begun& b) { return galaxy::mods::key_names_mod(plugins[b.index].mod_id, id); });
     };
     for (const std::size_t index : sequence) {
         const PluginFile& file = plugins[index];

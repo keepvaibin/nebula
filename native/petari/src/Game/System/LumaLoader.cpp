@@ -1412,16 +1412,34 @@ namespace luma {
             return pB[length] == 0;
         }
 
-        // A loaded mod by id, started or begun and waiting for its start; null when none is.
-        LumaMod* loadedMod(const char* pId, u32 length) {
-            for (u32 i = 0; i < sModCount; i++) {
-                if (sameUpTo(pId, length, sMods.at(i)->name)) {
-                    return sMods.at(i);
+        // Whether a mod loaded as `pName` is the mod `pId` (`length` bytes) names: its own id, or a modpack's member,
+        // loaded as "<pack>+<member>", by its member id (MODQA-037: a pack that carries LumaKit gives LumaKit).
+        bool namesMod(const char* pId, u32 length, const char* pName, bool member) {
+            if (!member) {
+                return sameUpTo(pId, length, pName);
+            }
+            const char* pPlus = nullptr;
+            for (const char* p = pName; *p != 0; p++) {
+                if (*p == '+') {
+                    pPlus = p;
                 }
             }
-            for (u32 i = 0; i < sWaitingCount; i++) {
-                if (sameUpTo(pId, length, sWaiting.at(i)->name)) {
-                    return sWaiting.at(i);
+            return pPlus != nullptr && sameUpTo(pId, length, pPlus + 1);
+        }
+
+        // A loaded mod by id, started or begun and waiting for its start; null when none is. A mod of that very name
+        // first, then a pack's member of that id (the mods list keeps one copy of an id on).
+        LumaMod* loadedMod(const char* pId, u32 length) {
+            for (u32 pass = 0; pass < 2; pass++) {
+                for (u32 i = 0; i < sModCount; i++) {
+                    if (namesMod(pId, length, sMods.at(i)->name, pass == 1)) {
+                        return sMods.at(i);
+                    }
+                }
+                for (u32 i = 0; i < sWaitingCount; i++) {
+                    if (namesMod(pId, length, sWaiting.at(i)->name, pass == 1)) {
+                        return sWaiting.at(i);
+                    }
                 }
             }
             return nullptr;
