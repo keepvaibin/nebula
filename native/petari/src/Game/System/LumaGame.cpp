@@ -5,7 +5,9 @@
 #include "Game/System/GameEventFlagTable.hpp"
 #include "Game/System/NebulaDataTables.hpp"
 #include "Game/System/NebulaMods.hpp"
-#include "Game/System/ScenarioDataParser.hpp"
+#include "Game/System/GameAssets.hpp"
+#include "Game/Util/FileUtil.hpp"
+#include "Game/Util/StringUtil.hpp"
 #include <luma.h>
 #include <luma_game.h>
 #include <luma_service_provider.h>
@@ -72,11 +74,13 @@ namespace luma {
                 return pText != nullptr && sKernel->copy_text(pMod, pText, pOut, cap, nullptr) == LUMA_OK;
             }
 
-            // A galaxy of the game or of a mod; true while the game's list is not made yet (it is made before any
-            // mod starts, so this is the game's own early start only).
+            // A galaxy of the game or of a mod: its scenario archive is in the store (as the old API's add_galaxy asks
+            // of a new galaxy). The store is open before any mod starts, unlike the game's scene and its scenario
+            // parser, so this answers the same in the mod's start and later.
             bool isGalaxy(const char* pName) {
-                const ScenarioDataParser* const pParser = ScenarioDataFunction::getScenarioDataParser();
-                return pParser == nullptr || pParser->getScenarioData(pName) != nullptr;
+                MR::FormattedName scenarioFile;
+                MR::makeScenarioArchiveFileName(scenarioFile, pName);
+                return GameAssets::find(scenarioFile.c_str()) >= 0;
             }
 
             // Whether the mods' start is over: the host applies the rows and starts each mod before the game builds
