@@ -1126,6 +1126,14 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.paths = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePaths);
         const rt::Denoiser* const outside = renderer_.rt_denoiser();
         in.guides = outside != nullptr && outside->raw_signals() != 0u;
+        // The denoiser that draws the traced light, named in the log when it changes (a capture says which drew it).
+        const int denoiser_now = in.guides ? 1 : 0;
+        if (denoiser_now != rt_->denoiser_told) {
+            rt_->denoiser_told = denoiser_now;
+            std::fprintf(stderr, "[rt] denoiser: %s\n",
+                         in.guides ? "DLSS Ray Reconstruction (the signals raw, six guides, the reactive mask as its bias)"
+                                   : "the tracer's own filters (space and time, per signal)");
+        }
         in.no_history = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoHistory);
         in.budget_triangles = kRtBuildBudget;
         if (list.sky_up_known != 0u) {

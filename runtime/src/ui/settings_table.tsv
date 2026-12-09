@@ -46,8 +46,16 @@ per_pixel_lighting	config	per_pixel_lighting	bool	0|1	0	Graphics	-	y	y	one Light
 enhanced_lighting	config	enhanced_lighting	bool	0|1	0	Graphics	-	y	y	one Lighting choice with per_pixel_lighting	Lighting
 ambient_occlusion	config	ambient_occlusion	bool	0|1	0	Graphics	-	y	y	one choice with ambient_occlusion_ssao	Ambient occlusion
 ambient_occlusion_ssao	config	ambient_occlusion_ssao	bool	0|1	0	Graphics	-	y	y	one choice with ambient_occlusion	Ambient occlusion
-ray_tracing_enabled	config	ray_tracing_enabled	bool	0|1	0	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan	Ray tracing
-ray_tracing_quality	config	ray_tracing_quality	enum	low|medium|high|ultra	2	-	-	-	-	read by the ray tracer (rt_walk.h rt_parts_of_quality): a name or a number	-
+ray_tracing_enabled	config	ray_tracing_enabled	bool	0|1	0	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan; Off of the preset	Ray tracing preset
+ray_tracing_quality	config	ray_tracing_quality	enum	low|medium|high|ultra	2	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan; Low to Ultra of the preset (rt_walk.h rt_parts_of_quality): a name or a number	Ray tracing preset
+ray_tracing_custom	config	ray_tracing_custom	bool	0|1	0	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan; Custom of the preset, set by a part row: the six levels below run (rt_walk.h rt_parts_of_levels)	Ray tracing preset
+ray_tracing_sun	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Sun shadows
+ray_tracing_lights	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Local lights
+ray_tracing_gi	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Global illumination
+ray_tracing_reflections	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Reflections
+ray_tracing_clear	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Water, glass and crystals
+ray_tracing_volume	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Fog and light beams
+ray_tracing_reconstruction	config	ray_tracing_reconstruction	enum	auto|on|off	0	Graphics	-	y	-	DLSS Ray Reconstruction installed and supported (streamline::dlss_rr_supported), ray tracing on	Ray reconstruction
 bloom	config	bloom	int	0..200/10	100	Graphics	-	y	y	-	Bloom
 texture_packs	config	texture_packs	bool	0|1	1	Graphics	-	y	y	one choice with texture_pack_preload	Texture packs
 texture_pack_preload	config	texture_pack_preload	bool	0|1	0	Graphics	-	y	y	one choice with texture_packs	Texture packs
