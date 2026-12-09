@@ -147,7 +147,7 @@ galaxy_test(galaxy_vk_swapchain_extent_tests SOURCES ${rt}/render/vk/swapchain_e
 # The devices the system took away: an unplugged camera SDL still lists while open ends with LUMA_E_IO (galaxy/capture_removals.h).
 galaxy_test(galaxy_capture_removals_tests SOURCES ${rt}/capture_removals_tests.cpp)
 # Where crash dumps and reports go: the data folder for a player's program, the Linux SDL host's too (galaxy/crash_folder.h).
-galaxy_test(galaxy_crash_folder_tests SOURCES ${rt}/crash_folder_tests.cpp)
+galaxy_test(galaxy_crash_folder_tests SOURCES ${rt}/crash_folder_tests.cpp LIBS galaxy_atomic_file)
 # The camera's hand-over from a closed opener to the next (galaxy/capture_handover.h, M-012 on Linux).
 galaxy_test(galaxy_capture_handover_tests SOURCES ${rt}/capture_handover_tests.cpp)
 # The refresh period the pacing recorder judges a timed swap chain's presents by: the window system's rate where present timing

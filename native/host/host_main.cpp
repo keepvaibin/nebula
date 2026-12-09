@@ -5713,12 +5713,14 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
                                passed != 0u ? EXTENDED_STARTUPINFO_PRESENT : 0u, nullptr, nullptr, &startup.StartupInfo, &process)) {
                 // Where crash reports go (--crash-dumps), `restarted` names the process that took over, so a tool
                 // waiting for this one follows it: its id and its creation time (FILETIME as one number), so an id the
-                // system gives again to another process later is never taken for it.
+                // system gives again to another process later is never taken for it (crash_folder.h write_hand_over).
                 if (const fs::path dumps = ::galaxy::launch_args().crash_dumps; !dumps.empty()) {
                     FILETIME created{}, ended{}, kernel{}, user{};
                     if (GetProcessTimes(process.hProcess, &created, &ended, &kernel, &user)) {
                         const unsigned long long when = (static_cast<unsigned long long>(created.dwHighDateTime) << 32u) | created.dwLowDateTime;
-                        std::ofstream(dumps / "restarted", std::ios::binary | std::ios::trunc) << process.dwProcessId << ' ' << when << "\n";
+                        if (!::galaxy::crash::write_hand_over(dumps, process.dwProcessId, when)) {
+                            log_line("host:", ("the new process could not be named in " + ::galaxy::path_text(dumps / "restarted")).c_str());
+                        }
                     }
                 }
                 CloseHandle(process.hThread);
