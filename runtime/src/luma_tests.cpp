@@ -566,6 +566,26 @@ int main() {
               "key_needs_restart: words and choices live; permissions, needs, code, layers and the rest at a restart");
     }
 
+    // A key option's defaults by device (format 1.1): a keyboard key, a chord, both, and the older single control.
+    {
+        const auto keyed = parse_manifest(one_form("keys", R"(,"layers":[],"options":[)"
+                                                       R"({"key":"cam","kind":"key","name":"Cam","default":{"keyboard":"key:f5","pad":"minus+plus"}},)"
+                                                       R"({"key":"up","kind":"key","name":"Up","default":"key:space"},)"
+                                                       R"({"key":"zoom","kind":"key","name":"Zoom","default":"c+z"},)"
+                                                       R"({"key":"pad","kind":"key","name":"Pad","default":{"pad":"one"}},)"
+                                                       R"({"key":"jump","kind":"key","name":"Jump","default":"a"}])"));
+        check(keyed && keyed->keys.size() == 5u, "five key options");
+        if (keyed && keyed->keys.size() == 5u) {
+            check(keyed->keys[0].keyboard == "key:f5" && keyed->keys[0].pad == "minus+plus" && keyed->keys[0].fallback == "key:f5",
+                  "an object default: each device's, the keyboard's read as the option");
+            check(keyed->keys[1].keyboard == "key:space" && keyed->keys[1].pad.empty(), "key: is the keyboard's");
+            check(keyed->keys[2].keyboard.empty() && keyed->keys[2].pad == "c+z", "a chord is every device's");
+            check(keyed->keys[3].keyboard.empty() && keyed->keys[3].pad == "one" && keyed->keys[3].fallback == "one",
+                  "an object with the pad's only");
+            check(keyed->keys[4].pad == "a" && keyed->keys[4].fallback == "a", "a 1.0 game control reads as before");
+        }
+    }
+
     if (failed == 0) std::puts("luma: all passed");
     return failed == 0 ? 0 : 1;
 }

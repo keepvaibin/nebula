@@ -107,6 +107,7 @@ galaxy_test(galaxy_achievement_hook_tests SOURCES ${rt}/achievement_hook_tests.c
 galaxy_test(galaxy_live_pause_tests SOURCES ${rt}/live_pause_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_stats_tests SOURCES ${rt}/stats_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_controls_tests SOURCES ${rt}/controls_tests.cpp LIBS galaxy_runtime_settings galaxy_native_input)
+galaxy_test(galaxy_mod_actions_tests SOURCES ${rt}/input/mod_actions_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_keyboard_layout_tests SOURCES ${rt}/input/keyboard_layout_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_keyboard_state_tests SOURCES ${rt}/input/keyboard_state_tests.cpp)
 # A key event of a host whose keys are physical places (SDL) against the default layout: W A S D, Space and Control.

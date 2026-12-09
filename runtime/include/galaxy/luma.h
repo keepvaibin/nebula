@@ -34,7 +34,11 @@ struct Choice {
 struct KeyOption {
     std::string id;
     Text name;
-    std::string fallback;
+    std::string fallback;  // the default as mods.option reads it: the keyboard's when it has one, else the pad's
+    // Its defaults by device (format 1.1): `key:<key>` or `mouse:<button>` on a keyboard; a game control or a chord of
+    // 2 or 3 joined by '+' (all held) on every device. Either may be empty, never both for a valid mod.
+    std::string keyboard;
+    std::string pad;
 };
 
 struct Option {

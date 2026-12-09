@@ -736,17 +736,24 @@ void declare() {
             }
         }
         for (const galaxy::mods::ModInfo::Action& action : mod.actions) {
-            const std::optional<galaxy::input::GameInput> follows = galaxy::input::parse_game_input(action.follows);
-            if (!follows) {
-                // The validator refuses a key option whose default is no game control; a mod past it is said here.
+            galaxy::input::mod_actions::Declared declared{mod.id, action.id, action.name};
+            declared.follows = galaxy::input::GameInput::A;
+            const std::optional<galaxy::input::InputSource> key =
+                action.keyboard.empty() ? std::nullopt : galaxy::input::mod_actions::parse_key_default(action.keyboard);
+            if (key) declared.key = *key;
+            if (!action.pad.empty()) declared.chord = galaxy::input::mod_actions::parse_chord(action.pad, &declared.follows);
+            if ((!action.keyboard.empty() && !key) || (!action.pad.empty() && declared.chord == 0u) ||
+                (declared.key.empty() && declared.chord == 0u)) {
+                // The validator refuses a key option whose default names no key, button or game control; a mod past
+                // it is said here.
                 if (g_log != nullptr) {
                     const std::string line = "input: " + mod.id + "'s action " + action.id + " is left out (its default " +
-                                             action.follows + " is no game control)";
+                                             action.follows + " names no key, mouse button or game control)";
                     g_log(line.c_str());
                 }
                 continue;
             }
-            actions.push_back({mod.id, action.id, action.name, *follows});
+            actions.push_back(std::move(declared));
         }
     }
     galaxy::input::mod_actions::declare(std::move(actions), g_log);

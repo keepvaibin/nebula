@@ -840,11 +840,22 @@ void read_options(const Value& root, Manifest& out) {
             continue;
         } else if (kind == "key") {
             // An input action (services/input.md 2): in keys for Controls and the input service, and an option too, so
-            // that mods.option reads its default control's name as text (services/mods.md 8). The validator keeps the
-            // default one of kTargetIds (L210 Option.KeyDefaultUnknown); the input service checks it again.
-            option.fallback = start != nullptr ? when_value(*start) : std::string();
+            // that mods.option reads its default as text (services/mods.md 8). The default is a game control, a chord
+            // of them ("minus+plus"), "key:<key>" or "mouse:<button>", or (format 1.1) {"keyboard": ..., "pad": ...}
+            // with either or both. The validator keeps each to its device's names (L210); the input service checks
+            // them again.
+            KeyOption key{option.id, option.name, {}, {}, {}};
+            if (start != nullptr && start->object() != nullptr) {
+                key.keyboard = text_field(*start, "keyboard");
+                key.pad = text_field(*start, "pad");
+            } else if (start != nullptr) {
+                const std::string given = when_value(*start);
+                (given.starts_with("key:") || given.starts_with("mouse:") ? key.keyboard : key.pad) = given;
+            }
+            key.fallback = !key.keyboard.empty() ? key.keyboard : key.pad;
+            option.fallback = key.fallback;
             if (!option.id.empty()) {
-                out.keys.push_back({option.id, option.name, option.fallback});
+                out.keys.push_back(std::move(key));
                 out.options.push_back(std::move(option));
             }
             continue;

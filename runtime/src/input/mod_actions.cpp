@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -65,6 +66,57 @@ bool plain(std::string_view text) {
 
 }  // namespace
 
+std::optional<InputSource> parse_key_default(std::string_view text) {
+    if (text.starts_with("mouse:")) {
+        static constexpr std::string_view kButtons[] = {"left", "right", "middle", "x1", "x2"};
+        for (std::size_t i = 0; i < std::size(kButtons); ++i) {
+            if (text.substr(6u) == kButtons[i]) return InputSource{SourceKind::Mouse, static_cast<std::uint8_t>(i)};
+        }
+        return std::nullopt;
+    }
+    if (!text.starts_with("key:")) return std::nullopt;
+    const std::string_view name = text.substr(4u);
+    if (name.size() == 1u && name[0] >= 'a' && name[0] <= 'z') {
+        return InputSource{SourceKind::KeyPosition, static_cast<std::uint8_t>(name[0] - 'a' + 'A')};
+    }
+    // luma.json's names (luma-validate DESKTOP_KEYS) and the host's (input_bindings.cpp kNamedKeys) where they differ.
+    static constexpr std::pair<std::string_view, std::string_view> kNames[] = {
+        {"space", "Space"}, {"lshift", "LShift"}, {"rshift", "RShift"}, {"lctrl", "LCtrl"}, {"rctrl", "RCtrl"},
+        {"lalt", "LAlt"}, {"ralt", "RAlt"}, {"tab", "Tab"}, {"grave", "Grave"}, {"enter", "Enter"},
+        {"backspace", "Backspace"}, {"escape", "Escape"}, {"bracket_left", "LBracket"}, {"bracket_right", "RBracket"},
+        {"period", "Period"}, {"comma", "Comma"}, {"minus", "Minus"}, {"equals", "Equals"}, {"slash", "Slash"},
+        {"backslash", "Backslash"}, {"semicolon", "Semicolon"}, {"apostrophe", "Quote"}, {"up", "Up"}, {"down", "Down"},
+        {"left", "Left"}, {"right", "Right"}, {"home", "Home"}, {"end", "End"}, {"page_up", "PageUp"},
+        {"page_down", "PageDown"}, {"insert", "Insert"}, {"delete", "Delete"}, {"kp_0", "Num0"}, {"kp_1", "Num1"},
+        {"kp_2", "Num2"}, {"kp_3", "Num3"}, {"kp_4", "Num4"}, {"kp_5", "Num5"}, {"kp_6", "Num6"}, {"kp_7", "Num7"},
+        {"kp_8", "Num8"}, {"kp_9", "Num9"}, {"kp_plus", "NumAdd"}, {"kp_minus", "NumSub"}, {"kp_enter", "Enter"},
+        {"kp_period", "NumDecimal"},
+        {"0", "0"}, {"1", "1"}, {"2", "2"}, {"3", "3"}, {"4", "4"}, {"5", "5"}, {"6", "6"}, {"7", "7"}, {"8", "8"},
+        {"9", "9"}, {"f1", "F1"}, {"f2", "F2"}, {"f3", "F3"}, {"f4", "F4"}, {"f5", "F5"}, {"f6", "F6"}, {"f7", "F7"},
+        {"f8", "F8"}, {"f9", "F9"}, {"f10", "F10"}, {"f11", "F11"}, {"f12", "F12"},
+    };
+    for (const auto& [given, host] : kNames) {
+        if (name == given) return parse_input_source(ControlScheme::Keyboard, host);
+    }
+    return std::nullopt;
+}
+
+std::uint32_t parse_chord(std::string_view text, GameInput* first) {
+    std::uint32_t bits = 0u;
+    unsigned count = 0u;
+    while (count < 4u) {
+        const std::size_t plus = text.find('+');
+        const std::optional<GameInput> control = parse_game_input(text.substr(0u, plus));
+        if (!control || (bits & game_input_bit(*control)) != 0u) return 0u;
+        if (count == 0u && first != nullptr) *first = *control;
+        bits |= game_input_bit(*control);
+        count++;
+        if (plus == std::string_view::npos) break;
+        text.remove_prefix(plus + 1u);
+    }
+    return count <= 3u ? bits : 0u;
+}
+
 void declare(std::vector<Declared> actions, void (*log)(const char*)) {
     const std::lock_guard<std::mutex> lock(g_lock);
     g_actions.clear();
@@ -101,7 +153,8 @@ std::vector<Listed> list(ControlScheme scheme) {
     std::vector<Listed> out;
     out.reserve(g_actions.size());
     for (const Action& action : g_actions) {
-        Listed listed{action.declared.mod_id, action.declared.id, action.declared.name, action.declared.follows, {}};
+        Listed listed{action.declared.mod_id, action.declared.id, action.declared.name, action.declared.follows, {},
+                      action.declared.chord, action.declared.key};
         if (const TargetBindings* bound = bindings_of(scheme, action.declared)) listed.bindings = *bound;
         out.push_back(std::move(listed));
     }
@@ -164,6 +217,9 @@ void sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels,
             if (const TargetBindings* bound = bindings_of(ControlScheme::Keyboard, action.declared)) {
                 any_bound = true;
                 for (const InputSource& source : *bound) value = std::max(value, keyboard_source_value(source, levels));
+            } else if (!action.declared.key.empty()) {
+                // Its keyboard default while the player has bound it no key.
+                value = std::max(value, keyboard_source_value(action.declared.key, levels));
             }
         }
         for (const PadLevels& pad : pads) {
@@ -173,8 +229,11 @@ void sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels,
                 for (const InputSource& source : *bound) value = std::max(value, pad_source_value(source, pad.sample));
             }
         }
-        // A scheme with no binding of its own leaves the action to its game control (which every scheme reaches).
-        if (!any_bound && (game_held & game_input_bit(action.declared.follows)) != 0u) value = 1.0f;
+        // With no binding of the player's the action has its game-control default too (every scheme reaches the game's
+        // controls): down while every control of its chord is held.
+        if (!any_bound && action.declared.chord != 0u && (game_held & action.declared.chord) == action.declared.chord) {
+            value = 1.0f;
+        }
         if (host_menu) value = 0.0f;
         const bool down = value >= 0.5f;
         if (down && !action.down) action.presses++;

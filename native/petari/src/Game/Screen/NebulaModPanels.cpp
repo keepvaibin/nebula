@@ -7,8 +7,10 @@
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Screen/NebulaUi.hpp"
+#include "Game/System/LumaLoader.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/LumaUi.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include <Game/Ui/Layout.hpp>
 #include <cstring>
@@ -75,8 +77,10 @@ namespace {
         return width;
     }
 
-    // A keys item's keycap text: "key:f5" F5, "mouse:middle" MMB, "action:jump" JUMP (upper case, at most 15 units).
-    void capText(const char* pItem, u32 length, char16_t* pOut) {
+    // A keys item's keycap text: "key:f5" F5, "mouse:middle" MMB, "action:jump" the mod's action as the player presses
+    // it now on the controller in use (F5 on the keyboard, MINUS+PLUS on a pad: the host's mod_action_keys), else its
+    // key in capitals (JUMP). Upper case, at most 15 units.
+    void capText(const char* pItem, u32 length, char16_t* pOut, const LumaMod* pMod) {
         const char* pName = pItem;
         u32 nameLength = length;
         for (u32 i = 0; i < length; i++) {
@@ -89,6 +93,18 @@ namespace {
         const bool mouse = length > 6 && strncmp(pItem, "mouse:", 6) == 0;
         const char* pShown = pName;
         u32 shownLength = nameLength;
+        char bound[cCapRoom];
+        if (length > 7 && strncmp(pItem, "action:", 7) == 0 && pMod != nullptr && nameLength < cCapRoom * 4) {
+            char action[cCapRoom * 4];
+            memcpy(action, pName, nameLength);
+            action[nameLength] = 0;
+            const char* const pModId = luma::modId(pMod);
+            const u32 got = pModId != nullptr ? NebulaHost::modActionKeys(pModId, action, bound, sizeof(bound)) : 0;
+            if (got != 0) {
+                pShown = bound;
+                shownLength = got;
+            }
+        }
         if (mouse) {
             for (const auto& rName : cMouseNames) {
                 if (strlen(rName[0]) == nameLength && strncmp(pName, rName[0], nameLength) == 0) {
@@ -172,6 +188,7 @@ private:
         Window* fill;
         Window* cap[cCaps];
         TextBox* capText[cCaps];
+        u32 capsSeen;  // its keycaps' texts as last filled (keysHash): an action's changes with the controller in use
     };
     struct PanelPanes {
         Pane* group;
@@ -283,7 +300,29 @@ private:
         return kind == LUMA_UI_ROW_TITLE ? cTitleHeight : kind == LUMA_UI_ROW_SEPARATOR ? cSeparatorHeight : cRowHeight;
     }
 
-    void fillRow(RowPanes& rRow, const luma::ui::panels::Row& rData) {
+    // A KEYS row's keycap texts (at most cCaps) into `pTexts`; their count. `pHash`: a hash of them all.
+    s32 keyCaps(const luma::ui::panels::Row& rData, const LumaMod* pMod, char16_t (*pTexts)[cCapRoom], u32* pHash) {
+        s32 caps = 0;
+        u32 hash = 2166136261u;
+        const char* p = rData.keys;
+        while (*p != 0 && caps < cCaps) {
+            const char* pEnd = p;
+            while (*pEnd != 0 && *pEnd != ',') {
+                pEnd++;
+            }
+            capText(p, static_cast< u32 >(pEnd - p), pTexts[caps], pMod);
+            for (const char16_t* q = pTexts[caps]; *q != 0; q++) {
+                hash = (hash ^ *q) * 16777619u;
+            }
+            hash = (hash ^ 0xFFFFu) * 16777619u;
+            caps++;
+            p = *pEnd == ',' ? pEnd + 1 : pEnd;
+        }
+        *pHash = hash;
+        return caps;
+    }
+
+    void fillRow(RowPanes& rRow, const luma::ui::panels::Row& rData, const LumaMod* pMod) {
         const bool title = rData.kind == LUMA_UI_ROW_TITLE;
         const f32 size = title ? cTitleSize : cRowSize;
         const u32 valueColour = rData.accent != 0u ? rData.accent : title ? cTitleValue : cValue;
@@ -292,18 +331,12 @@ private:
         setText(rRow.label, rData.label);
         setText(rRow.value, rData.value);
         s32 caps = 0;
+        rRow.capsSeen = 0;
         if (rData.kind == LUMA_UI_ROW_KEYS) {
-            const char* p = rData.keys;
-            while (*p != 0 && caps < cCaps) {
-                const char* pEnd = p;
-                while (*pEnd != 0 && *pEnd != ',') {
-                    pEnd++;
-                }
-                char16_t text[cCapRoom];
-                capText(p, static_cast< u32 >(pEnd - p), text);
-                setText(rRow.capText[caps], text);
-                caps++;
-                p = *pEnd == ',' ? pEnd + 1 : pEnd;
+            char16_t texts[cCaps][cCapRoom];
+            caps = keyCaps(rData, pMod, texts, &rRow.capsSeen);
+            for (s32 c = 0; c < caps; c++) {
+                setText(rRow.capText[c], texts[c]);
             }
         }
         for (s32 c = 0; c < cCaps; c++) {
@@ -367,7 +400,21 @@ private:
                 rPanes.handle = rPanel.handle;
                 rPanes.revision = rPanel.revision;
                 for (u32 r = 0; r < rPanel.rowCount; r++) {
-                    fillRow(rPanes.rows[r], rPanel.rows[r]);
+                    fillRow(rPanes.rows[r], rPanel.rows[r], rPanel.mod);
+                }
+            } else {
+                // A mod's action keycap follows the controller in use and the player's bindings.
+                for (u32 r = 0; r < rPanel.rowCount; r++) {
+                    const luma::ui::panels::Row& rData = rPanel.rows[r];
+                    if (rData.kind != LUMA_UI_ROW_KEYS || strstr(rData.keys, "action:") == nullptr) {
+                        continue;
+                    }
+                    char16_t texts[cCaps][cCapRoom];
+                    u32 hash;
+                    keyCaps(rData, rPanel.mod, texts, &hash);
+                    if (hash != rPanes.rows[r].capsSeen) {
+                        fillRow(rPanes.rows[r], rData, rPanel.mod);
+                    }
                 }
             }
             const f32 width = widthFor(rPanes, rPanel, widest);

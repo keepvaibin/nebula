@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 177u
+#define NEBULA_GAME_API_VERSION 178u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1189,6 +1189,12 @@ typedef struct NebulaHostServices {
     /* How many device restarts have dropped what texture_hd handed over: when it changes, the game hands its larger
        paintings again. Game thread. */
     uint32_t (*texture_hd_lost)(void* user);
+    /* A mod's input action (a key option of its luma.json, services/input.md) as the player presses it now, for its
+       keycap: on the controller the button icons show, the player's first binding there, else its default there (the
+       keyboard's key, or its game controls joined by '+'). Short names as Controls shows them ("F5", "W",
+       "MouseMiddle", "Minus+Plus"). Written with its 0 into `text`; returns its length, 0 when the mod has no such
+       action, it has nothing on that controller, or it does not fit in `capacity` bytes. Game thread. */
+    uint32_t (*mod_action_keys)(void* user, const char* mod_id, const char* action, char* text, uint32_t capacity);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

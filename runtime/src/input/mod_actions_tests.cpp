@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Mods' input actions (mod_actions.h): a key option's defaults by device. A keyboard key or mouse button, a game control
+// or a chord of them, both, and the player's binding taking over from them.
+#include "galaxy/input/mod_actions.h"
+#include "galaxy/virtual_keys.h"
+
+#include <cstdio>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace {
+int s_failures = 0;
+void expect(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        ++s_failures;
+    }
+}
+
+using namespace galaxy::input;
+namespace actions = galaxy::input::mod_actions;
+
+bool is(std::optional<InputSource> got, SourceKind kind, int code) {
+    return got.has_value() && got->kind == kind && got->code == static_cast<std::uint8_t>(code);
+}
+
+// One controls sample with the keyboard read and no pad; the state of action `index` after it.
+actions::State step(std::int32_t index, const KeyboardMouseLevels& levels, std::uint32_t game_held) {
+    actions::sample(false, true, levels, std::span<const actions::PadLevels>(), game_held);
+    return actions::read(index);
+}
+}  // namespace
+
+int main() {
+    // The keyboard's names in luma.json, as the validator takes them.
+    expect(is(actions::parse_key_default("key:f5"), SourceKind::Key, VK_F5), "key:f5 is F5");
+    expect(is(actions::parse_key_default("key:f12"), SourceKind::Key, VK_F1 + 11), "key:f12 is F12");
+    expect(is(actions::parse_key_default("key:kp_0"), SourceKind::Key, VK_NUMPAD0), "key:kp_0 is the keypad's 0");
+    expect(is(actions::parse_key_default("key:w"), SourceKind::KeyPosition, 'W'), "key:w is the W place");
+    expect(is(actions::parse_key_default("key:4"), SourceKind::Key, '4'), "key:4 is the 4 key");
+    expect(is(actions::parse_key_default("mouse:middle"), SourceKind::Mouse, 2), "mouse:middle is the middle button");
+    expect(actions::parse_key_default("key:bracket_left").has_value(), "key:bracket_left is a key");
+    expect(actions::parse_key_default("key:apostrophe").has_value(), "key:apostrophe is a key");
+    for (const char* bad : {"key:f13", "key:f0", "key:ctrl", "key:F5", "key:", "mouse:wheel", "f5", "a", "key:vk74", "key:num1"}) {
+        expect(!actions::parse_key_default(bad).has_value(), bad);
+    }
+
+    // Game controls and chords.
+    GameInput first = GameInput::Home;
+    expect(actions::parse_chord("minus+dpad_up", &first) ==
+               (game_input_bit(GameInput::Minus) | game_input_bit(GameInput::DpadUp)) && first == GameInput::Minus,
+           "minus+dpad_up is a chord of two, Minus first");
+    expect(actions::parse_chord("z", &first) == game_input_bit(GameInput::Z) && first == GameInput::Z, "z is one control");
+    expect(actions::parse_chord("a+b+z", nullptr) != 0u, "a chord of three");
+    for (const char* bad : {"a+a", "a+b+c+z", "a+", "+a", "", "key:f5", "f5", "a+b+c+z+one"}) {
+        expect(actions::parse_chord(bad, nullptr) == 0u, bad);
+    }
+
+    // One action with both defaults (F5 on the keyboard, Minus + Plus held anywhere), one with a key only.
+    actions::Declared both{"freecam.kit", "freecam", "Freecam"};
+    both.key = *actions::parse_key_default("key:f5");
+    both.chord = actions::parse_chord("minus+plus", &both.follows);
+    actions::Declared key_only{"freecam.kit", "fly-up", "Up"};
+    key_only.key = *actions::parse_key_default("key:space");
+    std::vector<actions::Declared> list{both, key_only};
+    actions::declare(std::move(list), nullptr);
+    const std::int32_t freecam = actions::find("freecam.kit", "freecam");
+    const std::int32_t up = actions::find("freecam.kit", "fly-up");
+    expect(freecam == 0 && up == 1, "both are declared");
+
+    KeyboardMouseLevels none;
+    KeyboardMouseLevels f5;
+    f5.set_key(VK_F5, true);
+    KeyboardMouseLevels space;
+    space.set_key(VK_SPACE, true);
+    const std::uint32_t minus = game_input_bit(GameInput::Minus);
+    const std::uint32_t chord = minus | game_input_bit(GameInput::Plus);
+
+    actions::State s = step(freecam, none, 0u);
+    expect(!s.down && !s.bound, "nothing held: up");
+    s = step(freecam, f5, 0u);
+    expect(s.down && s.pressed && !s.bound, "F5 presses it by default");
+    s = step(freecam, none, 0u);
+    expect(!s.down && s.released, "F5 let go releases it");
+    s = step(freecam, none, minus);
+    expect(!s.down, "half the chord does nothing");
+    s = step(freecam, none, chord);
+    expect(s.down && s.pressed, "Minus + Plus held press it by default");
+    s = step(freecam, none, 0u);
+    expect(actions::read(up).down == false, "the key-only action is up");
+    (void)step(up, none, chord);
+    expect(!actions::read(up).down, "game controls never press a key-only action");
+    expect(step(up, space, 0u).down, "Space presses the key-only action");
+
+    // The player binds G on the keyboard: F5 and the chord are its defaults no more, G is.
+    TargetBindings g{};
+    g[0] = InputSource{SourceKind::Key, static_cast<std::uint8_t>('G')};
+    expect(actions::bind(ControlScheme::Keyboard, "freecam.kit", "freecam", g), "G binds");
+    (void)step(freecam, none, 0u);
+    s = step(freecam, f5, 0u);
+    expect(!s.down && s.bound, "bound to G, F5 does nothing");
+    s = step(freecam, none, chord);
+    expect(!s.down, "bound, the chord does nothing");
+    KeyboardMouseLevels gk;
+    gk.set_key('G', true);
+    expect(step(freecam, gk, 0u).down, "G presses it");
+    // Back to its defaults.
+    expect(actions::bind(ControlScheme::Keyboard, "freecam.kit", "freecam", TargetBindings{}), "unbinds");
+    (void)step(freecam, none, 0u);
+    expect(step(freecam, f5, 0u).down, "unbound, F5 again");
+
+    // Controls lists the defaults.
+    const std::vector<actions::Listed> listed = actions::list(ControlScheme::Keyboard);
+    expect(listed.size() == 2u && listed[0].chord == chord && listed[0].key == both.key && listed[1].chord == 0u,
+           "Controls sees each default");
+
+    if (s_failures != 0) {
+        std::fprintf(stderr, "mod actions tests FAILED (%d)\n", s_failures);
+        return 1;
+    }
+    std::puts("mod actions tests passed");
+    return 0;
+}

@@ -674,21 +674,42 @@ bool no_bindings(const galaxy::input::TargetBindings& bindings) {
     return std::all_of(bindings.begin(), bindings.end(), [](const galaxy::input::InputSource& s) { return s.empty(); });
 }
 
-// The game control an action follows, in the played language (its CONTROLS label's S. row; a digit or a sign as is).
+// The game controls of an action's default, in the played language (each its CONTROLS label's S. row; a digit or a
+// sign as is), joined by " + " for a chord. Empty: it has none.
 std::string mod_action_control(const galaxy::input::mod_actions::Listed& action) {
-    const std::string label = galaxy::input::game_input_label(action.follows);
-    std::string control;
-    if (label.find_first_of("0123456789+-") == std::string::npos || label.find(' ') != std::string::npos) {
-        std::string row = "S.";
-        for (const char c : label) row += c == ' ' ? '_' : c;
-        control = galaxy::modlog::row_words(row.c_str(), action.mod_id, {});
+    std::string controls;
+    for (std::size_t i = 0; i < galaxy::input::kGameInputCount; ++i) {
+        const auto target = static_cast<galaxy::input::GameInput>(i);
+        if ((action.chord & galaxy::input::game_input_bit(target)) == 0u) continue;
+        const std::string label = galaxy::input::game_input_label(target);
+        std::string control;
+        if (label.find_first_of("0123456789+-") == std::string::npos || label.find(' ') != std::string::npos) {
+            std::string row = "S.";
+            for (const char c : label) row += c == ' ' ? '_' : c;
+            control = galaxy::modlog::row_words(row.c_str(), action.mod_id, {});
+        }
+        if (!controls.empty()) controls += " + ";
+        controls += control.empty() ? label : control;
     }
-    return control.empty() ? label : control;
+    return controls;
 }
 
-// An unbound action's value: the game control it follows (Mods.ActionFollows).
+// An action's keyboard default as the keyboard's bindings name it ("F5", "MouseMiddle"); empty off the keyboard's
+// scheme or with none.
+std::string mod_action_default_key(galaxy::input::ControlScheme scheme, const galaxy::input::mod_actions::Listed& action) {
+    if (scheme != galaxy::input::ControlScheme::Keyboard || action.key.empty()) return {};
+    return menu_bindings(scheme, galaxy::input::TargetBindings{action.key});
+}
+
+// An unbound action's value: its keyboard default on the keyboard, else the game controls it has by default
+// (Mods.ActionFollows), else none.
 std::string mod_action_follows(const galaxy::input::mod_actions::Listed& action) {
+    if (std::string key = mod_action_default_key(s_controls_scheme, action); !key.empty()) return key;
     const std::string control = mod_action_control(action);
+    if (control.empty()) {
+        const std::string none = galaxy::modlog::row_words((std::string("S.") + "NONE").c_str(), action.mod_id, {});
+        return none.empty() ? std::string("NONE") : none;
+    }
     std::string words = galaxy::modlog::row_words("Mods.ActionFollows", action.mod_id, {{"control", control}});
     return words.empty() ? "SAME AS " + control : words;
 }
@@ -6814,9 +6835,12 @@ NativeSettingsView build_native_settings_view() {
                             const std::lock_guard<std::mutex> mods_lock(s_mods_mutex);
                             if (const galaxy::mods::ModInfo* const mod = mod_by_id_locked(action.mod_id)) mod_name = mod_title(*mod);
                         }
+                        // What it is until bound: its key on the keyboard, its game controls, or nothing here.
+                        const std::string key = mod_action_default_key(s_controls_scheme, action);
+                        const std::string control = mod_action_control(action);
                         view.help = galaxy::modlog::row_words(
-                            "Mods.ActionHelp", action.mod_id,
-                            {{"mod", mod_name}, {"control", mod_action_control(action)}});
+                            !key.empty() ? "Mods.ActionHelpKey" : !control.empty() ? "Mods.ActionHelp" : "Mods.ActionHelpNone",
+                            action.mod_id, {{"mod", mod_name}, {"control", !key.empty() ? key : control}});
                         view.help_as_is = !view.help.empty();
                     }
                 }

@@ -87,6 +87,7 @@
 #endif
 #include "galaxy/frame_timeline.h"
 #include "galaxy/input/host_input.h"
+#include "galaxy/input/mod_actions.h"
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
 #include "galaxy/controller_hid.h"
 #endif
@@ -2997,6 +2998,50 @@ int64_t svc_calendar_ns(void*) {
 }
 
 std::atomic<int32_t> gStarPointerMode{-1};
+
+// A mod's action for its keycap (nebula_game_api.h mod_action_keys): on the controller the icons show, the player's
+// first binding there, else its default there.
+uint32_t svc_mod_action_keys(void*, const char* mod_id, const char* action, char* text, uint32_t capacity) {
+#if defined(NEBULA_HOST_RENDERER)
+    using galaxy::input::ButtonIconStyle;
+    using galaxy::input::ControlScheme;
+    if (mod_id == nullptr || action == nullptr || text == nullptr || capacity == 0u) return 0u;
+    const galaxy::input::ButtonIconSpec spec = galaxy::host::button_icons(false);
+    const ControlScheme scheme = spec.style == ButtonIconStyle::Keyboard      ? ControlScheme::Keyboard
+                                 : spec.style == ButtonIconStyle::Nintendo    ? ControlScheme::SwitchPro
+                                 : spec.style == ButtonIconStyle::PlayStation ? ControlScheme::PlayStation
+                                                                              : ControlScheme::Xbox;
+    for (const galaxy::input::mod_actions::Listed& listed : galaxy::input::mod_actions::list(scheme)) {
+        if (listed.mod_id != mod_id || listed.id != action) continue;
+        std::string shown;
+        const auto bound = std::find_if(listed.bindings.begin(), listed.bindings.end(),
+                                        [](const galaxy::input::InputSource& s) { return !s.empty(); });
+        if (bound != listed.bindings.end()) {
+            shown = galaxy::input::format_input_source(scheme, *bound);
+        } else if (scheme == ControlScheme::Keyboard && !listed.key.empty()) {
+            shown = galaxy::input::format_input_source(scheme, listed.key);
+        } else {
+            for (std::size_t i = 0; i < galaxy::input::kGameInputCount; ++i) {
+                const auto target = static_cast<galaxy::input::GameInput>(i);
+                if ((listed.chord & galaxy::input::game_input_bit(target)) == 0u) continue;
+                if (!shown.empty()) shown += '+';
+                shown += galaxy::input::game_input_label(target);
+            }
+        }
+        constexpr std::string_view kPosition = "Position.";
+        if (std::string_view(shown).starts_with(kPosition)) shown.erase(0u, kPosition.size());
+        if (shown.empty() || shown.size() + 1u > capacity) return 0u;
+        std::memcpy(text, shown.c_str(), shown.size() + 1u);
+        return static_cast<uint32_t>(shown.size());
+    }
+#else
+    (void)mod_id;
+    (void)action;
+    (void)text;
+    (void)capacity;
+#endif
+    return 0u;
+}
 
 void svc_button_icons(void*, NebulaButtonIcons* icons) {
     *icons = NebulaButtonIcons{};
@@ -7620,6 +7665,7 @@ int main(int argc, char** argv) {
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;
     services.texture_hd = svc_texture_hd;
     services.texture_hd_lost = svc_texture_hd_lost;
+    services.mod_action_keys = svc_mod_action_keys;
     services.model_register = svc_model_register;
     services.model_free = svc_model_free;
     services.mesh_register = svc_mesh_register;

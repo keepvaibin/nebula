@@ -2,7 +2,8 @@
 #pragma once
 
 // Mods' input actions (docs/modding/reference/services/input.md): each `key` option of a running mod's luma.json is an action. It
-// follows its default game control until the player binds it in Controls; its own bindings, per scheme, are kept in
+// has its defaults until the player binds it in Controls: a key or mouse button on the keyboard, and a game control or
+// a chord of game controls held together on any device (either or both). Its own bindings, per scheme, are kept in
 // runtime_settings.ini as `modbind.<scheme>.<mod id>/<action id>=<sources>` lines (the same source text as `bind.`),
 // read and written whole with the rest of the settings, kept while the mod is off or gone.
 //
@@ -27,8 +28,18 @@ struct Declared {
     std::string mod_id;
     std::string id;           // the key option's key
     std::string name;         // what Controls shows, in the player's language as the Mods page reads it
-    GameInput follows{};      // its default
+    GameInput follows{};      // its first default game control (A when it has none): the binding rules of its target
+    std::uint32_t chord = 0u; // its default game controls (GameInput bits), down while all are held; 0: none
+    InputSource key{};        // its keyboard default (a key or mouse button); empty: none
 };
+
+// A key option's keyboard default, `key:<key>` or `mouse:<button>` in luma.json's names (the validator's DESKTOP_KEYS,
+// f1 to f12, a to z, 0 to 9; left, right, middle, x1, x2). A letter is the key at its place on a US keyboard (Z on a
+// French one for `key:w`), as the game's own W A S D. Empty optional: no such name.
+[[nodiscard]] std::optional<InputSource> parse_key_default(std::string_view text);
+// A key option's game-control default: one control or 2 to 3 joined by '+', each once. Its GameInput bits, with the
+// first in `first`; 0: not one.
+[[nodiscard]] std::uint32_t parse_chord(std::string_view text, GameInput* first);
 
 // The session's actions, in the Mods list's order; replaces what was declared. Past kPerModMost for one mod or kMost
 // in all, the rest are left out and named in the log (the validator keeps a mod to 64 options).
@@ -40,7 +51,9 @@ struct Listed {
     std::string id;
     std::string name;
     GameInput follows{};
-    TargetBindings bindings{};  // empty: it follows its game control on this scheme
+    TargetBindings bindings{};  // empty: its defaults on this scheme
+    std::uint32_t chord = 0u;
+    InputSource key{};
 };
 [[nodiscard]] std::vector<Listed> list(ControlScheme scheme);
 // Sets one action's bindings for a scheme (empty: back to its game control). False: no such action, or a source
