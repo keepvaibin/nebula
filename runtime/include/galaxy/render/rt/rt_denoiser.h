@@ -88,6 +88,8 @@ struct DenoiseGuides {
     void* specular_albedo = nullptr;   // RGBA8: the split-sum environment term of what it mirrors
     void* normal_roughness = nullptr;  // RGBA16F: the world normal, w roughness
     void* hit_distance = nullptr;      // R16F: the reflection ray's length (0: none)
+    void* diffuse_hit_distance = nullptr;  // R16F: the bounce ray's length (FP16_MAX: none, and at the sky)
+    void* specular_motion = nullptr;   // RG16F: the reflection's own motion, render pixels, current to previous
     float world_to_view[12] = {};      // the scene camera, rows of a 3x4 matrix (the eye looks down -z)
     bool valid = false;
 };

@@ -42,7 +42,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         rt_count_layer_item(layer_water, layer_item - 1u);
     }
     float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);
-    if (guide.a == 0.0f || (g_more.z & 1u) == 0u) {
+    // The sun's part off (only the clear layer's pass runs then): the sun unshadowed, no ray.
+    if (guide.a == 0.0f || (g_more.z & 1u) == 0u || rt_part(kPartSun) == 0u) {
         g_sun_raw[id.xy] = rt_finite(v);
         return;
     }

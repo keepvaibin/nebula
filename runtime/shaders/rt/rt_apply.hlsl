@@ -28,7 +28,7 @@
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
 // Pass constants: g_pass.w bit 0 the near field is bound (t13), bit 1 the lamps' D (t14), bit 2 I (t16), bit 3 the
-// specular picture (t17), bit 4 the air's scatter (t18).
+// specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none).
 #include "rt_common.hlsli"
 #include "rt_shade.hlsli"
 #include "rt_tone.hlsli"
@@ -335,9 +335,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float back_share = crown > 0.0f ? crown * kCrownBack : ((flags & kSurfaceTwoSided) != 0u ? kLeafBack : 0.0f);
     const float facing = turned >= 0.0f ? saturate(turned) : saturate(-turned) * back_share;
     const bool sun_traced = (g_more.z & 1u) != 0u;
-    const float3 v = sun_traced ? saturate(g_sun_v.Load(pixel).rgb) : float3(0.0f, 0.0f, 0.0f);
     // The sky's light by how open the surface is to it near by (O: a foot's contact, a corner; 1 in the reference).
     const float open_ = (g_pass.w & 1u) != 0u ? saturate(g_near.Load(pixel).x) : 1.0f;
+    // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed but for the near field's contact shade.
+    const float3 v = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : open_.xxx;
     const float3 sky = max(g_sky_light.rgb, 0.0f);
     // The sky's and the bounce's light as the surface takes it: I where the sky and bounce light ran (it holds the near
     // field's openness where that ran with it), held to its limits against the open sky; else the open sky by O.

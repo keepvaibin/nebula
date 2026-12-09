@@ -199,14 +199,13 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
             // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:
-            // Space Junk's chrome, never black where the game shows it bright), a channel at a time. One whose painted
-            // reflection is its look (painted_look) keeps that floor where the ray meets a thing too, as the clear layer
-            // keeps a glass's sheen (rt_clear.hlsl): the traced mirror where it is brighter. Met things only, Bowser's
-            // first arena's green walls and yellow and blue tower mirrored each other and the floor dark olive where the game paints
-            // them bright, and Battlerock's saucers mirrored the rock brown. A metal keeps it too, whatever its share: the
-            // painted reflection is all of its look (painted_light), as a ray's hit takes it (rt_shade.hlsli rt_hit_mirrored).
+            // Space Junk's chrome, never black where the game shows it bright), a channel at a time. Where the ray meets a
+            // thing, what it meets is the reflection, whatever the surface's painted look or metal: Mario, a shadow, a lamp
+            // and the dark stone beside a gold plate show in it as they stand. The painted map as a floor over met things
+            // (the record's painted look, every metal) stamped the game's own sphere map over them wherever it was
+            // brighter, and gold, chrome and the airships' brass mirrored the map's sky in place of what stood before them.
             float3 painted_seen;
-            if ((!look_.hit || painted || m.metal >= 0.5f) && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
+            if (!look_.hit && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
                 end = max(end, painted_seen * painted_light);
             }
             seen_sum += look_.added + look_.tint * end;

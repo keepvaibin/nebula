@@ -125,6 +125,7 @@ void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noex
 
 void RtEmitterList::begin() noexcept {
     emitters_.clear();
+    macro_.clear();
 }
 
 bool RtEmitterList::is_light(const RtLamp& lamp) noexcept {
@@ -163,12 +164,14 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         e.id = emitter_id(lamp.id);
         e.kind = kRtEmitterBeam;
         e.slot = lamp.slot;
+        macro_.push_back(false);
         return true;
     }
     // Its intensity: the caller's, or from the game's own falloff: its light is half at `reach`, and the game means a
     // surface there well lit (a quarter of a bright day's exposure: 37.5 lux at that distance).
     const float half_metres = lamp.reach / kRtUnitsPerMetre;
-    const float candela = std::min(lamp.candela > 0.0f ? lamp.candela : 37.5f * half_metres * half_metres, 5000.0f);
+    const float candela = std::min(lamp.candela > 0.0f ? lamp.candela : 37.5f * half_metres * half_metres,
+                                   lamp.macro ? kRtMacroMostCandela : kRtLampMostCandela);
     if (!(candela > 0.0f)) {
         return false;
     }
@@ -180,19 +183,22 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         e.colour[r] = linear[r] * candela;
     }
     // Its body's size where the game knows it, else a small lamp's.
-    e.radius = lamp.radius > 0.0f ? std::clamp(lamp.radius, 5.0f, 400.0f) : 25.0f;
+    e.radius = lamp.radius > 0.0f ? std::clamp(lamp.radius, 5.0f, lamp.macro ? kRtMacroMostRadius : kRtLampMostRadius) : 25.0f;
     e.id = emitter_id(lamp.id);
     e.kind = lamp.kind;
     e.slot = lamp.slot;
+    macro_.push_back(lamp.macro);
     return true;
 }
 
 void RtEmitterList::finish(float exposure_lux) noexcept {
     const float exposure = std::isfinite(exposure_lux) ? std::max(exposure_lux, 1.0f) : 150.0f;
-    for (RtEmitter& e : emitters_) {
+    for (std::size_t n = 0; n < emitters_.size(); ++n) {
+        RtEmitter& e = emitters_[n];
         if (e.kind == kRtEmitterBeam) {
             continue;  // a share and a reach already
         }
+        const bool macro = n < macro_.size() && macro_[n];
         const float metres = e.radius / kRtUnitsPerMetre;
         const float candela = std::max({e.colour[0], e.colour[1], e.colour[2], 0.0f});
         // emitter_light adds colour x r^2 / (d^2 + r^2): the colour is what it gives at d = 0, I / r^2 (in metres), over
@@ -202,7 +208,8 @@ void RtEmitterList::finish(float exposure_lux) noexcept {
             c *= at_source;
         }
         // Where it adds under a fiftieth of a lit surface: I / d^2 = 0.02 E.
-        e.reach = std::clamp(kRtUnitsPerMetre * std::sqrt(candela / (0.02f * exposure)), e.radius * 2.0f, 4000.0f);
+        e.reach = std::clamp(kRtUnitsPerMetre * std::sqrt(candela / (0.02f * exposure)), e.radius * 2.0f,
+                             macro ? kRtMacroMostReach : kRtLampMostReach);
     }
 }
 

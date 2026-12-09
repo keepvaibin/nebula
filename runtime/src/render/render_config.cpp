@@ -147,6 +147,28 @@ static unsigned parse_rt_quality(const char* v, unsigned def) {
     return n <= 3u ? n : def;
 }
 
+// One part's level: off, low, medium, high, ultra (any case) or 0 to 4; anything else keeps `def`.
+static unsigned parse_rt_level(const char* v, unsigned def) {
+    if (v == nullptr) return def;
+    static constexpr const char* kNames[5] = {"off", "low", "medium", "high", "ultra"};
+    for (unsigned i = 0; i < 5u; ++i) {
+        const char* a = v;
+        const char* b = kNames[i];
+        while (*a != '\0' && *b != '\0' && std::tolower(static_cast<unsigned char>(*a)) == *b) {
+            ++a;
+            ++b;
+        }
+        if (*a == '\0' && *b == '\0') return i;
+    }
+    const unsigned n = parse_uint(v, 5u);
+    return n <= 4u ? n : def;
+}
+
+// The parts' keys in config.ini, in the order of RenderConfig::ray_tracing_levels, and the levels' names.
+static constexpr const char* kRtLevelKeys[6] = {"ray_tracing_sun",         "ray_tracing_lights", "ray_tracing_gi",
+                                                "ray_tracing_reflections", "ray_tracing_clear",  "ray_tracing_volume"};
+static constexpr const char* kRtLevelNames[5] = {"off", "low", "medium", "high", "ultra"};
+
 static bool parse_bool(const char* v, bool def) {
     if (std::strcmp(v, "1") == 0 || std::strcmp(v, "true") == 0) return true;
     if (std::strcmp(v, "0") == 0 || std::strcmp(v, "false") == 0) return false;
@@ -191,6 +213,14 @@ static void apply_kv(RenderConfig& cfg, const char* key, const char* val) {
     else if (std::strcmp(key, "ambient_occlusion_ssao") == 0) cfg.ambient_occlusion_ssao = parse_bool(val, cfg.ambient_occlusion_ssao);
     else if (std::strcmp(key, "ray_tracing_enabled") == 0) cfg.ray_tracing_enabled = parse_bool(val, false);
     else if (std::strcmp(key, "ray_tracing_quality") == 0) cfg.ray_tracing_quality = parse_rt_quality(val, cfg.ray_tracing_quality);
+    else if (std::strcmp(key, "ray_tracing_custom") == 0) cfg.ray_tracing_custom = parse_bool(val, false);
+    else if (std::strcmp(key, "ray_tracing_reconstruction") == 0) cfg.ray_tracing_reconstruction = std::min(parse_uint(val, cfg.ray_tracing_reconstruction), 2u);
+    else if (std::strcmp(key, kRtLevelKeys[0]) == 0) cfg.ray_tracing_levels[0] = parse_rt_level(val, cfg.ray_tracing_levels[0]);
+    else if (std::strcmp(key, kRtLevelKeys[1]) == 0) cfg.ray_tracing_levels[1] = parse_rt_level(val, cfg.ray_tracing_levels[1]);
+    else if (std::strcmp(key, kRtLevelKeys[2]) == 0) cfg.ray_tracing_levels[2] = parse_rt_level(val, cfg.ray_tracing_levels[2]);
+    else if (std::strcmp(key, kRtLevelKeys[3]) == 0) cfg.ray_tracing_levels[3] = parse_rt_level(val, cfg.ray_tracing_levels[3]);
+    else if (std::strcmp(key, kRtLevelKeys[4]) == 0) cfg.ray_tracing_levels[4] = parse_rt_level(val, cfg.ray_tracing_levels[4]);
+    else if (std::strcmp(key, kRtLevelKeys[5]) == 0) cfg.ray_tracing_levels[5] = parse_rt_level(val, cfg.ray_tracing_levels[5]);
     else if (std::strcmp(key, "wide_scene") == 0) cfg.wide_scene = parse_bool(val, cfg.wide_scene);
     else if (std::strcmp(key, "bloom") == 0) cfg.bloom = std::min(parse_uint(val, cfg.bloom), kMaxBloom);
     else if (std::strcmp(key, "post_process") == 0) cfg.post_process = parse_bool(val, cfg.post_process);
@@ -673,6 +703,11 @@ bool save_render_config_to_file() {
                                           : cfg.ray_tracing_quality == 3u ? "ultra"
                                                                           : "high")
              << '\n'
+             << "ray_tracing_custom=" << (cfg.ray_tracing_custom ? 1u : 0u) << '\n';
+    for (unsigned p = 0; p < 6u; ++p) {
+        contents << kRtLevelKeys[p] << '=' << kRtLevelNames[std::min(cfg.ray_tracing_levels[p], 4u)] << '\n';
+    }
+    contents << "ray_tracing_reconstruction=" << std::min(cfg.ray_tracing_reconstruction, 2u) << '\n'
              << "aa=" << cfg.aa_mode << '\n'
              << "smaa_quality=" << cfg.smaa_quality << '\n'
              << "msaa_samples=" << cfg.msaa_samples << '\n'

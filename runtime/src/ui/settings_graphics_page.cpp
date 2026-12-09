@@ -289,9 +289,50 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         "SOFT SHADOWS IN CORNERS, CREASES AND WHERE THINGS MEET THE GROUND"});
     }
     if (state.ray_tracing_offered) {
-        rows.push_back({"RAY TRACING", render.ray_tracing_enabled ? "ON" : "OFF",
-                        [&host](RenderConfig& draft, int) { draft.ray_tracing_enabled = !draft.ray_tracing_enabled; },
-                        "SUN SHADOWS TRACED THROUGH EVERY MODEL IN THE SCENE"});
+        // The preset sets every part below; a part changed on its own makes it CUSTOM, from the levels shown.
+        static constexpr const char* kPresets[] = {"OFF", "LOW", "MEDIUM", "HIGH", "ULTRA", "CUSTOM"};
+        static constexpr const char* kLevels[] = {"OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"};
+        rows.push_back({"RAY TRACING PRESET", kPresets[render.ray_tracing_preset()],
+                        [](RenderConfig& draft, int delta) {
+                            // CUSTOM is offered only where it is already set: the preset steps through the five.
+                            const unsigned now = draft.ray_tracing_preset();
+                            const unsigned next = now == 5u ? (delta < 0 ? 4u : 0u) : settings_step(now, 5u, delta);
+                            draft.ray_tracing_enabled = next != 0u;
+                            draft.ray_tracing_custom = false;
+                            if (next != 0u) draft.ray_tracing_quality = next - 1u;
+                        },
+                        "LIGHT, SHADOWS, REFLECTIONS AND WATER TRACED THROUGH THE WHOLE SCENE. HIGHER PRESETS LOWER THE FRAME RATE"});
+        if (render.ray_tracing_enabled) {
+            static constexpr const char* kParts[6] = {"  SUN SHADOWS", "  LOCAL LIGHTS", "  GLOBAL ILLUMINATION",
+                                                      "  REFLECTIONS", "  WATER, GLASS AND CRYSTALS", "  FOG AND LIGHT BEAMS"};
+            static constexpr const char* kPartHelp[6] = {
+                "SHADOWS FROM THE SUN WITH SOFT EDGES. HIGH ADDS TINTED SHADOWS THROUGH GLASS AND WATER",
+                "LAMPS, FIRE, STARS AND GLOWING OBJECTS LIGHT AND SHADOW WHAT IS AROUND THEM",
+                "LIGHT BOUNCES OFF SURFACES AND SOFTLY FILLS SHADED AREAS",
+                "TRACED REFLECTIONS ON METAL, WATER AND POLISHED FLOORS",
+                "WAVES, REFRACTION AND CLEAR DEPTHS IN WATER, GLASS, ICE AND CRYSTALS",
+                "LIGHT SHAFTS THROUGH HAZE, SPOTLIGHT BEAMS AND GLOW UNDER WATER"};
+            unsigned levels[6]{};
+            render.ray_tracing_running_levels(levels);
+            for (unsigned p = 0; p < 6u; ++p) {
+                rows.push_back({kParts[p], kLevels[levels[p]],
+                                [p](RenderConfig& draft, int delta) {
+                                    unsigned running[6]{};
+                                    draft.ray_tracing_running_levels(running);
+                                    running[p] = settings_step(running[p], 5u, delta);
+                                    for (unsigned q = 0; q < 6u; ++q) draft.ray_tracing_levels[q] = running[q];
+                                    draft.ray_tracing_custom = true;
+                                },
+                                kPartHelp[p]});
+            }
+            if (state.ray_reconstruction_offered) {
+                rows.push_back({"  RAY RECONSTRUCTION", render.ray_tracing_reconstruction == 2u ? "OFF" : "ON",
+                                [](RenderConfig& draft, int) {
+                                    draft.ray_tracing_reconstruction = draft.ray_tracing_reconstruction == 2u ? 0u : 2u;
+                                },
+                                "WITH DLSS UPSCALING, DLSS REBUILDS THE TRACED LIGHT. OFF USES THE GAME'S OWN FILTERS"});
+            }
+        }
     }
     {
         {
