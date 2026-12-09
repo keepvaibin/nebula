@@ -265,6 +265,11 @@ float3 rt_water_way(float3 origin, float3 dir, float reach) {
 // The nearest water face on a ray within [from_t, reach] (a body drawn as several sheets: its nearest is its surface):
 // its item, triangle, the weights of its second and third corners and its distance. Water is blended (kMaskBlended, the
 // geometry built opaque: every candidate offered), its class item word 11's.
+// A body of water a look has just left through its own surface (the eye under it, looking out through Snell's window):
+// its faces are not met again. The traced sheet and the surface the screen shows stand apart by its waves and its
+// facets, so the look out could start under its own sheet: it met it as water entered from the air, and the deep
+// water's colour took the whole window, the fortress past Bonefin's ball lost in teal.
+static uint g_water_left = 0xFFFFFFFFu;
 bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out uint item, out uint triangle_, out float2 where_,
                       out float t) {
     RayDesc ray;
@@ -281,7 +286,7 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     bool found = false;
     while (query.Proceed()) {
         const uint candidate = rt_hit_item(query.CandidateInstanceID());
-        if ((g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) != kClassWater) {
+        if ((g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) != kClassWater || candidate == g_water_left) {
             continue;
         }
         const float at_t = query.CandidateTriangleRayT();
@@ -703,6 +708,12 @@ float rt_hit_facing(RtHit h) {
 // ---- The world light grid: for hits off the screen, the lights whose reach touches the hit's cell.
 // Two of the cell's lights by resampled importance sampling; one shadow ray when `shadowed`. Lights outside the grid
 // (over 60 m away) are not seen by bounce rays.
+// A lamp's light through the water on its way (`to`: from the surface to the lamp), where the eye is under water (the
+// lamps and what they light stand in the sea): Beer-Lambert by the water's own absorption (rt_water_absorb), red
+// taken first, so a lava vent's warm light reaches the stone and the swimmer some metres off and fades to amber.
+float3 rt_lamp_water(float3 to) {
+    return rt_eye_under() ? rt_water_absorb(length(to)) : float3(1.0f, 1.0f, 1.0f);
+}
 float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint seed) {
     if (g_shade.grid.z == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
@@ -724,7 +735,8 @@ float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint s
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + min(uint(rt_random(seed) * float(run.y)), run.y - 1u)) * 4u);
         float4 place;
         uint slot;
-        const float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u));
+        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u));
+        light *= rt_lamp_water(place.xyz - at);
         const float target = rt_lum(light);
         if (!(target > 0.0f)) {
             continue;
@@ -758,6 +770,99 @@ static const uint kRtShadeSunRay = 1u;      // trace the sun from the hit (Mediu
 static const uint kRtShadeLightRay = 2u;    // the grid's light shadowed (every pass that lights a hit)
 static const uint kRtShadeSkyOnly = 8u;     // Low: a hit is kHitDark, nothing read
 static const uint kRtShadeLighting = 16u;   // a ray that lights something: a listed glow lights through the list, not by its hit
+static const uint kRtShadeLightWhole = 32u; // the grid's every light, each by one ray to its middle (the clear layer: no filter after it)
+// The grid's light as a look the clear layer shows takes it (kRtShadeLightWhole): every light of the cell up to
+// kGridWhole, each shadowed by one ray to its middle, in place of rt_grid_light's two drawn by chance and one shadow ray
+// to a random point of one. The clear layer has no filter after it (no history, no blur), and through a fall or a sea the
+// one pick in two drew a sparkle of lit and unlit pixels wherever a lamp's reach lay behind (Honeyhive's fall). A cell
+// with more lights takes its first kGridWhole, scaled to the whole count.
+static const uint kGridWhole = 8u;
+float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
+    if (g_shade.grid.z == 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const int3 cell = int3(floor(float3(dot(at, g_shade.axis[0].xyz) + g_shade.axis[0].w, dot(at, g_shade.axis[1].xyz) + g_shade.axis[1].w,
+                                        dot(at, g_shade.axis[2].xyz) + g_shade.axis[2].w)));
+    if (any(cell < int3(0, 0, 0)) || any(cell >= int3(32, 16, 32))) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const uint2 run = g_tiles.Load2(g_shade.grid.x + uint((cell.z * 16 + cell.y) * 32 + cell.x) * 8u);
+    if (run.y == 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const uint count = min(run.y, kGridWhole);
+    const float3 from = rt_off(at, n);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    [loop] for (uint k = 0u; k < count; ++k) {
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
+        float4 place;
+        uint slot;
+        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u));
+        if (!(rt_lum(light) > 0.0f)) {
+            continue;
+        }
+        if (shadowed) {
+            const float3 to = place.xyz - from;
+            const float far_ = length(to);
+            const float reach = far_ - min(max(place.w, 10.0f), 60.0f);
+            if (reach > 1.0f) {
+                light *= rt_through(from, to / max(far_, 1e-3f), reach, slot, place);
+            }
+        }
+        sum += light * rt_lamp_water(place.xyz - at);
+    }
+    return sum * (float(run.y) / float(count));
+}
+// The lights' highlights on a smooth clear face (water, a bubble, glass) at `at` (n toward the eye, v to it): each of
+// its grid cell's lights (at most kGridWhole) as a sphere of its own size by shade_highlight, its light square to it,
+// one shadow ray to it, through the water on the way where the eye is under it (rt_lamp_water). By the sun's glint
+// alone a sea or a bubble under a lava vent, a lamp or a star showed no light of theirs on it at all.
+float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes) {
+    if (g_shade.grid.z == 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const int3 cell = int3(floor(float3(dot(at, g_shade.axis[0].xyz) + g_shade.axis[0].w, dot(at, g_shade.axis[1].xyz) + g_shade.axis[1].w,
+                                        dot(at, g_shade.axis[2].xyz) + g_shade.axis[2].w)));
+    if (any(cell < int3(0, 0, 0)) || any(cell >= int3(32, 16, 32))) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const uint2 run = g_tiles.Load2(g_shade.grid.x + uint((cell.z * 16 + cell.y) * 32 + cell.x) * 8u);
+    if (run.y == 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const uint count = min(run.y, kGridWhole);
+    const float3 from = rt_off(at, n);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    [loop] for (uint k = 0u; k < count; ++k) {
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
+        const uint index = entry & 0xFFFFu;
+        const float4 centre = asfloat(g_drops.Load4(g_glow.x + index * 48u));
+        const float3 to = centre.xyz - at;
+        const float far_ = length(to);
+        if (!(far_ > 1e-3f)) {
+            continue;
+        }
+        const float3 l = to / far_;
+        float4 place;
+        uint slot;
+        float3 light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
+        const float3 glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        if (!(rt_lum(light * glint) > 0.0f)) {
+            continue;
+        }
+        const float reach = far_ - min(max(place.w, 10.0f), 60.0f);
+        if (reach > 1.0f) {
+            light *= rt_through(from, l, reach, slot, place);
+        }
+        sum += glint * light * rt_lamp_water(to);
+    }
+    return sum * (float(run.y) / float(count));
+}
+float3 rt_grid_light_as(uint options, float3 at, float3 n, uint self, inout uint seed) {
+    const bool shadowed = (options & kRtShadeLightRay) != 0u;
+    return (options & kRtShadeLightWhole) != 0u ? rt_grid_light_whole(at, n, self, shadowed) : rt_grid_light(at, n, self, shadowed, seed);
+}
+
 
 // Where the hit is on the screen and the screen shows that very surface: its place projects inside the
 // picture at the depth `guide` (this frame's surface guide) holds there, within 2 % + 2 units. `p` its pixel.
@@ -882,7 +987,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     }
     const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
     const float3 sun = rt_sun_light() * own.sun * v;
-    const float3 d = rt_item_sky(own, d_known ? d_seen : rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, (options & kRtShadeLightRay) != 0u, seed),
+    const float3 d = rt_item_sky(own, d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
                                  rt_sky_mean(), 1.0f);
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
@@ -905,7 +1010,7 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
     const float facing = turned < 0.0f && h.through > 0.0f ? -h.through * turned : max(turned, 0.0f);  // as rt_hit_facing
     const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
     const float3 sun = rt_sun_light() * own.sun * v;
-    const float3 d = rt_item_sky(own, rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, (options & kRtShadeLightRay) != 0u, seed),
+    const float3 d = rt_item_sky(own, rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
                                  rt_sky_mean(), 1.0f);
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
@@ -934,6 +1039,16 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
 // water slide at all, only the bed under them. The first leg's water search starts kWaterLayer out, so a mirror ray
 // that leaves a water surface does not meet the sheet it leaves (a sea is drawn as more than one).
 static const uint kClearFaces = 3u;
+// A look that starts in water (g_look_under: a ray off a bubble or a glass under the sea, the eye under it): the way to
+// what it meets is water (rt_water_view, rt_under_scattered), and the water's surface met from inside is the way out:
+// refracted into the air inside Snell's window (water to air: the sky and what stands over the sea, as the clear
+// faces leave them), its Fresnel share (all of it past the critical angle, total internal reflection) the deep water's
+// own colour, as the water about it sends back. Read as a look from the air, a bubble's view out went through the
+// sea's surface as if into it: the deep water's colour whole, a flat mint disc in every air bubble under Bonefin's sea.
+static bool g_look_under = false;
+// A look that passes water's surfaces but no glass (a fall's look through its sheet, rt_transmit.hlsl: its own and its
+// other sheets are laid by sheets_under): the first glass face met is its end.
+static bool g_look_no_glass = false;
 // The walk alone, its end unshaded, so that a pass shades the one hit a walk ends on by one call of the hit shading
 // (each textual call of a function that traces is another copy of its ray queries in the compiled pass). One ray
 // query a leg: the faces (`clear_faces` passed at most, the last met shaded whatever it is) and, after a miss, the dome
@@ -971,13 +1086,35 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         float2 where_;
         float t;
         const bool met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout, item, triangle_, where_, t);
-        if (!dome && !watered && clear_faces != 0u && l.faces < clear_faces) {
+        const bool in_water = g_look_under && !watered && !dome;
+        if (!dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces))) {
             uint w_item, w_triangle;
             float2 w_where;
             float w_t;
             if (rt_water_nearest(origin, dir, leg == 0u ? kWaterLayer : 0.0f, met ? t : leg_reach, w_item, w_triangle, w_where, w_t)) {
                 RtHit w;
                 rt_hit_read(w_item, w_triangle, w_where, w_t, origin, dir, cone, w);
+                if (in_water) {
+                    // Out of the water: its way to the surface, then the surface from inside.
+                    l.added += l.tint * rt_under_scattered(w_t, float3(1.0f, 1.0f, 1.0f));
+                    l.tint *= rt_water_view(w_t);
+                    const float3 wn = dot(w.ns, dir) < 0.0f ? w.ns : -w.ns;
+                    const float f = shade_fresnel_exact(abs(dot(wn, dir)), 1.0f / kShadeIorWater);
+                    l.added += l.tint * f * rt_under_scattered(1.0e30f, float3(1.0f, 1.0f, 1.0f));
+                    l.tint *= 1.0f - f;
+                    l.met = true;
+                    l.far_ = l.far_ < 0.0f ? run + w_t : l.far_;
+                    watered = true;
+                    const float3 out_dir = refract(dir, wn, kShadeIorWater);
+                    if (f >= 1.0f || dot(out_dir, out_dir) < 0.5f) {
+                        break;  // turned back whole: the deep water's colour
+                    }
+                    const float skin = max(0.003f * (run + w_t), 0.5f);
+                    at_ = w.at + out_dir * skin;
+                    run += w_t + skin;
+                    dir = normalize(out_dir);
+                    continue;  // on in the air past the surface
+                }
                 const float f = shade_fresnel_exact(abs(dot(w.ns, dir)), kShadeIorWater);
                 l.added += l.tint * f * rt_sky_light(reflect(dir, w.ns));
                 l.tint *= 1.0f - f;
@@ -993,6 +1130,12 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         }
         if (!met && !dome) {
             l.far_ = l.far_ < 0.0f ? reach : l.far_;
+            if (in_water) {
+                // In water to the end of its reach: the deep water's own colour, no sky.
+                l.added += l.tint * rt_under_scattered(1.0e30f, float3(1.0f, 1.0f, 1.0f));
+                l.tint = float3(0.0f, 0.0f, 0.0f);
+                break;
+            }
             if (!sky) {
                 break;
             }
@@ -1015,13 +1158,17 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
             l.shown = rt_dome_light(h);
             break;
         }
+        if (in_water) {
+            l.added += l.tint * rt_under_scattered(t, float3(1.0f, 1.0f, 1.0f));  // the water on the way to it
+            l.tint *= rt_water_view(t);
+        }
         l.met = true;
         l.far_ = l.far_ < 0.0f ? run + t : l.far_;
         if ((h.item_flags & kItemSky) != 0u) {
             l.shown = rt_dome_light(h);
             break;
         }
-        if (h.klass != kRtGlass || h.glows || h.glow_body || leg == clear_faces) {
+        if (h.klass != kRtGlass || h.glows || h.glow_body || leg == clear_faces || g_look_no_glass) {
             l.hit = true;
             l.h = h;
             break;

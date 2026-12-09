@@ -62,18 +62,40 @@ void main(uint3 id : SV_DispatchThreadID) {
         // lamps' light the froxel holds (rt_volume.hlsl: every light of its cell, a vent's, lava's, a lamp's) by the
         // same share: the glow about a light under water. What it lets through is by colour, so the reader takes
         // rt_water_view at its own way (rt_eye_medium); a here its luminance.
+        // The medium (rt_common.hlsli kUnderBackscatter, kUnderForward): the sky's light every way alike at
+        // kUnderBackscatter of kWaterBody by the share the slice takes of the picture; the sun's beam (refracted down
+        // through the surface: water_sun) and the lamps' (rt_volume.hlsl: each by its own phase toward the eye) by the
+        // particles' scatter over the slice (1 - e^(-sigma d)), a quarter as the air takes a light, the sun's by its
+        // phase toward the look, both seen through the water before the slice (rt_water_view at its middle). By the
+        // cover share alone the lamps' glow came to nothing in clear water (a slice takes a few thousandths of the
+        // picture), and the sun's light every way alike at kWaterBody's 0.24 was the milky veil.
         float3 water_light = float3(0.0f, 0.0f, 0.0f);
         float t_from = 0.0f, cover_from = 0.0f;
-        const float3 water_stage = kWaterBody * stage;
+        const float3 sky_body = kWaterBody * kUnderBackscatter * stage;
+        const float sigma_under = rt_under_sigma();
+        const float3 beam_hue = kWaterBody / max(dot(kWaterBody, float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
+        float3 sun_in = g_sun.xyz;  // toward the sun in the water: refracted through a level surface over the eye
+        if (dot(g_up.xyz, g_up.xyz) > 0.25f) {
+            const float3 up = normalize(g_up.xyz);
+            const float mu = dot(g_sun.xyz, up);
+            if (mu > 0.0f) {
+                const float3 across = (g_sun.xyz - up * mu) / kRtWaterIor;
+                sun_in = across + up * sqrt(saturate(1.0f - dot(across, across)));
+            }
+        }
+        const float sun_phase = 0.25f * rt_hg4pi(dot(look, sun_in), kUnderForward) * stage;
         for (uint w = 0u; w < kAirCells.z; ++w) {
             const float t_to = air_slice_depth(float(w) + 0.5f) / max(-look.z, 0.05f);
             const float cover_to = rt_water_cover(t_to);
             const float share = max(cover_to - cover_from, 0.0f);
+            const float caught = 1.0f - exp(-sigma_under * max(t_to - t_from, 0.0f));
+            const float3 before = rt_water_view(0.5f * (t_from + t_to));
             const float air_v = g_air.Load(int4(id.xy, w, 0)).a;
             const float4 lamps = g_air_lamps.Load(int4(id.xy, w, 0));
             // The sky by the froxel's share of it (rt_volume.hlsl: its way down through the water), the sun by its
             // visibility (the same way, and what stands toward it), or by that share where it is not traced.
-            water_light += share * (water_stage * (g_sky_light.rgb * lamps.a + g_sun_light.rgb * (sun ? air_v : lamps.a)) + 0.25f * lamps.rgb);
+            water_light += share * sky_body * g_sky_light.rgb * lamps.a +
+                           before * caught * (beam_hue * g_sun_light.rgb * ((sun ? air_v : lamps.a) * sun_phase) + 0.25f * lamps.rgb);
             t_from = t_to;
             cover_from = cover_to;
             g_scatter[uint3(id.xy, w)] = rt_finite(float4(water_light, 1.0f - cover_to));

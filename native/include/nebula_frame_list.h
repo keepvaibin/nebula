@@ -295,7 +295,8 @@ typedef struct NebulaParticleShape {
     float b[3];
     float frame;     /* NEBULA_PARTICLE_COORD_ROWS: the animation's frame */
     float c[3];
-    uint32_t reserved;
+    uint32_t colour_mode; /* the material's colour mode (particle.hlsl params.x) plus one; 0 not given. The shapes
+                             program does not read it: the tracer lights by an effect's particles in the colour they show */
 } NebulaParticleShape;
 
 /* A glyph a NEBULA_ITEM_INSTANCES draw places (glyph_instances.hlsl, Ui::CharWriter's runs): three rows of four. Its

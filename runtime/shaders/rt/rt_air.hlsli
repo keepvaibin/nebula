@@ -42,7 +42,7 @@ float4 rt_air_seen(Texture3D<float4> scatter, SamplerState linear_, float2 pixel
 // volume on Low). Under water the raster's water draws are left out (the clear layer's), so this is all of its look.
 float3 rt_eye_medium(float3 colour, float4 air, bool traced, float way) {
     if ((g_more.z & 4096u) != 0u) {
-        return colour * rt_water_view(way) + (traced ? max(air.rgb, 0.0f) : rt_water_scattered(way, float3(1.0f, 1.0f, 1.0f)));
+        return colour * rt_water_view(way) + (traced ? max(air.rgb, 0.0f) : rt_under_scattered(way, float3(1.0f, 1.0f, 1.0f)));
     }
     return traced ? colour * saturate(air.a) + max(air.rgb, 0.0f) : colour;
 }
