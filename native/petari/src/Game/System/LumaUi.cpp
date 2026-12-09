@@ -7,6 +7,7 @@
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Render/Clip.hpp"
 #include "Game/Screen/NebulaMenuFocus.hpp"
+#include "Game/Screen/NebulaPanelKeys.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/GameAssets.hpp"
@@ -1360,37 +1361,10 @@ namespace luma {
                 return LUMA_OK;
             }
 
-            // A keys string: comma-separated items, each "key:<name>", "mouse:<button>" or "action:<option key>", the names
-            // of a-z 0-9 _ - . (lower case).
+            // A keys string (NebulaPanelKeys.hpp): comma-separated items, each "key:<name>", "mouse:<button>",
+            // "action:<option key>" or "action:<mod id>/<option key>".
             bool keysValid(const char* pKeys) {
-                const char* p = pKeys;
-                if (*p == 0) {
-                    return false;
-                }
-                while (*p != 0) {
-                    const char* pName = nullptr;
-                    if (strncmp(p, "key:", 4) == 0) {
-                        pName = p + 4;
-                    } else if (strncmp(p, "mouse:", 6) == 0) {
-                        pName = p + 6;
-                    } else if (strncmp(p, "action:", 7) == 0) {
-                        pName = p + 7;
-                    } else {
-                        return false;
-                    }
-                    const char* q = pName;
-                    while ((*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '_' || *q == '-' || *q == '.') {
-                        q++;
-                    }
-                    if (q == pName || (*q != 0 && *q != ',')) {
-                        return false;
-                    }
-                    p = *q == ',' ? q + 1 : q;
-                    if (*q == ',' && *p == 0) {
-                        return false;
-                    }
-                }
-                return true;
+                return NebulaPanelKeys::valid(pKeys);
             }
 
             // A mod's UTF-8 text read through the kernel into `pOut` (cut at `most` units, whole characters). False: not

@@ -5,6 +5,7 @@
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Screen/NebulaHomeMenu.hpp"
 #include "Game/Screen/NebulaPanelFit.hpp"
+#include "Game/Screen/NebulaPanelKeys.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Screen/NebulaUi.hpp"
@@ -142,7 +143,8 @@ namespace {
 
     // A keys item's keycap text: "key:f5" F5, "mouse:middle" MMB, "action:jump" the mod's action as the player presses
     // it now on the controller in use (F5 on the keyboard, MINUS+PLUS on a pad: the host's mod_action_keys), else its
-    // key in capitals (JUMP). Upper case, at most 15 units.
+    // key in capitals (JUMP). "action:<mod id>/jump" is that mod's: a kit (LumaKit) draws the panel of the mod that
+    // asked it, whose action it names (MODQA-023). Upper case, at most 15 units.
     void capText(const char* pItem, u32 length, char16_t* pOut, const LumaMod* pMod) {
         const char* pName = pItem;
         u32 nameLength = length;
@@ -158,10 +160,16 @@ namespace {
         u32 shownLength = nameLength;
         char bound[cCapRoom];
         if (length > 7 && strncmp(pItem, "action:", 7) == 0 && pMod != nullptr && nameLength < cCapRoom * 4) {
+            const NebulaPanelKeys::Action named = NebulaPanelKeys::action(pName, nameLength);
+            pShown = named.pKey;
+            shownLength = named.keyLength;
             char action[cCapRoom * 4];
-            memcpy(action, pName, nameLength);
-            action[nameLength] = 0;
-            const char* const pModId = luma::modId(pMod);
+            memcpy(action, named.pKey, named.keyLength);
+            action[named.keyLength] = 0;
+            char other[cCapRoom * 4];
+            memcpy(other, named.pMod, named.modLength);
+            other[named.modLength] = 0;
+            const char* const pModId = named.modLength != 0 ? other : luma::modId(pMod);
             const u32 got = pModId != nullptr ? NebulaHost::modActionKeys(pModId, action, bound, sizeof(bound)) : 0;
             if (got != 0) {
                 pShown = bound;

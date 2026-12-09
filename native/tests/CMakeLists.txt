@@ -68,6 +68,8 @@ native_test(native_stencil_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stenc
 # The shape program's widened line (R4.5) against TypedDraw::widen's corners as the widened program moved them.
 native_test(native_widen_line_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/widen_line_tests.cpp")
 native_test(native_panel_fit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_fit_tests.cpp")
+# A corner panel's key hints: an action of the panel's own mod, or of the mod a kit draws it for (MODQA-023, header only).
+native_test(native_panel_keys_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_keys_tests.cpp")
 # The particle shapes' corners (R4.4) against the old eye-space matrices through the camera's inverse.
 native_test(native_particle_shape_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_shape_tests.cpp")
 # The renderer's numbers for the game's textures: kept as the table grows; a table the heap cannot hold panics (P-255).
