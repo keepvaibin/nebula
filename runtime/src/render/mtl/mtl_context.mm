@@ -155,9 +155,10 @@ DeviceCaps caps_of(id<MTLDevice> device) {
     caps.metalfx_spatial = features.metalfx_spatial;
     caps.metalfx_temporal = features.metalfx_temporal;
     caps.metalfx_interpolation = features.metalfx_interpolation;
-    // The denoising scaler only where the plain temporal one is (an Apple GPU), and where its descriptor takes the device.
-    caps.metalfx_denoised = caps.metalfx_temporal && metalfx_supports("MTLFXTemporalDenoisedScalerDescriptor", device);
     caps.binary_archives = true;  // macOS 11, iOS 14: every system this is built for
+    // The denoising scaler only where the plain temporal one is (an Apple GPU), and where its descriptor takes the device:
+    // after apple_gpu_features' answers, which end at binary_archives (tools/check_apple_gpu_features_test.py).
+    caps.metalfx_denoised = caps.metalfx_temporal && metalfx_supports("MTLFXTemporalDenoisedScalerDescriptor", device);
     caps.max_buffer_bytes = device.maxBufferLength;
     // Metal's feature tables: 8192 on an A8, 32768 from the A19 and the M5, 16384 between and on an Intel Mac.
     caps.max_texture_size = caps.apple_gpu && caps.apple_family <= 2u ? 8192u : caps.apple_family >= 10u ? 32768u : 16384u;
