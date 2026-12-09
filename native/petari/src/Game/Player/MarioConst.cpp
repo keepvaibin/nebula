@@ -1053,6 +1053,11 @@ bool setMarioConstant(s32 character, const char* pName, s32 index, f32 value) {
     return true;
 }
 
+bool hasMarioConstant(const char* pName, s32 index) {
+    const ConstField* pField = pName != nullptr ? findConstField(pName) : nullptr;
+    return pField != nullptr && index >= 0 && index < pField->mCount;
+}
+
 f32 getMarioConstant(s32 character, const char* pName, s32 index) {
     const ConstField* pField = findConstField(pName);
     if (pField == nullptr || index < 0 || index >= pField->mCount) {

@@ -507,6 +507,8 @@ struct MarioConstTable {
 };
 
 bool setMarioConstant(s32 character, const char* pName, s32 index, f32 value);
+// Whether the constants table has `pName` with an entry `index` (the same for Mario and Luigi).
+bool hasMarioConstant(const char* pName, s32 index);
 f32 getMarioConstant(s32 character, const char* pName, s32 index);
 
 /// @brief The accessor for player character constants.

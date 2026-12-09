@@ -220,6 +220,7 @@
     "services.player.unposed": "An extra player made or removed at any point of a frame, a draw-time hook included, draws nothing until its first calc has posed it (services-player)",
     "services.inspect": "inspect reads what the game holds for tools: the stage and the stage list, the scene's actors, a pick along a ray, the collision and gravity near a point; outside a stage LUMA_E_STATE; each mistake reported (services-inspect)",
     "services.inspect.progress": "inspect.set_grand_stars shows the Observatory with a count of Grand Stars for the session, the save unchanged: in Dev Mode, or with inspect.progress granted; else LUMA_E_DENIED, reported (services-inspect)",
+    "services.game": "game sets rules of the game by name for the session: a comet dome's schedule (before the game reads them, in the mod's start; else LUMA_E_STATE, reported), a comet mission's time limit, the player's constants (set and read); what pre_standard comet_schedule, comet_time_limits and player_constants set (services-game)",
     "services.registry.acting": "A library calls a permissioned service through its own bound table (its own grant) naming a mod that called it: the handle is that mod's and ends with it; named itself, the handle is the library's and outlives the caller (services-registry)",
     "services.mods.stopped": "watch_mods gives a STOPPED event with the stopped mod's id each time another mod stops while the watcher runs",
     "services.mods.install": "A mod's request to install a .luma through the import screen and the player's answer",

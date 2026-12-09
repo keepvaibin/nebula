@@ -1,0 +1,126 @@
+{
+  "harness": 1,
+  "name": "7201-game-rules",
+  "about": "game 1.0: a dome's comets and a comet mission's time limit set in the mod's start, a comet schedule refused once the game read them, a player constant read, set and set back; each planted mistake answered and reported",
+  "proves": [
+    "services.game",
+    "kernel.services.mod_memory"
+  ],
+  "mods": [
+    "../mods/game-rules"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7201
+      ]
+    },
+    {
+      "at": 120,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-rules.sched",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-rules.sched_gap",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.sched_no_galaxy",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-rules.sched_dome_zero",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.sched_count_zero",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.sched_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.limit",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-rules.limit_mission_zero",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.limit_too_long",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.limit_empty",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.started",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-rules.late",
+      "is": -18
+    },
+    {
+      "fact": "mod.game-rules.const_read",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-rules.const_set",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-rules.const_after",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-rules.const_restored",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-rules.const_none",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-rules.const_index",
+      "is": -7
+    },
+    {
+      "fact": "mod.game-rules.const_character",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.const_nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-rules.const_null_out",
+      "is": -1
+    },
+    {
+      "log": "game-rules: game\\.set_comet_schedule sets dome 9 while the dome before it has no schedule\\."
+    },
+    {
+      "log": "game-rules: game\\.set_comet_schedule names NoSuchGalaxy, which is not a galaxy of the game or of a mod\\."
+    },
+    {
+      "log": "game-rules: game\\.set_comet_schedule came after the game read the comet schedules: set them in the mod's start\\."
+    }
+  ]
+}

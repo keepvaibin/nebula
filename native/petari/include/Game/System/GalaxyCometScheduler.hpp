@@ -53,6 +53,10 @@ class GalaxyCometScheduler {
 public:
     // A mod's schedule for a dome, before the scheduler is made.
     static void setTimePaper(s32 dome, const GalaxyCometTimePaper* pPaper);
+    // Whether a mod gave dome `dome` (from 0) a schedule.
+    static bool hasTimePaper(s32 dome);
+    // Whether the scheduler was made: it read the schedules, and a later one is never read (the game service says so).
+    static bool isMade();
 
     GalaxyCometScheduler();
 

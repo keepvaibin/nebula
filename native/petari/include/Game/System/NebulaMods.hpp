@@ -67,6 +67,11 @@ namespace NebulaMods {
     const char* objectBecomes(s32 where, const char* pName);
     // Steps of play, from what mods say of a comet mission; 0: they say nothing.
     u32 cometTimeLimit(const char* pGalaxy, s32 mission);
+    // The old mod API's set_comet_schedule and set_comet_time_limit, for the game service (LumaGame.cpp): the same
+    // rows, so a converted mod's pre_standard rows and a mod's own calls land in one place. 0, or -1 for an argument
+    // they do not take.
+    int32_t setCometSchedule(int32_t dome, const char* const* ppGalaxies, const int32_t* pCoins, int32_t count);
+    int32_t setCometTimeLimit(const char* pGalaxy, int32_t mission, int32_t seconds);
     // The journey, if a mod says: the stage named, or the game's own.
     const char* firstStage();
     s32 firstMission();

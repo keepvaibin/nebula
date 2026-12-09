@@ -6,6 +6,7 @@
 #include "Game/System/LumaContentFx.hpp"
 #include "Game/System/LumaContentModel.hpp"
 #include "Game/System/LumaAnim.hpp"
+#include "Game/System/LumaGame.hpp"
 #include "Game/System/LumaInspect.hpp"
 #include "Game/System/LumaPlayer.hpp"
 #include "Game/System/LumaUi.hpp"
@@ -85,6 +86,7 @@ namespace luma {
                 {"audio.microphone", 1, 0, LUMA_AUDIO_MICROPHONE_PERMISSION, "services-audio"},
                 {"capture.camera", 1, 0, LUMA_CAPTURE_CAMERA_PERMISSION, "services-audio"},
                 {"inspect", 1, 0, nullptr, "services-inspect"},
+                {"game", 1, 0, nullptr, "services-game"},
                 {nullptr, 0, 0, nullptr, nullptr},
             };
 
@@ -214,7 +216,7 @@ namespace luma {
                 // Content at run time (services/registry.md 11: 620 to 699, shared by the content services; pages
                 // references.md 6, effects, models, animation, movies 6).
                 {"content", 620, 699}, {"anim", 620, 699},    {"movie", 620, 699},
-                {"inspect", 700, 719},
+                {"inspect", 700, 719}, {"game", 720, 739},
             };
             bool rowBlock(const char* pName, u32* pFirst, u32* pLast) {
                 for (u32 i = 0; i < sizeof(cRowBlocks) / sizeof(cRowBlocks[0]); i++) {
@@ -913,6 +915,7 @@ namespace luma {
             (void)provide(luma::anim::provider());
             (void)provide(luma::player::provider());
             (void)provide(luma::inspect::provider());
+            (void)provide(luma::game::provider());
             (void)provide(luma::save::provider());
             (void)provide(luma::save::globalProvider());
             (void)provide(luma::save::gameProvider());
