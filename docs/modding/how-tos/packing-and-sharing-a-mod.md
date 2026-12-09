@@ -69,6 +69,8 @@ A modpack is one `.lumas` file that holds several mods, with the order they load
    | `role` | A short word for what the member is for, 1 to 32 characters. |
    | `note` | One line for the player about the member, 1 to 200 characters. |
 
+   For every key of `pack.json`, including the values a modpack gives its members' options and members it doesn't carry, see [pack.json](../reference/pack-json.md).
+
 1. Pack the modpack.
 
    ```shell

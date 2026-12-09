@@ -153,6 +153,26 @@ L808: a mod's check, and the cook of each of its files, has one budget: 2 GiB of
 nesting and 2^30 steps of work. A patch selector's `glob` or a library's data schema that would need more is refused,
 as the game's start would meet it every time; a file the cook would need more for is refused with `Cook.Budget`.
 
+## Modpacks (L900)
+
+A modpack (`.lumas`) and its `pack.json`. For every key, see [pack.json](pack-json.md).
+
+| Code | Level | Words |
+|---|---|---|
+| L900 | Error | {mod}: {why}. |
+| L901 | Error | {mod}: "{entry}": {why}. |
+| L902 | Error | {mod}: "{entry}" does not match its sha256 in pack.json (pack.json: {expected}; the file: {found}). |
+| L903 | Error | {mod}: "{entry}" says its {key} is "{found}"; pack.json says "{expected}". |
+| L904 | Error | {mod}: "{entry}" has errors of its own ({count}), listed under its name. |
+| L905 | Error | {mod}: the mods in the pack load in a circle: {chain}. |
+| L906 | Error | {mod}: {found} needs {other}, which the pack leaves off. |
+| L907 | Error | {mod}: {found} and {other} conflict, and the pack turns both on. |
+| L908 | Note | {mod}: {winner} and {other} both replace "{found}"; {winner}'s is used (it is higher in the pack). |
+| L909 | Error | {mod}: pack.json options: "{found}": {why}. |
+| L910 | Error | {mod}: the outside mod {found}: {why}. |
+| L911 | Note | {mod}: {found} ask for the permission {permission}. |
+| L912 | Error | {mod}: the pack lists {found} twice. |
+
 ## Reasons
 
 A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its key.
@@ -893,7 +913,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Texture.DdsForm` | the image {image} is a DDS the game does not read; it reads one flat picture in BC1 to BC5, BC7, or 8-bit RGBA or BGRA |
 | `Cook.ToolFile` | {file} is left out: only the tools that made the game use a file like it, and no code opens it |
 
-### Other reasons
+### Modpacks
 
 | Key | Words |
 |---|---|
@@ -909,6 +929,11 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Pack.OptionsNoOption` | that mod has no such option |
 | `Pack.OptionsValue` | that option does not take this value |
 | `Pack.Unnamed` | no member of pack.json names it |
+
+### Other reasons
+
+| Key | Words |
+|---|---|
 | `Rich.BadgeColor` | a badge is gold, cyan, green, red, purple, blue or gray |
 | `Rich.BadgeText` | a badge holds 1 to 24 characters of plain text |
 | `Rich.CalloutKind` | a callout is [!NOTE], [!TIP] or [!WARNING] |

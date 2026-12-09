@@ -46,3 +46,4 @@ Every message and help text is available in each of the game's 14 languages, cho
 ## Further reading
 
 * [Packing and sharing a mod](../../how-tos/packing-and-sharing-a-mod.md)
+* [pack.json](../pack-json.md)

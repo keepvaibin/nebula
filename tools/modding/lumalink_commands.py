@@ -126,7 +126,7 @@ READ = {
     "new": [("Quickstart for Nebula mods", "../../get-started/quickstart.md"), ("Creating a mod", "../../how-tos/creating-a-mod.md"),
             ("luma.json", "../luma-json.md")],
     "run": [("Reloading a mod while playing", "../../how-tos/reloading-a-mod-while-playing.md")],
-    "pack-modpack": [("Packing and sharing a mod", "../../how-tos/packing-and-sharing-a-mod.md")],
+    "pack-modpack": [("Packing and sharing a mod", "../../how-tos/packing-and-sharing-a-mod.md"), ("pack.json", "../pack-json.md")],
     "profile": [("Packing and sharing a mod", "../../how-tos/packing-and-sharing-a-mod.md")],
     "check": [("Validator rules", "../validator-rules.md")],
     "pack": [("Packing and sharing a mod", "../../how-tos/packing-and-sharing-a-mod.md")],

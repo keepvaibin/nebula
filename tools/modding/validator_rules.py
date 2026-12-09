@@ -1,10 +1,11 @@
 """Writes docs/modding/reference/validator-rules.md: every code the validator reports, with its level and words, and
 every phrase a finding's {why}, {what} or {kind} can be, in English, from the game's own text table.
 
-  python -X utf8 -I tools/modding/validator_rules.py [--out FILE] [--check]
+  python -X utf8 -I tools/modding/validator_rules.py [--out FILE] [--tree NEBULA-TREE] [--check]
 
 The words are the Validator.* rows of localization/NebulaText.tsv (its English column); the levels are
-crates/luma-validate/src/lib.rs `level_of`. --check exits 1 when FILE differs from what it would write.
+crates/luma-validate/src/lib.rs `level_of`, both of this tree or of --tree. --check exits 1 when FILE differs from what
+it would write.
 """
 import argparse
 import pathlib
@@ -12,6 +13,8 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+# The Nebula tree the text table and the validator's levels are read from (--tree).
+TREE = ROOT
 GROUPS = [
     ("1", "The container", "The `.luma` file as a ZIP archive."),
     ("2", "luma.json", "The manifest. For every key, see [luma.json](luma-json.md)."),
@@ -20,6 +23,7 @@ GROUPS = [
     ("5", "Code", "The mod's built libraries in `code/`."),
     ("7", "Data for a library", "A mod's data for a library mod, in `kit/`."),
     ("8", "Preparing, loading and starting", "What the game finds when it prepares, loads and starts the mods."),
+    ("9", "Modpacks", "A modpack (`.lumas`) and its `pack.json`. For every key, see [pack.json](pack-json.md)."),
 ]
 # Paragraphs under a group's table: what its codes mean beyond their words.
 AFTER = {
@@ -42,13 +46,13 @@ PHRASES = [
     ("Conflict", "Conflicts"), ("Layer", "Layers"), ("Patch", "Patches"), ("Where", "Patch rows"),
     ("Select", "Selectors"), ("Column", "Columns"), ("Type", "Value types"), ("Code", "Code"), ("Lib", "Libraries"),
     ("Hook", "Hooks"), ("LeftOut", "Names the game's self-description leaves out"), ("Kit", "Library data"),
-    ("Missing", "Rules not checked"), ("Open", "Opening a file"), ("Cook", "Preparing files"),
+    ("Missing", "Rules not checked"), ("Open", "Opening a file"), ("Cook", "Preparing files"), ("Pack", "Modpacks"),
 ]
 
 
 def texts():
     out = {}
-    for line in (ROOT / "localization" / "NebulaText.tsv").read_text(encoding="utf-8").splitlines():
+    for line in (TREE / "localization" / "NebulaText.tsv").read_text(encoding="utf-8").splitlines():
         cells = line.split("\t")
         if cells[0].startswith("Validator.") and len(cells) > 1:
             out[cells[0][len("Validator."):]] = cells[1]
@@ -56,7 +60,7 @@ def texts():
 
 
 def notes():
-    lib = (ROOT / "crates" / "luma-validate" / "src" / "lib.rs").read_text(encoding="utf-8")
+    lib = (TREE / "crates" / "luma-validate" / "src" / "lib.rs").read_text(encoding="utf-8")
     m = re.search(r"pub fn level_of\(code: u16\) -> Level \{\s*match code \{\s*([0-9 |]+)=> Level::Note", lib)
     if not m:
         sys.exit("validator_rules.py: level_of not found in crates/luma-validate/src/lib.rs")
@@ -128,8 +132,11 @@ def page():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "docs" / "modding" / "reference" / "validator-rules.md"))
+    ap.add_argument("--tree", default=str(ROOT), help="the Nebula tree to read the text table and levels from")
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
+    global TREE
+    TREE = pathlib.Path(args.tree)
     text = page()
     path = pathlib.Path(args.out)
     if args.check:
