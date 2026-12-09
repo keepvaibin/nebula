@@ -124,6 +124,8 @@ A key not on this list is an error (L202), and a missing required key is an erro
 | `build` | When LumaLink built `code/` | What `lumalink verify` needs: the LumaLink version and commit, and the self-description the build used. |
 | `pre_standard` | No | Keys of the previous mod format. For more information, see [Keys of the previous format](#keys-of-the-previous-format). |
 
+The files that `icon`, `banner`, `pictures` and `description` name must be directly in `media/`, not in a folder inside it (L209).
+
 ### text
 
 `text` holds the mod's text in other languages, keyed by the game's names for its 14 languages: `UsEnglish`, `EuEnglish`, `UsFrench`, `EuFrench`, `UsSpanish`, `EuSpanish`, `EuGerman`, `EuItalian`, `EuDutch`, `UsPortuguese`, `JpJapanese`, `KrKorean`, `CnSimpChinese` and `TwTradChinese`, plus any language a language mod adds.
