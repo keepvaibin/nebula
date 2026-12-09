@@ -989,6 +989,32 @@ bool texture_names() {
                      old->category_textures[static_cast<std::size_t>(Category::Enemies)] == 2u &&
                      read_all(mods / "mods" / "Old Pack" / "textures" / "Kuribo" / "KuriboBody.png") == "old",
                  "an installed Dolphin pack converted and sorted");
+
+    // A .luma whose picture names no texture of the game (MODQA-036): that picture is said once in the log, naming the
+    // file, and the mod keeps no problem, so its other changes are used. A texture pack of none of the game's textures
+    // is still for another game.
+    write(mods / "mods" / "tex.mod" / "luma.json",
+          R"({"format":"1.0","id":"tex.mod","name":"T","version":"1.0.0","summary":"S","authors":["A"],"game":{"id":"RMG"},)"
+          R"("layers":[{"name":"base"}]})");
+    write(mods / "mods" / "tex.mod" / "layers" / "base" / "textures" / "Coin" / "CoinBody.png", "coin");
+    write(mods / "mods" / "Other Game" / "textures" / "Coin" / "CoinBody.png", "coin");
+    write(mods / "mods.ini", "[tex.mod]\nenabled=1\norder=1\n[Other Game]\nenabled=1\norder=2\n");
+    static std::vector<std::pair<std::string, std::string>> said;
+    said.clear();
+    galaxy::mods::set_unknown_texture_said([](const std::string& mod_id, const std::string& file) { said.emplace_back(mod_id, file); });
+    for (int round = 0; round < 2; ++round) {
+        const std::vector<galaxy::mods::ModInfo> again = galaxy::mods::scan_mods();
+        const auto luma = std::find_if(again.begin(), again.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "tex.mod"; });
+        const auto other = std::find_if(again.begin(), again.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "Other Game"; });
+        ok &= expect(luma != again.end() && luma->enabled && luma->problem.empty() && luma->own_problem.empty() &&
+                         luma->game_textures == 0u,
+                     "a .luma with a picture the game has no texture for keeps no problem");
+        ok &= expect(other != again.end() && other->problem == "THESE TEXTURES ARE FOR ANOTHER GAME",
+                     "a texture pack of none of the game's textures is for another game");
+    }
+    ok &= expect(said.size() == 1u && said[0].first == "tex.mod" && said[0].second == "layers/base/textures/Coin/CoinBody.png",
+                 "the picture is said once, by the mod and its file");
+    galaxy::mods::set_unknown_texture_said(nullptr);
     fs::remove_all(pack, ec);
     fs::remove_all(mods, ec);
     return ok;

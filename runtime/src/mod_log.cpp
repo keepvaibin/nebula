@@ -133,6 +133,10 @@ void begin(void* (*find_symbol)(const char*), std::uint32_t mods_on) {
     g_cost.store(reinterpret_cast<LumaGuardCost>(find_symbol("luma_guard_cost")), std::memory_order_release);
     g_faults.store(reinterpret_cast<LumaGuardFaults>(find_symbol("luma_guard_faults")), std::memory_order_release);
     if (session != nullptr) session(mods_on, harness_fact());
+    // A .luma picture the game has no texture of that name for: left out, an Error naming the mod and the file.
+    galaxy::mods::set_unknown_texture_said([](const std::string& mod_id, const std::string& file) {
+        add_row(kSourceCook, LUMA_MODLOG_ERROR, mod_id, 174u, file, "Mods.TextureUnknown", {{"file", file}});
+    });
     begun();
 }
 

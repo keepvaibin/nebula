@@ -80,6 +80,7 @@ struct ModChanges {
 struct PackTexture {
     std::uint64_t hash = 0;
     std::uint8_t folder_category = galaxy::textures::kCategoryCount;
+    std::string file;  // its path in the mod ("layers/base/textures/Coin/Env2.png"), for the log
 };
 
 // The player's stored answer about one permission (docs/modding/concepts/permissions.md): yes or no, for the declaration whose
@@ -177,6 +178,9 @@ struct ModInfo {
 [[nodiscard]] std::vector<std::uint32_t> texture_folder_categories_off(std::span<const ModInfo> mods);
 // Recounts a pack's textures by category once the game's textures are sorted. Returns true when anything changed.
 bool update_pack_categories(ModInfo& mod);
+// What says in the mod log each .luma picture left out because the game has no texture of its name (once a run per mod
+// and file; those found before it is set are said when it is). Null: none.
+void set_unknown_texture_said(void (*said)(const std::string& mod_id, const std::string& file));
 // The game store (game.pak) the game's textures are sorted from. Sorting starts once a mod has a pack.
 void set_mods_store_file(const std::filesystem::path& store);
 [[nodiscard]] std::vector<std::filesystem::path> movie_folders(std::span<const ModInfo> mods);

@@ -503,11 +503,13 @@ void list_files(const fs::path& dir, const std::string& prefix, std::set<std::st
 struct PackFile {
     std::uint64_t key = 0;
     std::string folder;
+    fs::path path;
 };
 std::optional<PackFile> pack_file(const fs::path& file, const fs::path& root) {
     const std::string extension = lower(utf8_name(file.extension()));
     if (extension != ".png" && extension != ".dds") return std::nullopt;
     PackFile out;
+    out.path = file;
     out.folder = galaxy::path_text(file.parent_path().lexically_relative(root));
     const std::optional<galaxy::textures::PackFileName> name =
         galaxy::textures::parse_pack_file(out.folder, utf8_name(file.stem()));
@@ -598,9 +600,10 @@ std::string json_string(const std::string& text, std::string_view field) {
 void read_pack(ModInfo& mod, const fs::path& textures) {
     auto list = std::make_shared<std::vector<PackTexture>>();
     std::error_code error;
-    each_pack_file(textures, [&list](const PackFile& file) {
+    each_pack_file(textures, [&list, &mod](const PackFile& file) {
         PackTexture texture;
         texture.hash = file.key;
+        texture.file = galaxy::generic_path_text(file.path.lexically_relative(mod.path));
         if (const auto named = galaxy::textures::category_of_pack_folder(file.folder)) {
             texture.folder_category = static_cast<std::uint8_t>(*named);
         }
@@ -697,6 +700,23 @@ std::mutex g_resets_lock;
 std::vector<OptionReset> g_resets;
 
 // A number option's kept value that is not one of its values: one record a mod, option and kept value this session.
+// Each .luma picture whose texture name the game has none of, said once a run (mod, file), and what says them in the
+// mod log (set_unknown_texture_said).
+std::mutex g_unknown_lock;
+std::set<std::pair<std::string, std::string>> g_unknown;
+void (*g_unknown_said)(const std::string& mod_id, const std::string& file) = nullptr;
+
+void unknown_texture_once(const std::string& mod_id, const std::string& file) {
+    void (*said)(const std::string&, const std::string&) = nullptr;
+    {
+        const std::lock_guard<std::mutex> lock(g_unknown_lock);
+        if (!g_unknown.emplace(mod_id, file).second) return;
+        said = g_unknown_said;
+    }
+    std::fprintf(stderr, "[mods] %s: %s is left out: the game has no texture of that name\n", mod_id.c_str(), file.c_str());
+    if (said != nullptr) said(mod_id, file);
+}
+
 void number_reset_once(const std::string& mod_id, const luma::Option& entry, const std::string& kept) {
     const std::lock_guard<std::mutex> lock(g_resets_lock);
     for (const OptionReset& reset : g_resets) {
@@ -2307,6 +2327,17 @@ std::vector<std::uint32_t> texture_folder_categories_off(std::span<const ModInfo
     return out;
 }
 
+void set_unknown_texture_said(void (*said)(const std::string& mod_id, const std::string& file)) {
+    std::vector<std::pair<std::string, std::string>> before;
+    {
+        const std::lock_guard<std::mutex> lock(g_unknown_lock);
+        g_unknown_said = said;
+        before.assign(g_unknown.begin(), g_unknown.end());
+    }
+    if (said == nullptr) return;
+    for (const auto& [mod_id, file] : before) said(mod_id, file);
+}
+
 bool update_pack_categories(ModInfo& mod) {
     if (mod.pack_textures == nullptr || mod.categories_final) return false;
     const bool sorted = galaxy::textures::index_ready();
@@ -2317,8 +2348,13 @@ bool update_pack_categories(ModInfo& mod) {
         if (const galaxy::textures::TextureName* const known = galaxy::textures::find_name(texture.hash)) {
             category = known->category;
             ++game_textures;
-        } else if (texture.folder_category < galaxy::textures::kCategoryCount) {
-            category = static_cast<galaxy::textures::Category>(texture.folder_category);
+        } else {
+            if (texture.folder_category < galaxy::textures::kCategoryCount) {
+                category = static_cast<galaxy::textures::Category>(texture.folder_category);
+            }
+            // A .luma's picture for a texture the game has no texture of that name for: that picture is left out, said
+            // once a run in the mod log naming the mod and the file (MODQA-036). The rest of the mod is used as it is.
+            if (sorted && mod.package) unknown_texture_once(mod.id, texture.file);
         }
         ++counts[static_cast<std::size_t>(category.value_or(galaxy::textures::Category::Other))];
     }
@@ -2326,8 +2362,9 @@ bool update_pack_categories(ModInfo& mod) {
     mod.category_textures = counts;
     mod.game_textures = game_textures;
     mod.categories_final = sorted;
-    // A pack with none of this game's textures is for another game (or another release's other art).
-    if (sorted && game_textures == 0u && !mod.pack_textures->empty() && mod.own_problem.empty()) {
+    // A texture pack (not a .luma) with none of this game's textures is for another game (or another release's other
+    // art). A .luma's own pictures are each said in the log instead, and never keep its other changes out.
+    if (sorted && !mod.package && game_textures == 0u && !mod.pack_textures->empty() && mod.own_problem.empty()) {
         mod.own_problem = "THESE TEXTURES ARE FOR ANOTHER GAME";
         if (mod.problem.empty()) mod.problem = mod.own_problem;
     }
