@@ -550,6 +550,7 @@ void TextureStore::update_image(std::uint32_t id, const void* bytes, std::uint32
             source->second.size = size;
             source->second.authored = op.authored;
         }
+        means_.erase(id);
         queued_->list.push_back(std::move(op));
     });
 }
@@ -565,8 +566,73 @@ void TextureStore::free_image(std::uint32_t id) {
     const std::lock_guard guard(lock_);
     linear_images_.erase(id);
     sources_.erase(id);
+    means_.erase(id);
     built_ins_.erase(id);
     queued_->list.push_back(std::move(op));
+}
+
+std::uint32_t TextureStore::mean_colour(std::uint32_t id) {
+    const std::lock_guard guard(lock_);
+    if (const auto known = means_.find(id); known != means_.end()) {
+        return known->second;
+    }
+    const auto source = sources_.find(id);
+    if (source == sources_.end() || source->second.bytes == nullptr) {
+        return 0u;
+    }
+    const Source& s = source->second;
+    const auto* const bytes = static_cast<const std::uint8_t*>(s.bytes);
+    std::uint8_t layout = 0u;
+    const std::uint8_t* texels = nullptr;
+    std::uint32_t width = 0u, height = 0u, levels = 0u;
+    if (s.format >= NEBULA_TEXTURE_LINEAR_L8 && s.format <= NEBULA_TEXTURE_LINEAR_RGBA8) {
+        layout = nebula_texture_linear_layout(s.format);
+        width = s.width;
+        height = s.height;
+        levels = 1u;
+        texels = bytes;
+        if (width == 0u || height == 0u || s.size < nebula_texture_level_bytes(width, height, 1u, layout)) {
+            return means_[id] = 0u;
+        }
+    } else {
+        const NebulaTexture* const record = nebula_texture_record(bytes);
+        if (record == nullptr || record->levels == 0u || record->levels > NEBULA_TEXTURE_MAX_LEVELS ||
+            NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(record->width, record->height, record->levels, record->layout) > s.size) {
+            return means_[id] = 0u;
+        }
+        layout = record->layout;
+        width = record->width;
+        height = record->height;
+        levels = record->levels;
+        texels = bytes + NEBULA_TEXTURE_HEADER;
+    }
+    // The smallest level that still has the picture (one of at most kMeanTexels texels, else the last there is).
+    for (std::uint32_t l = 0; l + 1u < levels && std::uint64_t{width} * height > kMeanTexels; ++l) {
+        texels += nebula_texture_level_bytes(width, height, 1u, layout);
+        width = std::max(1u, width >> 1u);
+        height = std::max(1u, height >> 1u);
+    }
+    if (std::uint64_t{width} * height > std::uint64_t{kMeanTexels} * 16u) {
+        return means_[id] = 0u;
+    }
+    std::vector<RGBA8> out(static_cast<std::size_t>(width) * height);
+    detail::expand_record_level(layout, texels, width, height, out.data());
+    double sum[3]{}, weight = 0.0;
+    for (const RGBA8& t : out) {
+        const double a = t.a / 255.0;
+        sum[0] += a * t.r;
+        sum[1] += a * t.g;
+        sum[2] += a * t.b;
+        weight += a;
+    }
+    std::uint32_t mean = 0u;
+    if (weight > 0.0) {
+        for (unsigned c = 0; c < 3u; ++c) {
+            mean |= static_cast<std::uint32_t>(std::min(255.0, sum[c] / weight + 0.5)) << (24u - 8u * c);
+        }
+        mean |= std::max(1u, static_cast<std::uint32_t>(std::min(255.0, 255.0 * weight / static_cast<double>(out.size()) + 0.5)));
+    }
+    return means_[id] = mean;
 }
 
 std::uint32_t TextureStore::new_target() {

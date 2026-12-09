@@ -97,6 +97,12 @@ public:
     [[nodiscard]] std::uint32_t register_image(const NebulaTextureImage& image);
     void update_image(std::uint32_t id, const void* bytes, std::uint32_t size);
     void free_image(std::uint32_t id);
+    // Any thread. A registered image's mean colour, each texel weighted by its alpha (R << 24 | G << 16 | B << 8 | A,
+    // A the mean alpha), from its smallest level of at most kMeanTexels texels, worked out at the first ask and kept
+    // until its bytes change; 0 for an id with no image, a target, or one too large to read at once (the tracer's
+    // particle lamps: rt_effect_lamps, the colour a sprite gives its light).
+    [[nodiscard]] std::uint32_t mean_colour(std::uint32_t id);
+    static constexpr std::uint32_t kMeanTexels = 4096u;
     [[nodiscard]] std::uint32_t new_target();
     // `record`, the game's larger painting of texture `id` (an RGBA8 record), shown unless a pack names it; null: that one
     // goes. The store keeps its own copy, staged again after a device restart; a record of another kind is ignored.
@@ -288,6 +294,7 @@ private:
     std::uint32_t next_image_ = 1u, next_target_ = 1u;
     std::unordered_map<std::uint32_t, LinearImage> linear_images_;
     std::unordered_map<std::uint32_t, Source> sources_;
+    std::unordered_map<std::uint32_t, std::uint32_t> means_;  // mean_colour's answers, by id
     std::unordered_map<std::uint32_t, std::vector<std::uint8_t>> built_ins_;  // set_built_in's copies, by id
     std::vector<ResizeRequest> resize_requests_;  // the budget's: staged by the next take_ops
     DeviceGate* gate_ = nullptr;

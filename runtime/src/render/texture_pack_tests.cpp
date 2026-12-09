@@ -840,6 +840,47 @@ void test_level_bytes() {
            "the levels of 32 x 32 RGBA8");
 }
 
+// A sprite's mean colour (TextureStore::mean_colour, the tracer's particle lamps): each texel by its alpha, so a clear
+// half adds nothing; worked out again when the image's bytes change; nothing for an id with no image.
+void test_mean_colour(Gpu& gpu) {
+    const auto owner = std::make_unique<TextureStore>();
+    TextureStore& store = *owner;
+    DeviceGate gate;
+    gate.set_device(gpu.device.Get());
+    expect(store.initialize(gpu.device.Get(), gate), "mean colour: the store initializes");
+    std::vector<std::uint8_t> texels(8u * 8u * 4u);
+    for (std::size_t i = 0; i < 64u; ++i) {
+        const bool red = i < 32u;  // the top half opaque red, the bottom clear blue
+        texels[i * 4u + 0u] = red ? 240u : 0u;
+        texels[i * 4u + 1u] = red ? 120u : 0u;
+        texels[i * 4u + 2u] = red ? 0u : 255u;
+        texels[i * 4u + 3u] = red ? 255u : 0u;
+    }
+    NebulaTextureImage image{};
+    image.bytes = texels.data();
+    image.size = static_cast<std::uint32_t>(texels.size());
+    image.width = 8u;
+    image.height = 8u;
+    image.format = NEBULA_TEXTURE_LINEAR_RGBA8;
+    image.levels = 1u;
+    const std::uint32_t id = store.register_image(image);
+    const std::uint32_t mean = store.mean_colour(id);
+    expect(mean >> 24u == 240u && (mean >> 16u & 255u) == 120u && (mean >> 8u & 255u) == 0u,
+           "mean colour: the opaque half's colour, the clear half's blue left out");
+    expect((mean & 255u) == 128u, "mean colour: alpha the mean coverage");
+    std::vector<std::uint8_t> green(texels.size());
+    for (std::size_t i = 0; i < 64u; ++i) {
+        green[i * 4u + 1u] = 200u;
+        green[i * 4u + 3u] = 255u;
+    }
+    store.update_image(id, green.data(), static_cast<std::uint32_t>(green.size()));
+    const std::uint32_t after = store.mean_colour(id);
+    expect(after >> 24u == 0u && (after >> 16u & 255u) == 200u && (after & 255u) == 255u, "mean colour: worked out again after an update");
+    expect(store.mean_colour(id + 1000u) == 0u, "mean colour: none for an id with no image");
+    store.free_image(id);
+    expect(store.mean_colour(id) == 0u, "mean colour: none once freed");
+}
+
 int main() {
     set_names();
     test_level_bytes();
@@ -864,6 +905,7 @@ int main() {
             test_cache(gpu, root);
             test_judged_once(gpu);
             test_built_in_restart(gpu);
+            test_mean_colour(gpu);
         } catch (const std::exception& error) {
             std::cerr << "FAILED: threw: " << error.what() << std::endl;
             ++failures;
