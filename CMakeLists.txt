@@ -990,6 +990,7 @@ if(NEBULA_D3D11)
     target_compile_features(galaxy_render_d3d11 PUBLIC cxx_std_20)
     target_compile_definitions(galaxy_render_d3d11 PUBLIC NEBULA_GPU_D3D11=1)
     target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_vulkan_headers)
+    target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_webpdec)
     target_link_libraries(galaxy_render_d3d11
         PUBLIC
             galaxy_asset_store
