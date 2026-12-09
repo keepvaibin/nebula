@@ -21,6 +21,7 @@
 #include <cstring>
 #include <nebula_module.h>
 #include "Game/System/NebulaHost.hpp"
+#include "Game/System/LumaUi.hpp"
 
 namespace {
     const s32 sPressABAppearFrame = 25;
@@ -34,7 +35,7 @@ namespace {
     const u32 cVersionColor = 0xDCE6FFFFu;
     const f32 cVersionOpacity = 0.7f;
     const f32 cVersionFollow = 0.15f;
-    const u32 cVersionRoom = 24;  // units its text box holds
+    const u32 cVersionRoom = 96;  // units its text box holds: "v<version> " and a mod's badge (ui 1.4, 64 at most)
 
     // A prompt box the layout lacks (a mod's layout, or one that is not a text box) takes no room.
     // A touch screen on the device (any platform): the title starts on A or B, which a tap gives, and says so; without
@@ -93,7 +94,7 @@ namespace {
 TitleSequenceProduct::TitleSequenceProduct()
     : NerveExecutor(""), mLogoLayout(nullptr), mPressStartLayout(nullptr), mAButtonChecker(nullptr),
       mBButtonChecker(nullptr), mVersionLayout(nullptr), mVersionKit(nullptr), mVersionRoot(nullptr), mVersionText(nullptr),
-      mVersionAlpha(0.0f) {
+      mVersionAlpha(0.0f), mVersionBadge(0) {
     initNerve(GET_NERVE_ANON(TitleSequenceProductBgmPrepare));
 
     mLogoLayout = new TitleSequenceProductSub::LogoLayout();
@@ -152,25 +153,43 @@ void TitleSequenceProduct::initVersion() {
         mVersionLayout = nullptr;
         return;
     }
+    setVersionText();
+    NebulaUi::setInfluencedAlphaRecursive(mVersionRoot, 0);
+    mVersionRoot->SetAlphaByte(0);
+    mVersionLayout->kill();
+}
+
+// "v<version>", and a mod's badge after it in its colour (ui 1.4 set_title_badge; the newest set shows).
+void TitleSequenceProduct::setVersionText() {
+    mVersionBadge = luma::ui::panels::badgeRevision();
     char16_t text[cVersionRoom];
     u32 length = 0;
     text[length++] = u'v';
     for (const char* p = NEBULA_VERSION; *p != 0 && length + 1 < cVersionRoom; p++) {
         text[length++] = static_cast< char16_t >(*p);
     }
+    char16_t badge[LUMA_UI_BADGE_MOST + 1];
+    u32 colour = 0;
+    if (luma::ui::panels::badge(badge, LUMA_UI_BADGE_MOST + 1, &colour) && length + 1 < cVersionRoom) {
+        text[length++] = u' ';
+        for (u32 i = 0; badge[i] != 0 && length + 1 < cVersionRoom; i++) {
+            text[length++] = badge[i];
+        }
+    }
     text[length] = 0;
+    const u32 shown = colour != 0u ? colour : cVersionColor;
     // Its right edge and the capitals' middle on its place (anchor 5: the middle of the right side).
-    NebulaUi::setTextStyle(mVersionText, cVersionSize, cVersionColor, cVersionColor, 5);
+    NebulaUi::setTextStyle(mVersionText, cVersionSize, shown, shown, 5);
     NebulaUi::setText(mVersionText, text);
-    NebulaUi::setInfluencedAlphaRecursive(mVersionRoot, 0);
-    mVersionRoot->SetAlphaByte(0);
-    mVersionLayout->kill();
 }
 
 // The label's place at the screen's bottom right (the screen's shape may change) and its opacity toward `target`.
 void TitleSequenceProduct::stepVersion(f32 target) {
     if (mVersionLayout == nullptr) {
         return;
+    }
+    if (mVersionBadge != luma::ui::panels::badgeRevision()) {
+        setVersionText();
     }
     mVersionAlpha += (target - mVersionAlpha) * cVersionFollow;
     if (mVersionAlpha < 0.004f) {

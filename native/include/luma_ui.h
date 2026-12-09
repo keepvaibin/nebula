@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* LumaCore's ui service (docs/modding/reference/services/ui.md): a screen layout of the mod's or the game's,
    shown over the game as the game shows its own (the game's layout drawer: picture and text panes, its fonts, its
-   16:9 widening), its panes found by name, their text, visibility, scale and place set. Import: LUMA_SERVICE(slot,
-   "ui", "1.3") for set_position, share_rows, shared_focus and play_pane ("1.2" menu_rows and menu_chosen, "1.1"
-   alive and set_scale, "1.0" the rest). */
+   16:9 widening), its panes found by name, their text, visibility, scale and place set; and (1.4) Nebula's own corner
+   panels and the title screen's version badge. Import: LUMA_SERVICE(slot, "ui", "1.4") for the panels and the badge
+   ("1.3" set_position, share_rows, shared_focus and play_pane, "1.2" menu_rows and menu_chosen, "1.1" alive and
+   set_scale, "1.0" the rest). */
 #ifndef LUMA_UI_H
 #define LUMA_UI_H
 
@@ -18,7 +19,7 @@ extern "C" {
 
 #define LUMA_UI_NAME "ui"
 #define LUMA_UI_MAJOR 1u
-#define LUMA_UI_MINOR 3u
+#define LUMA_UI_MINOR 4u
 
 /* Screens one mod has open at once, and panes it has found across them. */
 #define LUMA_UI_MOST_SCREENS 16u
@@ -44,6 +45,45 @@ enum {
     LUMA_UI_EVENT_ANIMATION_END = 1 /* status LUMA_OK: it played to its end; LUMA_E_CANCELLED: another play, stop,
                                        close, the scene's end or the mod's stopped it first */
 };
+
+/* 1.4. A corner panel: owned by the mod, ended by panel_close or the mod's end (not by a scene's end). */
+typedef LumaHandle LumaUiPanel;
+/* Panels one mod has open at once (one a corner). */
+#define LUMA_UI_PANELS_MOST 4u
+/* The rows one panel takes (panel_rows). */
+#define LUMA_UI_PANEL_ROWS_MOST 24u
+/* The title badge: at most this many UTF-16 units. */
+#define LUMA_UI_BADGE_MOST 64u
+
+/* 1.4. The corner of the window a panel stands in, inside the safe area. */
+typedef enum LumaUiCorner {
+    LUMA_UI_TOP_LEFT = 0,
+    LUMA_UI_TOP_RIGHT = 1,
+    LUMA_UI_BOTTOM_LEFT = 2,
+    LUMA_UI_BOTTOM_RIGHT = 3
+} LumaUiCorner;
+
+/* 1.4. What a panel row shows. */
+typedef enum LumaUiRowKind {
+    LUMA_UI_ROW_TITLE = 0,     /* label: the panel's title; value: an accent value at its right (may be null) */
+    LUMA_UI_ROW_VALUE = 1,     /* label at the left, value at the right */
+    LUMA_UI_ROW_BAR = 2,       /* label at the left, a pill bar filled to `fill`, value (may be null) at the right */
+    LUMA_UI_ROW_SEPARATOR = 3, /* a thin line; label and value unused */
+    LUMA_UI_ROW_KEYS = 4,      /* `keys` as keycaps (keyboard) or button glyphs (a pad), then label as the hint */
+    LUMA_UI_ROW_TEXT = 5       /* label as one line of plain text */
+} LumaUiRowKind;
+
+/* 1.4. One row of a corner panel. Strings are UTF-8, copied by panel_rows. */
+typedef struct LumaUiPanelRow {
+    uint32_t size;        /* sizeof(LumaUiPanelRow) as the mod was built */
+    LumaUiRowKind kind;   /* 4 bytes, a C enum */
+    const char* label;    /* TITLE: the title; VALUE, BAR: the left text; KEYS: the hint; TEXT: the line */
+    const char* value;    /* the right-hand text (TITLE: accent value; VALUE: value; BAR: may be null) */
+    float fill;           /* BAR: 0 to 1 */
+    LumaColor accent;     /* 0: the panel's own (gold for a TITLE value, cyan for a BAR's fill); else 0xRRGGBBAA */
+    const char* keys;     /* KEYS: "key:f5", "key:w,key:a,key:s,key:d", "mouse:middle", or "action:<option key>"
+                             (the mod's own action, drawn as the player bound it); null otherwise */
+} LumaUiPanelRow;         /* 1.4: 40 bytes on 64-bit systems */
 
 /* Where a screen is drawn. */
 typedef enum LumaUiLayer {
@@ -162,6 +202,31 @@ typedef struct LumaUiService {
     /* events: ANIMATION_END(status) */
     int32_t (*play_pane)(const LumaMod* mod, LumaUiScreen screen, LumaUiPane pane, const char* animation, bool loop,
                          LumaEventFn fn, void* user);
+    /* 1.4. Game thread. A corner panel in `corner`, empty and shown, drawn by Nebula in its own panel style (a rounded
+       dark frame with a shadow, pill bars, keycaps) at the window's full resolution inside its safe area, over the
+       HUD, and hidden while Settings or the HOME menu is open. Panels of several mods in one corner stack toward the
+       window's middle in the Mods list's order. LUMA_OK and *out. A corner outside the enum, a null out:
+       LUMA_E_ARGUMENT, reported; this mod already has a panel in that corner, or LUMA_UI_PANELS_MOST open:
+       LUMA_E_LIMIT, reported. Off the game thread: LUMA_E_THREAD, reported. */
+    int32_t (*panel_open)(const LumaMod* mod, LumaUiCorner corner, LumaUiPanel* out);
+    /* 1.4. Game thread. The panel's rows, top first (count of them, at most LUMA_UI_PANEL_ROWS_MOST; 0 empties it),
+       copied: shown from the next drawn frame until the next call. The panel sizes itself to its rows. LUMA_OK; an
+       ended panel: LUMA_E_HANDLE, reported; null rows with a count, a count past the most, a row's size below 1.4's,
+       a kind outside the enum, a fill not finite, a label or value not UTF-8, a keys string not of the form above:
+       LUMA_E_ARGUMENT, reported (nothing changed). */
+    int32_t (*panel_rows)(const LumaMod* mod, LumaUiPanel panel, const LumaUiPanelRow* rows, uint32_t count);
+    /* 1.4. Game thread. The panel shown (`on` true) or hidden: a 120 ms fade, at once when called again within it.
+       LUMA_OK; an ended panel: LUMA_E_HANDLE, reported. */
+    int32_t (*panel_visible)(const LumaMod* mod, LumaUiPanel panel, bool on);
+    /* 1.4. Game thread. The panel is no longer drawn; its handle ends. LUMA_OK; an ended panel: LUMA_E_HANDLE,
+       reported. */
+    int32_t (*panel_close)(const LumaMod* mod, LumaUiPanel panel);
+    /* 1.4. Game thread. The title screen's version line reads "v<Nebula's version> <suffix>" in `colour` (0: the
+       line's own colour; else 0xRRGGBBAA), until the mod stops or calls again; "" takes its badge away. One badge
+       shows at a time: the latest call of any mod; a mod's stop gives the line back to the badge before it. LUMA_OK;
+       a null suffix, not UTF-8, a line break or control character, or past LUMA_UI_BADGE_MOST UTF-16 units:
+       LUMA_E_ARGUMENT, reported. */
+    int32_t (*set_title_badge)(const LumaMod* mod, const char* suffix, LumaColor colour);
 } LumaUiService;
 
 #ifdef __cplusplus

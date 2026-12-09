@@ -77,6 +77,7 @@
 #include "Game/Screen/NebulaAchievementBoard.hpp"
 #include "Game/Screen/NebulaAchievementToast.hpp"
 #include "Game/Screen/NebulaModLogNotice.hpp"
+#include "Game/Screen/NebulaModPanels.hpp"
 #include "Game/System/NebulaAchievements.hpp"
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
@@ -381,6 +382,7 @@ void GameScene::update() {
     }
     // The mod log's notice runs as the pop-up does: in play, cutscenes and menus alike.
     if (MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder)) {
+        NebulaModPanels::update();
         NebulaModLogNotice::update();
     }
 }
@@ -675,6 +677,7 @@ void GameScene::draw2D() const {
     // The mod log's notice over the game and under the pause screens (and the settings menu, drawn later), so it never
     // covers a choice the player must read.
     if (MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder)) {
+        NebulaModPanels::draw();  // the mods' corner panels, under the notice
         NebulaModLogNotice::draw();
     }
     CategoryList::execute(MR::DrawType_LayoutOnPause);
