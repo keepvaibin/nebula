@@ -141,6 +141,38 @@ const char* luma_report_version(const LumaReport* report);
    a kept report read alone). A tier-0 mod runs on any later Nebula; 1 to 3 run there once the player turns on its
    compatibility, and only when this check passed against the running game. */
 int32_t luma_report_tier(const LumaReport* report);
+
+/* A .lumas modpack (pack.json 1.0) checked against the running game as luma_validate checks a mod: the pack's rules
+   (L900 to L912) and each bundled member's own check, every finding in one report (a member's `file` is
+   "mods/<name>.luma!<entry>"). `input->path` is the .lumas or an installed pack's folder; kept, options and position are
+   not read. Never null: read it with the luma_report_* functions (luma_report_id and _version are the pack's; nothing is
+   kept) and the luma_pack_* below; give it back to luma_report_free. */
+LumaReport* luma_validate_pack(const LumaValidateInput* input);
+
+typedef struct LumaPackMember {
+    uint32_t size;               /* sizeof(LumaPackMember), set by the caller */
+    const char* id;
+    const char* version;
+    const char* file;            /* "mods/<name>.luma"; null for an external member */
+    const char* url;             /* an external member's https address; null for a bundled one */
+    const char* sha256;          /* 64 lower-case hex digits, as pack.json gives it */
+    const char* role;            /* null: none */
+    const char* note;            /* null: none */
+    uint32_t required;
+    uint32_t enabled_by_default;
+    int32_t checked;             /* 1 its own check passed, 0 it failed, -1 not checked (external, or its bytes unread) */
+} LumaPackMember;
+
+/* The members in pack order (0 for a report not of luma_validate_pack); member `index` into *out: 0, or -1 for a null
+   out, a size below the struct's or an index past the count. Texts live as long as the report. */
+uint32_t luma_pack_member_count(const LumaReport* report);
+int32_t luma_pack_member_at(const LumaReport* report, uint32_t index, LumaPackMember* out);
+/* The pack's name (null: none read); 1 when it plays from its own saves ("saves": "own"). */
+const char* luma_pack_name(const LumaReport* report);
+uint32_t luma_pack_saves_own(const LumaReport* report);
+/* The option values pack.json sets: how many, and each as the member's id, the option's key and the value as text. */
+uint32_t luma_pack_option_count(const LumaReport* report);
+int32_t luma_pack_option_at(const LumaReport* report, uint32_t index, const char** member, const char** key, const char** value);
 /* The service number `index` (0 first) that the mod's entry library for `platform` imports without LUMA_OPTIONAL, in
    import order, each once: its name; null past the last. The same after a start's check that took the kept report. A
    permissioned service's permission is its name (services-registry 9). */

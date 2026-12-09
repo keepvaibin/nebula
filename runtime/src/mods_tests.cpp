@@ -1560,6 +1560,90 @@ bool load_sentences() {
     return ok;
 }
 
+// A .lumas installed (mod_import.h import_pack) from the fixture (runtime/tests/make_pack_fixture.py), with a stand-in
+// for the validator's pack check: refused without a check and when the check refuses, nothing placed either way; placed
+// whole (pack.json, the members as shipped and unpacked); the same pack again is "already"; an update keeps the
+// player's choices file; a member whose luma.json names another id refuses the pack and leaves no staging behind; the
+// mods' scan never takes the packs folder for a mod, and no mod takes its name.
+bool pack_import() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_pack_import");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+    fs::create_directories(mods);
+    const fs::path fixture = fs::path(MODS_FIXTURES_DIR) / "pack-fixture.lumas";
+    const fs::path pack = galaxy::mods::packs_folder(mods) / "test-pack";
+    const auto facts_of = [](galaxy::mods::PackFacts& facts) {
+        facts.id = "test-pack";
+        facts.version = "1.0.0";
+        facts.name = "Test Pack";
+        facts.saves_own = true;
+        facts.members = {{"pack-alpha", "1.0.0", "mods/pack-alpha.luma", true, true, "Base", ""},
+                         {"pack-beta", "1.0.0", "mods/pack-beta.luma", false, false, "Optional", ""}};
+    };
+    const galaxy::mods::PackCheck passes = [&](const fs::path&, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+        facts_of(facts);
+        result.checked = true;
+        return true;
+    };
+    const galaxy::mods::PackCheck refuses = [&](const fs::path&, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+        facts_of(facts);
+        result.checked = true;
+        result.refused = true;
+        result.findings.push_back({true, 902u, "mods/pack-beta.luma", "its SHA-256 differs", 0u, 0u});
+        return false;
+    };
+    const auto staging_left = [&] {
+        std::error_code walk;
+        for (auto it = fs::directory_iterator(galaxy::mods::packs_folder(mods), walk); !walk && it != fs::directory_iterator(); it.increment(walk)) {
+            if (it->path().filename().string().starts_with(".importing-")) return true;
+        }
+        return false;
+    };
+    ok &= expect(galaxy::mods::is_pack_file("a/B.LUMAS") && !galaxy::mods::is_pack_file("a/b.luma"), "a .lumas by its extension");
+    galaxy::mods::ImportResult r = galaxy::mods::import_pack(fixture, mods, {});
+    ok &= expect(!r.ok && r.refused && !fs::exists(pack), "no check, no pack");
+    r = galaxy::mods::import_pack(fixture, mods, refuses);
+    ok &= expect(!r.ok && r.refused && r.findings.size() == 1u && !fs::exists(pack) && !staging_left(), "a refused pack places nothing");
+    r = galaxy::mods::import_pack(fixture, mods, passes);
+    ok &= expect(r.ok && r.id == "test-pack" && r.title == "Test Pack" && !r.replaced, "the pack is imported");
+    ok &= expect(fs::is_regular_file(pack / "pack.json") && fs::is_regular_file(pack / "mods" / "pack-alpha.luma") &&
+                     fs::is_regular_file(pack / "mods" / "pack-beta.luma"),
+                 "pack.json and the members as shipped");
+    const std::optional<galaxy::luma::Manifest> alpha = galaxy::luma::read_manifest(pack / "members" / "pack-alpha");
+    const std::optional<galaxy::luma::Manifest> beta = galaxy::luma::read_manifest(pack / "members" / "pack-beta");
+    ok &= expect(alpha && alpha->id == "pack-alpha" && beta && beta->id == "pack-beta", "each member unpacked for the game");
+    r = galaxy::mods::import_pack(fixture, mods, passes);
+    ok &= expect(r.ok && r.already && !r.replaced, "the same pack again is already there");
+    write(galaxy::mods::packs_folder(mods) / "test-pack.player.json", "{\"members\":{\"pack-beta\":true}}");
+    write(pack / "pack.json", "{\"an\": \"older pack.json\"}");
+    r = galaxy::mods::import_pack(fixture, mods, passes);
+    std::ifstream shipped(pack / "pack.json", std::ios::binary);
+    const std::string shipped_text{std::istreambuf_iterator<char>(shipped), std::istreambuf_iterator<char>()};
+    shipped.close();
+    ok &= expect(r.ok && r.replaced && !r.pending && shipped_text.find("\"test-pack\"") != std::string::npos,
+                 "an update replaces the pack's folder");
+    ok &= expect(fs::is_regular_file(galaxy::mods::packs_folder(mods) / "test-pack.player.json"), "and keeps the player's choices");
+    const galaxy::mods::PackCheck wrong_member = [&](const fs::path&, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+        facts_of(facts);
+        facts.id = "other-pack";
+        facts.members[0].id = "not-alpha";
+        result.checked = true;
+        return true;
+    };
+    r = galaxy::mods::import_pack(fixture, mods, wrong_member);
+    ok &= expect(!r.ok && !fs::exists(galaxy::mods::packs_folder(mods) / "other-pack") && !staging_left(),
+                 "a member that is not what pack.json names refuses the pack, leaving nothing");
+    galaxy::mods::set_mods_folder(mods, root / "mods.ini", "RMGE01");
+    const std::vector<galaxy::mods::ModInfo> listed = galaxy::mods::scan_mods();
+    ok &= expect(std::none_of(listed.begin(), listed.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "packs"; }),
+                 "the packs folder is not a mod");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+
 // Official Dev Mode's mandatory mods: first and on whatever the player's list says, never written to it; the player's mod
 // of the same folder name off for the session with its own choice kept; neither changed by set_mod_enabled; each a dev
 // mod (its code and permissions allowed). And the session's folder for the mods' own saves.
@@ -1662,7 +1746,7 @@ int main(int argc, char** argv) {
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
-                            stack_fingerprints(), dev_mode_mandatory()};
+                            stack_fingerprints(), dev_mode_mandatory(), pack_import()};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';

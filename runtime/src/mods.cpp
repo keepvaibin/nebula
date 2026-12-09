@@ -1339,8 +1339,10 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
     std::vector<fs::path> dirs;
     bool folder_unreadable = false;
     for (const auto& entry : entries_of(folder, &folder_unreadable)) {
-        // Hidden folders: imports in progress (mod_import.cpp) and the system's own.
-        if (entry.is_directory(error) && !utf8_name(entry.path()).starts_with('.')) dirs.push_back(entry.path());
+        // Hidden folders: imports in progress (mod_import.cpp) and the system's own. The installed packs' folder
+        // (mod_import.h packs_folder) is read as packs, never as a mod.
+        const std::string name = utf8_name(entry.path());
+        if (entry.is_directory(error) && !name.starts_with('.') && lower(name) != "packs") dirs.push_back(entry.path());
     }
     if (folder_unreadable) {
         std::fprintf(stderr, "[mods] the mods folder could not be read in full: %s\n", galaxy::path_text(folder).c_str());

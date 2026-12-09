@@ -23,8 +23,10 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <system_error>
 
@@ -70,6 +72,8 @@ std::string folder_name(std::string name) {
     while (!out.empty() && (out.back() == '.' || out.back() == ' ')) out.pop_back();
     while (!out.empty() && (out.front() == '.' || out.front() == ' ')) out.erase(out.begin());
     if (out.empty()) return "Mod";
+    // The packs' own folder (packs_folder) is never a mod's.
+    if (lower(out) == "packs") return "packs-mod";
     // A name the system keeps for a device (CON, NUL.arc...) can't be a folder.
     return safe_path_part(out) ? out : "_" + out;
 }
@@ -480,6 +484,129 @@ bool copy_folder(const fs::path& source, Writer& writer, ImportResult& result) {
 }
 
 }  // namespace
+
+bool is_pack_file(const fs::path& path) {
+    return lower(utf8(path.extension())) == ".lumas";
+}
+
+fs::path packs_folder(const fs::path& mods_folder) {
+    return mods_folder / "packs";
+}
+
+std::string pack_member_key(std::string_view pack_id, std::string_view member_id) {
+    return std::string(pack_id) + "/" + std::string(member_id);
+}
+
+ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, const PackCheck& check,
+                         const std::function<void(const ImportProgress&)>& progress, const std::atomic<bool>* cancel) {
+    ImportResult result;
+    std::error_code error;
+    if (!fs::is_regular_file(source, error)) {
+        result.message = "NOT FOUND: " + utf8(source.filename());
+        return result;
+    }
+    if (!check) {
+        // A pack's members are trusted by their SHA-256 and their own checks: none placed unchecked (M-144).
+        result.refused = true;
+        result.message = "THE MOD CHECKER DID NOT LOAD: REINSTALL NEBULA";
+        return result;
+    }
+    PackFacts facts;
+    if (!check(source, facts, result) || result.refused || !galaxy::luma::valid_mod_id(facts.id)) {
+        result.ok = false;
+        result.refused = true;
+        result.title = facts.name.empty() ? (facts.id.empty() ? utf8(source.stem()) : facts.id) : facts.name;
+        result.message = "NOT IMPORTED: " + result.title;  // the result page lists the findings under it
+        return result;
+    }
+    result.id = facts.id;
+    result.title = facts.name.empty() ? facts.id : facts.name;
+    result.new_version = facts.version;
+    const fs::path packs = packs_folder(mods_folder);
+    fs::create_directories(packs, error);
+    Writer writer;
+    writer.staging = staging_folder(packs, facts.id);
+    writer.progress = &progress;
+    writer.cancel = cancel;
+    fs::create_directories(writer.staging, error);
+    if (error) {
+        result.message = "CANNOT WRITE TO THE MODS FOLDER: " + error.message();
+        return result;
+    }
+    const auto fail = [&](std::string message) {
+        std::error_code ignored;
+        fs::remove_all(writer.staging, ignored);
+        result.ok = false;
+        result.message = std::move(message);
+        return result;
+    };
+    if (!extract_archive(source, writer, result)) return fail(result.message);
+    // Each bundled member unpacked for the game (members/<id>), from its .luma as shipped; external members are the
+    // player's to fetch and are not placed.
+    for (const PackFacts::Member& member : facts.members) {
+        if (member.file.empty()) continue;
+        if (!galaxy::luma::valid_mod_id(member.id)) return fail("THIS DOWNLOAD IS DAMAGED. DOWNLOAD IT AGAIN");
+        Writer unpack;
+        unpack.staging = writer.staging / "members" / from_utf8(member.id);
+        unpack.cancel = cancel;
+        fs::create_directories(unpack.staging, error);
+        ImportResult inner;
+        if (!extract_archive(writer.staging / safe_relative(member.file), unpack, inner)) return fail(inner.message);
+        lift_top_folder(unpack.staging);
+        const std::optional<galaxy::luma::Manifest> manifest = galaxy::luma::read_manifest(unpack.staging);
+        if (!manifest || manifest->id != member.id) return fail("THIS DOWNLOAD IS DAMAGED. DOWNLOAD IT AGAIN");
+    }
+    const fs::path final_folder = packs / from_utf8(facts.id);
+    if (fs::exists(final_folder, error)) {
+        const auto read = [](const fs::path& file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        const std::string installed = read(final_folder / "pack.json");
+        if (!installed.empty() && installed == read(writer.staging / "pack.json")) {
+            // The same pack.json names every member by its SHA-256: the same pack, nothing to replace.
+            fs::remove_all(writer.staging, error);
+            result.already = true;
+            result.ok = true;
+            result.message = "ALREADY IN YOUR MODS: " + result.title;
+            return result;
+        }
+        result.replaced = true;
+        const std::vector<std::string> active = session_mods().active;
+        const std::string prefix = facts.id + "/";
+        const bool in_play = std::any_of(active.begin(), active.end(), [&](const std::string& id) { return id.starts_with(prefix); });
+        fs::path previous;
+        if (!in_play) {
+            previous = staging_folder(packs, facts.id + "-previous");
+            fs::rename(final_folder, previous, error);
+        }
+        if (in_play || error) {
+            const fs::path waiting = pending_folder(packs, facts.id);
+            std::error_code pending_error;
+            fs::remove_all(waiting, pending_error);
+            fs::rename(writer.staging, waiting, pending_error);
+            if (pending_error) return fail("IN USE: " + facts.id + ". CLOSE WHAT HAS ITS FILES OPEN AND TRY AGAIN");
+            result.pending = true;
+        } else {
+            fs::rename(writer.staging, final_folder, error);
+            if (error) {
+                fs::rename(previous, final_folder, error);
+                return fail("CANNOT MOVE THE MOD INTO PLACE");
+            }
+            fs::remove_all(previous, error);
+        }
+    } else {
+        fs::rename(writer.staging, final_folder, error);
+        if (error) return fail("CANNOT MOVE THE MOD INTO PLACE");
+    }
+    if (!result.pending) fs::remove_all(pending_folder(packs, facts.id), error);
+    writer.state.done = writer.state.total;
+    writer.report(true);
+    result.ok = true;
+    // As the menu translates it: the words before ": ", the name.
+    result.message = (result.replaced ? "UPDATED: " : "IMPORTED: ") + result.title;
+    return result;
+}
 
 bool is_mod_archive(const fs::path& path) {
     std::error_code error;

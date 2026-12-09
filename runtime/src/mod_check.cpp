@@ -41,7 +41,9 @@ const Validator* validator() {
 #if defined(__APPLE__)
     found = {&luma_validate, &luma_report_state, &luma_report_invalid, &luma_report_count, &luma_report_at,
              &luma_report_kept, &luma_report_free, &luma_report_read_kept, &luma_report_id, &luma_report_after_start,
-             &luma_post_check, &luma_cross_plan, &luma_cross_of, &luma_cross_free};
+             &luma_post_check, &luma_cross_plan, &luma_cross_of, &luma_cross_free, &luma_validate_pack,
+             &luma_report_version, &luma_pack_member_count, &luma_pack_member_at, &luma_pack_name,
+             &luma_pack_saves_own};
 #else
 #if defined(_WIN32)
     void* const library =
@@ -71,6 +73,12 @@ const Validator* validator() {
     found.cross_plan = reinterpret_cast<decltype(found.cross_plan)>(symbol("luma_cross_plan"));
     found.cross_of = reinterpret_cast<decltype(found.cross_of)>(symbol("luma_cross_of"));
     found.cross_free = reinterpret_cast<decltype(found.cross_free)>(symbol("luma_cross_free"));
+    found.validate_pack = reinterpret_cast<decltype(found.validate_pack)>(symbol("luma_validate_pack"));
+    found.version = reinterpret_cast<decltype(found.version)>(symbol("luma_report_version"));
+    found.pack_member_count = reinterpret_cast<decltype(found.pack_member_count)>(symbol("luma_pack_member_count"));
+    found.pack_member_at = reinterpret_cast<decltype(found.pack_member_at)>(symbol("luma_pack_member_at"));
+    found.pack_name = reinterpret_cast<decltype(found.pack_name)>(symbol("luma_pack_name"));
+    found.pack_saves_own = reinterpret_cast<decltype(found.pack_saves_own)>(symbol("luma_pack_saves_own"));
 #endif
     ok = found.validate != nullptr && found.state != nullptr && found.invalid != nullptr && found.count != nullptr &&
          found.at != nullptr && found.kept != nullptr && found.release != nullptr;
@@ -222,26 +230,30 @@ const Description& description() {
     return found;
 }
 
-bool validate_package(const Validator* v, std::string_view id, const std::filesystem::path& folder, const Game& game,
-                      const std::vector<LumaInstalledMod>& installed, std::uint32_t position, const std::string& kept_in,
-                      std::string& kept_out, std::vector<Kept>* findings) {
-    if (v == nullptr) return false;
-    const std::string path = galaxy::path_text(folder);
+namespace {
+
+// What a LumaValidateInput points at that must outlive the call: the path's text, the store's view and its key.
+struct CallInput {
+    std::string path;
+    std::optional<galaxy::LumaGameStoreView> view;
+    std::string key;
     LumaValidateInput input{};
+};
+
+// The input every check gives: the package or pack at `file`, the game (platform, release, disc), the game's
+// self-description as LumaLink's check reads it, and the game's own files through a view for this call alone.
+void fill_input(CallInput& call, const std::filesystem::path& file, const Game& game) {
+    call.path = galaxy::path_text(file);
+    LumaValidateInput& input = call.input;
     input.size = sizeof(input);
-    input.path = path.c_str();
+    input.path = call.path.c_str();
     input.platform = game.platform.c_str();
     input.nebula = NEBULA_VERSION;
     input.region = game.region.empty() ? nullptr : game.region.c_str();
     input.luma_api = LUMA_API;
-    input.installed = installed.empty() ? nullptr : installed.data();
-    input.installed_count = static_cast<std::uint32_t>(installed.size());
-    input.position = position;
-    input.kept = kept_in.empty() ? nullptr : reinterpret_cast<const std::uint8_t*>(kept_in.data());
-    input.kept_size = kept_in.size();
-    // The game's self-description, as LumaLink's check reads it: the code's names and types, the services catalog, and
-    // the factory's classes, so only a placement of a class no list names waits for the check after the mods' start.
-    // The validator takes the others only with the names.
+    input.position = UINT32_MAX;
+    // The code's names and types, the services catalog, and the factory's classes, so only a placement of a class no
+    // list names waits for the check after the mods' start. The validator takes the others only with the names.
     const Description& self = description();
     if (!self.names.empty()) {
         input.names = self.names.data();
@@ -259,15 +271,28 @@ bool validate_package(const Validator* v, std::string_view id, const std::filesy
             input.placement_size = self.placement.size();
         }
     }
-    // The game's own files, through a view for this call alone.
-    std::optional<galaxy::LumaGameStoreView> view;
-    std::string key;
     if (game.store != nullptr) {
-        view.emplace(*game.store);
-        key = store_key(*game.store);
-        input.store = view->get();
-        input.store_key = key.c_str();
+        call.view.emplace(*game.store);
+        call.key = store_key(*game.store);
+        input.store = call.view->get();
+        input.store_key = call.key.c_str();
     }
+}
+
+}  // namespace
+
+bool validate_package(const Validator* v, std::string_view id, const std::filesystem::path& folder, const Game& game,
+                      const std::vector<LumaInstalledMod>& installed, std::uint32_t position, const std::string& kept_in,
+                      std::string& kept_out, std::vector<Kept>* findings) {
+    if (v == nullptr) return false;
+    CallInput call;
+    fill_input(call, folder, game);
+    LumaValidateInput& input = call.input;
+    input.installed = installed.empty() ? nullptr : installed.data();
+    input.installed_count = static_cast<std::uint32_t>(installed.size());
+    input.position = position;
+    input.kept = kept_in.empty() ? nullptr : reinterpret_cast<const std::uint8_t*>(kept_in.data());
+    input.kept_size = kept_in.size();
     LumaReport* const report = v->validate(&input);
     const std::int32_t state = v->state(report);
     if (state < 0) {
@@ -355,6 +380,60 @@ ImportCheck import(const std::filesystem::path& folder, const std::vector<StartP
         out.refused = out.refused || k.level == 0;
     }
     return out;
+}
+
+galaxy::mods::PackCheck pack_import(const Game& game) {
+    return [game](const std::filesystem::path& source, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+        const Validator* const v = validator();
+        if (v == nullptr || v->validate_pack == nullptr || v->pack_member_count == nullptr || v->pack_member_at == nullptr ||
+            v->id == nullptr) {
+            // No check, no pack (M-144): its members' code would otherwise run unchecked.
+            result.refused = true;
+            result.findings.push_back({true, 0u, {}, host_sentence(game, "THE MOD CHECKER DID NOT LOAD: REINSTALL NEBULA"), 0u, 0u});
+            return false;
+        }
+        CallInput call;
+        fill_input(call, source, game);
+        LumaReport* const report = v->validate_pack(&call.input);
+        struct Release {
+            const Validator* v;
+            LumaReport* r;
+            ~Release() { v->release(r); }
+        } release{v, report};
+        std::vector<Kept> findings;
+        const std::int32_t state = v->state(report);
+        if (state == -1) {
+            const char* why = v->invalid(report);
+            std::fprintf(stderr, "[modlog] %s: the pack was not checked: %s\n", galaxy::path_text(source.filename()).c_str(),
+                         why != nullptr ? why : "?");
+            result.refused = true;
+            result.findings.push_back({true, 0u, {}, host_sentence(game, "THIS MOD COULD NOT BE CHECKED, SO IT WAS NOT IMPORTED"), 0u, 0u});
+            return false;
+        }
+        read_findings(v, report, game, findings);
+        result.checked = state >= 0;
+        for (const Kept& k : findings) {
+            result.findings.push_back({k.level == 0, k.code, k.file, k.played, k.line, k.column});
+            result.refused = result.refused || k.level == 0;
+        }
+        if (state < 0) result.refused = true;
+        const char* const id = v->id(report);
+        const char* const version = v->version != nullptr ? v->version(report) : nullptr;
+        const char* const name = v->pack_name != nullptr ? v->pack_name(report) : nullptr;
+        facts.id = id != nullptr ? id : "";
+        facts.version = version != nullptr ? version : "";
+        facts.name = name != nullptr ? name : "";
+        facts.saves_own = v->pack_saves_own != nullptr && v->pack_saves_own(report) != 0u;
+        const auto text = [](const char* t) { return t != nullptr ? std::string(t) : std::string(); };
+        for (std::uint32_t i = 0, count = v->pack_member_count(report); i < count; ++i) {
+            LumaPackMember m{};
+            m.size = sizeof(m);
+            if (v->pack_member_at(report, i, &m) != 0) break;
+            facts.members.push_back({text(m.id), text(m.version), text(m.file), m.required != 0u, m.enabled_by_default != 0u,
+                                     text(m.role), text(m.note)});
+        }
+        return !result.refused;
+    };
 }
 
 }  // namespace galaxy::modlog::check

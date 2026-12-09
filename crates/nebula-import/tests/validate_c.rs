@@ -786,3 +786,65 @@ fn the_plan_of_what_each_check_reads_comes_through_c() {
     assert_eq!(codes(1), Vec::<u32>::new(), "first.mod is below: the mod with no id above is not counted");
     assert_eq!(codes(2), vec![805], "first.mod above: refused");
 }
+
+/// A .lumas through the C interface (luma_validate_pack): the runtime's fixture passes with both members in pack order,
+/// each checked, the pack's facts read back; a changed byte in a member is L902 in the same report; a mod's report
+/// (luma_validate) answers no pack facts.
+#[test]
+fn a_pack_through_the_c_interface() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/tests/pack-fixture.lumas");
+    let call = Call::new(&fixture, "windows-x64");
+    let text = |p: *const c_char| if p.is_null() { None } else { Some(unsafe { CStr::from_ptr(p) }.to_str().unwrap().to_string()) };
+    unsafe {
+        let r = luma_validate_pack(&call.input(None));
+        assert_eq!(luma_report_state(r), 0, "{:?}", text(luma_report_invalid(r)));
+        assert_eq!(luma_report_errors(r), 0);
+        assert_eq!(text(luma_report_id(r)).as_deref(), Some("test-pack"));
+        assert_eq!(text(luma_pack_name(r)).as_deref(), Some("Test Pack"));
+        assert_eq!(luma_pack_saves_own(r), 1);
+        assert_eq!(luma_pack_option_count(r), 0);
+        assert_eq!(luma_pack_member_count(r), 2);
+        let mut m: LumaPackMember = std::mem::zeroed();
+        m.size = std::mem::size_of::<LumaPackMember>() as u32;
+        assert_eq!(luma_pack_member_at(r, 0, &mut m), 0);
+        assert_eq!(text(m.id).as_deref(), Some("pack-alpha"));
+        assert_eq!(text(m.file).as_deref(), Some("mods/pack-alpha.luma"));
+        assert_eq!(text(m.role).as_deref(), Some("Base"));
+        assert!(m.url.is_null() && m.note.is_null());
+        assert_eq!((m.required, m.enabled_by_default, m.checked), (1, 1, 1));
+        assert_eq!(luma_pack_member_at(r, 1, &mut m), 0);
+        assert_eq!(text(m.id).as_deref(), Some("pack-beta"));
+        assert_eq!((m.required, m.enabled_by_default, m.checked), (0, 0, 1));
+        assert_eq!(luma_pack_member_at(r, 2, &mut m), -1);
+        m.size = 8;
+        assert_eq!(luma_pack_member_at(r, 0, &mut m), -1);
+        assert_eq!(luma_pack_member_at(r, 0, std::ptr::null_mut()), -1);
+        luma_report_free(r);
+    }
+    // One byte of pack-beta's luma.json changed: its SHA-256 no longer matches pack.json.
+    let mut bytes = std::fs::read(&fixture).unwrap();
+    let needle = b"A member of the test pack";
+    let at = bytes.windows(needle.len()).rposition(|w| w == needle).unwrap();
+    bytes[at] = b'B';
+    let changed = std::env::temp_dir().join(format!("nebula-pack-changed-{}.lumas", std::process::id()));
+    std::fs::write(&changed, &bytes).unwrap();
+    let call = Call::new(&changed, "windows-x64");
+    unsafe {
+        let r = luma_validate_pack(&call.input(None));
+        let codes: Vec<u32> = (0..luma_report_count(r)).map(|i| (*luma_report_at(r, i, null())).code).collect();
+        assert!(codes.contains(&902), "{codes:?}");
+        luma_report_free(r);
+    }
+    let _ = std::fs::remove_file(&changed);
+    // A mod's report has no pack facts.
+    let mod_file = std::env::temp_dir().join(format!("nebula-pack-mod-{}.luma", std::process::id()));
+    std::fs::write(&mod_file, luma(&[], &[])).unwrap();
+    let call = Call::new(&mod_file, "windows-x64");
+    unsafe {
+        let r = luma_validate(&call.input(None));
+        assert_eq!(luma_pack_member_count(r), 0);
+        assert!(luma_pack_name(r).is_null());
+        luma_report_free(r);
+    }
+    let _ = std::fs::remove_file(&mod_file);
+}

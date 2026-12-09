@@ -6,6 +6,7 @@
 #pragma once
 
 #include "galaxy/mod_log.h"
+#include "galaxy/mod_import.h"
 
 #include "../../crates/nebula-import/include/luma_validate.h"
 
@@ -45,6 +46,13 @@ struct Validator {
     LumaCross* (*cross_plan)(const LumaInstalledMod*, std::uint32_t) = nullptr;
     const std::uint32_t* (*cross_of)(const LumaCross*, std::uint32_t, std::uint32_t*) = nullptr;
     void (*cross_free)(LumaCross*) = nullptr;
+    // A .lumas modpack's check and its facts (luma_validate_pack). Optional: without them no pack is imported.
+    LumaReport* (*validate_pack)(const LumaValidateInput*) = nullptr;
+    const char* (*version)(const LumaReport*) = nullptr;
+    std::uint32_t (*pack_member_count)(const LumaReport*) = nullptr;
+    std::int32_t (*pack_member_at)(const LumaReport*, std::uint32_t, LumaPackMember*) = nullptr;
+    const char* (*pack_name)(const LumaReport*) = nullptr;
+    std::uint32_t (*pack_saves_own)(const LumaReport*) = nullptr;
 };
 
 // Null when the importer's library is missing or lacks luma_validate (said once on stderr).
@@ -113,5 +121,10 @@ std::string read_file(const std::filesystem::path& path);
 // now has an error, or when its report names no id. A package the check cannot finish is refused (fails closed).
 ImportCheck import(const std::filesystem::path& folder, const std::vector<StartPackage>& others, const Game& game,
                    const std::function<bool(std::string_view)>& refused_at_start);
+
+// The check at import of a .lumas (CONTRACT-M1-M2 6): luma_validate_pack against the game, the pack's rules and each
+// bundled member's own, its findings in the played language. Any Error refuses the pack; a check that cannot run (no
+// library, or one without luma_validate_pack) refuses it too (fails closed).
+galaxy::mods::PackCheck pack_import(const Game& game);
 
 }  // namespace galaxy::modlog::check
