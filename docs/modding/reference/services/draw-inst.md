@@ -26,7 +26,7 @@ LumaCore's draw.inst service: per-instance overrides on an actor's drawn model, 
 | `LUMA_DRAW_INSTS_MOST` | `64` | Overrides one mod has at once, and all mods together. One actor has at most one of each mod. |
 | `LUMA_DRAW_INSTS_ALL_MOST` | `512` | Overrides all mods have at once, together. |
 | `LUMA_DRAW_INST_SCALE_MOST` | `100.0f` | A scale's component: above 0, at most this. |
-| `LUMA_DRAW_INST_PARAM_MATERIAL0` | `"material0"` | Set_material_param's names: a material's colors as its data has them (GX's): the material and ambient colors of channels 0 and 1, the four constant colors (0 to 1 each, RGBA), and the four color registers (-4 to 4 each). |
+| `LUMA_DRAW_INST_PARAM_MATERIAL0` | `"material0"` | `set_material_param`'s names: a material's colors as its data has them (GX's): the material and ambient colors of channels 0 and 1, the four constant colors (0 to 1 each, RGBA), and the four color registers (-4 to 4 each). |
 | `LUMA_DRAW_INST_PARAM_MATERIAL1` | `"material1"` | A `set_material_param` name: the material color of channel 1. |
 | `LUMA_DRAW_INST_PARAM_AMBIENT0` | `"ambient0"` | A `set_material_param` name: the ambient color of channel 0. |
 | `LUMA_DRAW_INST_PARAM_AMBIENT1` | `"ambient1"` | A `set_material_param` name: the ambient color of channel 1. |

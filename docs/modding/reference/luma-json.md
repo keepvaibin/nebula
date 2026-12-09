@@ -136,7 +136,7 @@ A layer whose `when.option` names a `text` or `key` option is an error (L301 `La
 
 ### permissions
 
-Each permission is an object with a `name` and a `why`. At most 11 entries are allowed.
+Each permission is an object with a `name` and a `why`. At most 12 entries are allowed.
 
 | Name | What the player is told |
 |---|---|
@@ -145,6 +145,7 @@ Each permission is an object with a `name` and a `why`. At most 11 entries are a
 | `fs.exchange` | **Exchange folder**: "Reads and writes files in the Exchange folder, which you and other mods can open." |
 | `input.devices` | **Other devices**: "Uses Bluetooth, USB and MIDI devices connected to this device." |
 | `input.inject` | **Controls**: "Presses buttons and moves the controls as if it were you." |
+| `inspect.progress` | **Observatory progress**: "Shows the Observatory with a number of Grand Stars it chooses, for this session. Your save does not change." |
 | `native` | **Native libraries**: "Runs libraries of its own with full access to this device." |
 | `net.internet` | **Internet**: "Connects to the internet:" followed by the hosts in `hosts`. |
 | `net.local` | **Local network**: "Connects to devices on your network and to programs on this device." |

@@ -1,13 +1,13 @@
 ---
 title: lumalink check
 shortTitle: check
-intro: Check a mod folder or a .luma with the game's own validator and list every problem.
+intro: Check a mod folder, a .luma or a .lumas with the game's own validator and list every problem.
 contentType: reference
 ---
 
 ## About lumalink check
 
-Check a mod folder or a .luma with the game's own validator and list every problem.
+Check a mod folder, a .luma or a .lumas with the game's own validator and list every problem.
 
 ## Example
 
@@ -25,7 +25,7 @@ lumalink check [OPTIONS] <PATH>
 
 | Argument | Description |
 |---|---|
-| `<PATH>` | A mod folder or a .luma file. |
+| `<PATH>` | A mod folder, a .luma, a modpack folder or a .lumas. |
 
 ## Options
 

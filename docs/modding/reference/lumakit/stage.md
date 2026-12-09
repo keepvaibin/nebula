@@ -37,6 +37,11 @@ The module's source is `lumakit/source/stage.lum`.
 | [`find_dome`](#find_dome) | Function | A dome a mod defined, by its name; none for any other. |
 | [`hub`](#hub) | Function | The hub the game returns to: `stage` for the calling mod until it asks for another or ends; the newest caller's holds it. An empty name gives the hub back. |
 | [`find`](#find) | Function | A galaxy a mod defined, by its stage name; none for any other. |
+| [`StageNow`](#stagenow) | Struct | Where the player is: the stage's name, its title in the player's language, and the scenario (0 where a stage has none, as in the Observatory). |
+| [`current`](#current) | Function | The stage the player is on now; none on the title screen and the file select. |
+| [`reload`](#reload) | Function | The stage the player is on started again at its scenario from the next frame, as the game's own restart does (no save written); false where there is none (current()). |
+| [`StageEntry`](#stageentry) | Struct | A galaxy of the game's or a mod's, as the game's stage list has it. |
+| [`list_all`](#list_all) | Function | Every galaxy: the game's in its order, then the ones mods add. |
 | [`go_to`](#go_to) | Function | The game moves to `galaxy`'s scenario `scenario` as it does through a launch star (MR::requestChangeStageInGameMoving). |
 | [`warp`](#warp) | Function | The game moves to the galaxy's scenario `scenario` as it does through a launch star. |
 | [`name`](#name) | Function |  |
@@ -140,6 +145,57 @@ pub fn find(name: text) -> GalaxyId?
 ```
 
 A galaxy a mod defined, by its stage name; none for any other.
+
+### `StageNow`
+
+```lumascript
+pub struct StageNow { name: text, title: text, scenario: u32 }
+```
+
+Where the player is: the stage's name, its title in the player's language, and the scenario (0 where a stage has none, as in the Observatory).
+
+### `current`
+
+```lumascript
+pub fn current() -> StageNow?
+```
+
+The stage the player is on now; none on the title screen and the file select.
+
+### `reload`
+
+```lumascript
+pub fn reload() -> bool
+```
+
+The stage the player is on started again at its scenario from the next frame, as the game's own restart does (no save written); false where there is none (current()).
+
+### `StageEntry`
+
+```lumascript
+pub struct StageEntry {
+    // Its file name, such as "CosmosGardenGalaxy".
+    name: text
+    // Its name in the player's language.
+    title: text
+    // Its scenarios, 1 to 8.
+    scenarios: u32
+    // A running mod adds or changes it.
+    modded: bool
+    // Each scenario's star name in the player's language.
+    stars: list<text>
+}
+```
+
+A galaxy of the game's or a mod's, as the game's stage list has it.
+
+### `list_all`
+
+```lumascript
+pub fn list_all() -> list<StageEntry>
+```
+
+Every galaxy: the game's in its order, then the ones mods add.
 
 ### `go_to`
 

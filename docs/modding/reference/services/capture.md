@@ -25,9 +25,9 @@ LumaCore's capture services: the player's microphone (`audio.microphone` 1.0) an
 | Name | Value | Description |
 |---|---|---|
 | `LUMA_AUDIO_MICROPHONE_BLOCK_FRAMES` | `1024` | Frames in a SAMPLES block. |
-| `LUMA_CAPTURE_CAMERA_WIDTH_MOST` | `3840` |  |
-| `LUMA_CAPTURE_CAMERA_HEIGHT_MOST` | `2160` |  |
-| `LUMA_CAPTURE_CAMERA_FPS_MOST` | `60` |  |
+| `LUMA_CAPTURE_CAMERA_WIDTH_MOST` | `3840` | The widest camera picture asked for, in pixels. |
+| `LUMA_CAPTURE_CAMERA_HEIGHT_MOST` | `2160` | The tallest camera picture asked for, in pixels. |
+| `LUMA_CAPTURE_CAMERA_FPS_MOST` | `60` | The most camera pictures a second asked for. |
 
 ## Enumerations
 
@@ -75,9 +75,9 @@ A FRAME's data: RGBA, 8 bits each, rows top first (draw's texture from pixels ta
 
 | Name | Description |
 |---|---|
-| `uint32_t size` | `sizeof(LumaAudioMicrophoneDesc)`. |
-| `uint32_t width` | Wanted, to `LUMA_CAPTURE_CAMERA_WIDTH_MOST`; 0: the camera's own (FRAME says what it gives). |
-| `uint32_t height` | To `LUMA_CAPTURE_CAMERA_HEIGHT_MOST`; 0 with width 0. |
+| `uint32_t size` | `sizeof(LumaCaptureCameraFrame)`. |
+| `uint32_t width` | The picture's width, in pixels. |
+| `uint32_t height` | The picture's height, in pixels. |
 | `uint32_t stride` | Bytes from a row to the next: width × 4. |
 | `uint64_t time_ns` | When the camera took it, steady clock. |
 | `const uint8_t* pixels` |  |

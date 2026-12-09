@@ -1,13 +1,13 @@
 ---
 title: lumalink target
 shortTitle: target
-intro: List the game targets, choose one, or add a target's SDK. A target is the Nebula release a mod is made for.
+intro: List the game targets, choose one, add a target's SDK, or sync the installed Nebula's own target. A target is the Nebula release a mod is made for.
 contentType: reference
 ---
 
 ## About lumalink target
 
-List the game targets, choose one, or add a target's SDK. A target is the Nebula release a mod is made for.
+List the game targets, choose one, add a target's SDK, or sync the installed Nebula's own target. A target is the Nebula release a mod is made for.
 
 Each target has its mod SDK: the game's self-description, the headers for C mods and LumaKit. LumaLink comes with the SDK of the Nebula release it was made with, so you can build, check and pack mods with no Nebula installed.
 
@@ -19,6 +19,7 @@ Each target has its mod SDK: the game's self-description, the headers for C mods
 lumalink target list
 lumalink target use 2.0
 lumalink target add Nebula-2.0.0-ModSDK.zip
+lumalink target sync
 ```
 
 ## Usage
@@ -31,7 +32,7 @@ lumalink target [OPTIONS] [ACTION] [VALUE]
 
 | Argument | Description |
 |---|---|
-| `[ACTION]` | list (the default), use or add. |
+| `[ACTION]` | list (the default), use, add or sync. |
 | `[VALUE]` | use: the target. add: the SDK's folder or .zip. |
 
 ## Options
@@ -56,6 +57,8 @@ The target comes from, in this order:
 ## Adding a target
 
 Each Nebula release publishes its mod SDK as `Nebula-<version>-ModSDK.zip` on its release page. `lumalink target add` takes that .zip or its unpacked folder. LumaLink refuses an SDK that holds game files, programs or links, and it adds nothing then.
+
+`lumalink target sync` adds the installed Nebula's own target the same way, from the self-description, headers and mods it installed. A Nebula newer than every target LumaLink has is then a target with no LumaLink update. A Nebula too old to describe its target is refused.
 
 Added targets go to LumaLink's data folder (`LUMALINK_DATA`, when it is set). Uninstalling LumaLink removes them, and it keeps your mods.
 

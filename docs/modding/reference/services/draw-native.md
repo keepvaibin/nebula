@@ -111,7 +111,7 @@ Metal's objects (the pointers are the Objective-C objects named, borrowed for th
 | `uint32_t target_format` | MTLPixelFormat. |
 | `uint32_t depth_format` | MTLPixelFormat (depth and stencil in one texture); 0 at the present point. |
 | `void* depth` | id&lt;MTLTexture&gt;, depth and stencil; null at the present point. |
-| `void* objc_msg_send` | objc_msgSend. |
+| `void* objc_msg_send` | `objc_msgSend`. |
 | `void* sel_register_name` | SEL sel_registerName(const char*). |
 | `void* objc_get_class` | id objc_getClass(const char*). |
 

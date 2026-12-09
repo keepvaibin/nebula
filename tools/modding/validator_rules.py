@@ -21,9 +21,21 @@ GROUPS = [
     ("7", "Data for a library", "A mod's data for a library mod, in `kit/`."),
     ("8", "Preparing, loading and starting", "What the game finds when it prepares, loads and starts the mods."),
 ]
+# Paragraphs under a group's table: what its codes mean beyond their words.
+AFTER = {
+    "8": ["L807 is the game's: when the check cannot finish, the mod is not imported, or it is off at the start and its "
+          "code does\nnot run. It is never checked again without the game's description of itself.",
+          "L808: a mod's check, and the cook of each of its files, has one budget: 2 GiB of memory, 64 Mi records, 64 "
+          "levels of\nnesting and 2^30 steps of work. A patch selector's `glob` or a library's data schema that would "
+          "need more is refused,\nas the game's start would meet it every time; a file the cook would need more for is "
+          "refused with `Cook.Budget`."],
+}
+
 # Phrase groups by the first part of their key, in the order a modder meets them.
+
+# A section's keys start with one of its prefixes.
 PHRASES = [
-    ("Zip", "The ZIP archive"), ("Unpack", "Unpacking"), ("Limit", "Limits"), ("Name", "Entry names"),
+    (("Budget", "Check"), "The check"), ("Zip", "The ZIP archive"), ("Unpack", "Unpacking"), ("Limit", "Limits"), ("Name", "Entry names"),
     ("Clash", "Clashing names"), ("Kind", "Entry kinds"), ("Json", "JSON"), ("Expect", "Expected values"),
     ("Found", "Found values"), ("Game", "The game"), ("Media", "Media"), ("Option", "Options"),
     ("Perm", "Permissions"), ("TakesOver", "takes_over"), ("Save", "Saves"), ("Need", "Needs"),
@@ -88,12 +100,14 @@ def page():
         for c in rows:
             out.append("| %s | %s | %s |" % (c, "Note" if int(c[1:]) in note else "Error", cell(words[c])))
         out.append("")
+        for para in AFTER.get(digit, []):
+            out += [para, ""]
     out += ["## Reasons", "",
             "A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its key.", ""]
     phrases = {k: v for k, v in words.items() if not re.fullmatch(r"L\d{3}", k)}
     used = set()
     for prefix, title in PHRASES:
-        rows = sorted(k for k in phrases if k.split(".")[0] == prefix)
+        rows = sorted(k for k in phrases if k.split(".")[0] in ((prefix,) if isinstance(prefix, str) else prefix))
         if not rows:
             continue
         out += ["### %s" % title, "", "| Key | Words |", "|---|---|"]

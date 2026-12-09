@@ -35,7 +35,7 @@ LumaCore's audio service. `audio` 1.0, no permission: a mod plays its cooked sou
 | `LUMA_AUDIO_RING_MS` | `500` | What a stream holds pushed and not yet played. |
 | `LUMA_AUDIO_NEED_MS` | `100` | Under this much, a stream asks for more (NEED). |
 | `LUMA_AUDIO_VOLUME_MOST` | `4.0f` | A voice's own volume (linear; 1: as cooked). |
-| `LUMA_AUDIO_FADE_MOST_MS` | `10000` | Voice_stop's, music's and music_restore's longest fade. |
+| `LUMA_AUDIO_FADE_MOST_MS` | `10000` | `voice_stop`'s, music's and music_restore's longest fade. |
 | `LUMA_AUDIO_TAPS_MOST` | `2` | Taps a mod holds at once. |
 | `LUMA_AUDIO_TAP_FRAMES` | `1024` | Frames in a SAMPLES block (stereo, float). |
 | `LUMA_AUDIO_GAME_SOUNDS_MOST` | `16` | The game's own sounds a mod holds at once (game_play). |

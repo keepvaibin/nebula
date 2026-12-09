@@ -54,12 +54,12 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 | `--when-option <KEY=VALUE>` | layer: it applies when the option has the value (repeat; a key twice: any of its values). |
 | `--when-region <REGION>` | layer: it applies in these regions (repeat for several). |
 | `--when-language <LANGUAGE>` | layer: it applies in these languages' folders (repeat for several). |
-| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
 | `--when-platform <PLATFORM>` | layer: it applies on these platforms (repeat for several). |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
 | `--when-code` | layer: the mod's code chooses it before content loads. |
 | `--at <PATH>` | file: the game path it is placed at; asset: its path in the mod (default its name); texture: the game texture's name (default the file's name). |
+| `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
 | `--layer <LAYER>` | file, asset, texture: the layer it goes into. |
+| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
 | `--region <REGION>` | save: the region the save file is for. |
 | `--names <FOLDER>` | The game's self-description folder (function rows and types), for the rules on a mod's code. Default: the installed Nebula's when it is the target's release, else the target's. |
 | `--platform <PLATFORM>` | A platform to check the code for (repeat for several). Default: all nine. |

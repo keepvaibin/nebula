@@ -57,7 +57,7 @@ Where a camera is and how it looks (a script's view.Eye): world units and axes.
 
 | Name | Description |
 |---|---|
-| `float eye[3]` | FIXED. |
+| `float eye[3]` | Where the camera is. |
 | `float at[3]` | The point looked at; not at the eye. |
 | `float up[3]` | Not along the look, not zero. |
 | `float fov_y` | Degrees high, above `LUMA_DRAW_VIEW_FOV_LEAST`, under `LUMA_DRAW_VIEW_FOV_MOST`. |

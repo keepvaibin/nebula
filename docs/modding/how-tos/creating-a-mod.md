@@ -28,6 +28,34 @@ contentType: how-tos
 
 LumaLink writes `luma.json` and an empty `base` layer.
 
+## Starting from a template
+
+To start from a working mod of a common kind instead of an empty one, add `--template` with the template's name:
+
+```shell
+lumalink new MOD-FOLDER --id MOD-ID --name "MOD NAME" --summary "ONE LINE ON WHAT IT DOES" --author YOUR-NAME --template hud-overlay
+```
+
+Every template makes a mod that passes `lumalink check` and plays as it is. Change it from there.
+
+| Template | What it makes |
+|---|---|
+| `blank` | A mod with nothing in it yet: `luma.json`, an empty layer and a test that starts the game with it. This is the default. |
+| `texture-pack` | Textures that replace the game's by name, as a texture pack does. It starts with a gold coin. |
+| `music-pack` | Music that replaces the game's tracks. It starts with a quiet loop over the Comet Observatory's music. |
+| `gameplay-script` | LumaScript that changes how the game plays. It starts by counting Mario's jumps in the mod log. |
+| `custom-actor` | A new character, placed in Good Egg Galaxy, who greets Mario when he talks to it. |
+| `custom-galaxy` | A new galaxy: a planet to walk around, its own music, and a star on the far side. |
+| `hud-overlay` | A panel in a corner of the screen with live facts: the stage, coins and star bits. An option hides it. |
+| `library` | A library: functions other mods use with `use MOD-ID.tools`. A small mod in its test uses it. |
+| `modpack` | A modpack: several mods in one `.lumas` file, with their order and defaults. It starts with one member to pack. |
+
+The `library` template needs an ID that is one word of lowercase letters and digits, such as `moontools`, because other mods write the ID in their code.
+
+The `modpack` template makes a modpack folder in `MOD-FOLDER/pack` and its first member, a texture pack, in `MOD-FOLDER/members`. To pack it, see [Packing and sharing a mod](packing-and-sharing-a-mod.md).
+
+In the LumaLink window, **New mod** offers the same templates.
+
 ## Adding to the mod
 
 Each `lumalink add` command changes `luma.json` or copies a file into the right place, and checks the result. The form is always `lumalink add ITEM VALUE MOD-FOLDER`.
@@ -79,15 +107,15 @@ lumalink run MOD-FOLDER
 
 In the LumaLink window, **Play in Nebula** does the same.
 
-### Changing code while you play
+### Changing the mod while you play
 
-When the mod folder has code, the game starts in dev mode. Each time you save a change to a file in `source/`, LumaLink builds the mod and the game reloads its code while you play. LumaLink shows whether the reload worked. Changes to `luma.json` or to content show the next time the game starts. To stop, close the game.
+A mod folder plays in dev mode. Each time you save a change to the code, LumaLink builds it and the game reloads it while you play. Depending on your Nebula, the game reloads textures, shaders, tables, messages and `luma.json` the same way; LumaLink names what it reloads when the game starts. LumaLink shows whether each reload worked. To stop, close the game.
 
-In dev mode, your mod's code and the permissions it declares are allowed without asking, and a crash doesn't turn its code off. Dev mode is available on Windows, Linux, and macOS.
+In dev mode, your mod's code and the permissions it declares are allowed without asking, a crash doesn't turn its code off, and the game plays on saves of its own, so your save files are never written. Dev mode is available on Windows, Linux, and macOS.
 
 To keep values across a reload, call `keep(value)` in your mod's `on stop` and `kept<T>()` in its `on start` (in C, LumaCore's `keep` in `stop` and `kept` in `start`).
 
-For more information, see [lumalink run](../reference/lumalink-commands/run.md).
+For more information, see [Reloading a mod while playing](reloading-a-mod-while-playing.md) and [lumalink run](../reference/lumalink-commands/run.md).
 
 ## Next steps
 

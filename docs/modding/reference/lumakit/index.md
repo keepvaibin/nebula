@@ -17,6 +17,7 @@ LumaKit is one library mod with the id `lumakit`. A mod that uses a module adds 
 | [`kit.area`](area.md) | new kinds of area, placed like the game's, with what happens inside. |
 | [`kit.camera`](camera.md) | the main camera taken for a time, camera rigs for views (follow, eye, side, above), mirror, field of view. A rig is a `draw.ViewCamera` (svc.draw), so the same rig drives the main camera or a `draw.view`. |
 | [`kit.cutscene`](cutscene.md) | scripted scenes of shots and lines, waited on, skippable. |
+| [`kit.debug`](debug.md) | what the game holds, read for tools: the scene's actors, the actor under the pointer, collision and gravity near a point, and wire shapes drawn in the world for a frame. |
 | [`kit.gravity`](gravity.md) | the player's gravity overridden, new gravity shapes placeable like the game's, the gravity at a point. |
 | [`kit.hud`](hud.md) | counters, timers, meters, text, pictures in corners; text in 3D; popups; subtitles; the game's own HUD parts hidden. |
 | [`kit.item`](item.md) | things picked up, placed in stages by name or made by code, in containers, carried in an inventory. |
@@ -26,6 +27,7 @@ LumaKit is one library mod with the id `lumakit`. A mod that uses a module adds 
 | [`kit.player.character`](player-character.md) | a playable character (name, icon, model, animations, voice, constants), switching mid-level, a second player. |
 | [`kit.player.form`](player-form.md) | a power-up: its look, aura, timer, music, what the player's actions do while it lasts, its own physics and scale, and the game's own forms by name to give from code. |
 | [`kit.player.state`](player-state.md) | a new move (its trigger, animation, physics each frame, how it ends, whether it attacks) and the player's constants changed by name. |
+| [`kit.player`](player.md) | the player as a sandbox or a practice tool reads and moves them: where they are, how fast, and coins, star bits, health and air given as play gives them. |
 | [`kit.pointer`](pointer.md) | the star pointer: where it points on screen and in the world, what B throws and what it costs, grabbing, the source that aims it (IR, gyro, mouse, stick), a co-star pointer. |
 | [`kit.progress`](progress.md) | stars beyond 120 and new star kinds counted, comets added to any galaxy, per-file flags and counters, what a star gives, new-file rules. |
 | [`kit.projectile`](projectile.md) | things thrown or shot, with bounces, life, trail, burst and a hit callback. |
@@ -36,6 +38,7 @@ LumaKit is one library mod with the id `lumakit`. A mod that uses a module adds 
 | [`kit.stage`](stage.md) | new galaxies with stars and comets in the domes, a new dome, music per galaxy, warping, stars appearing, the hub replaced, stages built in code. |
 | [`kit.talk`](talk.md) | lines and choices from an actor in the game's balloon, dialogue trees, voice for lines. |
 | [`kit.ui.kit`](ui-kit.md) | widgets for a mod's own panels: buttons, sliders, toggles, color pickers, lists, text fields, a wheel, a model view; pad, mouse and touch focus. |
+| [`kit.ui.panel`](ui-panel.md) | panels in a corner of the screen in Nebula's own style: a title, values, bars, separators, key hints and text lines, shown over the HUD. |
 
 ## When a mod's code fails during a LumaKit call
 
@@ -55,12 +58,14 @@ The kit needs no other library mod. A LumaKit call is cut only when LumaKit's ow
 | `kit.area` | `on_enter`, `on_inside`, `on_leave` |
 | `kit.camera` | none |
 | `kit.cutscene` | a step's `Call` |
+| `kit.debug` | none |
 | `kit.gravity` | a shape's `vector` |
 | `kit.hud` | none |
 | `kit.item` | an item's `Call` |
 | `kit.menu` | a pause entry's `on_choose` |
 | `kit.net.kit` | the link's and page's receivers |
 | `kit.owned` | none |
+| `kit.player` | none |
 | `kit.player.character` | none |
 | `kit.player.form` | `on_spin`, `on_act`, `on_jump`, `on_start`, `on_end` |
 | `kit.player.state` | `motion`, `on_start`, `on_end` |
@@ -74,6 +79,7 @@ The kit needs no other library mod. A LumaKit call is cut only when LumaKit's ow
 | `kit.stage` | `build`, an unlock's `Code` check |
 | `kit.talk` | none |
 | `kit.ui.kit` | a widget's handlers |
+| `kit.ui.panel` | none |
 
 ## Further reading
 

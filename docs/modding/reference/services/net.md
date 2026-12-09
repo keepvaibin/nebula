@@ -31,7 +31,7 @@ LumaCore's net services. Layer 1: `net.local` TCP on this machine and the local 
 | `LUMA_NET_RECEIVED_MOST` | `(1 << 20)` | Bytes a socket holds received and not taken; reading pauses past it. |
 | `LUMA_NET_DATAGRAM_MOST` | `65507` | Needs service version 1.1 or later. Bytes of one datagram (IPv4's most). |
 | `LUMA_NET_ENDPOINT_MOST` | `64` | Needs service version 1.2 or later. Bytes of an endpoint's name. |
-| `LUMA_NET_ENDPOINT_FULL_MOST` | `136` | Needs service version 1.2 or later. Bytes of an endpoint ipc_connect reaches: a mod's own is "nebula.<mod id>.<name>", at most 7 + 64 + 1 + 64. |
+| `LUMA_NET_ENDPOINT_FULL_MOST` | `136` | Needs service version 1.2 or later. Bytes of an endpoint ipc_connect reaches: a mod's own is "nebula.&lt;mod id&gt;.&lt;name&gt;", at most 7 + 64 + 1 + 64. |
 | `LUMA_NET_REQUESTS_MOST` | `8` | Needs service version 1.3 or later. Requests a mod has open at once (each also counts as a socket). |
 | `LUMA_NET_BODY_MOST` | `(64 << 20)` | Needs service version 1.3 or later. Bytes of one answer's body (after gzip); more: ERROR TOO_LARGE. |
 | `LUMA_NET_URL_MOST` | `2048` | Needs service version 1.3 or later. Bytes of a request's url. |
@@ -97,10 +97,10 @@ Needs service version 1.3 or later. What http sends. Everything is copied before
 | `uint32_t timeout_ms` | The whole request, redirects included; 0: `LUMA_NET_TIMEOUT_DEFAULT_MS`. |
 | `const char* method` | "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE" or "OPTIONS"; null: "GET". |
 | `const char* url` | "http://" or "https://", the host as the service's tcp_connect takes it (an IPv6 address in brackets), an optional ":port", then the path and query as they go on the wire ("/" when none). |
-| `const LumaNetHeader* headers` | Header_count of them (may be null with 0). |
+| `const LumaNetHeader* headers` | `header_count` of them (may be null with 0). |
 | `uint32_t header_count` |  |
 | `uint32_t flags` | `LUMA_NET_HTTP_`*. |
-| `const void* body` | Body_bytes of it (may be null with 0); sent with Content-Length. |
+| `const void* body` | `body_bytes` of it (may be null with 0); sent with Content-Length. |
 | `uint64_t body_bytes` |  |
 
 ## `net.local` functions

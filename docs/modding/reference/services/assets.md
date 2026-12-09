@@ -23,9 +23,9 @@ LumaCore's assets service. Layer 1: the game's files as the game reads them, by 
 
 | Name | Value | Description |
 |---|---|---|
-| `LUMA_ASSETS_PATH_MOST` | `1023` | A path (the game's, from the store's root): '/' between parts, letters in either case, "." and ".." steps; a disc path is taken as the game's (an archive "ObjectData/Kuribo.arc" is the folder "ObjectData/Kuribo", a file inside it "ObjectData/Kuribo.arc/kuribo.bdl" that folder's file; ".szs" likewise). A mod path `<id>:<path>` is the file a mod's layer has at assets/<path>, any mod's. At most `LUMA_ASSETS_PATH_MOST` bytes. |
+| `LUMA_ASSETS_PATH_MOST` | `1023` | A path (the game's, from the store's root): '/' between parts, letters in either case, "." and ".." steps; a disc path is taken as the game's (an archive "ObjectData/Kuribo.arc" is the folder "ObjectData/Kuribo", a file inside it "ObjectData/Kuribo.arc/kuribo.bdl" that folder's file; ".szs" likewise). A mod path `<id>:<path>` is the file a mod's layer has at assets/&lt;path&gt;, any mod's. At most `LUMA_ASSETS_PATH_MOST` bytes. |
 | `LUMA_ASSETS_GAME_ONLY` | `1` | The game's own file or folder, under any mod's that replaces it. |
-| `LUMA_ASSETS_PROVIDE_FILES_MOST` | `4096` | 1.1. At most this many files in one provide, and this many bytes provided by one mod over a session (copies of what it provided and withdrew included: the game may still hold them, so they stay until the game ends). |
+| `LUMA_ASSETS_PROVIDE_FILES_MOST` | `4096` | 1.1. At most this many files in one provide, and this many bytes provided by one mod over a session (copies of what it provided and withdrew included: the game may still hold them, so they stay until the game ends; counted by the mod's id, so its reloads and starts again in the session share them). |
 | `LUMA_ASSETS_PROVIDE_MOST` | `(256ull * 1024ull * 1024ull)` | 1.1. Bytes one mod may provide over a session, copies of what it provided and withdrew included. |
 | `LUMA_ASSETS_COOKS_MOST` | `8` | 1.1. Cooks one mod may have waiting or running at once. |
 
@@ -87,7 +87,7 @@ Its size in version 1.0 is 32 bytes.
 |---|---|
 | `const char* path` | Inside the folder provided: '/' between parts, no "." or ".." parts; null or "" with a count of 1: the file is the path itself. |
 | `const void* data` | Its bytes, copied by the call; null only with bytes 0. |
-| `uint64_t bytes` | A file's length; a folder's 0. |
+| `uint64_t bytes` | The bytes at `data`. |
 
 ## `assets` functions
 

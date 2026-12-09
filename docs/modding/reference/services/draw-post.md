@@ -28,7 +28,7 @@ LumaCore's draw.post service: a mod's full-screen pixel programs over the frame.
 | `LUMA_DRAW_POST_PROGRAMS_MOST` | `8` | Programs one mod holds at once. |
 | `LUMA_DRAW_POST_PARAMS_MOST` | `16` | A stage's parameter floats (four rows of four). |
 | `LUMA_DRAW_POST_STAGES` | `2` | The number of stages, `LUMA_DRAW_POST_WORLD` and `LUMA_DRAW_POST_FRAME`. |
-| `LUMA_DRAW_POST_FILE_MAGIC` | `"NBPOST01"` | <name>.post in a mod's store, written by LumaLink's cook: little-endian, unaligned. `LUMA_DRAW_POST_FILE_MAGIC`, then u32 version (1), u32 reads (`LUMA_DRAW_POST_READS_`*), u32 param count, u32 text bytes, then each param (`LUMA_DRAW_POST_PARAM_BYTES`: char name[32] NUL-padded, u32 floats 1 to 4, u32 row 0 to 3, u32 column 0 to 3, float default[4]), then the text (UTF-8, the part LumaLink writes: the params mapped onto post_params and the mod's code; the host adds its prelude and entry). |
+| `LUMA_DRAW_POST_FILE_MAGIC` | `"NBPOST01"` | &lt;name&gt;.post in a mod's store, written by LumaLink's cook: little-endian, unaligned. `LUMA_DRAW_POST_FILE_MAGIC`, then u32 version (1), u32 reads (`LUMA_DRAW_POST_READS_`*), u32 param count, u32 text bytes, then each param (`LUMA_DRAW_POST_PARAM_BYTES`: char name[32] NUL-padded, u32 floats 1 to 4, u32 row 0 to 3, u32 column 0 to 3, float default[4]), then the text (UTF-8, the part LumaLink writes: the params mapped onto post_params and the mod's code; the host adds its prelude and entry). |
 | `LUMA_DRAW_POST_FILE_VERSION` | `1` | The version in a `.post` file (the u32 after the magic). |
 | `LUMA_DRAW_POST_HEADER_BYTES` | `24` | The bytes of a `.post` file's header: the magic and four u32. |
 | `LUMA_DRAW_POST_PARAM_BYTES` | `60` | The bytes of one param in a `.post` file. |

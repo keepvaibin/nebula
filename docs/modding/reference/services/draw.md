@@ -68,7 +68,7 @@ Text placing (text, text_measure): where x is on each line.
 
 ### Other constants
 
-Texture_from_pixels flags.
+`texture_from_pixels` flags.
 
 | Name | Description |
 |---|---|
@@ -81,7 +81,7 @@ Texture_from_pixels flags.
 
 | Name | Description |
 |---|---|
-| `float x, y` | Top left. |
+| `float x, y` | The point. |
 
 ### `LumaDrawVec3`
 

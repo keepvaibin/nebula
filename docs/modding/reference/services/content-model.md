@@ -54,7 +54,7 @@ Its size in version 1.0 is 24 bytes.
 | Name | Description |
 |---|---|
 | `uint32_t size` | `sizeof(LumaPlayerPart)` as the mod was built. |
-| `const char* name` | "MarioHandR": the model, ObjectData/<name>.arc. |
+| `const char* name` | "MarioHandR": the model, ObjectData/&lt;name&gt;.arc. |
 | `const char* joint` | The body's joint it is drawn at ("HandR"); "" for one drawn at the base. |
 
 ## `content.model` functions
