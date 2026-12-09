@@ -323,22 +323,21 @@ bool validate_package(const Validator* v, std::string_view id, const std::filesy
     return true;
 }
 
-ImportCheck import(const std::filesystem::path& folder, const std::vector<StartPackage>& others, const Game& game,
-                   const std::function<bool(std::string_view)>& refused_at_start) {
-    ImportCheck out;
-    const Validator* const v = validator();
-    if (v == nullptr) {
-        // No validator, no import (M-144): the mod's code would otherwise run unchecked.
-        out.refused = true;
-        out.findings.push_back({0u, true, {}, host_sentence(game, "THE MOD CHECKER DID NOT LOAD: REINSTALL NEBULA"), 0u, 0u});
-        return out;
-    }
-    // The packages placed now, each by its kept report: the last start's, else (placed since, or before any start's
-    // check) one made now, alone. On as the list has it, but off when it would not start: refused at the last start, a
-    // report made now with an Error, or a report naming no id (the validator takes those only off).
-    const std::filesystem::path validate = galaxy::mods::mods_folder() / ".cooked" / "validate";
+namespace {
+
+// The packages placed now as luma_validate's `installed`: their ids and kept reports, which `installed` points into.
+struct Placed {
     std::vector<std::string> ids;
     std::vector<std::string> reports;
+    std::vector<LumaInstalledMod> installed;
+};
+
+// Each of `others` by its kept report: the last start's, else (placed since, or before any start's check) one made
+// now, alone. On as the list has it, but off when it would not start: refused at the last start, a report made now with
+// an Error, or a report naming no id (the validator takes those only off).
+void read_placed(const Validator* v, const std::vector<StartPackage>& others, const Game& game,
+                 const std::function<bool(std::string_view)>& refused_at_start, Placed& out) {
+    const std::filesystem::path validate = galaxy::mods::mods_folder() / ".cooked" / "validate";
     std::vector<bool> on;
     for (const StartPackage& p : others) {
         std::string report = read_file(validate / (p.id + ".kept"));
@@ -354,21 +353,45 @@ ImportCheck import(const std::filesystem::path& folder, const std::vector<StartP
             starts = named != nullptr && named[0] != 0;
             v->release(read);
         }
-        ids.push_back(p.id);
-        reports.push_back(std::move(report));
+        out.ids.push_back(p.id);
+        out.reports.push_back(std::move(report));
         on.push_back(starts);
     }
-    std::vector<LumaInstalledMod> installed(ids.size());
-    for (std::size_t i = 0; i < ids.size(); ++i) {
-        installed[i].file = ids[i].c_str();
-        installed[i].on = on[i] ? 1u : 0u;
-        installed[i].kept = reinterpret_cast<const std::uint8_t*>(reports[i].data());
-        installed[i].kept_size = reports[i].size();
+    out.installed.assign(out.ids.size(), LumaInstalledMod{});
+    for (std::size_t i = 0; i < out.ids.size(); ++i) {
+        out.installed[i].file = out.ids[i].c_str();
+        out.installed[i].on = on[i] ? 1u : 0u;
+        out.installed[i].kept = reinterpret_cast<const std::uint8_t*>(out.reports[i].data());
+        out.installed[i].kept_size = out.reports[i].size();
     }
+}
+
+}  // namespace
+
+std::vector<StartPackage> placed_packages() {
+    std::vector<StartPackage> placed;
+    for (const galaxy::mods::ModInfo& mod : galaxy::mods::scan_mods()) {
+        if (mod.package) placed.push_back({mod.id, mod.path, mod.enabled});
+    }
+    return placed;
+}
+
+ImportCheck import(const std::filesystem::path& folder, const std::vector<StartPackage>& others, const Game& game,
+                   const std::function<bool(std::string_view)>& refused_at_start) {
+    ImportCheck out;
+    const Validator* const v = validator();
+    if (v == nullptr) {
+        // No validator, no import (M-144): the mod's code would otherwise run unchecked.
+        out.refused = true;
+        out.findings.push_back({0u, true, {}, host_sentence(game, "THE MOD CHECKER DID NOT LOAD: REINSTALL NEBULA"), 0u, 0u});
+        return out;
+    }
+    Placed placed;
+    read_placed(v, others, game, refused_at_start, placed);
     // One call at import (validator.md 2: no kept report of its own, every rule), last in the list, against them all.
     std::string kept;
     std::vector<Kept> findings;
-    if (!validate_package(v, "import", folder, game, installed, UINT32_MAX, {}, kept, &findings)) {
+    if (!validate_package(v, "import", folder, game, placed.installed, UINT32_MAX, {}, kept, &findings)) {
         // Not checked, not imported (M-144): the validator's L807 in the player's words, else the host's sentence.
         out.refused = true;
         if (findings.empty()) {
@@ -385,8 +408,10 @@ ImportCheck import(const std::filesystem::path& folder, const std::vector<StartP
     return out;
 }
 
-galaxy::mods::PackCheck pack_import(const Game& game) {
-    return [game](const std::filesystem::path& source, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+galaxy::mods::PackCheck pack_import(const Game& game, std::function<std::vector<StartPackage>()> placed_now,
+                                    std::function<bool(std::string_view)> refused_at_start) {
+    return [game, placed_now = std::move(placed_now), refused_at_start = std::move(refused_at_start)](
+               const std::filesystem::path& source, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
         const Validator* const v = validator();
         if (v == nullptr || v->validate_pack == nullptr || v->pack_member_count == nullptr || v->pack_member_at == nullptr ||
             v->id == nullptr) {
@@ -395,9 +420,32 @@ galaxy::mods::PackCheck pack_import(const Game& game) {
             result.findings.push_back({true, 0u, {}, host_sentence(game, "THE MOD CHECKER DID NOT LOAD: REINSTALL NEBULA"), 0u, 0u});
             return false;
         }
-        CallInput call;
-        fill_input(call, source, game);
-        LumaReport* const report = v->validate_pack(&call.input);
+        // Against the packages placed now, as a single mod's import (MODQA-042): a member's needs are met by the player's
+        // mods and the game's own (LumaKit), and its overlaps with them are noted. The validator leaves out a placed
+        // mod of a member's id, so the pack's own copy stands for it.
+        std::vector<StartPackage> others = placed_now ? placed_now() : std::vector<StartPackage>{};
+        const auto check_against = [&](const std::vector<StartPackage>& list) {
+            Placed placed;
+            read_placed(v, list, game, refused_at_start, placed);
+            CallInput call;
+            fill_input(call, source, game);
+            call.input.installed = placed.installed.empty() ? nullptr : placed.installed.data();
+            call.input.installed_count = static_cast<std::uint32_t>(placed.installed.size());
+            return v->validate_pack(&call.input);
+        };
+        LumaReport* report = check_against(others);
+        // The pack installed already (an update): its members now are not the player's other mods, and one the new
+        // version drops must not meet a need. Checked again without them, once its id is known.
+        if (v->state(report) >= 0) {
+            const char* const read_id = v->id(report);
+            const std::string prefix = std::string(read_id != nullptr ? read_id : "") + "+";
+            const auto own = [&](const StartPackage& p) { return prefix.size() > 1 && p.id.starts_with(prefix); };
+            if (std::any_of(others.begin(), others.end(), own)) {
+                std::erase_if(others, own);
+                v->release(report);
+                report = check_against(others);
+            }
+        }
         struct Release {
             const Validator* v;
             LumaReport* r;

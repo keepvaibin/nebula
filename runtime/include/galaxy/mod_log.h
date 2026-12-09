@@ -102,7 +102,8 @@ struct ImportCheck {
 // take them). Any thread; it reads the validator's library, the kept reports and the packages it has to check alone.
 // The work is mod_check.h's, which the Android launcher's import calls too.
 ImportCheck check_import(const std::filesystem::path& folder, const std::vector<StartPackage>& others);
-// The check at import of a .lumas modpack (mod_check.h pack_import) against the same game as check_import's.
+// The check at import of a .lumas modpack (mod_check.h pack_import) against the same game as check_import's, among
+// the packages placed when it runs.
 [[nodiscard]] galaxy::mods::PackCheck check_pack_import();
 
 // EXPORT AS MODPACK (CONTRACT-M1-M2 6): a .lumas at `out` of the mods on in `mods` (the list as saved, in its order),

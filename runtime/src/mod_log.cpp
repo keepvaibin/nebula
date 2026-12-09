@@ -1111,7 +1111,7 @@ ImportCheck check_import(const std::filesystem::path& folder, const std::vector<
 }
 
 galaxy::mods::PackCheck check_pack_import() {
-    return check::pack_import(import_game());
+    return check::pack_import(import_game(), check::placed_packages, [](std::string_view id) { return package_refused(id); });
 }
 
 namespace {

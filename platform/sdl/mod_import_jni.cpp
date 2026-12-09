@@ -88,7 +88,9 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_nebula_galaxy_ModImport_importF
         const fs::path picked(text_of(env, source));
         const galaxy::mods::ImportResult result =
             galaxy::mods::is_pack_file(picked)
-                ? galaxy::mods::import_pack(picked, folder / "mods", galaxy::modlog::check::pack_import(game), report, &cancel)
+                ? galaxy::mods::import_pack(picked, folder / "mods",
+                                            galaxy::modlog::check::pack_import(game, galaxy::modlog::check::placed_packages, {}),
+                                            report, &cancel)
                 : galaxy::mods::import_mod(picked, folder / "mods", report, &cancel, check);
         std::string message = result.message;
         if (result.refused) {

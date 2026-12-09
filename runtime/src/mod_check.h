@@ -125,10 +125,16 @@ std::string read_file(const std::filesystem::path& path);
 ImportCheck import(const std::filesystem::path& folder, const std::vector<StartPackage>& others, const Game& game,
                    const std::function<bool(std::string_view)>& refused_at_start);
 
+// The packages in the mods folder now (each .luma, a pack's members among them), on as the list has them: the others
+// an import is checked among.
+std::vector<StartPackage> placed_packages();
+
 // The check at import of a .lumas (CONTRACT-M1-M2 6): luma_validate_pack against the game, the pack's rules and each
-// bundled member's own, its findings in the played language. Any Error refuses the pack; a check that cannot run (no
-// library, or one without luma_validate_pack) refuses it too (fails closed).
-galaxy::mods::PackCheck pack_import(const Game& game);
+// bundled member's own, among the packages `placed_now` gives (read at the check, as import's `others`; a pack's own
+// installed members left out), its findings in the played language. Any Error refuses the pack; a check that cannot
+// run (no library, or one without luma_validate_pack) refuses it too (fails closed).
+galaxy::mods::PackCheck pack_import(const Game& game, std::function<std::vector<StartPackage>()> placed_now,
+                                    std::function<bool(std::string_view)> refused_at_start);
 
 
 }  // namespace galaxy::modlog::check
