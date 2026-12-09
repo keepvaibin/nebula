@@ -662,6 +662,7 @@ public:
     // The census's names (--diagnostics rt-items): each item's material, by its row, this frame's and those of the
     // frame each frame slot last ran (whose counts the slot's counters hold).
     std::vector<std::string> frame_item_names;
+    std::string later_told;  // the opaque draws after the tracer's point last named (rt-items)
     std::array<std::vector<std::string>, 8u> slot_item_names;
     std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the blocks, before they join the items
     std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the live ones
