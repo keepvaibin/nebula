@@ -809,6 +809,7 @@ public:
     // The map parts (draw slot << 32 | mesh) whose rows this stage has seen: a hash of each one's rows as last seen, and
     // those whose rows have changed since the stage began (a turning planet, a lift, a door): dynamic for the radiance
     // cache (rt_sharc.hlsli kItemDynamic), so a moving part leaves no light behind in the cache's cells.
+    std::uint32_t frame_effect_sprites = 0;   // particle lamps coloured by their sprite's mean (TextureStore::mean_colour)
     std::uint32_t frame_glow_unshadowed = 0;  // glowing bodies this frame that cast no shadow (kMaskGlow)
     int denoiser_told = -1;  // the denoiser last named in the log: 0 the tracer's own filters, 1 DLSS Ray Reconstruction
     std::uint32_t moved_stage = 0xFFFFFFFFu;

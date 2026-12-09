@@ -1532,12 +1532,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(turn[3]), static_cast<double>(turn[7]), static_cast<double>(turn[11]));
             std::fprintf(stderr,
                          "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws, %u of them chains, %u skinned bodies by their root; %u casting no shadow; %u past the cap made area lights), %u "
-                         "particle effects as lamps (of %u draws of a lit effect, %u particles), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam); "
+                         "particle effects as lamps (of %u draws of a lit effect, %u particles, %u coloured by their sprite), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam); "
                          "%u area lights (the farthest side of a bound %.0f units from the eye%s)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
                          rt_->frame_glow_draws, rt_->frame_glow_chains, rt_->frame_glow_skinned, rt_->frame_glow_unshadowed, rt_->frame_glow_left, rt_->frame_lamps_effects,
                          rt_->frame_effect_draws,
-                         rt_->frame_effect_particles, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
+                         rt_->frame_effect_particles, rt_->frame_effect_sprites, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
                          rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
                          rt_->frame_far_glow ? ", past the gathered rays' reach: they look on for it" : "");
             std::fprintf(stderr,
@@ -2097,6 +2097,26 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
             }
             ++rt_->frame_effect_draws;
             double faces = 0.0, centre[3]{}, colour[3]{}, size = 0.0;
+            // The sprite's own colour where a particle's colour takes it (colour modes 1-5): its first map's mean
+            // (TextureStore::mean_colour), held to the brightness the table's luminance was set by (its brightest
+            // channel 0.5, the grey the rows were measured with), so a fire's orange sprite lights orange and a grey
+            // sprite as before; 0.5 grey where the map is unknown.
+            double sprite[3] = {0.5, 0.5, 0.5};
+            if (item.textures != 0u) {
+                const core::TextureTable& maps = registries_.table(item.textures);
+                const std::uint32_t mean = !maps.list.empty() ? texture_store_.mean_colour(maps.list[0].texture) : 0u;
+                double rgb[3], brightest = 0.0;
+                for (unsigned c = 0; c < 3u; ++c) {
+                    rgb[c] = static_cast<double>(mean >> (24u - 8u * c) & 255u) / 255.0;
+                    brightest = std::max(brightest, rgb[c]);
+                }
+                if ((mean & 255u) != 0u && brightest > 1.0 / 255.0) {
+                    for (unsigned c = 0; c < 3u; ++c) {
+                        sprite[c] = 0.5 * rgb[c] / brightest;
+                    }
+                    ++rt_->frame_effect_sprites;
+                }
+            }
             const auto shape_of = [&](std::uint32_t k) {
                 NebulaParticleShape shape;
                 std::memcpy(&shape, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(shape));
@@ -2137,14 +2157,15 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                     centre[c] += face * s.now[c];
                     const double prm = static_cast<double>(s.prm >> (24u - 8u * c) & 255u) / 255.0;
                     const double env = static_cast<double>(s.env >> (24u - 8u * c) & 255u) / 255.0;
+                    const double t = sprite[c];
                     double seen = prm;
                     switch (s.colour_mode) {
-                    case 1u: seen = 0.5; break;                                // the texture's own
-                    case 2u: seen = 0.5 * prm; break;                          // prm by it
-                    case 3u: seen = 0.5 * (prm + 1.0); break;                  // prm to white
-                    case 4u: seen = 0.5 * (env + prm); break;                  // env to prm
-                    case 5u: seen = std::min(env + 0.5 * prm, 1.0); break;     // env and prm by it
-                    default: break;                                             // prm (mode 5, or not given)
+                    case 1u: seen = t; break;                                  // the texture's own
+                    case 2u: seen = t * prm; break;                            // prm by it
+                    case 3u: seen = prm + (1.0 - prm) * t; break;              // prm to white by it
+                    case 4u: seen = env + (prm - env) * t; break;              // env to prm by it
+                    case 5u: seen = std::min(env + t * prm, 1.0); break;       // env and prm by it
+                    default: break;                                             // prm (not given)
                     }
                     colour[c] += face * seen;
                 }
@@ -2565,7 +2586,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_glow_lamps.clear();
     rt_->frame_glow_candidates.clear();
     rt_->frame_effect_lamps.clear();
-    rt_->frame_glow_unshadowed = 0u;
+    rt_->frame_glow_unshadowed = rt_->frame_effect_sprites = 0u;
     rt_->frame_glow_draws = rt_->frame_glow_chains = rt_->frame_glow_skinned = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
     rt_->frame_looks = 0u;
     std::fill_n(rt_->frame_painted, 3u, 0u);
