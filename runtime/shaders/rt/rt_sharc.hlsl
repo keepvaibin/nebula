@@ -102,7 +102,7 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
         uint item, triangle_;
         float2 where_;
         float far_;
-        const uint met = k == 0u ? (rt_closest(from, dir, kDomeReach, kMaskSolid | kMaskCutout, item, triangle_, where_, far_) ? 2u : 0u)
+        const uint met = k == 0u ? (rt_closest(from, dir, kDomeReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_) ? 2u : 0u)
                                  : rt_gather(from, dir, item, triangle_, where_, far_);
         if (met == 0u) {
             last = rt_sky_mean();
