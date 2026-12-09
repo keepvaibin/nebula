@@ -24,11 +24,14 @@ children:
   - /target
   - /import
   - /update
+  - /window
 ---
 
 ## About LumaLink commands
 
 Run `lumalink COMMAND --help` to print any command's help, or `lumalink --help` for the list.
+
+The LumaLink window runs the same commands from buttons. For each button and its command, see [The LumaLink window](window.md).
 
 | Command | Description |
 |---|---|

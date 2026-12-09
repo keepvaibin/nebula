@@ -215,8 +215,11 @@ def index(cmds, top):
            "intro: Every command of the lumalink command-line tool, with its arguments and options.",
            "contentType: reference", "children:"]
     out += ["  - /%s" % n for n, _ in cmds]
+    out += ["  - /window"]
     out += ["---", "", "## About LumaLink commands", "",
             "Run `lumalink COMMAND --help` to print any command's help, or `lumalink --help` for the list.", "",
+            "The LumaLink window runs the same commands from buttons. For each button and its command, see "
+            "[The LumaLink window](window.md).", "",
             "| Command | Description |", "|---|---|"]
     out += ["| [`%s`](%s.md) | %s |" % (n, n, cell(s)) for n, s in cmds]
     out += ["", "## Options of every command", "", "| Option | Description |", "|---|---|"]
