@@ -21,6 +21,15 @@ LumaLink converts these kinds of mods:
 
 A mod can be a folder, an archive (`.zip`, `.7z`, or `.rar`), or a single file.
 
+### Texture packs
+
+* Textures with Dolphin names (`tex1_...`) are renamed to the game's names when LumaLink finds them in your game. The rest keep their Dolphin names, and Nebula renames them on each player's game.
+* Custom mipmap levels (`_mip1`, `_mip2`, ...) and arbitrary mipmaps (`_arb`, before any `_mip`) are kept.
+* A resource pack's `manifest.json` gives the mod its name, version, authors, summary and website, and its `logo.png` becomes the icon.
+* A Dolphin resource pack that comes inside the mod as a `.zip` is unpacked and read with the rest. When it has a texture that the loose files have too, the resource pack's is used, as when Dolphin installs the pack.
+* The game reads PNG and DDS textures. A texture in another format, such as WebP, is left out and named, so you can save it as PNG and convert again.
+* Material maps beside a texture, such as `_nrm`, `_spec`, `_rough`, `_metal` and `_emis`, and material description files are left out and named. Nebula draws a texture's colors only.
+
 ### Options and regions
 
 * Each option in a Riivolution pack becomes a choice the player makes on the game's **Mods** page. Each choice is a layer of the mod.
