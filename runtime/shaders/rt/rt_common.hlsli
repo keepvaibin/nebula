@@ -87,7 +87,9 @@ struct RtItemLight {
 // raised so its face square to the key is whole (ratios and sun alike, 1 where the stage's key reaches white), bit 31
 // clear where every draw's own light has it set.
 RtItemLight rt_item_light(uint at) {
-    const uint word = g_items.Load(at + 88u);
+    // A character's light set is the game's rig for it (a key that follows the camera, an ambient up to 9 times the
+    // frame's: Sea Slide's penguins, Mario), not light of the world: it takes the frame's, as the ground under it.
+    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u ? 0u : g_items.Load(at + 88u);
     RtItemLight own;
     own.sky = word != 0u ? exp2((float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) - 128.0f) / 16.0f)
                          : float3(1.0f, 1.0f, 1.0f);
@@ -133,8 +135,8 @@ float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
     const float3 extra = sky_luma > 1e-6f ? rt_frame_ambient(sky) * (more / sky_luma) : float3(0.0f, 0.0f, 0.0f);
     return held * min(own.sky, 1.0f) + extra * open_;
 }
-ByteAddressBuffer g_sets : register(t2);   // 64 bytes a light set: its fill, then its key where that follows the eye (rt_glue.cpp rt_set_fills)
-static const uint kSetBytes = 64u;
+ByteAddressBuffer g_sets : register(t2);   // 32 bytes a light set: its fill (rt_glue.cpp rt_set_fills)
+static const uint kSetBytes = 32u;
 
 // Item word 1 bit 25 (rt_glue.cpp kRtItemFill): its material's colour channel sums its light set's fill (light 1). Its
 // light set from 1 in bits 8-24.
@@ -154,7 +156,9 @@ float3 rt_set_toward(float3 light, float3 from) {
 float3 rt_fill_light(uint at, float3 n, float3 from, RtItemLight own) {
     const uint flags = g_items.Load(at + 4u);
     const uint set = flags >> 8u & 0x1FFFFu;
-    if ((flags & kItemFill) == 0u || set == 0u || g_sun_curve[0].w == 0.0f) {
+    // Not a character's: its fill is its rig's light by the camera (light 1), unshadowed (Toy Time's Mario lit whole
+    // in the shade).
+    if ((flags & kItemFill) == 0u || (flags & kItemSetCharacter) != 0u || set == 0u || g_sun_curve[0].w == 0.0f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes));
@@ -166,36 +170,6 @@ float3 rt_fill_light(uint at, float3 n, float3 from, RtItemLight own) {
     const float3 a = pow(max(shade, 1e-9f), 1.0f / 2.2f);
     const float facing = saturate(dot(n, rt_set_toward(toward.xyz, from)));
     return max(pow(max(saturate(a + fill * facing), 1e-6f), 2.2f) - min(shade, 1.0f), 0.0f);
-}
-// A character's light as the raster gives it by its light set's key (light 0, following the camera or standing in the
-// world apart from the traced sun: Sea Slide's penguins' stands at the world's 1 1 1): its own ambient and that key on
-// the raster's curve,
-// lin(sat(A + K n.l)), as rt_fill_light sums its fill. The tracer's key is the sun; where the sun does not reach a
-// character (backlit, in a shadow) the caller floors its light at this by its share (rt_apply.hlsl kEyeKeyShare).
-// Without it a backlit character took its own ambient alone in the sky's hue: Sea Slide's penguins lavender (an ambient
-// 3.7 5.2 9.1 times the frame's, which the game's key lifts to white on the raster's clamp), Drip Drop's a deep blue.
-// As the key's part alone over the tracer's sky light (lin(sat(A + K n.l)) - lin(A)) their white bellies took 0.39 of
-// light, grey green: the sky the tracer gives them is far below the ambient the game does. None (0) for an item not a
-// character's, or whose set has no key.
-// Whether the item at `at` is a character's (its light set's key follows the camera: rt_glue.cpp kRtItemSetCharacter).
-bool rt_item_character(uint at) {
-    return (g_items.Load(at + 4u) & kItemSetCharacter) != 0u;
-}
-float3 rt_eye_key(uint at, float3 n, float3 from, RtItemLight own) {
-    const uint flags = g_items.Load(at + 4u);
-    const uint set = flags >> 8u & 0x1FFFFu;
-    if ((flags & kItemSetCharacter) == 0u || set == 0u || g_sun_curve[0].w == 0.0f) {
-        return float3(0.0f, 0.0f, 0.0f);
-    }
-    const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes + 32u));
-    if (toward.w == 0.0f) {
-        return float3(0.0f, 0.0f, 0.0f);
-    }
-    const float3 key = max(asfloat(g_sets.Load4((set - 1u) * kSetBytes + 48u)).rgb, 0.0f);
-    const float3 shade = pow(max(saturate(g_sun_curve[0].rgb), 1e-6f), 2.2f) * own.sky;
-    const float3 a = pow(max(shade, 1e-9f), 1.0f / 2.2f);
-    const float facing = saturate(dot(n, rt_set_toward(toward.xyz, from)));
-    return pow(max(saturate(a + key * facing), 1e-6f), 2.2f);
 }
 // The least sky and bounce light a surface the eye sees takes (rt_apply.hlsl): the art's fill (g_sun_curve[1].w, the
 // frame's ambient share in linear light) by its own ambient's ratio, in the frame's ambient hue; the near field's
@@ -541,16 +515,12 @@ float rt_program_alpha_input(uint sel, bool operand, float4 reg[4], float4 t, fl
     return sel == 4u ? t.a : sel == 5u ? ras.a : sel == 6u ? k : 0.0f;
 }
 
-// The most a program's colour passes white by that the light multiplies again (S.base's alpha, rt_base_over: 0.5 +
-// 0.5 / over in eight bits).
+// The most a program's colour passes white by (S.base's alpha: 0.5 + 0.5 / over in eight bits).
 static const float kRtOverMost = 4.0f;
 // S.base's alpha (rt_surface.hlsl): 0 where only the record's colour is known; else 0.5 + 0.5 / over, over the factor its
-// program passed white by (1: none). rt_base_over its factor (1 for a record's colour).
+// program passed white by (1: none). Above 0.5: the program's own colour is known.
 float rt_base_alpha(bool own, float over) {
     return own ? 0.5f + 0.5f / clamp(over, 1.0f, kRtOverMost) : 0.0f;
-}
-float rt_base_over(float a) {
-    return a > 0.5f ? clamp(0.5f / max(a - 0.5f, 1e-3f), 1.0f, kRtOverMost) : 1.0f;
 }
 
 float rt_program_finish(float v, uint bias, uint scale, bool clamp_) {

@@ -617,6 +617,13 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME galaxy_dev_tools_tests
     COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/dev_tools_test.py")
 add_test(NAME galaxy_text_check COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/nebula_text.py" --check)
+# Ray tracing lights a character as the ground under it, nothing of the game's character rig (its camera key, its
+# ambient, its fill, its lit channel multiplied again): tools/check_rt_character_light.py, a reading of the RT
+# shaders, and its own checks (planted faults refused).
+add_test(NAME galaxy_rt_character_light_check
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_rt_character_light.py" --root "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME galaxy_rt_character_light_check_tests
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_rt_character_light_test.py")
 
 set(rt runtime/src)
 set(render_src runtime/src/render)
