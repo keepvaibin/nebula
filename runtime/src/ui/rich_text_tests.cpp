@@ -159,6 +159,36 @@ void as_a_page() {
     if (page.find("Dome") != std::string::npos) expect(false, "a picture is not in the page's text");
 }
 
+void as_a_styled_page() {
+    const Doc doc = parse(
+        "# Moon Jump\n\nJump **higher** on [badge:green]low[/badge] gravity.\n\n- one\n- *two*\n1. ~~first~~\n\n"
+        "> [!WARNING]\n> Saves differ.\n> Twice.\n\n![Dome](media/dome.png)\n---\n"
+        "### See [the site](https://example.com), [here](https://example.com) or `a b`.\n\n"
+        "> quoted\n\n[color:#7FD4FF]blue [badge:gray]X[/badge][/color]");
+    const std::string page = to_styled(doc, {"Note", "Tip", "Warning"});
+    expect(page == "\x01" "1Moon Jump\n\nJump \x02" "bhigher\x03 on \x02g2low\x03 gravity.\n\n- one\n- \x02itwo\x03\n"
+                   "1. \x02sfirst\x03\n\n\x01WWarning\n\x01wSaves differ.\n\x01wTwice.\n\n\x01-\n\n"
+                   "\x01" "3See \x02lthe site\x03 (https://example.com), \x02lhere\x03 (https://example.com) or \x02" "ca b\x03.\n\n"
+                   "\x01qquoted\n\n\x02k7FD4FFblue \x02g6X\x03\x03",
+           "a text as a styled page: its marks for the game's ABOUT window");
+    if (page.find("Dome") != std::string::npos) expect(false, "a picture is not in the styled page's text");
+    // Without marks it reads as the plain page does, but for the card's label (no colon) and the line across the page.
+    std::string bare;
+    for (std::size_t i = 0; i < page.size(); ++i) {
+        const char c = page[i];
+        if (c == '\x01' || (c == '\x02' && i + 1 < page.size())) {
+            const char what = page[++i];
+            if (c == '\x02' && what == 'k') i += 6;
+            if (c == '\x02' && what == 'g') ++i;
+            if (c == '\x01' && what == '-') bare += "---";
+            continue;
+        }
+        if (c != '\x03') bare += c;
+    }
+    expect(bare.find("Jump higher on low gravity.") != std::string::npos && bare.find("Warning\nSaves differ.") != std::string::npos,
+           "the marks hold the plain page's words");
+}
+
 void links_and_pictures() {
     expect(link_ok("https://example.com/a?b#c") && link_ok("http://a.b:8080/x"), "web links");
     expect(!link_ok("https://example") && !link_ok("https://-a.com") && !link_ok("https://a.com:") &&
@@ -178,6 +208,7 @@ int main() {
     no_input_makes_it_fail();
     links_and_pictures();
     as_a_page();
+    as_a_styled_page();
     if (s_failures != 0) {
         std::fprintf(stderr, "rich text tests FAILED (%d)\n", s_failures);
         return 1;

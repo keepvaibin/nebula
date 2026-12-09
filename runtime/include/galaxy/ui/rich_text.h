@@ -82,5 +82,11 @@ struct Labels {
 // apart), "- " before a bullet, its number before a numbered item, a card's kind then its lines, a link as its label
 // and its address, a badge in brackets. Pictures are left out (the page shows them on their own).
 [[nodiscard]] std::string to_text(const Doc& doc, const Labels& labels);
+// The same page with the marks the game's ABOUT window draws styled (native/petari/include/Game/Screen/
+// NebulaRichPage.hpp: U+0001 and a line's kind at its start, U+0002 and a mark's letter to open one, U+0003 to close it):
+// headings, a card's label and lines, the line across the page, bold, italic, struck, code, a link's label (its address
+// after it in brackets, as to_text has it), a colour and a badge. The text itself holds no character under U+0020
+// (parse refuses them; any left is dropped).
+[[nodiscard]] std::string to_styled(const Doc& doc, const Labels& labels);
 
 }  // namespace galaxy::rich_text

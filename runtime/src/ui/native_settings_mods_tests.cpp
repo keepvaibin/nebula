@@ -389,6 +389,12 @@ void card() {
         from = at;
     }
     expect(every, "and the whole description is there, in order");
+    // Styled (MODQA-032 part 2): the mod's name and the description's heading as headings, the note as a card's line
+    // with its bold and badge, as the window draws them (NebulaRichPage.hpp).
+    expect(!pages.empty() && pages[0].rfind("\x01" "1", 0) == 0 && all.find("\n\x01" "1Card\n") != std::string::npos,
+           "the ABOUT page's headings are marked");
+    expect(all.find("\x01nRead \x02" "bthis\x03 \x02g3NEW\x03.") != std::string::npos, "a note's line is marked, its bold and badge too");
+    if (pages.empty() || all.find("\x01nRead") == std::string::npos) std::fprintf(stderr, "  page 1: %s\n", pages.empty() ? "" : pages[0].c_str());
     expect(std::find(pages.begin(), pages.end(), "The first picture") != pages.end() &&
                std::find(pages.begin(), pages.end(), "The inline coin") != pages.end(),
            "a picture's page has its caption");
@@ -503,7 +509,7 @@ int main() {
           R"("layers":[{"name":"layer"}]})");
     {
         // A description of many short lines and one long paragraph (MODQA-032), and a picture of its own.
-        std::string about = "# Card\n\n";
+        std::string about = "# Card\n\n> [!NOTE]\n> Read **this** [badge:red]NEW[/badge].\n\n";
         for (int i = 1; i <= 30; ++i) about += "- Item " + std::to_string(i) + " of the list.\n";
         about += "\n";
         for (int i = 0; i < 200; ++i) about += "word" + std::to_string(i) + " ";  // 1290 characters: under kMaxLine

@@ -72,6 +72,8 @@ native_test(native_panel_fit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_fit_
 native_test(native_panel_keys_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_keys_tests.cpp")
 # A pack member's kinds by the name its stage files place, "<mod id>/<name>" (MODQA-045, header only).
 native_test(native_alias_names_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/alias_names_tests.cpp")
+# A mod's ABOUT page styled: Rich Text's marks laid out as text and boxes (MODQA-032, header only).
+native_test(native_rich_page_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/rich_page_tests.cpp")
 # The particle shapes' corners (R4.4) against the old eye-space matrices through the camera's inverse.
 native_test(native_particle_shape_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_shape_tests.cpp")
 # The renderer's numbers for the game's textures: kept as the table grows; a table the heap cannot hold panics (P-255).

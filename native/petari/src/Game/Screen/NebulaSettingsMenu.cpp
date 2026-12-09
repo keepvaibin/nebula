@@ -14,6 +14,7 @@
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Screen/NebulaIcons.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
+#include "Game/Screen/NebulaRichPage.hpp"
 #include "Game/Screen/NebulaRunParts.hpp"
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
@@ -350,6 +351,12 @@ namespace {
     const s32 cTableLinesMax = 64;
     const s32 cTableCellsMax = 256;
     const s32 cTableCellsFirst = 48;    // the cells' boxes made with the screen; more when a page has more
+    // A styled ABOUT page's panes (NebulaRichPage.hpp), made when a page first needs them: at most these, else the page is
+    // drawn plain; a text pane's room in characters (a piece is a line's at most).
+    const u32 cRichTextsMost = 260;
+    const u32 cRichBoxesMost = 96;
+    const u32 cRichOversMost = 64;
+    const u32 cRichTextRoom = 320;
     const f32 cGraphLabelSize = 10.5f;
     const f32 cGraphLabelGap = 6.0f;    // the scale's values and the lines' names from the picture
     const f32 cGraphStageRow = 15.0f;   // the stages' numbers over the picture
@@ -1366,6 +1373,13 @@ private:
     void place(const NebulaSettingsView& rView);
     void placeHome();
     void hideQuestionExtras();
+    // A marked ABOUT page drawn styled: laid out (again for another page or width) and its panes filled; false when it
+    // has no marks or more pieces than the panes hold (it is then drawn plain).
+    bool fillRichPage(const char16_t* pPage, u32 length, f32 width);
+    bool drawRichPage();
+    void hideRichPage();
+    static NebulaRichPage::f32 richWidth(void* pUser, const char16_t* pText, NebulaRichPage::u32 length, NebulaRichPage::f32 size);
+    f32 richSpace(f32 size);
     void setOff(Button& rButton, bool off);
     void fillLongQuestion(const NebulaSettingsView& rView, const Question& rQuestion);
     void fillResults(const NebulaSettingsView& rView);
@@ -1508,6 +1522,28 @@ private:
     f32 mResultsNumberWidth;
     f32 mResultsTitleWidth;
     MR::GrowBuffer< TextBox* > mCellBoxes;
+    // A styled ABOUT page (MODQA-032): its layout, the page it is of and the width it was made for, and its panes under
+    // one group placed where the page's text goes: boxes under the text, the text, lines over it, each a pool.
+    NebulaRichPage::Layout* mRichLayout;
+    MR::GrowBuffer< char16_t > mRichPage;
+    MR::GrowBuffer< char16_t > mRichScratch;
+    u32 mRichPageLength;
+    f32 mRichWidth;
+    bool mRichDrawn;   // the layout is in the panes
+    bool mRichStyled;  // this page is shown styled
+    f32 mRichSpaceSize;
+    f32 mRichSpaceWidth;
+    Pane* mRichRoot;
+    Pane* mRichUnder;
+    Pane* mRichText;
+    Pane* mRichOver;
+    TextBox* mRichMeasure;
+    MR::GrowBuffer< TextBox* > mRichTexts;
+    MR::GrowBuffer< Window* > mRichBoxes;
+    MR::GrowBuffer< Window* > mRichOvers;
+    u32 mRichTextsMade;
+    u32 mRichBoxesMade;
+    u32 mRichOversMade;
     s32 mCellBoxesMade;
     MR::GrowBuffer< TableCell > mCells;
     s32 mCellCount;
@@ -1771,6 +1807,26 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     mHdrDragging = false;
     memset(&mCellBoxes, 0, sizeof(mCellBoxes));
     mCellBoxesMade = 0;
+    mRichLayout = nullptr;
+    memset(&mRichPage, 0, sizeof(mRichPage));
+    memset(&mRichScratch, 0, sizeof(mRichScratch));
+    mRichPageLength = 0;
+    mRichWidth = 0.0f;
+    mRichDrawn = false;
+    mRichStyled = false;
+    mRichSpaceSize = 0.0f;
+    mRichSpaceWidth = 0.0f;
+    mRichRoot = nullptr;
+    mRichUnder = nullptr;
+    mRichText = nullptr;
+    mRichOver = nullptr;
+    mRichMeasure = nullptr;
+    memset(&mRichTexts, 0, sizeof(mRichTexts));
+    memset(&mRichBoxes, 0, sizeof(mRichBoxes));
+    memset(&mRichOvers, 0, sizeof(mRichOvers));
+    mRichTextsMade = 0;
+    mRichBoxesMade = 0;
+    mRichOversMade = 0;
     memset(&mCells, 0, sizeof(mCells));
     mCellCount = 0;
     memset(&mLineKinds, 0, sizeof(mLineKinds));
@@ -2115,6 +2171,19 @@ bool NebulaSettingsScreen::build() {
     }
     paint(mProgressTrack, cSliderTrack, cSliderTrack);
     paint(mProgressFill, cSliderFill, cSliderFill);
+    // A styled ABOUT page's group, over the page's text and under the answers; its pools fill when a page needs them.
+    mRichRoot = makeGroup(mQuestionBody, "NsRich");
+    mRichUnder = makeGroup(mRichRoot, "NsRichU");
+    mRichText = makeGroup(mRichRoot, "NsRichT");
+    mRichOver = makeGroup(mRichRoot, "NsRichO");
+    mRichMeasure = makeText(mKits, mRichRoot, "NsRichM", cRichTextRoom);
+    mRichLayout = new NebulaRichPage::Layout;
+    if (mRichRoot == nullptr || mRichUnder == nullptr || mRichText == nullptr || mRichOver == nullptr || mRichMeasure == nullptr) {
+        return false;
+    }
+    setTextStyle(mRichMeasure, cLicenseTextSize, cText, cText, 3);
+    mRichMeasure->SetVisible(false);
+    mRichRoot->SetVisible(false);
     for (s32 i = 0; i < ChoiceNum; i++) {
         char name[16];
         nebula_snprintf(name, sizeof(name), "NsChoice%d", static_cast< int >(i));
@@ -2641,15 +2710,30 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         } else {
             getText(pageText, rView.status_number == -2 ? "SettingsLicenseFailed" : "SettingsLicenseLoading");
         }
-        const char16_t* const page = pageText.c_str();
-        setAnchor(mQuestionText, 3);
-        setTextSize(mQuestionText, cLicenseTextSize);
+        const char16_t* page = pageText.c_str();
         u32 pageLength = 0;
         while (page[pageLength] != 0) {
             pageLength++;
         }
-        mQuestionText->GrowTextRoom(pageLength);
         const f32 pageRoom = mPanelWidth - cLicenseInset * 2.0f - cQuestionMargin * 2.0f;
+        // A mod's description styled (MODQA-032): its headings, cards, marks and badges drawn as they read.
+        if (rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT && fillRichPage(page, pageLength, pageRoom)) {
+            for (s32 i = 0; i < mChoiceCount; i++) {
+                fillKeyCap(mChoices[i].mKey, rQuestion.mKeys[i], rView.input, false);
+            }
+            return;
+        }
+        hideRichPage();
+        if (NebulaRichPage::marked(page, pageLength)) {
+            // Too many pieces for the panes: drawn plain, its marks left out.
+            char16_t* const pPlain = mRichScratch.room(pageLength + 1);
+            pageLength = NebulaRichPage::unmark(page, pageLength, pPlain);
+            pPlain[pageLength] = 0;
+            page = pPlain;
+        }
+        setAnchor(mQuestionText, 3);
+        setTextSize(mQuestionText, cLicenseTextSize);
+        mQuestionText->GrowTextRoom(pageLength);
         // Lines broken at the last space that fits, measured once for a page: the box alone would break inside a word.
         static u32 shownLength = 0;
         char16_t* const pShown = shown.room(static_cast< u32 >(pageLength) + 1);
@@ -2930,6 +3014,153 @@ void NebulaSettingsScreen::fillLauncher(s32 view) {
 }
 
 // The benchmark's panes and the ones a question may have changed, back as the other questions want them.
+// A piece's width as the page's text draws it at `size` (NebulaRichPage's measure). The font's box leaves out a lone
+// space, so spaces are measured between letters.
+NebulaRichPage::f32 NebulaSettingsScreen::richWidth(void* pUser, const char16_t* pText, NebulaRichPage::u32 length,
+                                                    NebulaRichPage::f32 size) {
+    NebulaSettingsScreen* const pScreen = static_cast< NebulaSettingsScreen* >(pUser);
+    u32 spaces = 0;
+    while (spaces < length && pText[spaces] == u' ') {
+        spaces++;
+    }
+    if (spaces == length) {
+        return pScreen->richSpace(size) * static_cast< f32 >(length);
+    }
+    const u32 shown = length < cRichTextRoom ? length : cRichTextRoom;
+    char16_t* const pCopy = pScreen->mRichScratch.room(shown + 1);
+    memcpy(pCopy, pText, shown * sizeof(char16_t));
+    pCopy[shown] = 0;
+    setTextSize(pScreen->mRichMeasure, size);
+    setText(pScreen->mRichMeasure, pCopy);
+    f32 width = 0.0f;
+    f32 height = 0.0f;
+    measure(pScreen->mRichMeasure, 100000.0f, &width, &height);
+    return width;
+}
+
+f32 NebulaSettingsScreen::richSpace(f32 size) {
+    if (size != mRichSpaceSize) {
+        mRichSpaceSize = size;
+        mRichSpaceWidth = richWidth(this, u"x x", 3, size) - richWidth(this, u"xx", 2, size);
+        mRichSpaceWidth = mRichSpaceWidth > 0.0f ? mRichSpaceWidth : size * 0.3f;
+    }
+    return mRichSpaceWidth;
+}
+
+bool NebulaSettingsScreen::fillRichPage(const char16_t* pPage, u32 length, f32 width) {
+    if (mRichLayout == nullptr || !NebulaRichPage::marked(pPage, length)) {
+        return false;
+    }
+    bool same = mRichPageLength == length && mRichWidth == width && mRichPage.mItems != nullptr;
+    for (u32 i = 0; same && i < length; i++) {
+        same = mRichPage[i] == pPage[i];
+    }
+    if (!same) {
+        char16_t* const pCopy = mRichPage.room(length + 1);
+        memcpy(pCopy, pPage, length * sizeof(char16_t));
+        pCopy[length] = 0;
+        mRichPageLength = length;
+        mRichWidth = width;
+        const NebulaRichPage::Measure measuring = {this, richWidth};
+        NebulaRichPage::lay(mRichPage.mItems, length, width, cLicenseTextSize, measuring, mRichLayout);
+        mRichDrawn = drawRichPage();
+    }
+    if (!mRichDrawn) {
+        return false;
+    }
+    mQuestionText->SetVisible(false);
+    mRichRoot->SetVisible(true);
+    mRichStyled = true;
+    mQuestionInk = mRichLayout->mHeight;
+    return true;
+}
+
+// The layout into the panes, made as far as it needs; false when it needs more than the pools may hold.
+bool NebulaSettingsScreen::drawRichPage() {
+    const NebulaRichPage::Layout& rLayout = *mRichLayout;
+    if (rLayout.mFull || rLayout.mTexts > cRichTextsMost || rLayout.mBoxes > cRichBoxesMost || rLayout.mOvers > cRichOversMost) {
+        return false;
+    }
+    while (mRichTextsMade < rLayout.mTexts) {
+        const MR::FormattedName name("NsRichT%d", static_cast< int >(mRichTextsMade));
+        TextBox* const pBox = makeText(mKits, mRichText, name.c_str(), cRichTextRoom);
+        if (pBox == nullptr) {
+            return false;
+        }
+        setInfluencedAlphaRecursive(pBox, 0);
+        mRichTexts.room(mRichTextsMade + 1)[mRichTextsMade] = pBox;
+        mRichTextsMade++;
+    }
+    while (mRichBoxesMade < rLayout.mBoxes || mRichOversMade < rLayout.mOvers) {
+        const bool over = mRichBoxesMade >= rLayout.mBoxes;
+        const u32 i = over ? mRichOversMade : mRichBoxesMade;
+        const MR::FormattedName name(over ? "NsRichO%d" : "NsRichB%d", static_cast< int >(i));
+        Window* const pBox = makeWindow(mKits, over ? mRichOver : mRichUnder, name.c_str());
+        if (pBox == nullptr) {
+            return false;
+        }
+        setInfluencedAlphaRecursive(pBox, 0);
+        if (over) {
+            mRichOvers.room(i + 1)[i] = pBox;
+            mRichOversMade++;
+        } else {
+            mRichBoxes.room(i + 1)[i] = pBox;
+            mRichBoxesMade++;
+        }
+    }
+    u32 texts = 0;
+    u32 boxes = 0;
+    u32 overs = 0;
+    for (u32 i = 0; i < rLayout.mCount; i++) {
+        const NebulaRichPage::Item& rItem = rLayout.mItems[i];
+        if (rItem.mKind == NebulaRichPage::Item::Box) {
+            Window* const pBox = rItem.mOver ? mRichOvers[overs++] : mRichBoxes[boxes++];
+            paint(pBox, rItem.mColor, rItem.mRing);
+            shape(pBox, rItem.mX, -rItem.mY, rItem.mW, rItem.mH, rItem.mRadius);
+            pBox->SetVisible(true);
+            continue;
+        }
+        u32 length = rItem.mEnd - rItem.mBegin;
+        length = length < cRichTextRoom ? length : cRichTextRoom;
+        char16_t* const pCopy = mRichScratch.room(length + 1);
+        memcpy(pCopy, mRichPage.mItems + rItem.mBegin, length * sizeof(char16_t));
+        pCopy[length] = 0;
+        // Bold: the same letters again a little to the right.
+        for (s32 pass = 0; pass < (rItem.mBold ? 2 : 1); pass++) {
+            TextBox* const pBox = mRichTexts[texts++];
+            setTextStyle(pBox, rItem.mSize, rItem.mColor, rItem.mColor, 3);
+            setText(pBox, pCopy);
+            f32 width = 0.0f;
+            f32 height = 0.0f;
+            measure(pBox, 100000.0f, &width, &height);
+            pBox->mTranslate = Vec3f(rItem.mX + static_cast< f32 >(pass) * rItem.mSize * NebulaRichPage::cBoldShift,
+                                     textCentre(-rItem.mY, rItem.mSize), 0.0f);
+            pBox->SetVisible(true);
+        }
+    }
+    for (u32 i = texts; i < mRichTextsMade; i++) {
+        mRichTexts[i]->SetVisible(false);
+    }
+    for (u32 i = boxes; i < mRichBoxesMade; i++) {
+        mRichBoxes[i]->SetVisible(false);
+    }
+    for (u32 i = overs; i < mRichOversMade; i++) {
+        mRichOvers[i]->SetVisible(false);
+    }
+    return true;
+}
+
+// The page's text drawn as any page's again.
+void NebulaSettingsScreen::hideRichPage() {
+    if (mRichRoot != nullptr) {
+        mRichRoot->SetVisible(false);
+    }
+    if (mRichStyled) {
+        mRichStyled = false;
+        mQuestionText->SetVisible(true);
+    }
+}
+
 void NebulaSettingsScreen::hideQuestionExtras() {
     mResultsNumber->SetVisible(false);
     mHdrBlack->SetVisible(false);
@@ -2963,6 +3194,7 @@ void NebulaSettingsScreen::hideQuestionExtras() {
         mModPicture->SetVisible(false);
     }
     mQuestionText->mScale = Vec2f(1.0f, 1.0f);
+    hideRichPage();
     mAskWidth = 0.0f;
     mAskHeight = 0.0f;
     mAskTextWidth = 0.0f;
@@ -5152,6 +5384,13 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
             placeResults(panelWidth, height, answersY);
         } else if (license) {
             mQuestionText->mTranslate = Vec3f(-panelWidth * 0.5f + cQuestionMargin, top - mQuestionInk * 0.5f, 0.0f);
+            if (mRichStyled) {
+                const f32 room = top - (answersY + cButtonHeight * 0.5f + gap);
+                const f32 high = mRichLayout->mHeight;
+                const f32 scale = high > room && room > 0.0f ? room / high : 1.0f;
+                mRichRoot->mTranslate = Vec3f(-panelWidth * 0.5f + cQuestionMargin, top, 0.0f);
+                mRichRoot->mScale = Vec2f(scale, scale);
+            }
         } else {
             const f32 textX = askWidth > 0.0f && mAskLeft ? -mAskTextWidth * 0.5f : 0.0f;
             mQuestionText->mTranslate = Vec3f(textX, textCentre(textY, askWidth > 0.0f ? mAskTextSize : cTextSize + 1.0f), 0.0f);

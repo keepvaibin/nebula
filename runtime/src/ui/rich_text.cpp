@@ -656,7 +656,92 @@ std::string shown(const std::vector<Inline>& runs) {
     return out;
 }
 
+// A text's own words for a styled page: no character under U+0020, which would read as a mark.
+std::string unmarked(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+        if (static_cast<unsigned char>(c) >= 0x20u) out.push_back(c);
+    }
+    return out;
+}
+
+std::string styled(const std::vector<Inline>& runs) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    const auto mark = [&out](char what, const std::string& inside) {
+        out += '\x02';
+        out += what;
+        out += inside;
+        out += '\x03';
+    };
+    for (const Inline& run : runs) {
+        switch (run.kind) {
+        case Inline::Kind::Text: out += unmarked(run.text); break;
+        case Inline::Kind::Bold: mark('b', styled(run.children)); break;
+        case Inline::Kind::Italic: mark('i', styled(run.children)); break;
+        case Inline::Kind::Strike: mark('s', styled(run.children)); break;
+        case Inline::Kind::Code: mark('c', unmarked(run.text)); break;
+        case Inline::Kind::Badge: mark('g', std::string(1, static_cast<char>('0' + (run.value < 7u ? run.value : 6u))) + unmarked(run.text)); break;
+        case Inline::Kind::Color: {
+            std::string hex;
+            for (int shift = 20; shift >= 0; shift -= 4) hex += kHex[(run.value >> shift) & 0xFu];
+            mark('k', hex + styled(run.children));
+            break;
+        }
+        case Inline::Kind::Link: {
+            const std::string label = shown(run.children);
+            if (label.empty() || label == run.url) {
+                mark('l', unmarked(run.url));
+            } else {
+                mark('l', styled(run.children));
+                out += " (" + unmarked(run.url) + ")";
+            }
+            break;
+        }
+        }
+    }
+    return out;
+}
+
 }  // namespace
+
+std::string to_styled(const Doc& doc, const Labels& labels) {
+    std::string out;
+    bool list_before = false;
+    for (const Block& block : doc.blocks) {
+        std::string text;
+        switch (block.kind) {
+        case Block::Kind::Heading:
+            text = std::string("\x01") + static_cast<char>('0' + (block.level >= 1u && block.level <= 3u ? block.level : 3u)) +
+                   styled(block.text);
+            break;
+        case Block::Kind::Paragraph: text = styled(block.text); break;
+        case Block::Kind::Bullet: text = "- " + styled(block.text); break;
+        case Block::Kind::Numbered: text = std::to_string(block.number) + ". " + styled(block.text); break;
+        case Block::Kind::Callout: {
+            const char kind = block.callout == Callout::Note ? 'n' : block.callout == Callout::Tip ? 't'
+                              : block.callout == Callout::Warning                                ? 'w'
+                                                                                                 : 'q';
+            const std::string& label = kind == 'n' ? labels.note : kind == 't' ? labels.tip : kind == 'w' ? labels.warning
+                                                                                                           : std::string();
+            if (!label.empty()) text = std::string("\x01") + static_cast<char>(kind - 'a' + 'A') + unmarked(label);
+            for (const std::vector<Inline>& line : block.lines) {
+                text += (text.empty() ? "" : "\n") + std::string("\x01") + kind + styled(line);
+            }
+            break;
+        }
+        case Block::Kind::Separator: text = "\x01-"; break;
+        case Block::Kind::Picture: break;
+        }
+        if (text.empty()) continue;
+        const bool list = block.kind == Block::Kind::Bullet || block.kind == Block::Kind::Numbered;
+        if (!out.empty()) out += list && list_before ? "\n" : "\n\n";
+        out += text;
+        list_before = list;
+    }
+    return out;
+}
 
 std::string to_text(const Doc& doc, const Labels& labels) {
     std::string out;

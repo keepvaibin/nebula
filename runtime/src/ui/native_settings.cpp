@@ -2748,7 +2748,7 @@ std::string mod_title(const galaxy::mods::ModInfo& mod) {
 }
 
 // The pictures a mod's page shows: at most kMenuPictureSide texels a side, a larger one shown by the first of its
-// halved levels that fits, else shrunk to it (P-211). Files over 64 MB, and pictures over 8192 a side, are not read at
+// halved levels that fits, else shrunk to it (P-211). Files over 64 MB, and pictures over 4096 a side, are not read at
 // all.
 constexpr unsigned kMenuPictureSide = 1024u;
 
@@ -6310,17 +6310,32 @@ std::vector<std::string> license_pages(const std::string& text) {
     };
     const auto rows_of = [&chars](std::string_view s) { return std::max<std::size_t>(1u, (chars(s) + kLineChars - 1u) / kLineChars); };
     // The text's lines; one too long for a page alone cut at spaces into pieces of at most half a page, each piece after
-    // the first going on with a space where it was cut.
+    // the first going on with a space where it was cut. A styled page's line (rich_text.h to_styled) begins with U+0001
+    // and its kind: a heading's letters are larger and a card has a frame, so they take more of the page.
     struct Piece {
         std::string_view text;
-        bool goes_on = false;  // the piece continues the line before it
+        bool goes_on = false;   // the piece continues the line before it
+        std::string_view mark;  // its line's mark, put back when the piece begins a page
+        bool tall = false;      // a heading's: twice the rows (its size and the room above it)
+        bool framed = false;    // the first line of a card: a row more for the card's frame
     };
+    const auto piece_rows = [&rows_of](const Piece& p) { return rows_of(p.text) * (p.tall ? 2u : 1u) + (p.framed ? 1u : 0u); };
     std::vector<Piece> pieces;
     constexpr std::size_t kPieceChars = kLineChars * (kPageLines / 2u);
+    char kind_before = 0;
     for (std::size_t at = 0; at <= clean.size();) {
         const std::size_t end = clean.find('\n', at);
         std::string_view line = std::string_view(clean).substr(at, end == std::string::npos ? std::string::npos : end - at);
         at = end == std::string::npos ? clean.size() + 1u : end + 1u;
+        const std::string_view mark = line.size() >= 2u && line[0] == '\x01' ? line.substr(0, 2) : std::string_view();
+        const char kind = mark.empty() ? 0 : mark[1];
+        const bool card = kind == 'N' || kind == 'T' || kind == 'W' || kind == 'n' || kind == 't' || kind == 'w' || kind == 'q';
+        const bool before_card = kind_before == 'N' || kind_before == 'T' || kind_before == 'W' || kind_before == 'n' ||
+                                 kind_before == 't' || kind_before == 'w' || kind_before == 'q';
+        const bool tall = kind == '1' || kind == '2' || kind == '3';
+        const bool framed = card && (kind == 'N' || kind == 'T' || kind == 'W' || !before_card ||
+                                     (kind == 'q') != (kind_before == 'q'));
+        kind_before = kind;
         bool goes_on = false;
         while (chars(line) > kPieceChars || line.size() > kPageBytes / 2u) {
             std::size_t cut = 0;
@@ -6334,11 +6349,11 @@ std::vector<std::string> license_pages(const std::string& text) {
                 while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0u) == 0x80u) --cut;
                 if (cut == 0) cut = line.size();
             }
-            pieces.push_back({line.substr(0, cut), goes_on});
+            pieces.push_back({line.substr(0, cut), goes_on, mark, tall, framed && !goes_on});
             line = line.substr(cut + (cut < line.size() && line[cut] == ' ' ? 1u : 0u));
             goes_on = true;
         }
-        pieces.push_back({line, goes_on});
+        pieces.push_back({line, goes_on, mark, tall, framed && !goes_on});
     }
     std::vector<std::string> pages;
     std::vector<Piece> page;
@@ -6348,6 +6363,11 @@ std::vector<std::string> license_pages(const std::string& text) {
         while (!lines.empty() && lines.back().text.empty()) lines.pop_back();
         std::string out;
         for (const Piece& p : lines) {
+            if (out.empty() && p.goes_on && !p.mark.empty()) {
+                out += p.mark;  // a styled line going on at a page's top keeps its kind
+                out += p.text;
+                continue;
+            }
             if (!out.empty() || p.goes_on) out += p.goes_on ? " " : "\n";
             out += p.text;
         }
@@ -6357,8 +6377,8 @@ std::vector<std::string> license_pages(const std::string& text) {
     };
     for (const Piece& piece : pieces) {
         if (page.empty() && piece.text.empty()) continue;  // no page starts with a blank line
-        const std::size_t piece_rows = rows_of(piece.text);
-        if (!page.empty() && (rows + piece_rows > kPageLines || bytes + piece.text.size() + 1u > kPageBytes)) {
+        const std::size_t rows_of_piece = piece_rows(piece);
+        if (!page.empty() && (rows + rows_of_piece > kPageLines || bytes + piece.text.size() + 1u > kPageBytes)) {
             // The page ends at its last blank line when that keeps at least half of it, so a paragraph stays whole.
             std::size_t keep = page.size();
             for (std::size_t i = page.size(); i-- > 1u;) {
@@ -6375,13 +6395,13 @@ std::vector<std::string> license_pages(const std::string& text) {
             rows = 0;
             bytes = 0;
             for (const Piece& p : page) {
-                rows += rows_of(p.text);
+                rows += piece_rows(p);
                 bytes += p.text.size() + 1u;
             }
         }
         if (page.empty() && piece.text.empty()) continue;
         page.push_back(piece);
-        rows += piece_rows;
+        rows += rows_of_piece;
         bytes += piece.text.size() + 1u;
     }
     flush(page);
@@ -6592,9 +6612,10 @@ void open_mod_about() {
     if (it == s_mods.end() || !mod_has_about(*it)) return;
     ModAbout about;
     about.id = it->id;
-    // Its name, version and authors, license and home page, then its description: format 1.1's Rich Text (read
-    // as luma-validate reads it, rich_text.h) when it has one, else its summary.
-    std::string head = mod_title(*it);
+    // Its name (a heading), version and authors, license and home page, then its description: format 1.1's Rich Text
+    // (read as luma-validate reads it, rich_text.h) when it has one, styled as the window draws it (MODQA-032), else
+    // its summary.
+    std::string head = "\x01" "1" + mod_title(*it);
     const auto line = [&head, &it](const char* row, const char* name, const std::string& value) {
         if (value.empty()) return;
         const std::string words = galaxy::modlog::row_words(row, it->id, {{name, value}});
@@ -6624,7 +6645,7 @@ void open_mod_about() {
         const galaxy::rich_text::Labels labels{galaxy::modlog::row_words("Mods.AboutNote", it->id, {}),
                                                galaxy::modlog::row_words("Mods.AboutTip", it->id, {}),
                                                galaxy::modlog::row_words("Mods.AboutWarning", it->id, {})};
-        const std::string about_text = galaxy::rich_text::to_text(doc, labels);
+        const std::string about_text = galaxy::rich_text::to_styled(doc, labels);
         if (!about_text.empty()) body = about_text;
         for (const galaxy::rich_text::Block& block : doc.blocks) {
             if (block.kind == galaxy::rich_text::Block::Kind::Picture && galaxy::rich_text::picture_path_ok(block.path)) {
