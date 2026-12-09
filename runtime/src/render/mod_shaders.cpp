@@ -129,6 +129,68 @@ ModShadersResult load_mod_shaders(const std::filesystem::path& file) {
 }
 
 
+std::string first_compile_error(std::string_view said) {
+    const auto trim = [](std::string_view text) {
+        while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+        while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) text.remove_suffix(1);
+        return text;
+    };
+    const auto digits = [](std::string_view text) {
+        return !text.empty() && text.size() <= 9u && text.find_first_not_of("0123456789") == std::string_view::npos;
+    };
+    const auto said_as = [&](std::string_view file, std::string_view line, std::string_view words) {
+        std::string out(trim(file));
+        out += ':';
+        out += line;
+        out += ": ";
+        out += trim(words).substr(0u, 300u);
+        return out;
+    };
+    std::size_t at = 0u;
+    while (at < said.size()) {
+        std::size_t end = said.find('\n', at);
+        if (end == std::string_view::npos) end = said.size();
+        const std::string_view l = said.substr(at, end - at);
+        at = end + 1u;
+        // glslang: ERROR: <file>:<line>: <words> (a file may hold ':', as D:/x.hlsl)
+        if (l.starts_with("ERROR: ")) {
+            const std::string_view rest = l.substr(7u);
+            for (std::size_t from = 0u; (from = rest.find(": ", from)) != std::string_view::npos; from += 2u) {
+                const std::string_view before = rest.substr(0u, from);
+                const std::size_t colon = before.rfind(':');
+                if (colon != std::string_view::npos && digits(before.substr(colon + 1u))) {
+                    return said_as(before.substr(0u, colon), before.substr(colon + 1u), rest.substr(from + 2u));
+                }
+            }
+            continue;
+        }
+        // dxc: <file>:<line>:<column>: error: <words>
+        if (const std::size_t e = l.find(": error: "); e != std::string_view::npos) {
+            const std::string_view place = l.substr(0u, e);
+            const std::size_t c2 = place.rfind(':');
+            const std::size_t c1 = c2 == std::string_view::npos || c2 == 0u ? std::string_view::npos : place.rfind(':', c2 - 1u);
+            if (c1 != std::string_view::npos && digits(place.substr(c1 + 1u, c2 - c1 - 1u)) && digits(place.substr(c2 + 1u))) {
+                return said_as(place.substr(0u, c1), place.substr(c1 + 1u, c2 - c1 - 1u), l.substr(e + 9u));
+            }
+            continue;
+        }
+        // The Direct3D 11 compiler: <file>(<line>,<column>[-<column>]): error X<n>: <words>
+        if (const std::size_t e = l.find("): error "); e != std::string_view::npos) {
+            const std::string_view place = l.substr(0u, e);
+            const std::size_t open = place.rfind('(');
+            if (open == std::string_view::npos) continue;
+            const std::string_view numbers = place.substr(open + 1u);
+            const std::string_view line = numbers.substr(0u, numbers.find(','));
+            std::string_view words = l.substr(e + 9u);
+            if (const std::size_t colon = words.find(": "); colon != std::string_view::npos && words.starts_with("X")) {
+                words.remove_prefix(colon + 2u);
+            }
+            if (digits(line)) return said_as(place.substr(0u, open), line, words);
+        }
+    }
+    return std::string(said);
+}
+
 ProgramBytes mod_program_bytes(std::uint64_t id, unsigned variant, bool pixel) noexcept {
     const Snapshot* const s = registry().now.load(std::memory_order_acquire);
     if (s == nullptr) {

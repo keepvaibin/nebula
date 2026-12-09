@@ -120,6 +120,22 @@ int main() {
     expect(mod_program_flags(100u, true).known && mod_program_flags(100u, true).flags == 2u, "a reload's new program has its flags");
     expect(word_of(1u, false) == 0x22222222u, "the start's programs are all still there");
 
+    // A compile error as a modder reads it: the first error's file and line, from each compiler's words.
+    const std::string dxc = first_compile_error(
+        "a program didn't compile:\nlayers/base/assets/Stripes.hlsl:12:5: warning: unused\n"
+        "layers/base/assets/Stripes.hlsl:14:9: error: use of undeclared identifier 'colr'\n    return colr;\n");
+    expect(dxc == "layers/base/assets/Stripes.hlsl:14: use of undeclared identifier 'colr'", "dxc's first error, not its warning");
+    expect(first_compile_error("C:\\x\\program:3:1: error: expected ';'") == "C:\\x\\program:3: expected ';'",
+           "dxc's error in the generated part, a drive in the path");
+    expect(first_compile_error("ERROR: D:/m/layers/base/assets/Stripes.hlsl:7: 'colr' : undeclared identifier\nERROR: 1 compilation errors.") ==
+               "D:/m/layers/base/assets/Stripes.hlsl:7: 'colr' : undeclared identifier",
+           "glslang's first error");
+    expect(first_compile_error("layers/base/assets/Stripes.hlsl(21,3-9): error X3004: undeclared identifier 'colr'") ==
+               "layers/base/assets/Stripes.hlsl:21: undeclared identifier 'colr'",
+           "the Direct3D 11 compiler's error");
+    expect(first_compile_error("a program took too long to compile") == "a program took too long to compile",
+           "words with no place stay as they are");
+
     std::filesystem::remove_all(folder, error);
     if (s_failures != 0) {
         std::fprintf(stderr, "mod shaders tests FAILED (%d)\n", s_failures);

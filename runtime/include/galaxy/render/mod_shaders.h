@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace galaxy::render {
@@ -34,11 +35,17 @@ struct ModProgramFlags {
     std::uint32_t coords = 0u;
 };
 [[nodiscard]] ModProgramFlags mod_program_flags(std::uint64_t id, bool pixel) noexcept;
+// What a modder is told of a program that did not compile (Dev Mode's shader reload, the start's build): the compiler's
+// first error as "<file>:<line>: <words>", whichever compiler said it (dxc's "<file>:<line>:<column>: error: <words>",
+// glslang's "ERROR: <file>:<line>: <words>", the Direct3D 11 compiler's "<file>(<line>,<column>): error X<n>: <words>").
+// The file is the mod's own shader's package path where the error is in its code (the cook's #line), else "program",
+// the part the game generates. The text as it was when no line is of those forms.
+[[nodiscard]] std::string first_compile_error(std::string_view said);
 // What building a mod's missing programs came to.
 struct ModShaderBuild {
     unsigned wanted = 0;  // programs neither the build nor `brought` holds
     unsigned built = 0;
-    std::string problem;  // the first thing that went wrong
+    std::string problem;  // the first thing that went wrong (a compile error: first_compile_error's form)
 };
 // Every program in `sources` (the cooker's v<hash>.hlsl and p<hash>.hlsl, and the headers they include) that neither this build
 // nor a file of `brought` holds, built into `output` in this format.
