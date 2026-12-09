@@ -614,6 +614,41 @@ int main() {
               "is_about_file: media/*.md on one line");
     }
 
+    // A modpack's values for its members' options (pack.json "options"): read by member, each kind's value as the
+    // member's form writes a default, and taken as the member's defaults where its option takes them.
+    {
+        const std::optional<PackManifest> pack = parse_pack_manifest(
+            R"({"format":"1.0","id":"test-pack","name":"P","version":"1.0.0","mods":[{"id":"abc","version":"1.0.0"},{"id":"other","version":"1.0.0"}],)"
+            R"("options":{"abc":{"lives":"off","hard":false,"label":"Pack","jump":"key:j","steps":0.75,"nope":"x"},"ghost":{"a":"b"}}})");
+        check(pack && pack->members.size() == 2u && pack->members[1].options.empty(), "pack options: only the members it names");
+        if (pack && pack->members.size() == 2u) {
+            const std::vector<std::pair<std::string, std::string>> want = {
+                {"lives", "off"}, {"hard", "off"}, {"label", "Pack"}, {"jump", "key:j"}, {"steps", "0.75"}, {"nope", "x"}};
+            check(pack->members[0].options == want, "pack options: each value as a default is written");
+            std::optional<Manifest> member = parse_manifest(one_form("abc", std::string(R"(,"layers":[],"options":[)") +
+                R"({"key":"lives","kind":"choice","name":"L","default":"one","values":["off","one"]},)" +
+                R"({"key":"hard","kind":"toggle","name":"H","default":true},)" +
+                R"({"key":"label","kind":"text","name":"T","default":"x","max_length":8},)" +
+                R"({"key":"jump","kind":"key","name":"J","default":"a"},)" +
+                R"({"key":"steps","kind":"number","name":"S","default":0.5,"min":0,"max":1,"step":0.25}])"));
+            check(member.has_value() && member->options.size() == 5u && member->keys.size() == 1u, "pack options: the member read");
+            if (member && member->options.size() == 5u && member->keys.size() == 1u) {
+                apply_pack_options(*member, pack->members[0].options);
+                check(member->options[0].fallback == "off" && member->options[1].fallback == "off" && member->options[2].fallback == "Pack" &&
+                          member->options[4].fallback == "0.75",
+                      "pack options: a choice, a toggle, a text and a number start at the pack's values");
+                check(member->options[3].fallback == "key:j" && member->keys[0].keyboard == "key:j" && member->keys[0].pad == "a" &&
+                          member->keys[0].fallback == "key:j",
+                      "pack options: a key's keyboard default set, its pad default kept");
+                apply_pack_options(*member, {{"lives", "two"}, {"hard", "maybe"}, {"label", "far too long"}, {"steps", "0.3"},
+                                             {"label", std::string("a\nb")}, {"steps", "2"}});
+                check(member->options[0].fallback == "off" && member->options[1].fallback == "off" && member->options[2].fallback == "Pack" &&
+                          member->options[4].fallback == "0.75",
+                      "pack options: a value its option does not take leaves the default");
+            }
+        }
+    }
+
     if (failed == 0) std::puts("luma: all passed");
     return failed == 0 ? 0 : 1;
 }

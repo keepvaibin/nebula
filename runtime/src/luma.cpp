@@ -1165,7 +1165,50 @@ std::optional<PackManifest> parse_pack_manifest(std::string_view text) {
         member.note = string_of(entry.get("note"));
         pack.members.push_back(std::move(member));
     }
+    // "options": {"<member id>": {"<option id>": value}}, each value as the member's own form writes a default.
+    if (const Value* const given = root->get("options"); given != nullptr && given->object() != nullptr) {
+        for (PackManifest::Member& member : pack.members) {
+            const Value* const values = given->get(member.id);
+            const Object* const fields = values != nullptr ? values->object() : nullptr;
+            if (fields == nullptr) continue;
+            for (const auto& [option, value] : *fields) {
+                std::string written = when_value(value);
+                if (!written.empty() || value.string() != nullptr) member.options.emplace_back(option, std::move(written));
+            }
+        }
+    }
     return pack;
+}
+
+void apply_pack_options(Manifest& manifest, const std::vector<std::pair<std::string, std::string>>& values) {
+    for (const auto& [id, value] : values) {
+        const auto option = std::find_if(manifest.options.begin(), manifest.options.end(), [&id](const Option& o) { return o.id == id; });
+        if (option == manifest.options.end()) continue;
+        if (option->kind == "choice" || option->kind == "toggle") {
+            if (std::any_of(option->choices.begin(), option->choices.end(), [&value](const Choice& c) { return c.id == value; })) {
+                option->fallback = value;
+            }
+        } else if (option->kind == "number") {
+            if (const std::optional<std::string> stepped = number_value(*option, value)) option->fallback = *stepped;
+        } else if (option->kind == "text") {
+            // Code points, as max_length counts them; no control character, as the validator's L909.
+            std::uint32_t points = 0;
+            bool control = false;
+            for (const char c : value) {
+                const auto byte = static_cast<unsigned char>(c);
+                if ((byte & 0xC0u) != 0x80u) ++points;
+                control = control || byte < 0x20u || byte == 0x7Fu;
+            }
+            if (!control && points <= option->max_length) option->fallback = value;
+        } else if (option->kind == "key" && !value.empty()) {
+            // One device's default, the other's kept: a key: or mouse: name is the keyboard's, anything else the pad's.
+            const auto key = std::find_if(manifest.keys.begin(), manifest.keys.end(), [&id](const KeyOption& k) { return k.id == id; });
+            if (key == manifest.keys.end()) continue;
+            (value.starts_with("key:") || value.starts_with("mouse:") ? key->keyboard : key->pad) = value;
+            key->fallback = !key->keyboard.empty() ? key->keyboard : key->pad;
+            option->fallback = key->fallback;
+        }
+    }
 }
 
 std::optional<PackManifest> read_pack_manifest(const std::filesystem::path& folder) {

@@ -1514,6 +1514,9 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
             // The answers as read, whatever the manifest does this start: one not read keeps them (consent.md 1.2).
             if (s != nullptr) mod.permission_answers = s->permissions;
             std::optional<luma::Manifest> manifest = luma::read_manifest(dir);
+            // A modpack's member starts its options at the pack's values (pack.json "options"), the player's own
+            // choices kept over them.
+            if (manifest && pack_member != nullptr) luma::apply_pack_options(*manifest, pack_member->options);
             // What refuses a mod is the validator's (its report at the start check); this reads what the game uses.
             if (!manifest) {
                 mod.problem = "THIS FILE IS DAMAGED";

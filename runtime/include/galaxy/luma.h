@@ -350,6 +350,9 @@ struct PackManifest {
         bool on_by_default = true;
         std::string role;
         std::string note;
+        // The values pack.json's "options" gives this member's options, by option id, as its luma.json writes a
+        // default: a toggle's "on" or "off", a choice's id, a number (number_text), a text, a key or control.
+        std::vector<std::pair<std::string, std::string>> options;
     };
     std::string id;
     std::string name;
@@ -359,6 +362,11 @@ struct PackManifest {
 };
 [[nodiscard]] std::optional<PackManifest> parse_pack_manifest(std::string_view text);
 [[nodiscard]] std::optional<PackManifest> read_pack_manifest(const std::filesystem::path& folder);
+// A modpack member's manifest with the pack's values for its options (PackManifest::Member::options) as their defaults,
+// each one its option takes: a toggle's on or off, one of a choice's ids, a number on its range's steps, a text within
+// max_length and with no control characters, a key's or control's name. The player's own choices still win over them
+// (the Mods page keeps those); a value its option does not take leaves the member's default (the validator's L909).
+void apply_pack_options(Manifest& manifest, const std::vector<std::pair<std::string, std::string>>& values);
 
 // Compares dotted versions part by part: 2.10 > 2.9, and 2.1 == 2.1.0 (the import's update message).
 [[nodiscard]] int compare_versions(std::string_view a, std::string_view b);

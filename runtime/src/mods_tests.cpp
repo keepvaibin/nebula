@@ -1687,6 +1687,48 @@ bool pack_import() {
     const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", chosen);
     ok &= expect(plan.save_folder == mods / ".saves" / "packs" / "test-pack", "a pack with its own saves plays on them");
 
+    // The pack's values for a member's options (pack.json "options") are where the member starts; a player's own
+    // choice still wins over them.
+    {
+        const fs::path member_dir = pack / "members" / "pack-alpha";
+        std::string manifest;
+        {
+            std::ifstream in(member_dir / "luma.json", std::ios::binary);
+            manifest.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        std::string pack_json;
+        {
+            std::ifstream in(pack / "pack.json", std::ios::binary);
+            pack_json.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const std::size_t close = manifest.rfind('}');
+        const std::size_t pack_close = pack_json.rfind('}');
+        ok &= expect(close != std::string::npos && pack_close != std::string::npos, "the member's luma.json and pack.json read");
+        if (close != std::string::npos && pack_close != std::string::npos) {
+            write(member_dir / "luma.json", manifest.substr(0, close) +
+                                           R"(, "options": [{"key": "lives", "kind": "choice", "name": "Lives", "default": "one", )"
+                                           R"("values": ["one", "three"]}]})");
+            write(pack / "pack.json", pack_json.substr(0, pack_close) + R"(, "options": {"pack-alpha": {"lives": "three"}}})");
+            const auto lives = [](const std::vector<galaxy::mods::ModInfo>& mods) {
+                for (const galaxy::mods::ModInfo& mod : mods) {
+                    if (mod.id != "test-pack+pack-alpha") continue;
+                    for (const galaxy::mods::ModOption& option : mod.options) {
+                        if (option.key == "lives" && option.selected != 0u && option.selected <= option.choice_ids.size()) {
+                            return option.choice_ids[option.selected - 1u];
+                        }
+                    }
+                }
+                return std::string("(none)");
+            };
+            ok &= expect(lives(galaxy::mods::scan_mods()) == "three", "a member starts on the pack's value for its option");
+            write(root / "mods.ini", "[test-pack+pack-alpha]\nenabled=1\norder=1\nchoice.lives=one\n");
+            ok &= expect(lives(galaxy::mods::scan_mods()) == "one", "the player's own choice wins over the pack's");
+            write(member_dir / "luma.json", manifest);
+            write(pack / "pack.json", pack_json);
+            write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=1\norder=2\n");
+        }
+    }
+
     // Reset Pack Defaults: the player's choices for the members go, the answers stay; each member follows the pack.
     std::vector<galaxy::mods::ModInfo> answered = chosen;
     for (galaxy::mods::ModInfo& mod : answered) {
