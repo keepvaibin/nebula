@@ -40,8 +40,25 @@ fn main() -> ExitCode {
     }
 }
 
+/// `--help`: each command, on stdout.
+const USAGE: &str = "\
+Usage: nebula-import COMMAND
+  identify IMAGE                          names the disc image and whether Nebula plays it (JSON)
+  import IMAGE --output FOLDER            packs the disc image's files as game.pak in FOLDER
+  cook FOLDER --output FOLDER             cooks a game.pak's files for Nebula
+  overlay PLAN --output FILE              cooks the mods a start's plan lists
+  movie VIDEO [SOUND] NAME.nmov           an AV1 WebM or IVF video (and its sound) as a Nebula movie
+  luma-target LUMA-FOLDER VERSION [--no-dev-mode]
+                                          writes target.json and capabilities.json for LumaLink in LUMA-FOLDER
+  --help                                  prints this
+";
+
 fn run(arguments: &[OsString]) -> Result<ExitCode> {
     match arguments {
+        [option] if option == "--help" || option == "-h" => {
+            print!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
         #[cfg(feature = "proof-tools")]
         [command, input, output] if command == "model-census" => {
             cook::model_census::run(Path::new(input), Path::new(output))?;
@@ -117,11 +134,7 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             println!("{}", stats.summary());
             Ok(ExitCode::SUCCESS)
         }
-        _ => bail!(
-            "usage: nebula-import identify <image> | nebula-import import <image> --output <content folder> | \
-             nebula-import cook <content folder> --output <content folder> | \
-             nebula-import movie <AV1 WebM or IVF> [<sound>] <name>.nmov |              nebula-import luma-target <luma folder> <Nebula version> [--no-dev-mode]"
-        ),
+        _ => bail!("these are not a command it knows: nebula-import --help lists each"),
     }
 }
 

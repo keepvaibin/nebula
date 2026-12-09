@@ -6739,9 +6739,87 @@ void use_console(bool own) {
 }
 #endif
 
+namespace {
+// --help: the options a player or a modder gives, on stdout. The rest (test tools', the game's own restarts) are in
+// docs/using-nebula/command-line-arguments.md of the source.
+constexpr const char* kUsage =
+    "Usage: Nebula [OPTIONS]\n"
+    "A start from Nebula's shortcut or app menu entry needs no options.\n"
+    "\n"
+    "Game\n"
+    "  --pak FILE              the game's content (game.pak)\n"
+    "  --saves FOLDER          the saves folder\n"
+    "  --data FOLDER           Nebula's data folder (caches, crash reports)\n"
+    "  --settings FOLDER       the folder of the settings, with the mods folder beside them\n"
+    "  --renderer NAME         d3d12, vulkan or d3d11 for this start (Windows)\n"
+    "  --home 1                the home screen before the title screen\n"
+    "  --safe-start 1          every mod off for this start only\n"
+    "  --seconds N             ends the game after N seconds\n"
+    "\n"
+    "Mods\n"
+    "  --import FILE           imports a .luma or .lumas as dropping it on the window does (repeat for more)\n"
+    "  --import-mod PATH       imports mods without starting the game, and prints the result as JSON\n"
+    "  --remove-mod MOD-ID     removes an imported mod\n"
+    "  --list-mods             prints the imported mods as JSON\n"
+    "\n"
+    "Dev Mode (LumaLink gives these when it starts the game)\n"
+    "  --dev-mode 1            Dev Mode, with --dev-session\n"
+    "  --dev-session FILE      the session file LumaLink wrote for this start\n"
+    "  --mandatory-mod FILE    a .luma kept on and first in the list for the session (repeat for more)\n"
+    "  --dev-save NAME         isolated, main or preset:120stars\n"
+    "  --mod-dev MOD-ID        a mod whose reload requests the game takes (repeat for more)\n"
+    "\n"
+    "Checks\n"
+    "  --start-check N         opens the renderer, shows N frames and exits (0: a picture was shown)\n"
+    "  --module-check 1        loads the game module and exits\n"
+    "  --console-log 1         the log to this terminal instead of logs/latest.log\n"
+    "  --version               prints the version and exits\n"
+    "  --help                  prints this and exits\n";
+
+// --version: Nebula's version, the LumaCore version its luma/target.json gives, and the commit its build came from
+// (commit.txt beside the program), each when known.
+void print_version(const char* program) {
+    std::error_code error;
+    fs::path folder = fs::absolute(fs::path(program), error).parent_path();
+#if defined(_WIN32)
+    folder = fs::path(::galaxy::windows::executable_path()).parent_path();
+#endif
+    const auto read = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    std::string line = "Nebula " NEBULA_VERSION;
+    const std::string target = read(folder / "luma" / "target.json");
+    const std::size_t key = target.find("\"lumacore_api\"");
+    const std::size_t open = key == std::string::npos ? std::string::npos : target.find('"', target.find(':', key));
+    const std::size_t close = open == std::string::npos ? std::string::npos : target.find('"', open + 1u);
+    if (close != std::string::npos && close - open < 16u) line += ", LumaCore " + target.substr(open + 1u, close - open - 1u);
+    std::string commit = read(folder / "commit.txt");
+    while (!commit.empty() && (commit.back() == '\n' || commit.back() == '\r' || commit.back() == ' ')) commit.pop_back();
+    if (!commit.empty() && commit.size() <= 64u && commit.find_first_not_of("0123456789abcdef") == std::string::npos) {
+        line += " (commit " + commit + ")";
+    }
+    std::printf("%s\n", line.c_str());
+}
+}  // namespace
+
 int main(int argc, char** argv) {
     // Before any thread writes: every line of the log whole (galaxy/whole_lines.h).
     galaxy::whole_lines::install();
+    // --help and --version alone: printed, and nothing else runs (no log, no crash report).
+    if (argc == 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0 || std::strcmp(argv[1], "/?") == 0 ||
+                      std::strcmp(argv[1], "--version") == 0)) {
+#if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
+        use_console(false);
+#endif
+        if (std::strcmp(argv[1], "--version") == 0) {
+            print_version(argv[0]);
+        } else {
+            std::fputs(kUsage, stdout);
+        }
+        std::fflush(stdout);
+        return 0;
+    }
 #if !defined(_WIN32)
     gArgv = argv;
     galaxy::luma_guard::set_crash_line(crash_line_from_signal);
@@ -7065,7 +7143,7 @@ int main(int argc, char** argv) {
     gPakFolder = pak.parent_path();
 #endif
     if (pak.empty() || (saves.empty() && !benchmark)) {
-        die("usage: nebula_native_host --pak <game.pak> --saves <dir> [--module <smg_game.dll>] [--seconds N] (docs/using-nebula/command-line-arguments.md)");
+        die("usage: Nebula --pak <game.pak> --saves <folder> [--module <smg_game.dll>] [--seconds N] (Nebula --help lists every option)");
     }
     if (module.empty()) {
         module = default_module();
