@@ -3675,6 +3675,23 @@ const char* svc_game_id(void*) {
 
 void svc_frame_begun(void*, int black, uint32_t frame) {
     galaxy::luma_input::frame_begun();
+#if defined(NEBULA_HOST_RENDERER) || defined(NEBULA_HOST_SDL)
+    {
+        // The mouse for input 1.5, as the window last saw it.
+        namespace window = galaxy::render::host_window;
+        galaxy::luma_input::MouseFrame mouse;
+        mouse.x = window::mod_mouse_x.load(std::memory_order_relaxed);
+        mouse.y = window::mod_mouse_y.load(std::memory_order_relaxed);
+        mouse.width = static_cast<float>(window::backbuffer_width);
+        mouse.height = static_cast<float>(window::backbuffer_height);
+        mouse.buttons = window::mod_mouse_buttons.load(std::memory_order_relaxed);
+        mouse.over = window::mod_mouse_over.load(std::memory_order_relaxed);
+        mouse.present = window::mod_mouse_seen.load(std::memory_order_relaxed);
+        mouse.wheel = static_cast<float>(window::mod_wheel.exchange(0, std::memory_order_relaxed)) / 120.0f;
+        mouse.menu_open = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
+        galaxy::luma_input::mouse_frame(mouse);
+    }
+#endif
     gGameFrames.store(frame, std::memory_order_relaxed);
     gFrameShowsPicture.store(black == 0, std::memory_order_relaxed);
 #if defined(NEBULA_HOST_RENDERER)

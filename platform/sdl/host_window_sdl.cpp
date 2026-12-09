@@ -1952,6 +1952,7 @@ void pump_events(int timeout_ms) noexcept {
             break;
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
             g_input.mouse_inside = false;
+            galaxy::render::host_window::mod_mouse_over.store(false, std::memory_order_relaxed);
             break;
         // Focus gained or lost (point 5 (b)).
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
@@ -2006,6 +2007,9 @@ void pump_events(int timeout_ms) noexcept {
             g_input.finger_ms = galaxy::steady_ms();
             g_input.mouse_pointer = true;
             g_input.mouse_inside = true;
+            if (event.motion.which != SDL_TOUCH_MOUSEID) {
+                galaxy::render::host_window::mod_mouse_at(g_input.finger_x, g_input.finger_y, true);
+            }
             break;
         }
         case SDL_EVENT_MOUSE_WHEEL: {
@@ -2028,6 +2032,9 @@ void pump_events(int timeout_ms) noexcept {
                 : event.button.button == SDL_BUTTON_X1 ? 3u : 4u;
             g_input.keys.mouse = static_cast<std::uint8_t>(
                 down ? (g_input.keys.mouse | (1u << bit)) : (g_input.keys.mouse & ~(1u << bit)));
+            if (event.button.which != SDL_TOUCH_MOUSEID) {
+                galaxy::render::host_window::mod_mouse_button(bit, down);
+            }
             if (down) {
                 g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse | (1u << bit));
                 g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
@@ -2176,6 +2183,8 @@ void pump_events(int timeout_ms) noexcept {
     }
     if (menu_wheel != 0 && !galaxy::render::native_settings_wheel(menu_wheel)) {
         galaxy::render::host_window::pointer_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
+        galaxy::render::host_window::mod_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
+        galaxy::render::host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
     }
     for (const MenuKey& key : menu_keys) {
         const bool taken = key.down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key.key), key.repeat, static_cast<std::uint32_t>(key.key), key.shift);

@@ -77,7 +77,7 @@ namespace luma {
                 {"net.local", 1, 4, LUMA_NET_LOCAL_PERMISSION, "services-net"},
                 {"net.internet", 1, 4, LUMA_NET_INTERNET_PERMISSION, "services-net"},
                 {"assets", 1, 1, nullptr, "services-assets"},
-                {"input", 1, 4, nullptr, "services-input"},
+                {"input", 1, 5, nullptr, "services-input"},
                 {"input.inject", 1, 0, LUMA_INPUT_INJECT_PERMISSION, "services-input"},
                 {"input.dev", 1, 0, LUMA_INPUT_DEV_PERMISSION, "services-input"},
                 {"audio", 1, 1, nullptr, "services-audio"},

@@ -56,6 +56,8 @@ constexpr std::uint32_t kGameLeast = static_cast<std::uint32_t>(sizeof(LumaInput
 static_assert(sizeof(LumaInputGame) == 28u, "LumaInputGame 1.1 is 28 bytes (luma_input.h)");
 constexpr std::uint32_t kLookLeast = static_cast<std::uint32_t>(sizeof(LumaInputLook));
 static_assert(sizeof(LumaInputLook) == 20u, "LumaInputLook 1.4 is 20 bytes (luma_input.h)");
+constexpr std::uint32_t kMouseLeast = static_cast<std::uint32_t>(sizeof(LumaInputMouse));
+static_assert(sizeof(LumaInputMouse) == 28u, "LumaInputMouse 1.5 is 28 bytes (luma_input.h)");
 constexpr std::uint32_t kTextRequestLeast = static_cast<std::uint32_t>(sizeof(LumaInputTextRequest));
 static_assert(sizeof(LumaInputTextRequest) == 24u, "LumaInputTextRequest 1.1 is 24 bytes (luma_input.h)");
 constexpr std::uint32_t kDeviceInfoLeast = static_cast<std::uint32_t>(sizeof(LumaInputDeviceInfo));
@@ -1294,6 +1296,103 @@ std::int32_t input_look(const LumaMod* mod, LumaInputPad pad, LumaInputLook* out
     return LUMA_OK;
 }
 
+// ---- input 1.5: the mouse, and the game's controls held at rest ------------------------------------------------------
+
+// The mouse as the host gave it at this frame's start (mouse_frame; game thread).
+struct MouseNow {
+    bool present = false;    // the device has a mouse (one has been used this session)
+    bool menu_open = false;  // Settings or the HOME menu is open
+    bool seen = false;       // a position was given before (dx, dy are from it)
+    float px = 0.0f;         // the cursor in the picture's pixels
+    float py = 0.0f;
+    float dx = 0.0f;
+    float dy = 0.0f;
+    float x = 0.0f;  // in layout units
+    float y = 0.0f;
+    std::uint32_t buttons = 0u;
+    bool over = false;
+    float wheel = 0.0f;
+};
+MouseNow g_mouse;
+
+// Every mod's capture that is on, oldest first (game thread): the newest holds; its off or its end gives it to the one
+// on before it. g_capture_on: whether any is on (game_read reads it at each of the game's reads).
+std::vector<const LumaMod*> g_capture_claims;
+std::atomic<bool> g_capture_on{false};
+
+void capture_give_up(const LumaMod* mod) {
+    const auto it = std::find(g_capture_claims.begin(), g_capture_claims.end(), mod);
+    if (it == g_capture_claims.end()) {
+        return;
+    }
+    g_capture_claims.erase(it);
+    g_capture_on.store(!g_capture_claims.empty(), std::memory_order_release);
+}
+
+std::int32_t input_mouse_wheel(const LumaMod* mod, float* out) {
+    const char* const where = "input.mouse_wheel";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    if (luma_out_ready(mod_kernel(), mod, out) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    const float notches = g_mouse.present && !g_mouse.menu_open ? g_mouse.wheel : 0.0f;
+    (void)luma_value_out(mod_kernel(), mod, out, notches);
+    return LUMA_OK;
+}
+
+std::int32_t input_mouse_state(const LumaMod* mod, LumaInputMouse* out) {
+    const char* const where = "input.mouse_state";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    std::uint32_t size = 0;
+    if (luma_struct_size(mod_kernel(), mod, out, &size) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    if (size < kMouseLeast) {
+        return struct_size(mod, where, "LumaInputMouse", size, kMouseLeast);
+    }
+    if (!g_mouse.present) {
+        return LUMA_E_ABSENT;  // an answer: no mouse on this device
+    }
+    LumaInputMouse mouse{};
+    mouse.x = g_mouse.x;
+    mouse.y = g_mouse.y;
+    mouse.dx = g_mouse.dx;
+    mouse.dy = g_mouse.dy;
+    mouse.buttons = g_mouse.menu_open ? 0u : g_mouse.buttons;
+    mouse.over_window = g_mouse.over ? 1u : 0u;
+    if (luma_struct_out(mod_kernel(), mod, out, size, mouse) != LUMA_OK) {
+        return argument(mod, where, "out");
+    }
+    return LUMA_OK;
+}
+
+std::int32_t input_capture_game_input(const LumaMod* mod, std::int32_t on) {
+    const char* const where = "input.capture_game_input";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    if (on != 0 && on != 1) {
+        return argument(mod, where, "on");
+    }
+    if (on == 0) {
+        capture_give_up(mod);
+        return LUMA_OK;
+    }
+    try {
+        g_capture_claims.reserve(g_capture_claims.size() + 1u);
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+    capture_give_up(mod);
+    g_capture_claims.push_back(mod);
+    g_capture_on.store(true, std::memory_order_release);
+    return LUMA_OK;
+}
+
 // ---- input.inject 1.0 ------------------------------------------------------------------------------------------------
 
 Injection* injection_of(const LumaMod* mod, LumaHandle handle) {
@@ -1599,6 +1698,7 @@ void mod_begin(void*, const LumaMod*) {
 // providers have no hooks of their own: this one, which every mod with either also has, ends them all).
 void mod_gone(void*, const LumaMod* mod) {
     look_give_up(mod);  // the look before it holds again; with none, the mouse goes back to the window's pointer
+    capture_give_up(mod);  // the capture before it holds again; with none, the game reads the player
     if (g_pointer_mod == mod) {
         // Its choice of the pointer's source ends with it: the player's controls choose again.
         g_pointer_source.store(0u, std::memory_order_release);
@@ -1665,6 +1765,9 @@ const LumaInputService kInput = {
     input_user_action,
     input_look_mode,
     input_look,
+    input_mouse_wheel,
+    input_mouse_state,
+    input_capture_game_input,
 };
 
 const LumaInputInjectService kInject = {
@@ -1709,6 +1812,27 @@ void frame_begun() noexcept {
     g_look_frame.begin();
 }
 
+void mouse_frame(const MouseFrame& frame) noexcept {
+    g_mouse.present = g_mouse.present || frame.present;
+    g_mouse.menu_open = frame.menu_open;
+    g_mouse.wheel = frame.wheel;
+    g_mouse.buttons = frame.buttons & 0x1Fu;
+    g_mouse.over = frame.over;
+    if (frame.width > 0.0f && frame.height > 0.0f) {
+        g_mouse.dx = g_mouse.seen ? frame.x - g_mouse.px : 0.0f;
+        g_mouse.dy = g_mouse.seen ? frame.y - g_mouse.py : 0.0f;
+        g_mouse.px = frame.x;
+        g_mouse.py = frame.y;
+        g_mouse.seen = true;
+        // Layout units: 684 down, as far across as the picture's shape makes it (1216 at 16:9).
+        const float scale = 684.0f / frame.height;
+        g_mouse.x = frame.x * scale;
+        g_mouse.y = frame.y * scale;
+    } else {
+        g_mouse.dx = g_mouse.dy = 0.0f;
+    }
+}
+
 void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t device, bool motor) noexcept {
     if (!g_mods.load(std::memory_order_acquire) || player >= LUMA_INPUT_PLAYERS || sample == nullptr) {
         return;  // no mod: nothing asks
@@ -1729,8 +1853,15 @@ void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t de
     read.device = device;
     read.motor = motor;
     read.reads++;
+    // A mod's capture (1.5): the game reads a controller at rest, the mod reads the player (game_raw); let go while a
+    // host menu is open. An injection still drives the player it injects.
+    const bool captured = g_capture_on.load(std::memory_order_acquire) && !g_mouse.menu_open;
     if (!g_active.load(std::memory_order_acquire)) {
-        read.raw = read.game = game_of(*sample, device, false);
+        read.raw = game_of(*sample, device, false);
+        if (captured) {
+            rest(*sample);
+        }
+        read.game = game_of(*sample, device, false);
         return;
     }
     read.raw = game_of(*sample, device, false);
@@ -1750,6 +1881,8 @@ void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t de
             sample->spin_presses = state.shake;
         }
         injection.set = false;  // the next read is at rest unless the mod sets it again
+    } else if (captured) {
+        rest(*sample);
     }
     read.game = game_of(*sample, device, injection.mod != nullptr);
     // A change of device is one after an earlier read: the session's first read names the device, it changes nothing.

@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "in-capture",
+  "name": "in-capture",
+  "summary": "in-capture (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

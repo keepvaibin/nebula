@@ -113,6 +113,31 @@ namespace host_window {
 
 std::atomic<double> measured_present_hz{0.0};
 std::atomic<std::int32_t> pointer_wheel{0};
+std::atomic<float> mod_mouse_x{0.0f};
+std::atomic<float> mod_mouse_y{0.0f};
+std::atomic<std::uint32_t> mod_mouse_buttons{0u};
+std::atomic<bool> mod_mouse_over{false};
+std::atomic<bool> mod_mouse_seen{false};
+std::atomic<std::int32_t> mod_wheel{0};
+
+void mod_mouse_button(unsigned bit, bool down) noexcept {
+    if (bit > 4u) {
+        return;
+    }
+    if (down) {
+        mod_mouse_buttons.fetch_or(1u << bit, std::memory_order_relaxed);
+    } else {
+        mod_mouse_buttons.fetch_and(~(1u << bit), std::memory_order_relaxed);
+    }
+    mod_mouse_seen.store(true, std::memory_order_relaxed);
+}
+
+void mod_mouse_at(float x, float y, bool over) noexcept {
+    mod_mouse_x.store(x, std::memory_order_relaxed);
+    mod_mouse_y.store(y, std::memory_order_relaxed);
+    mod_mouse_over.store(over, std::memory_order_relaxed);
+    mod_mouse_seen.store(true, std::memory_order_relaxed);
+}
 // The session's GPU is an NVIDIA RTX (RendererD3D12::initialize): DLSS can be offered.
 std::atomic<bool> rtx_adapter{false};
 

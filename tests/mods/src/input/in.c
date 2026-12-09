@@ -17,7 +17,11 @@
                 at 310 a NUMBER request of 6 the harness types into; a_after counts A after it ends.
    7 in-dev     permission input.devices: list, the refusals, an unknown path; no device is opened.
    8 in-rumble  rumble on the harness's controller (test device pad): the refusals, the co-star's ABSENT, 0.5 for a
-                second, 1.0, then strength 0 (the harness's fact input.motor). */
+                second, 1.0, then strength 0 (the harness's fact input.motor).
+   9 in-capture input 1.5: the mouse calls' refusals and the wheel at rest at the first frame in the stage; then
+                capture_game_input on: while the harness holds A the game reads none (captured_game_a) and game_raw
+                reads it (captured_raw_a); off once raw has read A 25 frames ("released"), and the game reads the next
+                hold (game_a_after). */
 #include "../loader/lt.h"
 #include <luma_input.h>
 
@@ -440,6 +444,73 @@ static int32_t trigger(LumaCall* call, void* user) {
 static const LumaImport imports[] = {
     LUMA_SERVICE(input, LUMA_INPUT_NAME, "1.1"),
     LUMA_HOOK_ON("MR::getRandom", "s32(s32, s32)", LUMA_AFTER, trigger),
+};
+LT_START((void)mod)
+#elif CASE == 9
+/* in-capture (input 1.5): the mouse calls, and the game's controls held at rest while captured. */
+static int in_stage;
+static long long frames_seen, captured_raw_a, captured_game_a, game_a_after;
+static int released;
+
+static int32_t after(LumaCall* call, void* user) {
+    (void)call;
+    (void)user;
+    in_stage = 1;
+    return 0;
+}
+
+static int32_t every_frame(LumaCall* call, void* user) {
+    (void)call;
+    (void)user;
+    if (!in_stage) {
+        return 0;
+    }
+    frames_seen++;
+    if (frames_seen == 1) {
+        lt_fact("running", 1);
+        LumaInputMouse small = {.size = 24};
+        lt_fact("mouse_small", input->mouse_state(lt_mod, &small));
+        lt_fact("mouse_null", input->mouse_state(lt_mod, 0));
+        LumaInputMouse mouse = {.size = sizeof(LumaInputMouse)};
+        const int32_t status = input->mouse_state(lt_mod, &mouse);
+        lt_fact("mouse_status_known", status == LUMA_OK || status == LUMA_E_ABSENT);
+        lt_fact("mouse_buttons_known", status != LUMA_OK || mouse.buttons <= 0x1Fu);
+        float wheel = 5.0f;
+        lt_fact("wheel_status", input->mouse_wheel(lt_mod, &wheel));
+        lt_fact("wheel_at_rest", wheel == 0.0f);
+        lt_fact("wheel_null", input->mouse_wheel(lt_mod, 0));
+        lt_fact("capture_two", input->capture_game_input(lt_mod, 2));
+        lt_fact("capture_on", input->capture_game_input(lt_mod, 1));
+        lt_fact("capture_on_again", input->capture_game_input(lt_mod, 1));
+        return 0;
+    }
+    LumaInputGame g = {.size = sizeof(LumaInputGame)};
+    LumaInputGame raw = {.size = sizeof(LumaInputGame)};
+    if (input->game(lt_mod, 0, &g) != LUMA_OK || input->game_raw(lt_mod, 0, &raw) != LUMA_OK) {
+        return 0;
+    }
+    if (!released) {
+        if ((raw.buttons & LUMA_INPUT_BUTTON_A) != 0u) captured_raw_a++;
+        if ((g.buttons & LUMA_INPUT_BUTTON_A) != 0u) captured_game_a++;
+        if (captured_raw_a >= 25) {
+            lt_fact("captured_raw_a", captured_raw_a);
+            lt_fact("captured_game_a", captured_game_a);
+            lt_fact("capture_off", input->capture_game_input(lt_mod, 0));
+            lt_fact("capture_off_again", input->capture_game_input(lt_mod, 0));
+            released = 1;
+            lt_fact("released", 1);
+        }
+    } else if ((g.buttons & LUMA_INPUT_BUTTON_A) != 0u) {
+        game_a_after++;
+        lt_fact("game_a_after", game_a_after);
+    }
+    return 0;
+}
+
+static const LumaImport imports[] = {
+    LUMA_SERVICE(input, LUMA_INPUT_NAME, "1.5"),
+    LUMA_HOOK_ON("MarioActor::control", "void()", LUMA_AFTER, after),
+    LUMA_HOOK_ON("GameSystem::update", "void()", LUMA_AFTER, every_frame),
 };
 LT_START((void)mod)
 #endif

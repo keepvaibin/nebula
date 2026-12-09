@@ -403,6 +403,7 @@ AcquiredHostPointerCoordinates update_pointer_absolute(
     const int raw_y = signed_lparam_y(lp);
     const bool inside =
         raw_x >= 0 && raw_y >= 0 && raw_x < width && raw_y < height;
+    galaxy::render::host_window::mod_mouse_at(static_cast<float>(raw_x), static_cast<float>(raw_y), inside);
     coordinates = {
         true,
         inside,
@@ -443,6 +444,7 @@ AcquiredHostPointerCoordinates update_pointer_absolute(
 void update_pointer_button(HWND hwnd, LPARAM lp, bool left, bool down) {
     const AcquiredHostPointerCoordinates publication =
         update_pointer_absolute(hwnd, lp);
+    galaxy::render::host_window::mod_mouse_button(left ? 0u : 1u, down);
     if (left) {
         s_pointer_left_button.store(down, std::memory_order_relaxed);
     } else {
@@ -1120,6 +1122,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const std::uint32_t vk = (msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP)
             ? VK_MBUTTON
             : (GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2);
+        galaxy::render::host_window::mod_mouse_button(vk == VK_MBUTTON ? 2u : vk == VK_XBUTTON1 ? 3u : 4u, down);
         if (!galaxy::host::native_keyboard_capture_active()) {
             if (down) galaxy::host::publish_native_window_input_origin(vk, input_message_injected());
             if (down) galaxy::host::publish_native_window_key_press(vk);
@@ -1133,6 +1136,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEWHEEL) {
         // The game's own screens scroll by it (the achievement board).
         host_window::pointer_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(wp), std::memory_order_relaxed);
+        host_window::mod_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(wp), std::memory_order_relaxed);
+        host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
         return 0;
     }
     if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
@@ -1189,6 +1194,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_MOUSELEAVE) {
         s_tracking_mouse_leave = false;
+        host_window::mod_mouse_over.store(false, std::memory_order_relaxed);
         mark_pointer_outside();
         return 0;
     }
