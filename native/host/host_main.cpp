@@ -2214,6 +2214,9 @@ unsigned gStartCheckResizeHeight = 0u;
 #endif
 }
 
+// Official Dev Mode's session, taken at this start, handed on to the start that takes over (take_dev_session).
+void hand_on_dev_session();
+
 #if defined(NEBULA_HOST_RENDERER)
 // The renderer: the game's records reach it in frames (render_frame at the game's frame end and, while the start runs
 // ahead, at the frame, which also presents). All of this runs on the simulation thread, where the game makes these
@@ -5615,6 +5618,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
         // The new start counts this one (launch_args.h started_again; a later value wins).
         add_restart_argument("--started-again");
         add_restart_argument(std::to_string(::galaxy::launch_args().started_again + 1u));
+        hand_on_dev_session();
     }
 #if defined(NEBULA_UPDATE_CHECK)
     galaxy::update::finish();  // a check still running: its answer kept for the next start (at most its timeout)
@@ -6744,6 +6748,7 @@ struct DevStart {
     std::string why;     // why Dev Mode is off, when asked
     galaxy::dev_session::Saves saves = galaxy::dev_session::Saves::Isolated;
     std::vector<fs::path> mandatory;
+    galaxy::dev_session::Session session;  // as taken, for a start-again (hand_on_dev_session)
 };
 DevStart gDevStart;
 
@@ -6777,6 +6782,7 @@ void take_dev_session() {
         return;
     }
     gDevStart.on = true;
+    gDevStart.session = verdict.session;
     gDevStart.saves = saves.value_or(verdict.session.saves);
     gDevStart.mandatory = args.mandatory_mods;
     for (const fs::path& file : verdict.session.mandatory) {
@@ -6787,6 +6793,27 @@ void take_dev_session() {
         if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
     }
     galaxy::g_launch_args.mod_dev = std::move(ids);
+#endif
+}
+
+void hand_on_dev_session() {
+#if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+    // A start-again (after a cook, a language or a renderer change) stays in Dev Mode (MODQA-041): LumaLink's file was
+    // removed when taken, so the session goes on in a file of its own for the new start's parent: this process on
+    // Windows, which starts the new one; on Linux and macOS the new image is this process, its parent LumaLink.
+    if (!gDevStart.on) return;
+#if defined(_WIN32)
+    const std::uint64_t parent = GetCurrentProcessId();
+#else
+    const std::uint64_t parent = galaxy::dev_session::this_start().parent_pid;
+#endif
+    const fs::path file = galaxy::dev_session::hand_on(gDevStart.session, parent);
+    if (file.empty()) {
+        log_line("dev mode:", "the session could not be handed on: the next start is not in Dev Mode");
+        return;
+    }
+    add_restart_argument("--dev-session");
+    add_restart_argument(file);
 #endif
 }
 

@@ -168,6 +168,30 @@ void take() {
     check(read(base / "good.json.ack") == kNonce, "its .ack holds the nonce");
     check(!fs::exists(good), "the session file is removed");
     check(taken.session.dev_mods.size() == 1u && taken.session.dev_mods[0] == "my-mod", "the session's mods");
+
+    // Handed on to a start-again (MODQA-041): the same session, made now for the new start's parent, which that start
+    // takes as this one took LumaLink's. Here this process takes it, so its parent is the new start's.
+    ds::Session given = taken.session;
+    given.watch = {fs::path(std::string(kRoot) + "work/a \"quoted\" folder")};
+    given.mandatory = {fs::path(std::string(kRoot) + "kits/dev-toolkit.luma")};
+    given.saves = ds::Saves::Main;
+    given.created = kCreated;  // long past: the hand-on is made now
+    const fs::path handed = ds::hand_on(given, facts.parent_pid);
+    check(!handed.empty() && fs::exists(handed), "the session is handed on in a file");
+    const ds::Verdict again = ds::take(handed);
+    check(again.ok, "the start that takes over takes the session handed on");
+    if (!again.ok) std::fprintf(stderr, "  why: %s\n", again.why.c_str());
+    check(again.session.nonce == kNonce && again.session.dev_mods == given.dev_mods && again.session.watch == given.watch &&
+              again.session.mandatory == given.mandatory && again.session.saves == ds::Saves::Main,
+          "the session handed on is the one taken");
+    check(!fs::exists(handed), "the file handed on is removed when taken");
+    fs::path handed_ack = handed;
+    handed_ack += ".ack";
+    fs::remove(handed_ack, error);
+    // Handed on for another parent: the new start refuses it, as it would LumaLink's.
+    const fs::path stray = ds::hand_on(given, facts.parent_pid + 1);
+    check(!stray.empty() && !ds::take(stray).ok, "a session handed on for another parent is refused");
+    fs::remove(stray, error);
     fs::remove_all(base, error);
 }
 

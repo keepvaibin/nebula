@@ -7,6 +7,7 @@
 #include "galaxy/path_text.h"
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -159,6 +160,89 @@ Facts this_start() {
     if (fs::path temporary = fs::temp_directory_path(error); !error && !temporary.empty()) facts.folders.push_back(temporary);
     if (fs::path lumalink = lumalink_folder(); !lumalink.empty()) facts.folders.push_back(lumalink);
     return facts;
+}
+
+namespace {
+
+// A JSON string of `text` (UTF-8): quotes, backslashes and control characters escaped.
+std::string json_string(std::string_view text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (static_cast<unsigned char>(c) < 0x20u) {
+            char escaped[8];
+            std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+            out += escaped;
+        } else {
+            out += c;
+        }
+    }
+    return out + "\"";
+}
+
+std::string json_list(const std::vector<std::string>& items) {
+    std::string out = "[";
+    for (std::size_t i = 0; i < items.size(); ++i) out += (i == 0 ? "" : ",") + json_string(items[i]);
+    return out + "]";
+}
+
+// Unix seconds as "YYYY-MM-DDTHH:MM:SSZ" (the proleptic Gregorian calendar, by days since 1970-01-01).
+std::string utc_text(std::int64_t seconds) {
+    std::int64_t days = seconds / 86400;
+    std::int64_t rest = seconds % 86400;
+    if (rest < 0) {
+        rest += 86400;
+        --days;
+    }
+    days += 719468;
+    const std::int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+    const std::int64_t of_era = days - era * 146097;
+    const std::int64_t year_of_era = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365;
+    const std::int64_t day_of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    const std::int64_t month_index = (5 * day_of_year + 2) / 153;
+    const std::int64_t day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    const std::int64_t month = month_index < 10 ? month_index + 3 : month_index - 9;
+    const std::int64_t year = year_of_era + era * 400 + (month <= 2 ? 1 : 0);
+    char text[40];
+    std::snprintf(text, sizeof(text), "%04lld-%02lld-%02lldT%02lld:%02lld:%02lldZ", static_cast<long long>(year),
+                  static_cast<long long>(month), static_cast<long long>(day), static_cast<long long>(rest / 3600),
+                  static_cast<long long>(rest / 60 % 60), static_cast<long long>(rest % 60));
+    return text;
+}
+
+std::uint64_t own_process() {
+#if defined(_WIN32)
+    return GetCurrentProcessId();
+#else
+    return static_cast<std::uint64_t>(getpid());
+#endif
+}
+
+}  // namespace
+
+std::string session_text(const Session& session) {
+    std::vector<std::string> watch;
+    for (const fs::path& path : session.watch) watch.push_back(galaxy::path_text(path));
+    std::vector<std::string> mandatory;
+    for (const fs::path& path : session.mandatory) mandatory.push_back(galaxy::path_text(path));
+    const std::string_view save = session.saves == Saves::Main ? "main" : session.saves == Saves::Preset120 ? "preset:120stars" : "isolated";
+    return "{\"format\":1,\"nonce\":" + json_string(session.nonce) + ",\"parent_pid\":" + std::to_string(session.parent_pid) +
+           ",\"dev_mods\":" + json_list(session.dev_mods) + ",\"watch\":" + json_list(watch) + ",\"save\":" + json_string(save) +
+           ",\"mandatory\":" + json_list(mandatory) + ",\"created\":" + json_string(utc_text(session.created)) + "}";
+}
+
+fs::path hand_on(const Session& session, std::uint64_t parent_pid) {
+    std::error_code error;
+    const fs::path temporary = fs::temp_directory_path(error);
+    if (error || temporary.empty()) return {};
+    Session next = session;
+    next.parent_pid = parent_pid;
+    next.created = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const fs::path file = temporary / ("nebula-dev-session-" + std::to_string(own_process()) + "-" + session.nonce + ".json");
+    if (!io::write_file_atomically(file, session_text(next))) return {};
+    return file;
 }
 
 Verdict take(const fs::path& file) {

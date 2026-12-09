@@ -67,6 +67,15 @@ struct Verdict {
 // `<file>.ack` holding the nonce and removes the file. `why` says what stood in the way otherwise.
 [[nodiscard]] Verdict take(const std::filesystem::path& file);
 
+// The session as its file holds it (format 1, the form parse reads), `created` as UTC.
+[[nodiscard]] std::string session_text(const Session& session);
+
+// A taken session handed on to the start that takes over from this one (a start-again after a cook, MODQA-041): the
+// same session, for the new start's parent `parent_pid` and made now, in a new file in the system's temporary folder.
+// The new start takes it as this one took LumaLink's (take: its parent, its age, its place), so it is never more than a
+// session this start was given. The file's path; empty when it could not be written.
+[[nodiscard]] std::filesystem::path hand_on(const Session& session, std::uint64_t parent_pid);
+
 // A hot-reload request (CONTRACT-M1-M2 8.3): `<mods>/.reload/<id>.request`, which LumaLink writes after it built or
 // cooked the change into the installed mod. Its kind says what changed.
 enum class ReloadKind : std::uint8_t { Code, Textures, Shaders, Tables, Messages, Manifest };
