@@ -38,6 +38,7 @@ lumalink convert [OPTIONS] <PATH> <FOLDER>
 | `--accept-losses` | Write the mod without the files the game cannot use, naming each. |
 | `-h, --help` | Print this help. |
 | `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
+| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
 
 Every message and help text is available in each of the game's 14 languages, chosen with `--language`.
 

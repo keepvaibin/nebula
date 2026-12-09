@@ -46,7 +46,6 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | `queue-two` | A test of pacing on Android: a picture is not handed to the display while two pictures before it are still waiting there, by the refresh each asked for against the display's next one. For a before and after measure of the delay. One `[platform] queue-bound` line every ten seconds, with the waits. |
 | `ring-stress` | A test: the upload rings are made again every 5 frames, so a test run proves that old rings outlive every frame that reads them. |
 | `resolution-steps` | A test: dynamic resolution is on and walks every step from the whole render size to the smallest the upscaler allows and back, 120 pictures each, whatever the GPU's time. Each change is logged. |
-| `rt-inputs` | The world's lights in each frame list, checked against their rules and counted every 300 lists (`[rt-inputs] lights` lines). |
 | `scene-loads` | The phases, presses and placed objects of each scene change. A phase of 1 ms or more is logged with the pages the system read from the drive in it (Linux and Android), its time in model and image registration, and the files it loaded. |
 | `scene-pixels-off` | A test, not a setting: the game's draws in the 3-D views are cut to one pixel, so the GPU time left is their vertex and draw work. For a measure of where a frame's GPU time goes; the picture is wrong. |
 | `first-start` | A test, not a setting: the run starts as a first start does although its settings file is there. The game times the first 3-D scene at two internal resolutions, picks one and saves it, with `[settings] first start` lines. |
@@ -57,7 +56,7 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | `timing-every` | A test of pacing on Android, not a setting: the game reads the system's reports of when pictures were shown after every picture, not after every fourth. Records nothing. |
 | `thread-cpu` | Each thread's CPU time and context switches, each second. |
 | `timeline` | The frame pipeline's events, written at exit to `timeline-PROCESS-ID.bin`, or to the file `--timeline` names. `tools/perf/timeline_digest.py` reads it. |
-| `vote-always` | A test of pacing on Android: at the game's own rates (60 and under) the game's request for the display's rate asks the system to switch at once, not only where it can switch without a visible change. For a before and after measure. Records nothing. |
+| `vote-always` | A test of pacing on Android: at the game's own rates (60 and under) the game's request for the display's rate asks the system to switch at once, even where the switch shows. For a before and after measure. Records nothing. |
 | `vote-default` | A test of pacing on Android: at the game's own rates the request for the display's rate is marked as a game's, not as a fixed source such as a video. For a before and after measure. Records nothing. |
 | `vote-late` | A test of the pace checks on Android, not a setting: the request for the display's rate is made 3 seconds after the start, not before the first picture; the tablet's rows of the first seconds must refuse it. |
 

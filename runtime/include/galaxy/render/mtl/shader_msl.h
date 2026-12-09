@@ -47,7 +47,8 @@ struct MslOptions {
 [[nodiscard]] std::string spirv_to_msl(std::span<const std::uint32_t> spirv, MslStage stage, const MslOptions& options,
                                        std::string& error);
 
-// Changes with anything that changes spirv_to_msl's output for the same module.
-inline constexpr std::uint32_t kMslRevision = 1u;
+// Changes with anything that changes spirv_to_msl's output for the same module, or Metal's mod programs' source
+// (3: the bound-table form's map biases, NEBULA_METAL_TABLE_BIAS).
+inline constexpr std::uint32_t kMslRevision = 3u;
 
 }  // namespace galaxy::render::mtl

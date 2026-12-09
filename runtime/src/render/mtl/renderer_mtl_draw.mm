@@ -19,6 +19,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace galaxy::render {
 
@@ -32,7 +33,127 @@ constexpr SamplerKey kDefaultSamplerKey{1u | (1u << 2u) | (1u << 4u) | (5u << 5u
 constexpr unsigned kUpscalerSgsr2 = 5u;
 constexpr unsigned kUpscalerMetalFx = 6u;
 
+// MTLSamplerDescriptor.lodBias: macOS 26 and iOS 26 (Apple's reference), declared from those SDKs on.
+#if defined(__MAC_26_0) || defined(__IPHONE_26_0)
+#define NEBULA_MTL_SAMPLER_LOD_BIAS 1
+#else
+#define NEBULA_MTL_SAMPLER_LOD_BIAS 0
+#endif
+
+#if NEBULA_MTL_SAMPLER_LOD_BIAS
+// Whether the device applies a sampler's lodBias: one pixel drawn at level 0 of a texture whose level 2 is white, through
+// a sampler biased by 2. macOS 26.6 on an M1 Max takes the property and ignores it (the level drawn stays 0), so the
+// system version alone does not say.
+API_AVAILABLE(macos(26.0), ios(26.0))
+bool device_applies_lod_bias() {
+    static const char* const kSource =
+        "#include <metal_stdlib>\n"
+        "using namespace metal;\n"
+        "struct V { float4 pos [[position]]; float2 uv; };\n"
+        "vertex V probe_vs(uint id [[vertex_id]]) {\n"
+        "    const float2 p = float2((id << 1) & 2, id & 2);\n"
+        "    V o; o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0); o.uv = p; return o;\n"
+        "}\n"
+        "fragment float4 probe_fs(V i [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n"
+        "    return t.sample(s, i.uv, bias(0.0));\n"
+        "}\n";
+    @autoreleasepool {
+        id<MTLDevice> const device = metal_device();
+        NSError* error = nil;
+        id<MTLLibrary> const library = [device newLibraryWithSource:@(kSource) options:nil error:&error];
+        if (library == nil) {
+            return false;
+        }
+        MTLRenderPipelineDescriptor* const pipeline = [MTLRenderPipelineDescriptor new];
+        pipeline.vertexFunction = [library newFunctionWithName:@"probe_vs"];
+        pipeline.fragmentFunction = [library newFunctionWithName:@"probe_fs"];
+        pipeline.colorAttachments[0].pixelFormat = MTLPixelFormatR8Unorm;
+        id<MTLRenderPipelineState> const state = [device newRenderPipelineStateWithDescriptor:pipeline error:&error];
+        constexpr unsigned kSize = 16u;
+        MTLTextureDescriptor* const levels =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:kSize height:kSize mipmapped:YES];
+        id<MTLTexture> const texture = [device newTextureWithDescriptor:levels];
+        MTLTextureDescriptor* const one =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:kSize height:kSize mipmapped:NO];
+        one.usage = MTLTextureUsageRenderTarget;
+        one.storageMode = MTLStorageModeShared;
+        id<MTLTexture> const target = [device newTextureWithDescriptor:one];
+        MTLSamplerDescriptor* const biased = [MTLSamplerDescriptor new];
+        biased.minFilter = biased.magFilter = MTLSamplerMinMagFilterNearest;
+        biased.mipFilter = MTLSamplerMipFilterNearest;
+        biased.lodBias = 2.0f;
+        id<MTLSamplerState> const sampler = [device newSamplerStateWithDescriptor:biased];
+        id<MTLCommandQueue> const queue = [device newCommandQueue];
+        if (state == nil || texture == nil || target == nil || sampler == nil || queue == nil) {
+            return false;
+        }
+        for (NSUInteger level = 0; level < texture.mipmapLevelCount; ++level) {
+            const unsigned side = std::max(1u, kSize >> level);
+            const std::vector<std::uint8_t> texels(std::size_t{side} * side, level == 2u ? 255u : 0u);
+            [texture replaceRegion:MTLRegionMake2D(0, 0, side, side) mipmapLevel:level withBytes:texels.data() bytesPerRow:side];
+        }
+        MTLRenderPassDescriptor* const pass = [MTLRenderPassDescriptor new];
+        pass.colorAttachments[0].texture = target;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLCommandBuffer> const commands = [queue commandBuffer];
+        id<MTLRenderCommandEncoder> const encoder = [commands renderCommandEncoderWithDescriptor:pass];
+        [encoder setRenderPipelineState:state];
+        [encoder setFragmentTexture:texture atIndex:0];
+        [encoder setFragmentSamplerState:sampler atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [encoder endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+        if (commands.status != MTLCommandBufferStatusCompleted) {
+            return false;
+        }
+        std::uint8_t texel = 0u;
+        [target getBytes:&texel bytesPerRow:kSize fromRegion:MTLRegionMake2D(kSize / 2u, kSize / 2u, 1, 1) mipmapLevel:0];
+        return texel > 127u;
+    }
+}
+#endif
+
+// Whether the samplers take a level bias. Otherwise the settings' bias goes to the programs (program_mip_bias), and a
+// texture's own bias (the game's, a replacement's) is folded into the sampler's level range (sampler_for).
+bool sampler_takes_lod_bias() noexcept {
+#if NEBULA_MTL_SAMPLER_LOD_BIAS
+    if (@available(macOS 26.0, iOS 26.0, *)) {
+        static const bool applied = device_applies_lod_bias();
+        return applied;
+    }
+#endif
+    return false;
+}
+
+float settings_lod_bias(const RenderConfig& cfg) noexcept {
+    return static_cast<float>(std::clamp(cfg.texture_lod_bias, 0u, 8u)) * 0.5f;
+}
+
+// A map's own level bias as a sampler would add it (sampler_for: lodBias within [-16, 15.984375]), for the programs to add
+// (program.hlsli TABLE_BIAS); none for a sampler without levels, which draws the first level whatever the bias.
+float table_lod_bias(const SamplerKey& key) noexcept {
+    const std::uint32_t minf = (key.filter >> 5u) & 7u;
+    if ((minf & 3u) == 0u) {
+        return 0.0f;
+    }
+    return std::clamp(key.lod_bias, -16.0f, 15.984375f);
+}
+
+void note_lod_bias_form(bool sampler) {
+    static bool noted = false;
+    if (!noted) {
+        noted = true;
+        std::fprintf(stderr, "[samplers] lod bias: %s\n", sampler ? "sampler" : "program");
+    }
+}
+
 }  // namespace
+
+float RendererMtl::program_mip_bias() const {
+    return sampler_takes_lod_bias() ? 0.0f : settings_lod_bias(get_render_config());
+}
 
 // ---- textures and samplers of the draws ----
 
@@ -67,7 +188,9 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
         default: return MTLSamplerAddressModeRepeat;
         }
     };
-    const float cfg_bias = static_cast<float>(std::clamp(cfg.texture_lod_bias, 0u, 8u)) * 0.5f;
+    const bool sampler_bias = sampler_takes_lod_bias();
+    note_lod_bias_form(sampler_bias);
+    const float cfg_bias = settings_lod_bias(cfg);
     const unsigned anisotropy = std::clamp(cfg.anisotropic_filtering, 1u, 16u);
     const bool mag_linear = (key.filter & 16u) != 0u;
     const std::uint32_t minf = (key.filter >> 5u) & 7u;
@@ -91,19 +214,45 @@ mtl::Object RendererMtl::sampler_for(const SamplerKey& key, const RenderConfig& 
                                : mip_mode == 2u || use_anisotropic ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest;
         descriptor.maxAnisotropy = use_anisotropic ? anisotropy : 1u;
         if (mip_mode != 0u) {
-            descriptor.lodMinClamp = key.min_lod;
-            descriptor.lodMaxClamp = key.max_lod > key.min_lod ? key.max_lod : key.min_lod;
+            float min_lod = key.min_lod;
+            float max_lod = key.max_lod > key.min_lod ? key.max_lod : key.min_lod;
+            if (!sampler_bias && bindless_ && key.lod_bias != 0.0f) {
+                // The array form, whose programs take no bias of the sampler's own (the bound tables carry it to them,
+                // TABLE_BIAS): the texture's own bias moves the end of the level range it points past, so the level
+                // drawn at the range's start is the one the bias picks there. Close, not exact: a level the bias would
+                // pick only further in is cut off (Beach Bowl's shallows draw as opaque as the deep sea).
+                if (key.lod_bias > 0.0f) {
+                    min_lod = std::min(max_lod, min_lod + key.lod_bias);
+                } else {
+                    max_lod = std::max(min_lod, max_lod + key.lod_bias);
+                }
+            }
+            descriptor.lodMinClamp = min_lod;
+            descriptor.lodMaxClamp = max_lod;
         }
-        // The level bias: Metal's sampler takes one (its descriptor's lodBias), named in the SDK from macOS 15 and
-        // iOS 18 and present before them.
-        const float bias = std::clamp(key.lod_bias + (authored ? 0.0f : cfg_bias), -16.0f, 16.0f);
-        if (bias != 0.0f && [descriptor respondsToSelector:NSSelectorFromString(@"setLodBias:")]) {
-            [descriptor setValue:@(bias) forKey:@"lodBias"];
+        // The level bias, in the sampler where Metal takes one (lodBias, S4.6 within [-16, 15.999]); before macOS 26 and
+        // iOS 26 the programs add the settings' part (program_mip_bias, the scene-kind maps' frame bias).
+#if NEBULA_MTL_SAMPLER_LOD_BIAS
+        if (sampler_bias) {
+            if (@available(macOS 26.0, iOS 26.0, *)) {
+                const float bias = std::clamp(key.lod_bias + (authored ? 0.0f : cfg_bias), -16.0f, 15.984375f);
+                descriptor.lodBias = bias;
+            }
+        }
+#endif
+        if (!sampler_bias && key.lod_bias != 0.0f) {
+            static bool noted = false;
+            if (!noted) {
+                noted = true;
+                std::fprintf(stderr, "[samplers] a texture's own lod bias (%.2f) %s: the sampler takes none\n",
+                             static_cast<double>(key.lod_bias),
+                             bindless_ ? "moves its level range" : "goes to the programs with the draw's table");
+            }
         }
         descriptor.supportArgumentBuffers = bindless_ ? YES : NO;
         id<MTLSamplerState> const made = [metal_device() newSamplerStateWithDescriptor:descriptor];
         if (made == nil) {
-            throw std::runtime_error("[samplers] a sampler could not be made");
+            throw std::runtime_error("device lost: [samplers] a sampler could not be made");
         }
         const mtl::Object sampler = own(made);
         samplers_.emplace(cache_key, sampler);
@@ -215,8 +364,13 @@ gpu::Table RendererMtl::sampler_table_for(const SamplerKey* keys, unsigned count
         return gpu::Table{reinterpret_cast<std::uint64_t>(it->second.get())};
     }
     auto table = std::make_unique<mtl::BoundSamplers>();
+    // Where the samplers add no bias, each map's own goes to the programs with the table (program.hlsli TABLE_BIAS).
+    const bool program_bias = !sampler_takes_lod_bias();
     for (unsigned i = 0; i < mtl::kBoundTableSlots; ++i) {
-        table->samplers[i] = sampler_for(i < count ? keys[i] : kDefaultSamplerKey, cfg);
+        const SamplerKey& key = i < count ? keys[i] : kDefaultSamplerKey;
+        table->samplers[i] = sampler_for(key, cfg);
+        table->lod_bias[i] = program_bias ? table_lod_bias(key) : 0.0f;
+        table->biased = table->biased || table->lod_bias[i] != 0.0f;
     }
     const gpu::Table made{reinterpret_cast<std::uint64_t>(table.get())};
     sampler_tables_.emplace(std::move(table_key), std::move(table));
@@ -255,7 +409,7 @@ std::shared_ptr<mtl::Buffer> RendererMtl::make_sampler_array() const {
     std::shared_ptr<mtl::Buffer> array = mtl::Context::get().create_buffer(std::uint64_t{sampler_array_slots_} * 8u,
                                                                            mtl::Storage::Shared, "sampler array");
     if (!array) {
-        throw std::runtime_error("the sampler array could not be made");
+        throw std::runtime_error("device lost: the sampler array could not be made");
     }
     return array;
 }
@@ -311,7 +465,7 @@ gpu::Address RendererMtl::zero_stream(std::uint32_t bytes) {
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         UploadBuffer memory = gpu::create_upload_memory(device(), zero_stream_bytes_, "zero stream");
         if (!memory) {
-            throw std::runtime_error("the zero stream could not be made");
+            throw std::runtime_error("device lost: the zero stream could not be made");
         }
         std::memset(memory.cpu, 0, zero_stream_bytes_);
         zero_vertices_ = std::move(memory.buffer);
@@ -364,7 +518,7 @@ bool RendererMtl::parallel_record_begin(const std::uint8_t* chunk_aux, unsigned 
             id<MTLParallelRenderCommandEncoder> const parallel =
                 [commands_of(commands_) parallelRenderCommandEncoderWithDescriptor:descriptor];
             if (parallel == nil) {
-                throw std::runtime_error("a parallel pass could not begin");
+                throw std::runtime_error("device lost: a parallel pass could not begin");
             }
             parallel.label = @"parallel recording";
             for (std::size_t chunk = first; chunk < next; ++chunk) {
@@ -417,7 +571,7 @@ bool RendererMtl::parallel_record_in_pass(const std::uint8_t* chunk_aux, unsigne
         pass_ = own([parallel renderCommandEncoder]);
     }
     if (pass_ == nullptr) {
-        throw std::runtime_error("the scene pass could not go on after its chunks");
+        throw std::runtime_error("device lost: the scene pass could not go on after its chunks");
     }
     attach_scene_encoder();
     return true;
@@ -551,8 +705,13 @@ bool RendererMtl::temporal_mode() const {
            (upscaler == kUpscalerMetalFx && mtl::Context::get().caps().metalfx_temporal);
 }
 
+// SGSR 2 reads no reactive mask, nor MetalFX before macOS 14.4 and iOS 17.4 (reads_reactive): the scene writes none.
 bool RendererMtl::motion_pass_only() const {
-    return get_render_config().upscaler == kUpscalerSgsr2;
+    const unsigned upscaler = get_render_config().upscaler;
+    if (upscaler == kUpscalerSgsr2) {
+        return true;
+    }
+    return upscaler == kUpscalerMetalFx && temporal_ && temporal_kind_ == kUpscalerMetalFx && !temporal_->reads_reactive();
 }
 
 void RendererMtl::prepare_temporal_upscaler() {
@@ -595,7 +754,8 @@ void RendererMtl::prepare_temporal_upscaler() {
         ? mtl::create_sgsr2_upscaler(rw, rh, ow, oh, draw_layout_.scene_color)
         : mtl::create_metalfx_upscaler(rw, rh, ow, oh, draw_layout_.scene_color, draw_layout_.scene_color);
     if (temporal_) {
-        std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh << "\n";
+        std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh
+                  << " reactive=" << (temporal_->reads_reactive() ? 1 : 0) << "\n";
     }
 }
 
@@ -885,6 +1045,12 @@ bool RendererMtl::enter_output_scene(const FrameMap& output) {
     const SceneConversionShaderConstants constants =
         make_scene_conversion_constants(kCopyLayoutDisplay, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
                                         static_cast<float>(part.width), static_cast<float>(part.height));
+    // The scene's samples end here: their resolve is sampled and the output target takes the set's place for the rest
+    // of the frame. Where the list writes the colour whole first, the pass resolves them without storing them (P-006):
+    // on a tiled GPU they never leave tile memory.
+    samples_end_ = live_->samples > 1u && scene_color_fresh_ && !samples_kept_;
+    end_scene_pass("enter_output_scene");
+    samples_end_ = false;
     swap_scene_sets();
     bind_scene();
     const SceneClearValues clear = make_scene_clear_values(0x000000FFu);

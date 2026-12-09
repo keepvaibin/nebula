@@ -63,6 +63,10 @@
     "playerTipLink": "see Using mods."
   },
   "footer": {
-    "legal": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo."
+    "legal": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
+    "madeBy": "Made by",
+    "author": "keepvaibin",
+    "artBy": "Website and artwork by",
+    "artist": "laihco"
   }
 }

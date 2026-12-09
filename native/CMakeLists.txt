@@ -585,9 +585,16 @@ if(NEBULA_SANITIZE)
     target_link_options(nebula_native_host PRIVATE -fsanitize=${NEBULA_SANITIZE})
 endif()
 
-# The game's unit tests (native/tests/CMakeLists.txt), where the build runs its own programs.
+# The game's unit tests (native/tests/CMakeLists.txt), where the build runs its own programs. A toolchain file that
+# names the system (platform/apple/toolchain.cmake) makes CMake call any build a cross build; one for this machine's
+# own system and processor still runs what it builds.
 option(NEBULA_NATIVE_TESTS "Build the game's unit tests" ON)
-if(NEBULA_NATIVE_TESTS AND NOT ANDROID AND NOT IOS AND NOT CMAKE_CROSSCOMPILING)
+set(nebula_runs_its_programs ON)
+if(CMAKE_CROSSCOMPILING AND NOT (CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NAME
+                                 AND CMAKE_SYSTEM_PROCESSOR STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR))
+    set(nebula_runs_its_programs OFF)
+endif()
+if(NEBULA_NATIVE_TESTS AND NOT ANDROID AND NOT IOS AND nebula_runs_its_programs)
     include(tests/CMakeLists.txt)
 endif()
 

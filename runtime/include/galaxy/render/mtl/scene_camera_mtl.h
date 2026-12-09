@@ -10,6 +10,7 @@
 #include <array>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace galaxy::render::mtl {
 
@@ -55,9 +56,12 @@ private:
         Kind kind = kWiden;
         Format color = Format::None;
         unsigned samples = 0;
-        Object pipeline = nullptr;  // id<MTLRenderPipelineState>
+        Object pipeline = nullptr;  // id<MTLRenderPipelineState>; null for a key that could not be made (not tried again)
+        bool failed = false;
     };
-    std::array<Made, 24> pipelines_{};
+    // One entry per key asked for, never evicted: a few dozen keys at most, and a pipeline a frame in flight uses is
+    // never let go of.
+    std::vector<Made> pipelines_;
     bool exposure_ready_ = false;
     bool ready_ = false;
 };

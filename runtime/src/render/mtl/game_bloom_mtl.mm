@@ -71,8 +71,8 @@ void GameBloom::destroy() noexcept {
     }
     for (Composite& composite : composites_) {
         release(composite.pipeline);
-        composite = Composite{};
     }
+    composites_.clear();
     release(sampler_);
     sampler_ = nullptr;
     release(no_depth_);
@@ -108,6 +108,10 @@ bool GameBloom::build() {
         depth.depthCompareFunction = MTLCompareFunctionAlways;
         depth.depthWriteEnabled = NO;
         no_depth_ = own([device() newDepthStencilStateWithDescriptor:depth]);
+        if (sampler_ == nullptr || no_depth_ == nullptr) {
+            std::fprintf(stderr, "[bloom] the sampler or depth state could not be made\n");
+            return false;
+        }
         for (unsigned program = 0; program < 3u; ++program) {
             NSError* error = nil;
             id<MTLComputePipelineState> const state =
@@ -124,18 +128,10 @@ bool GameBloom::build() {
 }
 
 Object GameBloom::composite_pipeline(Format color_format, unsigned samples, bool additive) {
-    Composite* free_slot = nullptr;
-    for (Composite& composite : composites_) {
-        if (composite.pipeline != nullptr && composite.color == color_format && composite.samples == samples &&
-            composite.additive == additive) {
-            return composite.pipeline;
+    for (const Composite& composite : composites_) {
+        if (composite.color == color_format && composite.samples == samples && composite.additive == additive) {
+            return composite.pipeline;  // null for a key that could not be made: reported once, not tried again
         }
-        if (composite.pipeline == nullptr && free_slot == nullptr) {
-            free_slot = &composite;
-        }
-    }
-    if (free_slot == nullptr) {
-        return nullptr;
     }
     @autoreleasepool {
         MTLRenderPipelineDescriptor* const descriptor = [MTLRenderPipelineDescriptor new];
@@ -163,11 +159,12 @@ Object GameBloom::composite_pipeline(Format color_format, unsigned samples, bool
         if (state == nil) {
             std::fprintf(stderr, "[bloom] composite%s pipeline: %s\n", additive ? " add" : "",
                          error != nil ? error.localizedDescription.UTF8String : "");
+            composites_.push_back(Composite{color_format, samples, additive, nullptr, true});
             return nullptr;
         }
-        *free_slot = Composite{color_format, samples, additive, own(state)};
+        composites_.push_back(Composite{color_format, samples, additive, own(state), false});
     }
-    return free_slot->pipeline;
+    return composites_.back().pipeline;
 }
 
 bool GameBloom::ensure(std::shared_ptr<Texture>& target, unsigned width, unsigned height, Format format, bool work,
@@ -188,6 +185,9 @@ bool GameBloom::copy_frame(Object commands, const Inputs& in, std::shared_ptr<Te
     }
     @autoreleasepool {
         id<MTLBlitCommandEncoder> const blit = [(__bridge id<MTLCommandBuffer>)commands blitCommandEncoder];
+        if (blit == nil) {
+            return false;
+        }
         blit.label = @(name);
         [blit copyFromTexture:metal(in.color)
                   sourceSlice:0
@@ -337,6 +337,9 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
     const bloom::Widths w = bloom::widths_of(normal, s, in.frame_width, in.frame_height, p.ring_x, p.ring_y);
     @autoreleasepool {
         id<MTLComputeCommandEncoder> const compute = [(__bridge id<MTLCommandBuffer>)commands computeCommandEncoder];
+        if (compute == nil) {
+            return false;  // no encoder (memory, or a lost device): the frame goes without the bloom
+        }
         compute.label = @"game bloom";
         const Object encoder = (__bridge void*)compute;
         // Selection source: dedicated glow target (`given`), or live `in.color` in place (simple or MSAA normal fallback).
@@ -436,6 +439,9 @@ bool GameBloom::prepare_draw_back(Format color_format, unsigned samples) {
 void GameBloom::draw_back(Object encoder, Format color_format, unsigned samples, const Texture& picture, unsigned width,
                           unsigned height) {
     const Object pipeline = composite_pipeline(color_format, samples, false);  // made by prepare_draw_back
+    if (pipeline == nullptr) {
+        return;  // not made (the key failed): no composite, the pass goes on with what it has
+    }
     const Constants constants{};  // kind 0: the picture alone
     id<MTLRenderCommandEncoder> const pass = (__bridge id<MTLRenderCommandEncoder>)encoder;
     [pass setRenderPipelineState:(__bridge id<MTLRenderPipelineState>)pipeline];

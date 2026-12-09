@@ -203,16 +203,19 @@ struct PresentStampFit {
     // kMostRefreshes is one, and so is present wait's stamp taken while the game's step clock is held (a load, a
     // covered screen: display_clock.cpp), whose presents come as the load lets them: Intel's present wait under X11 at
     // 60 Hz gave stamps on refreshes but for a load's (every stamp recorded, four runs), and one run judged with them
-    // lost its grid for the whole run (P-363).
+    // lost its grid for the whole run (P-363). A load's stamp sits anywhere in its refresh, so the gap from it to the next
+    // stamp is not one between refreshes: the next stamp starts the grid again from itself, unjudged. Judged from the
+    // load's last stamp, that gap was off the grid unless the stamp happened to sit near a refresh; an off stamp is left
+    // out and the next gaps are read from the same load stamp, so up to four came off before a pause, and present wait's
+    // history (a sixty-fourth loose at most) then held the grid back for some 256 gaps: in 1436 of 2000 random load
+    // timings the grid was not back within 200 stamps (vsync_grid_tests.cpp; libc++'s draws on Apple's runner met it).
     void pause(std::int64_t stamp, bool exact) noexcept {
         if (mode_ns_ <= 0) {
             return;
         }
-        restart(stamp);
-        if (!exact && !waits_on_) {
-            judged_ = 0u;
-            loose_ = 0u;
-            judged_count_ = 0u;
+        pause_here(stamp, exact);
+        if (!exact) {
+            last_stamp_ = 0;  // note() starts again from the next stamp
         }
     }
 
@@ -233,7 +236,7 @@ struct PresentStampFit {
             return false;  // the same refresh again, or a stamp out of order
         }
         if (whole > kMostRefreshes) {
-            pause(stamp, exact);
+            pause_here(stamp, exact);  // a present's own stamp after a long gap: the next gap is read from it
             return false;
         }
         const std::int64_t residual = std::llabs(raw - whole * interval_ns);
@@ -287,6 +290,15 @@ private:
         refresh_ = 0;
         count_ = 0;
         add(stamp);
+    }
+    // A pause at `stamp`: the grid starts again from it; present wait's first judgement too (it is of gaps in a row).
+    void pause_here(std::int64_t stamp, bool exact) noexcept {
+        restart(stamp);
+        if (!exact && !waits_on_) {
+            judged_ = 0u;
+            loose_ = 0u;
+            judged_count_ = 0u;
+        }
     }
     void judge(bool off, bool loose, bool exact) noexcept {
         judged_ = (judged_ << 1u) | (off ? 1u : 0u);

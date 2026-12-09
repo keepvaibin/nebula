@@ -308,6 +308,15 @@ bool game_data_opens(const std::string& pak) {
 }
 
 bool ensure_game_data(int argc, char** argv) {
+    // The command-line tools that read no game data: the mods tools (host_main.cpp run_mods_tool) and LumaCore's
+    // describers. They answer on stdout and end; a setup window would hold them for ever.
+    if (argc >= 2) {
+        const std::string first = argv[1];
+        if (first == "--import-mod" || first == "--list-mods" || first == "--remove-mod" || first == "--luma-describe" ||
+            first == "--luma-services") {
+            return true;
+        }
+    }
     std::string pak;
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::string(argv[i]) == "--pak") {

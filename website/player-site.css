@@ -523,12 +523,25 @@ kbd {
 .footer-links a:hover {
   text-decoration: underline;
 }
-.site-footer .legal-line {
+.site-footer .legal-line,
+.site-footer .credit-line {
   font:
     12px/1.8 'Trebuchet MS',
     sans-serif;
   color: #a9c1d9;
   max-width: 850px;
+}
+.site-footer .credit-line {
+  margin-top: 0;
+}
+.site-footer .credit-line .text-link {
+  display: inline;
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: none;
+  color: inherit;
+  text-decoration: underline;
 }
 [hidden] {
   display: none !important;

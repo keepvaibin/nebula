@@ -142,9 +142,12 @@ void TextureBackend::write_view(std::uint32_t index, mtl::Object texture) {
     if (texture != nullptr) {
         loose_[index] = texture;
         if (open_pass_ != nullptr && array_) {
-            [(__bridge id<MTLRenderCommandEncoder>)open_pass_ useResource:(__bridge id<MTLTexture>)texture
-                                                                    usage:MTLResourceUsageRead
-                                                                   stages:MTLRenderStageFragment];
+            id<MTLTexture> const view = (__bridge id<MTLTexture>)texture;
+            id<MTLRenderCommandEncoder> const pass = (__bridge id<MTLRenderCommandEncoder>)open_pass_;
+            [pass useResource:view usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            if (view.parentTexture != nil) {
+                [pass useResource:view.parentTexture usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            }
         }
     } else {
         loose_.erase(index);
@@ -178,7 +181,7 @@ void TextureBackend::publish(std::uint32_t index) {
     if (index + 1u >= array_slots_) {
         grow_array(index);
         if (index + 1u >= array_slots_) {
-            throw std::runtime_error("[textures] the texture array could not be made longer");
+            throw std::runtime_error("device lost: [textures] the texture array could not be made longer");
         }
     }
     const std::uint64_t id = views_[index] != nullptr ? resource_id(views_[index]) : null_id_;
@@ -233,7 +236,15 @@ void TextureBackend::use_textures(mtl::Object render_encoder, const mtl::Object*
             drawn_into = drawn_into || (__bridge void*)whole == targets[i] || texture == targets[i];
         }
         if (!drawn_into) {
-            [encoder useResource:picture usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            // A channel view (publish_picture: a capture read as aaaa or rrrr) is named with the texture whose memory it
+            // reads: residency is the memory's, and Metal's documentation names no rule that the view alone carries it.
+            // The grey textures' views showed the class (d2bdcd38c2: a view under useHeaps read as zero).
+            if (whole != picture) {
+                id<MTLResource> const both[2] = {picture, whole};
+                [encoder useResources:both count:2 usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            } else {
+                [encoder useResource:picture usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
+            }
         }
     }
 }
@@ -261,7 +272,7 @@ TextureBackend::UploadChunk TextureBackend::create_upload_chunk(std::uint64_t si
     UploadChunk chunk{};
     chunk.resource = mtl::Context::get().create_buffer(size, mtl::Storage::Shared, "texture upload arena");
     if (!chunk.resource) {
-        throw std::runtime_error("[TextureStore] create texture upload arena failed");
+        throw std::runtime_error("device lost: [TextureStore] create texture upload arena failed");
     }
     chunk.cpu_base = reinterpret_cast<std::uint8_t*>(chunk.resource->mapped);
     chunk.size = size;
@@ -352,10 +363,19 @@ std::shared_ptr<mtl::Texture> TextureBackend::create_texture(
         descriptor.mipmapLevelCount = std::max(levels, 1u);
         descriptor.usage = MTLTextureUsageShaderRead;
         descriptor.storageMode = MTLStorageModePrivate;
+        if (format == TexelFormat::R8 || format == TexelFormat::Rg8) {
+            // The value in every colour channel, alpha the value or the second byte: the texture's own swizzle, not a
+            // view of it. A view is an object of its own that the heap's useHeaps does not make resident: the draws read
+            // it through the array as zero (Metal's shader validation showed every such texture black in Beach Bowl, and
+            // a player's run showed the same without it: black penguins, an untextured sea, the HUD's grey glyphs gone).
+            descriptor.swizzle = MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleRed, MTLTextureSwizzleRed,
+                                                               format == TexelFormat::R8 ? MTLTextureSwizzleRed
+                                                                                         : MTLTextureSwizzleGreen);
+        }
         auto texture = std::make_shared<mtl::Texture>();
         texture->texture = allocate((__bridge void*)descriptor, texture->heap);
         if (texture->texture == nullptr) {
-            throw std::runtime_error("[TextureStore] create default texture failed");
+            throw std::runtime_error("device lost: [TextureStore] create default texture failed");
         }
         id<MTLTexture> const made = (__bridge id<MTLTexture>)texture->texture;
         texture->format = pixels;
@@ -365,21 +385,6 @@ std::shared_ptr<mtl::Texture> TextureBackend::create_texture(
         texture->levels = static_cast<std::uint32_t>(made.mipmapLevelCount);
         texture->storage = mtl::Storage::Private;
         texture->allocation_bytes = made.allocatedSize;
-        if (format == TexelFormat::R8 || format == TexelFormat::Rg8) {
-            // The value in every colour channel, alpha the value or the second byte.
-            const MTLTextureSwizzleChannels channels = MTLTextureSwizzleChannelsMake(
-                MTLTextureSwizzleRed, MTLTextureSwizzleRed, MTLTextureSwizzleRed,
-                format == TexelFormat::R8 ? MTLTextureSwizzleRed : MTLTextureSwizzleGreen);
-            id<MTLTexture> const view = [made newTextureViewWithPixelFormat:made.pixelFormat
-                                                                textureType:MTLTextureType2D
-                                                                     levels:NSMakeRange(0, made.mipmapLevelCount)
-                                                                     slices:NSMakeRange(0, 1)
-                                                                    swizzle:channels];
-            if (view == nil) {
-                throw std::runtime_error("[TextureStore] create texture view failed");
-            }
-            texture->sampled = (__bridge_retained void*)view;
-        }
         allocation_bytes = texture->allocation_bytes;
         return texture;
     }

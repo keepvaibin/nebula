@@ -160,6 +160,13 @@ public:
     [[nodiscard]] std::uint64_t completed_value() const noexcept { return completed_.load(std::memory_order_acquire); }
     // Waits until the GPU has passed `value`; false on a timeout or when a command buffer of it failed.
     bool wait(std::uint64_t value, std::uint64_t timeout_ns = UINT64_MAX);
+    // The GPU held while an iPhone or iPad app is out of sight: iOS refuses a background app's command buffers (they end
+    // with kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted, read here as a lost device) and may end the
+    // app for one. held: every commit from now on waits until it is let go, and the call returns once the buffers
+    // committed before have completed, or after `timeout_ns` (false then). Let go: the waiting commits go on. Any thread
+    // (SDL's lifecycle events come on the main thread, the commits on the render thread).
+    bool hold_gpu(bool held, std::uint64_t timeout_ns) noexcept;
+    [[nodiscard]] bool gpu_held() const noexcept { return gpu_held_.load(std::memory_order_acquire); }
     // A command buffer ended with an error since the last take (the device was lost, the system took the GPU away).
     [[nodiscard]] bool take_failure(std::string& what);
     // An extension's lose_gpu_device: the next committed command buffer ends as a lost device's.
@@ -222,6 +229,9 @@ private:
     std::mutex wait_mutex_;
     std::condition_variable wait_wake_;
     std::atomic<bool> simulated_loss_{false};  // simulate_device_loss: asked, not yet committed
+    std::mutex gate_mutex_;                    // held over each commit: hold_gpu's close orders after it
+    std::condition_variable gate_wake_;
+    std::atomic<bool> gpu_held_{false};        // hold_gpu: written under gate_mutex_
     bool failed_ = false;       // under wait_mutex_
     std::string failed_what_;
     std::mutex deferred_mutex_;

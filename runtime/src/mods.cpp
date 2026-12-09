@@ -2206,6 +2206,12 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
             for (const luma::Plugin& plugin : mod.luma->plugins) {
                 const auto binary = plugin.binaries.find(std::string(luma::plugin_target()));
                 if (binary == plugin.binaries.end()) continue;
+#if defined(__APPLE__) && TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
+                // An iPhone or iPad runs no code but what was signed with the app (its code signing refuses any other
+                // library): a mod's code is never offered, nor asked about (mod_consent.cpp); its files and layers play.
+                plan.notes.push_back(mod.id + ": its code isn't run: iOS runs only code signed with the app");
+                break;
+#endif
                 if (!mod.code_allowed && !dev_mod(mod.id)) {
                     plan.notes.push_back(mod.id + ": its code isn't run: the player hasn't allowed it");
                     break;

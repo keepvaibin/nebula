@@ -125,6 +125,16 @@ void boot_step(const char* step) noexcept;
 
 namespace {
 
+// Whether the renderer's present waits for the display's image itself (RendererMtl: the Metal display link's drawable);
+// a renderer that does not say is taken not to.
+template <class R>
+[[nodiscard]] constexpr bool present_waits_for_image(const R& renderer) noexcept {
+    if constexpr (requires { renderer.present_waits_for_image(); }) {
+        return renderer.present_waits_for_image();
+    } else {
+        return false;
+    }
+}
 
 std::atomic<unsigned> s_layer_2d_lines{0u};
 
@@ -2634,6 +2644,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     if (interp_on_ && present_swap_chain && !duplicate_display_present) {
         note_interp_real_present();
     }
+    std::int64_t handed_qpc = 0;  // the picture handed to the renderer's present (the step's work ends here on Metal)
     if (present_swap_chain) {
         const std::string snapshot_path = present_snapshot_path(duplicate_display_present ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
         if (!snapshot_path.empty()) {
@@ -2652,6 +2663,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
             galaxy::pacing::describe(asked, content_moment_qpc(step, 1.0, asked), step, false);
             galaxy::pacing::shows_still_run(presented_still_run(*selected_display));
         }
+        handed_qpc = galaxy::qpc_now();
         renderer_.present(selected_display, !snapshot_path.empty());
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths({});
@@ -2678,8 +2690,12 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         schedule_.frame_alone(now, static_cast<std::uint64_t>(now - frame_began),
                               present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, renderer_.display_refresh_hz()));
     }
-    // The step's list walked and handed to the display: its work ends here for the host's frame phase.
-    g_step_work.record(chunk.list_step_qpc, galaxy::qpc_now());
+    // The step's list walked and handed to the display: its work ends here for the host's frame phase. A renderer whose
+    // present waits for the display's image (Metal: the display link gives a drawable a refresh) ends it where the picture
+    // was handed over: that wait is the display's, and counted as the step's it made every step longer than its period,
+    // so the frame phase took none of them and its budget stayed at its first guess.
+    g_step_work.record(chunk.list_step_qpc,
+                       present_waits_for_image(renderer_) && handed_qpc != 0 ? handed_qpc : galaxy::qpc_now());
     // Nonblocking: a later frame writes a finished present snapshot.
     renderer_.debug_log_backbuffer_readback();
     ++frame_index_;

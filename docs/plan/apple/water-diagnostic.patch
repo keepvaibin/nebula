@@ -1,0 +1,93 @@
+diff --git a/native/petari/src/Game/Map/OceanBowl.cpp b/native/petari/src/Game/Map/OceanBowl.cpp
+index a48689d2f..121dac340 100644
+--- a/native/petari/src/Game/Map/OceanBowl.cpp
++++ b/native/petari/src/Game/Map/OceanBowl.cpp
+@@ -18,6 +18,8 @@
+ #include "Game/Util/ScreenUtil.hpp"
+ #include "Game/Render/GameTexture.hpp"
+ #include "Game/System/LumaCore.hpp"
++#include "Game/System/NebulaHost.hpp"
++#include <cstdio>
+ 
+ namespace {
+     const s32 cPointNum = OceanBowl::cPointNum;
+@@ -162,6 +164,18 @@ void OceanBowl::movement() {
+     // Not drawn when the camera is in other water or the player is far. With the switch on the waves still move then, and
+     // calcWaterInfo's height, which gameplay reads, follows them (P-191).
+     mIsClipped = (MR::isCameraInWater() && WaterAreaFunction::getCameraWaterInfo()->mOceanBowl != this) || distToPlayer > sClippingDistance + mRadius;
++    {  // DIAGNOSTIC (not for commit)
++        static u32 sDiagFrame = 0;
++        if ((sDiagFrame++ % 300u) == 0u) {
++            char text[320];
++            const Vec3f& rPlayer = *MR::getPlayerPos();
++            std::snprintf(text, sizeof text,
++                          "[bowl-diag] %s clipped=%d camInWater=%d dist=%.0f radius=%.0f pos=(%.0f %.0f %.0f) up=(%.2f %.2f %.2f) player=(%.0f %.0f %.0f) validDraw=%d",
++                          mName, mIsClipped ? 1 : 0, MR::isCameraInWater() ? 1 : 0, distToPlayer, mRadius, mPosition.x, mPosition.y,
++                          mPosition.z, mUp.x, mUp.y, mUp.z, rPlayer.x, rPlayer.y, rPlayer.z, MR::isValidDraw(this) ? 1 : 0);
++            nebula_host()->log(nebula_host()->user, text);
++        }
++    }
+     if (mIsClipped && !MR::getClippingJudge()->isRunAll()) {
+         return;
+     }
+diff --git a/native/petari/src/Game/Util/LiveActorUtil.cpp b/native/petari/src/Game/Util/LiveActorUtil.cpp
+index e1628c97e..c351ea3d1 100644
+--- a/native/petari/src/Game/Util/LiveActorUtil.cpp
++++ b/native/petari/src/Game/Util/LiveActorUtil.cpp
+@@ -40,6 +40,7 @@
+ #include "Game/Util/CollisionPartsFilter.hpp"
+ #include "Game/Util/FurMulti.hpp"
+ #include "Game/Util/StringUtil.hpp"
++#include "Game/System/NebulaHost.hpp"
+ 
+ namespace {
+     CollisionParts* createCollisionParts(ResourceHolder* pResHolder, const char* pName, HitSensor* pSensor, const Pos3f& rMtx,
+@@ -96,6 +97,10 @@ namespace {
+         PartsModel* parts = new PartsModel(pActor, objName, subModelName.c_str(), pMtx, drawBufferType, false);
+         parts->initWithoutIter();
+         MR::tryStartAllAnim(parts, subModelName.c_str());
++        {  // DIAGNOSTIC (not for commit)
++            MR::FormattedName text("[submodel-diag] %s buffer %d", subModelName.c_str(), drawBufferType);
++            nebula_host()->log(nebula_host()->user, text.c_str());
++        }
+         return parts;
+     }
+ 
+diff --git a/runtime/src/render/materials/ocean_bowl.hlsl b/runtime/src/render/materials/ocean_bowl.hlsl
+index 8f3b13c71..d4bad98b7 100644
+--- a/runtime/src/render/materials/ocean_bowl.hlsl
++++ b/runtime/src/render/materials/ocean_bowl.hlsl
+@@ -24,17 +24,24 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
+ }
+ 
+ float4 material_color(NativeVaryings i) {
++    // DIAGNOSTIC (not for commit): every input still read. Cyan: the mask would discard. Left half of the picture: the
++    // screen copy as sampled (alpha 1). Right half: magenta where drawn. Under water (warp.z 0): yellow.
+     const float alpha = i.color.a * TEX(3).Sample(SAMP(3), i.uv[1].zw).a;
+-    if (alpha <= 0.0) {
+-        discard;
+-    }
+     const float3 pattern = TEX(0).Sample(SAMP(0), i.uv[0].xy).rgb * TEX(0).Sample(SAMP(0), i.uv[0].zw).rgb * 0.5;
+     const float3 ring = material.band.rgb * level_line(pattern.r, material.band.a);
+-    if (material.warp.z > 0.5) {
+-        const float2 step = TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0 - 128.0;
+-        const float2 screen = (i.uv[2].z != 0.0 ? i.uv[2].xy / i.uv[2].z : i.uv[2].xy) + step * material.warp.xy;
+-        const float3 behind = TEX(1).Sample(SAMP(1), screen).rgb;  // the scene behind, moved; its tint apart
+-        return sea_colour(pattern, ring, behind, material.tint.rgb, float3(0.0, 0.0, 0.0), alpha);
++    const float2 step = TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0 - 128.0;
++    const float2 proj = (i.uv[2].z != 0.0 ? i.uv[2].xy / i.uv[2].z : i.uv[2].xy);
++    const float2 screen = proj + step * material.warp.xy;
++    const float3 behind = TEX(1).Sample(SAMP(1), screen).rgb;
++    const float keep = (pattern.r + ring.r + behind.r + material.tint.r + alpha) * 1e-7;
++    if (alpha <= 0.0) {
++        return float4(0.0, 1.0, 1.0 - keep, 1.0);
++    }
++    if (material.warp.z <= 0.5) {
++        return float4(1.0, 1.0, keep, 1.0);
++    }
++    if (proj.x < 0.5) {
++        return float4(behind + keep, 1.0);
+     }
+-    return float4(pattern + ring, alpha);
++    return float4(1.0, keep, 1.0, 1.0);
+ }

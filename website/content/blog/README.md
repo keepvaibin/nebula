@@ -86,13 +86,13 @@ The post uses the site's fonts throughout. Other HTML is shown as plain text.
 
 Any word or phrase can be a link:
 
-| To                         | Write                                              |
-| -------------------------- | -------------------------------------------------- |
-| Another post               | `[read the v2 post](../nebula-v2/)`                |
-| A page on the site         | `[mods guide](/play/mods/)`                        |
-| A page in the modding docs | `[quickstart](/modding/docs/get-started/quickstart/)`      |
-| A heading in the same post | `[see the tables](#tables)`                        |
-| Another website            | `[Petari](https://github.com/SMGCommunity/Petari)` |
+| To                         | Write                                                 |
+| -------------------------- | ----------------------------------------------------- |
+| Another post               | `[read the v2 post](../nebula-v2/)`                   |
+| A page on the site         | `[mods guide](/play/mods/)`                           |
+| A page in the modding docs | `[quickstart](/modding/docs/get-started/quickstart/)` |
+| A heading in the same post | `[see the tables](#tables)`                           |
+| Another website            | `[Petari](https://github.com/SMGCommunity/Petari)`    |
 
 Write site pages from the site root, starting with `/`. The build turns them into addresses that work on GitHub Pages and checks that the page exists. A heading's anchor is its text in lower case, with punctuation removed and spaces replaced by hyphens.
 

@@ -1,0 +1,44 @@
+diff --git a/platform/ios/ios_touch.mm b/platform/ios/ios_touch.mm
+index c967366e0..23e0b0687 100644
+--- a/platform/ios/ios_touch.mm
++++ b/platform/ios/ios_touch.mm
+@@ -921,6 +921,12 @@ - (void)drawRect:(CGRect)rect {
+     if (context == nullptr) {
+         return;
+     }
++    static bool s_said = false;
++    if (!s_said && _shown) {
++        s_said = true;
++        std::fprintf(stderr, "[ios] touch controls drawn at %.0fx%.0f points%s\n", self.bounds.size.width,
++                     self.bounds.size.height, _pointerScreen ? " (HOME alone: a pointer screen)" : "");
++    }
+     if (_arranging) {
+         for (const Button& button : _buttons) {
+             [self drawButton:button held:false in:context];
+@@ -981,12 +987,21 @@ void touch_attach(void* sdl_window, const TouchHost& host) {
+     view.sdlWindow = window;
+     view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+     [root addSubview:view];
+-    // The renderer adds SDL's Metal view to the same view after this (SDL_Metal_CreateView): the controls stay above it,
+-    // for the eye (the layer's order) and for the fingers (the subviews').
+     view.layer.zPosition = 1000.0;
+-    dispatch_async(dispatch_get_main_queue(), ^{
+-      [view.superview bringSubviewToFront:view];
+-    });
++    // SDL sets its view controller's view again after the window is made (and the renderer adds its Metal view to it):
++    // the controls go to the root view as it is then, above every other, checked twice a second (a cheap look).
++    static NSTimer* s_keeper = [NSTimer scheduledTimerWithTimeInterval:0.5
++                                                               repeats:YES
++                                                                 block:^(NSTimer*) {
++                                                                   UIView* const now = uikit.rootViewController.view;
++                                                                   if (now != nil && (view.superview != now || now.subviews.lastObject != view)) {
++                                                                       [now addSubview:view];
++                                                                   }
++                                                                   if (now != nil && !CGRectEqualToRect(view.frame, now.bounds)) {
++                                                                       view.frame = now.bounds;  // made before the window had its size
++                                                                   }
++                                                                 }];
++    (void)s_keeper;
+     g_view = view;
+     std::fprintf(stderr, "[ios] touch controls over the game's view\n");
+     // Which controllers the system lists, as they come (SDL opens them as gamepads; the controls stand aside for one).

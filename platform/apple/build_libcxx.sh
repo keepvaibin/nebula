@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # The C++ library the Apple builds link: LLVM's libc++ and libc++abi as one static,
 # hermetic archive for one platform and architecture, built with the same clang that builds Nebula. The system's
-# libc++ follows the OS (a build for macOS 12 or iOS 15 would lose what a later one added) and the one in LLVM's
+# libc++ follows the OS (a build for macOS 12 or iOS 16 would lose what a later one added) and the one in LLVM's
 # macOS package is built for the packager's OS; this one has the deployment target Nebula has, and both modules
 # (the host and the game) keep their own copy with nothing exported, as on Android.
 #
@@ -31,13 +31,13 @@ macos)
     ;;
 ios)
     system_name=iOS
-    target=15.0
+    target=16.0
     [ -n "$sdk" ] || sdk=$(xcrun --sdk iphoneos --show-sdk-path)
     triple="$arch-apple-ios$target"
     ;;
 ios-simulator)
     system_name=iOS
-    target=15.0
+    target=16.0
     [ -n "$sdk" ] || sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
     triple="$arch-apple-ios$target-simulator"
     ;;

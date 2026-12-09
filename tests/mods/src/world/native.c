@@ -3,7 +3,8 @@
    2491: k 1 backend ("backend_status", "backend_known": 1 when D3D12, Vulkan or D3D11), a null out ("null_out": E_ARGUMENT),
    point 99 ("bad_point": E_ARGUMENT), its function at PRESENT ("at"): each picture it clears the whole target green
    with the device's own commands (D3D12 ClearRenderTargetView; Vulkan vkCmdClearColorImage between barriers; D3D11
-   ClearRenderTargetView on the immediate context).
+   ClearRenderTargetView on the immediate context; Metal a render pass of loadAction Clear on the frame's command buffer,
+   made through the Objective-C runtime the frame hands over).
    k 2 the function removed ("off"), then what the render thread saw ("calls" at least 1, "same_backend" 1 when every
    frame named backend's backend, "sized" 1 when every frame's size was the struct's, "at_present" 1 when every
    point was PRESENT, "width", "height" the last frame's). */
@@ -169,6 +170,41 @@ static void clear_vulkan(const LumaDrawNativeVulkan* v) {
     vk_barrier(v->command_buffer, TRANSFER, COLOR_ATTACHMENT_OUTPUT, 0, 0, 0, 0, 0, 1, &back);
 }
 
+/* ---- Metal, through the Objective-C runtime the frame hands over (a mod's library imports nothing, so no
+   objc_msgSend of its own): a render pass descriptor whose first colour
+   attachment is the target, cleared green and stored, in an encoder of the frame's command buffer that ends before
+   the function returns. MTLLoadActionClear is 2, MTLStoreActionStore 1. */
+#if defined(__APPLE__)
+typedef void* SEL_;
+typedef void* ID_;
+
+typedef struct McClearColor {
+    double red, green, blue, alpha;
+} McClearColor;
+
+static void clear_metal(const LumaDrawNativeMetal* m) {
+    /* The host's own runtime, from the frame: this library imports nothing. */
+    SEL_ (*const sel)(const char*) = (SEL_ (*)(const char*))m->sel_register_name;
+    ID_ (*const send)(ID_, SEL_) = (ID_ (*)(ID_, SEL_))m->objc_msg_send;
+    ID_ (*const send_id)(ID_, SEL_, ID_) = (ID_ (*)(ID_, SEL_, ID_))m->objc_msg_send;
+    ID_ (*const send_index)(ID_, SEL_, unsigned long) = (ID_ (*)(ID_, SEL_, unsigned long))m->objc_msg_send;
+    void (*const send_void)(ID_, SEL_) = (void (*)(ID_, SEL_))m->objc_msg_send;
+    void (*const send_set_id)(ID_, SEL_, ID_) = (void (*)(ID_, SEL_, ID_))m->objc_msg_send;
+    void (*const send_set_uint)(ID_, SEL_, unsigned long) = (void (*)(ID_, SEL_, unsigned long))m->objc_msg_send;
+    void (*const send_set_color)(ID_, SEL_, McClearColor) = (void (*)(ID_, SEL_, McClearColor))m->objc_msg_send;
+    ID_ (*const get_class)(const char*) = (ID_ (*)(const char*))m->objc_get_class;
+    ID_ const pass = send(get_class("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
+    ID_ const attachment = send_index(send(pass, sel("colorAttachments")), sel("objectAtIndexedSubscript:"), 0ul);
+    send_set_id(attachment, sel("setTexture:"), (ID_)m->target);
+    send_set_uint(attachment, sel("setLoadAction:"), 2ul);
+    send_set_uint(attachment, sel("setStoreAction:"), 1ul);
+    const McClearColor green = {0.0, 1.0, 0.0, 1.0};
+    send_set_color(attachment, sel("setClearColor:"), green);
+    ID_ const encoder = send_id((ID_)m->command_buffer, sel("renderCommandEncoderWithDescriptor:"), pass);
+    if (encoder != 0) send_void(encoder, sel("endEncoding"));
+}
+#endif
+
 /* The render thread: counts go to the game thread through atomics, read at k 2. */
 static void paint(void* user, const LumaDrawNativeFrame* frame) {
     (void)user;
@@ -181,6 +217,9 @@ static void paint(void* user, const LumaDrawNativeFrame* frame) {
     if (frame->backend == LUMA_DRAW_NATIVE_D3D12) clear_d3d12(&frame->d3d12);
     if (frame->backend == LUMA_DRAW_NATIVE_VULKAN) clear_vulkan(&frame->vulkan);
     if (frame->backend == LUMA_DRAW_NATIVE_D3D11) clear_d3d11(&frame->d3d11);
+#if defined(__APPLE__)
+    if (frame->backend == LUMA_DRAW_NATIVE_METAL) clear_metal(&frame->metal);
+#endif
 }
 
 static int32_t trigger(LumaCall* call, void* user) {
@@ -190,7 +229,8 @@ static int32_t trigger(LumaCall* call, void* user) {
     if (k == 1) {
         uint32_t b = 0;
         lt_fact("backend_status", native->backend(lt_mod, &b));
-        lt_fact("backend_known", b == LUMA_DRAW_NATIVE_D3D12 || b == LUMA_DRAW_NATIVE_VULKAN || b == LUMA_DRAW_NATIVE_D3D11);
+        lt_fact("backend_known", b == LUMA_DRAW_NATIVE_D3D12 || b == LUMA_DRAW_NATIVE_VULKAN || b == LUMA_DRAW_NATIVE_D3D11 ||
+                                    b == LUMA_DRAW_NATIVE_METAL);
         __atomic_store_n(&backend_now, b, __ATOMIC_RELEASE);
         lt_fact("null_out", native->backend(lt_mod, 0));
         lt_fact("bad_point", native->at(lt_mod, (LumaDrawPoint)99, paint, 0));

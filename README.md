@@ -7,14 +7,16 @@
   </picture>
 </p>
 
-Nebula is an unofficial native port of **Super Mario Galaxy** for Windows, Linux, macOS and Android. You need your
+Nebula is an unofficial native PC port of **Super Mario Galaxy** for Windows, Linux, macOS and Android. You need your
 own copy of the game.
 
-The stable release is [Nebula 1.0.2](https://github.com/keepvaibin/nebula/releases/tag/v1.0.2) (Windows). The beta of Nebula 2 is
-[2.0.0-beta.1](https://github.com/keepvaibin/nebula/releases/tag/v2.0.0-beta.1) (Windows, Linux, macOS, Android). This branch (`main`) is Nebula 2.
+Website: [nebula.keepvaibin.com](https://nebula.keepvaibin.com/)
 
+The current release is [Nebula 2.0.0](https://github.com/keepvaibin/nebula/releases/latest) (Windows, Linux, macOS, Android).
+[Nebula 1.0.2](https://github.com/keepvaibin/nebula/releases/tag/v1.0.2) (Windows) stays available. This branch (`main`) is Nebula 2.
+
+[Download 2.0.0](https://github.com/keepvaibin/nebula/releases/latest) ·
 [Download 1.0.2](https://github.com/keepvaibin/nebula/releases/tag/v1.0.2) ·
-[Download the beta](https://github.com/keepvaibin/nebula/releases/tag/v2.0.0-beta.1) ·
 [Install](docs/using-nebula/installing-nebula.md) ·
 [Controls](docs/using-nebula/keyboard-and-controller-controls.md) ·
 [Modding](docs/modding/index.md) ·
@@ -37,7 +39,7 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
   aspect ratios, HDR, MSAA/SMAA/FXAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface smoothing, Dolphin-format
   texture packs and replacement movies (MP4, MKV, WebM).
 - **Upscaling and frame rate:** DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX, plus native frame interpolation for high
-  refresh-rate displays, DLSS/FSR Frame Generation and NVIDIA Reflex. Hardware ray tracing is in active development.
+  refresh-rate displays, DLSS/FSR Frame Generation and NVIDIA Reflex.
 - **Audio and text:** Native floating-point mixer at your device's sample rate with per-category volume controls (music,
   voices, cutscenes, ambience) and crisp signed-distance-field fonts.
 - **Mods and setup:** No compiling during install — Nebula Setup imports your disc once into a `game.pak`, supports
@@ -77,16 +79,17 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
   North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01)
 - Windows 7 SP1 or later, 64-bit (Direct3D 12 needs Windows 10); a CPU with SSE4.2; 4 GB of RAM; a GPU with Direct3D 12 or
   Direct3D 11
-- Linux (x86-64 or ARM64) with Vulkan
-- macOS 12 or later
-- Android 8 or later with Vulkan
+- Linux on x86-64 with glibc 2.39 or later (for example Ubuntu 24.04 or Fedora 40) and a Vulkan 1.1 driver
+- macOS 12 or later, on Apple silicon or Intel
+- Android 8 or later, 64-bit ARM, with Vulkan 1.1
 
 ## Install
 
 - **Windows:** run `Nebula-Setup.exe`, choose your game and select **Install**. Start Nebula from the Start menu.
   Choose **Portable (choose a folder)** to keep Nebula in one folder instead.
 - **Linux:** make the AppImage executable and open it, or unpack the package and run `./install.sh`.
-- **macOS:** open `Nebula.app`.
+- **macOS:** unzip the download, move `Nebula.app` to Applications and open it. The first time, click **Open Anyway** in
+  **System Settings > Privacy & Security**.
 - **Android:** install the app and choose your disc image.
 
 Nebula checks GitHub for a new version at start and shows it on the home screen. **Settings > SYSTEM > UPDATES** has
@@ -149,8 +152,8 @@ archives and checks each by SHA-256.
 
 ```powershell
 cargo build --release --locked -p nebula-import
-.\target\release\nebula-import.exe --key common.key identify D:\Games\SMG.rvz
-.\target\release\nebula-import.exe --key common.key import D:\Games\SMG.rvz --output D:\nebula\content
+.\target\release\nebula-import.exe identify D:\Games\SMG.rvz
+.\target\release\nebula-import.exe import D:\Games\SMG.rvz --output D:\nebula\content
 ```
 
 `identify` must report RMGE01, RMGP01 or RMGJ01. An extracted game folder also works. The content folder then holds
@@ -187,6 +190,23 @@ sh platform/linux/build_linux.sh -d deps -l <LLVM folder> -w build/linux
 `build_linux.sh` builds the host (`nebula`), the game module (`libsmg_game.so` and `libsmg_game_plain.so`) and the
 game importer into `build/linux/bin`, with clang from LLVM 21 or later. It also needs the development packages of
 SDL's system libraries (X11, Wayland, ALSA, PulseAudio, D-Bus and udev).
+
+### Build on macOS
+
+Needs a Mac with Xcode (its command-line tools and Metal compiler) and none of the steps need an administrator: every
+tool goes in a folder of your own. Tools: CMake 3.24 or later and Ninja on `PATH` (the CMake app's universal download
+and Ninja's release binary both work from your home folder), Rust from rustup, and a release of LLVM 21 or later
+unpacked into `<tools>/toolchain/llvm` together with the same release's source (for libc++).
+
+```sh
+sh tools/fetch_build_deps.sh <tools>/deps apple
+sh platform/apple/build_libcxx.sh <llvm source> <tools>/toolchain/llvm <tools>/toolchain/libcxx macos arm64
+LLVM_ROOT=<tools>/toolchain/llvm sh platform/apple/build_macos.sh -t <tools> -w build/macos
+```
+
+`build_macos.sh` builds `build/macos/Nebula.app` (the Metal renderer, the game module and the game importer) and
+`Nebula-macOS.zip`. `-a "arm64 x86_64"` makes a universal app for Intel Macs too (build libc++ for `x86_64` first and
+add the `x86_64-apple-darwin` Rust target). Open `Nebula.app` and choose your disc image: the first start imports it.
 
 ### Run
 

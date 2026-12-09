@@ -109,8 +109,9 @@
 #include "galaxy/achievements.h"
 #include "galaxy/achievement_hook.h"
 #include "galaxy/stats.h"
-#if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__)
-// A real Wii Remote (wiimote_hid.h): over Windows HID, or on a DolphinBar through Android's USB host.
+#if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__) || defined(NEBULA_HOST_NATIVE_APPLE)
+// A real Wii Remote (wiimote_hid.h): over Windows HID, on a DolphinBar through Android's USB host, or through a Mac's
+// HID manager (wiimote_link_apple.mm).
 #define NEBULA_REAL_WIIMOTE 1
 #include "galaxy/input/wiimote_input.h"
 #include "galaxy/input/wiimote_motion_pointer.h"
@@ -180,6 +181,12 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #endif
 #if defined(NEBULA_HOST_APPLE)
 #include "apple_host.h"
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include "ios_host.h"
+
+#include <os/proc.h>
+#endif
 #endif
 
 #include <algorithm>
@@ -2340,10 +2347,12 @@ int run_start_check(unsigned frames) {
     }
     for (unsigned frame = 0u; frame < frames; ++frame) {
         galaxy::render::pump_messages();
-#if defined(NEBULA_HOST_SDL) && !defined(NEBULA_HOST_APPLE)
+#if defined(NEBULA_HOST_SDL) && (!defined(NEBULA_HOST_APPLE) || TARGET_OS_IPHONE)
         // The window's events, as the host's main loop takes them: the window follows its settings (borderless full screen),
         // and the pointer is hidden while it has the focus. The check reads both from the log. Not on the Mac, whose host has
-        // its own window and is not looked at this way (its pump would toggle the window's full screen in this check).
+        // its own window and is not looked at this way (its pump would toggle the window's full screen in this check). On
+        // iOS the pump runs the main thread's run loop, as the game's loop does: the main queue's work (the touch test
+        // steps, the controls) runs, and Core Animation commits the layer the pictures go to.
         galaxy::sdl::pump_events(0);
 #endif
 #if defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__)
@@ -2363,6 +2372,9 @@ int run_start_check(unsigned frames) {
                 std::fprintf(stderr, "start check: frame %u was not let go of in 10 seconds\n", frame - 3u);
                 return 5;
             }
+#if defined(NEBULA_HOST_SDL) && defined(NEBULA_HOST_APPLE) && TARGET_OS_IPHONE
+            galaxy::sdl::pump_events(0);  // the main thread's run loop while it waits, as above
+#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         list.released = 0u;
@@ -3977,13 +3989,15 @@ uint32_t svc_option(void*, uint32_t what) {
         return 0;
 #endif
     case NEBULA_OPTION_GRAPHICS_BACKEND:
-        // draw.native's LumaDrawNativeBackend: the renderer this program was built with (one a session). Metal has
-        // none yet (0: draw.native's functions are not called).
+        // draw.native's LumaDrawNativeBackend: the renderer this program was built with (one a session). 0 where there
+        // is none (draw.native's functions are not called).
 #if defined(NEBULA_HOST_RENDERER) && defined(NEBULA_HOST_D3D12)
         return 1u;
 #elif defined(NEBULA_HOST_RENDERER) && defined(NEBULA_GPU_D3D11)
         return 3u;
-#elif defined(NEBULA_HOST_RENDERER) && !defined(__APPLE__)
+#elif defined(NEBULA_HOST_RENDERER) && defined(__APPLE__)
+        return 4u;  // Metal: the one renderer on Apple's systems
+#elif defined(NEBULA_HOST_RENDERER)
         return 2u;
 #else
         return 0u;
@@ -4314,7 +4328,7 @@ bool input_device_missing(bool wii_remote) {
     }
     std::array<galaxy::input::ControllerInfo, galaxy::input::kMaxControllers> connected{};
     const bool controller = galaxy::host::connected_controllers(connected) != 0u;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || (defined(NEBULA_HOST_APPLE) && TARGET_OS_IPHONE)
     // Its screen is always in hand.
     const bool own_controls = galaxy::get_runtime_input_mode_state().mode == galaxy::RuntimeInputMode::Auto;
 #else
@@ -5960,7 +5974,9 @@ bool is_mods_tool(std::string_view first) {
 
 // The launch arguments a mods tool takes too: the folders it works in.
 bool is_tool_folder_option(std::string_view key) {
-    return key == "--data" || key == "--settings" || key == "--crash-dumps" || key == "--shipped-mods";
+    // --saves and --module: what a Mac or iPhone app's launch adds itself (apple_host.mm launch_arguments).
+    return key == "--data" || key == "--settings" || key == "--crash-dumps" || key == "--shipped-mods" || key == "--saves" ||
+           key == "--module";
 }
 
 }  // namespace
@@ -6360,7 +6376,7 @@ bool read_game_id(const fs::path& path, std::string& id) {
 // [--game <id>] [--pak <game.pak>] [--data, --settings or --crash-dumps <folder>], on the mods folder beside the
 // settings (as the game uses it; the folder options read_launch_args took). One JSON line on stdout; exit code 0 when
 // everything succeeded.
-int run_mods_tool() {
+int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     std::vector<fs::path> args;
 #if defined(_WIN32)
     int count = 0;
@@ -6368,6 +6384,9 @@ int run_mods_tool() {
         for (int i = 1; i < count; ++i) args.emplace_back(wide[i]);
         LocalFree(wide);
     }
+#else
+    // Elsewhere the arguments are UTF-8 already (on a Mac, as the app's launch completed them).
+    for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
 #endif
     std::string game_id = "RMGE01";
     std::vector<fs::path> sources;
@@ -6686,6 +6705,12 @@ int main(int argc, char** argv) {
     if (!galaxy::apple::ensure_game_data(argc, argv)) {
         return 0;
     }
+#elif defined(NEBULA_HOST_APPLE) && TARGET_OS_IPHONE
+    // An iPhone's or iPad's first start (platform/ios/ios_setup.mm): the game's data from Nebula's folder in the Files
+    // app, or from the disc image the player chooses. The screen stays until it is done.
+    if (!galaxy::ios::ensure_game_data(argc, argv)) {
+        return 0;
+    }
 #endif
     read_launch_args(argc, argv);
     if (galaxy::mod_support()) galaxy::mods::set_dev_mods(::galaxy::launch_args().mod_dev);
@@ -6819,7 +6844,7 @@ int main(int argc, char** argv) {
 #endif
 #if defined(NEBULA_HOST_RENDERER)
     if (argc >= 2 && is_mods_tool(argv[1])) {
-        return run_mods_tool();
+        return run_mods_tool(argc, argv);
     }
 #endif
     if (::galaxy::launch_args().started_hidden) {
@@ -7515,6 +7540,12 @@ int main(int argc, char** argv) {
             gAudio->set_paused(away);
             galaxy::sdl::set_display_clock_held(away);
             log_line("host:", away ? "suspended (out of sight)" : "resumed");
+            if (away) {
+                // A phone may end a suspended app without a word: the unlocks and counts waiting out their write delay
+                // are written now (at most half a second on this thread).
+                flush_progress_bounded(500u);
+                log_line("host:", "progress flushed");
+            }
         }
         if constexpr (galaxy::kDesktopWindow) {
             // A desktop window not in front: the player's ON LOSING FOCUS (follow_focus_loss). Minimised is in_background,
@@ -7531,6 +7562,11 @@ int main(int argc, char** argv) {
             (void)mallopt(M_PURGE, 0);
 #endif
             log_line("host:", "the system asked for memory: the store's pages and the C heap's free pages released");
+#if defined(NEBULA_HOST_APPLE) && TARGET_OS_IPHONE
+            // What the app may still take before iOS ends it (os_proc_available_memory, iOS 13): the line says how near.
+            std::fprintf(stderr, "[host] memory the app may still take: %llu MB\n",
+                         static_cast<unsigned long long>(os_proc_available_memory() / (1024u * 1024u)));
+#endif
         }
 #else
         // Until a message, a change of the window or the game's end (gHostWake), or the once-a-second report.
@@ -7581,10 +7617,11 @@ int main(int argc, char** argv) {
         next_report += std::chrono::seconds(1);
         const uint32_t frames = gGameFrames.load(std::memory_order_relaxed);
         // A start that has stopped is said, never silent: the game thread that makes no frame, and (on a Mac, where the window is
-        // transparent until its first picture) a window that shows none.
+        // transparent until its first picture) a window that shows none. The window and its messages are Apple's own host's
+        // (host_window_apple.mm); the SDL host on Apple (the iPhone and iPad app) has the system's launch screen instead.
         {
             bool picture_shown = true;
-#if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
+#if defined(NEBULA_HOST_NATIVE_APPLE)
             picture_shown = ::galaxy::launch_args().started_hidden || galaxy::apple::window_has_picture();
 #endif
             const galaxy::StartWatch::Notice notice = start_watch.tick(
@@ -7601,7 +7638,7 @@ int main(int argc, char** argv) {
                 std::snprintf(text, sizeof(text), "no picture has been shown after %.0f s (frame %u); the game thread is inside: %s",
                               galaxy::StartWatch::kNoPictureS, frames, inside != nullptr ? inside : "the game's own code, or a wait not named here");
                 log_line("host:", text);
-#if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
+#if defined(NEBULA_HOST_NATIVE_APPLE)
                 const std::string language = galaxy::host_text_language();
                 const std::string body =
                     std::string(galaxy::crash::translated("The start is taking longer than it should, or has stopped. You can wait, or close the window and start Nebula again. The log says where it stopped.", language)) +
@@ -7610,7 +7647,7 @@ int main(int argc, char** argv) {
                                                   body.c_str());
 #endif
             }
-#if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
+#if defined(NEBULA_HOST_NATIVE_APPLE)
             // P-364: a first start's own choice of the 3D resolution, told once, on the first frame whose picture shows.
             if (galaxy::g_first_start_note.tell(picture_shown)) {
                 const std::string language = galaxy::host_text_language();

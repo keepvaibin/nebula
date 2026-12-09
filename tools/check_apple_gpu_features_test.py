@@ -104,22 +104,35 @@ class AppleGpuFeatures(unittest.TestCase):
 
     def test_metalfx_maker_without_its_answer_fails(self):
         with Tree() as tree:
-            tree.replace(METALFX, "if (!Context::get().caps().metalfx_temporal) {", "if (false) {")
+            tree.replace(METALFX, "if (!NEBULA_METALFX || !Context::get().caps().metalfx_temporal) {", "if (!NEBULA_METALFX) {")
             code, out = tree.check()
             self.assertEqual(code, 1, out)
             self.assertIn("caps().metalfx_temporal", out)
 
     def test_caps_past_the_policy_fail(self):
+        # caps_of's answers (its MetalFX lines end before binary_archives).
+        caps_of = "caps.metalfx_interpolation = features.metalfx_interpolation;\n    caps.binary_archives"
         with Tree() as tree:
-            tree.replace(CONTEXT, "caps.metalfx_temporal = features.metalfx_temporal;",
-                         'caps.metalfx_temporal = metalfx_supports("MTLFXTemporalScalerDescriptor", device);')
+            tree.replace(CONTEXT, "caps.metalfx_temporal = features.metalfx_temporal;\n" + "    " + caps_of,
+                         'caps.metalfx_temporal = metalfx_supports("MTLFXTemporalScalerDescriptor", device);\n'
+                         "    " + caps_of)
             code, out = tree.check()
             self.assertEqual(code, 1, out)
             self.assertIn("caps.metalfx_temporal", out)
         with Tree() as tree:
-            tree.replace(CONTEXT, "caps.memoryless = features.memoryless;", "caps.memoryless = true;")
+            tree.replace(CONTEXT, "caps.memoryless = features.memoryless;\n    caps.metalfx_spatial = features.metalfx_spatial;\n"
+                         "    caps.metalfx_temporal = features.metalfx_temporal;\n    " + caps_of,
+                         "caps.memoryless = true;\n    caps.metalfx_spatial = features.metalfx_spatial;\n"
+                         "    caps.metalfx_temporal = features.metalfx_temporal;\n    " + caps_of)
             code, out = tree.check()
             self.assertEqual(code, 1, out)
+        # answer_as_intel's (NEBULA_METAL_AS_INTEL): the test switch takes the same policy's answers.
+        with Tree() as tree:
+            tree.replace(CONTEXT, "caps.metalfx_interpolation = features.metalfx_interpolation;\n    caps.max_texture_size = 16384u;",
+                         "caps.metalfx_interpolation = true;\n    caps.max_texture_size = 16384u;")
+            code, out = tree.check()
+            self.assertEqual(code, 1, out)
+            self.assertIn("caps.metalfx_interpolation", out)
 
     def test_apple_family_outside_caps_of_fails(self):
         with Tree() as tree:

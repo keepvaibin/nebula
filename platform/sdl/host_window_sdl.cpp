@@ -65,6 +65,16 @@ namespace galaxy::render::vk {
 #endif
 #if defined(NEBULA_GPU_METAL)
 #include <SDL3/SDL_metal.h>
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+#include "galaxy/render/mtl/mtl_context.h"
+#include "ios_host.h"
+#include "ios_touch.h"
+namespace galaxy::host {
+// The on-screen controls' answers (ios_touch.h TouchHost), below with the others of the controls' rows.
+void ios_touch_settings(unsigned size, unsigned opacity, bool haptics) noexcept;
+void ios_touch_arranging_done() noexcept;
+}  // namespace galaxy::host
+#endif
 #else
 #include <SDL3/SDL_vulkan.h>
 #endif
@@ -1142,11 +1152,24 @@ void sample_gamepads() {
     }
 }
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+bool simulator_pad(SDL_Gamepad* pad);
+#endif
+
 void open_gamepad(SDL_JoystickID id) {
     for (std::size_t index = 0; index < kMaxPads; ++index) {
         SDL_Gamepad*& slot = g_gamepads[index];
         if (slot == nullptr) {
             slot = SDL_OpenGamepad(id);
+#if defined(__APPLE__) && TARGET_OS_SIMULATOR && defined(NEBULA_GPU_METAL)
+            // The Simulator's own "Gamepad" is no controller in the player's hand: never sampled (simulator_pad).
+            if (slot != nullptr && simulator_pad(slot)) {
+                SDL_CloseGamepad(slot);
+                slot = nullptr;
+                std::fprintf(stderr, "[ios] the Simulator's own \"Gamepad\" left closed\n");
+                return;
+            }
+#endif
             if (slot != nullptr) {
                 // A new controller's motion starts from rest, never from the last one in this slot.
                 g_motion[index] = {};
@@ -1246,6 +1269,81 @@ void finger_event(std::uint64_t id, float x, float y, bool down, bool up) {
         }
     }
 }
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+// The on-screen controls of an iPhone or iPad (ios_touch.h), shown as GameActivity shows Android's: always in the Phone
+// input mode, in Auto while no controller is in hand (one connecting or pressed hides them, a finger on the picture
+// brings them back once none is left), never in the others; and never while a menu takes the screen's touches.
+std::atomic<bool> g_ios_controls_wanted{true};  // SDL's thread and the main thread (the same thread on iOS)
+bool g_ios_menu_open = false;
+
+// The iOS Simulator's own controller: a GCController named "Gamepad" (MFi, not attached to a device; SDL's 05ac:0004)
+// there at every launch with nothing connected, so no controller in the player's hand. A real pad keeps its own name, on
+// a device and in the Simulator (the Mac's, lent to it).
+bool simulator_pad(SDL_Gamepad* pad) {
+#if TARGET_OS_SIMULATOR
+    const char* const name = SDL_GetGamepadName(pad);
+    return name != nullptr && std::strcmp(name, "Gamepad") == 0 && SDL_GetGamepadVendor(pad) == 0x05ACu &&
+           SDL_GetGamepadProduct(pad) == 0x0004u;
+#else
+    (void)pad;
+    return false;
+#endif
+}
+
+bool pad_connected() {
+    return std::any_of(std::begin(g_gamepads), std::end(g_gamepads),
+                       [](SDL_Gamepad* pad) { return pad != nullptr && !simulator_pad(pad); });
+}
+
+void ios_apply_controls() {
+    galaxy::ios::touch_shown(g_ios_controls_wanted.load(std::memory_order_relaxed) && !g_ios_menu_open);
+}
+
+void ios_touch_input_mode_changed() {
+    const galaxy::RuntimeInputMode mode = galaxy::get_runtime_settings().input_mode;
+    g_ios_controls_wanted.store(mode == galaxy::RuntimeInputMode::Phone || (mode == galaxy::RuntimeInputMode::Auto && !pad_connected()),
+                                std::memory_order_relaxed);
+    ios_apply_controls();
+}
+
+void ios_hide_controls_for_controller() {
+    if (galaxy::get_runtime_settings().input_mode == galaxy::RuntimeInputMode::Auto &&
+        g_ios_controls_wanted.exchange(false, std::memory_order_relaxed)) {
+        ios_apply_controls();
+    }
+}
+
+void ios_reveal_controls() {
+    if (galaxy::get_runtime_settings().input_mode == galaxy::RuntimeInputMode::Auto &&
+        !g_ios_controls_wanted.exchange(true, std::memory_order_relaxed)) {
+        ios_apply_controls();
+    }
+}
+
+// The view's calls (main thread), as Android's nativeTouchControls and nativePointer.
+void ios_touch_controls(std::uint32_t held, float stick_x, float stick_y) {
+    std::lock_guard<std::mutex> lock(g_input_mutex);
+    if ((held & ~g_input.touch_buttons) != 0u) {
+        g_last_input.store(kLastNone, std::memory_order_relaxed);
+    }
+    g_touch_pressed |= held & ~g_input.touch_buttons;
+    g_input.touch_buttons = held;
+    g_input.touch_stick_x = std::clamp(stick_x, -1.0f, 1.0f);
+    g_input.touch_stick_y = std::clamp(stick_y, -1.0f, 1.0f);
+}
+
+void ios_touch_pointer(int action, std::uint64_t id, float x, float y) {
+    if (action == 0) {
+        ios_reveal_controls();
+    }
+    std::lock_guard<std::mutex> lock(g_input_mutex);
+    if (action == 0) {
+        g_last_input.store(kLastNone, std::memory_order_relaxed);
+    }
+    finger_event(id, x, y, action == 0, action == 2);
+}
+#endif
 
 #if defined(NEBULA_SDL_DESKTOP)
 namespace desktop = galaxy::render::desktop_display;
@@ -1519,6 +1617,19 @@ bool start() noexcept {
 #endif
     // Landscape either way up: the game lays out for shapes from 4:3 wide; taller ones come with Vert+ framing.
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+    // iPhone and iPad: the window follows the device in every orientation it can take, and the game fills its shape.
+    galaxy::ios::set_orientations();
+    galaxy::ios::watch_opened_files();
+    // The game's sound in the audio session as a game's (ios_host.h set_audio_session); headphones taken out press
+    // the HOME button once, as Android's back gesture does, so that the game stops at its HOME Menu.
+    galaxy::ios::set_audio_session([] {
+        std::lock_guard<std::mutex> lock(g_input_mutex);
+        if (!galaxy::render::home_menu_visible() && !galaxy::render::native_window_input_captured()) {
+            g_touch_pressed |= kTouchHome;
+        }
+    });
+#endif
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     // The host stops the game's clocks itself while the app is out of sight (in_background, from the activity);
     // SDL's thread keeps pumping events instead of blocking in them.
@@ -1545,6 +1656,44 @@ bool start() noexcept {
     // Every event pushed (touch, keys and pads from the activity's threads, the wake above) ends the pump's block.
     if (!SDL_AddEventWatch([](void*, SDL_Event*) -> bool { g_pump_wake.wake(); return true; }, nullptr)) {
         std::fprintf(stderr, "[sdl] no event watch (%s): events wait for the pump's bound\n", SDL_GetError());
+    }
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // iOS's lifecycle, as it happens: SDL calls a watch from the scene delegate's own call on the main thread, before the
+    // system suspends the app (the pump would read the event only after it is back). The GPU is held from the moment the
+    // app stops being active (sceneWillResignActive: the app switcher, a call, the home gesture) until it is active
+    // again, so no command buffer is committed out of sight (mtl::Context::hold_gpu); the game's clocks and sound stop
+    // as the pump reads the window's minimise (in_background). A memory warning is taken here too: a suspended app's
+    // pump does not run.
+    if (!SDL_AddEventWatch(
+            [](void*, SDL_Event* event) -> bool {
+                switch (event->type) {
+                case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                case SDL_EVENT_DID_ENTER_BACKGROUND:
+                    g_background.store(true, std::memory_order_release);
+#if defined(NEBULA_GPU_METAL)
+                    // A second at most: the system gives an app about five to go to the background.
+                    if (!galaxy::render::mtl::Context::get().hold_gpu(true, 1'000'000'000ull)) {
+                        std::fprintf(stderr, "[sdl] out of sight: the GPU's last commands did not finish in 1 s\n");
+                    }
+#endif
+                    break;
+                case SDL_EVENT_DID_ENTER_FOREGROUND:
+#if defined(NEBULA_GPU_METAL)
+                    (void)galaxy::render::mtl::Context::get().hold_gpu(false, 0u);
+#endif
+                    g_background.store(false, std::memory_order_release);
+                    break;
+                case SDL_EVENT_LOW_MEMORY:
+                    g_low_memory.store(true, std::memory_order_release);
+                    break;
+                default:
+                    break;
+                }
+                return true;
+            },
+            nullptr)) {
+        std::fprintf(stderr, "[sdl] no event watch (%s): the GPU is not held out of sight\n", SDL_GetError());
     }
 #endif
     return true;
@@ -1587,6 +1736,31 @@ void run_requests() {
         s_pointer_screen = pointer_screen;
         s_corner_foot = corner_foot;
         call_activity("menuContextChanged");
+    }
+#elif defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+    // As Android's activity hears it above: a menu taking the touches, a pointer screen or the title, the corner buttons.
+    static bool s_captured = false;
+    if (const bool captured = galaxy::render::native_window_input_captured(); captured != s_captured) {
+        s_captured = captured;
+        g_ios_menu_open = captured;
+        ios_apply_controls();
+    }
+    static bool s_pointer_screen = false;
+    static float s_corner_foot = -1.0f;
+    const bool pointer_screen = g_menu_context.load(std::memory_order_relaxed) || g_title_screen.load(std::memory_order_relaxed);
+    const float corner_foot = galaxy::host::corner_buttons_foot();
+    if (pointer_screen != s_pointer_screen || std::fabs(corner_foot - s_corner_foot) >= 1.0f) {
+        s_pointer_screen = pointer_screen;
+        s_corner_foot = corner_foot;
+        galaxy::ios::touch_sync_menu_context();
+    }
+    // A controller's press hides them (GameActivity.dispatchKeyEvent).
+    static std::uint32_t s_last_input = kLastNone;
+    if (const std::uint32_t last = g_last_input.load(std::memory_order_relaxed); last != s_last_input) {
+        s_last_input = last;
+        if (last >= kLastPad) {
+            ios_hide_controls_for_controller();
+        }
     }
 #endif
     const std::uint32_t pad = g_rumble_pad.load(std::memory_order_relaxed);
@@ -1711,6 +1885,12 @@ void pump_events(int timeout_ms) noexcept {
     // page (native_settings_files_dropped).
     for (std::filesystem::path& opened : galaxy::render::native_settings_take_launch_imports()) {
         dropped.push_back(std::move(opened));
+    }
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_MOD_IMPORT)
+    // The mods put in Nebula's folder in the Files app, at the first pump, as files dropped (ios_host.h).
+    for (std::filesystem::path& put : galaxy::ios::files_folder_imports()) {
+        dropped.push_back(std::move(put));
     }
 #endif
     bool luma_display = false;  // LumaCore's display snapshot changes (services-system 4), read after the events
@@ -1923,6 +2103,11 @@ void pump_events(int timeout_ms) noexcept {
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
             open_gamepad(event.gdevice.which);
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+            if (SDL_Gamepad* const pad = SDL_GetGamepadFromID(event.gdevice.which); pad != nullptr && !simulator_pad(pad)) {
+                ios_hide_controls_for_controller();  // a controller (GCController) connected: the on-screen controls stand aside
+            }
+#endif
             break;
         case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
             pad_sensor_event(event.gsensor);
@@ -1932,6 +2117,11 @@ void pump_events(int timeout_ms) noexcept {
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             close_gamepad(event.gdevice.which);
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+            if (!pad_connected()) {
+                ios_reveal_controls();  // the last one gone: the on-screen controls come back
+            }
+#endif
             break;
 #if !defined(__ANDROID__)
         // Files dropped on the window: a save to the save import, mods to the importer, Mii files to the Mii import
@@ -2395,7 +2585,9 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
 #else
     SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    // The whole screen, with no status bar (SDL's view controller hides it for a full screen window). On an iPad the
+    // window is still the scene's: Split View and Stage Manager resize it, and the game follows (update_window_size).
     flags |= SDL_WINDOW_FULLSCREEN;
 #endif
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
@@ -2423,6 +2615,20 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
         std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
         galaxy::sdl::g_window = window;
     }
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+    galaxy::ios::window_made(window);
+    galaxy::ios::touch_attach(window, galaxy::ios::TouchHost{
+        galaxy::sdl::ios_touch_controls,
+        galaxy::sdl::ios_touch_pointer,
+        [] { return galaxy::sdl::g_menu_context.load(std::memory_order_relaxed); },
+        [] { return galaxy::sdl::g_title_screen.load(std::memory_order_relaxed); },
+        [](float x, float y) { return galaxy::host::touch_target_at(x, y); },
+        [] { return galaxy::host::corner_buttons_foot(); },
+        [](unsigned size, unsigned opacity, bool haptics) { galaxy::host::ios_touch_settings(size, opacity, haptics); },
+        [] { galaxy::host::ios_touch_arranging_done(); },
+    });
+    galaxy::sdl::ios_touch_input_mode_changed();
+#endif
 #if defined(NEBULA_SDL_DESKTOP)
     if (placement) {
         galaxy::sdl::place_on_display(*placement, displays);
@@ -2716,6 +2922,25 @@ void open_folder(const std::filesystem::path&) {}
 bool folders_open() noexcept {
     return false;
 }
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+// The system's document picker (ios_host.mm): SDL has no file dialog on iOS. Archives, Miis and saves come as copies
+// the game reads by path; a mod folder is read where it lies.
+void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
+    galaxy::ios::pick_documents(kind == FilePick::ModFolders, kind != FilePick::Saves, std::move(done));
+}
+
+void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+    galaxy::ios::export_copy(file, [done = std::move(done)](int said) {
+        done(said == 0 ? SaveCopy::Saved : said == 1 ? SaveCopy::Cancelled : SaveCopy::Failed);
+    });
+}
+
+// The app's folders are its own: the Files app shows only Nebula's Documents folder, so there is no folder to open.
+void open_folder(const std::filesystem::path&) {}
+
+bool folders_open() noexcept {
+    return false;
+}
 #else
 // SDL's own dialogs: the desktop's (a portal or Zenity on Linux, the Cocoa panel on macOS), answered on a thread of
 // SDL's or of the window's.
@@ -2916,14 +3141,30 @@ void* metal_layer(NativeWindow window) {
     static SDL_MetalView view = nullptr;
     if (view == nullptr) {
         view = SDL_Metal_CreateView(static_cast<SDL_Window*>(window));
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        // SDL's Metal view is the view controller's view from now on: the on-screen controls go into it (ios_touch.h).
+        if (view != nullptr) {
+            galaxy::ios::touch_metal_view_made(view);
+        }
+#endif
     }
     return view != nullptr ? SDL_Metal_GetLayer(view) : nullptr;
 }
 void metal_link_layer(void* layer) noexcept {
     galaxy::sdl::metal_link_layer(layer);
 }
+float metal_edr_headroom() noexcept {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    return galaxy::ios::edr_headroom();
+#else
+    return 1.0f;
+#endif
+}
 bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns) noexcept {
     return galaxy::sdl::metal_link_drawable(drawable, shown_at, wait_ns);
+}
+void metal_link_give_back(void* drawable, double shown_at) noexcept {
+    galaxy::sdl::metal_link_give_back(drawable, shown_at);
 }
 bool metal_link_runs() noexcept {
     return galaxy::sdl::metal_link_runs();
@@ -3182,6 +3423,71 @@ void set_touch_controls_settings(const TouchControlsSettings& settings) noexcept
 void reset_touch_controls_places() noexcept {
     galaxy::sdl::call_activity("resetControlPlaces");
 }
+#elif defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
+// The on-screen controls of an iPhone or iPad (ios_touch.h), as Android's activity keeps them.
+namespace {
+std::atomic<unsigned> g_touch_size{0};
+std::atomic<unsigned> g_touch_opacity{60};
+std::atomic<bool> g_touch_vibration{true};
+std::atomic<bool> g_touch_arranging{false};
+}  // namespace
+
+void arrange_touch_controls() noexcept {
+    g_touch_arranging.store(true, std::memory_order_release);
+    galaxy::ios::touch_start_arranging();
+}
+
+bool touch_arranging() noexcept {
+    return g_touch_arranging.load(std::memory_order_acquire);
+}
+
+void finish_arranging_touch_controls(bool save) noexcept {
+    galaxy::ios::touch_finish_arranging(save);
+}
+
+void reset_arranged_touch_controls() noexcept {
+    galaxy::ios::touch_reset_arranged();
+}
+
+void input_mode_changed() noexcept {
+    galaxy::sdl::ios_touch_input_mode_changed();
+}
+
+bool touch_controls_present() noexcept {
+    return true;
+}
+
+// No real Wii Remote on this host (wiimote_hid.cpp is Windows' and Android's).
+WiiRemoteState wii_remote_state() noexcept {
+    return {};
+}
+
+TouchControlsSettings touch_controls_settings() noexcept {
+    return {g_touch_size.load(std::memory_order_relaxed), g_touch_opacity.load(std::memory_order_relaxed),
+            g_touch_vibration.load(std::memory_order_relaxed)};
+}
+
+void set_touch_controls_settings(const TouchControlsSettings& settings) noexcept {
+    g_touch_size.store(settings.size, std::memory_order_relaxed);
+    g_touch_opacity.store(settings.opacity, std::memory_order_relaxed);
+    g_touch_vibration.store(settings.vibration, std::memory_order_relaxed);
+    galaxy::ios::touch_configure(settings.size, settings.opacity, settings.vibration);
+}
+
+void reset_touch_controls_places() noexcept {
+    galaxy::ios::touch_reset_places();
+}
+
+// The view's answers (ios_touch.h TouchHost), as Android's nativeTouchSettings and nativeArrangingDone.
+void ios_touch_settings(unsigned size, unsigned opacity, bool haptics) noexcept {
+    g_touch_size.store(size, std::memory_order_relaxed);
+    g_touch_opacity.store(opacity, std::memory_order_relaxed);
+    g_touch_vibration.store(haptics, std::memory_order_relaxed);
+}
+
+void ios_touch_arranging_done() noexcept {
+    g_touch_arranging.store(false, std::memory_order_release);
+}
 #else
 void arrange_touch_controls() noexcept {}
 
@@ -3305,11 +3611,28 @@ bool is_mod_archive(const std::filesystem::path&) {
 }
 
 ImportResult import_mod(const std::filesystem::path&, const std::filesystem::path&, const std::function<void(const ImportProgress&)>&,
-                        const std::atomic<bool>*) {
+                        const std::atomic<bool>*, const ImportCheck&, bool) {
     ImportResult result;
     result.message = "MODS ARE ADDED FROM THE APP ON THIS SYSTEM";
     return result;
 }
+
+// Nothing was imported here, so nothing is read, installed, waits or is removed: mod_import.h's other calls, as the
+// start and the Mods page make them.
+ImportPeek peek_import(const std::filesystem::path&, const std::filesystem::path&) {
+    return {};
+}
+
+std::vector<ShippedMod> install_shipped_mods(const std::filesystem::path&, const std::filesystem::path&) {
+    return {};
+}
+
+bool remove_mod(const std::filesystem::path&, const std::string& id, std::string* message) {
+    if (message != nullptr) *message = "MODS ARE REMOVED FROM THE APP ON THIS SYSTEM: " + id;
+    return false;
+}
+
+void apply_pending_updates(const std::filesystem::path&) {}
 
 }  // namespace galaxy::mods
 #endif

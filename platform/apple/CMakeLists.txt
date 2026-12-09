@@ -43,9 +43,14 @@ if(NOT NEBULA_FFX_VK_SHADERS)
     set(NEBULA_FSR3 OFF CACHE BOOL "" FORCE)
 endif()
 
-# SDL is part of the app: a static library, so an iPhone app has no loose dylib and a Mac app one file less.
+# SDL is part of the app: a static library, so an iPhone app has no loose dylib and a Mac app one file less. The SDL
+# folder keeps its shared library unless NEBULA_SDL_STATIC asks; an iPhone or iPad build asks (its program is the SDL
+# host, platform/ios/build_ios.sh), a Mac build's SDL programs are development builds and keep the shared one.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(NEBULA_SDL_STATIC ON)
+endif()
 
 add_subdirectory("${nebula_root}/platform/sdl" sdl)
 
@@ -84,6 +89,8 @@ set(nebula_apple_host_sources
     "${CMAKE_CURRENT_SOURCE_DIR}/apple_host.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/display_clock_apple.mm")
 target_sources(main PRIVATE ${nebula_apple_host_sources})
+# The frame phase (galaxy/frame_phase.h): the display clock's step leads its refresh by its work, as on Windows.
+target_sources(main PRIVATE "${nebula_root}/runtime/src/frame_phase.cpp")
 target_compile_definitions(main PRIVATE NEBULA_HOST_APPLE=1)
 target_include_directories(main PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 # Objective-C++ with automatic reference counting (the property is read where the target was made).

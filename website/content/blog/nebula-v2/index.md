@@ -12,7 +12,7 @@ Feel free to donate at [https://ko-fi.com/keepvaibin](https://ko-fi.com/keepvaib
 
 Hello! If you've been following Nebula for a while, you've probably noticed things got a little quiet for about three weeks. That wasn't because nothing was happening, and in fact was because quite literally *everything* was happening, and none of it was in a state I could show off yet (typical trying to cram every feature I can think of into as short of a timeframe as possible lmao). It's a lot closer to being polished now, so let's talk about it!
 
-This post is long, but I wanted one place that explains what Nebula v2 actually is, what changed under the hood, and why I think it was worth tearing so much of the old work down to get here. If you only want the feature list, feel free to [skip ahead](#so-what-was-built). I won't be offended (but atp you should have just read the [discord announcement](https://discord.gg/2fJEdhAw2f)).
+This post is long, but I wanted one place that explains what Nebula v2 actually is, what changed inside it, and why I think it was worth tearing so much of the old work down to get here. If you only want the feature list, feel free to [skip ahead](#so-what-was-built). I won't be offended (but atp you should have just read the [discord announcement](https://discord.gg/2fJEdhAw2f)).
 
 ![Mario on a metal platform in Battlerock Galaxy, with the rock fortress and a giant question-mark coin ahead](battlerock.jpg 'Battlerock Galaxy in Nebula v2.')
 
@@ -57,7 +57,7 @@ And because the data is real objects now, a lot of things got better on top of t
 - **Materials are real objects** with their own constants. They're uploaded once and only updated when something actually changes, instead of being resent every draw.
 - **Each model sends its matrices once per frame as one block**, and skinning happens on the GPU.
 - **Shadows use the stencil buffer**, like a modern game would, instead of alpha counting and screen copies.
-- **The game blends color at 10 bits per channel** instead of 8, with one dither at the very end. That gets rid of the banding you'd see in skies and gradients, and the old "deband" passes are gone.
+- **The game blends color at 10 bits per channel** instead of 8, and only drops to 8 bits at the very end. That gets rid of the banding you'd see in skies and gradients, and the old "deband" passes are gone.
 - **Every pipeline the game needs is known ahead of time**, so they get prepared at start instead of being built mid-gameplay. That means less stutter the first time you see something new.
 - **Direct3D 12 and Vulkan share one code path** for walking the draw list. That's what made it possible to add Direct3D 11 and Metal renderers on top of it without rewriting everything.
 
@@ -105,7 +105,6 @@ Setup is a lot simpler. It no longer compiles anything, so it just reads your di
 
 - **Upscaling:** DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX.
 - **Frame generation:** native interpolation for displays faster than 60 Hz, plus DLSS Frame Generation and FSR frame generation on supported GPUs, and NVIDIA Reflex.
-- **Ray Tracing:** coming in a very soon release, with a completely overhauled and rewritten lighting engine for real-time lighting and reflections.
 - **Anti-aliasing:** MSAA, SMAA, FXAA and DLAA.
 - **Ambient occlusion** (SSAO or GTAO), **HDR** output, and a lighting setting with the original per-vertex lighting, per-pixel, or enhanced.
 - **Bloom** from 0 to 200%, anisotropic filtering, and curved surfaces that round out the outlines of curved models.

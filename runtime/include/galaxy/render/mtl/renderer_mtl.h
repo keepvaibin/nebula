@@ -31,6 +31,7 @@
 #include "galaxy/render/mtl/compose_rows_mtl.h"
 #include "galaxy/render/mtl/draw_types.h"
 #include "galaxy/render/mtl/fx_mtl.h"
+#include "galaxy/render/mtl/gpu_capture_mtl.h"
 #include "galaxy/render/mtl/mtl_context.h"
 #include "galaxy/render/mtl/temporal_upscaler_mtl.h"
 #include "galaxy/render/mtl/utility_msl.h"
@@ -139,6 +140,8 @@ public:
     void suspend_temporal_interpolation(double ms_per_frame);
     [[nodiscard]] bool temporal_interpolation() const noexcept { return temporal_interp_; }
     [[nodiscard]] unsigned temporal_output_width() const noexcept { return temporal_output_w_; }
+    // The settings' level bias the samplers cannot take (before macOS 26 and iOS 26), for the programs to add.
+    [[nodiscard]] float program_mip_bias() const;
     void set_scene_view(const std::array<float, 12>* view) noexcept {
         scene_view_known_ = view != nullptr;
         if (view != nullptr) {
@@ -192,6 +195,7 @@ public:
 
     void lose_device();
     void begin_frame();
+    void begin_frame_in_pool();  // begin_frame inside its autorelease pool
     std::uint64_t end_frame(bool present_swap_chain = true, SubmissionCallback on_submitted = nullptr,
                             void* submission_context = nullptr, bool generated = false);
     [[nodiscard]] std::uint64_t completed_fence_value() const;
@@ -241,11 +245,13 @@ public:
     [[nodiscard]] gpu::Address zero_stream(std::uint32_t bytes);
     // The frame so far is the frame's picture now: `fresh` (or a new target) takes its place.
     [[nodiscard]] gpu::TextureRef take_frame_picture(gpu::TextureRef fresh);
-    // draw.post and draw.native (mod_post.h, luma_draw_native.h): not on Metal yet. No compiler is installed, so every
-    // post program is refused at post_register ("no compiler for post programs on this renderer") and no list names
-    // one; draw.native's backend values are D3D12 and Vulkan only, so no native call reaches here.
-    void record_mod_post(const ModPostProgram&, ModPostConstants, const gpu::TextureRef&, bool) {}
-    void record_native_call(const NebulaCall&, LumaDrawNativeFrame&, bool) {}
+    // draw.post (mod_post.h, mod_post_mtl.mm): `program` full screen into the scene target, reading `picture` (the frame
+    // so far), the scene's depth when `depth_known` and its motion.
+    void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
+                         bool depth_known);
+    // draw.native (luma_draw_native.h, renderer_mtl_native.mm): `call` with the device, the host's queue, the frame's
+    // command buffer and the scene target, between the scene's passes.
+    void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);
     [[nodiscard]] bool can_take_scene() const noexcept;
     // The scene target's colour may trade places with another of its size, for a pass that then writes all of it that
     // is read (the frame, or dynamic resolution's rectangle): can_take_scene less the game's whole-frame need.
@@ -290,7 +296,7 @@ public:
     void set_scene_depth_needed(bool needed, bool dies);
     // On Apple's GPUs a recorded pass's chunks run inside the open parallel encoder (parallel_record_in_pass).
     void set_scene_records_parallel(bool) noexcept {}
-    void set_scene_color_fresh(bool) noexcept {}  // no pass end to leave the multisampled colour unstored at
+    void set_scene_color_fresh(bool fresh) noexcept { scene_color_fresh_ = fresh; }
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
     // A present rate above 60.
@@ -335,6 +341,9 @@ public:
     [[nodiscard]] double display_refresh_hz() const noexcept { return display_refresh_hz_; }
     [[nodiscard]] bool vblank_grid(std::int64_t& vblank, std::int64_t& period) const noexcept;
     // What the swap chain keeps of the pictures presented (present_slots.h): every one with VSync; VSync off tears here.
+    // The present waits for the display's drawable (the Metal display link gives one a refresh, the layer's own may wait
+    // too): the render core ends a step's work where its picture was handed over (render_core.cpp, StepWork).
+    [[nodiscard]] static constexpr bool present_waits_for_image() noexcept { return true; }
     [[nodiscard]] SwapQueue swap_queue() const noexcept {
         return get_render_config().vsync_interval != 0u ? SwapQueue::EveryPicture : SwapQueue::Tearing;
     }
@@ -405,11 +414,16 @@ private:
         // A draw's own tables this frame (no arrays): reused each frame.
         std::deque<mtl::BoundTextures> tables;
         std::size_t tables_used = 0;
-        // GPU start and end times of the frame's command buffers, written by their completion (seconds; 0: none).
-        std::shared_ptr<std::array<std::atomic<double>, 2>> gpu_time;
-        // With the passes timed (profile_frame_): the GPU's seconds on the frame's command buffers by the pass each was
-        // begun for, summed by their completions; GpuPass::Uploads is the frame's texture uploads.
-        std::shared_ptr<std::array<std::atomic<double>, kGpuPassCount>> pass_time;
+        // The pass each of `lists` was begun for (gpu_pass_times.h).
+        std::vector<GpuPass> list_passes;
+        // The slot's last frame's committed command buffers (retained), each with its pass: read at the slot's next turn,
+        // once its fence has passed and each says Completed, for the GPU's start and end (GPUStartTime, GPUEndTime: valid
+        // only then). Read there and never in a completed handler, which Metal runs on its own thread after the fence.
+        struct Timed {
+            mtl::Object commands = nullptr;  // id<MTLCommandBuffer>
+            GpuPass pass = GpuPass::Scene;
+        };
+        std::vector<Timed> timed;
         bool pass_timed = false;
     };
     struct FramePassTarget {
@@ -428,6 +442,7 @@ private:
         bool depth_dirty = false;
         std::uint64_t depth_serial = 0;  // its depth target's
         bool wide = false;               // the wide scene's colour (kSceneVariantHdr), over the scene target's own depth
+        bool samples_dead = false;       // its multisampled colour was left unstored: the next pass on it writes it whole
     };
     struct TargetSlot {
         SceneSet set;
@@ -458,7 +473,7 @@ private:
         mtl::Format format = mtl::Format::Bgra8;
         bool vsync = true;
         bool hdr_asked = false;
-        bool hdr = false;  // extended range: RGBA16F drawables in a linear extended colour space
+        bool hdr = false;  // HDR10: BGR10A2 drawables of PQ values (ITU-R BT.2100 PQ), extended range on
     };
     // A pipeline of the renderer's own passes: a full-screen triangle (no vertex input) into `colors` (and depth).
     struct UtilityKey {
@@ -512,6 +527,10 @@ private:
     // The frame's next command buffer: the one being recorded is done (the scene pass ended).
     // With the passes timed, the buffer's GPU time counts as `pass`'s.
     void next_command_buffer(GpuPass pass);
+    // WP-C1: the slot's last frame's GPU times from its retained command buffers (start, end: host seconds, 0 when none
+    // said; pass_ms: each pass's sum), then the buffers let go. release_timed lets them go unread.
+    void read_timed(Frame& frame, double& start, double& end, GpuPassMs& pass_ms);
+    static void release_timed(Frame& frame) noexcept;
 
     // Frame recording.
     void begin_scene_pass(const SceneClearValues* clear = nullptr, const char* caller = __builtin_FUNCTION());
@@ -539,6 +558,7 @@ private:
     [[nodiscard]] bool wants_vsync() const;
     [[nodiscard]] bool wants_hdr() const;
     void read_display_hdr();
+    void apply_hdr_metadata(const PostOutput& levels);
     void retire(gpu::TextureRef texture);
     void retire_object(mtl::Object object);
     void reset_sampler_frame();
@@ -589,6 +609,18 @@ private:
     // What pipelines are built against, and the renderer's own.
     mtl::RenderLayout draw_layout_{};
     mtl::Object linear_clamp_ = nullptr;  // id<MTLSamplerState>
+    // draw.post's pipelines by program, target format and samples (null: could not be made), and its point sampler.
+    struct ModPostPipelineMtl {
+        std::uint32_t program = 0u;
+        mtl::Format format = mtl::Format::None;
+        unsigned samples = 1u;
+        mtl::Object pipeline = nullptr;  // id<MTLRenderPipelineState>
+    };
+    std::vector<ModPostPipelineMtl> mod_post_pipelines_;
+    std::uint64_t mod_post_epoch_ = 0u;
+    mtl::Object mod_post_point_ = nullptr;  // id<MTLSamplerState>
+    [[nodiscard]] mtl::Object mod_post_pipeline(const ModPostProgram& program, mtl::Format format, unsigned samples);
+    void release_mod_post() noexcept;
     std::array<mtl::Object, static_cast<std::size_t>(DepthUse::Count)> depth_uses_{};  // id<MTLDepthStencilState>
     std::unordered_map<UtilityKey, mtl::Object, UtilityKeyHasher> utility_pipelines_;
     std::array<mtl::Object, static_cast<std::size_t>(mtl::UtilityShader::Count)> utility_functions_{};
@@ -655,7 +687,13 @@ private:
     unsigned scene_pass_aux_ = 0u;
     bool scene_depth_needed_ = true;   // set_scene_depth_needed
     bool pass_depth_dropped_ = false;  // the open scene pass began without loading the frame's depth and stencil
-    bool pass_store_later_ = false;    // its depth and stencil store actions are set as it ends
+    bool pass_store_later_ = false;    // its colour, depth and stencil store actions are set as it ends
+    bool scene_color_fresh_ = false;   // set_scene_color_fresh
+    // The pass ending now resolves the multisampled colour without storing it (enter_output_scene).
+    bool samples_end_ = false;
+    // A pass loaded a multisampled colour left unstored: from then on it is always stored.
+    bool samples_kept_ = false;
+    void note_samples_loaded(const char* caller);
     std::uint32_t pass_width_ = 0u, pass_height_ = 0u;  // the open scene pass's targets
     // The temporal scene.
     MotionTargets motion_;
@@ -721,6 +759,7 @@ private:
     std::vector<ao::ObjectOccluder> scene_ao_objects_;
     bool hdr_read_ = false;
     bool hdr_post_ready_ = false;
+    float hdr_headroom_ = 0.0f;  // the display's EDR headroom read_display_hdr last saw (host_window::metal_edr_headroom)
     PostOutput hdr_output_{};
 
     // Draws.
@@ -806,6 +845,7 @@ private:
     std::uint64_t measured_present_count_ = 0;
     std::uint64_t window_size_refused_ms_ = 0;
     PresentPacer present_pacer_;
+    mtl::GpuCapture gpu_capture_;  // WP-A2: one frame as a GPU trace when asked
     std::array<bool, kFramesInFlight> frame_generated_{};
     FrameGpuTime frame_gpu_;  // the frame's GPU time: the governor's and the interpolation's measures
     bool scene_drawn_ = false;
@@ -849,9 +889,14 @@ private:
     // while two are in the line is held back; and how many have been.
     std::shared_ptr<std::atomic<int>> drawables_out_ = std::make_shared<std::atomic<int>>(0);
     std::uint64_t pictures_held_ = 0;
+    std::uint64_t pictures_behind_link_ = 0;  // pictures an update late for the display link, not shown (present)
     // The Metal display link (host_window::metal_link_layer): the layer it runs on (null: none), and whether
     // in-between pictures fill the display (-1: not yet told).
     void* link_layer_ = nullptr;
+    // A display link that let the layer go is placed again at link_retry_at_ (0: not yet set), after link_retry_wait_.
+    std::chrono::steady_clock::time_point link_retry_at_{};
+    std::chrono::milliseconds link_retry_wait_{1'000};
+    bool window_unseen_ = false;  // the last frame presented nothing: the window could not be seen
     int display_fills_ = -1;
     // A test's late render thread (NEBULA_TEST_RENDER_DELAY_MS, I-006's proof): that many milliseconds slept before
     // every 30th picture's drawable is asked.

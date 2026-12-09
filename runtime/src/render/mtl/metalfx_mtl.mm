@@ -8,7 +8,14 @@
 // (motionVectorScale 1), the jitter as the offset that returns to the unjittered frame (the projection's offset, as
 // sgsr2.hlsl adds it), and a reversed depth.
 #import <Metal/Metal.h>
+// The iOS Simulator's SDK has no MetalFX: there the makers below give none, and the renderer takes FSR 1 and its own
+// temporal upscalers, as on a device whose GPU has no MetalFX (DeviceCaps::metalfx_spatial, metalfx_temporal false).
+#if __has_include(<MetalFX/MetalFX.h>)
+#define NEBULA_METALFX 1
 #import <MetalFX/MetalFX.h>
+#else
+#define NEBULA_METALFX 0
+#endif
 
 #include "galaxy/render/halton.h"
 #include "galaxy/render/mtl/metalfx_mtl.h"
@@ -22,6 +29,7 @@
 
 namespace galaxy::render::mtl {
 
+#if NEBULA_METALFX
 namespace {
 
 [[nodiscard]] id<MTLDevice> device() noexcept {
@@ -124,10 +132,19 @@ public:
                     descriptor.inputContentMinScale = whole_scale;
                     descriptor.inputContentMaxScale = largest_scale;
                 }
+                // The reactive mask (macOS 14.4, iOS 17.4): the blended draws' alpha (the scene's aux 2 target, R8),
+                // where the scaler keeps less history, so particles and other fast transparent draws leave no trail.
+                bool reactive = false;
+                if (@available(macOS 14.4, iOS 17.4, *)) {
+                    descriptor.reactiveMaskTextureEnabled = YES;
+                    descriptor.reactiveMaskTextureFormat = MTLPixelFormatR8Unorm;
+                    reactive = true;
+                }
                 scaler_ = [descriptor newTemporalScalerWithDevice:device()];
                 if (scaler_ != nil) {
                     direct_depth_ = direct_depth;
                     dynamic_ = dynamic;
+                    reactive_ = reactive;
                     break;
                 }
             }
@@ -140,6 +157,17 @@ public:
             }
             if (!direct_depth_ && !make_depth_copy()) {
                 return false;
+            }
+            // The mask is drawn and sampled (kUseTarget | kUseSample): a scaler that wants more of it reads none.
+            if (reactive_) {
+                if (@available(macOS 14.4, iOS 17.4, *)) {
+                    const MTLTextureUsage wanted = scaler_.reactiveTextureUsage;
+                    if ((wanted & ~(MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget)) != 0u) {
+                        std::fprintf(stderr, "[metalfx] the reactive mask wants usage 0x%lx: not read\n",
+                                     static_cast<unsigned long>(wanted));
+                        reactive_ = false;
+                    }
+                }
             }
         }
         // The narrowest content at the largest factor (each axis: a step takes the same share of both): wide enough
@@ -158,6 +186,7 @@ public:
     }
 
     unsigned smallest_render_width() const noexcept override { return smallest_width_; }
+    bool reads_reactive() const noexcept override { return reactive_; }
 
     bool evaluate(const TemporalUpscaleInputs& in) override {
         // The scene's part of the inputs: the whole render size, or with dynamic content any part of it.
@@ -177,6 +206,9 @@ public:
                 pass.depthAttachment.loadAction = MTLLoadActionDontCare;
                 pass.depthAttachment.storeAction = MTLStoreActionStore;
                 id<MTLRenderCommandEncoder> const copy = [commands renderCommandEncoderWithDescriptor:pass];
+                if (copy == nil) {
+                    return false;  // no encoder (memory, or a lost device): this frame is not upscaled
+                }
                 copy.label = @"depth for MetalFX";
                 [copy setRenderPipelineState:depth_pipeline_];
                 [copy setDepthStencilState:depth_write_];
@@ -197,11 +229,22 @@ public:
             scaler_.motionVectorScaleY = 1.0f;
             scaler_.depthReversed = YES;
             scaler_.reset = in.reset ? YES : NO;
+            const bool reactive = reactive_ && in.reactive != nullptr;
+            if (reactive) {
+                if (@available(macOS 14.4, iOS 17.4, *)) {
+                    scaler_.reactiveMaskTexture = metal(*in.reactive);
+                }
+            }
             [scaler_ encodeToCommandBuffer:commands];
             scaler_.colorTexture = nil;
             scaler_.depthTexture = nil;
             scaler_.motionTexture = nil;
             scaler_.outputTexture = nil;
+            if (reactive) {
+                if (@available(macOS 14.4, iOS 17.4, *)) {
+                    scaler_.reactiveMaskTexture = nil;
+                }
+            }
         }
         return true;
     }
@@ -249,6 +292,7 @@ private:
     id<MTLFXTemporalScaler> scaler_ = nil;
     bool direct_depth_ = true;
     bool dynamic_ = false;            // inputContentPropertiesEnabled: each frame's content may be a part of the inputs
+    bool reactive_ = false;           // reactiveMaskTextureEnabled: evaluate reads the reactive mask
     unsigned smallest_width_ = 0u;    // the narrowest content the scaler takes (dynamic resolution's floor)
     std::shared_ptr<Texture> depth_copy_;
     id<MTLRenderPipelineState> depth_pipeline_ = nil;
@@ -257,12 +301,14 @@ private:
 };
 
 }  // namespace
+#endif
 
 std::unique_ptr<SpatialScaler> create_spatial_scaler(unsigned input_width, unsigned input_height, unsigned output_width,
                                                      unsigned output_height, Format color_format, Format output_format) {
-    if (!Context::get().caps().metalfx_spatial) {
+    if (!NEBULA_METALFX || !Context::get().caps().metalfx_spatial) {
         return nullptr;
     }
+#if NEBULA_METALFX
     if (@available(macOS 13.0, iOS 16.0, *)) {
         auto scaler = std::make_unique<MetalFxSpatial>();
         if (scaler->create(input_width, input_height, output_width, output_height, color_format, output_format)) {
@@ -271,14 +317,18 @@ std::unique_ptr<SpatialScaler> create_spatial_scaler(unsigned input_width, unsig
         std::fprintf(stderr, "[metalfx] no spatial scaler for %ux%u -> %ux%u\n", input_width, input_height, output_width,
                      output_height);
     }
+#else
+    (void)input_width, (void)input_height, (void)output_width, (void)output_height, (void)color_format, (void)output_format;
+#endif
     return nullptr;
 }
 
 std::unique_ptr<TemporalUpscaler> create_metalfx_upscaler(unsigned render_width, unsigned render_height, unsigned output_width,
                                                           unsigned output_height, Format color_format, Format output_format) {
-    if (!Context::get().caps().metalfx_temporal) {
+    if (!NEBULA_METALFX || !Context::get().caps().metalfx_temporal) {
         return nullptr;
     }
+#if NEBULA_METALFX
     if (@available(macOS 13.0, iOS 16.0, *)) {
         auto scaler = std::make_unique<MetalFxTemporal>();
         if (scaler->create(render_width, render_height, output_width, output_height, color_format, output_format)) {
@@ -287,6 +337,9 @@ std::unique_ptr<TemporalUpscaler> create_metalfx_upscaler(unsigned render_width,
         std::fprintf(stderr, "[metalfx] no temporal scaler for %ux%u -> %ux%u\n", render_width, render_height, output_width,
                      output_height);
     }
+#else
+    (void)render_width, (void)render_height, (void)output_width, (void)output_height, (void)color_format, (void)output_format;
+#endif
     return nullptr;
 }
 

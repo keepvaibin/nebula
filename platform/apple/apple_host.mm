@@ -3,6 +3,7 @@
 #include "apple_host.h"
 
 #include "galaxy/game_module.h"
+#include "galaxy/perf_hint.h"
 
 #import <Foundation/Foundation.h>
 #include <TargetConditionals.h>
@@ -25,6 +26,78 @@
 namespace galaxy::apple {
 
 namespace {
+
+// The game's data (game.pak, 3.7 GB, made again from the disc at any time) is kept out of iCloud and iTunes backups and
+// out of Time Machine (NSURLIsExcludedFromBackupKey on its folder): a backup of a phone holds only what cannot be made
+// again (App Store Review Guideline 2.23). The saves beside it are backed up.
+void exclude_from_backup(const std::filesystem::path& folder) {
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    @autoreleasepool {
+        NSURL* const url = [NSURL fileURLWithPath:@(folder.c_str()) isDirectory:YES];
+        NSError* failure = nil;
+        if ([url setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&failure]) {
+            std::fprintf(stderr, "[host] game data excluded from backup\n");
+        } else {
+            std::fprintf(stderr, "[host] game data not excluded from backup: %s\n", failure.localizedDescription.UTF8String);
+        }
+    }
+}
+
+// The system's thermal state (NSProcessInfo.thermalState) as the frame arbiter's headroom (perf_hint.h; 1 is where the
+// device throttles, 0.9 lowers the rate, under 0.75 lets it rise): nominal 0.5, fair 0.8 (Apple: "slightly elevated",
+// where light throttling begins), serious 0.95 ("reduce usage"), critical 1.0. Read at start and on each change; the
+// notification comes on any thread and only stores.
+constexpr double kLightHeadroom = 0.8;
+
+double headroom_of(NSProcessInfoThermalState state) {
+    switch (state) {
+    case NSProcessInfoThermalStateNominal:
+        return 0.5;
+    case NSProcessInfoThermalStateFair:
+        return kLightHeadroom;
+    case NSProcessInfoThermalStateSerious:
+        return 0.95;
+    case NSProcessInfoThermalStateCritical:
+        return 1.0;
+    }
+    return 0.0;
+}
+
+const char* name_of(NSProcessInfoThermalState state) {
+    switch (state) {
+    case NSProcessInfoThermalStateNominal:
+        return "nominal";
+    case NSProcessInfoThermalStateFair:
+        return "fair";
+    case NSProcessInfoThermalStateSerious:
+        return "serious";
+    case NSProcessInfoThermalStateCritical:
+        return "critical";
+    }
+    return "unknown";
+}
+
+void give_thermal_state() {
+    const NSProcessInfoThermalState state = NSProcessInfo.processInfo.thermalState;
+    const double headroom = headroom_of(state);
+    galaxy::host::set_thermal_headroom(headroom, kLightHeadroom);
+    std::fprintf(stderr, "[host] thermal state %s: headroom %.2f\n", name_of(state), headroom);
+}
+
+void watch_thermal_state() {
+    static std::atomic<bool> watching{false};
+    if (watching.exchange(true)) {
+        return;
+    }
+    give_thermal_state();
+    [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoThermalStateDidChangeNotification
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(NSNotification*) {
+                                                  give_thermal_state();
+                                                }];
+}
 
 namespace fs = std::filesystem;
 
@@ -184,7 +257,11 @@ void launch_arguments(int& argc, char**& argv) {
             }
         }
         redirect_output(data);
+        if (!data.empty()) {
+            exclude_from_backup(data / "game");  // after the log has its file: the line is in it
+        }
         name_language();
+        watch_thermal_state();
 #if TARGET_OS_OSX
         check_audio_answers();
 #endif

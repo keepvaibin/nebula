@@ -2,17 +2,22 @@
 
 // How the real Wii Remote's worker (wiimote_hid.cpp) reaches a remote on each platform: Windows HID for a remote
 // paired with Windows or on a DolphinBar (wiimote_link_win32.cpp), Android's USB host for one on a DolphinBar
-// (wiimote_link_android.cpp; Android gives apps no way into a Bluetooth remote's data channel). Reports cross with
+// (wiimote_link_android.cpp; Android gives apps no way into a Bluetooth remote's data channel), IOKit's HID manager on a
+// Mac for one on a DolphinBar or paired over Bluetooth (platform/apple/wiimote_link_apple.mm). Reports cross with
 // their report id first, as Windows HID and a USB HID interface both carry them.
 
 #include <cstdint>
 #include <functional>
 #include <span>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 namespace galaxy::host::wiimote_link {
 
-// A link is built on this platform (Windows, Android): the INPUT row offers the Wii Remote modes only then (P-087).
-#if defined(_WIN32) || defined(__ANDROID__)
+// A link is built on this platform (Windows, Android, a Mac): the INPUT row offers the Wii Remote modes only then (P-087).
+#if defined(_WIN32) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_OSX)
 inline constexpr bool kBuilt = true;
 #else
 inline constexpr bool kBuilt = false;

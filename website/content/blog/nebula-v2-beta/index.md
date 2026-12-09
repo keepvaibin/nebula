@@ -38,7 +38,7 @@ Here are the system requirements:
 - **macOS:** 12 or later, Intel or Apple silicon.
 - **Android:** 12 or later, 64-bit ARM, Vulkan 1.1.
 
-The install steps for each system are in the [release notes](https://github.com/keepvaibin/nebula/releases/tag/v2.0.0-beta.1). One thing worth knowing up front: Nebula isn't signed by Apple, so on a Mac the first open goes through System Settings > Privacy & Security > Open Anyway (the download has a "How to open Nebula.txt" with the steps).
+The install steps for each system are in the [release notes](https://github.com/keepvaibin/nebula/releases/tag/v2.0.0-beta.1). Nebula isn't signed by Apple, so on a Mac the first open goes through System Settings > Privacy & Security > Open Anyway (the download has a "How to open Nebula.txt" with the steps).
 
 ## What it has actually been run on
 
@@ -173,15 +173,13 @@ And a few smaller things that are simply not done yet: replacement movies play o
 
 **Mods.** There's no Mods page, no `.luma` files and no LumaKit in the beta, and the mod achievements that came with them aren't here either. LumaLink can't make anything the beta will load. I want the base game finished and made right before anything gets built on it, so mods and LumaLink wait until the rework is done.
 
-**Ray tracing.** Last time I said it was coming in a very soon release. That changed. It isn't in the beta, the code is out of the game's main code (it lives on its own branch), and it waits until the game itself is right.
-
 **DLSS and XeSS on Linux.** The Linux version doesn't have them. They need a different route than on Windows, so they come at the very end.
 
 **Linux on ARM and a native Windows on ARM build.** Not in this beta.
 
 ## If something breaks
 
-Report it on the [issue tracker](https://github.com/keepvaibin/nebula/issues) or in the Discord. Tell me your system, your graphics card or device, your driver or system version, what you were doing, and which renderer you were on if you're on Windows (Settings > System, the RENDERER row) or whether you're on X11 or Wayland if you're on Linux.
+Report it on the [issue tracker](https://github.com/keepvaibin/nebula/issues) or in the Discord. Tell me your system, your graphics card or device, your driver or system version, what you were doing, and which renderer you were on if you're on Windows (Settings > System, the RENDERER row) or X11 or Wayland if you're on Linux.
 
 Please attach the log of the run:
 

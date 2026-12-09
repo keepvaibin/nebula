@@ -567,30 +567,44 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         // The pass writes its blocks' rows into this walk's rows, after the walk's last write of the ring and before any
         // draw reads them, from the list's kept inputs and the walk's cameras at t (and their inverses), in the ring past
         // the instance table.
-        const UploadRing::Allocation cameras = matrix_ring.allocate(core::compose_camera_rows(now) * 16u, 16u);
-        core::write_compose_cameras(now, walk_cameras_, reinterpret_cast<float (*)[4]>(cameras.cpu));
+        const UploadRing::Allocation cameras = matrix_ring.try_allocate(core::compose_camera_rows(now) * 16u, 16u);
         // The list's inputs where they are kept, or this walk's copy of them while the kept region has no room.
-        std::uint32_t inputs_at = 0u;
-        if (keep_compose_inputs(now)) {
-            inputs_at = now.compose_kept_row;
+        const bool kept = cameras.cpu != nullptr && keep_compose_inputs(now);
+        const std::size_t input_bytes = now.compose_inputs.size() * sizeof(float);
+        const UploadRing::Allocation inputs =
+            cameras.cpu != nullptr && !kept ? matrix_ring.try_allocate(input_bytes, 16u) : UploadRing::Allocation{};
+        if (cameras.cpu == nullptr || (!kept && inputs.cpu == nullptr)) {
+            // No room left in the frame's bytes (render_core.cpp asks for them before the frame; this one asked too few):
+            // the ring grows before the next frame, and this walk draws none of the composed blocks (as with a pass open,
+            // above): one picture without them, where the game stopped before.
+            matrix_ring.require_frame_bytes(matrix_ring.bytes_per_frame() + input_bytes);
+            walk_.compose_gpu = false;
+            ++stat_compose_missed_walks_;
+            if (compose_room_missed_++ < 5u) {
+                std::fprintf(stderr, "[render] the matrix ring had no room for the compose pass's %zu bytes: this picture "
+                                     "draws none of its composed blocks, and the ring grows before the next\n",
+                             input_bytes);
+            }
         } else {
-            const std::size_t bytes = now.compose_inputs.size() * sizeof(float);
-            const UploadRing::Allocation inputs = matrix_ring.allocate(bytes, 16u);
-            std::memcpy(inputs.cpu, now.compose_inputs.data(), bytes);
-            inputs_at = static_cast<std::uint32_t>((inputs.gpu - matrix_ring.gpu_base()) / 16u);
+            core::write_compose_cameras(now, walk_cameras_, reinterpret_cast<float (*)[4]>(cameras.cpu));
+            std::uint32_t inputs_at = now.compose_kept_row;
+            if (!kept) {
+                std::memcpy(inputs.cpu, now.compose_inputs.data(), input_bytes);
+                inputs_at = static_cast<std::uint32_t>((inputs.gpu - matrix_ring.gpu_base()) / 16u);
+            }
+            compose::Constants constants;
+            constants.job_count = now.compose_jobs;
+            constants.inputs_at = inputs_at;
+            constants.cameras_at = static_cast<std::uint32_t>((cameras.gpu - matrix_ring.gpu_base()) / 16u);
+            constants.rows_at = base;
+            constants.moving = moving ? 1u : 0u;
+            constants.t = moving ? time.t : 1.0f;
+            renderer_.compose_rows(constants);
+            stat_compose_jobs_ += now.compose_jobs;
+            // The ring's next write starts on a page of its own: a renderer that copies its upload memory to the GPU by
+            // the page (Direct3D 11's write-watched shadow) would copy a page holding these rows over the pass's.
+            static_cast<void>(matrix_ring.try_allocate(16u, compose::kPageBytes));
         }
-        compose::Constants constants;
-        constants.job_count = now.compose_jobs;
-        constants.inputs_at = inputs_at;
-        constants.cameras_at = static_cast<std::uint32_t>((cameras.gpu - matrix_ring.gpu_base()) / 16u);
-        constants.rows_at = base;
-        constants.moving = moving ? 1u : 0u;
-        constants.t = moving ? time.t : 1.0f;
-        renderer_.compose_rows(constants);
-        stat_compose_jobs_ += now.compose_jobs;
-        // The ring's next write starts on a page of its own: a renderer that copies its upload memory to the GPU by the
-        // page (Direct3D 11's write-watched shadow) would copy a page holding these rows over the pass's.
-        static_cast<void>(matrix_ring.allocate(16u, compose::kPageBytes));
     }
     // The walk's CPU time to its rows (P-156's measure: from the walk's start to the end of the row fill).
     stat_rows_qpc_ += static_cast<std::uint64_t>(galaxy::qpc_now() - rows_start);
@@ -2480,6 +2494,18 @@ void RenderCore::set_scene_sky(const NebulaFramePass& scene_begin) {
     }
 }
 
+namespace {
+// The settings' level bias a renderer cannot put in its samplers (Metal before macOS 26 and iOS 26), added to the
+// scene-kind maps' frame bias (program.hlsli BIAS) instead; nothing for the others.
+template <class R>
+float program_mip_bias(R& renderer) {
+    if constexpr (requires { renderer.program_mip_bias(); }) {
+        return renderer.program_mip_bias();
+    }
+    return 0.0f;
+}
+}  // namespace
+
 void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
     const NebulaFrameList& list = *walk_.now->list;
     const bool wide = wide_scene_;
@@ -2504,9 +2530,9 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
     {
         const unsigned output_width = renderer_.temporal_output_width();
         const unsigned render_width = renderer_.frame_map().width;
-        scene_mip_bias_ = 0.0f;
+        scene_mip_bias_ = program_mip_bias(renderer_);
         if (temporal_scene_ && output_width > render_width && render_width != 0u) {
-            scene_mip_bias_ = static_cast<float>(std::log2(static_cast<double>(render_width) / output_width));
+            scene_mip_bias_ += static_cast<float>(std::log2(static_cast<double>(render_width) / output_width));
         }
     }
     motion_scene_ = renderer_.begin_motion_scene();
@@ -2591,7 +2617,7 @@ void RenderCore::walk_scene_end() {
     scene_phase_ = false;
     temporal_scene_ = false;
     motion_scene_ = false;
-    scene_mip_bias_ = 0.0f;
+    scene_mip_bias_ = program_mip_bias(renderer_);
     collect_ao_objects_ = false;
     renderer_.end_wide_scene();
     // Once 3D is complete, post-AA and the 2D layer need one value per pixel. Keep all the selected

@@ -207,10 +207,17 @@ void save_native_settings_now();
 // layer's drawables, each with the time it will be shown: the layer it runs on (null: none, the older link and the
 // layer's own drawables as before). Nothing where the system has no such link.
 void metal_link_layer(void* layer) noexcept;
+// The extended dynamic range the window's display can show, as the main thread last read it: its brightest value over
+// SDR white (NSScreen maximumPotentialExtendedDynamicRangeColorComponentValue, UIScreen potentialEDRHeadroom); 1: SDR
+// only. Any thread.
+[[nodiscard]] float metal_edr_headroom() noexcept;
 // The link's next drawable (a retained CAMetalDrawable*, the caller's to release) and the time it will be shown
 // (CACurrentMediaTime's seconds), waiting up to `wait_ns`. False where no link gives drawables or none came in time
 // (a held link, a display that gives it no updates): the caller takes the layer's own.
 [[nodiscard]] bool metal_link_drawable(void*& drawable, double& shown_at, std::int64_t wait_ns) noexcept;
+// A drawable metal_link_drawable gave (retained; the call takes it) handed back unused, for the next picture to take,
+// unless the link has given a newer one meanwhile.
+void metal_link_give_back(void* drawable, double shown_at) noexcept;
 // The link gives the drawables, each shown at its update's time: the display holds a picture to it (false: no link, or
 // one let go of). Any thread.
 [[nodiscard]] bool metal_link_runs() noexcept;

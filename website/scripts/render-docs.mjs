@@ -13,7 +13,13 @@ import { resolve, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import { Marked, Renderer } from 'marked';
-import { shareTags } from './lib/site.mjs';
+import {
+  shareTags,
+  jsonLdTags,
+  breadcrumbLd,
+  techArticleLd,
+  site as webSite,
+} from './lib/site.mjs';
 import { highlight } from './lib/highlight.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -284,6 +290,18 @@ export function docPages() {
   ];
 }
 
+/** Each real docs page's address with its source files (relative to the repository root), for the sitemap's dates. */
+export function docSources() {
+  const { groups, sections, pages } = loadDocs();
+  const file = (key) => `docs/modding/${key}`;
+  return [
+    [DOCS, [file('index.md'), file('site.json'), file('sections.json')]],
+    ...groups.filter((g) => g.path && g.key).map((g) => [g.path, [file(g.key)]]),
+    ...sections.map((s) => [s.path, [file(s.key || 'sections.json')]]),
+    ...pages.map((p) => [p.path, [file(p.key)]]),
+  ];
+}
+
 /** Every address the docs build writes: the pages, then the redirects from old addresses. */
 export function docRoutes() {
   const real = docPages();
@@ -396,7 +414,17 @@ function topbar(site, depth) {
 <header class="docs-topbar"><button class="docs-menu-toggle" type="button" aria-expanded="false" aria-controls="docs-sidebar" aria-label="${escapeHtml(site.docs.browse)}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><div class="docs-brand"><a class="docs-brand-home" href="${r}" aria-label="${escapeHtml(h.homeLink)}"><img class="docs-brand-logo" src="${r}brand-logo.png" alt="" width="26" height="26" /> ${escapeHtml(h.brand)}</a><a class="docs-brand-sub" href="${r}${DOCS}">${escapeHtml(h.brandSub)}</a></div>${searchBox(site, depth, 'top')}<a class="docs-topbar-link" href="${r}">${escapeHtml(h.homeLink)}</a></header>`;
 }
 
-function documentShell({ site, depth, title, description, path, bodyClass, sidebarHtml, content }) {
+function documentShell({
+  site,
+  depth,
+  title,
+  description,
+  path,
+  bodyClass,
+  sidebarHtml,
+  content,
+  ld = [],
+}) {
   const r = rel(depth);
   return `<!doctype html>
 <html lang="en">
@@ -409,7 +437,8 @@ function documentShell({ site, depth, title, description, path, bodyClass, sideb
 <link rel="apple-touch-icon" href="${r}apple-touch-icon.png" />
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}" />
-${shareTags(path, { type: path === DOCS ? 'website' : 'article' })}
+${shareTags(path, { type: path === DOCS ? 'website' : 'article', title, description })}
+${jsonLdTags(...ld)}
 <meta property="og:title" content="${escapeHtml(title)}" />
 <meta property="og:description" content="${escapeHtml(description)}" />
 <link rel="preload" href="${r}fonts/Delfino.woff2" as="font" type="font/woff2" crossorigin />
@@ -421,7 +450,7 @@ ${topbar(site, depth)}
 ${sidebarHtml}
 <div class="docs-main">
 ${content}
-<footer class="docs-footer"><p>${escapeHtml(site.footer.legal)}</p></footer>
+<footer class="docs-footer"><p>${escapeHtml(site.footer.legal)}</p><p class="docs-credit">${escapeHtml(site.footer.madeBy)} <a href="${escapeHtml(webSite.author.url)}">${escapeHtml(site.footer.author)}</a>. ${escapeHtml(site.footer.artBy)} <a href="${escapeHtml(webSite.artist.url)}">${escapeHtml(site.footer.artist)}</a>.</p></footer>
 </div>
 </div>
 <script type="module" src="${r}docs.js"></script>
@@ -461,6 +490,20 @@ function sidebar({ site, groups, depth, current }) {
 <div class="docs-sidebar-top"><a class="docs-home-link" href="${r}${DOCS}"${current?.kind === 'hub' ? ' aria-current="page"' : ''}>${escapeHtml(site.docs.home)}</a><button class="docs-close" type="button" aria-controls="docs-sidebar" aria-label="${escapeHtml(site.docs.close)}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
 <nav class="docs-nav" aria-label="${escapeHtml(site.docs.sidebarLabel)}">${nav}</nav>
 </aside>`;
+}
+
+/** The page's place for search engines: the site, the docs, its group and section, then the page. */
+function crumbTrail(site, doc) {
+  const trail = [
+    [webSite.name, ''],
+    [site.docs.home, DOCS],
+  ];
+  const section = doc.kind === 'page' ? doc.section : doc.kind === 'section' ? doc : null;
+  const group = section?.group || (doc.kind === 'group' ? doc : null);
+  if (group?.key && doc !== group) trail.push([group.navTitle, group.path]);
+  if (section && doc !== section) trail.push([section.navTitle, section.path]);
+  trail.push([doc.navTitle || doc.title, doc.path]);
+  return trail;
 }
 
 function breadcrumb(site, doc) {
@@ -535,6 +578,7 @@ ${html}
     bodyClass: `docs-article-page docs-section-${page.section.id} docs-type-${page.contentType}`,
     sidebarHtml: sidebar({ site, groups, depth, current: page }),
     content,
+    ld: [breadcrumbLd(crumbTrail(site, page))],
   });
 }
 
@@ -608,6 +652,7 @@ ${html}
     bodyClass: `docs-landing-page docs-section-${doc.id}`,
     sidebarHtml: sidebar({ site, groups, depth, current: doc }),
     content,
+    ld: [breadcrumbLd(crumbTrail(site, doc))],
   });
 }
 
@@ -663,6 +708,17 @@ ${bands}
     bodyClass: 'docs-hub-page',
     sidebarHtml: sidebar({ site, groups, depth, current: hub }),
     content,
+    ld: [
+      techArticleLd({
+        path: DOCS,
+        title: site.metadata.title,
+        description: site.metadata.description,
+      }),
+      breadcrumbLd([
+        [webSite.name, ''],
+        [site.docs.home, DOCS],
+      ]),
+    ],
   });
 }
 
@@ -839,7 +895,9 @@ export function buildDocs() {
   const real = [...files.keys()].map((file) => file.slice(0, -'index.html'.length));
   for (const [from, to] of redirects(real)) {
     if (!files.has(`${to}index.html`))
-      problems.push(`redirects.json: ${from.slice(DOCS.length)} points at missing ${to.slice(DOCS.length)}`);
+      problems.push(
+        `redirects.json: ${from.slice(DOCS.length)} points at missing ${to.slice(DOCS.length)}`,
+      );
     files.set(`${from}index.html`, renderRedirect(site, from, to));
   }
 

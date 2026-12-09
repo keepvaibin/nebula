@@ -53,9 +53,18 @@ const releases = [
       file('SHA256SUMS', 8000),
     ],
   },
-  { tag_name: 'v1.0.2', assets: [file('Nebula-Setup.exe', 17750), file('Nebula-Setup.exe.sig', 651)] },
-  { tag_name: 'v1.0.1', assets: [file('Nebula-Setup.exe', 14110), file('Nebula-Setup.exe.sig', 1073)] },
-  { tag_name: 'v1.0.0', assets: [file('Nebula-Setup.exe', 9300), file('Nebula-Setup.exe.sig', 279)] },
+  {
+    tag_name: 'v1.0.2',
+    assets: [file('Nebula-Setup.exe', 17750), file('Nebula-Setup.exe.sig', 651)],
+  },
+  {
+    tag_name: 'v1.0.1',
+    assets: [file('Nebula-Setup.exe', 14110), file('Nebula-Setup.exe.sig', 1073)],
+  },
+  {
+    tag_name: 'v1.0.0',
+    assets: [file('Nebula-Setup.exe', 9300), file('Nebula-Setup.exe.sig', 279)],
+  },
 ];
 const serve = (rows) => async () => ({ ok: true, json: async () => rows });
 

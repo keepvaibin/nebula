@@ -1,8 +1,8 @@
 {
   "page": "/download/",
   "metadata": {
-    "title": "Download Nebula",
-    "description": "You need your own copy of Super Mario Galaxy."
+    "title": "Download Nebula — Super Mario Galaxy PC Port",
+    "description": "Download Nebula for Windows, Linux, Steam Deck, macOS and Android. You need your own copy of Super Mario Galaxy."
   },
   "text": {
     "general": {
@@ -48,19 +48,20 @@
       "heading_1": "Platforms",
       "label_1": "v1.0.2 · v2",
       "subheading_1": "Windows",
-      "paragraph_1": "Windows 10 (1803 or newer) or Windows 11, 64-bit. Windows on ARM runs the x64 version.",
+      "paragraph_1": "Windows 7 SP1 or newer, 64-bit. Direct3D 12 needs Windows 10. Windows on ARM runs the x64 version.",
       "label_2": "v2",
       "subheading_2": "Linux",
-      "paragraph_2": "x64 and ARM64, including Steam Deck. Needs glibc 2.38 or newer, for example Ubuntu 24.04 or Fedora 39. Installs from the .tar.gz package with install.sh.",
+      "paragraph_2": "x86-64, including Steam Deck. Needs glibc 2.39 or newer, for example Ubuntu 24.04 or Fedora 40. Runs as one AppImage file, or installs from the .tar.gz package with install.sh.",
       "label_3": "v2",
       "subheading_3": "macOS",
-      "paragraph_3": "macOS 12 or newer, on Apple silicon and Intel Macs.",
+      "paragraph_3": "macOS 12 or newer, on Apple silicon and Intel Macs. Download it from the GitHub releases page and open Nebula.app.",
       "label_4": "v2",
       "subheading_4": "Android",
-      "paragraph_4": "Android 12 or newer, 64-bit ARM, Vulkan 1.1. Touch controls and controllers.",
-      "label_5": "In development",
+      "paragraph_4": "Android 8 or newer, 64-bit ARM, Vulkan 1.1. Touch controls and controllers.",
+      "label_5": "Build it yourself",
       "subheading_5": "iPhone and iPad",
-      "paragraph_5": "An iPhone and iPad version is in development."
+      "paragraph_5": "Not on the App Store. Build Nebula on a Mac and install it with a sideloading tool.",
+      "link_1": "iPhone and iPad steps"
     },
     "before": {
       "div_1": "YOUR GAME",
@@ -89,7 +90,12 @@
       "link_13": "Legal & privacy",
       "link_16": "Donate",
       "link_14": "GitHub ↗",
-      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo."
+      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
+      "credit_1": "Made by",
+      "credit_2": "keepvaibin",
+      "credit_3": ". Website and artwork by",
+      "credit_4": "laihco",
+      "credit_5": "."
     }
   },
   "messages": {

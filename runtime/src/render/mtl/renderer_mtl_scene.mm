@@ -3,6 +3,7 @@
 // pipelines. As vk/renderer_vk_frame.cpp's first half; where Vulkan changes an image's layout Metal needs nothing.
 #include "renderer_mtl_internal.h"
 
+#include "galaxy/crash_report.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/display_aspect.h"
 #include "galaxy/platform_time.h"
@@ -19,6 +20,7 @@
 #include <functional>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace galaxy::render {
 
@@ -461,8 +463,9 @@ mtl::Object RendererMtl::scene_pass_descriptor(unsigned aux, const SceneClearVal
     MTLRenderPassColorAttachmentDescriptor* const color = descriptor.colorAttachments[0];
     color.texture = texture_of(multisampled ? live_->ms_color : live_->color);
     if (multisampled) {
+        // The frame's pass picks at its end whether the samples are kept or only resolved (end_scene_pass).
         color.resolveTexture = texture_of(live_->color);
-        color.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        color.storeAction = store_later ? MTLStoreActionUnknown : MTLStoreActionStoreAndMultisampleResolve;
     } else {
         color.storeAction = MTLStoreActionStore;
     }
@@ -528,6 +531,12 @@ void RendererMtl::begin_scene_pass_with(unsigned aux, const SceneClearValues* cl
         pass_depth_dropped_ = frame_depth && !scene_depth_needed_;
         MTLRenderPassDescriptor* const descriptor = (__bridge_transfer MTLRenderPassDescriptor*)scene_pass_descriptor(
             aux, clear, discard_color, clears, pass_store_later_);
+        // A multisampled colour left unstored (enter_output_scene) is written whole by the list's first touch; a pass
+        // that loads it reads what no store kept.
+        if (aux == 0u && live_->samples > 1u && std::exchange(live_->samples_dead, false) &&
+            descriptor.colorAttachments[0].loadAction == MTLLoadActionLoad) {
+            note_samples_loaded(caller);
+        }
         id<MTLRenderCommandEncoder> pass = nil;
         if (parallel_scene_pass_) {
             id<MTLParallelRenderCommandEncoder> const parallel =
@@ -541,7 +550,7 @@ void RendererMtl::begin_scene_pass_with(unsigned aux, const SceneClearValues* cl
             pass = [commands_of(commands_) renderCommandEncoderWithDescriptor:descriptor];
         }
         if (pass == nil) {
-            throw std::runtime_error("the scene pass could not begin");
+            throw std::runtime_error("device lost: the scene pass could not begin");
         }
         pass.label = @(caller);
         pass_ = own(pass);
@@ -606,15 +615,33 @@ void RendererMtl::end_scene_pass(const char* caller) {
         mirrored_store_->backend().set_open_pass(nullptr);
     }
     if (pass_store_later_) {
-        // The frame's depth and stencil stored only when the walk still needs them (P-006).
+        // The frame's depth and stencil stored only when the walk still needs them (P-006). With MSAA the colour
+        // always resolves; its samples are stored unless the scene ends here and nothing loads them again.
         const MTLStoreAction store = scene_depth_needed_ ? MTLStoreActionStore : MTLStoreActionDontCare;
+        const bool multisampled = live_->samples > 1u && scene_pass_aux_ == 0u;
+        const bool samples_end = multisampled && samples_end_;
+        const MTLStoreAction color_store =
+            samples_end ? MTLStoreActionMultisampleResolve : MTLStoreActionStoreAndMultisampleResolve;
         if (scene_parallel_ != nullptr) {
             id<MTLParallelRenderCommandEncoder> const parallel = (__bridge id<MTLParallelRenderCommandEncoder>)scene_parallel_;
+            if (multisampled) {
+                [parallel setColorStoreAction:color_store atIndex:0];
+            }
             [parallel setDepthStoreAction:store];
             [parallel setStencilStoreAction:store];
         } else {
+            if (multisampled) {
+                [pass_of(pass_) setColorStoreAction:color_store atIndex:0];
+            }
             [pass_of(pass_) setDepthStoreAction:store];
             [pass_of(pass_) setStencilStoreAction:store];
+        }
+        if (samples_end) {
+            live_->samples_dead = true;
+            static bool noted = false;
+            if (!std::exchange(noted, true)) {
+                std::cerr << "[msaa-store] the multisampled colour is left unstored where the scene ends\n";
+            }
         }
     }
     pass_store_later_ = false;
@@ -729,6 +756,13 @@ FrameMap RendererMtl::output_frame_for_window() const {
 }
 
 // The scene target and the output scene target trade places.
+void RendererMtl::note_samples_loaded(const char* caller) {
+    if (!std::exchange(samples_kept_, true)) {
+        std::cerr << "[msaa-store] " << (caller != nullptr ? caller : "a pass")
+                  << " loaded the multisampled colour left unstored: stored from here on\n";
+    }
+}
+
 void RendererMtl::swap_scene_sets() {
     end_scene_pass();
     std::swap(*live_, alt_scene_);
@@ -885,7 +919,7 @@ bool RendererMtl::publish_picture(std::uint64_t key, std::uint32_t width, std::u
                                                                              kChannel[swizzle[0]], kChannel[swizzle[1]],
                                                                              kChannel[swizzle[2]], kChannel[swizzle[3]])];
         if (view == nil) {
-            throw std::runtime_error("a picture's channel view could not be made");
+            throw std::runtime_error("device lost: a picture's channel view could not be made");
         }
         picture.sampled = own(view);
     }
@@ -1166,7 +1200,7 @@ gpu::TextureRef RendererMtl::swap_scene_color(gpu::TextureRef fresh) {
         fresh = mtl::Context::get().create_texture(picture.width, picture.height, 1u, picture.format, picture.use,
                                                    mtl::Storage::Private, "scene target color");
         if (!fresh) {
-            throw std::runtime_error("scene target colour unavailable");
+            throw std::runtime_error(galaxy::crash::gpu_allocation_failure("the scene target colour", false));
         }
     }
     gpu::TextureRef handed = std::move(live_->color);

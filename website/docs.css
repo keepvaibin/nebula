@@ -1128,6 +1128,9 @@ a.docs-nav-heading[aria-current='page'] {
   line-height: 1.7;
   color: var(--ink-faint);
 }
+.docs-footer .docs-credit a {
+  color: inherit;
+}
 .docs-footer p {
   margin: 0;
   max-width: 900px;

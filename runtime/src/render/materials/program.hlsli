@@ -53,7 +53,8 @@ StructuredBuffer<uint4> instances : register(t17);  // row base, last frame's ro
 // adds the frame's part of the map's level bias (BIAS(n): the renderer's SamplerFrameBias, kept out of the sampler so
 // dynamic resolution and the upscaler make no new samplers); SAMPLE_MAP(n, uv) is the same for an n that is not a number.
 #if NEBULA_BOUND_TABLES
-// Devices without descriptor indexing (Vulkan only): the draw's own table of NEBULA_TABLE_SLOTS maps, bound per draw.
+// Devices without descriptor indexing (Vulkan), Metal without texture arrays, Direct3D 11: the draw's own table of
+// NEBULA_TABLE_SLOTS maps, bound per draw.
 #ifndef NEBULA_TABLE_SLOTS
 #error NEBULA_BOUND_TABLES needs NEBULA_TABLE_SLOTS
 #endif
@@ -78,7 +79,21 @@ uint map_slot(uint x) { return x >= 0x80000000u ? draw_tables[draw_maps + (x & 0
 #define SAMP(n) gSamplers[draw_tables[draw_table + (n)].y & 0x3FFFFFFFu]
 #define BIAS_KIND(n) (draw_tables[draw_table + (n)].y >> 30u)
 #endif
-#define BIAS(n) (BIAS_KIND(n) == 1u ? view_map_bias.x : BIAS_KIND(n) == 2u ? view_map_bias.y : 0.0)
+// TABLE_BIAS(n): map n's own level bias (the game's, a replacement's), where the sampler does not add it: Metal on a
+// device that takes MTLSamplerDescriptor.lodBias and ignores it, or before macOS 26 and iOS 26 (renderer_mtl_draw.mm
+// sampler_takes_lod_bias). The draw's sampler table holds the sixteen biases at t18, and draw_flags bit 11
+// (gpu::kDrawTableBias) says it does; the bias is added before the sampler's level clamp, as a sampler's bias is.
+// Only Metal's bound-table form declares it (NEBULA_METAL_TABLE_BIAS: the Apple build's programs, compile_programs.py
+// GALAXY_PROGRAMS_METAL, and Metal's mod programs): Vulkan's bound tables have no binding at t18, and Vulkan, Direct3D
+// and the array forms take the bias in their samplers, so their programs keep BIAS(n) as it was, byte for byte.
+#define KIND_BIAS(n) (BIAS_KIND(n) == 1u ? view_map_bias.x : BIAS_KIND(n) == 2u ? view_map_bias.y : 0.0)
+#if NEBULA_BOUND_TABLES && defined(NEBULA_METAL_TABLE_BIAS)
+StructuredBuffer<float> table_bias : register(t18);
+#define TABLE_BIAS(n) ((draw_flags & 0x800u) != 0u ? table_bias[n] : 0.0)
+#define BIAS(n) (TABLE_BIAS(n) + KIND_BIAS(n))
+#else
+#define BIAS(n) KIND_BIAS(n)
+#endif
 // FORM(n, c): what map n read as c gives through its view's channels (the view's own swizzle elsewhere).
 #if NEBULA_VIEW_FORMS
 float4 nebula_form(uint n, float4 c) {

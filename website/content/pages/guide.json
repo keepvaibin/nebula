@@ -33,6 +33,7 @@
       "aria_label_1": "On this page",
       "link_1": "REQUIREMENTS",
       "link_2": "INSTALL",
+      "link_5": "IPHONE & IPAD",
       "link_3": "FIRST LAUNCH",
       "link_4": "UPDATES"
     },
@@ -44,7 +45,7 @@
       "column_1": "Requirement",
       "column_2": "Nebula v2",
       "row_1": "Operating system",
-      "cell_1": "Windows 10 (1803 or newer) or Windows 11, 64-bit; Linux with glibc 2.38 or newer (for example Ubuntu 24.04 or Fedora 39); macOS 12 or newer; Android 12 or newer",
+      "cell_1": "Windows 7 SP1 or newer, 64-bit (Direct3D 12 needs Windows 10); Linux on x86-64 with glibc 2.39 or newer (for example Ubuntu 24.04 or Fedora 40); macOS 12 or newer; Android 8 or newer",
       "row_2": "Processor",
       "cell_2": "x86-64 with SSE4.2, or ARM64. Processors with AVX2 use a faster build.",
       "row_3": "Graphics",
@@ -57,7 +58,7 @@
       "cell_6": "Super Mario Galaxy for Wii, from a US, PAL or JP disc. Super Mario Galaxy 2 is not supported.",
       "row_7": "Accepted formats",
       "cell_7": "ISO, RVZ or an extracted game folder",
-      "paragraph_2": "Each disc plays in its own languages: the US disc in English, French and Spanish; the PAL disc in English, French, German, Italian, Spanish and Dutch; and the JP disc in Japanese."
+      "paragraph_2": "Each disc plays in its own languages: the US disc in English, French and Spanish; the PAL disc in English, French, German, Spanish and Italian; and the JP disc in Japanese."
     },
     "install": {
       "div_1": "INSTALL",
@@ -76,7 +77,35 @@
       "label_4": "04",
       "subheading_4": "Play",
       "paragraph_5": "Open Nebula from the Start menu. The home screen has Play, Settings, Benchmark and Quit.",
-      "paragraph_6": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway."
+      "paragraph_6": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway.",
+      "paragraph_7": "Other systems:",
+      "item_1": "macOS, Linux and Android each download from the",
+      "link_2": "GitHub releases page.",
+      "item_2": "On macOS, open Nebula.app. The first start asks for the disc image once."
+    },
+    "iphone-ipad": {
+      "div_1": "IPHONE & IPAD",
+      "heading_1": "iPhone and iPad",
+      "paragraph_1": "There is no App Store version. You build Nebula on a Mac and install it yourself. It needs iOS or iPadOS 16 or later.",
+      "subheading_1": "What you need",
+      "paragraph_2": "A Mac with Apple silicon and Xcode, the build tools the macOS build uses, and a free Apple ID. Build the macOS app first: its shader tools run during the iOS build.",
+      "subheading_2": "Build",
+      "paragraph_3": "Build libc++ for iOS once, then build and pack the app with build_ios.sh:",
+      "code_1": "platform/apple/build_libcxx.sh <llvm-source> ~/nebula-tools/toolchain/llvm ~/nebula-tools/toolchain/libcxx ios arm64",
+      "code_2": "platform/ios/build_ios.sh -t ~/nebula-tools -w ~/nebula-work/ios-device -H ~/nebula-work/build/macos-arm64/host/host-tools -p iphoneos",
+      "paragraph_4": "The app is Nebula.app in the work folder.",
+      "subheading_3": "Make the .ipa",
+      "paragraph_5": "A sideloading tool takes an .ipa: a zip with the app in a folder named Payload.",
+      "code_3": "cd ~/nebula-work/ios-device && rm -rf ipa && mkdir -p ipa/Payload && cp -R Nebula.app ipa/Payload/ && (cd ipa && zip -qry ../Nebula.ipa Payload)",
+      "subheading_4": "Install",
+      "paragraph_6": "Each tool signs Nebula with your own Apple ID. With a free Apple ID the app stays signed for 7 days, then does not open until it is signed again, and you can have 3 sideloaded apps at a time. Your game data and saves stay on the device.",
+      "item_1": "AltStore or SideStore: install the tool, copy Nebula.ipa to the device, then in My Apps tap + and choose it. They sign it again before the 7 days run out when their helper can be reached.",
+      "item_2": "Sideloadly: connect the device, drop Nebula.ipa on its window, enter your Apple ID and click Start. Repeat within 7 days.",
+      "item_3": "Xcode with a free Apple ID: add the Apple ID in Settings > Accounts, turn on Developer Mode on the device, build with your Personal Team's identity and a profile for dev.nebula.galaxy (build_ios.sh -c and -e), install with xcrun devicectl device install app, then trust your certificate in Settings > General > VPN & Device Management.",
+      "subheading_5": "First start",
+      "paragraph_7": "Nebula asks for your disc image once and prepares the game. This takes about a minute and needs about 4.4 GB free. Tap Choose disc image and pick it in Files, or put it in Files › On My iPhone › Nebula and open Nebula.",
+      "subheading_6": "Mods",
+      "paragraph_8": "Mods packed as .luma files that change game content work. Mod code cannot run on iOS, so a mod with code is off, with the reason on the Mods page. Loose mod files need converting to a .luma file on a computer first."
     },
     "first-launch": {
       "div_1": "FIRST LAUNCH",
@@ -98,7 +127,7 @@
       "paragraph_1": "Nebula checks for updates at startup and shows them on the home screen. The SYSTEM page has Check for updates, and Check at start turns the startup check off. Updates and uninstalling keep your saves and settings.",
       "item_1": "Windows: choose Update. Nebula closes and Setup installs the new version. Run Setup again to repair, restore the previous version or uninstall.",
       "item_2": "macOS: choose Update, then Restart.",
-      "item_3": "Linux: download the new package and run ./install.sh again.",
+      "item_3": "Linux: choose Update, then Restart. This works for the AppImage and for a copy installed with install.sh.",
       "item_4": "Android: install the new app over the old one.",
       "paragraph_2": "Before a major update, choose Export saves on the GENERAL page.",
       "link_1": "Back up or import saves"
@@ -124,7 +153,12 @@
       "link_13": "Legal & privacy",
       "link_16": "Donate",
       "link_14": "GitHub ↗",
-      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo."
+      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
+      "credit_1": "Made by",
+      "credit_2": "keepvaibin",
+      "credit_3": ". Website and artwork by",
+      "credit_4": "laihco",
+      "credit_5": "."
     }
   },
   "messages": {

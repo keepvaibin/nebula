@@ -18,6 +18,7 @@
 #include "galaxy/path_text.h"
 #include "galaxy/game_module.h"
 #include "galaxy/mod_reload_rules.h"
+#include "galaxy/mod_load_sentence.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -1536,6 +1537,29 @@ bool hostile_archives(const fs::path& corpus) {
     return ok;
 }
 
+// The Mods page's sentence for a library the system refused, from dyld's own words (a Mac and an iPhone).
+bool load_sentences() {
+    using galaxy::mods::plugin_load_sentence;
+    const std::string not_signed = "ITS CODE DID NOT START. IT IS NOT SIGNED";
+    const std::string other_computer = "ITS CODE DID NOT START. IT IS NOT FOR THIS KIND OF COMPUTER";
+    bool ok = true;
+    ok = expect(plugin_load_sentence("dlopen(/m/a.dylib, 0x0001): tried: '/m/a.dylib' (code signature invalid in </m/a.dylib> "
+                                     "(errno=1) sliceOffset=0x00000000, codeBlobOffset=0x00004000)") == not_signed,
+                "an invalid signature is said as not signed") && ok;
+    ok = expect(plugin_load_sentence("dlopen(/m/b.dylib, 0x0001): tried: '/m/b.dylib' (code signature in </m/b.dylib> not valid "
+                                     "for use in process: mapped file has no Team ID and is not a platform binary)") == not_signed,
+                "a signature library validation refuses is said as not signed") && ok;
+    ok = expect(plugin_load_sentence("dlopen(/m/c.dylib, 0x0001): tried: '/m/c.dylib' (missing code signature)") == not_signed,
+                "no signature is said as not signed") && ok;
+    ok = expect(plugin_load_sentence("library load disallowed by system policy") == not_signed,
+                "the system's policy refusal is said as not signed") && ok;
+    ok = expect(plugin_load_sentence("dlopen(/m/d.dylib, 0x0001): tried: '/m/d.dylib' (mach-o file, but is an incompatible "
+                                     "architecture (have 'x86_64', need 'arm64e' or 'arm64'))") == other_computer,
+                "another architecture is said as another kind of computer") && ok;
+    ok = expect(plugin_load_sentence("something else") == "ITS CODE DID NOT LOAD", "any other reason is the generic sentence") && ok;
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) {
         std::cout << "mods tests FAILED: give the hostile files' folder (tests/hostile)\n";
@@ -1546,7 +1570,7 @@ int main(int argc, char** argv) {
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
-                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart()};
+                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences()};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';

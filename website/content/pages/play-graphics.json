@@ -31,17 +31,9 @@
     },
     "contents": {
       "aria_label_1": "On this page",
-      "link_1": "RAY TRACING",
-      "link_2": "FRAME RATE",
-      "link_3": "PICTURE",
-      "link_4": "PERFORMANCE"
-    },
-    "ray-tracing": {
-      "div_1": "RAY TRACING",
-      "heading_1": "Ray tracing (coming soon)",
-      "paragraph_1": "Ray-traced lighting is being worked on and will come in a very soon release. It is not in Nebula v2 yet.",
-      "paragraph_2": "When it arrives, it will need a GPU with hardware ray tracing.",
-      "paragraph_3": "Until then, the GRAPHICS page has enhanced lighting, ambient occlusion and HDR."
+      "link_1": "FRAME RATE",
+      "link_2": "PICTURE",
+      "link_3": "PERFORMANCE"
     },
     "smoothness": {
       "div_1": "FRAME RATE",
@@ -127,7 +119,12 @@
       "link_13": "Legal & privacy",
       "link_16": "Donate",
       "link_14": "GitHub ↗",
-      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo."
+      "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
+      "credit_1": "Made by",
+      "credit_2": "keepvaibin",
+      "credit_3": ". Website and artwork by",
+      "credit_4": "laihco",
+      "credit_5": "."
     }
   },
   "messages": {

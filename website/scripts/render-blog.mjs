@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { Marked, Renderer } from 'marked';
 import { highlight } from './lib/highlight.mjs';
 import { renderPageText } from './lib/page-text.mjs';
-import { shareTags, pageUrl } from './lib/site.mjs';
+import { shareTags, pageUrl, jsonLdTags, breadcrumbLd, site as webSite } from './lib/site.mjs';
 import { docRoutes as listDocRoutes } from './render-docs.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -492,7 +492,20 @@ ${body}
       metadata: { title: `${post.title} — ${text.title}`, description: post.summary },
     };
     const head = [
-      shareTags(post.path, { type: 'article', image: previewImage(post)?.fileName }),
+      shareTags(post.path, {
+        type: 'article',
+        image: previewImage(post)?.fileName,
+        title: `${post.title} — ${text.title}`,
+        description: post.summary,
+      }) +
+        '\n' +
+        jsonLdTags(
+          breadcrumbLd([
+            [webSite.name, ''],
+            [text.title, 'blog/'],
+            [post.title, post.path],
+          ]),
+        ),
       `<meta property="article:published_time" content="${post.date}" />`,
     ]
       .filter(Boolean)
@@ -528,7 +541,20 @@ ${body}
   };
   files.set(
     'blog/index.html',
-    shell(indexTemplate, indexCopy, 1, indexContent, shareTags('blog/')),
+    shell(
+      indexTemplate,
+      indexCopy,
+      1,
+      indexContent,
+      shareTags('blog/', { title: `${text.title} — Nebula`, description: text.intro }) +
+        '\n' +
+        jsonLdTags(
+          breadcrumbLd([
+            [webSite.name, ''],
+            [text.title, 'blog/'],
+          ]),
+        ),
+    ),
   );
   return { files, media, posts, problems };
 }

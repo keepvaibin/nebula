@@ -51,6 +51,10 @@ struct BoundTextures {
 };
 struct BoundSamplers {
     std::array<Object, kBoundTableSlots> samplers{};  // id<MTLSamplerState>, not retained here
+    // Each map's own level bias where the samplers add none (program.hlsli TABLE_BIAS, bound at t18); `biased` when any
+    // is not zero, which turns gpu::kDrawTableBias on for the draws that bind this table.
+    std::array<float, kBoundTableSlots> lod_bias{};
+    bool biased = false;
 };
 
 }  // namespace galaxy::render::mtl

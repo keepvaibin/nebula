@@ -40,6 +40,7 @@ LumaCore's draw.native service: a mod's own GPU commands at a draw point, with t
 | `LUMA_DRAW_NATIVE_D3D12 = 1` |  |
 | `LUMA_DRAW_NATIVE_VULKAN = 2` |  |
 | `LUMA_DRAW_NATIVE_D3D11 = 3` |  |
+| `LUMA_DRAW_NATIVE_METAL = 4` |  |
 
 ## Structures
 
@@ -97,6 +98,23 @@ Direct3D 11's objects (the pointers are the COM interfaces named). The function 
 | `void* depth` | ID3D11Texture2D*; null at the present point. |
 | `void* depth_dsv` | ID3D11DepthStencilView*; null at the present point. |
 
+### `LumaDrawNativeMetal`
+
+Metal's objects (the pointers are the Objective-C objects named, borrowed for the call: retain what is kept). The function makes its encoders on `command_buffer` (one at a time, each ended before the function returns), with loadAction Load on the target and the depth to keep what the host drew, and commits nothing. With samples above 1 `target` and `depth` are the multisampled textures: store them (MTLStoreActionStore), the host resolves them. A mod's library may need nothing from the system, so it has no Objective-C runtime of its own: the host gives its entry points, as Vulkan's get_instance_proc_addr is given. Send a message by casting objc_msg_send to the function type of the method (arguments and result as the method declares them), with the selector from sel_register_name and a class from objc_get_class.
+
+| Name | Description |
+|---|---|
+| `void* device` | id&lt;MTLDevice&gt;. |
+| `void* queue` | id&lt;MTLCommandQueue&gt;: the host's; nothing committed on it. |
+| `void* command_buffer` | id&lt;MTLCommandBuffer&gt;: recording the frame, no encoder open. |
+| `void* target` | id&lt;MTLTexture&gt;: a render target (MTLTextureUsageRenderTarget), `samples` samples. |
+| `uint32_t target_format` | MTLPixelFormat. |
+| `uint32_t depth_format` | MTLPixelFormat (depth and stencil in one texture); 0 at the present point. |
+| `void* depth` | id&lt;MTLTexture&gt;, depth and stencil; null at the present point. |
+| `void* objc_msg_send` | objc_msgSend. |
+| `void* sel_register_name` | SEL sel_registerName(const char*). |
+| `void* objc_get_class` | id objc_getClass(const char*). |
+
 ### `LumaDrawNativeFrame`
 
 The frame a function draws into (nebula_frame_list.h's NebulaFrame is this struct).
@@ -116,6 +134,7 @@ The frame a function draws into (nebula_frame_list.h's NebulaFrame is this struc
 | `LumaDrawNativeD3D12 d3d12` | Backend D3D12. |
 | `LumaDrawNativeVulkan vulkan` | Backend VULKAN. |
 | `LumaDrawNativeD3D11 d3d11` | Backend D3D11. |
+| `LumaDrawNativeMetal metal` | Backend METAL (last: `size` tells a function built before it how far the struct goes). |
 
 ## `draw.native` functions
 
