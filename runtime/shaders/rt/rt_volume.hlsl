@@ -121,6 +121,9 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     float3 v = float3(1.0f, 1.0f, 1.0f);
     if (rt_sun_traced()) {
         v = rt_through_of(at, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true));
+        if (rt_part_ultra(kPartVolume)) {  // Ultra: a second point of the disc, the two averaged
+            v = 0.5f * (v + rt_through_of(at, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true)));
+        }
     }
     // The sky: what stops a gathered ray stops it (solid and cut-out things: rt_gather's mask; a crown of leaves hides
     // the sky from the air under it as from the ground).
@@ -140,10 +143,18 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const float3 toward = rt_sun_traced() ? g_sun.xyz : dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : float3(0.0f, 0.0f, 0.0f);
         if (dot(toward, toward) > 0.25f) {
             uint met;
-            const float up_way = occluder_at(at, toward, kRtFarAway, kMaskBlended, false, met);
-            const float kept = up_way > 0.0f ? dot(rt_water_absorb(up_way), float3(0.2126f, 0.7152f, 0.0722f)) : 1.0f;
+            float up_way = occluder_at(at, toward, kRtFarAway, kMaskBlended, false, met);
+            // No surface over it (inside an enclosed body, Bonefin's ball, whose surface the ray leaves by no sheet): the
+            // water reaches the wall or what stands over it, two clear ways at most. Whole there, the ball's light came
+            // in untinted.
+            if (!(up_way > 0.0f)) {
+                const float wall = occluder_at(at, toward, kRtFarAway, kMaskSolid | kMaskCutout, false, met);
+                up_way = wall > 0.0f ? min(wall, 2.0f * rt_water_clear()) : 2.0f * rt_water_clear();
+            }
+            // Its colour kept (red taken first): by the luminance alone the light in the water came down grey.
+            const float3 kept = rt_water_absorb(up_way);
             v *= kept;
-            s *= kept;
+            s *= dot(kept, float3(0.2126f, 0.7152f, 0.0722f));
         }
     }
     // The emitters alone (--diagnostics rt-added, g_more.z bit 7): no sun, no sky in the air either. Else the

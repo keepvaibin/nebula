@@ -6,14 +6,14 @@
 # (40 lux in the dark of space to 150 on a bright day, from the stage's own light) says how much of the surface's
 # colour that adds. For a sense of scale: a candle is 1, a household bulb 65, a torch 100 to 200, a street lamp
 # 2000. The values below are stylised upward so a glow reads in daylight, and are ordered as the things are: a coin's
-# glint under a star bit, a star bit under a Luma, a Luma under a launch star, under a power star, under a grand
+# glint under a star bit, a star bit under a launch star or a Luma, those under a power star, under a grand
 # star, under the Observatory's core. A long thin model (an electric rail) takes its value a metre of its length.
 # A mod's pack may carry a file of the same form.
-starpiece	own	40
-starpiececluster	own	60
-starpiecemother	own	120
-kinopiogoodsstarpiece	own	40
-ticofatgoodsstarpiece	own	40
+starpiece	own	100
+starpiececluster	own	150
+starpiecemother	own	300
+kinopiogoodsstarpiece	own	100
+ticofatgoodsstarpiece	own	100
 coin	1.0 0.80 0.25	40
 coinflower	1.0 0.80 0.25	40
 purplecoin	0.72 0.35 1.0	40
@@ -28,15 +28,17 @@ ticocometgoodsstar	1.0 0.90 0.40	300
 superspindriver	1.0 0.85 0.30	700
 spindriver	1.0 0.80 0.30	350
 itemappearstonespindriver	1.0 0.80 0.30	200
-tico	own	150
-ticobaby	own	100
-ticolow	own	150
-ticomiddle	own	150
-ticofat	own	300
-ticocomet	own	250
-ticojii	own	150
-ticoshop	own	150
-straytico	own	150
+# Lumas (RTQA-022): a soft light of their own colour on the floor, the walls and Mario beside them (450 cd: about
+# a fifth of a day's exposure at 1.5 m).
+tico	own	450
+ticobaby	own	300
+ticolow	own	450
+ticomiddle	own	450
+ticofat	own	900
+ticocomet	own	750
+ticojii	own	450
+ticoshop	own	450
+straytico	own	450
 kinokooneup	0.45 1.0 0.45	60
 ticoshopgoodsoneup	0.45 1.0 0.45	60
 kinokolifeup	1.0 0.45 0.45	60
@@ -46,11 +48,13 @@ invinciblemario	own	300
 invincibleluigi	own	300
 invinciblemariohandl	own	40
 invinciblemariohandr	own	40
-kinopiogoodslight	1.0 0.95 0.80	400
-# The Observatory core by luminance (a value below 0: candela a square metre), so its
-# light follows its growth (root joint 0.508 to 3.0); 265 gives the full-grown core 30000 cd. Its nova
-# and glow sheets are its halo: no light of their own.
-astrocore/coremat	1.0 0.80 0.50	-37.5
+kinopiogoodslight	1.0 0.95 0.80	1000
+# The Observatory core by luminance (a value below 0: candela a square metre) and its own live colour (CoreMat's
+# register as the game's Revival0-6 animation sets it), so its light follows its growth (root joint 0.508 to 3.0)
+# and its hue the Grand Stars restored. It is the core's one light: the landmark lamp takes its colour, size and
+# candela (rt_glue.cpp rt_scene_items), so no second source. 265 gives the full-grown core 30000 cd. Its nova and
+# glow sheets are its halo: no light of their own.
+astrocore/coremat	own	-265
 astrocore/novamat_v_x	own	0
 astrocore/glowmat	own	0
 # The Observatory dome's underside: its painted bands show themselves (rt_materials.tsv, RTQA-018), no light.
@@ -72,9 +76,9 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.50 0.15	300
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	250
-electricrailmoving	own	250
-electricrailpoint	own	300
+electricrail	own	600
+electricrailmoving	own	600
+electricrailpoint	own	800
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.60 0.25	150
 phantomcandlestand	0.55 0.75 1.0	150
@@ -89,7 +93,7 @@ teresaroomglaringlight	1.0 0.95 0.80	1200
 dashring	own	100
 prizering	own	120
 # `model/material`: that material alone.
-meramera	1.0 0.55 0.20	150
+meramera	1.0 0.55 0.20	400
 mariofireball	1.0 0.50 0.15	500
 ballbeamer/ray_v	1.0 0.90 0.77	300
 ringbeamer/ray_v	1.0 0.90 0.77	300
@@ -97,25 +101,33 @@ jumpbeamerbody/ray_v	1.0 0.90 0.77	300
 icelavaislandlavamovablestepa/lava_v	1.0 0.45 0.12	400
 lavageyser	1.0 0.45 0.12	400
 # Bonefin's vents: the lava in each crater (a name the rule reads as the rock under lava) lights the stone,
-# Mario over it and the water around it.
-submarinevolcanoinside/lavaundergorund_v	1.0 0.45 0.12	400
+# Mario over it and the water around it; 1200, as the water between takes much of it on its way.
+submarinevolcanoinside/lavaundergorund_v	1.0 0.45 0.12	1200
 lavaminisunplanet	own	3000
 lavaprominence	own	600
 # Lava and suns glow by their name (hit_record.rs lava_or_sun); a row of 0 where the name lies.
 oceanjshapeplanet/lava2_v	own	0
 oceanjshapeplanetlow/lava2_v	own	0
 # Ice enemies: a faint cold light of their own (lit ice, a pale blue pool as the fire twin's warm one).
-icemeramera	0.75 0.92 1.0	60
-icemerameraking	0.75 0.92 1.0	150
+icemeramera	0.75 0.92 1.0	200
+icemerameraking	0.75 0.92 1.0	400
+# Ice Mario and Ice Luigi: a faint cold light of their ice. Fire Mario is the plain model in other colours (no row:
+# every Mario would glow); his light is his fireballs'. Rainbow Mario is invinciblemario above.
+icemario	0.75 0.92 1.0	60
+iceluigi	0.75 0.92 1.0	60
+# Bouldergeist's ghostly body and arms (translucent), a dim light of their own colour.
+polta/bodymat_v	own	120
+poltaleftarm/bodymat_v	own	60
+poltarightarm/bodymat_v	own	60
 shootingstar	own	60
 gcapturetarget	0.55 0.70 1.0	250
 # What glows by its data (lava and suns by name, every emissive surface by its class) takes
 # its kind's luminance in candela a square metre (hit_record.rs glow_kind; colour and strength as rows: "own" and the
 # value). A pack's `class:` row overrides the game's; 0: that kind does not glow.
-class:lava	own	300
+class:lava	own	500
 class:fire	own	400
 class:electric	own	600
-class:lamp	own	250
+class:lamp	own	1000
 class:star	own	200
 class:glow	own	150
 class:crystal	own	40
@@ -124,59 +136,60 @@ class:crystal	own	40
 meteorstrike/lava_m_v	1.0 0.50 0.15	643
 koopafire/fire	1.0 0.50 0.15	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
-asteroidblockplanet/lava_v	own	-7.2
-bossplanetr50/yougan	own	-7.2
-dinopackunbattlelv2planet/lava_v	own	-7.2
-dinopackunflame/lavamat_v	own	-7.2
-exterminatemerameraplanet/lavamat_v	own	-7.2
-floaterotakingplanet/lava00_v	own	-7.2
-heavensdoorinsideplanetpartsa/sunmat	own	-7.2
-hellballrotatepartsa/lava_v	own	-7.2
-hellballrotatepartsb/lava_v	own	-7.2
-hellballrotatepartsc/lava_v	own	-7.2
-hellballrotatepartsd/lava_v	own	-7.2
-hellballrotatepartse/lava_v	own	-7.2
-hellballrotatepartsf/lava_v	own	-7.2
-hellballrotatepartsg/lava_v	own	-7.2
-iceringfireplanet/lava_01_v	own	-7.2
+asteroidblockplanet/lava_v	own	-12
+bossplanetr50/yougan	own	-12
+dinopackunbattlelv2planet/lava_v	own	-12
+dinopackunflame/lavamat_v	own	-12
+exterminatemerameraplanet/lavamat_v	own	-12
+floaterotakingplanet/lava00_v	own	-12
+heavensdoorinsideplanetpartsa/sunmat	own	-12
+hellballrotatepartsa/lava_v	own	-12
+hellballrotatepartsb/lava_v	own	-12
+hellballrotatepartsc/lava_v	own	-12
+hellballrotatepartsd/lava_v	own	-12
+hellballrotatepartse/lava_v	own	-12
+hellballrotatepartsf/lava_v	own	-12
+hellballrotatepartsg/lava_v	own	-12
+iceringfireplanet/lava_01_v	own	-12
 koopabattlemapplanet/lavamat_v	own	-27.2
-koopabattlemapplanetvs2/lavamat_v	own	-7.2
-koopabattlemapplanetvs3lv3/lavamat_v	own	-7.2
+koopabattlemapplanetvs2/lavamat_v	own	-12
+koopabattlemapplanetvs3lv3/lavamat_v	own	-12
 koopabattlesunplanet/sunmat	own	-27.2
-koopavs3cylinderinsideplanetlow/magma_lod_v	own	-7.2
-koopavs3dryiceplanet/sunmat_v	own	-7.2
-koopavs3holesuninsideplanet/sunmat_v	own	-7.2
-koopavs3holesunplanet/sunmat_v	own	-7.2
-koopavs3rotatestepd/lava00_v	own	-7.2
-lavaballrisingplanetlava/lava_v	own	-7.2
-lavadomedplanet/lavamat_v	own	-7.2
-lavadomedplanetlow/lavamat_v	own	-7.2
-lavadomedplanetmiddle/lavamat_v	own	-7.2
-lavahomeplanet/lavamat_v	own	-7.2
-lavahomeplanetlow/lavamat_v	own	-7.2
-lavahomevolcanoflow/lavamat	own	-7.2
-lavahomevolcanoinnerflow/lavamat_v	own	-7.2
-lavajshapeplanet/lava2_v	own	-7.2
-lavajshapeplanetlow/lava2_v	own	-7.2
-lavameteoplanet/lava_m_v	own	-7.2
-lavameteoplanetlow/lava_m_v	own	-7.2
-lavameteoplanetmiddle/lava_m_v	own	-7.2
-lavarotateplanet/lavamat_v	own	-7.2
-lavarotateplanetlow/lavamat_v	own	-7.2
-lavarotateplanetmiddle/lavamat_v	own	-7.2
-lavarotatestepsplanet/lava1_v	own	-7.2
-reversegravityroomplanet/magma_side_v	own	-7.2
-reversegravityroomplanet/magma_top_v	own	-7.2
+koopavs3cylinderinsideplanetlow/magma_lod_v	own	-12
+koopavs3dryiceplanet/sunmat_v	own	-12
+koopavs3holesuninsideplanet/sunmat_v	own	-12
+koopavs3holesunplanet/sunmat_v	own	-12
+koopavs3rotatestepd/lava00_v	own	-12
+lavaballrisingplanetlava/lava_v	own	-12
+lavadomedplanet/lavamat_v	own	-12
+lavadomedplanetlow/lavamat_v	own	-12
+lavadomedplanetmiddle/lavamat_v	own	-12
+lavahomeplanet/lavamat_v	own	-12
+lavahomeplanetlow/lavamat_v	own	-12
+lavahomevolcanoflow/lavamat	own	-12
+lavahomevolcanoinnerflow/lavamat_v	own	-12
+lavajshapeplanet/lava2_v	own	-12
+lavajshapeplanetlow/lava2_v	own	-12
+lavameteoplanet/lava_m_v	own	-12
+lavameteoplanetlow/lava_m_v	own	-12
+lavameteoplanetmiddle/lava_m_v	own	-12
+lavarotateplanet/lavamat_v	own	-12
+lavarotateplanetlow/lavamat_v	own	-12
+lavarotateplanetmiddle/lavamat_v	own	-12
+lavarotatestepsplanet/lava1_v	own	-12
+reversegravityroomplanet/magma_side_v	own	-12
+reversegravityroomplanet/magma_top_v	own	-12
 koopafire/fire_v_x	1.0 0.50 0.15	903
 koopaplatedamage/lavamat_v	own	-9.8
 electricball/lightmat	0.60 0.80 1.0	399
 electricball/envmapmat	0.60 0.80 1.0	439
 bosskameckfireball/lambert1	1.0 0.45 0.20	463
+# Rosalina's wand alone (its star and stick, one material): a soft light of its own. As whole models (250 cd) her
+# dress, skin and hair glowed and showed solid white in glass and mirrors; the reading pose holds no wand.
+rosetta/rosettastickmat_v	own	60
+rosettalow/rosettastickmat_v	own	60
+rosettamiddle/rosettastickmat_v	own	60
 # Glowing models the material data leaves dark.
-rosetta	own	250
-rosettalow	own	250
-rosettamiddle	own	250
-rosettareading	own	250
 fullmoonplanet	own	3000
 lavajambosunplanet	1.0 0.62 0.22	5000
 lavaprominenceenvironment	own	600
@@ -193,7 +206,7 @@ groundstar	1.0 0.90 0.40	200
 starduststar	1.0 0.90 0.40	200
 # The star bits inside a crystal cage (DummyDisplayModel's StarPieceDummy), each its own colour
 # as a free star bit; the cages themselves are no lamps (their light is the bits inside).
-starpiecedummy	own	40
+starpiecedummy	own	100
 crystalcagemoving	own	0
 crystalcagestick	own	0
 crystalcagelbreak	own	0
@@ -205,12 +218,12 @@ astrobaseb/bedroomflame_v	1.0 0.55 0.20	400
 teresamansionlighta/omote_v	1.0 0.90 0.60	300
 teresamansionlightb/omote_v	1.0 0.90 0.60	300
 sandriverlighta/lightkasainside_v	1.0 0.95 0.50	300
-astrodomeentrancetower/starlightmat_v	1.0 0.90 0.60	150
-astrodomeentrancewell/starlightmat_v	1.0 0.90 0.60	150
-astrodomeentrancemachine/starlightmat_v	1.0 0.90 0.60	150
-astrodomeentrancebedroom/starlightmat_v	1.0 0.90 0.60	150
-astrodomeentranceobservatory/starlightmat_v	1.0 0.90 0.60	150
-astrodomeentrancekitchen/starlightmat_v	1.0 0.90 0.60	150
+astrodomeentrancetower/starlightmat_v	1.0 0.90 0.60	600
+astrodomeentrancewell/starlightmat_v	1.0 0.90 0.60	600
+astrodomeentrancemachine/starlightmat_v	1.0 0.90 0.60	600
+astrodomeentrancebedroom/starlightmat_v	1.0 0.90 0.60	600
+astrodomeentranceobservatory/starlightmat_v	1.0 0.90 0.60	600
+astrodomeentrancekitchen/starlightmat_v	1.0 0.90 0.60	600
 astrodecoratepartsa/crystalfacemat	1.0 1.0 0.40	40
 astrodecoratepartsgeara/crystalfacemat	1.0 1.0 0.40	40
 astromapboard/screen_v	own	60

@@ -264,7 +264,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float water_cover = water_painted ? rt_paint_cover(at, (water_layer.a - kRtLayerPaint) / (1.0f - kRtLayerPaint)) : 0.0f;
     const float paint_share = water ? kWaterPaintSky * water_cover : foam ? fall_matte : 0.0f;
     r *= film_swing;
-    const float3 mirrored = framed_mirror ? sheen : framed_shell || air_body ? f * r : max(f * r * (1.0f - paint_share), sheen);
+    // A glass shell (Space Junk's bubbles) keeps its painted sheen where the traced mirror is darker: by the mirror alone
+    // its rim, nearly all mirror, took the black of space and the bubbles showed black rings (RTQA-004).
+    const float3 mirrored = framed_mirror ? sheen : air_body ? f * r : max(f * r * (1.0f - paint_share), sheen);
     // The mirror's view holds its reflection: no Fresnel share off it. A painted share carries its own surface's picture:
     // what the mirror takes from it there is not taken (by 1 - F whole Beach Bowl's fall went grey at its grazing edges).
     const float keep = framed_mirror ? 1.0f : 1.0f - f * (1.0f - paint_share);

@@ -506,12 +506,19 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         // emission cooked (an emissive by its class or a hot body whose colour is its light) shows its colour; a
         // being's emissive body with none, less of it over its shading; another lit glowing part with none (a coin)
         // nothing over its shading.
+        // In linear light: the cooked emission is a colour in the display's encoding times a strength up to
+        // kRtEmissionMost (hit_record.rs: an added glow's unlit colour x 2). Its colour by the map and the vertex is
+        // decoded at most 1 and the strength over 1 multiplies the decoded light; decoding the whole raised the
+        // strength to the 2.4th power (4 x became 25 x): glowing bodies a flat white in glass and mirrors. A being (a
+        // character: kRtItemBeing) shows its art's colour at most, its strength as a light the emitter list's alone: at
+        // its light's strength Rosalina's reflection clipped white (RTQA-024).
         const float3 root = rt_bytes3(w3.z);
         const float3 own = root * root * kRtEmissionMost;
         const float own_most = max(own.r, max(own.g, own.b));
-        h.emission = own_most > 0.002f                       ? own * map * h.vertex
-                     : h.glows                              ? h.base
-                     : h.being && h.klass == kRtEmissive    ? 0.5f * h.base
+        const float strength = max(own_most, 1.0f);
+        h.emission = own_most > 0.002f                       ? rt_lin(saturate(own / strength * map * h.vertex)) * (h.being ? 1.0f : strength)
+                     : h.glows                              ? rt_lin(h.base)
+                     : h.being && h.klass == kRtEmissive    ? 0.5f * rt_lin(h.base)
                                                             : float3(0.0f, 0.0f, 0.0f);
     }
 }
@@ -658,7 +665,7 @@ float3 rt_hit_emission(RtHit h, bool lighting) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     if (h.glows || h.glow_body || (h.item_flags & kRtItemArea) != 0u) {
-        return rt_lin(h.emission);
+        return h.emission;  // linear already (rt_hit_read)
     }
     return float3(0.0f, 0.0f, 0.0f);
 }
@@ -941,6 +948,14 @@ bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, Texture2
     return true;
 }
 
+// How open a hit is to the sky and bounce: what it takes (`o`) over the lighting sky's mean, 0 to 1. The draw's extra
+// ambient (rt_item_sky) is that share of the art's fill, as rt_apply's `open_` gives a pixel's: by the whole a crevice
+// met by a mirror ray took the art's full fill (RTQA-026).
+float rt_hit_open(float3 o) {
+    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+    return saturate(dot(max(o, 0.0f), luma) / max(dot(rt_sky_mean(), luma), 1e-6f));
+}
+
 // What a hit sends back toward the ray, radiance: shade_surface with its material, the sun by its
 // visibility (one ray from the hit, kRtShadeSunRay; else unshadowed where it faces the sun) and the sun's highlight, the
 // local lights (the screen's filtered light where the screen shows the hit, `d_known`: `d_seen`; else the world grid),
@@ -950,8 +965,8 @@ bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, Texture2
 // the gather is occlusion in the sky's light.
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed);
 // What a hit's mirror brings where no ray is traced for it (a hit the walk shades: through glass and water, in a mirror,
-// the bounce): the light about it `d` (the sky and bounce light over its half of the world, the limit of a rough lobe, as
-// rt_reflect_out.hlsl takes I for a lobe it does not trace) and the local lights' `o`; a surface with a painted
+// the bounce): the local lights' `d` and the light about it `o` (the sky and bounce light over its half of the world, the
+// limit of a rough lobe, as rt_reflect_out.hlsl takes I for a lobe it does not trace, by the draw's own ambient); a surface with a painted
 // reflection (kRtHitEnvironment) at least its own map of it along its normal as the game draws it, over its mirror albedo
 // (rt_reflect.hlsl painted_light). With `o` alone a metal met by a ray mirrored nothing: Bowser's first arena's coins and
 // tower panels behind their glass panes a dark teal where the game shows them gold, blue and yellow.
@@ -987,12 +1002,15 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     }
     const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
     const float3 sun = rt_sun_light() * own.sun * v;
-    const float3 d = rt_item_sky(own, d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
-                                 rt_sky_mean(), 1.0f);
+    // The local lights as they are (`d`), and the sky and bounce light `o` by the draw's own ambient (rt_item_sky, as
+    // rt_apply takes I): by the ambient's ratio the lamps were dimmed on a dark-ambient draw and the art's fill floor
+    // added to them, while the sky and bounce went in unscaled.
+    const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
+    const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
     const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + o, rt_hit_mirrored(h, m, lobes, d, o), highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
 }
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water,
@@ -1010,12 +1028,12 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
     const float facing = turned < 0.0f && h.through > 0.0f ? -h.through * turned : max(turned, 0.0f);  // as rt_hit_facing
     const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
     const float3 sun = rt_sun_light() * own.sun * v;
-    const float3 d = rt_item_sky(own, rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
-                                 rt_sky_mean(), 1.0f);
+    const float3 d = rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);  // the local lights
+    const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
     const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + o, rt_hit_mirrored(h, m, lobes, d, o), highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
 }
 
 // ---- What a mirrored ray sees: one function for every mirror the passes trace.
