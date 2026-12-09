@@ -63,7 +63,7 @@ LumaLink reads each plain memory write in a code list as a change to the game, t
 
 `source/convert-report.md` names every code and setting, and says what happened to it:
 
-* Popular codes, such as moon jump, infinite health, 60 FPS, widescreen or bloom, are recognized by their names. When Nebula has a setting that does the same, LumaLink names it. For example, a 60 FPS code points to **Frame rate limit**, and a widescreen code to **Aspect ratio**. Otherwise, the code gets an entry under its name in `source/code-patches.lum`, where you write the behavior in LumaScript. Its memory writes are listed under that entry, each with the game function it changes and a hook to start from.
+* Popular codes, such as moon jump, infinite health, 60 FPS, widescreen or bloom, are recognized by their names. When Nebula has a setting that does the same, LumaLink names it. For example, a 60 FPS code points to **Frame rate limit**, and a widescreen code to **Aspect ratio**. Otherwise, the code gets an entry under its name in `source/code-patches.lum`, where you write the behavior in LumaScript. Its memory writes are listed under that entry, each with the game function it changes and a hook to start from. A function a mod can't hook, such as one with no name of its own in the game, gets a note in place of the hook.
 * A code that is turned off in the settings file is named and not converted. If a `.gct` file has it too, it is converted, because Dolphin runs a code list whatever its settings say. The report says so.
 * Action Replay codes can't be read. Write what they do in LumaScript.
 * Codes with conditions, jumps, or inserted machine code can't be read as changes. They are counted under the code's name.

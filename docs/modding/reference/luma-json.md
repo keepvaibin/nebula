@@ -126,7 +126,7 @@ A key not on this list is an error (L202), and a missing required key is an erro
 
 The files that `icon`, `banner`, `pictures` and `description` name must be directly in `media/`, not in a folder inside it (L209).
 
-Use PNG or JPEG for the pictures. Nebula 2.0.0 can't show WebP yet: a WebP picture passes the check, but the game shows that it can't be read.
+A WebP picture must be a still one: an animated WebP is refused by the check (`Media.Animated`).
 
 ### text
 

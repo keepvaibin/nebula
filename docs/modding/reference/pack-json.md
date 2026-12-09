@@ -82,7 +82,7 @@ For how to make a modpack, see [Packing and sharing a mod](../how-tos/packing-an
 | `links` | No | `home`, `source`, `issues`, `donate` and `discord`: each an `https` URL. |
 | `categories` | No | Up to 3, each once, from the list in [luma.json](luma-json.md#keys). |
 | `tags` | No | Up to 8 words of your own, each once, as in [luma.json](luma-json.md#keys). |
-| `icon` | No | A square picture directly in `media/`, 64 to 1024 pixels. Use PNG or JPEG: the game can't show WebP pictures yet. |
+| `icon` | No | A square picture directly in `media/`, 64 to 1024 pixels. PNG, JPEG or WebP. |
 | `banner` | No | A wide picture directly in `media/` for the top of the pack's page, as in [luma.json](luma-json.md#keys). |
 | `pictures` | No | Up to 12 pictures directly in `media/`: each a path, or `{ "path": ..., "caption": ... }` with a caption of 1 to 120 characters. |
 | `nebula` | No | A semantic version range of Nebula releases. A game outside it is L803 (too old) or L809 (newer than the range). |

@@ -27,7 +27,7 @@ LumaLink tells the kind of each item from its files, and gives it a color and it
 
 ## A mod you are making
 
-A folder with a `luma.json`.
+A folder with a `luma.json`. Its screen and its tile on Home show the mod's `name` from `luma.json`.
 
 | Button | What it does | Command |
 |---|---|---|
@@ -46,7 +46,7 @@ When the installed Nebula has Dev Mode, two more choices set how **Play in Nebul
 
 For more information, see [Reloading a mod while playing](../../how-tos/reloading-a-mod-while-playing.md).
 
-**Play in Nebula** and **Add to Nebula** need the Nebula the game target is for. When it isn't installed, the mod's screen says why, and **Check**, **Build code** and **Make a .luma** still work.
+**Play in Nebula** and **Add to Nebula** need the Nebula the game target is for. When it isn't installed, the mod's screen says why, and **Check**, **Build code** and **Make a .luma** still work. To play with a portable Nebula, one that was not installed with Setup, run [`lumalink run`](run.md) or [`lumalink test`](test.md) with `--bin` and its folder.
 
 ## A .luma file
 
@@ -122,10 +122,10 @@ The same templates are in `lumalink new --template`. For more information, see [
 | **Models** | Each model, with its textures as small pictures (point at one for its name and size), its parts and its animations. |
 | **Messages** | Each line of the game's words, by its id, in your language when the game has it. |
 | **Sounds** | The music tracks, by the name a stream sound's `replace` takes, and the sound effects. On Windows, select **Play** to hear a track; a track with layers plays its first. |
-| **Files** | Every file of the game, with its size. |
-| **Functions** | What a mod can call: each LumaCore service (`svc.ui`, `svc.inspect`...) with its functions as a script writes them, and each LumaKit module (`lumakit.actor`...) with its declarations. Each says what it does, the version that added it and any permission it needs. |
+| **Files** | Every file of the game, with its size (such as 277.5 MB, with its bytes). |
+| **Functions** | What a mod can call: each LumaCore service (`svc.ui`, `svc.inspect`...) with its functions as a script writes them, and each LumaKit module (`lumakit.actor`...) with its declarations. Each says what it does, the version that added it and any permission it needs. A service function's notes for C mods (what it returns in C, and its `*out` and `user` arguments) are under **In C**, after what a script reads. |
 
-Type in **Search** to narrow the list; it finds a name or a word of what it is. On **Functions**, a search for a function shows its service or module with that function alone. Select an item to see it in full, then select **Copy the name** to use it in your mod.
+Type in **Search** to narrow the list; it finds a name or a word of what it is. On **Functions**, a search for a function shows its service or module with that function alone. Select an item to see it in full, then select **Copy the name** to use it in your mod. What a button did is said under the item's name.
 
 Opened from a mod's screen, a table has **Make a patch of it in** *your mod*. It writes an empty patch, keyed as the table needs, to `layers/base/patches/`. A patch that is there already is never written over. For more information, see [`lumalink add patch`](add.md).
 
