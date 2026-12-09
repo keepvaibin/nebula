@@ -1,0 +1,167 @@
+{
+  "harness": 1,
+  "name": "2473-view-stage",
+  "about": "fv-stage: draw.view 1.3 stage in a 256x256 view over the screen's top-left 360x360: the game's Coin alone, its face to the camera (f70), turned 90 about Y at zoom 2, its edge nearer (f110); each wrong field refused and named, a model no one has E_NOT_FOUND, the coin still shown (f150); a camera after shows the scene again (f190)",
+  "proves": [
+    "draw.view.stage"
+  ],
+  "mods": [
+    "../mods/fv-stage"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2471
+      ]
+    },
+    {
+      "at": 70,
+      "picture": "f70"
+    },
+    {
+      "at": 80,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2472
+      ]
+    },
+    {
+      "at": 110,
+      "picture": "f110"
+    },
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2473
+      ]
+    },
+    {
+      "at": 150,
+      "picture": "f150"
+    },
+    {
+      "at": 160,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2474
+      ]
+    },
+    {
+      "at": 190,
+      "picture": "f190"
+    },
+    {
+      "at": 200,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fv-stage.create",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-stage.at",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-stage.stage",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-stage.turned",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-stage.small",
+      "is": -1
+    },
+    {
+      "fact": "mod.fv-stage.empty",
+      "is": -1
+    },
+    {
+      "fact": "mod.fv-stage.nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.fv-stage.zoom_low",
+      "is": -1
+    },
+    {
+      "fact": "mod.fv-stage.zoom_high",
+      "is": -1
+    },
+    {
+      "fact": "mod.fv-stage.fov_low",
+      "is": -1
+    },
+    {
+      "fact": "mod.fv-stage.bad_handle",
+      "is": -3
+    },
+    {
+      "fact": "mod.fv-stage.missing",
+      "is": -7
+    },
+    {
+      "fact": "mod.fv-stage.camera",
+      "is": 0
+    },
+    {
+      "fact": "mod.fv-stage.unstage",
+      "is": 0
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "fv-stage",
+        "code": 101
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "fv-stage",
+        "code": 102
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "fv-stage",
+        "code": 103
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "fv-stage",
+        "code": 621
+      },
+      "when": "any"
+    }
+  ]
+}

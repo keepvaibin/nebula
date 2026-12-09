@@ -2118,6 +2118,74 @@ namespace luma {
             return pTexture != nullptr && pTexture->target ? pTexture->texture : nullptr;
         }
 
+        s32 stageModel(const LumaMod* pMod, const char* pWhere, const char* pName) {
+            if (Arenas::scene() == nullptr) {
+                report(pMod, pWhere, cOutsideCode, nullptr, nullptr);
+                return LUMA_E_STATE;
+            }
+            bool made = false;
+            MeshModel* const pMesh = meshOf(pName, &made);
+            if (pMesh == nullptr) {
+                return LUMA_E_MEMORY;
+            }
+            if (pMesh->model == nullptr) {
+                if (made) {
+                    say(pMod, cMissingModelCode, "Content.MissingModel", pName, "found", pName, nullptr, nullptr);
+                }
+                return LUMA_E_NOT_FOUND;
+            }
+            return LUMA_OK;
+        }
+
+        bool stageBound(const char* pName, Vec* pMiddle, f32* pRadius) {
+            if (Arenas::scene() == nullptr) {
+                return false;
+            }
+            bool made = false;
+            MeshModel* const pMesh = meshOf(pName, &made);
+            if (pMesh == nullptr || pMesh->model == nullptr) {
+                return false;
+            }
+            const ModelData* const pData = pMesh->model->getModelData();
+            if (pData->getJointCount() == 0) {
+                return false;
+            }
+            const Joint* const pRoot = pData->getJointAt(0);
+            const Vec* const pMin = pRoot->getMin();
+            const Vec* const pMax = pRoot->getMax();
+            const f32 dx = pMax->x - pMin->x, dy = pMax->y - pMin->y, dz = pMax->z - pMin->z;
+            pMiddle->x = (pMin->x + pMax->x) * 0.5f;
+            pMiddle->y = (pMin->y + pMax->y) * 0.5f;
+            pMiddle->z = (pMin->z + pMax->z) * 0.5f;
+            *pRadius = 0.5f * sqrtf(dx * dx + dy * dy + dz * dz);
+            // A box with no size (a file that kept none): the joint's own radius, else a unit.
+            if (!(*pRadius > 0.0f) || *pRadius != *pRadius) {
+                const f32 radius = pRoot->getRadius();
+                *pRadius = radius > 0.0f && radius == radius ? radius : 1.0f;
+            }
+            return true;
+        }
+
+        bool stageDraw(const char* pName, const Mtx base, LumaColor colour) {
+            if (Arenas::scene() == nullptr) {
+                return false;
+            }
+            bool made = false;
+            MeshModel* const pMesh = meshOf(pName, &made);
+            if (pMesh == nullptr || pMesh->model == nullptr) {
+                return false;
+            }
+            float matrix[12];
+            for (u32 r = 0; r < 3; r++) {
+                for (u32 c = 0; c < 4; c++) {
+                    matrix[r * 4 + c] = base[r][c];
+                }
+            }
+            meshColours(*pMesh, colour);
+            meshDraw(*pMesh, matrix);
+            return true;
+        }
+
         void dropTarget(const LumaMod* pMod, LumaHandle handle) {
             Texture* const pTexture = textureOf(pMod, handle);
             if (pTexture != nullptr && pTexture->target) {

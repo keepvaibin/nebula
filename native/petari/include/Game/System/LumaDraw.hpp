@@ -7,6 +7,7 @@
 
 #include <luma_draw.h>
 #include <luma_service_provider.h>
+#include <nebula_math.h>
 #include <nebula_types.h>
 
 class GameTexture;
@@ -41,6 +42,16 @@ namespace luma {
         GameTexture* targetOf(const LumaMod* pMod, LumaHandle handle);
         // The target freed (after this frame, as a texture from pixels); nothing for a handle that is not one.
         void dropTarget(const LumaMod* pMod, LumaHandle handle);
+        // draw.view's staged views (1.3): draw.mesh's model of that name made ready in the scene. LUMA_OK; no scene:
+        // LUMA_E_STATE, reported; none in the store: LUMA_E_NOT_FOUND (Content.MissingModel once a scene); no memory
+        // for one more: LUMA_E_MEMORY.
+        s32 stageModel(const LumaMod* pMod, const char* pWhere, const char* pName);
+        // That model's rest bound: the middle of its first joint's box and the box's half diagonal (model units).
+        // False when the scene has no such model.
+        bool stageBound(const char* pName, Vec* pMiddle, f32* pRadius);
+        // That model drawn now at `base` (under ModelSys::mViewMtx, as draw.mesh at a world point), its colours times
+        // `colour`, in white light. False when the scene has no such model.
+        bool stageDraw(const char* pName, const Mtx base, LumaColor colour);
         // The service's provider, registered by luma::services::provideOwn.
         const LumaServiceProvider* provider();
     }  // namespace draw
