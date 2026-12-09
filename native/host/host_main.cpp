@@ -3869,6 +3869,9 @@ bool scene_pipelines_wait() {
 // The groups of the last NEBULA_OPTION_RENDER_PATHS (game thread).
 uint32_t gRenderPathsNew = 0u;
 
+// NEBULA_OPTION_DEV_PRESET_SAVE: whether the start plays on Dev Mode's 120-star preset saves (after gDevStart).
+bool dev_preset_saves();
+
 uint32_t svc_option(void*, uint32_t what) {
     switch (what) {
     case NEBULA_OPTION_TEXT_SPEED:
@@ -4035,6 +4038,8 @@ uint32_t svc_option(void*, uint32_t what) {
         const uint64_t right = uint64_t{display.safe_right} * 1000u / display.width;
         return static_cast<uint32_t>(std::min<uint64_t>(top, 0xFFFFu) | (std::min<uint64_t>(right, 0xFFFFu) << 16));
     }
+    case NEBULA_OPTION_DEV_PRESET_SAVE:
+        return dev_preset_saves() ? 1u : 0u;
     default:
         return 0;
     }
@@ -6716,6 +6721,11 @@ void read_launch_args(int argc, char** argv) {
     GetStartupInfoW(&startup);
     args.started_hidden = (startup.dwFlags & STARTF_USESHOWWINDOW) != 0u && startup.wShowWindow == SW_HIDE;
 #endif
+}
+
+// svc_option's NEBULA_OPTION_DEV_PRESET_SAVE.
+bool dev_preset_saves() {
+    return gDevStart.on && gDevStart.saves == galaxy::dev_session::Saves::Preset120;
 }
 
 }  // namespace

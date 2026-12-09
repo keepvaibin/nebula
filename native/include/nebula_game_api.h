@@ -468,6 +468,9 @@ enum {
     /* The window's safe area (notches, rounded corners, system bars) at its top right: the top inset in thousandths of
        the window's height in the low 16 bits, the right inset in thousandths of its width in the high 16; 0 none. */
     NEBULA_OPTION_SAFE_TOP_RIGHT,
+    /* 1 when this start plays on Dev Mode's 120-star preset saves (--dev-save preset:120stars): a save folder with no
+       save yet starts with user file 1 a finished game (NebulaPresetSave); 0 otherwise. The same all session. */
+    NEBULA_OPTION_DEV_PRESET_SAVE,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */
