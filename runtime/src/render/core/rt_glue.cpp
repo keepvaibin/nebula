@@ -2815,7 +2815,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // it about the eye as it is drawn, whichever camera draws it, and it need not be in the depth.
             // A stage's air (the game's Air: a backdrop it places about the stage, clipped past 100 m, drawn unlit in
             // the sky's pass) is the dome too: traced as ground it was lit, hazed by the air and drawn from its first
-            // map alone (a fire sky over a lava sea a grey-violet haze, its flames lost: RTQA-014); as the dome the
+            // map alone (Bubble Breeze's fire sky a grey-violet haze, its flames lost: RTQA-014); as the dome the
             // game's own picture of it stands.
             const bool dome = category == NEBULA_CATEGORY_SKY || category == NEBULA_CATEGORY_ASTRO_DOME_SKY || category == NEBULA_CATEGORY_AIR;
             if (category == NEBULA_CATEGORY_SUN || category == NEBULA_CATEGORY_GAME_SHADOW || category == NEBULA_CATEGORY_GLARING_LIGHT ||
