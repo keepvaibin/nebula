@@ -12,6 +12,7 @@ pub mod schema;
 pub mod semver;
 pub mod target;
 pub mod uri;
+pub mod write;
 pub mod zip;
 
 mod binary;

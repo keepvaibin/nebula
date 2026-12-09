@@ -15,6 +15,7 @@ use std::sync::Arc;
 mod c_api;
 pub mod cook;
 pub mod cook_c;
+pub mod export_c;
 mod jni;
 pub mod patch_c;
 pub mod post_c;

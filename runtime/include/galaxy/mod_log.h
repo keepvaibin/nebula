@@ -105,6 +105,20 @@ ImportCheck check_import(const std::filesystem::path& folder, const std::vector<
 // The check at import of a .lumas modpack (mod_check.h pack_import) against the same game as check_import's.
 [[nodiscard]] galaxy::mods::PackCheck check_pack_import();
 
+// EXPORT AS MODPACK (CONTRACT-M1-M2 6): a .lumas at `out` of the mods on in `mods` (the list as saved, in its order),
+// each a member made from its installed folder: on by default and not required, a pack's member with its role. Only a
+// .luma can be a member; the rest on (Riivolution, loose files, texture packs) is left out and counted. `name` is the
+// pack's name and `id` its id (luma.md 3: lowercase letters, digits, "-" and "."). Not ok: the reason (English) in
+// `why`. The work is the importer's library's (mod_check.cpp).
+struct PackExport {
+    bool ok = false;
+    unsigned members = 0;
+    unsigned left_out = 0;
+    std::string why;
+};
+[[nodiscard]] PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std::filesystem::path& out,
+                                     std::string_view name, std::string_view id);
+
 namespace check {
 // A post program a mod's code gives while running (draw.post_register), checked as the cook checks a screen pass's
 // HLSL (nebula-import luma_post_check): false with the reason (English) in `why`, and false when the importer's

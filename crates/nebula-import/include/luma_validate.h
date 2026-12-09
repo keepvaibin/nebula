@@ -208,6 +208,26 @@ const char* luma_validate_message(uint16_t code, const char* const* names, const
 const char* luma_validate_reason(uint16_t code, const char* const* names, const char* const* values, uint32_t count,
                                  const char* language);
 
+/* A .lumas made from installed mods (the Mods page's EXPORT .LUMAS; CONTRACT-M1-M2 6). One member: its luma.json id
+   and version, its installed folder (folder != 0; its .luma is made from the files a .luma may hold, in a fixed order
+   and time, so the same files give the same bytes) or its .luma file as it is, and how the pack lists it. */
+typedef struct LumaExportMember {
+    uint32_t size; /* sizeof(LumaExportMember) */
+    const char* id;
+    const char* version;
+    const char* source;
+    uint32_t folder;
+    uint32_t required;
+    uint32_t enabled_by_default;
+    const char* role; /* or null */
+} LumaExportMember;
+/* Writes the .lumas to `out` (UTF-8): pack.json from `head`, a JSON object holding every key of pack.json but "mods",
+   which is made here (each member at mods/<id>.luma with its SHA-256), then the members. Written beside `out` and
+   renamed in place at the end: a failed export leaves nothing. 0 when written; -1 with the reason in
+   luma_export_error (English; valid until the next call on the same thread). */
+int32_t luma_export_pack(const char* out, const char* head, const LumaExportMember* members, uint32_t count);
+const char* luma_export_error(void);
+
 #ifdef __cplusplus
 }
 #endif

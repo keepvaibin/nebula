@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <sstream>
 
 #if defined(_WIN32)
@@ -43,7 +44,7 @@ const Validator* validator() {
              &luma_report_kept, &luma_report_free, &luma_report_read_kept, &luma_report_id, &luma_report_after_start,
              &luma_post_check, &luma_cross_plan, &luma_cross_of, &luma_cross_free, &luma_validate_pack,
              &luma_report_version, &luma_pack_member_count, &luma_pack_member_at, &luma_pack_name,
-             &luma_pack_saves_own};
+             &luma_pack_saves_own, &luma_export_pack, &luma_export_error};
 #else
 #if defined(_WIN32)
     void* const library =
@@ -79,6 +80,8 @@ const Validator* validator() {
     found.pack_member_at = reinterpret_cast<decltype(found.pack_member_at)>(symbol("luma_pack_member_at"));
     found.pack_name = reinterpret_cast<decltype(found.pack_name)>(symbol("luma_pack_name"));
     found.pack_saves_own = reinterpret_cast<decltype(found.pack_saves_own)>(symbol("luma_pack_saves_own"));
+    found.export_pack = reinterpret_cast<decltype(found.export_pack)>(symbol("luma_export_pack"));
+    found.export_error = reinterpret_cast<decltype(found.export_error)>(symbol("luma_export_error"));
 #endif
     ok = found.validate != nullptr && found.state != nullptr && found.invalid != nullptr && found.count != nullptr &&
          found.at != nullptr && found.kept != nullptr && found.release != nullptr;
@@ -437,3 +440,69 @@ galaxy::mods::PackCheck pack_import(const Game& game) {
 }
 
 }  // namespace galaxy::modlog::check
+
+namespace galaxy::modlog {
+
+PackExport export_pack(const std::vector<galaxy::mods::ModInfo>& mods, const std::filesystem::path& out,
+                       std::string_view name, std::string_view id) {
+    using check::validator;
+    using check::Validator;
+    PackExport result;
+    const Validator* const v = validator();
+    if (v == nullptr || v->export_pack == nullptr || v->export_error == nullptr) {
+        result.why = "the importer's library cannot export";
+        return result;
+    }
+    struct Member {
+        std::string id;
+        std::string version;
+        std::string source;
+        std::string role;
+    };
+    std::vector<Member> chosen;
+    std::set<std::string> ids;
+    for (const galaxy::mods::ModInfo& mod : mods) {
+        if (!(mod.shadowed ? mod.saved_enabled : mod.enabled) || mod.mandatory || galaxy::mods::built_in(mod)) continue;
+        if (!mod.package || mod.luma == nullptr || mod.luma->id.empty() || mod.luma->version.empty() ||
+            !ids.insert(mod.luma->id).second) {
+            ++result.left_out;
+            continue;
+        }
+        chosen.push_back({mod.luma->id, mod.luma->version, galaxy::path_text(mod.path), mod.pack_role});
+    }
+    if (chosen.empty()) {
+        result.why = "no mod on can go in a modpack";
+        return result;
+    }
+    std::string head = "{\"format\":\"1.0\",\"id\":";
+    galaxy::modlog::append_json_text(head, id);
+    head += ",\"version\":\"1.0.0\",\"name\":";
+    galaxy::modlog::append_json_text(head, name);
+    head += ",\"summary\":\"Mods exported from Nebula.\",\"authors\":[\"Nebula player\"],\"game\":{\"id\":\"RMG\"},"
+            "\"saves\":\"shared\"}";
+    std::vector<LumaExportMember> members;
+    members.reserve(chosen.size());
+    for (const Member& m : chosen) {
+        LumaExportMember member{};
+        member.size = sizeof(LumaExportMember);
+        member.id = m.id.c_str();
+        member.version = m.version.c_str();
+        member.source = m.source.c_str();
+        member.folder = 1u;
+        member.required = 0u;
+        member.enabled_by_default = 1u;
+        member.role = m.role.empty() ? nullptr : m.role.c_str();
+        members.push_back(member);
+    }
+    const std::string target = galaxy::path_text(out);
+    if (v->export_pack(target.c_str(), head.c_str(), members.data(), static_cast<std::uint32_t>(members.size())) != 0) {
+        const char* const why = v->export_error();
+        result.why = why != nullptr ? why : "the export failed";
+        return result;
+    }
+    result.ok = true;
+    result.members = static_cast<unsigned>(members.size());
+    return result;
+}
+
+}  // namespace galaxy::modlog

@@ -5036,7 +5036,67 @@ void switch_mod_profile_locked(int delta) {
     }
 }
 
-// The PROFILE row and SAVE AS PROFILE / DELETE PROFILE under the lists. With s_mods_mutex held.
+// EXPORT AS MODPACK: the list as saved (the mods on, in its order) as a .lumas (modlog::check::export_pack), made on a
+// thread of its own and offered to the system's save dialog as the saves' export is. Its state for the buttons' help:
+// under s_mod_import_mutex.
+std::atomic<bool> s_pack_export_busy{false};
+std::string s_pack_export_status;
+
+void start_pack_export_locked(std::optional<unsigned> profile) {
+    if (!opens_on_desktop("the save dialog")) return;
+    if (s_pack_export_busy.exchange(true, std::memory_order_acq_rel)) return;
+    {
+        const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+        s_pack_export_status = "EXPORTING";
+    }
+    std::string name = profile_name(profile);
+    const bool numbered = profile && *profile != galaxy::mods::kVanilla && *profile != galaxy::mods::kOwnList;
+    std::string id = numbered ? "nebula-profile-" + std::to_string(*profile) : std::string("nebula-mods");
+    std::string file = numbered ? "Nebula-Profile-" + std::to_string(*profile) + ".lumas" : std::string("Nebula-Mods.lumas");
+    std::thread([mods = s_mods_saved, name = std::move(name), id = std::move(id), file = std::move(file),
+                 run = s_writers.begin()] {
+        const std::filesystem::path folder = galaxy::runtime_settings_folder() / ".export-pack";
+        std::error_code error;
+        std::filesystem::remove_all(folder, error);
+        std::filesystem::create_directories(folder, error);
+        galaxy::modlog::PackExport made;
+        try {
+            made = galaxy::modlog::export_pack(mods, folder / file, name, id);
+        } catch (const std::exception& failure) {
+            made.why = failure.what();
+        }
+        run->end();
+        std::cerr << "[mods] export as modpack: " << (made.ok ? "written" : made.why) << " (" << made.members << " mods, "
+                  << made.left_out << " left out)\n";
+        if (!made.ok) {
+            {
+                const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+                s_pack_export_status = made.members == 0u && made.why == "no mod on can go in a modpack"
+                                           ? "NO MOD THAT IS ON CAN GO IN A MODPACK"
+                                           : "THE MODPACK COULD NOT BE EXPORTED";
+            }
+            std::filesystem::remove_all(folder, error);
+            s_pack_export_busy.store(false, std::memory_order_release);
+            return;
+        }
+        const bool left_out = made.left_out != 0u;
+        host_window::save_copy(folder / file, [folder, left_out](host_window::SaveCopy copied) {
+            {
+                const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+                s_pack_export_status = copied == host_window::SaveCopy::Saved
+                                           ? (left_out ? "MODPACK EXPORTED: MODS THAT ARE NOT LUMA FILES ARE LEFT OUT"
+                                                       : "MODPACK EXPORTED")
+                                       : copied == host_window::SaveCopy::Failed ? "THE MODPACK COULD NOT BE EXPORTED"
+                                                                                 : "";
+            }
+            std::error_code ignored;
+            std::filesystem::remove_all(folder, ignored);
+            s_pack_export_busy.store(false, std::memory_order_release);
+        });
+    }).detach();
+}
+
+// The PROFILE row and SAVE AS PROFILE / DELETE PROFILE / EXPORT AS MODPACK under the lists. With s_mods_mutex held.
 void add_profile_rows_locked(std::vector<SettingsRow>& rows) {
     const std::optional<unsigned> now = profile_now_locked();
     SettingsRow profile{"PROFILE", profile_name(now),
@@ -5049,11 +5109,21 @@ void add_profile_rows_locked(std::vector<SettingsRow>& rows) {
     profile.key = "profile";
     rows.push_back(std::move(profile));
     const bool deletable = now && *now != galaxy::mods::kVanilla;
-    SettingsRow buttons = button_row({}, {"SAVE AS PROFILE", std::string(deletable ? "" : "-") + "DELETE PROFILE"},
+    std::string status;
+    {
+        const std::lock_guard<std::mutex> import_lock(s_mod_import_mutex);
+        status = s_pack_export_status;
+    }
+    SettingsRow buttons = button_row({}, {"SAVE AS PROFILE", std::string(deletable ? "" : "-") + "DELETE PROFILE",
+                                          std::string(s_pack_export_busy.load(std::memory_order_acquire) ? "-" : "") + "EXPORT AS MODPACK"},
                                      [](RenderConfig&, unsigned button) {
                                          const std::lock_guard<std::mutex> lock(s_mods_mutex);
                                          if (mods_draft_changes_locked() != 0u) {
                                              show_controls_message("APPLY OR UNDO YOUR CHANGES FIRST");
+                                             return;
+                                         }
+                                         if (button == 2u) {
+                                             start_pack_export_locked(profile_now_locked());
                                              return;
                                          }
                                          s_profile_text.clear();
@@ -5067,7 +5137,7 @@ void add_profile_rows_locked(std::vector<SettingsRow>& rows) {
                                              (void)galaxy::mods::delete_mod_profile(*shown);
                                          }
                                      },
-                                     {});
+                                     status);
     buttons.key = "profile-buttons";
     rows.push_back(std::move(buttons));
 }

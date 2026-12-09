@@ -848,3 +848,106 @@ fn a_pack_through_the_c_interface() {
     }
     let _ = std::fs::remove_file(&mod_file);
 }
+
+/// Unpacks a zip's files into `folder` (the test's stand-in for the game's import).
+fn unpack_into(zip: &[u8], folder: &std::path::Path) {
+    let mut bytes: &[u8] = zip;
+    for entry in luma_validate::zip::read_directory(&mut bytes).unwrap() {
+        let name = entry.name.clone().unwrap();
+        if name.ends_with('/') {
+            continue;
+        }
+        let luma_validate::zip::Unpacked::Done { bytes: Some(data), .. } = luma_validate::zip::unpack(&mut bytes, &entry, true, 1 << 30) else {
+            panic!("{name} unpacks");
+        };
+        let target = folder.join(&name);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, data).unwrap();
+    }
+}
+
+/// A profile exported as a .lumas: each member made from its installed folder (what Nebula put beside it left out),
+/// pack.json with each one's SHA-256; the validator passes it whole, and the same folders give the same bytes.
+#[test]
+fn an_export_through_the_c_interface() {
+    use nebula_import::export_c::*;
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/tests/pack-fixture.lumas");
+    let work = std::env::temp_dir().join(format!("nebula-export-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let pack = std::fs::read(&fixture).unwrap();
+    let shipped = work.join("shipped");
+    unpack_into(&pack, &shipped);
+    for id in ["pack-alpha", "pack-beta"] {
+        let luma = std::fs::read(shipped.join(format!("mods/{id}.luma"))).unwrap();
+        let folder = work.join("installed").join(id);
+        unpack_into(&luma, &folder);
+        // What the system or the game left in an installed mod's folder: never part of its .luma.
+        std::fs::write(folder.join("desktop.ini"), b"[.ShellClassInfo]").unwrap();
+    }
+    let head = CString::new(r#"{"format":"1.0","id":"nebula-profile-1","version":"1.0.0","name":"Profile 1","summary":"Mods exported from Nebula.","authors":["Nebula player"],"game":{"id":"RMG"},"saves":"shared"}"#).unwrap();
+    let ids = [CString::new("pack-alpha").unwrap(), CString::new("pack-beta").unwrap()];
+    let version = CString::new("1.0.0").unwrap();
+    let sources: Vec<CString> = ids.iter().map(|id| CString::new(work.join("installed").join(id.to_str().unwrap()).to_str().unwrap()).unwrap()).collect();
+    let members: Vec<LumaExportMember> = (0..2)
+        .map(|i| LumaExportMember {
+            size: std::mem::size_of::<LumaExportMember>() as u32,
+            id: ids[i].as_ptr(),
+            version: version.as_ptr(),
+            source: sources[i].as_ptr(),
+            folder: 1,
+            required: 0,
+            enabled_by_default: 1,
+            role: null(),
+        })
+        .collect();
+    let export = |name: &str| {
+        let out = work.join(name);
+        let out_c = CString::new(out.to_str().unwrap()).unwrap();
+        let said = unsafe { luma_export_pack(out_c.as_ptr(), head.as_ptr(), members.as_ptr(), 2) };
+        let why = unsafe { CStr::from_ptr(luma_export_error()) }.to_string_lossy().into_owned();
+        assert_eq!(said, 0, "{why}");
+        out
+    };
+    let first = export("one.lumas");
+    let second = export("two.lumas");
+    assert_eq!(std::fs::read(&first).unwrap(), std::fs::read(&second).unwrap(), "the same folders give the same bytes");
+    let leftovers: Vec<_> = std::fs::read_dir(&work).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().contains(".part")).collect();
+    assert!(leftovers.is_empty(), "no side file left");
+    let call = Call::new(&first, "windows-x64");
+    unsafe {
+        let r = luma_validate_pack(&call.input(None));
+        let codes: Vec<u32> = (0..luma_report_count(r)).map(|i| (*luma_report_at(r, i, null())).code).collect();
+        assert_eq!(luma_report_errors(r), 0, "the exported pack passes the validator: {codes:?}");
+        assert_eq!(luma_pack_member_count(r), 2);
+        let mut m: LumaPackMember = std::mem::zeroed();
+        m.size = std::mem::size_of::<LumaPackMember>() as u32;
+        assert_eq!(luma_pack_member_at(r, 1, &mut m), 0);
+        assert_eq!((m.required, m.enabled_by_default, m.checked), (0, 1, 1));
+        luma_report_free(r);
+    }
+    let mut bytes: &[u8] = &std::fs::read(&first).unwrap();
+    let names: Vec<String> = luma_validate::zip::read_directory(&mut bytes).unwrap().into_iter().map(|e| e.name.unwrap()).collect();
+    assert_eq!(names, ["pack.json", "mods/pack-alpha.luma", "mods/pack-beta.luma"]);
+    // A member listed twice, a head that lists mods, a folder with no luma.json: refused, nothing written.
+    let twice = [members[0].clone_member(), members[0].clone_member()];
+    let out = work.join("bad.lumas");
+    let out_c = CString::new(out.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { luma_export_pack(out_c.as_ptr(), head.as_ptr(), twice.as_ptr(), 2) }, -1);
+    let listed = CString::new(r#"{"format":"1.0","mods":[]}"#).unwrap();
+    assert_eq!(unsafe { luma_export_pack(out_c.as_ptr(), listed.as_ptr(), members.as_ptr(), 2) }, -1);
+    let empty = CString::new(work.join("shipped").to_str().unwrap()).unwrap();
+    let mut no_manifest = members[0].clone_member();
+    no_manifest.source = empty.as_ptr();
+    assert_eq!(unsafe { luma_export_pack(out_c.as_ptr(), head.as_ptr(), &no_manifest, 1) }, -1);
+    assert!(!out.exists(), "a failed export leaves nothing");
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+trait CloneMember {
+    fn clone_member(&self) -> Self;
+}
+impl CloneMember for nebula_import::export_c::LumaExportMember {
+    fn clone_member(&self) -> Self {
+        nebula_import::export_c::LumaExportMember { ..*self }
+    }
+}

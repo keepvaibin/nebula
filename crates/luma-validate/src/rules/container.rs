@@ -9,7 +9,7 @@ pub const MAX_NAME_BYTES: usize = 240;
 pub const MAX_FILE: u64 = 4 << 30;
 pub const MAX_TOTAL: u64 = 64 << 30;
 
-const TOP: [(&str, bool); 9] = [
+pub const TOP: [(&str, bool); 9] = [
     ("luma.json", false),
     ("layers", true),
     ("code", true),

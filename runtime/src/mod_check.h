@@ -53,6 +53,9 @@ struct Validator {
     std::int32_t (*pack_member_at)(const LumaReport*, std::uint32_t, LumaPackMember*) = nullptr;
     const char* (*pack_name)(const LumaReport*) = nullptr;
     std::uint32_t (*pack_saves_own)(const LumaReport*) = nullptr;
+    // A .lumas made from installed mods (luma_export_pack). Optional: without them nothing is exported.
+    std::int32_t (*export_pack)(const char*, const char*, const LumaExportMember*, std::uint32_t) = nullptr;
+    const char* (*export_error)() = nullptr;
 };
 
 // Null when the importer's library is missing or lacks luma_validate (said once on stderr).
@@ -126,5 +129,6 @@ ImportCheck import(const std::filesystem::path& folder, const std::vector<StartP
 // bundled member's own, its findings in the played language. Any Error refuses the pack; a check that cannot run (no
 // library, or one without luma_validate_pack) refuses it too (fails closed).
 galaxy::mods::PackCheck pack_import(const Game& game);
+
 
 }  // namespace galaxy::modlog::check
