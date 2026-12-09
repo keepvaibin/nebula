@@ -1472,6 +1472,24 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             const RenderConfig& config = get_render_config();
             in.parts = config.ray_tracing_custom ? core::rt_parts_of_levels(config.ray_tracing_levels)
                                                  : core::rt_parts_of_quality(config.ray_tracing_quality);
+            // rt-toggle: each spell the tracer is on takes the next of the presets and the parts set apart (sun, lamps,
+            // GI, reflections, water and glass, the air: off 0 to Ultra 4), so a run starts, stops and resizes every
+            // part's images and caches as a player's menu would, under the validation layers.
+            if (::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle)) {
+                static constexpr unsigned kMixes[][core::kRtPartCount] = {
+                    {3u, 3u, 3u, 3u, 3u, 3u}, {3u, 3u, 0u, 3u, 3u, 3u}, {3u, 0u, 0u, 0u, 0u, 0u}, {0u, 3u, 0u, 0u, 0u, 0u},
+                    {3u, 3u, 3u, 0u, 3u, 3u}, {3u, 3u, 3u, 3u, 3u, 0u}, {0u, 0u, 0u, 0u, 0u, 3u}, {4u, 4u, 4u, 4u, 4u, 4u},
+                    {1u, 1u, 1u, 1u, 1u, 1u}, {2u, 2u, 2u, 2u, 2u, 2u}, {0u, 0u, 4u, 4u, 0u, 0u}, {4u, 0u, 0u, 0u, 4u, 0u},
+                };
+                const std::uint64_t spell = frame_index_ / ::galaxy::kRtToggleFrames / 2u;
+                const unsigned(&mix)[core::kRtPartCount] = kMixes[spell % std::size(kMixes)];
+                in.parts = core::rt_parts_of_levels(mix);
+                if (spell != rt_->toggle_spell_told) {
+                    rt_->toggle_spell_told = spell;
+                    std::fprintf(stderr, "[rt] rt-toggle: spell %llu, parts sun %u lamps %u GI %u reflections %u clear %u air %u\n",
+                                 static_cast<unsigned long long>(spell), mix[0], mix[1], mix[2], mix[3], mix[4], mix[5]);
+                }
+            }
         }
         in.beams = !rt_->frame_beam_lamps.empty();
         in.wide = wide_scene_;
