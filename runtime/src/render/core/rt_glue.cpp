@@ -1560,13 +1560,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(turn[3]), static_cast<double>(turn[7]), static_cast<double>(turn[11]));
             std::fprintf(stderr,
                          "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws, %u of them chains, %u skinned bodies by their root; %u casting no shadow; %u past the cap made area lights), %u "
-                         "particle effects as lamps (of %u draws of a lit effect, %u particles, %u coloured by their sprite), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam); "
+                         "particle effects as lamps (of %u draws of a lit effect, %u particles, %u coloured by their sprite), %u lamp beams (of %zu volumes and cones; %u glowing cones; %zu whose draws give way to the traced beam); "
                          "%u area lights (the farthest side of a bound %.0f units from the eye%s)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
                          rt_->frame_glow_draws, rt_->frame_glow_chains, rt_->frame_glow_skinned, rt_->frame_glow_unshadowed, rt_->frame_glow_left, rt_->frame_lamps_effects,
                          rt_->frame_effect_draws,
                          rt_->frame_effect_particles, rt_->frame_effect_sprites, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
-                         rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
+                         rt_->frame_glow_cones, rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
                          rt_->frame_far_glow ? ", past the gathered rays' reach: they look on for it" : "");
             std::fprintf(stderr,
                          "[rt] frame %llu: %zu draws the review hides while tracing; %zu black hole lenses of %u cores drawn (bound bits %u; the nearest at %.0f %.0f "
@@ -2614,7 +2614,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_glow_lamps.clear();
     rt_->frame_glow_candidates.clear();
     rt_->frame_effect_lamps.clear();
-    rt_->frame_glow_unshadowed = rt_->frame_effect_sprites = 0u;
+    rt_->frame_glow_unshadowed = rt_->frame_effect_sprites = rt_->frame_glow_cones = 0u;
     rt_->frame_glow_draws = rt_->frame_glow_chains = rt_->frame_glow_skinned = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
     rt_->frame_looks = 0u;
     std::fill_n(rt_->frame_painted, 3u, 0u);
@@ -3380,9 +3380,26 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 float colour[3];
                 const float strength = core::rt_live_glow(look, live_glow, colour);
                 const bool lamp_fits = bound[3] > 0.0f && bound[3] <= kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
+                // A cone of light (core::rt_cone_of: the flat translucent cone under Captain Toad's headlamp, Megaleg's
+                // and Kingfin's eye beams, the mansions' glaring lights), drawn from its own vertices under one world
+                // matrix: a spotlight along it (a beam that widens, its candela the row's), its light on what the cone
+                // falls on and in the air in it, never a lamp about the cone's middle that lit every way. Its draws stand.
+                core::RtCone cone;
+                bool coned = false;
+                if (strength != 0.0f && !skinned && mesh.site_stride >= 12u && block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
+                    (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u && item.matrix < block.joint_count && block.joints != nullptr) {
+                    const float(*rows)[4] = block.joints + 3u * item.matrix;
+                    registries_.with_live_mesh(item.mesh, [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride,
+                                                              const std::uint32_t*, std::uint32_t) {
+                        if (stride == mesh.site_stride) {
+                            coned = core::rt_cone_of(reinterpret_cast<const unsigned char*>(vertices), vertex_bytes / stride, stride, mesh.min,
+                                                     mesh.max, rows, cone);
+                        }
+                    });
+                }
                 // Its chain, where it is not one lamp and the game drew it from its own vertices under one world matrix.
                 std::vector<RtGlowLink> chain;
-                if (strength != 0.0f && !lamp_fits && mesh.site_stride >= 12u) {
+                if (strength != 0.0f && !lamp_fits && !coned && mesh.site_stride >= 12u) {
                     if (block.calc_mode == 0u && block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u &&
                         item.matrix < block.joint_count && block.joints != nullptr) {
                         const float(*rows)[4] = block.joints + 3u * item.matrix;
@@ -3407,7 +3424,22 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
                 }
-                if (!chain.empty()) {
+                if (coned) {
+                    core::RtLamp lamp;
+                    lamp.id = std::uint64_t{5} << 60u | std::uint64_t{item.block & 0xFFFFFFu} << 32u | item.mesh;
+                    std::copy_n(cone.apex, 3u, lamp.position);
+                    std::copy_n(cone.way, 3u, lamp.direction);
+                    std::copy_n(colour, 3u, lamp.colour);
+                    lamp.radius = cone.radius;
+                    lamp.spread = cone.spread;
+                    lamp.reach = 2.0f * cone.length;
+                    const float wide_metres = (cone.radius + cone.spread * cone.length) / core::kRtUnitsPerMetre;
+                    lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * wide_metres * wide_metres * kRtGlowShare;
+                    lamp.kind = core::kRtEmitterBeam;
+                    lamp.slot = item.block;
+                    rt_->frame_beam_lamps.push_back(lamp);
+                    ++rt_->frame_glow_cones;
+                } else if (!chain.empty()) {
                     ++rt_->frame_glow_chains;
                 } else if (strength != 0.0f && lamp_fits) {
                     glow_body = !second;

@@ -811,6 +811,7 @@ public:
     // cache (rt_sharc.hlsli kItemDynamic), so a moving part leaves no light behind in the cache's cells.
     std::uint32_t frame_effect_sprites = 0;   // particle lamps coloured by their sprite's mean (TextureStore::mean_colour)
     std::uint32_t frame_glow_unshadowed = 0;  // glowing bodies this frame that cast no shadow (kMaskGlow)
+    std::uint32_t frame_glow_cones = 0;       // glowing parts shaped as cones of light made spotlights (core::rt_cone_of)
     int denoiser_told = -1;
     std::uint64_t toggle_spell_told = ~0ull;  // rt-toggle: the spell whose parts the log last named  // the denoiser last named in the log: 0 the tracer's own filters, 1 DLSS Ray Reconstruction
     std::uint32_t moved_stage = 0xFFFFFFFFu;

@@ -21,11 +21,16 @@ namespace galaxy::render::core {
 inline constexpr float kRtUnitsPerMetre = 100.0f;
 inline constexpr std::uint32_t kRtEmitterTile = 16u;  // pixels a tile's side (g_grid.z)
 inline constexpr std::size_t kRtMostEmitters = 512u;  // NEBULA_RT_MAX_LIGHTS
-// A lamp's beam (RtEmitter::kind): a disc that sends its light one way, as wide as itself (a searchlight's), soft at
-// its edge and fading to its reach (rt_common.hlsli emitter_light). Its colour is the share of a surface's colour it
-// adds in the beam, not a candela; its shape bits 0-2 kRtShapeBeam, bits 4-31 its way (octahedral, 14 bits each).
+// A lamp's beam (RtEmitter::kind): a disc that sends its light one way, soft at its edge and fading to its reach
+// (rt_common.hlsli emitter_light). Its shape bits 0-2 kRtShapeBeam, bits 4-31 its way (octahedral, 14 bits each); its
+// kind word's bits 16-31 its spread (RtLamp::spread) in 1/kRtBeamSpreadUnit. With no spread (the game's light volumes)
+// it is as wide as its disc all along (a searchlight's) and its colour is the share of a surface's colour it adds in
+// the beam; with one it is a cone (a headlamp's, a boss's eye beam) whose radius grows by the spread a unit along it,
+// its light spread over the cone's width, and its colour from a true candela (finish).
 inline constexpr std::uint32_t kRtEmitterBeam = 3u;
 inline constexpr std::uint32_t kRtShapeBeam = 6u;
+inline constexpr float kRtBeamSpreadUnit = 4096.0f;
+inline constexpr float kRtBeamMostSpread = 4.0f;  // a cone's half angle at most 76 degrees
 
 // One emitter, 48 bytes (rt_common.hlsli emitter_light reads it so).
 struct RtEmitter {
@@ -51,6 +56,8 @@ struct RtLamp {
     std::uint32_t kind = 0u;            // RtEmitter::kind
     std::uint32_t slot = 0xFFFFFFFFu;   // the body it is (a glowing mesh's object): it never lights that body
     float direction[3]{};               // a beam's way from its disc (unit length, the world's)
+    float spread = 0.0f;                // a cone's widening: its radius grows by this a unit along it (tan of its half
+                                        // angle; 0 a beam as wide as its disc), its candela then a true intensity
     bool macro = false;                 // a landmark's light (the Comet Observatory's star core): the macro caps below
 };
 // A lamp's caps: its candela, its body's radius, its reach (where it adds under a fiftieth of a lit surface). A
@@ -73,6 +80,22 @@ inline float rt_lamp_score(const RtLamp& lamp, const float world_from_eye[3][4])
     const double score = bright / (d2 + double{lamp.radius} * lamp.radius + 1.0);
     return std::isfinite(score) ? static_cast<float>(std::min(score, 3.0e38)) : 0.0f;
 }
+
+// A glowing part shaped as a cone of light (the game's flat translucent cones under a headlamp, a searchlight, a boss's
+// eye): its vertices (`count` places of three floats `stride` bytes apart, the mesh's own space, its box `lo` to `hi`)
+// measured along the box's longest side, each end's width the farthest of the vertices in the end's kRtConeBand of the
+// length from that end's middle. A cone where the wide end is at least kRtConeRatio times the narrow one (at least
+// kRtConeNarrowest) and the length at least the wide end's radius: its apex the narrow end's middle and its way toward
+// the wide end, taken to the world by `rows` (3 rows of 4), its radius at the apex, its length and its widening a unit
+// along it. False for any other shape (a bulb, a ring, a rod: their glow stays a lamp about them).
+struct RtCone {
+    float apex[3]{};
+    float way[3]{};
+    float radius = 0.0f, length = 0.0f, spread = 0.0f;
+};
+inline constexpr float kRtConeBand = 0.15f, kRtConeRatio = 2.5f, kRtConeNarrowest = 5.0f;
+[[nodiscard]] bool rt_cone_of(const unsigned char* vertices, std::uint32_t count, std::uint32_t stride, const float lo[3],
+                              const float hi[3], const float (*rows)[4], RtCone& cone) noexcept;
 
 // The lamps of `lamps` the list takes when it has room for `room`: all of them, else the `room` that light the view
 // most (rt_lamp_score), in their own order. The rest are left out (the emitter list's cap), never the strongest.
