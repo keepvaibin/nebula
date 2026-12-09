@@ -211,7 +211,7 @@ Its size in version 1.1 is 24 bytes.
 | `uint32_t size` | `sizeof(LumaInputTextRequest)` as the mod was built. |
 | `uint32_t kind` | `LUMA_INPUT_TEXT_`*. |
 | `uint32_t max_length` | Code points, 1 to `LUMA_INPUT_TEXT_MOST`. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 | `const char* initial` | UTF-8 the field starts with (cut to max_length); null: empty. |
 
 ### `LumaInputDeviceInfo`

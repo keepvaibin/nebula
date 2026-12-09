@@ -48,6 +48,7 @@ Each page lists a service's limits, types, events and functions as its C header 
 | `movie` | [movie](movie.md) | Video files. |
 | `player` | [player](player.md) | The player character. |
 | `inspect` | [inspect](inspect.md) | The stage list, the scene's actors, collision and gravity near a point, for tools. |
+| `game` | [game](game.md) | New galaxies, progression rows, object swaps, comet schedules and the player's constants. |
 
 ## Further reading
 

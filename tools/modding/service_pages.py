@@ -63,6 +63,22 @@ HAND = {
     "LUMA_UI_MOST_SCREENS": "Screens one mod has open at once, and panes it has found across them.",
     "LUMA_UI_MOST_PANES": "Panes a mod has found across its open screens, at most.",
     "LUMA_PLAYER_DRAWN_ALL": "Every part: body and shadow.",
+    "LUMA_DRAW_VIEW_ZOOM_LEAST": "A staged view's zoom (`LumaDrawViewStage`.zoom), the least: 1 fits the model, more "
+                                 "is nearer.",
+    "LUMA_DRAW_VIEW_ZOOM_MOST": "A staged view's zoom, the most.",
+    "LUMA_GAME_DOMES_MOST": "The most domes: the game's own are 1 to 6, and a mod's own follow from 7.",
+    # What each kind of progression row checks, as the game's flag checker does (GameEventFlagChecker::isOn).
+    "LUMA_GAME_FLAG_STARS": "On when the file has at least `a` Power Stars.",
+    "LUMA_GAME_FLAG_GALAXY_STARS": "On when the file has the Power Stars the galaxy `first` needs to open.",
+    "LUMA_GAME_FLAG_SPECIAL_STAR": "On when the file has star `a` of the galaxy `first`.",
+    "LUMA_GAME_FLAG_TWO_FLAGS": "On when the rows `first` and `second` are both on; an empty one counts as on.",
+    "LUMA_GAME_FLAG_STORY": "On once the story has passed the event `first`.",
+    "LUMA_GAME_FLAG_GALAXY": "The row of the galaxy it is named after: on when that galaxy is open.",
+    "LUMA_GAME_FLAG_COMET": "On when the row `second` is on and the file has star `a` of the galaxy `first`.",
+    "LUMA_GAME_FLAG_HUNGRY_LUMA": "On when the hungry Luma in slot `a` has been fed its price, `b` tens of star bits.",
+    "LUMA_GAME_FLAG_VALUE_ZERO": "On when the row `second` is on and the game value `first` is 0.",
+    "LUMA_GAME_FLAG_BOTH_PLAYERS": "On when the file is complete with both Mario and Luigi.",
+    "LUMA_GAME_FLAG_STORY_SYNC": "On when the row `first` is on.",
 }
 
 # Fields the header leaves without a comment, by struct.
@@ -72,6 +88,8 @@ HAND_FIELDS = {
     ("LumaCaptureCameraFrame", "height"): "The picture's height, in pixels.",
     ("LumaDrawViewEye", "eye"): "Where the camera is.",
     ("LumaDrawVec2", "x, y"): "The point.",
+    ("LumaGameFlag", "name"): "The row's name.",
+    ("LumaGameFlag", "second"): "By kind; \"\" for none.",
 }
 
 # Limits the headers give with no comment of their own, and that no rule above describes.
@@ -108,7 +126,8 @@ def shared_comments(defines, joined):
             text = out[i][2].rstrip(".")
             parts = [p.strip() for p in re.split(r",? and |, ", text) if p.strip()]
             for k in range(i, j):
-                said = parts[k - i] if len(parts) == j - i else out[i][2]
+                # A list splits one part a define; a comment that explains (a colon in it) is said whole for each.
+                said = parts[k - i] if len(parts) == j - i and ":" not in text else out[i][2]
                 out[k] = (out[k][0], out[k][1], said)
         i = j
     return out
@@ -355,7 +374,10 @@ def sentence(t):
         t += "."
     elif t.endswith(")") or t.endswith("`"):
         t += "."
-    return us_spelling(t)
+    parts = t.split("`")
+    for i in range(0, len(parts), 2):
+        parts[i] = parts[i].replace("<", "&lt;").replace(">", "&gt;")
+    return us_spelling("`".join(parts))
 
 
 def esc(s):
@@ -525,6 +547,9 @@ def made_page(text, header_path, forms, waits):
                 field = re.sub(r"\[[^]]*\]", "", code.rstrip(";").strip())
                 field = re.sub(r"^(?:const\s+)?\w+\**\s+\**", "", field).strip()
                 said = (pre + " " + trail).strip() or HAND_FIELDS.get((st["name"], field), "")
+                # A reserved field the header leaves bare is 0, as the ones it comments are (`/* 0 */`).
+                if not said and re.fullmatch(r"reserved\d*", field):
+                    said = "0"
                 L.append("| `%s` | %s |" % (esc(code.rstrip(";").strip()), prose(sentence(said))))
             L.append("")
     for s, name, ver, perm in services:

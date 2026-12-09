@@ -125,7 +125,7 @@ ui.open(layout: text, layer: ui.Layer) -> ui.Screen?
 int32_t open(const LumaMod* mod, const char* layout, LumaUiLayer layer, LumaUiScreen* out);
 ```
 
-Game thread, in a scene. The layout `layout` (LayoutData/<layout>.arc: the mod's cooked one, 3.8, or the game's) opened on `layer`, shown. It returns `LUMA_OK` and sets `*out`. A layout in no store: `LUMA_E_NOT_FOUND`, `Ui.MissingLayout` in the mod log. No scene running (the game is loading one, or at boot its fonts): `LUMA_E_BUSY` (reported) (`Ui.NoScene`). An empty or null name, a layer outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_UI_MOST_SCREENS` open: `LUMA_E_LIMIT` (reported); the scene's memory full: `LUMA_E_MEMORY`. Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`. A layout opened again on the layer after this mod closed it may be that screen again: its panes' visibility is the layout's again, their text as the mod left it.
+Game thread, in a scene. The layout `layout` (LayoutData/&lt;layout&gt;.arc: the mod's cooked one, 3.8, or the game's) opened on `layer`, shown. It returns `LUMA_OK` and sets `*out`. A layout in no store: `LUMA_E_NOT_FOUND`, `Ui.MissingLayout` in the mod log. No scene running (the game is loading one, or at boot its fonts): `LUMA_E_BUSY` (reported) (`Ui.NoScene`). An empty or null name, a layer outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_UI_MOST_SCREENS` open: `LUMA_E_LIMIT` (reported); the scene's memory full: `LUMA_E_MEMORY`. Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`. A layout opened again on the layer after this mod closed it may be that screen again: its panes' visibility is the layout's again, their text as the mod left it.
 
 ### `pane`
 
@@ -395,7 +395,7 @@ int32_t set_title_badge(const LumaMod* mod, const char* suffix, LumaColor colour
 
 Needs `ui` 1.4 or later.
 
-Call it on the game thread. The title screen's version line reads "v<Nebula's version> <suffix>" in `colour` (0: the line's own color; else 0xRRGGBBAA), until the mod stops or calls again; "" takes its badge away. One badge shows at a time: the latest call of any mod; a mod's stop gives the line back to the badge before it. `LUMA_OK`; a null suffix, not UTF-8, a line break or control character, or past `LUMA_UI_BADGE_MOST` UTF-16 units: `LUMA_E_ARGUMENT` (reported).
+Call it on the game thread. The title screen's version line reads "v&lt;Nebula's version&gt; &lt;suffix&gt;" in `colour` (0: the line's own color; else 0xRRGGBBAA), until the mod stops or calls again; "" takes its badge away. One badge shows at a time: the latest call of any mod; a mod's stop gives the line back to the badge before it. `LUMA_OK`; a null suffix, not UTF-8, a line break or control character, or past `LUMA_UI_BADGE_MOST` UTF-16 units: `LUMA_E_ARGUMENT` (reported).
 
 ## Further reading
 

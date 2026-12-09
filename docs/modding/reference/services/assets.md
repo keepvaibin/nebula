@@ -103,7 +103,7 @@ assets.find(path: text, flags: u32) -> assets.AssetInfo?
 int32_t find(const LumaMod* mod, const char* path, uint32_t flags, LumaAssetInfo* out);
 ```
 
-What is at `path` into `*out` (out->size set by the mod). `LUMA_OK`; nothing there: `LUMA_E_NOT_FOUND` (an answer, not reported). A null or too long path, a null out or out->size under 8, flags other than `LUMA_ASSETS_GAME_ONLY`: `LUMA_E_ARGUMENT` (reported).
+What is at `path` into `*out` (out-&gt;size set by the mod). `LUMA_OK`; nothing there: `LUMA_E_NOT_FOUND` (an answer, not reported). A null or too long path, a null out or out-&gt;size under 8, flags other than `LUMA_ASSETS_GAME_ONLY`: `LUMA_E_ARGUMENT` (reported).
 
 ### `bytes`
 

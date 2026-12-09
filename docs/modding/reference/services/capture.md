@@ -58,7 +58,7 @@ The camera's events (`LumaEvent`.kind); `handle` is the open's.
 | `uint32_t size` | `sizeof(LumaAudioMicrophoneDesc)`. |
 | `uint32_t rate` | 8000 to 192000 Hz (resampled from the device's); 0: 48000. |
 | `uint32_t channels` | 1 or 2. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 
 ### `LumaCaptureCameraDesc`
 

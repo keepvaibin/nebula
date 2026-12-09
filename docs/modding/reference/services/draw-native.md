@@ -81,7 +81,7 @@ Vulkan's objects (handles as their Vk types: dispatchable as pointers, non-dispa
 | `uint64_t depth_image` | VkImage; 0 at the present point. |
 | `uint64_t depth_view` | VkImageView; 0 at the present point. |
 | `uint32_t depth_layout` | VkImageLayout: DEPTH_STENCIL_ATTACHMENT_OPTIMAL; 0 at the present point. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 
 ### `LumaDrawNativeD3D11`
 

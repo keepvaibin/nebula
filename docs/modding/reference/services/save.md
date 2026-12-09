@@ -16,6 +16,8 @@ contentType: reference
 | C import | `LUMA_SERVICE(slot, "save", "1.1")` | `LUMA_SERVICE(slot, "save.global", "1.0")` | `LUMA_SERVICE(slot, "save.game", "1.0")` |
 | LumaScript | `use svc.save` | `use svc.save.global`, then `global.get(...)` | `use svc.save.game`, then `game.export_file(...)` |
 
+`save.game` and the [game](game.md) service are both called `game.` in LumaScript. A mod that uses both gives one of them another name, such as `use svc.save.game as save_game`.
+
 ### Values kept with a game file
 
 `save` values live inside the game's own save file, beside the player's stars. So a value follows the file exactly as the game's progress does:
