@@ -15,6 +15,7 @@
 #include "Game/Util/NerveUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
+#include "Game/Util/StringUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
 #include "Game/Util/TriggerChecker.hpp"
 #include <Game/Ui/Layout.hpp>
@@ -33,7 +34,11 @@ namespace {
     const f32 cVersionRight = 24.0f;
     const f32 cVersionBottom = 20.0f;
     const u32 cVersionColor = 0xDCE6FFFFu;
-    const f32 cVersionOpacity = 0.7f;
+    const f32 cVersionOpacity = 1.0f;
+    // Its outline: the colour (a deep navy, nearly opaque) and how far out each copy is. Against it the label's colour is
+    // about 14:1, and a light badge colour a mod sets well past 4.5:1, whatever the sea behind.
+    const u32 cVersionOutlineColor = 0x08122AE6u;
+    const f32 cVersionOutlineStep = 1.5f;
     const f32 cVersionFollow = 0.15f;
     const u32 cVersionRoom = 96;  // units its text box holds: "v<version> " and a mod's badge (ui 1.4, 64 at most)
 
@@ -94,7 +99,7 @@ namespace {
 TitleSequenceProduct::TitleSequenceProduct()
     : NerveExecutor(""), mLogoLayout(nullptr), mPressStartLayout(nullptr), mAButtonChecker(nullptr),
       mBButtonChecker(nullptr), mVersionLayout(nullptr), mVersionKit(nullptr), mVersionRoot(nullptr), mVersionText(nullptr),
-      mVersionAlpha(0.0f), mVersionBadge(0) {
+      mVersionOutline(), mVersionAlpha(0.0f), mVersionBadge(0) {
     initNerve(GET_NERVE_ANON(TitleSequenceProductBgmPrepare));
 
     mLogoLayout = new TitleSequenceProductSub::LogoLayout();
@@ -144,7 +149,13 @@ void TitleSequenceProduct::initVersion() {
             pChild->SetVisible(false);
         }
         mVersionRoot = NebulaUi::makeScreenRoot(pRoot, "VerRoot");
-        mVersionText = mVersionRoot != nullptr ? NebulaUi::makeText(kits, mVersionRoot, "VerText", cVersionRoom) : nullptr;
+        bool outlined = mVersionRoot != nullptr;
+        for (u32 i = 0; i < 8 && outlined; i++) {
+            const MR::FormattedName name("VerLine%u", i);
+            mVersionOutline[i] = NebulaUi::makeText(kits, mVersionRoot, name.c_str(), cVersionRoom);
+            outlined = mVersionOutline[i] != nullptr;
+        }
+        mVersionText = outlined ? NebulaUi::makeText(kits, mVersionRoot, "VerText", cVersionRoom) : nullptr;
     }
     if (mVersionText == nullptr) {
         // The game's own layout lacks a pane (a damaged store, a mod's layout): the title shows without it.
@@ -181,6 +192,10 @@ void TitleSequenceProduct::setVersionText() {
     // Its right edge and the capitals' middle on its place (anchor 5: the middle of the right side).
     NebulaUi::setTextStyle(mVersionText, cVersionSize, shown, shown, 5);
     NebulaUi::setText(mVersionText, text);
+    for (Ui::TextBox* pOutline : mVersionOutline) {
+        NebulaUi::setTextStyle(pOutline, cVersionSize, cVersionOutlineColor, cVersionOutlineColor, 5);
+        NebulaUi::setText(pOutline, text);
+    }
 }
 
 // The label's place at the screen's bottom right (the screen's shape may change) and its opacity toward `target`.
@@ -208,7 +223,13 @@ void TitleSequenceProduct::stepVersion(f32 target) {
     f32 screenHeight;
     NebulaUi::readScreen(&screenWidth, &screenHeight);
     const f32 capsMiddle = -screenHeight * 0.5f + cVersionBottom + cVersionSize * NebulaUi::cCapHeight * 0.5f;
-    mVersionText->mTranslate = Vec3f(screenWidth * 0.5f - cVersionRight, NebulaUi::textCentre(capsMiddle, cVersionSize), 0.0f);
+    const Vec3f at(screenWidth * 0.5f - cVersionRight, NebulaUi::textCentre(capsMiddle, cVersionSize), 0.0f);
+    mVersionText->mTranslate = at;
+    static const s8 cOutlineWays[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+    for (u32 i = 0; i < 8; i++) {
+        mVersionOutline[i]->mTranslate =
+            Vec3f(at.x + cOutlineWays[i][0] * cVersionOutlineStep, at.y + cOutlineWays[i][1] * cVersionOutlineStep, 0.0f);
+    }
     mVersionRoot->SetAlpha(mVersionAlpha * cVersionOpacity);
 }
 
