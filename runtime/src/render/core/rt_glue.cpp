@@ -1531,11 +1531,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(-turn[10]), static_cast<double>(turn[1]), static_cast<double>(turn[5]), static_cast<double>(turn[9]),
                          static_cast<double>(turn[3]), static_cast<double>(turn[7]), static_cast<double>(turn[11]));
             std::fprintf(stderr,
-                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws, %u of them chains, %u skinned bodies by their root; %u past the cap made area lights), %u "
+                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws, %u of them chains, %u skinned bodies by their root; %u casting no shadow; %u past the cap made area lights), %u "
                          "particle effects as lamps (of %u draws of a lit effect, %u particles), %u lamp beams (of %zu volumes; %zu whose draws give way to the traced beam); "
                          "%u area lights (the farthest side of a bound %.0f units from the eye%s)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
-                         rt_->frame_glow_draws, rt_->frame_glow_chains, rt_->frame_glow_skinned, rt_->frame_glow_left, rt_->frame_lamps_effects,
+                         rt_->frame_glow_draws, rt_->frame_glow_chains, rt_->frame_glow_skinned, rt_->frame_glow_unshadowed, rt_->frame_glow_left, rt_->frame_lamps_effects,
                          rt_->frame_effect_draws,
                          rt_->frame_effect_particles, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
                          rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
@@ -2565,6 +2565,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_glow_lamps.clear();
     rt_->frame_glow_candidates.clear();
     rt_->frame_effect_lamps.clear();
+    rt_->frame_glow_unshadowed = 0u;
     rt_->frame_glow_draws = rt_->frame_glow_chains = rt_->frame_glow_skinned = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
     rt_->frame_looks = 0u;
     std::fill_n(rt_->frame_painted, 3u, 0u);
@@ -3300,6 +3301,10 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // may be (a lava sea) is an area light (kRtItemArea): it lights by the rays that meet it; one the game draws
             // from its own vertices (an electric rail's spark) a chain of emitters along them (rt_glow_chain). A
             // blended glowing part (the rail's spark, a star's halo) lights as an opaque one does.
+            // A glowing body that lights as a lamp (not a lava sea, not a rail's chain): the rays that see meet it, the
+            // sun's and the lamps' shadow rays pass it (kMaskGlow), so a Li'l Cinder over the sand throws its glow on
+            // the ground and no black shadow under itself.
+            bool glow_body = false;
             if (look.glow[3] != 0.0f && !dome) {
                 ++rt_->frame_glow_draws;
                 std::array<float, 4> bound =
@@ -3356,6 +3361,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 if (!chain.empty()) {
                     ++rt_->frame_glow_chains;
                 } else if (strength != 0.0f && lamp_fits) {
+                    glow_body = !second;
+                    rt_->frame_glow_unshadowed += glow_body ? 1u : 0u;
                     core::RtLamp lamp;
                     lamp.id = std::uint64_t{1} << 63u | std::uint64_t{item.block} << 32u | item.mesh;
                     std::copy_n(bound.data(), 3u, lamp.position);
@@ -3546,7 +3553,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // A blended skinned body (a Boo, a ghost's veil) is posed as an opaque one is and joins the second layer a
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.
-                skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskSolid;
+                skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | rt::kMaskEarly | (glow_body ? rt::kMaskGlow : rt::kMaskSolid);
                 rt_->frame_blended += second ? 1u : 0u;
                 rt_->frame_framed_glass += framed_glass ? 1u : 0u;
                 rt_->frame_skins.push_back(skin);
@@ -3571,6 +3578,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                                                                  : rt::Faces::Both;
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
+                            : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskGlow
                                      : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
             instance.kind = (cut.cutout || clipped) && !dome && !second ? rt::kKindCutout | (clipped ? rt::kKindClipped : 0u) : 0u;
             rt_->frame_cutouts += cut.cutout && !dome && !second ? 1u : 0u;

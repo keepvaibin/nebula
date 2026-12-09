@@ -110,7 +110,7 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
     // what it meets by path tracing (transmit_shade).
     uint met_item, met_triangle;
     float2 met_where;
-    k.met = rt_closest(from, dir, solid ? reach : kSeenReach, solid ? kMaskSolid | kMaskCutout : kMaskSolid | kMaskCutout | kMaskSky,
+    k.met = rt_closest(from, dir, solid ? reach : kSeenReach, solid ? kMaskSolid | kMaskCutout | kMaskGlow : kMaskSolid | kMaskCutout | kMaskGlow | kMaskSky,
                        met_item, met_triangle, met_where, k.far_);
     if (!k.met && !solid) {
         k.far_ = kSeenReach;

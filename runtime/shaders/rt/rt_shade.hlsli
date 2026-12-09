@@ -202,7 +202,7 @@ uint rt_gather(float3 origin, float3 direction, out uint item, out uint triangle
     [loop] for (uint leg = 0u; leg < 2u; ++leg) {
         const bool dome = leg != 0u;
         if (rt_closest(dome ? float3(0.0f, 0.0f, 0.0f) : origin, direction, dome ? kDomeReach : kIndirectReach,
-                       dome ? kMaskSky : kMaskSolid | kMaskCutout, item, triangle_, where_, far_)) {
+                       dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
             return dome ? 1u : 2u;
         }
     }
@@ -1085,7 +1085,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         uint item, triangle_;
         float2 where_;
         float t;
-        const bool met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout, item, triangle_, where_, t);
+        const bool met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
         const bool in_water = g_look_under && !watered && !dome;
         if (!dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces))) {
             uint w_item, w_triangle;

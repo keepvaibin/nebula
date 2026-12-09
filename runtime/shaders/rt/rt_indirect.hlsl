@@ -146,7 +146,7 @@ bool gi_hidden(float3 origin, float3 sample_at, float skip) {
     const float3 way = to / max(far_, 1e-4f);
     const float reach = min(far_, kIndirectReach) - max(0.002f * far_, 1.0f) - skip;
     uint met;
-    return reach > 1.0f && blocked(origin + way * skip, way, reach, kMaskSolid | kMaskCutout, true, met);
+    return reach > 1.0f && blocked(origin + way * skip, way, reach, kMaskSolid | kMaskCutout | kMaskGlow, true, met);
 }
 
 void write_nothing(uint2 half_pixel, float4 guide) {
@@ -206,7 +206,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint item, triangle_;
         float2 where_;
         float far_;
-        const bool hit = rt_closest(origin, dir, kSkyReach, kMaskSolid | kMaskCutout, item, triangle_, where_, far_);
+        const bool hit = rt_closest(origin, dir, kSkyReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_);
         const float3 light = hit ? float3(0.0f, 0.0f, 0.0f) : rt_sky_mean();
         g_reservoirs[id.xy] = uint4(0u, 0u, 0u, 0u);
         g_weights[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -241,7 +241,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             float2 far_where;
             float far_t;
             const float3 past = from + dir * kIndirectReach;
-            if (rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSolid | kMaskCutout, far_item, far_triangle, far_where, far_t)) {
+            if (rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSolid | kMaskCutout | kMaskGlow, far_item, far_triangle, far_where, far_t)) {
                 RtHit h;
                 rt_hit_read(far_item, far_triangle, far_where, far_t, past, dir, 0.05f, h);
                 if (h.glows || (h.item_flags & kRtItemArea) != 0u) {

@@ -60,7 +60,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint item, triangle_;
         float2 where_;
         float t;
-        if (!rt_closest(origin, dir, reach, kMaskSolid | kMaskCutout, item, triangle_, where_, t)) {
+        if (!rt_closest(origin, dir, reach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t)) {
             open_ += 1.0f;
             continue;
         }
