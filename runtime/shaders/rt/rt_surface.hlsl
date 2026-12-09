@@ -276,8 +276,6 @@ static const float kShoreLift = 2.0f;
 // (0.45) against its code-drawn sea (1) met at a straight line along the reef, both over the void there.
 static const float kLagoonDepth = 400.0f, kOpenDepth = 1600.0f;
 static const float kSlopeMost = 1.7320508f;  // tan 60 degrees: the steepest a wave tilts the normal
-// A fall's sheet (main): the art's least channel (display values) from kFoamClear (clear water) to kFoamWhite (foam).
-static const float kFoamClear = 0.55f, kFoamWhite = 0.9f;
 // A code-drawn sea's own paint at the pixel (rt_glue.cpp rt_sea_block; its shader's own steps): its colour (display
 // values) and alpha. Its water map read at its two coordinates (both from the one its corners carry), at the level of the
 // pixel's footprint; the highlight a band one step of the map's red wide (the raster's is a pixel's: no screen
@@ -374,6 +372,28 @@ float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, floa
     float3 tilt = rt_eye_dir(g);
     tilt -= smooth_ * dot(tilt, smooth_);
     // A slope past kSlopeMost (60 degrees) held to it on its own bearing: a steep crest never snaps to the flat normal.
+    const float slope = length(tilt);
+    tilt *= slope > kSlopeMost ? kSlopeMost / slope : 1.0f;
+    return normalize(smooth_ - tilt);
+}
+// A fall's face (WaterFoam): its sheet's normal tilted by falling water's field (rt_waves.hlsli fall_field), the flow
+// down the sheet by the player's up (g_up; none given, the world's). A sheet that lies level (a splash's foot, a pool's
+// foam) has no way down it and stays smooth; the field comes in as the sheet stands up. `variance`: the slope the
+// footprint's filter took away.
+float3 fall_ripple(float3 place, float3 smooth_, out float variance) {
+    variance = 0.0f;
+    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : rt_eye_dir(float3(0.0f, 1.0f, 0.0f));
+    float3 down = smooth_ * dot(up, smooth_) - up;
+    const float along = length(down);
+    if (!(along > 0.2f)) {
+        return smooth_;
+    }
+    down /= along;
+    const float pixel = -place.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(place))), 0.01f);
+    const float standing = smoothstep(0.2f, 0.5f, along);
+    float3 tilt = rt_eye_dir(fall_field(rt_wave_world(place), rt_world_dir(smooth_), rt_world_dir(down), pixel, variance)) * standing;
+    variance *= standing * standing;
+    tilt -= smooth_ * dot(tilt, smooth_);
     const float slope = length(tilt);
     tilt *= slope > kSlopeMost ? kSlopeMost / slope : 1.0f;
     return normalize(smooth_ - tilt);
@@ -509,7 +529,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     float wave_variance = 0.0f;  // the slope variance the waves' filter took away
     const float3 shading = (third.w & 255u) == kClassWater
                                ? water_ripple(shaded, mesh, third.z, triangle_, at, smooth_, sea_calm(g_items.Load(at_item + 60u)), wave_variance)
-                               : smooth_;
+                           : (third.w & 255u) == kClassWaterFoam && second ? fall_ripple(at, smooth_, wave_variance)
+                                                                           : smooth_;
     g_normals[id.xy] = rt_finite(float4(rt_oct(shading), rt_oct(normal)));
     // The material: the hit record's numbers as the item table carries them.
     const uint look = third.w;
@@ -652,12 +673,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     // the pixel: its cyan bands, its white streaks, the lip and the splash) its face (rt_clear.hlsl lays it). Smooth, its
     // shading normal the mesh's: the streaks are paint, not relief. Tilted by a field of ribbons and its colour taken
     // for white water's, Beach Bowl's fall showed a fine grain of grey lines with the rock through it where the game's
-    // is a cyan sheet with white streaks. Its roughness by how white the art is there (its least channel: white water is
-    // white in every channel, the clear cyan is not), kFallGloss where clear to kFoamRough where white: the clear
-    // stretches mirror the sky crisp, the aerated water scatters it.
+    // is a cyan sheet with white streaks. Its shading normal is falling water's own face (fall_ripple: broad ribs
+    // running down, filtered by the footprint, no grain). Its roughness by how white the art is there (its least
+    // channel: white water is white in every channel, the clear cyan is not), kFallGloss where clear to kFoamRough
+    // where white, with the slope the footprint's filter took from the ribs (Toksvig, as water's): the clear stretches
+    // mirror the sky in streaks, the aerated water scatters it.
     if (class_ == kClassWaterFoam) {
-        const float white = smoothstep(kFoamClear, kFoamWhite, min(base.r, min(base.g, base.b)));
-        g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, kFoamRough, white) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
+        const float white = rt_fall_white(base.rgb);
+        const float gloss = lerp(kFallGloss, kFoamRough, white);  // as written: sqrt(alpha)
+        const float rough = sqrt(sqrt(gloss * gloss * gloss * gloss + saturate(wave_variance)));
+        g_material[id.xy] = rt_finite(float4(saturate(rough) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                              float(fourth.x >> 24u)) / 255.0f);
     }
     rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked

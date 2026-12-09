@@ -38,10 +38,11 @@ float rt_map_bias(uint at_item) {
 // rt_glue.cpp rt_fog): its colour by its amount at the eye's depth along the view (the raster's w), as the draw's program
 // lays it (program.hlsli fog_amount, its curves, program_fog_curve). An orthographic type (10-15) reads the depth
 // between its near and far, which for the camera's own planes is that depth again.
-float3 rt_fogged(uint at_item, float3 shown, float depth) {
+// rt_fog_of: the fog's colour (rgb) and amount (a, 0 none); rt_fogged lays it.
+float4 rt_fog_of(uint at_item, float depth) {
     const uint block = g_items.Load(at_item + 104u);
     if (block == 0u) {
-        return shown;
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
     const float4 range = asfloat(g_items.Load4(block));
     const uint tint = g_items.Load(block + 16u);
@@ -53,8 +54,11 @@ float3 rt_fogged(uint at_item, float3 shown, float depth) {
     case 7u: f = exp2(-8.0f * (1.0f - f) * (1.0f - f)); break;
     default: break;
     }
-    const float3 colour = float3(float(tint & 255u), float(tint >> 8u & 255u), float(tint >> 16u & 255u)) / 255.0f;
-    return lerp(shown, colour, f);
+    return float4(float(tint & 255u), float(tint >> 8u & 255u), float(tint >> 16u & 255u), 255.0f * f) / 255.0f;
+}
+float3 rt_fogged(uint at_item, float3 shown, float depth) {
+    const float4 fog = rt_fog_of(at_item, depth);
+    return lerp(shown, fog.rgb, fog.a);
 }
 // The waves' world (rt_waves.hlsli): a point of the eye's space in the world's, g_world_from_eye from its anchor plus
 // the anchor (g_look.xyz), so every body of water shares one field whatever its model's matrix; a direction each way
@@ -211,6 +215,76 @@ ByteAddressBuffer g_drops : register(t3);  // the emitters (48 bytes each, from 
 ByteAddressBuffer g_tiles : register(t4);  // the emitters' tiles (two uints a tile: first entry, how many) and entries
 Texture2D<float> g_depth_map : register(t5);
 Texture2D<uint2> g_item_map : register(t6);  // the pixel's item, from 1, and its triangle
+// The clear layer's sun visibility as it is shown (rt_transmit.hlsl, rt_clear.hlsl): the sun pass's second layer is its
+// raw ray a pixel (rt_sun.hlsl: a point of the disc each, no filter and no history on that layer), which over water
+// and falls drew a salt-and-pepper of lit and shadowed pixels across every penumbra (the piers' and the island's
+// shadows on Beach Bowl's lagoon, on its bed seen through it and in the sun's glint). Averaged over the penumbra's own
+// width on the screen (the caster's distance, the raw image's a, times the disc's tangent: rt_sun.hlsl), its taps
+// kSunSoftTaps a side at least a pixel apart, weighed by a Gaussian over that width, of the pixel's own item and
+// on the pixel's own plane within kSunSoftDepth (an edge keeps its side). Where no caster stood near, the pixel's
+// own value, sharp.
+static const int kSunSoftTaps = 3;          // -3 to 3: 49 taps
+static const int kSunSoftSeek = 2, kSunSoftSeekStep = 4;  // the caster sought on 25 taps 4 pixels apart
+static const float kSunSoftDepth = 0.02f;   // the share of the eye distance a tap may differ by
+float3 rt_sun_soft(Texture2D<float4> raw, Texture2D<float4> guide, int2 p) {
+    const float4 centre = raw.Load(int3(p, 0));
+    const float away = guide.Load(int3(p, 0)).r;
+    if (!(away > 0.0f)) {
+        return centre.rgb;
+    }
+    uint width, height;
+    raw.GetDimensions(width, height);
+    const int2 last = int2(width - 1u, height - 1u);
+    const uint item = g_item_map.Load(int3(p, 0)).x;
+    // The surface's own plane on the screen: 1 / distance runs linearly across a plane, so a tap on the same surface
+    // is one whose 1 / distance this slope foresees (a flat test of distance threw away most taps of a sea seen low,
+    // whose distance changes fast up the screen). Each slope is the gentler side's, so a near edge does not bend it.
+    const float inv = 1.0f / away;
+    float2 slope;
+    {
+        const float l = 1.0f / max(guide.Load(int3(clamp(p - int2(1, 0), int2(0, 0), last), 0)).r, 1e-4f) - inv;
+        const float r = 1.0f / max(guide.Load(int3(clamp(p + int2(1, 0), int2(0, 0), last), 0)).r, 1e-4f) - inv;
+        const float u = 1.0f / max(guide.Load(int3(clamp(p - int2(0, 1), int2(0, 0), last), 0)).r, 1e-4f) - inv;
+        const float d = 1.0f / max(guide.Load(int3(clamp(p + int2(0, 1), int2(0, 0), last), 0)).r, 1e-4f) - inv;
+        slope = float2(abs(l) < abs(r) ? -l : r, abs(u) < abs(d) ? -u : d);
+    }
+    // The nearest caster around: a lit pixel inside a penumbra holds no caster of its own (its ray reached the sun),
+    // so the width is read from the shadowed taps about it (NVIDIA's SIGMA reads it per tile the same way). None near:
+    // no edge here, V is whole.
+    float caster = centre.a < kNoOccluder * 0.5f ? centre.a : kNoOccluder;
+    [loop] for (int sy = -kSunSoftSeek; sy <= kSunSoftSeek; ++sy) {
+        [loop] for (int sx = -kSunSoftSeek; sx <= kSunSoftSeek; ++sx) {
+            const int2 q = clamp(p + int2(sx, sy) * kSunSoftSeekStep, int2(0, 0), last);
+            const float a = raw.Load(int3(q, 0)).a;
+            if (a < caster && g_item_map.Load(int3(q, 0)).x == item) {
+                caster = a;
+            }
+        }
+    }
+    if (!(caster < kNoOccluder * 0.5f)) {
+        return centre.rgb;
+    }
+    const float penumbra = 2.0f * g_sun.w * caster / max(away * abs(g_ray.x), 1e-4f);  // pixels
+    const float step_ = clamp(penumbra / float(2 * kSunSoftTaps), 1.0f, 6.0f);
+    const float sigma2 = max(0.25f * penumbra * penumbra, 1.0f);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    float weight = 0.0f;
+    [loop] for (int y = -kSunSoftTaps; y <= kSunSoftTaps; ++y) {
+        [loop] for (int x = -kSunSoftTaps; x <= kSunSoftTaps; ++x) {
+            const int2 q = clamp(p + int2(round(float2(x, y) * step_)), int2(0, 0), last);
+            const float2 off = float2(q - p);
+            const float foreseen = inv + dot(off, slope);
+            const float tap = guide.Load(int3(q, 0)).r;
+            if (g_item_map.Load(int3(q, 0)).x != item || !(tap > 0.0f) || abs(1.0f / tap - foreseen) > kSunSoftDepth * inv) {
+                continue;
+            }
+            const float w = exp(-0.5f * dot(off, off) / sigma2);
+            sum += w * raw.Load(int3(q, 0)).rgb;
+            weight += w;
+        }
+    }
+    return weight > 0.0f ? sum / weight : centre.rgb;
+}
 // The mesh memory: the arenas the frame's meshes lie in, and the frame's rows (six a matrix: three of its place, three
 // of its normal).
 ByteAddressBuffer g_arena0 : register(t21);
@@ -1041,9 +1115,12 @@ float occluder_at(float3 origin, float3 direction, float reach, uint mask, bool 
 }
 
 // Water's clear way: green's 1/e way in units, the stage's (rt_stages.tsv water clear, g_look.w; default 1770:
-// pure water's 0.0565 per metre at 550 nm with a unit a centimetre, Mario 160 units tall).
+// pure water's 0.0565 per metre at 550 nm with a unit a centimetre, Mario 160 units tall) times kWaterClarity.
+// The owner's water is clearer than pure water at that scale (12-08: "more clear than blue", twice): at the
+// stage's way alone, and at 2.5 times it, Beach Bowl's shallows read a green veil over their sand.
+static const float kWaterClarity = 3.5f;
 float rt_water_clear() {
-    return g_look.w > 0.0f ? g_look.w : 1770.0f;
+    return (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
 }
 static const float kWaterLayer = 2.0f;  // water hits this near one another are one sheet of it drawn twice
 // Water's absorption against green's: pure water's red and green (Pope and Fry 1997: 0.340, 0.0565 per metre at 650 and
@@ -1068,8 +1145,9 @@ float3 rt_water_absorb(float way) {
 // The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
 // they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
 // shelf the pure water's absorption alone turned royal blue: green taken six times faster than blue). The way, in
-// clear ways, over which they leave 1/e of the bed's picture.
-static const float kWaterScatterWay = 3.0f;
+// clear ways, over which they leave 1/e of the bed's picture. At 3 Beach Bowl's lagoon read a milky mint over its
+// sand where the owner asks for clear water (12-08).
+static const float kWaterScatterWay = 8.0f;
 // What `way` units under water let through of a bed's picture to the eye: the absorption and the particles' scatter.
 float3 rt_water_view(float way) {
     return rt_water_absorb(way) * exp(-way / (rt_water_clear() * kWaterScatterWay));
@@ -1095,6 +1173,32 @@ static const float3 kWaterBody = float3(0.0300f, 0.2960f, 0.3560f);
 // ball of water showed its facets), over `way` units of it.
 float3 rt_water_scattered(float way, float3 v) {
     return rt_water_cover(way) * kWaterBody * (g_sky_light.rgb + g_sun_light.rgb * v);
+}
+// The water as a medium the eye is in (g_more.z bit 12). kWaterBody is what a sea sends back up through its surface
+// as the game shows it from above (luminance 0.24 of the stage's light); as the haze every way under water, every way
+// alike, it laid a milky teal veil over everything past a few metres (Bonefin's ball read teal soup with its fortress
+// lost, where the game shows deep clear water). Clear water's particles scatter forward (Petzold's ocean phase function,
+// g 0.8 to 0.9; Henyey-Greenstein at kUnderForward stands in for it): little comes back every way (kUnderBackscatter of
+// kWaterBody, the sky's light alone), while a beam (the sun's down through the surface, a lamp's, a vent's) lights the
+// water along it and glows toward an eye that looks along it: shafts under the surface, a halo about a light. The
+// particles' way, kUnderScatterWay clear ways (1/e), is the same water's: what they turn aside of a beam they keep
+// going forward, so it takes nothing from what the eye sees through it (rt_water_view's own particles do that).
+static const float kUnderBackscatter = 0.3f;
+static const float kUnderForward = 0.75f;
+static const float kUnderScatterWay = 0.5f;
+bool rt_eye_under() {
+    return (g_more.z & 4096u) != 0u;
+}
+float3 rt_under_scattered(float way, float3 v) {
+    return rt_water_cover(way) * (kWaterBody * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v);
+}
+float rt_under_sigma() {
+    return 1.0f / (rt_water_clear() * kUnderScatterWay);
+}
+// Henyey-Greenstein times 4 pi: 1 for light that goes every way alike.
+float rt_hg4pi(float cosine, float g) {
+    const float d = 1.0f + g * g - 2.0f * g * cosine;
+    return (1.0f - g * g) / (d * sqrt(d));
 }
 
 // What a clear thing lets through at its own thickness ("everything clear"),
@@ -1236,6 +1340,9 @@ static const float kRtLayerOwn = 0.25f, kRtLayerPaint = 0.5f;
 static const uint kRtOpticsSea = 1u << 31u;
 // Item word 23 (rt_glue.cpp kRtOpticsDrawnOpaque): a clear layer's draw the game draws opaque, its alpha covering nothing.
 static const uint kRtOpticsDrawnOpaque = 1u << 30u;
+// Item word 23 of a solid (rt_glue.cpp kRtOpticsPastCopy): drawn after the copy of the frame a code-drawn sea shows
+// through itself (an ocean ring's pipe), so not seen through that sea (rt_transmit.hlsl transmit_look).
+static const uint kRtOpticsPastCopy = 1u << 29u;
 static const uint kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u, kRtSeaEnvironment = 2u, kRtSeaMask = 4u;
 // What of the light that shows through a body of water its draw keeps, by the game's blend at its paint's alpha `a`:
 // 1 - a of it, and where a code-drawn sea adds the frame behind it tinted (its block's row 2), that tint's share of a.
@@ -1255,8 +1362,9 @@ float3 rt_paint_keeps(uint at, float a) {
 // laid a flat turquoise the bed hardly showed through (Beach Bowl's shallows teal over the sand). Over deep water the
 // paint is the sea's body as the game shows it: its share rises to whole as the way under it loses its bed (the square
 // of rt_water_cover: a lagoon's few metres stay clear; rt_transmit.hlsl). At half over every sea Buoy Base's read half
-// the game's brightness, near navy, and Beach Bowl's lagoon still a flat teal over its sand.
-static const float kWaterPaintShare = 0.2f;
+// the game's brightness, near navy, and Beach Bowl's lagoon still a flat teal over its sand; at 0.2 its shallows a
+// milky mint where the owner asks for clear water (12-08).
+static const float kWaterPaintShare = 0.08f;
 float rt_water_paint_share(float way, float bottomless) {
     const float deep = rt_water_cover(way);
     return lerp(kWaterPaintShare, 1.0f, max(saturate(bottomless), deep * deep));
@@ -1366,6 +1474,29 @@ float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
 // white water no rougher than kFoamRough (wet droplets still glint), by the art's whiteness between the two
 // (rt_surface.hlsl).
 static const float kFallGloss = 0.08f, kFoamRough = 0.45f;
+// How white a fall's art is at a pixel: its least channel (display values) from kFoamClear (clear water) to
+// kFoamWhite (foam). White water is white in every channel; a tinted stretch (Beach Bowl's cyan bands) is not.
+static const float kFoamClear = 0.55f, kFoamWhite = 0.9f;
+float rt_fall_white(float3 art_shown) {
+    return smoothstep(kFoamClear, kFoamWhite, min(art_shown.r, min(art_shown.g, art_shown.b)));
+}
+// A fall's paint (the owner, 12-08: its water "more clear", "reflective and natural", in the colour of the darker
+// sea it falls into): laid at kFallTintCover of the game's cover where the art is not white, whole where it is. Its
+// clear stretches take the colour deep water shows on the stage (rt_water_scattered: kWaterBody under the stage's sky
+// and the sun by its visibility, every body of water's one colour), the art's grey over kFallArtGrey giving their
+// streaks; its white water its art, lit. Behind the rest, the view through the sheet, bent by its face
+// (rt_transmit.hlsl), and over all but the white water the Fresnel mirror (rt_clear.hlsl). By the art's own cyan the
+// fall stood apart from the sea's turquoise; by its grey tinted toward the water's hue at 0.4 of the cover it read a
+// pane over its rock, paler than the lagoon beside it. `cover` the game's, `white` rt_fall_white's; linear `art`, `lit`
+// the light its program takes, `sun_v` the sun's visibility at the sheet.
+static const float kFallTintCover = 0.5f, kFallArtGrey = 0.55f;
+float rt_fall_cover(float cover, float white) {
+    return cover * lerp(kFallTintCover, 1.0f, white);
+}
+float3 rt_fall_paint(float3 art, float white, float3 lit, float3 sun_v) {
+    const float streak = clamp(dot(art, float3(0.2126f, 0.7152f, 0.0722f)) / kFallArtGrey, 0.6f, 1.4f);
+    return lerp(rt_water_scattered(1e30f, sun_v) * streak, art * lit, white);
+}
 static const float kFoamVeil = 18.0f;  // units at normal incidence (10 to 25: a fall's clear gaps)
 static const float kFoamReactive = 0.85f;
 

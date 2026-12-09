@@ -53,6 +53,12 @@ miniskullsharkgalaxy	Water_v_x
 # 1.0: oceanjshapeplanet is an ocean.
 oceanjshapeplanet	Water00_v		1.0
 oceanringpipematinside	WRingInnerMat
+# 0.30: Sea Slide's ring of water round its planet, a body in the open: TubuOut_v its outer wall, Tube2_v its floor
+# and inner wall (its top the code-drawn OceanRing sea), the water seen from outside (as watersphereobj's
+# OutsideMat), its flow drawn by their scrolling map; the walls of a ring, no open sea. The game shows the sky
+# through the ring, light cyan; with the walls solid, their blue art lit read royal blue.
+oceanringplanet	TubuOut_v		0.30
+oceanringplanet	Tube2_v		0.30
 poihanarelayplanet	water_v
 pukupukugambolplanet	water_up_v_x
 reversekingdomplanet	WaterMat_v_x

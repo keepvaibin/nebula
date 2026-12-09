@@ -127,7 +127,7 @@ namespace {
         rOut.prm = ParticleMaterial::prmWord();
         rOut.env = ParticleMaterial::envWord();
         rOut.frame = rLocal.mCoordFrame;
-        rOut.reserved = 0;
+        rOut.colour_mode = ParticleMaterial::colourMode() + 1;
         return rOut;
     }
 

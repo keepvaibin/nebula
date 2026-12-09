@@ -22,6 +22,9 @@ static const uint kItemNoTriangle = 0xFFFFFFFFu;
 static const float kSkyFar = 60000.0f;
 // The clear layer's reach where the depth holds the sky (a sea to the horizon): rt_transmit.hlsl's kSeenReach.
 static const float kClearReach = 4000000.0f;
+// Sheets of water this near one another, across the water (along the player's up), are one surface drawn as stacked
+// sheets (Beach Bowl: its code-drawn sea, the CxSea waves and the GxCup lagoon a few units apart, their waves crossing).
+static const float kClearSheetGap = 30.0f;
 
 // The blended surface (kMaskBlended) the eye ray meets nearest to the drawn depth, within `slack` of it. One that only
 // adds light (kItemAdds: a beam, a glow) is the depth's only where no other is: a glow that writes the depth
@@ -86,6 +89,37 @@ bool clear_on_ray(float3 direction, float reach, out uint item, out uint triangl
     }
     item = rt_hit_item(query.CommittedInstanceID());
     triangle_ = query.CommittedPrimitiveIndex();
+    // Stacked sheets of one surface (kClearSheetGap): one of them shown wherever they stand together, always the same
+    // one, the first the frame draws (the frame's items are in draw order), the others laid under its paint
+    // (rt_transmit.hlsl sheets_under). By the nearest alone the sheets took the pixel in turns where their waves
+    // crossed: Beach Bowl's shallows read as a grid of cells, each its own sheet's composite. The gap is measured across
+    // the water, so a grazing look, whose ray runs far between two sheets a few units apart, holds them together too;
+    // only sheets in front of the reach (the drawn surface and its slack) are taken.
+    if ((g_items.Load(g_at.x + item * kItemBytes + 44u) & 255u) == kClassWater) {
+        const float nearest = query.CommittedRayT();
+        const float length_ = length(direction);
+        const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : float3(0.0f, 1.0f, 0.0f);
+        const float across = max(abs(dot(direction / length_, up)), 0.05f) * length_;  // the gap across a unit of t
+        RayDesc sheets;
+        sheets.Origin = ray.Origin;
+        sheets.Direction = direction;
+        sheets.TMin = nearest;
+        sheets.TMax = max(min(nearest + kClearSheetGap / across, reach), nearest);
+        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> stacked;
+        stacked.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kMaskBlended, sheets);
+        float shown_at = nearest;
+        while (stacked.Proceed()) {
+            const uint candidate = rt_hit_item(stacked.CandidateInstanceID());
+            const uint at = g_at.x + candidate * kItemBytes;
+            const float t = stacked.CandidateTriangleRayT();
+            if ((g_items.Load(at + 44u) & 255u) == kClassWater && (g_items.Load(at + 4u) & kItemAdds) == 0u &&
+                (candidate < item || (candidate == item && t < shown_at))) {
+                item = candidate;
+                triangle_ = stacked.CandidatePrimitiveIndex();
+                shown_at = t;
+            }
+        }
+    }
     return true;
 }
 

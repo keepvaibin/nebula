@@ -181,4 +181,47 @@ float3 sea_curvature(float3 at, float3 n, float pixel, float calm) {
     return curvature;
 }
 
+// Falling water's surface (a fall's sheet, WaterFoam): a falling sheet is never flat. Its face breaks into ribs along
+// the flow that run down it at the water's speed, so what is seen through it wavers and its mirror is broken into
+// streaks of sky. A height field of kFallWaves waves on the sheet, their crests along the flow (each wave's way within
+// kFallSpread of the way across it: long ribs, not rings), their lengths a geometric step from kFallLongest down,
+// each running down at about kFallSpeed units a second (a fall some metres high: 4 to 5 m/s at its foot), their
+// steepness each wave alike (the slopes sum to kFallSlope root mean square: rough, a fall's face is no calm sea's),
+// in patches that fall with the water (kFallPatch units across the flow and along it: thick ropes and thin sheets).
+// The footprint's filter as the sea's (at kFallFootprints): a wave shorter than its pixels fades and its slope goes to
+// `variance` (the roughness), so a far fall shows no grain, its mirror blurred as aerated water's is. `at`, `n`,
+// `down`: the point, the sheet's normal and the flow's way along it, in the world's space; the gradient in the
+// world's space.
+static const uint kFallWaves = 6u;
+static const float kFallLongest = 200.0f, kFallStep = 0.7f, kFallSpread = 0.45f;
+// A rib is kept to kFallFootprints pixels' footprints, twice the sea's: the view through a fall and its mirror are
+// one ray a pixel each, and at ten ribs to 8 units Beach Bowl's fall showed a fine grain of sparks over its rock.
+static const float kFallFootprints = 8.0f;
+static const float kFallSpeed = 450.0f, kFallSlope = 0.4f;
+static const float2 kFallPatch = float2(90.0f, 300.0f);
+float3 fall_field(float3 at, float3 n, float3 down, float pixel, out float variance) {
+    variance = 0.0f;
+    const float3 across = cross(n, down);
+    const float seconds = g_stage.z;
+    const float2 q = float2(dot(at, across), dot(at, down));
+    const float patch_ = 0.4f + 1.2f * sea_noise(float2(q.x, q.y - kFallSpeed * seconds) / kFallPatch);
+    const float steep = kFallSlope * sqrt(2.0f / float(kFallWaves)) * patch_;
+    float2 slope = float2(0.0f, 0.0f);
+    float length_ = kFallLongest;
+    [unroll] for (uint i = 0u; i < kFallWaves; ++i) {
+        const float angle = ((i & 1u) != 0u ? 1.0f : -1.0f) * kFallSpread * frac(0.5f + 0.618034f * float(i));
+        const float2 way = float2(cos(angle), sin(angle));
+        const float k = 6.2831853f / length_;
+        const float speed = kFallSpeed * (0.85f + 0.3f * frac(0.17f + 0.569840f * float(i)));
+        const float kept = saturate(length_ / (kFallFootprints * max(pixel, 1e-3f)) - 1.0f);
+        if (kept > 0.0f) {
+            const float phase = k * dot(way, float2(q.x, q.y - speed * seconds)) + 6.2831853f * frac(0.31f + 0.754878f * float(i));
+            slope += kept * steep * cos(phase) * way;
+        }
+        variance += (1.0f - kept * kept) * 0.5f * steep * steep;
+        length_ *= kFallStep;
+    }
+    return slope.x * across + slope.y * down;
+}
+
 #endif

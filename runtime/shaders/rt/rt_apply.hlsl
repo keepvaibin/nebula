@@ -303,7 +303,25 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 hot_at = place_at(pixel.xy);
             hot = lava_crust(rt_wave_world(hot_at), length(hot_at) * abs(g_ray.x));
         }
-        apply_put(id.xy, float4(hot, hot, hot, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
+        // Under water the glow comes to the eye through the water as every surface does (rt_eye_medium): its colour,
+        // the game's picture, first freed of the game's fog its draw laid (rt_unfog: the medium is the one fog under
+        // water), then by what the water lets through and its light added. Its picture went to the eye whole while
+        // everything about it took the water twice.
+        if (rt_eye_under()) {
+            const float3 glow_at = place_at(pixel.xy);
+            const bool air_traced = (g_pass.w & 16u) != 0u;
+            const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -glow_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+            const float3 through = rt_enc(rt_water_view(length(glow_at)));
+            const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
+            float4 fog = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            if (hot_item != 0u) {
+                fog = rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, -glow_at.z);
+            }
+            const float3 factor = hot * through / max(1.0f - fog.a, 0.05f);
+            apply_put(id.xy, float4(factor, 1.0f), float4(medium - fog.rgb * fog.a * factor, 0.0f));
+        } else {
+            apply_put(id.xy, float4(hot, hot, hot, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
+        }
         g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
@@ -397,7 +415,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (view != 0u) {
         const float3 shown = view == 1u ? (base.a > 0.5f ? float3(0.2f, 0.9f, 0.2f) : float3(0.2f, 0.3f, 1.0f)) * (0.4f + 0.6f * facing)
                            : view == 2u ? colour
-                           : view == 3u ? light * 0.5f
+                           : view == 3u ? (light + lamps) * 0.5f  // the sun's, the sky's and the lamps'
                            : view == 5u ? max(mirror.rgb, 0.0f)
                            : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : sky) * 0.5f
                            : sun * v * 0.5f;
@@ -433,9 +451,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     rt_count_sum(32u, dot(light, kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
-    // The game's fog over the draw's colour, as its program lays it (rt_fogged): the traced colour in its place.
+    // The game's fog over the draw's colour, as its program lays it (rt_fogged): the traced colour in its place. Not
+    // under water: there the traced medium (rt_eye_medium) is the fog, and the game's teal fog over it fogged every
+    // surface twice into a flat murk.
     float3 shown = rt_tone(shaded);
-    if (own_item != 0u) {
+    if (own_item != 0u && !rt_eye_under()) {
         shown = rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, -place_at(pixel.xy).z);
     }
     // pixels whose light or colour is not finite (a NaN or an infinity; apply_put's rt_finite shows them black)

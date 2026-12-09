@@ -89,6 +89,9 @@ ringbeamer/ray_v	1.0 0.90 0.77	300
 jumpbeamerbody/ray_v	1.0 0.90 0.77	300
 icelavaislandlavamovablestepa/lava_v	1.0 0.45 0.12	400
 lavageyser	1.0 0.45 0.12	400
+# Bonefin's vents: the lava in each crater (a name the rule reads as the rock under lava) lights the stone,
+# Mario over it and the water around it.
+submarinevolcanoinside/lavaundergorund_v	1.0 0.45 0.12	400
 lavaminisunplanet	own	3000
 lavaprominence	own	600
 # Lava and suns glow by their name (hit_record.rs lava_or_sun); a row of 0 where the name lies.

@@ -155,6 +155,8 @@ constexpr std::uint32_t kRtSeaNoMap = 0xFFFFFFFFu;
 constexpr std::uint32_t kRtOpticsSea = 1u << 31u;  // rt_common.hlsli kRtOpticsSea (word 23's bits 0-23 are its optics)
 // Word 23: a clear layer's draw the game draws opaque (no blend: its alpha covers nothing; rt_common.hlsli).
 constexpr std::uint32_t kRtOpticsDrawnOpaque = 1u << 30u;
+// Word 23 of a solid: not in the frame a code-drawn sea shows through itself (rt_common.hlsli kRtOpticsPastCopy).
+constexpr std::uint32_t kRtOpticsPastCopy = 1u << 29u;
 
 std::uint32_t rt_site_shader(std::uint64_t vertex_program) noexcept {
     return static_cast<std::uint32_t>((vertex_program & ~NEBULA_PROGRAM_SITE) >> 1u);
@@ -278,6 +280,9 @@ constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u <
 // add_lamp); the share of its bound's disc a part fills; a particle point's radius, units.
 constexpr std::size_t kRtGlowLampsMost = 128u;
 constexpr float kRtGlowMostRadius = 400.0f, kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
+// A particle's quad (the game's jpa_pos table, particle_quads.hlsli): 50 units a side, half of it from the particle's
+// place to its edge, before the particle's own scale (a billboard's size x and y, a world quad's matrix columns).
+constexpr float kRtParticleQuadHalf = 25.0f;
 // A glowing part the game draws from its own vertices that is wider than one emitter (an electric rail's spark: long
 // and thin, its bound a sphere about all of it) is a chain of emitters along its vertices (rt_glow_chain): a cell's
 // side, units; the most a part makes (the cell grows until it fits); a link's least radius, units.
@@ -1192,6 +1197,35 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 std::vector<std::uint32_t> bins(std::size_t{2u} * rt::kOccluderBins);
                 rt_->backend().read_occluders(in.frame_slot, bins.data());
                 rt_print_items(frame_index_, bins.data(), slot_names, width, height);
+                // The last frame's lamps from glowing parts and particle effects, the nearest first: kind, candela, radius,
+                // distance from the eye and colour, so a picture's local light reads against the lights the frame had.
+                {
+                    std::vector<const core::RtLamp*> lamps;
+                    for (const core::RtLamp& lamp : rt_->frame_glow_lamps) {
+                        lamps.push_back(&lamp);
+                    }
+                    for (const core::RtLamp& lamp : rt_->frame_effect_lamps) {
+                        lamps.push_back(&lamp);
+                    }
+                    const auto away = [&](const core::RtLamp* lamp) {
+                        double d2 = 0.0;
+                        for (unsigned r = 0; r < 3u; ++r) {
+                            const double d = double{lamp->position[r]} - in.world_from_eye[r][3];
+                            d2 += d * d;
+                        }
+                        return std::sqrt(d2);
+                    };
+                    std::sort(lamps.begin(), lamps.end(), [&](const core::RtLamp* a, const core::RtLamp* b) { return away(a) < away(b); });
+                    std::fprintf(stderr, "[rt]   lamps: %zu glowing parts, %zu particle effects\n", rt_->frame_glow_lamps.size(),
+                                 rt_->frame_effect_lamps.size());
+                    for (std::size_t k = 0; k < std::min<std::size_t>(lamps.size(), 12u); ++k) {
+                        const core::RtLamp& lamp = *lamps[k];
+                        std::fprintf(stderr, "[rt]     lamp kind %u: %.0f cd, radius %.0f, %.0f from the eye, colour %.2f %.2f %.2f\n", lamp.kind,
+                                     static_cast<double>(lamp.candela), static_cast<double>(lamp.radius), away(&lamp),
+                                     static_cast<double>(lamp.colour[0]), static_cast<double>(lamp.colour[1]),
+                                     static_cast<double>(lamp.colour[2]));
+                    }
+                }
                 // The light the raster lights by: the frame's ambient and key (g_sun_curve, display values), and each
                 // light set's fill and the key that follows the camera (rt_set_fills: places in the eye's space).
                 std::fprintf(stderr, "[rt]   frame light: ambient %.3f %.3f %.3f, key %.3f %.3f %.3f\n",
@@ -1991,8 +2025,12 @@ bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {
 // The particle effects that are lights (the pak's RtEffects.tsv, core::RtEffectTable): each draw of one in the scene
 // camera's eye, before the tracer's point or after it (a fire lights the scene whenever its flames are drawn), a lamp
 // (RtEmitter kind 2) at its particles' centre, as wide as they spread; its intensity the effect's luminance over the
-// faces they show, I = L sum(alpha pi r^2) (cd, r in metres), its colour theirs. A particle's face: a quad's half
-// size, a line's half length, a point's kRtParticlePointRadius.
+// faces they show, I = L sum(alpha pi r^2) (cd, r in metres), its colour theirs. A particle's face: its quad's half
+// side (kRtParticleQuadHalf times its scale: the shape's a and b are the scale of the game's 50-unit quad, not units),
+// a line's half length, a point's kRtParticlePointRadius. Its colour the one the particle shows (particle.hlsl's colour
+// modes, the texture at its middle grey: an effect's sprites are intensity maps tinted by prm and env): prm alone gave
+// Bonefin's vents, whose orange is their env, white lamps that read teal through the water. Taken as units, every effect's face was a few units across
+// and its lamp a fraction of a candela: Bonefin's vents, every torch and fire, lit nothing.
 void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin) {
     if (list.instance_rows == nullptr) {
         return;
@@ -2026,10 +2064,10 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
             const auto face_of = [](const NebulaParticleShape& s, float& r) {
                 const auto length3 = [](const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
                 switch (s.kind & 255u) {
-                case NEBULA_PARTICLE_WORLD: r = 0.5f * std::max(length3(s.a), length3(s.b)); break;
+                case NEBULA_PARTICLE_WORLD: r = kRtParticleQuadHalf * std::max(length3(s.a), length3(s.b)); break;
                 case NEBULA_PARTICLE_BILLBOARD:
                 case NEBULA_PARTICLE_Y_BILLBOARD:
-                case NEBULA_PARTICLE_D_BILLBOARD: r = 0.5f * std::max(std::abs(s.a[0]), std::abs(s.a[1])); break;
+                case NEBULA_PARTICLE_D_BILLBOARD: r = kRtParticleQuadHalf * std::max(std::abs(s.a[0]), std::abs(s.a[1])); break;
                 case NEBULA_PARTICLE_LINE:
                 case NEBULA_PARTICLE_STRIPE: {
                     const float d[3] = {s.a[0] - s.now[0], s.a[1] - s.now[1], s.a[2] - s.now[2]};
@@ -2056,7 +2094,18 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                 size += face * r;
                 for (unsigned c = 0; c < 3u; ++c) {
                     centre[c] += face * s.now[c];
-                    colour[c] += face * static_cast<double>(s.prm >> (24u - 8u * c) & 255u) / 255.0;
+                    const double prm = static_cast<double>(s.prm >> (24u - 8u * c) & 255u) / 255.0;
+                    const double env = static_cast<double>(s.env >> (24u - 8u * c) & 255u) / 255.0;
+                    double seen = prm;
+                    switch (s.colour_mode) {
+                    case 1u: seen = 0.5; break;                                // the texture's own
+                    case 2u: seen = 0.5 * prm; break;                          // prm by it
+                    case 3u: seen = 0.5 * (prm + 1.0); break;                  // prm to white
+                    case 4u: seen = 0.5 * (env + prm); break;                  // env to prm
+                    case 5u: seen = std::min(env + 0.5 * prm, 1.0); break;     // env and prm by it
+                    default: break;                                             // prm (mode 5, or not given)
+                    }
+                    colour[c] += face * seen;
                 }
             }
             rt_->frame_effect_particles += shown;
@@ -2793,6 +2842,11 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     words[11] = (words[11] & ~255u) | core::kRtmtPainted;
                     words[12] = byte_of(stage_colour[0]) | byte_of(stage_colour[1]) << 8u | byte_of(stage_colour[2]) << 16u;
                     words[15] |= core::kRtLookShowsItself;
+                    // The sea over it shows the frame the game copied before it drew the pipe (its shader's target map
+                    // tinted): the sky, never the pipe (rt_transmit.hlsl transmit_look). Seen through the water, the
+                    // pipe's blue under Surfing 2's slide and Sea Slide's ring read royal blue where the game shows a
+                    // light cyan.
+                    words[23] |= kRtOpticsPastCopy;
                 }
                 // A sea's own paint (rt_sea_block), by its shader's constants and its water map (the first).
                 if (site_water && site_maps.count != 0u && site_maps.list_pairs.size() >= 2u && (site_maps.list_pairs[0] & core::kTargetMap) == 0u &&

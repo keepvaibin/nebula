@@ -67,7 +67,13 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed) {
         const float3 facing = far2 > 1e-8f ? toward * rsqrt(far2) : float3(0.0f, 0.0f, 0.0f);
         float4 place;
         uint slot;
-        const float3 light = emitter_light(emitter, at, facing, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
+        float3 light = emitter_light(emitter, at, facing, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
+        // Under water: the light the froxel sends toward the eye by the water's forward phase (from the lamp through
+        // the froxel on to the eye: a halo where the eye looks toward the lamp), and what the water takes of its beam
+        // on the way from the lamp (rt_water_absorb, as the lamp's light on a surface under water: rt_lights.hlsl).
+        if (rt_eye_under() && far2 > 1e-8f && dot(at, at) > 1e-8f) {
+            light *= rt_hg4pi(dot(-facing, -normalize(at)), kUnderForward) * rt_water_absorb(sqrt(far2));
+        }
         const float target = rt_lum(light);
         if (!(target > 0.0f)) {
             continue;
