@@ -3,7 +3,9 @@
   1. a name the run's settings file takes (tools/verify/settings_args.py) is read; so is a test hook (TEST_HOOKS);
      any other GALAXY_ name is a harness error naming it, where it was once dropped without a word;
   2. TEST_HOOKS is every GALAXY_TEST_ name the test extension reads from the environment (test_extension.cpp), no
-     more and no fewer.
+     more and no fewer;
+  3. every ray tracing key of config.ini (runtime/src/ui/settings_table.tsv) has a GALAXY_ name a test can set, so a
+     test asking for one part off is never run at the preset's defaults.
 Exit 0 only when every check holds.
 """
 import json
@@ -17,6 +19,7 @@ sys.path.insert(0, str(HERE))
 import luma_test  # noqa: E402
 
 EXTENSION = HERE.parent / "test_driver" / "extension" / "test_extension.cpp"
+TABLE = HERE.parents[1] / "runtime" / "src" / "ui" / "settings_table.tsv"
 
 
 def main():
@@ -51,6 +54,15 @@ def main():
     check(read_names == set(luma_test.TEST_HOOKS),
           "TEST_HOOKS is the extension's list: missing %s, extra %s" % (sorted(read_names - set(luma_test.TEST_HOOKS)),
                                                                         sorted(set(luma_test.TEST_HOOKS) - read_names)))
+
+    rt_keys = {row.split("	")[0] for row in TABLE.read_text(encoding="utf-8").splitlines()
+               if row.startswith("ray_tracing") and row.split("	")[1:2] == ["config"]}
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("settings_args", HERE.parents[1] / "tools" / "verify" / "settings_args.py")
+    args = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(args)
+    named = {key for _, key in args.FILES["config.ini"]}
+    check(len(rt_keys) >= 9 and rt_keys <= named, "every ray tracing key has a test name: missing %s" % sorted(rt_keys - named))
 
     for f in failed:
         print("FAIL: %s" % f)

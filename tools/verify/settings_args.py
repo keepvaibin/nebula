@@ -32,6 +32,10 @@ RENDER = [
     ("GALAXY_WINDOW_HEIGHT", "window_height"), ("GALAXY_DISPLAY_MODE", "display_mode"),
     ("GALAXY_MONITOR", "monitor"), ("GALAXY_GPU", "gpu"), ("GALAXY_ASPECT", "aspect"),
     ("GALAXY_RAY_TRACING", "ray_tracing_enabled"), ("GALAXY_RAY_TRACING_QUALITY", "ray_tracing_quality"),
+    ("GALAXY_RAY_TRACING_CUSTOM", "ray_tracing_custom"), ("GALAXY_RAY_TRACING_SUN", "ray_tracing_sun"),
+    ("GALAXY_RAY_TRACING_LIGHTS", "ray_tracing_lights"), ("GALAXY_RAY_TRACING_GI", "ray_tracing_gi"),
+    ("GALAXY_RAY_TRACING_REFLECTIONS", "ray_tracing_reflections"), ("GALAXY_RAY_TRACING_CLEAR", "ray_tracing_clear"),
+    ("GALAXY_RAY_TRACING_VOLUME", "ray_tracing_volume"), ("GALAXY_RAY_TRACING_RECONSTRUCTION", "ray_tracing_reconstruction"),
 ]
 RUNTIME = [
     ("GALAXY_INPUT_MODE", "input_mode"), ("GALAXY_AUDIO_MASTER_GAIN", "audio_master_gain"),
