@@ -2247,6 +2247,14 @@ bool apply_mod_profile(unsigned n) {
             if (!choice_order_line(line)) out << line << '\n';
         }
     }
+    // And every installed mod mods.ini has no line for yet: one with none is on by default (a .luma, a pack's member on
+    // by default), so it stayed on in Vanilla and in every profile without it (Dev Mode's toolkit is never written).
+    for (const ModInfo& mod : scan_mods()) {
+        if (mod.mandatory) continue;
+        const std::string head = "[" + escape_key(mod.id) + "]";
+        if (!written.insert(head).second) continue;
+        out << head << "\nenabled=0\norder=" << ++order << '\n';
+    }
     return io::write_file_atomically(file, out.str());
 }
 

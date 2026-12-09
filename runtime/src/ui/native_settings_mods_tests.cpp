@@ -100,6 +100,57 @@ std::string value_of(const std::string& label) {
     return row < 0 ? std::string("(no row)") : v.rows[static_cast<std::size_t>(row)].value;
 }
 
+// The row under the lists (MODQA-006): the mods' buttons, then the profile's, every one in the row the menu draws;
+// PROFILE moves on to the next profile and says its name.
+void profile_buttons() {
+    NativeSettingsView v = view();
+    int row = -1;
+    int place = -1;
+    const bool all = button_of(v, "SAVE AS PROFILE", row, place) && (button_of(v, "DELETE PROFILE", row, place) || button_of(v, "-DELETE PROFILE", row, place)) &&
+                     button_of(v, "EXPORT AS MODPACK", row, place) && button_of(v, "RESCAN", row, place);
+    expect(all, "the row under the lists has the profile's buttons");
+    std::string word;  // "PROFILE: <name>"
+    int profile = -1;
+    if (all) {
+        const std::string& value = v.rows[static_cast<std::size_t>(row)].value;
+        const std::size_t at = value.find("PROFILE: ");
+        word = at == std::string::npos ? std::string() : value.substr(at, value.find('|', at) - at);
+        for (std::size_t from = 0, i = 0;; ++i) {
+            if (value.compare(from, 9, "PROFILE: ") == 0) profile = static_cast<int>(i);
+            const std::size_t bar = value.find('|', from);
+            if (bar == std::string::npos) break;
+            from = bar + 1u;
+        }
+    }
+    expect(profile >= 0 && !word.empty(), "with PROFILE and its name");
+    if (!all || profile < 0) {
+        dump(v);
+        return;
+    }
+    // The profile's name is the game's words (none in a test): what a press does shows in the lists. The first press
+    // keeps the player's list and moves on to Vanilla, every mod off but Dev Mode's toolkit; going round comes back to
+    // the list. Each switch asks to restart now (Later).
+    const auto on = [] {
+        const NativeSettingsView now = view();
+        return std::count_if(now.rows.begin(), now.rows.end(), [](const auto& r) { return r.mod_list == 2u && !r.heading; });
+    };
+    const auto next_profile = [row, profile] {
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+        galaxy::render::native_settings_input(NativeSettingsInput::Press, profile);
+        if (view().status == galaxy::render::NativeSettingsStatus::ModsRestartAsk) {
+            galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+        }
+    };
+    const auto before = on();
+    next_profile();
+    const auto vanilla = on();
+    expect(before > 3 && vanilla < before, "PROFILE moves on to Vanilla: the mods off");
+    if (vanilla >= before) std::fprintf(stderr, "  on before %d, after %d\n", static_cast<int>(before), static_cast<int>(vanilla));
+    for (int turn = 0; turn < 8 && on() != before; ++turn) next_profile();
+    expect(on() == before, "and round again to the player's list");
+    expect(view().status != galaxy::render::NativeSettingsStatus::ModsRestartAsk, "with no question left up");
+}
+
 // The log's page (MODQA-033): an entry longer than any row has OPEN, which shows it whole.
 constexpr const char* kLongEntry =
     "Words and Tables: objinfo row 12, column scale_x is also changed by Object Size; Words and Tables's change is used "
@@ -385,6 +436,7 @@ int main() {
     }
     expect(v.open && mods_page >= 0, "the menu opens with a MODS page");
     galaxy::render::native_settings_input(NativeSettingsInput::SelectPage, mods_page);
+    profile_buttons();  // first: a profile is switched only with no change in the draft
     v = view();
     // Both are named kit (the list tells them apart by folder): each told by its line under the page.
     const int first = row_of(v, "kit");

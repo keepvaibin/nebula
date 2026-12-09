@@ -1872,7 +1872,16 @@ bool mod_profiles_test() {
                  "a profile holds the mods on and their choices, no answers");
     ok &= expect(std::none_of(mods.begin(), mods.end(), [](const galaxy::mods::ModInfo& m) { return m.id == ".profiles"; }),
                  "the profiles' folder is not a mod");
-    // Vanilla: every mod off, every answer and choice kept; the own list kept first.
+    // Vanilla: every mod off, every answer and choice kept; the own list kept first. Delta, a .luma installed since, has
+    // no line in mods.ini and is on by default: Vanilla turns it off too.
+    write(root / "mods" / "Delta" / "luma.json",
+          R"({"format":"1.0","id":"Delta","name":"D","version":"1.0.0","summary":"S","authors":["A"],"game":{"id":"RMG"},)"
+          R"("layers":[{"name":"base"}]})");
+    fs::create_directories(root / "mods" / "Delta" / "layers" / "base", ec);
+    {
+        const std::vector<galaxy::mods::ModInfo> seen = galaxy::mods::scan_mods();
+        ok &= expect(ids_on(seen).find("Delta") != std::string::npos, "a .luma with no line in mods.ini is on");
+    }
     ok &= expect(galaxy::mods::keep_own_list(mods) && galaxy::mods::apply_mod_profile(galaxy::mods::kVanilla), "Vanilla applied");
     mods = galaxy::mods::scan_mods();
     const std::string vanilla_ini = read_file(root / "mods.ini");

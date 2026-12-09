@@ -2900,9 +2900,15 @@ unsigned mods_draft_changes_locked() {
     // Each saved mod by its id, once (M-104: not a walk of the saved list for each mod).
     std::unordered_map<std::string_view, const galaxy::mods::ModInfo*> saved_by_id;
     saved_by_id.reserve(s_mods_saved.size());
-    for (const galaxy::mods::ModInfo& m : s_mods_saved) saved_by_id.emplace(m.id, &m);
+    // Dev Mode's mandatory toolkit and the player's own mod of its id it keeps off are no choice of the player's (they
+    // share the id, so are not told apart by it): never a change to apply or undo, which kept PROFILE, SAVE AS PROFILE
+    // and EXPORT refused in Dev Mode with nothing changed.
+    for (const galaxy::mods::ModInfo& m : s_mods_saved) {
+        if (!m.mandatory && !m.shadowed) saved_by_id.emplace(m.id, &m);
+    }
     std::unordered_set<std::string_view> in_both;
     for (const galaxy::mods::ModInfo& mod : s_mods) {
+        if (mod.mandatory || mod.shadowed) continue;
         const auto found = saved_by_id.find(mod.id);
         if (found == saved_by_id.end()) {
             ++changes;
@@ -5257,6 +5263,9 @@ void add_profile_buttons_locked(SettingsRow& row) {
     row.buttons.push_back("SAVE AS PROFILE");
     row.buttons.push_back(std::string(deletable ? "" : "-") + "DELETE PROFILE");
     row.buttons.push_back(std::string(s_pack_export_busy.load(std::memory_order_acquire) ? "-" : "") + "EXPORT AS MODPACK");
+    // The menu draws a row's buttons from its value, their words with '|' between them (button_row): these four were
+    // in `buttons` alone, so the game drew the mods' seven and none of these (MODQA-006).
+    for (std::size_t b = first; b < row.buttons.size(); ++b) row.value += (row.value.empty() ? "" : "|") + row.buttons[b];
     {
         const std::lock_guard<std::mutex> import_lock(s_mod_import_mutex);
         if (!s_pack_export_status.empty()) row.help = s_pack_export_status;
