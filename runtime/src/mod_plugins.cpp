@@ -96,6 +96,11 @@ struct ManifestCheck {
     std::size_t count = 0;
     std::string why;
 };
+// A tables or messages reload's cook (set_overlay_recook), on a thread of its own: done once `result` is set.
+struct RecookJob {
+    std::atomic<bool> done{false};
+    OverlayRecook result;
+};
 // A content reload under way (8.3: every kind but code), one at a time, and never beside a code reload.
 struct ContentReload {
     std::string id;
@@ -107,6 +112,8 @@ struct ContentReload {
     std::uint32_t frames = 0;
     std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
     std::shared_ptr<ManifestCheck> check;  // manifest
+    std::shared_ptr<RecookJob> recook;     // tables, messages
+    std::uint32_t asked_at = 0;            // tables, messages: the frame the game was asked to read its messages again
 };
 std::optional<ContentReload> g_content;
 // The reloads asked and not begun: reload_later's (any thread) and those asked while another ran (M-154), each with its
@@ -117,6 +124,10 @@ std::vector<std::pair<std::string, galaxy::dev_session::ReloadRequest>> g_later;
 std::atomic<std::uint64_t> g_textures_asked{0};
 std::atomic<std::uint64_t> g_textures_served{0};
 std::atomic<bool> g_textures_packs_on{true};
+// Tables and messages (set_overlay_recook, text_reload_asked).
+std::atomic<OverlayRecook (*)()> g_recook{nullptr};
+std::atomic<std::uint64_t> g_text_asked{0};
+std::atomic<std::uint64_t> g_text_served{0};
 
 // NebulaModEvent's names in lower case, in its order: what an achievement's "when" names.
 constexpr const char* kEventNames[] = {
@@ -1264,6 +1275,64 @@ void begin_manifest(ContentReload& c) {
     }).detach();
 }
 
+// Tables and messages: the session's mods cooked again by the host (set_overlay_recook), on a thread of their own, as
+// the cooker may take seconds. Whatever the request names, every mod is cooked again: the store holds them together.
+void begin_overlay(ContentReload& c) {
+    const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
+    if (std::none_of(session.started_with.begin(), session.started_with.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == c.id; })) {
+        end_content(false, c.id + " is not one of this session's mods");
+        return;
+    }
+    OverlayRecook (*const recook)() = g_recook.load(std::memory_order_acquire);
+    if (recook == nullptr) {
+        end_content(false, "this Nebula cooks no mods");
+        return;
+    }
+    c.recook = std::make_shared<RecookJob>();
+    std::thread([job = c.recook, recook] {
+        job->result = recook();
+        job->done.store(true, std::memory_order_release);
+    }).detach();
+}
+
+// What a tables or messages reload says with its ok result.
+std::string overlay_why(const OverlayRecook& r) {
+    if (r.changed == 0u) return "nothing the mods cook changed";
+    std::string why;
+    if (r.messages) why = "a talk the stage set up shows the new text once the stage loads again";
+    if (r.stage) why += std::string(why.empty() ? "" : "; ") + "reload the stage to see placement changes";
+    return why;
+}
+
+// A tables or messages reload's next step: the cook's end, then the game's read of its messages when they changed.
+void overlay_step(ContentReload& c) {
+    if (c.ticket == 0u) {
+        if (!c.recook->done.load(std::memory_order_acquire)) {
+            if (std::chrono::steady_clock::now() - c.began > std::chrono::seconds(120)) {
+                end_content(false, "the mods' cook did not finish within 120 seconds");
+            }
+            return;
+        }
+        const OverlayRecook& r = c.recook->result;
+        c.count = r.changed;
+        c.restart = r.restart;
+        if (!r.ok || r.restart) {
+            end_content(r.ok, r.why);
+        } else if (r.messages) {
+            c.ticket = g_text_asked.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+            c.asked_at = c.frames;
+        } else {
+            end_content(true, overlay_why(r));
+        }
+        return;
+    }
+    if (g_text_served.load(std::memory_order_acquire) >= c.ticket) {
+        end_content(true, overlay_why(c.recook->result));
+    } else if (c.frames - c.asked_at > 600u) {
+        end_content(false, "the game did not read its messages again within 600 frames");
+    }
+}
+
 // A request of a served kind: code reloads as 1.0; the others as content reloads, one at a time.
 void begin_request(std::string id, galaxy::dev_session::ReloadRequest request) {
     using galaxy::dev_session::ReloadKind;
@@ -1289,6 +1358,10 @@ void begin_request(std::string id, galaxy::dev_session::ReloadRequest request) {
         case ReloadKind::Manifest:
             begin_manifest(*g_content);
             break;
+        case ReloadKind::Tables:
+        case ReloadKind::Messages:
+            begin_overlay(*g_content);
+            break;
         default:
             end_content(false, "not served yet");
             break;
@@ -1309,6 +1382,8 @@ void content_step() {
         } else if (c.frames > 600u) {
             end_content(false, "the renderer did not read the textures again within 600 frames");
         }
+    } else if (c.recook != nullptr) {
+        overlay_step(c);
     } else if (c.request.kind == galaxy::dev_session::ReloadKind::Manifest && c.check != nullptr) {
         if (c.check->done.load(std::memory_order_acquire)) {
             const ManifestCheck& check = *c.check;
@@ -1340,6 +1415,21 @@ std::uint64_t texture_reload_asked() noexcept {
 void texture_reload_served(std::uint64_t asked, bool packs_on) noexcept {
     g_textures_packs_on.store(packs_on, std::memory_order_relaxed);
     g_textures_served.store(asked, std::memory_order_release);
+}
+
+void set_overlay_recook(OverlayRecook (*recook)()) noexcept {
+    g_recook.store(recook, std::memory_order_release);
+}
+
+std::uint64_t text_reload_asked() noexcept {
+    return g_text_asked.load(std::memory_order_acquire);
+}
+
+void text_reload_served(std::uint64_t asked) noexcept {
+    // Only forward: a late report of an older number leaves a newer one.
+    std::uint64_t seen = g_text_served.load(std::memory_order_relaxed);
+    while (asked > seen && !g_text_served.compare_exchange_weak(seen, asked, std::memory_order_release, std::memory_order_relaxed)) {
+    }
 }
 
 void dev_frame() {

@@ -17,10 +17,8 @@
 #include "Game/Util/FileUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/Table.hpp"
-#include <nebula_game_api.h>
+#include "Game/System/NebulaHost.hpp"
 #include <nebula_module.h>
-
-extern "C" const NebulaHostServices* nebula_host(void);
 
 namespace {
     // The Grand Finale: its star is the 121st, the one a finished game opens; the preset leaves it to be played.
@@ -116,8 +114,7 @@ namespace {
 
 namespace NebulaPresetSave {
     bool isAsked() {
-        const NebulaHostServices* const host = nebula_host();
-        return host != nullptr && host->option != nullptr && host->option(host->user, NEBULA_OPTION_DEV_PRESET_SAVE) == 1u;
+        return NebulaHost::option(NEBULA_OPTION_DEV_PRESET_SAVE) == 1u;
     }
 
     s32 fillComplete(UserFile* pFile, u8* pScratch, u32 room) {

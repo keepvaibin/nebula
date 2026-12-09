@@ -3348,6 +3348,8 @@ void svc_game_context(void*, uint32_t what, int32_t value) {
             std::snprintf(text, sizeof(text), "star pointer mode %d held under the wipe", static_cast<int>(value));
             log_line("context:", text);
         }
+    } else if (what == NEBULA_CONTEXT_DEV_TEXT_READ) {
+        galaxy::mods::text_reload_served(static_cast<std::uint32_t>(value));
     } else if (what == NEBULA_CONTEXT_SCREEN_COVERED) {
         follow_star_pointer_mode(gModeHold.covered(value != 0));
 #if defined(NEBULA_HOST_RENDERER)
@@ -4040,6 +4042,8 @@ uint32_t svc_option(void*, uint32_t what) {
     }
     case NEBULA_OPTION_DEV_PRESET_SAVE:
         return dev_preset_saves() ? 1u : 0u;
+    case NEBULA_OPTION_DEV_TEXT_RELOAD:
+        return static_cast<uint32_t>(galaxy::mods::text_reload_asked());
     default:
         return 0;
     }
@@ -5774,6 +5778,15 @@ std::optional<galaxy::mods::ModPlan> gLayersPlan;  // the plan made with a chang
 std::vector<galaxy::mods::ModInfo> gStartMods;
 std::string gStartGameId;
 std::string gStartLanguage;
+// Dev Mode's tables and messages reloads (dev_recook): the start's scan, game and language, kept to plan the mods again,
+// and where they are cooked. Set only with Dev Mode on.
+std::vector<galaxy::mods::ModInfo> gDevCookMods;
+std::string gDevCookGameId;
+std::string gDevCookLanguage;
+fs::path gDevCookFolder;      // <settings>/mods/.cooked
+std::uint32_t gDevCooks = 0;  // reload-<n>.pak: this session's cooks for reloads (one reload at a time)
+bool dev_mode_on();
+galaxy::mods::OverlayRecook dev_recook();
 
 // Ends the background cook's wait: with a plan made from a changed answer, or with none (cook as planned).
 void layers_answered(std::optional<galaxy::mods::ModPlan> plan) {
@@ -6078,6 +6091,21 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         gStartGameId = game_id;
         gStartLanguage = language;
     }
+    if (dev_mode_on()) {
+        gDevCookMods = mods;
+        gDevCookGameId = game_id;
+        gDevCookLanguage = language;
+        gDevCookFolder = settings_folder / "mods" / ".cooked";
+        // The last session's reload cooks: none is attached now.
+        std::error_code clean_error;
+        for (fs::directory_iterator it(gDevCookFolder, clean_error), end; !clean_error && it != end; it.increment(clean_error)) {
+            if (it->path().filename().string().rfind("reload-", 0) == 0) {
+                std::error_code remove_error;
+                fs::remove(it->path(), remove_error);
+            }
+        }
+        galaxy::mods::set_overlay_recook(&dev_recook);
+    }
     const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(gPak.store, game_id, language, std::move(mods));
     gPlugins = plan.plugins;
     gModRows = plan.rows;
@@ -6179,6 +6207,126 @@ std::string cooker_identity() {
     return "cooker " + std::to_string(size) + " " + std::to_string(static_cast<long long>(time)) + "\n";
 }
 
+// The cooker (nebula-import overlay) on `plan_file`, writing the mods' store `overlay`: false when it failed, with why in
+// `<overlay>.why` (cook/overlay.rs).
+bool run_cooker(const fs::path& plan_file, const fs::path& overlay) {
+#if defined(_WIN32)
+    const fs::path cooker = fs::path(::galaxy::windows::executable_path()).parent_path() / "nebula-import.exe";
+    std::wstring command = L"\"" + cooker.wstring() + L"\" overlay \"" + plan_file.wstring() + L"\" --output \"" +
+                           overlay.wstring() + L"\"";
+    PROCESS_INFORMATION process{};
+    DWORD exit_code = 1;
+    // It ends with the game however the game ends (windows_child.h); a start-again comes only after it ended.
+    ::galaxy::windows::child_note().store([](const char* text) { log_line("mods:", text); });
+    if (::galaxy::windows::start_child(cooker.c_str(), command, CREATE_NO_WINDOW, process) != ::galaxy::windows::ChildStart::NotStarted) {
+        WaitForSingleObject(process.hProcess, INFINITE);
+        GetExitCodeProcess(process.hProcess, &exit_code);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    } else {
+        log_line("mods:", "the cooker (nebula-import) could not start");
+    }
+    if (exit_code != 0u) {
+        return false;
+    }
+#elif defined(__APPLE__)
+    // The importer is linked into the program (platform/apple/metal.cmake).
+    if (nebula_cook_overlay(utf8_of(plan_file).c_str(), utf8_of(overlay).c_str()) != 0) {
+        return false;
+    }
+#else
+    // The importer's library.
+    using CookOverlay = int (*)(const char*, const char*);
+    void* const library = dlopen("libnebula_import.so", RTLD_NOW | RTLD_LOCAL);
+    const auto cook = library != nullptr ? reinterpret_cast<CookOverlay>(dlsym(library, "nebula_cook_overlay")) : nullptr;
+    if (cook == nullptr || cook(utf8_of(plan_file).c_str(), utf8_of(overlay).c_str()) != 0) {
+        return false;
+    }
+#endif
+    return true;
+}
+
+// Each file or archive of `fresh` under its folder `folder` (at `prefix`) whose bytes are not those the game's store finds
+// at its path now: counted into `out`, with whether one is a stage's or a language's messages.
+void count_recooked(const galaxy::assets::AssetStore& fresh, std::int32_t folder, const std::string& prefix,
+                    galaxy::mods::OverlayRecook& out, unsigned depth) {
+    for (std::uint32_t i = 0;; ++i) {
+        const std::optional<galaxy::assets::Entry> item = fresh.child(folder, i);
+        if (!item || item->name == nullptr) break;
+        const std::string path = prefix.empty() ? std::string(item->name) : prefix + "/" + item->name;
+        if (item->folder && !item->archive) {
+            if (depth < 16u) count_recooked(fresh, item->index, path, out, depth + 1u);
+            continue;
+        }
+        const std::optional<galaxy::assets::Entry> now = gPak.store.find(path);
+        const auto length = static_cast<std::size_t>(item->length);
+        bool same = now && now->length == item->length;
+        if (same && length != 0u) {
+            const std::uint8_t* const fresh_bytes = fresh.map(item->position, length);
+            const std::uint8_t* const now_bytes = gPak.store.map(now->position, length);
+            same = fresh_bytes != nullptr && now_bytes != nullptr && std::memcmp(fresh_bytes, now_bytes, length) == 0;
+        }
+        if (same) continue;
+        ++out.changed;
+        std::string lower = path;
+        for (char& c : lower) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        out.stage = out.stage || lower.rfind("stagedata/", 0) == 0;
+        out.messages = out.messages || lower.find("/messagedata/") != std::string::npos;
+    }
+}
+
+// Dev Mode's tables and messages reloads (CONTRACT-M1-M2 8.3), on the reload's own thread: the session's mods planned
+// again on the game's own files (game.pak opened again alone, as the start planned on it) and cooked to a store of their
+// own, which then stands for the attached one (AssetStore::replace_overlay). What changed is what a find now gives
+// differently.
+galaxy::mods::OverlayRecook dev_recook() {
+    galaxy::mods::OverlayRecook out;
+    if (!gPak.store.has_overlay()) {
+        out.ok = true;
+        out.restart = true;
+        out.why = "restart to apply: the game started with no mods' files";
+        return out;
+    }
+    galaxy::assets::AssetStore game;
+    if (!game.open(gPak.store_file)) {
+        out.why = "game.pak could not be read again";
+        return out;
+    }
+    const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(game, gDevCookGameId, gDevCookLanguage, gDevCookMods, false);
+    const std::string name = "reload-" + std::to_string(++gDevCooks);
+    const fs::path plan_file = gDevCookFolder / (name + ".plan");
+    const fs::path overlay = gDevCookFolder / (name + ".pak");
+    if (!galaxy::io::write_file_atomically(plan_file, galaxy::mods::plan_text(plan, gDevCookGameId))) {
+        out.why = "the plan could not be written";
+        return out;
+    }
+    if (!run_cooker(plan_file, overlay)) {
+        fs::path why_file = overlay;
+        why_file.replace_extension("why");
+        std::ifstream in(why_file, std::ios::binary);
+        std::string why((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        while (!why.empty() && (why.back() == '\n' || why.back() == '\r')) why.pop_back();
+        out.why = why.empty() ? "the mods could not be cooked" : "the mods could not be cooked: " + why;
+        return out;
+    }
+    {
+        galaxy::assets::AssetStore fresh;
+        if (!fresh.open(overlay)) {
+            out.why = "the cooked mods could not be read";
+            return out;
+        }
+        count_recooked(fresh, 0, std::string(), out, 0u);
+    }
+    if (!gPak.store.replace_overlay(overlay)) {
+        out = {};
+        out.why = "the cooked mods could not be put in place";
+        return out;
+    }
+    out.ok = true;
+    log_line("mods:", ("Dev Mode: the mods cooked again (" + name + "): " + std::to_string(out.changed) + " files changed").c_str());
+    return out;
+}
+
 void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_folder, const std::string& game_id) {
     // A mod of texture pack pictures alone is cooked too: the cooker reads each picture as the pack reader does.
     if (plan.files.empty() && plan.merges.empty() && plan.patches.empty() && plan.textures.empty()) {
@@ -6225,42 +6373,10 @@ void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_
         }
         std::error_code cook_error;
         fs::remove(signature_file, cook_error);
-#if defined(_WIN32)
-        const fs::path cooker = fs::path(::galaxy::windows::executable_path()).parent_path() / "nebula-import.exe";
-        std::wstring command = L"\"" + cooker.wstring() + L"\" overlay \"" + plan_file.wstring() + L"\" --output \"" +
-                               overlay.wstring() + L"\"";
-        PROCESS_INFORMATION process{};
-        DWORD exit_code = 1;
-        // It ends with the game however the game ends (windows_child.h); a start-again comes only after it ended.
-        ::galaxy::windows::child_note().store([](const char* text) { log_line("mods:", text); });
-        if (::galaxy::windows::start_child(cooker.c_str(), command, CREATE_NO_WINDOW, process) != ::galaxy::windows::ChildStart::NotStarted) {
-            WaitForSingleObject(process.hProcess, INFINITE);
-            GetExitCodeProcess(process.hProcess, &exit_code);
-            CloseHandle(process.hThread);
-            CloseHandle(process.hProcess);
-        } else {
-            log_line("mods:", "the cooker (nebula-import) could not start");
-        }
-        if (exit_code != 0u) {
+        if (!run_cooker(plan_file, overlay)) {
             cook_failed(overlay);
             return false;
         }
-#elif defined(__APPLE__)
-        // The importer is linked into the program (platform/apple/metal.cmake).
-        if (nebula_cook_overlay(utf8_of(plan_file).c_str(), utf8_of(overlay).c_str()) != 0) {
-            cook_failed(overlay);
-            return false;
-        }
-#else
-        // The importer's library.
-        using CookOverlay = int (*)(const char*, const char*);
-        void* const library = dlopen("libnebula_import.so", RTLD_NOW | RTLD_LOCAL);
-        const auto cook = library != nullptr ? reinterpret_cast<CookOverlay>(dlsym(library, "nebula_cook_overlay")) : nullptr;
-        if (cook == nullptr || cook(utf8_of(plan_file).c_str(), utf8_of(overlay).c_str()) != 0) {
-            cook_failed(overlay);
-            return false;
-        }
-#endif
         // What a mod holds that couldn't be used: the rest of it goes ahead.
         {
             fs::path left_out = overlay;
@@ -6726,6 +6842,10 @@ void read_launch_args(int argc, char** argv) {
 // svc_option's NEBULA_OPTION_DEV_PRESET_SAVE.
 bool dev_preset_saves() {
     return gDevStart.on && gDevStart.saves == galaxy::dev_session::Saves::Preset120;
+}
+
+bool dev_mode_on() {
+    return gDevStart.on;
 }
 
 }  // namespace

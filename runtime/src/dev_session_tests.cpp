@@ -203,8 +203,9 @@ void reload_requests() {
               !ds::reload_kind_named("table"),
           "kind names");
     check(ds::reload_kind_served(ds::ReloadKind::Code) && ds::reload_kind_served(ds::ReloadKind::Textures) &&
+              ds::reload_kind_served(ds::ReloadKind::Tables) && ds::reload_kind_served(ds::ReloadKind::Messages) &&
               ds::reload_kind_served(ds::ReloadKind::Manifest) && !ds::reload_kind_served(ds::ReloadKind::Shaders),
-          "code, textures and manifest reloads are served; shaders not yet");
+          "code, textures, tables, messages and manifest reloads are served; shaders not yet");
 }
 
 }  // namespace

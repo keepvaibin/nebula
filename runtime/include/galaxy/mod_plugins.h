@@ -226,6 +226,23 @@ void dev_frame();
 // picture shows from its next upload, a few frames later.
 [[nodiscard]] std::uint64_t texture_reload_asked() noexcept;
 void texture_reload_served(std::uint64_t asked, bool packs_on) noexcept;
+// Dev Mode's tables and messages reloads (CONTRACT-M1-M2 8.3). The host's cook of the session's mods again, run on a
+// thread of the reload's own: the mods planned again on the game's own files and cooked to a new store, which then
+// stands for the attached one (AssetStore::replace_overlay). Without it (a host that cooks no mods) both kinds are
+// answered not ok.
+struct OverlayRecook {
+    bool ok = false;
+    bool restart = false;     // only a start can use the mods' files (none were attached at this start)
+    std::size_t changed = 0;  // files and archives whose bytes differ from what a find gave before
+    bool stage = false;       // one of them is a stage's (StageData)
+    bool messages = false;    // one of them is a language's messages (<Language>/MessageData)
+    std::string why;          // not ok, or restart: why
+};
+void set_overlay_recook(OverlayRecook (*recook)()) noexcept;
+// When a recook changed messages, the game reads them again (game thread): whenever text_reload_asked() is not the number
+// it last took, it reads its messages from the store as it is now and says text_reload_served with that number.
+[[nodiscard]] std::uint64_t text_reload_asked() noexcept;
+void text_reload_served(std::uint64_t asked) noexcept;
 // Sets where unlocked mod achievements are saved (galaxy::achievements::unlock_mod, which returns true when new). When
 // unset (the headless host), unlocks last only for the run.
 void set_achievement_store(bool (*unlock)(std::string_view key)) noexcept;

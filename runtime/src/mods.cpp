@@ -2503,10 +2503,10 @@ void grant_libraries_for_users(std::vector<PluginFile>& plugins, const std::set<
 }
 
 ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::string& game_id,
-                           const std::string& language, std::vector<ModInfo> mods) {
-    g_mods_on.clear();
+                           const std::string& language, std::vector<ModInfo> mods, bool record_session) {
+    if (record_session) g_mods_on.clear();
     for (const ModInfo& mod : mods) {
-        if (mod.enabled) g_mods_on.push_back(mod.id);
+        if (mod.enabled && record_session) g_mods_on.push_back(mod.id);
     }
     ModPlan plan;
     std::vector<std::string> active;
@@ -2931,6 +2931,7 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
         plan.notes.push_back(texture.mod_id + ": " + galaxy::path_text(texture.host) + " is not checked: its name holds a tab or a line end");
         return true;
     });
+    if (!record_session) return plan;
     std::map<std::string, std::string, std::less<>> dev_manifests;
     for (const ModInfo& mod : mods) {
         if (!mod.package || std::find(dev_mods().begin(), dev_mods().end(), mod.id) == dev_mods().end()) continue;

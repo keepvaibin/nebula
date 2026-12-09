@@ -416,6 +416,81 @@ int main() {
         std::filesystem::remove(pack_path);
     }
 
+    // Dev Mode's tables or messages reload: the mods cooked again stand for the attached store. A find gives the new
+    // files and no longer a file the new cook lacks; what was found before still reads its old bytes.
+    {
+        const auto image_with = [](const std::vector<Item>& items, std::string_view bytes) {
+            std::vector<std::uint8_t> image = store_of(items);
+            image.resize(0x1000);
+            image.insert(image.end(), bytes.begin(), bytes.end());
+            return image;
+        };
+        const auto write_store = [](const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes) {
+            std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        };
+        const auto text_at = [](const AssetStore& store, const galaxy::assets::Entry& entry) {
+            std::string text(static_cast<std::size_t>(entry.length), '\0');
+            return store.read(entry.position, text.size(), text.data()) ? text : std::string("unread");
+        };
+        const std::vector<std::uint8_t> disc = image_with({
+            {"", "", 1, 1, 0, true},
+            {"UsEnglish", "UsEnglish", 2, 1, 0, true},
+            {"UsEnglish/MessageData", "MessageData", 3, 1, 1, true},
+            {"UsEnglish/MessageData/Message.arc", "Message.arc", 0x1000, 4, 2, false},
+        }, "DISC");
+        const auto mods_with = [&image_with](std::string_view message, bool gone) {
+            std::vector<Item> items = {
+                {"", "", 1, 1, 0, true},
+                {"UsEnglish", "UsEnglish", 2, 1, 0, true},
+                {"UsEnglish/MessageData", "MessageData", 3, gone ? 2u : 1u, 1, true},
+                {"UsEnglish/MessageData/Message.arc", "Message.arc", 0x1000, message.size(), 2, false},
+            };
+            if (gone) items.push_back({"UsEnglish/MessageData/Gone.arc", "Gone.arc", 0x1000 + message.size(), 4, 2, false});
+            return image_with(items, std::string(message) + (gone ? "GONE" : ""));
+        };
+        const auto first = galaxy::test_temp_path("nebula_asset_store_reload_1.pak");
+        const auto second = galaxy::test_temp_path("nebula_asset_store_reload_2.pak");
+        const auto third = galaxy::test_temp_path("nebula_asset_store_reload_3.pak");
+        write_store(first, mods_with("OLD1", true));
+        write_store(second, mods_with("NEW22", false));
+        write_store(third, mods_with("NEW333", false));
+        {
+            AssetStore game;
+            passed &= expect(game.load(disc.data(), disc.size()) && game.attach_overlay(first), "a disc and its mods");
+            const auto old = game.find("UsEnglish/MessageData/Message.arc");
+            const auto added = game.added_child("UsEnglish/MessageData", 0u);
+            passed &= expect(old && text_at(game, *old) == "OLD1" && game.find("UsEnglish/MessageData/Gone.arc") && added &&
+                                 std::string_view(added->name) == "Gone.arc",
+                             "the mods' text and the file they add");
+            passed &= expect(!game.replace_overlay(galaxy::test_temp_path("nebula_asset_store_reload_none.pak")) &&
+                                 text_at(game, *game.find("UsEnglish/MessageData/Message.arc")) == "OLD1",
+                             "a store that cannot be read changes nothing");
+            passed &= expect(game.replace_overlay(second), "the mods cooked again replace them");
+            const auto fresh = game.find("UsEnglish/MessageData/Message.arc");
+            passed &= expect(fresh && text_at(game, *fresh) == "NEW22" && fresh->from_overlay, "a find gives the new text");
+            passed &= expect(!game.find("UsEnglish/MessageData/Gone.arc") && !game.added_child("UsEnglish/MessageData", 0u),
+                             "a file the new cook lacks is found no more, nor listed");
+            const auto held = game.entry(old->index);
+            passed &= expect(text_at(game, *old) == "OLD1" && held && held->length == 4u && text_at(game, *held) == "OLD1",
+                             "what was found before reads its old bytes, by position and by index");
+            const auto own = game.find_game("UsEnglish/MessageData/Message.arc");
+            passed &= expect(own && text_at(game, *own) == "DISC" && game.language_folders() == std::vector<std::string>{"UsEnglish"},
+                             "the game's own file and languages stand");
+            passed &= expect(game.replace_overlay(third), "and again");
+            const auto newest = game.find("UsEnglish/MessageData/Message.arc");
+            passed &= expect(newest && text_at(game, *newest) == "NEW333" && text_at(game, *fresh) == "NEW22" &&
+                                 text_at(game, *old) == "OLD1",
+                             "each cook's own bytes, the newest found");
+            AssetStore bare;
+            passed &= expect(bare.load(disc.data(), disc.size()) && !bare.replace_overlay(second) &&
+                                 text_at(bare, *bare.find("UsEnglish/MessageData/Message.arc")) == "DISC",
+                             "no mods attached: nothing to replace");
+        }
+        std::filesystem::remove(first);
+        std::filesystem::remove(second);
+        std::filesystem::remove(third);
+    }
+
     // The validator's view of the game (luma_game_store.h): the same answers as LumaLink's PakStore.
     {
         const std::vector<Item> game = {

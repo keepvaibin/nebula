@@ -9,6 +9,10 @@
 #include "Game/System/NebulaText.hpp"
 #include <cstring>
 #include "Game/System/AssetFolder.hpp"
+#include "Game/System/Arenas.hpp"
+#include "Game/System/NebulaArena.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include <nebula_module.h>
 
 namespace {
     const char* const cSystemMessageArc = "/Memory/SystemMessage";
@@ -98,7 +102,25 @@ bool MessageData::isValidBranchNode(u32 index) const {
     return mFile.getBranches()[index] != cNoNode;
 }
 
-MessageHolder::MessageHolder() : mSystemMessageData(nullptr), mGameMessageData(nullptr), mSceneMessageData(nullptr) {
+MessageHolder::MessageHolder()
+    : mSystemMessageData(nullptr), mGameMessageData(nullptr), mSceneMessageData(nullptr), mTextReloadTaken(0) {
+}
+
+void MessageHolder::reloadIfAsked() {
+    const u32 asked = NebulaHost::option(NEBULA_OPTION_DEV_TEXT_RELOAD);
+    if (asked == mTextReloadTaken) {
+        return;
+    }
+    mTextReloadTaken = asked;
+    if (mGameMessageData != nullptr) {
+        // Kept for the session, as the start's are.
+        NebulaArena::CurrentScope scope(Arenas::permanent());
+        if (MR::reloadArchive(::cMessageArc, Arenas::permanent()) != nullptr) {
+            mGameMessageData = new MessageData(::cMessageArc);
+            nebula_log("messages: read again (Dev Mode)\n");
+        }
+    }
+    NebulaHost::gameContext(NEBULA_CONTEXT_DEV_TEXT_READ, static_cast< s32 >(asked));
 }
 
 void MessageHolder::initSceneData() {

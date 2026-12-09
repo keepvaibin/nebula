@@ -471,6 +471,10 @@ enum {
     /* 1 when this start plays on Dev Mode's 120-star preset saves (--dev-save preset:120stars): a save folder with no
        save yet starts with user file 1 a finished game (NebulaPresetSave); 0 otherwise. The same all session. */
     NEBULA_OPTION_DEV_PRESET_SAVE,
+    /* Dev Mode's messages reloads asked so far (0 without Dev Mode; CONTRACT-M1-M2 8.3): when it is not the number the
+       game last took, the game reads its messages again from the store as it is now, then reports
+       NEBULA_CONTEXT_DEV_TEXT_READ with it. */
+    NEBULA_OPTION_DEV_TEXT_RELOAD,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */
@@ -1223,6 +1227,7 @@ enum {
     NEBULA_CONTEXT_SCENE_LOADING,         /* each frame: 1 while the scene controller loads a scene (from the old scene's end
                                              to the new one's start, the title to galaxy load among them), 0 while a scene
                                              plays: the host's display lead moves only then (render/present_clock.h) */
+    NEBULA_CONTEXT_DEV_TEXT_READ,         /* the NEBULA_OPTION_DEV_TEXT_RELOAD number whose messages the game has read again */
 };
 
 #define NEBULA_MOVIE_AUDIO_QUEUE_FRAMES 20

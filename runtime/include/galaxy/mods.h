@@ -397,8 +397,10 @@ void set_dev_mode(bool on);
 [[nodiscard]] std::string stack_fingerprint(const std::vector<ModInfo>& list);
 // Builds the plan from the list scan_mods(game_id) returned at start, so the start scans only once. Call
 // set_played_language first.
+// `record_session` false (Dev Mode's tables and messages reloads): the plan alone; the session's mods, the mods on and the
+// manifests a manifest reload compares with stay as the start recorded them.
 [[nodiscard]] ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::string& game_id,
-                                         const std::string& language, std::vector<ModInfo> scanned);
+                                         const std::string& language, std::vector<ModInfo> scanned, bool record_session = true);
 // The game's placement facts (smg_game.luma-placement.json: what a stage patch's arguments by name mean), as the start
 // found them: --luma-facts (Android's app unpacks them), else its package's luma folder. Empty: the cooker reads them
 // beside itself (a build's bins). Set once at start, before the cook.

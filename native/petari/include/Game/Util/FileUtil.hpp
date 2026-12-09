@@ -29,6 +29,9 @@ namespace MR {
 
     // The arena holding pFilePath's archive; null when none is held.
     NebulaArena* getArchiveArena(const char* pFilePath);
+    // Dev Mode's reloads: the archive at pFilePath, as getArchive finds it, loaded again into pArena and held in place of
+    // the one held, when the store now has another file there. Null when it has the same one, or none.
+    AssetFolder* reloadArchive(const char* pFilePath, NebulaArena* pArena);
 
     // Holds pFolder (an archive made from memory) under pFilePath until pArena goes.
     void addArchive(AssetFolder* pFolder, NebulaArena* pArena, const char* pFilePath);
