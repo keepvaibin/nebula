@@ -2,6 +2,7 @@
 // Mods' input actions (mod_actions.h): a key option's defaults by device. A keyboard key or mouse button, a game control
 // or a chord of them, both, and the player's binding taking over from them.
 #include "galaxy/input/mod_actions.h"
+#include "galaxy/input/window_keys.h"
 #include "galaxy/virtual_keys.h"
 
 #include <cstdio>
@@ -114,6 +115,12 @@ int main() {
     const std::vector<actions::Listed> listed = actions::list(ControlScheme::Keyboard);
     expect(listed.size() == 2u && listed[0].chord == chord && listed[0].key == both.key && listed[1].chord == 0u,
            "Controls sees each default");
+
+    // A mod action on F10 (or any key after a lone Alt): the menu bar's mode never takes the next key (MODQA-025).
+    expect(window_keeps_key_menu(0xF100u, 0), "F10 or a lone Alt stays the game's");
+    expect(window_keeps_key_menu(0xF102u, 'k'), "Alt with a letter stays the game's");
+    expect(!window_keeps_key_menu(0xF100u, ' '), "Alt+Space opens the system menu");
+    expect(!window_keeps_key_menu(0xF060u, 0), "Alt+F4 still closes the window");
 
     if (s_failures != 0) {
         std::fprintf(stderr, "mod actions tests FAILED (%d)\n", s_failures);

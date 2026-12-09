@@ -21,4 +21,13 @@ namespace galaxy::input {
     return key;
 }
 
+// The window's system command for the menu bar's keys (WM_SYSCOMMAND with SC_KEYMENU, 0xF100, its low four bits
+// Windows' own): F10 or a lone Alt (no character: 0) and Alt with a letter (the letter) would have Windows wait for the
+// next key press in a menu bar the game window does not have, and that press never reaches the game (MODQA-025). The
+// game keeps those keys. Alt+Space (' ') still opens Windows' system menu, and other commands (Alt+F4's close) are
+// Windows' as before.
+[[nodiscard]] constexpr bool window_keeps_key_menu(std::uintptr_t command, std::intptr_t character) noexcept {
+    return (command & 0xFFF0u) == 0xF100u && character != ' ';
+}
+
 } // namespace galaxy::input

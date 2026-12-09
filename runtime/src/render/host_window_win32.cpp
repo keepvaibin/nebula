@@ -1042,6 +1042,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
     }
+    // F10 and a lone Alt never start the menu bar's mode (it would take the next key press); Alt+Space's system menu
+    // stays Windows' (window_keys.h).
+    if (msg == WM_SYSCOMMAND && galaxy::input::window_keeps_key_menu(static_cast<std::uintptr_t>(wp), static_cast<std::intptr_t>(lp))) {
+        return 0;
+    }
     if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         // Alt+Space belongs to the native system menu, not the game's A key.
         if (msg == WM_SYSKEYDOWN && wp == VK_SPACE) {
