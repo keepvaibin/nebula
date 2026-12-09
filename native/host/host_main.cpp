@@ -3011,29 +3011,11 @@ uint32_t svc_mod_action_keys(void*, const char* mod_id, const char* action, char
                                  : spec.style == ButtonIconStyle::Nintendo    ? ControlScheme::SwitchPro
                                  : spec.style == ButtonIconStyle::PlayStation ? ControlScheme::PlayStation
                                                                               : ControlScheme::Xbox;
-    for (const galaxy::input::mod_actions::Listed& listed : galaxy::input::mod_actions::list(scheme)) {
-        if (listed.mod_id != mod_id || listed.id != action) continue;
-        std::string shown;
-        const auto bound = std::find_if(listed.bindings.begin(), listed.bindings.end(),
-                                        [](const galaxy::input::InputSource& s) { return !s.empty(); });
-        if (bound != listed.bindings.end()) {
-            shown = galaxy::input::format_input_source(scheme, *bound);
-        } else if (scheme == ControlScheme::Keyboard && !listed.key.empty()) {
-            shown = galaxy::input::format_input_source(scheme, listed.key);
-        } else {
-            for (std::size_t i = 0; i < galaxy::input::kGameInputCount; ++i) {
-                const auto target = static_cast<galaxy::input::GameInput>(i);
-                if ((listed.chord & galaxy::input::game_input_bit(target)) == 0u) continue;
-                if (!shown.empty()) shown += '+';
-                shown += galaxy::input::game_input_label(target);
-            }
-        }
-        constexpr std::string_view kPosition = "Position.";
-        if (std::string_view(shown).starts_with(kPosition)) shown.erase(0u, kPosition.size());
-        if (shown.empty() || shown.size() + 1u > capacity) return 0u;
-        std::memcpy(text, shown.c_str(), shown.size() + 1u);
-        return static_cast<uint32_t>(shown.size());
-    }
+    // As the controller in use has it; with nothing there, its keyboard key, never its option's id (MODQA-023).
+    const std::string shown = galaxy::input::mod_actions::shown_keys(scheme, mod_id, action);
+    if (shown.empty() || shown.size() + 1u > capacity) return 0u;
+    std::memcpy(text, shown.c_str(), shown.size() + 1u);
+    return static_cast<uint32_t>(shown.size());
 #else
     (void)mod_id;
     (void)action;

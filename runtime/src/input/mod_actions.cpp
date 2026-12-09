@@ -161,6 +161,35 @@ std::vector<Listed> list(ControlScheme scheme) {
     return out;
 }
 
+std::string shown_keys(ControlScheme scheme, std::string_view mod_id, std::string_view id) {
+    const auto shown_on = [mod_id, id](ControlScheme on) {
+        std::string shown;
+        for (const Listed& listed : list(on)) {
+            if (listed.mod_id != mod_id || listed.id != id) continue;
+            const auto bound = std::find_if(listed.bindings.begin(), listed.bindings.end(), [](const InputSource& s) { return !s.empty(); });
+            if (bound != listed.bindings.end()) {
+                shown = format_input_source(on, *bound);
+            } else if (on == ControlScheme::Keyboard) {
+                if (!listed.key.empty()) shown = format_input_source(on, listed.key);
+            } else {
+                for (std::size_t i = 0; i < kGameInputCount; ++i) {
+                    const auto target = static_cast<GameInput>(i);
+                    if ((listed.chord & game_input_bit(target)) == 0u) continue;
+                    if (!shown.empty()) shown += '+';
+                    shown += game_input_label(target);
+                }
+            }
+            break;
+        }
+        constexpr std::string_view kPosition = "Position.";
+        if (std::string_view(shown).starts_with(kPosition)) shown.erase(0u, kPosition.size());
+        return shown;
+    };
+    std::string shown = shown_on(scheme);
+    if (shown.empty() && scheme != ControlScheme::Keyboard) shown = shown_on(ControlScheme::Keyboard);
+    return shown;
+}
+
 bool bind(ControlScheme scheme, std::string_view mod_id, std::string_view id, const TargetBindings& bindings) {
     const std::lock_guard<std::mutex> lock(g_lock);
     const auto it = std::find_if(g_actions.begin(), g_actions.end(), [&](const Action& a) {

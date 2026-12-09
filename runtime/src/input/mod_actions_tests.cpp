@@ -116,6 +116,17 @@ int main() {
     expect(listed.size() == 2u && listed[0].chord == chord && listed[0].key == both.key && listed[1].chord == 0u,
            "Controls sees each default");
 
+    // A panel's keycap for an action (MODQA-023): the keyboard's key on the keyboard, the pad's chord on a pad, and on a
+    // pad with no chord the keyboard's key, never nothing (the id would show).
+    expect(actions::shown_keys(ControlScheme::Xbox, "freecam.kit", "fly-up") ==
+               format_input_source(ControlScheme::Keyboard, key_only.key),
+           "a keyboard-only action on a pad shows its keyboard key");
+    expect(!actions::shown_keys(ControlScheme::Xbox, "freecam.kit", "freecam").empty() &&
+               actions::shown_keys(ControlScheme::Xbox, "freecam.kit", "freecam") !=
+                   format_input_source(ControlScheme::Keyboard, both.key),
+           "an action with a pad chord shows the chord on a pad");
+    expect(actions::shown_keys(ControlScheme::Keyboard, "freecam.kit", "nothing").empty(), "an unknown action shows nothing");
+
     // A mod action on F10 (or any key after a lone Alt): the menu bar's mode never takes the next key (MODQA-025).
     expect(window_keeps_key_menu(0xF100u, 0), "F10 or a lone Alt stays the game's");
     expect(window_keeps_key_menu(0xF102u, 'k'), "Alt with a letter stays the game's");

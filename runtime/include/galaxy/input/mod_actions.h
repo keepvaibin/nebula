@@ -56,6 +56,12 @@ struct Listed {
     InputSource key{};
 };
 [[nodiscard]] std::vector<Listed> list(ControlScheme scheme);
+
+// A mod's action as the player presses it on `scheme` (a panel's keycap, ui's action: items): its binding there, else its
+// default there (the keyboard's key, a pad's chord as "Minus+Plus"). An action with nothing on that scheme (a keyboard
+// key only, while a pad is in use) gives its keyboard binding or key. Empty: the action is unknown, or has no input at
+// all (MODQA-023).
+[[nodiscard]] std::string shown_keys(ControlScheme scheme, std::string_view mod_id, std::string_view id);
 // Sets one action's bindings for a scheme (empty: back to its game control). False: no such action, or a source
 // binding_source_allowed refuses for its default's target.
 bool bind(ControlScheme scheme, std::string_view mod_id, std::string_view id, const TargetBindings& bindings);
