@@ -332,6 +332,13 @@ struct SessionMods {
     unsigned unsupported = 0;
 };
 [[nodiscard]] SessionMods session_mods();
+// A dev mod's luma.json as it was when this session's mods were recorded (plan_mod_changes): what Dev Mode's manifest
+// reload compares the file with. Empty for any other mod or before.
+[[nodiscard]] std::string session_manifest_text(std::string_view id);
+// A mod changed on disk while the game runs (Dev Mode's manifest reload): the Mods page reads the list again at its next
+// look, once it holds no choice not yet saved. Any thread.
+void mods_changed_on_disk() noexcept;
+[[nodiscard]] std::uint64_t mods_disk_generation() noexcept;
 // Whether this system plays mods LumaLink has not converted (Riivolution, files, loose files): not Android or iOS, where
 // such a mod is converted on a computer first (M-105).
 [[nodiscard]] bool plays_unconverted_mods();

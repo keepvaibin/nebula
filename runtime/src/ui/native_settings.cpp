@@ -2805,7 +2805,16 @@ void mark_refused(std::vector<galaxy::mods::ModInfo>& mods) {
     }
 }
 
+unsigned mods_draft_changes_locked();
+std::uint64_t s_mods_disk_seen = 0;
+
 std::vector<galaxy::mods::ModInfo>& mods_list() {
+    // A mod changed on disk (Dev Mode's manifest reload): read again, unless a choice is not saved yet (then at its save).
+    if (const std::uint64_t disk = galaxy::mods::mods_disk_generation(); disk != s_mods_disk_seen && s_mods_scanned &&
+                                                                        mods_draft_changes_locked() == 0u) {
+        s_mods_disk_seen = disk;
+        s_mods_scanned = false;
+    }
     if (!s_mods_scanned) {
         s_mods = galaxy::mods::scan_mods();
         mark_refused(s_mods);

@@ -841,7 +841,9 @@ fs::path saves_of(const std::string& tag) {
 struct Session {
     std::mutex mutex;
     SessionMods mods;
+    std::map<std::string, std::string, std::less<>> dev_manifests;  // by dev mod id: its luma.json's text
 };
+std::atomic<std::uint64_t> g_mods_disk_generation{0};
 
 void start_texture_sorting() {
     Settings& s = settings();
@@ -2929,10 +2931,17 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
         plan.notes.push_back(texture.mod_id + ": " + galaxy::path_text(texture.host) + " is not checked: its name holds a tab or a line end");
         return true;
     });
+    std::map<std::string, std::string, std::less<>> dev_manifests;
+    for (const ModInfo& mod : mods) {
+        if (!mod.package || std::find(dev_mods().begin(), dev_mods().end(), mod.id) == dev_mods().end()) continue;
+        std::ifstream in(mod.path / "luma.json", std::ios::binary);
+        dev_manifests[mod.id].assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
     {
         Session& s = session();
         const std::lock_guard<std::mutex> lock(s.mutex);
         s.mods = SessionMods{mods, active, static_cast<unsigned>(plan.files.size()), plan.code_patches};
+        s.dev_manifests = std::move(dev_manifests);
     }
     return plan;
 }
@@ -3055,6 +3064,21 @@ SessionMods session_mods() {
     Session& s = session();
     const std::lock_guard<std::mutex> lock(s.mutex);
     return s.mods;
+}
+
+std::string session_manifest_text(std::string_view id) {
+    Session& s = session();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    const auto found = s.dev_manifests.find(id);
+    return found != s.dev_manifests.end() ? found->second : std::string();
+}
+
+void mods_changed_on_disk() noexcept {
+    g_mods_disk_generation.fetch_add(1u, std::memory_order_acq_rel);
+}
+
+std::uint64_t mods_disk_generation() noexcept {
+    return g_mods_disk_generation.load(std::memory_order_acquire);
 }
 
 bool mods_differ_from_session(std::span<const ModInfo> mods) {

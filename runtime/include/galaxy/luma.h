@@ -316,6 +316,15 @@ inline constexpr std::size_t kMaxAchievements = 64;
 [[nodiscard]] std::optional<Manifest> parse_manifest(std::string_view text);
 [[nodiscard]] std::optional<Manifest> read_manifest(const std::filesystem::path& folder);
 
+// What changed between two texts of a luma.json (Dev Mode's manifest reload, CONTRACT-M1-M2 8.3): its top-level keys
+// whose values differ as JSON (spacing and the order of an object's keys do not count), and the keys only one text has;
+// the later text's keys first, in its order, then the earlier's it lacks. Nothing when either is not a JSON object.
+[[nodiscard]] std::optional<std::vector<std::string>> changed_keys(std::string_view before, std::string_view after);
+// Whether a running mod takes a change of this top-level key only at a restart: every key but its words and choices
+// ("name", "version", "authors", "summary", "license", "links", "icon", "pictures", "options", "keys", "text"), which
+// the Mods page reads again. "permissions", "needs", "code" and "layers" are among those that need one.
+[[nodiscard]] bool key_needs_restart(std::string_view key);
+
 // An installed .lumas modpack's pack.json (CONTRACT-M1-M2 6), as the mods' scan reads it: the pack was checked whole
 // at import (luma_validate_pack), so only what places its members is read. Nothing when pack.json is missing, larger
 // than a manifest may be, not of format 1.0, or its id or a member's id is not an id.

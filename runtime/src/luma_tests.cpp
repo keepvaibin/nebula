@@ -548,6 +548,24 @@ int main() {
         check(nebula_text::encode("abcdef", small, 4) == 6u && small[2] == u'c' && small[3] == 0, "cut to its room, with its 0");
     }
 
+    {
+        // Dev Mode's manifest reload: luma.json compared by top-level key.
+        const char* before = R"({"format":"1.0","id":"dev-mod","name":"A","options":[{"id":"o","kind":"toggle"}],"permissions":[{"name":"net"}],"code":{"platforms":{"windows-x64":true}}})";
+        const auto same = changed_keys(before, R"({ "code": {"platforms": {"windows-x64": true}}, "permissions": [{"name": "net"}],
+            "options": [{"kind": "toggle", "id": "o"}], "name": "A", "id": "dev-mod", "format": "1.0" })");
+        check(same && same->empty(), "changed_keys: spacing and an object's key order do not count");
+        const auto live = changed_keys(before, R"({"format":"1.0","id":"dev-mod","name":"B","options":[{"id":"o","kind":"toggle"},{"id":"p","kind":"toggle"}],"permissions":[{"name":"net"}],"code":{"platforms":{"windows-x64":true}}})");
+        check(live && *live == std::vector<std::string>{"name", "options"}, "changed_keys: a new name and an added option");
+        const auto restart = changed_keys(before, R"({"format":"1.0","id":"dev-mod","name":"A","options":[{"id":"o","kind":"toggle"}],"permissions":[],"needs":[{"id":"other-mod","version":"^1"}]})");
+        check(restart && *restart == std::vector<std::string>{"permissions", "needs", "code"},
+              "changed_keys: changed and added keys in the new order, then the removed");
+        check(!changed_keys(before, "[]") && !changed_keys("{", before), "changed_keys: not an object, nothing");
+        check(!key_needs_restart("name") && !key_needs_restart("options") && !key_needs_restart("text") &&
+                  key_needs_restart("permissions") && key_needs_restart("needs") && key_needs_restart("code") &&
+                  key_needs_restart("layers") && key_needs_restart("pre_standard"),
+              "key_needs_restart: words and choices live; permissions, needs, code, layers and the rest at a restart");
+    }
+
     if (failed == 0) std::puts("luma: all passed");
     return failed == 0 ? 0 : 1;
 }

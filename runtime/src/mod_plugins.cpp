@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -86,6 +87,15 @@ struct Reload {
     std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();  // its time: mods 1.2's stats
 };
 std::optional<Reload> g_reload;
+// A manifest reload's check, on a thread of its own (the validator may take a while): done once its result is set.
+struct ManifestCheck {
+    std::atomic<bool> done{false};
+    bool ok = false;
+    bool restart = false;
+    bool live = false;  // a part the Mods page shows changed
+    std::size_t count = 0;
+    std::string why;
+};
 // A content reload under way (8.3: every kind but code), one at a time, and never beside a code reload.
 struct ContentReload {
     std::string id;
@@ -96,6 +106,7 @@ struct ContentReload {
     bool restart = false;
     std::uint32_t frames = 0;
     std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    std::shared_ptr<ManifestCheck> check;  // manifest
 };
 std::optional<ContentReload> g_content;
 // The reloads asked and not begun: reload_later's (any thread) and those asked while another ran (M-154), each with its
@@ -1184,6 +1195,75 @@ void begin_textures(ContentReload& c) {
     c.ticket = g_textures_asked.fetch_add(1u, std::memory_order_acq_rel) + 1u;
 }
 
+// The manifest reload's check (a thread of its own): luma.json read, the package through the validator as an import
+// checks it (against the session's other packages), then compared with its text at the start by top-level key.
+void check_manifest(ManifestCheck& out, const std::filesystem::path& folder, const std::vector<galaxy::modlog::StartPackage>& others,
+                    const std::string& before) {
+    std::string after;
+    {
+        std::ifstream in(folder / "luma.json", std::ios::binary);
+        after.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (!galaxy::luma::parse_manifest(after)) {
+        out.why = "luma.json does not read: it is not a JSON object, or its format or id is not of the form";
+        return;
+    }
+    const galaxy::modlog::ImportCheck found = galaxy::modlog::check_import(folder, others);
+    if (!found.ran || found.refused) {
+        for (const galaxy::modlog::ImportFinding& f : found.findings) {
+            if (!f.error) continue;
+            out.why = (f.code != 0u ? "L" + std::to_string(f.code) + " " : std::string()) +
+                      (f.file.empty() ? std::string() : f.file + (f.line != 0u ? ":" + std::to_string(f.line) : std::string()) + ": ") + f.text;
+            break;
+        }
+        if (out.why.empty()) out.why = found.ran ? "the validator refused it" : "the validator could not check it";
+        return;
+    }
+    out.ok = true;
+    const std::optional<std::vector<std::string>> changed = before.empty() ? std::nullopt : galaxy::luma::changed_keys(before, after);
+    if (!changed) {
+        // Its text at the start is not known (the mod was not a .luma then): only a start is sure to take it whole.
+        out.restart = true;
+        out.live = true;
+        out.why = "its luma.json at the start is not known: restart to apply";
+        return;
+    }
+    out.count = changed->size();
+    std::string restart;
+    for (const std::string& key : *changed) {
+        if (galaxy::luma::key_needs_restart(key)) {
+            restart += (restart.empty() ? "" : ", ") + key;
+        } else {
+            out.live = true;
+        }
+    }
+    if (!restart.empty()) {
+        out.restart = true;
+        out.why = "restart to apply: " + restart;
+    }
+}
+
+// The mod's luma.json checked again; what the Mods page shows of it is read again, and a change only a start takes
+// says restart.
+void begin_manifest(ContentReload& c) {
+    const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
+    const auto mod = std::find_if(session.started_with.begin(), session.started_with.end(),
+                                  [&](const galaxy::mods::ModInfo& m) { return m.id == c.id; });
+    if (mod == session.started_with.end() || !mod->package) {
+        end_content(false, c.id + " is not one of this session's .luma mods");
+        return;
+    }
+    std::vector<galaxy::modlog::StartPackage> others;
+    for (const galaxy::mods::ModInfo& m : session.started_with) {
+        if (m.package && m.id != c.id) others.push_back({m.id, m.path, m.enabled});
+    }
+    c.check = std::make_shared<ManifestCheck>();
+    std::thread([check = c.check, folder = mod->path, others = std::move(others), before = galaxy::mods::session_manifest_text(c.id)] {
+        check_manifest(*check, folder, others, before);
+        check->done.store(true, std::memory_order_release);
+    }).detach();
+}
+
 // A request of a served kind: code reloads as 1.0; the others as content reloads, one at a time.
 void begin_request(std::string id, galaxy::dev_session::ReloadRequest request) {
     using galaxy::dev_session::ReloadKind;
@@ -1206,6 +1286,9 @@ void begin_request(std::string id, galaxy::dev_session::ReloadRequest request) {
         case ReloadKind::Textures:
             begin_textures(*g_content);
             break;
+        case ReloadKind::Manifest:
+            begin_manifest(*g_content);
+            break;
         default:
             end_content(false, "not served yet");
             break;
@@ -1225,6 +1308,16 @@ void content_step() {
             }
         } else if (c.frames > 600u) {
             end_content(false, "the renderer did not read the textures again within 600 frames");
+        }
+    } else if (c.request.kind == galaxy::dev_session::ReloadKind::Manifest && c.check != nullptr) {
+        if (c.check->done.load(std::memory_order_acquire)) {
+            const ManifestCheck& check = *c.check;
+            c.count = check.count;
+            c.restart = check.restart;
+            if (check.ok && check.live) galaxy::mods::mods_changed_on_disk();
+            end_content(check.ok, check.why);
+        } else if (std::chrono::steady_clock::now() - c.began > std::chrono::seconds(60)) {
+            end_content(false, "the check of luma.json did not finish within 60 seconds");
         }
     }
 }

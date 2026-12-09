@@ -1731,6 +1731,62 @@ bool reload_kind_served(ReloadKind kind) {
     return std::find(std::begin(kReloadKindsServed), std::end(kReloadKindsServed), kind) != std::end(kReloadKindsServed);
 }
 
+}  // namespace galaxy::dev_session
+
+namespace galaxy::luma {
+namespace {
+bool same_json(const Value& a, const Value& b) {
+    if (a.data.index() != b.data.index()) return false;
+    if (const std::string* text = a.string()) return *text == *b.string();
+    if (const double* number = a.number()) return *number == *b.number();
+    if (const bool* flag = std::get_if<bool>(&a.data)) return *flag == std::get<bool>(b.data);
+    if (const Array* items = a.array()) {
+        const Array* others = b.array();
+        if (others == nullptr || items->size() != others->size()) return false;
+        for (std::size_t i = 0; i < items->size(); ++i) {
+            if (!same_json((*items)[i], (*others)[i])) return false;
+        }
+        return true;
+    }
+    if (const Object* fields = a.object()) {
+        const Object* others = b.object();
+        if (others == nullptr || fields->size() != others->size()) return false;
+        for (const auto& [name, value] : *fields) {
+            const Value* other = b.get(name);
+            if (other == nullptr || !same_json(value, *other)) return false;
+        }
+        return true;
+    }
+    return true;  // null
+}
+}  // namespace
+
+std::optional<std::vector<std::string>> changed_keys(std::string_view before, std::string_view after) {
+    const std::optional<Value> old_root = Parser(before).whole();
+    const std::optional<Value> new_root = Parser(after).whole();
+    if (!old_root || !new_root || old_root->object() == nullptr || new_root->object() == nullptr) return std::nullopt;
+    std::vector<std::string> changed;
+    for (const auto& [name, value] : *new_root->object()) {
+        const Value* old_value = old_root->get(name);
+        if ((old_value == nullptr || !same_json(*old_value, value)) && std::find(changed.begin(), changed.end(), name) == changed.end()) {
+            changed.push_back(name);
+        }
+    }
+    for (const auto& [name, value] : *old_root->object()) {
+        if (new_root->get(name) == nullptr && std::find(changed.begin(), changed.end(), name) == changed.end()) changed.push_back(name);
+    }
+    return changed;
+}
+
+bool key_needs_restart(std::string_view key) {
+    static constexpr std::string_view kLive[] = {"name", "version", "authors", "summary", "license", "links",
+                                                 "icon", "pictures", "options", "keys", "text"};
+    return std::find(std::begin(kLive), std::end(kLive), key) == std::end(kLive);
+}
+}  // namespace galaxy::luma
+
+namespace galaxy::dev_session {
+
 std::optional<ReloadRequest> parse_reload_request(std::string_view text, std::string& why) {
     const std::optional<luma::Value> root = luma::Parser(text).whole();
     if (!root || root->object() == nullptr) {
