@@ -10,6 +10,22 @@ test('modding docs build with no broken links, missing fields or unplaced pages'
   assert.ok(pages.length > 100, 'expected the full set of modding pages');
 });
 
+test('the front page offers four paths, each leading to real pages', () => {
+  const hub = [...files].find(([path]) => path.endsWith('docs/index.html'))?.[1]?.toString() ?? '';
+  const band = hub.slice(
+    hub.indexOf('id="band-paths"'),
+    hub.indexOf('</section>', hub.indexOf('id="band-paths"')),
+  );
+  const names = [...band.matchAll(/<strong>([^<]+)<\/strong>/g)].map((m) => m[1]);
+  assert.deepEqual(names, ['Players', 'Artists and mappers', 'Coders', 'Reference']);
+  for (const card of band.split('<article').slice(1)) {
+    assert.ok(
+      (card.match(/<li><a href=/g) || []).length >= 3,
+      'each path lists at least three pages',
+    );
+  }
+});
+
 test('every section has pages, and every page has one heading, a description and unique IDs', () => {
   for (const section of sections) assert.ok(section.pages.length, `${section.id} has no pages`);
   assert.ok(groups.length >= 2);

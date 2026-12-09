@@ -666,6 +666,23 @@ ${html}
   });
 }
 
+/**
+ * The paths of the docs' front page: each `## Heading` of index.md, its first paragraph, and the pages its list links
+ * to (keys from docs/modding/), in order. The first link is where the path's card leads.
+ */
+function hubPaths(body) {
+  const paths = [];
+  for (const part of body.split(/\r?\n(?=## )/)) {
+    const m = part.match(
+      /^## (.+)\r?\n+([^\r\n*][^\r\n]*)\r?\n+((?:\* \[[^\]]+\]\([^)\s]+\.md\)\r?\n?)+)/,
+    );
+    if (!m) continue;
+    const links = [...m[3].matchAll(/\]\(([^)\s]+\.md)\)/g)].map((l) => posix.normalize(l[1]));
+    paths.push({ heading: m[1].trim(), intro: m[2].trim(), links });
+  }
+  return paths;
+}
+
 function renderHub(ctx) {
   const { site, groups, hub, byKey } = ctx;
   const depth = hub.depth;
@@ -693,6 +710,18 @@ function renderHub(ctx) {
       return `<section class="docs-band" aria-labelledby="band-${g.id}"><h2 id="band-${g.id}">${escapeHtml(heading.heading)}</h2>${heading.intro ? `<p class="docs-band-intro">${escapeHtml(heading.intro)}</p>` : ''}<div class="docs-section-grid">${list.map(sectionCard).join('')}</div>${g.key ? `<p class="docs-band-more"><a class="docs-more-link" href="${r}${g.path}">${escapeHtml(text.groups[g.id]?.more || g.title)}</a></p>` : ''}</section>`;
     })
     .join('');
+  const paths = hubPaths(hub.body || '')
+    .map(({ heading, intro, links }) => {
+      const pages = links.map((key) => byKey.get(key) || ctx.landingsByKey.get(key));
+      const missing = links.filter((_, i) => !pages[i]);
+      if (missing.length)
+        throw new Error(`index.md: ${heading} links to no page: ${missing.join(', ')}`);
+      const [first, ...rest] = pages;
+      return `<article class="docs-section-card"><a class="docs-section-link" href="${r}${first.path}"><strong>${escapeHtml(heading)}</strong><span class="docs-card-text">${escapeHtml(intro)}</span></a><ul>${pages
+        .map((p) => `<li><a href="${r}${p.path}">${escapeHtml(p.navTitle || p.title)}</a></li>`)
+        .join('')}</ul></article>`;
+    })
+    .join('');
   const popular = text.popular
     .map((key) => byKey.get(key))
     .filter(Boolean)
@@ -706,6 +735,7 @@ function renderHub(ctx) {
 ${searchBox(site, depth, 'hub')}
 ${popular ? `<div class="docs-popular"><h2 id="popular">${escapeHtml(text.popularLabel)}</h2><ul>${popular}</ul></div>` : ''}
 <p class="docs-notice"><strong>${escapeHtml(site.docs.preview)}</strong> ${escapeHtml(site.docs.previewText)} <a href="${r}play/mods/">${escapeHtml(text.playerTipLink)}</a></p></section>
+${paths ? `<section class="docs-band" aria-labelledby="band-paths"><h2 id="band-paths">${escapeHtml(text.pathsHeading)}</h2><div class="docs-section-grid">${paths}</div></section>` : ''}
 ${startCards ? `<section class="docs-band" aria-labelledby="band-start"><h2 id="band-start">${escapeHtml(text.startHeading)}</h2><p class="docs-band-intro">${escapeHtml(text.startIntro)}</p><ol class="docs-steps">${startCards}</ol></section>` : ''}
 ${bands}
 </main>`;
