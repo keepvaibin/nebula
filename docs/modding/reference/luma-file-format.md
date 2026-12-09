@@ -193,7 +193,7 @@ code/PLATFORM/LIBRARY-FILE         Each extra library named in code.libraries, l
 | `android-arm64`, `android-x64` | `mod.so` | Loaded by the game's own loader. |
 | `ios-arm64` | `mod.dylib` | Unsigned. Not run on an iPhone or iPad: iOS runs only code signed with the app. The iOS Simulator runs it. |
 
-`lumalink build` builds all nine platforms by default.
+By default, `lumalink build` builds the seven platforms Nebula runs mods on, and any other platform the mod already lists.
 
 ### Rules for code
 

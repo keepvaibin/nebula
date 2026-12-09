@@ -63,11 +63,11 @@ LumaLink reads each plain memory write in a code list as a change to the game, t
 
 `source/convert-report.md` names every code and setting, and says what happened to it:
 
-* Popular codes, such as moon jump, infinite health, 60 FPS, widescreen or bloom, are recognized by their names. When Nebula has a setting that does the same, LumaLink names it. For example, a 60 FPS code points to **Frame rate limit**, and a widescreen code to **Aspect ratio**. Otherwise, the code gets an entry under its name in `source/code-patches.lum`, where you write the behavior in LumaScript.
-* A code that is turned off in the settings file is named and not converted.
+* Popular codes, such as moon jump, infinite health, 60 FPS, widescreen or bloom, are recognized by their names. When Nebula has a setting that does the same, LumaLink names it. For example, a 60 FPS code points to **Frame rate limit**, and a widescreen code to **Aspect ratio**. Otherwise, the code gets an entry under its name in `source/code-patches.lum`, where you write the behavior in LumaScript. Its memory writes are listed under that entry, each with the game function it changes and a hook to start from.
+* A code that is turned off in the settings file is named and not converted. If a `.gct` file has it too, it is converted, because Dolphin runs a code list whatever its settings say. The report says so.
 * Action Replay codes can't be read. Write what they do in LumaScript.
 * Codes with conditions, jumps, or inserted machine code can't be read as changes. They are counted under the code's name.
-* A `.gct` file doesn't name its codes. When a Dolphin settings file beside it has the same codes, LumaLink uses those names.
+* A `.gct` file doesn't name its codes. When a Dolphin settings file beside it has the same codes, LumaLink uses those names. The report counts the file's writes under each name, for example `60 FPS (2), Max Star Bits (1)`.
 * Dolphin's own settings, such as those in `[Core]` and `[Video_Settings]`, are not converted. When the player can make the same choice in Nebula, such as **Internal resolution**, the report names that setting.
 * Compiled code, such as Kamek `.bin` files, can't be converted.
 
@@ -129,7 +129,7 @@ The `source/` files are LumaScript, so you can read and change them like any mod
    lumalink convert MyRiivolutionMod.zip my-mod
    ```
 
-   LumaLink writes the folder `my-mod` and checks it. The folder must not exist yet.
+   LumaLink writes the folder `my-mod` and checks it. The folder must not exist yet. The conversion's notes come first. The last line, `Check of my-mod: Errors: 0. Notes: 0. Rules not checked: 0.`, counts what the check of the new folder found, not those notes.
 1. Pack the folder into a `.luma`:
 
    ```shell

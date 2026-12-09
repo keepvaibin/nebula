@@ -36,7 +36,7 @@ The LumaLink window runs the same commands from buttons. For each button and its
 | Command | Description |
 |---|---|
 | [`new`](new.md) | Start a mod: a folder with its luma.json and an empty base layer. |
-| [`check`](check.md) | Check a mod folder, a .luma or a .lumas with the game's own validator and list every problem. |
+| [`check`](check.md) | Check a mod folder, a .luma or a .lumas with the game's own validator and list every problem; a mod folder's scripts with the script checker too. |
 | [`pack`](pack.md) | Write a mod folder as a .luma, after the validator passes it with every rule checked. |
 | [`list`](list.md) | List what is in a .luma, or a kind of thing in your imported game. |
 | [`extract`](extract.md) | Write files out of a .luma, or out of your imported game. |

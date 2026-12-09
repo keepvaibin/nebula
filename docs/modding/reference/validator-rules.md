@@ -246,6 +246,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Name.Method` | virtual function "{found}" with the signature "{sig}" |
 | `Name.MethodHas` | virtual function "{found}" with the signature "{sig}" (its signatures: {has}) |
 | `Name.ModFunction` | function "{found}" of a mod that is on |
+| `Name.ModNoCode` | function "{found}" of {other}, which has no code for {platform} |
 | `Name.NotUtf8` | it is not written in UTF-8 |
 | `Name.Reserved` | a part is a device name Windows reserves (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 and the like) |
 | `Name.Service` | service "{found}" at version {sig} or a later one with the same major number |
@@ -348,6 +349,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 
 | Key | Words |
 |---|---|
+| `Media.Animated` | it is an animated WebP: Nebula shows still pictures only |
 | `Media.BannerSize` | a banner is 16 to 2048 pixels wide and 16 to 1024 high |
 | `Media.DescriptionTooLarge` | the description file is over 64 KiB |
 | `Media.IconSize` | the icon must be square, 64 to 1024 pixels on a side |
