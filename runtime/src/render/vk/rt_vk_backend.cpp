@@ -504,7 +504,10 @@ bool Backend::State::make_pipeline(unsigned index) {
         info.stage.module = module;
         info.stage.pName = "main";
         info.layout = layout;
-        made = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1u, &info, nullptr, &pipelines[index]) == VK_SUCCESS;
+        // With the renderer's pipeline cache (written to its file): a later start, or ray tracing turned on again, loads
+        // the pass from it instead of compiling it, whatever the driver's own disk cache holds.
+        made = vkCreateComputePipelines(device, vk::shared_pipeline_cache(), 1u, &info, nullptr, &pipelines[index]) ==
+               VK_SUCCESS;
         vkDestroyShaderModule(device, module, nullptr);
     }
     if (!made) {
