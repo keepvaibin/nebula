@@ -56,8 +56,8 @@ lumalink new moon-jump --id moon.jump --name "Moon jump" --summary "Hold jump to
   "categories": ["Gameplay"],
   "tags": ["power-up", "coins"],
   "icon": "media/icon.png",
-  "banner": "media/banner.webp",
-  "pictures": ["media/shot1.png", { "path": "media/shot2.webp", "caption": "A gold ball turns a Goomba into coins." }],
+  "banner": "media/banner.png",
+  "pictures": ["media/shot1.png", { "path": "media/shot2.png", "caption": "A gold ball turns a Goomba into coins." }],
   "game": { "id": "RMG", "regions": ["RMGE01", "RMGP01", "RMGJ01", "RMGK01"] },
   "nebula": ">=2.0.0",
   "needs": [ { "id": "lumakit", "version": ">=1.0.0" } ],
@@ -125,6 +125,8 @@ A key not on this list is an error (L202), and a missing required key is an erro
 | `pre_standard` | No | Keys of the previous mod format. For more information, see [Keys of the previous format](#keys-of-the-previous-format). |
 
 The files that `icon`, `banner`, `pictures` and `description` name must be directly in `media/`, not in a folder inside it (L209).
+
+Use PNG or JPEG for the pictures. Nebula 2.0.0 can't show WebP yet: a WebP picture passes the check, but the game shows that it can't be read.
 
 ### text
 

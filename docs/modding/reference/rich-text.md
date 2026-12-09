@@ -54,7 +54,7 @@ Each block starts at the beginning of a line. A blank line ends a paragraph, a l
 | A line indented by 2 or more spaces after an item | More of the same item. |
 | `> [!NOTE]`, `> [!TIP]` or `> [!WARNING]`, then `> ` lines | A callout card of that kind, with the `> ` lines inside it. |
 | `> ` lines with no `[!KIND]` first | A quote. |
-| `![Caption](media/FILE.png)` alone on a line | A picture, with its caption. PNG, JPEG or WebP, directly in the mod's `media/` folder. |
+| `![Caption](media/FILE.png)` alone on a line | A picture, with its caption. PNG, JPEG or WebP, directly in the mod's `media/` folder. Use PNG or JPEG: Nebula 2.0.0 can't show WebP yet. |
 | `---` alone on a line | A line across the page. |
 | Any other line | A paragraph. Lines that follow each other join into one paragraph. |
 
