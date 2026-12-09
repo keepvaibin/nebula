@@ -9,7 +9,11 @@ Refused:
   body at its start: geometry, not light);
 - rt_item_light or rt_fill_light without their character clause;
 - a light set's table read past its fill (kSetBytes 32: the camera key is not uploaded);
-- the rig's helpers back: rt_eye_key, rt_base_over, kEyeKeyShare, rt_item_character.
+- the rig's helpers back: rt_eye_key, rt_base_over, kEyeKeyShare, rt_item_character;
+- what a ray meets: a glow's emission decoded twice (rt_lin(h.emission): its strength over 1 raised to the 2.4th
+  power, a glowing body flat white in glass and mirrors), a character's emission over its art's colour (rt_hit_read
+  without its being clause), the local lamps' light through a draw's sky share (rt_item_sky(own, d...): lamps
+  dimmed on a dark-ambient draw, RTQA-026).
 """
 import argparse
 import pathlib
@@ -47,6 +51,7 @@ def problems(root):
     if not files:
         return [f"{SHADERS}: no shaders found under {root}"]
     common = None
+    shade = None
     for path in files:
         text = strip_comments(path.read_text(encoding="utf-8"))
         if path.name == COMMON:
@@ -77,8 +82,19 @@ def problems(root):
         m = re.search(r"static\s+const\s+uint\s+kSetBytes\s*=\s*(\d+)u?\s*;", text)
         if m and int(m.group(1)) != SET_BYTES:
             found.append(f"{SHADERS}/{path.name}: kSetBytes {m.group(1)}: a light set is its fill alone ({SET_BYTES})")
+        for m in re.finditer(r"rt_lin\(\s*h\.emission\b", text):
+            n = text.count("\n", 0, m.start()) + 1
+            found.append(f"{SHADERS}/{path.name}:{n}: rt_lin(h.emission): an emission decoded twice, its strength raised to a power")
+        for m in re.finditer(r"rt_item_sky\(\s*own\s*,\s*(d|d_seen|rt_grid_light_as)\b", text):
+            n = text.count("\n", 0, m.start()) + 1
+            found.append(f"{SHADERS}/{path.name}:{n}: the lamps' light through the draw's sky share (rt_item_sky)")
+        if path.name == "rt_shade.hlsli":
+            shade = text
     if common is None:
         return found + [f"{SHADERS}/{COMMON}: missing"]
+    emission = re.search(r"h\.emission\s*=\s*own_most[^;]*;", shade or "", re.S)
+    if emission is None or not re.search(r"h\.being\s*\?\s*1\.0f?", emission.group(0)):
+        found.append(f"{SHADERS}/rt_shade.hlsli: rt_hit_read's emission has no being clause (a character shows its art's colour at most)")
     for name, why in (("rt_item_light", "a character takes the frame's light"), ("rt_fill_light", "a character takes no fill")):
         body = function_body(common, name)
         if body is None:

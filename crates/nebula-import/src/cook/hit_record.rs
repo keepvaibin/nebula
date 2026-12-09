@@ -2452,15 +2452,15 @@ mod tests {
         assert_eq!(glow_with_rule("testmodel", "LaserBeam_v", &r).0[3], -600.0);
         assert_eq!(glow_with_rule("vrsky", "CableMat_v", &r).1, GLOW_NONE);
         assert_eq!(glow_with_rule("testmodelbloom", "CableMat_v", &r).1, GLOW_NONE);
-        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, -300.0], GLOW_NAME));
+        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, -500.0], GLOW_NAME));
         // A row of lava (the energy audit's) sets its strength and keeps the name rule.
         let row = glow_with_rule("lavahomeplanet", "lavamat_v", &r);
-        assert!(row.1 == GLOW_NAME && row.0[3] < 0.0 && row.0[3] > -300.0, "{row:?}");
+        assert!(row.1 == GLOW_NAME && row.0[3] < 0.0 && row.0[3] > -500.0, "{row:?}");
         // The colour it shows with its own map (a red-orange map under a yellow-green register), not the register's.
         let mut lava = r.clone();
         lava.base = [0.55, 1.0, 0.02];
         lava.shown = Some([0.5, 0.25, 0.0]);
-        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &lava), ([1.0, 0.5, 0.0, -300.0], GLOW_NAME));
+        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &lava), ([1.0, 0.5, 0.0, -500.0], GLOW_NAME));
         // A material showing almost nothing at the cook keeps the colour it had.
         lava.shown = Some([0.01, 0.0, 0.0]);
         assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &lava).0[1], 1.0);

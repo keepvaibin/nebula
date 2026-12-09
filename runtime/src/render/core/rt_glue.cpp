@@ -1179,6 +1179,31 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_->frame_lamps_game = rt_->frame_lamps_glows = rt_->frame_lamps_effects = rt_->frame_lamps_beams = 0u;
         // Past the list's room the game's lamps and the effects' that light the view most are kept, never the first
         // drawn: a heavy stage (a reactor's hundreds of glows and sparks) keeps the lamps beside the player.
+        // The star core's landmark lamp by its own glow draw (rt_scene_items): one source, its colour the art's live
+        // one and its light rising with the core's size (dim and small with no Grand Star, full with six).
+        if (rt_->frame_core_found) {
+            for (core::RtLamp& lamp : rt_->frame_lamp_input) {
+                if (!lamp.macro) {
+                    continue;
+                }
+                std::copy_n(rt_->frame_core_colour, 3u, lamp.colour);
+                std::copy_n(rt_->frame_core_body, 3u, lamp.position);
+                lamp.radius = rt_->frame_core_body[3];
+                lamp.candela = rt_->frame_core_candela;
+            }
+            const float told[4] = {rt_->frame_core_colour[0], rt_->frame_core_colour[1], rt_->frame_core_colour[2],
+                                   rt_->frame_core_candela};
+            bool moved = false;
+            for (int c = 0; c < 4; ++c) {
+                moved |= std::fabs(told[c] - rt_->core_told[c]) > 0.02f * std::max(std::fabs(rt_->core_told[c]), c < 3 ? 1.0f : 100.0f);
+            }
+            if (moved) {
+                std::copy_n(told, 4u, rt_->core_told);
+                std::fprintf(stderr, "[rt] star core: colour %.2f %.2f %.2f, body %.0f units, %.0f cd\n", static_cast<double>(told[0]),
+                             static_cast<double>(told[1]), static_cast<double>(told[2]), static_cast<double>(rt_->frame_core_body[3]),
+                             static_cast<double>(told[3]));
+            }
+        }
         const auto score = [&](const core::RtLamp& lamp) {
             return lamp.macro ? kRtLandmarkScore : core::rt_lamp_score(lamp, in.world_from_eye);
         };
@@ -1650,6 +1675,7 @@ bool RenderCore::rt_takes_lamps() {
     }
     std::vector<core::RtLamp>& lamps = rt_->frame_lamp_input;
     lamps.clear();
+    rt_->frame_core_found = false;
     rt_->frame_hidden_volumes.clear();
     rt_->frame_beam_lamps.clear();
     rt_->frame_hidden_lights.clear();
@@ -1695,7 +1721,9 @@ bool RenderCore::rt_takes_lamps() {
         lamp.candela = light.candela;
         if (light.kind == NEBULA_RT_LIGHT_STAR_CORE) {
             // The Comet Observatory's star core (its place, `radius` its scale; the game gives it no light of its own):
-            // a landmark's lamp that reaches the plaza, the terraces and the domes about it (kRtMacroMost*).
+            // a landmark's lamp that reaches the plaza, the terraces and the domes about it (kRtMacroMost*). Its colour,
+            // body and light are its own glow draw's once that is walked (rt_scene_items: CoreMat's live colour as the
+            // game's Revival0-6 animation sets it, its size as it grows with the Grand Stars); these stand until then.
             const float scale = light.radius > 0.0f && std::isfinite(light.radius) ? light.radius : 1.0f;
             lamp.macro = true;
             lamp.radius = kRtStarCoreRadius * scale;
@@ -3422,13 +3450,38 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 float colour[3];
                 const float strength = core::rt_live_glow(look, live_glow, colour);
                 const bool lamp_fits = bound[3] > 0.0f && bound[3] <= kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
+                // The Observatory's star core's own glow (a glow by luminance whose body stands within the landmark lamp's,
+                // rt_takes_lamps): its live colour, its size and its light by its luminance are the landmark lamp's, the
+                // core's one light (a lamp of its own besides lit the plaza twice, in two colours). It makes no lamp here.
+                bool star_core = false;
+                if (strength < 0.0f && bound[3] > 0.0f && std::isfinite(bound[0] + bound[1] + bound[2] + bound[3])) {
+                    for (const core::RtLamp& landmark : rt_->frame_lamp_input) {
+                        const float dx = bound[0] - landmark.position[0], dy = bound[1] - landmark.position[1],
+                                    dz = bound[2] - landmark.position[2];
+                        if (landmark.macro && dx * dx + dy * dy + dz * dz <= landmark.radius * landmark.radius) {
+                            star_core = true;
+                            break;
+                        }
+                    }
+                }
+                if (star_core) {
+                    const float metres = bound[3] / core::kRtUnitsPerMetre;
+                    const float candela = -strength * 3.14159265f * metres * metres * kRtGlowShare;
+                    if (!rt_->frame_core_found || candela > rt_->frame_core_candela) {
+                        rt_->frame_core_found = true;
+                        std::copy_n(colour, 3u, rt_->frame_core_colour);
+                        std::copy_n(bound.data(), 4u, rt_->frame_core_body);
+                        rt_->frame_core_candela = candela;
+                    }
+                }
+                const float lamp_strength = star_core ? 0.0f : strength;
                 // A cone of light (core::rt_cone_of: the flat translucent cone under Captain Toad's headlamp, Megaleg's
                 // and Kingfin's eye beams, the mansions' glaring lights), drawn from its own vertices under one world
                 // matrix: a spotlight along it (a beam that widens, its candela the row's), its light on what the cone
                 // falls on and in the air in it, never a lamp about the cone's middle that lit every way. Its draws stand.
                 core::RtCone cone;
                 bool coned = false;
-                if (strength != 0.0f && !skinned && mesh.site_stride >= 12u && block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
+                if (lamp_strength != 0.0f && !skinned && mesh.site_stride >= 12u && block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
                     (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u && item.matrix < block.joint_count && block.joints != nullptr) {
                     const float(*rows)[4] = block.joints + 3u * item.matrix;
                     registries_.with_live_mesh(item.mesh, [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride,
@@ -3441,7 +3494,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 }
                 // Its chain, where it is not one lamp and the game drew it from its own vertices under one world matrix.
                 std::vector<RtGlowLink> chain;
-                if (strength != 0.0f && !lamp_fits && !coned && mesh.site_stride >= 12u) {
+                if (lamp_strength != 0.0f && !lamp_fits && !coned && mesh.site_stride >= 12u) {
                     if (block.calc_mode == 0u && block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u &&
                         item.matrix < block.joint_count && block.joints != nullptr) {
                         const float(*rows)[4] = block.joints + 3u * item.matrix;
@@ -3483,7 +3536,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     ++rt_->frame_glow_cones;
                 } else if (!chain.empty()) {
                     ++rt_->frame_glow_chains;
-                } else if (strength != 0.0f && lamp_fits) {
+                } else if (lamp_strength != 0.0f && lamp_fits) {
                     glow_body = !second;
                     rt_->frame_glow_unshadowed += glow_body ? 1u : 0u;
                     core::RtLamp lamp;
@@ -3499,7 +3552,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     // listed bits, or kRtItemArea, set on this item then.
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
-                } else if (strength != 0.0f && !second) {
+                } else if (lamp_strength != 0.0f && !second) {
                     words[1] |= kRtItemArea;
                     ++rt_->frame_area_lights;
                     // Its bound's far side past the gathered rays' reach from the eye (Bowser Jr.'s Lava Reactor's lava

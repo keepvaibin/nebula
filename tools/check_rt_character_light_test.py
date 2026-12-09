@@ -1,7 +1,8 @@
 """check_rt_character_light.py's own checks, run by ctest (galaxy_rt_character_light_check_tests): the tree as it is
 passes, and each planted fault is refused (the camera key back as a floor in rt_apply, the lit colour multiplied for a
 character, a character's own light set in rt_item_light, its fill in rt_fill_light, a character boost in the hit shading,
-the key read from the set table, the table back at 64 bytes)."""
+the key read from the set table, the table back at 64 bytes, an emission decoded twice, a character's emission at its
+light's strength, the lamps through a hit's sky share)."""
 import contextlib
 import io
 import pathlib
@@ -75,6 +76,17 @@ class CharacterLight(unittest.TestCase):
                                          "        lit = min(lit * 4.59f, 1.0f);\n"
                                          "    }"),
                      "a character shaded apart from the ground")
+
+    def test_an_emission_decoded_twice(self):
+        self.refused(lambda t: t.replace(SHADE, "        return h.emission;  // linear already (rt_hit_read)",
+                                         "        return rt_lin(h.emission);"), "decoded twice")
+
+    def test_a_character_glowing_at_its_lights_strength(self):
+        self.refused(lambda t: t.replace(SHADE, "* (h.being ? 1.0f : strength)", "* strength"), "no being clause")
+
+    def test_the_lamps_through_a_hits_sky_share(self):
+        self.refused(lambda t: t.replace(SHADE, "    const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce",
+                                         "    const float3 sky_o = rt_item_sky(own, d, rt_sky_mean(), 1.0f);"), "sky share")
 
     def test_the_rig_multiply_by_its_old_name(self):
         self.refused(lambda t: t.replace(APPLY, LIT, LIT + "\n    const float over = rt_base_over(base.a);"), "rt_base_over")
