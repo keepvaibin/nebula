@@ -28,8 +28,8 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 | Argument | Description |
 |---|---|
 | `<FOLDER>` | The mod folder. |
-| `<VALUE>` | What the item takes: a model (.glb), a mod's id, a name, a language, a file. |
-| `<ITEM>` | What to add: character, need, conflict, after, before, takes-over, author, text, permission, option, layer, file, asset, texture, icon, picture, save, script. |
+| `<VALUE>` | What the item takes: a model (.glb), a mod's id, a name, a language, a file, a table's game path. |
+| `<ITEM>` | What to add: character, need, conflict, after, before, takes-over, author, text, permission, option, layer, file, asset, texture, icon, picture, save, patch, script. |
 
 ## Options
 
@@ -58,7 +58,7 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 | `--when-code` | layer: the mod's code chooses it before content loads. |
 | `--at <PATH>` | file: the game path it is placed at; asset: its path in the mod (default its name); texture: the game texture's name (default the file's name). |
 | `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
-| `--layer <LAYER>` | file, asset, texture: the layer it goes into. |
+| `--layer <LAYER>` | file, asset, texture, patch: the layer it goes into. |
 | `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
 | `--region <REGION>` | save: the region the save file is for. |
 | `--names <FOLDER>` | The game's self-description folder (function rows and types), for the rules on a mod's code. Default: the installed Nebula's when it is the target's release, else the target's. |

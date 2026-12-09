@@ -37,6 +37,7 @@ A folder with a `luma.json`.
 | **Make a .luma** | Packs the mod into a `.luma` file to share. | [`lumalink pack`](pack.md) |
 | **Add to Nebula** | Packs the mod and adds it to the installed Nebula's mods, without starting the game. | [`lumalink run`](run.md) |
 | **Compare a .luma with its folder** | Asks for a `.luma` and says whether it is exactly what this folder packs to. | [`lumalink verify`](verify.md) |
+| **Explore the game** | Opens [Exploring your game](#exploring-your-game) for this mod, so you can make a table patch in it from there. | [`lumalink list`](list.md) |
 
 When the installed Nebula has Dev Mode, two more choices set how **Play in Nebula** runs:
 
@@ -110,6 +111,23 @@ Choose who the model replaces in **Stands in for**: **Mario** or **Luigi**. Both
 
 The same templates are in `lumalink new --template`. For more information, see [lumalink new](new.md).
 
+## Exploring your game
+
+**Explore the game**, in **Settings** or on a mod's screen, shows what is in your game, by the names a mod uses for it. It reads the game files the window uses: the installed Nebula's, the `game.pak` you chose, or the ones you imported.
+
+| Tab | What it lists |
+|---|---|
+| **Galaxies** | Each galaxy by its name in the game, with its stage folder and its stars. |
+| **Tables** | Each table, with its rows, its columns and the column a patch finds its rows by. |
+| **Models** | Each model, with its parts and textures. |
+| **Messages** | Each line of the game's words, by its id, in your language when the game has it. |
+| **Sounds** | The music tracks, by the name a stream sound's `replace` takes, and the sound effects. |
+| **Files** | Every file of the game, with its size. |
+
+Type in **Search** to narrow the list; it finds a name or a word of what it is. Select an item to see it in full, then select **Copy the name** to use it in your mod.
+
+Opened from a mod's screen, a table has **Make a patch of it in** *your mod*. It writes an empty patch, keyed as the table needs, to `layers/base/patches/`. A patch that is there already is never written over. For more information, see [`lumalink add patch`](add.md).
+
 ## Settings
 
 | Row | What it does | Command |
@@ -124,6 +142,7 @@ The same templates are in `lumalink new --template`. For more information, see [
 | **Check for updates when LumaLink starts** | Turns the start-up check on or off. | |
 | **Check for updates now** | Looks for a newer LumaLink. | [`lumalink update`](update.md) |
 | **Make a new mod** | The same as in **Add mods**. | [`lumalink new`](new.md) |
+| **Explore the game** | Opens [Exploring your game](#exploring-your-game). | [`lumalink list`](list.md) |
 | **Add LumaScript to Visual Studio Code** | Installs the LumaScript extension in Visual Studio Code. | |
 
 Without game files, mods are checked without the rules that read the game, and the window says so until you import your disc or choose a `game.pak`.
@@ -134,7 +153,7 @@ When a newer LumaLink is available, the window says so, with **What's new**, **N
 
 | Key | What it does |
 |---|---|
-| Esc | Goes back: from a mod's screen or **Settings** to Home. |
+| Esc | Goes back: from a mod's screen or **Settings** to Home, and from **Explore the game** to where you opened it. |
 
 ## Further reading
 
