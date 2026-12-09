@@ -9,15 +9,13 @@ contentType: reference
 
 The `draw.light` service adds your mod's own lights to the world. A light has a place, a color and an intensity in candela.
 
+Your lights join the game's own light set, the way a Luma's glow or a fireball's light does. A light fades in over half a second when you add it and fades out when you remove it. It lasts until you remove it or your mod stops, in whatever scene is running, and lights nothing while the game loads a scene. Places are in the game's world units (centimeters). A color is 0 to 1 per channel, in sRGB, as the game's own lights give it.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `draw.light` | 1.0 | None | `LUMA_SERVICE(slot, "draw.light", "1.0")` | `use svc.draw.light` |
 
 The header is `native/include/luma_draw_light.h`. In LumaScript, a service is called by the last part of its name, such as `light.` for `draw.light`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's draw.light service: a mod's own lights in the world. A light is a point at a place, of a color and an intensity in candela (the intensity sets how far it reaches). It joins the game's own light set as the game's lamps do (a Luma's glow, a fireball's): every such lamp lights the scene, fading in over half a second when it is added and out when it is removed. A light lives until remove or the mod's end; it is in whatever scene runs, and in none while the game loads one. Units: the game's world units (centimeters) and axes; color 0 to 1 as the game's own lights give it (sRGB).
 
 ## Limits and constants
 

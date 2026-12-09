@@ -13,15 +13,13 @@ The `audio` service plays your mod's cooked sounds on the game's buses, streams 
 
 Capture from a microphone or camera is in the [capture services](capture.md).
 
+Your sounds go into the game's own mixer on four buses, and each follows one of the game's volume settings: the effects and UI buses follow Sound effects, the voice bus follows Voices and the music bus follows Music. No call waits for the drive or a device. A stream is a buffer your mod fills; the game never calls your code from its audio thread. When your mod stops, its sounds stop the same moment.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `audio` | 1.1 | None | `LUMA_SERVICE(slot, "audio", "1.1")` | `use svc.audio` |
 
 The header is `native/include/luma_audio.h`. In LumaScript, a service is called by the last part of its name, such as `audio.` for `audio`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's audio service. `audio` 1.0, no permission: a mod plays its cooked sound effects (3.7's NSFX: `layers/<l>/assets/<path>.sound.json`, cooked at the game's start) and pushes sound it makes itself (a synthesiser, a decoded movie, a voice chat) as a stream. Both go into the game's own mixer, after the game's voices, on four buses that follow the game's volume settings: effects and ui (Sound effects), voice (Voices), music (Music); the master volume and the output device are the game's. Every call is the game thread's and never waits for the drive or a device: what waits is an event at a frame's start. A call may wait for the audio thread's mix of one block, which holds the service's lock while it mixes every mod's voices, streams and taps (a block is a few milliseconds of sound; mixing it takes far less). No mod code ever runs on the audio thread: a stream is a ring the mod fills, never a callback. A mod that stops is silent the same audio frame. A voice can be heard from a place in the world (play_at); the game's own sounds start by name (game_play); the game's music can be replaced (music); the mix can be listened to (tap_open). Capture is luma_capture.h.
 
 ## Limits and constants
 

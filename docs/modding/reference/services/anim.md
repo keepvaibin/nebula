@@ -9,15 +9,13 @@ contentType: reference
 
 The `anim` service plays a clip of an actor's model or of a model your mod attached, the way the game plays its own. Your mod can read the clip's frame, mark frames, and get an event at each mark and at the end.
 
+A clip starts from a frame you choose, at a rate, once or looping, and blends in from the pose the model had. The clip is the model's own: a glTF animation of your mod's model, a clip of the game's model, or your replacement of one. Its joint, texture, color and visibility tracks of the same name start together, as the game's do.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `anim` | 1.1 | None | `LUMA_SERVICE(slot, "anim", "1.1")` | `use svc.anim` |
 
 The header is `native/include/luma_anim.h`. In LumaScript, a service is called by the last part of its name, such as `anim.` for `anim`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's anim service: a clip of an actor's model played as the game plays its own (its joint, texture, color, texture-swap and visibility clips of one name started together), from a frame, at a rate, once or looping, blended from the pose it had; its frame read; frames of it marked, each mark an event as the clip passes it; its end an event. The clip is the model's own (a mod model's glTF animations, a game model's clips, or the mod's replacement of one).
 
 ## Limits and constants
 

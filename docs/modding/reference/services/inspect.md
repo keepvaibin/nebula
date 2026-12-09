@@ -19,10 +19,6 @@ Outside a stage (the title screen, the file select, a loading screen), the calls
 
 The header is `native/include/luma_inspect.h`. In LumaScript, a service is called by the last part of its name, such as `inspect.` for `inspect`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
-### Details from the header
-
-LumaCore's inspect service: what the game has loaded, read for tools (a stage list, the scene's actors, collision and gravity near a point), and two dev conveniences (reload the scenario, set the Observatory's Grand Star count). No permission, except set_grand_stars outside Dev Mode (permission "inspect.progress"). Every call is the game thread's; strings are UTF-8 with a NUL, cut at a character's end to fit.
-
 ## Limits and constants
 
 | Name | Value | Description |

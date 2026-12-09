@@ -11,16 +11,19 @@ contentType: reference
 
 No call blocks. Every call runs on the game thread, and what your mod waits for arrives as an event at the start of a frame. Both services share the events, the limits and the socket rules. A handle belongs to the service that made it.
 
+Each minor version adds to both services:
+
+- 1.1: UDP. A socket open to anyone on this machine or the local network (`net.local`'s `udp_open`), or one tied to a single peer (`udp_connect`). Datagrams are sent and received whole.
+- 1.2: local endpoints by name (`net.ipc`, under `net.local`'s permission): named pipes on Windows and Unix sockets elsewhere, with the same calls and events as TCP.
+- 1.3: TLS 1.2 and 1.3, and HTTP/1.1 requests whose answers arrive as events. `tls_connect` checks the host's certificate against the root list that ships with the game, plus any roots your mod lists under `roots` in its net permission. `tls_listen` (`net.local`) serves with your mod's own certificate.
+- 1.4: WebSocket clients (`ws://` and `wss://`). Whole messages arrive as `MESSAGE` events and go out with `ws_send`; the service answers pings for you.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `net.local` | 1.4 | `net.local` | `LUMA_SERVICE(slot, "net.local", "1.4")` | `use svc.net.local` |
 | `net.internet` | 1.4 | `net.internet` | `LUMA_SERVICE(slot, "net.internet", "1.4")` | `use svc.net.internet` |
 
 The header is `native/include/luma_net.h`. In LumaScript, a service is called by the last part of its name, such as `local.` for `net.local`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's net services. Layer 1: `net.local` TCP on this machine and the local network, permission "net.local". Layer 2: `net.internet` TCP to the hosts the mod's luma.json names, by name or address, permission "net.internet" (the player sees the hosts). Every call is the game thread's, never blocks, and what waits is an event at a frame's start. Both share the events, the limits and the socket calls' rules; a handle belongs to the service that made it. Minor 1 of both adds UDP: a socket open to anyone on this machine or the local network (net.local's udp_open), one tied to a single peer (udp_connect, both services), datagrams sent whole and taken whole. Minor 2 adds local endpoints by name (net.ipc, under net.local's permission: "programs on this device"): named pipes on Windows, Unix sockets elsewhere, the stream calls and events of TCP. Minor 3 adds TLS (1.2 and 1.3; the game's one library on every platform): tls_connect checks the host's certificate against the root list shipped with the game plus the roots the mod's luma.json adds for itself (`roots` on its net permission), tls_listen (net.local) serves with the mod's own certificate; and HTTP/1.1 requests (http, https) whose answers come as events. Minor 4 adds WebSocket clients (ws://, wss://; RFC 6455): whole messages in (MESSAGE) and out (ws_send), pings answered by the service.
 
 ## Limits and constants
 

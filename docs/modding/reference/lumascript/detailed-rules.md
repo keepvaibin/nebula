@@ -96,11 +96,10 @@ block's `}`, the next statement may follow on the same line (`enter { ... } wait
 
 ## Handles across a stage change
 
-6.2's last paragraph reads: an object goes in one of two ways, and a handle learns both: one by one, through the
-destructor rows of its class (`LUMA_TELL` on `NameObj::~NameObj` and its overrides); and all at once when a stage's
-arena is released (`NebulaArena::destroy` runs no destructor for most actors): the kernel tells the mod the
-released address range and `lumart` empties every handle whose object lies in it. A test: a
-`ref<Kuribo>` kept in a module `var` across a stage change gives `none`. `ref<C>` takes only a class derived
+An object goes in one of two ways, and a handle notices both: one at a time, when the object's destructor runs, and
+all at once when a stage is unloaded, which frees most actors without running their destructors. Either way, every
+handle to a freed object becomes empty. So a `ref<Kuribo>` kept in a module `var` across a stage change gives
+`none`. `ref<C>` takes only a class derived
 from `NameObj` (or one the self-description marks with a lifetime); anything else is a compile error naming it.
 
 ## Operators and precedence
@@ -310,14 +309,11 @@ for `&&` (`and`), `||` (`or`) and a prefix `!` (`not`).
   It marks it only from evidence:
   - the function tests it (`if (p)`, `p != nullptr`, `p == nullptr` before any use);
   - or it passes it only to a parameter that is itself may-be-null, followed through the calls;
-  - or a hand-kept list row gives the reason.
+  - or a reviewed exception, written down with its reason.
   Passing `none`, or a `T?`, to a `T` parameter is a compile error naming the function and the parameter: "test it
   first (`if let`) or give a value". A `var x` argument is never null.
-  Rows with their evidence:
-  - `LiveActor::initModelManagerWithAnm` 2nd: LiveActor.cpp:382 and 384 test it, and ModelManager.cpp:437.
-  - `MR::calcGravityVector(const LiveActor *, ...)` 3rd: through calcGravityVectorOrZero to
-    PlanetGravityManager::calcTotalGravityVector, which tests it at :21. 4th: GravityUtil.cpp:45 tests it.
-  - `MR::getFirstPolyOnLineToMap` 1st and 2nd: getFirstPolyOnLineCategory tests both (MapUtil.cpp:79 and 83).
+  For example, these parameters may be none: the 2nd of `LiveActor::initModelManagerWithAnm`, the 3rd and 4th of
+  `MR::calcGravityVector(const LiveActor *, ...)`, and the 1st and 2nd of `MR::getFirstPolyOnLineToMap`.
 - Text with a `T?`. Interpolating a `T?` (`"{x}"`) is a compile error: "`x` may be none: write
   `{x ?? ...}` or test it with `if let`". A `T?` given where a `T` goes is the same error, for the mod's own
   functions as for the game's.
@@ -330,7 +326,7 @@ for `&&` (`and`), `||` (`or`) and a prefix `!` (`not`).
   - These rows answer with no player instead of reading one: `MR::getPlayerPos`, `getPlayerCenterPos`,
     `getPlayerRotate`, `getPlayerShadowRotate` and `getPlayerGravity` give none (`vec3?`); `getPlayerHitRadius`
     gives 0; `isPlayerInAreaObj` gives false; `getPlayerUpVec`, `getPlayerFrontVec`, `getPlayerSideVec` and
-    `getPlayerGroundPos` leave their out-parameter as it was (PlayerUtil.cpp).
+    `getPlayerGroundPos` leave their out-parameter as it was.
   - Every other function of `MarioAccess` and of the player in `MR` reads the player with no test, as the game
     calls it only with one: call it inside `if let p = MarioAccess::getPlayerActor() { ... }`. Called with no player,
     it faults inside the game, and the game stops.
@@ -456,7 +452,7 @@ Built-in names take positional arguments only. `json` alone is no value (S0083).
   are json data; a struct or enum of the mod whose fields are json data. A game struct by value is not (its fields
   may be pointers: copy what is wanted into a struct of the mod). Views, `ref`s, functions, `bytes`, tasks, pending
   results, classes and service handles are not either (S0094).
-- How it is written (4.3 and lumart follow this; `json.decode` reads the same back):
+- How it is written (`json.decode` reads the same back):
 
   | Value | json |
   |---|---|
@@ -564,8 +560,7 @@ statement in these places, and only these. Each is S0103, naming the name and wh
 - a local of a state's body read in its `update` or `exit`, which run on later frames: `Script.Keep.State`.
 
 The rule follows the type through `?`, tuples, lists, sets and maps. A local list of views lives as long as a local
-view, so it is allowed. It is refused wherever the view itself would be. This replaces 6.1's "a container", which
-read as any container.
+view, so it is allowed. It is refused wherever the view itself would be.
 
 A plain game struct (no vtable, crossing by value) read through a view is the script's copy, and also through `?.`
 (`let b = a?.mBox` is `Box?`, a copy). It is no view.
@@ -620,7 +615,7 @@ the word.
 
 ## `on frame` and `on step`
 
-- `on frame { }` stays lumart's frame pass: at the frame's start in list order, before the mod's tasks
+- `on frame { }` is the mod's frame pass: at the frame's start in list order, before the mod's tasks
  . It runs while the world is held. One per module: the mod's one frame pass calls each module's in
   module list order. `on start` and `on stop` are one per module the same way (starts in module order, stops in
   reverse), as is LumaKit's `on mods.stopped`.
@@ -650,7 +645,7 @@ the word.
 - `wait N seconds` counts world steps at 60 a second: ceil(N × 60) steps, N an `int` or `f32` of at least 0. It
   follows the world's rate and stops while the world is held, as "game time; paused when the game
   pauses" said. A real-time wait is `wait until time.monotonic_ns >= end`.
-- How lumart does it: in its frame pass it reads `time.now` once; a frames wait resumes when `frame` reaches its
+- How it works: in the mod's frame pass it reads `time.now` once; a frames wait resumes when `frame` reaches its
   end, a seconds wait when `step` does. No timer is opened for a wait, so the service's 64 timers a mod are the
   script's own (`time.timer`). A mod whose code waits imports `time` 1.0 (the compiler adds the import; it needs no
   permission).
@@ -725,8 +720,7 @@ For what hooks, tasks and states do, see [Hooks](hooks.md), [Tasks](tasks.md) an
 ## `keep` and `kept`
 
 - `keep(value) -> bool` in `on stop`'s own body: the value, json data, encoded by the compiler, handed to
-  LumaCore's `keep`; true when kept, false when over 1 MiB encoded (lumart also writes that to the
-  mod log). The last call wins.
+  LumaCore's `keep`; true when kept, false when over 1 MiB encoded (the Mod Log also says so). The last call wins.
 - `kept<T> -> T?` in `on start`'s own body, before any `wait` on its path (the kept bytes last until `start`
   returns): what the previous load of the mod's code kept this session, decoded as T; `none` when nothing was kept
   or the bytes are not a T (a changed struct after a reload), the latter also in the mod log.
@@ -812,8 +806,7 @@ function of the header for C mods.
     its event. `R` is the event's value (u64), or the take's result
     (below). It is `none` for any answer, including refusal.
 - Take functions. A member whose comment says `inside the <KIND> event's call` is that event's take. It is not
-  callable from a script: the closure's event record has the taken `text` or `bytes` as `data`, which the compiler
-  takes in the call lumart makes. A waited request's `R` is that data.
+  callable from a script: the closure's event record has the taken `text` or `bytes` as `data`. A waited request's `R` is that data.
 - `svc.Answer` is the enum of the answers the registry defines (`Denied`, `Absent`, `NotFound`, `Exists`,
   `Io`, `Timeout`, `Closed`, `Memory`, `Busy`, `Format`, `TooLarge`, `Unreachable`, `State`): every `LUMA_E_*` status
   except the mistakes (`ARGUMENT`, `THREAD`, `HANDLE`, `LIMIT`) and `CANCELLED`. It is one

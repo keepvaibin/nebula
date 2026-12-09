@@ -60,6 +60,8 @@ Each Nebula release publishes its mod SDK as `Nebula-<version>-ModSDK.zip` on it
 
 `lumalink target sync` adds the installed Nebula's own target the same way, from the self-description, headers and mods it installed. A Nebula newer than every target LumaLink has is then a target with no LumaLink update. A Nebula too old to describe its target is refused.
 
+The targets that come with LumaLink are in the `targets` folder beside its program, and `target list` says "comes with LumaLink" for them.
+
 Added targets go to LumaLink's data folder (`LUMALINK_DATA`, when it is set). Uninstalling LumaLink removes them, and it keeps your mods.
 
 ## Further reading

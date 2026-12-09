@@ -9,15 +9,13 @@ contentType: reference
 
 The `movie` service plays your mod's own movie the way the game plays its own: full screen, with its sound as the clock and input held while it plays. A movie that replaces one of the game's movies needs no call.
 
+LumaLink cooks a movie from `layers/<layer>/assets/<path>.movie.json` into AV1 video.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `movie` | 1.0 | None | `LUMA_SERVICE(slot, "movie", "1.0")` | `use svc.movie` |
 
 The header is `native/include/luma_movie.h`. In LumaScript, a service is called by the last part of its name, such as `movie.` for `movie`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's movie service: a mod's own movie played by the game's movie player, as the game plays its own (full screen at the movie's own shape, its sound the clock, input held while it plays). The movie is the cook's: layers/&lt;l&gt;/assets/&lt;path&gt;.movie.json becomes Luma/&lt;id&gt;/&lt;path&gt;.nmov (AV1, decoded by dav1d where the build has it, NEBULA_AV1). A movie that replaces a game movie needs no call: the game plays it.
 
 ## Types
 

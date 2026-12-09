@@ -9,15 +9,13 @@ contentType: reference
 
 The `ui` service shows your mod's cooked screens and lets your code read and change their parts. For how screens are made, see [Adding screens and fonts](../../how-tos/adding-screens-and-fonts.md).
 
+Screens are drawn by the game's own layout drawer, with its picture and text panes, its fonts and its 16:9 widening. From 1.4, the service also reaches Nebula's own corner panels and the title screen's version badge.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `ui` | 1.4 | None | `LUMA_SERVICE(slot, "ui", "1.4")` | `use svc.ui` |
 
 The header is `native/include/luma_ui.h`. In LumaScript, a service is called by the last part of its name, such as `ui.` for `ui`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's ui service: a screen layout of the mod's or the game's, shown over the game as the game shows its own (the game's layout drawer: picture and text panes, its fonts, its 16:9 widening), its panes found by name, their text, visibility, scale and place set; and (1.4) Nebula's own corner panels and the title screen's version badge. for the panels and the badge ("1.3" set_position, share_rows, shared_focus and play_pane, "1.2" menu_rows and menu_chosen, "1.1" alive and set_scale, "1.0" the rest).
 
 ## Limits and constants
 

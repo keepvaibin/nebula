@@ -9,15 +9,15 @@ contentType: reference
 
 The `draw` service lets your mod draw at the game's draw points. In LumaScript, you draw in an `on draw POINT` handler.
 
+Everything your mod draws is drawn the frame it asks and never again: nothing stays in the renderer, and a mod that is off draws nothing from that frame. Text uses the game's fonts or your mod's own, in every language.
+
+2-D drawing uses the game's layout units, the frame its HUD is laid out in: (0, 0) is the screen's top left, x goes right and y goes down. The frame is 456 units high and as wide as the screen's shape makes it: 608 at 4:3, 832 at 16:9, more on wider screens. The HUD's 608 by 456 frame, centered in it, is the safe frame. 3-D drawing uses the game's world units (centimeters) and axes, and is depth tested.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `draw` | 1.0 | None | `LUMA_SERVICE(slot, "draw", "1.0")` | `use svc.draw` |
 
 The header is `native/include/luma_draw.h`. In LumaScript, a service is called by the last part of its name, such as `draw.` for `draw`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's draw service: a mod draws at named points of the game's frame. In 2-D over the game (rectangles, lines, triangles, images, text in the game's fonts and the mod's own, every language), clipped and transformed; in 3-D in the world, depth tested (lines, triangles, models, billboards). Textures come by content name or from the mod's own pixels. Everything a mod draws is drawn the frame it asks and never again: nothing stays in the renderer, and a mod that is off draws nothing from that frame. Units. 2-D: the game's layout units, the frame its HUD is laid out in: (0, 0) the screen's top left, x right, y down, 456 units high, as wide as the screen's shape makes it (608 at 4:3, 832 at 16:9, more on wider screens); the HUD's own 4:3 frame (608 x 456) centered in it is the safe frame (screen's safe_*). 3-D: the game's world units (centimeters), its axes.
 
 ## Limits and constants
 

@@ -9,15 +9,13 @@ contentType: reference
 
 The `content.fx` service plays your mod's cooked effects and the game's. For how effects are made, see [Adding particle effects](../../how-tos/adding-particle-effects.md). The shared types `LumaActor`, `LumaPlace`, `LumaEffectName` and `LumaModelName` are in `luma_content.h`: an actor is valid while its scene lasts, and a place is an offset in game units and a turn in degrees in a joint's space.
 
+An effect starts on an actor or on a model your mod attached, and you can stop it or tint it.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `content.fx` | 1.0 | None | `LUMA_SERVICE(slot, "content.fx", "1.0")` | `use svc.content.fx` |
 
 The header is `native/include/luma_content_fx.h`. In LumaScript, a service is called by the last part of its name, such as `fx.` for `content.fx`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's content.fx service: a mod's particle effects, or the game's, started on an actor or a model the mod attached, stopped and tinted.
 
 ## Limits and constants
 

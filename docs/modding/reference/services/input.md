@@ -21,6 +21,8 @@ An action in `luma.json` looks like this:
 
 The key is the action's id: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`. A mod can declare at most 64 actions.
 
+The player's bindings are saved in the game's settings, and they are kept while your mod is off or removed.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `input` | 1.5 | None | `LUMA_SERVICE(slot, "input", "1.5")` | `use svc.input` |
@@ -28,10 +30,6 @@ The key is the action's id: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`
 | `input.dev` | 1.0 | `input.devices` | `LUMA_SERVICE(slot, "input.dev", "1.0")` | `use svc.input.dev` |
 
 The header is `native/include/luma_input.h`. In LumaScript, a service is called by the last part of its name, such as `input.` for `input`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's input services. `input` 1.4, no permission: `LUMA_SERVICE(slot, "input", "1.4")`. - The mod's own actions (1.0), which the player binds in Controls. An action is a `key` option of the mod's luma.json: its `key` is the action's id, its `name` what Controls shows, its `default` the game control it follows until the player binds it (one of input_bindings.cpp's kTargetIds: "c" follows the game's C wherever the player has put it). The bindings live only in the game's settings (`modbind.` lines), kept while the mod is off or removed. - What the game gets from a player's controller this frame, the kind of device the player uses and an event when it changes, text typed with the system keyboard, and rumble (1.1). - What aims the main player's pointer (1.2). - The actions of a mod that needs this one, found by their ids (1.3). - A first-person look (1.4): the window holds the mouse, every pointer source turns the view, the pointer stays at the picture's middle. - The mouse itself, its wheel, and the game's controls held at rest while a mod's own controls play (1.5). `input.inject` 1.0, permission "input.inject" (the Mods page says the mod moves the player): the mod supplies a player's controller. `input.dev` 1.0, permission "input.devices": the computer's HID devices, listed and read raw.
 
 ## Limits and constants
 

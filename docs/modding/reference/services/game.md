@@ -30,10 +30,6 @@ on start {
 
 The header is `native/include/luma_game.h`. In LumaScript, a service is called by the last part of its name, such as `game.` for `game`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
-### Details from the header
-
-LumaCore's game service: rules of the game a mod sets by name for the session: new galaxies, progression rows, object swaps, a comet dome's schedule, a comet mission's time limit and the player's constants. These are what a converted mod's pre_standard galaxies, event_flags, layers' object_changes, comet_schedule, comet_time_limits and player_constants rows set. No permission. Every call is the game thread's; strings are UTF-8 with a NUL. "In the mod's start": add_galaxy, set_event_flag, set_object_change and set_comet_schedule shape the game's tables, which the game builds once, after every mod's start. A call after that is `LUMA_E_STATE` (reported) (`Game.TooLate`).
-
 ## Limits and constants
 
 | Name | Value | Description |

@@ -9,15 +9,13 @@ contentType: reference
 
 The `assets` service finds and reads files of the game and of your mod, lets your mod provide files the game reads, and cooks content at run time.
 
+Reading needs no permission. Every call returns at once: the game's files are mapped for the whole session, so only the first read of a file's bytes can touch the drive, as the game's own first read does. From 1.1, your mod can also hand files to the game while it runs, and the game cooks them as it cooks its own.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `assets` | 1.1 | None | `LUMA_SERVICE(slot, "assets", "1.1")` | `use svc.assets` |
 
 The header is `native/include/luma_assets.h`. In LumaScript, a service is called by the last part of its name, such as `assets.` for `assets`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's assets service. Layer 1: the game's files as the game reads them, by path: what is there, its bytes, a folder's entries, with the mods' files over the game's or the game's own under them. No permission: every mod may read the game. Every call is the game thread's and returns at once (the store is mapped for the whole session: no call waits on the drive; the first read of a file's bytes may, as the game's own first read of them does). 1.1: a mod's files given to the game at run time (providers), in the game's form or in the disc's, cooked by the game's own cooker.
 
 ## Limits and constants
 

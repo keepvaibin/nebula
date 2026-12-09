@@ -9,16 +9,14 @@ contentType: reference
 
 `audio.microphone` gives your mod a microphone's samples, and `capture.camera` gives it a camera's pictures. Each needs its permission, and the operating system may also ask the player. On platforms with no capture backend, the calls answer `LUMA_E_ABSENT`.
 
+The player grants each permission on the consent screen. The device opens on a thread of its own, so no call waits for it, and what it hears or sees arrives as events at the start of a frame. When your mod stops, its devices close the same frame. The game's own picture and mix need no permission: they come from `draw` and the audio tap.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `audio.microphone` | 1.0 | `audio.microphone` | `LUMA_SERVICE(slot, "audio.microphone", "1.0")` | `use svc.audio.microphone` |
 | `capture.camera` | 1.0 | `capture.camera` | `LUMA_SERVICE(slot, "capture.camera", "1.0")` | `use svc.capture.camera` |
 
 The header is `native/include/luma_capture.h`. In LumaScript, a service is called by the last part of its name, such as `microphone.` for `audio.microphone`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's capture services: the player's microphone (`audio.microphone` 1.0) and camera (`capture.camera` 1.0), each its own permission of the same name, granted on the consent screen and checked when the mod binds. The game's own picture and mix need no permission: they are draw's and audio.tap's. Every call is the game thread's and never blocks: the device opens on a thread of its own and what it hears or sees comes as events at a frame's start. A mod that stops closes them the same frame. Where the platform or the device has none: open answers `LUMA_E_ABSENT`, or (the device found missing or refused on its own thread) ENDED with `LUMA_E_ABSENT` follows.
 
 ## Limits and constants
 

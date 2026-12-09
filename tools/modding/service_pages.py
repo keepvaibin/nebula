@@ -508,8 +508,6 @@ def made_page(text, header_path, forms, waits):
           "are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls "
           "only what that version has: each function says the version it needs when it is not 1.0." %
           (header_path.name, first.split(".")[-1], first), ""]
-    if r["top"]:
-        L += ["### Details from the header", "", sentence(r["top"]), ""]
     if extra:
         L += [extra, ""]
     lim = said_elsewhere(shared_comments([d for d in r["defines"] if not re.search(r"_(NAME|MAJOR|MINOR|PERMISSION)$", d[0])],
