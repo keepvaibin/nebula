@@ -44,6 +44,12 @@ EXAMPLES = {
 }
 # Paragraphs under a command's summary in its About section.
 ABOUT = {
+    "build": [
+        "Nebula runs on seven platforms: Windows x64, Linux x64 and ARM64, macOS ARM64 and x64, and Android ARM64 and "
+        "x64. A build that names no platform makes these, and every other one the mod already lists, and then names "
+        "the platforms it left out. Windows on ARM and iOS are built when you name them with `--platform`. LumaKit has "
+        "code for all nine, so a mod that uses it builds for them too.", "",
+    ],
     "import": [
         "`lumalink import` reads your own disc image and writes the game files that the chosen target's mods are "
         "checked and packed against, as Nebula's Setup does. You need it only when Nebula is not installed, or when the "
