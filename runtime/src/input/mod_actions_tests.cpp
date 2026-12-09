@@ -28,12 +28,52 @@ bool is(std::optional<InputSource> got, SourceKind kind, int code) {
 
 // One controls sample with the keyboard read and no pad; the state of action `index` after it.
 actions::State step(std::int32_t index, const KeyboardMouseLevels& levels, std::uint32_t game_held) {
-    actions::sample(false, true, levels, std::span<const actions::PadLevels>(), game_held);
+    (void)actions::sample(false, true, levels, std::span<const actions::PadLevels>(), game_held);
     return actions::read(index);
+}
+
+// One sample: the game controls the game gets of `held` (GameGate).
+std::uint32_t game_gets(std::uint32_t held) {
+    const actions::GameGate gate = actions::sample(false, true, KeyboardMouseLevels{}, std::span<const actions::PadLevels>(), held);
+    return (held & ~gate.hide) | gate.tap;
+}
+
+// A chord with Minus (the dev toolkit's Warper, Minus + Left): the game never sees it pause (MODQA-053).
+void modifier_chords() {
+    const std::uint32_t minus = game_input_bit(GameInput::Minus);
+    const std::uint32_t left = game_input_bit(GameInput::DpadLeft);
+    const std::uint32_t a = game_input_bit(GameInput::A);
+    actions::Declared warper{"lumakit.dev", "warper", "Warper"};
+    warper.chord = actions::parse_chord("minus+dpad_left", &warper.follows, &warper.chord_order);
+    actions::declare({warper}, nullptr);
+    const std::int32_t index = actions::find("lumakit.dev", "warper");
+    (void)game_gets(0u);
+    expect(game_gets(minus) == 0u, "Minus pressed for a chord: the game does not get it yet");
+    expect(game_gets(minus | left) == 0u && actions::read(index).down, "the chord made: the Warper opens, the game gets neither");
+    expect(game_gets(minus | left | a) == a, "a button of no chord goes to the game as always");
+    expect(game_gets(minus) == 0u && game_gets(0u) == 0u && game_gets(0u) == 0u, "let go after the chord: the game never sees Minus");
+    // Minus alone: a press for the game when let go, held kTapSamples samples.
+    expect(game_gets(minus) == 0u, "Minus pressed alone: held back");
+    std::uint32_t seen = 0u;
+    unsigned down = 0u;
+    for (int i = 0; i < 4; ++i) {
+        const std::uint32_t got = game_gets(0u);
+        seen |= got;
+        down += (got & minus) != 0u ? 1u : 0u;
+    }
+    expect(seen == minus && down == actions::kTapSamples, "let go with no chord: the game gets Minus, a press of two samples");
+    // Left alone is the game's.
+    expect(game_gets(left) == left && game_gets(0u) == 0u, "Left without Minus is the game's");
+    // The player bound the action: its chord is not in effect, and Minus is the game's at once.
+    expect(actions::bind(ControlScheme::Keyboard, "lumakit.dev", "warper", TargetBindings{*parse_input_source(ControlScheme::Keyboard, "F7")}),
+           "the Warper bound to F7");
+    expect(game_gets(minus) == minus && game_gets(0u) == 0u, "with the action bound, Minus is the game's as it is pressed");
+    expect(actions::bind(ControlScheme::Keyboard, "lumakit.dev", "warper", TargetBindings{}), "unbound");
 }
 }  // namespace
 
 int main() {
+    modifier_chords();
     // The keyboard's names in luma.json, as the validator takes them.
     expect(is(actions::parse_key_default("key:f5"), SourceKind::Key, VK_F5), "key:f5 is F5");
     expect(is(actions::parse_key_default("key:f12"), SourceKind::Key, VK_F1 + 11), "key:f12 is F12");

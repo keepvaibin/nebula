@@ -3,6 +3,7 @@
 #include "galaxy/input/mod_actions.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <iterator>
@@ -33,6 +34,17 @@ std::mutex g_lock;  // the actions, the bindings and the samples
 std::vector<Action> g_actions;
 std::atomic<bool> g_any{false};  // g_actions is not empty
 std::uint64_t g_sampled = 0;       // samples taken (0: none)
+// The game's view of the chords' controls (GameGate), GameInput bits: modifiers held and hidden, those of them a chord
+// was made with while held, other controls of a made chord hidden until let go, the last sample's controls, and the
+// samples each modifier's press still has.
+struct Gate {
+    std::uint32_t pending = 0u;
+    std::uint32_t made = 0u;
+    std::uint32_t latched = 0u;
+    std::uint32_t before = 0u;
+    std::array<std::uint8_t, kGameInputCount> taps{};
+};
+Gate g_gate;
 std::uint64_t g_taken = 0;         // g_sampled when the game thread's view was taken
 // Bindings by "<scheme id>|<mod id>/<action id>", kept for actions not declared this session (a mod off or gone).
 std::map<std::string, TargetBindings> g_bindings;
@@ -148,6 +160,7 @@ const char* chord_control_name(GameInput control) noexcept {
 void declare(std::vector<Declared> actions, void (*log)(const char*)) {
     const std::lock_guard<std::mutex> lock(g_lock);
     g_actions.clear();
+    g_gate = Gate{};
     std::map<std::string, std::size_t> per_mod;
     for (Declared& declared : actions) {
         std::size_t& count = per_mod[declared.mod_id];
@@ -262,9 +275,12 @@ std::string format_settings() {
     return text;
 }
 
-void sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels,
-            std::span<const PadLevels> pads, std::uint32_t game_held) {
+GameGate sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels,
+                std::span<const PadLevels> pads, std::uint32_t game_held) {
     const std::lock_guard<std::mutex> lock(g_lock);
+    std::uint32_t members = 0u;
+    std::array<std::uint32_t, kMost> chords{};
+    std::size_t chord_count = 0;
     for (Action& action : g_actions) {
         float value = 0.0f;
         bool any_bound = false;
@@ -286,8 +302,10 @@ void sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels,
         }
         // With no binding of the player's the action has its game-control default too (every scheme reaches the game's
         // controls): down while every control of its chord is held.
-        if (!any_bound && action.declared.chord != 0u && (game_held & action.declared.chord) == action.declared.chord) {
-            value = 1.0f;
+        if (!any_bound && action.declared.chord != 0u) {
+            if ((game_held & action.declared.chord) == action.declared.chord) value = 1.0f;
+            members |= action.declared.chord;
+            if (chord_count < chords.size()) chords[chord_count++] = action.declared.chord;
         }
         if (host_menu) value = 0.0f;
         const bool down = value >= 0.5f;
@@ -299,6 +317,35 @@ void sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels,
         action.seen.bound = any_bound;
     }
     g_sampled++;
+    GameGate gate;
+    Gate& g = g_gate;
+    if (host_menu) {
+        g = Gate{};
+        g.before = game_held;
+        return gate;
+    }
+    const std::uint32_t modifiers = members & modifier_controls();
+    g.pending |= game_held & ~g.before & modifiers;
+    for (std::size_t i = 0; i < chord_count; ++i) {
+        if ((game_held & chords[i]) != chords[i]) continue;
+        g.made |= chords[i] & modifiers;
+        g.latched |= chords[i] & ~modifiers;
+    }
+    const std::uint32_t let_go = g.pending & ~game_held;
+    for (std::size_t i = 0; i < kGameInputCount; ++i) {
+        const std::uint32_t bit = game_input_bit(static_cast<GameInput>(i));
+        if ((let_go & bit) != 0u && (g.made & bit) == 0u) g.taps[i] = kTapSamples;
+        if (g.taps[i] != 0u) {
+            gate.tap |= bit;
+            g.taps[i]--;
+        }
+    }
+    g.pending &= game_held;
+    g.made &= game_held;
+    g.latched &= game_held;
+    g.before = game_held;
+    gate.hide = (g.pending | g.latched) & ~gate.tap;
+    return gate;
 }
 
 std::int32_t find(std::string_view mod_id, std::string_view id) {

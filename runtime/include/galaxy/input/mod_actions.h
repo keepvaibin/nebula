@@ -85,9 +85,24 @@ struct PadLevels {
 };
 // True when any action is declared (the sampler's one check with no mod).
 [[nodiscard]] bool any() noexcept;
-// `host_menu`: a menu of the host is open, and every action reads up (its presses wait for the menu to close).
-void sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels,
-            std::span<const PadLevels> pads, std::uint32_t game_held);
+// What the game gets of the game controls the actions' chords use (MODQA-053: Minus+Left for the Warper also paused
+// the game). Only chords in effect count (an action the player has bound on no device). Minus, Plus and HOME, which the
+// game acts on once when pressed (its menus), are modifiers when a chord uses them: hidden from the game while held,
+// and if no chord was made while they were, given to the game as a press when let go (kTapSamples samples down, then
+// up). A chord's other controls are hidden from the game from the sample the chord is made until each is let go.
+// `hide`: GameInput bits the game does not get this sample; `tap`: those it gets down although they are up.
+struct GameGate {
+    std::uint32_t hide = 0u;
+    std::uint32_t tap = 0u;
+};
+inline constexpr std::uint8_t kTapSamples = 2u;
+[[nodiscard]] constexpr std::uint32_t modifier_controls() noexcept {
+    return game_input_bit(GameInput::Plus) | game_input_bit(GameInput::Minus) | game_input_bit(GameInput::Home);
+}
+// `host_menu`: a menu of the host is open, and every action reads up (its presses wait for the menu to close); the
+// game gets its controls as they are. Returns what the game gets of them (GameGate).
+GameGate sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels,
+                std::span<const PadLevels> pads, std::uint32_t game_held);
 
 // The game thread's view. `index` is the action's place in the declared list (luma_input.cpp's handle).
 struct State {
