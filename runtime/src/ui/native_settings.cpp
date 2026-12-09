@@ -2775,13 +2775,14 @@ std::vector<std::uint8_t> shrink_picture(const std::vector<std::uint8_t>& from, 
     return to;
 }
 
-// A PNG or JPEG in a mod as the menu shows it; null when it can't be read.
+// A PNG, JPEG or WebP in a mod as the menu shows it, at most 4096 pixels a side as luma.json allows a picture (an
+// icon or banner is smaller); null when it can't be read.
 std::shared_ptr<const NativeSettingsPicture> read_menu_picture(const std::filesystem::path& file) {
     std::error_code error;
     const std::uintmax_t bytes = std::filesystem::file_size(file, error);
     if (error || bytes < 24u || bytes > 64u * 1024u * 1024u) return nullptr;
     TexturePackPixels pixels;
-    if (!load_mod_picture(file, 8192u, pixels, nullptr) || pixels.levels.empty()) return nullptr;
+    if (!load_mod_picture(file, 4096u, pixels, nullptr) || pixels.levels.empty()) return nullptr;
     std::size_t level = 0u;
     unsigned width = pixels.width;
     unsigned height = pixels.height;

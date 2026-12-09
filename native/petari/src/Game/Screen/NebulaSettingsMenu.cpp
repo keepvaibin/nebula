@@ -2608,7 +2608,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             pNumber[used] = 0;
             fromUtf8(pageText, used, rView.long_text);
         } else if (rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT) {
-            // A picture page without its picture: its number, then why (it loads, can't be read, is missing).
+            // A picture page without its picture: its number, its caption (when it has one), then why (it loads,
+            // can't be read, is missing).
             const s32 code = -rView.status_number;
             const char* const pState = code % 4 == 3   ? "SettingsModPictureMissing"
                                        : code % 4 == 2 ? "SettingsModPictureFailed"
@@ -2618,6 +2619,14 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                 getText(state, pState);
                 getNumbered(pageText, "SettingsLicensePage", code / 4);
                 u32 used = static_cast< u32 >(MR::textLength(pageText.c_str()));
+                if (rView.long_text != nullptr && rView.long_text[0] != 0) {
+                    char16_t* const pGap = pageText.grow(used + 1, used + 3);
+                    pGap[used++] = u'\n';
+                    pGap[used++] = u'\n';
+                    pGap[used] = 0;
+                    fromUtf8(pageText, used, rView.long_text);
+                    used = static_cast< u32 >(MR::textLength(pageText.c_str()));
+                }
                 const u32 stateLength = static_cast< u32 >(MR::textLength(state.c_str()));
                 char16_t* const pText = pageText.grow(used + 1, used + stateLength + 3);
                 pText[used++] = u'\n';

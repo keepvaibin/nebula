@@ -73,6 +73,7 @@ include(cmake/archive_deps.cmake)
 # TLS (BoringSSL) and gzip answers for the net services (runtime/src/luma_net.cpp, net 1.3).
 include(third_party/boringssl.cmake)
 include(third_party/zlib_inflate.cmake)
+include(third_party/libwebp.cmake)
 
 # NVIDIA's runtime binaries (Streamline, DLSS) never enter the source tree: players install them themselves.
 file(GLOB_RECURSE GALAXY_VENDOR_BINARIES "${CMAKE_SOURCE_DIR}/runtime/*nvngx*.dll"
@@ -543,6 +544,8 @@ endif()
 target_link_libraries(galaxy_render PRIVATE mfplat mfreadwrite mfuuid d3d11)
 # The game window's cloak until its first picture (window_owner.cpp).
 target_link_libraries(galaxy_render PRIVATE dwmapi)
+# Mods' WebP pictures (texture_pack_codecs.cpp).
+target_link_libraries(galaxy_render PRIVATE nebula_webpdec)
 target_link_libraries(galaxy_render
     PUBLIC
         galaxy_save_transfer
@@ -864,6 +867,7 @@ runtime/src/render/host_window_win32.cpp
         target_link_libraries(galaxy_render_vk PRIVATE nebula_fidelityfx_vk)
     endif()
     target_link_libraries(galaxy_render_vk PRIVATE nebula_shader_compiler)
+    target_link_libraries(galaxy_render_vk PRIVATE nebula_webpdec)
     target_link_libraries(galaxy_render_vk
         PUBLIC
             nebula_vulkan_deps

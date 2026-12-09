@@ -206,6 +206,11 @@ fn media_kinds_and_sizes() {
     assert_eq!(codes(&one("banner", r#""media/b.png""#, png(4096, 1024), "media/b.png")), vec![209]);
     assert_eq!(codes(&one("icon", r#""media/i.webp""#, webp(100, 50), "media/i.webp")), vec![209]);
     assert!(one("icon", r#""media/i.webp""#, webp(512, 512), "media/i.webp").passed());
+    // An animated WebP is refused (the game shows still pictures); an extended still one is taken.
+    let mut moving = webp_x(640, 480);
+    moving[20] |= 0x02;
+    assert_eq!(codes(&one("pictures", r#"["media/m.webp"]"#, moving, "media/m.webp")), vec![209]);
+    assert!(one("pictures", r#"["media/m.webp"]"#, webp_x(640, 480), "media/m.webp").passed());
     assert_eq!(codes(&one("pictures", r#"["media/x.gif"]"#, b"GIF89a".to_vec(), "media/x.gif")), vec![209]);
     // 1.0's icon is a PNG only.
     let r = check(&luma(&[("icon", r#""media/i.webp""#)], &[file("media/i.webp", &webp(64, 64))]));

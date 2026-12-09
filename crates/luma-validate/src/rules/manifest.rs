@@ -1407,6 +1407,10 @@ pub fn media_problem(data: &[u8], what: MediaUse, minor: u32) -> Option<&'static
     let Some((kind, w, h)) = image_size(data) else {
         return Some(if what == MediaUse::Icon && minor < 1 { "Media.NotPng" } else { "Media.NotPicture" });
     };
+    // The game shows a WebP's still picture only; an animated one can't be read there.
+    if kind == "webp" && webp_animated(data) {
+        return Some("Media.Animated");
+    }
     match what {
         MediaUse::Icon if minor < 1 && kind != "png" => Some("Media.NotPng"),
         MediaUse::Icon if w != h || !(64..=1024).contains(&w) => Some("Media.IconSize"),
@@ -1572,6 +1576,11 @@ pub(crate) fn media(m: &mut M, root: &Value, facts: &Facts) {
             m.ctx.add(215, &item.name, None, None, vec![("entry", t(item.name.clone()))]);
         }
     }
+}
+
+/// Whether a WebP is animated: an extended one (VP8X) with its animation flag.
+fn webp_animated(data: &[u8]) -> bool {
+    data.len() >= 21 && &data[12..16] == b"VP8X" && data[20] & 0x02 != 0
 }
 
 /// The kind and size of a PNG, JPEG or WebP from its header (no decoding).
