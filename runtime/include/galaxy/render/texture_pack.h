@@ -77,6 +77,10 @@ std::uint64_t texture_pack_staging_layout(std::uint32_t width, std::uint32_t hei
                                           std::vector<std::uint64_t>& offsets, std::vector<std::uint32_t>& pitches);
 [[nodiscard]] bool load_texture_pack_image(const std::filesystem::path& file, bool dds, TexturePackPixels& out,
                                            std::string* error);
+// A mod's picture (its icon, banner or screenshots, as luma.json names them): a PNG or a JPEG, as levels. Refused,
+// before it is decoded, when its header gives a side over `side_most`.
+[[nodiscard]] bool load_mod_picture(const std::filesystem::path& file, std::uint32_t side_most, TexturePackPixels& out,
+                                    std::string* error);
 // RGBA8 rows (tightly packed) as a PNG file (stb_image_write); false when it could not be written.
 bool write_png(const std::filesystem::path& file, std::uint32_t width, std::uint32_t height, const std::uint8_t* rgba);
 

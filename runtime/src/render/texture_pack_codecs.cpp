@@ -25,6 +25,7 @@
 #endif
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
 #define STBI_NO_STDIO
 #define STBI_MAX_DIMENSIONS 16384
 #include "../../../third_party/stb/stb_image.h"
@@ -222,12 +223,36 @@ bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t w
 
 namespace {
 
-bool load_image(const std::filesystem::path& file, bool dds, TexturePackPixels& out, std::string* error) {
+// `picture_side`: 0 for a texture pack's file (a PNG or a DDS); else a mod's picture, a PNG or a JPEG at most that many
+// texels a side, its size read from its header before anything is decoded.
+bool load_image(const std::filesystem::path& file, bool dds, std::uint32_t picture_side, TexturePackPixels& out,
+                std::string* error) {
     out = TexturePackPixels{};
     std::vector<std::uint8_t> bytes;
     if (!read_file(file, bytes)) {
         if (error != nullptr) *error = "cannot read the file";
         return false;
+    }
+    static constexpr std::uint8_t kPng[8] = {0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
+    const bool png = bytes.size() >= sizeof(kPng) && std::memcmp(bytes.data(), kPng, sizeof(kPng)) == 0;
+    const bool jpeg = bytes.size() >= 3u && bytes[0] == 0xFFu && bytes[1] == 0xD8u && bytes[2] == 0xFFu;
+    if (!dds && !png && !(jpeg && picture_side != 0u)) {
+        if (error != nullptr) *error = picture_side != 0u ? "not a PNG or JPEG" : "not a PNG";
+        return false;
+    }
+    if (picture_side != 0u) {
+        int width = 0;
+        int height = 0;
+        int channels = 0;
+        if (stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels) == 0 ||
+            width <= 0 || height <= 0) {
+            if (error != nullptr) *error = "cannot read the picture's size";
+            return false;
+        }
+        if (static_cast<std::uint32_t>(width) > picture_side || static_cast<std::uint32_t>(height) > picture_side) {
+            if (error != nullptr) *error = "larger than " + std::to_string(picture_side) + " a side";
+            return false;
+        }
     }
     if (dds) {
         DdsLayout layout{};
@@ -274,7 +299,18 @@ bool load_image(const std::filesystem::path& file, bool dds, TexturePackPixels& 
 // one: the loader threads must not die of it.
 bool load_texture_pack_image(const std::filesystem::path& file, bool dds, TexturePackPixels& out, std::string* error) {
     try {
-        return load_image(file, dds, out, error);
+        return load_image(file, dds, 0u, out, error);
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
+    }
+    out = TexturePackPixels{};
+    if (error != nullptr) *error = "not enough memory for the picture";
+    return false;
+}
+
+bool load_mod_picture(const std::filesystem::path& file, std::uint32_t side_most, TexturePackPixels& out, std::string* error) {
+    try {
+        return load_image(file, false, side_most == 0u ? 1u : side_most, out, error);
     } catch (const std::bad_alloc&) {
     } catch (const std::length_error&) {
     }

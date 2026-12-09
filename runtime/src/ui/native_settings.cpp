@@ -2767,28 +2767,13 @@ std::vector<std::uint8_t> shrink_picture(const std::vector<std::uint8_t>& from, 
     return to;
 }
 
-// A PNG in a mod as the menu shows it; null when it can't be read.
+// A PNG or JPEG in a mod as the menu shows it; null when it can't be read.
 std::shared_ptr<const NativeSettingsPicture> read_menu_picture(const std::filesystem::path& file) {
     std::error_code error;
     const std::uintmax_t bytes = std::filesystem::file_size(file, error);
     if (error || bytes < 24u || bytes > 64u * 1024u * 1024u) return nullptr;
-    {
-        // The PNG signature and its header's size, before anything is decoded.
-        std::ifstream in(file, std::ios::binary);
-        unsigned char head[24]{};
-        if (!in.read(reinterpret_cast<char*>(head), sizeof(head))) return nullptr;
-        static constexpr unsigned char kSignature[8] = {0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
-        if (std::memcmp(head, kSignature, sizeof(kSignature)) != 0) return nullptr;
-        const auto big_endian = [&head](unsigned at) {
-            return std::uint32_t{head[at]} << 24u | std::uint32_t{head[at + 1u]} << 16u | std::uint32_t{head[at + 2u]} << 8u |
-                   std::uint32_t{head[at + 3u]};
-        };
-        const std::uint32_t width = big_endian(16u);
-        const std::uint32_t height = big_endian(20u);
-        if (width == 0u || height == 0u || width > 8192u || height > 8192u) return nullptr;
-    }
     TexturePackPixels pixels;
-    if (!load_texture_pack_image(file, false, pixels, nullptr) || pixels.levels.empty()) return nullptr;
+    if (!load_mod_picture(file, 8192u, pixels, nullptr) || pixels.levels.empty()) return nullptr;
     std::size_t level = 0u;
     unsigned width = pixels.width;
     unsigned height = pixels.height;
