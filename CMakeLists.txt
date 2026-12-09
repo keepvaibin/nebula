@@ -1051,6 +1051,17 @@ if(Python3_EXECUTABLE)
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_apple_gpu_features_test.py")
 endif()
 
+# Ray tracing lights a character as the ground under it, nothing of the game's character rig (its camera key, its
+# ambient, its fill, its lit channel multiplied again): tools/check_rt_character_light.py, a reading of the RT
+# shaders, and its own checks (planted faults refused).
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_rt_character_light_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_rt_character_light.py"
+                --root "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME galaxy_rt_character_light_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_rt_character_light_test.py")
+endif()
+
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every
 # renderer; dav1d_checkasm tests the kernels against dav1d's C functions.
 option(NEBULA_AV1 "Decode AV1 movies with dav1d" ON)

@@ -443,9 +443,8 @@ constexpr float kRtWholeMost = 3.9f;
 // an alpha channel or nothing in the game's programs; 4 and from 8 on are point lights, the lamps' own).
 constexpr std::uint32_t kRtFillLight = 1u;
 // The fill table's floats a set (t2, rt_common.hlsli g_sets, kSetBytes): the fill's direction in the eye's space (unit)
-// and 1, its colour (0-1 a channel, as the game's 0-255) and 0; then the key's the same where it follows the camera
-// (rt_eye_key), else 0.
-constexpr std::size_t kRtSetFillFloats = 16u;
+// and 1, its colour (0-1 a channel, as the game's 0-255) and 0.
+constexpr std::size_t kRtSetFillFloats = 8u;
 // The radiance cache's anchor (rt_frame.hlsli g_sharc_anchor): the camera snapped to this many units (the near cells'
 // 15 by 2^10), moved only when the camera goes past it; the near cells' size.
 constexpr double kRtSharcAnchorStep = 15360.0;
@@ -1292,15 +1291,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 const std::vector<float>& fills = rt_->frame_set_fills;
                 for (std::size_t s = 0; s + kRtSetFillFloats <= fills.size(); s += kRtSetFillFloats) {
                     const float* f = fills.data() + s;
-                    if (f[3] == 0.0f && f[11] == 0.0f) {
+                    if (f[3] == 0.0f) {
                         continue;
                     }
-                    std::fprintf(stderr, "[rt]   set %zu: fill at %.0f %.0f %.0f colour %.2f %.2f %.2f; camera key at %.0f %.0f %.0f colour %.2f %.2f %.2f\n",
-                                 s / kRtSetFillFloats + 1u, static_cast<double>(f[0]), static_cast<double>(f[1]),
-                                 static_cast<double>(f[2]), static_cast<double>(f[4]), static_cast<double>(f[5]),
-                                 static_cast<double>(f[6]), static_cast<double>(f[8]), static_cast<double>(f[9]),
-                                 static_cast<double>(f[10]), static_cast<double>(f[12]), static_cast<double>(f[13]),
-                                 static_cast<double>(f[14]));
+                    std::fprintf(stderr, "[rt]   set %zu: fill at %.0f %.0f %.0f colour %.2f %.2f %.2f\n", s / kRtSetFillFloats + 1u,
+                                 static_cast<double>(f[0]), static_cast<double>(f[1]), static_cast<double>(f[2]),
+                                 static_cast<double>(f[4]), static_cast<double>(f[5]), static_cast<double>(f[6]));
                 }
             }
             slot_names = rt_->frame_item_names;
@@ -3968,18 +3964,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
 // through the view, as the key's is in rt_sun), and its colour. The raster sums it by n.l with the ambient and the key
 // before its clamp (program.hlsli light_term: a directional light's way from the surface to its place, which stands
 // far away). A set without one, or a world light at the eye, gives none; a light that follows the camera may stand at
-// the eye (a headlight: Sea Slide's penguins' key, which dropped left their bellies the lavender ambient alone).
+// the eye. A character takes none (rt_common.hlsli rt_fill_light): its set is its rig's, and the traced sun is its key.
 void RenderCore::rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in) {
     std::vector<float>& fills = rt_->frame_set_fills;
     const std::size_t sets = std::min<std::size_t>(list.light_set_count, kRtLightSetsMost);
     fills.assign(sets * kRtSetFillFloats, 0.0f);
-    // Light n of a set into out (its place in the eye's space, w 1; its colour 0 up): the fill (kRtFillLight) and the
-    // key (light 0) wherever they stand. The key is a character's own (rt_common.hlsli rt_eye_key): the game lights a
-    // character by its set's key, which may follow the camera or stand in the world apart from the traced sun (Sea
-    // Slide's penguins' key from the world's 1 1 1 lit their bellies white; the stage's sun stands behind them). The
-    // raster lights a vertex toward the light's place from it (rt_set_toward), not along the light's place from the
-    // eye: a key that follows the camera sits by the eye, and as a direction from the eye it lit the penguins' bellies,
-    // square to the viewer, at a slant.
+    // Light n of a set into out (its place in the eye's space, w 1; its colour 0 up), wherever it stands. The raster
+    // lights a vertex toward the light's place from it (rt_set_toward), not along the light's place from the eye.
     const auto put = [&](const NebulaFrameLightSet& set, std::uint32_t n, float* out) {
         if (set.count <= n || set.first + n >= list.light_count) {
             return;
@@ -4012,7 +4003,6 @@ void RenderCore::rt_set_fills(const NebulaFrameList& list, const Affine34& view_
     for (std::size_t s = 0; s < sets; ++s) {
         float* out = fills.data() + s * kRtSetFillFloats;
         put(list.light_sets[s], kRtFillLight, out);
-        put(list.light_sets[s], 0u, out + 8u);
     }
     in.sets = fills;
 }
