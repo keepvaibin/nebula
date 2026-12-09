@@ -133,6 +133,19 @@ int main() {
     expect(!window_keeps_key_menu(0xF100u, ' '), "Alt+Space opens the system menu");
     expect(!window_keeps_key_menu(0xF060u, 0), "Alt+F4 still closes the window");
 
+    // A modpack member's actions, under its "<pack>+<member>" id (MODQA-034); an id of two '+' is none.
+    actions::Declared member{"qa.pack+qa.hud", "wave", "Wave"};
+    member.key = *actions::parse_key_default("key:g");
+    actions::Declared odd{"a.b+c.d+e.f", "wave", "Wave"};
+    odd.key = member.key;
+    std::vector<actions::Declared> members{member, odd};
+    actions::declare(std::move(members), nullptr);
+    expect(actions::find("qa.pack+qa.hud", "wave") == 0 && actions::find("a.b+c.d+e.f", "wave") < 0,
+           "a modpack member's action is declared under its pack's id and its own");
+    expect(actions::apply_setting("modbind.keyboard.qa.pack+qa.hud/wave", "H") &&
+               actions::shown_keys(ControlScheme::Keyboard, "qa.pack+qa.hud", "wave") == "H",
+           "a binding saved for a modpack member's action is read back");
+
     if (s_failures != 0) {
         std::fprintf(stderr, "mod actions tests FAILED (%d)\n", s_failures);
         return 1;

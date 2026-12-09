@@ -64,6 +64,13 @@ bool plain(std::string_view text) {
     return true;
 }
 
+// A mod's id as a settings key holds it: plain, or a modpack member's "<pack>+<member>" of two plain parts ('+' is
+// neither '=' nor '/', which the key splits at).
+bool plain_mod(std::string_view text) {
+    const std::size_t plus = text.find('+');
+    return plus == std::string_view::npos ? plain(text) : plain(text.substr(0, plus)) && plain(text.substr(plus + 1u));
+}
+
 }  // namespace
 
 std::optional<InputSource> parse_key_default(std::string_view text) {
@@ -126,7 +133,7 @@ void declare(std::vector<Declared> actions, void (*log)(const char*)) {
         const bool twice = std::any_of(g_actions.begin(), g_actions.end(), [&](const Action& a) {
             return a.declared.mod_id == declared.mod_id && a.declared.id == declared.id;
         });
-        if (twice || count >= kPerModMost || g_actions.size() >= kMost || !plain(declared.mod_id) || !plain(declared.id)) {
+        if (twice || count >= kPerModMost || g_actions.size() >= kMost || !plain_mod(declared.mod_id) || !plain(declared.id)) {
             if (log != nullptr) {
                 const std::string line = "input: " + declared.mod_id + "'s action " + declared.id + " is left out (" +
                                          (twice ? std::string("a second key option of that key")
@@ -213,7 +220,7 @@ bool apply_setting(std::string_view key, std::string_view value) {
     const std::optional<ControlScheme> scheme = parse_control_scheme(rest.substr(0u, dot));
     const std::string_view mod_id = rest.substr(dot + 1u, slash - dot - 1u);
     const std::string_view id = rest.substr(slash + 1u);
-    if (!scheme || !plain(mod_id) || !plain(id)) return true;
+    if (!scheme || !plain_mod(mod_id) || !plain(id)) return true;
     TargetBindings bindings{};
     // The game's own reader of a target's sources: an action's sources are a target's (any target allows the keys and
     // buttons; binding_source_allowed is checked again when the action is declared and bound).

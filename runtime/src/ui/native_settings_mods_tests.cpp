@@ -134,6 +134,8 @@ void card() {
     expect(value_of("MADE FOR") == "Nebula >=2.0.0 <3.0.0", "the Nebula versions it is made for");
     expect(value_of("CATEGORIES") == "Gameplay, Quality of Life", "its categories");
     expect(value_of("TAGS") == "speedrun, hard", "its tags");
+    expect(value_of("Show the panel") == "ON", "a toggle that is on reads ON");
+    if (value_of("Show the panel") != "ON") dump(v);
     const int credits = heading_of(v, "CREDITS");
     const int ana = row_of(v, "Ana", credits);
     const int bo = row_of(v, "Bo", credits);
@@ -207,6 +209,7 @@ int main() {
           R"({"format":"1.1","id":"card","name":"Card Mod","version":"1.0.0","summary":"S","authors":["A"],"game":{"id":"RMG"},)"
           R"("credits":[{"name":"Ana","role":"Art"},{"name":"Bo","role":"Code"}],"categories":["Gameplay","Quality of Life"],)"
           R"("tags":["speedrun","hard"],"links":{"source":"https://s.example","issues":"https://i.example"},"nebula":">=2.0.0 <3.0.0",)"
+          R"("options":[{"key":"show","kind":"toggle","name":"Show the panel","default":true}],)"
           R"("layers":[{"name":"layer"}]})");
     std::filesystem::create_directories(root / "mods" / "Card" / "layers" / "layer");
     for (const char* folder : {"Winner", "Loser"}) {

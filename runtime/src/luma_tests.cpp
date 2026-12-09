@@ -627,6 +627,12 @@ int main() {
               "is_about_file: media/*.md on one line");
     }
 
+    // A mod's id this session: a luma.json id, or a modpack member's "<pack id>+<member id>", each part an id.
+    check(valid_session_mod_id("abc") && valid_session_mod_id("qa.showcase+qa.showcase.hud"), "session ids: an id, a member's");
+    for (const char* bad : {"ab", "abc+", "+abc", "abc+de", "abc+def+ghi", "abc+DEF", "a/b+abc", "con+abc"}) {
+        check(!valid_session_mod_id(bad), bad);
+    }
+
     // A modpack's values for its members' options (pack.json "options"): read by member, each kind's value as the
     // member's form writes a default, and taken as the member's defaults where its option takes them.
     {

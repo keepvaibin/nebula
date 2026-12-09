@@ -885,6 +885,11 @@ void read_options(const Value& root, Manifest& out) {
 }  // namespace
 
 // luma.h. Windows' own names are a gap the validator does not check yet (named to G).
+bool valid_session_mod_id(std::string_view id) noexcept {
+    const std::size_t plus = id.find('+');
+    return plus == std::string_view::npos ? valid_mod_id(id) : valid_mod_id(id.substr(0, plus)) && valid_mod_id(id.substr(plus + 1u));
+}
+
 bool valid_mod_id(std::string_view id) noexcept {
     if (id.size() < 3u || id.size() > 64u || !(id.front() >= 'a' && id.front() <= 'z') || id.back() == '.') return false;
     for (const char c : id) {

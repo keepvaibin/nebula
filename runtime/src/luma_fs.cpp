@@ -143,9 +143,10 @@ bool split_path(std::string_view path, bool empty_ok, std::vector<std::string>* 
     }
 }
 
-// A mod's id, by luma.h's one rule (a '.' inside an id too: M-083).
+// A mod's id as the session names it (a modpack member's "<pack>+<member>" too), by luma.h's rule (a '.' inside an
+// id too: M-083).
 bool valid_id(std::string_view id) noexcept {
-    return galaxy::luma::valid_mod_id(id);
+    return galaxy::luma::valid_session_mod_id(id);
 }
 
 // ---- The disk (worker thread) --------------------------------------------------------------------------------------

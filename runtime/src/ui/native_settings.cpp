@@ -4588,9 +4588,12 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
             rows.push_back(std::move(number));
             continue;
         }
+        // A toggle reads ON or OFF in the played language (its one choice, "on", has no name of its own).
+        const bool toggle = option.kind == "toggle";
         const std::string value = option.selected == 0u || option.selected > option.choices.size()
                                       ? std::string("OFF")
-                                      : mods_ui_text(option.choices[option.selected - 1u], 22u);
+                                  : toggle ? std::string("ON")
+                                           : mods_ui_text(option.choices[option.selected - 1u], 22u);
         const bool other_region = option.selected != 0u && option.selected <= option.other_region.size() &&
                                   option.other_region[option.selected - 1u];
         // A mod's option name as its menu shows it, without the colon some end in.
@@ -4612,7 +4615,7 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
                            },
                            other_region ? std::string("MADE FOR ANOTHER REGION'S DISC: IT MAY NOT WORK WITH THIS ONE")
                                         : mods_ui_text(option.section, 30u)};
-        choice.names = option.selected != 0u ? 3u : 1u;
+        choice.names = option.selected != 0u && !toggle ? 3u : 1u;
         rows.push_back(std::move(choice));
     }
     // Its input actions (the manifest's key options, services/input.md 2): the record CONTROLS binds, on the scheme

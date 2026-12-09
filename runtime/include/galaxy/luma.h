@@ -442,5 +442,9 @@ struct Situation {
 // no "." at the end, and no first part Windows keeps for itself (con, com1...), so it names a folder on every device.
 // The one rule for every reader of a mod's id: the package, the ids record (mods.ids), the data folders (fs).
 [[nodiscard]] bool valid_mod_id(std::string_view id) noexcept;
+// A mod's id as the session names it, and as the services key what they keep for it: its luma.json id, or a modpack
+// member's "<pack id>+<member id>" (mods.h pack_member_key), each part by valid_mod_id. At most 129 characters.
+inline constexpr std::size_t kSessionModIdMost = 129u;
+[[nodiscard]] bool valid_session_mod_id(std::string_view id) noexcept;
 
 }  // namespace galaxy::luma
