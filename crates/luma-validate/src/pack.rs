@@ -329,10 +329,11 @@ pub fn validate_pack(input: &PackInput) -> PackReport {
             ctx.add(903, FILE, Some(at), Some(ptr), vec![("entry", t(member.file.clone().unwrap_or_default())), ("key", t("version")), ("expected", t(member.version.clone())), ("found", t(head.version.clone().unwrap_or_default()))]);
         }
     }
-    let as_installed: Vec<Installed> = members
+    // Each member as the others see it, in the pack's order (None: a version that does not read, L902 already).
+    let mut as_installed: Vec<Option<Installed>> = members
         .iter()
         .zip(&heads)
-        .filter_map(|((x, _, _), h)| {
+        .map(|((x, _, _), h)| {
             Some(Installed {
                 id: x.id.clone(),
                 version: Version::parse(&x.version)?,
@@ -345,14 +346,37 @@ pub fn validate_pack(input: &PackInput) -> PackReport {
         })
         .collect();
     let member_ids: BTreeSet<String> = members.iter().map(|(x, _, _)| x.id.clone()).collect();
-    for (k, (member, place, ptr)) in members.iter_mut().enumerate() {
-        let Some(place) = place else { continue };
-        let mut others: Vec<Installed> = input.installed.iter().filter(|o| !member_ids.contains(&o.id)).cloned().collect();
-        others.extend(as_installed.iter().filter(|o| o.id != member.id).cloned());
+    // A member's check among the others: the pack's other members in its order, then the player's other mods (a member
+    // stands for an installed mod of its id). `position` is how many are above it: the members before it.
+    let check_member = |k: usize, member: &Member, place: &Place, given: &[Option<Installed>]| -> Option<Report> {
+        let mut others: Vec<Installed> = given.iter().enumerate().filter(|(j, _)| *j != k).filter_map(|(_, o)| o.clone()).filter(|o| o.id != member.id).collect();
+        let above = given[..k].iter().flatten().filter(|o| o.id != member.id).count();
+        others.extend(input.installed.iter().filter(|o| !member_ids.contains(&o.id)).cloned());
         let name = member.file.clone().unwrap_or_default();
-        let member_input = Input { source: Source::Bytes(&[], &name), game: input.game, installed: &others, platforms: input.platforms, options: None, position: Some(k) };
-        let checked = with_mod(place, &name, |m| crate::rules::run_opened(&member_input, m, None));
-        let Some(mut r) = checked else { continue };
+        let member_input = Input { source: Source::Bytes(&[], &name), game: input.game, installed: &others, platforms: input.platforms, options: None, position: Some(above) };
+        with_mod(place, &name, |m| crate::rules::run_opened(&member_input, m, None))
+    };
+    // Twice, as the game checks an installed mod against the others' kept reports: first each alone for what it changes
+    // and gives (its report's touches: a library's exports, schemas and runtime layout), then each among the others
+    // with theirs filled, so a member's imports bind against a member's exports (L505) and their overlaps are named.
+    let first: Vec<Option<Report>> = members.iter().enumerate().map(|(k, (member, place, _))| place.as_ref().and_then(|pl| check_member(k, member, pl, &as_installed))).collect();
+    let mut filled = false;
+    for (seen, them) in first.iter().zip(as_installed.iter_mut()) {
+        if let (Some(r), Some(them)) = (seen, them) {
+            if r.touches != Default::default() {
+                them.touches = r.touches.clone();
+                filled = true;
+            }
+        }
+    }
+    let mut reports: Vec<Option<Report>> = if filled {
+        members.iter().enumerate().map(|(k, (member, place, _))| place.as_ref().and_then(|pl| check_member(k, member, pl, &as_installed))).collect()
+    } else {
+        first
+    };
+    for (k, (member, _, ptr)) in members.iter_mut().enumerate() {
+        let Some(mut r) = reports[k].take() else { continue };
+        let name = member.file.clone().unwrap_or_default();
         r.findings.sort();
         r.findings.dedup();
         let errors = r.errors();
@@ -360,8 +384,9 @@ pub fn validate_pack(input: &PackInput) -> PackReport {
             ctx.add(904, FILE, None, Some(ptr), vec![("entry", t(name.clone())), ("count", t(errors.to_string()))]);
         }
         for f in &r.findings {
-            // A conflict between two members is the pack's own (L907), said once there.
-            if f.code == 801 && f.args.iter().any(|(_, a)| matches!(a, crate::Arg::Text(x) if member_ids.contains(x))) {
+            // A conflict between two members is the pack's own (L907), and so is a file two members replace (L908):
+            // each said once there.
+            if (f.code == 801 || f.code == 305) && f.args.iter().any(|(_, a)| matches!(a, crate::Arg::Text(x) if member_ids.contains(x))) {
                 continue;
             }
             let mut g = f.clone();

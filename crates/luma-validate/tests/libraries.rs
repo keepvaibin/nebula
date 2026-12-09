@@ -353,6 +353,48 @@ fn a_needed_mod_s_exports_bind_its_imports() {
     }
 }
 
+/// A modpack of the library mod and a mod importing from it (MODQA-029): the importer's imports bind against the
+/// member's exports as against an installed library's, with the library first or after it; a function the library
+/// does not give is still L505, and the member's count of errors reads without a plural.
+#[test]
+fn a_pack_member_s_imports_bind_against_a_member_library() {
+    use luma_validate::pack::{validate_pack, PackInput};
+    use sha2::{Digest, Sha256};
+    let sha = |d: &[u8]| -> String { Sha256::digest(d).iter().map(|b| format!("{b:02x}")).collect() };
+    let platform = "windows-x64";
+    let names = names();
+    let game = Game { nebula: Version::parse("2.0.0").unwrap(), region: Some("RMGE01"), extra_languages: &[], device_features: None, names: Some(&names), store: None };
+    let platforms = [platform];
+    let pack_of = |members: &[(&str, &Vec<u8>)]| -> Vec<u8> {
+        let list: Vec<String> = members
+            .iter()
+            .map(|(id, b)| format!(r#"{{"id": "{id}", "version": "1.0.0", "file": "mods/{id}.luma", "sha256": "{}", "required": true, "enabled_by_default": true}}"#, sha(b)))
+            .collect();
+        let json = format!(
+            r#"{{"format": "1.0", "id": "test.pack", "version": "1.0.0", "name": "Test Pack", "summary": "A pack made to test.", "authors": ["G"], "game": {{"id": "RMG"}}, "mods": [{}]}}"#,
+            list.join(", ")
+        );
+        let mut entries = vec![file("pack.json", json.as_bytes())];
+        entries.extend(members.iter().map(|(id, b)| file(&format!("mods/{id}.luma"), b)));
+        zip(&entries)
+    };
+    let check = |bytes: &[u8]| validate_pack(&PackInput { source: Source::Bytes(bytes, "test.lumas"), game: Some(&game), installed: &[], platforms: &platforms });
+    let kit = needing_mod(platform, &lib("pe-x64/library_mod.dll"), "lumakit");
+    let user = needing_mod(platform, &lib("pe-x64/mod_function.dll"), "test.mod");
+    for order in [[("lumakit", &kit), ("test.mod", &user)], [("test.mod", &user), ("lumakit", &kit)]] {
+        let r = check(&pack_of(&order));
+        assert!(r.passed(), "{:?}: {:?}", order.map(|(id, _)| id), r.findings);
+        assert!(!r.findings.iter().any(|f| f.code == 505), "{:?}", r.findings);
+    }
+    let missing = needing_mod(platform, &lib("pe-x64/mod_function_missing.dll"), "test.mod");
+    let r = check(&pack_of(&[("lumakit", &kit), ("test.mod", &missing)]));
+    let codes: Vec<u16> = r.findings.iter().map(|f| f.code).collect();
+    assert_eq!(codes.iter().filter(|&&c| c == 505).count(), 1, "{:?}", r.findings);
+    assert!(codes.contains(&904), "{:?}", r.findings);
+    let count = r.findings.iter().find(|f| f.code == 904).map(|f| message(f, "UsEnglish")).unwrap_or_default();
+    assert!(count.ends_with("\"mods/test.mod.luma\" has errors of its own (1), listed under its name."), "{count}");
+}
+
 #[test]
 fn a_mod_of_another_runtime_layout_than_the_mod_it_calls_is_refused() {
     // LumaModInfo's last field, read when its size covers it: a library mod of layout 1, kept in its report; a mod of
