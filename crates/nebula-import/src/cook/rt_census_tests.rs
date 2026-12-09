@@ -231,6 +231,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let Some(path) = std::env::var_os("NEBULA_RT_CENSUS") else { panic!("NEBULA_RT_CENSUS names the file a cook wrote") };
     let text = std::fs::read_to_string(path).unwrap();
     let (families, _) = census();
+    let review = ReviewTable::shipped();
     let mut cooked: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for line in text.lines() {
         let c: Vec<String> = line.split('\t').map(str::to_string).collect();
@@ -252,7 +253,9 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         match f.as_str() {
             "fire or lava" if class == "metal" => faults.push(format!("{pair}: fire as a metal")),
             "fire or lava" if !not_fire && !matches!(class, "emissive" | "painted") && glow == 0.0 => faults.push(format!("{pair}: fire neither self-lit nor a light ({class})")),
-            "highlight or sheen shell" if c[13] != "1" && !KEPT_SHELLS.iter().any(|(m, n, _)| m == model && n == material) => faults.push(format!("{pair}: a shell drawn")),
+            // A sheen shell is left out while tracing, or left to the game over the traced picture (its review row's
+            // traced raster, as a crystal cage's highlight: test 3), or one of KEPT_SHELLS.
+            "highlight or sheen shell" if c[13] != "1" && !review.merged(model, material).is_some_and(|r| r.traced_raster) && !KEPT_SHELLS.iter().any(|(m, n, _)| m == model && n == material) => faults.push(format!("{pair}: a shell drawn")),
             "painted sheen over a body" if c[15] != "1" => faults.push(format!("{pair}: a sheen not drawn over its body")),
             "waterfall or foam" if class != "water_foam" => faults.push(format!("{pair}: a fall as {class}")),
             "black hole core" if c[14] != "1" => faults.push(format!("{pair}: a black hole with no lens")),
@@ -262,7 +265,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
             faults.push(format!("{pair}: a fall's back face not a twin"));
         }
         let crystal = CRYSTAL_BODIES.contains(&model.as_str()) && material.starts_with("IndTex");
-        let most = if crystal { CRYSTAL_BODY_TINT } else { 0.15 };
+        // As test 3: a shell (6: thickness 0, its two walls take the colour once) 0.35, a body 0.15.
+        let most = if crystal { CRYSTAL_BODY_TINT } else if c[6].parse::<f32>().is_ok_and(|t| t == 0.0) { 0.35 } else { 0.15 };
         if matches!(class, "glass" | "translucent" | "water") && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > most) {
             faults.push(format!("{pair}: {class} keeps {} of its tint", c[7]));
         }

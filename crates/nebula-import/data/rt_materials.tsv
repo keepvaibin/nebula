@@ -830,17 +830,17 @@ astrorotatestepb	goldami_v	metal	0.30	1							room surface: a metal fitting by i
 astroparking	BlueMetalMat_v	metal	0.30	1							room surface: a metal fitting by its name, was gloss		art	
 astroparking	ParkingFloorMat_v	gloss	0.25	0							room surface: a floor, tiles or marble: polished, was painted			
 astroparking	metalami_v	metal	0.30	1							room surface: a metal fitting by its name, was painted		art	
-astrobasecentertop	PinkMetalMat_v	metal	0.30	1							room surface: a metal fitting by its name, was gloss		art	
-astrobasecentertop	PurpleMetalMat_v	metal	0.30	1							room surface: a metal fitting by its name, was gloss		art	
-astrobasecentertop	WhiteMetalMat_v	metal	0.30	1							room surface: a metal fitting by its name, was gloss		art	
+astrobasecentertop	PinkMetalMat_v	painted	0.90	0							the Observatory dome's underside: the game draws it unlit, its painted maroon, magenta and white bands; as a metal of its pale base colour the star core's lamp under it washed it silver-white (RTQA-018)			
+astrobasecentertop	PurpleMetalMat_v	painted	0.90	0							the Observatory dome's underside: the game draws it unlit, its painted maroon, magenta and white bands; as a metal of its pale base colour the star core's lamp under it washed it silver-white (RTQA-018)			
+astrobasecentertop	WhiteMetalMat_v	painted	0.90	0							the Observatory dome's underside: the game draws it unlit, its painted maroon, magenta and white bands; as a metal of its pale base colour the star core's lamp under it washed it silver-white (RTQA-018)			
 astrobasekitchen	WoodMat_v	gloss	0.40	0							room surface: varnished wood, was dielectric			
 astrobasecentera	goldchain_v	metal	0.30	1							room surface: a metal fitting by its name, was dielectric		art	
 astrolibrary	BookShelfMat_v	gloss	0.40	0							room surface: varnished wood, was painted			
 astrolibrary	WoodMat_v	gloss	0.40	0							room surface: varnished wood, was dielectric			
 astrorotatestepa	goldami_v	metal	0.30	1							room surface: a metal fitting by its name, was painted		art	
-astrobasecenterb	PinkMetalMat_v	metal	0.30	1							room surface: a metal fitting by its name, was gloss		art	
-astrobasecenterb	PurpleMetalMat_v	metal	0.30	1							room surface: a metal fitting by its name, was gloss		art	
-astrobasecenterb	WhiteMetalMat_v	metal	0.30	1							room surface: a metal fitting by its name, was gloss		art	
+astrobasecenterb	PinkMetalMat_v	painted	0.90	0							the Observatory dome's underside: the game draws it unlit, its painted maroon, magenta and white bands; as a metal of its pale base colour the star core's lamp under it washed it silver-white (RTQA-018)			
+astrobasecenterb	PurpleMetalMat_v	painted	0.90	0							the Observatory dome's underside: the game draws it unlit, its painted maroon, magenta and white bands; as a metal of its pale base colour the star core's lamp under it washed it silver-white (RTQA-018)			
+astrobasecenterb	WhiteMetalMat_v	painted	0.90	0							the Observatory dome's underside: the game draws it unlit, its painted maroon, magenta and white bands; as a metal of its pale base colour the star core's lamp under it washed it silver-white (RTQA-018)			
 astrobasecenterb	goldchain_v	metal	0.30	1							room surface: a metal fitting by its name, was dielectric		art	
 astrobasec	FloorMoyou_v	gloss	0.25	0							room surface: a floor, tiles or marble: polished, was painted			
 astrobasec	floorline_v	gloss	0.25	0							room surface: a floor, tiles or marble: polished, was painted			
