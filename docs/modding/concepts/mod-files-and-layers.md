@@ -81,8 +81,10 @@ Pictures in `textures/` replace the game's textures by name, as a texture pack d
 ```text
 shiny-coins/
   luma.json
-  layers/base/textures/Coin/CoinBody.png
+  layers/base/textures/Coin/Env2.png
 ```
+
+A picture's folder is the model's name and its file is the name of one of the model's textures. To find them, list the models: `lumalink list models Coin` shows `ObjectData/Coin.arc/coin.bdl` with `textures: Env2`, so the coin's texture is `Coin/Env2.png`. Case doesn't matter. With your imported game, `lumalink check` names a picture that the game has no texture for (L302).
 
 ## When two mods change the same file
 

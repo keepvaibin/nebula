@@ -68,7 +68,7 @@ Each `lumalink add` command changes `luma.json` or copies a file into the right 
 | A permission | `lumalink add permission net.internet MOD-FOLDER --host api.example.org --why "Uploads your best times."` |
 | A file at a game path | `lumalink add file title.arc MOD-FOLDER --at LayoutData/Title.arc` |
 | A new asset of the mod's own | `lumalink add asset ball.glb MOD-FOLDER` |
-| A replacement for a game texture | `lumalink add texture CoinBody.png MOD-FOLDER --at Coin/CoinBody` |
+| A replacement for a game texture | `lumalink add texture Env2.png MOD-FOLDER --at Coin/Env2` |
 | A source file for code | `lumalink add script main.lum MOD-FOLDER` |
 | An icon for the **Mods** page | `lumalink add icon icon.png MOD-FOLDER` |
 | A mod yours cannot run beside | `lumalink add conflict OTHER-ID MOD-FOLDER --why "Both change the Fire Flower."` |
