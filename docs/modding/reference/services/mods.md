@@ -120,7 +120,11 @@ Gets an `OPTION` event each time the player changes one of your options while yo
 int32_t (*watch_options)(const LumaMod* mod, LumaEventFn fn, void* user);
 ```
 
-Not callable from LumaScript yet: LumaLink refuses the call with S0800, because it does not write this stream's events yet.
+```lumascript
+mods.watch_options(fn(e: mods.Event)?)
+```
+
+Events: `OPTION(value)`. `value` is the option's place in `luma.json`'s `options`, 0 for the first.
 
 Game thread. Returns `LUMA_OK`. One event arrives for each option changed, in `luma.json` order, at the start of a frame after the **Mods** page applied the change. `option` called in the event gives the new value. A later call replaces `fn`. A null `fn`, or `none`, stops the events.
 
@@ -136,7 +140,11 @@ Gets a `STOPPED` event each time another mod stops while yours runs, and a `FORG
 int32_t (*watch_mods)(const LumaMod* mod, LumaEventFn fn, void* user);
 ```
 
-Not callable from LumaScript yet: LumaLink refuses the call with S0800, because it does not write this stream's events yet.
+```lumascript
+mods.watch_mods(fn(e: mods.Event)?)
+```
+
+Events: `STOPPED(data)` and `FORGOTTEN(data)`. `data` is the other mod's ID, as text.
 
 Game thread. Returns `LUMA_OK`.
 
@@ -144,6 +152,24 @@ Game thread. Returns `LUMA_OK`.
 * A mod's data is forgotten when the player uses **Forget** on its line under the **Mods** page's removed mods. The game drops its numbers, its values in the game files and every value a mod keeps for it under `<id>/` keys, its global file and its data folder. A library drops anything else it holds for that ID.
 
 A later call replaces `fn`. A null `fn`, or `none`, stops the events.
+
+This mod logs each mod that stops or is forgotten:
+
+```lumascript
+use svc.mods
+
+fn heard(e: mods.Event) {
+    match e {
+        mods.Event.Stopped(data) => log "{data} stopped"
+        mods.Event.Forgotten(data) => log "{data}'s data was forgotten"
+        else => return
+    }
+}
+
+on start {
+    mods.watch_mods(heard)
+}
+```
 
 In a library mod written in LumaScript, `on mods.stopped(gone) { }` runs when a mod that called the library's functions stops. For more information, see [Library mods](../lumascript/modules.md#library-mods).
 

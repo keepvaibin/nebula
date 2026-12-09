@@ -205,7 +205,10 @@ Asks for the clipboard's picture.
 int32_t (*get_image)(const LumaMod* mod, LumaEventFn fn, void* user, LumaHandle* out);
 ```
 
-Not callable from LumaScript yet: LumaLink refuses both the closure form and `wait` with S0800, because it cannot yet size the bytes the event takes.
+```lumascript
+clipboard.get_image(fn(e: clipboard.ImageEvent)) -> clipboard.Request?
+wait clipboard.get_image() -> bytes?
+```
 
 Game thread. Returns `LUMA_PENDING` with the request. An `IMAGE` event follows, whose `value` is `width << 32 | height`. Where `clipboard_images` is 0, it returns `LUMA_E_ABSENT`, an answer. A null `fn` or `out` is `LUMA_E_ARGUMENT`. A fifth open request is `LUMA_E_LIMIT`. Both are reported.
 
@@ -215,7 +218,7 @@ The clipboard's picture is read from PNG. Windows also reads its own bitmap form
 
 ### take_image
 
-Copies the pixels inside the `IMAGE` event's call. C only.
+Copies the pixels inside the `IMAGE` event's call. C only: LumaScript takes the pixels for you, `width * height * 4` bytes of RGBA in `data`.
 
 ```c
 int32_t (*take_image)(const LumaMod* mod, LumaHandle request, uint8_t* rgba, uint64_t size);

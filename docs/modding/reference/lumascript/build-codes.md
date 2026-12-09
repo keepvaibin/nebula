@@ -280,7 +280,7 @@ S0800 is a construct that LumaScript has and LumaLink cannot build yet. These ar
 * a service function taking or giving {type}
 * a service its header gives no version
 * a set in JSON
-* a stream whose events' fields or takes are not written yet
+* a stream whose events' fields or takes LumaLink does not write
 * a string
 * a string as {type}
 * a struct function called without its value
