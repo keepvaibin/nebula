@@ -288,6 +288,8 @@ constexpr std::uint32_t kRtClipBoxVertices = 36u;
 // The glowing parts the emitter list takes, at most, and the widest (an emitter's largest radius, rt_emitters.cpp
 // add_lamp); the share of its bound's disc a part fills; a particle point's radius, units.
 constexpr std::size_t kRtGlowLampsMost = 128u;
+// A landmark lamp's score past the list's cap (RtLamp::macro): above any lamp's, under rt_keep_strongest's bar for no room.
+constexpr float kRtLandmarkScore = 1e30f;
 constexpr float kRtGlowMostRadius = 400.0f, kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
 // The star core's lamp at scale 1: its body's radius (units) and its intensity (candela): at a day's exposure it adds
 // a fiftieth of a lit surface some 11,500 units off, across the Observatory's plaza and terraces.
@@ -1166,7 +1168,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // The game's lamps this walk read (rt_takes_lamps), as emitters in the eye's space, finished at the stage's
         // exposure, binned to the picture's tiles and linked to the frame before's.
         // The glowing parts first (each listed in its item's word 14, so each must be in the list: at most
-        // kRtGlowLampsMost of them), then the game's lamps, then the particle effects' while the list has room.
+        // kRtGlowLampsMost of them), then the lamp beams' spots (a few, the stage's hero lights), then the game's lamps,
+        // a landmark lamp (RtLamp::macro: the Observatory's star core) ahead of every other, then the particle effects'
+        // while the list has room. Each kind's room is counted before it is cut, so none is dropped by the order drawn.
         const auto luma = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
         const core::RtStage& stage = core::rt_stage_row(core::rt_stage_now());
         const float exposure = core::rt_stage_exposure(luma(in.sky_light), luma(in.sun_light), stage.exposure_low, stage.exposure_high);
@@ -1174,18 +1178,22 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_->frame_lamps_game = rt_->frame_lamps_glows = rt_->frame_lamps_effects = rt_->frame_lamps_beams = 0u;
         // Past the list's room the game's lamps and the effects' that light the view most are kept, never the first
         // drawn: a heavy stage (a reactor's hundreds of glows and sparks) keeps the lamps beside the player.
-        const auto score = [&](const core::RtLamp& lamp) { return core::rt_lamp_score(lamp, in.world_from_eye); };
+        const auto score = [&](const core::RtLamp& lamp) {
+            return lamp.macro ? kRtLandmarkScore : core::rt_lamp_score(lamp, in.world_from_eye);
+        };
         const std::size_t after_glows = core::kRtMostEmitters - std::min(core::kRtMostEmitters, rt_->frame_glow_lamps.size());
-        core::rt_keep_strongest(rt_->frame_lamp_input, after_glows, score);
-        core::rt_keep_strongest(rt_->frame_effect_lamps, after_glows - std::min(after_glows, rt_->frame_lamp_input.size()), score);
+        core::rt_keep_strongest(rt_->frame_beam_lamps, after_glows, score);
+        const std::size_t after_beams = after_glows - std::min(after_glows, rt_->frame_beam_lamps.size());
+        core::rt_keep_strongest(rt_->frame_lamp_input, after_beams, score);
+        core::rt_keep_strongest(rt_->frame_effect_lamps, after_beams - std::min(after_beams, rt_->frame_lamp_input.size()), score);
         for (const core::RtLamp& lamp : rt_->frame_glow_lamps) {
             rt_->frame_lamps_glows += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
-        for (const core::RtLamp& lamp : rt_->frame_lamp_input) {
-            rt_->frame_lamps_game += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
-        }
         for (const core::RtLamp& lamp : rt_->frame_beam_lamps) {
             rt_->frame_lamps_beams += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
+        }
+        for (const core::RtLamp& lamp : rt_->frame_lamp_input) {
+            rt_->frame_lamps_game += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
         for (const core::RtLamp& lamp : rt_->frame_effect_lamps) {
             rt_->frame_lamps_effects += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
