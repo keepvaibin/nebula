@@ -726,6 +726,11 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if (insides.contains(&key) || coated.contains(&key)) && (class != "painted" || c[13] == "1") {
             faults.push(format!("{pair}: an inside or a coated panel cooked {class} hidden {}", c[13]));
         }
+        // A kept sprite (kind sprite: Flip-Swap's dashes) cooks its sprite as a painted reflection, never the traced sun's
+        // highlight in its place.
+        if review.merged(model, material).is_some_and(|r| r.keep_sprite) && c[24].starts_with("a painted highlight sprite") {
+            faults.push(format!("{pair}: a kept sprite cooked as the traced sun's highlight (share {})", c[10]));
+        }
         // A lake body cooks its program's own colour (its base as read: the program kept), drawn, passing nothing.
         if let Some((.., lake)) = ICE_LAKES.iter().find(|(m, b, ..)| (*m, *b) == key) {
             let base: Vec<f32> = c[8].split(' ').filter_map(|v| v.parse().ok()).collect();

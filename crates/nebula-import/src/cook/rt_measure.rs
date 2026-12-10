@@ -785,6 +785,15 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
     let mut stages: Vec<u8> = Vec::new();
     let after_records = at as usize + ir.materials.len() * RTMT_BYTES;
     for (i, m) in ir.materials.iter().enumerate() {
+        // A review's kept sprite (hit_record::sprite_kept): the tracer reads the material with its highlight sprites as
+        // its painted reflection (its program's means, its coordinate, its flags all from that reading).
+        let sprite_kept;
+        let m = if !m.highlight_maps.is_empty() && ir.pbr.get(i).is_none() && hit_record::sprite_kept(stem, &m.name) {
+            sprite_kept = hit_record::sprite_as_reflection(m);
+            &sprite_kept
+        } else {
+            m
+        };
         // A glTF material says its numbers itself; the game's are read from their stages.
         let (mut r, count) = match ir.pbr.get(i) {
             Some(p) => (hit_record::pbr_reading(p, &pbr_means(ir, m, p)), 0),

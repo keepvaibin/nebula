@@ -1672,6 +1672,27 @@ pub fn finish_with(stem: &str, name: &str, measured: f32, ray: &super::model_ir:
     finish_with_layers(&water, &review, stem, name, measured, ray, r);
 }
 
+/// Whether a review row (the shipped table's, then a cooking pack's) gives the material `name` of the model `stem` the
+/// `kind` sprite: its painted highlight sprites are read, when traced, as its painted reflection (sprite_as_reflection),
+/// where the cook would give the traced sun's highlight in their place. Flip-Swap's panels: the game's sprite through
+/// the eye's normal draws white dashes round the ? and along the edges (RTAAA-015); the sun's traced highlight drew none.
+pub fn sprite_kept(stem: &str, name: &str) -> bool {
+    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    let packs = pack_tables::current();
+    let mut review = vec![ReviewTable::shipped()];
+    if let Some(packs) = &packs {
+        review.extend(packs.materials.iter());
+    }
+    review.iter().any(|table| table.sprite_kept(&stem, name))
+}
+
+/// The material as the tracer reads a kept sprite (sprite_kept): its highlight sprites no longer set apart, so they
+/// are its painted reflection maps (environment_maps), read through their own coordinate (the eye's normal) as the
+/// game reads them. The raster's program is compiled from the material as it is: this copy is the tracer's alone.
+pub fn sprite_as_reflection(m: &MaterialIr) -> MaterialIr {
+    MaterialIr { highlight_maps: Vec::new(), highlight_rough: 0.0, ..m.clone() }
+}
+
 /// finish_with over the water and review tables given (the shipped ones; a test's own).
 #[cfg(test)]
 fn finish_with_tables(water: &WaterTable, review_table: &str, stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
@@ -1777,6 +1798,8 @@ pub struct ReviewRow {
     pub(super) keep_program: bool,
     /// `traced` "hot": rock with lava in it (Reading::hot_hue).
     pub(super) traced_hot: bool,
+    /// `kind` "sprite": its painted highlight sprite read as its painted reflection when traced (sprite_kept).
+    pub(super) keep_sprite: bool,
     /// `colour` (r g b, 0 to 1): the colour it shows in place of its stages' (its program then not kept).
     pub(super) colour: Option<[f32; 3]>,
 }
@@ -1798,7 +1821,7 @@ impl ReviewTable {
     /// The table as its text says it; `#` lines and empty lines are skipped, a row may be shorter than the header (the
     /// cells it leaves out are empty). A column that is not REVIEW_COLUMNS, a row without a model or a material, a class
     /// that is none, a number that is not one, an emission or a colour that is not three numbers (a colour's each 0 to 1), a
-    /// `traced` that is not hidden, lens, raster or hot and a `kind` that is not art, program or a metal are refused,
+    /// `traced` that is not hidden, lens, raster or hot and a `kind` that is not art, program, sprite or a metal are refused,
     /// naming `label`, the line and its row.
     pub fn parse(text: &str, label: &str) -> anyhow::Result<ReviewTable> {
         use anyhow::{anyhow, bail};
@@ -1870,11 +1893,12 @@ impl ReviewTable {
                 v => bail!("{at}: traced {v:?} is not hidden, lens, raster or hot"),
             };
             let keep_program = cell("kind").eq_ignore_ascii_case("program");
+            let keep_sprite = cell("kind").eq_ignore_ascii_case("sprite");
             let metal_kind = match cell("kind").to_ascii_lowercase().as_str() {
-                "" | "program" => None,
+                "" | "program" | "sprite" => None,
                 "art" => Some(255),
                 v => Some(
-                    METAL_KINDS.iter().position(|(n, _)| *n == v).map(|k| k as u8 + 1).ok_or_else(|| anyhow!("{at}: kind {v:?} is not art, program or a metal's name"))?,
+                    METAL_KINDS.iter().position(|(n, _)| *n == v).map(|k| k as u8 + 1).ok_or_else(|| anyhow!("{at}: kind {v:?} is not art, program, sprite or a metal's name"))?,
                 ),
             };
             rows.push(ReviewRow {
@@ -1896,6 +1920,7 @@ impl ReviewTable {
                 metal_kind,
                 keep_program,
                 traced_hot,
+                keep_sprite,
                 colour,
             });
         }
@@ -1928,6 +1953,7 @@ impl ReviewTable {
             m.metal_kind = row.metal_kind.or(m.metal_kind);
             m.keep_program |= row.keep_program;
             m.traced_hot |= row.traced_hot;
+            m.keep_sprite |= row.keep_sprite;
             m.colour = row.colour.or(m.colour);
         }
         out
@@ -1937,6 +1963,11 @@ impl ReviewTable {
     pub fn shipped() -> &'static ReviewTable {
         static TABLE: std::sync::OnceLock<ReviewTable> = std::sync::OnceLock::new();
         TABLE.get_or_init(|| ReviewTable::parse(MATERIALS_TABLE, "rt_materials.tsv").expect("data/rt_materials.tsv"))
+    }
+
+    /// Whether a row for the material `name` of the model `stem` (lower case) has `kind` sprite.
+    fn sprite_kept(&self, stem: &str, name: &str) -> bool {
+        self.0.iter().any(|row| row.keep_sprite && row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name))
     }
 
     /// Each row for the material `name` of the model `stem` (lower case), in the table's order: its fields over what `r`
@@ -2399,6 +2430,28 @@ lake	Body	painted				0.24 0.51 0.68
         m.swaps = [[0, 1, 2, 3]; 4];
         m.material_color = [[255; 4]; 2];
         m
+    }
+
+    /// A kept sprite (kind sprite): the reading of sprite_as_reflection takes the sprite as its painted reflection; the
+    /// material itself (the raster's) keeps it a highlight sprite, no painted reflection.
+    #[test]
+    fn a_kept_sprite_is_the_tracers_painted_reflection_and_the_raster_keeps_its_sprite() {
+        let mut m = painted();
+        m.coords.push(super::super::model_ir::CoordIr { kind: 1, source: 1, matrix: NONE });
+        let mut s = stage([8, 15, 15, 0], [7, 7, 7, 0]);
+        s.coord = 0;
+        s.map = 0;
+        m.stages.push(s);
+        m.pixel_stage_count = 2;
+        m.highlight_maps = vec![0];
+        m.highlight_rough = 0.3;
+        assert_eq!((read(&m).env_map, read(&m).signals.environment), (0xFF, false), "a highlight sprite: no painted reflection");
+        let kept = sprite_as_reflection(&m);
+        assert_eq!((read(&kept).env_map, read(&kept).signals.environment), (0, true), "kept: the sprite is its painted reflection");
+        assert_eq!((m.highlight_maps.as_slice(), kept.stages.len()), (&[0u8][..], m.stages.len()), "the material itself unchanged");
+        let table = ReviewTable::parse("model\tmaterial\tkind\npanel\tFlip*\tsprite\npanel\tOther\tprogram\n", "a test's table").unwrap();
+        assert!(table.sprite_kept("panel", "Flip00_v") && !table.sprite_kept("panel", "Other") && !table.sprite_kept("rock", "Flip00_v"));
+        assert_eq!(table.merged("panel", "Flip00_v").map(|r| (r.keep_sprite, r.metal_kind, r.keep_program)), Some((true, None, false)));
     }
 
     #[test]
