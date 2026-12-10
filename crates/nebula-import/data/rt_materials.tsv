@@ -406,12 +406,12 @@ koopavs2partsdarkmattere	DMMatA*	translucent									a ghost: drawn as the game,
 bosskameck2barrier	Kekkai_v_x	glass	0.02	0	1.5	0	0				Kamek's barrier: clear glass; unlit and warped, which the rule leaves translucent
 astrodomeentranceobservatory	glass_v_x	glass	0.02	0	1.5	0	0				the Observatory entrance's pane, as the Kitchen's and the Well's (lit, glass by the rule): this one is unlit and warped, which the rule leaves translucent
 # Honey and quicksand.
-beewallclimbplaneta	honey_v_x				1.5		1				honey (the Honeyhive climbing wall): an opaque draw: a glossy body, its colour the body's
-beewallclimbplanetb	honey_01_v				1.5		1				honey (the Honeyhive climbing wall): an opaque draw: a glossy body, its colour the body's
-beewallclimbplanetc	honey_00_v				1.5		1				honey (the Honeyhive climbing wall): an opaque draw: a glossy body, its colour the body's
+beewallclimbplaneta	honey_v_x	gloss	0.1	0	1.5		1				honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1: the honey the game paints with its rippled sheen (a stage adding K x map 1); the plain honey beside it (HONEY_PLAIN) keeps its class: a gloss over its flat map washed its ripples out (L-STG-honey 1.34, m4 1.02); honey (the Honeyhive climbing wall): an opaque draw: a glossy body, its colour the body's
+beewallclimbplanetb	honey_01_v	gloss	0.1	0	1.5		1				honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1: the honey the game paints with its rippled sheen (a stage adding K x map 1); the plain honey beside it (HONEY_PLAIN) keeps its class: a gloss over its flat map washed its ripples out (L-STG-honey 1.34, m4 1.02); honey (the Honeyhive climbing wall): an opaque draw: a glossy body, its colour the body's
+beewallclimbplanetc	honey_00_v	gloss	0.1	0	1.5		1				honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1: the honey the game paints with its rippled sheen (a stage adding K x map 1); the plain honey beside it (HONEY_PLAIN) keeps its class: a gloss over its flat map washed its ripples out (L-STG-honey 1.34, m4 1.02); honey (the Honeyhive climbing wall): an opaque draw: a glossy body, its colour the body's
 forestbossplanet	honey_v	gloss	0.1	0	1.5		1				honey (Bugaboom's planet): an opaque draw: a glossy body, its colour the body's
-foresthomeplanet	honey_v				1.5		1				honey (the Honeyhive home planet): an opaque draw: a glossy body, its colour the body's
-honeyqueenplanet	honey_v				1.5		1				honey (the queen's planet): an opaque draw: a glossy body, its colour the body's
+foresthomeplanet	honey_v	gloss	0.1	0	1.5		1				honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1: the honey the game paints with its rippled sheen (a stage adding K x map 1); the plain honey beside it (HONEY_PLAIN) keeps its class: a gloss over its flat map washed its ripples out (L-STG-honey 1.34, m4 1.02); honey (the Honeyhive home planet): an opaque draw: a glossy body, its colour the body's
+honeyqueenplanet	honey_v	gloss	0.1	0	1.5		1				honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1: the honey the game paints with its rippled sheen (a stage adding K x map 1); the plain honey beside it (HONEY_PLAIN) keeps its class: a gloss over its flat map washed its ripples out (L-STG-honey 1.34, m4 1.02); honey (the queen's planet): an opaque draw: a glossy body, its colour the body's
 minihoneybeeexgalaxy	honey_v_x	gloss	0.1	0	1.5		1				honey (a map preview): an opaque draw: a glossy body, its colour the body's
 minihoneybeekingdomgalaxy	BeeWallClimbPlanetA_0406e_honey_v_x	gloss	0.1	0	1.5		1				honey (a map preview): an opaque draw: a glossy body, its colour the body's
 sandstreamsmallplanet	QuickSandMat_v	dielectric	1	0			1				quicksand (the quicksand flow): matte
@@ -1083,7 +1083,7 @@ astrodomeentrancemachine	mekadome1_v	glass	0.015	0	1.5		0.15	0			the glass spher
 bluestarcupsuleplanet	BackMat_v										the glass sphere family's painted inside or rim glow: left out while tracing, the clear glass shows what is inside and behind (owner 12-09 over RTQA-013)	hidden
 bluestarcupsuleplanet	HaloMat_v_x										the glass sphere family's painted inside or rim glow: left out while tracing, the clear glass shows what is inside and behind (owner 12-09 over RTQA-013)	hidden
 ufobluestarcupsule	BackMat										the glass sphere family's painted inside or rim glow: left out while tracing, the clear glass shows what is inside and behind (owner 12-09 over RTQA-013)	hidden
-starduststartplanet	MetalC_v	metal	0.2	1							Tier A bare polished metal (rt_census.rs TIER_A): metal 1, roughness 0.10 to 0.28, real traced reflections in place of the Wii's painted stripes, de-baked		art		1
+starduststartplanet	MetalC_v	metal	0.2	1							Tier A bare polished metal (rt_census.rs TIER_A, PROGRAM_SATURATED): metal 1, roughness 0.2, in the white its program saturates to: lerp(C0 orange-red, C1, map) + ras, the ras (its lit vertex colour, 0.94) carrying every channel to about 1 under the stage light; read without the ras, the map's dark lines showed C0 as red stripes the art lacks (L-SJP 1.23, m4 0.85). Its colour, set, leaves the program out		art		1	0.92 0.90 0.88
 starduststartplanet	MetalE_v	metal	0.2	1							Tier A bare polished metal (rt_census.rs TIER_A): metal 1, roughness 0.10 to 0.28, real traced reflections in place of the Wii's painted stripes, de-baked		art		1
 assemblyblockplanet	MetalC_v	metal	0.2	1							Tier A bare polished metal (rt_census.rs TIER_A): metal 1, roughness 0.10 to 0.28, real traced reflections in place of the Wii's painted stripes, de-baked		art		1
 assemblyblockplanet	MetalE_v	metal	0.2	1							Tier A bare polished metal (rt_census.rs TIER_A): metal 1, roughness 0.10 to 0.28, real traced reflections in place of the Wii's painted stripes, de-baked		art		1
@@ -1205,15 +1205,6 @@ ticocomet	Body_v*	dielectric	0.8	0							soft matte being (rt_census.rs SOFT_BEI
 ticofat	Body_v*	dielectric	0.8	0							soft matte being (rt_census.rs SOFT_BEINGS, owner 12-09): Lumas and Polari soft and matte, dielectric roughness 0.8, never a mirror or a coat
 ticoshop	Body_v*	dielectric	0.8	0							soft matte being (rt_census.rs SOFT_BEINGS, owner 12-09): Lumas and Polari soft and matte, dielectric roughness 0.8, never a mirror or a coat
 straytico	FooMat	dielectric	0.8	0							soft matte being (rt_census.rs SOFT_BEINGS, owner 12-09): Lumas and Polari soft and matte, dielectric roughness 0.8, never a mirror or a coat
-beewallclimbplaneta	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
-beewallclimbplanetalow	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
-beewallclimbplanetb	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
-beewallclimbplanetblow	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
-beewallclimbplanetc	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
-beewallclimbplanetclow	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
-foresthomeplanet	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
-honeyqueenplanet	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
-honeyqueenplanetlow	honey*	gloss	0.1	0							honey (rt_census.rs HONEY): a liquid-gold luster, gloss roughness 0.1
 choconveyorplanetb	color_v*	gloss	0.12	0							candy (rt_census.rs CANDY): Sweet Sweet's gumballs, a glossy candy sheen, roughness 0.12
 choconveyorplanetblow	color_v*	gloss	0.12	0							candy (rt_census.rs CANDY): Sweet Sweet's gumballs, a glossy candy sheen, roughness 0.12
 floaterlandplanetlow	grass_lod_v	dielectric									Buoy Base's far ground (grass, target, orange, bowl): matte as its near model's, not its walls' coat (the far twin follows the near model's largest class)

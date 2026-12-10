@@ -572,12 +572,31 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
     let mut faults = Vec::new();
     for (label, patterns, most) in [("honey", &HONEY[..], 0.12f32), ("candy", &CANDY[..], 0.2)] {
         let members = in_family(&families, patterns);
-        assert!(members.len() >= if label == "honey" { 8 } else { 4 }, "{label}: {}", members.len());
+        assert!(members.len() >= if label == "honey" { 5 } else { 4 }, "{label}: {}", members.len());
         for (model, material) in members {
             let row = review.merged(model, material);
             if !row.as_ref().is_some_and(|r| r.class == Some(Class::Gloss) && r.roughness.is_some_and(|x| x <= most) && r.metal == Some(0.0)) {
                 faults.push(format!("{label} {model} {material}: {:?}", row.map(|r| (r.class, r.roughness, r.metal))));
             }
+        }
+    }
+    let plain = in_family(&families, &HONEY_PLAIN);
+    assert_eq!(plain.len(), HONEY_PLAIN.len(), "each plain honey a material of the game");
+    for (model, material) in plain {
+        if review.merged(model, material).is_some_and(|r| r.class == Some(Class::Gloss) || r.roughness.is_some_and(|x| x < 0.5)) {
+            faults.push(format!("plain honey {model} {material}: a row polishes it"));
+        }
+    }
+    let saturated = in_family(&families, &PROGRAM_SATURATED);
+    assert_eq!(saturated.len(), PROGRAM_SATURATED.len(), "each saturated metal a material of the game");
+    for (model, material) in saturated {
+        let row = review.merged(model, material);
+        let white = row.as_ref().and_then(|r| r.colour).is_some_and(|c| {
+            let (lo, hi) = (c.iter().copied().fold(1.0f32, f32::min), c.iter().copied().fold(0.0f32, f32::max));
+            lo >= PROGRAM_SATURATED_LEAST && hi - lo <= PROGRAM_SATURATED_SPREAD
+        });
+        if !white || !row.as_ref().is_some_and(|r| r.class == Some(Class::Metal) && r.metal == Some(1.0)) {
+            faults.push(format!("saturated metal {model} {material}: not a white metal ({:?})", row.map(|r| (r.class, r.colour))));
         }
     }
     for (model, material) in in_family(&families, &LAVA) {
