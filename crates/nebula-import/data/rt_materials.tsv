@@ -576,7 +576,7 @@ sandstreamhightowerplanet	nut00_v	metal	0.28	1							a painted reflection 0.50 o
 scaledownrelayplanet	wood01_v	gloss	0.40	0							room surface: varnished wood, was dielectric
 scaledownrelayplanet	woodpanel00_v	gloss	0.40	0							room surface: varnished wood, was dielectric
 seesawmovenutb	nut_v	metal	0.28	1							a painted reflection 0.50 of its colour and named a metal, was gloss: a metal (art) Tier A (rt_census.rs TIER_A, owner 12-09): roughness 0.28, was 0.29.		art
-sidespikemovestepa	lambert3_v	metal	0.1	1							a painted reflection 0.90 of its colour and named a metal, was gloss: a metal (art)		art
+sidespikemovestepa	lambert3_v	gloss	0.31	0							Flip-Swap's red spiked side blocks: gloss 0.31, metal 0, as the flip panels' faces. The game draws them C0 red (255 60 60) x ras x map, then adds an env sheen (K1 x map 1, the added mark): a red face with a sheen. Named a metal in the sheen's tint (0.75 0.94 0.94), the tracer drew a black mirror with only the highlight left (RTAAA-008 item 76, p35)
 spacecannonlauncher	TeresaMansionGatePlanet0412:lambert9_v	metal	0.26	1							a painted reflection 0.61 of its colour and named a metal, was gloss: a metal (art)		art
 spacedustwooda	WoodMat_v	gloss	0.40	0							room surface: varnished wood, was painted
 spaceseparatora	Point_v	gloss	0.15	0							a painted reflection 0.70 of its colour, not named a metal: gloss kept, polished (roughness 0.15)

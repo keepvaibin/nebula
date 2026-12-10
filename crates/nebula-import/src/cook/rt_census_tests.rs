@@ -599,6 +599,13 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
             faults.push(format!("saturated metal {model} {material}: not a white metal ({:?})", row.map(|r| (r.class, r.colour))));
         }
     }
+    let sheened = in_family(&families, &ADDED_SHEEN_FACES);
+    assert_eq!(sheened.len(), ADDED_SHEEN_FACES.len(), "each added-sheen face a material of the game");
+    for (model, material) in sheened {
+        if !review.merged(model, material).is_some_and(|r| r.class == Some(Class::Gloss) && r.metal == Some(0.0) && r.metal_kind.is_none()) {
+            faults.push(format!("added-sheen face {model} {material}: not a gloss in its own colour"));
+        }
+    }
     for (model, material) in in_family(&families, &LAVA) {
         let row = review.merged(model, material);
         let hot = row.as_ref().and_then(|r| r.emission).is_some_and(|e| e[0] >= 0.9 && e[0] > e[1] && e[1] > e[2]);

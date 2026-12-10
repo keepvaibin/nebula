@@ -203,6 +203,10 @@ pub const TIER_A_ROUGHNESS: (f32, f32) = (0.10, 0.28);
 /// stripes (L-SJP). Its row sets the white (each channel at least PROGRAM_SATURATED_LEAST, within
 /// PROGRAM_SATURATED_SPREAD of each other), which leaves the program out.
 pub const PROGRAM_SATURATED: [(&str, &str); 1] = [("starduststartplanet", "MetalC_v")];
+/// Faces the game draws in their own colour with an env sheen added over them (the added mark): a gloss, never a metal
+/// in the sheen's tint, which the tracer draws as a black mirror with the highlight alone (Flip-Swap's red spiked
+/// blocks, RTAAA-008 item 76).
+pub const ADDED_SHEEN_FACES: [(&str, &str); 1] = [("sidespikemovestepa", "lambert3_v")];
 pub const PROGRAM_SATURATED_LEAST: f32 = 0.85;
 pub const PROGRAM_SATURATED_SPREAD: f32 = 0.06;
 pub const TIER_A: [(&str, &str, Option<u8>, Option<f64>); 10] = [
