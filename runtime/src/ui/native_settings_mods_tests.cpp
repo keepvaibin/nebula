@@ -732,8 +732,7 @@ void lock_matrices(const std::filesystem::path& dropped) {
     galaxy::modlog::begin(nullptr, 0u);
     std::vector<std::string> done = back;
     for (const char* also : {"Enter", "Space", "Y", "A", "pointer: Apply"}) done.emplace_back(also);
-    lock_matrix("an import's result",
-                [&dropped] {
+    const auto show_result = [&dropped] {
                     // The result page opens before its import's thread has ended (the lists are read again, then the
                     // import is no longer running): each drop waits for the last import to end, and the page for its
                     // own, so no import still running takes a key or a drop.
@@ -747,8 +746,33 @@ void lock_matrices(const std::filesystem::path& dropped) {
                         }
                     }
                     return false;
-                },
-                {"MODS", "IMPORT", "RESULT"}, kDone, "DONE", done);
+                };
+    lock_matrix("an import's result", show_result, {"MODS", "IMPORT", "RESULT"}, kDone, "DONE", done);
+    // A finding's row with its button focused (MODQA-066): Enter and Y are still Done, as the footer shows; Space and A
+    // press the button and the result stays.
+    for (const KeyIn& in : kKeys) {
+        const std::string name = in.name;
+        if (name != "Enter" && name != "Y" && name != "Space" && name != "A") continue;
+        if (!show_result()) {
+            expect(false, "a finding's row: the result shows");
+            break;
+        }
+        NativeSettingsView rv = view();
+        int row = -1;
+        for (std::size_t r = 0; r < rv.rows.size(); ++r) {
+            if (rv.rows[r].buttons) row = static_cast<int>(r);
+        }
+        expect(row >= 0, "a finding's row: the result has a row with a button");
+        if (row < 0) break;
+        galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+        fire(in);
+        rv = view();
+        const bool done_key = name == "Enter" || name == "Y";
+        expect(done_key ? !rv.locked && rv.crumbs.empty() : rv.locked,
+               (std::string("a finding's row: ") + name + (done_key ? " is Done" : " presses its button, the result stays")).c_str());
+        for (int tries = 0; tries < 4 && view().locked; ++tries) galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+        expect(!view().locked, "a finding's row: Close leads back to the lists");
+    }
     galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
     expect(!view().pending, "the matrix's change is undone");
 }

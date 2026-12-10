@@ -105,7 +105,9 @@ enum class SettingsKeyRoute : unsigned {
                                                  : SettingsKeyRoute::Ignore;
     case SettingsKey::Enter:
         if (busy) return SettingsKeyRoute::Ignore;
-        if (screen == Screen::ModImportResult && !flow.row_buttons) return SettingsKeyRoute::Done;
+        // An import's result: Enter and Y are its footer's Done, whatever row has the focus (MODQA-066); Space and A
+        // press a finding's button.
+        if (screen == Screen::ModImportResult) return SettingsKeyRoute::Done;
         return flow.row_buttons ? SettingsKeyRoute::Press : SettingsKeyRoute::Ignore;
     case SettingsKey::Space:
     case SettingsKey::Accept:
