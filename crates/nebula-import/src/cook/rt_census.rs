@@ -210,6 +210,8 @@ pub const ADDED_SHEEN_FACES: [(&str, &str); 1] = [("sidespikemovestepa", "lamber
 /// Glows the game draws and lights nothing with: no rt_glow.tsv light (the Toad Brigade's headlamp: as a 1000 cd lamp
 /// it washed Toy Time's red block to salmon and laid an orange pool on Gusty Garden's pier, RTQA-010, RTQA-041).
 pub const UNLIT_GLOWS: [&str; 1] = ["kinopiogoodslight"];
+/// Bubbles the game draws as its own milky shell: traced raster, never clear glass (RTQA-040).
+pub const GAME_SHELL_BUBBLES: [(&str, &str); 2] = [("airbubble", "LifeBubble_Mat"), ("itembubble", "LifeBubble_Mat")];
 pub const PROGRAM_SATURATED_LEAST: f32 = 0.85;
 pub const PROGRAM_SATURATED_SPREAD: f32 = 0.06;
 pub const TIER_A: [(&str, &str, Option<u8>, Option<f64>); 10] = [

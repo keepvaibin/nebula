@@ -599,6 +599,12 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
             faults.push(format!("saturated metal {model} {material}: not a white metal ({:?})", row.map(|r| (r.class, r.colour))));
         }
     }
+    for (model, material) in in_family(&families, &GAME_SHELL_BUBBLES) {
+        let row = review.merged(model, material).unwrap_or_default();
+        if !row.traced_raster || row.class.is_some() {
+            faults.push(format!("bubble {model} {material}: not the game's shell ({:?}, raster {})", row.class, row.traced_raster));
+        }
+    }
     for model in UNLIT_GLOWS {
         assert!(families.keys().any(|(m, _)| m == model), "{model}: a model of the game");
         let lit = glows.iter().any(|(k, g)| (k == model || k.starts_with(&format!("{model}/"))) && *g != 0.0);
