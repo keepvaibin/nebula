@@ -243,11 +243,30 @@ groundstar	1.0 0.90 0.40	200
 starduststar	1.0 0.90 0.40	200
 # The star bits inside a crystal cage (DummyDisplayModel's StarPieceDummy), each its own colour
 # as a free star bit; the cages themselves are no lamps (their light is the bits inside).
-starpiecedummy	own	100
+starpiecedummy	own	30
 crystalcagemoving	own	0
 crystalcagestick	own	0
 crystalcagelbreak	own	0
 crystalcagesbreak	own	0
+# The crystal shells are no lamps (Seam 5): every crystal cage and Star Bit box, whole and breaking, 0 (by its body's
+# materials: a model's own row makes the cook stop reading its painted sheen as a sheen, rt_census.rs CRYSTAL_LAMPS); the light
+# inside a cage is its Star Bits' (starpiecedummy, 30: a Star Bit's glint, under a Luma's 450).
+crystalbox/indtex	own	0
+crystalboxbreak/indtex	own	0
+crystalboxbreak/indtex(2)	own	0
+crystalboxbreak/indtex(3)	own	0
+crystalboxbreak/indtex(4)	own	0
+crystalboxbreak/indtex(5)	own	0
+crystalboxbreak/indtex(6)	own	0
+crystalboxbreak/indtex(7)	own	0
+crystalboxbreak/indtex(8)	own	0
+crystalcagel/indtex	own	0
+crystalcagel/crackmat	own	0
+crystalcagel/crackmat(2)	own	0
+crystalcagem/indtex	own	0
+crystalcagem/indtex(2)	own	0
+crystalcages/indtex	own	0
+crystalcages/indtex(2)	own	0
 # The rooms' light sources: lamps, flames, screens and crystals the art shows lit that the cook left dark; each a row
 # of its own material.
 astroroomlibrary/light_v	1.0 0.85 0.60	300
@@ -261,12 +280,12 @@ astrodomeentrancemachine/starlightmat_v	1.0 0.90 0.60	600
 astrodomeentrancebedroom/starlightmat_v	1.0 0.90 0.60	600
 astrodomeentranceobservatory/starlightmat_v	1.0 0.90 0.60	600
 astrodomeentrancekitchen/starlightmat_v	1.0 0.90 0.60	600
-astrodecoratepartsa/crystalfacemat	1.0 1.0 0.40	40
-astrodecoratepartsgeara/crystalfacemat	1.0 1.0 0.40	40
+astrodecoratepartsa/crystalfacemat	1.0 1.0 0.40	0
+astrodecoratepartsgeara/crystalfacemat	1.0 1.0 0.40	0
 astromapboard/screen_v	own	60
 # Self-lit parts the art shows lit, and the Starshroom's cockpit meters.
-heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	40
-heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	40
+heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	0
+heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	0
 hellballguidepartsa/light_v	own	60
 assemblyblockpartstimera/crystal_v	own	40
 tripodbossbodya/arrow_v	own	60

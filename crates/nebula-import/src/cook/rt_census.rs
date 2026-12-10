@@ -69,6 +69,9 @@ pub struct Recipe {
 /// breaking), the Crystal Switch, the Comet Observatory's jewels, Space Junk's crystals, the Power Star's and Grand
 /// Star's clear shells, Kamek's wand jewel and the Observatory's crystal backs.
 pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.15), body: Some(0.0) };
+/// The coin cages and the Star Bit boxes (CRYSTAL_SHELL_BODIES) are one crystal shell: thickness 0, their walls bend
+/// nothing, the coin or the Star Bits inside seen clear (the boxes were 40 unit solids; Seam 5, 12-10).
+pub const CRYSTAL_SHELL_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
 pub const CRYSTAL_BODIES: [(&str, &str); 23] = [
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
@@ -110,7 +113,9 @@ pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
 /// The coin cages' and Star Bit boxes' painted sheen: the cyan the game adds over the crystal, left to the game's raster
 /// over the traced picture (traced raster). Hidden (pak-m5b) the cages lost their cyan and the coin inside showed bare;
 /// traced (pak-m6, m6b) the walk into the crystal met the sheen's inner face first: the inside rose-brown, the coin
-/// gone (lk-ice-cage, Agent 9 12-10 01:56).
+/// gone (lk-ice-cage, Agent 9 12-10 01:56). Blended layers (never an opaque draw, where the raster is a silent no-op);
+/// they leave the raster for CRYSTAL_SHELLS once the clear pass's crystal highlight (Agent 10, Seam 2) stands in for
+/// them. No sheen is a light (rt_glow.tsv: every crystal cage and box 0).
 pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), ("crystalbox*", "HiLightMat*")];
 
 /// Ice: clear ice, ior 1.31, roughness 0.03 (a sharp traced reflection: Mario upright over it, inverted in it), 0.15 of
@@ -157,11 +162,29 @@ pub const ICE_SHELLS: [(&str, &str); 4] = [
 /// of the game's (pak-m5b, m6f: 45 89 100 against 73 153 176); i58, the face added over the lake, matched.
 pub const ICE_FACE: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: Some(0.0), body: Some(0.0) };
 pub const ICE_FACES: [(&str, &str); 2] = [("icesliproad", "FaceMat"), ("icecannonplanet", "FaceMat")];
-/// Ice sheets standing in front of what the player sees through them (Freezeflame's start glacier over the stone tower):
-/// clear ice with no frost body, as m4 drew them right (0.06 of the tint, body 0). With ICE's 0.3 body the clear pass laid
-/// its program's colour as the body, magenta over the tower (RTAAA-019, 12-10).
+/// Ice sheets standing in front of what the player sees through them: clear ice with no frost body (0.06 of the tint,
+/// body 0).
 pub const ICE_SHEET: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: Some(0.06), body: Some(0.0) };
-pub const ICE_SHEETS: [(&str, &str); 2] = [("icemountainplanet", "Hyouga03_v"), ("icewaterupdownplanet", "Hyouga03_v")];
+pub const ICE_SHEETS: [(&str, &str); 1] = [("icewaterupdownplanet", "Hyouga03_v")];
+/// Stone that the game draws with a painted icy sheen, never clear ice, crystal or glass: Freezeflame's stone tower
+/// (icemountainplanet Hyouga03_v, its map Rock_006_C, opaque). As clear ice (ICE_SHEETS) the clear pass laid its program
+/// (signed registers, C0.a -17 and C1.a -153) as the body: solid magenta 129 64 106 (RTAAA-019). A polished stone gloss
+/// in its own grey (a colour cell, no program: its stages read only the painted reflection's map, which the tracer reads
+/// black; traced from its program it was a black base under a magenta reflection, Agent 3 12-10 12:56), a stone's
+/// colour: saturation at most STONE_SATURATION_MOST, never in MAGENTA_HUE.
+pub const STONE: Recipe = Recipe { class: "gloss", roughness: Some(0.35), ior: None, tint_keep: None, body: None };
+pub const STONE_SATURATION_MOST: f32 = 0.35;
+/// The hues (degrees) of magenta: a colour a row gives in them at a saturation over MAGENTA_SATURATION is magenta.
+pub const MAGENTA_HUE: (f32, f32) = (285.0, 345.0);
+pub const MAGENTA_SATURATION: f32 = 0.25;
+/// The Observatory's mirror floors: glass, metal MIRROR_FLOOR_METAL (rt_clear.hlsl reads a glass row's metal as a back
+/// silvering: Mario and Rosalina in the traced mirror whole, no painted-sheen glare), roughness 0.02, ior 1.5.
+pub const MIRROR_FLOORS: [(&str, &str); 2] = [("astrobasea", "glass_v_x"), ("astrobaseb", "glass_v_x")];
+pub const MIRROR_FLOOR_METAL: f32 = 0.7;
+pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_v")];
+/// The words of a stone or rock material's name (lower case) that no clear family may hold (ICE, CRYSTAL, SPHERE,
+/// GLAZED, the bubbles): a clear thing named so is a stone that took a clear recipe.
+pub const STONE_WORDS: [&str; 5] = ["rock", "stone", "brick", "iwa_", "renga"];
 pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
 pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("iceringiceplanet", "CrackMat_v"),
@@ -220,8 +243,47 @@ pub const ADDED_SHEEN_FACES: [(&str, &str); 1] = [("sidespikemovestepa", "lamber
 pub const UNLIT_GLOWS: [&str; 9] = [
     "kinopiogoodslight", "astrodomecomet", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece", "coin", "coinflower",
 ];
-/// Bubbles the game draws as its own milky shell: traced raster, never clear glass (RTQA-040).
-pub const GAME_SHELL_BUBBLES: [(&str, &str); 2] = [("airbubble", "LifeBubble_Mat"), ("itembubble", "LifeBubble_Mat")];
+/// Bubbles, traced (Seam 2, 12-10): never the game's raster shell. In air a soap film (THIN_FILM): water's index, a shell
+/// of thickness 0, no tint, no body: the clear pass's film colours (rt_clear.hlsl rt_film_swing: glass of water's index
+/// thinner than kRtFilmThick). In water a body of air (AIR_BODY): index 1.0, under kRtAirMost, its rim the Fresnel mirror
+/// whole past the critical angle (rt_clear.hlsl air_body), a shell (thickness 0) as the film.
+pub const THIN_FILM: Recipe = Recipe { class: "glass", roughness: Some(0.02), ior: Some(1.333), tint_keep: Some(0.0), body: Some(0.0) };
+pub const THIN_FILM_BUBBLES: [(&str, &str); 1] = [("itembubble", "LifeBubble_Mat")];
+pub const AIR_BODY: Recipe = Recipe { class: "glass", roughness: Some(0.02), ior: Some(1.0), tint_keep: Some(0.0), body: Some(0.0) };
+pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
+/// Glazed windows (RTAAA-005, Seam 2): clear glass, ior 1.5, roughness 0.03, a thin pane (thickness 0) whose art is a
+/// frosted backing (body GLAZED's: its program's pale silvery-blue, lit softly, rt_clear.hlsl's glazed pane), the traced
+/// mirror over it. The Starshroom's
+/// dome and the ships' windows: as the game's raster they were a silent no-op on the opaque draws, as painted gloss a
+/// dark mirror, as clear glass a dark cabin seen through (RTQA-007).
+pub const GLAZED: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.5), tint_keep: Some(0.15), body: Some(0.7) };
+pub const GLAZED_WINDOWS: [(&str, &str); 4] =
+    [("ufokinoko*", "lambert4_v"), ("teardropplanet", "lambert4_v"), ("phantomship?", "shipwindow_v"), ("teardropplanet", "shipwindow_v")];
+/// Openings the game draws as a dark hole: matte (dielectric, roughness 1, metal 0), no reflection, their program kept:
+/// the warp pipe's inner cap (L-MTL-pipe1: its inside traced a glossy green bowl where the game draws black).
+pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v_x")];
+/// Materials whose colour the game sets live, kept as their program (kind program, never a cooked colour, so never a
+/// metal, which keeps none): the Observatory's star plates, a polished gloss dark with no Grand Star returned (as a bare
+/// metal a cooked white silver, 4.6x RT off at 0 stars); the warp pipe, its inside its baked dark.
+pub const LIVE_PROGRAMS: [(&str, &str); 2] = [("astrostarplate*", "silver_v*"), ("earthenpipe", "EarthenPipeMat_v*")];
+/// Panes the game blends over what is inside them, left to its raster (a blended draw: the raster is drawn): Floater
+/// Land's cage pane whose draw blends (its twin in breakablecage draws opaque and is traced glass).
+pub const RASTER_PANES: [(&str, &str); 1] = [("breakablecagel", "gaeasu_v")];
+
+/// Seam 5, the lights. The Star Bits inside a crystal cage (starpiecedummy) a Star Bit's glint, candela (100 lit the
+/// cage from within as a lamp); the shell's search light under water a headlight (600, a searchlight's, bleached Mario
+/// white-mint at L-MTL-shell, 2.11x RT off).
+pub const STAR_BITS_IN_CAGE: (f32, f32) = (25.0, 35.0);
+/// Each crystal cage's and box's body (CRYSTAL_SHELL_BODIES) an explicit 0 row of its own in rt_glow.tsv, by material:
+/// a model's row (any strength) makes the cook stop reading its emissive layers as sheens (hit_record.rs sheen_layer),
+/// so the coin cages keep no model row (their HiLightMat stays a drawn sheen over its body, the m9 bar lk-ice-cage).
+pub const CRYSTAL_LAMP_MODELS: [&str; 5] = ["crystalbox", "crystalboxbreak", "crystalcagel", "crystalcagem", "crystalcages"];
+pub const SEARCH_LIGHT: (f32, f32) = (40.0, 60.0);
+/// The effect classes that are no light (rt_effects.tsv luminance 0): a cartoon mark, an emote, a screen counter or the
+/// pointer, a speed line, dust, smoke, water, and what is not added to the picture.
+pub const NON_LIGHT_EFFECT_CLASSES: [&str; 5] = ["mark, emote or screen", "motion streak", "smoke, steam or dust", "water", "not added to the picture"];
+/// The words of an effect's name that make it a mark or the screen's, whatever its class: no light.
+pub const NON_LIGHT_EFFECT_WORDS: [&str; 4] = ["HitMark", "Counter", "Pointer", "FileIcon"];
 pub const PROGRAM_SATURATED_LEAST: f32 = 0.85;
 pub const PROGRAM_SATURATED_SPREAD: f32 = 0.06;
 pub const TIER_A: [(&str, &str, Option<u8>, Option<f64>); 10] = [
@@ -251,7 +313,8 @@ pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"
 /// At Tier B's 0.32 the skirt, seen near edge-on where Fresnel is near 1, mirrored the sunlit sand: 1.74x the game's
 /// luma at Ocean Phantom Cave (RTAAA-011, Agent 9 12-10 03:17); rougher, the sand blurs into its mean and the sky.
 pub const TIER_B_WORN: Recipe = Recipe { class: "gloss", roughness: Some(0.55), ior: None, tint_keep: None, body: None };
-pub const TIER_B_WORN_MEMBERS: [(&str, &str); 2] = [("ufokinoko*", "lambert13_v"), ("teardropplanet", "lambert13_v")];
+pub const TIER_B_WORN_MEMBERS: [(&str, &str); 3] =
+    [("ufokinoko*", "lambert13_v"), ("teardropplanet", "lambert13_v"), ("cubebubbleex*", "PowerStarKeeperA_0406:metalami_v")];
 pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
     ("starduststartplanet", "whitenut_v"),
     ("assemblyblockplanet", "whitenut_v"),
@@ -279,7 +342,7 @@ pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
     ("minitrileglv1galaxy", "FixIron*"),
     ("minitrileglv1galaxy", "Iron*"),
     ("minitrileglv1galaxy", "MetalBody*"),
-    ("earthenpipe", "EarthenPipeMat_v*"),
+    ("earthenpipe", "EarthenPipeMat_v"),
     ("waterroadcaveplanet", "dokan1_v"),
     ("koura", "koura_1_v"),
     ("kourashine", "koura_1_v"),
@@ -348,12 +411,56 @@ pub const SOFT_BEINGS: [(&str, &str); 10] = [
     ("ticoshop", "Body_v*"),
     ("straytico", "FooMat"),
 ];
-/// The most a character's art is de-baked (rt_materials.tsv's debake): more and its colours trace pale (the Goombas at
-/// 0.5).
+/// The most a character's art is de-baked: more and its colours trace pale (the Goombas at 0.5). One rule for every pair
+/// the census files as a character (data/rt_census.tsv's family `character`: Gearmo, Mario, Luigi, Peach, Bowser,
+/// Bowser Jr., Koopas, Boos, Dry Bones, Bees, Octoombas, Goombas, penguins, Toads, Lumas, Polari and the rest): the cook
+/// holds its share to it (character_debake: a row's share, or auto, no more than this), and no row of rt_materials.tsv
+/// gives one more. A model that deforms is not de-baked at all (model_write.rs: its colours as painted).
 pub const CHARACTER_DEBAKE_MOST: f64 = 0.3;
-/// The characters (model names that begin so) whose art is held to CHARACTER_DEBAKE_MOST: Goombas, penguins, Toads,
-/// crabs, Rosalina, Lumas, Polari, the Honey Queen, Thwomps.
-pub const CHARACTERS: [&str; 10] = ["kuribo", "penguin", "kinopio", "kani", "rosetta", "tico", "butler", "straytico", "honeyqueen", "dossun"];
+/// Level pieces the census files with the characters by their look (a ship's hull, a castle's garden, a road), whose
+/// de-baking is the audit's measured row (debake_measured.tsv), not a character's: the rule passes them by.
+pub const CHARACTER_FAMILY_LEVELS: [(&str, &str); 10] = [
+    ("kameckshiplv1", "lambert22_v"),
+    ("koopashipmanholecover", "lambert23_v"),
+    ("koopavs1partsreversegroad", "stone06_v"),
+    ("koopavs1partsreversegroad", "wall00_v"),
+    ("koopavs1partsstairroad", "stone03_v"),
+    ("koopavs2partsreststepg", "greencarpet_v"),
+    ("mariolauncherroomplanet", "whiteplastic_v"),
+    ("peachcastlegardenplanet", "aa_Gaito_v"),
+    ("teresamansionplanetalow", "lambert22_v"),
+    ("tombspiderplanet", "MainMat_v(5)"),
+];
+
+/// Whether the census files the pair as a character's (data/rt_census.tsv, names whatever their case).
+pub fn is_character(stem: &str, material: &str) -> bool {
+    static CHARACTERS: std::sync::OnceLock<std::collections::HashSet<(String, String)>> = std::sync::OnceLock::new();
+    let characters = CHARACTERS.get_or_init(|| {
+        include_str!("../../data/rt_census.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let c: Vec<&str> = l.trim_end_matches('\r').split('\t').collect();
+                (c.len() == 3 && c[2] == "character").then(|| (c[0].to_ascii_lowercase(), c[1].to_ascii_lowercase()))
+            })
+            .collect()
+    });
+    characters.contains(&(stem.to_ascii_lowercase(), material.to_ascii_lowercase()))
+}
+
+/// A material's de-baking share as the cook takes it: a character's (is_character, not one of CHARACTER_FAMILY_LEVELS)
+/// no more than CHARACTER_DEBAKE_MOST, auto included (auto's macro share is 0.65); every other's as given.
+pub fn character_debake(stem: &str, material: &str, given: super::debake::Strength) -> super::debake::Strength {
+    use super::debake::Strength;
+    let level = CHARACTER_FAMILY_LEVELS.iter().any(|(m, n)| m.eq_ignore_ascii_case(stem) && n.eq_ignore_ascii_case(material));
+    if level || !is_character(stem, material) {
+        return given;
+    }
+    match given {
+        Strength::Auto => Strength::Fixed(CHARACTER_DEBAKE_MOST),
+        Strength::Fixed(s) => Strength::Fixed(s.min(CHARACTER_DEBAKE_MOST)),
+    }
+}
 /// The census's character family's pairs that are metal, and why (the census names a family by its model's look: a
 /// planet's spikes can fall in it).
 pub const CHARACTER_METALS: [(&str, &str, &str); 1] =

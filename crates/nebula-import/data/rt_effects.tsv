@@ -3,13 +3,17 @@
 # The full-game census (rt_census.rs; rt-work/assets/full-particle-audit.tsv) read every row against its particle: an
 # alpha-blended emitter is a light where its sprite is a light's (glow, fire, sparkle, beam, crystal, flash), its colour
 # bright and no other emitter of its effect a light already (113 rows, at their class's median luminance).
+# Seam 5 (12-10): no mark, emote, counter, cursor, speed line or dust is a light. The cartoon hit marks, the
+# screen's counters and pointer star (class "mark, emote or screen"), the dust motes (smoke, steam or dust) and
+# every motion streak (a speed line, not a glow) are 0; the shell's search light (KouraSearchLight00) 50, a
+# headlight under water, not a searchlight's 600 (L-MTL-shell 2.11x).
 effect	class	luminance	behaviour
 2PGlowActiveLoop00	glow or lamp	300	steady
 AirBubbleGeneratorShoot00	water	0	steady
 AirBubbleGeneratorShoot01	not added to the picture	0	steady
 AppleHit00	glow or lamp	300	steady
-AssemblyBlockBlur00	motion streak	50	streak
-AssemblyBlockBlur01	motion streak	50	streak
+AssemblyBlockBlur00	motion streak	0	streak
+AssemblyBlockBlur01	motion streak	0	streak
 AssemblyBlockIceB00	ice or crystal sparkle	40	own
 AssemblyBlockIceB01	not added to the picture	0	steady
 AssemblyBlockIceBlur00	ice or crystal sparkle	40	own
@@ -21,8 +25,8 @@ AssemblyBlockIceD01	not added to the picture	0	steady
 AssemblyBlockIceE00	ice or crystal sparkle	40	own
 AssemblyBlockIceE01	not added to the picture	0	steady
 AssemblyBlockTimer00	signal or energy	150	pulse
-AssemblyBlockTimerBlur00	motion streak	50	streak
-AssemblyBlockTimerBlur01	motion streak	50	streak
+AssemblyBlockTimerBlur00	motion streak	0	streak
+AssemblyBlockTimerBlur01	motion streak	0	streak
 AstroCoreShockWave00	electricity	800	flicker
 AstroCoreShockWave01	electricity	800	flicker
 AstroCountDownPlateLight00	glow or lamp	300	steady
@@ -31,11 +35,11 @@ AstroDomeEntranceAppear00	not added to the picture	0	steady
 AstroDomeEntranceAppear01	not added to the picture	0	steady
 AstroDomeEntranceAppear02	not added to the picture	0	steady
 AstroDomeEntranceOpen00	glow or lamp	300	steady
-AstroRotateStepAMove00	motion streak	50	streak
+AstroRotateStepAMove00	motion streak	0	streak
 AstroRotateStepAMove01	not added to the picture	0	steady
-AstroRotateStepBMove00	motion streak	50	streak
+AstroRotateStepBMove00	motion streak	0	streak
 AstroRotateStepBMove01	not added to the picture	0	steady
-AstroRotateStepBMove02	motion streak	50	streak
+AstroRotateStepBMove02	motion streak	0	streak
 AstroRotateStepBMove03	not added to the picture	0	steady
 BallBeamerCharge00	beam or laser	600	steady
 BallBeamerCharge01	beam or laser	600	steady
@@ -80,7 +84,7 @@ BegomanHopStart02	not added to the picture	0	steady
 BegomanReadySpin00	not added to the picture	0	steady
 BegomanReadySpin01	not added to the picture	0	steady
 BegomanReadySpin02	not added to the picture	0	steady
-BegomanReadySpin03	motion streak	50	streak
+BegomanReadySpin03	motion streak	0	streak
 BegomanSpark00	electricity	800	flicker
 BegomanSpark01	electricity	800	flicker
 BegomanSparkLoop00	electricity	800	flicker
@@ -88,13 +92,13 @@ BegomanSparkLoop01	electricity	800	flicker
 BegomanSparkLoopLight00	electricity	800	flicker
 BegomanSparkLoopLight01	electricity	800	flicker
 BegomanSpikeHandBlur00	not added to the picture	0	steady
-BegomanSpikeHandBlur01	motion streak	50	streak
+BegomanSpikeHandBlur01	motion streak	0	streak
 BegomanSpin00	not added to the picture	0	steady
-BegomanSpin01	motion streak	50	streak
+BegomanSpin01	motion streak	0	streak
 BegomanSpin02	not added to the picture	0	steady
 BegomanSuccessSpinBlur00	not added to the picture	0	steady
-BegomanSuccessSpinBlur01	motion streak	50	streak
-BegomanSuccessSpinBlur02	motion streak	50	streak
+BegomanSuccessSpinBlur01	motion streak	0	streak
+BegomanSuccessSpinBlur02	motion streak	0	streak
 BellRing00	not added to the picture	0	steady
 BellRing01	pick-up glow	100	flash
 BellRing02	pick-up glow	100	flash
@@ -107,7 +111,7 @@ BigBubbleMerge02	not added to the picture	0	steady
 BigBubblePushWind00	not added to the picture	0	steady
 BigBubblePushWind01	not added to the picture	0	steady
 BigBubblePushWind02	not added to the picture	0	steady
-BigFanWind00	motion streak	50	streak
+BigFanWind00	motion streak	0	streak
 BigFanWind01	not added to the picture	0	steady
 BirdLouseL00	glow or lamp	300	steady
 BirdLouseS00	glow or lamp	300	steady
@@ -151,8 +155,8 @@ BossBegomanSpikeOn00	not added to the picture	0	steady
 BossBegomanSpikeOn01	signal or energy	150	pulse
 BossBegomanSpikeOn02	not added to the picture	0	steady
 BossBegomanSuccessSpinBlur00	not added to the picture	0	steady
-BossBegomanSuccessSpinBlur01	motion streak	50	streak
-BossBegomanSuccessSpinBlur02	motion streak	50	streak
+BossBegomanSuccessSpinBlur01	motion streak	0	streak
+BossBegomanSuccessSpinBlur02	motion streak	0	streak
 BossKameckAppear00	not added to the picture	0	steady
 BossKameckAppear01	not added to the picture	0	steady
 BossKameckAppear02	not added to the picture	0	steady
@@ -168,7 +172,7 @@ BossKameckBeamReady01	beam or laser	600	steady
 BossKameckMoveBlur00	not added to the picture	0	steady
 BossKameckMoveBlur01	not added to the picture	0	steady
 BossKameckMoveBlur02	not added to the picture	0	steady
-BossKameckMoveBlur03	motion streak	50	streak
+BossKameckMoveBlur03	motion streak	0	streak
 BossKameckMoveBlur04	not added to the picture	0	steady
 BossKameckStickBreak00	not added to the picture	0	steady
 BossKameckStickBreak01	not added to the picture	0	steady
@@ -236,7 +240,7 @@ CircleShellPurpleBreak00	not added to the picture	0	steady
 CircleStrawberryBreak00	not added to the picture	0	steady
 CircleStrawberryBreak01	not added to the picture	0	steady
 ClipAreaDropLaserSplash00	beam or laser	600	steady
-CocoNutBlur00	motion streak	50	streak
+CocoNutBlur00	motion streak	0	streak
 CocoNutBreak00	not added to the picture	0	steady
 CocoNutBreak01	not added to the picture	0	steady
 CocoNutLight00	glow or lamp	300	steady
@@ -270,7 +274,7 @@ CoinBoxGlow02	pick-up glow	100	flash
 CoinBoxGlow03	pick-up glow	100	flash
 CoinBoxGlow04	pick-up glow	100	flash
 CoinBoxGlow05	pick-up glow	100	flash
-CoinCounterLight00	pick-up glow	100	flash
+CoinCounterLight00	mark, emote or screen	0	steady
 CoinFlowerBud00	pick-up glow	100	flash
 CoinFlowerGlow00	pick-up glow	100	flash
 CoinGet00	pick-up glow	100	flash
@@ -592,8 +596,8 @@ FallGreenLeaf00	not added to the picture	0	steady
 FallingRock00	not added to the picture	0	steady
 FallingRock01	not added to the picture	0	steady
 FallRedLeaf00	not added to the picture	0	steady
-FileIconComplete00	electricity	800	flicker
-FileIconComplete01	electricity	800	flicker
+FileIconComplete00	mark, emote or screen	0	steady
+FileIconComplete01	mark, emote or screen	0	steady
 FireBall00	fire or lava	500	flicker
 FireBall01	fire or lava	500	flicker
 FireBallBreak00	not added to the picture	0	steady
@@ -646,7 +650,7 @@ FluffWind01	smoke, steam or dust	0	steady
 FluffWind02	smoke, steam or dust	0	steady
 FluffWindDust00	not added to the picture	0	steady
 FluffWindDust01	not added to the picture	0	steady
-FooMarioFlyEnd00	motion streak	50	streak
+FooMarioFlyEnd00	motion streak	0	streak
 FooMarioGlow00	glow or lamp	300	steady
 FooMarioGlow01	glow or lamp	300	steady
 FooMarioGlow02	glow or lamp	300	steady
@@ -712,7 +716,7 @@ GrandStarGetDemo12	star sparkle	150	own
 GrandStarGetDemoResultFlyBlur00	star sparkle	150	own
 GrandStarGetDemoResultFlyBlur01	star sparkle	150	own
 GrandStarGetDemoResultFlyBlur02	star sparkle	150	own
-GravityDust00	glow or lamp	300	steady
+GravityDust00	smoke, steam or dust	0	steady
 HanachanAngryFlower00	not added to the picture	0	steady
 HanachanAngrySmoke00	not added to the picture	0	steady
 HanachanAngrySmoke01	not added to the picture	0	steady
@@ -747,20 +751,20 @@ HipDropWater00	not added to the picture	0	steady
 HipDropWater01	not added to the picture	0	steady
 HipDropWater02	water	0	steady
 HipDropWater03	water	0	steady
-HitMarkClash00	impact flash	120	flash
+HitMarkClash00	mark, emote or screen	0	steady
 HitMarkDamage00	not added to the picture	0	steady
-HitMarkDamage01	impact flash	120	flash
-HitMarkDamage02	impact flash	120	flash
-HitMarkDamage03	impact flash	120	flash
+HitMarkDamage01	mark, emote or screen	0	steady
+HitMarkDamage02	mark, emote or screen	0	steady
+HitMarkDamage03	mark, emote or screen	0	steady
 HitMarkNormal00	not added to the picture	0	steady
-HitMarkNormal01	impact flash	120	flash
-HitMarkNormal02	impact flash	120	flash
-HitMarkNormal03	impact flash	120	flash
+HitMarkNormal01	mark, emote or screen	0	steady
+HitMarkNormal02	mark, emote or screen	0	steady
+HitMarkNormal03	mark, emote or screen	0	steady
 HitMarkZ00	not added to the picture	0	steady
-HitMarkZ01	impact flash	120	flash
-HitMarkZ02	impact flash	120	flash
-HitMarkZ03	impact flash	120	flash
-HitMarkZ04	impact flash	120	flash
+HitMarkZ01	mark, emote or screen	0	steady
+HitMarkZ02	mark, emote or screen	0	steady
+HitMarkZ03	mark, emote or screen	0	steady
+HitMarkZ04	mark, emote or screen	0	steady
 HomingFire00	not added to the picture	0	steady
 HomingFire01	not added to the picture	0	steady
 HomingFire02	fire or lava	500	flicker
@@ -913,7 +917,7 @@ IcicleRockLight00	glow or lamp	300	steady
 IcicleRockLight01	glow or lamp	300	steady
 IndTest00	not added to the picture	0	steady
 InvalidHitMark00	not added to the picture	0	steady
-InvalidHitMark01	impact flash	120	flash
+InvalidHitMark01	mark, emote or screen	0	steady
 InvincibleMario00	not added to the picture	0	steady
 InvincibleMario01	glow or lamp	300	steady
 InvincibleMario02	not added to the picture	0	steady
@@ -986,7 +990,7 @@ KameckBeamVanishTeresa00	beam or laser	600	steady
 KameckBeamVanishTurtle00	beam or laser	600	steady
 KameckBlur00	not added to the picture	0	steady
 KameckBlur01	not added to the picture	0	steady
-KameckBlur02	motion streak	50	streak
+KameckBlur02	motion streak	0	streak
 KameckBlur03	not added to the picture	0	steady
 KameckFireBall00	not added to the picture	0	steady
 KameckFireBall01	fire or lava	500	flicker
@@ -1032,7 +1036,7 @@ KinopioRunSmoke00	not added to the picture	0	steady
 KinopioSpin00	not added to the picture	0	steady
 KinopioSpin01	not added to the picture	0	steady
 KinopioSpin02	not added to the picture	0	steady
-KinopioSpin03	motion streak	50	streak
+KinopioSpin03	motion streak	0	streak
 KirairaBubble00	not added to the picture	0	steady
 KirairaDamageBubble00	not added to the picture	0	steady
 KirairaDamageBubble01	not added to the picture	0	steady
@@ -1138,7 +1142,7 @@ KoopaShockWaveLand02	electricity	800	flicker
 KoopaSpark00	electricity	800	flicker
 KoopaSpark01	electricity	800	flicker
 KoopaSpin00	not added to the picture	0	steady
-KoopaSpin01	motion streak	50	streak
+KoopaSpin01	motion streak	0	streak
 KoopaSpin02	not added to the picture	0	steady
 KoopaSpin03	not added to the picture	0	steady
 KoopaStatueBreak00	not added to the picture	0	steady
@@ -1187,7 +1191,7 @@ KouraBreak03	impact flash	120	flash
 KouraBreak04	impact flash	120	flash
 KouraBreakGold00	not added to the picture	0	steady
 KouraBreakRed00	not added to the picture	0	steady
-KouraSearchLight00	beam or laser	600	steady
+KouraSearchLight00	beam or laser	50	steady
 KouraShineGlow00	not added to the picture	0	steady
 KouraShineGlow01	star sparkle	150	own
 KouraShineGlow02	not added to the picture	0	steady
@@ -1419,7 +1423,7 @@ MarioLauncherSmokeStart00	not added to the picture	0	steady
 MarioMorphItemObjGetAgain00	not added to the picture	0	steady
 MarioMorphItemObjGetAgain01	not added to the picture	0	steady
 MarioMorphItemObjGetAgain02	pick-up glow	100	flash
-MarioPodBlur00	motion streak	50	streak
+MarioPodBlur00	motion streak	0	streak
 MarioPodLight00	glow or lamp	300	steady
 MarioPodLight01	glow or lamp	300	steady
 MarioPodLight02	not added to the picture	0	steady
@@ -1429,14 +1433,14 @@ MarioPunchLBlur01	impact flash	120	flash
 MarioPunchRBlur00	not added to the picture	0	steady
 MarioPunchRBlur01	impact flash	120	flash
 MarioRipple00	water	0	steady
-MarioShellCatch00	motion streak	50	streak
+MarioShellCatch00	motion streak	0	streak
 MarioSleepBubble00	not added to the picture	0	steady
 MarioSleepLieBubble00	not added to the picture	0	steady
 MarioSleepZ00	not added to the picture	0	steady
 MarioSleepZ01	not added to the picture	0	steady
 MarioSpaceCocoonStick00	not added to the picture	0	steady
-MarioSpaceDust00	star sparkle	150	own
-MarioSpaceDust01	star sparkle	150	own
+MarioSpaceDust00	smoke, steam or dust	0	steady
+MarioSpaceDust01	smoke, steam or dust	0	steady
 MarioSpinBlur00	not added to the picture	0	steady
 MarioSpinBlur01	spin of the player	400	flash
 MarioSpinDriver00	launch or pull star	300	pulse
@@ -1500,7 +1504,7 @@ MarioSwimSpinLightBubble00	not added to the picture	0	steady
 MarioSwimSpinLightBubble01	not added to the picture	0	steady
 MarioSwimSurfaceWave01	water	0	steady
 MarioThrow00	not added to the picture	0	steady
-MarioThrow01	motion streak	50	streak
+MarioThrow01	motion streak	0	streak
 MechaKoopaPartsArmRightBlackSmoke00	not added to the picture	0	steady
 MechaKoopaPartsArmRightSparks00	electricity	800	flicker
 MechaKoopaPartsArmRightSparks01	not added to the picture	0	steady
@@ -1662,7 +1666,7 @@ NokonokoLauncher05	launch or pull star	300	pulse
 NokonokoShellIn00	not added to the picture	0	steady
 NokonokoShellIn01	impact flash	120	flash
 NokonokoSpinBlur00	not added to the picture	0	steady
-NokonokoSpinBlurGold00	motion streak	50	streak
+NokonokoSpinBlurGold00	motion streak	0	streak
 NokonokoSpinBlurRed00	not added to the picture	0	steady
 NormalBlockBreak00	not added to the picture	0	steady
 NormalBlockBreak01	not added to the picture	0	steady
@@ -1672,8 +1676,8 @@ NormalBlockBreakWater00	not added to the picture	0	steady
 NormalBlockBreakWater01	not added to the picture	0	steady
 NormalBlockBreakWater02	not added to the picture	0	steady
 NormalBlockBreakWater03	not added to the picture	0	steady
-NoteBlur00	motion streak	50	streak
-NoteBlur01	motion streak	50	streak
+NoteBlur00	motion streak	0	streak
+NoteBlur01	motion streak	0	streak
 NoteGet00	not added to the picture	0	steady
 NoteGet01	not added to the picture	0	steady
 NoteGet02	pick-up glow	100	flash
@@ -1773,7 +1777,7 @@ PenguinSkaterTrack02	ice or crystal sparkle	40	own
 PenguinSkaterTrack03	not added to the picture	0	steady
 PenguinSlide00	not added to the picture	0	steady
 PenguinSlide01	not added to the picture	0	steady
-PenguinSlide02	motion streak	50	streak
+PenguinSlide02	motion streak	0	streak
 PenguinSlide03	not added to the picture	0	steady
 PenguinSlide04	not added to the picture	0	steady
 PenguinSwimBodyBubble00	not added to the picture	0	steady
@@ -1816,7 +1820,7 @@ PhantomTorchExtinguish01	not added to the picture	0	steady
 PhantomTorchExtinguish02	smoke, steam or dust	0	steady
 PhantomTorchExtinguish03	smoke, steam or dust	0	steady
 PoihanaWake00	not added to the picture	0	steady
-PointerStarWhite60Fps00	star sparkle	150	own
+PointerStarWhite60Fps00	mark, emote or screen	0	steady
 PoltaArmSmoke00	not added to the picture	0	steady
 PoltaArmSmoke01	not added to the picture	0	steady
 PoltaAttackFront00	not added to the picture	0	steady
@@ -1970,9 +1974,9 @@ PukupukuLandSplash01	water	0	steady
 PukupukuSpinDamageBubble00	not added to the picture	0	steady
 PukupukuSpinDamageBubble01	not added to the picture	0	steady
 PukupukuSwimBubble00	not added to the picture	0	steady
-PunchingKinokoHitMark00	glow or lamp	300	steady
+PunchingKinokoHitMark00	mark, emote or screen	0	steady
 PunchingKinokoHitMark01	not added to the picture	0	steady
-PurpleCoinCounterLight00	pick-up glow	100	flash
+PurpleCoinCounterLight00	mark, emote or screen	0	steady
 PurpleCoinGet00	pick-up glow	100	flash
 PurpleCoinGet01	pick-up glow	100	flash
 QuestionCoinAppear00	pick-up glow	100	flash
@@ -1998,12 +2002,12 @@ RecoveryBubble00	not added to the picture	0	steady
 RecoveryBubble01	water	0	steady
 RedCoinGet00	pick-up glow	100	flash
 RedCoinGet01	pick-up glow	100	flash
-ResultPieceCounter00	signal or energy	150	pulse
+ResultPieceCounter00	mark, emote or screen	0	steady
 ResultPieceCounter01	not added to the picture	0	steady
 ResultStarCounter00	not added to the picture	0	steady
-ResultStarCounter01	star sparkle	150	own
-ResultStarCounter02	star sparkle	150	own
-ResultStarCounter03	star sparkle	150	own
+ResultStarCounter01	mark, emote or screen	0	steady
+ResultStarCounter02	mark, emote or screen	0	steady
+ResultStarCounter03	mark, emote or screen	0	steady
 ReverseGravityRoomPressGroundSmoke00	not added to the picture	0	steady
 RingBeamerCharge00	beam or laser	600	steady
 RingBeamerCharge01	beam or laser	600	steady
@@ -2200,7 +2204,7 @@ SnowSphere00	not added to the picture	0	steady
 SnowSphere01	not added to the picture	0	steady
 SnowSphereLoop00	not added to the picture	0	steady
 SnowSphereLoop01	not added to the picture	0	steady
-SpaceCocoonBlur00	motion streak	50	streak
+SpaceCocoonBlur00	motion streak	0	streak
 SpaceCocoonBlur01	not added to the picture	0	steady
 SpaceCocoonStick00	not added to the picture	0	steady
 SpaceDustL00	smoke, steam or dust	0	steady
@@ -2224,8 +2228,8 @@ SpinDriverLight01	launch or pull star	300	pulse
 SpinDriverStart00	launch or pull star	300	pulse
 SpinHitMark00	not added to the picture	0	steady
 SpinHitMark01	not added to the picture	0	steady
-SpinHitMark02	spin of the player	400	flash
-SpinHitMark03	spin of the player	400	flash
+SpinHitMark02	mark, emote or screen	0	steady
+SpinHitMark03	mark, emote or screen	0	steady
 SpinningBoxBlur00	not added to the picture	0	steady
 SpinTico00	luma or magic	150	pulse
 SpinTicoGlow00	luma or magic	150	pulse
@@ -2252,7 +2256,7 @@ StarPieceBreak02	not added to the picture	0	steady
 StarPieceBreakS00	not added to the picture	0	steady
 StarPieceBreakS01	star sparkle	150	own
 StarPieceBreakS02	not added to the picture	0	steady
-StarPieceCounterLight00	star sparkle	150	own
+StarPieceCounterLight00	mark, emote or screen	0	steady
 StarPieceCounterLight01	not added to the picture	0	steady
 StarPieceFlyingBlur00	star sparkle	150	own
 StarPieceFlyingBlur01	star sparkle	150	own
@@ -2277,8 +2281,8 @@ StinkBugParentAngrySmoke00	not added to the picture	0	steady
 StinkBugParentAngrySmoke01	not added to the picture	0	steady
 StinkBugSmallRushSmoke00	not added to the picture	0	steady
 StoryDemoAc01KpShipCannonShoot00	not added to the picture	0	steady
-StoryDemoAc01KpShipCannonShoot03	motion streak	50	streak
-StoryDemoAc01KpShipCannonShoot04	motion streak	50	streak
+StoryDemoAc01KpShipCannonShoot03	motion streak	0	streak
+StoryDemoAc01KpShipCannonShoot04	motion streak	0	streak
 StoryDemoAc03BlackSmoke00	not added to the picture	0	steady
 StoryDemoAc03BlackSmoke01	smoke, steam or dust	0	steady
 StoryDemoAc03BlackSmoke02	not added to the picture	0	steady
@@ -2473,16 +2477,16 @@ StoryDemoCrystalBeamLong02	beam or laser	600	steady
 StoryDemoCrystalBeamLong03	beam or laser	600	steady
 StoryDemoEdA04SyatiJump00	not added to the picture	0	steady
 StoryDemoEdA04SyatiJump01	not added to the picture	0	steady
-StoryDemoEdA04SyatiJump02	motion streak	50	streak
-StoryDemoEdA04SyatiJump03	motion streak	50	streak
+StoryDemoEdA04SyatiJump02	motion streak	0	streak
+StoryDemoEdA04SyatiJump03	motion streak	0	streak
 StoryDemoEndBc01WindA00	not added to the picture	0	steady
 StoryDemoEndBc01WindA01	not added to the picture	0	steady
 StoryDemoEndBc01WindA02	not added to the picture	0	steady
 StoryDemoEndBc01WindA03	not added to the picture	0	steady
-StoryDemoEndBc03WindA00	motion streak	50	streak
-StoryDemoEndBc03WindA01	motion streak	50	streak
-StoryDemoEndBc03WindA02	motion streak	50	streak
-StoryDemoEndBc03WindA03	motion streak	50	streak
+StoryDemoEndBc03WindA00	motion streak	0	streak
+StoryDemoEndBc03WindA01	motion streak	0	streak
+StoryDemoEndBc03WindA02	motion streak	0	streak
+StoryDemoEndBc03WindA03	motion streak	0	streak
 StoryDemoEndBc08AstroCoreGlow00	not added to the picture	0	steady
 StoryDemoEndBc08AstroCoreGlow01	not added to the picture	0	steady
 StoryDemoEndBc08AstroCoreGlow02	glow or lamp	300	steady
@@ -2490,17 +2494,17 @@ StoryDemoEndBc08AstroFly00	not added to the picture	0	steady
 StoryDemoEndBc08AstroFly01	not added to the picture	0	steady
 StoryDemoEndBc08AstroFly02	not added to the picture	0	steady
 StoryDemoEndBc08AstroFly03	not added to the picture	0	steady
-StoryDemoEndBc08AstroFly04	motion streak	50	streak
-StoryDemoEndBc08AstroFly05	motion streak	50	streak
-StoryDemoEndBc08AstroFly06	motion streak	50	streak
-StoryDemoEndBc08AstroFly07	motion streak	50	streak
-StoryDemoEndBc08AstroFly08	motion streak	50	streak
-StoryDemoEndBc10AstroFly00	motion streak	50	streak
-StoryDemoEndBc10AstroFly01	motion streak	50	streak
-StoryDemoEndBc10AstroFly02	motion streak	50	streak
-StoryDemoEndBc10AstroFly03	motion streak	50	streak
-StoryDemoEndBc10AstroFly04	motion streak	50	streak
-StoryDemoEndBc10AstroFly05	motion streak	50	streak
+StoryDemoEndBc08AstroFly04	motion streak	0	streak
+StoryDemoEndBc08AstroFly05	motion streak	0	streak
+StoryDemoEndBc08AstroFly06	motion streak	0	streak
+StoryDemoEndBc08AstroFly07	motion streak	0	streak
+StoryDemoEndBc08AstroFly08	motion streak	0	streak
+StoryDemoEndBc10AstroFly00	motion streak	0	streak
+StoryDemoEndBc10AstroFly01	motion streak	0	streak
+StoryDemoEndBc10AstroFly02	motion streak	0	streak
+StoryDemoEndBc10AstroFly03	motion streak	0	streak
+StoryDemoEndBc10AstroFly04	motion streak	0	streak
+StoryDemoEndBc10AstroFly05	motion streak	0	streak
 StoryDemoEndingAc11StarBaby00	star sparkle	150	own
 StoryDemoEndingAc11StarBaby01	star sparkle	150	own
 StoryDemoEndingAc13KoopaSmoke00	not added to the picture	0	steady
@@ -2702,32 +2706,32 @@ StoryDemoFBc01RosettaMagicE01	luma or magic	150	pulse
 StoryDemoFBc02AstroCoreGlow00	not added to the picture	0	steady
 StoryDemoFBc02AstroCoreGlow01	not added to the picture	0	steady
 StoryDemoFBc02AstroCoreGlow02	glow or lamp	300	steady
-StoryDemoFBc02AstroFly00	motion streak	50	streak
-StoryDemoFBc02AstroFly01	motion streak	50	streak
-StoryDemoFBc02AstroFly02	motion streak	50	streak
-StoryDemoFBc02AstroFly03	motion streak	50	streak
-StoryDemoFBc02AstroFly04	motion streak	50	streak
-StoryDemoFBc02AstroFly05	motion streak	50	streak
-StoryDemoFBc02AstroFly06	motion streak	50	streak
-StoryDemoFBc02AstroFly07	motion streak	50	streak
+StoryDemoFBc02AstroFly00	motion streak	0	streak
+StoryDemoFBc02AstroFly01	motion streak	0	streak
+StoryDemoFBc02AstroFly02	motion streak	0	streak
+StoryDemoFBc02AstroFly03	motion streak	0	streak
+StoryDemoFBc02AstroFly04	motion streak	0	streak
+StoryDemoFBc02AstroFly05	motion streak	0	streak
+StoryDemoFBc02AstroFly06	motion streak	0	streak
+StoryDemoFBc02AstroFly07	motion streak	0	streak
 StoryDemoFBc02AstroJet00	water	0	steady
 StoryDemoFBc03AstroCoreGlow00	not added to the picture	0	steady
 StoryDemoFBc03AstroCoreGlow01	not added to the picture	0	steady
 StoryDemoFBc03AstroCoreGlow02	glow or lamp	300	steady
-StoryDemoFBc03AstroFly00	motion streak	50	streak
-StoryDemoFBc03AstroFly01	motion streak	50	streak
-StoryDemoFBc03AstroFly02	motion streak	50	streak
-StoryDemoFBc03AstroFly03	motion streak	50	streak
-StoryDemoFBc03AstroFly04	motion streak	50	streak
-StoryDemoFBc03AstroFly05	motion streak	50	streak
+StoryDemoFBc03AstroFly00	motion streak	0	streak
+StoryDemoFBc03AstroFly01	motion streak	0	streak
+StoryDemoFBc03AstroFly02	motion streak	0	streak
+StoryDemoFBc03AstroFly03	motion streak	0	streak
+StoryDemoFBc03AstroFly04	motion streak	0	streak
+StoryDemoFBc03AstroFly05	motion streak	0	streak
 StoryDemoFBc04AstroCoreGlow00	not added to the picture	0	steady
 StoryDemoFBc04AstroCoreGlow01	not added to the picture	0	steady
 StoryDemoFBc04AstroCoreGlow02	glow or lamp	300	steady
-StoryDemoFBc04AstroFly00	motion streak	50	streak
-StoryDemoFBc04AstroFly01	motion streak	50	streak
-StoryDemoFBc04AstroFly02	motion streak	50	streak
-StoryDemoFBc04AstroFly03	motion streak	50	streak
-StoryDemoFBc04AstroFly04	motion streak	50	streak
+StoryDemoFBc04AstroFly00	motion streak	0	streak
+StoryDemoFBc04AstroFly01	motion streak	0	streak
+StoryDemoFBc04AstroFly02	motion streak	0	streak
+StoryDemoFBc04AstroFly03	motion streak	0	streak
+StoryDemoFBc04AstroFly04	motion streak	0	streak
 StoryDemoFBc05AstroCoreGlowB00	not added to the picture	0	steady
 StoryDemoFBc05AstroCoreGlowB01	glow or lamp	300	steady
 StoryDemoFBc05RosettaMagicA00	luma or magic	150	pulse
@@ -2950,7 +2954,7 @@ TeresaMarioSleepZ00	not added to the picture	0	steady
 TeresaMarioSleepZ01	not added to the picture	0	steady
 TeresaSlaver00	not added to the picture	0	steady
 TeresaSlaverLoop00	not added to the picture	0	steady
-TeresaSpinBlur00	motion streak	50	streak
+TeresaSpinBlur00	motion streak	0	streak
 TeresaSweat00	not added to the picture	0	steady
 TestEddy00	glow or lamp	300	steady
 testFooFiterSpray00	not added to the picture	0	steady
@@ -2958,9 +2962,9 @@ testFooFiterSpray01	not added to the picture	0	steady
 testFooFiterSpray02	beam or laser	600	steady
 TestMarioBaobabooPowerDown00	not added to the picture	0	steady
 TestMarioOnsenDamage00	not added to the picture	0	steady
-TestPointerStarWhite60Fps00	star sparkle	150	own
+TestPointerStarWhite60Fps00	mark, emote or screen	0	steady
 TestStarWandHitMark00	not added to the picture	0	steady
-TestStarWandHitMark01	star sparkle	150	own
+TestStarWandHitMark01	mark, emote or screen	0	steady
 TestStarWandHitMark02	not added to the picture	0	steady
 TestVanish00	not added to the picture	0	steady
 TicoBabyWakeLight00	luma or magic	150	pulse

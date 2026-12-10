@@ -107,11 +107,12 @@ pub fn current() -> Option<Rc<PackTables>> {
 }
 
 /// A material's share of de-baking: the highest layer's row that gives one (a row with an empty `debake` cell gives
-/// none), else the shipped table's, else auto.
+/// none), else the shipped table's, else auto; a character's held to rt_census::CHARACTER_DEBAKE_MOST whatever gives it.
 pub fn debake_strength(stem: &str, material: &str) -> Strength {
-    current()
+    let given = current()
         .and_then(|packs| packs.debake.iter().rev().find_map(|table| table.row(stem, material)))
-        .unwrap_or_else(|| Overrides::shipped().strength(stem, material))
+        .unwrap_or_else(|| Overrides::shipped().strength(stem, material));
+    super::rt_census::character_debake(stem, material, given)
 }
 
 /// The packs' tables of a test: each layer a table of `kind`, the plan's order, the files named `Pack<n>/NebulaData/Rt.tsv`.
