@@ -59,8 +59,8 @@ lumalink add [OPTIONS] <ITEM> <VALUE> <FOLDER>
 | `--at <PATH>` | file: the game path it is placed at; asset: its path in the mod (default its name); texture: the game texture's name (default the file's name). |
 | `--language <LANGUAGE>` | The language LumaLink and the validator speak: one of the game's 14, by its name in the game (UsEnglish, EuGerman, JpJapanese...). Default: UsEnglish. |
 | `--layer <LAYER>` | file, asset, texture, patch: the layer it goes into. |
-| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
 | `--region <REGION>` | save: the region the save file is for. |
+| `--target <TARGET>` | The game target: its id (nebula-2.0), its short id (2.0) or its name. Default: LUMALINK_TARGET, then the one chosen with lumalink target use, then the newest. |
 | `--names <FOLDER>` | The game's self-description folder (function rows and types), for the rules on a mod's code. Default: the installed Nebula's when it is the target's release, else the target's. |
 | `--platform <PLATFORM>` | A platform to check the code for (repeat for several). Default: the seven the game runs mods on, as build makes. |
 | `--game <FILE>` | Your imported game (Nebula's game.pak): its files, tables and keys. Default: the installed Nebula's when it is the target's release, else the disc imported for the target. |

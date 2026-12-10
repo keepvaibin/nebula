@@ -26,6 +26,7 @@ EXAMPLES = {
     "verify": ["lumalink verify moon-jump.luma --source moon-jump"],
     "build": ["lumalink build moon-jump"],
     "run": ["lumalink run moon-jump", "lumalink run moon-jump --dev-save preset:120stars", r"lumalink run moon-jump --bin D:\Games\Nebula-portable"],
+    "install": ["lumalink install moon-jump", "lumalink install my-pack.lumas", r"lumalink install moon-jump.luma --bin D:\Games\Nebula-portable"],
     "pack-modpack": ["lumalink pack-modpack my-pack"],
     "profile": ["lumalink profile list",
                 'lumalink profile export Speedrun --id me.speedrun --summary "My speedrun mods." --author me'],
@@ -44,6 +45,17 @@ EXAMPLES = {
 }
 # Paragraphs under a command's summary in its About section.
 ABOUT = {
+    "install": [
+        "A mod folder with code is built before it is packed. A modpack, a `.lumas` file or a modpack folder, is added as "
+        "one entry of your mod list, as the game's Mods page adds one; a pack the game would refuse is not added, and "
+        "its findings are listed.", "",
+        "To play the mod right away, use `lumalink run`.", "",
+    ],
+    "run": [
+        "In Dev Mode, the target's dev toolkit is loaded with every mod you play, unless you add `--no-toolkit`. When the "
+        "mod you play is the dev toolkit itself (its `id` is the target's toolkit's), your folder is played and the "
+        "target's copy is not loaded over it.", "",
+    ],
     "build": [
         "Nebula runs a mod's code on seven platforms: Windows x64, Linux x64 and ARM64, macOS ARM64 and x64, and Android "
         "ARM64 and x64. A build that names no platform makes these, and every other one the mod already lists, and then "
@@ -128,6 +140,7 @@ READ = {
     "new": [("Quickstart for Nebula mods", "../../get-started/quickstart.md"), ("Creating a mod", "../../how-tos/creating-a-mod.md"),
             ("luma.json", "../luma-json.md")],
     "run": [("Reloading a mod while playing", "../../how-tos/reloading-a-mod-while-playing.md")],
+    "install": [("lumalink run", "run.md"), ("Packing and sharing a mod", "../../how-tos/packing-and-sharing-a-mod.md")],
     "pack-modpack": [("Packing and sharing a mod", "../../how-tos/packing-and-sharing-a-mod.md"), ("pack.json", "../pack-json.md")],
     "profile": [("Packing and sharing a mod", "../../how-tos/packing-and-sharing-a-mod.md")],
     "check": [("Validator rules", "../validator-rules.md")],

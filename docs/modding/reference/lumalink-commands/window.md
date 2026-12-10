@@ -7,13 +7,13 @@ contentType: reference
 
 ## About the LumaLink window
 
-The LumaLink window does the same work as the `lumalink` commands, without typing them. LumaLink Setup installs both. The window's words are in your system's language when it is one of the game's 14, and you can choose another in **Settings**.
+The LumaLink window does the same work as the `lumalink` commands, without typing them. LumaLink Setup installs both. The window's words are in your system's language when it is one of the game's 14, and you can choose another in **Settings**. LumaLink keeps the language you choose for the next start.
 
 Each button runs the same code as a command, so a mod the window passes is one `lumalink check` passes, and the other way round. The window shows each finding with its validator code; select the code to read what it means, or the file name to show the file in its folder.
 
 ## Home
 
-Home shows the mods you work with as tiles, with the time and date in the bar at the bottom. Drop files or folders on the window to add them, or select **Add mods**. Select a tile to open it, or **Remove from the list** to take it off the list. Removing a tile never deletes its files.
+Home shows the mods you work with as tiles, with the time and date in the bar at the bottom. Drop files or folders on the window to add them, or select **Add mods**. Select a tile to open it, or **Remove from the list** to take it off the list. Removing a tile never deletes its files. The tiles are kept for the next start; a file or folder that is gone by then is left out.
 
 **Add mods** offers:
 
@@ -35,7 +35,7 @@ A folder with a `luma.json`. Its screen and its tile on Home show the mod's `nam
 | **Check** | Checks the mod with the game's rules and lists every problem. | [`lumalink check`](check.md) |
 | **Build code** | Builds the mod's LumaScript and C for every platform. Shown when the mod has code. | [`lumalink build`](build.md) |
 | **Make a .luma** | Packs the mod into a `.luma` file to share. | [`lumalink pack`](pack.md) |
-| **Add to Nebula** | Packs the mod and adds it to the installed Nebula's mods, without starting the game. | [`lumalink run`](run.md) |
+| **Add to Nebula** | Packs the mod and adds it to the installed Nebula's mods, without starting the game. | [`lumalink install`](install.md) |
 | **Compare a .luma with its folder** | Asks for a `.luma` and says whether it is exactly what this folder packs to. | [`lumalink verify`](verify.md) |
 | **Explore the game** | Opens [Exploring your game](#exploring-your-game) for this mod, so you can make a table patch in it from there. | [`lumalink list`](list.md) |
 
@@ -54,7 +54,7 @@ For more information, see [Reloading a mod while playing](../../how-tos/reloadin
 |---|---|---|
 | **Play in Nebula** | Adds the mod to the installed Nebula and starts the game with it. | [`lumalink run`](run.md) |
 | **Check** | Checks the file with the game's rules. | [`lumalink check`](check.md) |
-| **Add to Nebula** | Adds the mod to the installed Nebula's mods. | [`lumalink run`](run.md) |
+| **Add to Nebula** | Adds the mod to the installed Nebula's mods. | [`lumalink install`](install.md) |
 | **See what's inside** | Lists the files in the `.luma`, with their sizes. | [`lumalink list`](list.md) |
 | **Unpack to a folder** | Writes the files out to a folder you choose. | [`lumalink extract`](extract.md) |
 | **Compare a .luma with its folder** | Asks for the mod's folder and says whether the file is exactly what it packs to. | [`lumalink verify`](verify.md) |
@@ -66,6 +66,7 @@ A modpack folder has a `pack.json` and its mods' `.luma` files under `mods/`. A 
 | Button | For | What it does | Command |
 |---|---|---|---|
 | **Make .lumas** | A folder | Packs the modpack into a `.lumas` file. | [`lumalink pack-modpack`](pack-modpack.md) |
+| **Add to Nebula** | Both | Checks the modpack the way Nebula does and adds it to the installed Nebula's mods, as one entry of your list. A folder is packed first. | [`lumalink install`](install.md) |
 | **Check** | Both | Checks the modpack and each of its mods. | [`lumalink check`](check.md) |
 | **See what's inside** | A file | Lists the mods in the `.lumas`. | [`lumalink list`](list.md) |
 | **Unpack to a folder** | A file | Writes the files out to a folder you choose. | [`lumalink extract`](extract.md) |
@@ -127,6 +128,8 @@ The same templates are in `lumalink new --template`. For more information, see [
 
 Type in **Search** to narrow the list; it finds a name or a word of what it is. On **Functions**, a search for a function shows its service or module with that function alone. Select an item to see it in full, then select **Copy the name** to use it in your mod. What a button did is said under the item's name.
 
+In a narrow window, the tabs become one list to open beside **Search**, and the list and the selected item take turns: select an item to see it in full, and select **Back** or press Esc to return to the list.
+
 Opened from a mod's screen, a table has **Make a patch of it in** *your mod*. It writes an empty patch, keyed as the table needs, to `layers/base/patches/`. A patch that is there already is never written over. For more information, see [`lumalink add patch`](add.md).
 
 ## Settings
@@ -146,6 +149,8 @@ Opened from a mod's screen, a table has **Make a patch of it in** *your mod*. It
 | **Explore the game** | Opens [Exploring your game](#exploring-your-game). | [`lumalink list`](list.md) |
 | **Add LumaScript to Visual Studio Code** | Installs the LumaScript extension in Visual Studio Code. | |
 
+While **Import your disc** runs, its progress shows on every screen, with **Cancel**. Cancel stops it and leaves the files you had as they were. The window stays open until the import ends or you cancel it, and the target, game and import rows wait for it, as they wait for a mod's running job.
+
 Without game files, mods are checked without the rules that read the game, and the window says so until you import your disc or choose a `game.pak`.
 
 When a newer LumaLink is available, the window says so, with **What's new**, **Not now** and **Skip this version**. When LumaLink was installed with Setup, **Update** downloads the new version and installs it when the running jobs finish. Otherwise, **Download** opens the release's page.
@@ -154,7 +159,7 @@ When a newer LumaLink is available, the window says so, with **What's new**, **N
 
 | Key | What it does |
 |---|---|
-| Esc | Goes back: from a mod's screen or **Settings** to Home, and from **Explore the game** to where you opened it. |
+| Esc | Goes back: from a mod's screen or **Settings** to Home, and from **Explore the game** to where you opened it. In a narrow window, from a selected item in **Explore the game** to its list first. |
 
 ## Further reading
 

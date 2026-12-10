@@ -89,6 +89,12 @@ When the game target has no dev toolkit, LumaLink says so and plays without it:
 This target has no dev toolkit, so Dev Mode runs without it.
 ```
 
+When the mod you play is the dev toolkit itself, a folder whose `luma.json` has the same `id` as the target's toolkit, LumaLink plays your folder and doesn't load the target's copy over it, so the changes you save are the ones you see:
+
+```text
+Playing your dev toolkit in place of the target's (TARGET-FOLDER/dev-toolkit/lumakit-dev-toolkit.luma).
+```
+
 To play without it, add `--no-toolkit`, or in the LumaLink window turn off **Load the dev toolkit**:
 
 ```shell

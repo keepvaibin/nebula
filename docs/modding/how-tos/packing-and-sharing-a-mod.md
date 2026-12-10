@@ -81,6 +81,8 @@ A modpack is one `.lumas` file that holds several mods, with the order they load
 
 To check a `.lumas` later, run `lumalink check FILE.lumas`. To confirm that it is exactly what its folder packs to, run `lumalink verify FILE.lumas --source MY-PACK/pack`. For every option, see [lumalink pack-modpack](../reference/lumalink-commands/pack-modpack.md).
 
+To try a `.lumas` in your own Nebula, run `lumalink install FILE.lumas`, or open it in the LumaLink window and select **Add to Nebula**. LumaLink checks it the way Nebula will before it adds it. See [lumalink install](../reference/lumalink-commands/install.md).
+
 ## Sharing your mod list as a modpack
 
 `lumalink profile` reads the mod profiles you keep in Nebula's **Mods** page and turns one into a modpack, so others can play with the same mods.

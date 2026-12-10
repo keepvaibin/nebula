@@ -15,6 +15,7 @@ children:
   - /verify
   - /build
   - /run
+  - /install
   - /test
   - /format
   - /add
@@ -46,6 +47,7 @@ The LumaLink window runs the same commands from buttons. For each button and its
 | [`verify`](verify.md) | Check that a .luma or .lumas is exactly what its folder packs to. |
 | [`build`](build.md) | Build a mod's code (LumaScript and C) for every platform the game runs on. |
 | [`run`](run.md) | Start the installed game with a mod: a folder is packed first, then imported into the game's mods. A mod folder plays in dev mode until the game is closed: each change is put into the running game and reloaded. With a Nebula that has Dev Mode, that is its code, textures, shaders, tables, messages and luma.json, on saves of the session's own; with an older one, its code. |
+| [`install`](install.md) | Import a mod into the installed game's mods without starting the game, as the game's Mods page imports one: a folder is packed first, a .luma is checked, a modpack passes the game's pack check. What it needs that the game's mods lack is imported first when Nebula ships it (LumaKit). |
 | [`test`](test.md) | Build the mod, run its test blocks and each tests/**/test.json in the game (hidden, silent), and print each test and check with what was found. |
 | [`format`](format.md) | Format LumaScript files: four spaces of indent for each open bracket, at most one blank line, LF line ends. Strings and comments are not changed. |
 | [`add`](add.md) | Add a part to a mod by command, checked before it is kept: `add need lumakit <folder>`, `add option balls <folder> --kind number --default 3 --name Balls`, `add file title.arc <folder> --at LayoutData/Title.arc`, `add character <model.glb> <folder> --replaces mario`. |

@@ -9,6 +9,8 @@ contentType: reference
 
 Start the installed game with a mod: a folder is packed first, then imported into the game's mods. A mod folder plays in dev mode until the game is closed: each change is put into the running game and reloaded. With a Nebula that has Dev Mode, that is its code, textures, shaders, tables, messages and luma.json, on saves of the session's own; with an older one, its code.
 
+In Dev Mode, the target's dev toolkit is loaded with every mod you play, unless you add `--no-toolkit`. When the mod you play is the dev toolkit itself (its `id` is the target's toolkit's), your folder is played and the target's copy is not loaded over it.
+
 ## Example
 
 ```shell
@@ -28,7 +30,7 @@ lumalink run [OPTIONS] <PATH> [ARGUMENTS]...
 | Argument | Description |
 |---|---|
 | `[ARGUMENTS]...` | Arguments for the game after --, as its command line takes them (--seconds, --settings, --data...). |
-| `<PATH>` | A mod folder or a .luma file. |
+| `<PATH>` | A mod folder, a .luma file or a .lumas file. |
 
 ## Options
 
