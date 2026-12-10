@@ -374,7 +374,9 @@ fn every_ice_floor_is_one_clear_ice() {
     let (mut faults, count) = held_to(review, &floors, &ICE, "ice");
     let (more, faces) = held_to(review, &in_family(&families, &ICE_FACES), &ICE_FACE, "ice face");
     faults.extend(more);
-    assert!(count + faces >= 25 && faces >= 3, "the ice floors: {count}, faces {faces}");
+    let (more, sheets) = held_to(review, &in_family(&families, &ICE_SHEETS), &ICE_SHEET, "ice sheet");
+    faults.extend(more);
+    assert!(count + faces + sheets >= 25 && faces >= 2 && sheets >= 2, "the ice floors: {count}, faces {faces}, sheets {sheets}");
     faults.extend(hidden(review, &in_family(&families, &ICE_SHELLS), "ice shell"));
     for (model, body, face, _) in ICE_LAKES {
         let b = review.merged(model, body);
@@ -385,11 +387,11 @@ fn every_ice_floor_is_one_clear_ice() {
             faults.push(format!("ice lake {model} {body}: not a drawn glass of thickness 0 that keeps its program ({:?})",
                                 b.map(|r| (r.class, r.thickness, r.traced_hidden, r.traced_raster, r.colour))));
         }
-        // The face keeps its program (no colour cell): with a colour the program dropped and Mario's traced upside-down
-        // reflection over the lake went (m6a, m6b); m5b's face, its program kept, showed it sharp.
+        // The face is the game's raster over the traced body, no class of its own (m4): traced, it stood in front of the
+        // body in the clear pass's ray and blocked the framed mirror (RTQA-032).
         let f = review.merged(model, face);
-        if !f.as_ref().is_some_and(|r| r.colour.is_none() && r.class == Some(Class::Glass) && r.traced_hidden != Some(true) && !r.traced_raster) {
-            faults.push(format!("ice lake {model} {face}: not a traced ice face that keeps its program ({:?})", f.map(|r| (r.class, r.colour, r.traced_hidden, r.traced_raster))));
+        if !f.as_ref().is_some_and(|r| r.traced_raster && r.class.is_none() && r.traced_hidden != Some(true) && r.colour.is_none()) {
+            faults.push(format!("ice lake {model} {face}: not the game's raster over the body ({:?})", f.map(|r| (r.class, r.colour, r.traced_hidden, r.traced_raster))));
         }
     }
     for (model, material) in in_family(&families, &ICE_CRACKS) {
@@ -400,7 +402,10 @@ fn every_ice_floor_is_one_clear_ice() {
     }
     for (model, names) in census().1.iter().filter(|(m, _)| m.starts_with("iceringiceplanet")) {
         for name in names {
-            if review.merged(model, name).is_some_and(|r| r.traced_raster) {
+            // Only the face is the game's raster (its frost sheen over the traced body, ICE_LAKES); the body and the rest
+            // are traced.
+            let face = ICE_LAKES.iter().any(|(m, _, f, _)| m == model && f == name);
+            if !face && review.merged(model, name).is_some_and(|r| r.traced_raster) {
                 faults.push(format!("{model} {name}: Freezeflame's lake left to the game's raster"));
             }
         }
