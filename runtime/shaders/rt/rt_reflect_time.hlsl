@@ -16,6 +16,12 @@
 // (the walk before's average and count are this pass's own).
 // Channels: rgb the radiance seen, a the ray's length (0: no reflection here; in R raw -1: a pixel Medium did not
 // trace this frame, which keeps its history, held inside what its traced neighbours saw, or takes their mean).
+// A firefly on a glossy surface (one rare ray of its lobe meeting the sun or a lamp's core) is brought down before it
+// joins the average or the neighbourhood the history is held in: over kFireflyMost (40 at roughness 0.08, 10 from 0.38)
+// times the mean luminance of the same object's other traced neighbours, it is scaled to that (ReBLUR's anti-firefly,
+// as the lamps' boiling filter in rt_lights_time.hlsl). A mirror under roughness 0.08 traces one exact ray a pixel: a
+// glint there one pixel wide is the sun's own and stays. Without it such a ray held the average high for 8 to 32
+// frames and the space steps spread it: a blob that crawled over the floor as the camera panned.
 // g_moved (R): 1 where the reflection's average moved by more than a quarter from its history
 // before the clamp, as rt_lights_time.hlsl marks D; rt_reactive.hlsl puts it into the upscaler's reactive mask.
 #include "rt_bindings.hlsli"
@@ -35,6 +41,8 @@ RT_FORMAT(r16f) RWTexture2D<float> g_frames : register(u2);
 static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
 // The frames a moving reflection's history holds at least (above).
 static const float kFramesMoving = 3.0f;
+// The roughness from which a pixel's ray is guarded against fireflies (above): under it the lobe is one exact ray.
+static const float kFireflyRough = 0.08f;
 
 // How many frames a history holds, as a share of what it holds at 60 a second (rt_history_scale, rt_frame.hlsli:
 // every history lasts the same time at any frame rate); 1 before that is in the frame's constants.
@@ -112,7 +120,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // What this frame's rays saw around the pixel on the same object.
     float3 first = float3(0.0f, 0.0f, 0.0f), square = float3(0.0f, 0.0f, 0.0f);
-    float taps = 0.0f, length_sum = 0.0f;
+    float taps = 0.0f, length_sum = 0.0f, others_lum = 0.0f, others = 0.0f;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
@@ -123,16 +131,31 @@ void main(uint3 id : SV_DispatchThreadID) {
                 square += value.rgb * value.rgb;
                 length_sum += value.a;
                 taps += 1.0f;
+                if (any(at != pixel)) {
+                    others_lum += dot(value.rgb, kLum);
+                    others += 1.0f;
+                }
             }
+        }
+    }
+    const float roughness = g_material.Load(int3(pixel, 0)).r;
+    // The firefly guard (above): this pixel's ray against its traced neighbours on the same object.
+    float3 sample = raw.rgb;
+    if (raw.a > 0.0f && roughness > kFireflyRough && others >= 3.0f) {
+        const float own = dot(raw.rgb, kLum);
+        const float most = lerp(40.0f, 10.0f, saturate((roughness - kFireflyRough) / 0.3f)) * (others_lum / others) + 0.01f;
+        if (own > most) {
+            sample = raw.rgb * (most / own);
+            first += sample - raw.rgb;  // the neighbourhood with the pixel's own ray as it is kept
+            square += sample * sample - raw.rgb * raw.rgb;
         }
     }
     const float3 mean = first / max(taps, 1.0f);
     const float3 spread = sqrt(max(square / max(taps, 1.0f) - mean * mean, 0.0f));
-    const float roughness = g_material.Load(int3(pixel, 0)).r;
     const float frames = lerp(8.0f, 32.0f, saturate((roughness - 0.05f) / 0.25f)) * fb_history_scale();
     const bool traced = raw.a > 0.0f;
     const float ray_length = traced ? raw.a : taps > 0.0f ? length_sum / taps : 1000.0f;
-    float3 now = traced ? raw.rgb : mean;
+    float3 now = traced ? sample : mean;
     float n = traced ? 1.0f : 0.0f;  // with no history: this frame's ray alone, or none (the neighbours' mean)
     bool found = false;
     float moved = 0.0f;
@@ -183,7 +206,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (found && traced) {
             history = clamp(history, mean - hold * spread - 0.01f, mean + hold * spread + 0.01f);
             n = min(count + 1.0f, frames_now);
-            now = lerp(history, raw.rgb, 1.0f / n);
+            now = lerp(history, sample, 1.0f / n);
         } else if (found) {
             now = taps > 0.0f ? clamp(history, mean - 2.5f * spread - 0.01f, mean + 2.5f * spread + 0.01f) : history;
             n = count;  // no new sample

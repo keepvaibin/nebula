@@ -33,11 +33,17 @@ struct DenoiserCaps {
     bool player_chose_dlss = false;    // the player's upscaler is DLSS (Ray Reconstruction replaces it too)
     bool nrd_built = false;            // this build holds NRD's dispatches and shaders (not vendored yet: false today)
     bool metalfx_denoised = false;     // metalfx_denoised_scaler_available(): macOS 16 and the scaler's own check
+    // The player's DENOISER (RenderConfig::ray_tracing_denoiser): 0 auto (the best tier the facts above allow), 1 DLSS
+    // Ray Reconstruction alone, 2 the built-in filters alone, 3 NRD alone; a tier chosen that cannot run falls back to
+    // the built-in filters, never to another tier.
+    std::uint8_t choice = 0u;
 };
+inline constexpr std::uint8_t kDenoiseAuto = 0u, kDenoiseDlss = 1u, kDenoiseBuiltIn = 2u, kDenoiseNrd = 3u;
 
 // The tier this run uses. None unless the device can trace (rt_capable); then, on Direct3D 12 and Vulkan,
 // RayReconstruction when the plug-in supports it and the player chose DLSS, else Nrd when this build holds it, else None;
-// on Metal, MetalFxDenoised when macOS has it, else None (the fallback below).
+// on Metal, MetalFxDenoised when macOS has it, else None (the fallback below). The player's choice (DenoiserCaps::choice)
+// narrows it: the built-in filters alone, or only the one tier named.
 [[nodiscard]] DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denoiser) noexcept;
 [[nodiscard]] const char* denoiser_tier_name(DenoiserTier tier) noexcept;
 

@@ -100,7 +100,9 @@ int main() {
     for (const RtDiagnosticName& entry : kRtDiagnosticNames) {
         rt_every |= entry.what;
     }
-    ok &= expect(rt_every == (kRtDiagnoseItems | (kRtDiagnoseItems - 1u)), "every bit of the tracer's word has a name");
+    ok &= expect(rt_every == (kRtDiagnosePassTimes | (kRtDiagnosePassTimes - 1u)), "every bit of the tracer's word has a name");
+    ok &= expect(parses_rt("rt-pass-times", kRtDiagnosePassTimes) && (kRtDiagnosePassTimes & (kRtDiagnoseView | kRtDiagnoseItems)) == 0u,
+                 "the tracer's pass times have their name, apart from the views' bits and the census");
     ok &= expect(parses("detail-steps", kDiagnoseDetailSteps) && (LaunchArgs{}.diagnostics & kDiagnoseDetailSteps) == 0u,
                  "the detail levels' walk has its name and is off by default");
     ok &= expect(parses("no-dxgi14,fail-swap-create,fail-swap-query",

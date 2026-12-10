@@ -1071,6 +1071,24 @@ if(Python3_EXECUTABLE)
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_rt_character_light_test.py")
 endif()
 
+# The ray tracer's GPU time a pass at 1440p and 4K (--rt-diagnose=rt-pass-times): tools/rt_pass_times.py reads the
+# walk's lines into a table; its own checks hold it to the line rt_walk.cpp writes.
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_rt_pass_times_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_pass_times_test.py")
+endif()
+
+# The tracer's whole-game invariants over a cook's census and a QA batch's captures: no raster row of
+# rt_materials.tsv on a material the game draws opaque (tools/rt_raster_rows.py: the mark would do nothing), no lock
+# box whose traced hue leaves RT off's by more than 15 degrees or turns magenta, the Observatory's beacon following RT
+# off's over 0, 1, 3 and 6 Grand Stars (tools/rt_colour_invariants.py). Their own checks, planted faults refused.
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_rt_raster_rows_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_raster_rows_test.py")
+    add_test(NAME galaxy_rt_colour_invariants_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_colour_invariants_test.py")
+endif()
+
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every
 # renderer; dav1d_checkasm tests the kernels against dav1d's C functions.
 option(NEBULA_AV1 "Decode AV1 movies with dav1d" ON)

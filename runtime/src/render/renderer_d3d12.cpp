@@ -4928,7 +4928,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
     // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
     // the tracer left no guides for).
 #if defined(NEBULA_RT_HOST)
-    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_reconstruction != 2u;
+    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
 #else
     const bool rr = false;
 #endif

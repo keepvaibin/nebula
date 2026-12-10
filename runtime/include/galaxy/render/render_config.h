@@ -87,8 +87,19 @@ struct RenderConfig {
     // ray_tracing_sun .. ray_tracing_volume, by name or number; a file without them keeps the quality's.
     bool     ray_tracing_custom = false;
     unsigned ray_tracing_levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};
-    // DLSS Ray Reconstruction with the tracer: 0 auto (on with DLSS), 1 on, 2 off (the tracer's own filters).
-    unsigned ray_tracing_reconstruction = 0;
+    // What cleans the traced light's noise (the menu's DENOISER; rt/rt_denoiser.h select_denoiser_tier): 0 auto (DLSS
+    // Ray Reconstruction with DLSS upscaling where it is installed and supported, else NRD where this build holds it,
+    // else the tracer's own filters), 1 DLSS Ray Reconstruction (with DLSS upscaling; the tracer's own filters where it
+    // cannot run), 2 the tracer's own filters always, 3 NRD (the tracer's own filters where this build holds none).
+    // config.ini's ray_tracing_denoiser by name (auto, dlss, built-in, nrd) or number; a file from before it keeps its
+    // ray_tracing_reconstruction (0 auto, 1 on, 2 off: the same numbers).
+    unsigned ray_tracing_denoiser = 0;
+    static constexpr unsigned kRtDenoiserAuto = 0u, kRtDenoiserDlss = 1u, kRtDenoiserBuiltIn = 2u, kRtDenoiserNrd = 3u;
+    // Whether DLSS Ray Reconstruction may take the traced light this run (the renderer also asks for DLSS upscaling,
+    // the tracer running and the plug-in's support).
+    [[nodiscard]] bool ray_tracing_denoiser_allows_rr() const noexcept {
+        return ray_tracing_denoiser == kRtDenoiserAuto || ray_tracing_denoiser == kRtDenoiserDlss;
+    }
     // The parts' levels a quality's preset sets (what the menu shows under it, RenderConfig::ray_tracing_levels'
     // order): Low the sun at medium, the lights, the bounce, the reflections and water and glass at low, no light in the
     // air; Medium, High and Ultra every part at that level (core/rt_walk.h rt_parts_of_levels gives each the quality's

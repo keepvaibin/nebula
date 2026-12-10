@@ -147,12 +147,11 @@ struct Backend::State {
     // Opacity micromaps: the device builds them (the extension's feature and synchronization2).
     bool micromaps = false;
     // What passes wrote and read since the last barrier between passes (or the frame's join), from their PassBinds: a
-    // pass waits only for an earlier one it shares an image, buffer or the counters with (Direct3D 12's transitions and
-    // UAV barriers order the same pairs). An image's marks: kWritten, kRead, kCopied (image_to_copy).
+    // pass waits only for an earlier one it shares an image or a buffer with, or for the counters' copy (Direct3D 12's
+    // transitions and UAV barriers order the same pairs). An image's marks: kWritten, kRead, kCopied (image_to_copy).
     std::vector<std::uint8_t> marks;
     std::vector<std::uint32_t> buffers_written;  // u9, u10, u11
     std::vector<void*> textures_written;         // u7, the renderer's image
-    bool counters_added = false;
     bool counters_copied = false;  // end_counters' copy read them: the next pass that adds waits for it
     [[nodiscard]] VkPipelineStageFlags2 waits_for(const PassBinds& binds) const;  // the stages to wait for; 0: none
     void touched(const PassBinds& binds);
@@ -209,7 +208,9 @@ constexpr std::uint64_t align_up(std::uint64_t value) noexcept { return (value +
 
 VkPipelineStageFlags2 Backend::State::waits_for(const PassBinds& binds) const {
     const auto mark = [&](std::uint32_t image) -> std::uint8_t { return image < marks.size() ? marks[image] : std::uint8_t{0u}; };
-    bool shared = binds.counters && counters_added;  // the atomics of a pass before (Direct3D 12: a UAV barrier)
+    // The counters are no hazard between passes: each only adds to them (atomics, whole on their own) and none reads
+    // them, so two passes that count run side by side; only end_counters' copy, which reads them, is waited for.
+    bool shared = false;
     bool copied = binds.counters && counters_copied;
     for (const std::uint32_t read : binds.reads) {
         shared = shared || (mark(read) & kWritten) != 0u;
@@ -248,7 +249,6 @@ void Backend::State::touched(const PassBinds& binds) {
     for (const std::uint32_t write : binds.writes) {
         mark(write, kWritten);
     }
-    counters_added = counters_added || binds.counters;
     if (binds.write_buffer != kNoBuffer) {
         buffers_written.push_back(binds.write_buffer);
     }
@@ -268,7 +268,6 @@ void Backend::State::forget(bool copies) noexcept {
     }
     buffers_written.clear();
     textures_written.clear();
-    counters_added = false;
     counters_copied = counters_copied && !copies;
 }
 
@@ -1387,6 +1386,16 @@ void Backend::read_occluders(unsigned frame_slot, std::uint32_t out[2u * kOcclud
     vk::Context::get().invalidate(read);
     std::memcpy(out, read.mapped + std::size_t{kCounters} * 4u, std::size_t{2u * kOccluderBins} * 4u);
 }
+
+double Backend::ms_per_tick() const noexcept {
+    return state_ != nullptr && state_->times != VK_NULL_HANDLE
+               ? static_cast<double>(vk::Context::get().properties().limits.timestampPeriod) / 1'000'000.0
+               : 0.0;
+}
+
+// The marks (waits_for) already place a barrier only where a pass reads or writes what one since the last barrier
+// wrote: passes recorded a level at a time meet one barrier at the level's first pass and none after it.
+void Backend::prepare(const PassBinds*, std::size_t) {}
 
 void Backend::time_mark(unsigned stretch, bool end) {
     State& s = *state_;

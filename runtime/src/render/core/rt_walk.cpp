@@ -2,6 +2,7 @@
 // RtWalk (rt_walk.h): ray tracing's frame graph. Nothing here runs, allocates or calls the back end unless rt_active().
 #include "render/core/rt_walk.h"
 
+#include "galaxy/launch_args.h"
 #include "render/rt/rt_blue_noise.inc"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <string_view>
 
 namespace galaxy::render::core {
@@ -134,6 +136,7 @@ constexpr std::size_t kNodeAccumulateFirst = node_named("accumulate-first");
 constexpr std::size_t kNodeAccumulate = node_named("accumulate");
 constexpr std::size_t kNodeAccumulateBack = node_named("accumulate-back");
 constexpr std::size_t kNodeSharcClear = node_named("sharc-clear");
+static_assert(kRtNodeCount <= rt::kTimedPasses, "every node of the frame graph has a timed stretch of its own");
 static_assert(kNodeSun < kRtNodeCount && kNodeAccumulateFirst < kRtNodeCount && kNodeAccumulate < kRtNodeCount &&
               kNodeAccumulateBack < kRtNodeCount && kNodeSharcClear < kRtNodeCount);
 
@@ -310,6 +313,134 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         }
     }
     return plan;
+}
+
+namespace {
+
+// The image a read binds: a `Before` is its pair's other image, but where the resource keeps no pair it is the
+// resource's one image (RtWalk::image).
+RtRes bound_image(RtRes res) noexcept {
+    const RtRes base = rt_res_base(res);
+    return base != res && !rt_res_info(base).history ? base : res;
+}
+bool node_writes(const RtNode& node, RtRes res) noexcept {
+    return res != RtRes::None && std::find(std::begin(node.writes), std::end(node.writes), res) != std::end(node.writes);
+}
+bool node_reads(const RtNode& node, RtRes res) noexcept {
+    if (res == RtRes::None) {
+        return false;
+    }
+    for (const RtRes read : node.reads) {
+        if (read != RtRes::None && bound_image(read) == res) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+bool rt_node_needs(const RtNode& later, const RtNode& earlier) noexcept {
+    // The visibility buffers (t6): the opaque layer's for every node after it, the clear layer's for the clear nodes.
+    if (earlier.shader == RtShader::PrimaryVis && (!earlier.clear || later.clear)) {
+        return true;
+    }
+    for (const RtRes read : later.reads) {
+        if (read != RtRes::None && (!is_before(read) || bound_image(read) != read) && node_writes(earlier, bound_image(read))) {
+            return true;  // it reads what the earlier one writes
+        }
+    }
+    for (const RtRes write : later.writes) {
+        if (write != RtRes::None && (node_reads(earlier, write) || node_writes(earlier, write))) {
+            return true;  // it writes what the earlier one reads or writes
+        }
+    }
+    if (later.cache != RtCache::None && earlier.cache != RtCache::None &&
+        (later.cache == RtCache::Write || earlier.cache == RtCache::Write)) {
+        return true;  // the radiance cache: a write orders itself against every read and write of it
+    }
+    // The gather's constants say whether the near field's V is in I (g_pass.z bit 1): the near field's filter first.
+    return later.shader == RtShader::Indirect && node_writes(earlier, RtRes::NearAverage);
+}
+
+RtSchedule rt_schedule(const RtPlan& plan) noexcept {
+    RtSchedule schedule;
+    std::array<std::uint8_t, kRtNodeCount> level{};
+    for (std::uint32_t j = 0; j < plan.count && j < kRtNodeCount; ++j) {
+        std::uint8_t at = 0u;
+        for (std::uint32_t i = 0; i < j; ++i) {
+            if (rt_node_needs(kRtNodes[plan.nodes[j]], kRtNodes[plan.nodes[i]])) {
+                at = std::max<std::uint8_t>(at, static_cast<std::uint8_t>(level[i] + 1u));
+            }
+        }
+        level[j] = at;
+        schedule.levels = std::max<std::uint32_t>(schedule.levels, at + 1u);
+    }
+    for (std::uint32_t l = 0; l < schedule.levels; ++l) {
+        for (std::uint32_t j = 0; j < plan.count && j < kRtNodeCount; ++j) {
+            if (level[j] == l) {
+                schedule.level[schedule.count] = static_cast<std::uint8_t>(l);
+                schedule.nodes[schedule.count++] = plan.nodes[j];
+            }
+        }
+    }
+    return schedule;
+}
+
+std::string rt_pass_times_line(const RtPassTimes& times) {
+    if (times.walk_frames == 0u) {
+        return {};
+    }
+    char text[160];
+    std::snprintf(text, sizeof(text), "%ux%u parts 0x%X, mean of %u frames: walk %.3f ms (%u passes in %u levels);", times.width,
+                  times.height, times.parts, times.walk_frames, times.walk_ms / times.walk_frames, times.passes, times.levels);
+    std::string line = text;
+    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+        if (times.frames[n] != 0u) {
+            std::snprintf(text, sizeof(text), " %s %.3f", kRtNodes[n].name, times.ms[n] / times.frames[n]);
+            line += text;
+        }
+    }
+    return line;
+}
+
+void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned height, std::uint32_t parts) {
+    const double ms_per_tick = backend_.ms_per_tick();
+    if (pass_times_.width != width || pass_times_.height != height || pass_times_.parts != parts) {
+        const std::uint32_t levels = pass_times_.levels, passes = pass_times_.passes;
+        pass_times_ = RtPassTimes{};  // a new size or new parts: a new window
+        pass_times_.width = width;
+        pass_times_.height = height;
+        pass_times_.parts = parts;
+        pass_times_.levels = levels;
+        pass_times_.passes = passes;
+    }
+    if (ms_per_tick <= 0.0) {
+        return;
+    }
+    if (const std::uint64_t walk = backend_.timed_ticks(rt::kTimedWalk, frame_slot); walk != 0u) {
+        pass_times_.walk_ms += static_cast<double>(walk) * ms_per_tick;
+        ++pass_times_.walk_frames;
+    }
+    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+        if (const std::uint64_t ticks = backend_.timed_ticks(rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot); ticks != 0u) {
+            pass_times_.ms[n] += static_cast<double>(ticks) * ms_per_tick;
+            ++pass_times_.frames[n];
+        }
+    }
+    if (++pass_times_.window >= kRtPassTimesFrames) {
+        const std::string line = rt_pass_times_line(pass_times_);
+        if (!line.empty()) {
+            std::fprintf(stderr, "[rt] pass times %s\n", line.c_str());
+        }
+        const RtPassTimes kept = pass_times_;
+        pass_times_ = RtPassTimes{};
+        pass_times_.width = kept.width;
+        pass_times_.height = kept.height;
+        pass_times_.parts = kept.parts;
+        pass_times_.levels = kept.levels;
+        pass_times_.passes = kept.passes;
+    }
 }
 
 RtWalk::RtWalk() noexcept {
@@ -696,6 +827,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     }
     const unsigned slot = in.frame_slot;
     backend_.frame(slot);
+    // The pass times (rt-pass-times): the real-time graph's alone (the references run a pass many times a frame); the
+    // slot's last finished frame's times into the window first.
+    timing_ = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes) && !in.reference && !in.paths;
+    if (timing_) {
+        read_pass_times(slot, in.width, in.height, in.parts);
+    }
     // The structures first: the builds the frame can afford, so a mesh built here can be named below. The geometry opens
     // the commands itself, without the frame's descriptors; the passes' begin below gives them.
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
@@ -1013,7 +1150,18 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
-    const auto run = [&](std::size_t node_index, std::uint32_t step, const decltype(common.constants)& constants) {
+    // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
+    // has for it) and recorded (dispatched, and what it wrote noted). A level of the schedule is staged whole, its
+    // images prepared in one batch of barriers, then recorded (below).
+    struct Staged {
+        std::size_t node = 0u;
+        unsigned groups[2]{};
+        bool ready = false;
+    };
+    const auto stage = [&](std::size_t node_index, std::uint32_t step, const decltype(common.constants)& constants,
+                           rt::PassBinds& binds) {
+        Staged staged;
+        staged.node = node_index;
         const RtNode& node = kRtNodes[node_index];
         bool ready = true;
         for (const RtRes res : node.reads) {
@@ -1032,7 +1180,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             node.shader == RtShader::TransmitReference) {
             ready = ready && shading_frame;
         }
-        rt::PassBinds binds = common;
+        binds = common;
         binds.constants = constants;
         if (node.clear && node.shader != RtShader::PrimaryVis) {
             binds.textures[1] = clear_items;  // t6: the clear layer's visibility buffer
@@ -1047,7 +1195,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
         }
         const RtUpload pass = ready ? in.allocate(256u, 256u) : RtUpload{};
-        bool done = false;
         if (ready && pass.cpu != nullptr) {
             RtPassConstants pc{};
             pc.pass[0] = node.clear ? 1u : 0u;  // g_pass.x: the second layer (rt_frame.hlsli rt_second_layer)
@@ -1145,6 +1292,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = (plan.paths ? 1u : 0u) | (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
                              (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u) | (sun_ran ? 16u : 0u);
             }
+            if (node.shader == RtShader::LightsTime) {
+                // g_pass.w bit 0: this frame's reservoirs are bound (t15, the lamps'): the boiling filter asks which
+                // neighbours kept a light; the bounce's filter has none and asks the neighbours on a surface.
+                pc.pass[3] = node.reads[6] == RtRes::Reservoirs ? 1u : 0u;
+            }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
             unsigned groups_x = ceil_div(in.width, 8u), groups_y = ceil_div(in.height, 8u);
@@ -1169,7 +1321,25 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 groups_x = ceil_div(kRtFroxels[0], 8u);
                 groups_y = ceil_div(kRtFroxels[1], 8u);
             }
-            done = backend_.dispatch(node.shader, binds, groups_x, groups_y);
+            staged.groups[0] = groups_x;
+            staged.groups[1] = groups_y;
+            staged.ready = true;
+        }
+        return staged;
+    };
+    const auto record = [&](const Staged& staged, const rt::PassBinds& binds) {
+        const std::size_t node_index = staged.node;
+        const RtNode& node = kRtNodes[node_index];
+        bool done = false;
+        if (staged.ready) {
+            const unsigned stretch = rt::kTimedPassFirst + static_cast<unsigned>(node_index);
+            if (timing_) {
+                backend_.time_mark(stretch, false);
+            }
+            done = backend_.dispatch(node.shader, binds, staged.groups[0], staged.groups[1]);
+            if (timing_ && done) {
+                backend_.time_mark(stretch, true);
+            }
         }
         if (done) {
             report.ran[node_index] = 1u;
@@ -1191,6 +1361,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         } else {
             ++report.refused;
         }
+    };
+    const auto run = [&](std::size_t node_index, std::uint32_t step, const decltype(common.constants)& constants) {
+        rt::PassBinds binds;
+        const Staged staged = stage(node_index, step, constants, binds);
+        record(staged, binds);
     };
     // The sky and bounce light: its histories are the frame before's only where that frame ran it. Its filters at half
     // size read the eye's terms for a half-size pixel (each twice a pixel's step, the viewport's corner halved).
@@ -1226,7 +1401,54 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
     }
     bool reference_whole = true;  // every sample of the reference went into its mean
-    for (std::uint32_t n = 0; n < plan.count; ++n) {
+    // The real-time graph by levels (rt_schedule): each level staged, its images prepared in one batch of barriers,
+    // then its passes recorded back to back. The radiance cache's clear only where it is due, tried again next frame
+    // where it was not recorded.
+    const bool scheduled = !plan.reference && !plan.paths;
+    if (scheduled) {
+        const RtSchedule schedule = rt_schedule(plan);
+        pass_times_.levels = schedule.levels;
+        pass_times_.passes = schedule.count;
+        if (timing_) {
+            backend_.time_mark(rt::kTimedWalk, false);
+        }
+        std::array<Staged, kRtNodeCount> staged{};
+        std::array<rt::PassBinds, kRtNodeCount> level_binds{};
+        bool clear_tried = false;
+        for (std::uint32_t at = 0; at < schedule.count;) {
+            const std::uint32_t this_level = schedule.level[at];
+            std::uint32_t count = 0u;
+            for (; at < schedule.count && schedule.level[at] == this_level; ++at) {
+                const std::size_t node_index = schedule.nodes[at];
+                const RtNode& node = kRtNodes[node_index];
+                if (node_index == kNodeSharcClear) {
+                    if (!sharc_clear_) {
+                        continue;
+                    }
+                    clear_tried = true;
+                }
+                const bool half_size = node.indirect && node.grid == RtGrid::Half && node.shader != RtShader::Indirect;
+                const Staged one = stage(node_index, node.step, for_lamps(node) ? lamp_constants : half_size ? half_constants : common.constants,
+                                         level_binds[count]);
+                if (!one.ready) {
+                    record(one, level_binds[count]);  // refused: counted, nothing recorded
+                    continue;
+                }
+                staged[count++] = one;
+            }
+            backend_.prepare(level_binds.data(), count);
+            for (std::uint32_t k = 0; k < count; ++k) {
+                record(staged[k], level_binds[k]);
+            }
+        }
+        if (clear_tried) {
+            sharc_clear_ = report.ran[kNodeSharcClear] == 0u;
+        }
+        if (timing_) {
+            backend_.time_mark(rt::kTimedWalk, true);
+        }
+    }
+    for (std::uint32_t n = 0; !scheduled && n < plan.count; ++n) {
         const std::size_t node_index = plan.nodes[n];
         if (!plan.reference) {
             const RtNode& node = kRtNodes[node_index];

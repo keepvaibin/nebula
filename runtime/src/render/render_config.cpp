@@ -168,6 +168,8 @@ static unsigned parse_rt_level(const char* v, unsigned def) {
 static constexpr const char* kRtLevelKeys[6] = {"ray_tracing_sun",         "ray_tracing_lights", "ray_tracing_gi",
                                                 "ray_tracing_reflections", "ray_tracing_clear",  "ray_tracing_volume"};
 static constexpr const char* kRtLevelNames[5] = {"off", "low", "medium", "high", "ultra"};
+// The denoiser's names in config.ini, by RenderConfig::ray_tracing_denoiser.
+static constexpr const char* kRtDenoiserNames[4] = {"auto", "dlss", "built-in", "nrd"};
 
 static bool parse_bool(const char* v, bool def) {
     if (std::strcmp(v, "1") == 0 || std::strcmp(v, "true") == 0) return true;
@@ -214,7 +216,15 @@ static void apply_kv(RenderConfig& cfg, const char* key, const char* val) {
     else if (std::strcmp(key, "ray_tracing_enabled") == 0) cfg.ray_tracing_enabled = parse_bool(val, false);
     else if (std::strcmp(key, "ray_tracing_quality") == 0) cfg.ray_tracing_quality = parse_rt_quality(val, cfg.ray_tracing_quality);
     else if (std::strcmp(key, "ray_tracing_custom") == 0) cfg.ray_tracing_custom = parse_bool(val, false);
-    else if (std::strcmp(key, "ray_tracing_reconstruction") == 0) cfg.ray_tracing_reconstruction = std::min(parse_uint(val, cfg.ray_tracing_reconstruction), 2u);
+    else if (std::strcmp(key, "ray_tracing_denoiser") == 0) {
+        // Its names, its numbers, and the names a player may write for them.
+        cfg.ray_tracing_denoiser = ::galaxy::text_iequal(val, "dlss-rr") || ::galaxy::text_iequal(val, "on") ? RenderConfig::kRtDenoiserDlss
+                                   : ::galaxy::text_iequal(val, "builtin") || ::galaxy::text_iequal(val, "off")
+                                       ? RenderConfig::kRtDenoiserBuiltIn
+                                       : parse_choice(val, kRtDenoiserNames, cfg.ray_tracing_denoiser);
+    }
+    // A file from before the denoiser's key: DLSS Ray Reconstruction 0 auto, 1 on, 2 off, the denoiser's own numbers.
+    else if (std::strcmp(key, "ray_tracing_reconstruction") == 0) cfg.ray_tracing_denoiser = std::min(parse_uint(val, cfg.ray_tracing_denoiser), 2u);
     else if (std::strcmp(key, "ray_tracing_sun") == 0) cfg.ray_tracing_levels[0] = parse_rt_level(val, cfg.ray_tracing_levels[0]);
     else if (std::strcmp(key, "ray_tracing_lights") == 0) cfg.ray_tracing_levels[1] = parse_rt_level(val, cfg.ray_tracing_levels[1]);
     else if (std::strcmp(key, "ray_tracing_gi") == 0) cfg.ray_tracing_levels[2] = parse_rt_level(val, cfg.ray_tracing_levels[2]);
@@ -712,7 +722,7 @@ bool save_render_config_to_file() {
     for (unsigned p = 0; p < 6u; ++p) {
         contents << kRtLevelKeys[p] << '=' << kRtLevelNames[std::min(cfg.ray_tracing_levels[p], 4u)] << '\n';
     }
-    contents << "ray_tracing_reconstruction=" << std::min(cfg.ray_tracing_reconstruction, 2u) << '\n'
+    contents << "ray_tracing_denoiser=" << kRtDenoiserNames[std::min(cfg.ray_tracing_denoiser, 3u)] << '\n'
              << "post_process=" << (cfg.post_process ? 1u : 0u) << '\n'
              << "aa=" << cfg.aa_mode << '\n'
              << "smaa_quality=" << cfg.smaa_quality << '\n'
