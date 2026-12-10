@@ -119,10 +119,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// over the ice is left out (ICE_SHELLS), its frost cracks kept (ICE_CRACKS). The Ice Flower's forms (ICE_FORMS) and
 /// the ice beings are not floors.
 pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: Some(0.7), body: Some(0.3) };
-pub const ICE_FLOORS: [(&str, &str); 20] = [
-    ("iceringiceplanet", "FaceMat"),
-    ("icesliproad", "FaceMat"),
-    ("icecannonplanet", "FaceMat"),
+pub const ICE_FLOORS: [(&str, &str); 17] = [
     ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Hyouga03_v"),
     ("icemountainplanet", "Ice01_v"),
@@ -152,8 +149,14 @@ pub const ICE_SHELLS: [(&str, &str); 4] = [
 /// floor; never raster), with no colour cell, so its colour program is kept and cooks its own colour, the lake's: the
 /// engine's framed mirror (rt_clear.hlsl framed_mirror) needs that program, and lays the traced mirror (Mario upside
 /// down) under its colour. Painted in a colour the program dropped and the reflection went (m6a). The face over it ice
-/// by ICE with no colour cell (its program kept: with a colour the traced upside-down Mario went, m6a and m6b).
+/// by ICE_FACE with no colour cell (its program kept: with a colour the traced upside-down Mario went, m6a and m6b).
 /// Model, body, face, the lake's colour as its program gives it.
+/// An ice face over a lake body (FaceMat over BackFaceMat): the game's added sheen layer, whose colour is black, so it
+/// keeps none of it and has no frost body: clear ice, ior 1.31, roughness 0.03, its traced reflection by Fresnel over
+/// the body's colour. By ICE (0.7 of a black tint, a black 0.3 body) Freezeflame's floor read slate and the frame 0.6x
+/// of the game's (pak-m5b, m6f: 45 89 100 against 73 153 176); i58, the face added over the lake, matched.
+pub const ICE_FACE: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: Some(0.0), body: Some(0.0) };
+pub const ICE_FACES: [(&str, &str); 3] = [("iceringiceplanet", "FaceMat"), ("icesliproad", "FaceMat"), ("icecannonplanet", "FaceMat")];
 pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
 pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("iceringiceplanet", "CrackMat_v"),

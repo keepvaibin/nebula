@@ -372,7 +372,9 @@ fn every_ice_floor_is_one_clear_ice() {
     let review = ReviewTable::shipped();
     let floors = in_family(&families, &ICE_FLOORS);
     let (mut faults, count) = held_to(review, &floors, &ICE, "ice");
-    assert!(count >= 25, "the ice floors: {count}");
+    let (more, faces) = held_to(review, &in_family(&families, &ICE_FACES), &ICE_FACE, "ice face");
+    faults.extend(more);
+    assert!(count + faces >= 25 && faces >= 3, "the ice floors: {count}, faces {faces}");
     faults.extend(hidden(review, &in_family(&families, &ICE_SHELLS), "ice shell"));
     for (model, body, face, _) in ICE_LAKES {
         let b = review.merged(model, body);
