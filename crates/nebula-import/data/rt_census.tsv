@@ -564,12 +564,12 @@ begomanspike	BegomanSpike_0828:BegomanSpike_m_v(3)	character
 begomanspike	BegomanSpike_0828:BegomanSpike_m_v(4)	character
 begomanspike	BegomanSpike_m_v	character
 begomanspikehead	BegomanSpike_0828:BegomanSpike_m_v	character
-begomanspring	BegomanSpring_m1_v	water
-begomanspring	BegomanSpring_m1_v(2)	water
-begomanspring	BegomanSpring_m1_v(3)	water
-begomanspring	BegomanSpringss_v	water
+begomanspring	BegomanSpring_m1_v	metal
+begomanspring	BegomanSpring_m1_v(2)	metal
+begomanspring	BegomanSpring_m1_v(3)	metal
+begomanspring	BegomanSpringss_v	metal
 begomanspring	lambert85_v	character
-begomanspringhead	BegomanSpring_m3_v	water
+begomanspringhead	BegomanSpring_m3_v	metal
 begomanspringhead	lambert85_v	character
 bell	lambert7_v	other surface
 bell	lambert7_v(2)	other surface
@@ -876,7 +876,7 @@ breakabletrash	neji_v(2)	other surface
 breakabletrash	net_v	other surface
 breakabletrash	pipe1_v	metal
 breakabletrash	pipe2_v	metal
-breakabletrash	spring_v	water
+breakabletrash	spring_v	metal
 breakabletrash	steel_v	metal
 breakabletrash	tethu_v	other surface
 breakabletrash	tethu_v(2)	other surface
@@ -982,7 +982,7 @@ cannonfortressplanet	wall01_v	stone or ground
 cannonfortressplanet	wall03_v	stone or ground
 cannonfortressplanet	wall04_v	stone or ground
 cannonfortressplanet	wall05_v	stone or ground
-cannonfortressrotatebreakstepa	mizuirocylinder_v	water
+cannonfortressrotatebreakstepa	mizuirocylinder_v	other surface
 cannonfortressrotatebreakstepa	rotateAfloor_v	stone or ground
 cannonfortressrotatebreakstepb	akacylinder_v	other surface
 cannonfortressrotatebreakstepb	rotetestepdai_v	stone or ground
@@ -2264,8 +2264,8 @@ ghostshipcaveplanet	woodP00_v	wood
 ghostshipcaveplanetlow	Grass64_v	foliage
 ghostshipcaveplanetlow	Rock64_v	stone or ground
 ghostshipcaveplanetlow	Sand64_v	sand
-glareglow	pasted__heatwave	water
-glareglow	pasted__heatwave(2)	water
+glareglow	pasted__heatwave	lamp or glow
+glareglow	pasted__heatwave(2)	lamp or glow
 glareline	glare_b_03	other surface
 glareline	glare_b_03(2)	other surface
 glareline	glare_b_03(3)	other surface
@@ -3002,8 +3002,8 @@ ironballspin	lambert2_v_x	other surface
 ironcannonlauncher	KillerGunnerMat_v	metal
 ironcannonlauncher	KillerGunnerMat_v(2)	other surface
 ironcannonlauncher	KillerGunnerMat_v(3)	other surface
-itemappearstonespindriver	SpinDriver_00_v	water
-itemappearstonespindriver	SpinDriver_00_v(2)	water
+itemappearstonespindriver	SpinDriver_00_v	pick-up glow
+itemappearstonespindriver	SpinDriver_00_v(2)	pick-up glow
 itemblock	ItemBlock	stone or ground
 itembubble	LifeBubble_Mat	crystal, glass or shell
 jellyfish	JellyFish1_v	character
@@ -4997,7 +4997,7 @@ otakinglv2	Daiya_v	character
 otakinglv2	Daiya_v(2)	character
 otakinglv2	Mant_v	character
 otakinglv2	lambert141_v	character
-otakingmagma	Wave_v	water
+otakingmagma	Wave_v	fire or lava
 otakingmagmabloom	Wave_v	bloom twin
 otarock	OtaRock6:lambert115_v	stone or ground
 otarock	OtaRock6:lambert116_v	stone or ground
@@ -5813,7 +5813,7 @@ reversekingdomplanet	kinoko_v	foliage
 reversekingdomplanet	kinomi_v	other surface
 reversekingdomplanet	kusa1_v	foliage
 reversekingdomplanet	kusa_v	foliage
-reversekingdomplanet	mizuue_momiji_v	water
+reversekingdomplanet	mizuue_momiji_v	foliage
 reversekingdomplanet	moss_v	foliage
 reversekingdomplanet	nennrin_v	other surface
 reversekingdomplanet	stoneslat00_v	stone or ground
@@ -6287,7 +6287,7 @@ spideritemshell	lambert5_v	other surface
 spideritemshell	lambert5_v(2)	other surface
 spidermapblock	RockMat_v	stone or ground
 spiderthreadattachpoint	CocconMat	other surface
-spindriver	SpinDriverMat	water
+spindriver	SpinDriverMat	pick-up glow
 spindrivershadow	StarShadow_v	drawn shadow
 spinleverswitch	Bolt03_v	metal
 spinleverswitch	Bolt03_v(2)	metal
@@ -6568,7 +6568,7 @@ sunshinemario	_mat_head(6)	other surface
 sunshinemario	_mat_head(7)	other surface
 sunshinemario	_mat_head(8)	other surface
 sunshinemario	_mat_mouse	other surface
-superspindriver	SpinDriverMat	water
+superspindriver	SpinDriverMat	pick-up glow
 superspindriver	lambert2_v	pick-up glow
 superspindriver	lambert2_v(2)	pick-up glow
 superspindriverempty	lambert2_v	crystal, glass or shell
@@ -7659,7 +7659,7 @@ waterfallcavecoverbreak	Stone06_v(6)	stone or ground
 waterfallcavenobreakcover	Stone06_v	stone or ground
 waterleakpipe	EarthenPipeMat_v	metal
 waterleakpipe	HandleMat_v	character
-watermelon	WaterMelonMat_v	water
+watermelon	WaterMelonMat_v	other surface
 waterpressure	WaterPressure1_v	water
 waterpressure	WaterPressure2_v	water
 waterroadcaveplanet	dokan1_v	metal
