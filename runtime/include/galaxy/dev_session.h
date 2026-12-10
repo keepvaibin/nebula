@@ -76,6 +76,11 @@ struct Verdict {
 // session this start was given. The file's path; empty when it could not be written.
 [[nodiscard]] std::filesystem::path hand_on(const Session& session, std::uint64_t parent_pid);
 
+// A mandatory mod (--mandatory-mod: the dev toolkit) that is itself one of the session's mods in development (its
+// dev_mods): the project played stands in for it, so the copy the target bundles is not loaded over the project
+// (MODQA-062).
+[[nodiscard]] bool mandatory_played_in_place(const Session& session, std::string_view mandatory_id);
+
 // A hot-reload request (CONTRACT-M1-M2 8.3): `<mods>/.reload/<id>.request`, which LumaLink writes after it built or
 // cooked the change into the installed mod. Its kind says what changed.
 enum class ReloadKind : std::uint8_t { Code, Textures, Shaders, Tables, Messages, Manifest };

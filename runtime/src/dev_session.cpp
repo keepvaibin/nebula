@@ -233,6 +233,13 @@ std::string session_text(const Session& session) {
            ",\"mandatory\":" + json_list(mandatory) + ",\"created\":" + json_string(utc_text(session.created)) + "}";
 }
 
+bool mandatory_played_in_place(const Session& session, std::string_view mandatory_id) {
+    for (const std::string& id : session.dev_mods) {
+        if (id == mandatory_id) return true;
+    }
+    return false;
+}
+
 fs::path hand_on(const Session& session, std::uint64_t parent_pid) {
     std::error_code error;
     const fs::path temporary = fs::temp_directory_path(error);

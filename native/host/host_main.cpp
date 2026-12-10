@@ -7491,7 +7491,8 @@ int main(int argc, char** argv) {
                 log_line("mods:", said.c_str());
             }
             // Dev Mode's mandatory mods (--mandatory-mod): imported for this session into a hidden folder of their own,
-            // the last session's cleared first; first in the list and on, never in the player's choices.
+            // the last session's cleared first; first in the list and on, never in the player's choices. One that is
+            // itself a mod in development (the dev toolkit's own project, played) is left out: the project plays.
             if (gDevStart.on && !gDevStart.mandatory.empty()) {
                 const fs::path session_mods = mods_folder / ".dev-mandatory";
                 fs::remove_all(session_mods, error);
@@ -7499,6 +7500,13 @@ int main(int argc, char** argv) {
                 std::vector<fs::path> folders;
                 for (const fs::path& file : gDevStart.mandatory) {
                     const galaxy::mods::ImportResult imported = galaxy::mods::import_mod(file, session_mods);
+                    if (imported.ok && galaxy::dev_session::mandatory_played_in_place(gDevStart.session, imported.id)) {
+                        fs::remove_all(session_mods / galaxy::text_path(imported.id), error);
+                        const std::string said = imported.id + " is the mod being played: the project plays, not " +
+                                                 galaxy::path_text(file);
+                        log_line("dev mode:", said.c_str());
+                        continue;
+                    }
                     const std::string said = imported.ok ? "mandatory " + imported.id + " from " + galaxy::path_text(file)
                                                          : galaxy::path_text(file) + " was not loaded: " + imported.message;
                     log_line("dev mode:", said.c_str());

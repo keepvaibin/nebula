@@ -234,6 +234,17 @@ void reload_requests() {
 
 }  // namespace
 
+// The dev toolkit's own project played (MODQA-062): a mandatory mod of an id in development gives way to it; another
+// mandatory mod, or no session's mods, keeps it.
+void played_in_place() {
+    ds::Session session;
+    session.dev_mods = {"my-mod", "lumakit-dev-toolkit"};
+    check(ds::mandatory_played_in_place(session, "lumakit-dev-toolkit"), "the toolkit's own project plays in its place");
+    check(!ds::mandatory_played_in_place(session, "lumakit"), "another mandatory mod is loaded");
+    check(!ds::mandatory_played_in_place(session, "lumakit-dev"), "an id is matched whole");
+    check(!ds::mandatory_played_in_place(ds::Session{}, "lumakit-dev-toolkit"), "no mods in development: it is loaded");
+}
+
 int main() {
     form();
     times();
@@ -241,6 +252,7 @@ int main() {
     take();
     saves();
     reload_requests();
+    played_in_place();
     if (failed != 0) {
         std::fprintf(stderr, "%d dev session check(s) failed\n", failed);
         return 1;
