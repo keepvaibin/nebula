@@ -52,9 +52,6 @@ private:
     NebulaPaneKit* mVersionKit;
     Ui::Pane* mVersionRoot;
     Ui::TextBox* mVersionText;
-    // The text again in a dark colour, one step out each of eight ways and drawn first: an outline that keeps it readable
-    // on the title's brightest sea and glow (MODQA-003), a mod's badge too.
-    Ui::TextBox* mVersionOutline[8];
     f32 mVersionAlpha;
     u32 mVersionBadge;  // the mods' title badge (ui 1.4) the line shows: luma::ui::panels::badgeRevision()
 };
