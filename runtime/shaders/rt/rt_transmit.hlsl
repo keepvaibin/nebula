@@ -83,9 +83,14 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
     const bool configured = (g_items.Load(at + 60u) & 255u) != 0u;
     const bool live_paint = layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint);
     const bool own = layer.a > 0.5f * kRtLayerOwn && (live_paint || !configured);
-    if (!own && configured && crystal) {
+    if (crystal && (own || configured)) {
+        // The stone's hue at its brightest channel whole: the art's brightness is the game's light and paint, its hue
+        // the stone's absorption (a crystal's colour is what it takes, not how dark it is drawn). Through the program's
+        // paint at the keep's share Gusty Garden's Star Bit crystal read white where the game shows it green (L-CRY-bits).
         const uint colour = g_items.Load(at + 48u);
-        return max(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 1e-4f);
+        const float3 art = own ? rt_lin(layer.rgb)
+                               : rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f);
+        return clamp(art / max(max(art.r, max(art.g, art.b)), 0.002f), 1e-4f, 1.0f);
     }
     return max(own ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at), 1e-4f);
 }
@@ -631,8 +636,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint looks = foam ? kFallLooks : colours;
     [loop] for (uint c = 0u; c < looks; ++c) {
         n = foam ? fall_side[c] : n_eye;
-        // Glass bends by its index against the medium about it (rt_ior_seen); water by its own.
-        const float seen_ior = water || foam ? ior : rt_ior_seen(ior);
+        // Glass bends by its index against the medium about it (rt_ior_seen); water by its own; a body of air met from
+        // air (a bubble's skin: rt_clear.hlsl clear_mode's film) not at all.
+        const float seen_ior = water || foam ? ior : ior < kRtAirMost && !rt_eye_under() ? 1.0f : rt_ior_seen(ior);
         const float c_ior = colours == 3u ? seen_ior + 0.02f * (float(c) - 1.0f) : seen_ior;
         float3 from = rt_ray_origin(s, look), dir = look;  // walls: straight on
         float3 out_normal = n;  // a body: the last face's normal toward the outside

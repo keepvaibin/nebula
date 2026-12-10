@@ -90,11 +90,14 @@ uint clear_mode(uint at, bool water, bool foam, float ior) {
     if (foam) {
         return kOpticFall;
     }
+    // A body of air is an air bubble where it stands in water (the eye under water: the clear layer's first face is in
+    // the eye's medium); met from air it is a bubble's skin, a film (clear_ior). As an air pocket in air its rim turned
+    // back whole past 48.6 degrees, and Cube Bubble's Toad bubble read a grey ball (o4 probe).
     if (ior < kRtAirMost) {
-        return kOpticAirBubble;
+        return rt_eye_under() ? kOpticAirBubble : kOpticFilm;
     }
     // Falling water's sheet has water's index too (rt_clear_fall): a veil, not a film.
-    if (abs(ior - kShadeIorWater) < 0.04f && rt_finite(asfloat(g_items.Load(at + 68u))) < kRtFilmThick && !rt_clear_fall(at)) {
+    if (abs(ior - kShadeIorWater) < 0.015f && rt_finite(asfloat(g_items.Load(at + 68u))) < kRtFilmThick && !rt_clear_fall(at)) {
         return kOpticFilm;
     }
     if (ior >= 1.7f) {
@@ -206,8 +209,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float3 look = normalize(s.at);
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
-    const float ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (water || foam ? kWaterIor : kGlassIor);
-    const uint mode = clear_mode(at, water, foam, ior);
+    const float ior_read = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (water || foam ? kWaterIor : kGlassIor);
+    const uint mode = clear_mode(at, water, foam, ior_read);
+    // A film of an air body (a bubble's skin met from air) faces at water's index (a soap film's).
+    const float ior = mode == kOpticFilm && ior_read < kRtAirMost ? kShadeIorWater : ior_read;
     const bool crystal = mode == kOpticCrystal;
     // Crystal by its facet's own normal (cut: each facet one flat mirror, as rt_transmit.hlsl bends the view through it);
     // the rest by the smooth surface where it faces the eye.
@@ -288,23 +293,39 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Mixed as the program mixes, in the display's encoding (the picture encoded, the sum decoded): summed in linear
     // light the crystal over Freezeflame's coin showed 0.6 of the game's teal (0.3 + 0.6 x a copy of 0.8 is 0.78
     // encoded, 0.57 linear; summed linear 0.43).
-    const bool framed_through = framed.a > 0.75f && !foam;
-    const bool framed_mirror = framed.a > 0.25f && framed.a <= 0.75f && !foam;
+    // A bubble (an air body, a film) is its optics whole: none of the game's painted layers over a copy of the frame.
+    const bool bubble = air_body || film;
+    const bool framed_through = framed.a > 0.75f && !foam && !bubble;
+    const bool framed_mirror = framed.a > 0.25f && framed.a <= 0.75f && !foam && !bubble;
     // A glass shell whose colour is its painted reflection (rt_surface.hlsl): its program's colour over the view
     // through by its alpha, as the game blends it, the Fresnel mirror of what is there over both.
-    const bool framed_shell = framed.a > 0.0f && framed.a <= kRtShellMost + 0.5f / 255.0f && !water && !foam && !air_body;
+    // A bubble's film (as an air bubble) is its optics whole: its painted reflection map laid over the view read Cube
+    // Bubble's Toad bubble a grey veil with no rim (o5 probe).
+    const bool framed_shell = framed.a > 0.0f && framed.a <= kRtShellMost + 0.5f / 255.0f && !water && !foam && !air_body && !film;
     const float3 framed_share = saturate(g_layer_base.Load(here).rgb - framed.rgb);
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     float fall_matte = 0.0f;   // a fall: the share its white water covers (no mirror there)
     if (framed_through) {
         under = rt_lin(kFramedOwn * framed.rgb + framed_share * rt_enc(t));
+        if (mode == kOpticGlass && optics.body > 0.0f) {
+            // A glazed pane (glass with a body: the Starshroom's and the Toxic Box pods' windows, drawn over a copy of
+            // the frame): its glaze, the program's paint over a white picture (its pale silvery-blue), lit softly, over
+            // the body's share of the view through. By the view alone the pods' windows read the dark cabin behind
+            // them, 0.25 of RT off (RTAAA-005).
+            const float3 glaze = rt_lin(saturate(kFramedOwn * framed.rgb + framed_share)) * clear_soft_lit(at, n, v, sun_traced, sky);
+            under = lerp(under, glaze, optics.body);
+        }
     } else if (framed_mirror) {
         // The traced mirror, whole: what it meets (Mario upside down under his feet, the crystals) and the sky where it
         // meets nothing (the aurora), by the game's share of its view, that share most of the way to grey.
         const float3 view_share = lerp(framed_share, dot(framed_share, float3(0.2126f, 0.7152f, 0.0722f)).xxx, kMirrorViewGrey);
         under = rt_lin(framed.rgb + view_share * rt_enc(r));
     } else if (framed_shell) {
-        const float shell_a = saturate((framed.a - kRtShellLeast) / (kRtShellMost - kRtShellLeast));
+        // A glazed pane (a glass with a body: the Starshroom's and the Toxic Box pods' windows) shows its painted glaze
+        // at no less than its body's share: by the shell's alpha alone the pods' windows read the dark cabin behind
+        // them (0.25 of RT off, RTAAA-005) where the game shows a pale silvery-blue pane.
+        const float glaze = mode == kOpticGlass ? optics.body : 0.0f;
+        const float shell_a = max(saturate((framed.a - kRtShellLeast) / (kRtShellMost - kRtShellLeast)), glaze);
         under = rt_blend_shown(t, (1.0f - shell_a).xxx, rt_lin(framed.rgb), shell_a);
     } else if (foam) {
         // A fall's sheet as the game paints it: its paint (rt_surface.hlsl g_base: its program's at the pixel, the
