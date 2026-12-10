@@ -1995,8 +1995,8 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
     }
     if (galaxy::host::touch_arranging() && s_native_settings_visible.load(std::memory_order_relaxed)) {
         // The on-screen controls' editor: Enter, Space or Y saves the places, Backspace or X puts every control where
-        // the game places it (kept with Save), Escape, B or F1 cancels. The rest waits; the controls are dragged on the
-        // screen itself.
+        // the game places it (kept with Save), Escape or B cancels. The rest (F1 too) waits; the controls are dragged on
+        // the screen itself.
         if (!was_down) {
             if (key == VK_RETURN || key == VK_SPACE) {
                 galaxy::host::finish_arranging_touch_controls(true);
@@ -2004,7 +2004,7 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
             } else if (key == VK_BACK) {
                 galaxy::host::reset_arranged_touch_controls();
                 std::cerr << "[settings] ON-SCREEN CONTROLS: RESET\n";
-            } else if (key == VK_ESCAPE || key == VK_F1) {
+            } else if (key == VK_ESCAPE) {
                 galaxy::host::finish_arranging_touch_controls(false);
                 std::cerr << "[settings] ON-SCREEN CONTROLS: CANCEL\n";
             }
@@ -2012,17 +2012,16 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
         return true;
     }
     if (s_joycon_pairing && s_native_settings_visible.load(std::memory_order_relaxed)) {
-        // The Pair Joy-Con screen: its one answer (Back) is Escape, B, A, Enter, Space, Backspace or F1; the rest
+        // The Pair Joy-Con screen: its one answer (Back) is Escape, B, A, Enter, Space or Backspace; the rest (F1 too)
         // waits (a paired Joy-Con's L and R must not turn the pages meanwhile).
-        if (!was_down && (accept || key == VK_ESCAPE || key == VK_F1 || key == VK_RETURN || key == VK_SPACE ||
-                          key == VK_BACK)) {
+        if (!was_down && (accept || key == VK_ESCAPE || key == VK_RETURN || key == VK_SPACE || key == VK_BACK)) {
             close_joycon_pairing();
         }
         return true;
     }
     if (s_settings_leave_asking && s_native_settings_visible.load(std::memory_order_relaxed)) {
         // Changes not applied: Enter, Space or Y applies them and closes, Backspace or X discards them and closes,
-        // Escape, B or F1 goes back to the page. Every other key waits for the answer.
+        // Escape or B goes back to the page. Every other key (F1 too: MODQA-063) waits for the answer.
         if (was_down) {
             return true;
         }
@@ -2040,7 +2039,7 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
             s_settings_leave_asking = false;
             revert_native_settings_draft();
             set_native_settings_visible(false);
-        } else if (key == VK_ESCAPE || key == VK_F1) {
+        } else if (key == VK_ESCAPE) {
             s_settings_leave_asking = false;
         }
         return true;
@@ -2058,8 +2057,9 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
             return true;
         }
     }
-    // A window's keys. F1 reaches the ones that answer it (the mod's ABOUT and REMOVE: back; a restart question: later;
-    // a download's question takes every key); the calibration and the benchmark's window leave it to the lock below.
+    // A window's keys. F1 answers no question (ui/settings_lock.h): only a mod's ABOUT, which shows something, goes back
+    // with it; the questions take it and do nothing; the calibration and the benchmark's window leave it to the lock
+    // below.
     if (s_native_settings_visible.load(std::memory_order_relaxed) &&
         ((key != VK_F1 && ui::hdr_calibration::key(accept ? galaxy::input::settings_pad::kKeyAccept : key, was_down)) ||
          mod_question_key(key, was_down) || dlss_prompt_key(key, was_down) || restart_ask_key(key, was_down) ||
@@ -3532,17 +3532,18 @@ bool type_text(std::string_view utf8) {
     return true;
 }
 
-// A key while a text is typed in: every key is the editor's (the game and the menu see none). A keyboard's arrows do
-// nothing (the text is typed); a pad's edit the last character.
+// A key while a text is typed in: every key is the editor's (the game and the menu see none; F1 does nothing). A
+// keyboard's arrows do nothing (the text is typed); a pad's edit the last character.
 bool text_edit_key(std::uintptr_t key, bool was_down, bool accept, bool from_pad) {
     if (accept || key == VK_RETURN) {
         if (!was_down) end_text_edit(true);
         return true;
     }
-    if (key == VK_ESCAPE || key == VK_F1) {
+    if (key == VK_ESCAPE) {
         if (!was_down) end_text_edit(false);
         return true;
     }
+    if (key == VK_F1) return true;
     const std::lock_guard<std::mutex> lock(s_text_mutex);
     if (!s_text_edit) return true;
     std::string& text = s_text_edit->text;
@@ -6655,7 +6656,7 @@ bool restart_ask_key(std::uintptr_t key, bool was_down) {
         } else {
             show_controls_message("COULD NOT RESTART");
         }
-    } else if (key == VK_ESCAPE || key == VK_BACK || key == VK_F1) {
+    } else if (key == VK_ESCAPE || key == VK_BACK) {
         s_mods_restart_ask.store(false, std::memory_order_release);
         s_diagnostics_ask.store(false, std::memory_order_release);
     }
@@ -6972,7 +6973,7 @@ bool mod_question_key(std::uintptr_t key, bool was_down) {
     }
     if (!s_mod_forget_ask.empty()) {
         // FORGET's: Enter, Space or Y drops what the removed mod kept (services/mods.md 8: its numbers at once, its
-        // saved data at each file's next save; one Note Mods.Forgotten), Escape, Backspace, B or F1 keeps it.
+        // saved data at each file's next save; one Note Mods.Forgotten), Escape, Backspace or B keeps it.
         if (was_down) return true;
         if (key == VK_RETURN || key == VK_SPACE) {
             const std::string id = s_mod_forget_ask;
@@ -6987,7 +6988,7 @@ bool mod_question_key(std::uintptr_t key, bool was_down) {
             const auto next = std::find_if(after.begin(), after.end(),
                                            [](const SettingsRow& r) { return r.key.rfind("kept:", 0) == 0; });
             if (next != after.end()) select_mods_row(s_settings_draft, next->key);
-        } else if (key == VK_ESCAPE || key == VK_BACK || key == VK_F1) {
+        } else if (key == VK_ESCAPE || key == VK_BACK) {
             s_mod_forget_ask.clear();
         }
         return true;
@@ -7013,7 +7014,7 @@ bool mod_question_key(std::uintptr_t key, bool was_down) {
             s_mod_import_message = message;
         }
         if (removed) select_mods_row(s_settings_draft, "buttons");
-    } else if (key == VK_ESCAPE || key == VK_BACK || key == VK_F1) {
+    } else if (key == VK_ESCAPE || key == VK_BACK) {
         s_mod_remove_ask.clear();
     }
     return true;

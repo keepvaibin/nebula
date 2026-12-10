@@ -667,7 +667,31 @@ void lock_matrix(const char* screen, const std::function<bool()>& enter, const s
     if (view().locked) galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
 }
 
-// A change waits (Helper Mod on), then a mod's page, the log and an import's result each take every key.
+// A question over the page (`status`): every key but its answers leaves it up and the change waiting; `escape` then
+// answers it with its safe no. F1, Tab, the pages' keys and the pad's are no answer (MODQA-063).
+void question_keys(const char* question, galaxy::render::NativeSettingsStatus status) {
+    const int changes = changes_of(view());
+    for (const KeyIn& in : kKeys) {
+        const std::string name = in.name;
+        if (name == "Escape" || name == "B" || name == "Enter" || name == "Y" || name == "Backspace" || name == "X" ||
+            name == "Space" || name == "A" || name.rfind("pointer: ", 0) == 0) {
+            continue;  // its answers (and the pointer's buttons, which press them)
+        }
+        fire(in);
+        const NativeSettingsView v = view();
+        if (v.status != status || !v.open || !v.locked || changes_of(v) != changes) {
+            std::fprintf(stderr, "FAIL: %s: %s answers it (status %u, open %d, locked %d, changes %d of %d)\n", question,
+                         in.name, static_cast<unsigned>(v.status), v.open ? 1 : 0, v.locked ? 1 : 0, changes_of(v), changes);
+            ++s_failures;
+            return;
+        }
+    }
+    (void)galaxy::render::native_settings_handle_window_key(0x1Bu, false);  // Escape: the safe no
+    expect(view().status != status, "Escape answers it");
+}
+
+// A change waits (Helper Mod on), then a mod's page, the log and an import's result each take every key; the leave
+// question and a mod's REMOVE question take none but their answers.
 void lock_matrices(const std::filesystem::path& dropped) {
     NativeSettingsView v = view();
     const int helper = row_of(v, "Helper Mod");
@@ -675,6 +699,22 @@ void lock_matrices(const std::filesystem::path& dropped) {
     if (helper < 0) return;
     galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, helper);
     galaxy::render::native_settings_input(NativeSettingsInput::MoveMod, 2 << 16);
+    // Escape on the lists with a change waiting: apply it before leaving?
+    (void)galaxy::render::native_settings_handle_window_key(0x1Bu, false);
+    expect(view().status == galaxy::render::NativeSettingsStatus::Leave, "Escape with a change waiting asks first");
+    if (view().status == galaxy::render::NativeSettingsStatus::Leave) {
+        question_keys("the leave question", galaxy::render::NativeSettingsStatus::Leave);
+    }
+    // A mod's REMOVE question.
+    if (open_page("Winner Mod") && press("REMOVE")) {
+        expect(view().status == galaxy::render::NativeSettingsStatus::ModRemoveAsk, "REMOVE asks");
+        if (view().status == galaxy::render::NativeSettingsStatus::ModRemoveAsk) {
+            question_keys("the remove question", galaxy::render::NativeSettingsStatus::ModRemoveAsk);
+        }
+        galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);  // back to the lists
+    } else {
+        expect(false, "a mod's page offers REMOVE");
+    }
     const std::vector<std::string> back = {"F1", "Backspace", "Escape", "View+Menu", "X", "B", "pointer: Undo"};
     lock_matrix("a mod's page", [] { return open_page("Winner Mod"); }, {"MODS", "Winner Mod"}, kBack, "", back);
     lock_matrix("the log",
