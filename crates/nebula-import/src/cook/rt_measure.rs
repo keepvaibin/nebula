@@ -17,6 +17,11 @@ use std::collections::HashMap;
 
 /// A material's hit record.
 pub const RTMT_BYTES: usize = 120;
+/// Byte 119, bit 6: the painted reflection's stage is added over the full base (env_added): a later stage whose d is
+/// the stages before it. The tracer leaves that stage out of the base's colour and lays the reflection over the base at
+/// weight 1 by Fresnel, where a mixed one trades base for reflection by its share (Agent 3, 12-10 06:21: rt_record.h
+/// reads byte 119's warp by mask, bits 0-5).
+pub const RTMT_ENV_ADDED: u8 = 0x40;
 /// A colour program's head (program): what its stages read besides the map and the vertex, 28 words.
 pub const RTMT_PROGRAM_HEAD_BYTES: usize = 112;
 /// One combiner stage of a colour program, five words.
@@ -548,7 +553,7 @@ fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4
 
 /// The class audit's row of a material with a painted reflection (Reports::class_audit, after its class row): whether
 /// its colour is the record's alone and why, its colour map's mean luminance, the reflection's share, and its coordinate.
-fn audit_environment(stem: &str, name: &str, r: &Reading, read_base: [f32; 3], colour_mean: Option<[f32; 4]>, env: [u8; 2]) {
+fn audit_environment(stem: &str, name: &str, r: &Reading, read_base: [f32; 3], colour_mean: Option<[f32; 4]>, env: [u8; 2], added: bool) {
     use std::io::Write;
     let Some(path) = report_path(|r| &r.class_audit) else { return };
     let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -556,7 +561,7 @@ fn audit_environment(stem: &str, name: &str, r: &Reading, read_base: [f32; 3], c
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(
             file,
-            "{stem}\t{name}\tpainted reflection\talone {}\ttint {}\tcolour map {luma:.3}\tshare {:.2}\tcoordinate {} space {}",
+            "{stem}\t{name}\tpainted reflection\talone {}\ttint {}\tcolour map {luma:.3}\tshare {:.2}\tcoordinate {} space {}\tadded {added}",
             base_alone(r, read_base, colour_mean),
             r.base == r.signals.environment_tint,
             r.signals.environment_share,
@@ -641,7 +646,7 @@ pub fn keep_program(read_base: [f32; 3], r: &mut Reading) {
 /// 116 u8 env_coord (the coordinate env_map is read through, from 1; 0 none)   117 u8 env_space (ENV_*)
 /// 118 u8 base_coord (the coordinate the colour map is read through where a matrix moves the mesh's first, from 1; 0 the
 ///        mesh's own first)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
-///        bits 0-3, 0 no warp; its matrix, 1 to 3, bits 4-5)
+///        bits 0-3, 0 no warp; its matrix, 1 to 3, bits 4-5; bit 6 RTMT_ENV_ADDED)
 /// ```
 fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, coords: [u8; 4]) -> [u8; RTMT_BYTES] {
     let mut out = Vec::with_capacity(RTMT_BYTES);
@@ -682,6 +687,25 @@ pub const ENV_PROJECTIVE: u8 = 1 << 2;
 /// The coordinate the first stage that reads the painted reflection's map (`env_map`) reads it through, from 1, and
 /// what that coordinate reads (ENV_*): the tracer turns the normal at a hit through the same matrix rows the draw
 /// gives it (rt_glue.cpp, rt_reflect.hlsl environment_seen). [0, 0] where no stage reads it through the normal.
+/// Whether a material's painted reflection (its env map, `env_map`) is added over the full base: the first stage that
+/// reads that map's colour is a later stage (not the first: there it is the colour itself, as a coin's gold) that adds
+/// (op 0) onto the stages before it (d = CPREV). The flip panels' faces (prev + K x map 1), Bonefin's bones
+/// (prev + 2 lerp(ras, C1, map 1)): their share is the most the stage can add, not a weight that trades the base away.
+pub fn env_added(m: &MaterialIr, env_map: u8) -> bool {
+    const CPREV: u8 = 0;
+    const TEXC: u8 = 8;
+    const TEXA: u8 = 9;
+    if env_map == 0xFF {
+        return false;
+    }
+    let count = (m.pixel_stage_count as usize).min(m.stages.len());
+    m.stages[..count]
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.map == env_map && s.color_in[..3].iter().any(|&c| c == TEXC || c == TEXA))
+        .is_some_and(|(i, s)| i > 0 && s.color_in[3] == CPREV && s.color_op == 0)
+}
+
 pub fn env_coordinate(m: &MaterialIr, env_map: u8) -> [u8; 2] {
     if env_map == 0xFF {
         return [0, 0];
@@ -813,7 +837,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
         let colour_mean = colour_map_mean(ir, m);
         if r.signals.environment {
-            audit_environment(stem, &m.name, &r, read_base, colour_mean, env_coordinate(m, r.env_map));
+            audit_environment(stem, &m.name, &r, read_base, colour_mean, env_coordinate(m, r.env_map), env_added(m, r.env_map));
         }
         let s = &r.signals;
         let bit = |on: bool, flag: u8| if on { flag } else { 0 };
@@ -848,7 +872,8 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             stages.extend(block.iter().flat_map(|v| v.to_le_bytes()));
         }
         let env = env_coordinate(m, r.env_map);
-        let coords = [env[0], env[1], base_coordinate(m), warped.map_or(0, |(c, _)| c)];
+        let added = if env_added(m, r.env_map) { RTMT_ENV_ADDED } else { 0 };
+        let coords = [env[0], env[1], base_coordinate(m), warped.map_or(0, |(c, _)| c) | added];
         let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::map_debaked(ir, stem, meshes, i))];
         census_row(stem, &m.name, &r, flags, glow, rule);
         records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
@@ -861,6 +886,45 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
 mod tests {
     use super::*;
     use crate::cook::model_ir::StageIr;
+
+    /// A material whose stage 0 is `first` and stage 1 reads map 1 with colour inputs `env` (the painted reflection).
+    fn with_env(first: [u8; 4], env: [u8; 4], op: u8) -> MaterialIr {
+        let mut m = white("env");
+        m.pixel_stage_count = 2;
+        m.stages[0].color_in = first;
+        m.stages.push(StageIr { coord: 1, map: 1, channel: 0, color_in: env, color_op: op, alpha_in: [7, 7, 7, 0], color_clamp: 1, alpha_clamp: 1, ..Default::default() });
+        m
+    }
+
+    #[test]
+    fn an_added_painted_reflection_is_marked_and_a_first_or_mixed_one_is_not() {
+        // The flip panels' face: prev + K x map 1.
+        let panel = with_env([14, 2, 10, 15], [15, 14, 8, 0], 0);
+        assert!(env_added(&panel, 1));
+        // The bones' stage 2: prev + lerp(ras, C1, map 1).
+        assert!(env_added(&with_env([14, 2, 10, 15], [10, 4, 8, 0], 0), 1));
+        // Subtracted, or mixed with prev by the map (lerp(prev, C1, map), d zero): not added.
+        assert!(!env_added(&with_env([14, 2, 10, 15], [15, 14, 8, 0], 1), 1));
+        assert!(!env_added(&with_env([14, 2, 10, 15], [0, 4, 8, 15], 0), 1));
+        // No env map, or another map named.
+        assert!(!env_added(&panel, 0xFF));
+        assert!(!env_added(&panel, 0));
+        // The gold coin: its first stage is the env map's (lerp(ras, map, map) + ras), the colour itself.
+        let mut coin = white("coin");
+        coin.stages[0] = StageIr { coord: 0, map: 0, channel: 0, color_in: [10, 8, 8, 10], alpha_in: [7, 7, 7, 0], color_clamp: 1, alpha_clamp: 1, ..Default::default() };
+        assert!(!env_added(&coin, 0));
+    }
+
+    #[test]
+    fn an_added_painted_reflection_sets_bit_6_of_byte_119_beside_the_warp() {
+        let r = hit_record::read(&white("r"));
+        let coords = [2, 1, 0, 3 | 1 << 4 | RTMT_ENV_ADDED];
+        let out = record(&r, [0, 0], 0, &[[0, 1, 2, 3]; 4], [0.0; 4], 0, 0, coords);
+        assert_eq!(out[119] & 15, 3, "the warp's coordinate kept");
+        assert_eq!(out[119] >> 4 & 3, 1, "the warp's matrix kept");
+        assert_eq!(out[119] & RTMT_ENV_ADDED, RTMT_ENV_ADDED);
+        assert_eq!(out[116..118], [2, 1]);
+    }
 
     /// An unlit material of a plain white colour, opaque.
     fn white(name: &str) -> MaterialIr {
