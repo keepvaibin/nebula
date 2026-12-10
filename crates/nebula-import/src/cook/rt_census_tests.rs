@@ -418,7 +418,9 @@ fn every_glass_sphere_is_clear() {
     let (mut faults, count) = held_to(review, &spheres, &SPHERE, "sphere");
     assert_eq!(count, SPHERES.len(), "each sphere a material of the game");
     faults.extend(hidden(review, &in_family(&families, &SPHERE_SHELLS), "sphere shell"));
-    for (model, material) in SPHERE_CASTS {
+    let crystal_casts = in_family(&families, &CRYSTAL_CASTS);
+    assert!(crystal_casts.len() >= CRYSTAL_CASTS.len(), "each crystal cast a material of the game");
+    for (model, material) in SPHERE_CASTS.iter().copied().chain(crystal_casts.iter().copied()) {
         let colour = review.merged(model, material).and_then(|r| r.colour);
         let ok = colour.is_some_and(|c| {
             let (hue, sat) = super::super::material_marks::hue_saturation(c);

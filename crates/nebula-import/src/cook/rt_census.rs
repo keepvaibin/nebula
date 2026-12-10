@@ -187,6 +187,9 @@ pub const SPHERES: [(&str, &str); 6] = [
 /// whose hue is in SPHERE_CAST_HUE and saturation in SPHERE_CAST_SAT. The Snow Capsule's ball laid its cooked white
 /// as a veil over the disc and the clouds inside, where the game lays its cyan (RTAAA-007, Agent 3 and Agent 9 12-10 06:06).
 pub const SPHERE_CASTS: [(&str, &str); 1] = [("ufobluestarcupsule", "FaceMat")];
+/// Crystals holding Star Bits, seen against warm decks: the same light cyan cast (RTAAA-002 on m7: Koopa Jr.'s ship
+/// and Hell Prominence read yellow-white through clear crystal; Freezeflame's cages, cyan, the bar).
+pub const CRYSTAL_CASTS: [(&str, &str); 2] = [("crystalbox", "IndTex*"), ("crystalboxbreak", "IndTex*")];
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 200.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.55);
 pub const SPHERE_SHELLS: [(&str, &str); 3] =
