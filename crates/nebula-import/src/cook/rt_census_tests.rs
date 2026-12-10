@@ -374,13 +374,14 @@ fn every_ice_floor_is_one_clear_ice() {
     assert!(count >= 25, "the ice floors: {count}");
     faults.extend(hidden(review, &in_family(&families, &ICE_SHELLS), "ice shell"));
     let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    for (model, body, face, lake) in ICE_LAKES {
+    for (model, body, face, _) in ICE_LAKES {
         let b = review.merged(model, body);
-        let opaque = b.as_ref().is_some_and(|r| r.class == Some(Class::Painted) && r.traced_hidden != Some(true) && !r.traced_raster);
-        let lift = b.as_ref().and_then(|r| r.colour).map(|c| (luma(c) / luma(lake), c));
-        let hue_kept = lift.is_some_and(|(_, c)| c[2] > c[1] && c[1] > c[0]);
-        if !opaque || !lift.is_some_and(|(l, _)| (ICE_LAKE_LIFT.0..=ICE_LAKE_LIFT.1).contains(&l)) || !hue_kept {
-            faults.push(format!("ice lake {model} {body}: not an opaque body in the lake's colour lifted {ICE_LAKE_LIFT:?} ({:?})", b.map(|r| (r.class, r.traced_hidden, r.colour))));
+        let framed = b.as_ref().is_some_and(|r| {
+            r.class == Some(Class::Glass) && r.thickness == Some(0.0) && r.tint_keep == Some(0.0) && r.traced_hidden != Some(true) && !r.traced_raster && r.colour.is_none()
+        });
+        if !framed {
+            faults.push(format!("ice lake {model} {body}: not a drawn glass of thickness 0 that keeps its program ({:?})",
+                                b.map(|r| (r.class, r.thickness, r.traced_hidden, r.traced_raster, r.colour))));
         }
         let f = review.merged(model, face);
         if !f.as_ref().is_some_and(|r| r.colour.is_some_and(|c| luma(c) >= 0.9)) {
@@ -666,7 +667,6 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let crystal_sheens = in_family(&families, &CRYSTAL_SHEENS);
     let program = in_family(&families, &TIER_C_PROGRAM);
     let insides = in_family(&families, &UNLIT_INSIDES);
-    let lakes: BTreeSet<(&str, &str)> = ICE_LAKES.iter().map(|(m, b, _, _)| (*m, *b)).collect();
     let coated: BTreeSet<(&str, &str)> = TIER_B_COATED.iter().copied().collect();
     let (ice_floors, ice_shells) = (in_family(&families, &ICE_FLOORS), in_family(&families, &ICE_SHELLS));
     let (spheres, sphere_shells) = (in_family(&families, &SPHERES), in_family(&families, &SPHERE_SHELLS));
@@ -723,8 +723,16 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if program.contains(&key) && c[24] != rt_measure::PROGRAM_KEPT {
             faults.push(format!("{pair}: a Power Star's colour program dropped (rule {:?})", c[24]));
         }
-        if (insides.contains(&key) || lakes.contains(&key) || coated.contains(&key)) && (class != "painted" || c[13] == "1") {
-            faults.push(format!("{pair}: an inside, a lake body or a coated panel cooked {class} hidden {}", c[13]));
+        if (insides.contains(&key) || coated.contains(&key)) && (class != "painted" || c[13] == "1") {
+            faults.push(format!("{pair}: an inside or a coated panel cooked {class} hidden {}", c[13]));
+        }
+        // A lake body cooks its program's own colour (its base as read: the program kept), drawn, passing nothing.
+        if let Some((.., lake)) = ICE_LAKES.iter().find(|(m, b, ..)| (*m, *b) == key) {
+            let base: Vec<f32> = c[8].split(' ').filter_map(|v| v.parse().ok()).collect();
+            let kept = base.len() == 3 && (0..3).all(|i| (base[i] - lake[i]).abs() <= 0.006);
+            if class != "glass" || number(6) != 0.0 || c[13] == "1" || !kept {
+                faults.push(format!("{pair}: a lake body cooked {class} transmission {} hidden {} base {} (its program's {lake:?})", c[6], c[13], c[8]));
+            }
         }
         if ice && (class != "glass" || (number(5) - 1.31).abs() > 0.005 || c[13] == "1") {
             faults.push(format!("{pair}: ice cooked {class} ior {} hidden {}", c[5], c[13]));

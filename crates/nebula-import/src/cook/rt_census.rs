@@ -145,13 +145,14 @@ pub const ICE_SHELLS: [(&str, &str); 4] = [
     ("icemountainseesawslipa", "DIceFace01_v"),
     ("assemblyblockpartsice?", "IceBackFaceMat_v"),
 ];
-/// A frozen lake the game draws as an opaque body under its ice face (Freezeflame's): the body opaque and drawn (painted,
-/// never hidden: hidden, the starfield and the clouds under the planet showed through the floor), in the lake's colour
-/// lifted toward white by ICE_LAKE_LIFT in luma (the owner: 25 to 35 % lighter with the frost face over it); the face
-/// over it ice by ICE, its colour white (the game's face is a black added sheen: as its colour, a black frost body).
-/// Model, body, face, the lake's colour.
+/// A frozen lake the game draws as an opaque body under its ice face over a mirror's view (Freezeflame's): the body glass
+/// of transmission 0, drawn (never hidden: hidden, the starfield and the clouds under the planet showed through the
+/// floor; never raster), with no colour cell, so its colour program is kept and cooks its own colour, the lake's: the
+/// engine's framed mirror (rt_clear.hlsl framed_mirror) needs that program, and lays the traced mirror (Mario upside
+/// down) under its colour. Painted in a colour the program dropped and the reflection went (m6a). The face over it ice
+/// by ICE, its colour white (the game's face is a black added sheen: as its colour, a black frost body).
+/// Model, body, face, the lake's colour as its program gives it.
 pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
-pub const ICE_LAKE_LIFT: (f32, f32) = (1.1, 1.35);
 pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
