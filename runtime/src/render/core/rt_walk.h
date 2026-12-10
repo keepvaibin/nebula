@@ -743,6 +743,8 @@ public:
     // Those drawn before the tracer's point, held back by the walk until the clear layer's colour is drawn
     // (RenderCore::rt_draw_held_overlays), in the list's order; whether they were drawn this walk; the last walk's count.
     std::vector<std::uint32_t> frame_held_overlays;
+    // The player's visible draws drawn again before the held fill, the stencil set to 0 (RenderCore::rt_zero_pipeline).
+    std::vector<std::uint32_t> frame_zero_items;
     bool frame_held_drawn = false;
     std::uint32_t last_held = 0u;
     bool frame_clear_laid = false;

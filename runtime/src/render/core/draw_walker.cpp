@@ -65,6 +65,7 @@ constexpr bool state_stencil(std::uint32_t s) noexcept { return ((s >> 20u) & 3u
 constexpr bool state_color_write(std::uint32_t s) noexcept { return (s & NEBULA_STATE_COLOR_WRITE) != 0u; }
 // The game's draw3D phase of the drop shadows' volumes (MotionSignal::ScenePhase_OpaBeforeVolumeShadow, DrawType_ShadowVolume).
 constexpr std::uint8_t kPhaseVolumes = 0u;
+constexpr std::uint8_t kPhaseFill = 6u;  // MotionSignal::ScenePhase_SilhouetteAndFillShadow (rt_glue.cpp kRtPhaseFill)
 
 
 // A material form's record (FRAME-MODEL 2.11): no rows of its own, the form's registered block by `slot`.
@@ -2050,7 +2051,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         const std::uint32_t end = range.end;
         for (std::uint32_t i = range.first; i < end;) {
             // An overlay held back until the clear layer's colour is drawn (rt_holds_overlay); in that walk, it alone.
-            if (scene_picture && rt_holds_overlay(i) != rt_overlay_walk_) {
+            if (scene_picture && (rt_zero_walk_ ? !rt_zeroes_stencil(i) : rt_holds_overlay(i) != rt_overlay_walk_)) {
                 ++i;
                 continue;
             }
@@ -2128,7 +2129,13 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             if (::galaxy::diagnosing(::galaxy::kDiagnoseProgramsDrawn)) [[unlikely]] {
                 note_program_drawn(entry.desc.vertex, entry.desc.pixel);
             }
-            gpu::Pipeline* pipeline = pipelines_.get(item.pipeline, entry, target_variant, aux);
+            gpu::Pipeline* pipeline = rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
+                                                    : pipelines_.get(item.pipeline, entry, target_variant, aux);
+            if (pipeline == nullptr && rt_zero_walk_) {
+                rt_zero_lacking_ = true;  // the tracer's own draw, not one the game asked for: no loss; the fill waits
+                ++i;
+                continue;
+            }
             if (pipeline == nullptr) {  // refused, or not made yet (Pipelines::missing): this picture lacks the draw
                 galaxy::loss::note(galaxy::loss::Kind::DrawNoPipeline);
                 ++stat_draws_no_pipeline_;
@@ -2202,7 +2209,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             const bool own_stencil = state_stencil(state);
             const unsigned stencil_refine =
                 detail_eased_ < static_cast<float>(kDetailLevelCount - 1u) ? kFadeSteps : 0u;
-            unsigned refine = !refinable ? 0u : own_stencil ? stencil_refine : refine_fade(item, pass, state, *mesh, view);
+            unsigned refine = !refinable ? 0u : own_stencil || rt_zero_walk_ ? stencil_refine : refine_fade(item, pass, state, *mesh, view);
             const unsigned refine_chosen = refine, far_chosen = fade;  // what the run's instances must match
             gpu::Pipeline* plain_pipeline = nullptr;  // the cross-fade's plain side; null: one draw
             if (refinable && refine != 0u && refine != kFadeSteps) {
@@ -2268,7 +2275,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     if (next_culled ||
                         (scene_layer && state_stencil(state) && (state_color_write(state) ? rt_hides_light(next.slot) : rt_hides(next.slot))) ||
                         (scene_picture && (rt_hides_clear(i + instances) || rt_lays_clear(i + instances) ||
-                                            rt_holds_overlay(i + instances) != rt_overlay_walk_)) ||
+                                            rt_holds_overlay(i + instances) != rt_overlay_walk_ ||
+                                            (rt_zero_walk_ && !rt_zeroes_stencil(i + instances)))) ||
                         (far_item && far_fade(next, pass, state, mesh, view) != far_chosen) ||
                         (refinable && !own_stencil && refine_fade(next, pass, state, *mesh, view) != refine_chosen)) {
                         break;  // a traced drop shadow's volume (left out when its turn comes), or another fade's step
@@ -2755,6 +2763,7 @@ void RenderCore::rt_draw_held_overlays() {
     const std::vector<std::uint32_t>& held = *taken;
     std::vector<core::ItemRange> ranges = std::move(walk_ranges_);
     rt_overlay_walk_ = true;
+    bool zeroed = false;
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& pass = list.passes[p];
         if (pass.kind != NEBULA_PASS_DRAW || pass.layer != NEBULA_LAYER_SCENE || pass.target != 0u) {
@@ -2762,6 +2771,25 @@ void RenderCore::rt_draw_held_overlays() {
         }
         const auto first = std::lower_bound(held.begin(), held.end(), pass.first_item);
         if (first == held.end() || *first >= pass.first_item + pass.item_count) {
+            continue;
+        }
+        // Before the fill: the player's visible draws, the stencil set to 0 where they pass the depth, so his marks stay
+        // only where a surface hides him (the game draws him after its fill, over it wherever he is seen).
+        if (pass.phase == kPhaseFill && !zeroed) {
+            zeroed = true;
+            rt_zero_walk_ = true;
+            rt_zero_lacking_ = false;
+            for (std::uint32_t z = 0; z < list.pass_count; ++z) {
+                const NebulaFramePass& own = list.passes[z];
+                if (own.kind == NEBULA_PASS_DRAW && own.layer == NEBULA_LAYER_SCENE && own.target == 0u && rt_zeroes_in(own)) {
+                    DirectDraws zero_draws(renderer_.encoder(), renderer_);
+                    walk_draw_items(own, zero_draws);
+                }
+            }
+            rt_zero_walk_ = false;
+        }
+        // Where one of them is not made yet (its first frames), no fill: the visible Mario is never darkened.
+        if (pass.phase == kPhaseFill && rt_zero_lacking_) {
             continue;
         }
         DirectDraws draws(renderer_.encoder(), renderer_);

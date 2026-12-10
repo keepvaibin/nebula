@@ -13,6 +13,7 @@
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "render/core/compose.h"
+#include "render/core/fade_stencil.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_walk.h"
 #include "rt_game_bridge.h"
@@ -1768,6 +1769,7 @@ bool RenderCore::rt_takes_lamps() {
     std::copy_n(rt_->frame_overlay_passes, 5u, rt_->last_overlay_passes);
     rt_->last_held = static_cast<std::uint32_t>(rt_->frame_held_overlays.size());
     rt_->frame_held_overlays.clear();
+    rt_->frame_zero_items.clear();
     rt_->frame_held_drawn = false;
     std::fill_n(rt_->frame_overlay_passes, 5u, 0u);
     rt_->last_overlays_listed = static_cast<std::uint32_t>(rt_->frame_raster_over.size());
@@ -1984,12 +1986,31 @@ void RenderCore::rt_review_hidden() {
             }
             continue;
         }
+        // The player's mark where a surface hides him (DrawType_PlayerSilhouette, in the phase after the volumes: his
+        // model with no colour and no depth written, the stencil added where a surface stands in front of him) is held
+        // with the fill and drawn before it, over the scene's full depth. That depth holds his own visible surface,
+        // which the game draws after the fill (it covers the fill wherever he is seen): so his visible draws are drawn
+        // again between the marks and the fill, the stencil set to 0 where they pass the depth (rt_zero_pipeline). The
+        // marks alone darkened all of him (lk-mtl-launch1, lk-volc-veins: his cap a dim brick red).
+        if (draws.phase == kRtPhaseNoShadow) {
+            for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+                const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
+                if ((state >> 20u & 3u) != 0u && (state & (kRtColourWrite | kRtDepthWrite)) == 0u) {
+                    held.push_back(i);
+                }
+            }
+        }
         for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
             const NebulaFrameItem& item = list.items[i];
             if ((item.flags & (kRtItemNotPlaced | NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) != 0u || item.mesh >= registries_.mesh_count()) {
                 continue;
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
+            if (item_is_player(item) && (state & kRtBlendBits) == 0u && (state & (kRtDepthTest | kRtDepthWrite | kRtColourWrite)) ==
+                                                                         (kRtDepthTest | kRtDepthWrite | kRtColourWrite)) {
+                rt_->frame_zero_items.push_back(i);
+                continue;
+            }
             const bool blended = (state & kRtBlendBits) != 0u || (state & kRtDepthWrite) == 0u;
             if (!blended || (state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u) {
                 continue;
@@ -2002,6 +2023,7 @@ void RenderCore::rt_review_hidden() {
         }
     }
     std::sort(held.begin(), held.end());
+    std::sort(rt_->frame_zero_items.begin(), rt_->frame_zero_items.end());
 }
 
 const std::vector<std::uint32_t>* RenderCore::rt_take_held_overlays() noexcept {
@@ -2010,6 +2032,36 @@ const std::vector<std::uint32_t>* RenderCore::rt_take_held_overlays() noexcept {
     }
     rt_->frame_held_drawn = true;
     return &rt_->frame_held_overlays;
+}
+
+bool RenderCore::rt_zeroes_stencil(std::uint32_t draw) const noexcept {
+    return rt_ != nullptr && std::binary_search(rt_->frame_zero_items.begin(), rt_->frame_zero_items.end(), draw);
+}
+
+bool RenderCore::rt_zeroes_in(const NebulaFramePass& pass) const noexcept {
+    if (rt_ == nullptr) {
+        return false;
+    }
+    const auto first = std::lower_bound(rt_->frame_zero_items.begin(), rt_->frame_zero_items.end(), pass.first_item);
+    return first != rt_->frame_zero_items.end() && *first < pass.first_item + pass.item_count;
+}
+
+// The player's visible draw as a stencil draw (rt_zeroes_stencil): its depth test kept, no colour, no depth written, the
+// stencil of its own, set to 0 where it passes. Registered once and made as any pipeline is (null until made).
+gpu::Pipeline* RenderCore::rt_zero_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux) {
+    auto [it, added] = rt_zero_ids_.try_emplace(id, NEBULA_NONE32);
+    if (added) {
+        constexpr std::uint32_t kBlend = 0x3FFu, kDepthWrite = 1u << 14u, kStencil = 3u << 20u | 3u << 22u | 1u << 26u;
+        NebulaPipelineDesc desc = entry.desc;
+        desc.state = (desc.state & ~(core::kStateRendererBits | kBlend | kDepthWrite | kStencil | NEBULA_STATE_COLOR_WRITE |
+                                     NEBULA_STATE_ALPHA_WRITE | NEBULA_STATE_ALPHA_PASS)) |
+                     NEBULA_STATE_STENCIL(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO) | NEBULA_STATE_STENCIL_OWN;
+        it->second = registries_.pipeline_register(desc, entry.inputs.data());
+    }
+    if (it->second >= registries_.pipeline_count()) {
+        return nullptr;  // registered this list: the next takes it
+    }
+    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
 }
 
 bool RenderCore::rt_holds_overlay(std::uint32_t draw) const noexcept {

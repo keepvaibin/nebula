@@ -258,6 +258,8 @@ private:
     bool rt_sky_walk_ = false;   // walk_draw_items draws the sky's items alone
     std::uint32_t rt_sky_pass_ = 0u;  // while rt_sky_walk_: the list's pass whose copy is drawn
     bool rt_overlay_walk_ = false;    // walk_draw_items draws the held overlays alone (rt_draw_held_overlays)
+    bool rt_zero_walk_ = false;       // walk_draw_items draws the player's visible draws alone, the stencil set to 0
+    bool rt_zero_lacking_ = false;    // one of those draws' pipelines is not made yet: the held fill waits
 #if defined(NEBULA_RT_HOST)
     void rt_sky_capture(const NebulaFramePass& begin);  // the scene's begin, before its first draw
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
@@ -314,6 +316,13 @@ private:
     // An overlay the review leaves to the game drawn before the tracer's point (rt_review_hidden): the walk holds it back
     // and draws it once the clear layer's colour is drawn (rt_draw_held_overlays: at rt_clear_over, else the scene's end).
     [[nodiscard]] bool rt_holds_overlay(std::uint32_t draw) const noexcept;
+    // The player's visible draws (rt_review_hidden), drawn again before the held fill with no colour and no depth
+    // written and the stencil set to 0 where they pass the depth: where the game draws him over its fill.
+    [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t draw) const noexcept;
+    [[nodiscard]] bool rt_zeroes_in(const NebulaFramePass& pass) const noexcept;
+    [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                  std::uint8_t aux);
+    std::unordered_map<std::uint32_t, std::uint32_t> rt_zero_ids_;
     void rt_draw_held_overlays();
     // The held overlays once a walk (none, or drawn already: null); marks them drawn.
     [[nodiscard]] const std::vector<std::uint32_t>* rt_take_held_overlays() noexcept;
@@ -330,6 +339,10 @@ private:
     void rt_count_overlay(std::uint32_t) noexcept {}
     void rt_count_overlay_pass(const NebulaFramePass&, unsigned) noexcept {}
     [[nodiscard]] bool rt_holds_overlay(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
+        return nullptr;
+    }
     void rt_draw_held_overlays() noexcept {}
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
