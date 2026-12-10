@@ -209,7 +209,11 @@ float3 fall_field(float3 at, float3 n, float3 down, float pixel, out float varia
     float2 slope = float2(0.0f, 0.0f);
     float length_ = kFallLongest;
     [unroll] for (uint i = 0u; i < kFallWaves; ++i) {
-        const float angle = ((i & 1u) != 0u ? 1.0f : -1.0f) * kFallSpread * frac(0.5f + 0.618034f * float(i));
+        // In mirrored pairs about the flow (each pair's angle by the golden ratio's sequence, one wave to each side), so
+        // the ribs run down the fall on balance. Each wave its own angle (by the sequence over i, signs alternating) put
+        // three of the six to one side at 0.23 to 0.44 and three to the other at 0.05 to 0.27: the ribs leaned, and
+        // Beach Bowl's and Honeyhive's falls showed diagonal lines across their flow.
+        const float angle = ((i & 1u) != 0u ? 1.0f : -1.0f) * kFallSpread * frac(0.5f + 0.618034f * float(i >> 1u));
         const float2 way = float2(cos(angle), sin(angle));
         const float k = 6.2831853f / length_;
         const float speed = kFallSpeed * (0.85f + 0.3f * frac(0.17f + 0.569840f * float(i)));

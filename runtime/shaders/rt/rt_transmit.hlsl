@@ -61,6 +61,34 @@ static const float kUnderDiffuse = 0.5f;  // the sun's share spread into diffuse
 // past kBottomlessWays, a sea over the void, deep (rt_water_view keeps under a tenth of the green past 2).
 static const float kThroughWays = 1.5f, kBottomlessWays = 4.0f;
 static const uint kFallLooks = 2u;  // a fall's looks a pixel (main: fall_side)
+// The ray cone's refracted spread (ray cones' curvature term, below) at most this many pixels' angles: where the
+// normal turns sharply between neighbours (a crest's edge, a fall's rib, two triangles of a coarse sheet) the cone
+// otherwise took the whole turn, and the bed's texture switched between its finest level and a blur from one pixel to
+// the next along the turn: diagonal lines and flow stripes over Beach Bowl's lagoon and down the falls. Counted in the
+// pixel's own angle, the same at 1440p and 4K.
+static const float kConeTurnPixels = 8.0f;
+// The filter colour a clear thing passes, in linear light at its own thickness (`layer`: the clear layer's colour at
+// the pixel, rt_surface.hlsl g_base). The record's configured tint where the review or its family gives one (item
+// word 15 bits 0-7, the tint keep: a crystal's or a glass sphere's cast, 0.55 0.88 1.0) and the game's live paint is
+// not the colour shown (no program: the layer is the record's colour times the mesh's map and vertex colour): the
+// configured cast is the material's whole tint. Taken through the mesh's own colour, the warm vertex colour and map of
+// crystalbox read the crystals yellow-white over Koopa Jr.'s deck and in Hell Prominence (RTAAA-002), where the cast
+// is cyan. A crystal's configured colour is its transmittance at its thickness, whole (the spec's cool cyan-teal
+// 0.55 0.88 1.0): a cut stone's colour is its body's absorption. At the tint keep's share (0.15) the cast was 0.93 0.98
+// 1.0 through the stone, white, and the crystals took the colour of the warm deck behind them (1.60 of RT off on the
+// Koopa Jr. bow, m9 and the first probe). Glass keeps the keep's light cast (Snow Cap's globe: the owner's light
+// cyan, the disc inside green). Else the pixel's own colour where the layer knows it (Gusty Garden's Star Bit crystal
+// by its vertex colour, RTQA-002, where a program paints it), else the record's.
+float3 transmit_filter(uint at, float4 layer, bool crystal) {
+    const bool configured = (g_items.Load(at + 60u) & 255u) != 0u;
+    const bool live_paint = layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint);
+    const bool own = layer.a > 0.5f * kRtLayerOwn && (live_paint || !configured);
+    if (!own && configured && crystal) {
+        const uint colour = g_items.Load(at + 48u);
+        return max(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 1e-4f);
+    }
+    return max(own ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at), 1e-4f);
+}
 // Of a painted body of water's traced way, what its paint lays over keeps this share of the way's loss and colour (its
 // paint at kWaterPaintShare of the game's cover: the traced way gives the depth's colour the paint stood for).
 static const float kPaintedWay = 0.5f;
@@ -499,22 +527,21 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float3 look = normalize(s.at);
-    const float3 n_eye = dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
-    float3 n = n_eye;
-    // The filter's colour in linear light at its own thickness: its class's through-colour
-    // (lerp(white, art, k), rt_common.hlsli), not the art's whole colour.
-    // Held off black: the body's absorption is -ln(colour) and the walls take colour's powers, so a black texel or a
-    // record of 0 would make an infinite absorption and, times a way of 0, a NaN.
-    // Its art colour the pixel's own where the clear layer knows it (rt_surface.hlsl g_base: its maps and vertex colour,
-    // a framed glass's copy taken as white), else its record's: Gusty Garden's Star Bit crystal is emerald by its
-    // vertex colour over a pale blue map, and by the record's colour alone its body took the blue (RTQA-002).
-    const float4 own_layer = g_layer_base.Load(here);
-    const float3 colour = max(!water && !foam && own_layer.a > 0.5f * kRtLayerOwn ? rt_clear_through_art(at, rt_lin(own_layer.rgb))
-                                                                                   : rt_clear_through(at),
-                              1e-4f);
     // The index (item word 15: bits 12-19 as (ior - 1) x 100; 0: the class's own).
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
     const float ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (water ? 1.33f : 1.5f);
+    // Crystal (index 1.7 and over: rt_clear.hlsl kOpticCrystal) is cut: each facet one flat face, so the view through it
+    // bends by the facet's own normal, one way across the facet and another across the next, as a cut gem's. By the
+    // smooth normal the crystals bent the view as a lens, the Star Bits inside smeared across the faces.
+    const bool crystal = klass == kClassGlass && ior >= 1.7f;
+    const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
+    const float3 n_eye = crystal ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
+    float3 n = n_eye;
+    // The filter's colour in linear light at its own thickness: its class's through-colour
+    // (lerp(white, art, k), rt_common.hlsli), not the art's whole colour (transmit_filter: the configured tint where the
+    // record gives one). Held off black: the body's absorption is -ln(colour) and the walls take colour's powers, so a
+    // black texel or a record of 0 would make an infinite absorption and, times a way of 0, a NaN.
+    const float3 colour = !water && !foam ? transmit_filter(at, g_layer_base.Load(here), crystal) : max(rt_clear_through(at), 1e-4f);
     // The look's spread a pixel (a ray cone: the texture detail of what it meets): the pixel's own angle, and the
     // turn the surface's normal makes from it to its neighbour bent on by refraction, (1 - 1 / ior) of it (ray cones'
     // curvature term, Akenine-Moller et al. 2021, for a refracted ray). By the pixel's angle alone the bed under a
@@ -537,7 +564,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             turn = max(turn, least < 2.0f ? least : 0.0f);
         }
-        cone += (1.0f - 1.0f / ior) * turn;
+        cone += min((1.0f - 1.0f / ior) * turn, kConeTurnPixels * abs(g_ray.x));
     }
     uint seed = rt_seed(id.xy, g_more.y, 47u);
     float3 t = float3(0.0f, 0.0f, 0.0f);

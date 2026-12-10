@@ -41,6 +41,16 @@ float hg4pi(float cosine, float g) {
     const float d = 1.0f + g * g - 2.0f * g * cosine;
     return (1.0f - g * g) / (d * sqrt(d));
 }
+// Its mean over a cone about the forward way (cosine mu0 to 1): Henyey-Greenstein's integral over the cone over the
+// cone's solid angle. Under water the forward peak (g kUnderForward 0.75: 28 times the mean) is a few degrees wide,
+// narrower than a froxel column (a cell spans degrees of the view); taken at the column's middle it laid the whole peak
+// over the column. Held to its mean over kBeamPhaseCone (as rt_volume.hlsl holds a lamp's), the sun's beam seen through
+// Snell's window stays a glow about its way, not a white disc over the view.
+static const float kBeamPhaseCone = 0.766f;  // cos 40 degrees, as rt_volume.hlsl kLampPhaseCone
+float hg_cone_mean(float g, float mu0) {
+    const float d1 = 1.0f / (1.0f - g), d0 = rsqrt(max(1.0f + g * g - 2.0f * g * mu0, 1e-6f));
+    return (1.0f - g * g) / g * (d1 - d0) / max(1.0f - mu0, 1e-4f);
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -97,7 +107,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 sun_in = across + up * sqrt(saturate(1.0f - dot(across, across)));
             }
         }
-        const float sun_phase = 0.25f * rt_hg4pi(dot(look, sun_in), kUnderForward) * stage;
+        const float sun_phase = 0.25f * min(rt_hg4pi(dot(look, sun_in), kUnderForward), hg_cone_mean(kUnderForward, kBeamPhaseCone)) * stage;
         for (uint w = 0u; w < kAirCells.z; ++w) {
             const float t_to = air_slice_depth(float(w) + 0.5f) / max(-look.z, 0.05f);
             const float cover_to = rt_water_cover(t_to);
