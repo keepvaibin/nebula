@@ -150,7 +150,7 @@ pub const ICE_SHELLS: [(&str, &str); 4] = [
 /// floor; never raster), with no colour cell, so its colour program is kept and cooks its own colour, the lake's: the
 /// engine's framed mirror (rt_clear.hlsl framed_mirror) needs that program, and lays the traced mirror (Mario upside
 /// down) under its colour. Painted in a colour the program dropped and the reflection went (m6a). The face over it ice
-/// by ICE, its colour white (the game's face is a black added sheen: as its colour, a black frost body).
+/// by ICE with no colour cell (its program kept: with a colour the traced upside-down Mario went, m6a and m6b).
 /// Model, body, face, the lake's colour as its program gives it.
 pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
 pub const ICE_CRACKS: [(&str, &str); 5] = [
