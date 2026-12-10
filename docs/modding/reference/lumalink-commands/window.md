@@ -128,7 +128,7 @@ The same templates are in `lumalink new --template`. For more information, see [
 
 Type in **Search** to narrow the list; it finds a name or a word of what it is. On **Functions**, a search for a function shows its service or module with that function alone. Select an item to see it in full, then select **Copy the name** to use it in your mod. What a button did is said under the item's name.
 
-In a narrow window, the tabs become one list to open beside **Search**, and the list and the selected item take turns: select an item to see it in full, and select **Back** or press Esc to return to the list.
+In a narrow window, the tabs become one list to open beside **Search**, and the list and the selected item take turns: select an item to see it in full, and select **Back** or press Esc to return to the list. In a short window, the list shows each item by its name alone, without the count; select an item to read the rest.
 
 Opened from a mod's screen, a table has **Make a patch of it in** *your mod*. It writes an empty patch, keyed as the table needs, to `layers/base/patches/`. A patch that is there already is never written over. For more information, see [`lumalink add patch`](add.md).
 
