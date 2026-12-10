@@ -6643,7 +6643,7 @@ teardropplanet	MAP0028_v	other surface
 teardropplanet	MapColor00023_v	other surface
 teardropplanet	UFO_Seats_v	metal
 teardropplanet	kinoko_naka_v	foliage
-teardropplanet	lambert13_v	other surface
+teardropplanet	lambert13_v	metal
 teardropplanet	lambert15_v	other surface
 teardropplanet	lambert18_v	other surface
 teardropplanet	lambert2_v	other surface
@@ -6657,8 +6657,8 @@ teardropplanet	rope_parts_mat_v	other surface
 teardropplanet	shipwindow_v	crystal, glass or shell
 teardropplanet	tesuri_parts_mat_v	other surface
 teardropplanet	tetsu_parts_mat_v	other surface
-teardropplanet	wawa:lambert7_v	other surface
-teardropplanet	wawa:lambert8_v	other surface
+teardropplanet	wawa:lambert7_v	metal
+teardropplanet	wawa:lambert8_v	metal
 teardropplanet	wood_komono_parts_mat_v	wood
 teardropplanet	wood_parts_mat_v	wood
 teresa	body_m_v	character
