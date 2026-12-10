@@ -659,7 +659,8 @@ fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow
         out.extend_from_slice(table);
     }
     f(&mut out, r.thickness);
-    for v in glow.iter().chain(&r.env_tint) {
+    let env_tint = hit_record::env_stage_tint(r);
+    for v in glow.iter().chain(&env_tint) {
         f(&mut out, *v);
     }
     out.extend_from_slice(&[r.env_map, flags[1], wave_scale_byte(r.wave_scale), (r.through.clamp(0.0, 1.0) * 255.0).round() as u8]);
@@ -1237,6 +1238,26 @@ mod tests {
         assert_eq!([32, 36, 40].map(|at| float(&bytes, at)), [2.0, 0.25, 0.0], "emission");
         assert_eq!([72, 76, 80, 84].map(|at| float(&bytes, at)), [1.0, 0.5, 0.25, -300.0], "glow");
         assert_eq!((bytes[103], float(&bytes, 112)), (255, 0.6), "through, tint_keep");
+    }
+
+    /// The record's env_tint (88) is the stage's colour alone: the tracer multiplies the map's own sample by it, so the
+    /// map's mean that the cook folds into Reading::env_tint for its colour rules stays out (RTAAA-001: a gold map under
+    /// a white stage showed its gold twice). A metal's base still takes the folded hue.
+    #[test]
+    fn a_records_reflection_tint_is_its_stages_colour_without_the_maps() {
+        let mut r = hit_record::read(&white("Rock_v"));
+        r.env_map = 1;
+        r.signals.environment_tint = [0.5, 0.5, 0.5];
+        r.env_tint = [1.0, 0.72, 0.11];
+        let at = |r: &hit_record::Reading| {
+            let bytes = record(r, [0, 0], 0, &[[0, 1, 2, 3]; 4], [0.0; 4], 0, 0, [0, 0, 0, 0]);
+            [88, 92, 96].map(|at| float(&bytes, at))
+        };
+        assert_eq!(at(&r), [1.0, 1.0, 1.0], "a white stage over a gold map: white");
+        r.signals.environment_tint = [0.6, 0.3, 0.0];
+        assert_eq!(at(&r), [1.0, 0.5, 0.0], "a coloured stage: its colour, largest channel 1");
+        r.env_tint = [0.0; 3];
+        assert_eq!(at(&r), [0.0; 3], "no painted reflection's colour: none");
     }
 
     /// A pack's RtMaterials rows stand over the shipped rows of a game material, field by field (a cell it leaves empty

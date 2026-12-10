@@ -1469,6 +1469,19 @@ pub fn read(m: &MaterialIr) -> Reading {
 }
 
 /// A colour with its largest channel at 1 (black stays black).
+/// Its painted reflection's colour as the draw's stage gives it, largest channel 1: what the tracer multiplies its map's
+/// sample by (rt_common.hlsli rt_env_tint; the RTMT record's env_tint, rt_measure::record). The map's own colour is in
+/// that sample, so the record leaves out the map's mean that env_tint carries for the cook's colour rules (a metal's
+/// base, coat_in_its_sheen): with it a gold map showed its gold twice (the Launch Star a flat orange, its white
+/// highlights orange). Zero where it has no painted reflection's colour.
+pub fn env_stage_tint(r: &Reading) -> [f32; 3] {
+    if r.env_tint == [0.0; 3] {
+        return [0.0; 3];
+    }
+    let stage = unit_colour(r.signals.environment_tint);
+    if stage == [0.0; 3] { r.env_tint } else { stage }
+}
+
 fn unit_colour(c: [f32; 3]) -> [f32; 3] {
     let top = c[0].max(c[1]).max(c[2]);
     if top <= 1e-4 {
