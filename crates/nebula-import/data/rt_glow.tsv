@@ -9,13 +9,17 @@
 # glint under a star bit, a star bit under a launch star or a Luma, those under a power star, under a grand
 # star, under the Observatory's core. A long thin model (an electric rail) takes its value a metre of its length.
 # A mod's pack may carry a file of the same form.
-starpiece	own	100
-starpiececluster	own	150
-starpiecemother	own	300
-kinopiogoodsstarpiece	own	100
-ticofatgoodsstarpiece	own	100
-coin	1.0 0.80 0.25	40
-coinflower	1.0 0.80 0.25	40
+# 12-10 (RTQA-010, Agent 9's mark of 09:39): coins and free Star Bits are no lamps; the game lights nothing with them.
+# Lit, 22 Star Bits by the Yellow Toad's pier (the first colour orange) and a coin laid an orange pool on the
+# planks and the sand below. The Star Bits inside crystal cages (starpiecedummy) keep theirs: they light the cage
+# from within.
+starpiece	own	0
+starpiececluster	own	0
+starpiecemother	own	0
+kinopiogoodsstarpiece	own	0
+ticofatgoodsstarpiece	own	0
+coin	1.0 0.80 0.25	0
+coinflower	1.0 0.80 0.25	0
 # purplecoin: no light (12-10, RTAAA-009): shown as the game draws it (rt_census.rs TIER_C_SHOWN); at the castle's night
 # its violet lamp lit the patch inside each coin's own sun shadow, purple streaks where the game draws grey.
 questioncoin	1.0 0.82 0.28	60
@@ -51,6 +55,9 @@ invinciblemariohandl	own	40
 invinciblemariohandr	own	40
 # kinopiogoodslight: no light (12-10, RTQA-010 and RTQA-041): the Toad Brigade's headlamp is a glow sprite the game draws and lights nothing with. As a 1000 cd lamp it laid a white wedge over Toy Time's red block (salmon, saturation 0.75x) and an orange pool on Gusty Garden's pier through the planks. Strength 0, not no row: without a row its additive beam is an emissive the class lights
 kinopiogoodslight	own	0
+# astrodomecomet: no light (12-10, Agent 9's 09:27): a comet sprite in the Observatory dome's sky, far from anything it
+# could light; as a bloom-rule light of -150 it only lifted the dome
+astrodomecomet	own	0
 # The Observatory core by luminance (a value below 0: candela a square metre) and its own live colour (CoreMat's
 # register as the game's Revival0-6 animation sets it), so its light follows its growth (root joint 0.508 to 3.0)
 # and its hue the Grand Stars restored. It is the core's one light: the landmark lamp takes its colour, size and

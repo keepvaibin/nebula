@@ -187,6 +187,9 @@ pub const SPHERES: [(&str, &str); 6] = [
 /// whose hue is in SPHERE_CAST_HUE and saturation in SPHERE_CAST_SAT. The Snow Capsule's ball laid its cooked white
 /// as a veil over the disc and the clouds inside, where the game lays its cyan (RTAAA-007, Agent 3 and Agent 9 12-10 06:06).
 pub const SPHERE_CASTS: [(&str, &str); 1] = [("ufobluestarcupsule", "FaceMat")];
+/// Crystals holding Star Bits, seen against warm decks: the same light cyan cast (RTAAA-002 on m7: Koopa Jr.'s ship
+/// and Hell Prominence read yellow-white through clear crystal; Freezeflame's cages, cyan, the bar).
+pub const CRYSTAL_CASTS: [(&str, &str); 2] = [("crystalbox", "IndTex*"), ("crystalboxbreak", "IndTex*")];
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 200.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.55);
 pub const SPHERE_SHELLS: [(&str, &str); 3] =
@@ -209,7 +212,9 @@ pub const PROGRAM_SATURATED: [(&str, &str); 1] = [("starduststartplanet", "Metal
 pub const ADDED_SHEEN_FACES: [(&str, &str); 1] = [("sidespikemovestepa", "lambert3_v")];
 /// Glows the game draws and lights nothing with: no rt_glow.tsv light (the Toad Brigade's headlamp: as a 1000 cd lamp
 /// it washed Toy Time's red block to salmon and laid an orange pool on Gusty Garden's pier, RTQA-010, RTQA-041).
-pub const UNLIT_GLOWS: [&str; 1] = ["kinopiogoodslight"];
+pub const UNLIT_GLOWS: [&str; 9] = [
+    "kinopiogoodslight", "astrodomecomet", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece", "coin", "coinflower",
+];
 /// Bubbles the game draws as its own milky shell: traced raster, never clear glass (RTQA-040).
 pub const GAME_SHELL_BUBBLES: [(&str, &str); 2] = [("airbubble", "LifeBubble_Mat"), ("itembubble", "LifeBubble_Mat")];
 pub const PROGRAM_SATURATED_LEAST: f32 = 0.85;
@@ -297,7 +302,8 @@ pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
 
 /// Tier C, hero collectibles: a bright glossy coat in the gold or purple the game paints them (gloss, metal 0, metal
 /// kind art: hit_record::coat_in_its_sheen, at least COAT_LEAST bright), their art kept, a mild glow of their own
-/// (emission, with their rt_glow row a light) so they gleam in space and in shade. Coins, purple coins, the
+/// (emission, with their rt_glow row a light unless UNLIT_GLOWS names it: the coin is no lamp, RTQA-010 12-10) so they
+/// gleam in space and in shade. Coins, purple coins, the
 /// ?-coin, the Koopa plate coin, Launch Stars and Sling Stars, ? blocks, the Power Star's gold.
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
 pub const TIER_C_MEMBERS: [(&str, &str); 6] = [
