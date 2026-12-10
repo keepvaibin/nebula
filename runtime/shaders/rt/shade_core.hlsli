@@ -131,9 +131,19 @@ float3 shade_metal_f0(uint kind) {
 // art's hue; with no kind, the art's hue at no less than half its strength: no metal reflects less than about half the
 // light at normal incidence (iron 0.56, aluminium 0.91, silver 0.97), and a dark painted base under a painted
 // reflection is a metal whose look the reflection carried (Battlerock's saucers: a mirror, not a dark one).
+// A hue counts as far as the art is bright enough to carry one (kShadeHueSure): a near-black art's channels differ
+// by a unit or two of the map's, and taken whole that difference is a saturated colour. Freezeflame's stone tower
+// (hyouga03_v, its traced colour 4 0 6 of 255) mirrored at its hue, 0.67 0 1, read solid magenta (RTAAA-019).
+static const float kShadeHueSure = 0.01f;
+// A linear colour's hue, largest channel 1, as far as it is bright enough to carry one; white where it is black.
+float3 shade_sure_hue(float3 art) {
+    art = max(art, 0.0f);
+    const float top = max(max(art.x, art.y), art.z);
+    return top > 1e-4f ? lerp(float3(1.0f, 1.0f, 1.0f), art / top, saturate(top / kShadeHueSure)) : float3(1.0f, 1.0f, 1.0f);
+}
 float3 shade_metal_colour(uint kind, float3 art) {
     const float top = max(max(art.x, art.y), art.z);
-    const float3 hue = top > 1e-4f ? art / top : float3(1.0f, 1.0f, 1.0f);
+    const float3 hue = shade_sure_hue(art);
     if (kind >= 1u && kind <= 7u) {
         return shade_metal_f0(kind) * lerp(float3(1.0f, 1.0f, 1.0f), hue, kShadeMetalTint);
     }

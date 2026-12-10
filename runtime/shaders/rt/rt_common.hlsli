@@ -11,6 +11,7 @@
 #include "rt_frame.hlsli"
 #include "rt_sample.hlsli"
 #include "rt_sky.hlsli"
+#include "shade_core.hlsli"
 
 RaytracingAccelerationStructure g_scene : register(t0);
 // Twenty-eight uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
@@ -1445,8 +1446,9 @@ float3 rt_env_tint_art(uint at, float3 art) {
     if ((g_items.Load(at + 96u) & 0x2000000u) == 0u) {
         return tint;
     }
-    art = max(art, 0.0f);
-    return tint * art / max(max(art.r, max(art.g, art.b)), 1e-3f);
+    // The art's hue as far as it carries one (shade_sure_hue): a near-black art's hue taken whole mirrored
+    // Freezeflame's stone tower (its traced colour 4 0 6 of 255) solid magenta (RTAAA-019).
+    return tint * shade_sure_hue(art);
 }
 // An eye-space way `n` in the model's own space for the item at `at`: its draw's place rows (word 7) turned back,
 // unit length (rt_environment_sample's space 1).
