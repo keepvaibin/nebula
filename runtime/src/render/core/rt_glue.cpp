@@ -522,9 +522,11 @@ constexpr float kRtWorldKeyLeast = 0.25f;
 // the shaded faces of the daylight stages read 0.25 to 0.4 of the game's (Breakdown's blocks, Flip-Swap's panels,
 // Dusty Dune's planks: RTQA-015) and the whole frame 0.70 to 0.84.
 constexpr float kRtAmbientShare = 1.0f;
-// The share of the game's key on a face a camera rig lights that the space fill takes (rt_glue.cpp art_fill): a face
-// half turned to it, cos 60 degrees.
-constexpr float kRtRigFacing = 0.5f;
+// The share of the game's key on a face a camera rig lights that the space fill takes (rt_glue.cpp art_fill): with
+// the key along the view, the mean of n.l over the faces the eye sees, each by the area it shows (n.v = n.l):
+// the integral of cos^2 over that of cos across the half the eye sees, 2/3. At 1/2 (a face half turned to it)
+// Flip-Swap's red side panels read 0.53 and 0.68 of RT off (RTAAA-008).
+constexpr float kRtRigFacing = 2.0f / 3.0f;
 // The black holes' cores kept a frame (the frame constants bend rays about all four, the nearest first: rt_frame.hlsli g_lens).
 constexpr std::size_t kRtLensesMost = 4u;
 // A black hole core mesh's radius over its horizon's: the warp sphere ends where the whole bend does, 3R.
