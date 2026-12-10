@@ -535,6 +535,9 @@ static const uint kRtStageOtherCoord = 1u << 19u;
 // near and turquoise further. One drawn by hand through another coordinate keeps its mean: read through the colour
 // map's coordinate, Honeyhive's and Reverse's falls showed their streaks at the wrong scale, a speckle of white.
 static const uint kRtMapLevels = 1u << 31u, kRtMapIndex = (1u << 20u) - 1u;
+// On rt_program_colour_over's env_texture (outside kRtMapIndex): its painted reflection's stage, where it adds over
+// the colour before it, is read with no light and its map's mean (rt_env_added_out, rt_env_added_mean).
+static const uint kRtEnvAddedOut = 1u << 20u;
 float rt_map_level_bias(uint word) {
     return float(word >> 20u & 1023u) / 32.0f - 16.0f;
 }
@@ -746,12 +749,14 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
         const uint s4 = arena_word(arena, s_at + 16u);
         const uint map_n = s.x & 255u;
         float4 t = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        bool env_stage = false;  // this stage reads the painted reflection's map (env_texture)
         if (map_n != 255u) {
             float4 read = map_n == slot ? map : map_n < 8u ? means[map_n] : float4(0.5f, 0.5f, 0.5f, 1.0f);
             const uint word = map_n != slot && map_n < 8u && maps != 0u ? g_items.Load(g_at.x + maps + map_n * 4u) : 0xFFFFFFFFu;
             const bool levels = word != 0xFFFFFFFFu && (word & kRtMapLevels) != 0u;
-            if (word != 0xFFFFFFFFu && env_texture != 0xFFFFFFFFu && (word & kRtMapIndex) == env_texture) {
+            if (word != 0xFFFFFFFFu && env_texture != 0xFFFFFFFFu && (word & kRtMapIndex) == (env_texture & kRtMapIndex)) {
                 read = env_sample;
+                env_stage = true;
             } else if (word != 0xFFFFFFFFu && (s.x & kRtStageSameCoord) != 0u) {
                 const uint texture = word & kRtMapIndex;
                 uint map_width, map_height;
@@ -781,7 +786,13 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
             }
             t = rt_swapped(read, swaps[s.x >> 20u & 3u]);
         }
-        const float4 ras = rt_swapped(rt_program_raster(s.x >> 8u & 255u, channels, bits, material, ambient, vertex, light_alpha), swaps[s.x >> 16u & 3u]);
+        // The painted reflection's stage that adds over the colour before it (kRtEnvAddedOut: the cook's added mark)
+        // is a coat: read with no light (the tracer gives it) and its map's mean (env_sample), its tint kept, never
+        // the full light's wash. Read under full light the bones' prev + 2 lerp(ras, C1, map) added some 2 over the
+        // base (pale blue); left out they lost C1's olive (RTAAA-017).
+        const bool added_stage = env_stage && (env_texture & kRtEnvAddedOut) != 0u && i > 0u && (s.z & 255u) == 0u && (s.y >> 24u & 15u) == 0u;
+        const float4 ras = added_stage ? float4(0.0f, 0.0f, 0.0f, 0.0f)
+                                       : rt_swapped(rt_program_raster(s.x >> 8u & 255u, channels, bits, material, ambient, vertex, light_alpha), swaps[s.x >> 16u & 3u]);
         // The constants: a fraction, a constant colour or one channel of one.
         const uint kc = s.x >> 24u, ka = s.z >> 24u;
         float3 k = float3(0.0f, 0.0f, 0.0f);
@@ -1520,6 +1531,55 @@ bool rt_map_painted(uint at, uint map) {
 // tint. Any other class keeps it black (its traced reflection is that light; the map's mean as well counted it twice).
 // `texture` the map (item word 21's block), `mean` its mean: its smallest level where it has levels, else nine reads of
 // its middle level.
+// The env_texture rt_program_colour_over takes for the item at `at`: `texture` (rt_metal_painted_mean's), or where the
+// item's painted reflection is added over its colour (kLookEnvAdded) its map with kRtEnvAddedOut.
+// What a painted reflection's map stands for over a surface's mirror albedo `mirror` (its light along the ray, which
+// rt_reflect_out.hlsl multiplies back by that albedo): its share of the look, or a metal's whole; where its stage adds
+// over the colour (kLookEnvAdded) a coat the surface's own Fresnel weighs (the albedo itself: 1 here), its colour
+// kept whole under it.
+float3 rt_painted_light(uint at, float share, float metal, float3 mirror) {
+    // A painted surface that shows itself (kLookShowsItself) under a clear coat: the game's picture of it already holds
+    // its painted reflection, so the coat mirrors the scene alone. With the map again at its share the castle's purple
+    // coins showed their art twice, 1.6 times the game's (RTAAA-009).
+    if ((g_items.Load(at + 60u) & kLookShowsItself) != 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    if ((g_items.Load(at + 60u) & kLookEnvAdded) != 0u && metal < 0.5f) {
+        return float3(1.0f, 1.0f, 1.0f);
+    }
+    return max(share, metal) / max(mirror, float3(0.05f, 0.05f, 0.05f));
+}
+
+// A map's mean: its smallest level where it has levels, else nine reads of its middle level (0 where not finite).
+float4 rt_map_mean(uint map) {
+    uint width, height, levels;
+    g_textures[NonUniformResourceIndex(map)].GetDimensions(0u, width, height, levels);
+    float4 mean = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (levels > 1u) {
+        mean = g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, float2(0.5f, 0.5f), float(levels - 1u));
+    } else {
+        [unroll] for (uint k = 0u; k < 9u; ++k) {
+            mean += g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, float2(float(k % 3u) + 0.5f, float(k / 3u) + 0.5f) / 3.0f, 0.0f);
+        }
+        mean /= 9.0f;
+    }
+    return rt_is_finite(mean) ? mean : float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+// env_sample for rt_program_colour_over: an added painted reflection's map's mean, else `mean` (a metal's).
+float4 rt_env_added_mean(uint env, float4 mean) {
+    return (env & kRtEnvAddedOut) != 0u ? rt_map_mean(env & kRtMapIndex) : mean;
+}
+
+uint rt_env_added_out(uint at, uint texture) {
+    const uint block = g_items.Load(at + 84u);
+    if ((g_items.Load(at + 60u) & kLookEnvAdded) == 0u || block == 0u || (g_items.Load(block + 12u) & kCoordEnvironment) == 0u ||
+        g_items.Load(block) == 0xFFFFFFFFu) {
+        return texture;
+    }
+    return (g_items.Load(block) & kRtMapIndex) | kRtEnvAddedOut;
+}
+
 bool rt_metal_painted_mean(uint at, out uint texture, out float4 mean) {
     texture = 0xFFFFFFFFu;
     mean = float4(0.0f, 0.0f, 0.0f, 0.0f);

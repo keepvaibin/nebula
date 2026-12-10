@@ -125,6 +125,8 @@ static const uint kItemBytes = 112u;  // rt_walk.h kRtItemWords
 static const uint kLookShowsItself = 1u << 28u;
 // Item word 15 bit 29 (rt_record.h kRtLookHotHue): lit as a surface, and showing itself where its art is hot (rt_hot_hue).
 static const uint kLookHotHue = 1u << 29u;
+// Item word 15 bit 30 (rt_record.h kRtLookEnvAdded): its painted reflection's stage adds over the colour before it.
+static const uint kLookEnvAdded = 1u << 30u;
 // How hot an art's colour (in the display's encoding) reads, 0 to 1: a hue from red to orange (0 to 40 degrees), strong
 // (saturation over 0.5) and bright (value over 0.5), each edge eased over a few steps so a texel at the edge does not
 // flicker. Bonefin's column is one material for its dark rock and the lava veins in it: the veins glow, the rock is lit.

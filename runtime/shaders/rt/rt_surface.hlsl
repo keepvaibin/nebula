@@ -557,6 +557,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint metal_map;
     float4 metal_mean;
     const bool metal_painted = rt_metal_painted_mean(at_item, metal_map, metal_mean);
+    const uint program_env = rt_env_added_out(at_item, metal_map);
     if (third.x != 0xFFFFFFFFu) {
         uint map_width, map_height;
         g_textures[NonUniformResourceIndex(third.x)].GetDimensions(map_width, map_height);
@@ -623,7 +624,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float program_alpha;
         base.rgb = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
                                           g_items.Load(at_item + 64u), lit_place, g_items.Load(at_item + 100u), coordinate,
-                                          float2(map_per_pixel, level_bias), other_at, metal_map, metal_mean, program_alpha, over);
+                                          float2(map_per_pixel, level_bias), other_at, program_env, rt_env_added_mean(program_env, metal_mean), program_alpha, over);
         paint_alpha = program_alpha;
         // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
         // program lays over it whatever shows through (Freezeflame's cyan lake and crystal cages: lerp(K, copy, ras)).

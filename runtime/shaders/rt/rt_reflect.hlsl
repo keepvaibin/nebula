@@ -203,7 +203,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
     const uint item_here = g_item_map.Load(here).x;
     const float painted_share = item_here != 0u ? float(g_items.Load(g_at.x + (item_here - 1u) * kItemBytes + 48u) >> 24u) / 255.0f : 0.0f;
-    const float3 painted_light = max(painted_share, saturate(m.metal)) / max(lobes.mirror, float3(0.05f, 0.05f, 0.05f));
+    const float3 painted_light = item_here != 0u ? rt_painted_light(g_at.x + (item_here - 1u) * kItemBytes, painted_share, saturate(m.metal), lobes.mirror)
+                                                 : max(painted_share, saturate(m.metal)) / max(lobes.mirror, float3(0.05f, 0.05f, 0.05f));
     float3 seen;
     float far_ = kReflectReach;
     const bool painted_only = mapped && rough_;

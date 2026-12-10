@@ -1040,6 +1040,20 @@ bool the_record_round_trips() {
     r[kRtmtEnvCoordAt] = 0u;
     rt_look_of_record(r, look);
     ok &= expect(look.environment == 0xFFu && look.env_coord == 0u, "a painted reflection with no coordinate is none");
+    // The cook's added mark (byte 119 bit 6) beside the warp's coordinate and matrix in the same byte.
+    r[kRtmtEnvCoordAt] = 2u;
+    r[kRtmtWarpAt] = static_cast<std::uint8_t>(kRtmtEnvAdded | 2u << 4u | 3u);
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookEnvAdded) != 0u && look.warp_coord == 3u && look.warp_matrix == 2u,
+                 "an added painted reflection: marked, the warp's fields kept");
+    r[kRtmtWarpAt] = static_cast<std::uint8_t>(2u << 4u | 3u);
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookEnvAdded) == 0u, "a painted reflection that is not added: unmarked");
+    r[kRtmtWarpAt] = kRtmtEnvAdded;
+    r[2] = 0u;
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookEnvAdded) == 0u, "the mark with no painted reflection: unmarked");
+    r[kRtmtWarpAt] = 0u;
     return ok;
 }
 

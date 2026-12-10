@@ -492,7 +492,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             programmed_colour = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
                                                        float4(painted_map ? (metal_painted ? metal_mean.rgb : float3(0.0f, 0.0f, 0.0f)) : map, h.alpha), vertex,
                                                        g_items.Load(at + 64u), rt_lit_corners(at, place, normal, float3(u, v, w)), g_items.Load(at + 100u),
-                                                       h.uv, lod, other, metal_map, metal_mean,
+                                                       h.uv, lod, other, rt_env_added_out(at, metal_map),
+                                                       rt_env_added_mean(rt_env_added_out(at, metal_map), metal_mean),
                                                        h.paint_alpha, program_over);
             programmed = true;
         }
@@ -996,7 +997,7 @@ float3 rt_hit_mirrored(RtHit h, ShadeMaterial m, ShadeLobes lobes, float3 d, flo
     const uint at = g_at.x + h.item * kItemBytes;
     float4 painted;
     if ((h.flags & kRtHitEnvironment) != 0u && rt_environment_sample(at, h.ns, h.roughness, painted)) {
-        const float3 painted_light = max(h.share, m.metal) / max(lobes.mirror, float3(0.05f, 0.05f, 0.05f));
+        const float3 painted_light = rt_painted_light(at, h.share, m.metal, lobes.mirror);
         mirrored = max(mirrored, rt_lin(painted.rgb) * rt_env_tint_art(at, h.vertex) * painted_light);
     }
     return mirrored;

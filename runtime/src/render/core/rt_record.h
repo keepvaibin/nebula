@@ -48,6 +48,13 @@ constexpr std::uint32_t kRtLookShowsItself = 1u << 28u;
 // Item word 15 bit 29 (rt_frame.hlsli kLookHotHue): one material for rock and the lava in it (Bonefin's column): lit as a
 // surface, and where its art is hot (rt_hot_hue) it also shows itself, its emission by that share.
 constexpr std::uint32_t kRtLookHotHue = 1u << 29u;
+// The record's byte 119 bit 6 (hit_record.rs, the cook's "added" mark): its painted reflection's stage adds over the
+// whole colour before it (d the previous colour, a later stage), as a coat over the base, not a mix that takes the
+// base's place. Item word 15 bit 30 (rt_frame.hlsli kLookEnvAdded): the colour reads that stage with no light and its
+// map's mean (rt_common.hlsli rt_env_added_out), the reflection weighs the map by the surface's own mirror
+// (rt_painted_light).
+constexpr std::uint8_t kRtmtEnvAdded = 1u << 6u;
+constexpr std::uint32_t kRtLookEnvAdded = 1u << 30u;
 // What made a material a light (hit_record.rs GLOW_*, glow_source bits 5-7): a hot body by its name (lava, a sun).
 constexpr std::uint8_t kRtmtGlowName = 2u;
 // The emission's bytes (item word 14 bits 0-23): a channel's square root over kRtEmissionMost, so a dim glow keeps its
@@ -211,6 +218,7 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.base_coord = record[kRtmtBaseCoordAt];
     look.warp_coord = static_cast<std::uint8_t>(record[kRtmtWarpAt] & 15u);
     look.warp_matrix = static_cast<std::uint8_t>(record[kRtmtWarpAt] >> 4u & 3u);
+    look.index |= environment && (record[kRtmtWarpAt] & kRtmtEnvAdded) != 0u ? kRtLookEnvAdded : 0u;
     for (unsigned c = 0; c < 4u; ++c) {
         look.glow[c] = number(kRtmtGlowAt + 4u * c);
     }
