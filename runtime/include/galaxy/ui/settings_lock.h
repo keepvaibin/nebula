@@ -62,7 +62,7 @@ enum class SettingsKeyRoute : unsigned {
     Page,    // the page's own: Enter applies, Backspace undoes, Escape closes (asking first), the pages turn, rows move
     Ignore,  // nothing
     Rows,    // moves or presses on the screen's rows, as on a page (never Apply, Undo, a page turn or a close)
-    Press,   // presses the selected row's selected button
+    Press,   // presses the selected row's selected button (no key routes here now: Space and A press, as Rows)
     Done,    // an import's result: back to the lists
     Back,    // a mod's page or the log: back to the lists
     Cancel,  // a question's safe no: Not now, No, a save import's Cancel
@@ -105,10 +105,10 @@ enum class SettingsKeyRoute : unsigned {
                                                  : SettingsKeyRoute::Ignore;
     case SettingsKey::Enter:
         if (busy) return SettingsKeyRoute::Ignore;
-        // An import's result: Enter and Y are its footer's Done, whatever row has the focus (MODQA-066); Space and A
-        // press a finding's button.
-        if (screen == Screen::ModImportResult) return SettingsKeyRoute::Done;
-        return flow.row_buttons ? SettingsKeyRoute::Press : SettingsKeyRoute::Ignore;
+        // Enter and Y do only what a keycap shows: an import's result's Done, whatever row has the focus (MODQA-066).
+        // Elsewhere no keycap shows them, so they do nothing: a question's answer is pressed with Space or A, as its
+        // footer's Press says (MODQA-070: Y answered the likely-fault question's Turn it off).
+        return screen == Screen::ModImportResult ? SettingsKeyRoute::Done : SettingsKeyRoute::Ignore;
     case SettingsKey::Space:
     case SettingsKey::Accept:
         if (busy) return SettingsKeyRoute::Ignore;

@@ -94,11 +94,8 @@ int check(Route route, bool say) {
                         if (got != want) bad("Backspace and X never undo behind a screen");
                     }
                     if (key == SettingsKey::Enter) {
-                        const SettingsKeyRoute want = busy     ? SettingsKeyRoute::Ignore
-                                                      : result  ? SettingsKeyRoute::Done
-                                                      : buttons ? SettingsKeyRoute::Press
-                                                                : SettingsKeyRoute::Ignore;
-                        if (got != want) bad("Enter and Y: an import's result's Done, else the screen's button, never Apply");
+                        const SettingsKeyRoute want = busy ? SettingsKeyRoute::Ignore : result ? SettingsKeyRoute::Done : SettingsKeyRoute::Ignore;
+                        if (got != want) bad("Enter and Y: an import's result's Done, else nothing (no answer, never Apply)");
                     }
                     if (is(key, {SettingsKey::Space, SettingsKey::Accept})) {
                         const SettingsKeyRoute want = busy                ? SettingsKeyRoute::Ignore
@@ -191,6 +188,14 @@ SettingsKeyRoute notice_opens(const SettingsFlow& flow, SettingsKey key, bool op
     if (!open && key == SettingsKey::F1) return SettingsKeyRoute::Open;  // the menu over the update notice
     return galaxy::ui::settings_key_route(flow, key, open, notice);
 }
+// MODQA-070: Y pressed the focused answer of a question, though no keycap shows it.
+SettingsKeyRoute question_enter_presses(const SettingsFlow& flow, SettingsKey key, bool open, bool notice) {
+    if (open && flow.screen == SettingsScreen::ModCommon && flow.row_buttons && key == SettingsKey::Enter) {
+        return SettingsKeyRoute::Press;
+    }
+    return settings_key_route(flow, key, open, notice);
+}
+
 // MODQA-066: Enter on a finding's row pressed its button, though Done shows [Enter].
 SettingsKeyRoute result_enter_presses(const SettingsFlow& flow, SettingsKey key, bool open, bool notice) {
     if (open && flow.screen == SettingsScreen::ModImportResult && flow.row_buttons && key == SettingsKey::Enter) {
@@ -246,6 +251,7 @@ int main() {
         {"F1 opens the menu over the update notice", &notice_opens},
         {"Enter does nothing on an import's result", &result_enter_ignored},
         {"Enter presses a finding's button on an import's result", &result_enter_presses},
+        {"Y presses the likely-fault question's focused answer", &question_enter_presses},
         {"Escape gives the crash question no answer", &question_escape_backs},
     };
     for (const Plant& plant : plants) {

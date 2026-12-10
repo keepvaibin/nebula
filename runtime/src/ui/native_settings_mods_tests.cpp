@@ -777,6 +777,56 @@ void lock_matrices(const std::filesystem::path& dropped) {
     expect(!view().pending, "the matrix's change is undone");
 }
 
+// A mod with code found at a rescan: its code question shows over the lists (MODQA-070). Enter and Y, which no keycap
+// on it shows, answer nothing: the question stays and the code is not allowed; Escape is Not now.
+void code_question(const std::filesystem::path& root) {
+    std::string platforms;
+    for (const char* platform : {"windows-x64", "windows-arm64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64",
+                                 "android-arm64", "android-x64"}) {
+        platforms += std::string(platforms.empty() ? "" : ",") + '"' + platform + '"';
+        for (const char* file : {"mod.dll", "mod.so", "mod.dylib"}) write(root / "mods" / "code-q" / "code" / platform / file, platform);
+    }
+    write(root / "mods" / "code-q" / "luma.json",
+          R"({"format":"1.0","id":"code-q","name":"Code Question Mod","version":"1.0.0","game":{"id":"RMG"},"code":{"platforms":[)" +
+              platforms + R"(]},"layers":[{"name":"base"}]})");
+    std::filesystem::create_directories(root / "mods" / "code-q" / "layers" / "base");
+    expect(press("RESCAN"), "the code question: RESCAN is offered");
+    const std::vector<std::string> asked = {"MODS", "PERMISSIONS"};
+    NativeSettingsView v = view();
+    expect(v.locked && v.crumbs == asked, "the code question: a mod with code found at a rescan is asked about");
+    if (!(v.locked && v.crumbs == asked)) {
+        dump(v);
+        return;
+    }
+    for (const KeyIn& in : kKeys) {
+        const std::string name = in.name;
+        if (name != "Enter" && name != "Y") continue;
+        // Each of the question's buttons focused in turn (Right moves along a row of them): no key without a keycap
+        // presses it.
+        v = view();
+        for (std::size_t r = 0; r < v.rows.size(); ++r) {
+            if (!v.rows[r].buttons) continue;
+            const std::size_t count = static_cast<std::size_t>(std::count(v.rows[r].value.begin(), v.rows[r].value.end(), '|')) + 1u;
+            galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, static_cast<int>(r));
+            for (std::size_t b = 0; b < count; ++b) {
+                if (b > 0u) (void)galaxy::render::native_settings_handle_window_key(0x27u, false);
+                fire(in);
+                const NativeSettingsView after = view();
+                expect(after.locked && after.crumbs == asked,
+                       (std::string("the code question: ") + name + " answers nothing (button " + std::to_string(b) + ")").c_str());
+                if (!(after.locked && after.crumbs == asked)) return;
+            }
+        }
+    }
+    // Escape: Not now. The mod goes off, and the restart question that follows a change of mods asks; Escape leaves
+    // it for later.
+    (void)galaxy::render::native_settings_handle_window_key(0x1Bu, false);
+    v = view();
+    expect(v.crumbs.empty(), "the code question: Escape is Not now");
+    for (int tries = 0; tries < 3 && view().locked; ++tries) (void)galaxy::render::native_settings_handle_window_key(0x1Bu, false);
+    expect(!view().locked, "the code question: the restart question after it goes with Escape");
+}
+
 int main() {
     const std::filesystem::path root = galaxy::test_temp_path("nebula_settings_mods_toolkit");
     std::error_code ec;
@@ -903,6 +953,7 @@ int main() {
     log_open();
     import_finding_open(root / "dropped" / "drop-mod");
     lock_matrices(root / "dropped" / "drop-mod");
+    code_question(root);
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
