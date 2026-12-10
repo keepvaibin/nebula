@@ -28,6 +28,7 @@ constexpr std::uint8_t kRtmtHidden2 = 1u << 3u;   // HIT2_HIDDEN: a stand-in the
 constexpr std::uint8_t kRtmtRaster2 = 1u << 5u;  // HIT2_RASTER: a blended overlay left to the game
 constexpr std::uint8_t kRtmtColourUnlit2 = 1u << 4u;  // HIT2_COLOUR_UNLIT: lit, but its colour does not rise with light
 constexpr std::uint8_t kRtmtEnvByVertex2 = 1u << 6u;  // HIT2_ENV_BY_VERTEX: its painted reflection times the vertex colour
+constexpr std::uint8_t kRtmtHotHue2 = 1u << 7u;  // HIT2_HOT_HUE: it glows only where its art is hot (rt_frame.hlsli rt_hot_hue)
 // Item word 24's bit 25: the painted reflection takes the art's hue at the pixel (kRtmtEnvByVertex2; rt_env_tint_art).
 constexpr std::uint32_t kRtEnvTintArt = 1u << 25u;
 constexpr std::uint32_t kRtmtWaveScaleAt = 102u;  // HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
@@ -44,6 +45,9 @@ constexpr std::uint8_t kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, k
 // Item word 15 bit 28 (rt_frame.hlsli kLookShowsItself): a painted material whose light is painted into its art and not
 // taken out (no HIT2_PAINTED_LIT): it shows its colour as its light, never lit again by the tracer.
 constexpr std::uint32_t kRtLookShowsItself = 1u << 28u;
+// Item word 15 bit 29 (rt_frame.hlsli kLookHotHue): one material for rock and the lava in it (Bonefin's column): lit as a
+// surface, and where its art is hot (rt_hot_hue) it also shows itself, its emission by that share.
+constexpr std::uint32_t kRtLookHotHue = 1u << 29u;
 // What made a material a light (hit_record.rs GLOW_*, glow_source bits 5-7): a hot body by its name (lava, a sun).
 constexpr std::uint8_t kRtmtGlowName = 2u;
 // The emission's bytes (item word 14 bits 0-23): a channel's square root over kRtEmissionMost, so a dim glow keeps its
@@ -171,6 +175,7 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
     look.index |= clear ? rt_tint_keep_byte(number(kRtmtTintKeepAt)) : 0u;
     look.index |= klass == kRtmtPainted && (record[kRtmtFlags2At] & kRtmtPaintedLit2) == 0u ? kRtLookShowsItself : 0u;
+    look.index |= (record[kRtmtFlags2At] & kRtmtHotHue2) != 0u && klass != kRtmtEmissive ? kRtLookHotHue : 0u;
     look.thickness = std::max(number(68u), 0.0f);
     // A review's number below 0 is the class's own (0 in the word); every other is held to its range.
     const auto own_or = [&](std::uint32_t offset, float most) -> std::uint32_t {

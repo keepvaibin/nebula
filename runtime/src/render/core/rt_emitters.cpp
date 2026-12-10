@@ -77,18 +77,30 @@ void rt_sun_through_air(float rise, float out[3]) noexcept {
     to_unit_luma(out);
 }
 
-void rt_sun_lift(float sun[3], const float up[3], const float key[3], bool painted) noexcept {
-    constexpr float kLowest = 0.309f, kLifted = 0.375f, kKeyHighest = 0.866f;  // sin 18, 22, 60 degrees
+bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[3], const float sky[3]) noexcept {
+    constexpr float kSeenCos = 0.94f;  // cos 20 degrees
+    if (!object_sun) {
+        return painted;
+    }
+    const float sky_size = std::sqrt(sky[0] * sky[0] + sky[1] * sky[1] + sky[2] * sky[2]);
+    if (!sky_shows || !(sky_size > 1e-6f) || !std::isfinite(sky_size)) {
+        return false;
+    }
+    const float along = (sun[0] * sky[0] + sun[1] * sky[1] + sun[2] * sky[2]) / sky_size;
+    return along >= kSeenCos;
+}
+
+void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept {
+    // A sun no one sees under 18 degrees lifted to 22 (a key light's way laid flat over the ground the game lights
+    // square); a sun the player sees stays at its own height, no lower than 4 degrees (its shadows long, never endless).
+    // Lifted to the key light's height, Buoy Base's low sun cast short stubs from 35 degrees, off the sun on its
+    // horizon (the owner, 12-09).
+    constexpr float kLowest = 0.309f, kLifted = 0.375f, kVisibleLowest = 0.0698f;  // sin 18, 22, 4 degrees
     const float rise = sun[0] * up[0] + sun[1] * up[1] + sun[2] * up[2];
     if (!std::isfinite(rise)) {
         return;
     }
-    float lifted = rise < kLowest ? kLifted : rise;
-    const float key_length = std::sqrt(key[0] * key[0] + key[1] * key[1] + key[2] * key[2]);
-    if (painted && key_length > 1e-6f && std::isfinite(key_length)) {
-        const float key_rise = (key[0] * up[0] + key[1] * up[1] + key[2] * up[2]) / key_length;
-        lifted = std::max(lifted, std::min(key_rise, kKeyHighest));
-    }
+    const float lifted = visible ? std::max(rise, kVisibleLowest) : rise < kLowest ? kLifted : rise;
     if (!(lifted > rise)) {
         return;
     }

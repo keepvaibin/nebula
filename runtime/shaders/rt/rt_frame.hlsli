@@ -44,7 +44,8 @@ cbuffer FrameConstants : register(b0) {
                            // histories' length factor (a float: rt_history_scale)
     uint4 g_clip;          // the clip areas' volumes (clip_shows): x their first byte in the items' buffer
                            // (after the items; 64 each: the rows from the eye to the unit shape, then the shape), y how
-                           // many, z where the clipped map parts show: 1 inside a volume, 2 outside every one, 0 whole
+                           // many, z where the clipped map parts show: 1 inside a volume, 2 outside every one, 0 whole; w the mirror sprites'
+                           // block's first byte there (rt_reflect.hlsl mirror_sprites), 0 none
     float4 g_sun_light;    // rgb: the light on a face square to the sun as the raster sums it: the key light of the
                            // light set most of the scene is lit by (K, 0 to 1; GX's channel, program.hlsli light_term)
     float4 g_sky_light;    // rgb: the lighting sky's, as the raster sums it: the ambient those draws read (A, 0 to 1);
@@ -122,10 +123,30 @@ cbuffer PassConstants : register(b1) {
 static const uint kItemBytes = 112u;  // rt_walk.h kRtItemWords
 // Item word 15 bit 28 (rt_record.h kRtLookShowsItself): a painted material whose light is painted in, not de-baked.
 static const uint kLookShowsItself = 1u << 28u;
+// Item word 15 bit 29 (rt_record.h kRtLookHotHue): lit as a surface, and showing itself where its art is hot (rt_hot_hue).
+static const uint kLookHotHue = 1u << 29u;
+// How hot an art's colour (in the display's encoding) reads, 0 to 1: a hue from red to orange (0 to 40 degrees), strong
+// (saturation over 0.5) and bright (value over 0.5), each edge eased over a few steps so a texel at the edge does not
+// flicker. Bonefin's column is one material for its dark rock and the lava veins in it: the veins glow, the rock is lit.
+static const float kHotHueMost = 40.0f, kHotHueEase = 4.0f, kHotLeast = 0.5f, kHotEase = 0.05f;
+float rt_hot_hue(float3 c) {
+    c = saturate(c);
+    const float most = max(c.r, max(c.g, c.b)), least = min(c.r, min(c.g, c.b)), chroma = most - least;
+    if (chroma <= 1e-4f || c.r < most) {
+        return 0.0f;
+    }
+    const float hue = 60.0f * (c.g - c.b) / chroma;  // red the largest: -60 to 60 degrees
+    const float saturation = chroma / most;
+    return smoothstep(-kHotHueEase, 0.0f, hue) * (1.0f - smoothstep(kHotHueMost - kHotHueEase, kHotHueMost + kHotHueEase, hue)) *
+           smoothstep(kHotLeast - kHotEase, kHotLeast + kHotEase, saturation) * smoothstep(kHotLeast - kHotEase, kHotLeast + kHotEase, most);
+}
 static const uint kItemLit = 1u, kItemGround = 2u, kItemSurface = 4u, kItemThin = 8u, kItemSky = 16u;
 // Bit 6: a map part its clip areas show (g_clip): a ray meets it where it shows alone. Bit 7: its program alpha-tests
 // (can discard): a clipped part without it is whole where it shows.
 static const uint kItemClipped = 64u, kItemAlphaTested = 128u;
+// g_clip.z's bit for the clip areas' edge glow (rt_glue.cpp kRtClipEdge): its colour (rgba) follows the volumes, its
+// picture is bound at t8 (rt_apply.hlsl g_edge_picture).
+static const uint kClipEdge = 16u;
 // Bits 28, 29: the kind of light set that lights it, as the raster's draw flags 2048 and 4096 say (a character's,
 // strong, weak or coin set; the planet set): the share's tint bound a ray takes (rt_shade.hlsli rt_tint_bound). The
 // set's number (bits 8 up) stays under bit 28.
@@ -148,7 +169,7 @@ static const float kCardClear = 30.0f, kCardThrough = 0.2f;
 // with kOwnWhole).
 static const uint kOwnWhole = 0x80000000u;
 // Material classes (nebula_model.h NEBULA_HIT_*).
-static const uint kClassGloss = 1u, kClassMetal = 2u, kClassGlass = 3u, kClassEmissive = 6u, kClassTranslucent = 8u,
+static const uint kClassGloss = 1u, kClassMetal = 2u, kClassGlass = 3u, kClassEmissive = 6u, kClassPainted = 7u, kClassTranslucent = 8u,
                   kClassWater = 9u, kClassWaterFoam = 10u;
 
 // What V raw's distance says where nothing stood on the sun's ray: the largest half float.

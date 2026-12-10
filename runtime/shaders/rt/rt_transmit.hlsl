@@ -349,6 +349,10 @@ float3 sheets_under(uint self, float3 look, float from_t, float reach, float con
 // textual call of each, so the pass holds one copy of each walk's ray queries (each call of a function that traces is
 // inlined whole). kWalkSteps: the longest walk, a body's (kInsideSegments inside, then out).
 static const uint kWayWater = 0u, kWayWalls = 1u, kWayBody = 2u;
+// The share of its waves' turn water gives what lies under it (the turn its rippled face gives past its facet's). Whole,
+// Fish Tunnel's fish broke into scattered fragments and Sea Slide's rock into strips, where the game's water draw
+// wavers them gently.
+static const float kWaterWaveBend = 0.35f;
 static const uint kWalkSteps = kInsideSegments + 1u;
 // A step's phases: the first (an own face and a look), the water's fallback (an own face alone), the last look alone.
 // How far past the pixel's place, in its skins, the walk's first face is looked for (own_face's least): the place
@@ -614,15 +618,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (way_kind == kWayWater) {
             // Into water from air: refract never turns back, and the refracted ray's cosine is at least
             // sqrt(1 - 1/ior^2).
-            // A water sphere unbent by its round shape (the game's draw warps nothing behind it) but bent by its waves:
-            // the turn its rippled face gives the look past the turn its own facet would, so the planet inside stays
-            // whole and the waves still waver it. Unbent whole, Bonefin's ball showed its waves on its paint alone.
-            if (unbent) {
+            // Water bent by its waves, not by its plane or its round shape (the game's water draw warps nothing under or
+            // behind it): the turn its rippled face gives the look past the turn its own facet would, so what lies under
+            // it stays where the art draws it and the waves still waver it. Bent by the plane at 1.33, Fish Tunnel's fish
+            // and Sea Slide's rock stood far out across the water from where the game shows them (RTQA-009); by its
+            // round shape, Bonefin's inner planet shrank to a spot. Unbent whole, the waves showed on the paint alone.
+            {
                 const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
                 const float3 by_wave = refract(look, n, 1.0f / c_ior), by_facet = refract(look, facet, 1.0f / c_ior);
-                dir = dot(by_wave, by_wave) > 0.5f && dot(by_facet, by_facet) > 0.5f ? normalize(look + by_wave - by_facet) : look;
-            } else {
-                dir = refract(look, n, 1.0f / c_ior);
+                dir = dot(by_wave, by_wave) > 0.5f && dot(by_facet, by_facet) > 0.5f ? normalize(look + kWaterWaveBend * (by_wave - by_facet)) : look;
             }
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;

@@ -90,7 +90,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float clear = card_item != 0u && (g_items.Load(g_at.x + (card_item - 1u) * kItemBytes + 4u) & kItemAlphaTested) != 0u
                                 ? kCardClear : 0.0f;
         const float3 from = from_surface + toward * clear;
-        // Every surface, lit or painted, is shadowed by everything solid.
+        // Every surface, lit or painted, is shadowed by everything solid, a glowing body too: its own lamp's rays pass
+        // it, never the sun's (the Launch Star's shadow on Skull Shark's pod, RTAAA-013).
         uint met;
         // A billboard's own sun card is no shadow on it; a card's or a crown's own clump none either.
         // The nearest caster, not the first the walk meets: the blur's width is 2 tan x its distance, and a first hit
@@ -101,7 +102,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_ray_own_slot = own_item != 0u && (g_items.Load(own_at + 4u) & kItemSetCharacter) != 0u ? g_items.Load(own_at) : 0xFFFFFFFFu;
         g_ray_own_reach = kCharacterSkin;
         const float occluder = occluder_at_but(from, toward, 200000.0f,
-                                               kMaskSolid | kMaskCutout | kMaskShadowOnly, false,
+                                               kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow, false,
                                                own_item != 0u ? (own_item - 1u) | (clump ? kOwnWhole : 0u) : 0xFFFFFFFFu, met);
         g_ray_own_slot = 0xFFFFFFFFu;
         if (occluder >= 0.0f) {
@@ -129,7 +130,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             g_ray_own_slot = own_item != 0u && (g_items.Load(own_at + 4u) & kItemSetCharacter) != 0u ? g_items.Load(own_at) : 0xFFFFFFFFu;
             g_ray_own_reach = kCharacterSkin;
             const float occluder2 = occluder_at_but(from_surface + toward2 * clear, toward2, 200000.0f,
-                                                    kMaskSolid | kMaskCutout | kMaskShadowOnly, false,
+                                                    kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow, false,
                                                     own_item != 0u ? (own_item - 1u) | (clump ? kOwnWhole : 0u) : 0xFFFFFFFFu, met2);
             g_ray_own_slot = 0xFFFFFFFFu;
             const float3 seen2 = occluder2 >= 0.0f ? float3(0.0f, 0.0f, 0.0f) : occluder >= 0.0f ? float3(1.0f, 1.0f, 1.0f) : v.rgb;

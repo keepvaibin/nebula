@@ -44,6 +44,9 @@ Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colo
 Texture2D<float4> g_indirect : register(t16);  // rgb I, the sky and bounce light (rt_indirect_up.hlsl); bit 2
 Texture2D<float4> g_mirror : register(t17);    // rgb the specular picture in light units, a the diffuse share; bit 3
 Texture3D<float4> g_scatter : register(t18);   // the air in front, integrated (rt_scatter.hlsl, rt_air_seen); bit 4
+// Matter Splatter's blurred edge picture (FallOutFieldDraw's mEdgeBlurred, a quarter of the frame), where g_clip.z has
+// kClipEdge.
+Texture2D<float4> g_edge_picture : register(t8);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);  // rgb what is added over the scene's colour
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lamps_seen : register(u2);  // rgb D in light units (the next frame's hits)
@@ -66,6 +69,14 @@ static const float kFillOcclusion = 0.5f;
 // still read 34 15 0 where the game shows 79 43 0. Not by a draw's own ambient past the frame's: a character's high
 // ambient on top would light it as by a lamp.
 static const float kShadeOfSun = 0.33f;
+// The share of the water's own hue a glow seen under water takes (the rest its luminance alone): its light comes from
+// the body itself, far stronger than what the water scatters into the way, so it keeps its hue as a lamp in fog does.
+static const float kUnderGlowHue = 0.25f;
+// The least share for a face turned to the sun that something else shades (a cast shadow on sunlit grass or stone):
+// a sixth of the sun's, the sky's fill in daylight against a direct sun. At kShadeOfSun Buoy Base's shadows read faint
+// smudges on the grass under its low sun, two thirds of the lit grass on the display. A face turned from the sun
+// keeps kShadeOfSun (a space stage's dark sides stay readable); between them by how square it is to the sun.
+static const float kShadeOfSunCast = 0.15f, kShadeCastSquare = 0.25f;
 // The most light a surface takes from the sun, the sky, the bounce and the fill together, by its luminance: a surface
 // the game shows fully lit shows its art (GX clamps its light at white, program.hlsli light_term's saturate). Summed past
 // it the sun and a bright sky drove sunlit stone past white (the Dark Room's path 18 % white where the game shows 3 %).
@@ -162,52 +173,33 @@ static float3 g_lens_seen = float3(0.0f, 0.0f, 0.0f);
 
 // The pixel's factor and added colour, the lens's view over them by its share. The clear layer (rt_clear.hlsl) is drawn
 // over them by the renderer where the game drew its first water or glass (RenderCore::rt_clear_over).
-// A hot body's moving crust (lava, a sun: item word 1 kRtItemHot): molten rock cools to dark plates that the flow under
-// them breaks and drifts apart, the melt glowing in the cracks between; the art's own glow scaled by it, about its own
-// mean so the body lights its place as before. Cells kCrustCell units wide (3D, the world's: a fall of lava or a sun's
-// ball as a pool), drifting at kCrustDrift units a second; a crack kCrackWidth of a cell wide; the plates at kCrustDim
-// of the glow, the cracks kMeltHot, each plate breathing by kCrustBreath at its own pace. Faded to 1 where a cell is
-// under kCrustPixels pixels across, so the far lava never shimmers.
-static const float kCrustCell = 170.0f, kCrustDrift = 9.0f, kCrackWidth = 0.18f, kCrustDim = 0.62f, kMeltHot = 1.9f,
-                   kCrustBreath = 0.12f, kCrustPixels = 6.0f;
+// A hot body's slow flow (lava, a sun: item word 1 kRtItemHot): the art's own glow swelling and ebbing about its mean
+// by kFlowSwing in soft blobs kFlowCell units wide (3D value noise, the world's: a fall of lava or a sun's ball as a
+// pool, two octaves), drifting at kFlowDrift units a second; the body lights its place as before. No edges of its own:
+// the plates and cracks it had (Voronoi cells) laid straight-edged dark polygons over Lava00_v's painted melt on
+// Bouldergeist's planet, edges the art does not have (the owner, 12-09). Faded to 1 where a blob is under kFlowPixels
+// pixels across, so the far lava never shimmers.
+static const float kFlowCell = 170.0f, kFlowDrift = 9.0f, kFlowSwing = 0.14f, kFlowPixels = 6.0f;
 float crust_hash(float3 c) {
     return frac(sin(dot(c, float3(127.1f, 311.7f, 74.7f))) * 43758.5453f);
 }
-float3 crust_point(float3 c) {
-    return float3(crust_hash(c), crust_hash(c + 19.19f), crust_hash(c + 47.47f));
+float flow_noise(float3 q) {
+    const float3 c = floor(q), f = q - c, u = f * f * (3.0f - 2.0f * f);
+    const float x00 = lerp(crust_hash(c), crust_hash(c + float3(1.0f, 0.0f, 0.0f)), u.x);
+    const float x10 = lerp(crust_hash(c + float3(0.0f, 1.0f, 0.0f)), crust_hash(c + float3(1.0f, 1.0f, 0.0f)), u.x);
+    const float x01 = lerp(crust_hash(c + float3(0.0f, 0.0f, 1.0f)), crust_hash(c + float3(1.0f, 0.0f, 1.0f)), u.x);
+    const float x11 = lerp(crust_hash(c + float3(0.0f, 1.0f, 1.0f)), crust_hash(c + float3(1.0f, 1.0f, 1.0f)), u.x);
+    return lerp(lerp(x00, x10, u.y), lerp(x01, x11, u.y), u.z);
 }
 float lava_crust(float3 world, float footprint) {
-    const float fade = saturate((kCrustCell / max(footprint, 1e-3f) - kCrustPixels) / kCrustPixels);
+    const float fade = saturate((kFlowCell / max(footprint, 1e-3f) - kFlowPixels) / kFlowPixels);
     if (fade <= 0.0f) {
         return 1.0f;
     }
     const float seconds = g_stage.z;
-    const float3 q = world / kCrustCell + float3(0.37f, -0.21f, 0.29f) * (seconds * kCrustDrift / kCrustCell);
-    const float3 cell = floor(q);
-    float nearest = 8.0f, second = 8.0f;
-    float3 nearest_cell = cell;
-    [unroll] for (int z = -1; z <= 1; ++z) {
-        [unroll] for (int y = -1; y <= 1; ++y) {
-            [unroll] for (int x = -1; x <= 1; ++x) {
-                const float3 c = cell + float3(x, y, z);
-                const float3 d = c + crust_point(c) - q;
-                const float d2 = dot(d, d);
-                if (d2 < nearest) {
-                    second = nearest;
-                    nearest = d2;
-                    nearest_cell = c;
-                } else if (d2 < second) {
-                    second = d2;
-                }
-            }
-        }
-    }
-    // The way to the plate's edge (F2 - F1 of the distances): the melt where it is under kCrackWidth.
-    const float edge = sqrt(second) - sqrt(nearest);
-    const float melt = 1.0f - smoothstep(0.0f, kCrackWidth, edge);
-    const float breath = 1.0f + kCrustBreath * sin(6.2831853f * (crust_hash(nearest_cell + 3.3f) + seconds * (0.05f + 0.1f * crust_hash(nearest_cell))));
-    const float glow = lerp(kCrustDim * breath, kMeltHot, melt);
-    return lerp(1.0f, glow, fade);
+    const float3 q = world / kFlowCell + float3(0.37f, -0.21f, 0.29f) * (seconds * kFlowDrift / kFlowCell);
+    const float n = (2.0f * flow_noise(q) + flow_noise(2.03f * q + 11.0f)) / 3.0f;  // 0 to 1, its mean a half
+    return lerp(1.0f, 1.0f + kFlowSwing * (2.0f * n - 1.0f), fade);
 }
 
 void apply_put(uint2 id, float4 factor, float4 added) {
@@ -222,6 +214,8 @@ void apply_put(uint2 id, float4 factor, float4 added) {
 // The landing cue (g_more.z bit 13; its line in g_pass_value, core::RtFrameInput::cue): on a face looking up against the
 // drop, from above the feet to the drop's end, a disc as wide as the body, its edge widening with the fall as the drop
 // light's (g_stage.w) and its shade fading toward the end. 1: no cue there.
+// The cue's ground test (landing_cue): its ray starts kCueLift off the face and ends kCueClear under his feet.
+static const float kCueLift = 0.5f, kCueClear = 5.0f;
 float landing_cue(int2 pixel, float3 normal) {
     const float3 place = place_at(pixel);
     const float4 feet = g_pass_value[0], way = g_pass_value[1];
@@ -236,6 +230,16 @@ float landing_cue(int2 pixel, float3 normal) {
     const float wide = max(height * g_stage.w, 1.0f);
     const float under = 1.0f - smoothstep(feet.w - wide, feet.w + wide, aside);
     const float fade = 1.0f - saturate(height / max(way.w - start, 1.0f));
+    if (under * fade <= 0.0f) {
+        return 1.0f;
+    }
+    // On the first ground below him alone, as the game's shadow lands: back up the drop from the face toward his feet
+    // (to kCueClear under them, his own body above that), anything solid on the way is a nearer ground that takes it.
+    // A cue reaching past one floor (rt_glue.cpp kRtCueReach) laid him on each one under him.
+    const float up = along - kCueClear;
+    if (up > 0.0f && rt_through_of(place + normal * kCueLift, -way.xyz, up, 0xFFFFFFFFu, kMaskSolid | kMaskCutout).x < 0.5f) {
+        return 1.0f;
+    }
     return lerp(1.0f, 1.0f - under * fade, kLandingCue);
 }
 
@@ -305,7 +309,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 glow_at = place_at(pixel.xy);
             const bool air_traced = (g_pass.w & 16u) != 0u;
             const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -glow_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-            const float3 through = rt_enc(rt_water_view(length(glow_at)));
+            // The water takes the glow's light by its luminance and kUnderGlowHue of its hue: a lava lake seen through a few
+            // metres of Bonefin's sea stays orange-red, its light dimmed, where the water's own hue whole (its red taken
+            // first) with the sea's colour added turned it mustard (the owner, 12-09).
+            const float3 water_through = rt_enc(rt_water_view(length(glow_at)));
+            const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue);
             const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
             float4 fog = float4(0.0f, 0.0f, 0.0f, 0.0f);
             if (hot_item != 0u) {
@@ -313,6 +321,13 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             const float3 factor = hot * through / max(1.0f - fog.a, 0.05f);
             apply_put(id.xy, float4(factor, 1.0f), float4(medium - fog.rgb * fog.a * factor, 0.0f));
+        } else if ((flags & 15u) == kClassGloss && (g_pass.w & 8u) != 0u) {
+            // A painted surface under a clear coat (rt_surface.hlsl): its picture by the share the coat lets through (in
+            // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
+            const float4 coat = g_mirror.Load(pixel);
+            const float shine = hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
+            const float through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * hot;
+            apply_put(id.xy, float4(through, through, through, 1.0f), float4(rt_tone(max(coat.rgb, 0.0f) * shine), 0.0f));
         } else {
             apply_put(id.xy, float4(hot, hot, hot, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
         }
@@ -352,7 +367,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float sky_luma = dot(sky, kLuminance);
         const float square = dot(rt_own_sun(own, rt_sun_facing(1.0f) * own.sun), kLuminance);
         if (sky_luma > 1e-6f) {
-            sky_seen = max(sky_seen, rt_frame_ambient(sky) * (min(own.sky, 1.0f) * (kShadeOfSun * square / sky_luma)) *
+            const float shade_of_sun = lerp(kShadeOfSun, kShadeOfSunCast, saturate(turned / kShadeCastSquare));
+            sky_seen = max(sky_seen, rt_frame_ambient(sky) * (min(own.sky, 1.0f) * (shade_of_sun * square / sky_luma)) *
                                          lerp(1.0f, open_, kFillOcclusion));
         }
     }
@@ -423,5 +439,19 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // pixels whose light or colour is not finite (a NaN or an infinity; apply_put's rt_finite shows them black)
     rt_count_sum(52u, rt_is_finite(light) && rt_is_finite(shown) ? 0u : 1u);
+    // Matter Splatter's glow along the paint's edge, on a map part the paint shows (kItemClipped): the game lays its
+    // blurred edge picture over the frame in the edge colour at the colour's alpha times the picture's (image_effect.hlsl
+    // mode 5), then fills over everything else, so the glow stays on the parts shown, toward the paint's border and
+    // their outline (RTQA-037 DarkRoom).
+    if ((g_clip.z & kClipEdge) != 0u && own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 4u) & kItemClipped) != 0u) {
+        const float4 edge = asfloat(g_items.Load4(g_at.x + g_clip.x + g_clip.y * 64u));
+        uint edge_width, edge_height;
+        g_edge_picture.GetDimensions(edge_width, edge_height);
+        const float2 half_texel = 0.5f / float2(max(edge_width, 1u), max(edge_height, 1u));
+        const float2 uv = clamp((float2(id.xy) + 0.5f) / float2(width, height), half_texel, 1.0f - half_texel);
+        const float glow = saturate(edge.a * g_edge_picture.SampleLevel(g_wrap, uv, 0.0f).a);
+        rt_count_sum(57u, glow > 0.004f ? 1u : 0u);  // pixels under the clip areas' edge glow
+        shown = lerp(shown, saturate(edge.rgb), glow);
+    }
     apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(shown, 0.0f));
 }

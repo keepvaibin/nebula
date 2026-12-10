@@ -917,6 +917,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool shading_frame = shades && common.buffers[3].bytes != 0u;
     common.textures[0] = in.depth;
     common.textures[2] = in.sky;  // t7 g_sky_picture (rt_sky.hlsli); none: a null view, never read (g_sky_faces.x 0)
+    common.textures[3] = in.edge;  // t8 g_edge_picture (rt_apply.hlsl); none: a null view, never read (g_clip.z kClipEdge 0)
     for (unsigned i = 0; i < rt::kPassMeshBuffers; ++i) {
         common.mesh[i] = in.mesh[i];
     }
@@ -951,6 +952,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.clip[0] = in.clip[0];
     fc.clip[1] = in.clip[1];
     fc.clip[2] = in.clip[2];
+    fc.clip[3] = in.clip[3];
     std::memcpy(fc.sun, in.sun, sizeof(fc.sun));
     fc.stage[2] = in.stage_seconds;
     fc.stage[3] = 0.035f;  // the landing cue's edge (rt_frame.hlsli g_stage.w: kDropTan)
