@@ -206,7 +206,9 @@ pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
 /// their art (kind art: never lit, their backs never black in space), under a clear coat (shine 1, roughness in
 /// TIER_B_ROUGHNESS: the reflections pass traces it, the engine's r40).
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
-pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
+pub const TIER_B_MEMBERS: [(&str, &str); 52] = [
+    ("ufokinoko*", "lambert13_v"),
+    ("teardropplanet", "lambert13_v"),
     ("starduststartplanet", "whitenut_v"),
     ("assemblyblockplanet", "whitenut_v"),
     ("floaterlandparts?", "meisaiwall_v"),
