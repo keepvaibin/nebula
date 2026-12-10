@@ -164,6 +164,20 @@ int main() {
               "the game's read can be cancelled");
         row(rows, "IMPORT SAVES").press(render, 0);
         check(host.action == static_cast<int>(galaxy::ui::GeneralPageAction::CancelImport), "reading cancels");
+        // MODQA-068: an import that reads, asks or is written is a screen of its own: the SAVES heading and its rows,
+        // none of the page's others (no export, no folder to open, no Mii import).
+        for (const SavesStep step : {SavesStep::Reading, SavesStep::Confirm, SavesStep::Importing}) {
+            host.step = step;
+            rows = galaxy::ui::general_page(runtime, runtime, host);
+            const bool only_import = !rows.empty() && rows.front().heading && rows.front().label == "SAVES" &&
+                                     std::all_of(rows.begin() + 1, rows.end(), [](const auto& r) { return r.label == "IMPORT SAVES"; });
+            check(only_import, "an import that reads, asks or is written holds only its rows");
+        }
+        host.step = SavesStep::Idle;
+        rows = galaxy::ui::general_page(runtime, runtime, host);
+        check(std::any_of(rows.begin(), rows.end(), [](const auto& r) { return r.label == "EXPORT SAVES"; }) &&
+                  std::any_of(rows.begin(), rows.end(), [](const auto& r) { return r.label == "MIIS FOLDER"; }),
+              "the page's other rows are back once the import ends");
 
         // The first choice: its own number when free, else the first free file; a damaged file left out; none past
         // the free files.
@@ -215,6 +229,10 @@ int main() {
         host.current = {made(true, 1u), {}, damaged(), {}, {}, {}};
         host.targets = {1, 0, 0, 0, 0, 0};
         rows = galaxy::ui::general_page(runtime, runtime, host);
+        check(std::none_of(rows.begin(), rows.end(), [](const auto& r) {
+                  return r.label == "EXPORT SAVES" || r.label == "SAVES FOLDER" || r.label == "MIIS FOLDER" || r.label == "TEXT SPEED";
+              }),
+              "the per-file choice holds only its rows (MODQA-068)");
         check(row(rows, "IMPORTED FILE 1").value == "REPLACE FILE 1", "a file that is there is replaced");
         check(row(rows, "IMPORTED FILE 1").help == "MARIO, 42 STARS. IN FILE 1 NOW: LUIGI, 1 STAR", "the replaced file named");
         check(row(rows, "IMPORTED FILE 3").value == "DAMAGED" && !row(rows, "IMPORTED FILE 3").change, "a damaged file is left out");
