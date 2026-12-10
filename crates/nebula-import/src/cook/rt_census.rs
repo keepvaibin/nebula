@@ -334,8 +334,10 @@ pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalam
 /// Insides the game draws unlit at their painted colour with no light of their own in the tracer's scene: painted of kind
 /// art (rt_measure::painted_as_art), shown as the game draws them, never relit (Good Egg's capsule inside, relit by the
 /// night sky and the tower's shadows, read 0.34 for the game's 0.71, hue 199 for 157), and the white room's light
-/// stream (a ray of light, relit as a surface).
-pub const UNLIT_INSIDES: [(&str, &str); 9] = [
+/// stream (a ray of light, relit as a surface); and the drifting backdrop rocks the game draws unlit (Asteroid_v, set 3:
+/// their art carries its own lit side; relit, the side the eye sees, turned from the sun, took the space sky's navy
+/// alone: one flat blue, RTAAA-014, Agent 3 12-10 03:16). The lit rocks (asteroida, asteroidc) stay lit.
+pub const UNLIT_INSIDES: [(&str, &str); 12] = [
     ("reversegravitytowerinside", "lambert2_v"),
     ("reversegravitytowerinside", "lambert4_v"),
     ("reversegravitytowerinside", "lambert5_v"),
@@ -345,6 +347,9 @@ pub const UNLIT_INSIDES: [(&str, &str); 9] = [
     ("reversegravitytowerinside", "MapColor00002_v"),
     ("reversegravitytowerinside", "CollOp_MapColor00001_v"),
     ("whiteroom", "LiughtStreamMat_v"),
+    ("asteroidb", "Asteroid_v"),
+    ("asteroidblow", "Asteroid_v"),
+    ("asteroidmovea", "Asteroid_v"),
 ];
 
 /// A far twin's ground that would follow its near model's largest class (hit_record::twin_of: Buoy Base's walls, now
