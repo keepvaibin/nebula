@@ -182,6 +182,13 @@ pub const SPHERES: [(&str, &str); 6] = [
     ("reversegravitytowerplanetlow", "IceMat_v"),
     ("astrodomeentrancemachine", "mekadome1_v"),
 ];
+/// A sphere whose program's colour is a register the game sets live (the cooked one white): its row gives the light cyan
+/// cast the owner asks of clear glass (a cast, never the game's full cyan; RTAAA-002's crystals the same), as a colour
+/// whose hue is in SPHERE_CAST_HUE and saturation in SPHERE_CAST_SAT. The Snow Capsule's ball laid its cooked white
+/// as a veil over the disc and the clouds inside, where the game lays its cyan (RTAAA-007, Agent 3 and Agent 9 12-10 06:06).
+pub const SPHERE_CASTS: [(&str, &str); 1] = [("ufobluestarcupsule", "FaceMat")];
+pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 200.0);
+pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.55);
 pub const SPHERE_SHELLS: [(&str, &str); 3] =
     [("bluestarcupsuleplanet", "BackMat_v"), ("bluestarcupsuleplanet", "HaloMat_v_x"), ("ufobluestarcupsule", "BackMat")];
 
@@ -191,6 +198,13 @@ pub const SPHERE_SHELLS: [(&str, &str); 3] =
 /// Loopdeeswoop's two gold spheres on its gate; and RTQA-023's metal trim, polished silver: the flip panels' rims (as a
 /// coat over their khaki art they read flat khaki) and Ghostly's Starshroom door ring (in its art's grey 0.34 of it).
 pub const TIER_A_ROUGHNESS: (f32, f32) = (0.10, 0.28);
+/// Tier A metals whose program saturates to white where the game draws it (lerp(C0, C1, map) + ras, the ras its lit
+/// vertex colour near 1): Space Junk's rim, C0 orange-red. Read without the ras, the map's dark lines showed C0 as red
+/// stripes (L-SJP). Its row sets the white (each channel at least PROGRAM_SATURATED_LEAST, within
+/// PROGRAM_SATURATED_SPREAD of each other), which leaves the program out.
+pub const PROGRAM_SATURATED: [(&str, &str); 1] = [("starduststartplanet", "MetalC_v")];
+pub const PROGRAM_SATURATED_LEAST: f32 = 0.85;
+pub const PROGRAM_SATURATED_SPREAD: f32 = 0.06;
 pub const TIER_A: [(&str, &str, Option<u8>, Option<f64>); 10] = [
     ("starduststartplanet", "MetalC_v", Some(255), Some(1.0)),
     ("starduststartplanet", "MetalE_v", Some(255), Some(1.0)),
@@ -328,7 +342,24 @@ pub const CHARACTER_METALS: [(&str, &str, &str); 1] =
 /// Shimmer: honey a liquid-gold luster (gloss, roughness at most 0.12); Sweet Sweet's candy glossy (at most 0.2);
 /// Bonefin's volcano lava self-lit orange-red with its light spilling warm on the rock (LAVA_GLOWS); Good Egg's
 /// capsule lamps accents, at most ACCENT_LAMP_MOST candela each.
-pub const HONEY: [(&str, &str); 3] = [("beewallclimbplanet*", "honey*"), ("foresthomeplanet", "honey*"), ("honeyqueenplanet*", "honey*")];
+pub const HONEY: [(&str, &str); 5] = [
+    ("beewallclimbplaneta", "honey_v_x"),
+    ("beewallclimbplanetb", "honey_01_v"),
+    ("beewallclimbplanetc", "honey_00_v"),
+    ("foresthomeplanet", "honey_v"),
+    ("honeyqueenplanet", "honey_v"),
+];
+/// The honey the game paints flat (its map lit, no sheen stage): Honeyclimb's plain honey beside the rippled and the low
+/// models'. No row polishes it: a gloss of 0.1 over its map washed the ripples out and lifted it 1.34x RT off
+/// (L-STG-honey, m4 1.02, when its class was its own).
+pub const HONEY_PLAIN: [(&str, &str); 6] = [
+    ("beewallclimbplanetb", "honey_02_v"),
+    ("beewallclimbplanetc", "honey_01_v"),
+    ("beewallclimbplanetalow", "honey_v"),
+    ("beewallclimbplanetblow", "honey_02_v"),
+    ("beewallclimbplanetclow", "honey_04_v"),
+    ("honeyqueenplanetlow", "honey_04_v"),
+];
 pub const CANDY: [(&str, &str); 1] = [("choconveyorplanetb*", "color_v*")];
 pub const LAVA: [(&str, &str); 1] = [("submarinevolcanoinside", "LavaUnderGorund_v")];
 pub const LAVA_GLOWS: [&str; 2] = ["submarinevolcanoinside/lavaundergorund_v", "submarinevolcanobigcolumn/bigcalamop_mat_v"];
