@@ -6586,6 +6586,13 @@ bool read_game_id(const fs::path& path, std::string& id) {
     return true;
 }
 
+// The folder of the mods that come with the game (LumaKit): --shipped-mods, else luma/mods beside the program.
+fs::path shipped_mods_folder() {
+    fs::path shipped = ::galaxy::launch_args().shipped_mods;
+    if (shipped.empty() && !galaxy::package_directory().empty()) shipped = galaxy::package_directory() / "luma" / "mods";
+    return shipped;
+}
+
 // The mod tools: Nebula --import-mod <folder or archive>..., --remove-mod <id> or --list-mods
 // [--game <id>] [--pak <game.pak>] [--data, --settings or --crash-dumps <folder>], on the mods folder beside the
 // settings (as the game uses it; the folder options read_launch_args took). One JSON line on stdout; exit code 0 when
@@ -6658,9 +6665,7 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     }
     if (list) {
         // A library that comes with the game (LumaKit) is part of it: left out, as the game's Mods page leaves it out.
-        fs::path shipped = ::galaxy::launch_args().shipped_mods;
-        if (shipped.empty() && !galaxy::package_directory().empty()) shipped = galaxy::package_directory() / "luma" / "mods";
-        galaxy::mods::note_shipped_mods(shipped, settings_folder / "mods");
+        galaxy::mods::note_shipped_mods(shipped_mods_folder(), settings_folder / "mods");
         std::string out = "{\"ok\":true,\"folder\":" + json_text(utf8_of(settings_folder / "mods")) + ",\"mods\":[";
         bool first = true;
         for (const galaxy::mods::ModInfo& mod : galaxy::mods::scan_mods(game_id)) {
@@ -6700,6 +6705,14 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
         out += "]}";
         std::printf("%s\n", out.c_str());
         return 0;
+    }
+    // The mods that come with the game, installed or brought up to date first, as a start does: on a settings folder the
+    // game has not started with yet, a mod that needs LumaKit is otherwise refused (L800, not installed). Said on stderr;
+    // stdout keeps its one JSON line.
+    for (const galaxy::mods::ShippedMod& mod : galaxy::mods::install_shipped_mods(shipped_mods_folder(), settings_folder / "mods")) {
+        const std::string said = mod.ok ? mod.id + " " + mod.version + " installed from " + mod.file
+                                        : mod.file + " was not installed: " + mod.message;
+        std::fprintf(stderr, "mods: %s\n", said.c_str());
     }
     int failed = 0;
     std::string out = "{\"folder\":" + json_text(utf8_of(settings_folder / "mods")) + ",\"results\":[";
@@ -7446,9 +7459,7 @@ int main(int argc, char** argv) {
             galaxy::mods::set_mods_folder(mods_folder, settings_folder / "mods.ini", std::string(gPak.store.game_id()));
             // The mods that come with the game (LumaKit), installed or brought up to date before anything reads the
             // mods. A library among them loads only while a mod that is on needs it.
-            fs::path shipped = ::galaxy::launch_args().shipped_mods;
-            if (shipped.empty() && !galaxy::package_directory().empty()) shipped = galaxy::package_directory() / "luma" / "mods";
-            for (const galaxy::mods::ShippedMod& mod : galaxy::mods::install_shipped_mods(shipped, mods_folder)) {
+            for (const galaxy::mods::ShippedMod& mod : galaxy::mods::install_shipped_mods(shipped_mods_folder(), mods_folder)) {
                 const std::string said = mod.ok ? mod.id + " " + mod.version + " installed from " + mod.file
                                                 : mod.file + " was not installed: " + mod.message;
                 log_line("mods:", said.c_str());
