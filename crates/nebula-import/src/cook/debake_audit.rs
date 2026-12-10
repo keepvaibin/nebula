@@ -280,9 +280,19 @@ mod tests {
     #[test]
     fn the_shipped_overrides_are_the_measured_ones() {
         let table = named_rows(include_str!("../../data/rt_materials.tsv"));
-        let shipped: Vec<(String, String, f64)> =
-            table.iter().filter(|r| !r["debake"].trim().is_empty()).map(|r| (r["model"].to_ascii_lowercase(), r["material"].clone(), number(r, "debake"))).collect();
-        let measured = named_rows(include_str!("../../data/debake_measured.tsv"));
+        let owner = |stem: &str, material: &str| OWNER_DEBAKE.iter().any(|(s, m, _, _)| *s == stem && *m == material);
+        let reader = debake::Overrides::shipped();
+        for (stem, material, value, why) in OWNER_DEBAKE {
+            let rows: Vec<f64> = table.iter().filter(|r| r["model"].eq_ignore_ascii_case(stem) && r["material"] == material && !r["debake"].trim().is_empty()).map(|r| number(r, "debake")).collect();
+            assert_eq!(rows, [value], "{stem} {material}: the owner's debake {value} ({why}), one row");
+            assert_eq!(reader.strength(stem, material), Strength::Fixed(value), "{stem} {material} is read as written");
+        }
+        let shipped: Vec<(String, String, f64)> = table
+            .iter()
+            .filter(|r| !r["debake"].trim().is_empty() && !owner(&r["model"].to_ascii_lowercase(), &r["material"]))
+            .map(|r| (r["model"].to_ascii_lowercase(), r["material"].clone(), number(r, "debake")))
+            .collect();
+        let measured: Vec<_> = named_rows(include_str!("../../data/debake_measured.tsv")).into_iter().filter(|r| !owner(&r["stem"], &r["material"])).collect();
         let mut keys: Vec<(String, String)> = shipped.iter().map(|(s, m, _)| (s.clone(), m.clone())).collect();
         keys.sort();
         keys.dedup();
@@ -329,6 +339,20 @@ mod tests {
         }
         assert_eq!(groups.len(), 4, "every group has rows: {groups:?}");
     }
+
+    /// The debake shares the owner set over the audit's measure (12-09, rt_census.rs TIER_A and SOFT_BEINGS): the
+    /// test above checks each is the table's one row for its material, read as written, and leaves it out of the
+    /// measured rows' match.
+    const OWNER_DEBAKE: [(&str, &str, f64, &str); 8] = [
+        ("dossun", "Body_v(3)", 0.3, "a Thwomp's stone: at the measured 0.5 it traced pale"),
+        ("honeyqueenmiddle", "FurHoneyQueenBody_v", 0.3, "the Honey Queen's fur: at the measured 0.5 it traced pale"),
+        ("kuribo", "KuriboAll_v", 0.3, "the Goombas' brown: at the measured 0.5 they traced pale"),
+        ("penguingoodshat", "mat_penguin_v", 0.3, "a penguin's colours: at the measured 0.5 they traced pale"),
+        ("starduststartplanet", "MetalC_v", 1.0, "Space Junk's start platform: bare metal, its baked light taken out"),
+        ("starduststartplanet", "MetalE_v", 1.0, "Space Junk's start platform: bare metal, its baked light taken out"),
+        ("assemblyblockplanet", "MetalC_v", 1.0, "Space Junk's assembly planet: bare metal as the start platform's"),
+        ("assemblyblockplanet", "MetalE_v", 1.0, "Space Junk's assembly planet: bare metal as the start platform's"),
+    ];
 
     /// The materials of the US disc that de-bake, as the audit counted them (6221 rows, one a material of a model).
     const DISC_MATERIALS: usize = 6221;

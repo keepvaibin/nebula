@@ -608,6 +608,35 @@ pub fn sheen_roles_kept(ir: &ModelIr, stem: &str) -> Vec<SheenRole> {
     })
 }
 
+/// The rule a review row's class leaves on a reading (ReviewTable::apply).
+pub const REVIEW_RULE: &str = "the review (rt_materials.tsv)";
+
+/// A review's gloss of kind art over a painted reflection (rt_census.rs TIER_C, a hero collectible: a coin, a Launch
+/// Star): its colour the painted reflection's hue, the gold or purple the game paints it, at its own brightness but
+/// never under COAT_LEAST (the game adds that reflection over its lit art: the coat stands for both). As a metal it
+/// took a metal kind's F0 by its colour (the coin's white art read silver) and mirrored dark space; as a gloss over its
+/// white art alone it read a pale coin.
+pub fn coat_in_its_sheen(reviewed: bool, r: &mut Reading) {
+    if !reviewed || r.class != Class::Gloss || r.metal_kind != 255 || r.env_map == 0xFF {
+        return;
+    }
+    let top = r.base[0].max(r.base[1]).max(r.base[2]).max(COAT_LEAST);
+    r.base = super::rt_measure::metal_base_of_map([top; 3], r.env_tint);
+}
+
+/// The least brightness of a hero collectible's coat (coat_in_its_sheen).
+pub const COAT_LEAST: f32 = 0.8;
+
+/// A metal a review makes another class (rt_census.rs TIER_B: a painted or weathered metal, a satin coat over its art;
+/// SOFT_BEINGS) shows its art: the colour its stages give (`art`, so its colour program is kept), not the colour a
+/// metal's rules gave it (its kind's F0, its painted reflection's tint over a dark base). A review's coat of kind art
+/// (coat_in_its_sheen) takes the reflection's hue instead.
+pub fn review_unmetal(reviewed_metal: bool, art: [f32; 3], r: &mut Reading) {
+    if reviewed_metal && r.class != Class::Metal && r.metal_kind != 255 {
+        r.base = art;
+    }
+}
+
 /// The body under a painted sheen mirrors for real: a mirroring class unless it has one.
 pub fn promote_sheen_body(kind: SheenKind, r: &mut Reading) {
     if matches!(r.class, Class::Glass | Class::Metal | Class::Gloss | Class::Water) {
@@ -908,6 +937,22 @@ pub fn art_over_dark_rule(m: &MaterialIr, r: &mut Reading) {
 
 /// art_over_dark_rule's reading where the maps at mid grey stay dark: a gloss over the art its program draws.
 pub const ART_BY_PROGRAM: &str = "a strong painted reflection over its art, which its own maps show bright and its program draws";
+/// A being's body that the dark-base rule made a bare metal (its own maps show it dark too, so art_over_dark_rule left
+/// it): a clear coat over its art, as RTQA-010 asks of every character. Its base back to the one the rule read, so the
+/// hit keeps the material's program (rt_measure.rs: a base a rule changed has none) and its stages draw the art. As a
+/// metal its base was the painted reflection's hue at full brightness (rt_measure.rs metal_base_of_map): Polari
+/// (butler Body1_v), black under a white sheen in the game, traced a pale grey mirror beside Rosalina.
+pub fn being_coat_rule(being: bool, r: &mut Reading) {
+    if !being || r.class != Class::Metal || r.rule != DARK_BASE_METAL {
+        return;
+    }
+    r.class = Class::Gloss;
+    r.metal = 0.0;
+    r.base = r.signals.environment_tint;
+    r.rule = BEING_COAT;
+}
+pub const BEING_COAT: &str = "a being's painted reflection over its dark art: a clear coat, its program draws the art";
+pub const DARK_BASE_METAL: &str = "the painted reflection carries half the look or more over a dark base";
 
 /// What the material shows under full light with map n at `mean(n)` (RGBA 0-1; None: mid grey), its environment
 /// maps black (as signals' full): the art's colour as drawn. None when no stage reads a map that is not an environment's.
@@ -939,8 +984,13 @@ pub const UNLIT_TONE: &str =
 /// reflection half its look) the tracer lit it: in space its faces turned from the sun went black (the cylinder a black
 /// pillar where the game shows it teal, the arena's green walls 0.15 of the game's), and de-baked as painted light it
 /// was lit as well. Painted, not de-baked (rt_measure.rs flags2): it shows its colour as the game draws it. After the
-/// review: its rows named it a gloss by its look, not by its program. A class that shows itself or is clear keeps its.
+/// review: its rows named it a gloss by its look, not by its program. A class that shows itself or is clear keeps its,
+/// and so does a review's bare metal in its art's colour (metal kind art: rt_census.rs TIER_A, the owner's choice for
+/// Space Junk's start platform and the spikes of RTQA-023, their painted stripes the traced reflection's to give).
 pub fn unlit_tone_rule(m: &MaterialIr, r: &mut Reading) {
+    if r.rule == REVIEW_RULE && r.class == Class::Metal && r.metal_kind == 255 {
+        return;
+    }
     let channels = 2 * (m.channel_count as usize).min(2);
     if channels == 0 || m.channels[0].enable != 0 || m.channels[0].material_source == 0 {
         return;
@@ -1848,7 +1898,7 @@ impl ReviewTable {
             }
             if let Some(class) = row.class {
                 r.class = class;
-                r.rule = "the review (rt_materials.tsv)";
+                r.rule = REVIEW_RULE;
             }
             if let Some(v) = row.roughness {
                 r.roughness = v.clamp(0.0, 1.0);
@@ -2160,6 +2210,88 @@ mod tests {
         assert!(bright.base[0] > 0.9 && bright.rule != ART_BY_PROGRAM, "mid grey x 2: {:?}", bright.base);
     }
 
+    #[test]
+    fn a_beings_dark_metal_is_a_coat_that_keeps_its_program() {
+        // Polari: the dark-base rule made his body a metal, its base the sheen's tint, which the map then took to its
+        // hue at full brightness. A being's goes back to the tint as read (its program kept), a gloss; a prop's stays.
+        let ruled = || {
+            let mut r = read(&painted());
+            r.class = Class::Metal;
+            r.metal = 1.0;
+            r.rule = DARK_BASE_METAL;
+            r.signals.environment_tint = [0.4, 0.4, 0.42];
+            r.base = [0.95, 0.95, 1.0];
+            r
+        };
+        let mut being = ruled();
+        being_coat_rule(true, &mut being);
+        assert_eq!((being.class, being.metal, being.base, being.rule), (Class::Gloss, 0.0, [0.4, 0.4, 0.42], BEING_COAT));
+        let mut prop = ruled();
+        being_coat_rule(false, &mut prop);
+        assert_eq!((prop.class, prop.base), (Class::Metal, [0.95, 0.95, 1.0]), "a prop's metal stays");
+        let mut gloss = ruled();
+        gloss.class = Class::Gloss;
+        being_coat_rule(true, &mut gloss);
+        assert_eq!(gloss.base, [0.95, 0.95, 1.0], "only the dark-base metal");
+    }
+
+    #[test]
+    fn a_reviews_coat_takes_its_sheens_hue_and_an_unmetalled_metal_its_art() {
+        // A coin: a review's gloss of kind art over a gold painted reflection is that gold, at least COAT_LEAST bright.
+        let coin = || {
+            let mut r = read(&painted());
+            r.class = Class::Gloss;
+            r.metal = 0.0;
+            r.metal_kind = 255;
+            r.env_map = 1;
+            r.env_tint = [1.0, 0.85, 0.5];
+            r.base = [0.5, 0.5, 0.5];
+            r.rule = REVIEW_RULE;
+            r
+        };
+        let mut r = coin();
+        coat_in_its_sheen(true, &mut r);
+        assert_eq!(r.base, [COAT_LEAST, COAT_LEAST * 0.85, COAT_LEAST * 0.5], "the sheen's gold at the least brightness");
+        let mut bright = coin();
+        bright.base = [0.9, 0.9, 0.9];
+        coat_in_its_sheen(true, &mut bright);
+        assert_eq!(bright.base, [0.9, 0.9 * 0.85, 0.45], "at its own brightness over the least");
+        for (label, change) in [
+            ("no review", (|r: &mut Reading| r.rule = "x") as fn(&mut Reading)),
+            ("a metal kind", |r: &mut Reading| r.metal_kind = 1),
+            ("no painted reflection", |r: &mut Reading| r.env_map = 0xFF),
+            ("a dielectric", |r: &mut Reading| r.class = Class::Dielectric),
+        ] {
+            let mut r = coin();
+            change(&mut r);
+            let reviewed = r.rule == REVIEW_RULE;
+            coat_in_its_sheen(reviewed, &mut r);
+            assert_eq!(r.base, [0.5, 0.5, 0.5], "{label}: its colour stays");
+        }
+        // A Koopa shell: a metal by the cook (its kind's gold), a satin coat by the review: its art's own colour back.
+        let shell = || {
+            let mut r = read(&painted());
+            r.class = Class::Gloss;
+            r.metal_kind = 0;
+            r.base = [1.0, 0.89, 0.57];
+            r
+        };
+        let mut r = shell();
+        review_unmetal(true, [0.2, 0.6, 0.3], &mut r);
+        assert_eq!(r.base, [0.2, 0.6, 0.3], "the art's colour, so its program is kept");
+        let mut kept = shell();
+        review_unmetal(false, [0.2, 0.6, 0.3], &mut kept);
+        assert_eq!(kept.base, [1.0, 0.89, 0.57], "not a metal before the review, or no review: as it was");
+        let mut metal = shell();
+        metal.class = Class::Metal;
+        review_unmetal(true, [0.2, 0.6, 0.3], &mut metal);
+        assert_eq!(metal.base, [1.0, 0.89, 0.57], "still a metal");
+        let mut coat = shell();
+        coat.metal_kind = 255;
+        review_unmetal(true, [0.2, 0.6, 0.3], &mut coat);
+        assert_eq!(coat.base, [1.0, 0.89, 0.57], "a coat in its sheen's hue (coat_in_its_sheen) instead");
+    }
+
     fn painted() -> MaterialIr {
         let mut m = MaterialIr { pixel_stage_count: 1, channel_count: 1, depth_write: 1, cull: 2, alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
         let mut s = stage([15, 15, 15, 10], [7, 7, 7, 5]);
@@ -2257,6 +2389,17 @@ mod tests {
         assert_eq!((arena.class, arena.rule), (Class::Painted, UNLIT_TONE), "the offset tone shows as the game draws it");
         assert_eq!(as_gloss(&tone(10, 0)).class, Class::Gloss, "the vertex colour added whole is a colour, not an offset");
         assert_eq!(as_gloss(&tone(0, 2)).class, Class::Gloss, "no raster colour added");
+        // A review's bare metal of kind art stays a metal; a review's metal of a named kind, or a rule's, is the tone.
+        let as_metal = |kind: u8, rule: &'static str| {
+            let m = tone(10, 2);
+            let mut r = read(&m);
+            (r.class, r.metal_kind, r.rule) = (Class::Metal, kind, rule);
+            unlit_tone_rule(&m, &mut r);
+            r.class
+        };
+        assert_eq!(as_metal(255, REVIEW_RULE), Class::Metal, "the review's bare metal");
+        assert_eq!(as_metal(1, REVIEW_RULE), Class::Painted, "a review's gold: the tone as the game draws it");
+        assert_eq!(as_metal(255, DARK_BASE_METAL), Class::Painted, "a rule's metal");
         // Added whole at one stage, the half taken off at the next (the walls' environment stage).
         let mut walls = tone(10, 0);
         walls.stages.push(stage([15, 10, 8, 0], [7, 7, 7, 5]));

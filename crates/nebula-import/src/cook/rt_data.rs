@@ -341,13 +341,13 @@ mod tests {
         let stages = parse(Table::Stages, STAGES, "rt_stages.tsv", false).unwrap();
         assert_eq!(stages.rows.len(), 48, "the stages of data/rt_stages.tsv: every stage the game loads");
         assert!(
-            stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "ambient gain") == "1"),
-            "Ghostly lit by its art's fill, as every space stage"
+            stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sun") == "auto" && stages.cell(r, "sky gain") == "1.5" && stages.cell(r, "ambient gain") == "2.5"),
+            "Ghostly lit by the moon its sky shows, its shade lifted by a balanced fill (owner 12-09)"
         );
         assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "air") == "0"));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));
         assert!(stages.find("OceanRingGalaxy").is_some_and(|r| stages.cell(r, "sun") == "0.002 0.819 0.574"));
-        assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.00006" && stages.cell(r, "air colour") == "1 0.8 0.55"));
+        assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.00003" && stages.cell(r, "air colour") == "1 0.8 0.55"));
         assert!(stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "air") == "0"));
         assert!(stages.rows.iter().all(|r| !stages.cell(r, "air colour").is_empty()), "every stage's air colour given");
         assert!(stages.find("HeavenlyBeachGalaxy").is_some_and(|r| stages.cell(r, "wave scale") == "0.45"));

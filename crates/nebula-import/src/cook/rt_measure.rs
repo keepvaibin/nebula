@@ -210,6 +210,8 @@ fn pbr_means(ir: &ModelIr, m: &MaterialIr, p: &PbrMaterial) -> hit_record::PbrMe
 pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32, r: &mut Reading) {
     use hit_record::{mean_colour, roughness_of_map};
     let Some(m) = ir.materials.get(material) else { return };
+    // Its colour as its stages give it, before a metal's rules take another (hit_record::review_unmetal).
+    let art = r.base;
     if r.env_map != 0xFF {
         let record = m
             .textures
@@ -239,7 +241,11 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     let means = map_means(ir, m);
     r.shown = hit_record::shown_with_maps(m, &|n| means.get(usize::from(n)).copied().flatten());
     hit_record::art_over_dark_rule(m, r);
+    // A being's body, not a part its authors named metal (the eye beamer's MetalMat_v stays a mirror).
+    let being = super::programs::mesh_skinned(ir, m) && !m.name.to_ascii_lowercase().contains("metal");
+    hit_record::being_coat_rule(being, r);
     let ray = &m.ray;
+    let was_metal = r.class == Class::Metal;
     hit_record::finish_with(stem, &m.name, thickness, ray, r);
     // A far twin looks as its near model does.
     hit_record::follow_twin(stem, &m.name, r);
@@ -253,9 +259,12 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     }
     // A character's face part (a skinned mesh's, by its name) is a plain surface and never a sheen body.
     let face = super::programs::mesh_skinned(ir, m) && hit_record::face_kind(&m.name) != 0;
+    // A review row's class stands over the readings below (rt_census.rs, the universal families): the body under a
+    // painted sheen and an unlit tone are the cook's guesses from the program, the row the review's choice.
+    let reviewed = r.rule == hit_record::REVIEW_RULE;
     // The body under a painted sheen mirrors for real (the sheen is not drawn while tracing).
     if let Some(hit_record::SheenRole::Body { kind, .. }) = hit_record::sheen_roles_kept(ir, stem).get(material).copied() {
-        if !face {
+        if !face && !reviewed {
             hit_record::promote_sheen_body(kind, r);
         }
     }
@@ -265,8 +274,10 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     }
     // A metal's F0 by its kind, the art a tint.
     hit_record::metal_finish(stem, &m.name, r);
-    // An unlit tone shows itself, whatever a review row named it (hit_record::unlit_tone_rule).
+    // An unlit tone shows itself (hit_record::unlit_tone_rule), whatever a review row named it but a bare metal.
     hit_record::unlit_tone_rule(m, r);
+    hit_record::review_unmetal(reviewed && was_metal, art, r);
+    hit_record::coat_in_its_sheen(reviewed, r);
     audit_row(stem, &m.name, r);
 }
 
@@ -550,10 +561,15 @@ fn audit_environment(stem: &str, name: &str, r: &Reading, read_base: [f32; 3], c
 /// Whether a finished reading's colour is its record's alone (HIT_BASE_ALONE), with a painted reflection and a colour
 /// other than its stages give (`read_base`): a rule gave it the reflection's tint over a dark base (hit_record.rs: a
 /// metal, or a gloss not of a metal's hue), or it is a metal (its kind's or a review's colour) whose colour map is
-/// dark (`colour_mean`, its map's mean: the base the reflection covers; Space Junk's chrome bands, black under it).
+/// dark (`colour_mean`, its map's mean: the base the reflection covers; Space Junk's chrome bands, black under it). A
+/// review's coat in its painted reflection's hue (hit_record::coat_in_its_sheen: a gloss of metal kind art) over a dark
+/// map is its colour alone as a metal's is: a Koopa shell's coat, not its dark base under it.
 pub fn base_alone(r: &Reading, read_base: [f32; 3], colour_mean: Option<[f32; 4]>) -> bool {
     let dark_map = colour_mean.is_some_and(|m| 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2] < DARK_MAP);
-    r.signals.environment && r.base != read_base && (r.base == r.signals.environment_tint || (r.class == Class::Metal && dark_map))
+    let coat = r.class == Class::Gloss && r.metal_kind == 255 && r.rule == hit_record::REVIEW_RULE;
+    r.signals.environment
+        && r.base != read_base
+        && (r.base == r.signals.environment_tint || ((r.class == Class::Metal || coat) && dark_map))
 }
 
 /// A colour map darker than this (its mean's luminance, 0 to 1) is a dark base, not a metal's colour.
@@ -1016,6 +1032,12 @@ mod tests {
         assert!(!base_alone(&reviewed, read_base, None), "no colour map known");
         reviewed.class = Class::Gloss;
         assert!(!base_alone(&reviewed, read_base, dark), "a gloss's review colour");
+        let mut coat = reviewed.clone();
+        coat.metal_kind = 255;
+        assert!(!base_alone(&coat, read_base, dark), "a gloss of kind art no review gave");
+        coat.rule = hit_record::REVIEW_RULE;
+        assert!(base_alone(&coat, read_base, dark), "a review's coat in its painted reflection's hue over a dark map");
+        assert!(!base_alone(&coat, read_base, bright), "a review's coat over a map with its own colour");
         let mut plain = r.clone();
         plain.signals.environment = false;
         assert!(!base_alone(&plain, read_base, dark), "no painted reflection");

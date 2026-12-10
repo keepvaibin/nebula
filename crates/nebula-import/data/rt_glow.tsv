@@ -239,42 +239,48 @@ tripodbossleg2a/arrow	own	60
 ufokinoko/cockpitmeter_v	own	30
 ufokinokolanding/cockpitmeter_v	own	30
 # The full-game census's lights (rt_census.rs): lamps the art shows lit that gave no light, each a row of its own material.
-reversegravityroomplanet/blue_lamp_v	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(2)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(3)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(4)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(5)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(6)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(7)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(8)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(9)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(10)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(11)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(12)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(13)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(14)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(15)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(16)	0.35 0.55 1.0	60
-reversegravityroomplanet/blue_lamp_v(17)	0.35 0.55 1.0	60
-reversegravityroomplanet/red_lamp_v	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(2)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(3)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(4)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(5)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(6)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(7)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(8)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(9)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(10)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(11)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(12)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(13)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(14)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(15)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(16)	1.0 0.25 0.20	60
-reversegravityroomplanet/red_lamp_v(17)	1.0 0.25 0.20	60
+reversegravityroomplanet/blue_lamp_v	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(2)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(3)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(4)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(5)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(6)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(7)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(8)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(9)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(10)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(11)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(12)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(13)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(14)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(15)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(16)	0.35 0.55 1.0	15
+reversegravityroomplanet/blue_lamp_v(17)	0.35 0.55 1.0	15
+reversegravityroomplanet/red_lamp_v	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(2)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(3)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(4)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(5)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(6)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(7)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(8)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(9)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(10)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(11)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(12)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(13)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(14)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(15)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(16)	1.0 0.25 0.20	15
+reversegravityroomplanet/red_lamp_v(17)	1.0 0.25 0.20	15
 quarterrollgravityroomarrow/sankakulamp_v	own	60
 mirrormodelpeachcastle/madolight_v	own	150
 lavabegomanplanet/glowlightline	own	60
 lavabegomanplanetmiddle/glowlightline	own	60
 nearfire	1.0 0.50 0.15	400
+# The ? block (rt_census.rs TIER_C): a hero collectible, a mild light of its own colour as a coin's.
+itemblock	own	40
+# Good Egg capsule (owner 12-09): its 34 blue and red lamps are accents, 15 cd each (at 60 the capsule flooded purple).
+# Bonefin's undersea volcano (owner 12-09, RTQA-022 L-VOLC): the big column's veins share its one material with the rock;
+# its light spills warm orange on the teal rock (the material is no emitter: its rock is lit, its light a lamp's).
+submarinevolcanobigcolumn/bigcalamop_mat_v	1.0 0.40 0.10	800

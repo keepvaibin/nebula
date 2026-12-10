@@ -64,6 +64,74 @@ fn glow_of(glows: &BTreeMap<String, f32>, model: &str, material: &str) -> Option
     glows.get(&key).or_else(|| glows.get(model)).copied()
 }
 
+/// Whether a family's pattern takes `name`: a trailing `*` the names that begin so, a trailing `?` one character
+/// more, a leading `*` the names that end so; whatever their case.
+fn family_matches(pattern: &str, name: &str) -> bool {
+    let (p, n) = (pattern.to_ascii_lowercase(), name.to_ascii_lowercase());
+    if let Some(head) = p.strip_suffix('*') {
+        n.starts_with(head)
+    } else if let Some(head) = p.strip_suffix('?') {
+        n.starts_with(head) && n.len() == p.len()
+    } else if let Some(tail) = p.strip_prefix('*') {
+        n.ends_with(tail)
+    } else {
+        p == n
+    }
+}
+
+/// The census's pairs a family's patterns take.
+fn in_family<'a>(families: &'a BTreeMap<(String, String), String>, patterns: &[(&str, &str)]) -> BTreeSet<(&'a str, &'a str)> {
+    families
+        .keys()
+        .filter(|(m, n)| patterns.iter().any(|(pm, pn)| family_matches(pm, m) && family_matches(pn, n)))
+        .map(|(m, n)| (m.as_str(), n.as_str()))
+        .collect()
+}
+
+/// A family's members and their merged rows, each held to `recipe` (class and each number it gives) and not left out
+/// while tracing (`hidden` false) or left out (`hidden` true); the faults, and how many members.
+fn held_to(table: &ReviewTable, members: &BTreeSet<(&str, &str)>, recipe: &Recipe, label: &str) -> (Vec<String>, usize) {
+    let mut faults = Vec::new();
+    for &(model, material) in members {
+        let Some(row) = table.merged(model, material) else {
+            faults.push(format!("{label} {model} {material}: no row"));
+            continue;
+        };
+        let same = |a: Option<f32>, b: Option<f32>| b.is_none() || a.is_some_and(|a| (a - b.unwrap()).abs() < 1e-6);
+        let ok = row.class == Class::by_name(recipe.class)
+            && same(row.roughness, recipe.roughness)
+            && same(row.ior, recipe.ior)
+            && same(row.tint_keep, recipe.tint_keep)
+            && same(row.body, recipe.body)
+            && row.metal.is_none_or(|m| m == 0.0 || recipe.class == "metal")
+            && row.traced_hidden != Some(true)
+            && !row.traced_raster
+            && !row.traced_lens;
+        if !ok {
+            faults.push(format!(
+                "{label} {model} {material}: {:?} roughness {:?} ior {:?} tint {:?} body {:?} metal {:?} hidden {:?} raster {}",
+                row.class, row.roughness, row.ior, row.tint_keep, row.body, row.metal, row.traced_hidden, row.traced_raster
+            ));
+        }
+    }
+    (faults, members.len())
+}
+
+/// Each of a family's shells is left out while tracing (traced hidden), never drawn by the game over the picture.
+fn hidden(table: &ReviewTable, members: &BTreeSet<(&str, &str)>, label: &str) -> Vec<String> {
+    members
+        .iter()
+        .filter(|(m, n)| !table.merged(m, n).is_some_and(|r| r.traced_hidden == Some(true) && !r.traced_raster))
+        .map(|(m, n)| format!("{label} {m} {n}: drawn while tracing"))
+        .collect()
+}
+
+/// rt_materials.tsv's raw rows by their cells' names (the debake column is read by debake.rs, not the review).
+fn material_rows() -> Vec<(usize, BTreeMap<&'static str, &'static str>)> {
+    let (head, rows) = table_rows(MATERIALS);
+    rows.into_iter().map(|(line, c)| (line, head.iter().zip(c.iter().chain(std::iter::repeat(&""))).map(|(h, v)| (*h, v.trim())).collect())).collect()
+}
+
 /// 1. Every table's columns are known, given once and each read (rt_materials.tsv's reserved ones said so), and every
 /// row names a model and material the game has: none is dead.
 #[test]
@@ -120,11 +188,10 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
-/// 3. Crystal cages: their painted highlight left to the game over the traced glass, their dust layers left out while
-/// tracing; clear crystal and ice keep
-/// 0.15 of their art's tint at most (the Ice Flower's forms excepted: ICE_FORMS), a shell (thickness 0: its two walls
-/// take the colour once, not along a body's way) 0.35, a Star Bit crystal's body (CRYSTAL_BODIES) exactly
-/// CRYSTAL_BODY_TINT.
+/// 3. Crystal cages: their painted highlight and dust left out while tracing (the traced Fresnel mirror instead, never
+/// the game's raster sheen over the picture); clear glass and ice keep 0.15 of their art's tint at most, a shell
+/// (thickness 0: its two walls take the colour once) and a crystal (ior 1.7 or more: CRYSTAL) 0.35, ice floors (ICE)
+/// and the Ice Flower's forms (ICE_FORMS) 0.7.
 #[test]
 fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     let (families, models) = census();
@@ -134,23 +201,19 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
         for name in names.iter().filter(|n| n.starts_with("HiLightMat") || n.starts_with("DustMat")) {
             cages += 1;
             let row = review.merged(model, name);
-            if name.starts_with("HiLightMat") {
-                assert!(row.as_ref().is_some_and(|r| r.traced_raster && r.traced_hidden != Some(true)), "{model} {name}: a cage's highlight not left to the game");
-            } else {
-                assert_eq!(row.and_then(|r| r.traced_hidden), Some(true), "{model} {name}: a cage's dust drawn while tracing");
-            }
+            assert!(row.as_ref().is_some_and(|r| r.traced_hidden == Some(true) && !r.traced_raster), "{model} {name}: a cage's painted layer drawn");
         }
     }
     assert!(cages >= 40, "the cages' layers: {cages}");
+    let ice = in_family(&families, &ICE_FLOORS);
     for (model, material) in families.keys() {
         let Some(row) = review.merged(model, material) else { continue };
         let clear = row.class == Some(Class::Glass) || row.ior.is_some_and(|i| i >= 1.7 || (1.30..=1.32).contains(&i));
-        if clear && CRYSTAL_BODIES.contains(&model.as_str()) && material.starts_with("IndTex") {
-            assert_eq!(row.tint_keep, Some(CRYSTAL_BODY_TINT), "{model} {material}: a Star Bit crystal keeps {CRYSTAL_BODY_TINT} of its colour");
-        } else if clear && !ICE_FORMS.contains(&model.as_str()) {
-            let most = if row.thickness == Some(0.0) { 0.35 } else { 0.15 };
-            assert!(row.tint_keep.is_none_or(|t| t <= most), "{model} {material}: clear glass keeps {:?} of its tint", row.tint_keep);
+        if !clear || ICE_FORMS.contains(&model.as_str()) || ice.contains(&(model.as_str(), material.as_str())) {
+            continue;
         }
+        let most = if row.thickness == Some(0.0) || row.ior.is_some_and(|i| i >= 1.7) { 0.35 } else { 0.15 };
+        assert!(row.tint_keep.is_none_or(|t| t <= most), "{model} {material}: clear glass keeps {:?} of its tint", row.tint_keep);
     }
 }
 
@@ -223,6 +286,269 @@ fn every_stage_has_a_row_with_every_number_in_bounds() {
     }
 }
 
+/// 8. One row a material: no model and material named by two rows, and no cell of a pair set by two rows (a later row
+/// would win field by field and the earlier one's cell would be dead: 338 such cells over 64 pairs before 12-09).
+#[test]
+fn no_pair_has_a_cell_set_twice() {
+    let (families, _) = census();
+    let rows = material_rows();
+    let cells = ["class", "roughness", "metal", "ior", "thickness", "tint keep", "body", "shine", "emission", "traced", "kind", "through", "debake"];
+    let mut keys = BTreeSet::new();
+    for (line, row) in &rows {
+        assert!(keys.insert((row["model"].to_ascii_lowercase(), row["material"].to_string())), "rt_materials.tsv line {line}: {} {} has a row before", row["model"], row["material"]);
+    }
+    let mut faults = Vec::new();
+    for (model, material) in families.keys() {
+        let set: Vec<&(usize, BTreeMap<&str, &str>)> =
+            rows.iter().filter(|(_, r)| r["model"].eq_ignore_ascii_case(model) && name_matches(r["material"], material)).collect();
+        for cell in cells {
+            let lines: Vec<usize> = set.iter().filter(|(_, r)| r.get(cell).is_some_and(|v| !v.is_empty())).map(|(l, _)| *l).collect();
+            if lines.len() > 1 {
+                faults.push(format!("{model} {material}: {cell} set by lines {lines:?}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} cells set twice:\n{}", faults.len(), faults.join("\n"));
+}
+
+/// 9. One crystal family (CRYSTAL): every crystal clear refractive crystal by the one recipe (no body, no raster sheen,
+/// 0.35 of its hue), its painted shells left out (CRYSTAL_SHELLS); and no other row a crystal with a body.
+#[test]
+fn every_crystal_is_one_clear_crystal() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let bodies = in_family(&families, &CRYSTAL_BODIES);
+    let (mut faults, count) = held_to(review, &bodies, &CRYSTAL, "crystal");
+    assert!(count >= 100, "the crystals: {count}");
+    let shells = in_family(&families, &CRYSTAL_SHELLS);
+    assert!(shells.len() >= 60, "the crystals' shells: {}", shells.len());
+    faults.extend(hidden(review, &shells, "crystal shell"));
+    for (model, material) in families.keys() {
+        let Some(row) = review.merged(model, material) else { continue };
+        if model.starts_with("crystal") && row.class == Some(Class::Glass) && row.body.is_some_and(|b| b > 0.0) {
+            faults.push(format!("{model} {material}: a crystal with a body {:?}", row.body));
+        }
+        if model.starts_with("crystal") && row.traced_raster {
+            faults.push(format!("{model} {material}: a crystal's layer left to the game's raster"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 10. One ice family (ICE): every ice floor clear frosted ice by the one recipe; the game's painted mirror view over
+/// it left out (ICE_SHELLS: the traced reflection instead, Mario inverted in it); its frost cracks kept, painted over
+/// it; Freezeflame's lake never the game's raster.
+#[test]
+fn every_ice_floor_is_one_clear_ice() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let floors = in_family(&families, &ICE_FLOORS);
+    let (mut faults, count) = held_to(review, &floors, &ICE, "ice");
+    assert!(count >= 25, "the ice floors: {count}");
+    faults.extend(hidden(review, &in_family(&families, &ICE_SHELLS), "ice shell"));
+    for (model, material) in in_family(&families, &ICE_CRACKS) {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Painted) && r.traced_hidden != Some(true) && !r.traced_raster) {
+            faults.push(format!("ice crack {model} {material}: not painted over the ice"));
+        }
+    }
+    for (model, names) in census().1.iter().filter(|(m, _)| m.starts_with("iceringiceplanet")) {
+        for name in names {
+            if review.merged(model, name).is_some_and(|r| r.traced_raster) {
+                faults.push(format!("{model} {name}: Freezeflame's lake left to the game's raster"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 11. Glass spheres and domes (SPHERE): clear crisp glass by the one recipe, their painted inside and rim glow left out
+/// (SPHERE_SHELLS): no opaque, painted or cloudy bubble.
+#[test]
+fn every_glass_sphere_is_clear() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let spheres = in_family(&families, &SPHERES);
+    let (mut faults, count) = held_to(review, &spheres, &SPHERE, "sphere");
+    assert_eq!(count, SPHERES.len(), "each sphere a material of the game");
+    faults.extend(hidden(review, &in_family(&families, &SPHERE_SHELLS), "sphere shell"));
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 12. Three tiers of metal. Tier A: every row of class metal is metal 1 at a roughness in TIER_A_ROUGHNESS, the named
+/// ones of their kind and de-baked (TIER_A). Tier B (TIER_B_MEMBERS): a satin coat, gloss metal 0, no metal kind (its
+/// art's colour). Tier C (TIER_C_MEMBERS): a bright coat of kind art, self-lit, a light. No coin, Launch Star, Koopa
+/// shell, Luma or Polari a metal.
+#[test]
+fn metals_are_bare_painted_or_collectible() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let glows = glows();
+    let rows = material_rows();
+    let mut faults = Vec::new();
+    for (model, material) in families.keys() {
+        let Some(row) = review.merged(model, material) else { continue };
+        if row.class == Some(Class::Metal) {
+            let r = row.roughness.unwrap_or(-1.0);
+            if row.metal != Some(1.0) || !(TIER_A_ROUGHNESS.0..=TIER_A_ROUGHNESS.1).contains(&r) {
+                faults.push(format!("tier A {model} {material}: metal {:?} roughness {:?}", row.metal, row.roughness));
+            }
+        }
+        let never = ["coin", "purplecoin", "questioncoin", "koopaplatecoin", "superspindriver", "spindriver", "koura", "kourashine", "butler"];
+        if (never.contains(&model.as_str()) || model.starts_with("tico") || model.starts_with("straytico"))
+            && (row.class == Some(Class::Metal) || row.metal.is_some_and(|m| m > 0.0))
+        {
+            faults.push(format!("{model} {material}: a collectible or a being as a metal"));
+        }
+    }
+    for (model, material, kind, debake) in TIER_A {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Metal) && r.metal_kind == kind) {
+            faults.push(format!("tier A {model} {material}: not a metal of kind {kind:?}"));
+        }
+        let shipped = rows.iter().find(|(_, r)| r["model"] == model && r["material"] == material).map(|(_, r)| r["debake"]);
+        if shipped.map(|d| d.parse::<f64>().ok()) != Some(debake) && !(debake.is_none() && shipped.is_some_and(str::is_empty)) {
+            faults.push(format!("tier A {model} {material}: debake {shipped:?}, the owner's {debake:?}"));
+        }
+    }
+    let b = in_family(&families, &TIER_B_MEMBERS);
+    let (mut more, count) = held_to(review, &b, &TIER_B, "tier B");
+    assert!(count >= 150, "tier B: {count}");
+    for &(model, material) in &b {
+        let row = review.merged(model, material).unwrap();
+        if row.metal_kind.is_some() || !row.roughness.is_some_and(|r| (TIER_B_ROUGHNESS.0..=TIER_B_ROUGHNESS.1).contains(&r)) || row.metal != Some(0.0) {
+            more.push(format!("tier B {model} {material}: kind {:?} roughness {:?} metal {:?}", row.metal_kind, row.roughness, row.metal));
+        }
+    }
+    let c = in_family(&families, &TIER_C_MEMBERS);
+    let (more_c, count) = held_to(review, &c, &TIER_C, "tier C");
+    assert!(count >= 12, "tier C: {count}");
+    more.extend(more_c);
+    for &(model, material) in &c {
+        let row = review.merged(model, material).unwrap();
+        let lit = row.emission.is_some_and(|e| e.iter().all(|v| *v > 0.0 && *v <= 1.0));
+        if row.metal_kind != Some(255) || row.metal != Some(0.0) || !lit || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0) {
+            more.push(format!("tier C {model} {material}: kind {:?} metal {:?} emission {:?} glow {:?}", row.metal_kind, row.metal, row.emission, glow_of(&glows, model, material)));
+        }
+    }
+    faults.extend(more);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 13. Lumas and Polari soft and matte (SOFT_BEINGS: dielectric, roughness in SOFT_ROUGHNESS); no character a metal but
+/// CHARACTER_METALS; no character's art de-baked past CHARACTER_DEBAKE_MOST.
+#[test]
+fn beings_are_soft_and_never_metal() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let soft = in_family(&families, &SOFT_BEINGS);
+    let (mut faults, count) = held_to(review, &soft, &SOFT, "soft");
+    assert!(count >= 30, "the soft beings: {count}");
+    for &(model, material) in &soft {
+        let row = review.merged(model, material).unwrap();
+        if !row.roughness.is_some_and(|r| (SOFT_ROUGHNESS.0..=SOFT_ROUGHNESS.1).contains(&r)) || row.metal != Some(0.0) {
+            faults.push(format!("soft {model} {material}: roughness {:?} metal {:?}", row.roughness, row.metal));
+        }
+    }
+    for (model, material) in family(&families, "character") {
+        let metal = review.merged(model, material).is_some_and(|r| r.class == Some(Class::Metal) || r.metal.is_some_and(|m| m > 0.0));
+        if metal && !CHARACTER_METALS.iter().any(|(m, n, _)| *m == model && *n == material) {
+            faults.push(format!("{model} {material}: a character as a metal"));
+        }
+    }
+    for (line, row) in material_rows() {
+        let model = row["model"].to_ascii_lowercase();
+        if CHARACTERS.iter().any(|c| model.starts_with(c)) && row["debake"].parse::<f64>().is_ok_and(|d| d > CHARACTER_DEBAKE_MOST) {
+            faults.push(format!("rt_materials.tsv line {line}: {model} {} de-baked {}", row["material"], row["debake"]));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 14. Shimmer: honey a liquid-gold luster, Sweet Sweet's candy glossy, Bonefin's lava self-lit orange-red and a warm
+/// light on its rock, Good Egg's capsule lamps accents.
+#[test]
+fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let glows = glows();
+    let mut faults = Vec::new();
+    for (label, patterns, most) in [("honey", &HONEY[..], 0.12f32), ("candy", &CANDY[..], 0.2)] {
+        let members = in_family(&families, patterns);
+        assert!(members.len() >= if label == "honey" { 8 } else { 4 }, "{label}: {}", members.len());
+        for (model, material) in members {
+            let row = review.merged(model, material);
+            if !row.as_ref().is_some_and(|r| r.class == Some(Class::Gloss) && r.roughness.is_some_and(|x| x <= most) && r.metal == Some(0.0)) {
+                faults.push(format!("{label} {model} {material}: {:?}", row.map(|r| (r.class, r.roughness, r.metal))));
+            }
+        }
+    }
+    for (model, material) in in_family(&families, &LAVA) {
+        let row = review.merged(model, material);
+        let hot = row.as_ref().and_then(|r| r.emission).is_some_and(|e| e[0] >= 0.9 && e[0] > e[1] && e[1] > e[2]);
+        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Emissive)) || !hot {
+            faults.push(format!("lava {model} {material}: not self-lit orange-red"));
+        }
+    }
+    let colours: BTreeMap<String, Vec<f32>> = GLOW
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            Some((c.first()?.to_string(), c.get(1)?.split_whitespace().filter_map(|v| v.parse().ok()).collect()))
+        })
+        .collect();
+    for key in LAVA_GLOWS {
+        let warm = colours.get(key).is_some_and(|c| c.len() == 3 && c[0] >= 0.9 && c[0] > c[1] && c[1] > c[2]);
+        if !warm || !glows.get(key).is_some_and(|g| *g >= 400.0) {
+            faults.push(format!("{key}: no warm light on the volcano's rock"));
+        }
+    }
+    let lamps: Vec<(&String, &f32)> = glows.iter().filter(|(k, _)| k.starts_with(ACCENT_LAMPS) && k.contains("lamp")).collect();
+    assert!(lamps.len() >= 30, "Good Egg's lamps: {}", lamps.len());
+    for (key, candela) in lamps {
+        if *candela > ACCENT_LAMP_MOST {
+            faults.push(format!("{key}: {candela} cd floods the capsule"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 15. Every stage with a sun in its sky has its sun from the game (auto or object) or a fixed vector, never the key
+/// light or none (VISIBLE_SUN_STAGES); a low sun stays low (LOW_SUN_STAGES); a desert's haze stays light (HAZE_MOST).
+#[test]
+fn a_visible_sun_casts_the_shadows() {
+    let parsed = rt_data::parse(Table::Stages, rt_data::STAGES, "rt_stages.tsv", false).unwrap();
+    let mut faults = Vec::new();
+    for stage in VISIBLE_SUN_STAGES {
+        let row = parsed.find(stage).unwrap_or_else(|| panic!("{stage}: no row"));
+        let sun = parsed.cell(row, "sun").trim().to_ascii_lowercase();
+        if sun == "key" || sun == "none" || sun.is_empty() {
+            faults.push(format!("{stage}: sun {sun:?} under a sky that shows the game's sun"));
+        }
+    }
+    for (stage, most) in LOW_SUN_STAGES {
+        let row = parsed.find(stage).unwrap();
+        let v: Vec<f32> = parsed.cell(row, "sun").split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        let high = if v.len() == 3 { (v[1] / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()).asin().to_degrees() } else { 90.0 };
+        if high > most {
+            faults.push(format!("{stage}: its low sun {high:.1} degrees up (lifted, it lights from above)"));
+        }
+        let sky: f32 = parsed.cell(row, "sky gain").parse().unwrap();
+        if sky > 1.5 {
+            faults.push(format!("{stage}: sky gain {sky} washes out the low sun's shadows"));
+        }
+    }
+    for (stage, most) in HAZE_MOST {
+        let air: f32 = parsed.cell(parsed.find(stage).unwrap(), "air").parse().unwrap();
+        if air > most {
+            faults.push(format!("{stage}: air {air} washes the far planets out"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
 /// 7. A whole cook's records (the rows `nebula-import rt-census` writes, NEBULA_RT_CENSUS naming the file) against the census: the same pairs, and each family as it
 /// must be in the cook's own classes and flags.
 #[test]
@@ -242,7 +568,12 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let (want, got): (BTreeSet<_>, BTreeSet<_>) = (families.keys().collect(), cooked.keys().collect());
     assert_eq!(want.difference(&got).count() + got.difference(&want).count(), 0, "the census's pairs and the cook's: {:?} {:?}",
                want.difference(&got).take(5).collect::<Vec<_>>(), got.difference(&want).take(5).collect::<Vec<_>>());
-    // Columns: 2 class, 7 tint keep, 13 hidden, 14 lens, 15 drawn sheen, 17 twin backface, 19 glow strength.
+    // Columns: 2 class, 3 roughness, 4 metal, 5 ior, 7 tint keep, 9 emission, 13 hidden, 14 lens, 15 drawn sheen,
+    // 17 twin backface, 19 glow strength.
+    let (crystals, crystal_shells) = (in_family(&families, &CRYSTAL_BODIES), in_family(&families, &CRYSTAL_SHELLS));
+    let (ice_floors, ice_shells) = (in_family(&families, &ICE_FLOORS), in_family(&families, &ICE_SHELLS));
+    let (spheres, sphere_shells) = (in_family(&families, &SPHERES), in_family(&families, &SPHERE_SHELLS));
+    let (tier_b, tier_c, soft) = (in_family(&families, &TIER_B_MEMBERS), in_family(&families, &TIER_C_MEMBERS), in_family(&families, &SOFT_BEINGS));
     let (mut faults, mut checked) = (Vec::new(), 0usize);
     for ((model, material), f) in &families {
         let c = &cooked[&(model.clone(), material.clone())];
@@ -254,7 +585,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
             "fire or lava" if class == "metal" => faults.push(format!("{pair}: fire as a metal")),
             "fire or lava" if !not_fire && !matches!(class, "emissive" | "painted") && glow == 0.0 => faults.push(format!("{pair}: fire neither self-lit nor a light ({class})")),
             // A sheen shell is left out while tracing, or left to the game over the traced picture (its review row's
-            // traced raster, as a crystal cage's highlight: test 3), or one of KEPT_SHELLS.
+            // traced raster: the Starshroom's window), or one of KEPT_SHELLS.
             "highlight or sheen shell" if c[13] != "1" && !review.merged(model, material).is_some_and(|r| r.traced_raster) && !KEPT_SHELLS.iter().any(|(m, n, _)| m == model && n == material) => faults.push(format!("{pair}: a shell drawn")),
             "painted sheen over a body" if c[15] != "1" => faults.push(format!("{pair}: a sheen not drawn over its body")),
             "waterfall or foam" if class != "water_foam" => faults.push(format!("{pair}: a fall as {class}")),
@@ -264,11 +595,49 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if f == "waterfall or foam" && material.to_ascii_lowercase().contains("backface") && c[17] != "1" {
             faults.push(format!("{pair}: a fall's back face not a twin"));
         }
-        let crystal = CRYSTAL_BODIES.contains(&model.as_str()) && material.starts_with("IndTex");
-        // As test 3: a shell (6: thickness 0, its two walls take the colour once) 0.35, a body 0.15.
-        let most = if crystal { CRYSTAL_BODY_TINT } else if c[6].parse::<f32>().is_ok_and(|t| t == 0.0) { 0.35 } else { 0.15 };
-        if matches!(class, "glass" | "translucent" | "water") && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > most) {
+        // As test 3: clear glass keeps 0.15 of its tint, a shell (its row's thickness 0) or a crystal (ior 1.7 or more)
+        // 0.35, an ice floor and the Ice Flower's forms 0.7.
+        let ice = ice_floors.contains(&(model.as_str(), material.as_str()));
+        let shell = review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0));
+        let most = if c[5].parse::<f32>().is_ok_and(|i| i >= 1.7) || shell { 0.35 } else { 0.15 };
+        if matches!(class, "glass" | "translucent" | "water") && !ice && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > most + 0.005) {
             faults.push(format!("{pair}: {class} keeps {} of its tint", c[7]));
+        }
+        // The universal families as cooked (tests 9 to 13 read the rows; here the cook's own numbers).
+        let key = (model.as_str(), material.as_str());
+        let number = |i: usize| c[i].parse::<f32>().unwrap_or(f32::NAN);
+        if crystals.contains(&key) && (class != "glass" || (number(5) - 1.78).abs() > 0.005 || number(3) > 0.02 || c[13] == "1") {
+            faults.push(format!("{pair}: a crystal cooked {class} ior {} roughness {} hidden {}", c[5], c[3], c[13]));
+        }
+        if (crystal_shells.contains(&key) || ice_shells.contains(&key) || sphere_shells.contains(&key)) && c[13] != "1" {
+            faults.push(format!("{pair}: a family's painted shell drawn while tracing"));
+        }
+        if ice && (class != "glass" || (number(5) - 1.31).abs() > 0.005 || c[13] == "1") {
+            faults.push(format!("{pair}: ice cooked {class} ior {} hidden {}", c[5], c[13]));
+        }
+        if spheres.contains(&key) && (class != "glass" || number(3) > 0.02 || number(7) > 0.155 || c[13] == "1") {
+            faults.push(format!("{pair}: a glass sphere cooked {class} roughness {} tint {} hidden {}", c[3], c[7], c[13]));
+        }
+        if class == "metal" && (number(4) < 1.0 || !(TIER_A_ROUGHNESS.0 - 0.005..=TIER_A_ROUGHNESS.1 + 0.005).contains(&number(3))) {
+            let reviewed = review.merged(model, material).is_some_and(|r| r.class == Some(Class::Metal));
+            if reviewed {
+                faults.push(format!("{pair}: tier A cooked metal {} roughness {}", c[4], c[3]));
+            }
+        }
+        // A Tier B unlit tone (hit_record::unlit_tone_rule: Space Junk's MetalA_v panels) is painted as the game draws
+        // it, its art's teal, never lit black in space: the coat over it is the renderer's to add (agent-board 12-09).
+        let tone = tier_b.contains(&key) && class == "painted" && c[24] == hit_record::UNLIT_TONE;
+        if (tier_b.contains(&key) || tier_c.contains(&key)) && ((class != "gloss" && !tone) || number(4) != 0.0) {
+            faults.push(format!("{pair}: a coat cooked {class} metal {}", c[4]));
+        }
+        if tier_c.contains(&key) && (glow <= 0.0 || c[9].split_whitespace().all(|v| v.parse::<f32>().unwrap_or(0.0) == 0.0)) {
+            faults.push(format!("{pair}: a collectible cooked with no glow ({glow}) or emission {}", c[9]));
+        }
+        if soft.contains(&key) && (class != "dielectric" || number(4) != 0.0 || !(SOFT_ROUGHNESS.0..=SOFT_ROUGHNESS.1).contains(&number(3))) {
+            faults.push(format!("{pair}: a Luma or Polari cooked {class} roughness {} metal {}", c[3], c[4]));
+        }
+        if f == "character" && (class == "metal" || number(4) > 0.0) && !CHARACTER_METALS.iter().any(|(m, n, _)| *m == model && *n == material) {
+            faults.push(format!("{pair}: a character cooked {class} metal {}", c[4]));
         }
         if (c[13] == "1" || c[14] == "1") && glow != 0.0 {
             faults.push(format!("{pair}: left out while tracing, yet a light"));
