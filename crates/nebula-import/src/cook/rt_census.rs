@@ -211,9 +211,12 @@ pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
 /// their art (kind art: never lit, their backs never black in space), under a clear coat (shine 1, roughness in
 /// TIER_B_ROUGHNESS: the reflections pass traces it, the engine's r40).
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
-pub const TIER_B_MEMBERS: [(&str, &str); 52] = [
-    ("ufokinoko*", "lambert13_v"),
-    ("teardropplanet", "lambert13_v"),
+/// Tier B worn: the Starshroom's skirt, bands and bolts, a rougher satin (gloss, metal 0, roughness 0.55, program kept).
+/// At Tier B's 0.32 the skirt, seen near edge-on where Fresnel is near 1, mirrored the sunlit sand: 1.74x the game's
+/// luma at Ocean Phantom Cave (RTAAA-011, Agent 9 12-10 03:17); rougher, the sand blurs into its mean and the sky.
+pub const TIER_B_WORN: Recipe = Recipe { class: "gloss", roughness: Some(0.55), ior: None, tint_keep: None, body: None };
+pub const TIER_B_WORN_MEMBERS: [(&str, &str); 2] = [("ufokinoko*", "lambert13_v"), ("teardropplanet", "lambert13_v")];
+pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
     ("starduststartplanet", "whitenut_v"),
     ("assemblyblockplanet", "whitenut_v"),
     ("floaterlandparts?", "meisaiwall_v"),
