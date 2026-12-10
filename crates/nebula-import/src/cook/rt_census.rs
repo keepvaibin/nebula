@@ -113,12 +113,13 @@ pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
 /// gone (lk-ice-cage, Agent 9 12-10 01:56).
 pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), ("crystalbox*", "HiLightMat*")];
 
-/// Ice: clear ice, ior 1.31, roughness 0.03 (a sharp traced reflection: Mario upright over it, inverted in it), 0.7 of
-/// its art's tint (the Wii's cyan 0.3 clearer) and a 0.3 frost body (the floor reads as ice, not as a window onto the
+/// Ice: clear ice, ior 1.31, roughness 0.03 (a sharp traced reflection: Mario upright over it, inverted in it), 0.15 of
+/// its art's tint (the crystal recipe's light cyan cast, the owner's "clear with a light cyan cast": at 0.7 Freezeflame's
+/// ice rocks read flat dark teal and its floor dark grey, RTAAA-019 and RTQA-032, Agent 9 12-10 09:58) and a 0.3 frost body (the floor reads as ice, not as a window onto the
 /// aurora under it). Freezeflame's lake, Ice Mountain, the ice steps and every ice floor; the game's painted mirror view
 /// over the ice is left out (ICE_SHELLS), its frost cracks kept (ICE_CRACKS). The Ice Flower's forms (ICE_FORMS) and
 /// the ice beings are not floors.
-pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: Some(0.7), body: Some(0.3) };
+pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: Some(0.15), body: Some(0.3) };
 pub const ICE_FLOORS: [(&str, &str); 17] = [
     ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Hyouga03_v"),
