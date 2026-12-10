@@ -164,6 +164,14 @@ pub struct Reading {
     /// A water row's `wave_scale` (data/rt_water.tsv), 0 to 1: how much of the open sea's waves this body has (1 open
     /// sea, less for a calm spring or pool). 1 for every material a row does not say otherwise of.
     pub wave_scale: f32,
+    /// The review's `kind` "program": its colour is its stages' as the game draws them, whatever a rule gave its base
+    /// (rt_measure.rs keeps the read colour, so the record keeps its colour program: a Power Star's live registers).
+    pub keep_program: bool,
+    /// The review's `traced` "hot": one material for rock and the lava in it (HIT2_HOT_HUE): lit as a surface, and where
+    /// its art is hot it shows itself as well, by its emission.
+    pub hot_hue: bool,
+    /// The review's `colour`: the colour it shows, over every rule's (rt_measure::finish_reading sets it last).
+    pub review_colour: Option<[f32; 3]>,
 }
 
 /// The models that glow (data/rt_glow.tsv): a model's file stem to its light's colour (None: the material's own) and
@@ -985,10 +993,11 @@ pub const UNLIT_TONE: &str =
 /// pillar where the game shows it teal, the arena's green walls 0.15 of the game's), and de-baked as painted light it
 /// was lit as well. Painted, not de-baked (rt_measure.rs flags2): it shows its colour as the game draws it. After the
 /// review: its rows named it a gloss by its look, not by its program. A class that shows itself or is clear keeps its,
-/// and so does a review's bare metal in its art's colour (metal kind art: rt_census.rs TIER_A, the owner's choice for
-/// Space Junk's start platform and the spikes of RTQA-023, their painted stripes the traced reflection's to give).
+/// and so does a review's bare metal, of any kind (rt_census.rs TIER_A, the owner's choice for Space Junk's start
+/// platform and the spikes and trim of RTQA-023, their painted stripes the traced reflection's to give: Ghostly's door
+/// ring of kind silver was made painted here).
 pub fn unlit_tone_rule(m: &MaterialIr, r: &mut Reading) {
-    if r.rule == REVIEW_RULE && r.class == Class::Metal && r.metal_kind == 255 {
+    if r.rule == REVIEW_RULE && r.class == Class::Metal {
         return;
     }
     let channels = 2 * (m.channel_count as usize).min(2);
@@ -1241,6 +1250,9 @@ pub fn pbr_reading(p: &PbrMaterial, means: &PbrMeans) -> Reading {
         through: 0.0,
         twin_backface: false,
         wave_scale: 1.0,
+        keep_program: false,
+        hot_hue: false,
+        review_colour: None,
     }
 }
 
@@ -1362,6 +1374,9 @@ pub fn read(m: &MaterialIr) -> Reading {
         through: 0.0,
         twin_backface: false,
         wave_scale: 1.0,
+        keep_program: false,
+        hot_hue: false,
+        review_colour: None,
     };
     let metal_hue = s.environment_saturation < 0.15 || (8.0..=60.0).contains(&s.environment_hue);
     if s.blend == 2 {
@@ -1745,6 +1760,12 @@ pub struct ReviewRow {
     pub(super) traced_raster: bool,
     pub(super) through: Option<f32>,
     pub(super) metal_kind: Option<u8>,
+    /// `kind` "program": its colour program kept (Reading::keep_program).
+    pub(super) keep_program: bool,
+    /// `traced` "hot": rock with lava in it (Reading::hot_hue).
+    pub(super) traced_hot: bool,
+    /// `colour` (r g b, 0 to 1): the colour it shows in place of its stages' (its program then not kept).
+    pub(super) colour: Option<[f32; 3]>,
 }
 
 /// The review's overrides: data/rt_materials.tsv, or a pack's RtMaterials.tsv. Its `debake` column is read by debake.rs.
@@ -1752,9 +1773,9 @@ pub struct ReviewRow {
 pub struct ReviewTable(Vec<ReviewRow>);
 
 /// The columns of a review table (a name's `_` may be a space).
-pub(super) const REVIEW_COLUMNS: [&str; 16] = [
+pub(super) const REVIEW_COLUMNS: [&str; 17] = [
     "model", "material", "class", "roughness", "metal", "ior", "thickness", "tint keep", "body", "shine", "emission", "note", "traced", "kind",
-    "through", "debake",
+    "through", "debake", "colour",
 ];
 
 /// The class names a row's `class` may be (Class::by_name).
@@ -1763,8 +1784,9 @@ pub(super) const CLASS_LIST: &str = "dielectric, gloss, metal, glass, cutout, ra
 impl ReviewTable {
     /// The table as its text says it; `#` lines and empty lines are skipped, a row may be shorter than the header (the
     /// cells it leaves out are empty). A column that is not REVIEW_COLUMNS, a row without a model or a material, a class
-    /// that is none, a number that is not one, an emission that is not three numbers, a `traced` that is not hidden or lens and
-    /// a `kind` that is neither art nor a metal are refused, naming `label`, the line and its row.
+    /// that is none, a number that is not one, an emission or a colour that is not three numbers (a colour's each 0 to 1), a
+    /// `traced` that is not hidden, lens, raster or hot and a `kind` that is not art, program or a metal are refused,
+    /// naming `label`, the line and its row.
     pub fn parse(text: &str, label: &str) -> anyhow::Result<ReviewTable> {
         use anyhow::{anyhow, bail};
         let mut head: Option<Vec<String>> = None;
@@ -1807,30 +1829,39 @@ impl ReviewTable {
                 "" => None,
                 v => Some(Class::by_name(&v.to_ascii_lowercase()).ok_or_else(|| anyhow!("{at}: class {v:?} is not one of {CLASS_LIST}"))?),
             };
-            let emission = match cell("emission") {
-                "" => None,
-                v => {
-                    let words: Vec<&str> = v.split_whitespace().collect();
-                    let numbers: Vec<f32> = words.iter().filter_map(|x| x.parse::<f32>().ok().filter(|x| x.is_finite())).collect();
-                    if words.len() != 3 || numbers.len() != 3 {
-                        bail!("{at}: emission {v:?} is not three numbers, r g b");
+            let three = |what: &str| -> anyhow::Result<Option<[f32; 3]>> {
+                match cell(what) {
+                    "" => Ok(None),
+                    v => {
+                        let words: Vec<&str> = v.split_whitespace().collect();
+                        let numbers: Vec<f32> = words.iter().filter_map(|x| x.parse::<f32>().ok().filter(|x| x.is_finite())).collect();
+                        if words.len() != 3 || numbers.len() != 3 {
+                            bail!("{at}: {what} {v:?} is not three numbers, r g b");
+                        }
+                        Ok(Some([numbers[0], numbers[1], numbers[2]]))
                     }
-                    Some([numbers[0], numbers[1], numbers[2]])
                 }
             };
+            let emission = three("emission")?;
+            let colour = three("colour")?;
+            if let Some(c) = colour.filter(|c| c.iter().any(|v| !(0.0..=1.0).contains(v))) {
+                bail!("{at}: colour {c:?} is not three numbers from 0 to 1");
+            }
             let traced_lens = cell("traced").eq_ignore_ascii_case("lens");
             let traced_raster = cell("traced").eq_ignore_ascii_case("raster");
+            let traced_hot = cell("traced").eq_ignore_ascii_case("hot");
             let traced_hidden = match cell("traced") {
                 "" => None,
                 v if v.eq_ignore_ascii_case("hidden") || traced_lens => Some(true),
-                _ if traced_raster => None,
-                v => bail!("{at}: traced {v:?} is not hidden, lens or raster"),
+                _ if traced_raster || traced_hot => None,
+                v => bail!("{at}: traced {v:?} is not hidden, lens, raster or hot"),
             };
+            let keep_program = cell("kind").eq_ignore_ascii_case("program");
             let metal_kind = match cell("kind").to_ascii_lowercase().as_str() {
-                "" => None,
+                "" | "program" => None,
                 "art" => Some(255),
                 v => Some(
-                    METAL_KINDS.iter().position(|(n, _)| *n == v).map(|k| k as u8 + 1).ok_or_else(|| anyhow!("{at}: kind {v:?} is not art or a metal's name"))?,
+                    METAL_KINDS.iter().position(|(n, _)| *n == v).map(|k| k as u8 + 1).ok_or_else(|| anyhow!("{at}: kind {v:?} is not art, program or a metal's name"))?,
                 ),
             };
             rows.push(ReviewRow {
@@ -1850,6 +1881,9 @@ impl ReviewTable {
                 traced_raster,
                 through: number_of("through")?,
                 metal_kind,
+                keep_program,
+                traced_hot,
+                colour,
             });
         }
         if head.is_none() {
@@ -1879,6 +1913,9 @@ impl ReviewTable {
             m.traced_raster |= row.traced_raster;
             m.through = row.through.or(m.through);
             m.metal_kind = row.metal_kind.or(m.metal_kind);
+            m.keep_program |= row.keep_program;
+            m.traced_hot |= row.traced_hot;
+            m.colour = row.colour.or(m.colour);
         }
         out
     }
@@ -1938,6 +1975,16 @@ impl ReviewTable {
             }
             if let Some(v) = row.metal_kind {
                 r.metal_kind = v;
+            }
+            if row.keep_program {
+                r.keep_program = true;
+            }
+            if row.traced_hot {
+                r.hot_hue = true;
+            }
+            if let Some(v) = row.colour {
+                r.base = v;
+                r.review_colour = Some(v);
             }
         }
     }
@@ -2235,6 +2282,45 @@ mod tests {
         assert_eq!(gloss.base, [0.95, 0.95, 1.0], "only the dark-base metal");
     }
 
+    /// A review's `kind` program keeps the colour program (no metal kind), its `traced` hot marks rock with lava in it, its
+    /// `colour` sets the colour it shows; a colour that is not three numbers from 0 to 1 is refused, naming the row.
+    #[test]
+    fn a_reviews_program_hot_rock_and_colour_are_read_and_a_bad_colour_refused() {
+        let head = "model	material	class	emission	traced	kind	colour
+";
+        let table = ReviewTable::parse(
+            &format!("{head}star	Foo	gloss			program
+rock	Rock		1 1 1	hot
+lake	Body	painted				0.24 0.51 0.68
+"),
+            "a test's table",
+        )
+        .unwrap();
+        let mut star = read(&painted());
+        table.apply("star", "Foo", &mut star);
+        assert!(star.keep_program && !star.hot_hue && star.review_colour.is_none());
+        assert_eq!((star.class, star.metal_kind), (Class::Gloss, 0), "kind program is no metal kind");
+        let mut rock = read(&painted());
+        table.apply("rock", "Rock", &mut rock);
+        assert!(rock.hot_hue && !rock.traced_hidden && !rock.keep_program);
+        assert_eq!(rock.emission, [1.0; 3]);
+        let mut lake = read(&painted());
+        table.apply("lake", "Body", &mut lake);
+        assert_eq!((lake.base, lake.review_colour), ([0.24, 0.51, 0.68], Some([0.24, 0.51, 0.68])));
+        assert!(!lake.traced_hidden && !lake.keep_program);
+        let merged = table.merged("lake", "Body").unwrap();
+        assert_eq!(merged.colour, Some([0.24, 0.51, 0.68]));
+        for (bad, said) in [("1.2 0 0", "from 0 to 1"), ("0.5 0.5", "three numbers"), ("red", "three numbers")] {
+            let text = format!("{head}lake	Body	painted				{bad}
+");
+            let refused = format!("{:#}", ReviewTable::parse(&text, "a test's table").unwrap_err());
+            assert!(refused.contains("line 2 (lake Body)") && refused.contains(said), "{bad}: {refused}");
+        }
+        let refused = format!("{:#}", ReviewTable::parse(&format!("{head}x	y			warm
+"), "t").unwrap_err());
+        assert!(refused.contains("not hidden, lens, raster or hot"), "{refused}");
+    }
+
     #[test]
     fn a_reviews_coat_takes_its_sheens_hue_and_an_unmetalled_metal_its_art() {
         // A coin: a review's gloss of kind art over a gold painted reflection is that gold, at least COAT_LEAST bright.
@@ -2389,7 +2475,7 @@ mod tests {
         assert_eq!((arena.class, arena.rule), (Class::Painted, UNLIT_TONE), "the offset tone shows as the game draws it");
         assert_eq!(as_gloss(&tone(10, 0)).class, Class::Gloss, "the vertex colour added whole is a colour, not an offset");
         assert_eq!(as_gloss(&tone(0, 2)).class, Class::Gloss, "no raster colour added");
-        // A review's bare metal of kind art stays a metal; a review's metal of a named kind, or a rule's, is the tone.
+        // A review's bare metal of any kind stays a metal (Tier A); a rule's metal is the tone.
         let as_metal = |kind: u8, rule: &'static str| {
             let m = tone(10, 2);
             let mut r = read(&m);
@@ -2398,7 +2484,7 @@ mod tests {
             r.class
         };
         assert_eq!(as_metal(255, REVIEW_RULE), Class::Metal, "the review's bare metal");
-        assert_eq!(as_metal(1, REVIEW_RULE), Class::Painted, "a review's gold: the tone as the game draws it");
+        assert_eq!(as_metal(1, REVIEW_RULE), Class::Metal, "a review's gold (Ghostly's door fittings): a metal");
         assert_eq!(as_metal(255, DARK_BASE_METAL), Class::Painted, "a rule's metal");
         // Added whole at one stage, the half taken off at the next (the walls' environment stage).
         let mut walls = tone(10, 0);

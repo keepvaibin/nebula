@@ -63,11 +63,12 @@ pub struct Recipe {
 }
 
 /// Crystal: clear refractive crystal, as a cut gem. ior 1.78, roughness 0.015 (a crisp mirror), no body (all clear: a
-/// body made the cages milky), 0.35 of the art's hue through it (its emerald, teal or gold, not neon paint), never
-/// drawn by the game over the traced picture (no raster sheen). One recipe for every crystal of the game: the cages and
-/// boxes (whole and breaking), the Crystal Switch, the Comet Observatory's jewels, Space Junk's crystals, the Power
-/// Star's and Grand Star's clear shells, Kamek's wand jewel and the Observatory's crystal backs.
-pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.35), body: Some(0.0) };
+/// body made the cages milky), 0.15 of the art's hue through it (at 0.35 the coin cages read murky green over the coin
+/// and the ground, pak-m5b; the owner 12-09: one crisp, slightly de-tinted family), never drawn by the game over the
+/// traced picture (no raster sheen). One recipe for every crystal of the game: the cages and boxes (whole and
+/// breaking), the Crystal Switch, the Comet Observatory's jewels, Space Junk's crystals, the Power Star's and Grand
+/// Star's clear shells, Kamek's wand jewel and the Observatory's crystal backs.
+pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.15), body: Some(0.0) };
 pub const CRYSTAL_BODIES: [(&str, &str); 23] = [
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
@@ -94,10 +95,8 @@ pub const CRYSTAL_BODIES: [(&str, &str); 23] = [
     ("spinningbox", "lambert15"),
 ];
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
-/// (HiLightMat*, CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
-pub const CRYSTAL_SHELLS: [(&str, &str); 11] = [
-    ("crystalcage*", "HiLightMat*"),
-    ("crystalbox*", "HiLightMat*"),
+/// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
+pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
     ("crystalcage*", "DustMat*"),
     ("capsulecage", "CrystalFaceMat*"),
     ("heavensdoorinsidecage", "CrystalFaceMat*"),
@@ -108,6 +107,9 @@ pub const CRYSTAL_SHELLS: [(&str, &str); 11] = [
     ("bosskameck", "StickJewelHiLightMat_v"),
     ("starduststartplanet", "CryB_v"),
 ];
+/// The coin cages' and Star Bit boxes' painted sheen: the cyan the game adds over the crystal, traced as the game adds
+/// it (neither hidden nor raster). Hidden (pak-m5b) the cages lost their cyan and the coin inside showed bare.
+pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), ("crystalbox*", "HiLightMat*")];
 
 /// Ice: clear ice, ior 1.31, roughness 0.03 (a sharp traced reflection: Mario upright over it, inverted in it), 0.7 of
 /// its art's tint (the Wii's cyan 0.3 clearer) and a 0.3 frost body (the floor reads as ice, not as a window onto the
@@ -137,13 +139,19 @@ pub const ICE_FLOORS: [(&str, &str); 20] = [
     ("tshapeplanetlow", "MaterialCode:Ice_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
 ];
-pub const ICE_SHELLS: [(&str, &str); 5] = [
-    ("iceringiceplanet", "BackFaceMat"),
+pub const ICE_SHELLS: [(&str, &str); 4] = [
     ("icesliproad", "BackFaceMat"),
     ("icecannonplanet", "BackFaceMat"),
     ("icemountainseesawslipa", "DIceFace01_v"),
     ("assemblyblockpartsice?", "IceBackFaceMat_v"),
 ];
+/// A frozen lake the game draws as an opaque body under its ice face (Freezeflame's): the body opaque and drawn (painted,
+/// never hidden: hidden, the starfield and the clouds under the planet showed through the floor), in the lake's colour
+/// lifted toward white by ICE_LAKE_LIFT in luma (the owner: 25 to 35 % lighter with the frost face over it); the face
+/// over it ice by ICE, its colour white (the game's face is a black added sheen: as its colour, a black frost body).
+/// Model, body, face, the lake's colour.
+pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
+pub const ICE_LAKE_LIFT: (f32, f32) = (1.1, 1.35);
 pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
@@ -170,27 +178,35 @@ pub const SPHERE_SHELLS: [(&str, &str); 3] =
 
 /// Tier A, bare polished metal: metal 1, roughness TIER_A_ROUGHNESS (a real traced mirror, never a chalky one). Every
 /// row of class metal is Tier A; these the owner named, each with its metal kind and the de-baking that takes the
-/// Wii's baked light out (debake_audit.rs OWNER_DEBAKE): Space Junk's start platform and assembly planet, and
-/// Loopdeeswoop's two gold spheres on its gate.
+/// Wii's baked light out (debake_audit.rs OWNER_DEBAKE): Space Junk's start platform and assembly planet,
+/// Loopdeeswoop's two gold spheres on its gate; and RTQA-023's metal trim, polished silver: the flip panels' rims (as a
+/// coat over their khaki art they read flat khaki) and Ghostly's Starshroom door ring (in its art's grey 0.34 of it).
 pub const TIER_A_ROUGHNESS: (f32, f32) = (0.10, 0.28);
-pub const TIER_A: [(&str, &str, Option<u8>, Option<f64>); 5] = [
+pub const TIER_A: [(&str, &str, Option<u8>, Option<f64>); 10] = [
     ("starduststartplanet", "MetalC_v", Some(255), Some(1.0)),
     ("starduststartplanet", "MetalE_v", Some(255), Some(1.0)),
     ("assemblyblockplanet", "MetalC_v", Some(255), Some(1.0)),
     ("assemblyblockplanet", "MetalE_v", Some(255), Some(1.0)),
     ("surfingracemaingate", "lambert19_v", Some(1), None),
+    ("flippanel", "Metal_v", Some(2), None),
+    ("flippanelplaneta", "Metal_v", Some(2), None),
+    ("flippanelreverse", "Metal_v", Some(2), None),
+    ("miniflippanelexgalaxy", "Metal_v", Some(2), None),
+    ("teresamansionplaneta", "Toge_v", Some(2), None),
 ];
 
 /// Tier B, painted or weathered metal: a satin coat over its art (gloss, metal 0, roughness in TIER_B_ROUGHNESS), its
 /// art's own colour and program (hit_record::review_unmetal), never a metal mirror that goes black over dark space.
-/// Space Junk's panels and bolts, Buoy Base, Megaleg, the pipes, the Koopa shells, the Topmen's
-/// bodies (their eyes a small gloss), the flip panels, the fleet's hulls.
+/// Space Junk's bolts, Buoy Base, Megaleg, the pipes, the Koopa shells, the Topmen's bodies (their eyes a small
+/// gloss), the fleet's hulls.
 pub const TIER_B: Recipe = Recipe { class: "gloss", roughness: Some(0.32), ior: None, tint_keep: None, body: None };
 pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
-pub const TIER_B_MEMBERS: [(&str, &str); 56] = [
-    ("starduststartplanet", "MetalA_v"),
+/// Tier B's unlit tones (Space Junk's MetalA_v panels: the game shows them the same on every side): painted, shown as
+/// their art (kind art: never lit, their backs never black in space), under a clear coat (shine 1, roughness in
+/// TIER_B_ROUGHNESS: the reflections pass traces it, the engine's r40).
+pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
+pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
     ("starduststartplanet", "whitenut_v"),
-    ("assemblyblockplanet", "MetalA_v"),
     ("assemblyblockplanet", "whitenut_v"),
     ("floaterlandparts?", "meisaiwall_v"),
     ("floaterlandparts?", "conclito_v"),
@@ -220,10 +236,6 @@ pub const TIER_B_MEMBERS: [(&str, &str); 56] = [
     ("waterroadcaveplanet", "dokan1_v"),
     ("koura", "koura_1_v"),
     ("kourashine", "koura_1_v"),
-    ("flippanel", "Metal_v"),
-    ("flippanelplaneta", "Metal_v"),
-    ("flippanelreverse", "Metal_v"),
-    ("miniflippanelexgalaxy", "Metal_v"),
     ("battleshipmoveparts?", "metalfloor_v"),
     ("battleshipmoveparts?", "moveA_metal_v"),
     ("kameckship", "Metal_v"),
@@ -261,8 +273,10 @@ pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
     ("itemblock", "ItemBlock"),
 ];
 /// Tier C whose colour is its program's (a Power Star's gold, green, red or bronze from the game's live colour
-/// registers): the same coat and glow, no metal kind, so its art and program are kept (hit_record::review_unmetal). As
-/// a metal over its painted reflection Good Egg's capsule star (foostar) traced pink, its red base with no program.
+/// registers): the same coat and glow, of kind program, so its record keeps the program whatever a rule made its base
+/// (rt_measure::keep_program; the census's rule rt_measure::PROGRAM_KEPT). As a metal over its painted reflection Good
+/// Egg's capsule star (foostar) traced pink (i58), and as a gloss whose base a rule made its white map, white-pink
+/// (m5b): each time its base was not the read one and its program was dropped.
 pub const TIER_C_PROGRAM: [(&str, &str); 2] = [("powerstar", "FooMat"), ("foostar", "lambert2_v*")];
 
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
@@ -300,6 +314,24 @@ pub const LAVA: [(&str, &str); 1] = [("submarinevolcanoinside", "LavaUnderGorund
 pub const LAVA_GLOWS: [&str; 2] = ["submarinevolcanoinside/lavaundergorund_v", "submarinevolcanobigcolumn/bigcalamop_mat_v"];
 pub const ACCENT_LAMPS: &str = "reversegravityroomplanet/";
 pub const ACCENT_LAMP_MOST: f32 = 20.0;
+/// Rock with lava in it, one material (traced hot: HIT2_HOT_HUE): lit as rock, its hot texels self-lit, emission over 0.
+pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalamOp_Mat_v")];
+
+/// Insides the game draws unlit at their painted colour with no light of their own in the tracer's scene: painted of kind
+/// art (rt_measure::painted_as_art), shown as the game draws them, never relit (Good Egg's capsule inside, relit by the
+/// night sky and the tower's shadows, read 0.34 for the game's 0.71, hue 199 for 157), and the white room's light
+/// stream (a ray of light, relit as a surface).
+pub const UNLIT_INSIDES: [(&str, &str); 9] = [
+    ("reversegravitytowerinside", "lambert2_v"),
+    ("reversegravitytowerinside", "lambert4_v"),
+    ("reversegravitytowerinside", "lambert5_v"),
+    ("reversegravitytowerinside", "lambert6_v"),
+    ("reversegravitytowerinside", "blinn3_v"),
+    ("reversegravitytowerinside", "blinn8_v"),
+    ("reversegravitytowerinside", "MapColor00002_v"),
+    ("reversegravitytowerinside", "CollOp_MapColor00001_v"),
+    ("whiteroom", "LiughtStreamMat_v"),
+];
 
 /// A far twin's ground that would follow its near model's largest class (hit_record::twin_of: Buoy Base's walls, now
 /// Tier B) and is no metal: matte as the near model's own.
@@ -325,6 +357,11 @@ pub const VISIBLE_SUN_STAGES: [&str; 10] = [
     "StarDustGalaxy",
     "TriLegLv1Galaxy",
 ];
+/// The most fill a stage with the game's sun in its sky takes (ambient gain), and the most sun (sun gain): with the
+/// engine's shade floor (r33) more lifted the shade toward grey (pak-m5b, ambient 1.6 and Buoy Base's sun 1.25: the
+/// tower 1.42x RT-off, saturation 0.81x, pink-white where the game's walls are terracotta).
+pub const SUN_STAGE_FILL_MOST: f32 = 1.25;
+pub const SUN_STAGE_SUN_MOST: f32 = 1.0;
 /// Highest a fixed sun stands over a stage whose sun the game sets low on its horizon (Sea Slide's), in degrees.
 pub const LOW_SUN_STAGES: [(&str, f32); 1] = [("OceanFloaterLandGalaxy", 25.0)];
 /// The most air a desert's golden haze may hold (Dusty Dune's: more washed its far planets to grey olive).

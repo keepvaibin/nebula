@@ -116,6 +116,9 @@ icemerameraking	0.75 0.92 1.0	400
 # flying form's. Rainbow Mario is invinciblemario above.
 icemario	0.75 0.92 1.0	300
 iceluigi	0.75 0.92 1.0	300
+# The ice form's material set (12-09, Agent 9): in m4 the ice form made no lamp ("6 glowing parts as lamps", none his),
+# so the game draws Mario's model with these materials, not the icemario model; the same cold light keyed to them.
+icemariomat	0.75 0.92 1.0	300
 # Bouldergeist's ghostly body and arms (translucent), a dim light of their own colour.
 polta/bodymat_v	own	120
 poltaleftarm/bodymat_v	own	60

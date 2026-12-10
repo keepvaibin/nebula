@@ -85,6 +85,10 @@ pub const HIT2_RASTER: u8 = 1 << 5;
 /// Bit 6 of flags 2: its painted reflection is multiplied by the vertex colour (Signals::environment_by_vertex): the
 /// tracer tints it by the art's hue at the pixel (rt_common.hlsli rt_env_tint_art), not the record's tint alone.
 pub const HIT2_ENV_BY_VERTEX: u8 = 1 << 6;
+/// Bit 7 of flags 2: one material for rock and the lava in it (rt_materials.tsv `traced` hot, Reading::hot_hue; Bonefin's
+/// column): lit as a surface, and where its art is hot (hue 0 to 40 degrees, saturation and value over 0.5) it shows
+/// itself as well, its art by that share times its emission (rt_record.h kRtmtHotHue2, rt_frame.hlsli rt_hot_hue).
+pub const HIT2_HOT_HUE: u8 = 1 << 7;
 
 /// Where the record keeps a water surface's wave scale (data/rt_water.tsv `wave_scale`): byte 102, the record's second
 /// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a flat surface. Every
@@ -278,6 +282,10 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     hit_record::unlit_tone_rule(m, r);
     hit_record::review_unmetal(reviewed && was_metal, art, r);
     hit_record::coat_in_its_sheen(reviewed, r);
+    // A review's colour over every rule's.
+    if let Some(colour) = r.review_colour {
+        r.base = colour;
+    }
     audit_row(stem, &m.name, r);
 }
 
@@ -583,10 +591,13 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
 }
 
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT,
-/// HIT2_RASTER, HIT2_ENV_BY_VERTEX). An unlit tone (hit_record::unlit_tone_rule) is never painted and lit: it shows
-/// itself. `map_debaked`: the de-baking takes its light out of its map on some mesh (model_write::map_debaked).
+/// HIT2_RASTER, HIT2_ENV_BY_VERTEX, HIT2_HOT_HUE). An unlit tone (hit_record::unlit_tone_rule) is never painted and lit: it
+/// shows itself, as does a review's painted row of kind art (its art as the game draws it, unlit: an inside lit by its
+/// paint, Good Egg's capsule). `map_debaked`: the de-baking takes its light out of its map on some mesh
+/// (model_write::map_debaked).
 pub fn flags2(m: &MaterialIr, r: &Reading, map_debaked: bool) -> u8 {
-    let painted_lit = r.class == Class::Painted && r.rule != hit_record::UNLIT_TONE && (super::debake::debakes(m) || map_debaked);
+    let shows_art = r.rule == hit_record::UNLIT_TONE || painted_as_art(r);
+    let painted_lit = r.class == Class::Painted && !shows_art && (super::debake::debakes(m) || map_debaked);
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
         | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
         | (if r.traced_lens { HIT2_LENS } else { 0 })
@@ -594,6 +605,26 @@ pub fn flags2(m: &MaterialIr, r: &Reading, map_debaked: bool) -> u8 {
         | (if hit_record::colour_unlit(m) { HIT2_COLOUR_UNLIT } else { 0 })
         | (if r.traced_raster { HIT2_RASTER } else { 0 })
         | (if r.signals.environment && r.signals.environment_by_vertex && r.env_map != 0xFF { HIT2_ENV_BY_VERTEX } else { 0 })
+        | (if r.hot_hue && r.class != Class::Emissive { HIT2_HOT_HUE } else { 0 })
+}
+
+/// A review's painted row of kind art (rt_materials.tsv): it shows its art as the game draws it, never lit by the tracer.
+pub fn painted_as_art(r: &Reading) -> bool {
+    r.class == Class::Painted && r.metal_kind == 255 && r.rule == hit_record::REVIEW_RULE
+}
+
+/// The census's rule for a review row of kind program whose record keeps its colour program (rt_census.rs TIER_C_PROGRAM).
+pub const PROGRAM_KEPT: &str = "the review: its colour program kept (rt_materials.tsv kind program)";
+/// The same row where the cook has no program to keep (no colour stage): the census test refuses it.
+pub const PROGRAM_NONE: &str = "the review asks its colour program kept, and it has none";
+
+/// A review row of kind program (Reading::keep_program): its colour back to the one its stages give (`read_base`),
+/// whatever a rule made it, so its record keeps the program (a base other than the read one has none). A review's colour
+/// stands over it.
+pub fn keep_program(read_base: [f32; 3], r: &mut Reading) {
+    if r.keep_program && r.review_colour.is_none() {
+        r.base = read_base;
+    }
 }
 
 /// One material's record (RTMT_BYTES): nebula_model.h's old NebulaModelHit, field for field.
@@ -765,6 +796,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             hit_record::apply_ray_rows(&mut r, &m.ray);
         }
         finish_reading(ir, stem, i, measures[i].thickness(), &mut r);
+        keep_program(read_base, &mut r);
         // A vertex colour its `ray` calls albedo holds no painted light: no environment share of it.
         if m.ray.vertex_albedo() {
             r.signals.environment_share = 0.0;
@@ -793,6 +825,9 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         let (glow, rule) = if r.traced_hidden || r.traced_lens || r.traced_raster { ([0.0; 4], hit_record::GLOW_NONE) } else { (glow, rule) };
         // Its colour program (program), where the colour is its stages' as read.
         let count = if r.base == read_base { count } else { 0 };
+        if r.keep_program && r.review_colour.is_none() {
+            r.rule = if count != 0 { PROGRAM_KEPT } else { PROGRAM_NONE };
+        }
         let stages_at = if count == 0 { 0 } else { (after_records + stages.len()) as u32 };
         // Its warp (warp), after its stages: only with a program, which says where the block is.
         let warped = if count != 0 { warp(m, count) } else { None };
@@ -1296,5 +1331,45 @@ mod tests {
             let _pack = test_scope(&[(Glow, layers[0]), (Glow, layers[1])]);
             assert_eq!(glow(&record_of("coin", "CoinMat_v")), wanted);
         }
+    }
+
+    /// A review of kind program takes its colour back to the read one (its record keeps the program) unless the review
+    /// gives a colour; a review's painted row of kind art shows its art (no HIT2_PAINTED_LIT) where a painted row of no
+    /// kind with painted light in its vertex colour is lit; a row traced hot sets HIT2_HOT_HUE on a lit class only.
+    #[test]
+    fn a_program_is_kept_an_art_shows_itself_and_hot_rock_is_marked() {
+        let mut r = hit_record::read(&white("Star"));
+        r.keep_program = true;
+        r.base = [1.0, 1.0, 1.0];
+        keep_program([0.4, 0.3, 0.2], &mut r);
+        assert_eq!(r.base, [0.4, 0.3, 0.2], "the read colour: its program kept");
+        r.review_colour = Some([0.1, 0.2, 0.3]);
+        r.base = [0.1, 0.2, 0.3];
+        keep_program([0.4, 0.3, 0.2], &mut r);
+        assert_eq!(r.base, [0.1, 0.2, 0.3], "a review's colour stands");
+        let mut plain = hit_record::read(&white("Plain"));
+        plain.base = [1.0, 1.0, 1.0];
+        keep_program([0.4, 0.3, 0.2], &mut plain);
+        assert_eq!(plain.base, [1.0, 1.0, 1.0], "no kind program: the rules' colour stands");
+
+        let mut m = white("Wall");
+        m.channels[0].material_source = 1;
+        assert!(super::super::debake::debakes(&m), "its vertex colour holds painted light");
+        let mut wall = hit_record::read(&m);
+        wall.class = Class::Painted;
+        wall.rule = hit_record::REVIEW_RULE;
+        assert_eq!(flags2(&m, &wall, false) & HIT2_PAINTED_LIT, HIT2_PAINTED_LIT, "painted, no kind: lit by the tracer");
+        wall.metal_kind = 255;
+        assert!(painted_as_art(&wall));
+        assert_eq!(flags2(&m, &wall, false) & HIT2_PAINTED_LIT, 0, "painted of kind art: its art as the game draws it");
+        wall.rule = "not lit, opaque";
+        assert_eq!(flags2(&m, &wall, false) & HIT2_PAINTED_LIT, HIT2_PAINTED_LIT, "kind art from no review is no review's");
+
+        let mut rock = hit_record::read(&white("Rock"));
+        assert_eq!(flags2(&white("Rock"), &rock, false) & HIT2_HOT_HUE, 0);
+        rock.hot_hue = true;
+        assert_eq!(flags2(&white("Rock"), &rock, false) & HIT2_HOT_HUE, HIT2_HOT_HUE, "rock with lava in it");
+        rock.class = Class::Emissive;
+        assert_eq!(flags2(&white("Rock"), &rock, false) & HIT2_HOT_HUE, 0, "an emissive shows itself whole already");
     }
 }
