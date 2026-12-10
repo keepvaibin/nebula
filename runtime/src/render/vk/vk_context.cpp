@@ -23,6 +23,8 @@
 #include "galaxy/windows_later.h"
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <winternl.h>
+#include <d3dkmthk.h>
 #include <xess/xess_vk.h>
 #endif
 
@@ -203,6 +205,151 @@ std::vector<std::uint64_t> dxgi_performance_order() {
 }
 #endif
 
+#if defined(_WIN32)
+// The Vulkan driver of the DXGI adapter with this LUID: the manifest its adapter key names ("VulkanDriverName", as the
+// Vulkan loader reads it), its file name alone; empty when it names none (a display-only adapter, a software one).
+// Drivers write the value as REG_MULTI_SZ or as REG_SZ (NVIDIA's and AMD's on the test PC: REG_SZ), and the kernel
+// refuses a query of the other type (STATUS_INVALID_PARAMETER), so each type is asked in turn.
+std::wstring adapter_vulkan_driver(std::uint64_t luid) {
+    const HMODULE gdi = luid != 0u ? ::galaxy::win::load_system_library(L"gdi32.dll") : nullptr;
+    const auto open = gdi != nullptr ? reinterpret_cast<decltype(&D3DKMTOpenAdapterFromLuid)>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromLuid")) : nullptr;
+    const auto query = gdi != nullptr ? reinterpret_cast<decltype(&D3DKMTQueryAdapterInfo)>(GetProcAddress(gdi, "D3DKMTQueryAdapterInfo")) : nullptr;
+    const auto close = gdi != nullptr ? reinterpret_cast<decltype(&D3DKMTCloseAdapter)>(GetProcAddress(gdi, "D3DKMTCloseAdapter")) : nullptr;
+    if (open == nullptr || query == nullptr || close == nullptr) {
+        return {};
+    }
+    D3DKMT_OPENADAPTERFROMLUID opened{};
+    static_assert(sizeof(opened.AdapterLuid) == sizeof(luid));
+    std::memcpy(&opened.AdapterLuid, &luid, sizeof(luid));
+    if (open(&opened) != 0) {
+        return {};
+    }
+    const auto ask = [&](ULONG type) {
+        std::wstring named;
+        std::vector<std::uint64_t> buffer((sizeof(D3DDDI_QUERYREGISTRY_INFO) + 7u) / 8u);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            auto* const info = reinterpret_cast<D3DDDI_QUERYREGISTRY_INFO*>(buffer.data());
+            std::memset(info, 0, buffer.size() * 8u);
+            info->QueryType = D3DDDI_QUERYREGISTRY_ADAPTERKEY;
+            info->QueryFlags.TranslatePath = 1u;
+            info->ValueType = type;
+            wcscpy_s(info->ValueName, L"VulkanDriverName");
+            D3DKMT_QUERYADAPTERINFO asked{};
+            asked.hAdapter = opened.hAdapter;
+            asked.Type = KMTQAITYPE_QUERYREGISTRY;
+            asked.pPrivateDriverData = info;
+            asked.PrivateDriverDataSize = static_cast<UINT>(buffer.size() * 8u);
+            if (query(&asked) != 0) {
+                break;
+            }
+            if (info->Status == D3DDDI_QUERYREGISTRY_STATUS_BUFFER_OVERFLOW && attempt == 0) {
+                buffer.resize((sizeof(D3DDDI_QUERYREGISTRY_INFO) + info->OutputValueSize + 7u) / 8u);
+                continue;
+            }
+            if (info->Status == D3DDDI_QUERYREGISTRY_STATUS_SUCCESS) {
+                named.assign(info->OutputString, wcsnlen(info->OutputString, info->OutputValueSize / sizeof(WCHAR)));
+            }
+            break;
+        }
+        return named;
+    };
+    std::wstring manifest = ask(REG_MULTI_SZ);
+    if (manifest.empty()) {
+        manifest = ask(REG_SZ);
+    }
+    D3DKMT_CLOSEADAPTER closed{};
+    closed.hAdapter = opened.hAdapter;
+    close(&closed);
+    return manifest.empty() ? std::wstring{} : std::filesystem::path(manifest).filename().wstring();
+}
+
+// Every DXGI adapter with a Vulkan driver, by Nebula Settings' name for it and its own (for the GRAPHICS CARD choice when
+// the loader starts one driver alone), with its driver's file name and LUID.
+struct DriverAdapter {
+    std::string identity;
+    std::string name;
+    std::wstring driver;
+    std::uint64_t luid = 0u;
+};
+std::vector<DriverAdapter> dxgi_driver_adapters() {
+    std::vector<DriverAdapter> found;
+    const HMODULE module = ::galaxy::win::load_system_library(L"dxgi.dll");
+    using Create = HRESULT(WINAPI*)(REFIID, void**);
+    const auto create = module != nullptr ? reinterpret_cast<Create>(GetProcAddress(module, "CreateDXGIFactory1")) : nullptr;
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (create == nullptr || FAILED(create(IID_PPV_ARGS(&factory)))) {
+        return found;
+    }
+    for (UINT index = 0u;; ++index) {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+        if (factory->EnumAdapters1(index, &adapter) == DXGI_ERROR_NOT_FOUND) {
+            return found;
+        }
+        DXGI_ADAPTER_DESC1 description{};
+        if (FAILED(adapter->GetDesc1(&description)) || (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0u) {
+            continue;
+        }
+        DriverAdapter a;
+        std::memcpy(&a.luid, &description.AdapterLuid, sizeof(a.luid));
+        a.driver = adapter_vulkan_driver(a.luid);
+        if (a.driver.empty()) {
+            continue;
+        }
+        a.identity = render::gpu_identity(description.VendorId, description.DeviceId, description.SubSysId);
+        char name[256] = {};
+        WideCharToMultiByte(CP_UTF8, 0, description.Description, -1, name, static_cast<int>(sizeof(name) - 1u), nullptr, nullptr);
+        a.name = name;
+        found.push_back(std::move(a));
+    }
+}
+
+// The loader started with the rendering adapter's driver alone (select_rendering_driver).
+bool s_driver_selected = false;
+
+// The Vulkan loader starts every installed driver at the first instance call, and a driver's start-up can end the
+// process: AMD's (its hook amdihk64, started by amdvlk64 as the loader negotiates with it) fast-fails when the exe's
+// folder is about 174 characters or more, so on a PC with an AMD integrated GPU beside another card the Vulkan
+// renderer closed at start with no word (RTQA-019). The loader starts here only the driver of the adapter that renders:
+// the one chosen in Nebula Settings, else Windows' first for performance (as the device ranking takes it), by the
+// manifest its adapter key names (VK_LOADER_DRIVERS_SELECT, read by the loader at its first instance call). A driver
+// choice already made in the environment (the loader's own variables) stands.
+void select_rendering_driver(const std::string& chosen_gpu) {
+    for (const wchar_t* name : {L"VK_LOADER_DRIVERS_SELECT", L"VK_LOADER_DRIVERS_DISABLE", L"VK_DRIVER_FILES", L"VK_ICD_FILENAMES",
+                                L"VK_ADD_DRIVER_FILES"}) {
+        if (GetEnvironmentVariableW(name, nullptr, 0u) != 0u) {
+            return;
+        }
+    }
+    const std::vector<DriverAdapter> adapters = dxgi_driver_adapters();
+    const DriverAdapter* pick = nullptr;
+    for (const DriverAdapter& a : adapters) {
+        if (!chosen_gpu.empty() && a.identity == chosen_gpu) {
+            pick = &a;
+        }
+    }
+    const std::vector<std::uint64_t> order = dxgi_performance_order();
+    for (std::size_t i = 0; pick == nullptr && i < order.size(); ++i) {
+        for (const DriverAdapter& a : adapters) {
+            if (pick == nullptr && a.luid == order[i]) {
+                pick = &a;
+            }
+        }
+    }
+    std::size_t others = 0u;
+    for (const DriverAdapter& a : adapters) {
+        others += pick != nullptr && a.driver != pick->driver ? 1u : 0u;
+    }
+    if (pick == nullptr || others == 0u) {
+        return;
+    }
+    if (SetEnvironmentVariableW(L"VK_LOADER_DRIVERS_SELECT", pick->driver.c_str()) != 0) {
+        s_driver_selected = true;
+        std::fprintf(stderr, "[vulkan] drivers: %ls alone, the driver of %s (%zu other adapter driver(s) not started)\n",
+                     pick->driver.c_str(), pick->name.c_str(), others);
+    }
+}
+#endif
+
 // A device as Nebula Settings names it.
 struct Adapter {
     std::string identity;  // gpu_identity
@@ -340,6 +487,11 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         return true;
     }
     failure_.clear();
+#if defined(_WIN32)
+    if (!::galaxy::launch_args().software_device) {
+        select_rendering_driver(chosen_gpu);
+    }
+#endif
     if (load_vulkan() != VK_SUCCESS) {
         std::fprintf(stderr, "[vulkan] no Vulkan loader\n");
         if (::galaxy::launch_args().software_device) {
@@ -582,6 +734,17 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         for (std::size_t i = 0; i < ranked.size(); ++i) {
             devices[i] = ranked[i].second;
         }
+#if defined(_WIN32)
+        // With the rendering adapter's driver alone started, the other cards are Windows' list of them (the same
+        // names: gpu_identity of the PCI ids), so the GRAPHICS CARD choice still offers them.
+        if (s_driver_selected) {
+            for (const DriverAdapter& a : dxgi_driver_adapters()) {
+                if (std::none_of(choices.begin(), choices.end(), [&a](const GpuChoice& c) { return c.identity == a.identity; })) {
+                    choices.push_back(GpuChoice{a.identity, a.name});
+                }
+            }
+        }
+#endif
         record_gpu_choices(std::move(choices));
     }
     // What the renderer needs of a device (vulkan_refusal): swapchains; Vulkan 1.1, or 1.0 with what Nebula takes from

@@ -44,6 +44,8 @@ static const LumaFunction* seed_given;      /* u32 GameDataFunction::getStarPiec
 static const LumaFunction* seed_give;       /* void GameDataFunction::addStarPieceGivingToTicoSeed(int, int) */
 static const LumaFunction* star_count;      /* s32 GameDataFunction::calcCurrentPowerStarNum() */
 static const LumaFunction* grand_count;     /* s32 GameDataFunction::calcGrandStarNum(const GameDataHolder *) */
+static const LumaFunction* star_give;       /* void GameDataFunction::setGameFlagPowerStarSuccess(const char *, s32, bool) */
+static const LumaFunction* star_has;        /* bool GameDataFunction::hasPowerStar(const char *, s32) */
 static const LumaFunction* game_data;       /* GameDataHolder *GameDataFunction::getCurrentGameDataHolder() */
 static const LumaFunction* is_luigi;        /* bool MR::isPlayerLuigi() */
 static const LumaFunction* is_dead;         /* bool MR::isDead(const LiveActor *) */
@@ -817,6 +819,39 @@ static void file_step_tick(void) {
     finish(1, 0);
 }
 
+/* A galaxy's star given to the file as taking it does (GameDataFunction::setGameFlagPowerStarSuccess): the save's star,
+   which the stage built next reads (the Observatory's domes and its core take theirs when they are built). 0, and `why`
+   set, where the game's table has no such galaxy or star: asked for one, the game writes past its tables. */
+static int give_star(const char* galaxy, int64_t star, const char** why) {
+    void* parser = 0;
+    const void* data = 0;
+    call0(scenario_parser, &parser);
+    if (parser != 0) {
+        void* args[] = {parser, (void*)&galaxy};
+        scenario_data->invoke(args, &data);
+    }
+    if (data == 0) {
+        *why = "save.power_stars: the game has no galaxy of that name";
+        return 0;
+    }
+    int32_t most = 0;
+    void* max_args[] = {(void*)data};
+    scenario_max->invoke(max_args, &most);
+    if (star < 1 || star > most) {
+        *why = "save.power_stars: the galaxy has no star of that number";
+        return 0;
+    }
+    int32_t number = (int32_t)star;
+    unsigned char owned = 1;
+    void* give_args[] = {0, (void*)&galaxy, &number, &owned};
+    star_give->invoke(give_args, 0);
+    unsigned char has = 0;
+    void* has_args[] = {0, (void*)&galaxy, &number};
+    star_has->invoke(has_args, &has);
+    *why = has != 0 ? 0 : "save.power_stars: the star did not take";
+    return has != 0;
+}
+
 static void start_stage(const char* name, const char* scenario_text, int is_step, int loaded) {
     int good = 0;
     const int64_t scenario = to_int(scenario_text, &good);
@@ -978,19 +1013,54 @@ static void setup_save(const Words* w) {
         finish(have == (uint32_t)want, "save.tico_seeds did not take (a count above the seed's most is not stored)");
         return;
     }
-    if ((same(item, "save.stars") || same(item, "save.grand_stars")) && w->count == 3u) {
+    /* A galaxy's Power Star, by its number in the galaxy's table. */
+    if (same(item, "save.power_star") && w->count == 4u) {
+        const int64_t star = to_int(w->word[3], &good);
+        const char* why = "save.power_stars: a star is a whole number";
+        const int given = good && give_star(w->word[2], star, &why);
+        Out key;
+        out_empty(&key);
+        put(&key, "setup.save.power_stars.");
+        put(&key, w->word[2]);
+        put(&key, ".");
+        put(&key, w->word[3]);
+        fact_bool(key.text, given);
+        finish(given, why);
+        return;
+    }
+    /* Grand Star n is the first star of its galaxy (the event flags SpecialStarGrand1-7 are read from those stars, so
+       a flag is not set alone): the file is given the first `want` in the game's order, as playing to them does
+       (NebulaModCalls.cpp kGrandStarGalaxies), never fewer than it has. */
+    if (same(item, "save.grand_stars") && w->count == 3u) {
+        static const char* const grand[7] = {"HeavensDoorGalaxy",    "TriLegLv1Galaxy",      "KoopaBattleVs1Galaxy",
+                                             "KoopaJrShipLv1Galaxy", "KoopaBattleVs2Galaxy", "FloaterOtaKingGalaxy",
+                                             "KoopaBattleVs3Galaxy"};
+        const int64_t want = to_int(w->word[2], &good);
+        void* holder = 0;
+        int32_t have = -1;
+        call0(game_data, &holder);
+        call1(grand_count, &holder, &have);
+        const char* why = "save.grand_stars: a file's Grand Stars are not taken away (it has more)";
+        if (good && want > have && want <= 7) {
+            for (int64_t i = 0; i < want; ++i) {
+                if (!give_star(grand[i], 1, &why)) {
+                    break;
+                }
+            }
+            call1(grand_count, &holder, &have);
+            why = "save.grand_stars did not take";
+        }
+        fact_int("setup.save.grand_stars", have);
+        finish(good && want == have, good ? why : "a number of stars is a whole number");
+        return;
+    }
+    if (same(item, "save.stars") && w->count == 3u) {
         const int64_t want = to_int(w->word[2], &good);
         int32_t have = -1;
-        if (same(item, "save.stars")) {
-            call0(star_count, &have);
-        } else {
-            void* holder = 0;
-            call0(game_data, &holder);
-            call1(grand_count, &holder, &have);
-        }
-        fact_int(same(item, "save.stars") ? "setup.save.stars" : "setup.save.grand_stars", have);
+        call0(star_count, &have);
+        fact_int("setup.save.stars", have);
         if (good && want != have) {
-            finish(0, "not built yet: setting a number of stars other than the file's own");
+            finish(0, "save.stars reads the file's own count; save.power_stars gives stars");
             return;
         }
         finish(good, "a number of stars is a whole number");
@@ -1754,6 +1824,8 @@ static const LumaImport imports[] = {
     LUMA_FUNCTION(seed_give, "GameDataFunction::addStarPieceGivingToTicoSeed", "void(int, int)"),
     LUMA_FUNCTION(star_count, "GameDataFunction::calcCurrentPowerStarNum", "s32()"),
     LUMA_FUNCTION(grand_count, "GameDataFunction::calcGrandStarNum", "s32(const GameDataHolder *)"),
+    LUMA_FUNCTION(star_give, "GameDataFunction::setGameFlagPowerStarSuccess", "void(const char *, s32, bool)"),
+    LUMA_FUNCTION(star_has, "GameDataFunction::hasPowerStar", "bool(const char *, s32)"),
     LUMA_FUNCTION(game_data, "GameDataFunction::getCurrentGameDataHolder", "GameDataHolder *()"),
     LUMA_FUNCTION(is_luigi, "MR::isPlayerLuigi", "bool()"),
     LUMA_FUNCTION(is_dead, "MR::isDead", "bool(const LiveActor *)"),

@@ -1,6 +1,8 @@
 #include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/RtRecord.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/Player/MarioAccess.hpp"
+#include "Game/Player/MarioActor.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/PlayerUtil.hpp"
@@ -33,6 +35,12 @@ namespace {
     u32 sFrame;
     bool sOpen;  // between frame() and publish()
     u32 sLastCuts;
+
+    // A form's own light (the tracer's alone; the game draws none): about the player's body's middle, cFormLift above his
+    // feet against his gravity, as wide as his body, so it lights the ground and walls about him standing as in flight.
+    // Fire's warm orange (his fireballs' colour, rt_glow.tsv mariofireball) and the Red Star's crimson gold, in candela.
+    const f32 cFormLift = 80.0f, cFormRadius = 70.0f;
+    const f32 cFireCandela = 300.0f, cFlyingCandela = 400.0f;
 
     // Whether the host's ray tracing draws (nebula_rt_set_tracing): set from the renderer's side, read by draw code. A file-scope
     // word, no function-local static. 0 is what every run starts with and what a replay sees.
@@ -140,6 +148,18 @@ namespace GameLightSignal {
             sWork.landing.gravity[2] = pGravity->z;
         } else {
             sWork.landing.valid = 0;
+        }
+
+        // The player's form's light: read only (his form and place), never written.
+        const MarioActor* pPlayer = MarioAccess::getPlayerActor();
+        if (pPlayer != nullptr && pFeet != nullptr && pGravity != nullptr && !MR::isDead(pPlayer) && !MR::isHiddenModel(pPlayer) &&
+            (pPlayer->mPlayerMode == PlayerMode_Fire || pPlayer->mPlayerMode == PlayerMode_Foo)) {
+            const bool fire = pPlayer->mPlayerMode == PlayerMode_Fire;
+            const Vec3f middle(pFeet->x - pGravity->x * cFormLift, pFeet->y - pGravity->y * cFormLift, pFeet->z - pGravity->z * cFormLift);
+            NebulaRtLight light = fire ? lightOf(NebulaHost::objectId(pPlayer), NEBULA_RT_LIGHT_PLAYER, middle, 1.0f, 0.5f, 0.15f, 0.0f, cFormRadius)
+                                       : lightOf(NebulaHost::objectId(pPlayer), NEBULA_RT_LIGHT_PLAYER, middle, 1.0f, 0.42f, 0.2f, 0.0f, cFormRadius);
+            light.candela = fire ? cFireCandela : cFlyingCandela;
+            RtRecord::addLight(sWork, light);
         }
     }
 

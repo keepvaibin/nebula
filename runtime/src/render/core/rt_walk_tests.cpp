@@ -820,8 +820,8 @@ bool the_reference_traces_every_sample() {
 }
 
 // The path-traced reference (--diagnostics rt-paths): the surfaces, the path tracer once a frame, its means as the
-// filters' images, then the real-time composite; none of the real-time filters or the sun's reference; its eight images
-// made only while it is asked for.
+// filters' images, the air by its own volume (rt_volume_ref.hlsl) where the stage has air, then the real-time composite;
+// none of the real-time filters or the sun's reference; its eight images made only while it is asked for.
 bool the_paths_trace_once_a_frame() {
     bool ok = true;
     RtPlanInput plan_in{true, true, true};
@@ -839,15 +839,25 @@ bool the_paths_trace_once_a_frame() {
         }
         const std::vector<std::string_view> expected{"primary-vis",       "surface",        "sharc-clear", "sharc-update",
                                                      "sharc-resolve",     "paths",          "paths-out",   "reflect-out",
+                                                     "volume-paths",      "scatter",
                                                      "primary-vis-clear", "surface-clear",  "sun-clear",   "transmit-paths",
                                                      "clear",             "apply-lit"};
         std::string got;
         for (const std::string_view name : names) {
             got.append(name).append(" ");
         }
-        ok &= expect(plan.paths && !plan.reference && !plan.indirect && plan.clear && !plan.volume && names == expected,
-                     ("the paths' plan: the surfaces, the cache, the path tracer, its images, the specular picture, the clear "
-                      "layer with T traced, the lit apply; got " + got).c_str());
+        ok &= expect(plan.paths && !plan.reference && !plan.indirect && plan.clear && plan.volume && names == expected,
+                     ("the paths' plan: the surfaces, the cache, the path tracer, its images, the specular picture, the air by "
+                      "the reference's own volume, the clear layer with T traced, the lit apply; got " + got).c_str());
+        RtPlanInput no_air = plan_in;
+        no_air.volume = false;
+        const RtPlan no_air_plan = rt_plan(no_air);
+        bool air_node = false;
+        for (std::uint32_t n = 0; n < no_air_plan.count; ++n) {
+            air_node = air_node || kRtNodes[no_air_plan.nodes[n]].volume;
+        }
+        ok &= expect(no_air_plan.paths && !no_air_plan.volume && !air_node && no_air_plan.count == expected.size() - 2u,
+                     "a stage without air: none of the air's");
         RtPlanInput dry = plan_in;
         dry.clear = false;
         const RtPlan dry_plan = rt_plan(dry);

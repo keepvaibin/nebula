@@ -16,9 +16,11 @@ pub const ICE_FORMS: [&str; 5] = ["icemario", "iceluigi", "icemariomat", "icemar
 /// The Star Bit crystals (Gusty Garden, Melty Molten, Freezeflame, Good Egg, Bowser Jr.'s fleet): solid coloured
 /// crystal, their body keeping CRYSTAL_BODY_TINT of their art's colour as an absorption over the way through them
 /// (Beer's law at the row's thickness), so a facet seen through reads the emerald or teal the game draws. At 0.05 kept
-/// (and 0.1 by default, held to 0.85 of white) they traced a milky white shell with the Star Bits washed out (RTQA-002).
+/// (and 0.1 by default, held to 0.85 of white) they traced a milky white shell with the Star Bits washed out; at 0.35
+/// Gusty Garden's still read pale (saturation 0.51 of the art's, the painted sheen added over it: RTQA-002), so 0.7, as
+/// the ice forms keep.
 pub const CRYSTAL_BODIES: [&str; 2] = ["crystalbox", "crystalboxbreak"];
-pub const CRYSTAL_BODY_TINT: f32 = 0.35;
+pub const CRYSTAL_BODY_TINT: f32 = 0.7;
 
 /// The painted shells the tracer draws as they are, and why: an opaque mirror card is the game's own reflected model
 /// (the renderer leaves out only blended layers, and the card is the room's mirror); Twin Falls' mirror sheet is a water

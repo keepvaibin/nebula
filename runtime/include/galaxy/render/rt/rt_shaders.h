@@ -25,14 +25,15 @@ enum class RtShader : unsigned {
     SunBlur, Reactive,
     Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, Omm, NearRays, NearTime,
-    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, Count
+    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, Count
 };
 
 // The reference path tracer's passes (core/rt_walk.cpp: dispatched only under --diagnostics rt-paths): a developer's
 // ground truth, not play. The back ends make their pipelines at their first
 // dispatch, not at the start, so the player's start never waits on the driver's compile of the largest modules.
 [[nodiscard]] constexpr bool rt_shader_made_on_first_use(RtShader shader) noexcept {
-    return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference;
+    return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference ||
+           shader == RtShader::VolumeReference;
 }
 
 // Each of `passes` made by `make(pass)` (true: made), the passes shared out over worker threads, up to the machine's

@@ -112,7 +112,8 @@ The run starts with no saves. The test creates file 1 through the game's own new
 | `character` | `mario` | `mario` or `luigi`. |
 | `spin` | `false` | `true` gives the spin and the star pointer, as the Luma at the start of the game does. |
 | `stars` | `0` | Power stars owned. |
-| `grand_stars` | `0` | Grand stars, 0 to 7. |
+| `grand_stars` | `0` | Grand stars, 0 to 7: the first that many in the game's order, each its galaxy's first star, set before the stage loads, so the Observatory shows its domes and core as they are with that many. A file is never given fewer than it has. The game opens the Observatory at a scenario set by the count: 3 or 4 give 2, 5 or 6 give 3, fewer give 1 (or 4 just after the first); a test's `stage.scenario` names that one. |
+| `power_stars` | None | Power Stars by galaxy and star number, such as `{ "EggStarGalaxy": [1, 2] }`. A galaxy or star the game does not have ends the test as `setup-failed`. |
 | `flags` | None | Game event flags to switch on, by the game's names, such as `"PowerStarGet"`. |
 | `values` | None | Game event values by name, such as `{ "LibraryOpenNewStarCount": 0 }`. |
 | `tico_seeds` | None | Star bits already given to each Hungry Luma, by its seed number (the luma's placement argument 7), such as `{ "4": 50 }`. A luma given its full count is fed when its stage loads. |

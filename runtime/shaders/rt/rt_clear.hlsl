@@ -52,6 +52,9 @@ static const float kFallShade = 0.75f, kFoamThrough = 0.5f;
 // 0.6, with the paint kept under the trace thinned to kWaterPaintShare over shallows, the water kept under half its
 // Fresnel mirror and read dull, hardly reflecting (the owner, 12-08: "more reflective").
 static const float kWaterPaintSky = 0.15f;
+// The share of a glass shell's painted sheen's luminance its traced mirror must hold to give the mirror its colour (below
+// it the sheen's colour comes in, whole where the mirror holds nothing).
+static const float kSheenHue = 0.25f;
 // The glint's roughness: water's surface carries waves below a pixel's size; polished glass and crystal a trace of
 // scratches (0.02: the sun's disc mirrored crisp, not a blur).
 static const float kWaterGlint = 0.15f, kGlassGlint = 0.02f;
@@ -265,8 +268,17 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float paint_share = water ? kWaterPaintSky * water_cover : foam ? fall_matte : 0.0f;
     r *= film_swing;
     // A glass shell (Space Junk's bubbles) keeps its painted sheen where the traced mirror is darker: by the mirror alone
-    // its rim, nearly all mirror, took the black of space and the bubbles showed black rings (RTQA-004).
-    const float3 mirrored = framed_mirror ? sheen : air_body ? f * r : max(f * r * (1.0f - paint_share), sheen);
+    // its rim, nearly all mirror, took the black of space and the bubbles showed black rings (RTQA-004). The sheen holds
+    // the mirror's brightness, the traced image its colour: where the traced mirror holds kSheenHue of the sheen's
+    // luminance or more, its own colour raised to the sheen's (what it shows stays what it is), the sheen whole where
+    // it meets nothing (open space). By the larger of the two a channel at a time, Rosalina's teal dress mirrored in the
+    // Observatory's glass floor took the floor's pale painted red and read grey-white (RTQA-024).
+    const float3 traced_mirror = f * r * (1.0f - paint_share);
+    const float traced_l = dot(traced_mirror, float3(0.2126f, 0.7152f, 0.0722f)), sheen_l = dot(sheen, float3(0.2126f, 0.7152f, 0.0722f));
+    const float3 sheen_held = traced_l >= sheen_l ? traced_mirror
+                                                  : lerp(sheen, traced_mirror * (sheen_l / max(traced_l, 1e-6f)),
+                                                         saturate(traced_l / max(kSheenHue * sheen_l, 1e-6f)));
+    const float3 mirrored = framed_mirror ? sheen : air_body ? f * r : sheen_held;
     // The mirror's view holds its reflection: no Fresnel share off it. A painted share carries its own surface's picture:
     // what the mirror takes from it there is not taken (by 1 - F whole Beach Bowl's fall went grey at its grazing edges).
     const float keep = framed_mirror ? 1.0f : 1.0f - f * (1.0f - paint_share);

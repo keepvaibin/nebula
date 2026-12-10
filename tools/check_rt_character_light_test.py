@@ -1,8 +1,9 @@
 """check_rt_character_light.py's own checks, run by ctest (galaxy_rt_character_light_check_tests): the tree as it is
 passes, and each planted fault is refused (the camera key back as a floor in rt_apply, the lit colour multiplied for a
 character, a character's own light set in rt_item_light, its fill in rt_fill_light, a character boost in the hit shading,
-the key read from the set table, the table back at 64 bytes, an emission decoded twice, a character's emission at its
-light's strength, the lamps through a hit's sky share)."""
+the key read from the set table, the fill back at 64 bytes, the set's lights read outside rt_set_light_alpha or as a
+colour, an emission decoded twice, a character's emission at its light's strength, the lamps through a hit's sky
+share)."""
 import contextlib
 import io
 import pathlib
@@ -111,8 +112,17 @@ class CharacterLight(unittest.TestCase):
     def test_the_key_read_from_the_set_table(self):
         self.refused(lambda t: t.replace(COMMON, "(set - 1u) * kSetBytes + 16u", "(set - 1u) * kSetBytes + 48u"), "past its fill")
 
-    def test_the_table_back_at_64_bytes(self):
-        self.refused(lambda t: t.replace(COMMON, "static const uint kSetBytes = 32u;", "static const uint kSetBytes = 64u;"), "kSetBytes 64")
+    def test_the_fill_back_at_64_bytes(self):
+        self.refused(lambda t: t.replace(COMMON, "kSetFillBytes = 32u,", "kSetFillBytes = 64u,"), "kSetFillBytes 64")
+
+    def test_the_lights_read_as_light(self):
+        self.refused(lambda t: t.replace(COMMON, "    const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes));",
+                                         "    const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes + kSetFillBytes + 16u));"),
+                     "outside rt_set_light_alpha")
+
+    def test_the_lights_colour(self):
+        self.refused(lambda t: t.replace(COMMON, "    return attn * facing * lcol.a;", "    return attn * facing * lcol.r;"),
+                     "lcol.r")
 
     def test_the_ray_skip_of_its_own_body_stays_allowed(self):
         with Tree() as tree:

@@ -8,7 +8,10 @@ Refused:
   frame's light) and rt_fill_light (a character takes no fill), and to set g_ray_own_slot (a ray passes over its own
   body at its start: geometry, not light);
 - rt_item_light or rt_fill_light without their character clause;
-- a light set's table read past its fill (kSetBytes 32: the camera key is not uploaded);
+- a light set's fill read past its 32 bytes (kSetFillBytes: no camera key beside it); the set's lights after it (the
+  raster's rows) read anywhere but rt_set_light_alpha, or there as anything but an alpha: they light a colour
+  program's lit alpha channel, the art's own alpha arithmetic (the Observatory floor's 1.4 (1 - RASA), RTQA-021),
+  never a pixel;
 - the rig's helpers back: rt_eye_key, rt_base_over, kEyeKeyShare, rt_item_character;
 - what a ray meets: a glow's emission decoded twice (rt_lin(h.emission): its strength over 1 raised to the 2.4th
   power, a glowing body flat white in glass and mirrors), a character's emission over its art's colour (rt_hit_read
@@ -24,7 +27,8 @@ SHADERS = "runtime/shaders/rt"
 COMMON = "rt_common.hlsli"
 FLAG = "kItemSetCharacter"
 GONE = ("rt_eye_key", "rt_base_over", "kEyeKeyShare", "rt_item_character")
-SET_BYTES = 32
+FILL_BYTES = 32
+LIGHTS_READER = "rt_set_light_alpha"
 
 
 def function_body(text, name):
@@ -76,12 +80,30 @@ def problems(root):
                 continue
             found.append(f"{SHADERS}/{path.name}:{n}: reads {FLAG}: a character shaded apart from the ground under it")
         for m in re.finditer(r"kSetBytes\s*\+\s*(\d+)u?", text):
-            if int(m.group(1)) >= SET_BYTES:
+            if int(m.group(1)) >= FILL_BYTES:
                 n = text.count("\n", 0, m.start()) + 1
                 found.append(f"{SHADERS}/{path.name}:{n}: reads a light set past its fill (+{m.group(1)})")
         m = re.search(r"static\s+const\s+uint\s+kSetBytes\s*=\s*(\d+)u?\s*;", text)
-        if m and int(m.group(1)) != SET_BYTES:
-            found.append(f"{SHADERS}/{path.name}: kSetBytes {m.group(1)}: a light set is its fill alone ({SET_BYTES})")
+        if m and int(m.group(1)) != FILL_BYTES:
+            found.append(f"{SHADERS}/{path.name}: kSetBytes {m.group(1)}: a light set is its fill alone ({FILL_BYTES})")
+        m = re.search(r"\bkSetFillBytes\s*=\s*(\d+)u?", text)
+        if m and int(m.group(1)) != FILL_BYTES:
+            found.append(f"{SHADERS}/{path.name}: kSetFillBytes {m.group(1)}: a light set's fill is {FILL_BYTES} bytes")
+        # The set's lights (after its fill): read by rt_set_light_alpha alone, as an alpha.
+        reader = function_body(text, LIGHTS_READER)
+        span = None
+        if reader is not None:
+            start = text.index(reader)
+            span = (start, start + len(reader))
+            for c in re.finditer(r"\blcol\.(?!a\b)\w+", reader):
+                n = text.count("\n", 0, start + c.start()) + 1
+                found.append(f"{SHADERS}/{path.name}:{n}: {LIGHTS_READER} reads a light's {c.group(0)}: its lights give an alpha alone, not a colour")
+        for m in re.finditer(r"\bkSetFillBytes\b", text):
+            line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.start())]
+            if re.match(r"\s*static\s+const\s+uint\b", line) or (span and span[0] <= m.start() < span[1]):
+                continue
+            n = text.count("\n", 0, m.start()) + 1
+            found.append(f"{SHADERS}/{path.name}:{n}: reads a light set's lights outside {LIGHTS_READER}")
         for m in re.finditer(r"rt_lin\(\s*h\.emission\b", text):
             n = text.count("\n", 0, m.start()) + 1
             found.append(f"{SHADERS}/{path.name}:{n}: rt_lin(h.emission): an emission decoded twice, its strength raised to a power")

@@ -632,7 +632,7 @@ def read_setup(t, bare, seed, language, classes):
     lines.append("setup file 1")
     if "save" in t:
         s = t["save"]
-        keys_known(s, "save", {"character", "spin", "stars", "grand_stars", "flags", "values", "tico_seeds"})
+        keys_known(s, "save", {"character", "spin", "stars", "grand_stars", "power_stars", "flags", "values", "tico_seeds"})
         if "character" in s:
             c = text(s, "character", "save")
             if c not in ("mario", "luigi"):
@@ -647,6 +647,15 @@ def read_setup(t, bare, seed, language, classes):
             if g > 7:
                 raise HarnessError("save.grand_stars is 0 to 7")
             lines.append("setup save.grand_stars %d" % g)
+        if "power_stars" in s:
+            if not isinstance(s["power_stars"], dict):
+                raise HarnessError("save.power_stars must be an object: a galaxy's name to its stars' numbers")
+            for galaxy, stars in s["power_stars"].items():
+                plain(galaxy, "save.power_stars key")
+                if not isinstance(stars, list) or not stars or any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in stars):
+                    raise HarnessError("save.power_stars.%s is a list of star numbers from 1" % galaxy)
+                for n in stars:
+                    lines.append("setup save.power_star %s %d" % (galaxy, n))
         if "flags" in s:
             if not isinstance(s["flags"], list):
                 raise HarnessError("save.flags must be a list")

@@ -173,7 +173,7 @@ constexpr bool in_paths(const RtNode& node) noexcept {
     return node.paths || (!node.reference && (node.shader == RtShader::PrimaryVis || node.shader == RtShader::Surface)) ||
            (node.clear && (node.shader == RtShader::Sun || node.shader == RtShader::Clear)) || node.shader == RtShader::SharcClear ||
            node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve || node.shader == RtShader::ReflectOut ||
-           (node.shader == RtShader::Apply && !node.reference && node.reads[5] == RtRes::LightsOut);
+           (node.shader == RtShader::Apply && !node.reference && node.reads[5] == RtRes::LightsOut) || node.shader == RtShader::Scatter;
 }
 
 // A node the game's lamps need (rt_lights.hlsl, its filters, the apply that adds their light): planned on a frame with
@@ -272,8 +272,11 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     if (in.paths) {
         plan.paths = true;
         plan.clear = in.clear;
+        // The air too where the stage has it: the reference's own light in it (rt_volume_ref.hlsl), integrated as in real
+        // time; without, a hazy stage's real time was measured against a picture with no air at all (RTQA-027).
+        plan.volume = in.volume;
         for (std::size_t i = 0; i < kRtNodeCount; ++i) {
-            if (in_paths(kRtNodes[i]) && (!kRtNodes[i].clear || plan.clear)) {
+            if (in_paths(kRtNodes[i]) && (!kRtNodes[i].clear || plan.clear) && (!kRtNodes[i].volume || plan.volume)) {
                 plan.nodes[plan.count++] = static_cast<std::uint8_t>(i);
             }
         }
@@ -1086,7 +1089,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = shading_frame ? shade_at : 0u;
             } else if (node.shader == RtShader::Clear) {
                 pc.pass[2] = scatter_ran ? 2u : 0u;  // g_pass.z bit 1: the air's scatter is bound (t18)
-            } else if (node.shader == RtShader::Volume) {
+            } else if (node.shader == RtShader::Volume || node.shader == RtShader::VolumeReference) {
                 pc.pass[1] = volume_preset(volume_level(in.parts));
                 pc.pass[2] = history && volume_before_ ? 1u : 0u;
             } else if (node.shader == RtShader::Scatter) {

@@ -234,7 +234,7 @@ float3 transmit_shade(TransmitLook k, float3 fill, inout uint seed) {
     const uint paths = max(uint(g_pass_value[0].x), 1u);
     float3 sum = float3(0.0f, 0.0f, 0.0f);
     for (uint p = 0u; p < paths; ++p) {
-        sum += ref_mirror(k.from, k.dir, 0.0f, seed);
+        sum += ref_mirror(k.from, k.dir, 0.0f, float3(0.0f, 0.0f, 0.0f), seed);
     }
     return sum / float(paths);
 #else
@@ -355,6 +355,55 @@ static const uint kWalkSteps = kInsideSegments + 1u;
 // rebuilt from the depth or the guide's distance stands off the traced triangle by up to that.
 static const float kOwnLeastSkins = 3.0f;
 static const uint kStepFirst = 0u, kStepSheet = 1u, kStepLast = 2u;
+
+// The share of a water sheet's paint at `here` that is a thin bright line it lays over its own body (a ripple's line, a
+// crest's streak: Beach Bowl's lagoon paints 4 x its line map squared between its body's blue and cyan): its luminance
+// over the darkest of the water's paint kLineReach pixels about it, as a share of its own (a white top-hat). Such a
+// line keeps the game's whole cover where the body keeps the water's paint share (rt_water_paint_share): by that
+// share alone the lagoon's ripple lines were lost under the clear water (RTQA-016). A line wider than twice the reach
+// is body at its middle. Only the sheet's own paint about it counts (`item`, the pixel's item): where the sea's sheet
+// meets the lagoon's, the sea's blue against the lagoon's paler paint read as a line, and its edge drew a hard blue
+// line along the shore of the stacked sheets (int-r19, Beach Bowl).
+static const int kLineReach = 5;
+// The least saturation ((most - least) / most, linear) a water's paint must have to give its deep water its hue: under
+// it the paint is a white line, foam or the sky's glare, and the body keeps kWaterBody.
+static const float kWaterHueSaturation = 0.3f;
+// The deep water's colour at a pixel the game paints, over kWaterBody: the paint's chromaticity at kWaterBody's
+// luminance (what multiplies kWaterBody to it), 1 where the paint is unknown or pale. The water at depth takes the
+// art's hue, stage by stage: by kWaterBody for every sea Surfing's green water read blue and Sea Slide's cyan wave navy
+// (RTQA-016; the owner: clearer, never bluer). Its luminance stays kWaterBody's (how much a sea sends back).
+float3 rt_water_body_hue(float4 layer) {
+    if (!(layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint))) {
+        return float3(1.0f, 1.0f, 1.0f);
+    }
+    const float3 c = rt_lin(layer.rgb);
+    const float most = max(c.r, max(c.g, c.b)), least = min(c.r, min(c.g, c.b));
+    if (!(most > 1e-4f) || most - least < kWaterHueSaturation * most) {
+        return float3(1.0f, 1.0f, 1.0f);
+    }
+    const float3 lum = float3(0.2126f, 0.7152f, 0.0722f);
+    return (c / max(dot(c, lum), 1e-6f)) / (kWaterBody / dot(kWaterBody, lum));
+}
+float rt_paint_line(int3 here, float4 layer, uint item) {
+    const float own = dot(rt_lin(layer.rgb), float3(0.2126f, 0.7152f, 0.0722f));
+    if (!(own > 1e-4f)) {
+        return 0.0f;
+    }
+    uint width, height;
+    g_layer_base.GetDimensions(width, height);
+    const int2 most = int2(int(width) - 1, int(height) - 1);
+    float least = own;
+    [unroll] for (int k = 0; k < 8; ++k) {
+        const int2 way_to = int2(k == 0 || k == 4 || k == 5 ? 1 : k == 1 || k == 6 || k == 7 ? -1 : 0,
+                                 k == 2 || k == 4 || k == 6 ? 1 : k == 3 || k == 5 || k == 7 ? -1 : 0);
+        const int3 there = int3(clamp(here.xy + way_to * kLineReach, int2(0, 0), most), 0);
+        const float4 other = g_layer_base.Load(there);
+        if (other.a > 0.5f * (kRtLayerOwn + kRtLayerPaint) && g_item_map.Load(there).x == item) {
+            least = min(least, dot(rt_lin(other.rgb), float3(0.2126f, 0.7152f, 0.0722f)));
+        }
+    }
+    return saturate((own - least) / own);
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -793,8 +842,10 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             // What the way under it lets through of what is seen (Pope and Fry's ratios and the particles;
             // rt_water_view), and what the water sends back in its own colour over that way.
-            const float3 through = seen * rt_water_view(way) + rt_water_scattered(way, sun_v);
-            t = bottomless >= 1.0f ? rt_water_scattered(1e30f, sun_v) : lerp(through, rt_water_scattered(1e30f, sun_v), bottomless);
+            const float3 body_hue = rt_water_body_hue(g_layer_base.Load(here));
+            const float3 through = seen * rt_water_view(way) + rt_water_scattered(way, sun_v) * body_hue;
+            t = bottomless >= 1.0f ? rt_water_scattered(1e30f, sun_v) * body_hue
+                                   : lerp(through, rt_water_scattered(1e30f, sun_v) * body_hue, bottomless);
             // The game's own paint of the water over that, as its draw blends it (its program's colour and alpha, or a
             // code-drawn sea's: rt_surface.hlsl sea_paint): what shows through kept by 1 - a (and a sea's tint of the
             // frame behind), its colour added at a, lit as its draw lights it (by the sun and the sky where its program
@@ -809,7 +860,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float4 layer = g_layer_base.Load(here);
             if (layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint)) {
                 const float paint_share = rt_water_paint_share(way, bottomless);
-                const float a = paint_share * rt_paint_cover(at, (layer.a - kRtLayerPaint) / (1.0f - kRtLayerPaint));
+                const float a = lerp(paint_share, 1.0f, rt_paint_line(here, layer, item)) *
+                                rt_paint_cover(at, (layer.a - kRtLayerPaint) / (1.0f - kRtLayerPaint));
                 const float3 lit = (g_items.Load(at + 4u) & kItemLit) != 0u
                                        ? rt_sun_facing(saturate(dot(n, g_sun.xyz))) * sun_v + max(g_sky_light.rgb, 0.0f)
                                        : float3(1.0f, 1.0f, 1.0f);
