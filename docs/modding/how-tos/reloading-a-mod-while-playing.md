@@ -63,7 +63,7 @@ To choose other saves, add `--dev-save`:
 |---|---|
 | `isolated` | Saves of dev mode's own. This is the default. |
 | `main` | Your own save files. |
-| `preset:120stars` | A save file with every star, in a folder of its own. Use it to test a mod that needs a finished game. |
+| `preset:120stars` | A save file of a finished game, in a folder of its own: Mario's file 1 with 120 Power Stars, every one but the Grand Finale's. The game makes it the first time you use it. Use it to test a mod that needs a finished game. |
 
 ```shell
 lumalink run . --dev-save preset:120stars
