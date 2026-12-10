@@ -547,6 +547,7 @@ struct RtFrameInput {
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
+    float water_hue = 1.0f;                // the share of the water's own hue in its loss (the stage's row, g_water.y)
     float wave_origin[3]{};
     // Black holes' cores the rays bend about (rt_apply.hlsl rt_lens): centre in the eye's space, radius; radius 0 none.
     float lens[4][4]{};                // the anchor world_from_eye is taken from (g_look.xyz: the waves' world)

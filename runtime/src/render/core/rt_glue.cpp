@@ -1493,7 +1493,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 if (art_luma > 1e-6f) {
                     float art_hue[3];
                     core::rt_sky_hue(art, kRtSkyHue, kRtSkyRatio, art_hue);
-                    const float lit = std::clamp(dome_luma / (kRtSkyLitShare * std::max(art_fill, 1e-6f)), 0.0f, 1.0f);
+                    // By the stage's share of the dome's hue (rt_stages.tsv sky hue: 0 a backdrop the game never lights by).
+                    const float lit = std::clamp(dome_luma / (kRtSkyLitShare * std::max(art_fill, 1e-6f)), 0.0f, 1.0f) *
+                                      std::clamp(stage_row.sky_hue, 0.0f, 1.0f);
                     for (unsigned c = 0; c < 3u; ++c) {
                         hue[c] = art_hue[c] + (hue[c] - art_hue[c]) * lit;
                     }
@@ -1981,6 +1983,17 @@ void RenderCore::rt_review_hidden() {
                 held.push_back(i);
             }
             continue;
+        }
+        // The player's mark where a surface hides him (DrawType_PlayerSilhouette, in the phase after the volumes: his
+        // model with no colour and no depth written, the stencil added where a surface stands in front of him) is held
+        // with the fill and drawn just before it, over the scene's full depth (MARKS).
+        if (draws.phase == kRtPhaseNoShadow) {
+            for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+                const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
+                if ((state >> 20u & 3u) != 0u && (state & (kRtColourWrite | kRtDepthWrite)) == 0u) {
+                    held.push_back(i);
+                }
+            }
         }
         for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
             const NebulaFrameItem& item = list.items[i];
@@ -4675,6 +4688,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
     }
     in.water_clear = stage.water_clear;
     in.wave_scale = stage.wave_scale;
+    in.water_hue = stage.water_hue;
     if (stage_hash != rt_->stage_told) {
         rt_->stage_told = stage_hash;
         std::fprintf(stderr, "[rt] the stage %08x: %s (sun %u, gains %.2f %.2f, exposure %.0f to %.0f lux, water clear %.0f)\n",

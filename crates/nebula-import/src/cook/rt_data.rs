@@ -27,9 +27,9 @@ pub enum Table {
 }
 
 /// The columns of a stage table (the `note` says what a picture showed; the renderer does not read it).
-const STAGE_COLUMNS: [&str; 14] = [
+const STAGE_COLUMNS: [&str; 16] = [
     "stage", "sun", "sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "air colour", "water clear",
-    "wave scale", "shadow sets", "note",
+    "wave scale", "shadow sets", "note", "water hue", "sky hue",
 ];
 /// The columns of an effect table.
 const EFFECT_COLUMNS: [&str; 4] = ["effect", "class", "luminance", "behaviour"];
@@ -164,6 +164,8 @@ fn check_stage(parsed: &Parsed, row: &Row, at: &str) -> Result<()> {
         ("air", 0.0, 0.01),
         ("water clear", 1.0, 100000.0),
         ("wave scale", 0.01, 1.0),
+        ("water hue", 0.0, 1.0),
+        ("sky hue", 0.0, 1.0),
     ] {
         if !cell(name).is_empty() {
             number(at, &name.replace(' ', "_"), cell(name), low, high)?;
@@ -446,6 +448,8 @@ mod tests {
             (row("A\t\t\t\t\t\t200\t100"), "NebulaData/Rt.tsv line 3 (A): exposure_high \"100\" is below exposure_low \"200\""),
             (row("A\t\t\t\t\t\t\t\t\t\t0"), "NebulaData/Rt.tsv line 3 (A): wave_scale \"0\" is not a number from 0.01 to 1"),
             (row("A\t\t\t\t\t\t\t\t\t\t\tyes"), "NebulaData/Rt.tsv line 3 (A): shadow_sets \"yes\" is not keep or empty"),
+            ("stage\twater hue\tsky hue\nA\t1.5\t\n".into(), "NebulaData/Rt.tsv line 2 (A): water_hue \"1.5\" is not a number from 0 to 1"),
+            ("stage\twater hue\tsky hue\nA\t\t-1\n".into(), "NebulaData/Rt.tsv line 2 (A): sky_hue \"-1\" is not a number from 0 to 1"),
             ("# only a note\n".into(), "NebulaData/Rt.tsv: no header row"),
         ];
         for (text, said) in cases {

@@ -970,6 +970,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
     fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm_from
+    fc.water[1] = std::isfinite(in.water_hue) ? std::clamp(in.water_hue, 0.0f, 1.0f) : 1.0f;  // rt_common.hlsli rt_water_hue
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
     std::memcpy(fc.sun_curve, in.sun_curve, sizeof(fc.sun_curve));  // rt_frame.hlsli rt_sun_facing
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a

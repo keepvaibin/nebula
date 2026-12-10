@@ -35,11 +35,20 @@ struct RtStage {
     float sun_size = 0.0175f;
     float ambient_gain = 1.0f;
     float sky_gain = 1.0f;
+    // How much of the dome's hue the lighting sky takes (rt_glue.cpp, the lighting sky), the game's own ambient's hue the
+    // rest: 1 a sky that lights its world (a day's blue), 0 a painted backdrop whose colour the game never lights by
+    // (Bonefin's navy nebula: by its blue the brown asteroids read blue-black and the bones in the water ball sky blue,
+    // RTAAA-014, RTAAA-017).
+    float sky_hue = 1.0f;
     float exposure_low = 40.0f;
     float exposure_high = 150.0f;
     float air = 0.0f;
     float air_colour[3] = {1.0f, 1.0f, 1.0f};
     float water_clear = 1770.0f;
+    // How much of its own colour the water's loss takes (rt_common.hlsli rt_water_hue): 1 red first, as a sea's (a white
+    // bed under a few metres of it cyan); 0 a grey loss, as the game draws its water balls with no absorption at all
+    // (Bonefin's arena: its bones read sky blue under the sea's hue where the game shows them grey-green).
+    float water_hue = 1.0f;
     // The code-drawn water's waves (OceanBowl, OceanRing, OceanSphere: no material row in rt_water.tsv), 0.01 to 1 of the
     // open sea's (rt_waves.hlsli sea_calm_from).
     float wave_scale = 1.0f;

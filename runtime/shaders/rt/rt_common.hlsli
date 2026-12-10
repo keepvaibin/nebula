@@ -1306,13 +1306,17 @@ static const float kWaterLayer = 2.0f;  // water hits this near one another are 
 // royal blue and the open sea navy; at 0.035 Sea Slide's wave still went from the game's cyan to a deep navy and
 // Loopdeeloop's green sea blue (RTQA-016). The way is in units of the stage's water clear, green's 1/e way.
 static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.0565f) / 0.0565f;
-// Water's colour, every body of it alike: what its way absorbs, at kWaterHue of its hue. Whole (1): the way's own
+// Water's colour: what its way absorbs, at the stage's share of its hue (g_water.y, rt_stages.tsv water hue). Whole (1): the way's own
 // absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
 // half, red came back halfway toward grey and Beach Bowl's lagoon read a grey violet over its sand).
-static const float kWaterHue = 1.0f;
+// A stage whose water the game draws with no absorption (a water ball: Bonefin's arena) takes 0, a grey loss: by the
+// sea's hue its bones read sky blue in a cyan light where the game shows them grey-green (RTAAA-017).
+float rt_water_hue_share() {
+    return saturate(g_water.y);
+}
 float3 rt_water_hue(float3 c) {
     const float l = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
-    return lerp(float3(l, l, l), c, kWaterHue);
+    return lerp(float3(l, l, l), c, rt_water_hue_share());
 }
 // What `way` units under water let through of a light's beam (the sun's down to a bed, a lamp's, a shadow ray's): the
 // water's absorption alone, its particles scattering the beam forward and keeping it.
@@ -1336,7 +1340,7 @@ float rt_water_cover(float way) {
 }
 // The colour every body of water scatters back where it is deep (its scattering colour, as HDRP's water and Unreal's
 // single layer water take one with an absorption distance), one for all of them so no two waters meet at a seam: the
-// game's own water colour (OceanRing's cWaterColor, 0x76D7FF) in linear light at kWaterHue of its hue, at luminance
+// game's own water colour (OceanRing's cWaterColor, 0x76D7FF) in linear light at its whole hue, at luminance
 // 0.24. Clear sea water sends back a few percent of the light that enters it (its reflectance under the surface, 0.02
 // to 0.05 in the open ocean, more over a pale bed: a lagoon's sand and lime); at 0.3 deep water read as pale paint over
 // its bed, hiding what lies under it (Beach Bowl's sunken arch, its shells and weed) and the sky its surface mirrors; at
