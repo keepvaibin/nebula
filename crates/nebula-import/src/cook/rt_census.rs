@@ -268,9 +268,8 @@ pub const TIER_B_MEMBERS: [(&str, &str); 52] = [
 /// (emission, with their rt_glow row a light) so they gleam in space and in shade. Coins, purple coins, the
 /// ?-coin, the Koopa plate coin, Launch Stars and Sling Stars, ? blocks, the Power Star's gold.
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
-pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
+pub const TIER_C_MEMBERS: [(&str, &str); 6] = [
     ("coin", "lambert3_v"),
-    ("purplecoin", "lambert3_v"),
     ("questioncoin", "lambert*"),
     ("koopaplatecoin", "MetalMat_v*"),
     ("superspindriver", "lambert2_v*"),
@@ -283,6 +282,12 @@ pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
 /// Egg's capsule star (foostar) traced pink (i58), and as a gloss whose base a rule made its white map, white-pink
 /// (m5b): each time its base was not the read one and its program was dropped.
 pub const TIER_C_PROGRAM: [(&str, &str); 2] = [("powerstar", "FooMat"), ("foostar", "lambert2_v*")];
+/// Tier C shown as the game draws it: painted of kind art (its program kept, never lit by the sky) under a clear coat
+/// (shine, roughness in TIER_C_SHOWN_ROUGHNESS: the engine's r40 traces it), its glow kept. The purple coin: as a gloss
+/// coat in its sheen's hue it took the castle's navy night sky as its light and read one flat blue-violet, its star's
+/// magenta relief gone (RTAAA-009, Agent 3 and Agent 9 12-10 02:49).
+pub const TIER_C_SHOWN: [(&str, &str); 1] = [("purplecoin", "lambert3_v")];
+pub const TIER_C_SHOWN_ROUGHNESS: (f32, f32) = (0.1, 0.3);
 
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
 pub const SOFT: Recipe = Recipe { class: "dielectric", roughness: Some(0.8), ior: None, tint_keep: None, body: None };

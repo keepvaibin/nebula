@@ -491,6 +491,15 @@ fn metals_are_bare_painted_or_collectible() {
             more.push(format!("tier C {model} {material}: kind {:?} metal {:?} emission {:?} glow {:?}", row.metal_kind, row.metal, row.emission, glow_of(&glows, model, material)));
         }
     }
+    for (model, material) in in_family(&families, &TIER_C_SHOWN) {
+        let row = review.merged(model, material).unwrap_or_default();
+        let coat = row.shine.is_some_and(|v| v > 0.0) && row.roughness.is_some_and(|r| (TIER_C_SHOWN_ROUGHNESS.0..=TIER_C_SHOWN_ROUGHNESS.1).contains(&r));
+        if row.class != Some(Class::Painted) || row.metal_kind != Some(255) || row.colour.is_some() || !coat || row.traced_hidden == Some(true) || row.traced_raster
+            || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0)
+        {
+            more.push(format!("tier C shown {model} {material}: {:?}", (row.class, row.metal_kind, row.shine, row.roughness, row.colour)));
+        }
+    }
     faults.extend(more);
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
@@ -670,6 +679,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let program = in_family(&families, &TIER_C_PROGRAM);
     let insides = in_family(&families, &UNLIT_INSIDES);
     let coated: BTreeSet<(&str, &str)> = TIER_B_COATED.iter().copied().collect();
+    let shown = in_family(&families, &TIER_C_SHOWN);
     let (ice_floors, ice_shells) = (in_family(&families, &ICE_FLOORS), in_family(&families, &ICE_SHELLS));
     let (spheres, sphere_shells) = (in_family(&families, &SPHERES), in_family(&families, &SPHERE_SHELLS));
     let tier_c: BTreeSet<_> = in_family(&families, &TIER_C_MEMBERS).union(&in_family(&families, &TIER_C_PROGRAM)).copied().collect();
@@ -725,8 +735,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if program.contains(&key) && c[24] != rt_measure::PROGRAM_KEPT {
             faults.push(format!("{pair}: a Power Star's colour program dropped (rule {:?})", c[24]));
         }
-        if (insides.contains(&key) || coated.contains(&key)) && (class != "painted" || c[13] == "1") {
-            faults.push(format!("{pair}: an inside or a coated panel cooked {class} hidden {}", c[13]));
+        if (insides.contains(&key) || coated.contains(&key) || shown.contains(&key)) && (class != "painted" || c[13] == "1") {
+            faults.push(format!("{pair}: an inside, a coated panel or a shown collectible cooked {class} hidden {}", c[13]));
         }
         // A kept sprite (kind sprite: Flip-Swap's dashes) cooks its sprite as a painted reflection, never the traced sun's
         // highlight in its place.
