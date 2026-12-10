@@ -1236,6 +1236,13 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
 static uint g_ray_own_slot = 0xFFFFFFFFu;
 static float g_ray_own_reach = 0.0f;
 static const float kCharacterSkin = 12.0f, kCharacterSkinFront = 3.0f;
+// An instance whose caster's drop volume the raster keeps (rt_glue.cpp kRtKindDropKept: a clipped card, a pair no other
+// instance takes): the game's shadow is its shadow, so the sun's rays (a shadow ray's mask with the glowing bodies:
+// rt_sun.hlsl, rt_shade.hlsli's sun mask; the lamps' leave kMaskGlow out) pass it. One shadow a caster.
+static const uint kKindDropKept = kKindCard | kKindClipped;
+bool rt_sun_ray(uint mask) {
+    return (mask & (kMaskShadowOnly | kMaskGlow)) == (kMaskShadowOnly | kMaskGlow);
+}
 // The one walk of every ray that wants what it meets (occluder_at_but here, rt_closest in rt_shade.hlsli): the item,
 // triangle, the weights of its second and third corners and the distance of the hit it keeps; false where none.
 // `cull`: RAY_FLAG_CULL_BACK_FACING_TRIANGLES for a ray that sees what the raster draws (the eye's, rt_primary_vis.hlsl):
@@ -1260,6 +1267,9 @@ bool nearest_on_ray(float3 origin, float3 direction, float reach, uint mask, boo
         }
         const uint id = query.CandidateInstanceID();
         const uint kind = rt_hit_kind(id);
+        if ((kind & kKindDropKept) == kKindDropKept && rt_sun_ray(mask)) {
+            continue;  // a caster whose shadow the game draws
+        }
         if (own != 0xFFFFFFFFu && rt_hit_item(id) == own_id && ((own & kOwnWhole) != 0u || (kind & kKindCard) != 0u)) {
             continue;  // the billboard's own sun card; its own clump
         }
@@ -1915,6 +1925,9 @@ bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint o
             continue;
         }
         const uint id = query.CandidateInstanceID();
+        if ((rt_hit_kind(id) & kKindDropKept) == kKindDropKept && rt_sun_ray(mask)) {
+            continue;  // a caster whose shadow the game draws (nearest_on_ray)
+        }
         bool passed = false;
         const uint at = g_at.x + rt_hit_item(id) * kItemBytes;
         if (!plain && g_items.Load(at) == own) {

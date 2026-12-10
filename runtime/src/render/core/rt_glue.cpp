@@ -545,6 +545,16 @@ constexpr std::uint8_t kRtPhaseNoShadow = 1u;
 // Its phase of the fill (MotionSignal::ScenePhase_SilhouetteAndFillShadow): half black where the stencil is set, by the
 // drop shadows' volumes the tracer leaves to the game and by the player's mark where a surface hides him.
 constexpr std::uint8_t kRtPhaseFill = 6u;
+// An instance whose caster's drop volume the raster keeps (rt_drops: the sun too far off its drop's line for the traced
+// shadow to stand for it): a card that is clipped, a pair no other instance takes (a clipped part is a cutout too),
+// so not opaque (rt_scene.cpp), and the sun's rays pass it (rt_common.hlsli nearest_on_ray, kKindDropKept). One
+// shadow a caster: with both, each coin on L-MTL-coin's tower cast the game's disc under it along its gravity and
+// the sun's shadow off to the side. Every other ray meets it as before.
+constexpr std::uint32_t kRtKindDropKept = rt::kKindCard | rt::kKindClipped;
+// Whether `slot` is in `sorted` (a frame's sorted slot list); 0 never.
+bool rt_slot_in(const std::vector<std::uint32_t>& sorted, std::uint32_t slot) {
+    return slot != 0u && std::binary_search(sorted.begin(), sorted.end(), slot);
+}
 constexpr std::uint32_t kRtNoMap = 0xFFFFFFFFu;
 // Item word 20 of a clear-layer draw over the frame's copy (framed glass, a lake; its word 8 kRtNoMap): rt_surface.hlsl's second layer
 // writes its program's colour with the copy read black as well (Framed2), rt_clear.hlsl lays the traced view through
@@ -1826,6 +1836,7 @@ bool RenderCore::rt_takes_lamps() {
     lamps.clear();
     rt_->frame_core_found = false;
     rt_->frame_hidden_volumes.clear();
+    rt_->frame_drop_kept.clear();
     rt_->frame_beam_lamps.clear();
     rt_->frame_hidden_lights.clear();
     rt_->frame_hidden_clear.clear();
@@ -1978,6 +1989,8 @@ void RenderCore::rt_drops(const NebulaRtSignals& signals) {
         if (taken) {
             hidden.push_back(drop.volume);
             ++rt_->frame_drops_taken;
+        } else if (!holds(players, drop.caster)) {
+            rt_->frame_drop_kept.push_back(drop.caster);  // its shadow is the game's: the sun's rays pass it
         }
     }
     // The player's own shadow is no drop volume: MarioActor's CollisionShadow lays his shape on the collision polygons
@@ -1999,6 +2012,9 @@ void RenderCore::rt_drops(const NebulaRtSignals& signals) {
     }
     std::sort(hidden.begin(), hidden.end());
     hidden.erase(std::unique(hidden.begin(), hidden.end()), hidden.end());
+    std::vector<std::uint32_t>& kept = rt_->frame_drop_kept;
+    std::sort(kept.begin(), kept.end());
+    kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
 }
 
 void RenderCore::rt_review_hidden() {
@@ -4273,6 +4289,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.
                 skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | rt::kMaskEarly | (glow_body ? rt::kMaskGlow : rt::kMaskSolid);
+                skin.kind = !second && rt_slot_in(rt_->frame_drop_kept, item.slot) ? kRtKindDropKept : 0u;
                 rt_->frame_blended += second ? 1u : 0u;
                 rt_->frame_framed_glass += framed_glass ? 1u : 0u;
                 rt_->frame_skins.push_back(skin);
@@ -4300,6 +4317,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                             : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskGlow
                                      : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
             instance.kind = (cut.cutout || clipped) && !dome && !second ? rt::kKindCutout | (clipped ? rt::kKindClipped : 0u) : 0u;
+            instance.kind |= !dome && !second && rt_slot_in(rt_->frame_drop_kept, item.slot) ? kRtKindDropKept : 0u;
             rt_->frame_cutouts += cut.cutout && !dome && !second ? 1u : 0u;
             rt_->frame_blended += second ? 1u : 0u;
             rt_->frame_framed_glass += framed_glass ? 1u : 0u;

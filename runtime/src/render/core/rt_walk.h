@@ -717,6 +717,9 @@ public:
     // The game's drop shadows this walk: the slots of the volumes' draws the raster leaves out (sorted: the tracer draws
     // those shadows), and the landing cue's line in the world (the feet, the body's radius; the drop's way, its length).
     std::vector<std::uint32_t> frame_hidden_volumes;
+    // The casters whose drop volume the raster keeps (sorted slots, the player's never): the game's shadow is theirs,
+    // so the sun's rays pass them (rt_glue.cpp kRtKindDropKept).
+    std::vector<std::uint32_t> frame_drop_kept;
     // The second layer's water and glass draws this walk (their items' places in the frame's list, their structures'
     // keys), and of them those the raster leaves out after the tracer's point (sorted: the clear layer's colour stands for
     // them, rt_clear.hlsl), those whose structure is built.
