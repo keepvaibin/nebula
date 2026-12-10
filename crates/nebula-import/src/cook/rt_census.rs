@@ -169,7 +169,10 @@ pub const ICE_CRACKS: [(&str, &str); 5] = [
 /// Glass spheres and domes (Rolling Gizmo's Star Ball the reference; the owner over RTQA-013): clear crisp glass, ior
 /// 1.5, roughness 0.015, a light 0.15 tint, no body: sharp reflections of the sky and starfield, what is inside seen
 /// through. Space Junk's pull-star bubbles and the UFO's dome, Good Egg's capsule, the Observatory's machine dome. Their
-/// painted inside and rim glow are left out (SPHERE_SHELLS): no opaque or cloudy shell.
+/// painted inside and rim glow are left out (SPHERE_SHELLS): no opaque or cloudy shell. A sphere whose inside is left
+/// out is a shell (thickness 0, its two walls): its far face was that inside, so as a solid a look into it met no face
+/// to leave by and ended on nothing, the disc and the fish inside the Snow Capsule's ball gone (RTAAA-007, Agent 3
+/// 12-10 04:25, p26).
 pub const SPHERE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.15), body: Some(0.0) };
 pub const SPHERES: [(&str, &str); 6] = [
     ("tamakoro", "Empty"),

@@ -418,6 +418,12 @@ fn every_glass_sphere_is_clear() {
     let (mut faults, count) = held_to(review, &spheres, &SPHERE, "sphere");
     assert_eq!(count, SPHERES.len(), "each sphere a material of the game");
     faults.extend(hidden(review, &in_family(&families, &SPHERE_SHELLS), "sphere shell"));
+    for &(model, material) in &spheres {
+        let inside_out = SPHERE_SHELLS.iter().any(|(m, _)| *m == model);
+        if inside_out && !review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0)) {
+            faults.push(format!("sphere {model} {material}: its inside left out, yet not a shell (thickness 0)"));
+        }
+    }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
