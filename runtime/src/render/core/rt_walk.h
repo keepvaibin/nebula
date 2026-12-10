@@ -787,6 +787,9 @@ public:
     // (a dome, a glow, a drawn shadow); another camera's or no rows; blended or not in the depth; a mesh with no
     // structure; drawn after the tracer's point in the list (in the depth the apply sees, not in the scene).
     std::uint32_t frame_left[5]{};
+    // Opaque draws whose review row leaves them to the game (RtLook::raster): the row acts on a blended draw alone, so
+    // these are traced as solids and the row does nothing. Counted and named, never silent (an invariant refuses any).
+    std::uint32_t frame_raster_opaque = 0u;
     // The frame's other lights (rt_scene_items), in the world: the particle effects' draws that are lights
     // (RtEffects.tsv), and the glowing parts with a bound (their candela by the exposure, once it is known); with
     // how many of each the scene drew and how many the list took (the audit's G6).

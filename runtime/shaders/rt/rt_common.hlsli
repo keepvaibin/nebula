@@ -1699,12 +1699,18 @@ float3 rt_clear_through(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return rt_clear_through_art(at, rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f));
 }
-// What one face of a clear thing passes: half its body (the square root of its through-colour) and 1 - F head on by
-// its own index (Schlick's F0 = ((n - 1) / (n + 1))^2: glass 0.96, crystal 1.8 0.918, a bubble 1.33 0.98).
-float3 rt_clear_face(uint at) {
-    const float n = rt_clear_ior(at);
+// What one face of a clear thing passes: half its body (the square root of its through-colour) and half of what a
+// clear sheet of its index passes, the light reflected between its two faces counted (Stokes: a sheet passes
+// (1 - R) / (1 + R), R = ((n - 1) / (n + 1))^2 head on): glass 0.961 a face, crystal 1.78 0.924, a bubble 1.33 0.990.
+// By 1 - R a face, a sheet's inner reflections lost, a crystal cage passed 0.85 of the sun before its tint and the
+// star ball inside it read dim (L-CRY-sdcage); a clear crystal sheet now passes 0.854, glass 0.923.
+float rt_sheet_face(float n) {
     const float r = (n - 1.0f) / (n + 1.0f);
-    return sqrt(rt_clear_through(at)) * (1.0f - r * r);
+    const float reflected = r * r;
+    return sqrt((1.0f - reflected) / (1.0f + reflected));
+}
+float3 rt_clear_face(uint at) {
+    return sqrt(rt_clear_through(at)) * rt_sheet_face(rt_clear_ior(at));
 }
 
 // What the blended things on a ray let through, rgb; `first`: how far along the first of them stands (-1:

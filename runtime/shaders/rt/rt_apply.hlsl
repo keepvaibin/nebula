@@ -51,8 +51,9 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);  // rgb what is added over the scene's colour
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lamps_seen : register(u2);  // rgb D in light units (the next frame's hits)
 
-// How much of the light the landing cue takes at its middle.
-static const float kLandingCue = 0.30f;
+// How much of the light the landing cue takes at its middle: the game's drop shadow under him reads plainly on lit
+// grass and stone (L-DROP); at 0.30 it showed as a faint smudge where he would land.
+static const float kLandingCue = 0.65f;
 // The sun a leaf's far side takes: a crown of leaves this share of its own (the cook's 0.6: some 0.36), a card or a
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;

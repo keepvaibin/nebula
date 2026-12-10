@@ -522,6 +522,9 @@ constexpr float kRtWorldKeyLeast = 0.25f;
 // the shaded faces of the daylight stages read 0.25 to 0.4 of the game's (Breakdown's blocks, Flip-Swap's panels,
 // Dusty Dune's planks: RTQA-015) and the whole frame 0.70 to 0.84.
 constexpr float kRtAmbientShare = 1.0f;
+// The share of the game's key on a face a camera rig lights that the space fill takes (rt_glue.cpp art_fill): a face
+// half turned to it, cos 60 degrees.
+constexpr float kRtRigFacing = 0.5f;
 // The black holes' cores kept a frame (the frame constants bend rays about all four, the nearest first: rt_frame.hlsli g_lens).
 constexpr std::size_t kRtLensesMost = 4u;
 // A black hole core mesh's radius over its horizon's: the warp sphere ends where the whole bend does, 3R.
@@ -1386,8 +1389,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                                  rt_->frame_effect_lamps.size());
                     for (std::size_t k = 0; k < std::min<std::size_t>(lamps.size(), 12u); ++k) {
                         const core::RtLamp& lamp = *lamps[k];
-                        std::fprintf(stderr, "[rt]     lamp kind %u: %.0f cd, radius %.0f, %.0f from the eye, colour %.2f %.2f %.2f\n", lamp.kind,
-                                     static_cast<double>(lamp.candela), static_cast<double>(lamp.radius), away(&lamp),
+                        // A particle effect's lamp names its effect by rt_effect_hash (its row in rt_effects.tsv).
+                        std::fprintf(stderr, "[rt]     lamp kind %u (source %08x): %.0f cd, radius %.0f, %.0f from the eye, colour %.2f %.2f %.2f\n", lamp.kind,
+                                     static_cast<unsigned>(lamp.id >> 32u), static_cast<double>(lamp.candela), static_cast<double>(lamp.radius), away(&lamp),
                                      static_cast<double>(lamp.colour[0]), static_cast<double>(lamp.colour[1]),
                                      static_cast<double>(lamp.colour[2]));
                     }
@@ -1518,6 +1522,20 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             }
             const bool hued = rt_->dome_mean > 0.0f && dome_luma > 1e-5f;
             art_fill = art_luma * stage_row.sky_gain;
+            // In space under the game's camera rig (its key follows the camera: every face the player sees is lit by
+            // it, kRtRigFacing of the key on a face half turned to it), nothing bounces the sun back onto the faces it
+            // does not reach: the art's ambient alone left BreakDownPlanet's start platform at 0.32 of RT off, its sides
+            // olive where the game shows them lime, Flipswitch's panels at 0.38 (L-STG-bdp, RTAAA-008). There the fill
+            // is the rig's light on such a face, lin(A + K / 2). Not on a stage whose row places its sun (Good Egg, the
+            // owner's reference 1: its shade a third of its sunlit grass), nor where air or a sky lights the shade.
+            if (stage_row.air <= 0.0f && rt_->frame_key_follows && stage_row.sun != core::RtStage::Sun::Fixed) {
+                float rig_luma = 0.0f;
+                for (unsigned c = 0; c < 3u; ++c) {
+                    const float ambient_c = std::clamp(in.sky_light[c], 0.0f, 1.0f), key_c = std::clamp(in.sun_curve[1][c], 0.0f, 4.0f);
+                    rig_luma += kLuma[c] * kRtAmbientShare * std::pow(std::min(ambient_c + kRtRigFacing * key_c, 1.0f), kRtAmbientGamma);
+                }
+                art_fill = std::max(art_fill, rig_luma * stage_row.sky_gain);
+            }
             // Never under a share of the sun's light where a sun shines through air: a clear sky gives a face turned
             // from the sun a twelfth or so of what the sun gives one square to it, the bounce traced on top. In space
             // (no air) the art's fill alone: a ship's underside under a dark nebula is dark.
@@ -1737,13 +1755,14 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(rt_->frame_lens_told[2]), static_cast<double>(rt_->frame_lens_told[3]), counts ? counted[39] : 0u);
             std::fprintf(stderr,
                          "[rt] frame %llu: draws left out: %u not the world's surfaces, %u another camera's, %u blended or "
-                         "not in the depth, %u with no structure, %u drawn after the tracer's point; %u lit draws take their own "
+                         "not in the depth, %u with no structure, %u drawn after the tracer's point (%u opaque draws a row leaves to the game, "
+                         "traced as solids); %u lit draws take their own "
                          "light (%u an ambient over 1.25 times the frame's, %u the game names at the draw; %u lit with an ambient, "
                          "the frame's key share %.3f); the game's overlays over the clear layer: %u listed, %u met before its colour, "
                          "%u after it, %u before the tracer gave it, %u held from before its point; their passes %u replayed, %u recorded, %u drawn, %u for workers, %u off "
                          "the scene's picture\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_left[0], rt_->frame_left[1],
-                         rt_->frame_left[2], rt_->frame_left[3], rt_->frame_left[4], rt_->frame_own_light[0], rt_->frame_own_light[1], rt_->frame_own_named,
+                         rt_->frame_left[2], rt_->frame_left[3], rt_->frame_left[4], rt_->frame_raster_opaque, rt_->frame_own_light[0], rt_->frame_own_light[1], rt_->frame_own_named,
                          rt_->frame_own_light[2], static_cast<double>(rt_->frame_own_sun), rt_->last_overlays_listed, rt_->last_overlays[0],
                          rt_->last_overlays[1], rt_->last_overlays[2], rt_->last_held, rt_->last_overlay_passes[0], rt_->last_overlay_passes[1],
                          rt_->last_overlay_passes[2], rt_->last_overlay_passes[3], rt_->last_overlay_passes[4]);
@@ -2982,6 +3001,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_lenses.clear();
     rt_->frame_lens_draws = 0u;
     std::fill(std::begin(rt_->frame_left), std::end(rt_->frame_left), 0u);
+    rt_->frame_raster_opaque = 0u;
     rt_->frame_domes = 0u;
     rt_->frame_glow_lamps.clear();
     rt_->frame_glow_candidates.clear();
@@ -3333,6 +3353,11 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 rt_->frame_raster_over.push_back(i);
                 tell_left(item, "blended, the game's overlay");
                 continue;
+            }
+            // The same row on an opaque draw does nothing (the draw is traced as a solid): told, never silent (RTAAA-005).
+            if (!second && look.raster && !look.hidden) {
+                ++rt_->frame_raster_opaque;
+                tell_left(item, "opaque, its row leaves it to the game: traced as a solid, the row does nothing");
             }
             // A code-drawn mesh (a site's own shader: no model, no material record): water of the second layer
             // (rt_site_water), or any drawn into the depth (a flag, a rail, a moving platform) as a plain surface under
