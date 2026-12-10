@@ -626,9 +626,24 @@ bool the_emitters_are_finished_binned_and_linked() {
         ok &= expect(!rt_sun_seen(true, true, true, object_on_sky, none), "no sky way: not seen");
         ok &= expect(rt_sun_seen(false, true, false, object_low, none) && !rt_sun_seen(false, false, true, object_low, sky_sun),
                      "a sun from the sky's picture is seen; a key light is not");
-        float beach[3] = {0.0f, s4, c4};
-        rt_sun_lift(beach, up, rt_sun_seen(true, true, true, beach, sky_sun));
-        ok &= expect(std::fabs(beach[1] - 0.375f) < 1e-4f, "Beach Bowl's low game sun lifted to 22 degrees as g19 had it");
+        float beach[3] = {0.0f, s4, c4}, keyless[3] = {0.0f, s4, c4}, low_key[3] = {0.0f, s4, c4}, high_key[3] = {0.0f, s4, c4};
+        rt_sun_lift(beach, up, rt_sun_seen(true, true, true, beach, sky_sun), 0.577f);
+        ok &= expect(std::fabs(beach[1] - 0.577f) < 1e-4f && beach[0] == 0.0f && beach[2] > 0.81f,
+                     "Beach Bowl's low game sun lifted to its key's 35 degrees, on its own bearing, as g19 had it");
+        rt_sun_lift(keyless, up, false);
+        rt_sun_lift(low_key, up, false, 0.1f);
+        rt_sun_lift(high_key, up, false, 1.0f);
+        ok &= expect(std::fabs(keyless[1] - 0.375f) < 1e-4f && std::fabs(low_key[1] - 0.375f) < 1e-4f,
+                     "an unseen sun with no key, or a key under 22 degrees, lifted to 22");
+        ok &= expect(std::fabs(high_key[1] - 0.866f) < 1e-4f, "a key overhead lifts an unseen sun to 60 degrees at most");
+        float seen_low[3] = {0.0f, s2, c2}, unseen_mid[3] = {c187, s187, 0.0f};
+        rt_sun_lift(seen_low, up, true, 0.577f);
+        rt_sun_lift(unseen_mid, up, false, 0.577f);
+        ok &= expect(std::fabs(seen_low[1] - 0.0698f) < 1e-4f && std::fabs(unseen_mid[1] - 0.577f) < 1e-4f,
+                     "a seen sun takes no key floor; an unseen one over 18 degrees (Dusty Dune's) rises to its key");
+        float over_key[3] = {0.0f, 0.9f, std::sqrt(1.0f - 0.81f)};
+        rt_sun_lift(over_key, up, false, 0.577f);
+        ok &= expect(over_key[1] == 0.9f, "an unseen sun over its key stays");
     }
     const float cyan[3] = {0.095f, 0.612f, 0.934f};  // Dusty Dune's painted sky
     float sky[3]{};

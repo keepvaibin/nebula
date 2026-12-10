@@ -4620,7 +4620,14 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
                 sky_eye[r] = view_now[r * 4u] * rt_->sky_sun[0] + view_now[r * 4u + 1u] * rt_->sky_sun[1] +
                              view_now[r * 4u + 2u] * rt_->sky_sun[2];
             }
-            core::rt_sun_lift(in.sun, up, core::rt_sun_seen(object_sun, painted, sky_shows, in.sun, sky_eye));
+            // A game sun no one sees is lifted to the height of the key light the game lights its ground by (as g19 had
+            // it: Beach Bowl's 35 degrees), never under 22; a key that follows the camera is a rig and gives none.
+            float unseen_floor = 0.0f;
+            const float key_size = key_found && !key_follows ? vector_length(key_toward) : 0.0f;
+            if (object_sun && key_size > 1e-6f && std::isfinite(key_size)) {
+                unseen_floor = (key_toward[0] * up[0] + key_toward[1] * up[1] + key_toward[2] * up[2]) / key_size;
+            }
+            core::rt_sun_lift(in.sun, up, core::rt_sun_seen(object_sun, painted, sky_shows, in.sun, sky_eye), unseen_floor);
         }
         in.sun[3] = stage.sun_size;
     }
