@@ -514,6 +514,9 @@ struct RtFrameInput {
     unsigned width = 0u, height = 0u;  // the scene's picture in pixels
     rt::TextureView depth{};           // the renderer's scene depth (t5)
     rt::TextureView sky{};             // the sky picture (t7, RenderCore::rt_sky_capture); texture null: none this frame
+    // t8: Matter Splatter's blurred edge picture (FallOutFieldDraw's, rt_glue.cpp rt_scene_items), whose alpha rt_apply
+    // lays the edge glow by; texture null: none this frame
+    rt::TextureView edge{};
     // t21 up: the mesh arenas the items name (item word 2), then the frame's rows (the matrix ring from its base), each
     // with where its first byte is in its view (mesh_at, Backend::view_of's offset).
     rt::BufferView mesh[rt::kPassMeshBuffers]{};
@@ -580,8 +583,9 @@ struct RtFrameInput {
     // kRtIndirectReach from the eye: a gathered ray that meets nothing nearer looks on for it (rt_indirect.hlsl).
     bool far_glow = false;
     // The clip areas' volumes (rt_frame.hlsli g_clip, rt_common.hlsli clip_shows): their first byte in the item table,
-    // how many, and what shows of a clipped map part: 1 inside some volume, 2 outside every one (0: no clipping).
-    std::uint32_t clip[3]{};
+    // how many, and what shows of a clipped map part: 1 inside some volume, 2 outside every one (0: no clipping); then
+    // the mirror sprites' block (rt_reflect.hlsl mirror_sprites): its first byte in the item table, 0 none.
+    std::uint32_t clip[4]{};
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
 
@@ -780,6 +784,14 @@ public:
     // (RtEffects.tsv), and the glowing parts with a bound (their candela by the exposure, once it is known); with
     // how many of each the scene drew and how many the list took (the audit's G6).
     std::vector<RtLamp> frame_effect_lamps, frame_glow_lamps;
+    // The particles a mirror shows (rt_glue.cpp rt_mirror_sprites; rt_reflect.hlsl mirror_sprites): each its place in
+    // the eye's space, its half side, its colours, its colour mode and blend, its sprite map; the frame keeps the
+    // kRtSpritesMost that look largest from the eye.
+    struct MirrorSprite {
+        float score;
+        std::uint32_t words[8];
+    };
+    std::vector<MirrorSprite> frame_sprites;
     // The glowing parts that may be lamps, before the frame keeps the kRtGlowLampsMost that light the view most
     // (rt_glue.cpp rt_keep_glow_lamps): each with its item and its light at the eye.
     struct GlowCandidate {
@@ -812,6 +824,10 @@ public:
     // where its volumes say; 16 words a volume (rows from the eye's space to the unit shape's, then the shape).
     bool frame_clip_active = false;
     std::vector<std::uint32_t> frame_clip_words;
+    // The clip areas' edge glow (rt_scene_items): the target its blurred edge picture is (0: none this frame) and the
+    // colour the game lays it in (rgba, 0 to 1).
+    std::uint64_t frame_clip_edge_key = 0u;
+    float frame_clip_edge[4]{};
     std::uint32_t frame_area_lights = 0u;  // glowing draws made area lights (kRtItemArea)
     float frame_area_reach = 0.0f;         // the farthest side of their bounds from the eye, units (-1: none bound)
     std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u, frame_glow_skinned = 0u;
@@ -842,6 +858,8 @@ public:
     float sky_sun[3]{};                            // the dome's brightest part, in the world (rt_count_dome_directions)
     float sky_sun_weight = 0.0f;                   // its running weight (0: none seen)
     std::uint32_t sky_sun_stage = 0xFFFFFFFFu;     // the stage it is of
+    std::uint32_t sky_sun_wait = 0u;               // frames on the stage before its counts are its own (rt_glue.cpp)
+    float sun_told_world[3]{};                     // the traced sun's way last logged, in the world
     float key_world[3]{};                          // the last key that stayed in the world, in the world (rt_sun)
     std::uint32_t key_world_stage = 0xFFFFFFFFu;   // the stage it is of
     double sharc_anchor[3]{};

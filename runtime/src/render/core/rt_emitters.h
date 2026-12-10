@@ -137,12 +137,17 @@ void rt_keep_strongest(std::vector<Lamp>& lamps, std::size_t room, Score score) 
 void rt_sun_through_air(float rise, float out[3]) noexcept;
 
 // The traced sun's height over the player's ground: `sun` (a unit direction toward it) turned up on its own bearing
-// about `up` (a unit direction) to sin 22 degrees where it is under sin 18 (a grazing sun stretches every shadow past
-// the planet and lights the ground edge on), and, where it is the game's visible sun (`painted`), to the key light's
-// height (`key`, toward it, any length; zeros: none) where that is higher, at most sin 60: the raster lights the scene
-// by the key, so its height says how bright the game draws the ground; the bearing keeps the shadows pointing away
-// from the sun in the sky. A sun straight up or down, or a key not finite, is left as it is.
-void rt_sun_lift(float sun[3], const float up[3], const float key[3], bool painted) noexcept;
+// about `up` (a unit direction). A sun no one sees (`visible` false) under sin 18 degrees is lifted to sin 22 (a
+// grazing sun stretches every shadow past the planet and lights the ground edge on); a sun the player sees keeps its
+// own height, no lower than sin 4 (its shadows long, never endless). The bearing keeps the shadows pointing away from
+// the sun in the sky. A sun straight up or down, or not finite, is left as it is.
+void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept;
+// Whether the traced sun is the one the player sees (rt_sun_lift's `visible`). A sun taken from the sky's picture
+// (`painted`) is. The game's sun object (`object_sun`) is where the sky shows its sun (`sky_shows`) along the same
+// way, within 20 degrees: `sun` a unit direction toward it, `sky` toward the sky's brightest part (any length).
+// Beach Bowl's object sits 4 degrees over the ground while its sky's sun stands 31 degrees up elsewhere: kept at its
+// own height it laid a grazing orange light on every flat face, 0.57 of the game's (RTAAA-016).
+[[nodiscard]] bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[3], const float sky[3]) noexcept;
 
 // The lighting sky's colour from the dome's mean colour (linear), at a luminance of 1: a sky's light is a smooth power
 // of the wavelength, so only its blue against its red is read from the dome (a painted cyan or green sky's green set

@@ -272,6 +272,7 @@ private:
                         const core::RtLook& look, std::vector<std::uint32_t>& out);
     bool rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out);
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
+    void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
                 core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);

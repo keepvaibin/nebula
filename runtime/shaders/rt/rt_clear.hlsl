@@ -52,9 +52,15 @@ static const float kFallShade = 0.75f, kFoamThrough = 0.5f;
 // 0.6, with the paint kept under the trace thinned to kWaterPaintShare over shallows, the water kept under half its
 // Fresnel mirror and read dull, hardly reflecting (the owner, 12-08: "more reflective").
 static const float kWaterPaintSky = 0.15f;
-// The share of a glass shell's painted sheen's luminance its traced mirror must hold to give the mirror its colour (below
-// it the sheen's colour comes in, whole where the mirror holds nothing).
-static const float kSheenHue = 0.25f;
+// A surface over a mirror's view (Freezeflame's lake, framed_mirror): its share of the traced mirror this far toward
+// grey from the game's tint of its view. By the game's own share, (0, 0.31, 0.51), the red of Mario's reflection was
+// taken whole and the rest sank into the cyan frost: the ice showed no reflection under his feet where the game shows
+// him upside down in it.
+static const float kMirrorViewGrey = 0.6f;
+// A surface over a copy of the frame (crystal cages, Space Junk's glass, framed_through): the share of its program's own
+// colour kept over the traced view through. Whole, that colour (a constant the raster does not light) stamped an
+// opaque neon coat over the glass and hid the view through and the mirror on it.
+static const float kFramedOwn = 0.35f;
 // The glint's roughness: water's surface carries waves below a pixel's size; polished glass and crystal a trace of
 // scratches (0.02: the sun's disc mirrored crisp, not a blur).
 static const float kWaterGlint = 0.15f, kGlassGlint = 0.02f;
@@ -194,7 +200,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // constant the raster does not light: lit by the tracer the cages went dim and the ice green under the aurora),
     // and the picture's share of it (its colour with the picture white less with it black) of what that picture is:
     // over a copy of the frame (crystal cages) the traced view through; over a mirror's view (Freezeflame's ice) the
-    // traced mirror, of the things it meets (the mirror's view draws no sky), in place of the Fresnel mirror, as the
+    // traced mirror, what it meets and the sky past it (kMirrorViewGrey), in place of the Fresnel mirror, as the
     // game's own mix holds its reflection. By the optics alone the ice showed the pool floor clear and the cages
     // vanished; by the view through the ice showed the dark path under it where the game mirrors the rocks above.
     // Mixed as the program mixes, in the display's encoding (the picture encoded, the sum decoded): summed in linear
@@ -209,9 +215,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     float fall_matte = 0.0f;   // a fall: the share its white water covers (no mirror there)
     if (framed_through) {
-        under = rt_lin(framed.rgb + framed_share * rt_enc(t));
+        under = rt_lin(kFramedOwn * framed.rgb + framed_share * rt_enc(t));
     } else if (framed_mirror) {
-        under = rt_lin(framed.rgb + framed_share * rt_enc(l.hit ? r : float3(0.0f, 0.0f, 0.0f)));
+        // The traced mirror, whole: what it meets (Mario upside down under his feet, the crystals) and the sky where it
+        // meets nothing (the aurora), by the game's share of its view, that share most of the way to grey.
+        const float3 view_share = lerp(framed_share, dot(framed_share, float3(0.2126f, 0.7152f, 0.0722f)).xxx, kMirrorViewGrey);
+        under = rt_lin(framed.rgb + view_share * rt_enc(r));
     } else if (framed_shell) {
         const float shell_a = saturate((framed.a - kRtShellLeast) / (kRtShellMost - kRtShellLeast));
         under = rt_blend_shown(t, (1.0f - shell_a).xxx, rt_lin(framed.rgb), shell_a);
@@ -265,7 +274,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 water_layer = g_layer_base.Load(here);
     const bool water_painted = water_layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint);
     const float water_cover = water_painted ? rt_paint_cover(at, (water_layer.a - kRtLayerPaint) / (1.0f - kRtLayerPaint)) : 0.0f;
-    const float paint_share = water ? kWaterPaintSky * water_cover : foam ? fall_matte : 0.0f;
+    // Where the mirror ray met nothing, the paint is the game's own picture of that sky: its cover takes the traced sky
+    // out whole (by the share of a thing met, Buoy Base's sea took the deep blue sky at every grazing wave and read
+    // blue where the game shows it teal, RTAAA-003). What the ray met (the island, the stilts, Mario) stays mirrored.
+    const float sky_paint = l.hit ? kWaterPaintSky : 1.0f;
+    const float paint_share = water ? sky_paint * water_cover : foam ? fall_matte : 0.0f;
     r *= film_swing;
     // A glass shell (Space Junk's bubbles) keeps its painted sheen where the traced mirror is darker: by the mirror alone
     // its rim, nearly all mirror, took the black of space and the bubbles showed black rings (RTQA-004). The sheen holds
@@ -274,10 +287,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // it meets nothing (open space). By the larger of the two a channel at a time, Rosalina's teal dress mirrored in the
     // Observatory's glass floor took the floor's pale painted red and read grey-white (RTQA-024).
     const float3 traced_mirror = f * r * (1.0f - paint_share);
-    const float traced_l = dot(traced_mirror, float3(0.2126f, 0.7152f, 0.0722f)), sheen_l = dot(sheen, float3(0.2126f, 0.7152f, 0.0722f));
-    const float3 sheen_held = traced_l >= sheen_l ? traced_mirror
-                                                  : lerp(sheen, traced_mirror * (sheen_l / max(traced_l, 1e-6f)),
-                                                         saturate(traced_l / max(kSheenHue * sheen_l, 1e-6f)));
+    const float3 sheen_held = rt_sheen_held(traced_mirror, sheen);
     const float3 mirrored = framed_mirror ? sheen : air_body ? f * r : sheen_held;
     // The mirror's view holds its reflection: no Fresnel share off it. A painted share carries its own surface's picture:
     // what the mirror takes from it there is not taken (by 1 - F whole Beach Bowl's fall went grey at its grazing edges).

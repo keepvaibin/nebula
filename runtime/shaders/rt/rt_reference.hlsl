@@ -84,7 +84,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     // What the pixel's lobe sees (R), as the reflections pass's R raw, for every class that takes light;
     // rt_reflect_out.hlsl composites the mean.
     const uint class_ = look & 255u;
-    const bool mirrors = class_ != kClassEmissive && (g_items.Load(at + 60u) & kLookShowsItself) == 0u;  // a lit painted one mirrors
+    // A lit painted one mirrors; one under a clear coat too (rt_surface.hlsl: a painted row with a shine), its coat's lobe.
+    const bool shows_itself = (g_items.Load(at + 60u) & kLookShowsItself) != 0u;
+    const bool coat = class_ == kClassPainted && shows_itself && (g_items.Load(at + 92u) >> 16u & 255u) != 0u;
+    const bool mirrors = (class_ != kClassEmissive && !shows_itself) || coat;
     const float rough = class_ == kClassWater ? 0.0f : float(look >> 16u & 255u) / 255.0f;
     const float3 look_along = normalize(s.at);
     const float3 mirror_n = dot(s.smooth_, look_along) < 0.0f ? s.smooth_ : s.normal;
@@ -110,7 +113,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         const RtLook eye = rt_look(float3(0.0f, 0.0f, 0.0f), eye_dir, kRefReach, abs(g_ray.x), kClearFaces, false);
         if (eye.hit && eye.h.item + 1u == item) {
             pm = rt_hit_material(eye.h, false);
-            const ShadeLobes pl = shade_lobes(pm, max(-dot(mirror_n, look_along), kShadeNvLeast));
+            // Over the albedo rt_reflect_out.hlsl multiplies R back by: the pixel's material as the surface images give
+            // it (mirror_material: its class, roughness, metal and art, item word 15), not the hit's, whose lobe the
+            // painted light then came back scaled by (Surfing's shaded walls 2.1x the real time's, C-RTP).
+            const ShadeMaterial out_m = mirror_material(class_ & 15u, rough, pm.metal, eye.h.base, g_items.Load(at + 60u));
+            const ShadeLobes pl = shade_lobes(out_m, max(-dot(mirror_n, look_along), kShadeNvLeast));
             mirror_albedo = pl.mirror;
             glint_lobes = shade_lobes(pm, max(-dot(s.smooth_, look_along), kShadeNvLeast));
             glinting = !shade_matte(pm);

@@ -72,6 +72,48 @@ thread_local std::unique_ptr<std::array<TableMemo, kTableMemos>> t_table_memos;
 
 std::atomic<std::uint64_t> s_registries_made{0u};
 
+// A model mesh's surface: its triangles' areas summed in its own units, its list's index_count corners (index_bytes
+// wide; each three of its vertices where it has no list). -1 where a corner names no vertex or the sum is not a number.
+// A glowing part's thinness (rt_glue.cpp kRtGlowThinShare): a rail bent about a cube's corners has a square box and a
+// strip's surface.
+float mesh_area_of(const NebulaModelMesh& mesh, const std::byte* positions, const std::byte* indices) {
+    const bool listed = indices != nullptr && mesh.index_count != 0u;
+    const std::uint32_t corners = listed ? mesh.index_count : mesh.vertex_count;
+    if (positions == nullptr || corners < 3u || (listed && mesh.index_bytes != 2u && mesh.index_bytes != 4u)) {
+        return -1.0f;
+    }
+    const auto place = [&](std::uint32_t c, double p[3]) {
+        std::uint32_t v = c;
+        if (listed && mesh.index_bytes == 2u) {
+            std::uint16_t s = 0u;
+            std::memcpy(&s, indices + std::size_t{c} * 2u, 2u);
+            v = s;
+        } else if (listed) {
+            std::memcpy(&v, indices + std::size_t{c} * 4u, 4u);
+        }
+        if (v >= mesh.vertex_count) {
+            return false;
+        }
+        float f[3];
+        std::memcpy(f, positions + std::size_t{v} * 12u, sizeof(f));
+        for (unsigned r = 0; r < 3u; ++r) {
+            p[r] = f[r];
+        }
+        return true;
+    };
+    double area = 0.0;
+    for (std::uint32_t c = 0; c + 2u < corners; c += 3u) {
+        double a[3], b[3], d[3];
+        if (!place(c, a) || !place(c + 1u, b) || !place(c + 2u, d)) {
+            return -1.0f;
+        }
+        const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+        const double x = u[1] * w[2] - u[2] * w[1], y = u[2] * w[0] - u[0] * w[2], z = u[0] * w[1] - u[1] * w[0];
+        area += 0.5 * std::sqrt(x * x + y * y + z * z);
+    }
+    return std::isfinite(area) ? static_cast<float>(area) : -1.0f;
+}
+
 // A mesh's bounds under each of its draw matrices, for the occluders.
 void object_slots_of(const NebulaModelMesh& mesh, const std::byte* positions, const std::byte* matrices,
                      std::vector<ao::ObjectSlot>& out, std::uint32_t& first, std::uint32_t& count) {
@@ -624,6 +666,8 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         gpu_mesh.index_bytes = mesh.index_bytes;
         std::copy_n(mesh.min, 3u, gpu_mesh.min);
         std::copy_n(mesh.max, 3u, gpu_mesh.max);
+        gpu_mesh.area = mesh_area_of(mesh, at<std::byte>(file, mesh.positions_at),
+                                     mesh.indices_at != 0u ? at<std::byte>(file, mesh.indices_at) : nullptr);
         object_slots_of(mesh, at<std::byte>(file, mesh.positions_at),
                         mesh.matrices_at != 0u ? at<std::byte>(file, mesh.matrices_at) : nullptr, model.object_slots,
                         gpu_mesh.object_slots_first, gpu_mesh.object_slots_count);

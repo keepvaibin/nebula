@@ -537,18 +537,26 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint class_ = look & 255u, hit_flags = look >> 8u & 255u;
     // It shows itself: an emissive class, or a painted one whose light is painted into its art (kLookShowsItself).
     const bool shows_itself = class_ == kClassEmissive || (g_items.Load(at_item + 60u) & kLookShowsItself) != 0u;
+    // A painted surface its row gives a shine (rt_materials.tsv: a tone the art paints, under a clear coat): it shows
+    // itself, and the passes take its coat as a gloss's (the reflections trace a dielectric's mirror at its roughness);
+    // rt_apply lays the coat over its picture. The only gloss pixel that shows itself (a hot hue's is emissive, below).
+    const bool coat = class_ == kClassPainted && shows_itself && (g_items.Load(at_item + 92u) >> 16u & 255u) != 0u;
     const uint flags = ((words4.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (shows_itself ? kSurfaceEmissive : 0u) |
                        ((hit_flags & 16u) != 0u ? kSurfaceEnvironment : 0u) | (rt_item_leaf(words4.y) ? kSurfaceTwoSided : 0u);
     // Water's roughness is its waves' (Toksvig): alpha^2 the slope variance the level's filter took away,
     // written as sqrt(alpha) as every pass squares it; 0 where nothing was lost (a mirror, as before).
     const float rough_byte = class_ == kClassWater ? saturate(sqrt(sqrt(saturate(wave_variance)))) * 255.0f
                                                    : float(look >> 16u & 255u);
-    g_material[id.xy] = rt_finite(float4(rough_byte, float(look >> 24u), float((class_ & 15u) | flags), float(fourth.x >> 24u)) / 255.0f);
+    g_material[id.xy] = rt_finite(float4(rough_byte, float(look >> 24u), float(((coat ? kClassGloss : class_) & 15u) | flags), float(fourth.x >> 24u)) / 255.0f);
     // Its colour: the record's under its first map at the pixel (the map's level by the pixel's footprint on it), by
     // the vertex's colour where the material takes it.
     float4 base = float4(float(fourth.x & 255u), float(fourth.x >> 8u & 255u), float(fourth.x >> 16u & 255u), 255.0f) / 255.0f;
     float4 sample_ = float4(1.0f, 1.0f, 1.0f, 1.0f);  // the map's colour at the pixel, for the program
     float level_bias = 0.0f;  // the program's other maps' levels past the area's (rt_footprint_bias)
+    // A metal's painted reflection under its program: the map's mean (rt_metal_painted_mean).
+    uint metal_map;
+    float4 metal_mean;
+    const bool metal_painted = rt_metal_painted_mean(at_item, metal_map, metal_mean);
     if (third.x != 0xFFFFFFFFu) {
         uint map_width, map_height;
         g_textures[NonUniformResourceIndex(third.x)].GetDimensions(map_width, map_height);
@@ -580,6 +588,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         const bool painted_map = (colour_map == third.x || colour_map == 0xFFFFFFFFu) && rt_map_painted(at_item, third.x);
         base *= (hit_flags & kHitBaseAlone) != 0u || painted_map ? float4(1.0f, 1.0f, 1.0f, m.a) : m;
         sample_ = painted_map ? float4(0.0f, 0.0f, 0.0f, m.a) : m;
+        if (painted_map && metal_painted) {
+            sample_.rgb = metal_mean.rgb;
+        }
     }
     // The vertex colour as the hit record reads it (kVertexGrey: the cooker read it mid grey; rt_hit_read the same); its
     // alpha as it is. A colour that is the record's alone takes neither colour.
@@ -612,7 +623,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float program_alpha;
         base.rgb = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
                                           g_items.Load(at_item + 64u), lit_place, g_items.Load(at_item + 100u), coordinate,
-                                          float2(map_per_pixel, level_bias), other_at, program_alpha, over);
+                                          float2(map_per_pixel, level_bias), other_at, metal_map, metal_mean, program_alpha, over);
         paint_alpha = program_alpha;
         // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
         // program lays over it whatever shows through (Freezeflame's cyan lake and crystal cages: lerp(K, copy, ras)).
@@ -627,23 +638,41 @@ void main(uint3 id : SV_DispatchThreadID) {
         // of Space Junk and StarDust, lerp(C1, C0, env x env)): its program on that map read as the draw reads it (the
         // normal's coordinate, not the mesh's), with its alpha, for the clear layer to lay over the view through as the
         // game blends it. Read through the mesh's coordinate the shells traced as dark glass with a grey rim.
+        // A glass whose program reads its painted reflection beside another colour map (Good Egg's capsule, IceMat_v:
+        // its vertex colour less C1 plus K x a frost map, at the vertex's alpha less the reflection's) is the same veil:
+        // its program on its colour map at the hit and its reflection's map by the normal. As clear glass it took no
+        // veil, and its tint over the tower read a dark smoke where the game lays a pale frost (RTQA-005).
         if (second && framed.a == 0.0f && class_ == kClassGlass) {
             const uint shell_block = g_items.Load(at_item + 84u);
+            const uint shell_texture = shell_block != 0u ? g_items.Load(shell_block) : 0xFFFFFFFFu;
             // Its reflection's map the map its program samples: the item's colour map, or, where its colour reads no map
             // (the bubbles' FaceMat: a register's white by the reflection's alpha), none, its program's map that alpha's.
-            const bool own_map = shell_block != 0u && (g_items.Load(shell_block) == third.x || third.x == 0xFFFFFFFFu);
+            const bool own_map = shell_block != 0u && (shell_texture == third.x || third.x == 0xFFFFFFFFu);
+            // Else one of its program's other maps (item word 25: rt_glue.cpp rt_program_maps).
+            const uint program_maps = g_items.Load(at_item + 100u);
+            bool beside = false;
+            if (!own_map && shell_block != 0u && program_maps != 0u) {
+                [unroll] for (uint n = 0u; n < 8u; ++n) {
+                    const uint word = g_items.Load(g_at.x + program_maps + n * 4u);
+                    beside = beside || (word != 0xFFFFFFFFu && (word & kRtMapIndex) == shell_texture);
+                }
+            }
             float4 shell_map;
-            const bool sampled = own_map && rt_environment_sample(at_item, normalize(smooth_), 0.0f, shell_map);
+            const bool sampled = (own_map || beside) && rt_environment_sample(at_item, normalize(smooth_), 0.0f, shell_map);
             // The census of the glass shells (rt_glue.cpp): candidates, with a block, its map the colour map, sampled.
             rt_count_sum(40u, 1u);
             rt_count_sum(41u, shell_block != 0u ? 1u : 0u);
             rt_count_sum(42u, own_map ? 1u : 0u);
             rt_count_sum(43u, sampled ? 1u : 0u);
             if (sampled) {
-                float shell_alpha;
-                const float3 shell = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, shell_map,
-                                                             vertex, g_items.Load(at_item + 64u), lit_place, g_items.Load(at_item + 100u),
-                                                             coordinate, float2(map_per_pixel, level_bias), shell_alpha);
+                float shell_alpha, shell_over;
+                const float3 shell = own_map ? rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, shell_map,
+                                                                       vertex, g_items.Load(at_item + 64u), lit_place, program_maps,
+                                                                       coordinate, float2(map_per_pixel, level_bias), shell_alpha)
+                                             : rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_,
+                                                                      vertex, g_items.Load(at_item + 64u), lit_place, program_maps, coordinate,
+                                                                      float2(map_per_pixel, level_bias), other_at, shell_texture, shell_map,
+                                                                      shell_alpha, shell_over);
                 framed = float4(saturate(shell), kRtShellLeast + (kRtShellMost - kRtShellLeast) * saturate(shell_alpha));
             }
         }
@@ -680,6 +709,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     // channel: white water is white in every channel, the clear cyan is not), kFallGloss where clear to kFoamRough
     // where white, with the slope the footprint's filter took from the ribs (Toksvig, as water's): the clear stretches
     // mirror the sky in streaks, the aerated water scatters it.
+    // Rock with lava in it (kLookHotHue): where its art is hot the pixel shows itself (rt_apply.hlsl: the game's picture,
+    // its crust moving), the rest lit as the surface it is. Half hot or more: the veins' edges ease in rt_hot_hue.
+    if ((g_items.Load(at_item + 60u) & kLookHotHue) != 0u && (flags & kSurfaceEmissive) == 0u && rt_hot_hue(base.rgb) >= 0.5f) {
+        g_material[id.xy] = rt_finite(float4(float(look >> 16u & 255u), float(look >> 24u), float(kClassEmissive | flags | kSurfaceEmissive),
+                                             float(fourth.x >> 24u)) / 255.0f);
+    }
     if (class_ == kClassWaterFoam) {
         const float white = rt_fall_white(base.rgb);
         const float gloss = lerp(kFallGloss, kFoamRough, white);  // as written: sqrt(alpha)

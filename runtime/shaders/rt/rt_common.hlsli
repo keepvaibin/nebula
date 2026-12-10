@@ -88,8 +88,11 @@ struct RtItemLight {
 // clear where every draw's own light has it set.
 RtItemLight rt_item_light(uint at) {
     // A character's light set is the game's rig for it (a key that follows the camera, an ambient up to 9 times the
-    // frame's: Sea Slide's penguins, Mario), not light of the world: it takes the frame's, as the ground under it.
-    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u ? 0u : g_items.Load(at + 88u);
+    // frame's: Sea Slide's penguins, Mario), not light of the world: a lit character takes the frame's, as the ground
+    // under it. One drawn whole (bit 31 clear: painted, colour_unlit) keeps its word: the whole flag and the frame's
+    // raise for a dim stage, else it took the sun's hue (Buoy Base's Gearmo pink to orange-brown, 0.58x luma).
+    const uint stored = g_items.Load(at + 88u);
+    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u && (stored >> 31u) != 0u ? 0u : stored;
     RtItemLight own;
     own.sky = word != 0u ? exp2((float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) - 128.0f) / 16.0f)
                          : float3(1.0f, 1.0f, 1.0f);
@@ -602,6 +605,11 @@ float3 rt_program_input(uint sel, bool operand, float4 reg[4], float4 t, float4 
     }
 }
 
+// Whether a colour input reads the raster's colour or its alpha (rt_program_input 10 and 11).
+bool rt_reads_raster(uint sel) {
+    return sel == 10u || sel == 11u;
+}
+
 float rt_program_alpha_input(uint sel, bool operand, float4 reg[4], float4 t, float4 ras, float k) {
     sel &= 7u;
     if (sel < 4u) {
@@ -663,8 +671,10 @@ static const uint kRtLiveFlag = 1u << 31u;
 // covers), z 0 where the hit has none: a stage marked kRtStageOtherCoord reads its map there, else its mean. Reverse's
 // fall: its broad columns are map 1's alpha through coordinate 1; by its mean the sheet showed map 0's fine streaks alone,
 // a speckle of white over dark rock where the game's falls in broad bands.
+// `env_texture`: a map the hit reads by its normal (its painted reflection, sampled `env_sample` as the draw reads it),
+// found among the program's maps by its texture; 0xFFFFFFFF none, that map then its mean (black: rt_map_painted).
 float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, RtLitPlace place, uint maps, float2 uv,
-                              float2 lod, float3 other, out float alpha, out float over) {
+                              float2 lod, float3 other, uint env_texture, float4 env_sample, out float alpha, out float over) {
     const uint4 h0 = arena_words4(arena, at), h5 = arena_words4(arena, at + 80u), h6 = arena_words4(arena, at + 96u);
     uint4 h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u), h3 = arena_words4(arena, at + 48u),
           h4 = arena_words4(arena, at + 64u);
@@ -693,27 +703,17 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
     float4 reg[4];
     reg[0] = float4(1.0f, 1.0f, 1.0f, 1.0f);
     // Whether a colour channel sums lights (its function's bits 0 and 2, rt_program_raster): only then is the raster's
-    // colour a lit one, which a register below zero is added to.
+    // colour a lit one, which a register below zero may be added to (the stages below).
     const bool lit_colour = (h4.w & 5u) == 5u || (channels > 1u && (h4.w >> 8u & 5u) == 5u);
     [unroll] for (uint r = 0u; r < 3u; ++r) {
         const uint lo = regs[r * 2u], hi = regs[r * 2u + 1u];
         reg[r + 1u] = float4(float(int(lo << 16u) >> 16), float(int(lo) >> 16), float(int(hi << 16u) >> 16), float(int(hi) >> 16)) / 255.0f;
-        // A colour register below zero, added to a lit colour (the penguins' C0, -0.20 red and -0.16 green, over map x
-        // light), darkens that colour by a share that grows as the light falls: the game's colour at light L is
-        // 2 (map x L + C0), the traced one albedo x L, so the albedo is 2 (map + C0 / L). Read at L =
-        // kRtProgramShadeLight, the light a character's face shows under the game's key and ambient, not at 1: by
-        // full light the offset took half its share and the penguins' royal blue read periwinkle (RTQA-006). Its
-        // brightness is the full light's still (only the offset is scaled). Where no colour channel sums lights the
-        // register is added to a colour no light changes, and goes as it is: scaled, the dark room's stone (C0 below
-        // zero over its unlit vertex colour) fell from 0.94 to 0.27 of white.
-        if (lit_colour) {
-            reg[r + 1u].rgb = max(reg[r + 1u].rgb, 0.0f) + min(reg[r + 1u].rgb, 0.0f) / kRtProgramShadeLight;
-        }
     }
     const float4 fixed_colours[4] = {rt_rgba8(h2.w), rt_rgba8(h3.x), rt_rgba8(h3.y), rt_rgba8(h3.z)};
     float4 material[2] = {rt_rgba8(h3.w), rt_rgba8(h4.x)};
     float3 raw = reg[0].rgb;  // the output register's colour before the clamp of the stage that wrote it last
     float3 raw_prev = reg[0].rgb;  // the previous colour as the stages before gave it, past white kept
+    bool prev_lit = false;         // whether that colour took the light (a stage on its way read the raster's colour)
     float4 ambient[2] = {rt_rgba8(h4.y), rt_rgba8(h4.z)};
     const uint bits = h4.w;
     // What the draw's lights give each lit alpha channel at the hit (block word 15: ALPHA0's and ALPHA1's light masks,
@@ -750,7 +750,9 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
             float4 read = map_n == slot ? map : map_n < 8u ? means[map_n] : float4(0.5f, 0.5f, 0.5f, 1.0f);
             const uint word = map_n != slot && map_n < 8u && maps != 0u ? g_items.Load(g_at.x + maps + map_n * 4u) : 0xFFFFFFFFu;
             const bool levels = word != 0xFFFFFFFFu && (word & kRtMapLevels) != 0u;
-            if (word != 0xFFFFFFFFu && (s.x & kRtStageSameCoord) != 0u) {
+            if (word != 0xFFFFFFFFu && env_texture != 0xFFFFFFFFu && (word & kRtMapIndex) == env_texture) {
+                read = env_sample;
+            } else if (word != 0xFFFFFFFFu && (s.x & kRtStageSameCoord) != 0u) {
                 const uint texture = word & kRtMapIndex;
                 uint map_width, map_height;
                 g_textures[NonUniformResourceIndex(texture)].GetDimensions(map_width, map_height);
@@ -792,8 +794,36 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
         }
         const float k_alpha = ka < 8u ? kRtFraction[ka] : (ka >= 0x10u && ka <= 0x1Fu) ? fixed_colours[(ka - 0x10u) % 4u][(ka - 0x10u) / 4u] : 0.0f;
         // Colour.
-        const float3 a = rt_program_input(s.y & 255u, true, reg, t, ras, k), b = rt_program_input(s.y >> 8u & 255u, true, reg, t, ras, k),
-                     c = rt_program_input(s.y >> 16u & 255u, true, reg, t, ras, k), d = rt_program_input(s.y >> 24u, false, reg, t, ras, k);
+        const float3 a = rt_program_input(s.y & 255u, true, reg, t, ras, k), b = rt_program_input(s.y >> 8u & 255u, true, reg, t, ras, k);
+        float3 c = rt_program_input(s.y >> 16u & 255u, true, reg, t, ras, k);
+        // A mix of a shade colour (a register that is not black) and a lit one by COLOR0's light (its weight the lit
+        // raster colour): the game shows the shade colour where its light is low, the Goombas' brown over their pale
+        // map (KuriboMini: C0 + lerp(C1, map, light)). Under full light the weight was 1 and they read the map's khaki
+        // (RTQA-037, OtaKing). Read at kRtProgramShadeLight, as a register below zero added to that light is (below):
+        // the colour the art shows under the game's key and ambient, the traced light over it. A black shade end (the
+        // penguins' lerp(0, map, light): the light itself) keeps full light.
+        if (lit_colour && (s.y >> 16u & 15u) == 10u && (s.y & 15u) < 8u && max(a.r, max(a.g, a.b)) > 1.5f / 255.0f) {
+            const uint code = s.x >> 8u & 255u;
+            if (code == 0u || code == 4u) {
+                c *= kRtProgramShadeLight;
+            }
+        }
+        float3 d = rt_program_input(s.y >> 24u, false, reg, t, ras, k);
+        // A colour register below zero added to a lit colour (the penguins' C0 + lerp(C1, map, light): -0.20 red and
+        // -0.16 green) darkens that colour by a share that grows as the light falls: the game's colour at light L is
+        // C0 + map x L, the traced one albedo x L, so the albedo is map + C0 / L. Read at L = kRtProgramShadeLight, the
+        // light a character's face shows under the game's key and ambient, not at 1: by full light the offset took half
+        // its share and the penguins' royal blue read periwinkle (RTQA-006). Only the stage that adds it (d) to what the
+        // light gives (a, b or c the raster's colour): a register added to a map before the light comes in is the
+        // surface's own colour, and scaled it took the Toads' white (2 (C0 + map^2), lit after by lerp(C1, it, light)) to
+        // their spots' red (RTQA-010); added to a colour no light changes it goes as it is (the dark room's stone, C0
+        // below zero over its unlit vertex colour, fell from 0.94 to 0.27 of white).
+        const uint d_sel = s.y >> 24u & 15u;
+        const bool lit_mix = lit_colour && (rt_reads_raster(s.y & 15u) || rt_reads_raster(s.y >> 8u & 15u) || rt_reads_raster(s.y >> 16u & 15u));
+        const bool shaded_d = lit_mix && d_sel >= 2u && d_sel < 8u && (d_sel & 1u) == 0u;
+        if (shaded_d) {
+            d = max(d, 0.0f) + min(d, 0.0f) / kRtProgramShadeLight;
+        }
         const uint op = s.z & 255u, bias = s.z >> 8u & 15u, scale = s.z >> 12u & 15u;
         const bool clamp_ = (s.z >> 16u & 1u) != 0u;
         float3 out_;
@@ -808,7 +838,7 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
             // keeps it. Clamped at the stage that doubled it, Rosalina's dress (2 x its map x the light, then a stage
             // that carries the colour) read white under full light in every reflection (RTQA-024).
             const float3 ar = (s.y & 15u) == 0u ? raw_prev : a, br = (s.y >> 8u & 15u) == 0u ? raw_prev : b;
-            const float3 dr = (s.y >> 24u & 15u) == 0u ? raw_prev : d;
+            const float3 dr = d_sel == 0u ? raw_prev : d;
             const float3 mix_raw = ar + (br - ar) * c;
             const float3 vr = op == 1u ? dr - mix_raw : dr + mix_raw;
             unclamped = float3(rt_program_finish(vr.r, bias, scale, false), rt_program_finish(vr.g, bias, scale, false),
@@ -841,10 +871,21 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
             const float v = ad + (((aop & 1u) == 0u ? aa > ab : aa == ab) ? ac : 0.0f);
             alpha_out = aclamp ? saturate(v) : v;
         }
+        // Past white is kept only where the light comes in: a stage that reads the raster's colour, or a previous colour
+        // that took it. A stage the light does not reach clamps as the game clamps it, under any light: the Toads' white
+        // (2 (C0 + map^2), doubled before the light) was kept past white and its hue taken from there: pink (RTQA-010).
+        const bool reads_prev = (s.y & 14u) == 0u || (s.y >> 8u & 14u) == 0u || (s.y >> 16u & 14u) == 0u || (d_sel & 14u) == 0u;
+        const bool reads_light = rt_reads_raster(s.y & 15u) || rt_reads_raster(s.y >> 8u & 15u) || rt_reads_raster(s.y >> 16u & 15u) ||
+                                 rt_reads_raster(d_sel);
+        const bool stage_lit = lit_colour && (reads_light || (reads_prev && prev_lit));
+        if (!stage_lit) {
+            unclamped = out_;
+        }
         reg[s.z >> 20u & 3u].rgb = out_;
         if ((s.z >> 20u & 3u) == 0u) {
             raw = unclamped;
             raw_prev = unclamped;
+            prev_lit = stage_lit;
         }
         reg[s4 >> 20u & 3u].a = alpha_out;
     }
@@ -860,6 +901,10 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
     return most > 1.0f ? out_colour / most : out_colour;
 }
 // Without the other coordinate (a hit that has only the colour map's): its other maps their means.
+float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, RtLitPlace place, uint maps, float2 uv,
+                              float2 lod, float3 other, out float alpha, out float over) {
+    return rt_program_colour_over(arena, at, map, vertex, live, place, maps, uv, lod, other, 0xFFFFFFFFu, float4(0.0f, 0.0f, 0.0f, 0.0f), alpha, over);
+}
 float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, RtLitPlace place, uint maps, float2 uv,
                               float2 lod, out float alpha, out float over) {
     return rt_program_colour_over(arena, at, map, vertex, live, place, maps, uv, lod, float3(0.0f, 0.0f, 0.0f), alpha, over);
@@ -1125,7 +1170,7 @@ bool clip_shows(float3 at) {
             inside = u.y >= 0.0f && u.y <= 1.0f && u.x * u.x + u.z * u.z < rate * rate;
         }
     }
-    return g_clip.z == 2u ? !inside : inside;
+    return (g_clip.z & 3u) == 2u ? !inside : inside;
 }
 
 // Whether an alpha-tested surface is there where a ray meets it: item `item`'s triangle `triangle_`, at `where_`
@@ -1395,6 +1440,17 @@ float3 rt_model_dir(uint at, float3 n) {
 // A surface's painted reflection's map as its draw reads it (rt_environment.hlsli environment_seen: the coordinate
 // from the smooth normal `n`, the eye's, through the draw's matrix rows), the sample as the map holds it (display
 // values and alpha), for the item at `at`. False where the item names no painted reflection.
+// The share of a glass shell's painted sheen's luminance its traced mirror must hold to give the mirror its colour (below
+// it the sheen's colour comes in, whole where the mirror holds nothing): rt_clear.hlsl on screen, rt_shade.hlsli
+// rt_look_shells in a mirror.
+static const float kSheenHue = 0.25f;
+// A glass shell's mirror as the game shows it: its traced mirror where that holds the painted sheen's brightness, else
+// raised to it, its own colour kept from kSheenHue of the sheen's luminance up, the sheen's below (open space, a night sky).
+float3 rt_sheen_held(float3 traced_mirror, float3 sheen) {
+    const float traced_l = dot(traced_mirror, float3(0.2126f, 0.7152f, 0.0722f)), sheen_l = dot(sheen, float3(0.2126f, 0.7152f, 0.0722f));
+    return traced_l >= sheen_l ? traced_mirror
+                               : lerp(sheen, traced_mirror * (sheen_l / max(traced_l, 1e-6f)), saturate(traced_l / max(kSheenHue * sheen_l, 1e-6f)));
+}
 bool rt_environment_sample(uint at, float3 n, float roughness, out float4 sample_) {
     sample_ = float4(0.0f, 0.0f, 0.0f, 0.0f);
     const uint block = g_items.Load(at + 84u);
@@ -1453,6 +1509,40 @@ bool rt_environment_sample(uint at, float3 n, float roughness, out float4 sample
 bool rt_map_painted(uint at, uint map) {
     const uint block = g_items.Load(at + 84u);
     return map != 0xFFFFFFFFu && block != 0u && g_items.Load(block) == map && (g_items.Load(block + 12u) & kCoordEnvironment) != 0u;
+}
+// A metal's painted reflection under its program: the map's mean, not black. A metal's colour is its mirror's tint, and
+// the game paints that tint into the map its program adds (the treasure chest's gold: C0 + lerp(C1, map, ras) on GoldIn's
+// red and a gold sphere map); read black, the chest's bands were red and yellow-green and every reflection took that
+// tint. Any other class keeps it black (its traced reflection is that light; the map's mean as well counted it twice).
+// `texture` the map (item word 21's block), `mean` its mean: its smallest level where it has levels, else nine reads of
+// its middle level.
+bool rt_metal_painted_mean(uint at, out uint texture, out float4 mean) {
+    texture = 0xFFFFFFFFu;
+    mean = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const uint block = g_items.Load(at + 84u);
+    if ((g_items.Load(at + 44u) & 255u) != kClassMetal || block == 0u || (g_items.Load(block + 12u) & kCoordEnvironment) == 0u) {
+        return false;
+    }
+    const uint map = g_items.Load(block);
+    if (map == 0xFFFFFFFFu) {
+        return false;
+    }
+    uint width, height, levels;
+    g_textures[NonUniformResourceIndex(map)].GetDimensions(0u, width, height, levels);
+    if (levels > 1u) {
+        mean = g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, float2(0.5f, 0.5f), float(levels - 1u));
+    } else {
+        [unroll] for (uint k = 0u; k < 9u; ++k) {
+            mean += g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, float2(float(k % 3u) + 0.5f, float(k / 3u) + 0.5f) / 3.0f, 0.0f);
+        }
+        mean /= 9.0f;
+    }
+    if (!rt_is_finite(mean)) {
+        mean = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return false;
+    }
+    texture = map;
+    return true;
 }
 // A clear thing's art under full light (item word 12) in linear light, held under 0.9 a channel as the hit shading holds
 // an albedo.

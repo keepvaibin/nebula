@@ -102,8 +102,8 @@ class CharacterLight(unittest.TestCase):
 
     def test_its_own_light_set(self):
         self.refused(lambda t: t.replace(COMMON,
-                                         "    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u ? 0u : g_items.Load(at + 88u);",
-                                         "    const uint word = g_items.Load(at + 88u);"),
+                                         "    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u && (stored >> 31u) != 0u ? 0u : stored;",
+                                         "    const uint word = stored;"),
                      "rt_item_light has no character clause")
 
     def test_its_rig_fill(self):

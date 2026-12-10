@@ -69,12 +69,82 @@ bool painted_any(int3 here, uint bits) {
 // Whether the reflections pass writes a surface's reflection under the preset: glass and water always, a lit surface
 // whose painted reflection is its look always (`painted`: past the preset's roughness its map alone, environment_seen),
 // any other lit class up to the preset's roughness (rt_mirror.hlsli kTracedRough*).
+// The most metal a surface with a painted reflection has and still takes its map for its paint under a coat (a gold or
+// chrome mirrors what it meets in place of its map: RTQA-037).
+static const float kRtPaintedCoatMetal = 0.5f;
+
 bool reflects(uint bits, float roughness, bool high, bool painted) {
     const uint klass = bits & 15u;
     if (klass == kRtGlass || klass == kRtWater) {
         return true;
     }
     return mirror_lit(bits) && (painted || roughness <= (high ? kTracedRoughHigh : kTracedRoughMedium));
+}
+
+// The particles on the ray's way (rt_glue.cpp rt_mirror_sprites; g_clip.w their block, 0 none): the game draws its
+// effects over the picture, so a ray met none, and the glass floor showed Rosalina without her bubble (RTQA-024). Each
+// a square of its half side facing the ray, read from its sprite map and coloured as the raster colours it
+// (particle.hlsl: its colour mode, prm and env); hidden where the ray met a thing before the near side of its round. One
+// that adds adds its light; the others lie over what the ray met by their weighted mean (their order along the ray is
+// not kept: few overlap in a mirror).
+static const uint kSpriteAdds = 1u << 8u, kSpritesMost = 128u;
+float4 sprite_rgba(uint w) {
+    return float4(float(w >> 24u), float(w >> 16u & 255u), float(w >> 8u & 255u), float(w & 255u)) / 255.0f;
+}
+float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 behind) {
+    if (g_clip.w == 0u) {
+        return behind;
+    }
+    const uint head = g_at.x + g_clip.w;
+    const uint count = min(g_items.Load(head), kSpritesMost);
+    const float3 hint = abs(dir.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    const float3 across = normalize(cross(hint, dir));
+    const float3 up = cross(dir, across);
+    float3 added = float3(0.0f, 0.0f, 0.0f), laid = float3(0.0f, 0.0f, 0.0f);
+    float weight = 0.0f, clear = 1.0f;
+    [loop] for (uint i = 0u; i < count; ++i) {
+        const uint at = head + 16u + i * 32u;
+        const float4 place = asfloat(g_items.Load4(at));
+        const float t = dot(place.xyz - from, dir);
+        if (t <= 0.0f || t - place.w >= reach) {
+            continue;
+        }
+        const float3 off = from + dir * t - place.xyz;
+        const float2 q = float2(dot(off, across), dot(off, up)) / place.w;
+        if (abs(q.x) >= 1.0f || abs(q.y) >= 1.0f || t - place.w * sqrt(max(1.0f - dot(q, q), 0.0f)) >= reach) {
+            continue;
+        }
+        const uint4 look = g_items.Load4(at + 16u);
+        float4 map = float4(1.0f, 1.0f, 1.0f, 1.0f);
+        if (look.w != 0xFFFFFFFFu) {
+            const uint texture = look.w & kRtMapIndex;
+            uint w, h;
+            g_textures[NonUniformResourceIndex(texture)].GetDimensions(w, h);
+            const float level = max(log2(max(cone * t / (2.0f * place.w) * float(max(w, h)), 1e-6f)), 0.0f);
+            map = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, float2(0.5f + 0.5f * q.x, 0.5f - 0.5f * q.y), level);
+        }
+        const float4 prm = sprite_rgba(look.x);
+        const float3 env = sprite_rgba(look.y).rgb;
+        float3 c = prm.rgb;
+        switch (look.z & 255u) {
+        case 1u: c = map.rgb; break;
+        case 2u: c = prm.rgb * map.rgb; break;
+        case 3u: c = lerp(prm.rgb, float3(1.0f, 1.0f, 1.0f), map.rgb); break;
+        case 4u: c = lerp(env, prm.rgb, map.rgb); break;
+        case 5u: c = env + prm.rgb * map.rgb; break;
+        default: break;
+        }
+        const float a = saturate(map.a * prm.a);
+        const float3 light = rt_lin(saturate(c)) * a;
+        if ((look.z & kSpriteAdds) != 0u) {
+            added += light;
+        } else {
+            laid += light;
+            weight += a;
+            clear *= 1.0f - a;
+        }
+    }
+    return behind * clear + (weight > 1e-4f ? laid / weight * (1.0f - clear) : float3(0.0f, 0.0f, 0.0f)) + added;
 }
 
 [numthreads(8, 8, 1)]
@@ -137,6 +207,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 seen;
     float far_ = kReflectReach;
     const bool painted_only = mapped && rough_;
+    // A non-metal, not glass or water, that has a painted reflection: its map is its paint (kRtPaintedCoatMetal).
+    const uint klass_here = bits & 15u;
+    const bool painted_coat = (bits & kSurfaceEnvironment) != 0u && painted_share > 0.0f && m.metal < kRtPaintedCoatMetal &&
+                              klass_here != kRtGlass && klass_here != kRtWater;
     const float3 art = mirror_lin(g_base.Load(here).rgb);
     const bool map_alone = painted_only && environment_seen(here, s.smooth_, roughness, art, seen);
     if (painted_only && !map_alone && !painted && !reflects(bits, material.r, high, false)) {
@@ -174,7 +248,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             // One walk (rt_look): a clear thing met is seen through, as every other looking ray sees it (as the second layer's
             // mirror, rt_apply.hlsl); a miss reads the dome along the ray's direction from the eye (the miss rule). far_ is the
             // way to the first thing met (kReflectReach where none).
+            g_look_shells = true;  // the bubbles and barriers on its way (rt_look_shells)
             const RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
+            g_look_shells = false;
             if (ray_ == 0u) {
                 far_ = look_.far_;
             }
@@ -204,11 +280,21 @@ void main(uint3 id : SV_DispatchThreadID) {
             // and the dark stone beside a gold plate show in it as they stand. The painted map as a floor over met things
             // (the record's painted look, every metal) stamped the game's own sphere map over them wherever it was
             // brighter, and gold, chrome and the airships' brass mirrored the map's sky in place of what stood before them.
+            // Its own object is the exception: the game's map never shows a body mirroring itself, and a ray from one gold
+            // band to the next took the gold's tint twice (three times past a third), the chest's bands red-orange where
+            // the game paints them gold (RTQA-037, FishTunnel). There the map is a floor as where the ray meets nothing.
+            const bool own_body = look_.hit && item_here != 0u && look_.h.slot != 0u &&
+                                  look_.h.slot == g_items.Load(g_at.x + (item_here - 1u) * kItemBytes);
             float3 painted_seen;
-            if (!look_.hit && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
+            if ((!look_.hit || own_body) && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
                 end = max(end, painted_seen * painted_light);
+            } else if (look_.hit && painted_coat && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
+                // A non-metal whose painted reflection is its colour (Launch Star's SpinDriverMat: gloss, its look the
+                // map whole): the paint as where the ray meets nothing, what the ray met its coat's reflection over it.
+                // The green pod and ground in place of its gold where the met thing alone stood (RTAAA-001).
+                end += painted_seen * painted_light;
             }
-            seen_sum += look_.added + look_.tint * end;
+            seen_sum += mirror_sprites(from, dir, look_.hit ? look_.h.far : kReflectReach, cone, look_.added + look_.tint * end);
         }
         seen = seen_sum / float(rays);
     }

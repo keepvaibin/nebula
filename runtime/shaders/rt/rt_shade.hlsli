@@ -167,7 +167,7 @@ float3 rt_through(float3 origin, float3 direction, float reach, uint self, float
 // What stands in the sun's way of a surface met by a ray: everything solid, a painted surface's as a lit one's (its
 // paint's shadows are lifted by the cook's partial debake; every rock, bridge and tree casts the traced sun's shadow).
 uint rt_sun_mask(bool lit) {
-    return kMaskSolid | kMaskCutout | kMaskShadowOnly;
+    return kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow;  // a glowing body stands in the sun's way (rt_sun.hlsl)
 }
 
 bool rt_sun_traced() {
@@ -485,10 +485,14 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             }
             const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
             float program_over;
+            // A metal's painted reflection: the map's mean (rt_metal_painted_mean), as the surface pass reads it.
+            uint metal_map;
+            float4 metal_mean;
+            const bool metal_painted = rt_metal_painted_mean(at, metal_map, metal_mean);
             programmed_colour = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
-                                                       float4(painted_map ? float3(0.0f, 0.0f, 0.0f) : map, h.alpha), vertex,
+                                                       float4(painted_map ? (metal_painted ? metal_mean.rgb : float3(0.0f, 0.0f, 0.0f)) : map, h.alpha), vertex,
                                                        g_items.Load(at + 64u), rt_lit_corners(at, place, normal, float3(u, v, w)), g_items.Load(at + 100u),
-                                                       h.uv, lod, other,
+                                                       h.uv, lod, other, metal_map, metal_mean,
                                                        h.paint_alpha, program_over);
             programmed = true;
         }
@@ -529,6 +533,14 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                      : h.glows                              ? rt_lin(h.base)
                      : h.being && h.klass == kRtEmissive    ? 0.5f * rt_lin(h.base)
                                                             : float3(0.0f, 0.0f, 0.0f);
+    }
+    // Rock with lava in it (kLookHotHue): lit as any surface, and where its art is hot it shows its colour as well, by
+    // the cooked strength where there is one; the rock between the veins shows nothing of itself.
+    if ((w3.w & kLookHotHue) != 0u && !h.glows) {
+        const float3 root = rt_bytes3(w3.z);
+        const float3 own = root * root * kRtEmissionMost;
+        const float strength = max(max(own.r, max(own.g, own.b)), 1.0f);
+        h.emission += rt_lin(saturate(h.base)) * (strength * rt_hot_hue(h.base));
     }
 }
 
@@ -1076,6 +1088,65 @@ static bool g_look_under = false;
 // A look that passes water's surfaces but no glass (a fall's look through its sheet, rt_transmit.hlsl: its own and its
 // other sheets are laid by sheets_under): the first glass face met is its end.
 static bool g_look_no_glass = false;
+// A look that sees the second layer's shells on its way (rt_reflect.hlsl's mirror rays): a bubble, a barrier, a glass
+// dome drawn blended, which the solid walk never meets (kMaskBlended). Without them the floor under Rosalina's bubble
+// and the Kamek barriers mirrored the one inside and no shell (the owner, 12-09).
+static bool g_look_shells = false;
+static const uint kLookShellsMost = 4u;
+// The shells on [from_t, to_t) of a ray (water and a fall's veil left to the walk's own water): `added` the light they
+// lay over what lies past them, `passes` what they let through. A shell that adds (kItemAdds: a bubble's sheen, a
+// barrier's glow) adds its art as the raster blends it, its colour by its cover, at most its art (never its strength
+// as a light: RTQA-024); glass its Fresnel share of the sky, held to its painted sheen as the screen holds it
+// (rt_sheen_held: by the sky alone Rosalina's arrival bubble showed no rim in the Observatory's floor under the night
+// sky, where the screen shows it bright), and its face's through-colour; a translucent thing (a
+// cloud, a ghost) its lit art by its cover, half its cover kept from what lies past it, as let_through_from weighs it.
+// Unordered (the candidates come in any order): each lays its light by the walk's tint as it stood, at most
+// kLookShellsMost of them.
+void rt_look_shells(float3 origin, float3 dir, float from_t, float to_t, float cone, out float3 added, out float3 passes) {
+    added = float3(0.0f, 0.0f, 0.0f);
+    passes = float3(1.0f, 1.0f, 1.0f);
+    if (!(to_t > from_t)) {
+        return;
+    }
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = dir;
+    ray.TMin = from_t;
+    ray.TMax = to_t;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
+    uint seen = 0u;
+    while (query.Proceed()) {
+        const uint item = rt_hit_item(query.CandidateInstanceID());
+        const uint at = g_at.x + item * kItemBytes;
+        const uint class_ = g_items.Load(at + 44u) & 255u;
+        const bool adds = (g_items.Load(at + 4u) & kItemAdds) != 0u;
+        if (!adds && class_ != kClassGlass && class_ != kClassTranslucent) {
+            continue;
+        }
+        RtHit h;
+        rt_hit_read(item, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateTriangleRayT(),
+                    origin, dir, cone, h);
+        if (adds) {
+            added += saturate(h.base) * saturate(h.alpha);
+        } else if (class_ == kClassGlass) {
+            const float f = shade_fresnel_exact(abs(dot(h.ns, dir)), rt_clear_ior(at));
+            float4 painted;
+            const float sheen_share = float(g_items.Load(at + 48u) >> 24u) / 255.0f;
+            const float3 sheen = rt_environment_sample(at, h.ns, 0.0f, painted) ? sheen_share * rt_lin(painted.rgb) * rt_env_tint(at)
+                                                                              : float3(0.0f, 0.0f, 0.0f);
+            added += passes * rt_sheen_held(f * rt_sky_light(reflect(dir, h.ns)), sheen);
+            passes *= rt_clear_face(at) * (1.0f - f);
+        } else {
+            const float cover = smoothstep(0.4f, 0.6f, saturate(h.alpha));
+            added += passes * (0.5f * cover) * saturate(h.base) * rt_sky_mean();
+            passes *= 1.0f - 0.5f * cover;
+        }
+        if (++seen == kLookShellsMost) {
+            query.Abort();
+        }
+    }
+}
 // The walk alone, its end unshaded, so that a pass shades the one hit a walk ends on by one call of the hit shading
 // (each textual call of a function that traces is another copy of its ray queries in the compiled pass). One ray
 // query a leg: the faces (`clear_faces` passed at most, the last met shaded whatever it is) and, after a miss, the dome
@@ -1114,6 +1185,12 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         float t;
         const bool met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
         const bool in_water = g_look_under && !watered && !dome;
+        if (g_look_shells && !dome && !in_water) {
+            float3 shell_light, shell_passes;
+            rt_look_shells(origin, dir, 0.0f, met ? t : leg_reach, cone, shell_light, shell_passes);
+            l.added += l.tint * shell_light;
+            l.tint *= shell_passes;
+        }
         if (!dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces))) {
             uint w_item, w_triangle;
             float2 w_where;

@@ -114,6 +114,9 @@ struct GpuMesh {
     std::uint8_t index_bytes = 4u;
     std::uint8_t billboard = 0u;  // NebulaModelMesh.billboard: 1 a billboard, 2 a Y billboard (it turns to the eye)
     float min[3]{}, max[3]{};
+    // Its triangles' surface in its own units (registries.cpp mesh_area_of): a model mesh's, summed as it is registered;
+    // -1 where it is not known (a code-drawn mesh, whose vertices change: rt_glue.cpp rt_glow_thinness reads them).
+    float area = -1.0f;
     std::uint32_t object_slots_first = 0u, object_slots_count = 0u;
     std::uint32_t form_maps_first = 0u, form_maps_count = 0u;  // in its model's form_maps
     RtLook look{};
