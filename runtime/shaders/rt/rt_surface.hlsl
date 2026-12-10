@@ -624,7 +624,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float program_alpha;
         base.rgb = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
                                           g_items.Load(at_item + 64u), lit_place, g_items.Load(at_item + 100u), coordinate,
-                                          float2(map_per_pixel, level_bias), other_at, program_env, rt_env_added_mean(program_env, metal_mean), program_alpha, over);
+                                          float2(map_per_pixel, level_bias), other_at, program_env, rt_env_added_mean(at_item, normalize(smooth_), program_env, metal_mean), program_alpha, over);
         paint_alpha = program_alpha;
         // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
         // program lays over it whatever shows through (Freezeflame's cyan lake and crystal cages: lerp(K, copy, ras)).

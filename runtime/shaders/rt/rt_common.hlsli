@@ -536,7 +536,7 @@ static const uint kRtStageOtherCoord = 1u << 19u;
 // map's coordinate, Honeyhive's and Reverse's falls showed their streaks at the wrong scale, a speckle of white.
 static const uint kRtMapLevels = 1u << 31u, kRtMapIndex = (1u << 20u) - 1u;
 // On rt_program_colour_over's env_texture (outside kRtMapIndex): its painted reflection's stage, where it adds over
-// the colour before it, is read with no light and its map's mean (rt_env_added_out, rt_env_added_mean).
+// the colour before it, is read with no light, its map where the game reads it (rt_env_added_out, rt_env_added_mean).
 static const uint kRtEnvAddedOut = 1u << 20u;
 float rt_map_level_bias(uint word) {
     return float(word >> 20u & 1023u) / 32.0f - 16.0f;
@@ -787,7 +787,7 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
             t = rt_swapped(read, swaps[s.x >> 20u & 3u]);
         }
         // The painted reflection's stage that adds over the colour before it (kRtEnvAddedOut: the cook's added mark)
-        // is a coat: read with no light (the tracer gives it) and its map's mean (env_sample), its tint kept, never
+        // is a coat: read with no light (the tracer gives it) and its map where the game reads it (env_sample), never
         // the full light's wash. Read under full light the bones' prev + 2 lerp(ras, C1, map) added some 2 over the
         // base (pale blue); left out they lost C1's olive (RTAAA-017).
         const bool added_stage = env_stage && (env_texture & kRtEnvAddedOut) != 0u && i > 0u && (s.z & 255u) == 0u && (s.y >> 24u & 15u) == 0u;
@@ -1566,9 +1566,16 @@ float4 rt_map_mean(uint map) {
     return rt_is_finite(mean) ? mean : float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
-// env_sample for rt_program_colour_over: an added painted reflection's map's mean, else `mean` (a metal's).
-float4 rt_env_added_mean(uint env, float4 mean) {
-    return (env & kRtEnvAddedOut) != 0u ? rt_map_mean(env & kRtMapIndex) : mean;
+// env_sample for rt_program_colour_over: an added painted reflection's map where the game reads it (through the
+// coordinate the smooth normal `n` makes, rt_environment_sample), its mean where that read fails, else `mean` (a
+// metal's). At the mean the sprite the Flip-Swap panels add over their blue, their white dashes on the bevels, was
+// spread to a faint even grey (RTAAA-015).
+float4 rt_env_added_mean(uint at, float3 n, uint env, float4 mean) {
+    if ((env & kRtEnvAddedOut) == 0u) {
+        return mean;
+    }
+    float4 seen;
+    return rt_environment_sample(at, n, 0.0f, seen) ? seen : rt_map_mean(env & kRtMapIndex);
 }
 
 uint rt_env_added_out(uint at, uint texture) {

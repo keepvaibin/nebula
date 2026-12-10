@@ -493,7 +493,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                                                        float4(painted_map ? (metal_painted ? metal_mean.rgb : float3(0.0f, 0.0f, 0.0f)) : map, h.alpha), vertex,
                                                        g_items.Load(at + 64u), rt_lit_corners(at, place, normal, float3(u, v, w)), g_items.Load(at + 100u),
                                                        h.uv, lod, other, rt_env_added_out(at, metal_map),
-                                                       rt_env_added_mean(rt_env_added_out(at, metal_map), metal_mean),
+                                                       rt_env_added_mean(at, h.ns, rt_env_added_out(at, metal_map), metal_mean),
                                                        h.paint_alpha, program_over);
             programmed = true;
         }
