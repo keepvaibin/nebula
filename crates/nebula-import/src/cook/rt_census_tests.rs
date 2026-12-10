@@ -495,7 +495,7 @@ fn metals_are_bare_painted_or_collectible() {
         let row = review.merged(model, material).unwrap_or_default();
         let coat = row.shine.is_some_and(|v| v > 0.0) && row.roughness.is_some_and(|r| (TIER_C_SHOWN_ROUGHNESS.0..=TIER_C_SHOWN_ROUGHNESS.1).contains(&r));
         if row.class != Some(Class::Painted) || row.metal_kind != Some(255) || row.colour.is_some() || !coat || row.traced_hidden == Some(true) || row.traced_raster
-            || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0)
+            || glow_of(&glows, model, material).is_some_and(|g| g > 0.0) || row.emission.is_some()
         {
             more.push(format!("tier C shown {model} {material}: {:?}", (row.class, row.metal_kind, row.shine, row.roughness, row.colour)));
         }
