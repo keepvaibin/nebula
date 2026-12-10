@@ -275,6 +275,13 @@ void Backend::read_occluders(unsigned, std::uint32_t out[2u * kOccluderBins]) co
 
 void Backend::time_mark(unsigned, bool) {}
 std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
+double Backend::ms_per_tick() const noexcept { return 0.0; }
+void Backend::prepare(const PassBinds* passes, std::size_t count) {
+    if (state_ != nullptr && passes != nullptr && count >= 2u) {
+        ++fake::log().prepares;
+        fake::log().prepared_passes += static_cast<std::uint32_t>(count);
+    }
+}
 
 std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char*) {
     if (bytes == 0u || state_ == nullptr) {

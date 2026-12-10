@@ -1609,8 +1609,168 @@ bool every_mix_of_parts_plans_a_whole_graph() {
     return ok;
 }
 
+// The real-time plan by levels (rt_schedule, RtWalk::frame): every node once; a node one level past each node it needs
+// (rt_node_needs: what it reads, what it overwrites, the cache, the visibility buffers); none of a level needs another of
+// it, so its passes share one batch of barriers; every input, optional ones too, written before it is read, as in the
+// plan's own order; fewer levels than passes. Over every mix of the six parts, with and without the guides.
+bool the_schedule_keeps_every_need_and_batches_levels() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;  // a plan needs a started tracer
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    for (unsigned mix = 0u; mix < 128u; ++mix) {
+        RtPlanInput in{true, true, true};
+        in.sun = (mix & 1u) != 0u;
+        in.lamps = (mix & 2u) != 0u;
+        in.indirect = (mix & 4u) != 0u;
+        in.reflect = (mix & 8u) != 0u;
+        in.clear = (mix & 16u) != 0u;
+        in.volume = (mix & 32u) != 0u;
+        in.guides = (mix & 64u) != 0u;
+        const RtPlan plan = rt_plan(in);
+        const RtSchedule schedule = rt_schedule(plan);
+        bool once = plan.count > 2u && schedule.count == plan.count;
+        std::array<int, kRtNodeCount> at{};
+        at.fill(-1);
+        for (std::uint32_t n = 0; n < schedule.count; ++n) {
+            once = once && at[schedule.nodes[n]] < 0 && (n == 0u || schedule.level[n] >= schedule.level[n - 1u]);
+            at[schedule.nodes[n]] = static_cast<int>(n);
+        }
+        bool needs_kept = true, level_free = true;
+        for (std::uint32_t a = 0; a < plan.count; ++a) {
+            for (std::uint32_t b = a + 1u; b < plan.count; ++b) {
+                const RtNode& first = kRtNodes[plan.nodes[a]];
+                const RtNode& second = kRtNodes[plan.nodes[b]];
+                const int pa = at[plan.nodes[a]], pb = at[plan.nodes[b]];
+                if (pa < 0 || pb < 0) {
+                    continue;
+                }
+                if (rt_node_needs(second, first) && !(schedule.level[pb] > schedule.level[pa])) {
+                    std::cerr << "  mix " << mix << ": " << second.name << " needs " << first.name << " but is not past its level\n";
+                    needs_kept = false;
+                }
+                if (schedule.level[pa] == schedule.level[pb] && (rt_node_needs(second, first) || rt_node_needs(first, second))) {
+                    level_free = false;
+                }
+            }
+        }
+        // In the scheduled order every read (optional ones too) of an image this plan writes comes after its write.
+        std::array<bool, kRtResCount> writes{}, written{};
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            for (const RtRes res : kRtNodes[plan.nodes[n]].writes) {
+                writes[static_cast<std::size_t>(res)] = res != RtRes::None || writes[static_cast<std::size_t>(res)];
+            }
+        }
+        bool reads_written = true;
+        for (std::uint32_t n = 0; n < schedule.count; ++n) {
+            const RtNode& node = kRtNodes[schedule.nodes[n]];
+            for (const RtRes res : node.reads) {
+                if (res != RtRes::None && rt_res_base(res) == res && writes[static_cast<std::size_t>(res)] &&
+                    !written[static_cast<std::size_t>(res)]) {
+                    std::cerr << "  mix " << mix << ": " << node.name << " reads " << rt_res_info(res).name << " before it is written\n";
+                    reads_written = false;
+                }
+            }
+            for (const RtRes res : node.writes) {
+                written[static_cast<std::size_t>(res)] = res != RtRes::None || written[static_cast<std::size_t>(res)];
+            }
+        }
+        // Read straight from the nodes' lists (not through rt_node_needs): two nodes of one level never touch one image
+        // with a write (this frame's images; a history read is the frame before's).
+        bool level_apart = true;
+        for (std::uint32_t a = 0; a < schedule.count; ++a) {
+            for (std::uint32_t b = a + 1u; b < schedule.count && schedule.level[b] == schedule.level[a]; ++b) {
+                const RtNode& one = kRtNodes[schedule.nodes[a]];
+                const RtNode& two = kRtNodes[schedule.nodes[b]];
+                const auto touches = [](const RtNode& node, RtRes res, bool reads) {
+                    for (const RtRes w : node.writes) {
+                        if (w == res) {
+                            return true;
+                        }
+                    }
+                    for (const RtRes r : node.reads) {
+                        if (reads && r == res && rt_res_base(r) == r) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                for (const RtRes w : one.writes) {
+                    level_apart = level_apart && (w == RtRes::None || !touches(two, w, true));
+                }
+                for (const RtRes w : two.writes) {
+                    level_apart = level_apart && (w == RtRes::None || !touches(one, w, true));
+                }
+            }
+        }
+        ok &= expect(level_apart, "no two nodes of a level write an image the other reads or writes");
+        ok &= expect(once, "the schedule lists every planned node once, by level");
+        ok &= expect(needs_kept, "a node is recorded a level past every node it needs");
+        ok &= expect(level_free, "no node of a level needs another of the same level");
+        ok &= expect(reads_written, "every image is written before a node of the schedule reads it");
+        ok &= expect(plan.count < 4u || schedule.levels < plan.count, "a plan of several parts takes fewer levels than passes");
+    }
+    // The rules alone, on nodes made for it (today's real-time graph has no edge that is a write after a read alone, so
+    // the graph cannot show that rule): a later writer of what an earlier node reads or writes waits for it; readers of
+    // one image, and a reader of an image's history, do not wait for each other.
+    {
+        const RtNode reads_sun{RtShader::SunTiles, "reads", {RtRes::SunRaw}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        const RtNode writes_sun{RtShader::Sun, "writes", {}, {RtRes::SunRaw}, RtCache::None, RtGrid::Pixels, 0u, 0u};
+        const RtNode also_reads{RtShader::SunTiles, "also", {RtRes::SunRaw}, {RtRes::SunBlur}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        const RtNode writes_tiles{RtShader::SunTiles, "tiles", {}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        ok &= expect(rt_node_needs(writes_sun, reads_sun), "a write after a read waits for the read");
+        ok &= expect(rt_node_needs(writes_tiles, reads_sun), "a write after a write waits for it");
+        ok &= expect(rt_node_needs(reads_sun, writes_sun), "a read after a write waits for the write");
+        ok &= expect(!rt_node_needs(also_reads, reads_sun) && !rt_node_needs(reads_sun, also_reads), "two readers do not wait");
+    }
+    // The whole real-time graph: the sun, the near field and the lamps start side by side after the surfaces.
+    RtPlanInput all{true, true, true};
+    all.lamps = all.indirect = all.reflect = all.clear = all.volume = true;
+    const RtPlan plan = rt_plan(all);
+    const RtSchedule schedule = rt_schedule(plan);
+    int sun_level = -1, near_level = -1, lights_level = -1;
+    for (std::uint32_t n = 0; n < schedule.count; ++n) {
+        const std::string_view name = kRtNodes[schedule.nodes[n]].name;
+        sun_level = name == "sun" ? static_cast<int>(schedule.level[n]) : sun_level;
+        near_level = name == "near" ? static_cast<int>(schedule.level[n]) : near_level;
+        lights_level = name == "lights" ? static_cast<int>(schedule.level[n]) : lights_level;
+    }
+    ok &= expect(sun_level >= 0 && sun_level == near_level && near_level == lights_level, "the sun, the near field and the lamps share a level");
+    ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");
+    std::cout << "  the whole graph: " << schedule.count << " passes in " << schedule.levels << " levels\n";
+
+    // The walk prepares each level of two passes or more in one batch, and records the same passes as before.
+    rt::fake::reset_log();
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    ++world.frame_index;
+    const RtFrameReport frame = walk.frame(world.input());
+    ok &= expect(frame.recorded == real_time_nodes() && rt::fake::log().prepares != 0u &&
+                     rt::fake::log().prepared_passes >= 2u * rt::fake::log().prepares,
+                 "a frame's levels are prepared together and every pass is recorded");
+    ok &= expect(walk.pass_times().walk_frames == 0u && rt_pass_times_line(walk.pass_times()).empty(),
+                 "without rt-pass-times nothing is timed and no line is made");
+    RtPassTimes times;
+    times.width = 2560u;
+    times.height = 1440u;
+    times.parts = kRtPartsHigh;
+    times.walk_ms = 9.0;
+    times.walk_frames = 3u;
+    times.passes = 20u;
+    times.levels = 9u;
+    times.ms[0] = 0.6;
+    times.frames[0] = 3u;
+    ok &= expect(rt_pass_times_line(times) == "2560x1440 parts 0xFFF, mean of 3 frames: walk 3.000 ms (20 passes in 9 levels); primary-vis 0.200",
+                 "the pass times' line names the size, the parts, the walk's mean and each timed pass's");
+    walk.stop();
+    return ok;
+}
+
 int main() {
     bool ok = true;
+    ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
     ok &= the_quality_presets_set_each_part();
     ok &= every_mix_of_parts_plans_a_whole_graph();

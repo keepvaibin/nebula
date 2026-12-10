@@ -20,6 +20,8 @@ struct Log {
     std::uint32_t pages = 0u;       // alive now
     // The SHaRC cache's binds (PassBinds t30, t31, u10, u11) over all passes, and the shader of the last pass.
     std::uint32_t sharc_reads = 0u, sharc_writes = 0u;
+    // The levels of passes prepared together (Backend::prepare with two passes or more), and their passes.
+    std::uint32_t prepares = 0u, prepared_passes = 0u;
     unsigned last_shader = ~0u;
     // What must stay zero: two builds between barriers sharing scratch, a build outside its pages, a refit or a copy of
     // a structure not finished by a barrier, a structure named after it was freed, a SHaRC buffer bound for a read that

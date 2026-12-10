@@ -54,6 +54,33 @@ bool the_tier_follows_the_caps() {
     return ok;
 }
 
+// The player's DENOISER narrows the tier: the built-in filters alone, or only the tier named, which falls back to the
+// built-in filters where it cannot run (never to another tier); auto as before.
+bool the_players_choice_narrows_the_tier() {
+    bool ok = true;
+    DenoiserCaps c;
+    c.dlss_rr_supported = c.player_chose_dlss = c.nrd_built = true;
+    c.choice = kDenoiseAuto;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::RayReconstruction, "auto: the best that runs");
+    c.choice = kDenoiseBuiltIn;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "built-in: the tracer's own filters, whatever else runs");
+    c.choice = kDenoiseNrd;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::Nrd, "NRD chosen: NRD, though Ray Reconstruction could run");
+    c.nrd_built = false;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "NRD chosen in a build without it: the built-in filters");
+    c.choice = kDenoiseDlss;
+    c.nrd_built = true;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::RayReconstruction, "Ray Reconstruction chosen: it runs");
+    c.player_chose_dlss = false;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None,
+                 "Ray Reconstruction chosen without DLSS upscaling: the built-in filters, not NRD");
+    c.api = DenoiserApi::Metal;
+    c.metalfx_denoised = true;
+    c.choice = kDenoiseBuiltIn;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "Metal too takes the built-in choice");
+    return ok;
+}
+
 bool metal_has_its_own_tiers() {
     bool ok = true;
     DenoiserCaps m;
@@ -133,6 +160,7 @@ bool nrd_covers_every_signal_once() {
 
 int main() {
     bool ok = the_tier_follows_the_caps();
+    ok &= the_players_choice_narrows_the_tier();
     ok &= metal_has_its_own_tiers();
     ok &= the_tiers_have_distinct_names();
     ok &= the_dlssd_options_pin_the_latest_model();

@@ -1056,6 +1056,8 @@ void Backend::read_occluders(unsigned frame_slot, std::uint32_t out[2u * kOcclud
 // encoder (MTLCounterSamplingPoint); timed_ticks reports "the device has no timestamps".
 void Backend::time_mark(unsigned, bool) {}
 std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
+double Backend::ms_per_tick() const noexcept { return 0.0; }
+void Backend::prepare(const PassBinds*, std::size_t) {}
 
 #else  // without NEBULA_METAL_RAY_TRACING, or as C++: nothing starts
 
@@ -1117,6 +1119,8 @@ void Backend::read_occluders(unsigned, std::uint32_t out[2u * kOccluderBins]) co
 }
 void Backend::time_mark(unsigned, bool) {}
 std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
+double Backend::ms_per_tick() const noexcept { return 0.0; }
+void Backend::prepare(const PassBinds*, std::size_t) {}
 
 #endif
 

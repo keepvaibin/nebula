@@ -14,7 +14,9 @@
 // frame's rays around it instead. Two guards of ReSTIR's: the boiling filter (RTXDI's): a pixel whose light is over 20
 // times the mean of its lit neighbours' (luminance as written, f(y) W: not W, which is large for a weak light)
 // is a firefly, brought down to that; and a flash stays a flash: where this frame is over four times the history, the
-// history holds at most 8 frames.
+// history holds at most 8 frames. The same pass filters the sky and bounce light at half size (indirect-time), which
+// binds no reservoirs (g_pass.w bit 0 clear): its boiling filter asks its neighbours on the same object instead, so a
+// reused ReSTIR GI sample's spike is brought down too before the steps over space spread it.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 
@@ -66,7 +68,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         raw = to_left < 1e30f || to_right < 1e30f ? g_raw.Load(int3(to_left <= to_right ? left : right, 0)).rba : float3(0.0f, 0.0f, 0.0f);
     }
     const float own = dot(raw, kLuminance);
-    if (g_reservoirs_now.Load(int3(pixel, 0)).b > 0.0f && own > 0.0f && !left_out) {
+    const bool lamps = (g_pass.w & 1u) != 0u;  // this frame's reservoirs bound (t15): the lamps' filter
+    if ((!lamps || g_reservoirs_now.Load(int3(pixel, 0)).b > 0.0f) && own > 0.0f && !left_out) {
         // Its lit neighbours (on a surface of the layer; their kept light seen: weight > 0; not left out by Low): the
         // luminance they wrote. (Where the second layer has no surface its reservoirs are not rewritten and its shares
         // are the opaque layer's: the guide says so.)
@@ -75,8 +78,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             for (int x = -1; x <= 1; ++x) {
                 const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
                 const float4 near = g_raw.Load(int3(at, 0));
-                if ((x != 0 || y != 0) && g_guide.Load(int3(at, 0)).a != 0.0f && g_reservoirs_now.Load(int3(at, 0)).b > 0.0f &&
-                    near.g >= 0.0f) {
+                const float4 near_guide = g_guide.Load(int3(at, 0));
+                const bool kept = lamps ? g_reservoirs_now.Load(int3(at, 0)).b > 0.0f : near_guide.g == guide.g && near_guide.b == guide.b;
+                if ((x != 0 || y != 0) && near_guide.a != 0.0f && kept && near.g >= 0.0f) {
                     total += dot(near.rba, kLuminance);
                     lit += 1.0f;
                 }
@@ -158,7 +162,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const float3 history = clamp(sum / weight, low, high);
-    float count = min(frames / weight * most_frames() + 1.0f, most_frames());
+    // The history's age scaled by how much of the reprojected footprint is the same surface (the matched taps' weight,
+    // 1 where all four are): a pixel next to a disocclusion, a sliver of its footprint matched, takes an age in
+    // proportion (twice the matched share) rather than the sliver's whole age, which held the ghost a moving edge
+    // trails. Half the footprint or more keeps the whole age.
+    float count = min(frames / weight * most_frames() * saturate(weight * 2.0f) + 1.0f, most_frames());
     // A flash (a lamp lit, a blast): the history is cut short. Asked of the mean of this frame's rays about the pixel,
     // not of the pixel's own ray: a step that follows the sample being averaged makes the average read high (up to
     // twice for a light met by few rays).

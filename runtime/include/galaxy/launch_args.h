@@ -178,6 +178,10 @@ enum RtDiagnostic : std::uint32_t {
     // rt-items (a developer's census): each traced item's pixels on screen, the middle of them and its material,
     // written with the tracer's summary (rt_glue.cpp rt_print_items): which draw a picture's pixel is
     kRtDiagnoseItems = 1u << 7u,
+    // rt-pass-times (the tracer's GPU time by pass): with ray tracing on, each real-time pass of the frame graph and the
+    // walk's whole stretch timed on the GPU, their means logged every core::kRtPassTimesFrames frames ("[rt] pass times",
+    // tools/rt_pass_times.py makes the table)
+    kRtDiagnosePassTimes = 1u << 8u,
 };
 inline constexpr std::uint64_t kRtToggleFrames = 90u;
 inline constexpr unsigned kRtDiagnoseViewShift = 3u;  // kRtDiagnoseView's lowest bit
@@ -192,6 +196,7 @@ inline constexpr RtDiagnosticName kRtDiagnosticNames[] = {
     {"rt-paths", kRtDiagnosePaths},
     {"rt-toggle", kRtDiagnoseToggle},
     {"rt-items", kRtDiagnoseItems},
+    {"rt-pass-times", kRtDiagnosePassTimes},
     {"rt-view-source", 1u << kRtDiagnoseViewShift},
     {"rt-view-colour", 2u << kRtDiagnoseViewShift},
     {"rt-view-light", 3u << kRtDiagnoseViewShift},

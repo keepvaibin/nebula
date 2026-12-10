@@ -4,16 +4,17 @@
 namespace galaxy::render::rt {
 
 DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denoiser) noexcept {
-    if (!rt_capable(caps)) {
-        return DenoiserTier::None;  // no tracer, no signals to denoise
+    if (!rt_capable(caps) || denoiser.choice == kDenoiseBuiltIn) {
+        return DenoiserTier::None;  // no tracer, no signals to denoise; or the player's choice of the built-in filters
     }
+    const bool auto_choice = denoiser.choice != kDenoiseDlss && denoiser.choice != kDenoiseNrd;
     switch (denoiser.api) {
     case DenoiserApi::D3D12:
     case DenoiserApi::Vulkan:
-        if (denoiser.dlss_rr_supported && denoiser.player_chose_dlss) {
+        if ((auto_choice || denoiser.choice == kDenoiseDlss) && denoiser.dlss_rr_supported && denoiser.player_chose_dlss) {
             return DenoiserTier::RayReconstruction;
         }
-        return denoiser.nrd_built ? DenoiserTier::Nrd : DenoiserTier::None;
+        return (auto_choice || denoiser.choice == kDenoiseNrd) && denoiser.nrd_built ? DenoiserTier::Nrd : DenoiserTier::None;
     case DenoiserApi::Metal:
         return denoiser.metalfx_denoised ? DenoiserTier::MetalFxDenoised : DenoiserTier::None;
     }

@@ -118,7 +118,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_distance[id.xy] = rt_finite(distance_now);
         return;
     }
-    const float count = min(frames / weight * most_frames() + 1.0f, most_frames());
+    // The history's age scaled by how much of the reprojected footprint is the same surface (the matched taps' weight,
+    // 1 where all four are): a pixel next to a disocclusion, a sliver of its footprint matched, takes an age in
+    // proportion (twice the matched share) rather than the sliver's whole age, which held the ghost a moving edge
+    // trails. Half the footprint or more keeps the whole age.
+    const float count = min(frames / weight * most_frames() * saturate(weight * 2.0f) + 1.0f, most_frames());
     const float share = max(1.0f / count, 1.0f / most_frames());
     const float3 now = lerp(clamp(sum / weight, low, high), raw.rgb, share);
     g_out[id.xy] = rt_finite(float4(now, count / most_frames()));

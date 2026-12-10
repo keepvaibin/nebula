@@ -10,6 +10,7 @@
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/rt/rt_shaders.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -85,8 +86,10 @@ inline constexpr std::uint32_t kSizeSlots = 1024u;
 // What was last named in a frame's commands may go this many frames later (begin_frame has waited for it by then).
 inline constexpr std::uint64_t kFramesToRelease = kFramesInFlight + 1u;
 // The stretches of a frame's commands the GPU times (Backend::time_mark): the sun pass and the structures'
-// builds (the build budget).
-inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedStretches = 2u;
+// builds (the build budget); with the pass times asked for (--diagnostics rt-pass-times, core/rt_walk.h RtPassTimes),
+// the walk's passes from the first to the last, and each pass of the frame graph by its node (kTimedPassFirst + node).
+inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedWalk = 2u, kTimedPassFirst = 3u, kTimedPasses = 64u,
+                          kTimedStretches = kTimedPassFirst + kTimedPasses;
 
 // A pass: one of the tracer's compute shaders (rt_shaders.h) and what it binds, by the registers of rt_bindings.hlsli.
 enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui, Rg32ui };
@@ -284,6 +287,14 @@ public:
     // or the device has no timestamps; reading clears it.
     void time_mark(unsigned stretch, bool end);
     [[nodiscard]] std::uint64_t timed_ticks(unsigned stretch, unsigned frame_slot) const;
+    // The milliseconds of one of the GPU's ticks as timed_ticks counts them (0: the device has no timestamps).
+    [[nodiscard]] double ms_per_tick() const noexcept;
+    // The passes about to be recorded, one after another with no pass between them that reads what another writes
+    // (core/rt_walk.h rt_schedule: one level of the frame graph): each image put in the use its pass has for it, and
+    // one written again waited for, all in one batch of barriers, so the passes of a level run side by side and their
+    // dispatches add none. A dispatch after it changes the use of nothing prepare already changed. Nothing on the APIs
+    // whose own tracking places the barriers (Vulkan waits only where a pass reads what one before wrote; Metal).
+    void prepare(const PassBinds* passes, std::size_t count);
 
 private:
     struct State;

@@ -84,6 +84,7 @@ struct Backend::State {
         DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
         gpu::Use use = gpu::Use::ComputeRead;
         std::uint32_t depth = 1u;  // above 1: a volume
+        bool prepared = false;     // put in its pass's use by prepare for this level: the dispatch changes nothing
     };
     std::vector<Image> images;
     DescriptorRing* descriptors = nullptr;
@@ -108,6 +109,14 @@ struct Backend::State {
     ComPtr<ID3D12Resource> times_read;
     const std::uint64_t* times_mapped = nullptr;
     bool timed[kFramesInFlight][kTimedStretches]{};
+    double ms_per_tick = 0.0;  // the direct queue's timestamp frequency (0: none known)
+    // prepare's UAV barriers (an image written again with no read between), kept so a frame allocates nothing new.
+    std::vector<D3D12_RESOURCE_BARRIER> written_again;
+    void forget_prepared() noexcept {
+        for (Image& image : images) {
+            image.prepared = false;
+        }
+    }
     // Buffers passes write and builds read.
     struct OwnBuffer {
         ComPtr<ID3D12Resource> buffer;
@@ -298,6 +307,18 @@ bool Backend::start(gpu::Device* device, void*) {
     if (device == nullptr || FAILED(device->QueryInterface(IID_PPV_ARGS(&state->device)))) {
         delete state;
         return false;
+    }
+    {
+        // The timestamps' frequency is the queue's: the frame's commands run on a direct queue, so a direct queue of
+        // the same device answers it (made, asked and let go here).
+        D3D12_COMMAND_QUEUE_DESC queue_desc{};
+        queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        ComPtr<ID3D12CommandQueue> queue;
+        UINT64 frequency = 0u;
+        if (SUCCEEDED(state->device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue))) &&
+            SUCCEEDED(queue->GetTimestampFrequency(&frequency)) && frequency != 0u) {
+            state->ms_per_tick = 1000.0 / static_cast<double>(frequency);
+        }
     }
     // The passes' wave operations (rt_common.hlsli: WaveActiveBallot, WaveIsFirstLane, WaveActiveSum), as Vulkan's start
     // asks for its subgroup operations: a device without them would refuse every pass.
@@ -543,6 +564,7 @@ void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noex
     state_->frame_slot = frame_slot % kFramesInFlight;
     state_->asked = false;
     state_->descriptors = static_cast<DescriptorRing*>(descriptors);
+    state_->forget_prepared();
 }
 
 void Backend::end() noexcept {}
@@ -736,6 +758,7 @@ void* Backend::image_to_copy(std::uint32_t image) {
     uses.texture(target.texture.Get(), target.use, gpu::Use::CopySource);
     uses.issue();
     target.use = gpu::Use::CopySource;
+    target.prepared = false;
     return target.texture.Get();
 }
 
@@ -748,6 +771,7 @@ void* Backend::image_to_sample(std::uint32_t image) {
     uses.texture(target.texture.Get(), target.use, gpu::Use::ShaderRead);
     uses.issue();
     target.use = gpu::Use::ShaderRead;
+    target.prepared = false;
     return target.texture.Get();
 }
 
@@ -770,38 +794,52 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     const auto image_of = [&](std::uint32_t image) -> State::Image* {
         return image < s.images.size() && s.images[image].texture != nullptr ? &s.images[image] : nullptr;
     };
-    // Each image in the use this pass has for it; one written again without a change of use waits for the write before
-    // (a UAV barrier: a transition of another resource, as the counters' zeroing below, orders nothing of the image's).
-    bool written_again = false;
+    // Each image in the use this pass has for it (nothing where prepare put it there for this pass's level); one written
+    // again without a change of use waits for the write before, by a UAV barrier on that image alone (a transition of
+    // another resource orders nothing of the image's). The counters take none: every pass only adds to them
+    // (InterlockedAdd, whole on its own) and none reads them, so passes that count need not wait for each other; the
+    // copy that reads them (end_counters) changes their use, which waits for every add before it.
     {
         BarriersD3D12 uses{list};
+        D3D12_RESOURCE_BARRIER again[kPassWrites]{};
+        UINT again_count = 0u;
         for (const std::uint32_t read : binds.reads) {
-            if (State::Image* image = image_of(read)) {
+            if (State::Image* image = image_of(read); image != nullptr && !image->prepared) {
                 uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeRead);
                 image->use = gpu::Use::ComputeRead;
             }
         }
         for (const std::uint32_t write : binds.writes) {
-            if (State::Image* image = image_of(write)) {
-                written_again = written_again || image->use == gpu::Use::ComputeWrite;
+            if (State::Image* image = image_of(write); image != nullptr && !image->prepared) {
+                if (image->use == gpu::Use::ComputeWrite) {
+                    again[again_count].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                    again[again_count].UAV.pResource = image->texture.Get();
+                    ++again_count;
+                }
                 uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeWrite);
                 image->use = gpu::Use::ComputeWrite;
             }
         }
         uses.issue();
+        if (again_count != 0u) {
+            list->ResourceBarrier(again_count, again);
+        }
+        for (const std::uint32_t read : binds.reads) {
+            if (State::Image* image = image_of(read)) {
+                image->prepared = false;
+            }
+        }
+        for (const std::uint32_t write : binds.writes) {
+            if (State::Image* image = image_of(write)) {
+                image->prepared = false;
+            }
+        }
     }
     if (binds.counters && !s.counters_bound) {
         s.transition(s.counters.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
         list->CopyBufferRegion(s.counters.Get(), 0u, s.counters_zero.Get(), 0u, std::uint64_t{s.counter_words} * 4u);
         s.transition(s.counters.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         s.counters_bound = true;
-    } else if (binds.counters) {
-        written_again = true;  // the counters a pass before added to
-    }
-    if (written_again) {
-        D3D12_RESOURCE_BARRIER barrier{};
-        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-        list->ResourceBarrier(1, &barrier);
     }
 
     // The views: t5-t12 then u0-u3 in one run of this frame's descriptors (a slot left alone holds the null view). A
@@ -952,6 +990,51 @@ void Backend::count_occluders(bool on) noexcept {
 
 void Backend::read_occluders(unsigned frame_slot, std::uint32_t out[2u * kOccluderBins]) const {
     std::memcpy(out, state_->counters_mapped[frame_slot % kFramesInFlight] + kCounters, std::size_t{2u * kOccluderBins} * 4u);
+}
+
+double Backend::ms_per_tick() const noexcept {
+    return state_ != nullptr && state_->times != nullptr ? state_->ms_per_tick : 0.0;
+}
+
+void Backend::prepare(const PassBinds* passes, std::size_t count) {
+    State& s = *state_;
+    s.forget_prepared();  // the level before's, recorded or not
+    if (passes == nullptr || count < 2u || s.commands == nullptr) {
+        return;  // a level of one pass: its dispatch places its own barriers
+    }
+    const auto image_of = [&](std::uint32_t image) -> State::Image* {
+        return image < s.images.size() && s.images[image].texture != nullptr ? &s.images[image] : nullptr;
+    };
+    BarriersD3D12 uses{s.commands.Get()};
+    s.written_again.clear();
+    for (std::size_t p = 0; p < count; ++p) {
+        for (const std::uint32_t read : passes[p].reads) {
+            if (State::Image* image = image_of(read)) {
+                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeRead);
+                image->use = gpu::Use::ComputeRead;
+                image->prepared = true;
+            }
+        }
+    }
+    for (std::size_t p = 0; p < count; ++p) {
+        for (const std::uint32_t write : passes[p].writes) {
+            if (State::Image* image = image_of(write); image != nullptr && !image->prepared) {
+                if (image->use == gpu::Use::ComputeWrite) {
+                    D3D12_RESOURCE_BARRIER again{};
+                    again.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                    again.UAV.pResource = image->texture.Get();
+                    s.written_again.push_back(again);
+                }
+                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeWrite);
+                image->use = gpu::Use::ComputeWrite;
+                image->prepared = true;
+            }
+        }
+    }
+    uses.issue();
+    if (!s.written_again.empty()) {
+        s.commands->ResourceBarrier(static_cast<UINT>(s.written_again.size()), s.written_again.data());
+    }
 }
 
 void Backend::time_mark(unsigned stretch, bool end) {

@@ -614,6 +614,24 @@ struct RtFrameReport {
 
 struct RtPlan;
 
+// The GPU's time of the walk's passes (--diagnostics rt-pass-times): each frame's passes timed between two marks of
+// their own (rt::kTimedPassFirst + node) and the walk's whole stretch from its first pass to its last (rt::kTimedWalk),
+// summed over a window of frames at one size and one parts word; RtWalk::frame logs the window's means every
+// kRtPassTimesFrames frames ("[rt] pass times") and starts the next. A pass's time is from the end of the work before
+// its first mark to the end of its own, so passes of one level that overlap share the time between them: the sum of a
+// level's passes is the level's, and the walk's stretch is the whole.
+inline constexpr std::uint32_t kRtPassTimesFrames = 300u;
+struct RtPassTimes {
+    std::array<double, kRtNodeCount> ms{};             // summed over the frames that timed the node
+    std::array<std::uint32_t, kRtNodeCount> frames{};  // frames that timed it
+    double walk_ms = 0.0;
+    std::uint32_t walk_frames = 0u;
+    unsigned width = 0u, height = 0u;
+    std::uint32_t parts = 0u;
+    std::uint32_t levels = 0u, passes = 0u;  // the last scheduled frame's
+    std::uint32_t window = 0u;               // frames since the window began
+};
+
 class RtWalk {
 public:
     RtWalk() noexcept;
@@ -655,6 +673,8 @@ public:
     [[nodiscard]] std::uint32_t sharc_hash() const noexcept { return sharc_hash_; }
     [[nodiscard]] std::uint32_t sharc_data() const noexcept { return sharc_data_; }
     [[nodiscard]] std::uint32_t instance_buffer() const noexcept { return instance_buffer_; }
+    // The pass times' window so far (--diagnostics rt-pass-times; all zero without).
+    [[nodiscard]] const RtPassTimes& pass_times() const noexcept { return pass_times_; }
     // The image `res` is made as, in this frame's parity (kNoImage: not made).
     [[nodiscard]] std::uint32_t image(RtRes res) const noexcept;
 
@@ -931,6 +951,11 @@ private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_buffers_;  // frame, buffer
     std::vector<std::uint8_t> posed_;  // per RtFrameInput::skins of the frame: 1 posed and named to the geometry
     const char* told_ = nullptr;  // the last `why` logged
+    // The pass times (rt-pass-times): this frame times its passes; the window's sums. read_pass_times takes the frame
+    // slot's last finished frame's into the window and logs a full window.
+    bool timing_ = false;
+    RtPassTimes pass_times_{};
+    void read_pass_times(unsigned frame_slot, unsigned width, unsigned height, std::uint32_t parts);
 };
 
 // The passes of a frame in the order they run, or none: false rt_active(), or a frame with nothing to trace. Pure, so a
@@ -970,5 +995,27 @@ struct RtPlan {
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;
+
+// Whether node `later` must be recorded after node `earlier` when both are in a frame's plan: it reads an image the
+// earlier one writes (a `Before` only where its pair is one image), it writes an image the earlier one reads or writes,
+// both touch the radiance cache and one of them writes it, it reads the visibility buffer of the layer the earlier one
+// makes (t6: every node after the opaque layer's, every clear node after the clear layer's), or its pass constants say
+// what the earlier one wrote (the gather's g_pass.z bit 1, the near field's V in I: RtWalk::frame).
+[[nodiscard]] bool rt_node_needs(const RtNode& later, const RtNode& earlier) noexcept;
+// The real-time plan in the order RtWalk::frame records it: by levels of the frame graph, each node one level past the
+// last node it needs (rt_node_needs), the plan's order kept within a level. The nodes of a level need nothing of each
+// other: they are prepared with one batch of barriers (rt::Backend::prepare) and run side by side, so the frame waits
+// once a level, not once a pass. The reference's and the path tracer's plans keep their own order (not scheduled).
+struct RtSchedule {
+    std::array<std::uint8_t, kRtNodeCount> nodes{};  // the plan's nodes (kRtNodes indices) in recording order
+    std::array<std::uint8_t, kRtNodeCount> level{};  // each one's level, by its place in `nodes`
+    std::uint32_t count = 0u;
+    std::uint32_t levels = 0u;
+};
+[[nodiscard]] RtSchedule rt_schedule(const RtPlan& plan) noexcept;
+
+// The window's line: "<width>x<height> parts 0x<parts>, mean of <n> frames: walk <ms> ms (<passes> passes in
+// <levels> levels); <node> <ms> <node> <ms> ..." with the nodes in kRtNodes' order (those timed), "" with no frame timed.
+[[nodiscard]] std::string rt_pass_times_line(const RtPassTimes& times);
 
 }  // namespace galaxy::render::core
