@@ -15,6 +15,7 @@
 #include "Game/Screen/NebulaIcons.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaRichPage.hpp"
+#include "Game/Screen/NebulaModsPage.hpp"
 #include "Game/Screen/NebulaRowButtons.hpp"
 #include "Game/Screen/NebulaRunParts.hpp"
 #include "Game/Screen/NebulaUi.hpp"
@@ -1728,6 +1729,16 @@ private:
     f32 mModMaxScroll[2] = {0.0f, 0.0f};
     s32 mModHoldFrames = 0;
     bool mModSwipeLive = false;
+    // The MODS page scrolled as a whole when its lists and buttons do not fit (NebulaModsPage, MODQA-071): how far up,
+    // where it is going, how far it can; a swipe or drag of it begun off the lists, live once it moved, and its start.
+    f32 mModPageShift = 0.0f;
+    f32 mModPageTarget = 0.0f;
+    f32 mModPageMax = 0.0f;
+    bool mModPageSwipe = false;
+    bool mModPageSwipeLive = false;
+    f32 mModPageSwipeFrom = 0.0f;
+    // MODQA-072: a screen of its own opens at its top; its selection is followed only once the keys move it.
+    s32 mPlacedButton = -1;
 
     // The layout, again whenever the screen's shape changes.
     f32 mZoom = 1.0f;  // the menu's size (arrange): every measure below is in its own units
@@ -4215,6 +4226,8 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
         mDragRow = -1;
         mDragging = false;
         mModSwipeList = -1;
+        mModPageSwipe = false;
+        mModPageSwipeLive = false;
         mPressing = false;
         mScrollDrag = false;
         mHeldArrow = 0;
@@ -4485,19 +4498,26 @@ void NebulaSettingsScreen::dragSlider(const NebulaSettingsView& rView, f32 x) {
 void NebulaSettingsScreen::readModsPointer(const NebulaSettingsView& rView, f32 x, f32 y, f32 wheel) {
     const Row* const pButtonsRow = mModButtonsRow >= 0 ? &mRows[mModButtonsRow] : nullptr;
     for (s32 i = 0; i < mModButtonCount; i++) {
-        if (!(pButtonsRow != nullptr && pButtonsRow->mButtons[i].mOff) && isOnButton(x, y, mModButtons[i].mX, modButtonY(i), mModButtons[i].mWidth, cButtonHeight, 8.0f)) {
+        if (!(pButtonsRow != nullptr && pButtonsRow->mButtons[i].mOff) && mModButtons[i].mRoot->IsVisible() &&
+            isOnButton(x, y, mModButtons[i].mX, modButtonY(i), mModButtons[i].mWidth, cButtonHeight, 8.0f)) {
             mHoverModButton = i;
         }
     }
     // The list and the place under the pointer.
     s32 overList = -1;
     for (s32 i = 0; i < 2; i++) {
-        if (x >= mModLeft[i] - cModsGap * 0.5f && x <= mModLeft[i] + mModWidth + cModsGap * 0.5f && y <= mModItemsTop + cReach &&
-            y >= mModItemsBottom - cReach) {
+        if (x >= mModLeft[i] - cModsGap * 0.5f && x <= mModLeft[i] + mModWidth + cModsGap * 0.5f && y <= mClipTop + cReach &&
+            y >= mClipBottom - cReach) {
             overList = i;
         }
     }
-    // The wheel scrolls the list under the pointer; away from both lists, the list that holds the selection.
+    // The wheel scrolls the list under the pointer; away from both lists, the page when it scrolls (MODQA-071), else the
+    // list that holds the selection.
+    if (wheel != 0.0f && overList < 0 && mModPageMax > 0.0f && !mDragging) {
+        mModPageTarget = clamp(mModPageTarget - wheel, 0.0f, mModPageMax);
+        mPointerMode = true;  // the page stays where the wheel left it until the keys move the selection
+        wheel = 0.0f;
+    }
     s32 wheelList = overList;
     if (wheelList < 0 && rView.selected < rView.total_rows) {
         wheelList = mItemList[rView.selected];
@@ -4512,7 +4532,7 @@ void NebulaSettingsScreen::readModsPointer(const NebulaSettingsView& rView, f32 
         mPointerMode = true;  // the list stays where the wheel left it until the keys move the selection
     }
     s32 hovered = -1;
-    if (overList >= 0 && y <= mModItemsTop && y >= mModItemsBottom) {
+    if (overList >= 0 && y <= mClipTop && y >= mClipBottom) {
         const s32 place = static_cast< s32 >((mModItemsTop - y + mModScroll[overList]) / cModHeight);
         for (s32 i = 0; i < static_cast< s32 >(rView.total_rows); i++) {
             if (mItemList[i] == overList && mItemPlace[i] == place) {
@@ -4522,6 +4542,37 @@ void NebulaSettingsScreen::readModsPointer(const NebulaSettingsView& rView, f32 
     }
     if (!mDragging) {
         mHoverRow = hovered;
+    }
+    // A page that scrolls (MODQA-071): held down off the lists, a mouse's drag or a finger's swipe moves it; a finger's
+    // only once it moved past the slop (a tap on a button still presses it), and once it moved it presses nothing.
+    if (mPressed && mModPageMax > 0.0f && overList < 0 && mModSwipeList < 0 && mDragRow < 0 && y <= mListTop &&
+        y >= mListBottom && x >= mLeft && x <= mRight + 18.0f && (mTouch || mHoverModButton < 0)) {
+        mModPageSwipe = true;
+        mModPageSwipeLive = !mTouch;
+        mModPageSwipeFrom = mModPageShift;
+        mDragFromY = y;
+    }
+    if (mModPageSwipe) {
+        if (mHeld) {
+            if (!mModPageSwipeLive && mTouchMoved) {
+                mModPageSwipeLive = true;  // from here, not from where the finger landed: no jump by the slop
+                mModPageSwipeFrom = mModPageShift;
+                mDragFromY = y;
+            }
+            if (mModPageSwipeLive) {
+                mPointerMode = true;
+                mHoverModButton = -1;
+                mModPageTarget = clamp(mModPageSwipeFrom + (y - mDragFromY), 0.0f, mModPageMax);
+                return;
+            }
+        } else {
+            const bool swiped = mModPageSwipeLive;
+            mModPageSwipe = false;
+            mModPageSwipeLive = false;
+            if (swiped) {
+                return;
+            }
+        }
     }
     // The pointer moving on a list's free space (or a finger's swipe begun on a mod) scrolls that list; let go, it stays
     // there, or glides on after a finger's flick.
@@ -4677,10 +4728,10 @@ void NebulaSettingsScreen::edgeScroll(s32 list, f32 y) {
     // > 0 toward the top, < 0 toward the bottom: from the middle of the first or last row in sight (0) to the edge (1).
     const f32 band = cModHeight * 0.5f;
     f32 depth = 0.0f;
-    if (y > mModItemsTop - band) {
-        depth = (y - (mModItemsTop - band)) / band;
-    } else if (y < mModItemsBottom + band) {
-        depth = (y - (mModItemsBottom + band)) / band;
+    if (y > mClipTop - band) {
+        depth = (y - (mClipTop - band)) / band;
+    } else if (y < mClipBottom + band) {
+        depth = (y - (mClipBottom + band)) / band;
     }
     depth = clamp(depth, -1.0f, 1.0f);
     if (depth == 0.0f || seconds <= 0.0f) {
@@ -4886,12 +4937,36 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         }
     }
     const s32 buttonRows = mModButtonsPerRow > 0 ? (mModButtonCount + mModButtonsPerRow - 1) / mModButtonsPerRow : 1;
-    mModButtonsY = mListBottom + cButtonHeight * 0.5f + (buttonRows - 1) * (cButtonHeight + cModButtonsGap);
-    const f32 frameBottom = mModButtonsY + cButtonHeight * 0.5f + 10.0f;
-    mModItemsTop = frameTop - 5.0f;
+    // The lists' frame over the buttons. When they do not fit with two mods in sight (a large text size), the page
+    // scrolls (MODQA-071): the lists fill the room, the buttons under them; the keys bring the focused button's row
+    // into the room and a mod's selection the lists; the wheel or a swipe off the lists moves it.
+    const f32 buttonsHeight = buttonRows * cButtonHeight + (buttonRows - 1) * cModButtonsGap;
+    const NebulaModsPage::Layout page =
+        NebulaModsPage::layout(mListTop - mListBottom, mListTop - frameTop, buttonsHeight, cModHeight * 2.0f + 10.0f, 10.0f);
+    mModPageMax = page.over;
+    if (page.over > 0.0f && !mPointerMode && !mModPageSwipe) {
+        if (pButtons != nullptr && mModButtonsRow == static_cast< s32 >(rView.selected)) {
+            const s32 line = mModButtonsPerRow > 0 ? static_cast< s32 >(rView.selected_button) / mModButtonsPerRow : 0;
+            const f32 lineTop = frameTop - page.frame - 10.0f - line * (cButtonHeight + cModButtonsGap);
+            mModPageTarget = NebulaModsPage::showRow(mModPageTarget, lineTop, cButtonHeight, mListTop, mListBottom, page.over);
+        } else if (selectedList >= 0) {
+            mModPageTarget = 0.0f;
+        }
+    }
+    mModPageTarget = clamp(mModPageTarget, 0.0f, page.over);
+    mModPageShift = mFrame <= 1 || mModPageSwipeLive ? mModPageTarget : mModPageShift + (mModPageTarget - mModPageShift) * 0.35f;
+    const f32 shift = mModPageShift;
+    const f32 boxTop = frameTop + shift;
+    const f32 frameBottom = boxTop - page.frame;
+    mModButtonsY = frameBottom - 10.0f - cButtonHeight * 0.5f;
+    mModItemsTop = boxTop - 5.0f;
     mModItemsBottom = frameBottom + 5.0f;
-    mClipTop = mModItemsTop;
-    mClipBottom = mModItemsBottom;
+    // The mods are cut to their frame where it is in the room, never drawn over the tabs or the footer.
+    mClipTop = mModItemsTop < mListTop ? mModItemsTop : mListTop;
+    mClipBottom = mModItemsBottom > mListBottom ? mModItemsBottom : mListBottom;
+    if (shift > 0.5f) {
+        mModNotice->SetVisible(false);  // a safe start's notice is at the page's top, scrolled away
+    }
     const f32 inner = mModItemsTop - mModItemsBottom;
 
     // Each list scrolled to keep the selection in sight: when the keys move it, a row of room past it, or as much of
@@ -4998,13 +5073,20 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
     }
 
     // The lists' frames and titles, and what an empty one says.
+    // Of a page that scrolls, what is in the room: the frames cut to it, the titles while they are in it.
+    const f32 seenTop = boxTop < mListTop ? boxTop : mListTop;
+    const f32 seenBottom = frameBottom > mListBottom ? frameBottom : mListBottom;
+    const bool frameSeen = seenTop - seenBottom > 24.0f;
+    const bool titleSeen = titleY + shift + cHeadingSize * 0.5f <= mListTop + 1.0f;
     for (s32 l = 0; l < 2; l++) {
-        shape(mModPanels[l], mModLeft[l] + mModWidth * 0.5f, (frameTop + frameBottom) * 0.5f, mModWidth, frameTop - frameBottom, 12.0f);
+        mModPanels[l]->SetVisible(frameSeen);
+        shape(mModPanels[l], mModLeft[l] + mModWidth * 0.5f, (seenTop + seenBottom) * 0.5f, mModWidth, seenTop - seenBottom, 12.0f);
         const f32 titleRoom = mModWidth - 8.0f;
         const f32 titleWidth = mModTitleWidths[l];
+        mModTitles[l]->SetVisible(titleSeen);
         mModTitles[l]->mScale = Vec2f(squeezeOf(titleWidth, titleRoom), 1.0f);
-        mModTitles[l]->mTranslate = Vec3f(mModLeft[l] + 4.0f, textCentre(titleY, cHeadingSize), 0.0f);
-        const bool none = l == 1 && mModCounts[0] == 0 && mModCounts[1] == 0;
+        mModTitles[l]->mTranslate = Vec3f(mModLeft[l] + 4.0f, textCentre(titleY + shift, cHeadingSize), 0.0f);
+        const bool none = l == 1 && mModCounts[0] == 0 && mModCounts[1] == 0 && frameSeen;
         mModEmpty[l]->SetVisible(none);
         if (none) {
             MR::Text16 text;
@@ -5014,7 +5096,7 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
             setText(mModEmpty[l], text.c_str());
             measure(mModEmpty[l], mModWidth - 24.0f, &width, &height);
             mModEmpty[l]->mTranslate =
-                Vec3f(mModLeft[l] + mModWidth * 0.5f, textCentre((frameTop + frameBottom) * 0.5f, cFooterSize), 0.0f);
+                Vec3f(mModLeft[l] + mModWidth * 0.5f, textCentre((seenTop + seenBottom) * 0.5f, cFooterSize), 0.0f);
         }
     }
 
@@ -5029,8 +5111,10 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
     const f32 width = modButtonWidth(mModButtonsPerRow);
     for (s32 i = 0; i < mModButtonsMade; i++) {
         Chip& rChip = mModButtons[i];
-        rChip.mRoot->SetVisible(i < mModButtonCount);
-        if (i >= mModButtonCount) {
+        const f32 buttonY = modButtonY(i);
+        const bool inRoom = buttonY + cButtonHeight * 0.5f <= mListTop + 1.0f && buttonY - cButtonHeight * 0.5f >= mListBottom - 1.0f;
+        rChip.mRoot->SetVisible(i < mModButtonCount && inRoom);
+        if (i >= mModButtonCount || !inRoom) {
             continue;
         }
         const bool focused = (mModButtonsRow == static_cast< s32 >(rView.selected) && i == static_cast< s32 >(rView.selected_button) &&
@@ -5049,13 +5133,22 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
         rChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cButtonSize), 0.0f);
     }
 
-    // No row's own buttons and no scroll bar here.
+    // No row's own buttons here; the scroll bar only when the page scrolls.
     for (s32 i = 0; i < mRowChipCount; i++) {
         mRowChips[i].mRow = -1;
         mRowChips[i].mChip.mRoot->SetVisible(false);
     }
-    mTrack->SetVisible(false);
-    mThumb->SetVisible(false);
+    const bool scrolls = page.over > 0.0f;
+    mTrack->SetVisible(scrolls);
+    mThumb->SetVisible(scrolls);
+    if (scrolls) {
+        const f32 trackX = mRight + 12.0f;
+        const f32 roomHeight = mListTop - mListBottom;
+        shape(mTrack, trackX, (mListTop + mListBottom) * 0.5f, 4.0f, roomHeight, 2.0f);
+        const f32 thumbHeight = roomHeight * roomHeight / (roomHeight + page.over);
+        const f32 thumbY = mListTop - thumbHeight * 0.5f - (roomHeight - thumbHeight) * (shift / page.over);
+        shape(mThumb, trackX, thumbY, 4.0f, thumbHeight, 2.0f);
+    }
 }
 
 // Whether the pool's button still shows what it showed: its row in sight with that button (a setting's arrows, a
@@ -5219,8 +5312,10 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
     const f32 room = mPointerMode || listHeight < cRowHeight * 3.0f ? 0.0f : cRowHeight;
     // The list follows a selection that moved, and only one the keys or a controller moved: a row the pointer chose is
     // where the pointer is. The view a pick is sent from still shows the selection before it: no move, nothing followed.
-    const bool selectionMoved = static_cast< s32 >(rView.selected) != mPlacedSelected;
+    const bool selectionMoved =
+        static_cast< s32 >(rView.selected) != mPlacedSelected || static_cast< s32 >(rView.selected_button) != mPlacedButton;
     mPlacedSelected = static_cast< s32 >(rView.selected);
+    mPlacedButton = static_cast< s32 >(rView.selected_button);
     if (!mScrollDrag && selectionMoved && static_cast< s32 >(rView.selected) != mDraggedAt) {
         mDraggedAt = -1;
         if (selectedTop - room < mScrollTarget) {
@@ -5798,7 +5893,9 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             mPressing = false;
             mScrollDrag = false;
             mDraggedAt = -1;
-            mPlacedSelected = -1;
+            // The menu opening on a screen of its own shows its top (MODQA-072); on a page, the selection.
+            mPlacedSelected = rView.crumb_count > 0 ? static_cast< s32 >(rView.selected) : -1;
+            mPlacedButton = rView.crumb_count > 0 ? static_cast< s32 >(rView.selected_button) : -1;
             // The touch that opened the menu (a button tapped, still held) is none of the menu's: it waits for the next.
             {
                 NebulaMenuFinger finger;
@@ -5902,6 +5999,10 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
         }
     } else if (view.open && (view.open != mShown.open || view.revision != mShown.revision)) {
         // What changed, as the game's menus sound it.
+        // A screen of its own that opens (a question, a mod's page, the log) shows its top: its head and first lines,
+        // though the focus is on its buttons further down (MODQA-072: at a large text size it opened at the buttons,
+        // its title and the sentences that say why out of sight). The list follows the focus once the keys move it.
+        const bool screenOpens = rView.crumb_count > 0 && !isSameCrumbs(rView, mShown);
         if (rView.page != mShown.page) {
             MR::startSystemSE("SE_SY_GALAMAP_PAGE_CHANGE");
             mScrollTarget = 0.0f;
@@ -5918,6 +6019,10 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             mDragRow = -1;
             mDragging = false;
             mModSwipeList = -1;
+            mModPageSwipe = false;
+            mModPageSwipeLive = false;
+            mModPageShift = 0.0f;
+            mModPageTarget = 0.0f;
             mGlide = 0.0f;
             mModGlide[0] = 0.0f;
             mModGlide[1] = 0.0f;
@@ -5952,6 +6057,11 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             (rView.status_number & NEBULA_HDR_STEP_MASK) == (mShown.status_number & NEBULA_HDR_STEP_MASK) &&
             rView.status_number != mShown.status_number) {
             MR::startSystemSE("SE_SY_SELECT_PAUSE_ITEM");
+        }
+        if (screenOpens) {
+            mScrollTarget = 0.0f;
+            mPlacedSelected = static_cast< s32 >(rView.selected);
+            mPlacedButton = static_cast< s32 >(rView.selected_button);
         }
         fillTexts(view, &mShown);
         if (!mBuilt) {

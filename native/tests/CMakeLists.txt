@@ -69,6 +69,7 @@ native_test(native_stencil_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stenc
 native_test(native_widen_line_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/widen_line_tests.cpp")
 native_test(native_panel_fit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_fit_tests.cpp")
 native_test(native_row_buttons_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/row_buttons_tests.cpp")
+native_test(native_mods_page_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mods_page_tests.cpp")
 # A corner panel's key hints: an action of the panel's own mod, or of the mod a kit draws it for (MODQA-023, header only).
 native_test(native_panel_keys_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_keys_tests.cpp")
 # A pack member's kinds by the name its stage files place, "<mod id>/<name>" (MODQA-045, header only).
