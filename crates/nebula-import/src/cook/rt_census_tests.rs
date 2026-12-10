@@ -599,6 +599,19 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
             faults.push(format!("saturated metal {model} {material}: not a white metal ({:?})", row.map(|r| (r.class, r.colour))));
         }
     }
+    for (model, material) in in_family(&families, &GAME_SHELL_BUBBLES) {
+        let row = review.merged(model, material).unwrap_or_default();
+        if !row.traced_raster || row.class.is_some() {
+            faults.push(format!("bubble {model} {material}: not the game's shell ({:?}, raster {})", row.class, row.traced_raster));
+        }
+    }
+    for model in UNLIT_GLOWS {
+        assert!(families.keys().any(|(m, _)| m == model), "{model}: a model of the game");
+        let lit = glows.iter().any(|(k, g)| (k == model || k.starts_with(&format!("{model}/"))) && *g != 0.0);
+        if lit || glows.get(model) != Some(&0.0) {
+            faults.push(format!("unlit glow {model}: not held at 0 in rt_glow.tsv (its class would light it)"));
+        }
+    }
     let sheened = in_family(&families, &ADDED_SHEEN_FACES);
     assert_eq!(sheened.len(), ADDED_SHEEN_FACES.len(), "each added-sheen face a material of the game");
     for (model, material) in sheened {
@@ -835,6 +848,11 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         }
         if (c[13] == "1" || c[14] == "1") && glow != 0.0 {
             faults.push(format!("{pair}: left out while tracing, yet a light"));
+        }
+        // Column 20, what made it a light: none is lit by its class alone (12-10, Agent 9's mark); a light is a
+        // row of rt_glow.tsv, a lava or sun by name, or the bloom pass's.
+        if c[20] == "class" && glow != 0.0 {
+            faults.push(format!("{pair}: a light by its class alone ({glow})"));
         }
     }
     assert!(faults.is_empty(), "{} of {checked} pairs:\n{}", faults.len(), faults.join("\n"));

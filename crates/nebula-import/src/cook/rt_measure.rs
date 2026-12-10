@@ -41,6 +41,9 @@ pub const RTMT_STAGE_OTHER_COORD: u32 = 1 << 19;
 /// first coordinate as it is (no matrix moves it).
 pub const RTMT_PROGRAM_OTHER_SHIFT: u32 = 20;
 pub const RTMT_PROGRAM_OTHER_OWN: u32 = 1 << 19;
+/// Program head word 19, bit 3 of a channel's four: its ambient is the vertex colour, not the ambient register (the
+/// engine's RtLook::ambient_vertex lights such a draw by the frame's neutral light, so no register tints its sky).
+pub const RTMT_CHANNEL_AMBIENT_VERTEX: u32 = 8;
 /// A colour program's warp block (warp), after its stages where its record names a warp coordinate (byte 119).
 pub const RTMT_WARP_BYTES: usize = 32;
 /// The warp block's first word, bit 24: the warp map's coordinate is the mesh's first as it is (no matrix moves it).
@@ -360,7 +363,8 @@ const LEVEL_MAP_SPREAD: u8 = 4;
 ///     reader of the older stage copies finds none)
 ///   1-4 the swap tables, a byte a channel      5-10 registers C0-C2, signed 16 bits a channel (x 255), r g then b a
 ///  11-14 the constant colours (RGBA8)          15-16 the material colours    17-18 the ambient colours
-///  19 the channels' bits, four a channel (COLOR0 ALPHA0 COLOR1 ALPHA1): 1 enabled, 2 from the vertex, 4 lit; from bit
+///  19 the channels' bits, four a channel (COLOR0 ALPHA0 COLOR1 ALPHA1): 1 enabled, 2 from the vertex, 4 lit, 8 its
+///     ambient from the vertex (RTMT_CHANNEL_AMBIENT_VERTEX: Bonefin's bones, RTAAA-017, Agent 3 12-10 09:02); from bit
 ///     16 a lit channel's light function, four bits a channel: its diffuse function (0 none, 1 signed, 2 clamped) and its
 ///     attenuation << 2 as the raster takes it (programs.rs light_list: 1 specular, 2 none, 3 spot); 0 unlit
 ///  20-27 maps 0-7 where the hit does not sample them: their mean (RGBA8); an environment map black (the traced
@@ -438,7 +442,11 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>], level_m
             _ => 2,
         };
         let function = if lit { (u32::from(c.diffuse) & 3) | attenuation << 2 } else { 0 };
-        bits | (u32::from(c.enable != 0) | u32::from(c.material_source != 0) << 1 | u32::from(c.light_mask != 0) << 2) << (4 * k)
+        bits | (u32::from(c.enable != 0)
+            | u32::from(c.material_source != 0) << 1
+            | u32::from(c.light_mask != 0) << 2
+            | if c.ambient_source != 0 { RTMT_CHANNEL_AMBIENT_VERTEX } else { 0 })
+            << (4 * k)
             | function << (16 + 4 * k)
     }));
     for n in 0..8u8 {
@@ -969,6 +977,25 @@ mod tests {
     /// A colour program holds what the hit's stages read besides the map and the vertex, as rt_common.hlsli
     /// rt_program_colour reads it: the Dusty Dune quicksand's two stages (C1 x (map x vertex + C2)), its registers,
     /// its vertex colour channel, map 0's mean, a map it has not as mid grey.
+    /// Bonefin's bones (BoneA_v, cook dump 12-10): COLOR0 lit, its material and its ambient from the vertex colour,
+    /// ALPHA0 lit from registers: bit 3 of COLOR0's four set, ALPHA0's clear.
+    #[test]
+    fn a_channel_whose_ambient_is_the_vertex_colour_says_so() {
+        use super::super::model_ir::ChannelIr;
+        let mut m = white("BoneA_v");
+        m.channels[0] = ChannelIr { enable: 1, material_source: 1, ambient_source: 1, light_mask: 3, diffuse: 2, attenuation: 1 };
+        m.channels[1] = ChannelIr { enable: 1, material_source: 0, ambient_source: 0, light_mask: 4, diffuse: 2, attenuation: 1 };
+        let w19 = |m: &MaterialIr| {
+            let bytes = program(m, 1, &[], &[]);
+            u32::from_le_bytes(bytes[19 * 4..20 * 4].try_into().unwrap())
+        };
+        let bones = w19(&m);
+        assert_eq!(bones & 15, 1 | 2 | 4 | RTMT_CHANNEL_AMBIENT_VERTEX, "COLOR0 on, from the vertex, lit, its ambient the vertex's");
+        assert_eq!(bones >> 4 & 15, 1 | 4, "ALPHA0 on, lit, from registers");
+        m.channels[0].ambient_source = 0;
+        assert_eq!(w19(&m) & RTMT_CHANNEL_AMBIENT_VERTEX, 0, "a register ambient unmarked");
+    }
+
     #[test]
     fn a_colour_program_holds_its_stages_and_what_they_read() {
         let mut m = white("DeathSand_v");
@@ -991,6 +1018,7 @@ mod tests {
         assert_eq!((w(7), w(8)), (230 | 198 << 16, 76 | 255 << 16), "C1");
         assert_eq!(w(11), u32::from_le_bytes([0, 0, 0, 196]), "constant 0");
         assert_eq!(w(19) & 0xFF, 2 | (1 | 2 | 4) << 4, "COLOR0 from the vertex, off; ALPHA0 on, from the vertex, lit");
+        assert_eq!(w(19) & (RTMT_CHANNEL_AMBIENT_VERTEX | RTMT_CHANNEL_AMBIENT_VERTEX << 4), 0, "both ambients the register's");
         assert_eq!(w(20), u32::from_le_bytes([191, 122, 0, 255]), "map 0's mean");
         assert_eq!(w(21), u32::from_le_bytes([128, 128, 128, 255]), "a map it has not: mid grey");
         let stage = |n: usize, k: usize| w(28 + n * 5 + k);
