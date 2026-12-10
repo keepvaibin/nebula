@@ -342,8 +342,11 @@ pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalam
 /// night sky and the tower's shadows, read 0.34 for the game's 0.71, hue 199 for 157), and the white room's light
 /// stream (a ray of light, relit as a surface); and the drifting backdrop rocks the game draws unlit (Asteroid_v, set 3:
 /// their art carries its own lit side; relit, the side the eye sees, turned from the sun, took the space sky's navy
-/// alone: one flat blue, RTAAA-014, Agent 3 12-10 03:16). The lit rocks (asteroida, asteroidc) stay lit.
-pub const UNLIT_INSIDES: [(&str, &str); 12] = [
+/// alone: one flat blue, RTAAA-014, Agent 3 12-10 03:16). All six Asteroid_v models: asteroida, asteroidc and
+/// asteroidclow read lit in their file's colour channel, but at the launch stop the game draws every asteroid_v unlit
+/// (engine log d150, 359 items: "set 3, unlit"), and with only the other three shown as drawn the frame did not move
+/// (Agent 3 12-10 05:09): the rocks in view are these.
+pub const UNLIT_INSIDES: [(&str, &str); 15] = [
     ("reversegravitytowerinside", "lambert2_v"),
     ("reversegravitytowerinside", "lambert4_v"),
     ("reversegravitytowerinside", "lambert5_v"),
@@ -356,6 +359,9 @@ pub const UNLIT_INSIDES: [(&str, &str); 12] = [
     ("asteroidb", "Asteroid_v"),
     ("asteroidblow", "Asteroid_v"),
     ("asteroidmovea", "Asteroid_v"),
+    ("asteroida", "Asteroid_v"),
+    ("asteroidc", "Asteroid_v"),
+    ("asteroidclow", "Asteroid_v"),
 ];
 
 /// A far twin's ground that would follow its near model's largest class (hit_record::twin_of: Buoy Base's walls, now
