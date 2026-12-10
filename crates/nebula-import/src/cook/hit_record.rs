@@ -732,7 +732,10 @@ pub fn own_glow_colour(r: &Reading) -> [f32; 3] {
 
 /// glow_of and what made it a light (GLOW_*). A row of rt_glow.tsv first (a row of one
 /// material, `model/material`, before a row of the model); else, past what is no light by data,
-/// lava and suns by their names and every emissive-class material, at their kind's luminance.
+/// lava and suns by their names and the bloom pass's materials, at their kind's luminance. An emissive-class
+/// material with no row is no light (12-10, Agent 9's mark on the 95 class-lit parts): the game lights nothing from
+/// an emissive, and most were sprites (beams, halos, plates) that laid light where the game has none, as the Toad
+/// Brigade's headlamp did on Toy Time's block. The real lights among them (torches, lava edges, the sun) have rows.
 pub fn glow_with_rule(stem: &str, material: &str, r: &Reading) -> ([f32; 4], u8) {
     const NONE: ([f32; 4], u8) = ([0.0; 4], GLOW_NONE);
     // Water is never a light, whatever its brightness.
@@ -788,7 +791,7 @@ pub fn glow_with_rule(stem: &str, material: &str, r: &Reading) -> ([f32; 4], u8)
     let rule = if lava_or_sun(&stem, &name) {
         GLOW_NAME
     } else if r.class == Class::Emissive {
-        GLOW_CLASS
+        return NONE;
     } else if in_bloom(&stem, &name) {
         GLOW_BLOOM
     } else {
@@ -2773,27 +2776,33 @@ lake	Body	painted				0.24 0.51 0.68
         (m.blend_type, m.blend_src, m.blend_dst) = (1, 4, 1);
         m.name = "CableMat_v".into();
         let r = read(&m);
-        assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r).0[3], -150.0);
-        for (layers, wanted) in [(["class:glow\town\t90\n", "class:glow\town\t95\n"], -95.0), (["class:glow\town\t95\n", "class:glow\town\t90\n"], -90.0)] {
+        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r).0[3], -500.0);
+        for (layers, wanted) in [(["class:lava\town\t90\n", "class:lava\town\t95\n"], -95.0), (["class:lava\town\t95\n", "class:lava\town\t90\n"], -90.0)] {
             let _pack = test_scope(&[(Glow, layers[0]), (Glow, layers[1])]);
-            assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r), ([1.0, 1.0, 1.0, wanted], GLOW_CLASS));
-            assert_eq!(glow_with_rule("testmodel", "LaserBeam_v", &r).0[3], -600.0, "another kind keeps its own");
+            assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, wanted], GLOW_NAME));
+            assert_eq!(glow_with_rule("testplanet", "SunMat_v", &r).0[3], -400.0, "another kind keeps its own");
         }
-        let _pack = test_scope(&[(Glow, "class:glow\town\t0\n")]);
-        assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r).1, GLOW_NONE);
+        let _pack = test_scope(&[(Glow, "class:lava\town\t0\n")]);
+        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r).1, GLOW_NONE);
     }
 
     #[test]
     fn what_glows_is_found_by_its_data() {
-        // An added surface glows by its class, at its kind's luminance; a black one by the row that lights it
-        // (the Observatory's cables); a painted one, a sky's and a bloom twin's do not; lava by its name.
+        // An added surface is no light by its class alone (12-10); a row lights it, at the row's strength; a painted
+        // one, a sky's and a bloom twin's do not; lava by its name.
         let mut m = painted();
         (m.blend_type, m.blend_src, m.blend_dst) = (1, 4, 1);
         m.name = "CableMat_v".into();
         let r = read(&m);
         assert_eq!(r.class, Class::Emissive);
-        assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r), ([1.0, 1.0, 1.0, -150.0], GLOW_CLASS));
-        assert_eq!(glow_with_rule("testmodel", "LaserBeam_v", &r).0[3], -600.0);
+        assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r).1, GLOW_NONE, "an emissive with no row");
+        assert_eq!(glow_with_rule("testmodel", "LaserBeam_v", &r).1, GLOW_NONE, "a beam with no row");
+        {
+            use super::super::pack_tables::{test_scope, Kind::Glow};
+            let _pack = test_scope(&[(Glow, "testmodel/cablemat_v\town\t-150\n")]);
+            assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r), ([1.0, 1.0, 1.0, -150.0], GLOW_ROW), "its row lights it");
+            assert_eq!(glow_with_rule("testmodel", "LaserBeam_v", &r).1, GLOW_NONE, "another material of the model");
+        }
         assert_eq!(glow_with_rule("vrsky", "CableMat_v", &r).1, GLOW_NONE);
         assert_eq!(glow_with_rule("testmodelbloom", "CableMat_v", &r).1, GLOW_NONE);
         assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, -500.0], GLOW_NAME));
@@ -2813,8 +2822,7 @@ lake	Body	painted				0.24 0.51 0.68
         let d = read(&dark);
         assert_eq!(d.class, Class::Emissive);
         assert_eq!(d.glow_source, 8, "material colour 0 lights it");
-        let g = glow_with_rule("testmodel", "StarLightMat_v", &d);
-        assert!(g.1 == GLOW_CLASS && g.0[3] < 0.0 && g.0[0] == 1.0, "{g:?}");
+        assert_eq!(glow_with_rule("testmodel", "StarLightMat_v", &d).1, GLOW_NONE, "a live emissive with no row");
         let flat = read(&painted());
         assert_eq!(glow_with_rule("testmodel", "CableMat_v", &flat).1, GLOW_NONE);
     }

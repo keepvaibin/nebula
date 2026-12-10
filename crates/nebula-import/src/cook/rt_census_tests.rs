@@ -843,6 +843,11 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if (c[13] == "1" || c[14] == "1") && glow != 0.0 {
             faults.push(format!("{pair}: left out while tracing, yet a light"));
         }
+        // Column 20, what made it a light: none is lit by its class alone (12-10, Agent 9's mark); a light is a
+        // row of rt_glow.tsv, a lava or sun by name, or the bloom pass's.
+        if c[20] == "class" && glow != 0.0 {
+            faults.push(format!("{pair}: a light by its class alone ({glow})"));
+        }
     }
     assert!(faults.is_empty(), "{} of {checked} pairs:\n{}", faults.len(), faults.join("\n"));
 }

@@ -130,6 +130,30 @@ gcapturetarget	0.55 0.70 1.0	250
 # What glows by its data (lava and suns by name, every emissive surface by its class) takes
 # its kind's luminance in candela a square metre (hit_record.rs glow_kind; colour and strength as rows: "own" and the
 # value). A pack's `class:` row overrides the game's; 0: that kind does not glow.
+# 12-10 (Agent 9's 09:16 mark): an emissive with no row is no light. These were lit by their class and are lights
+# in the world, so they keep it by row, at the strength the class gave them (negative: a luminance); the Bowser Jr.
+# rail's drop light lower, as marked.
+sun	own	-400
+lavabreakcolumn/facemat_v	own	-500
+lavahomevolcanoinnerflow/lavaedgemat_v	own	-500
+lavameteoplanetlow/graund_m_v	own	-500
+lavashelltower/facemat_v	own	-500
+lavashelltower/facemat_v(2)	own	-500
+lavabegomanplanet/electricraildroplight_v_x	own	-150
+smallmazeplanet/torchlightmat	own	-1000
+smallmazeplanet/torchlightmat(2)	own	-1000
+smallmazeplanet/torchlightmat(3)	own	-1000
+smallmazeplanet/torchlightmat(4)	own	-1000
+smallmazeplanet/torchlightmat(5)	own	-1000
+smallmazeplanet/torchlightmat(6)	own	-1000
+smallmazeplanet/torchlightmat(7)	own	-1000
+smallmazeplanet/torchlightmat(8)	own	-1000
+smallmazeplanet/torchlightmat(9)	own	-1000
+smallmazeplanet/torchlightmat(10)	own	-1000
+smallmazeplanet/torchlightmat(11)	own	-1000
+smallmazeplanet/torchlightmat(12)	own	-1000
+smallmazeplanet/torchlightmat(13)	own	-1000
+smallmazeplanet/torchlightmat(14)	own	-1000
 class:lava	own	500
 class:fire	own	400
 class:electric	own	600
