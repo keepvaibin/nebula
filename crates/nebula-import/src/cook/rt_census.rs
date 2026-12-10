@@ -119,10 +119,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// over the ice is left out (ICE_SHELLS), its frost cracks kept (ICE_CRACKS). The Ice Flower's forms (ICE_FORMS) and
 /// the ice beings are not floors.
 pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: Some(0.7), body: Some(0.3) };
-pub const ICE_FLOORS: [(&str, &str); 20] = [
-    ("iceringiceplanet", "FaceMat"),
-    ("icesliproad", "FaceMat"),
-    ("icecannonplanet", "FaceMat"),
+pub const ICE_FLOORS: [(&str, &str); 17] = [
     ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Hyouga03_v"),
     ("icemountainplanet", "Ice01_v"),
@@ -152,8 +149,14 @@ pub const ICE_SHELLS: [(&str, &str); 4] = [
 /// floor; never raster), with no colour cell, so its colour program is kept and cooks its own colour, the lake's: the
 /// engine's framed mirror (rt_clear.hlsl framed_mirror) needs that program, and lays the traced mirror (Mario upside
 /// down) under its colour. Painted in a colour the program dropped and the reflection went (m6a). The face over it ice
-/// by ICE with no colour cell (its program kept: with a colour the traced upside-down Mario went, m6a and m6b).
+/// by ICE_FACE with no colour cell (its program kept: with a colour the traced upside-down Mario went, m6a and m6b).
 /// Model, body, face, the lake's colour as its program gives it.
+/// An ice face over a lake body (FaceMat over BackFaceMat): the game's added sheen layer, whose colour is black, so it
+/// keeps none of it and has no frost body: clear ice, ior 1.31, roughness 0.03, its traced reflection by Fresnel over
+/// the body's colour. By ICE (0.7 of a black tint, a black 0.3 body) Freezeflame's floor read slate and the frame 0.6x
+/// of the game's (pak-m5b, m6f: 45 89 100 against 73 153 176); i58, the face added over the lake, matched.
+pub const ICE_FACE: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: Some(0.0), body: Some(0.0) };
+pub const ICE_FACES: [(&str, &str); 3] = [("iceringiceplanet", "FaceMat"), ("icesliproad", "FaceMat"), ("icecannonplanet", "FaceMat")];
 pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
 pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("iceringiceplanet", "CrackMat_v"),
@@ -208,9 +211,12 @@ pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
 /// their art (kind art: never lit, their backs never black in space), under a clear coat (shine 1, roughness in
 /// TIER_B_ROUGHNESS: the reflections pass traces it, the engine's r40).
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
-pub const TIER_B_MEMBERS: [(&str, &str); 52] = [
-    ("ufokinoko*", "lambert13_v"),
-    ("teardropplanet", "lambert13_v"),
+/// Tier B worn: the Starshroom's skirt, bands and bolts, a rougher satin (gloss, metal 0, roughness 0.55, program kept).
+/// At Tier B's 0.32 the skirt, seen near edge-on where Fresnel is near 1, mirrored the sunlit sand: 1.74x the game's
+/// luma at Ocean Phantom Cave (RTAAA-011, Agent 9 12-10 03:17); rougher, the sand blurs into its mean and the sky.
+pub const TIER_B_WORN: Recipe = Recipe { class: "gloss", roughness: Some(0.55), ior: None, tint_keep: None, body: None };
+pub const TIER_B_WORN_MEMBERS: [(&str, &str); 2] = [("ufokinoko*", "lambert13_v"), ("teardropplanet", "lambert13_v")];
+pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
     ("starduststartplanet", "whitenut_v"),
     ("assemblyblockplanet", "whitenut_v"),
     ("floaterlandparts?", "meisaiwall_v"),
@@ -331,8 +337,10 @@ pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalam
 /// Insides the game draws unlit at their painted colour with no light of their own in the tracer's scene: painted of kind
 /// art (rt_measure::painted_as_art), shown as the game draws them, never relit (Good Egg's capsule inside, relit by the
 /// night sky and the tower's shadows, read 0.34 for the game's 0.71, hue 199 for 157), and the white room's light
-/// stream (a ray of light, relit as a surface).
-pub const UNLIT_INSIDES: [(&str, &str); 9] = [
+/// stream (a ray of light, relit as a surface); and the drifting backdrop rocks the game draws unlit (Asteroid_v, set 3:
+/// their art carries its own lit side; relit, the side the eye sees, turned from the sun, took the space sky's navy
+/// alone: one flat blue, RTAAA-014, Agent 3 12-10 03:16). The lit rocks (asteroida, asteroidc) stay lit.
+pub const UNLIT_INSIDES: [(&str, &str); 12] = [
     ("reversegravitytowerinside", "lambert2_v"),
     ("reversegravitytowerinside", "lambert4_v"),
     ("reversegravitytowerinside", "lambert5_v"),
@@ -342,6 +350,9 @@ pub const UNLIT_INSIDES: [(&str, &str); 9] = [
     ("reversegravitytowerinside", "MapColor00002_v"),
     ("reversegravitytowerinside", "CollOp_MapColor00001_v"),
     ("whiteroom", "LiughtStreamMat_v"),
+    ("asteroidb", "Asteroid_v"),
+    ("asteroidblow", "Asteroid_v"),
+    ("asteroidmovea", "Asteroid_v"),
 ];
 
 /// A far twin's ground that would follow its near model's largest class (hit_record::twin_of: Buoy Base's walls, now

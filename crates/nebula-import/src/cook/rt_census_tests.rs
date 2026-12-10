@@ -372,7 +372,9 @@ fn every_ice_floor_is_one_clear_ice() {
     let review = ReviewTable::shipped();
     let floors = in_family(&families, &ICE_FLOORS);
     let (mut faults, count) = held_to(review, &floors, &ICE, "ice");
-    assert!(count >= 25, "the ice floors: {count}");
+    let (more, faces) = held_to(review, &in_family(&families, &ICE_FACES), &ICE_FACE, "ice face");
+    faults.extend(more);
+    assert!(count + faces >= 25 && faces >= 3, "the ice floors: {count}, faces {faces}");
     faults.extend(hidden(review, &in_family(&families, &ICE_SHELLS), "ice shell"));
     for (model, body, face, _) in ICE_LAKES {
         let b = review.merged(model, body);
@@ -462,6 +464,16 @@ fn metals_are_bare_painted_or_collectible() {
         let row = review.merged(model, material).unwrap();
         if row.metal_kind.is_some() || !row.roughness.is_some_and(|r| (TIER_B_ROUGHNESS.0..=TIER_B_ROUGHNESS.1).contains(&r)) || row.metal != Some(0.0) {
             more.push(format!("tier B {model} {material}: kind {:?} roughness {:?} metal {:?}", row.metal_kind, row.roughness, row.metal));
+        }
+    }
+    let worn = in_family(&families, &TIER_B_WORN_MEMBERS);
+    let (more_worn, worn_count) = held_to(review, &worn, &TIER_B_WORN, "tier B worn");
+    assert!(worn_count >= 6, "tier B worn: {worn_count}");
+    more.extend(more_worn);
+    for &(model, material) in &worn {
+        let row = review.merged(model, material).unwrap();
+        if row.metal_kind.is_some() || row.metal != Some(0.0) || row.colour.is_some() {
+            more.push(format!("tier B worn {model} {material}: kind {:?} metal {:?} colour {:?}", row.metal_kind, row.metal, row.colour));
         }
     }
     for (model, material) in TIER_B_COATED {
@@ -683,7 +695,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let (ice_floors, ice_shells) = (in_family(&families, &ICE_FLOORS), in_family(&families, &ICE_SHELLS));
     let (spheres, sphere_shells) = (in_family(&families, &SPHERES), in_family(&families, &SPHERE_SHELLS));
     let tier_c: BTreeSet<_> = in_family(&families, &TIER_C_MEMBERS).union(&in_family(&families, &TIER_C_PROGRAM)).copied().collect();
-    let (tier_b, soft) = (in_family(&families, &TIER_B_MEMBERS), in_family(&families, &SOFT_BEINGS));
+    let tier_b: BTreeSet<_> = in_family(&families, &TIER_B_MEMBERS).union(&in_family(&families, &TIER_B_WORN_MEMBERS)).copied().collect();
+    let soft = in_family(&families, &SOFT_BEINGS);
     let (mut faults, mut checked) = (Vec::new(), 0usize);
     for ((model, material), f) in &families {
         let c = &cooked[&(model.clone(), material.clone())];
