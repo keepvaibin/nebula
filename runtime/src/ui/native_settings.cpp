@@ -3760,11 +3760,12 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
         // Its facts once the module's words are there (a takes_over line is a row of its table): an import at the
         // start (Open with, --import) runs before the game module's log is found.
         galaxy::modlog::after_begin(write_import_facts);
-        s_import_page_open.store(true, std::memory_order_release);
+        // The lists read again first: the result page opens on them as they now are, and its keys never meet them half read.
         {
             const std::lock_guard<std::mutex> lock(s_mods_mutex);
             reread_mods_locked();
         }
+        s_import_page_open.store(true, std::memory_order_release);
         s_mod_import_busy.store(false, std::memory_order_release);
     }).detach();
     return true;

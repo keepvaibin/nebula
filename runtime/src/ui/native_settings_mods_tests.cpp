@@ -734,10 +734,17 @@ void lock_matrices(const std::filesystem::path& dropped) {
     for (const char* also : {"Enter", "Space", "Y", "A", "pointer: Apply"}) done.emplace_back(also);
     lock_matrix("an import's result",
                 [&dropped] {
+                    // The result page opens before its import's thread has ended (the lists are read again, then the
+                    // import is no longer running): each drop waits for the last import to end, and the page for its
+                    // own, so no import still running takes a key or a drop.
+                    if (!galaxy::render::finish_background_writes(10000u)) return false;
                     galaxy::render::native_settings_files_dropped({dropped});
                     for (int tries = 0; tries < 400; ++tries) {
                         std::this_thread::sleep_for(std::chrono::milliseconds(25));
-                        if (view().crumbs == std::vector<std::string>{"MODS", "IMPORT", "RESULT"}) return true;
+                        if (view().crumbs == std::vector<std::string>{"MODS", "IMPORT", "RESULT"}) {
+                            return galaxy::render::finish_background_writes(10000u) &&
+                                   view().crumbs == std::vector<std::string>{"MODS", "IMPORT", "RESULT"};
+                        }
                     }
                     return false;
                 },
