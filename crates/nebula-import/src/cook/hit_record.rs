@@ -318,12 +318,19 @@ pub const OWN_ROW_RULES: [&str; 4] =
     ["the review (rt_materials.tsv)", "water (rt_water.tsv)", "falling water or foam (rt_water.tsv)", "lava or a sun, by its name"];
 
 /// A far twin's material takes its near model's class and numbers (twin_of), unless its own row or name chose its class
-/// (OWN_ROW_RULES). Its colour, maps and emission stay its own.
+/// (OWN_ROW_RULES). Its colour, maps and emission stay its own. A material the near model has no material of its name
+/// for takes the near model's most common class only where that is not a clear one (glass, water, translucent) over an
+/// opaque reading of its own: Good Egg's far capsule model holds its tower's blocks too, and by the near model's most
+/// common class, the capsule's ice, every block of the tower was traced as ice glass (RTQA-005).
 pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
     if OWN_ROW_RULES.contains(&r.rule) {
         return;
     }
-    let Some((_, _, near)) = twin_of(stem, material, false) else { return };
+    let Some((_, near_name, near)) = twin_of(stem, material, false) else { return };
+    let clear = |c: Class| matches!(c, Class::Glass | Class::Water | Class::WaterFoam | Class::Translucent);
+    if near_name != material.to_ascii_lowercase() && clear(near.class) && !clear(r.class) {
+        return;
+    }
     r.class = near.class;
     r.roughness = near.roughness;
     r.metal = near.metal;
@@ -885,9 +892,22 @@ pub fn art_over_dark_rule(m: &MaterialIr, r: &mut Reading) {
     let Some(full) = shown_with_maps(m, &|_| Some([0.5, 0.5, 0.5, 1.0])) else { return };
     r.class = Class::Gloss;
     r.metal = 0.0;
-    r.base = full.map(|v| (v * 2.0).clamp(0.0, 1.0));
+    let lifted = full.map(|v| (v * 2.0).clamp(0.0, 1.0));
+    // Where the maps at mid grey still read dark (stages that take a map's alpha or its excess over grey), that
+    // reading is not the art: the base stays as read, so the hit keeps the material's program (rt_measure.rs: a base
+    // a rule changed has none) and its stages draw the art from its own maps. By the mid-grey reading Gearmo's head
+    // (caretaker BodyMat2_v: black at mid grey, its face cream under its own maps) took a black base and no program,
+    // a dark mirror with no face (RTQA-010).
+    if luminance(lifted) < 0.2 {
+        r.rule = ART_BY_PROGRAM;
+        return;
+    }
+    r.base = lifted;
     r.rule = "a strong painted reflection over its art, which its own maps show bright (the dark base was its maps at mid grey)";
 }
+
+/// art_over_dark_rule's reading where the maps at mid grey stay dark: a gloss over the art its program draws.
+pub const ART_BY_PROGRAM: &str = "a strong painted reflection over its art, which its own maps show bright and its program draws";
 
 /// What the material shows under full light with map n at `mean(n)` (RGBA 0-1; None: mid grey), its environment
 /// maps black (as signals' full): the art's colour as drawn. None when no stage reads a map that is not an environment's.
@@ -2111,6 +2131,35 @@ mod tests {
         assert_eq!(read(&m).class, Class::Emissive);
     }
 
+    #[test]
+    fn art_dark_at_mid_grey_keeps_its_program() {
+        // A map's excess over grey, doubled ((map - 1/2) x 2): black with the map at mid grey, its art bright under its
+        // own map (Gearmo's head). The rule keeps the base as read (the program draws the art); a map passed as it is
+        // reads bright at mid grey and takes that base.
+        let over_grey = |bias: u8, scale: u8| {
+            let mut m = painted();
+            m.coords.push(super::super::model_ir::CoordIr { kind: 1, source: 4, matrix: NONE });
+            m.stages[0] = stage([15, 15, 15, 8], [7, 7, 7, 5]);
+            m.stages[0].map = 0;
+            m.stages[0].coord = 0;
+            m.stages[0].channel = 0;
+            (m.stages[0].color_bias, m.stages[0].color_scale) = (bias, scale);
+            m
+        };
+        let ruled = |m: &MaterialIr| {
+            let mut r = read(m);
+            r.rule = "the painted reflection carries half the look or more over a dark base";
+            r.base = [0.02, 0.02, 0.02];
+            r.shown = Some([0.8, 0.75, 0.6]);
+            art_over_dark_rule(m, &mut r);
+            r
+        };
+        let dark = ruled(&over_grey(2, 1));
+        assert_eq!((dark.class, dark.base, dark.rule), (Class::Gloss, [0.02, 0.02, 0.02], ART_BY_PROGRAM), "the base as read");
+        let bright = ruled(&over_grey(0, 0));
+        assert!(bright.base[0] > 0.9 && bright.rule != ART_BY_PROGRAM, "mid grey x 2: {:?}", bright.base);
+    }
+
     fn painted() -> MaterialIr {
         let mut m = MaterialIr { pixel_stage_count: 1, channel_count: 1, depth_write: 1, cull: 2, alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
         let mut s = stage([15, 15, 15, 10], [7, 7, 7, 5]);
@@ -2252,7 +2301,7 @@ mod tests {
     #[test]
     fn the_players_forms_and_the_core_read_their_rows() {
         // The game's own tables: Boo Mario a ghost, the spring's coil iron, the core's light a luminance (so it
-        // grows with the core) and its halo none, the rainbow form 300 cd.
+        // grows with the core) and its halo none, the rainbow form 1500 cd.
         let mut boo = read(&painted());
         finish("teresamario", "body_m_v", 10.0, &mut boo);
         assert_eq!(boo.class, Class::Translucent);
@@ -2265,7 +2314,7 @@ mod tests {
         assert!(glow_of("astrocore", "CoreMat", &r)[3] < 0.0);
         assert_eq!(glow_of("astrocore", "NovaMat_v_x", &r)[3], 0.0);
         assert_eq!(glow_of("astrocore", "GlowMat", &r)[3], 0.0);
-        assert_eq!(glow_of("invinciblemario", "Body1_v", &r)[3], 300.0);
+        assert_eq!(glow_of("invinciblemario", "Body1_v", &r)[3], 1500.0);
     }
 
     #[test]
@@ -2524,6 +2573,24 @@ mod tests {
         assert!(twin_debake("testtwinmiddle.arc").is_some());
         assert!(twin_debake("testtwin").is_none(), "a main model takes none");
         assert!(twin_debake("othermodellow").is_none(), "no main model in the pak");
+        // A near model mostly clear (Good Egg's capsule: its ice): a far material of another name keeps its own opaque
+        // reading; one of the same name, and a clear one of its own, take the near class.
+        let mut ice = read(&painted());
+        (ice.class, ice.ior) = (Class::Glass, 1.31);
+        TWINS.write().unwrap().as_mut().unwrap().near.insert("testcapsule".into(),
+            vec![("icemat_v".into(), ice.clone()), ("iceback_v".into(), ice.clone()), ("refiron_v".into(), gloss.clone())]);
+        let mut block = read(&painted());
+        block.class = Class::Dielectric;
+        let own_rule = block.rule;
+        follow_twin("testcapsulelow", "lambert2_v", &mut block);
+        assert!(block.class == Class::Dielectric && block.rule == own_rule, "an opaque block stays opaque: {:?}", block.class);
+        let mut named = read(&painted());
+        follow_twin("testcapsulelow", "IceMat_v", &mut named);
+        assert!(named.class == Class::Glass && named.ior == 1.31, "the same name takes the near ice");
+        let mut clear_own = read(&painted());
+        clear_own.class = Class::Translucent;
+        follow_twin("testcapsulelow", "Shell_v", &mut clear_own);
+        assert_eq!(clear_own.class, Class::Glass, "a clear far material takes the near model's clear class");
         twins_clear();
     }
 

@@ -818,7 +818,9 @@ std::string windows_error_text(DWORD code) {
 // `why` is the line to stop with.
 void* open_module(const fs::path& path, std::string& why) {
 #if defined(_WIN32)
-    void* module = LoadLibraryW(path.wstring().c_str());
+    // By its \\?\ form where the path is long (windows_paths.h library_path): from a 240-character folder the plain
+    // form was refused with error 206 and the game stopped at its start (RTQA-019).
+    void* module = LoadLibraryW(::galaxy::windows::library_path(path.wstring()).c_str());
     const std::string system_text = module == nullptr ? windows_error_text(GetLastError()) : std::string{};
 #else
     // Global: find_function (a native plugin's hook) finds the game's functions here.
@@ -838,7 +840,8 @@ void load_module(const fs::path& path) {
     const fs::path absolute = fs::absolute(path, absolute_error);
     gModuleFolder = (absolute_error ? path : absolute).parent_path();
     std::string why;
-    void* const module = open_module(path, why);
+    // By its whole path: library_path gives a long one its \\?\ form only from a drive or a share.
+    void* const module = open_module(absolute_error ? path : absolute, why);
     if (module == nullptr) {
         // The whole path in the log (the line the report quotes names the file and its folder's last two names).
         log_line("game module:", ("tried " + utf8_of(absolute_error ? path : absolute)).c_str());

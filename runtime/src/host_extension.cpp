@@ -16,6 +16,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "galaxy/windows_paths.h"
 #else
 #include <dlfcn.h>
 #endif
@@ -45,8 +46,8 @@ std::uint32_t g_run_all = 0u;
 
 void* load_library(const std::filesystem::path& file, std::string& error) {
 #if defined(_WIN32)
-    // Its own folder first for what it loads, as a mod plugin's.
-    HMODULE library = LoadLibraryExW(file.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    // Its own folder first for what it loads, as a mod plugin's; a path of any length (library_path).
+    HMODULE library = LoadLibraryExW(::galaxy::windows::library_path(file.wstring()).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (library == nullptr) {
         error = "it did not load (error " + std::to_string(GetLastError()) + ")";
     }

@@ -5,6 +5,7 @@
 #include "locked_file.h"
 
 #include "galaxy/platform_paths.h"
+#include "galaxy/windows_paths.h"
 
 #include <SoftPub.h>
 #include <WinTrust.h>
@@ -53,7 +54,7 @@ HMODULE module() noexcept {
         if (folder.empty()) {
             return;
         }
-        const std::wstring path = folder + L"\\libxess.dll";
+        const std::wstring path = galaxy::windows::library_path(folder + L"\\libxess.dll");  // any length
         if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
             return;
         }

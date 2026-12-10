@@ -6,6 +6,7 @@
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
 #include "galaxy/render_api.h"
 #include "galaxy/platform_paths.h"
+#include "galaxy/windows_paths.h"
 
 #include <algorithm>
 #include <cmath>
@@ -104,7 +105,7 @@ bool startup(const std::wstring& directory, bool frame_generation) noexcept {
     }
     try {
         g_directory = directory;
-        const std::wstring interposer = g_directory + L"\\sl.interposer.dll";
+        const std::wstring interposer = galaxy::windows::library_path(g_directory + L"\\sl.interposer.dll");  // any length
         if (GetFileAttributesW(interposer.c_str()) == INVALID_FILE_ATTRIBUTES) {
             std::cerr << "[streamline] not installed\n";
             return false;

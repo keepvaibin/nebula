@@ -43,6 +43,8 @@ enum {
     NEBULA_RT_LIGHT_STAR_CORE = 2, /* the Comet Observatory's star core: its place; `radius` its scale */
     NEBULA_RT_LIGHT_ACTOR = 3,     /* an actor's lamp (a fireball, a star bit, a Luma's glow): any actor asking for the game's one point light */
     NEBULA_RT_LIGHT_MOD = 4,       /* a mod's draw.light */
+    NEBULA_RT_LIGHT_PLAYER = 5,    /* the player's form's own light (Fire, the Red Star's flying form): `candela` its intensity,
+                                      `radius` his body's, at his body's middle */
 };
 
 /* Light flags. */

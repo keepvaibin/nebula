@@ -637,6 +637,15 @@ galaxy_test(galaxy_key_positions_win32_tests SOURCES ${rt}/input/key_positions_w
     ${rt}/input/key_positions_win32.cpp LIBS user32)
 galaxy_test(galaxy_windows_power_tests SOURCES ${rt}/windows_power_tests.cpp)
 galaxy_test(galaxy_windows_child_tests SOURCES ${rt}/windows_child_tests.cpp)
+# A library's path of any length (windows_paths.h library_path): one 300 and one 255 characters deep, its import beside it (the probe
+# and its dependency, windows_paths_probe.cpp), loads (RTQA-019).
+add_library(galaxy_paths_probe_dep SHARED ${rt}/windows_paths_probe.cpp)
+target_compile_definitions(galaxy_paths_probe_dep PRIVATE GALAXY_PATHS_PROBE_DEP)
+add_library(galaxy_paths_probe SHARED ${rt}/windows_paths_probe.cpp)
+target_link_libraries(galaxy_paths_probe PRIVATE galaxy_paths_probe_dep)
+galaxy_test(galaxy_windows_paths_tests SOURCES ${rt}/windows_paths_tests.cpp
+    ARGS "$<TARGET_FILE:galaxy_paths_probe>" "$<TARGET_FILE:galaxy_paths_probe_dep>")
+add_dependencies(galaxy_windows_paths_tests galaxy_paths_probe)
 # Windows Setup's file helpers (installer/native common.cpp and archive.cpp, P-121), compiled as Setup compiles them
 # (installer/build-native-setup.ps1) with a stand-in build_info.h: a tree deleted with a file held leaks no handle, an
 # archive's entry is extracted past MAX_PATH, a file's hash is streamed whole at the 1 MiB read's edges.

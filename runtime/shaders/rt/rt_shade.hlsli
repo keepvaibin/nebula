@@ -435,11 +435,17 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         // map where they are the same.
         const uint colour_map = g_items.Load(at + 80u);
         float2 lod = float2(0.0f, 0.0f);  // the colour map's footprint (rt_program_colour)
+        float3 other = float3(0.0f, 0.0f, 0.0f);  // the program's other coordinate, z its area the ray's cone covers
         bool painted_map = false;          // the colour map read through the normal's coordinate (rt_map_painted)
         if (w2.x != 0xFFFFFFFFu && area > 1e-9f) {
             const float2 e1 = coordinate[1] - coordinate[0], e2 = coordinate[2] - coordinate[0];
             const float wide = rt_cone_width(origin, far_, cone) / max(abs(dot(h.ng, direction)), 0.05f);
             lod = float2(abs(e1.x * e2.y - e1.y * e2.x) * stretch / area, log2(wide));
+            // The program's other coordinate at the mesh's first (rt_other_coordinate), as the surface pass reads it:
+            // by its maps' means a ray met a program whose second map paints the colour in that map's average
+            // (Rosalina's dress pale pink-white in the Observatory's floor where the screen shows it teal: RTQA-024).
+            other = rt_other_coordinate(at, own_uv);
+            other.z *= abs(e1.x * e2.y - e1.y * e2.x) / area * wide * wide;
             uint map_width, map_height;
             g_textures[NonUniformResourceIndex(w2.x)].GetDimensions(map_width, map_height);
             // Moved by its warp (rt_warp_coordinate), as the surface pass moves it.
@@ -478,9 +484,12 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                           (k == 0u ? u : k == 1u ? v : w);
             }
             const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
-            programmed_colour = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
-                                                        float4(painted_map ? float3(0.0f, 0.0f, 0.0f) : map, h.alpha), vertex,
-                                                        g_items.Load(at + 64u), g_items.Load(at + 100u), h.uv, lod, h.paint_alpha);
+            float program_over;
+            programmed_colour = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
+                                                       float4(painted_map ? float3(0.0f, 0.0f, 0.0f) : map, h.alpha), vertex,
+                                                       g_items.Load(at + 64u), rt_lit_corners(at, place, normal, float3(u, v, w)), g_items.Load(at + 100u),
+                                                       h.uv, lod, other,
+                                                       h.paint_alpha, program_over);
             programmed = true;
         }
     }

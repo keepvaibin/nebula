@@ -43,9 +43,9 @@ kinokooneup	0.45 1.0 0.45	60
 ticoshopgoodsoneup	0.45 1.0 0.45	60
 kinokolifeup	1.0 0.45 0.45	60
 ticoshopgoodslifeup	1.0 0.45 0.45	60
-# The rainbow form: 300 cd, its colour the brk's live register.
-invinciblemario	own	300
-invincibleluigi	own	300
+# The rainbow form: 1500 cd, its colour the brk's live register (the floor's light cycles its hues; D16).
+invinciblemario	own	1500
+invincibleluigi	own	1500
 invinciblemariohandl	own	40
 invinciblemariohandr	own	40
 kinopiogoodslight	1.0 0.95 0.80	1000
@@ -111,10 +111,11 @@ oceanjshapeplanetlow/lava2_v	own	0
 # Ice enemies: a faint cold light of their own (lit ice, a pale blue pool as the fire twin's warm one).
 icemeramera	0.75 0.92 1.0	200
 icemerameraking	0.75 0.92 1.0	400
-# Ice Mario and Ice Luigi: a faint cold light of their ice. Fire Mario is the plain model in other colours (no row:
-# every Mario would glow); his light is his fireballs'. Rainbow Mario is invinciblemario above.
-icemario	0.75 0.92 1.0	60
-iceluigi	0.75 0.92 1.0	60
+# Ice Mario and Ice Luigi: a cold light of their ice (D16). Fire Mario is the plain model in other colours (no row:
+# every Mario would glow); his light is his form's (GameLightSignal.cpp, NEBULA_RT_LIGHT_PLAYER), as the Red Star's
+# flying form's. Rainbow Mario is invinciblemario above.
+icemario	0.75 0.92 1.0	300
+iceluigi	0.75 0.92 1.0	300
 # Bouldergeist's ghostly body and arms (translucent), a dim light of their own colour.
 polta/bodymat_v	own	120
 poltaleftarm/bodymat_v	own	60

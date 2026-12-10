@@ -20,8 +20,13 @@ uint ref_self(int2 pixel, uint slot) {
     return here == 0u || (g_items.Load(g_at.x + (here - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? slot : 0xFFFFFFFFu;
 }
 
-// One local light, chosen uniformly from all of the frame's, with its shadow: on average the sum of every light.
-float3 ref_light(float3 at, float3 from, float3 n, uint self, inout uint seed) {
+// One local light, chosen uniformly from all of the frame's, with its shadow: on average the sum of every light. Where
+// `glinting`, `glint` is that light's highlight on the lobe of `m` (`lobes` at `n`, the eye along `v`): shade_highlight by
+// its light on a face square to it, through the same shadow ray, as rt_lights.hlsl gives the real time's (a glowing
+// mesh's by the share of roughness 0.05 to 0.2: on a smoother surface a mirror's path meets its body and shows it).
+float3 ref_light_glint(float3 at, float3 from, float3 n, uint self, bool glinting, ShadeMaterial m, ShadeLobes lobes, float3 v,
+                       out float3 glint, inout uint seed) {
+    glint = float3(0.0f, 0.0f, 0.0f);
     const uint count = g_glow.w;
     if (count == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
@@ -36,7 +41,23 @@ float3 ref_light(float3 at, float3 from, float3 n, uint self, inout uint seed) {
     float reach;
     const float3 toward = rt_toward_light(place, from, rt_random2(seed), reach);
     const float3 through = reach > 1.0f ? rt_through(from, toward, reach, slot, place) :float3(1.0f, 1.0f, 1.0f);
-    return light * through * float(count);
+    const float3 lit = light * through * float(count);
+    if (glinting) {
+        const float3 to = place.xyz - at;
+        const float far_ = max(length(to), 1e-3f);
+        const float3 l = to / far_;
+        const float facing_l = dot(n, l);
+        const bool mesh_lamp = g_drops.Load(g_glow.x + index * 48u + 36u) == 1u;
+        const float share = mesh_lamp ? smoothstep(0.05f, 0.2f, m.rough) : 1.0f;
+        if (facing_l > 1e-3f && share > 0.0f) {
+            glint = shade_highlight(m, lobes, n, v, l, place.w / far_) * (lit / facing_l) * share;
+        }
+    }
+    return lit;
+}
+float3 ref_light(float3 at, float3 from, float3 n, uint self, inout uint seed) {
+    float3 glint;
+    return ref_light_glint(at, from, n, self, false, (ShadeMaterial)0, (ShadeLobes)0, n, glint, seed);
 }
 
 // A hit as a point rays leave from, as the surface pass leaves a pixel's (rt_surface): its geometric normal lifts it
@@ -64,8 +85,12 @@ RtSurface ref_point(RtHit h) {
 // real-time hit's. A clear thing (glass-class, not glowing) chooses by its exact Fresnel to mirror or to let the ray
 // through (half its body's through-colour a face), each way unweighed. A path that lights takes the water on its way
 // (rt_water_way), as the gather's rays.
-float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, inout uint seed) {
+// `painted`: where the path meets nothing before its first opaque surface, the light it shows is at least this, a
+// channel at a time (a mirror's painted reflection, as the reflections pass takes it where its ray meets nothing:
+// rt_reflect.hlsl); 0 for none.
+float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting, float3 painted, inout uint seed) {
     float3 result = float3(0.0f, 0.0f, 0.0f), weight = float3(1.0f, 1.0f, 1.0f);
+    bool before_opaque = true;
     for (uint bounce = 0u; bounce < kRefBounces; ++bounce) {
         const float cone = abs(g_ray.x) + 0.35f * roughness;
         const RtLook l = rt_look(from, dir, kRefReach, cone, 0u, true);
@@ -73,7 +98,8 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, inout u
             weight *= rt_water_way(from, dir, l.far_);
         }
         if (!l.hit) {
-            result += weight * (lighting ? rt_sky_lighting(l.shown) : l.shown);
+            const float3 shown = lighting ? rt_sky_lighting(l.shown) : l.shown;
+            result += weight * (before_opaque ? max(shown, painted) : shown);
             break;
         }
         const RtHit h = l.h;
@@ -94,6 +120,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, inout u
             roughness = max(roughness, h.roughness);
             continue;
         }
+        before_opaque = false;
         const ShadeMaterial m = rt_hit_material(h, lighting);
         if (h.glows) {
             result += weight * m.emit;
@@ -141,6 +168,9 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, inout u
     }
     return result;
 }
+float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, inout uint seed) {
+    return ref_path_painted(from, dir, roughness, lighting, float3(0.0f, 0.0f, 0.0f), seed);
+}
 
 // I at a point, by path tracing: the radiance arriving along a cosine-drawn direction about `n` (its mean is the
 // irradiance over pi, light units), each ray from the side it leaves by (rt_ray_origin), as the gather's.
@@ -150,8 +180,8 @@ float3 ref_irradiance(RtSurface p, float3 n, inout uint seed) {
 }
 
 // What a mirror ray sees from `from` along `dir`: the path that looks first.
-float3 ref_mirror(float3 from, float3 dir, float roughness, inout uint seed) {
-    return ref_path(from, dir, roughness, false, seed);
+float3 ref_mirror(float3 from, float3 dir, float roughness, float3 painted, inout uint seed) {
+    return ref_path_painted(from, dir, roughness, false, painted, seed);
 }
 
 #endif  // NEBULA_RT_REFERENCE_PATHS_HLSLI

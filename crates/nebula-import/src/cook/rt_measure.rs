@@ -336,7 +336,9 @@ const LEVEL_MAP_SPREAD: u8 = 4;
 ///     reader of the older stage copies finds none)
 ///   1-4 the swap tables, a byte a channel      5-10 registers C0-C2, signed 16 bits a channel (x 255), r g then b a
 ///  11-14 the constant colours (RGBA8)          15-16 the material colours    17-18 the ambient colours
-///  19 the channels' bits, four a channel (COLOR0 ALPHA0 COLOR1 ALPHA1): 1 enabled, 2 from the vertex, 4 lit
+///  19 the channels' bits, four a channel (COLOR0 ALPHA0 COLOR1 ALPHA1): 1 enabled, 2 from the vertex, 4 lit; from bit
+///     16 a lit channel's light function, four bits a channel: its diffuse function (0 none, 1 signed, 2 clamped) and its
+///     attenuation << 2 as the raster takes it (programs.rs light_list: 1 specular, 2 none, 3 spot); 0 unlit
 ///  20-27 maps 0-7 where the hit does not sample them: their mean (RGBA8); an environment map black (the traced
 ///     reflection is its light), a map past the material's mid grey
 /// ```
@@ -405,7 +407,15 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>], level_m
     w.extend(m.ambient_color.iter().map(|c| u32::from_le_bytes(*c)));
     w.push((0..4).fold(0u32, |bits, k| {
         let c = &m.channels[k];
+        let lit = c.enable != 0 && c.light_mask != 0;
+        let attenuation = match c.attenuation {
+            0 => 1,
+            1 => 3,
+            _ => 2,
+        };
+        let function = if lit { (u32::from(c.diffuse) & 3) | attenuation << 2 } else { 0 };
         bits | (u32::from(c.enable != 0) | u32::from(c.material_source != 0) << 1 | u32::from(c.light_mask != 0) << 2) << (4 * k)
+            | function << (16 + 4 * k)
     }));
     for n in 0..8u8 {
         let mean = if environment.contains(&n) {
