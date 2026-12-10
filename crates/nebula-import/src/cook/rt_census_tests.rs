@@ -373,7 +373,6 @@ fn every_ice_floor_is_one_clear_ice() {
     let (mut faults, count) = held_to(review, &floors, &ICE, "ice");
     assert!(count >= 25, "the ice floors: {count}");
     faults.extend(hidden(review, &in_family(&families, &ICE_SHELLS), "ice shell"));
-    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     for (model, body, face, _) in ICE_LAKES {
         let b = review.merged(model, body);
         let framed = b.as_ref().is_some_and(|r| {
@@ -383,9 +382,11 @@ fn every_ice_floor_is_one_clear_ice() {
             faults.push(format!("ice lake {model} {body}: not a drawn glass of thickness 0 that keeps its program ({:?})",
                                 b.map(|r| (r.class, r.thickness, r.traced_hidden, r.traced_raster, r.colour))));
         }
+        // The face keeps its program (no colour cell): with a colour the program dropped and Mario's traced upside-down
+        // reflection over the lake went (m6a, m6b); m5b's face, its program kept, showed it sharp.
         let f = review.merged(model, face);
-        if !f.as_ref().is_some_and(|r| r.colour.is_some_and(|c| luma(c) >= 0.9)) {
-            faults.push(format!("ice lake {model} {face}: the face's colour {:?} (black: a black frost body)", f.and_then(|r| r.colour)));
+        if !f.as_ref().is_some_and(|r| r.colour.is_none() && r.class == Some(Class::Glass) && r.traced_hidden != Some(true) && !r.traced_raster) {
+            faults.push(format!("ice lake {model} {face}: not a traced ice face that keeps its program ({:?})", f.map(|r| (r.class, r.colour, r.traced_hidden, r.traced_raster))));
         }
     }
     for (model, material) in in_family(&families, &ICE_CRACKS) {

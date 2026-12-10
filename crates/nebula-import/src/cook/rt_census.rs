@@ -150,7 +150,7 @@ pub const ICE_SHELLS: [(&str, &str); 4] = [
 /// floor; never raster), with no colour cell, so its colour program is kept and cooks its own colour, the lake's: the
 /// engine's framed mirror (rt_clear.hlsl framed_mirror) needs that program, and lays the traced mirror (Mario upside
 /// down) under its colour. Painted in a colour the program dropped and the reflection went (m6a). The face over it ice
-/// by ICE, its colour white (the game's face is a black added sheen: as its colour, a black frost body).
+/// by ICE with no colour cell (its program kept: with a colour the traced upside-down Mario went, m6a and m6b).
 /// Model, body, face, the lake's colour as its program gives it.
 pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
 pub const ICE_CRACKS: [(&str, &str); 5] = [
@@ -206,7 +206,9 @@ pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
 /// their art (kind art: never lit, their backs never black in space), under a clear coat (shine 1, roughness in
 /// TIER_B_ROUGHNESS: the reflections pass traces it, the engine's r40).
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
-pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
+pub const TIER_B_MEMBERS: [(&str, &str); 52] = [
+    ("ufokinoko*", "lambert13_v"),
+    ("teardropplanet", "lambert13_v"),
     ("starduststartplanet", "whitenut_v"),
     ("assemblyblockplanet", "whitenut_v"),
     ("floaterlandparts?", "meisaiwall_v"),
