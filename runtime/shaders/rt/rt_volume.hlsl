@@ -23,6 +23,12 @@
 #include "rt_shade.hlsli"
 #include "rt_air.hlsli"
 #include "rt_sample.hlsli"
+#if defined(RT_VOLUME_REFERENCE)
+#include "rt_reference_paths.hlsli"
+// The reference's paths at a froxel's point each walk, and what of the sum over walks stays each walk (about 60 walks).
+static const uint kRefAirPaths = 2u;
+static const float kRefAirKeep = 0.983f;
+#endif
 
 Texture3D<float4> g_before_volume : register(t9);
 Texture3D<float4> g_before_lights : register(t10);
@@ -163,6 +169,24 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const float3 lamps = g_pass.y != 2u ? air_lights(at, high, seed) : float3(0.0f, 0.0f, 0.0f);  // Low: the sun and the sky alone
     float4 now = float4(share + lamps, (v.r + v.g + v.b) * (1.0f / 3.0f));
     float4 now_lamps = float4(lamps, s);
+#if defined(RT_VOLUME_REFERENCE)
+    // The reference's air (rt_volume_ref.hlsl): the light that reaches the point every way, by the path tracer's paths
+    // drawn uniformly over the sphere (ref_path: the sky as the lighting sky shows it where a path leaves, every surface
+    // it meets lit by the sun's ray, a lamp's and the bounce, the listed glows by the list alone), their mean the light
+    // the air scatters every way alike. rt_scatter.hlsl takes the lamps' part by a quarter: stored x 4, with the sky's
+    // share 0, so the sky and the bounce are the paths' alone and not the real-time estimate's (one ray up, kSkyHidden,
+    // a fixed ground). The sun's part by its own ray (V), the lamps' straight to the air (air_lights), as above. Under
+    // water, and with the emitters alone, the real-time volume's as it is.
+    if ((g_more.z & (4096u | 128u)) == 0u) {
+        float3 around = float3(0.0f, 0.0f, 0.0f);
+        [loop] for (uint k = 0u; k < kRefAirPaths; ++k) {
+            const float2 w = rt_random2(seed);
+            const float z = 1.0f - 2.0f * w.x, r = sqrt(saturate(1.0f - z * z)), turn = 6.2831853f * w.y;
+            around += ref_path(at, float3(r * cos(turn), r * sin(turn), z), 1.0f, true, seed);
+        }
+        now_lamps = float4(lamps + around * (4.0f / float(kRefAirPaths)), 0.0f);
+    }
+#endif
 
     // The frame before's at this froxel's centre.
     if ((g_pass.z & 1u) != 0u) {
@@ -182,7 +206,11 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                     // Where V moved (a caster passed, the sun turned) the history gives way: kKeep to a move of 0.25,
                     // 0.6 from 0.5 on. The lights' part by the same weight: the two stay one light.
                     const float keep = lerp(kKeep, 0.6f, saturate((abs(now.a - kept.a) - 0.25f) / 0.25f));
+#if defined(RT_VOLUME_REFERENCE)
+                    const float held = kRefAirKeep;
+#else
                     const float held = 1.0f - (1.0f - keep) / fb_history_scale();
+#endif
                     now = lerp(now, kept, held);
                     now_lamps = lerp(now_lamps, kept_lamps, held);
                 }

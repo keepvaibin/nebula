@@ -6,6 +6,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_paths.h"
 
 #include <cfgmgr32.h>
 #include <processsnapshot.h>
@@ -46,7 +47,24 @@ inline bool path_in(wchar_t (&path)[MAX_PATH], std::size_t length, const wchar_t
     if (const HMODULE module = LoadLibraryExW(name, nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) {
         return module;
     }
-    if (GetLastError() != ERROR_INVALID_PARAMETER) {
+    const DWORD refused = GetLastError();
+    // From a folder of MAX_PATH characters or more, by name the system refuses the program's own folder with error 206:
+    // by the \\?\ form of its full path (windows_paths.h library_path; RTQA-019, a deep install).
+    if (refused == ERROR_FILENAME_EXCED_RANGE) {
+        try {
+            std::wstring program = ::galaxy::windows::executable_path();
+            const std::size_t cut = program.find_last_of(L"\\/");
+            if (cut == std::wstring::npos) {
+                return nullptr;
+            }
+            program.resize(cut + 1u);
+            return LoadLibraryExW(::galaxy::windows::library_path(program + name).c_str(), nullptr,
+                                  LOAD_WITH_ALTERED_SEARCH_PATH);
+        } catch (...) {
+            return nullptr;
+        }
+    }
+    if (refused != ERROR_INVALID_PARAMETER) {
         return nullptr;
     }
     wchar_t path[MAX_PATH];

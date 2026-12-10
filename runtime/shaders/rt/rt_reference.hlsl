@@ -20,6 +20,8 @@
 // first byte in t4; g_pass_value[0].x paths a pixel this frame, .y the most the means keep. g_more.y the frame (rt_seed's
 // stream: each frame's paths are new ones).
 #include "rt_shade.hlsli"
+#include "rt_mirror.hlsli"
+#include "rt_environment.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -87,6 +89,38 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 look_along = normalize(s.at);
     const float3 mirror_n = dot(s.smooth_, look_along) < 0.0f ? s.smooth_ : s.normal;
 
+    // Its painted reflection as the reflections pass takes it (rt_reflect.hlsl), at High's traced roughness: past it,
+    // where the surface has one, its map alone; under it, where the mirror's path meets nothing before an opaque
+    // surface, the sky or its map, whichever is brighter. By the sky alone Bonefin's orange star frame, a metal whose
+    // look is its painted reflection, mirrored the dark water as dark green metal (RTQA-029). Demodulated as R is: its
+    // light over the pixel's mirror albedo, its material as a ray from the eye meets it.
+    float3 painted = float3(0.0f, 0.0f, 0.0f);
+    bool map_alone = false;
+    const float painted_share = float(g_items.Load(at + 48u) >> 24u) / 255.0f;
+    // The pixel's material as a ray from the eye meets it, for its painted reflection and for the lamps' highlights on
+    // its lobe (rt_lights.hlsl writes the real time's; rt_reflect_out.hlsl adds them to R over the mirror's albedo).
+    // Without them a lamp the scene holds no body of (a particle effect's, a game lamp) put no highlight on a polished
+    // floor at all, and the real time's floor under the spiked Topman read 1.33x the reference by just those (RTQA-031).
+    bool glinting = false;
+    ShadeMaterial pm = (ShadeMaterial)0;
+    ShadeLobes glint_lobes = (ShadeLobes)0;
+    float3 mirror_albedo = float3(1.0f, 1.0f, 1.0f);
+    if (mirrors) {
+        const float3 eye_dir = normalize(rt_eye_ray(g_ray, float2(id.xy) + 0.5f));
+        const RtLook eye = rt_look(float3(0.0f, 0.0f, 0.0f), eye_dir, kRefReach, abs(g_ray.x), kClearFaces, false);
+        if (eye.hit && eye.h.item + 1u == item) {
+            pm = rt_hit_material(eye.h, false);
+            const ShadeLobes pl = shade_lobes(pm, max(-dot(mirror_n, look_along), kShadeNvLeast));
+            mirror_albedo = pl.mirror;
+            glint_lobes = shade_lobes(pm, max(-dot(s.smooth_, look_along), kShadeNvLeast));
+            glinting = !shade_matte(pm);
+            float3 painted_seen;
+            if (painted_share > 0.0f && environment_seen(here, s.smooth_, rough, rt_lin(eye.h.base), painted_seen)) {
+                painted = painted_seen * max(painted_share, saturate(pm.metal)) / max(pl.mirror, float3(0.05f, 0.05f, 0.05f));
+                map_alone = rough > kTracedRoughHigh;
+            }
+        }
+    }
     const uint paths = max(uint(g_pass_value[0].x), 1u);
     float3 v_sum = float3(0.0f, 0.0f, 0.0f), d_sum = v_sum, i_sum = v_sum, r_sum = v_sum;
     for (uint p = 0u; p < paths; ++p) {
@@ -113,15 +147,19 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         v_sum += v;
-        // D: every local light, by one chosen uniformly.
-        d_sum += ref_light(s.at, s.origin, s.smooth_, ref_self(pixel, s.slot), seed);
+        // D: every local light, by one chosen uniformly; its highlight to R, over the mirror's albedo as the real time's.
+        float3 glint;
+        d_sum += ref_light_glint(s.at, s.origin, s.smooth_, ref_self(pixel, s.slot), glinting, pm, glint_lobes, -look_along, glint, seed);
+        r_sum += glint / max(mirror_albedo, float3(0.02f, 0.02f, 0.02f));
         // I: the sky and what bounces.
         i_sum += ref_irradiance(s, s.smooth_, seed);
         // R.
-        if (mirrors) {
+        if (mirrors && map_alone) {
+            r_sum += painted;
+        } else if (mirrors) {
             const float3 dir0 = rough < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_reflect(mirror_n, -look_along, rough * rough, rt_random2(seed));
             const float3 dir = dot(dir0, s.normal) <= 0.0f ? reflect(dir0, s.normal) : dir0;
-            r_sum += ref_mirror(s.at + mirror_n * s.skin, dir, rough, seed);
+            r_sum += ref_mirror(s.at + mirror_n * s.skin, dir, rough, painted, seed);
         }
     }
     const float total = count + float(paths);

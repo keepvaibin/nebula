@@ -607,9 +607,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
+        // Where its lit alpha channels are lit: the corners of its triangle, as GX lights them (rt_lit_corners).
+        const RtLitPlace lit_place = rt_lit_triangle(at_item, shaded, mesh, third.z, triangle_, at, smooth_);
         float program_alpha;
         base.rgb = rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
-                                          g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
+                                          g_items.Load(at_item + 64u), lit_place, g_items.Load(at_item + 100u), coordinate,
                                           float2(map_per_pixel, level_bias), other_at, program_alpha, over);
         paint_alpha = program_alpha;
         // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
@@ -618,7 +620,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (second && (framed_word == kRtFramedCopy || framed_word == kRtFramedMirror)) {
             framed = float4(saturate(rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
                                                        float4(0.0f, 0.0f, 0.0f, sample_.a), vertex, g_items.Load(at_item + 64u),
-                                                       g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, level_bias))),
+                                                       lit_place, g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, level_bias))),
                             framed_word == kRtFramedMirror ? 0.5f : 1.0f);
         }
         // A glass shell whose colour is its painted reflection (its colour map is its environment map: the air bubbles
@@ -640,8 +642,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             if (sampled) {
                 float shell_alpha;
                 const float3 shell = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, shell_map,
-                                                             vertex, g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
-                                                             float2(map_per_pixel, level_bias), shell_alpha);
+                                                             vertex, g_items.Load(at_item + 64u), lit_place, g_items.Load(at_item + 100u),
+                                                             coordinate, float2(map_per_pixel, level_bias), shell_alpha);
                 framed = float4(saturate(shell), kRtShellLeast + (kRtShellMost - kRtShellLeast) * saturate(shell_alpha));
             }
         }
@@ -656,7 +658,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 rt_environment_sample(at_item, normalize(smooth_), 0.0f, sea_map)) {
                 float sea_alpha;
                 base.rgb = rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sea_map, vertex,
-                                                   g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate,
+                                                   g_items.Load(at_item + 64u), lit_place, g_items.Load(at_item + 100u), coordinate,
                                                    float2(map_per_pixel, level_bias), sea_alpha);
                 paint_alpha = sea_alpha;
             }

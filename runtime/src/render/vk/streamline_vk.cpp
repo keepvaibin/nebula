@@ -2,6 +2,7 @@
 // streamline_vk.h.
 #include "galaxy/render/vk/streamline_vk.h"
 #include "galaxy/windows_later.h"
+#include "galaxy/windows_paths.h"
 
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/streamline_bridge.h"
@@ -153,7 +154,7 @@ bool start() noexcept {
     }
     try {
         g_directory = streamline::default_directory();
-        const std::wstring interposer = g_directory + L"\\sl.interposer.dll";
+        const std::wstring interposer = galaxy::windows::library_path(g_directory + L"\\sl.interposer.dll");  // any length
         if (g_directory.empty() || GetFileAttributesW(interposer.c_str()) == INVALID_FILE_ATTRIBUTES || !rtx_adapter_present()) {
             return false;
         }

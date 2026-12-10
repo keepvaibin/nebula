@@ -5,8 +5,8 @@
 // Hillaire 2015: the froxel integration of Frostbite and Unreal's volumetric fog), so each pixel takes the air in
 // front of it with one trilinear fetch at its own depth (program.hlsli traced_scatter), blended things at theirs.
 // Each thread one column of froxels; through the slices, from the eye to each slice's middle:
-//   source = A / (A + K) s + K / (A + K) V hg(cos) / 4 + local / 4
-//            (in units of a white ground, the air returns the sky's light whole and scatters
+//   source = kAirSky A / (A + K) s + K / (A + K) V hg(cos) / 4 + local / 4
+//            (in units of a white ground, the air returns kAirSky of the sky's light and scatters
 //            pi p of the sun's, p Henyey-Greenstein's normalised over the sphere (g = kForward): hg4pi / 4; a local
 //            light reaches the air as E_v / (4 pi) against the ground's E_v / pi: a quarter. s and local from
 //            the lights' part of the volume (its rgb local, a s), V from the volume's a: each part from its own
@@ -28,6 +28,13 @@ RT_FORMAT(rgba16f) RWTexture3D<float4> g_scatter : register(u0);
 
 static const float kForward = 0.6f;  // Henyey-Greenstein's g for the sun: air scatters forward
 static const float kAirReach = 6000.0f;  // how far the air goes (a volumetric fog's view distance)
+// What of the sky's light the air scatters toward the eye, in units of a white ground's. Air scatters what comes from
+// every way, (1 / 4 pi) times all of it: the sky over half the sphere gives half of what a white ground facing it
+// returns, and the ground under it the sky's light again by the ground's albedo (kAirGround, a stage's mean), over the
+// other half. The sky's light whole was half again too much: a shaded wall a few metres off took a flat haze of the
+// sky's colour (Surfing's rock wall, 1.39 of the picture with no air; RTQA-027).
+static const float kAirGround = 0.25f;
+static const float kAirSky = 0.5f * (1.0f + kAirGround);
 
 // Henyey-Greenstein times 4 pi: 1 for light that goes every way alike.
 float hg4pi(float cosine, float g) {
@@ -50,7 +57,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The stage's light (the sky's and the sun's parts, rt_air_share's) is there unless the emitters alone:
     // without a traced sun the sun's part goes every way alike (hg4pi 1), still a quarter of it scattered.
     const float stage = (g_more.z & 128u) == 0u ? 1.0f : 0.0f;
-    const float3 sky_share = rt_air_share(1.0f, float3(0.0f, 0.0f, 0.0f)) * stage;  // the sky's part at s = 1
+    const float3 sky_share = rt_air_share(1.0f, float3(0.0f, 0.0f, 0.0f)) * (kAirSky * stage);  // the sky's part at s = 1
     const float3 sun_share = rt_air_sun() * (0.25f * (sun ? phase : 1.0f)) * stage;  // the sun's at V = 1, by pi p
     const float3 colour = saturate(g_pass_value[0].yzw);  // the air's colour (rt_stages.tsv "air colour")
     if ((g_more.z & 4096u) != 0u) {

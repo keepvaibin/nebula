@@ -237,6 +237,10 @@ inline constexpr RtNode kRtNodes[] = {
     // in each froxel, averaged over frames (rt_volume.hlsl); then the air integrated front to back (rt_scatter.hlsl).
     {RtShader::Volume, "volume", {RtRes::VolumeBefore, RtRes::VolumeLightsBefore}, {RtRes::Volume, RtRes::VolumeLights}, RtCache::None,
      RtGrid::Froxels, 0u, 0u, false, false, false, false, true},
+    // The path-traced reference's (RtPlan::paths where the stage has air): the same volume with the light every way at
+    // each froxel's point by the path tracer's paths (rt_volume_ref.hlsl); the scatter pass after it as in real time.
+    {RtShader::VolumeReference, "volume-paths", {RtRes::VolumeBefore, RtRes::VolumeLightsBefore}, {RtRes::Volume, RtRes::VolumeLights},
+     RtCache::None, RtGrid::Froxels, 0u, 0u, false, false, false, false, true, true},
     {RtShader::Scatter, "scatter", {RtRes::Volume, RtRes::VolumeLights}, {RtRes::Scatter}, RtCache::None, RtGrid::FroxelColumns, 0u, 0u,
      false, false, false, false, true},
     {RtShader::PrimaryVis, "primary-vis-clear", {}, {RtRes::ItemMap2}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
@@ -515,7 +519,7 @@ struct RtFrameInput {
     rt::BufferView mesh[rt::kPassMeshBuffers]{};
     std::uint32_t mesh_at[rt::kPassMeshBuffers]{};
     std::span<const std::uint32_t> items;  // kRtItemWords an item, by the instances' ids
-    std::span<const float> sets;           // t2: eight floats a light set (its fill: rt_glue.cpp rt_set_fills); may be empty
+    std::span<const float> sets;           // t2: a light set's fill and lights (rt_glue.cpp rt_set_fills, kRtSetFloats); may be empty
     std::span<const RtInstanceIn> instances;
     std::span<const RtSkinIn> skins;
     // The frame's emitters, their tiles and their links to the frame before (rt_emitters.h), finished, binned and linked;
@@ -662,6 +666,8 @@ public:
     // frame each frame slot last ran (whose counts the slot's counters hold).
     std::vector<std::string> frame_item_names;
     std::string later_told;  // the opaque draws after the tracer's point last named (rt-items)
+    std::string later_reads_told;  // what a ray reads on them, last named (rt-items)
+    std::string left_names_told;   // the scene's draws left out, last named (rt-items)
     std::array<std::vector<std::string>, 8u> slot_item_names;
     std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the blocks, before they join the items
     std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the live ones

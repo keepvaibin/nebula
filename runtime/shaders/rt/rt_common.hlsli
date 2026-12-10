@@ -135,8 +135,11 @@ float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
     const float3 extra = sky_luma > 1e-6f ? rt_frame_ambient(sky) * (more / sky_luma) : float3(0.0f, 0.0f, 0.0f);
     return held * min(own.sky, 1.0f) + extra * open_;
 }
-ByteAddressBuffer g_sets : register(t2);   // 32 bytes a light set: its fill (rt_glue.cpp rt_set_fills)
-static const uint kSetBytes = 32u;
+ByteAddressBuffer g_sets : register(t2);   // a light set's fill and lights (rt_glue.cpp rt_set_fills, kRtSetFloats)
+// A set's entry: its fill (32 bytes); the count of its lights (a word, then three unused); its first kSetLightsMost
+// lights, kSetLightBytes each in the raster's four rows (program.hlsli one_light_term), in the eye's space.
+static const uint kSetFillBytes = 32u, kSetLightsMost = 16u, kSetLightBytes = 64u;
+static const uint kSetBytes = kSetFillBytes + 16u + kSetLightsMost * kSetLightBytes;
 
 // Item word 1 bit 25 (rt_glue.cpp kRtItemFill): its material's colour channel sums its light set's fill (light 1). Its
 // light set from 1 in bits 8-24.
@@ -152,6 +155,95 @@ float3 rt_set_toward(float3 light, float3 from) {
     const float3 d = light - from;
     const float l = length(d);
     return l > 1e-3f && rt_is_finite(d) ? d / l : float3(0.0f, 0.0f, 0.0f);
+}
+// Where a lit alpha channel is lit (rt_program_colour_over), as GX lights it: per vertex, the clamped result taken
+// across the triangle. The corners of the hit's triangle (their places in the eye's space and their normals, unit, as
+// program.hlsli lit_normal turns them), the hit's weights among them, and the draw's light set from 1 (item word 1 bits
+// 8-24; 0 none). Lit at the pixel alone, a large floor's channel read saturated where the game's corners give less: the
+// Observatory's floor at 0 Grand Stars (StoneWallMat_v, its ALPHA0 by a light at the eye) read 0.996 where the game's
+// reads 0.957, and its grey (1.4 (1 - RASA)) a tenth of the game's (RTQA-021).
+struct RtLitPlace {
+    float3 corner_at[3];
+    float3 corner_n[3];
+    float3 weight;
+    uint set;
+};
+// A place with no triangle: the point and its normal as the three corners, the first weighed whole.
+RtLitPlace rt_lit_place(uint item_at, float3 at, float3 n) {
+    RtLitPlace place;
+    const float3 unit = dot(n, n) > 0.0f ? normalize(n) : float3(0.0f, 0.0f, 1.0f);
+    [unroll] for (uint c = 0u; c < 3u; ++c) {
+        place.corner_at[c] = at;
+        place.corner_n[c] = unit;
+    }
+    place.weight = float3(1.0f, 0.0f, 0.0f);
+    place.set = g_items.Load(item_at + 4u) >> 8u & 0x1FFFFu;
+    return place;
+}
+// The triangle's corners (eye space), their normals as the rows turn them, and the hit's weights among the corners.
+RtLitPlace rt_lit_corners(uint item_at, float3 place[3], float3 normal[3], float3 weights) {
+    RtLitPlace lit;
+    [unroll] for (uint c = 0u; c < 3u; ++c) {
+        lit.corner_at[c] = place[c];
+        lit.corner_n[c] = dot(normal[c], normal[c]) > 0.0f ? normalize(normal[c]) : normal[c];
+    }
+    const float3 held = saturate(weights);
+    lit.weight = held / max(held.x + held.y + held.z, 1e-6f);
+    lit.set = g_items.Load(item_at + 4u) >> 8u & 0x1FFFFu;
+    return lit;
+}
+// Light n of set `set` (from 1) on a lit channel, its alpha in 0-255 units: program.hlsli one_light_term, the raster's
+// own, on the set's rows (g_sets), at the place and unit normal `nrm` in the eye's space; attenuation 1 specular,
+// 2 none, 3 spot, diffuse 0 none, 1 signed, 2 clamped.
+float rt_set_light_alpha(uint set, uint n, uint atten, uint diffuse, float3 pos, float3 nrm) {
+    const uint base = (set - 1u) * kSetBytes + kSetFillBytes;
+    if (n >= min(g_sets.Load(base), kSetLightsMost)) {
+        return 0.0f;
+    }
+    const uint at = base + 16u + n * kSetLightBytes;
+    const float4 lcol = asfloat(g_sets.Load4(at)), le1 = asfloat(g_sets.Load4(at + 16u)), le2 = asfloat(g_sets.Load4(at + 32u)),
+                 le3 = asfloat(g_sets.Load4(at + 48u));
+    const float3 lpos = float3(le2.z, le2.w, le3.x);
+    const float3 ldvec = float3(le3.y, le3.z, le3.w);
+    const float3 cos_a = le1.xyz;
+    const float3 dist_a = float3(le1.w, le2.x, le2.y);
+    const float3 delta = lpos - pos;
+    const float dd = dot(delta, delta);
+    float3 ldir = dd > 0.0f ? delta * rsqrt(dd) : nrm;
+    float attn = 1.0f;
+    if (atten == 1u) {
+        attn = dot(nrm, ldir) >= 0.0f ? min(max(0.0f, dot(nrm, ldvec)), 1.0e18f) : 0.0f;
+        const float dad = dot(dist_a, dist_a);
+        const float3 dist_attn = diffuse == 0u ? dist_a : (dad > 0.0f ? dist_a * rsqrt(dad) : dist_a);
+        const float denom = dot(dist_attn, float3(1.0f, attn, attn * attn));
+        attn = denom != 0.0f ? max(0.0f, dot(cos_a, float3(1.0f, attn, attn * attn))) / denom : 0.0f;
+    } else if (atten == 3u) {
+        const float dist = min(sqrt(dd), 1.0e18f);
+        const float dist2 = min(dd, 1.0e36f);
+        ldir = dist > 0.0f ? delta / dist : nrm;
+        attn = min(max(0.0f, dot(ldir, ldvec)), 1.0e18f);
+        const float denom = dot(dist_a, float3(1.0f, dist, dist2));
+        attn = denom != 0.0f ? max(0.0f, cos_a.x + cos_a.y * attn + cos_a.z * attn * attn) / denom : 0.0f;
+    }
+    const float facing = diffuse == 1u ? dot(ldir, nrm) : diffuse == 2u ? max(0.0f, dot(ldir, nrm)) : 1.0f;
+    return attn * facing * lcol.a;
+}
+// What a lit alpha channel's lights (`mask`, bit n light n) give it at the place, 0-1 as GX sums them before the
+// ambient (light 4 with the more point lights, program.hlsli light_term).
+float rt_set_alpha(uint set, uint mask, uint atten, uint diffuse, float3 pos, float3 nrm) {
+    float sum = 0.0f;
+    [loop] for (uint n = 0u; n < 8u; ++n) {
+        if ((mask >> n & 1u) == 0u) {
+            continue;
+        }
+        sum += rt_set_light_alpha(set, n, atten, diffuse, pos, nrm);
+        if (n == 4u) {
+            [loop] for (uint m = 8u; m < kSetLightsMost; ++m) {
+                sum += rt_set_light_alpha(set, m, atten, diffuse, pos, nrm);
+            }
+        }
+    }
+    return sum / 255.0f;
 }
 float3 rt_fill_light(uint at, float3 n, float3 from, RtItemLight own) {
     const uint flags = g_items.Load(at + 4u);
@@ -462,7 +554,7 @@ float4 rt_low8(float4 x) {
 
 // Colour channel `code` as the rasteriser hands it over under full light (material_marks.rs raster_colour, hit_record.rs):
 // the material colour (the register, or the vertex's), by the ambient alone where the channel is on and sums no light.
-float4 rt_program_raster(uint code, uint channels, uint bits, float4 material[2], float4 ambient[2], float4 vertex, float light_alpha) {
+float4 rt_program_raster(uint code, uint channels, uint bits, float4 material[2], float4 ambient[2], float4 vertex, float2 light_alpha) {
     const uint n = (code == 0u || code == 4u) ? 0u : (code == 1u || code == 5u) ? 1u : 2u;
     if (n == 2u) {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -477,14 +569,17 @@ float4 rt_program_raster(uint code, uint channels, uint bits, float4 material[2]
         out_.rgb *= ambient[n].rgb;
     }
     // A lit alpha channel as GX lights it: its ambient's alpha, and where it sums lights (bit 4) theirs too, each light
-    // by its own colour's alpha (`light_alpha`: the draw's set's, summed and held to 1, rt_glue.cpp rt_program_live; 1
-    // where the draw gives none), under full light. Mario's and the Toy Time's lights carry alpha 255, so their lit
+    // of its mask by its own colour's alpha, its facing and attenuation at each corner of the hit's triangle
+    // (`light_alpha` n: rt_set_alpha with the ambient, clamped, by the hit's weights; 1 where the draw or the cook gives
+    // none, as under full light). Mario's and the Toy Time's lights carry alpha 255, so their lit
     // alpha is whole; Skull Shark's lip's carry none, so its channel reads its ambient alone (0.5), and its rim (BigCalamOp:
     // 2 (TEXA (1 - RASA) + RASA / 4 - 0.35), x 2 again) lifts it as the game draws it. By the ambient alone for every lit
     // alpha (the lights' left out) Mario and Toy Time's toys fell to the record's flat colour, washed out to white.
+    // `light_alpha` n is the channel's whole value, its ambient's alpha with them, clamped at each corner as GX clamps it
+    // at each vertex.
     out_.a = (alpha & 2u) != 0u ? vertex.a : material[n].a;
     if ((alpha & 1u) != 0u) {
-        out_.a *= (alpha & 4u) != 0u ? saturate(ambient[n].a + light_alpha) : ambient[n].a;
+        out_.a *= (alpha & 4u) != 0u ? light_alpha[n] : ambient[n].a;
     }
     return out_;
 }
@@ -515,6 +610,9 @@ float rt_program_alpha_input(uint sel, bool operand, float4 reg[4], float4 t, fl
     return sel == 4u ? t.a : sel == 5u ? ras.a : sel == 6u ? k : 0.0f;
 }
 
+// The light a colour register below zero is read under (rt_program_colour): a face half turned to the game's key, under
+// its ambient.
+static const float kRtProgramShadeLight = 0.55f;
 // The most a program's colour passes white by (S.base's alpha: 0.5 + 0.5 / over in eight bits).
 static const float kRtOverMost = 4.0f;
 // S.base's alpha (rt_surface.hlsl): 0 where only the record's colour is known; else 0.5 + 0.5 / over, over the factor its
@@ -565,8 +663,8 @@ static const uint kRtLiveFlag = 1u << 31u;
 // covers), z 0 where the hit has none: a stage marked kRtStageOtherCoord reads its map there, else its mean. Reverse's
 // fall: its broad columns are map 1's alpha through coordinate 1; by its mean the sheet showed map 0's fine streaks alone,
 // a speckle of white over dark rock where the game's falls in broad bands.
-float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
-                              float3 other, out float alpha, out float over) {
+float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, RtLitPlace place, uint maps, float2 uv,
+                              float2 lod, float3 other, out float alpha, out float over) {
     const uint4 h0 = arena_words4(arena, at), h5 = arena_words4(arena, at + 80u), h6 = arena_words4(arena, at + 96u);
     uint4 h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u), h3 = arena_words4(arena, at + 48u),
           h4 = arena_words4(arena, at + 64u);
@@ -594,20 +692,51 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
     const uint regs[6] = {h1.y, h1.z, h1.w, h2.x, h2.y, h2.z};
     float4 reg[4];
     reg[0] = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    // Whether a colour channel sums lights (its function's bits 0 and 2, rt_program_raster): only then is the raster's
+    // colour a lit one, which a register below zero is added to.
+    const bool lit_colour = (h4.w & 5u) == 5u || (channels > 1u && (h4.w >> 8u & 5u) == 5u);
     [unroll] for (uint r = 0u; r < 3u; ++r) {
         const uint lo = regs[r * 2u], hi = regs[r * 2u + 1u];
         reg[r + 1u] = float4(float(int(lo << 16u) >> 16), float(int(lo) >> 16), float(int(hi << 16u) >> 16), float(int(hi) >> 16)) / 255.0f;
+        // A colour register below zero, added to a lit colour (the penguins' C0, -0.20 red and -0.16 green, over map x
+        // light), darkens that colour by a share that grows as the light falls: the game's colour at light L is
+        // 2 (map x L + C0), the traced one albedo x L, so the albedo is 2 (map + C0 / L). Read at L =
+        // kRtProgramShadeLight, the light a character's face shows under the game's key and ambient, not at 1: by
+        // full light the offset took half its share and the penguins' royal blue read periwinkle (RTQA-006). Its
+        // brightness is the full light's still (only the offset is scaled). Where no colour channel sums lights the
+        // register is added to a colour no light changes, and goes as it is: scaled, the dark room's stone (C0 below
+        // zero over its unlit vertex colour) fell from 0.94 to 0.27 of white.
+        if (lit_colour) {
+            reg[r + 1u].rgb = max(reg[r + 1u].rgb, 0.0f) + min(reg[r + 1u].rgb, 0.0f) / kRtProgramShadeLight;
+        }
     }
     const float4 fixed_colours[4] = {rt_rgba8(h2.w), rt_rgba8(h3.x), rt_rgba8(h3.y), rt_rgba8(h3.z)};
     float4 material[2] = {rt_rgba8(h3.w), rt_rgba8(h4.x)};
     float3 raw = reg[0].rgb;  // the output register's colour before the clamp of the stage that wrote it last
+    float3 raw_prev = reg[0].rgb;  // the previous colour as the stages before gave it, past white kept
     float4 ambient[2] = {rt_rgba8(h4.y), rt_rgba8(h4.z)};
     const uint bits = h4.w;
-    // The draw's lights' alpha (block word 15, bit 8 given): 1 where it gives none.
-    float light_alpha = 1.0f;
-    if ((live & kRtLiveFlag) != 0u) {
+    // What the draw's lights give each lit alpha channel at the hit (block word 15: ALPHA0's and ALPHA1's light masks,
+    // bit 16 given; the channel's light function, head word 19 from bit 16): 1 where the draw, its set or the cook gives
+    // none.
+    float2 light_alpha = float2(1.0f, 1.0f);
+    if ((live & kRtLiveFlag) != 0u && place.set != 0u) {
         const uint lights_word = g_items.Load(g_at.x + (live & ~kRtLiveFlag) + 60u);
-        light_alpha = (lights_word & 256u) != 0u ? float(lights_word & 255u) / 255.0f : 1.0f;
+        [unroll] for (uint c = 0u; c < 2u; ++c) {
+            const uint function = bits >> (16u + 4u * (2u * c + 1u)) & 15u;
+            if ((lights_word & 0x10000u) != 0u && function >> 2u != 0u) {
+                // Lit and clamped at each corner, then taken across the triangle (program.hlsli: the vertex program
+                // sums, the rasteriser interpolates).
+                float lit = 0.0f;
+                [unroll] for (uint k = 0u; k < 3u; ++k) {
+                    if (place.weight[k] > 0.0f) {
+                        lit += place.weight[k] * saturate(ambient[c].a + rt_set_alpha(place.set, lights_word >> (8u * c) & 255u, function >> 2u,
+                                                                                    function & 3u, place.corner_at[k], place.corner_n[k]));
+                    }
+                }
+                light_alpha[c] = lit;
+            }
+        }
     }
     const float4 means[8] = {rt_rgba8(h5.x), rt_rgba8(h5.y), rt_rgba8(h5.z), rt_rgba8(h5.w),
                              rt_rgba8(h6.x), rt_rgba8(h6.y), rt_rgba8(h6.z), rt_rgba8(h6.w)};
@@ -672,9 +801,18 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
         if (op <= 1u) {
             const float3 mix = a + (b - a) * c;
             const float3 v = op == 1u ? d - mix : d + mix;
-            unclamped = float3(rt_program_finish(v.r, bias, scale, false), rt_program_finish(v.g, bias, scale, false),
-                               rt_program_finish(v.b, bias, scale, false));
-            out_ = clamp_ ? saturate(unclamped) : unclamped;
+            out_ = float3(rt_program_finish(v.r, bias, scale, clamp_), rt_program_finish(v.g, bias, scale, clamp_),
+                          rt_program_finish(v.b, bias, scale, clamp_));
+            // The colour past white the stages before gave (raw_prev), carried where this stage takes the previous
+            // colour as a colour (a, b or d; its mix factor c as the console reads it): a stage that only passes it on
+            // keeps it. Clamped at the stage that doubled it, Rosalina's dress (2 x its map x the light, then a stage
+            // that carries the colour) read white under full light in every reflection (RTQA-024).
+            const float3 ar = (s.y & 15u) == 0u ? raw_prev : a, br = (s.y >> 8u & 15u) == 0u ? raw_prev : b;
+            const float3 dr = (s.y >> 24u & 15u) == 0u ? raw_prev : d;
+            const float3 mix_raw = ar + (br - ar) * c;
+            const float3 vr = op == 1u ? dr - mix_raw : dr + mix_raw;
+            unclamped = float3(rt_program_finish(vr.r, bias, scale, false), rt_program_finish(vr.g, bias, scale, false),
+                               rt_program_finish(vr.b, bias, scale, false));
         } else {
             const uint group = op & ~1u;
             const uint n = group == 8u ? 1u : group == 10u ? 2u : group == 12u ? 3u : 0u;
@@ -706,6 +844,7 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
         reg[s.z >> 20u & 3u].rgb = out_;
         if ((s.z >> 20u & 3u) == 0u) {
             raw = unclamped;
+            raw_prev = unclamped;
         }
         reg[s4 >> 20u & 3u].a = alpha_out;
     }
@@ -721,19 +860,19 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
     return most > 1.0f ? out_colour / most : out_colour;
 }
 // Without the other coordinate (a hit that has only the colour map's): its other maps their means.
-float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
-                              out float alpha, out float over) {
-    return rt_program_colour_over(arena, at, map, vertex, live, maps, uv, lod, float3(0.0f, 0.0f, 0.0f), alpha, over);
+float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, uint live, RtLitPlace place, uint maps, float2 uv,
+                              float2 lod, out float alpha, out float over) {
+    return rt_program_colour_over(arena, at, map, vertex, live, place, maps, uv, lod, float3(0.0f, 0.0f, 0.0f), alpha, over);
 }
-float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod,
-                              out float alpha) {
+float3 rt_program_colour_alpha(uint arena, uint at, float4 map, float4 vertex, uint live, RtLitPlace place, uint maps, float2 uv,
+                               float2 lod, out float alpha) {
     float over;
-    return rt_program_colour_over(arena, at, map, vertex, live, maps, uv, lod, alpha, over);
+    return rt_program_colour_over(arena, at, map, vertex, live, place, maps, uv, lod, alpha, over);
 }
 // The program's colour alone.
-float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod) {
+float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint live, RtLitPlace place, uint maps, float2 uv, float2 lod) {
     float alpha;
-    return rt_program_colour_alpha(arena, at, map, vertex, live, maps, uv, lod, alpha);
+    return rt_program_colour_alpha(arena, at, map, vertex, live, place, maps, uv, lod, alpha);
 }
 
 // The first byte of the six rows that place vertex `vertex` of a mesh: the item's row, or the matrix the vertex names
@@ -790,6 +929,28 @@ float3 triangle_weights(float3 place[3], float3 p) {
     const float v = dot(cross(e2, e1), across) / whole;
     const float w = dot(cross(e0, e2), across) / whole;
     return float3(1.0f - v - w, v, w);
+}
+// Where a pixel's lit alpha channels are lit (rt_lit_corners): the corners of triangle `triangle_` of the mesh `first`,
+// `second` (item words 0-7), `stream` its matrix stream, with their normals, and `at`'s weights among them; at `at` and
+// `n` alone where the item names no mesh.
+RtLitPlace rt_lit_triangle(uint item_at, uint4 first, uint4 second, uint stream, uint triangle_, float3 at, float3 n) {
+    const uint arena = first.z;
+    if (arena >= kMeshNone) {
+        return rt_lit_place(item_at, at, n);
+    }
+    const uint base = mesh_at(arena);
+    const uint3 corner = triangle_corners(first, second, triangle_);
+    float3 place[3], normal[3];
+    for (uint c = 0u; c < 3u; ++c) {
+        const uint row = vertex_rows(arena, base, second.w, stream, corner[c]);
+        const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
+        const float3 n0 = asfloat(g_rows.Load3(row + 48u)), n1 = asfloat(g_rows.Load3(row + 64u)), n2 = asfloat(g_rows.Load3(row + 80u));
+        const float4 p = float4(asfloat(arena_words(arena, base + second.z + corner[c] * 12u)), 1.0f);
+        place[c] = float3(dot(r0, p), dot(r1, p), dot(r2, p));
+        const float3 v = asfloat(arena_words(arena, base + first.w + corner[c] * 24u));
+        normal[c] = float3(dot(n0, v), dot(n1, v), dot(n2, v));
+    }
+    return rt_lit_corners(item_at, place, normal, triangle_weights(place, at));
 }
 // Whether `p` (eye space, on or near its plane) lies on triangle `triangle_` of item `item` (from 0), its least weight
 // at least `edge` (rt_sun.hlsl: a place within the pixel stays on the pixel's own triangle, a thin strip's too).
@@ -1094,11 +1255,12 @@ float rt_water_clear() {
 }
 static const float kWaterLayer = 2.0f;  // water hits this near one another are one sheet of it drawn twice
 // Water's absorption against green's: pure water's red and green (Pope and Fry 1997: 0.340, 0.0565 per metre at 650 and
-// 550 nm) and a tropical sea's blue (0.035 at 450 nm: pure water's 0.0092 and the dissolved matter of a coastal or reef
-// sea, Jerlov's coastal types), so a long way reads turquoise, as the game's seas are. By pure water's blue a few metres
-// of it turned a white bed royal blue and the open sea navy where the game shows them cyan and teal. The way is in
-// units of the stage's water clear, green's 1/e way.
-static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.035f) / 0.0565f;
+// 550 nm) and a coastal or reef sea's blue as much as its green (pure water's 0.0092 at 450 nm and the dissolved matter
+// of Jerlov's coastal types, which takes blue first), so a long way reads cyan to teal, as the game's seas are, and never
+// bluer than them (the owner's rule: clearer, never bluer). By pure water's blue a few metres of it turned a white bed
+// royal blue and the open sea navy; at 0.035 Sea Slide's wave still went from the game's cyan to a deep navy and
+// Loopdeeloop's green sea blue (RTQA-016). The way is in units of the stage's water clear, green's 1/e way.
+static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.0565f) / 0.0565f;
 // Water's colour, every body of it alike: what its way absorbs, at kWaterHue of its hue. Whole (1): the way's own
 // absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
 // half, red came back halfway toward grey and Beach Bowl's lagoon read a grey violet over its sand).
