@@ -212,7 +212,9 @@ pub const PROGRAM_SATURATED: [(&str, &str); 1] = [("starduststartplanet", "Metal
 pub const ADDED_SHEEN_FACES: [(&str, &str); 1] = [("sidespikemovestepa", "lambert3_v")];
 /// Glows the game draws and lights nothing with: no rt_glow.tsv light (the Toad Brigade's headlamp: as a 1000 cd lamp
 /// it washed Toy Time's red block to salmon and laid an orange pool on Gusty Garden's pier, RTQA-010, RTQA-041).
-pub const UNLIT_GLOWS: [&str; 2] = ["kinopiogoodslight", "astrodomecomet"];
+pub const UNLIT_GLOWS: [&str; 9] = [
+    "kinopiogoodslight", "astrodomecomet", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece", "coin", "coinflower",
+];
 /// Bubbles the game draws as its own milky shell: traced raster, never clear glass (RTQA-040).
 pub const GAME_SHELL_BUBBLES: [(&str, &str); 2] = [("airbubble", "LifeBubble_Mat"), ("itembubble", "LifeBubble_Mat")];
 pub const PROGRAM_SATURATED_LEAST: f32 = 0.85;
@@ -300,7 +302,8 @@ pub const TIER_B_MEMBERS: [(&str, &str); 50] = [
 
 /// Tier C, hero collectibles: a bright glossy coat in the gold or purple the game paints them (gloss, metal 0, metal
 /// kind art: hit_record::coat_in_its_sheen, at least COAT_LEAST bright), their art kept, a mild glow of their own
-/// (emission, with their rt_glow row a light) so they gleam in space and in shade. Coins, purple coins, the
+/// (emission, with their rt_glow row a light unless UNLIT_GLOWS names it: the coin is no lamp, RTQA-010 12-10) so they
+/// gleam in space and in shade. Coins, purple coins, the
 /// ?-coin, the Koopa plate coin, Launch Stars and Sling Stars, ? blocks, the Power Star's gold.
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
 pub const TIER_C_MEMBERS: [(&str, &str); 6] = [

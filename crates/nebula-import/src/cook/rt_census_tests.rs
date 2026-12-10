@@ -517,7 +517,9 @@ fn metals_are_bare_painted_or_collectible() {
         let lit = row.emission.is_some_and(|e| e.iter().all(|v| *v > 0.0 && *v <= 1.0));
         let is_program = program.contains(&(model, material));
         let kind = if is_program { None } else { Some(255) };
-        if row.metal_kind != kind || row.keep_program != is_program || row.colour.is_some() || row.metal != Some(0.0) || !lit || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0) {
+        if row.metal_kind != kind || row.keep_program != is_program || row.colour.is_some() || row.metal != Some(0.0) || !lit
+            || !(UNLIT_GLOWS.contains(&model) || glow_of(&glows, model, material).is_some_and(|g| g > 0.0))
+        {
             more.push(format!("tier C {model} {material}: kind {:?} metal {:?} emission {:?} glow {:?}", row.metal_kind, row.metal, row.emission, glow_of(&glows, model, material)));
         }
     }
@@ -839,7 +841,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if (tier_b.contains(&key) || tier_c.contains(&key)) && ((class != "gloss" && !tone) || number(4) != 0.0) {
             faults.push(format!("{pair}: a coat cooked {class} metal {}", c[4]));
         }
-        if tier_c.contains(&key) && (glow <= 0.0 || c[9].split_whitespace().all(|v| v.parse::<f32>().unwrap_or(0.0) == 0.0)) {
+        let unlit_glow = UNLIT_GLOWS.contains(&model.as_str());
+        if tier_c.contains(&key) && ((glow <= 0.0 && !unlit_glow) || c[9].split_whitespace().all(|v| v.parse::<f32>().unwrap_or(0.0) == 0.0)) {
             faults.push(format!("{pair}: a collectible cooked with no glow ({glow}) or emission {}", c[9]));
         }
         if soft.contains(&key) && (class != "dielectric" || number(4) != 0.0 || !(SOFT_ROUGHNESS.0..=SOFT_ROUGHNESS.1).contains(&number(3))) {

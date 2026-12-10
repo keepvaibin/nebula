@@ -9,13 +9,17 @@
 # glint under a star bit, a star bit under a launch star or a Luma, those under a power star, under a grand
 # star, under the Observatory's core. A long thin model (an electric rail) takes its value a metre of its length.
 # A mod's pack may carry a file of the same form.
-starpiece	own	100
-starpiececluster	own	150
-starpiecemother	own	300
-kinopiogoodsstarpiece	own	100
-ticofatgoodsstarpiece	own	100
-coin	1.0 0.80 0.25	40
-coinflower	1.0 0.80 0.25	40
+# 12-10 (RTQA-010, Agent 9's mark of 09:39): coins and free Star Bits are no lamps; the game lights nothing with them.
+# Lit, 22 Star Bits by the Yellow Toad's pier (the first colour orange) and a coin laid an orange pool on the
+# planks and the sand below. The Star Bits inside crystal cages (starpiecedummy) keep theirs: they light the cage
+# from within.
+starpiece	own	0
+starpiececluster	own	0
+starpiecemother	own	0
+kinopiogoodsstarpiece	own	0
+ticofatgoodsstarpiece	own	0
+coin	1.0 0.80 0.25	0
+coinflower	1.0 0.80 0.25	0
 # purplecoin: no light (12-10, RTAAA-009): shown as the game draws it (rt_census.rs TIER_C_SHOWN); at the castle's night
 # its violet lamp lit the patch inside each coin's own sun shadow, purple streaks where the game draws grey.
 questioncoin	1.0 0.82 0.28	60
