@@ -346,6 +346,13 @@ fn every_crystal_is_one_clear_crystal() {
     faults.extend(hidden(review, &shells, "crystal shell"));
     let sheens = in_family(&families, &CRYSTAL_SHEENS);
     assert!(sheens.len() >= 40, "the cages' sheens: {}", sheens.len());
+    let shell_bodies = in_family(&families, &CRYSTAL_SHELL_BODIES);
+    assert!(shell_bodies.len() >= 20, "the cages' and boxes' bodies: {}", shell_bodies.len());
+    for &(model, material) in &shell_bodies {
+        if !review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0)) {
+            faults.push(format!("crystal {model} {material}: not a shell (thickness 0) as every cage and box"));
+        }
+    }
     for &(model, material) in &sheens {
         if !review.merged(model, material).is_some_and(|r| r.traced_hidden != Some(true) && r.traced_raster && !r.traced_lens) {
             faults.push(format!("crystal sheen {model} {material}: left out, or not the game's raster"));
@@ -376,7 +383,18 @@ fn every_ice_floor_is_one_clear_ice() {
     faults.extend(more);
     let (more, sheets) = held_to(review, &in_family(&families, &ICE_SHEETS), &ICE_SHEET, "ice sheet");
     faults.extend(more);
-    assert!(count + faces + sheets >= 25 && faces >= 2 && sheets >= 2, "the ice floors: {count}, faces {faces}, sheets {sheets}");
+    assert!(count + faces + sheets >= 25 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
+    let stones = in_family(&families, &STONE_NOT_CLEAR);
+    assert_eq!(stones.len(), STONE_NOT_CLEAR.len(), "each stone a material of the game");
+    let (more, _) = held_to(review, &stones, &STONE, "stone");
+    faults.extend(more);
+    for &(model, material) in &stones {
+        let row = review.merged(model, material);
+        let grey = row.as_ref().and_then(|r| r.colour).is_some_and(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
+        if !grey || !row.as_ref().is_some_and(|r| !r.keep_program && r.thickness.is_none() && r.body.is_none()) {
+            faults.push(format!("stone {model} {material}: not a stone's own grey, or a program or a clear thing's cells"));
+        }
+    }
     faults.extend(hidden(review, &in_family(&families, &ICE_SHELLS), "ice shell"));
     for (model, body, face, _) in ICE_LAKES {
         let b = review.merged(model, body);
@@ -562,11 +580,179 @@ fn beings_are_soft_and_never_metal() {
             faults.push(format!("{model} {material}: a character as a metal"));
         }
     }
+    // Every pair the census files as a character: no row de-bakes it past CHARACTER_DEBAKE_MOST but the level pieces
+    // the census files with them (CHARACTER_FAMILY_LEVELS, each a pair of the family), and the cook holds it there
+    // whatever gives it (character_debake: auto too).
+    let characters: Vec<(&str, &str)> = family(&families, "character").collect();
+    assert!(characters.len() >= 1700, "the census's characters: {}", characters.len());
+    for (model, material) in CHARACTER_FAMILY_LEVELS {
+        assert!(characters.contains(&(model, material)) && is_character(model, material), "{model} {material}: a pair the census files as a character");
+    }
+    let level = |m: &str, n: &str| CHARACTER_FAMILY_LEVELS.iter().any(|(lm, ln)| lm.eq_ignore_ascii_case(m) && ln.eq_ignore_ascii_case(n));
     for (line, row) in material_rows() {
         let model = row["model"].to_ascii_lowercase();
-        if CHARACTERS.iter().any(|c| model.starts_with(c)) && row["debake"].parse::<f64>().is_ok_and(|d| d > CHARACTER_DEBAKE_MOST) {
-            faults.push(format!("rt_materials.tsv line {line}: {model} {} de-baked {}", row["material"], row["debake"]));
+        let over = row["debake"].parse::<f64>().is_ok_and(|d| d > CHARACTER_DEBAKE_MOST);
+        let its = characters.iter().filter(|(m, n)| *m == model && name_matches(row["material"], n) && !level(m, n)).count();
+        if over && its > 0 {
+            faults.push(format!("rt_materials.tsv line {line}: {model} {} de-baked {}, a character's", row["material"], row["debake"]));
         }
+    }
+    use super::super::debake::Strength;
+    for &(model, material) in &characters {
+        let cooked = super::super::pack_tables::debake_strength(model, material);
+        let held = matches!(cooked, Strength::Fixed(s) if s <= CHARACTER_DEBAKE_MOST);
+        if !held && !level(model, material) {
+            faults.push(format!("{model} {material}: the cook de-bakes a character by {cooked:?}"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 13b. No silent no-op raster and no clear stone (Seam 1 and 2). Every row left to the game's raster is a blended layer
+/// the families name (RASTER_LAYERS: the cages' sheens, Freezeflame's lake face, the blended pane), never an opaque
+/// draw (the cooked check reads each one's blend); the glazed windows one recipe, thin panes; the matte openings matte
+/// with their program; the live programs kept; no clear family member named as a stone or rock.
+#[test]
+fn no_raster_crutch_and_no_clear_stone() {
+    let (families, models) = census();
+    let review = ReviewTable::shipped();
+    let mut faults = Vec::new();
+    let layers = raster_layers(&families);
+    for (model, names) in &models {
+        for name in names {
+            if review.merged(model, name).is_some_and(|r| r.traced_raster) && !layers.contains(&(model.as_str(), name.as_str())) {
+                faults.push(format!("{model} {name}: left to the game's raster, not a blended layer the families name"));
+            }
+        }
+    }
+    let windows = in_family(&families, &GLAZED_WINDOWS);
+    assert!(windows.len() >= 8, "the glazed windows: {}", windows.len());
+    faults.extend(held_to(review, &windows, &GLAZED, "glazed window").0);
+    for &(model, material) in &windows {
+        if !review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0) && r.colour.is_none()) {
+            faults.push(format!("glazed window {model} {material}: not a thin pane over its own art"));
+        }
+    }
+    let openings = in_family(&families, &MATTE_OPENINGS);
+    assert_eq!(openings.len(), MATTE_OPENINGS.len(), "each opening a material of the game");
+    for (model, material) in openings {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Dielectric) && r.roughness == Some(1.0) && r.metal == Some(0.0) && r.keep_program) {
+            faults.push(format!("opening {model} {material}: not matte with its program ({:?})", row.map(|r| (r.class, r.roughness, r.metal))));
+        }
+    }
+    let floors = in_family(&families, &MIRROR_FLOORS);
+    assert_eq!(floors.len(), MIRROR_FLOORS.len(), "each mirror floor a material of the game");
+    for (model, material) in floors {
+        let row = review.merged(model, material);
+        let ok = row.as_ref().is_some_and(|r| {
+            r.class == Some(Class::Glass) && r.metal == Some(MIRROR_FLOOR_METAL) && r.roughness == Some(0.02) && r.ior == Some(1.5) && !r.traced_raster && r.traced_hidden != Some(true)
+        });
+        if !ok {
+            faults.push(format!("mirror floor {model} {material}: not a back-silvered pane ({:?})", row.map(|r| (r.class, r.metal, r.roughness))));
+        }
+    }
+    // No row gives a magenta colour (MAGENTA_HUE at a saturation over MAGENTA_SATURATION): the RTAAA-019 guard on
+    // every colour cell of the table.
+    for (model, material) in families.keys() {
+        if let Some(c) = review.merged(model, material).and_then(|r| r.colour) {
+            let (hue, sat) = super::super::material_marks::hue_saturation(c);
+            if (MAGENTA_HUE.0..=MAGENTA_HUE.1).contains(&hue) && sat > MAGENTA_SATURATION {
+                faults.push(format!("{model} {material}: a magenta colour {c:?}"));
+            }
+        }
+    }
+    let live = in_family(&families, &LIVE_PROGRAMS);
+    assert!(live.len() >= 20, "the live programs: {}", live.len());
+    for (model, material) in live {
+        if !review.merged(model, material).is_some_and(|r| r.keep_program && r.colour.is_none()) {
+            faults.push(format!("live program {model} {material}: its program not kept"));
+        }
+    }
+    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
+        .iter()
+        .flat_map(|p| in_family(&families, p))
+        .collect();
+    for &(model, material) in &clear {
+        let name = material.to_ascii_lowercase();
+        if STONE_WORDS.iter().any(|w| name.contains(w)) || STONE_NOT_CLEAR.iter().any(|(m, n)| *m == model && *n == material) {
+            faults.push(format!("{model} {material}: a stone in a clear family"));
+        }
+    }
+    for (model, material) in families.keys() {
+        if STONE_NOT_CLEAR.iter().any(|(m, n)| m == model && n == material)
+            && review.merged(model, material).is_some_and(|r| matches!(r.class, Some(Class::Glass | Class::Translucent)) || r.ior.is_some())
+        {
+            faults.push(format!("{model} {material}: a stone as a clear thing"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// The rows the game's raster may draw over the traced picture: blended layers alone.
+fn raster_layers(families: &BTreeMap<(String, String), String>) -> BTreeSet<(&str, &str)> {
+    let mut layers = in_family(families, &CRYSTAL_SHEENS);
+    layers.extend(in_family(families, &RASTER_PANES));
+    for (model, _, face, _) in ICE_LAKES {
+        layers.extend(in_family(families, &[(model, face)]));
+    }
+    layers
+}
+
+/// 13c. Seam 5, lights: no crystal shell is a lamp (every crystal cage and box, whole and breaking, 0 by its own row; no
+/// crystal shell or sheen layer lit); the Star Bits in a cage a glint (STAR_BITS_IN_CAGE candela); the shell's search
+/// light a headlight (SEARCH_LIGHT); no mark, emote, counter, cursor, speed line, dust, smoke or water effect a light.
+#[test]
+fn no_shell_mark_or_streak_is_a_light() {
+    let (families, models) = census();
+    let glows = glows();
+    let mut faults = Vec::new();
+    for model in CRYSTAL_LAMP_MODELS {
+        assert!(models.contains_key(model), "{model}: a model of the game");
+        if glows.contains_key(model) {
+            faults.push(format!("{model}: a model row in rt_glow.tsv (its painted sheen would no longer read as a sheen)"));
+        }
+    }
+    for (model, material) in in_family(&families, &CRYSTAL_SHELL_BODIES) {
+        if !CRYSTAL_LAMP_MODELS.contains(&model) {
+            continue;
+        }
+        if glows.get(&format!("{model}/{}", material.to_ascii_lowercase())) != Some(&0.0) {
+            faults.push(format!("{model} {material}: a crystal shell's body with no 0 row of its own in rt_glow.tsv"));
+        }
+    }
+    for (model, names) in models.iter().filter(|(m, _)| m.starts_with("crystalcage") || m.starts_with("crystalbox")) {
+        for name in names {
+            if glow_of(&glows, model, name).is_some_and(|g| g != 0.0) {
+                faults.push(format!("{model} {name}: a crystal shell lit"));
+            }
+        }
+    }
+    for (model, material) in in_family(&families, &CRYSTAL_SHELLS).union(&in_family(&families, &CRYSTAL_SHEENS)) {
+        if glow_of(&glows, model, material).is_some_and(|g| g != 0.0) {
+            faults.push(format!("{model} {material}: a crystal shell layer lit"));
+        }
+    }
+    let dummy = glows.get("starpiecedummy").copied().unwrap_or(-1.0);
+    if !(STAR_BITS_IN_CAGE.0..=STAR_BITS_IN_CAGE.1).contains(&dummy) {
+        faults.push(format!("starpiecedummy {dummy}: not a Star Bit's glint"));
+    }
+    let (head, rows) = table_rows(rt_data::EFFECTS);
+    let at = |name: &str| head.iter().position(|h| *h == name).unwrap();
+    let (effect, class, luminance) = (at("effect"), at("class"), at("luminance"));
+    let mut search = None;
+    for (line, c) in &rows {
+        let lum: f32 = c[luminance].parse().unwrap();
+        if c[effect] == "KouraSearchLight00" {
+            search = Some(lum);
+        }
+        let named = NON_LIGHT_EFFECT_WORDS.iter().any(|w| c[effect].contains(w));
+        if (NON_LIGHT_EFFECT_CLASSES.contains(&c[class]) || named) && lum != 0.0 {
+            faults.push(format!("rt_effects.tsv line {line}: {} ({}) {lum}, not a light", c[effect], c[class]));
+        }
+    }
+    if !search.is_some_and(|l| (SEARCH_LIGHT.0..=SEARCH_LIGHT.1).contains(&l)) {
+        faults.push(format!("KouraSearchLight00 {search:?}: not a headlight's"));
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
@@ -608,10 +794,20 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
             faults.push(format!("saturated metal {model} {material}: not a white metal ({:?})", row.map(|r| (r.class, r.colour))));
         }
     }
-    for (model, material) in in_family(&families, &GAME_SHELL_BUBBLES) {
-        let row = review.merged(model, material).unwrap_or_default();
-        if !row.traced_raster || row.class.is_some() {
-            faults.push(format!("bubble {model} {material}: not the game's shell ({:?}, raster {})", row.class, row.traced_raster));
+    let (films, airs) = (in_family(&families, &THIN_FILM_BUBBLES), in_family(&families, &AIR_BUBBLES));
+    assert_eq!(films.len() + airs.len(), THIN_FILM_BUBBLES.len() + AIR_BUBBLES.len(), "each bubble a material of the game");
+    faults.extend(held_to(review, &films, &THIN_FILM, "film bubble").0);
+    faults.extend(held_to(review, &airs, &AIR_BODY, "air bubble").0);
+    for &(model, material) in &films {
+        // rt_clear.hlsl: a film is glass of water's index (within 0.04) thinner than kRtFilmThick (4 units).
+        if !review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0)) {
+            faults.push(format!("film bubble {model} {material}: not a shell (thickness 0), so no film"));
+        }
+    }
+    for &(model, material) in &airs {
+        // rt_clear.hlsl: an air body is glass under kRtAirMost (1.05).
+        if !review.merged(model, material).is_some_and(|r| r.ior.is_some_and(|i| i < 1.05) && r.thickness == Some(0.0)) {
+            faults.push(format!("air bubble {model} {material}: an index the clear pass does not read as air, or not a shell"));
         }
     }
     for model in UNLIT_GLOWS {
@@ -761,6 +957,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let tier_c: BTreeSet<_> = in_family(&families, &TIER_C_MEMBERS).union(&in_family(&families, &TIER_C_PROGRAM)).copied().collect();
     let tier_b: BTreeSet<_> = in_family(&families, &TIER_B_MEMBERS).union(&in_family(&families, &TIER_B_WORN_MEMBERS)).copied().collect();
     let soft = in_family(&families, &SOFT_BEINGS);
+    let stones = in_family(&families, &STONE_NOT_CLEAR);
     let (mut faults, mut checked) = (Vec::new(), 0usize);
     for ((model, material), f) in &families {
         let c = &cooked[&(model.clone(), material.clone())];
@@ -785,6 +982,14 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
             "waterfall or foam" if class != "water_foam" => faults.push(format!("{pair}: a fall as {class}")),
             "black hole core" if c[14] != "1" => faults.push(format!("{pair}: a black hole with no lens")),
             _ => {}
+        }
+        // Column 12, the draw's blend: a row left to the game's raster is a blended draw; on an opaque one the
+        // renderer leaves the raster out and draws it traced, a silent no-op (RTAAA-005).
+        if review.merged(model, material).is_some_and(|r| r.traced_raster) && c[12] == "0" {
+            faults.push(format!("{pair}: an opaque draw left to the game's raster (a silent no-op)"));
+        }
+        if stones.contains(&(model.as_str(), material.as_str())) && class != "gloss" {
+            faults.push(format!("{pair}: a stone cooked as {class}"));
         }
         if f == "waterfall or foam" && material.to_ascii_lowercase().contains("backface") && c[17] != "1" {
             faults.push(format!("{pair}: a fall's back face not a twin"));
