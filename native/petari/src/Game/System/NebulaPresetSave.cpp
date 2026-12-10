@@ -35,30 +35,33 @@ namespace {
         return GameAssets::findGame(scenarioFile.c_str()) >= 0;
     }
 
+    // Each of the game's galaxies' stars, as the game holds them (MODQA-067): a galaxy's stars are 1 to its count
+    // (ScenarioData::getPowerStarNum: its rows with a PowerStarId), the number a star's get gives setPowerStar, and the
+    // count the file screens read (GameDataSomeGalaxyStorage::getPowerStarNumOwned). The rows' PowerStarId values are
+    // no star's number: given as one, several stars fell on one flag and those past the galaxy's flags were lost (63
+    // stars held, 48 read). Each row with a PowerStarId is visited. The stars held, as the game counts them.
     s32 giveStars(GameDataHolder* pHolder) {
         const ScenarioDataParser* const pParser = ScenarioDataFunction::getScenarioDataParser();
         if (pParser == nullptr) {
             return 0;
         }
-        s32 stars = 0;
         for (s32 i = 0; i < pParser->getScenarioDataNum(); i++) {
             const ScenarioData* const pData = pParser->getScenarioData(i);
             if (pData == nullptr || MR::isEqualString(pData->mGalaxyName, cFinaleGalaxy) || !isGameGalaxy(pData->mGalaxyName)) {
                 continue;
             }
-            // As ScenarioData::getPowerStarNum counts them: each row with a PowerStarId is a star.
+            for (s32 star = 1; star <= pData->getPowerStarNum(); star++) {
+                pHolder->setPowerStar(pData->mGalaxyName, star, true);
+            }
             for (s32 scenarioNo = 1; scenarioNo <= pData->mScenarioData->getNumEntries(); scenarioNo++) {
                 u32 powerStarId = 0;
                 pData->getValueU32("PowerStarId", scenarioNo, &powerStarId);
-                if (powerStarId == 0) {
-                    continue;
+                if (powerStarId != 0) {
+                    pHolder->onGalaxyScenarioFlagAlreadyVisited(pData->mGalaxyName, scenarioNo);
                 }
-                pHolder->setPowerStar(pData->mGalaxyName, static_cast< s32 >(powerStarId), true);
-                pHolder->onGalaxyScenarioFlagAlreadyVisited(pData->mGalaxyName, scenarioNo);
-                stars++;
             }
         }
-        return stars;
+        return pHolder->calcCurrentPowerStarNum();
     }
 
     // The story at its last event: every event's progress passed.
