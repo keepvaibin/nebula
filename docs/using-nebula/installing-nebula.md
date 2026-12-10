@@ -9,6 +9,8 @@ contentType: how-tos
 
 Nebula plays Super Mario Galaxy from your own disc image. The installer reads the disc image you choose and prepares the game from it. Nebula reads the North American (RMGE01), European (RMGP01) and Japanese (RMGJ01) discs, as an ISO, RVZ or WBFS file or an extracted disc folder.
 
+Each disc plays in its own languages: the North American disc in English, French and Spanish; the European disc in English, French, German, Spanish, Italian and Dutch; the Japanese disc in Japanese. Nebula's own menus are in all 14 of the game's languages.
+
 Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/nebula/releases/latest). `SHA256SUMS` on the release page lists the SHA-256 of each download.
 
 | System | Download | Needs |
