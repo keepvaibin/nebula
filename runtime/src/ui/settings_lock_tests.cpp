@@ -3,6 +3,7 @@
 // the rules say a key may do there, checked one state and one key at a time. Each planted fault (a rule bent the way the
 // menu's old code was) is caught by the same check.
 #include "galaxy/ui/settings_lock.h"
+#include "galaxy/ui/sentences.h"
 
 #include <cstdio>
 #include <cstring>
@@ -208,8 +209,30 @@ SettingsKeyRoute question_escape_backs(const SettingsFlow& flow, SettingsKey key
 }
 }  // namespace
 
+// A screen's text a sentence a line (MODQA-069): Latin stops with a space after them, the full-width ones, a name's
+// own dots kept.
+int check_sentences() {
+    using galaxy::ui::sentences_of;
+    int failures = 0;
+    const auto want = [&failures](const std::string& text, const std::vector<std::string>& lines) {
+        if (sentences_of(text) != lines) {
+            std::fprintf(stderr, "FAIL: the sentences of \"%s\"\n", text.c_str());
+            ++failures;
+        }
+    };
+    want("qabadlib's code failed under the calls of two mods, a and b, so the fault is likely in qabadlib. Both are off; "
+         "qabadlib stays on. Here you can turn qabadlib off, or turn a and b on again.",
+         {"qabadlib's code failed under the calls of two mods, a and b, so the fault is likely in qabadlib.",
+          "Both are off; qabadlib stays on.", "Here you can turn qabadlib off, or turn a and b on again."});
+    want("Mod v1.2.3 failed!  Again? Yes", {"Mod v1.2.3 failed!", "Again?", "Yes"});
+    want("\xE6\x97\xA5\xE3\x80\x82\xE6\x9C\xAC\xEF\xBC\x9F", {"\xE6\x97\xA5\xE3\x80\x82", "\xE6\x9C\xAC\xEF\xBC\x9F"});
+    want("One sentence.", {"One sentence."});
+    want("", {});
+    return failures;
+}
+
 int main() {
-    int failures = check(&galaxy::ui::settings_key_route, true) + check_looks(true);
+    int failures = check(&galaxy::ui::settings_key_route, true) + check_looks(true) + check_sentences();
     struct Plant {
         const char* name;
         Route route;

@@ -5264,7 +5264,12 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         rRow.mSliderTrack->SetVisible(false);
         rRow.mSliderFill->SetVisible(false);
         if (heading) {
-            const f32 start = labelX + rRow.mLabelWidth + 10.0f;
+            // A line wider than the page (a screen's sentence, a long name) narrowed to it, never past its right edge
+            // (MODQA-069); its rule after it where room is left.
+            const f32 room = mRight - labelX - 4.0f;
+            const f32 squeeze = fitLine(rRow.mLabel, rRow.mLabelLine, room);
+            rRow.mLabel->mScale = Vec2f(squeeze, 1.0f);
+            const f32 start = labelX + rRow.mLabelLine.mWidth * squeeze + 10.0f;
             shape(rRow.mRule, (start + mRight) * 0.5f, -2.0f, mRight > start ? mRight - start : 0.0f, 2.0f, 1.0f);
             continue;
         }

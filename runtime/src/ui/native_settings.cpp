@@ -60,6 +60,7 @@
 #include "galaxy/ui/launcher.h"
 #include "galaxy/ui/launcher_model.h"
 #include "galaxy/ui/settings_lock.h"
+#include "galaxy/ui/sentences.h"
 #include "galaxy/ui/settings_model.h"
 #include "galaxy/ui/settings_graphics_page.h"
 #include "galaxy/ui/settings_general_page.h"
@@ -4260,8 +4261,8 @@ std::vector<SettingsRow> crash_page(const galaxy::mods::ModInfo& mod) {
     return rows;
 }
 
-// The common-place question about `mod` (when-a-mod-fails.md): its name, what happened (Guard.CommonPlace), then Turn
-// it off (the focus) and Turn them on again. With s_mods_mutex held.
+// The common-place question about `mod` (when-a-mod-fails.md): its name, what happened (Guard.CommonPlace) a sentence
+// a line, then Turn it off (the focus) and Turn them on again. With s_mods_mutex held.
 std::vector<SettingsRow> common_page(const galaxy::mods::ModInfo& mod, const galaxy::modlog::FaultsUnder& under) {
     std::vector<SettingsRow> rows;
     const std::string title = mod_title(mod);
@@ -4271,7 +4272,9 @@ std::vector<SettingsRow> common_page(const galaxy::mods::ModInfo& mod, const gal
         rows.push_back(std::move(row));
     };
     line(title);
-    line(galaxy::modlog::row_words("Guard.CommonPlace", mod.id, {{"mod", title}, {"first", under.first}, {"second", under.second}}));
+    const std::string told =
+        galaxy::modlog::row_words("Guard.CommonPlace", mod.id, {{"mod", title}, {"first", under.first}, {"second", under.second}});
+    for (std::string& sentence : ui::sentences_of(told)) line(std::move(sentence));
     const std::vector<std::string> buttons = {"TURN IT OFF", "TURN THEM ON AGAIN"};
     SettingsRow choice = button_row({}, buttons,
                                     [](RenderConfig&, unsigned pressed) {
@@ -4289,7 +4292,7 @@ std::vector<SettingsRow> common_page(const galaxy::mods::ModInfo& mod, const gal
         json += ",\"second\":";
         galaxy::modlog::append_json_text(json, under.second);
         json += ",\"text\":";
-        galaxy::modlog::append_json_text(json, rows[1].label);
+        galaxy::modlog::append_json_text(json, told);
         json += ",\"focus\":";
         galaxy::modlog::append_json_text(json, buttons.front());
         json += '}';
