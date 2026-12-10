@@ -341,7 +341,7 @@ mod tests {
         let stages = parse(Table::Stages, STAGES, "rt_stages.tsv", false).unwrap();
         assert_eq!(stages.rows.len(), 48, "the stages of data/rt_stages.tsv: every stage the game loads");
         assert!(
-            stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sun") == "auto" && stages.cell(r, "sky gain") == "1.5" && stages.cell(r, "ambient gain") == "2.5"),
+            stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sun") == "auto" && stages.cell(r, "sky gain") == "1" && stages.cell(r, "ambient gain") == "1.6"),
             "Ghostly lit by the moon its sky shows, its shade lifted by a balanced fill (owner 12-09)"
         );
         assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "air") == "0"));

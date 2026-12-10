@@ -251,7 +251,7 @@ pub const TIER_B_MEMBERS: [(&str, &str); 56] = [
 /// (emission, with their rt_glow row a light) so they gleam in space and in shade. Coins, purple coins, the
 /// ?-coin, the Koopa plate coin, Launch Stars and Sling Stars, ? blocks, the Power Star's gold.
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
-pub const TIER_C_MEMBERS: [(&str, &str); 8] = [
+pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
     ("coin", "lambert3_v"),
     ("purplecoin", "lambert3_v"),
     ("questioncoin", "lambert*"),
@@ -259,8 +259,11 @@ pub const TIER_C_MEMBERS: [(&str, &str); 8] = [
     ("superspindriver", "lambert2_v*"),
     ("spindriver", "SpinDriverMat"),
     ("itemblock", "ItemBlock"),
-    ("powerstar", "FooMat"),
 ];
+/// Tier C whose colour is its program's (a Power Star's gold, green, red or bronze from the game's live colour
+/// registers): the same coat and glow, no metal kind, so its art and program are kept (hit_record::review_unmetal). As
+/// a metal over its painted reflection Good Egg's capsule star (foostar) traced pink, its red base with no program.
+pub const TIER_C_PROGRAM: [(&str, &str); 2] = [("powerstar", "FooMat"), ("foostar", "lambert2_v*")];
 
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
 pub const SOFT: Recipe = Recipe { class: "dielectric", roughness: Some(0.8), ior: None, tint_keep: None, body: None };

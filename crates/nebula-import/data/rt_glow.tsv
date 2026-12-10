@@ -280,6 +280,8 @@ lavabegomanplanetmiddle/glowlightline	own	60
 nearfire	1.0 0.50 0.15	400
 # The ? block (rt_census.rs TIER_C): a hero collectible, a mild light of its own colour as a coin's.
 itemblock	own	40
+# Good Egg capsule's Power Star (rt_census.rs TIER_C_PROGRAM): lit as every Power Star.
+foostar	own	900
 # Good Egg capsule (owner 12-09): its 34 blue and red lamps are accents, 15 cd each (at 60 the capsule flooded purple).
 # Bonefin's undersea volcano (owner 12-09, RTQA-022 L-VOLC): the big column's veins share its one material with the rock;
 # its light spills warm orange on the teal rock (the material is no emitter: its rock is lit, its light a lamp's).

@@ -421,13 +421,15 @@ fn metals_are_bare_painted_or_collectible() {
         }
     }
     let c = in_family(&families, &TIER_C_MEMBERS);
-    let (more_c, count) = held_to(review, &c, &TIER_C, "tier C");
-    assert!(count >= 12, "tier C: {count}");
+    let program = in_family(&families, &TIER_C_PROGRAM);
+    let (more_c, count) = held_to(review, &c.union(&program).copied().collect(), &TIER_C, "tier C");
+    assert!(count >= 13, "tier C: {count}");
     more.extend(more_c);
-    for &(model, material) in &c {
+    for &(model, material) in c.union(&program) {
         let row = review.merged(model, material).unwrap();
         let lit = row.emission.is_some_and(|e| e.iter().all(|v| *v > 0.0 && *v <= 1.0));
-        if row.metal_kind != Some(255) || row.metal != Some(0.0) || !lit || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0) {
+        let kind = if program.contains(&(model, material)) { None } else { Some(255) };
+        if row.metal_kind != kind || row.metal != Some(0.0) || !lit || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0) {
             more.push(format!("tier C {model} {material}: kind {:?} metal {:?} emission {:?} glow {:?}", row.metal_kind, row.metal, row.emission, glow_of(&glows, model, material)));
         }
     }
@@ -573,7 +575,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let (crystals, crystal_shells) = (in_family(&families, &CRYSTAL_BODIES), in_family(&families, &CRYSTAL_SHELLS));
     let (ice_floors, ice_shells) = (in_family(&families, &ICE_FLOORS), in_family(&families, &ICE_SHELLS));
     let (spheres, sphere_shells) = (in_family(&families, &SPHERES), in_family(&families, &SPHERE_SHELLS));
-    let (tier_b, tier_c, soft) = (in_family(&families, &TIER_B_MEMBERS), in_family(&families, &TIER_C_MEMBERS), in_family(&families, &SOFT_BEINGS));
+    let tier_c: BTreeSet<_> = in_family(&families, &TIER_C_MEMBERS).union(&in_family(&families, &TIER_C_PROGRAM)).copied().collect();
+    let (tier_b, soft) = (in_family(&families, &TIER_B_MEMBERS), in_family(&families, &SOFT_BEINGS));
     let (mut faults, mut checked) = (Vec::new(), 0usize);
     for ((model, material), f) in &families {
         let c = &cooked[&(model.clone(), material.clone())];
