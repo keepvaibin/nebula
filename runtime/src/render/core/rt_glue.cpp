@@ -1984,17 +1984,6 @@ void RenderCore::rt_review_hidden() {
             }
             continue;
         }
-        // The player's mark where a surface hides him (DrawType_PlayerSilhouette, in the phase after the volumes: his
-        // model with no colour and no depth written, the stencil added where a surface stands in front of him) is held
-        // with the fill and drawn just before it, over the scene's full depth (MARKS).
-        if (draws.phase == kRtPhaseNoShadow) {
-            for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
-                const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
-                if ((state >> 20u & 3u) != 0u && (state & (kRtColourWrite | kRtDepthWrite)) == 0u) {
-                    held.push_back(i);
-                }
-            }
-        }
         for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
             const NebulaFrameItem& item = list.items[i];
             if ((item.flags & (kRtItemNotPlaced | NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) != 0u || item.mesh >= registries_.mesh_count()) {
