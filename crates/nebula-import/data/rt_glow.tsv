@@ -16,7 +16,8 @@ kinopiogoodsstarpiece	own	100
 ticofatgoodsstarpiece	own	100
 coin	1.0 0.80 0.25	40
 coinflower	1.0 0.80 0.25	40
-purplecoin	0.72 0.35 1.0	40
+# purplecoin: no light (12-10, RTAAA-009): shown as the game draws it (rt_census.rs TIER_C_SHOWN); at the castle's night
+# its violet lamp lit the patch inside each coin's own sun shadow, purple streaks where the game draws grey.
 questioncoin	1.0 0.82 0.28	60
 koopaplatecoin	1.0 0.80 0.25	40
 bluechip	0.30 0.62 1.0	40

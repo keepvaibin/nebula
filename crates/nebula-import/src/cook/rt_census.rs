@@ -107,8 +107,10 @@ pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
     ("bosskameck", "StickJewelHiLightMat_v"),
     ("starduststartplanet", "CryB_v"),
 ];
-/// The coin cages' and Star Bit boxes' painted sheen: the cyan the game adds over the crystal, traced as the game adds
-/// it (neither hidden nor raster). Hidden (pak-m5b) the cages lost their cyan and the coin inside showed bare.
+/// The coin cages' and Star Bit boxes' painted sheen: the cyan the game adds over the crystal, left to the game's raster
+/// over the traced picture (traced raster). Hidden (pak-m5b) the cages lost their cyan and the coin inside showed bare;
+/// traced (pak-m6, m6b) the walk into the crystal met the sheen's inner face first: the inside rose-brown, the coin
+/// gone (lk-ice-cage, Agent 9 12-10 01:56).
 pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), ("crystalbox*", "HiLightMat*")];
 
 /// Ice: clear ice, ior 1.31, roughness 0.03 (a sharp traced reflection: Mario upright over it, inverted in it), 0.7 of
@@ -266,9 +268,8 @@ pub const TIER_B_MEMBERS: [(&str, &str); 52] = [
 /// (emission, with their rt_glow row a light) so they gleam in space and in shade. Coins, purple coins, the
 /// ?-coin, the Koopa plate coin, Launch Stars and Sling Stars, ? blocks, the Power Star's gold.
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
-pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
+pub const TIER_C_MEMBERS: [(&str, &str); 6] = [
     ("coin", "lambert3_v"),
-    ("purplecoin", "lambert3_v"),
     ("questioncoin", "lambert*"),
     ("koopaplatecoin", "MetalMat_v*"),
     ("superspindriver", "lambert2_v*"),
@@ -281,6 +282,13 @@ pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
 /// Egg's capsule star (foostar) traced pink (i58), and as a gloss whose base a rule made its white map, white-pink
 /// (m5b): each time its base was not the read one and its program was dropped.
 pub const TIER_C_PROGRAM: [(&str, &str); 2] = [("powerstar", "FooMat"), ("foostar", "lambert2_v*")];
+/// Tier C shown as the game draws it: painted of kind art (its program kept, never lit by the sky) under a clear coat
+/// (shine, roughness in TIER_C_SHOWN_ROUGHNESS: the engine's r40 traces it), no light of its own (a lamp lit the patch
+/// inside its own sun shadow, purple streaks under each coin at night: Agent 3 12-10 02:53). The purple coin: as a gloss
+/// coat in its sheen's hue it took the castle's navy night sky as its light and read one flat blue-violet, its star's
+/// magenta relief gone (RTAAA-009, Agent 3 and Agent 9 12-10 02:49).
+pub const TIER_C_SHOWN: [(&str, &str); 1] = [("purplecoin", "lambert3_v")];
+pub const TIER_C_SHOWN_ROUGHNESS: (f32, f32) = (0.1, 0.3);
 
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
 pub const SOFT: Recipe = Recipe { class: "dielectric", roughness: Some(0.8), ior: None, tint_keep: None, body: None };
