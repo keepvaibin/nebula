@@ -196,7 +196,7 @@ Each achievement shows a picture from the game's own files: a texture, or a char
 
 1. Edit `localization/NebulaText.tsv`. It is UTF-8 and tab-separated: an ID column, then one column for each language folder. An empty cell falls back as described in [Languages](#languages).
 1. Use each release's own words for the game's things, such as its names for Power Stars, Lumas, comets and Rosalina. Leave galaxy names as `{galaxy:...}` tokens.
-1. Generate the table that the game compiles, `native/petari/src/Game/System/NebulaTextTable.inc`:
+1. Generate the table that the game compiles:
 
    ```shell
    python tools/nebula_text.py

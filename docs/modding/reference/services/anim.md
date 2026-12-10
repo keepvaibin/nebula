@@ -9,15 +9,13 @@ contentType: reference
 
 The `anim` service plays a clip of an actor's model or of a model your mod attached, the way the game plays its own. Your mod can read the clip's frame, mark frames, and get an event at each mark and at the end.
 
+A clip starts from a frame you choose, at a rate, once or looping, and blends in from the pose the model had. The clip is the model's own: a glTF animation of your mod's model, a clip of the game's model, or your replacement of one. Its joint, texture, color and visibility tracks of the same name start together, as the game's do.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `anim` | 1.1 | None | `LUMA_SERVICE(slot, "anim", "1.1")` | `use svc.anim` |
 
 The header is `native/include/luma_anim.h`. In LumaScript, a service is called by the last part of its name, such as `anim.` for `anim`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's anim service: a clip of an actor's model played as the game plays its own (its joint, texture, color, texture-swap and visibility clips of one name started together), from a frame, at a rate, once or looping, blended from the pose it had; its frame read; frames of it marked, each mark an event as the clip passes it; its end an event. The clip is the model's own (a mod model's glTF animations, a game model's clips, or the mod's replacement of one).
 
 ## Limits and constants
 
@@ -46,7 +44,7 @@ The events a play gives (`LumaEvent`.kind; handle: the play).
 | Name | Description |
 |---|---|
 | `LUMA_ANIM_EVENT_END = 1` | Status `LUMA_OK`: a once clip reached its last frame; `LUMA_E_CANCELLED`: it ended first. value: a `LumaAnimWhy`. Last of its play's events. |
-| `LUMA_ANIM_EVENT_MARK = 2` | Status `LUMA_OK`; value: below `LumaAnimHow`.mark_count the mark's index in its marks; 1.1: from mark_count up, mark_count + the row of the clip's own events (the cooked <clip>.events beside it, animation 7.3), data the row's name (UTF-8 text; data_size bytes, no NUL, valid during the call). A clip without events gives only the mod's marks. |
+| `LUMA_ANIM_EVENT_MARK = 2` | Status `LUMA_OK`; value: below `LumaAnimHow`.mark_count the mark's index in its marks; 1.1: from mark_count up, mark_count + the row of the clip's own events (the cooked &lt;clip&gt;.events beside it, animation 7.3), data the row's name (UTF-8 text; data_size bytes, no NUL, valid during the call). A clip without events gives only the mod's marks. |
 
 ### `LumaAnimWhy`
 
@@ -103,7 +101,7 @@ anim.play(actor: LiveActor, clip: text, how: anim.How, fn(e: anim.Event)?) -> an
 int32_t play(const LumaMod* mod, LumaActor actor, const char* clip, const LumaAnimHow* how, LumaEventFn fn, void* user, LumaAnimPlay* out);
 ```
 
-Call it on the game thread. The clip `clip` of `actor`'s model played: every kind of clip of that name its model has (joints .bck, texture moves .btk, colors .brk and .bpk, texture swaps .btp, visibility .bva), the first of them in that order leading (its frame is the play's; its end, its marks; 1.1: its events' rows, as marks after the mod's own, the first `LUMA_ANIM_MOST_EVENT_ROWS` of them). An earlier play on the actor of a kind this one plays ends (`LUMA_ANIM_REPLACED`). Played as `how` says (null: the clip as the game plays it, from its first frame). The play's events come to fn(user, event) at a frame's start (`fn` null: none; `user` null: given back null). It returns `LUMA_OK` and sets `*out`. No clip of that name: `LUMA_E_NOT_FOUND`, `Content.MissingAnimation` in the mod log. A null or dead actor, one that is not one or has no model, an empty name, a rate below 0, not a number or above `LUMA_ANIM_MOST_RATE`, a blend below -1, a loop outside the enum, a start outside the clip, more than `LUMA_ANIM_MOST_MARKS` marks, null marks with a count, a null out: `LUMA_E_ARGUMENT` (reported); a how below 1.0's size: `LUMA_E_ARGUMENT` (reported) (`Service.StructSize`); `LUMA_ANIM_MOST_PLAYS` going: `LUMA_E_LIMIT` (reported). Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`.
+Call it on the game thread. The clip `clip` of `actor`'s model played: every kind of clip of that name its model has (joints .bck, texture moves .btk, colors .brk and .bpk, texture swaps .btp, visibility .bva), the first of them in that order leading (its frame is the play's; its end, its marks; 1.1: its events' rows, as marks after the mod's own, the first `LUMA_ANIM_MOST_EVENT_ROWS` of them). An earlier play on the actor of a kind this one plays ends (`LUMA_ANIM_REPLACED`). Played as `how` says (null: the clip as the game plays it, from its first frame). The play's events come to fn(user, event) at a frame's start (`fn` null: none; `user` null: given back null). It returns `LUMA_OK` and sets `*out`. No clip of that name: `LUMA_E_NOT_FOUND`, `Content.MissingAnimation` in the mod log. A null or dead actor, one that is not one or has no model, an empty name, a rate below 0, not a number or above `LUMA_ANIM_MOST_RATE`, a blend below -1, a loop outside the enum, a start outside the clip, more than `LUMA_ANIM_MOST_MARKS` marks, null marks with a count, a null out: `LUMA_E_ARGUMENT` (reported); a how below 1.0's size: `LUMA_E_ARGUMENT` (reported) (`Service.StructSize`); `LUMA_ANIM_MOST_PLAYS` of the mod's going: `LUMA_E_LIMIT` (reported); no memory: `LUMA_E_MEMORY` (reported). Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`.
 
 Events: `END(socket, status, value)`, `MARK(socket, value, data)`.
 
@@ -117,7 +115,7 @@ anim.play_on_model(model: model.Model, clip: text, how: anim.How, fn(e: anim.Eve
 int32_t play_on_model(const LumaMod* mod, LumaContentModel model, const char* clip, const LumaAnimHow* how, LumaEventFn fn, void* user, LumaAnimPlay* out);
 ```
 
-Call it on the game thread. As play, on the model `model` the mod attached (content.model, models 7): its own clips. A skeleton-follow model's joints stay its actor's; its other kinds play. `how`, `fn` and `user` as play. It returns `LUMA_OK` and sets `*out`. No clip of that name, or a model that shows nothing (neither it nor the placeholder in a store): `LUMA_E_NOT_FOUND`, `Content.MissingAnimation` in the mod log. An ended model: `LUMA_E_HANDLE` (reported). A clip, how or out play refuses: `LUMA_E_ARGUMENT` (reported); `LUMA_ANIM_MOST_PLAYS` going: `LUMA_E_LIMIT` (reported). Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`.
+Call it on the game thread. As play, on the model `model` the mod attached (content.model, models 7): its own clips. A skeleton-follow model's joints stay its actor's; its other kinds play. `how`, `fn` and `user` as play. It returns `LUMA_OK` and sets `*out`. No clip of that name, or a model that shows nothing (neither it nor the placeholder in a store): `LUMA_E_NOT_FOUND`, `Content.MissingAnimation` in the mod log. An ended model: `LUMA_E_HANDLE` (reported). A clip, how or out play refuses: `LUMA_E_ARGUMENT` (reported); `LUMA_ANIM_MOST_PLAYS` of the mod's going: `LUMA_E_LIMIT` (reported); no memory: `LUMA_E_MEMORY` (reported). Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`.
 
 Events: `END(socket, status, value)`, `MARK(socket, value, data)`.
 

@@ -160,6 +160,8 @@ LumaLink comes with the mod SDK of the Nebula release it was made with: the game
 lumalink target list
 ```
 
+LumaLink finds the SDK it comes with in the `targets` folder beside its program. If you copy the programs somewhere else, copy that folder with them. Without it, `target list` shows no SDK of LumaLink's own: add one from the release's `Nebula-<version>-ModSDK.zip` with `lumalink target add` (see [lumalink target](../reference/lumalink-commands/target.md)).
+
 The rules that read the game's own files need your game files. When the installed Nebula is the target's release, LumaLink reads its files. Otherwise, import them once from your own disc image:
 
 ```shell

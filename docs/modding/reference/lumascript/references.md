@@ -32,7 +32,7 @@ apply, and a name of the left-out file then answers as a missing one (a model: t
 | joint | an effect or socket bound to a joint; a character bound by joint names | the model it is bound to (the game's or the mod's) | validator, L600-L619 and L650-L669 |
 | animation | an actor's animation by name | the model's archive | validator, L670-L679 |
 | sound | a sound by name | the game's sound table, the mod's sounds | validator, L680-L689 |
-| text | a message id (3.8; a placement's message, a layout's text) | the game's message tables in each language, the mod's added lines | validator, L690-L699 |
+| text | a message id (a placement's message, a layout's text) | the game's message tables in each language, the mod's added lines | validator, L690-L699 |
 | object class | a placement row's class name | the game's factory (self-description) and classes mods make | validator (an `after_start` row for a class no game list names), then the game after the mods' start |
 | file | a whole file or patch target (luma.json 5) | the game's store | validator, L302 (exists) |
 | a name code passes at run time | `assets`, `draw`, `audio`, LumaKit calls taking a name | as its kind | the call itself, and the validator for names the compiler lifts |
@@ -72,8 +72,7 @@ to replace, without a second check.
 ## Placeholders
 
 The placeholder model is the object archive `NebulaPlaceholder` (the game's `ObjectData/NebulaPlaceholder.arc` as
-the store has it), cooked from `data/placeholder/model.gltf` with 3.2's model path; the placeholder object loads it by
-that name.
+the store has it), cooked as any model is; the placeholder object loads it by that name.
 
 | Kind | Placeholder | Made by |
 |---|---|---|

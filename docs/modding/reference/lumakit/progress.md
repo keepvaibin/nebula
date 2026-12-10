@@ -30,6 +30,11 @@ The module's source is `lumakit/source/progress.lum`.
 | [`Number`](#number) | Struct |  |
 | [`stars`](#stars) | Function | The game's stars and every mod's, on this file. |
 | [`has_star`](#has_star) | Function |  |
+| [`grand_stars`](#grand_stars) | Function | The Grand Stars this file has (the game's own count: the Comet Observatory's domes and power go by them). |
+| [`shown_grand_stars`](#shown_grand_stars) | Function | The Grand Stars the Observatory shows now (0 to 6): the file's, or the count set_grand_stars gave this session. |
+| [`set_grand_stars`](#set_grand_stars) | Function | The Observatory shown with `count` Grand Stars (0 to 6: its domes, beacon and light) for this session, from its next load, to preview it or film it; the file never changes. In dev mode, or for a calling mod the player granted the permission inspect.progress; false otherwise (the mod log says why), and for a count past 6. |
+| [`has_grand_star`](#has_grand_star) | Function | Whether this file has Grand Star `number` (1 to 7). |
+| [`give_grand_star`](#give_grand_star) | Function | Grand Star `number` (1 to 7) recorded as got on this file, as the game records it: the Observatory shows it from the next time it loads. It stays on the file; the game has no way to take one back. |
 | [`give_star`](#give_star) | Function | The star recorded as got on this file, as the game records its own (so on_star functions are asked for it too). |
 | [`on_star`](#on_star) | Function | What getting a star does, for the calling mod: asked with the galaxy and the scenario. |
 | [`add_comet`](#add_comet) | Function | A comet over the galaxy's scenario for as long as the calling mod is on; a second for the same galaxy by the same mod replaces the first, another mod's newer one holds it. |
@@ -83,6 +88,46 @@ The game's stars and every mod's, on this file.
 ```lumascript
 pub fn has_star(galaxy: text, scenario: u32) -> bool
 ```
+
+### `grand_stars`
+
+```lumascript
+pub fn grand_stars() -> u32
+```
+
+The Grand Stars this file has (the game's own count: the Comet Observatory's domes and power go by them).
+
+### `shown_grand_stars`
+
+```lumascript
+pub fn shown_grand_stars() -> u32
+```
+
+The Grand Stars the Observatory shows now (0 to 6): the file's, or the count set_grand_stars gave this session.
+
+### `set_grand_stars`
+
+```lumascript
+pub fn set_grand_stars(count: u32) -> bool
+```
+
+The Observatory shown with `count` Grand Stars (0 to 6: its domes, beacon and light) for this session, from its next load, to preview it or film it; the file never changes. In dev mode, or for a calling mod the player granted the permission inspect.progress; false otherwise (the mod log says why), and for a count past 6.
+
+### `has_grand_star`
+
+```lumascript
+pub fn has_grand_star(number: u32) -> bool
+```
+
+Whether this file has Grand Star `number` (1 to 7).
+
+### `give_grand_star`
+
+```lumascript
+pub fn give_grand_star(number: u32)
+```
+
+Grand Star `number` (1 to 7) recorded as got on this file, as the game records it: the Observatory shows it from the next time it loads. It stays on the file; the game has no way to take one back.
 
 ### `give_star`
 

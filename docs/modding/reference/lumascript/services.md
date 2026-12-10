@@ -25,6 +25,8 @@ A service the game lacks, such as on an older game or a platform without it, mak
 
 Declare the permissions a service needs in `luma.json`. Using a service whose permission is not declared is a compile error that names the permission. For the list, see [Permissions](../../concepts/permissions.md).
 
+A few functions need a permission that the rest of their service does not, such as `inspect.set_grand_stars`, which needs `inspect.progress` outside Dev Mode. Calling one when `luma.json` does not ask for that permission gives note [S0164](build-codes.md): the build goes on, but the game refuses the call.
+
 ## Events and waiting
 
 A service result that waits on the outside world comes as an event at the start of a frame. You give a closure that receives it, or you `wait` for it in a task:

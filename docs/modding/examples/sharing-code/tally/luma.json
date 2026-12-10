@@ -1,0 +1,73 @@
+{
+  "format": "1.0",
+  "id": "tally",
+  "version": "0.1.0",
+  "name": "Tally",
+  "summary": "Words for counts, such as \"1 jump\" and \"3 jumps\", for other mods to use.",
+  "text": {
+    "EuEnglish": {
+      "name": "Tally",
+      "summary": "Words for counts, such as \"1 jump\" and \"3 jumps\", for other mods to use."
+    },
+    "UsFrench": {
+      "name": "Tally",
+      "summary": "Des mots pour les nombres, comme « 1 saut » et « 3 sauts », pour les autres mods."
+    },
+    "EuFrench": {
+      "name": "Tally",
+      "summary": "Des mots pour les nombres, comme « 1 saut » et « 3 sauts », pour les autres mods."
+    },
+    "UsSpanish": {
+      "name": "Tally",
+      "summary": "Palabras para los números, como «1 salto» y «3 saltos», para otros mods."
+    },
+    "EuSpanish": {
+      "name": "Tally",
+      "summary": "Palabras para los números, como «1 salto» y «3 saltos», para otros mods."
+    },
+    "EuGerman": {
+      "name": "Tally",
+      "summary": "Wörter für Zahlen wie „1 Sprung“ und „3 Sprünge“, für andere Mods."
+    },
+    "EuItalian": {
+      "name": "Tally",
+      "summary": "Parole per i numeri, come «1 salto» e «3 salti», per altre mod."
+    },
+    "EuDutch": {
+      "name": "Tally",
+      "summary": "Woorden bij aantallen, zoals ‘1 sprong’ en ‘3 sprongen’, voor andere mods."
+    },
+    "UsPortuguese": {
+      "name": "Tally",
+      "summary": "Palavras para números, como “1 pulo” e “3 pulos”, para outros mods."
+    },
+    "JpJapanese": {
+      "name": "Tally",
+      "summary": "「1 jump」「3 jumps」のように数に合う言葉を、ほかの Mod に渡します。"
+    },
+    "KrKorean": {
+      "name": "Tally",
+      "summary": "\"1 jump\", \"3 jumps\"처럼 수에 맞는 말을 다른 모드에 제공합니다."
+    },
+    "CnSimpChinese": {
+      "name": "Tally",
+      "summary": "为其他模组提供与数量相配的词，例如“1 jump”和“3 jumps”。"
+    },
+    "TwTradChinese": {
+      "name": "Tally",
+      "summary": "為其他模組提供與數量相配的詞，例如「1 jump」和「3 jumps」。"
+    }
+  },
+  "authors": [
+    "you"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "library": true
+}

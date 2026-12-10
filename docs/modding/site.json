@@ -38,6 +38,7 @@
   },
   "hub": {
     "startSection": "get-started",
+  "pathsHeading": "Choose your path",
     "startHeading": "Get started",
     "startIntro": "Install LumaLink, then make, test and pack your first mod.",
     "groups": {

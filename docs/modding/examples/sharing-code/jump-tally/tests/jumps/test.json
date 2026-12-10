@@ -1,0 +1,41 @@
+{
+  "harness": 1,
+  "name": "jumps-in-words",
+  "about": "Two jumps: Jump Tally logs them in words through the Tally library",
+  "mods": [
+    "../../../tally",
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 30,
+      "hold": [
+        "A"
+      ],
+      "frames": 8
+    },
+    {
+      "at": 150,
+      "hold": [
+        "A"
+      ],
+      "frames": 8
+    },
+    {
+      "at": 240,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "so far: 1 jump(?!s)"
+    },
+    {
+      "log": "so far: 2 jumps"
+    }
+  ]
+}

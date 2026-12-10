@@ -1,0 +1,27 @@
+use c "stats.h"
+
+extern c fn stats_jump(frame: i32) -> i32
+extern c fn stats_best_gap() -> i32
+
+var frames: i32 = 0
+
+on frame {
+    frames += 1
+}
+
+// The C code calls this when two jumps come closer together than ever before.
+export c fn new_record(gap: i32) {
+    log "new record: {gap} frames between jumps"
+}
+
+hook before Mario::tryJump() {
+    let n = stats_jump(frames)
+    log "jump {n}"
+}
+
+on stop {
+    let best = stats_best_gap()
+    if best > 0 {
+        log "quickest pair of jumps: {best} frames apart"
+    }
+}

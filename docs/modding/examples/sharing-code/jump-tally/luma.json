@@ -1,0 +1,78 @@
+{
+  "format": "1.0",
+  "id": "jump-tally",
+  "version": "0.1.0",
+  "name": "Jump Tally",
+  "summary": "Logs Mario's jumps in words, with the Tally library.",
+  "text": {
+    "EuEnglish": {
+      "name": "Jump Tally",
+      "summary": "Logs Mario's jumps in words, with the Tally library."
+    },
+    "UsFrench": {
+      "name": "Compteur de sauts",
+      "summary": "Note les sauts de Mario en toutes lettres, avec la bibliothèque Tally."
+    },
+    "EuFrench": {
+      "name": "Compteur de sauts",
+      "summary": "Note les sauts de Mario en toutes lettres, avec la bibliothèque Tally."
+    },
+    "UsSpanish": {
+      "name": "Contador de saltos",
+      "summary": "Anota los saltos de Mario con palabras, con la biblioteca Tally."
+    },
+    "EuSpanish": {
+      "name": "Contador de saltos",
+      "summary": "Anota los saltos de Mario con palabras, con la biblioteca Tally."
+    },
+    "EuGerman": {
+      "name": "Sprungzähler",
+      "summary": "Schreibt Marios Sprünge in Worten ins Log, mit der Bibliothek Tally."
+    },
+    "EuItalian": {
+      "name": "Contasalti",
+      "summary": "Annota i salti di Mario a parole, con la libreria Tally."
+    },
+    "EuDutch": {
+      "name": "Sprongenteller",
+      "summary": "Noteert Mario's sprongen in woorden, met de bibliotheek Tally."
+    },
+    "UsPortuguese": {
+      "name": "Contador de pulos",
+      "summary": "Registra os pulos do Mario por extenso, com a biblioteca Tally."
+    },
+    "JpJapanese": {
+      "name": "ジャンプ集計",
+      "summary": "Tally ライブラリを使って、マリオのジャンプを言葉でログに書きます。"
+    },
+    "KrKorean": {
+      "name": "점프 집계",
+      "summary": "Tally 라이브러리로 마리오의 점프를 말로 로그에 남깁니다."
+    },
+    "CnSimpChinese": {
+      "name": "跳跃计数",
+      "summary": "借助 Tally 库，用文字在日志中记下马力欧的跳跃。"
+    },
+    "TwTradChinese": {
+      "name": "跳躍計數",
+      "summary": "藉助 Tally 程式庫，用文字在記錄中寫下瑪利歐的跳躍。"
+    }
+  },
+  "authors": [
+    "you"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "needs": [
+    {
+      "id": "tally",
+      "version": ">=0.1.0"
+    }
+  ]
+}

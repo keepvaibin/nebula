@@ -11,16 +11,19 @@ contentType: reference
 
 No call blocks. Every call runs on the game thread, and what your mod waits for arrives as an event at the start of a frame. Both services share the events, the limits and the socket rules. A handle belongs to the service that made it.
 
+Each minor version adds to both services:
+
+- 1.1: UDP. A socket open to anyone on this machine or the local network (`net.local`'s `udp_open`), or one tied to a single peer (`udp_connect`). Datagrams are sent and received whole.
+- 1.2: local endpoints by name (`net.ipc`, under `net.local`'s permission): named pipes on Windows and Unix sockets elsewhere, with the same calls and events as TCP.
+- 1.3: TLS 1.2 and 1.3, and HTTP/1.1 requests whose answers arrive as events. `tls_connect` checks the host's certificate against the root list that ships with the game, plus any roots your mod lists under `roots` in its net permission. `tls_listen` (`net.local`) serves with your mod's own certificate.
+- 1.4: WebSocket clients (`ws://` and `wss://`). Whole messages arrive as `MESSAGE` events and go out with `ws_send`; the service answers pings for you.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `net.local` | 1.4 | `net.local` | `LUMA_SERVICE(slot, "net.local", "1.4")` | `use svc.net.local` |
 | `net.internet` | 1.4 | `net.internet` | `LUMA_SERVICE(slot, "net.internet", "1.4")` | `use svc.net.internet` |
 
 The header is `native/include/luma_net.h`. In LumaScript, a service is called by the last part of its name, such as `local.` for `net.local`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's net services. Layer 1: `net.local` TCP on this machine and the local network, permission "net.local". Layer 2: `net.internet` TCP to the hosts the mod's luma.json names, by name or address, permission "net.internet" (the player sees the hosts). Every call is the game thread's, never blocks, and what waits is an event at a frame's start. Both share the events, the limits and the socket calls' rules; a handle belongs to the service that made it. Minor 1 of both adds UDP: a socket open to anyone on this machine or the local network (net.local's udp_open), one tied to a single peer (udp_connect, both services), datagrams sent whole and taken whole. Minor 2 adds local endpoints by name (net.ipc, under net.local's permission: "programs on this device"): named pipes on Windows, Unix sockets elsewhere, the stream calls and events of TCP. Minor 3 adds TLS (1.2 and 1.3; the game's one library on every platform): tls_connect checks the host's certificate against the root list shipped with the game plus the roots the mod's luma.json adds for itself (`roots` on its net permission), tls_listen (net.local) serves with the mod's own certificate; and HTTP/1.1 requests (http, https) whose answers come as events. Minor 4 adds WebSocket clients (ws://, wss://; RFC 6455): whole messages in (MESSAGE) and out (ws_send), pings answered by the service.
 
 ## Limits and constants
 
@@ -31,7 +34,7 @@ LumaCore's net services. Layer 1: `net.local` TCP on this machine and the local 
 | `LUMA_NET_RECEIVED_MOST` | `(1 << 20)` | Bytes a socket holds received and not taken; reading pauses past it. |
 | `LUMA_NET_DATAGRAM_MOST` | `65507` | Needs service version 1.1 or later. Bytes of one datagram (IPv4's most). |
 | `LUMA_NET_ENDPOINT_MOST` | `64` | Needs service version 1.2 or later. Bytes of an endpoint's name. |
-| `LUMA_NET_ENDPOINT_FULL_MOST` | `136` | Needs service version 1.2 or later. Bytes of an endpoint ipc_connect reaches: a mod's own is "nebula.<mod id>.<name>", at most 7 + 64 + 1 + 64. |
+| `LUMA_NET_ENDPOINT_FULL_MOST` | `136` | Needs service version 1.2 or later. Bytes of an endpoint ipc_connect reaches: a mod's own is "nebula.&lt;mod id&gt;.&lt;name&gt;", at most 7 + 64 + 1 + 64. |
 | `LUMA_NET_REQUESTS_MOST` | `8` | Needs service version 1.3 or later. Requests a mod has open at once (each also counts as a socket). |
 | `LUMA_NET_BODY_MOST` | `(64 << 20)` | Needs service version 1.3 or later. Bytes of one answer's body (after gzip); more: ERROR TOO_LARGE. |
 | `LUMA_NET_URL_MOST` | `2048` | Needs service version 1.3 or later. Bytes of a request's url. |
@@ -76,7 +79,7 @@ Needs service version 1.1 or later. Who sent a datagram.
 |---|---|
 | `char host[48]` | The address in text, 0-terminated ("192.168.1.20", "fe80::1"). |
 | `uint16_t port` |  |
-| `uint16_t reserved` |  |
+| `uint16_t reserved` | 0. |
 
 ### `LumaNetHeader`
 
@@ -97,10 +100,10 @@ Needs service version 1.3 or later. What http sends. Everything is copied before
 | `uint32_t timeout_ms` | The whole request, redirects included; 0: `LUMA_NET_TIMEOUT_DEFAULT_MS`. |
 | `const char* method` | "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE" or "OPTIONS"; null: "GET". |
 | `const char* url` | "http://" or "https://", the host as the service's tcp_connect takes it (an IPv6 address in brackets), an optional ":port", then the path and query as they go on the wire ("/" when none). |
-| `const LumaNetHeader* headers` | Header_count of them (may be null with 0). |
+| `const LumaNetHeader* headers` | `header_count` of them (may be null with 0). |
 | `uint32_t header_count` |  |
 | `uint32_t flags` | `LUMA_NET_HTTP_`*. |
-| `const void* body` | Body_bytes of it (may be null with 0); sent with Content-Length. |
+| `const void* body` | `body_bytes` of it (may be null with 0); sent with Content-Length. |
 | `uint64_t body_bytes` |  |
 
 ## `net.local` functions
@@ -251,7 +254,7 @@ int32_t ipc_connect(const LumaMod* mod, const char* name, LumaEventFn fn, void* 
 
 Needs `net.local` 1.2 or later.
 
-Connects to the endpoint `name` on this device (letters, digits, '.', '_', '-'; 1 to `LUMA_NET_ENDPOINT_FULL_MOST` bytes): the named pipe \\.\pipe\<name> on Windows (LiveSplit's is "LiveSplit"), a Unix socket elsewhere (Linux and Android: the abstract name <name>; Apple: <TMPDIR>/<name>.sock; a name too long for the system's socket address is "nebula-<16 hex digits>", the FNV-1a hash of the name, so every Nebula finds the same one). A mod's own endpoints are "nebula.<mod id>.<name>" (ipc_listen). It returns `LUMA_PENDING` and sets `*out`: CONNECTED or ERROR (`LUMA_E_NOT_FOUND`: nothing listens there; `LUMA_E_TIMEOUT`: every pipe instance busy for 10 s; `LUMA_E_DENIED`: the system refused; `LUMA_E_IO`), then the stream calls and events of tcp_connect's sockets. A wrong name, a null fn or out: `LUMA_E_ARGUMENT` (reported); a 17th socket: `LUMA_E_LIMIT` (reported).
+Connects to the endpoint `name` on this device (letters, digits, '.', '_', '-'; 1 to `LUMA_NET_ENDPOINT_FULL_MOST` bytes): the named pipe \\.\pipe\&lt;name&gt; on Windows (LiveSplit's is "LiveSplit"), a Unix socket elsewhere (Linux and Android: the abstract name &lt;name&gt;; Apple: &lt;TMPDIR&gt;/&lt;name&gt;.sock; a name too long for the system's socket address is "nebula-&lt;16 hex digits&gt;", the FNV-1a hash of the name, so every Nebula finds the same one). A mod's own endpoints are "nebula.&lt;mod id&gt;.&lt;name&gt;" (ipc_listen). It returns `LUMA_PENDING` and sets `*out`: CONNECTED or ERROR (`LUMA_E_NOT_FOUND`: nothing listens there; `LUMA_E_TIMEOUT`: every pipe instance busy for 10 s; `LUMA_E_DENIED`: the system refused; `LUMA_E_IO`), then the stream calls and events of tcp_connect's sockets. A wrong name, a null fn or out: `LUMA_E_ARGUMENT` (reported); a 17th socket: `LUMA_E_LIMIT` (reported).
 
 Events: `CONNECTED(socket, data)`, `ERROR(socket, status, value)`, `DATA(socket, data)`, `SENT(socket, value)`, `CLOSED(socket, status, value, data)`.
 
@@ -267,7 +270,7 @@ int32_t ipc_listen(const LumaMod* mod, const char* name, LumaEventFn fn, void* u
 
 Needs `net.local` 1.2 or later.
 
-Listens on this mod's endpoint "nebula.<mod id>.<name>" (`name` as ipc_connect's): only programs on this device reach it; each connection is an ACCEPTED, as tcp_listen's. `LUMA_OK` and `*out` at once; something already listening there: `LUMA_E_EXISTS` (an answer); a wrong name, a null fn or out: `LUMA_E_ARGUMENT` (reported); a 17th socket: `LUMA_E_LIMIT` (reported). `port` on it: `LUMA_E_HANDLE`.
+Listens on this mod's endpoint "nebula.&lt;mod id&gt;.&lt;name&gt;" (`name` as ipc_connect's): only programs on this device reach it; each connection is an ACCEPTED, as tcp_listen's. `LUMA_OK` and `*out` at once; something already listening there: `LUMA_E_EXISTS` (an answer); a wrong name, a null fn or out: `LUMA_E_ARGUMENT` (reported); a 17th socket: `LUMA_E_LIMIT` (reported). `port` on it: `LUMA_E_HANDLE`.
 
 Events: `ACCEPTED(socket)`, `DATA(socket, data)`, `SENT(socket, value)`, `CLOSED(socket, status, value, data)`.
 
@@ -315,7 +318,7 @@ int32_t http(const LumaMod* mod, const LumaNetHttpRequest* request, LumaEventFn 
 
 Needs `net.local` 1.3 or later.
 
-Sends an HTTP/1.1 request to a host of this machine or the local network (as tcp_connect's). `LUMA_PENDING` and `*out` (the request's handle): HEADERS, DATA, then DONE, or ERROR. `close` on it cancels it (no event after). A request smaller than 1.3's, a url not http(s) or past `LUMA_NET_URL_MOST`, a host outside those, a method not listed, a header the service writes or of the wrong form, more than `LUMA_NET_REQUEST_HEADERS_MOST`, a timeout past `LUMA_NET_TIMEOUT_MOST_MS`, an unknown flag, a null request, url, fn or out: `LUMA_E_ARGUMENT` (reported); a 9th request or a 17th socket, a body above `LUMA_NET_SEND_QUEUED_MOST`: `LUMA_E_LIMIT` (reported). The service sends Host, Content-Length (with a body), Accept-Encoding: gzip (without `LUMA_NET_HTTP_RAW`), Connection: close and User-Agent: Nebula/<version> <mod id> unless the mod names one.
+Sends an HTTP/1.1 request to a host of this machine or the local network (as tcp_connect's). `LUMA_PENDING` and `*out` (the request's handle): HEADERS, DATA, then DONE, or ERROR. `close` on it cancels it (no event after). A request smaller than 1.3's, a url not http(s) or past `LUMA_NET_URL_MOST`, a host outside those, a method not listed, a header the service writes or of the wrong form, more than `LUMA_NET_REQUEST_HEADERS_MOST`, a timeout past `LUMA_NET_TIMEOUT_MOST_MS`, an unknown flag, a null request, url, fn or out: `LUMA_E_ARGUMENT` (reported); a 9th request or a 17th socket, a body above `LUMA_NET_SEND_QUEUED_MOST`: `LUMA_E_LIMIT` (reported). The service sends Host, Content-Length (with a body), Accept-Encoding: gzip (without `LUMA_NET_HTTP_RAW`), Connection: close and User-Agent: Nebula/&lt;version&gt; &lt;mod id&gt; unless the mod names one.
 
 Events: `HEADERS(socket, value, data)`, `DATA(socket, data)`, `DONE(socket, value)`, `ERROR(socket, status, value)`.
 
@@ -377,7 +380,7 @@ internet.tcp_connect(host: text, port: u16, fn(e: internet.Event)) -> internet.R
 int32_t tcp_connect(const LumaMod* mod, const char* host, uint16_t port, LumaEventFn fn, void* user, LumaHandle* out);
 ```
 
-Connects to `host`:`port` by TCP. `host` is a name (looked up off the game thread) or an address in text; luma.json's net.internet permission must name it: the same name in any letter case, a "*.<name>" entry for any name under <name>, or "*" for every host. Only public addresses are reached (never this machine's or the local network's, whatever a name resolves to: that is net.local's). It returns `LUMA_PENDING` and sets `*out`: CONNECTED or ERROR follows. A host luma.json does not name: `LUMA_E_DENIED` (reported) (`Net.HostNotNamed`); a host not a name or an address (or past `LUMA_NET_HOST_MOST`), port 0, a null host, fn or out: `LUMA_E_ARGUMENT` (reported); a 17th socket: `LUMA_E_LIMIT` (reported). Names are looked up eight at a time for every mod together, the rest waiting their turn; a socket closed while its name is looked up counts toward the 16 until the lookup ends.
+Connects to `host`:`port` by TCP. `host` is a name (looked up off the game thread) or an address in text; luma.json's net.internet permission must name it: the same name in any letter case, a "*.&lt;name&gt;" entry for any name under &lt;name&gt;, or "*" for every host. Only public addresses are reached (never this machine's or the local network's, whatever a name resolves to: that is net.local's). It returns `LUMA_PENDING` and sets `*out`: CONNECTED or ERROR follows. A host luma.json does not name: `LUMA_E_DENIED` (reported) (`Net.HostNotNamed`); a host not a name or an address (or past `LUMA_NET_HOST_MOST`), port 0, a null host, fn or out: `LUMA_E_ARGUMENT` (reported); a 17th socket: `LUMA_E_LIMIT` (reported). Names are looked up eight at a time for every mod together, the rest waiting their turn; a socket closed while its name is looked up counts toward the 16 until the lookup ends.
 
 Events: `CONNECTED(socket, data)`, `ERROR(socket, status, value)`, `DATA(socket, data)`, `SENT(socket, value)`, `CLOSED(socket, status, value, data)`.
 

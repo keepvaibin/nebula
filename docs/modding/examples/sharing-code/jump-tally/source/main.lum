@@ -1,0 +1,9 @@
+use tally.tools
+
+var jumps: i64 = 0
+
+hook before Mario::tryJump() {
+    jumps += 1
+    let said = tools.count(jumps, "jump", "jumps")
+    log "so far: {said}"
+}

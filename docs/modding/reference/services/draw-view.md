@@ -9,15 +9,17 @@ contentType: reference
 
 The `draw.view` service renders the scene from another camera into a texture of your mod. Use it for mirrors, picture-in-picture, replay cameras and minimaps.
 
+A view shows the scene's models (map, objects, the player, enemies and the sky) with this frame's poses and the game's lights, cleared first to the view's color. It leaves out particles, the game's shadows, lines and shapes drawn by mods, the HUD, and anything the game culled for its own camera this frame. Views are drawn once a frame before the scene, so a view's texture used in the world or on the HUD shows this frame. A view with no camera draws nothing, and its texture keeps the last picture (black at first).
+
+The main camera calls (`main_eye`, and `main_rig` from 1.1) set the picture's own camera. The game's camera still works out its own pose each frame, then your camera replaces it before anything reads it, so the stick directions, culling, the pointer and sound all follow your camera. Nothing blends across a cut, neither the picture between two frames nor the player's animation. Taking over the view, another mod taking it, a new scene and giving the view back are cuts; a turn or a move of the camera never is, however fast. Call `main_cut` (1.2) for a jump of your own, such as a cutscene's next shot.
+
+A staged view (`stage`, 1.3) shows one model alone, not the scene: a model preview. The model is drawn in the middle of the picture in white light, with the camera fitted to its size.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `draw.view` | 1.2 | None | `LUMA_SERVICE(slot, "draw.view", "1.2")` | `use svc.draw.view` |
+| `draw.view` | 1.3 | None | `LUMA_SERVICE(slot, "draw.view", "1.3")` | `use svc.draw.view` |
 
 The header is `native/include/luma_draw_view.h`. In LumaScript, a service is called by the last part of its name, such as `view.` for `draw.view`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's draw.view service: the scene from another camera into a texture of the mod's: mirrors, picture in picture, replay cameras, minimaps. What a view shows: the scene's models (every list the game draws its world's models from: the map, objects, the player, enemies, the sky's models; opaque, then translucent) as this frame's poses have them, lit by the game's light sets, through the view's camera; cleared first to the view's color. Not in it: particles, the game's shadow volumes, drawn lines and shapes, 2-D, and what the game's clipping left out of this frame for its own camera (a view shows what the game draws this frame). Drawn once a frame before the scene, so a view's texture drawn at a world point or on the HUD shows this frame. A view the mod has not given a camera draws nothing; its texture stays as last drawn (black at first). The main camera (main_eye, main_rig 1.1): the picture's own camera. Each frame LumaCore puts the game's own view back before the game's camera works (so the game's camera works out its pose from its own, never from the mod's), then sets the main camera right after the game's camera has moved, before anything reads it (the player's stick directions, clipping, the pointer, sound), and again before the scene's models take their poses (a rig on this frame's joints). Import 1.1 for main_rig: `LUMA_SERVICE(slot, "draw.view", "1.1")`; 1.2 for main_cut. The main camera's cuts: nothing blends across them, neither the picture between two frames nor the player's animation. Its view showing first, another mod taking it, its showing in a new scene and the game's own view showing again are cuts LumaCore says itself; a turn or a move of the view is never one, however fast (the player's look); main_cut says one for a mod's own jump (a cutscene's new shot).
 
 ## Limits and constants
 
@@ -29,6 +31,9 @@ LumaCore's draw.view service: the scene from another camera into a texture of th
 | `LUMA_DRAW_VIEW_AHEAD_MOST` | `1000.0f` | The farthest main_rig moves the eye along its look (`LumaDrawViewLook`.ahead), game units. |
 | `LUMA_DRAW_VIEW_FOV_LEAST` | `1.0f` | A camera's vertical field of view: above 1 degree, under 179. |
 | `LUMA_DRAW_VIEW_FOV_MOST` | `179.0f` | A camera's vertical field of view: under this, in degrees. |
+| `LUMA_DRAW_VIEW_ZOOM_LEAST` | `0.1f` | A staged view's zoom (`LumaDrawViewStage`.zoom), the least: 1 fits the model, more is nearer. |
+| `LUMA_DRAW_VIEW_ZOOM_MOST` | `10.0f` | A staged view's zoom, the most. |
+| `LUMA_DRAW_VIEW_MODEL_NAME_MOST` | `248` | A staged model's name, with its NUL: draw.mesh's names fit. |
 
 ## Types
 
@@ -57,7 +62,7 @@ Where a camera is and how it looks (a script's view.Eye): world units and axes.
 
 | Name | Description |
 |---|---|
-| `float eye[3]` | FIXED. |
+| `float eye[3]` | Where the camera is. |
 | `float at[3]` | The point looked at; not at the eye. |
 | `float up[3]` | Not along the look, not zero. |
 | `float fov_y` | Degrees high, above `LUMA_DRAW_VIEW_FOV_LEAST`, under `LUMA_DRAW_VIEW_FOV_MOST`. |
@@ -87,6 +92,21 @@ A camera rig (a script's view.Camera): the same rig drives a view (rig) or, thro
 | `float look[3]` | The way the eye looks, world axes, not zero (any length). |
 | `float up[3]` | The picture's up, world axes, not zero, not along look. |
 | `float ahead` | The eye moved this far along look from the rig's eye, 0 to `LUMA_DRAW_VIEW_AHEAD_MOST`. |
+
+### `LumaDrawViewStage`
+
+1.3. What a staged view shows (stage).
+
+Its size in version 1.3 is 276 bytes.
+
+| Name | Description |
+|---|---|
+| `uint32_t size` | `sizeof(LumaDrawViewStage)` as the mod was built. |
+| `char model[LUMA_DRAW_VIEW_MODEL_NAME_MOST]` | As draw.mesh names one: the mod's "Luma/&lt;id&gt;/&lt;path&gt;" or the game's object model name ("Kuribo"); NUL-terminated. |
+| `float turn[3]` | Degrees about X, Y and Z, composed as the game composes a joint's (MR::makeMtxRotate), about the model's middle; all 0 shows its front. |
+| `float zoom` | 1: the model's bound fills the picture's height; `LUMA_DRAW_VIEW_ZOOM_LEAST` to _MOST. |
+| `float fov_y` | Degrees high, as `LumaDrawViewEye`'s; 0: 30. |
+| `LumaColor colour` | Times the model's own colors (0xFFFFFFFF: as it is), as draw.mesh's. |
 
 ## `draw.view` functions
 
@@ -227,6 +247,20 @@ int32_t main_cut(const LumaMod* mod);
 Needs `draw.view` 1.2 or later.
 
 Call it on the game thread. The main camera's next view is a cut (the header's first comment): nothing blends into it. `LUMA_OK`. The mod does not hold the main camera: `LUMA_E_STATE`, not reported (the view it would cut is the game's own or another mod's).
+
+### `stage`
+
+```lumascript
+view.stage(view: view.Region, stage: view.Stage) -> bool
+```
+
+```c
+int32_t stage(const LumaMod* mod, LumaDrawViewRegion view, const LumaDrawViewStage* stage);
+```
+
+Needs `draw.view` 1.3 or later.
+
+Call it on the game thread. The view shows `stage`'s model alone from now on (the header's first comment), until another stage, camera, follow or rig (each shows the scene again), or a null stage (the view keeps the camera it had before, or draws nothing without one). Calling it each frame with a new turn turns the model. `LUMA_OK`. A size below 1.3's, a model "" or not ended in its room, a turn not finite, a zoom or a fov out of range: `LUMA_E_ARGUMENT` naming it (reported); a model neither the mod nor the game has: `LUMA_E_NOT_FOUND` (`Content.MissingModel`, once a scene); no scene (while one ends): `LUMA_E_STATE` (reported). Handle as camera.
 
 ## Further reading
 

@@ -17,7 +17,7 @@ use kit.ui.kit
 
 ### How the module works
 
-Widgets for a mod's own panels: buttons, sliders, toggles, color pickers, lists, text fields, a wheel, a model view, pictures and labels, with pad, mouse and touch focus. A panel is drawn by svc.draw over the game's HUD (LUMA_DRAW_HUD_AFTER) in the HUD's 4:3 frame, at a corner of it or in its middle, one widget a row (a list one row each of its rows, a wheel, a picture and a model view as tall as they are). The newest open panel with something to take takes the controls, read as the game reads them (input.game: after the bindings, so a keyboard and a pad count alike): up and down move the focus over the stops (a button, slider, toggle, color, text field, each row of a list, a wheel); left and right move a slider a twentieth, flip a toggle, step a color through the palette, turn a wheel; the stick points a wheel's entry; A presses a button, flips a toggle, steps a color, takes a list's row, takes a wheel's entry, opens a text field's platform keyboard (input's text request; its text given to on_done when the player confirms). The pointer (the mouse, touch) on a stop focuses it; A with the pointer on a slider's track sets it there, on a color's swatch takes that color, on a wheel's entry takes it. A panel that pauses holds the world (svc.time) while it is open. Callbacks run at the frame's start after the press. Everything belongs to the mod that opened it: its panels close when it stops, a callback it had waiting for the next frame (a button's, a slider's, a toggle's, a color's, a list's, a wheel's) is not called, and a text field's keyboard opened for it gives its text to no one. A ModelView shows its frame only, and touch_layout's buttons are drawn but press nothing.
+Widgets for a mod's own panels: buttons, sliders, toggles, color pickers, lists, text fields, a wheel, a model view, pictures and labels, with pad, mouse and touch focus. A panel is drawn by svc.draw over the game's HUD (LUMA_DRAW_HUD_AFTER) in the HUD's 4:3 frame, at a corner of it or in its middle, one widget a row (a list one row each of its rows, a wheel, a picture and a model view as tall as they are). The newest open panel with something to take takes the controls, read as the game reads them (input.game: after the bindings, so a keyboard and a pad count alike): up and down move the focus over the stops (a button, slider, toggle, color, text field, each row of a list, a wheel); left and right move a slider a twentieth, flip a toggle, step a color through the palette, turn a wheel; the stick points a wheel's entry; A presses a button, flips a toggle, steps a color, takes a list's row, takes a wheel's entry, opens a text field's platform keyboard (input's text request; its text given to on_done when the player confirms). The pointer (the mouse, touch) on a stop focuses it; A with the pointer on a slider's track sets it there, on a color's swatch takes that color, on a wheel's entry takes it. A panel that pauses holds the world (svc.time) while it is open. Callbacks run at the frame's start after the press. Everything belongs to the mod that opened it: its panels close when it stops, a callback it had waiting for the next frame (a button's, a slider's, a toggle's, a color's, a list's, a wheel's) is not called, and a text field's keyboard opened for it gives its text to no one. A ModelView shows its frame only (a model drawn into a panel needs a service the game does not have yet). touch_layout's buttons press their actions for the mod that gave them: it reads them with touch_down and touch_pressed beside input.read.
 
 The module's source is `lumakit/source/ui/kit.lum`.
 
@@ -32,6 +32,8 @@ The module's source is `lumakit/source/ui/kit.lum`.
 | [`set`](#set) | Function | The widget at `index` replaced (a slider's value, a list's rows, a label's text...); the focus kept on its stop. |
 | [`close`](#close) | Function |  |
 | [`alive`](#alive) | Function |  |
+| [`touch_down`](#touch_down) | Function | Whether a finger holds `action` on the calling mod's touch layout this frame. |
+| [`touch_pressed`](#touch_pressed) | Function | Whether a finger came onto `action`'s button this frame. |
 | [`touch_layout`](#touch_layout) | Function |  |
 
 ### `Widget`
@@ -95,6 +97,22 @@ pub fn close(o: Open)
 ```lumascript
 pub fn alive(o: Open) -> bool
 ```
+
+### `touch_down`
+
+```lumascript
+pub fn touch_down(action: input.Action) -> bool
+```
+
+Whether a finger holds `action` on the calling mod's touch layout this frame.
+
+### `touch_pressed`
+
+```lumascript
+pub fn touch_pressed(action: input.Action) -> bool
+```
+
+Whether a finger came onto `action`'s button this frame.
 
 ### `touch_layout`
 
