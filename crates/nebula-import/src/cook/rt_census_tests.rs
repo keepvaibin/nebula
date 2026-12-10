@@ -201,8 +201,9 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
-/// 3. Crystal cages: their dust left out while tracing, their painted sheen (the cyan the game adds) traced as the game
-/// adds it, neither left out nor left to the game's raster over the picture; clear glass and ice keep 0.15 of their
+/// 3. Crystal cages: their dust left out while tracing, their painted sheen (the cyan the game adds) left to the game's
+/// raster over the traced picture (never left out, never in the traced scene, where the walk into the crystal met it
+/// before the coin inside); clear glass and ice keep 0.15 of their
 /// art's tint at most, a crystal (ior 1.7 or more: CRYSTAL) its recipe's, a shell (thickness 0: its two walls take the
 /// colour once) 0.35, ice floors (ICE) and the Ice Flower's forms (ICE_FORMS) 0.7.
 #[test]
@@ -214,7 +215,7 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
         for name in names.iter().filter(|n| n.starts_with("HiLightMat")) {
             sheens += 1;
             let row = review.merged(model, name);
-            assert!(row.as_ref().is_some_and(|r| r.traced_hidden != Some(true) && !r.traced_raster), "{model} {name}: a cage's sheen left out or raster");
+            assert!(row.as_ref().is_some_and(|r| r.traced_hidden != Some(true) && r.traced_raster), "{model} {name}: a cage's sheen not the game's raster");
         }
         for name in names.iter().filter(|n| n.starts_with("DustMat")) {
             dust += 1;
@@ -256,15 +257,15 @@ fn falls_are_foam_and_their_back_faces_are_twins() {
 }
 
 /// 5. Every painted shell (a highlight, a fake reflection, a screen warp) is left out while tracing (hidden, or left to
-/// the game over the traced picture: `traced` raster) or kept with its reason (KEPT_SHELLS, CRYSTAL_SHEENS).
+/// the game over the traced picture: `traced` raster, the crystal cages' sheens among them) or kept with its reason
+/// (KEPT_SHELLS).
 #[test]
 fn every_painted_shell_is_hidden_or_kept_for_a_reason() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     for (model, material) in family(&families, "highlight or sheen shell") {
         let hidden = review.merged(model, material).is_some_and(|r| r.traced_hidden == Some(true) || r.traced_raster);
-        let kept = KEPT_SHELLS.iter().any(|(m, n, _)| *m == model && *n == material)
-            || CRYSTAL_SHEENS.iter().any(|(m, n)| family_matches(m, model) && family_matches(n, material));
+        let kept = KEPT_SHELLS.iter().any(|(m, n, _)| *m == model && *n == material);
         assert!(hidden != kept, "{model} {material}: a shell neither hidden nor kept, or both");
     }
     let black_hole = review.merged("blackhole", "BKMat").unwrap();
@@ -330,8 +331,8 @@ fn no_pair_has_a_cell_set_twice() {
     assert!(faults.is_empty(), "{} cells set twice:\n{}", faults.len(), faults.join("\n"));
 }
 
-/// 9. One crystal family (CRYSTAL): every crystal clear refractive crystal by the one recipe (no body, no raster sheen,
-/// 0.15 of its hue), its painted shells left out (CRYSTAL_SHELLS), the cages' sheen traced (CRYSTAL_SHEENS); and no
+/// 9. One crystal family (CRYSTAL): every crystal clear refractive crystal by the one recipe (no body,
+/// 0.15 of its hue), its painted shells left out (CRYSTAL_SHELLS), the cages' sheen the game's raster (CRYSTAL_SHEENS); and no
 /// other row a crystal with a body.
 #[test]
 fn every_crystal_is_one_clear_crystal() {
@@ -346,8 +347,8 @@ fn every_crystal_is_one_clear_crystal() {
     let sheens = in_family(&families, &CRYSTAL_SHEENS);
     assert!(sheens.len() >= 40, "the cages' sheens: {}", sheens.len());
     for &(model, material) in &sheens {
-        if !review.merged(model, material).is_some_and(|r| r.traced_hidden != Some(true) && !r.traced_raster && !r.traced_lens) {
-            faults.push(format!("crystal sheen {model} {material}: left out or left to the raster"));
+        if !review.merged(model, material).is_some_and(|r| r.traced_hidden != Some(true) && r.traced_raster && !r.traced_lens) {
+            faults.push(format!("crystal sheen {model} {material}: left out, or not the game's raster"));
         }
     }
     for (model, material) in families.keys() {
@@ -355,7 +356,7 @@ fn every_crystal_is_one_clear_crystal() {
         if model.starts_with("crystal") && row.class == Some(Class::Glass) && row.body.is_some_and(|b| b > 0.0) {
             faults.push(format!("{model} {material}: a crystal with a body {:?}", row.body));
         }
-        if model.starts_with("crystal") && row.traced_raster {
+        if model.starts_with("crystal") && row.traced_raster && !sheens.contains(&(model.as_str(), material.as_str())) {
             faults.push(format!("{model} {material}: a crystal's layer left to the game's raster"));
         }
     }

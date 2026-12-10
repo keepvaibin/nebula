@@ -107,8 +107,10 @@ pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
     ("bosskameck", "StickJewelHiLightMat_v"),
     ("starduststartplanet", "CryB_v"),
 ];
-/// The coin cages' and Star Bit boxes' painted sheen: the cyan the game adds over the crystal, traced as the game adds
-/// it (neither hidden nor raster). Hidden (pak-m5b) the cages lost their cyan and the coin inside showed bare.
+/// The coin cages' and Star Bit boxes' painted sheen: the cyan the game adds over the crystal, left to the game's raster
+/// over the traced picture (traced raster). Hidden (pak-m5b) the cages lost their cyan and the coin inside showed bare;
+/// traced (pak-m6, m6b) the walk into the crystal met the sheen's inner face first: the inside rose-brown, the coin
+/// gone (lk-ice-cage, Agent 9 12-10 01:56).
 pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), ("crystalbox*", "HiLightMat*")];
 
 /// Ice: clear ice, ior 1.31, roughness 0.03 (a sharp traced reflection: Mario upright over it, inverted in it), 0.7 of
