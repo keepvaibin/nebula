@@ -159,7 +159,7 @@ When a newer LumaLink is available, the window says so, with **What's new**, **N
 
 | Key | What it does |
 |---|---|
-| Esc | Goes back: from a mod's screen or **Settings** to Home, and from **Explore the game** to where you opened it. In a narrow window, from a selected item in **Explore the game** to its list first. |
+| Esc | Goes back: from a mod's screen or **Settings** to Home, and from **Explore the game** to where you opened it. In a narrow window, from a selected item in **Explore the game** to its list first. With the list of kinds open, Esc closes that list only. |
 
 ## Further reading
 
