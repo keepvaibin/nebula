@@ -606,6 +606,14 @@ bool the_emitters_are_finished_binned_and_linked() {
         float seen[3] = {c187, s187, 0.0f}, unseen[3] = {c187, s187, 0.0f};
         rt_sun_lift(seen, up, true);
         rt_sun_lift(unseen, up, false);
+        // A seen sun at 15 degrees under a key at 70 takes the key's level on the ground, at most 3 times; one over the
+        // key, a rig's key (0) or a sun not finite keep the share.
+        const float s15 = std::sin(15.0f / 57.29578f), s70 = std::sin(70.0f / 57.29578f);
+        ok &= expect(std::fabs(rt_seen_sun_level(0.5f, 0.75f) - 1.5f) < 1e-5f, "a seen sun under the key takes its level");
+        ok &= expect(rt_seen_sun_level(s15, s70) == 3.0f, "a seen sun's level is capped at 3");
+        ok &= expect(rt_seen_sun_level(s70, s15) == 1.0f && rt_seen_sun_level(s15, 0.0f) == 1.0f &&
+                         rt_seen_sun_level(NAN, s70) == 1.0f,
+                     "a sun over its key, a rig's key or no sun keeps the share");
         ok &= expect(seen[1] == s187 && seen[0] == c187 && unseen[1] == s187, "a sun over 18 degrees stays, seen or not");
         const float s2 = std::sin(2.0f / 57.29578f), c2 = std::cos(2.0f / 57.29578f);
         float low_seen[3] = {0.0f, s2, c2}, grazing[3] = {std::cos(0.1f), std::sin(0.1f), 0.0f};

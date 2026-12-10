@@ -2051,7 +2051,10 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         const std::uint32_t end = range.end;
         for (std::uint32_t i = range.first; i < end;) {
             // An overlay held back until the clear layer's colour is drawn (rt_holds_overlay); in that walk, it alone.
-            if (scene_picture && (rt_zero_walk_ ? !rt_zeroes_stencil(i) : rt_holds_overlay(i) != rt_overlay_walk_)) {
+            // The game's fill: drawn at its place too, by the form that parks the stencil's bit (rt_fill_pipeline).
+            const bool fill = scene_picture && !rt_zero_walk_ && rt_fills(i);
+            if (scene_picture && (rt_zero_walk_ ? !rt_zeroes_stencil(i)
+                                                : rt_holds_overlay(i) != rt_overlay_walk_ && !(fill && !rt_overlay_walk_))) {
                 ++i;
                 continue;
             }
@@ -2130,7 +2133,12 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 note_program_drawn(entry.desc.vertex, entry.desc.pixel);
             }
             gpu::Pipeline* pipeline = rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
+                                      : fill        ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
                                                     : pipelines_.get(item.pipeline, entry, target_variant, aux);
+            if (pipeline == nullptr && fill && rt_overlay_walk_) {
+                ++i;  // not parked at its place: drawn there as the game's
+                continue;
+            }
             if (pipeline == nullptr && rt_zero_walk_) {
                 rt_zero_lacking_ = true;  // the tracer's own draw, not one the game asked for: no loss; the fill waits
                 ++i;
@@ -2160,7 +2168,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     // A draw of the game's stencil has no fading form (its stencil is its own): whole or left out.
                     gpu::Pipeline* const fading =
                         state_stencil(state) ? nullptr : fade_pipeline(item.pipeline, entry, target_variant, aux);
-                    if (fading == nullptr || (!pattern_live && !fade_pattern(encoder, false, aux))) {
+                    if (rt_stencil_parked_) {
+                        fade = fade * 2u >= kFadeSteps ? kFadeSteps : 0u;  // the steps' bits hold the fill's mark
+                    } else if (fading == nullptr || (!pattern_live && !fade_pattern(encoder, false, aux))) {
                         if (!state_stencil(state)) {
                             if (count_draws_) [[unlikely]] {
                                 ++draw_counts_.fade_unmade;
@@ -2215,7 +2225,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             if (refinable && refine != 0u && refine != kFadeSteps) {
                 gpu::Pipeline* below = nullptr;
                 gpu::Pipeline* above = nullptr;
-                if (fade == kFadeSteps && !state_stencil(state)) {
+                if (fade == kFadeSteps && !state_stencil(state) && !rt_stencil_parked_) {
                     below = fade_pipeline(item.pipeline, entry, target_variant, aux, false);
                     above = below != nullptr ? fade_pipeline(item.pipeline, entry, target_variant, aux, true) : nullptr;
                     if (below == nullptr || above == nullptr || (!pattern_live && !fade_pattern(encoder, false, aux))) {
@@ -2308,6 +2318,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             encoder.set_pipeline(pipeline);
             if (fade != kFadeSteps) {
                 encoder.set_stencil_reference(core::fade_reference(fade));
+            } else if (fill || rt_zero_walk_) {
+                encoder.set_stencil_reference(core::kParkStencilBit);  // the game's tests read it 0 (kGameStencilMask)
             }
             encoder.set_view(view.address);
             if constexpr (Draws::kReplay) {
@@ -2796,6 +2808,9 @@ void RenderCore::rt_draw_held_overlays() {
         walk_draw_items(pass, draws);
     }
     rt_overlay_walk_ = false;
+    if (!rt_zero_lacking_) {
+        rt_stencil_parked_ = false;  // the held fill cleared its bit
+    }
     walk_ranges_ = std::move(ranges);
 }
 #endif

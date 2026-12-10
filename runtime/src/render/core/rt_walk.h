@@ -745,6 +745,9 @@ public:
     std::vector<std::uint32_t> frame_held_overlays;
     // The player's visible draws drawn again before the held fill, the stencil set to 0 (RenderCore::rt_zero_pipeline).
     std::vector<std::uint32_t> frame_zero_items;
+    // The game's fill draws (held, RenderCore::rt_fill_pipeline); whether this walk parked their bit at their place.
+    std::vector<std::uint32_t> frame_fill_items;
+    bool frame_fill_parked = false;
     bool frame_held_drawn = false;
     std::uint32_t last_held = 0u;
     bool frame_clear_laid = false;
@@ -760,6 +763,7 @@ public:
     float frame_cue[2][4]{};
     bool frame_cue_on = false;
     bool sun_traced = false;                       // the last frame traced a sun (the drops it shadows itself)
+    float sun_traced_world[3]{};                   // the last frame's traced sun, toward it in the stage's world
     std::uint32_t frame_drops_taken = 0u;          // drop shadows the tracer draws in place of the game's
     RtEmitterList frame_lamps;                     // and as the lights pass reads them
     bool stage_light_told = false;                 // the log has said the shares come from the key light

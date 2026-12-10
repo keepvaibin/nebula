@@ -151,6 +151,11 @@ void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_flo
 // Beach Bowl's object sits 4 degrees over the ground while its sky's sun stands 31 degrees up elsewhere: kept at its
 // own height it laid a grazing orange light on every flat face, 0.57 of the game's (RTAAA-016).
 [[nodiscard]] bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[3], const float sky[3]) noexcept;
+// The strength a sun the player sees takes over the key's share (a factor, 1 to 3): its light on ground facing the
+// game's up equal to the game's key there. `rise` is the seen sun's sine of height, `key_rise` the game's key's
+// (0 where the key follows the camera: no level to keep). Sweet Sweet's seen sun at 15 degrees, against a key
+// at 70, left the candy floor at 0.35 of the game's; the sun keeps its height, its shadows long.
+[[nodiscard]] float rt_seen_sun_level(float rise, float key_rise) noexcept;
 
 // The lighting sky's colour from the dome's mean colour (linear), at a luminance of 1: a sky's light is a smooth power
 // of the wavelength, so only its blue against its red is read from the dome (a painted cyan or green sky's green set

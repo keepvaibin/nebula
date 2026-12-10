@@ -117,6 +117,14 @@ void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_flo
     }
 }
 
+float rt_seen_sun_level(float rise, float key_rise) noexcept {
+    constexpr float kLowest = 0.1f, kMost = 3.0f;
+    if (!std::isfinite(rise) || !std::isfinite(key_rise) || !(key_rise > 0.0f)) {
+        return 1.0f;
+    }
+    return std::clamp(std::min(key_rise, 1.0f) / std::max(rise, kLowest), 1.0f, kMost);
+}
+
 void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept {
     const float red = std::isfinite(dome[0]) ? std::max(dome[0], 0.0f) : 0.0f;
     const float blue = std::isfinite(dome[2]) ? std::max(dome[2], 0.0f) : 0.0f;

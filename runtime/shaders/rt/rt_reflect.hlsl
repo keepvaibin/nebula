@@ -288,7 +288,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                                   look_.h.slot == g_items.Load(g_at.x + (item_here - 1u) * kItemBytes);
             float3 painted_seen;
             if ((!look_.hit || own_body) && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
-                end = max(end, painted_seen * painted_light);
+                // A painted coat (its map is its paint) where the ray meets nothing: the paint alone, as the game draws it.
+                // The brighter of it and the sky laid the sky's grey-blue over Flip-Swap's red panels, whose added map
+                // stage is most of their look (RTAAA-008).
+                end = painted_coat && !look_.hit ? painted_seen * painted_light : max(end, painted_seen * painted_light);
             } else if (look_.hit && painted_coat && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
                 // A non-metal whose painted reflection is its colour (Launch Star's SpinDriverMat: gloss, its look the
                 // map whole): the paint as where the ray meets nothing, what the ray met its coat's reflection over it.

@@ -260,6 +260,9 @@ private:
     bool rt_overlay_walk_ = false;    // walk_draw_items draws the held overlays alone (rt_draw_held_overlays)
     bool rt_zero_walk_ = false;       // walk_draw_items draws the player's visible draws alone, the stencil set to 0
     bool rt_zero_lacking_ = false;    // one of those draws' pipelines is not made yet: the held fill waits
+    // The game's fill parked a bit in the stencil (core::kStateFillPark) that its held colour has not cleared yet: no
+    // fading form is drawn (that bit is one of the steps'); the fade switches whole.
+    bool rt_stencil_parked_ = false;
 #if defined(NEBULA_RT_HOST)
     void rt_sky_capture(const NebulaFramePass& begin);  // the scene's begin, before its first draw
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
@@ -324,6 +327,13 @@ private:
                                                   std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_zero_ids_;
     void rt_draw_held_overlays();
+    // The game's fill (its SilhouetteAndFillShadow phase), held: at its place the form that parks the stencil's bit, held
+    // its colour where that bit stands (core::kStateFillPark, kStateFillHeld); the game's own at its place, and none
+    // held, where those forms are not made yet. Null: not drawn.
+    [[nodiscard]] bool rt_fills(std::uint32_t draw) const noexcept;
+    [[nodiscard]] gpu::Pipeline* rt_fill_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                  std::uint8_t aux);
+    std::unordered_map<std::uint32_t, std::uint32_t> rt_fill_ids_;
     // The held overlays once a walk (none, or drawn already: null); marks them drawn.
     [[nodiscard]] const std::vector<std::uint32_t>* rt_take_held_overlays() noexcept;
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass& pass) const noexcept;
@@ -341,6 +351,10 @@ private:
     [[nodiscard]] bool rt_holds_overlay(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
+        return nullptr;
+    }
+    [[nodiscard]] bool rt_fills(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] gpu::Pipeline* rt_fill_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
         return nullptr;
     }
     void rt_draw_held_overlays() noexcept {}

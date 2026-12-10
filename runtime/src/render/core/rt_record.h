@@ -128,6 +128,9 @@ struct RtLook {
     // for (rt_glue.cpp rt_item_light). `ambient_known` false: no program, or a channel the lights do not reach.
     float ambient[3]{};
     bool ambient_known = false;
+    // That channel takes its ambient from the vertex colour (word 19 bit 3 of its nibble: the cook's ambient source),
+    // not from the register: the ambient the game names at the draw never reaches it (rt_glue.cpp kRtOwnNeutral).
+    bool ambient_vertex = false;
     // Lit, but its colour does not rise with light (HIT2_COLOUR_UNLIT): the raster shows its colour whole on every side
     // (Ghostly's tower and the Galaxy Reactor's stone: their light only adds a glow through the alpha on the faces
     // turned from it). rt_glue.cpp lights it by the frame's light, as the scene around it (the owner's Good Egg

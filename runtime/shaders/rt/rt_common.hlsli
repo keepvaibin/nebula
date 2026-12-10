@@ -829,8 +829,12 @@ float3 rt_program_colour_over(uint arena, uint at, float4 map, float4 vertex, ui
         // surface's own colour, and scaled it took the Toads' white (2 (C0 + map^2), lit after by lerp(C1, it, light)) to
         // their spots' red (RTQA-010); added to a colour no light changes it goes as it is (the dark room's stone, C0
         // below zero over its unlit vertex colour, fell from 0.94 to 0.27 of white).
+        // What the light gave may come in as the previous colour (a, b or c PREV after a stage that read the raster):
+        // a register added after the lit stage takes the same share (RTAAA-012, the penguins' navy coats).
         const uint d_sel = s.y >> 24u & 15u;
-        const bool lit_mix = lit_colour && (rt_reads_raster(s.y & 15u) || rt_reads_raster(s.y >> 8u & 15u) || rt_reads_raster(s.y >> 16u & 15u));
+        const bool abc_prev_lit = prev_lit && ((s.y & 14u) == 0u || (s.y >> 8u & 14u) == 0u || (s.y >> 16u & 14u) == 0u);
+        const bool lit_mix = lit_colour && (rt_reads_raster(s.y & 15u) || rt_reads_raster(s.y >> 8u & 15u) || rt_reads_raster(s.y >> 16u & 15u) ||
+                                            abc_prev_lit);
         const bool shaded_d = lit_mix && d_sel >= 2u && d_sel < 8u && (d_sel & 1u) == 0u;
         if (shaded_d) {
             d = max(d, 0.0f) + min(d, 0.0f) / kRtProgramShadeLight;

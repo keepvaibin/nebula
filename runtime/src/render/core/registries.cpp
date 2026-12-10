@@ -114,6 +114,59 @@ float mesh_area_of(const NebulaModelMesh& mesh, const std::byte* positions, cons
     return std::isfinite(area) ? static_cast<float>(area) : -1.0f;
 }
 
+// A model mesh's spine (GpuMesh::spine): where its box is long (its longest side over kSpineLong times the next) or its
+// surface thin (under kSpineThin of its longest side squared: a rail bent about a cube's corners), its vertices
+// gathered by cubic cell, a cell a 32nd of the longest side, grown until at most kMeshSpineMost cells hold them;
+// each cell's mean. The thresholds are rt_glue.cpp's kRtGlowLongShape and kRtGlowThinShare.
+constexpr float kSpineLong = 3.0f, kSpineThin = 0.25f;
+constexpr std::size_t kMeshSpineMost = 64u;
+std::vector<float> mesh_spine_of(const NebulaModelMesh& mesh, const std::byte* positions, float area) {
+    float sides[3] = {mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]};
+    std::sort(sides, sides + 3);
+    const bool long_box = sides[2] > kSpineLong * std::max(sides[1], 1e-3f);
+    const bool thin = area >= 0.0f && area < kSpineThin * sides[2] * sides[2];
+    if (positions == nullptr || mesh.vertex_count == 0u || !std::isfinite(sides[2]) || !(sides[2] > 0.0f) || !(long_box || thin)) {
+        return {};
+    }
+    struct Cell {
+        double sum[3];
+        std::uint32_t count;
+    };
+    std::map<std::array<std::int32_t, 3>, Cell> cells;
+    for (float cell = sides[2] / 32.0f;; cell *= 2.0f) {
+        cells.clear();
+        bool fits = true;
+        for (std::uint32_t v = 0; v < mesh.vertex_count && fits; ++v) {
+            float p[3];
+            std::memcpy(p, positions + std::size_t{v} * 12u, sizeof(p));
+            if (!std::isfinite(p[0] + p[1] + p[2])) {
+                return {};
+            }
+            std::array<std::int32_t, 3> key{};
+            for (unsigned r = 0; r < 3u; ++r) {
+                key[r] = static_cast<std::int32_t>(std::floor((p[r] - mesh.min[r]) / cell));
+            }
+            Cell& c = cells[key];
+            for (unsigned r = 0; r < 3u; ++r) {
+                c.sum[r] += p[r];
+            }
+            ++c.count;
+            fits = cells.size() <= kMeshSpineMost;
+        }
+        if (fits) {
+            break;
+        }
+    }
+    std::vector<float> spine;
+    spine.reserve(cells.size() * 3u);
+    for (const auto& [key, c] : cells) {
+        for (unsigned r = 0; r < 3u; ++r) {
+            spine.push_back(static_cast<float>(c.sum[r] / c.count));
+        }
+    }
+    return spine;
+}
+
 // A mesh's bounds under each of its draw matrices, for the occluders.
 void object_slots_of(const NebulaModelMesh& mesh, const std::byte* positions, const std::byte* matrices,
                      std::vector<ao::ObjectSlot>& out, std::uint32_t& first, std::uint32_t& count) {
@@ -516,6 +569,7 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
                     look.ambient[c] = static_cast<float>(ambient >> (8u * c) & 255u) / 255.0f;
                 }
                 look.ambient_known = true;
+                look.ambient_vertex = (bits & 8u) != 0u;
             }
         }
     }
@@ -669,6 +723,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         std::copy_n(mesh.max, 3u, gpu_mesh.max);
         gpu_mesh.area = mesh_area_of(mesh, at<std::byte>(file, mesh.positions_at),
                                      mesh.indices_at != 0u ? at<std::byte>(file, mesh.indices_at) : nullptr);
+        gpu_mesh.spine = mesh_spine_of(mesh, at<std::byte>(file, mesh.positions_at), gpu_mesh.area);
         object_slots_of(mesh, at<std::byte>(file, mesh.positions_at),
                         mesh.matrices_at != 0u ? at<std::byte>(file, mesh.matrices_at) : nullptr, model.object_slots,
                         gpu_mesh.object_slots_first, gpu_mesh.object_slots_count);
