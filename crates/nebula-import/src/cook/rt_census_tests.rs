@@ -599,6 +599,13 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
             faults.push(format!("saturated metal {model} {material}: not a white metal ({:?})", row.map(|r| (r.class, r.colour))));
         }
     }
+    for model in UNLIT_GLOWS {
+        assert!(families.keys().any(|(m, _)| m == model), "{model}: a model of the game");
+        let lit = glows.iter().any(|(k, g)| (k == model || k.starts_with(&format!("{model}/"))) && *g != 0.0);
+        if lit || glows.get(model) != Some(&0.0) {
+            faults.push(format!("unlit glow {model}: not held at 0 in rt_glow.tsv (its class would light it)"));
+        }
+    }
     let sheened = in_family(&families, &ADDED_SHEEN_FACES);
     assert_eq!(sheened.len(), ADDED_SHEEN_FACES.len(), "each added-sheen face a material of the game");
     for (model, material) in sheened {

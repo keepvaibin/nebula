@@ -49,7 +49,8 @@ invinciblemario	own	1500
 invincibleluigi	own	1500
 invinciblemariohandl	own	40
 invinciblemariohandr	own	40
-kinopiogoodslight	1.0 0.95 0.80	1000
+# kinopiogoodslight: no light (12-10, RTQA-010 and RTQA-041): the Toad Brigade's headlamp is a glow sprite the game draws and lights nothing with. As a 1000 cd lamp it laid a white wedge over Toy Time's red block (salmon, saturation 0.75x) and an orange pool on Gusty Garden's pier through the planks. Strength 0, not no row: without a row its additive beam is an emissive the class lights
+kinopiogoodslight	own	0
 # The Observatory core by luminance (a value below 0: candela a square metre) and its own live colour (CoreMat's
 # register as the game's Revival0-6 animation sets it), so its light follows its growth (root joint 0.508 to 3.0)
 # and its hue the Grand Stars restored. It is the core's one light: the landmark lamp takes its colour, size and
