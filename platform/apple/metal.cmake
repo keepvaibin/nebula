@@ -97,8 +97,8 @@ target_include_directories(galaxy_render_mtl PRIVATE "${nebula_root}/third_party
 target_link_libraries(galaxy_render_mtl PRIVATE nebula_msl)
 # As platform/sdl gives galaxy_render_vk: TLS and gzip for the net services (luma_net.cpp), the save import's AES,
 # hashes and inflate (save_transfer.cpp), and the game's GameData.bin check (a source property is its folder's, so
-# platform/sdl's does not reach this folder's target).
-target_link_libraries(galaxy_render_mtl PRIVATE nebula_bssl_ssl nebula_zinflate)
+# platform/sdl's does not reach this folder's target); mods' WebP pictures (texture_pack_codecs.cpp).
+target_link_libraries(galaxy_render_mtl PRIVATE nebula_bssl_ssl nebula_zinflate nebula_webpdec)
 set_property(SOURCE "${nebula_root}/runtime/src/save_transfer.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES
     "${nebula_root}/native/petari/include")
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
