@@ -590,6 +590,7 @@ const KeyIn kKeys[] = {
     {"Up", 0x26u, false},        {"Down", 0x28u, false},        {"Left", 0x25u, false},       {"Right", 0x27u, false},
     {"View+Menu", 0x70u, true},  {"LB", 0x21u, true},           {"RB", 0x22u, true},          {"Y", 0x0Du, true},
     {"X", 0x08u, true},          {"B", 0x1Bu, true},            {"A", galaxy::input::settings_pad::kKeyAccept, true},
+    {"Menu", galaxy::input::settings_pad::kKeyMenu, true},
     {"pointer: page", 0u, false}, {"pointer: Apply", 1u, false}, {"pointer: Undo", 2u, false},
 };
 
@@ -715,7 +716,7 @@ void lock_matrices(const std::filesystem::path& dropped) {
     } else {
         expect(false, "a mod's page offers REMOVE");
     }
-    const std::vector<std::string> back = {"F1", "Backspace", "Escape", "View+Menu", "X", "B", "pointer: Undo"};
+    const std::vector<std::string> back = {"F1", "Backspace", "Escape", "View+Menu", "Menu", "X", "B", "pointer: Undo"};
     lock_matrix("a mod's page", [] { return open_page("Winner Mod"); }, {"MODS", "Winner Mod"}, kBack, "", back);
     lock_matrix("the log",
                 [] {

@@ -1956,6 +1956,13 @@ void request_native_settings_close() {
 }
 
 bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad = false) {
+    // A controller's Menu alone: F1's in the settings menu (it answers no question), Escape's everywhere else.
+    if (key == galaxy::input::settings_pad::kKeyMenu) {
+        const bool settings = s_native_settings_visible.load(std::memory_order_relaxed) && !galaxy::bench::running() &&
+                              !s_home_menu.visible.load(std::memory_order_acquire) &&
+                              s_settings_drawn_by_game.load(std::memory_order_acquire);
+        key = settings ? VK_F1 : VK_ESCAPE;
+    }
     // A benchmark runs: its panel has the keys. Escape (a controller's B or Menu, Android's back) stops it; no menu
     // opens over it, and the game, which plays nothing then, gets no key.
     if (galaxy::bench::running()) {
