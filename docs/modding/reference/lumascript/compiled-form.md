@@ -57,8 +57,9 @@ that builds (it calls `__aarch64_*` helpers when it finds a GCC 9.3.1 or newer),
 live in a runtime a mod does not link.
 
 `lumalink build` with no `--platform` builds every platform the game runs on and every platform the
-mod's `luma.json` lists already. The game does not run on Windows on ARM or iOS yet, so `windows-arm64`
-and `ios-arm64` are built only when named with `--platform` or listed.
+mod's `luma.json` lists already. Windows on ARM runs the game's x64 build, which loads a mod's
+`windows-x64` code, and iOS lets no app load code it did not come with, so `windows-arm64` and
+`ios-arm64` are built only when named with `--platform` or listed.
 
 - The libraries import nothing but what `luma.h` and the loader allow (the compiler's `memcpy`,
   `memset`, `memmove` and, on the MSVC targets, the stack probe, all given by `luma.h`'s freestanding helpers; F,

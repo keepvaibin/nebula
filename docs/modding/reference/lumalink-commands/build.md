@@ -9,7 +9,7 @@ contentType: reference
 
 Build a mod's code (LumaScript and C) for every platform the game runs on.
 
-Nebula runs on seven platforms: Windows x64, Linux x64 and ARM64, macOS ARM64 and x64, and Android ARM64 and x64. A build that names no platform makes these, and every other one the mod already lists, and then names the platforms it left out. Windows on ARM and iOS are built when you name them with `--platform`. LumaKit has code for all nine, so a mod that uses it builds for them too.
+Nebula runs a mod's code on seven platforms: Windows x64, Linux x64 and ARM64, macOS ARM64 and x64, and Android ARM64 and x64. A build that names no platform makes these, and every other one the mod already lists, and then names the platforms it left out and why: Windows on ARM runs Nebula's x64 build, which loads the mod's `windows-x64` code, and on iPhone and iPad iOS lets no app load code it did not come with, so a mod with code or scripts is off there. Both are built when you name them with `--platform`. LumaKit has code for all nine, so a mod that uses it builds for them too.
 
 ## Example
 

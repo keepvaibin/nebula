@@ -34,7 +34,7 @@ Use the LumaLink window or the command line.
 1. In LumaLink, select your mod folder.
 1. Click **Play in Nebula**.
 
-LumaLink builds the mod, adds it to the game's mods, and starts the game. The window says which saves the game plays on, for example "Dev Mode is on. The game plays on saves of its own; yours are not written."
+LumaLink builds the mod, adds it to the game's mods, and starts the game. If the mod needs a mod that Nebula or the target comes with, such as LumaKit, and the game's mods do not have it yet (a Nebula that has not started since it was installed), LumaLink adds that one first and says so. The window says which saves the game plays on, for example "Dev Mode is on. The game plays on saves of its own; yours are not written."
 
 ### Starting from the command line
 
