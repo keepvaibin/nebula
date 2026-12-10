@@ -1,5 +1,5 @@
 // The MODS page's height (NebulaModsPage.hpp, MODQA-071): laid as placeMods lays it, for every room from a large text
-// size's to a tall screen's and one to three rows of buttons. Where they fit the page does not scroll and the frame is
+// size's to a tall screen's and one to six rows of buttons. Where they fit the page does not scroll and the frame is
 // what the room leaves (as before); where they do not, the lists fill the room at shift 0 with no button over them, and
 // each row of buttons can be brought whole into the room, never over the frame.
 #include "Game/Screen/NebulaModsPage.hpp"
@@ -33,7 +33,7 @@ int main() {
         expect(page.over > 0.0f, "at a large text size the page scrolls", 104.0f, 3);
         expect(page.frame >= least, "the lists keep two mods", 104.0f, 3);
     }
-    for (int rows = 1; rows <= 3; rows++) {
+    for (int rows = 1; rows <= 6; rows++) {
         const float buttons = rows * button + (rows - 1) * rowGap;
         for (float room = 104.0f; room <= 900.0f; room += 0.5f) {
             const Layout page = layout(room, head, buttons, least, gap);

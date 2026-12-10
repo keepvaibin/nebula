@@ -4922,10 +4922,12 @@ void NebulaSettingsScreen::placeMods(const NebulaSettingsView& rView) {
             measure(mModButtons[i].mText, 4000.0f, &mModButtons[i].mText->mSize.width, &height);
         }
     }
-    // As few lines as let every word be drawn no narrower than the narrowest a text is drawn, up to three (the mods' own
-    // buttons and the profile's share the row); the last line the shorter.
+    // As few lines as let every word be drawn no narrower than the narrowest a text is drawn (the mods' own buttons and
+    // the profile's share the row); the last line the shorter. As many as that takes: a page whose buttons do not fit
+    // under the lists scrolls (NebulaModsPage). At the narrowest window three lines narrowed "Exportar como paquete de
+    // mods" past it (the fit test, P-162).
     mModButtonsPerRow = mModButtonCount;
-    for (s32 lines = 1; lines <= 3 && mModButtonCount > 0; lines++) {
+    for (s32 lines = 1; lines <= mModButtonCount && mModButtonCount > 0; lines++) {
         const s32 perRow = (mModButtonCount + lines - 1) / lines;
         bool fits = true;
         for (s32 i = 0; i < mModButtonCount && fits; i++) {
