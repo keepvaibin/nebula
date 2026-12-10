@@ -59,6 +59,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float stage = (g_more.z & 128u) == 0u ? 1.0f : 0.0f;
     const float3 sky_share = rt_air_share(1.0f, float3(0.0f, 0.0f, 0.0f)) * (kAirSky * stage);  // the sky's part at s = 1
     const float3 sun_share = rt_air_sun() * (0.25f * (sun ? phase : 1.0f)) * stage;  // the sun's at V = 1, by pi p
+    // The ground under the air lit by the sun as well as the sky: over the lower half of the sphere it sends
+    // kAirGround of the sun's light on a level face (by the sun's height over the player's ground), half of it every
+    // way alike. By the sky alone the air past a few metres was short of the paths' by a near-constant 0.017 to 0.03
+    // linear over all of Surfing's ground (C-RTP). By the froxel's sky share as the sky's part (s; 0 in the paths'
+    // air, whose paths meet the ground themselves).
+    const float rise = sun && dot(g_up.xyz, g_up.xyz) > 0.25f ? saturate(dot(g_sun.xyz, normalize(g_up.xyz))) : 0.0f;
+    const float3 ground_share = rt_air_sun() * (0.5f * kAirGround * rise) * stage;
     const float3 colour = saturate(g_pass_value[0].yzw);  // the air's colour (rt_stages.tsv "air colour")
     if ((g_more.z & 4096u) != 0u) {
         // The eye under water: the water is the medium (rt_water_view, rt_water_cover). Over each slice the share of
@@ -117,7 +124,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float d = max(to - from, 0.0f) / max(-look.z, 0.05f);
         const float air_v = g_air.Load(int4(id.xy, z, 0)).a;
         const float4 lamps = g_air_lamps.Load(int4(id.xy, z, 0));
-        const float3 source = (sky_share * lamps.a + sun_share * air_v + 0.25f * lamps.rgb) * colour;  // a lamp's quarter
+        const float3 source = ((sky_share + ground_share) * lamps.a + sun_share * air_v + 0.25f * lamps.rgb) * colour;  // a lamp's quarter
         const float kept = exp(-sigma * d);
         light += through * source * (1.0f - kept);
         through *= kept;

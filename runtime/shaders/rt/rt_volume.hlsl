@@ -133,11 +133,22 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     }
     // The sky: what stops a gathered ray stops it (solid and cut-out things: rt_gather's mask; a crown of leaves hides
     // the sky from the air under it as from the ground).
+    // The air scatters every way alike, so the sky's part is the mean of the lighting sky over the upper half of the
+    // sphere, each way alike (not by the cosine, which is a face's), where it is open: a way met keeps kSkyHidden, an
+    // open one the lighting sky along it over its mean (rt_sky_lighting: a brighter part of the dome, the clouds by
+    // the horizon, more). As the paths' air takes it (rt_volume_ref.hlsl). Counted as the mean alone, by the cosine
+    // about up, Surfing's air was short of the paths' by a blue-heavy 0.006 0.013 0.020 linear under open sky (C-RTP).
     float s = 1.0f;
     if (high && dot(g_up.xyz, g_up.xyz) > 0.25f) {
         const float3 up = normalize(g_up.xyz);
-        if (rt_through_of(at, rt_cosine(up, float2(u2.y, rt_random(seed))), kSkyReach, 0xFFFFFFFFu, kMaskSolid | kMaskCutout).r < 0.5f) {
+        float3 t_, b_;
+        rt_basis(up, t_, b_);
+        const float rise_ = u2.y, round_ = sqrt(max(1.0f - rise_ * rise_, 0.0f)), turn_ = 2.0f * kRtPi * rt_random(seed);
+        const float3 way = normalize(t_ * (round_ * cos(turn_)) + b_ * (round_ * sin(turn_)) + up * rise_);
+        if (rt_through_of(at, way, kSkyReach, 0xFFFFFFFFu, kMaskSolid | kMaskCutout).r < 0.5f) {
             s = kSkyHidden;
+        } else if (rt_sky_drawn()) {
+            s = rt_lum(rt_sky_lighting(rt_sky_light(way))) / max(rt_lum(rt_sky_mean()), 1e-4f);
         }
     }
     // The eye under water (g_more.z bit 12): the sun's and the sky's light reach the froxel down through the water over
