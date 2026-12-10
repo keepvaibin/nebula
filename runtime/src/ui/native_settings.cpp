@@ -58,6 +58,8 @@
 #include "galaxy/speaker_law.h"
 #include "galaxy/ui/home_menu_model.h"
 #include "galaxy/ui/launcher.h"
+#include "galaxy/ui/launcher_model.h"
+#include "galaxy/ui/settings_lock.h"
 #include "galaxy/ui/settings_model.h"
 #include "galaxy/ui/settings_graphics_page.h"
 #include "galaxy/ui/settings_general_page.h"
@@ -174,6 +176,21 @@ bool restart_ask_key(std::uintptr_t key, bool was_down);
 bool mod_question_key(std::uintptr_t key, bool was_down);
 bool mod_question_up();
 bool mods_page_key(std::uintptr_t key, bool accept, bool was_down);
+// The MODS page's screen of its own, in the order mods_page_rows picks them (ui::SettingsScreen's Mod ones); None: the
+// lists, or another page.
+ui::SettingsScreen mods_screen();
+// What is up over the page (ui/settings_lock.h): a window (a question, a binding or a text waiting, the calibration, the
+// benchmark's window) or a screen of its own (a MODS screen, a save import). While one is (settings_subflow_locked), no
+// page is turned, F1 never closes the menu past it, and Enter and Backspace never apply or undo the page's changes
+// behind it (defined below).
+ui::SettingsFlow settings_flow();
+bool settings_window_up();
+bool settings_subflow_locked();
+void cancel_saves_import();
+void cancel_screen(ui::SettingsScreen screen);
+ui::SettingsKey settings_key_of(std::uintptr_t key, bool accept);
+void close_mod_options(const RenderConfig& render);
+void close_import_page(const RenderConfig& render);
 std::vector<std::string> license_pages(const std::string& text, std::size_t first_page_taken = 0u);
 void open_log_entry(std::size_t at);
 void open_text_page(const std::string& id, const std::string& text);
@@ -1620,6 +1637,7 @@ void settle_native_settings_row() {
 }
 
 void cycle_native_settings_tab(int delta) {
+    if (settings_subflow_locked()) return;
     end_controls_capture();
     s_native_settings_button_row.store(~0u, std::memory_order_relaxed);
     const ShownTabs shown = shown_tabs();
@@ -2027,11 +2045,26 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
         }
         return true;
     }
-    if (key != VK_F1 && s_native_settings_visible.load(std::memory_order_relaxed) &&
-        (ui::hdr_calibration::key(accept ? galaxy::input::settings_pad::kKeyAccept : key, was_down) ||
+    if (s_native_settings_visible.load(std::memory_order_relaxed)) {
+        // Keep the new display? Enter, Space, Y or A keeps it, Escape or B goes back to the old one. Nothing else reaches
+        // the page under the question (its rows, its pages, Undo, F1) while it counts down.
+        expire_display_confirmation();
+        if (settings_display_confirming()) {
+            if (!was_down && key == VK_ESCAPE) {
+                revert_display_settings();
+            } else if (!was_down && (key == VK_RETURN || key == VK_SPACE || accept)) {
+                keep_display_settings();
+            }
+            return true;
+        }
+    }
+    // A window's keys. F1 reaches the ones that answer it (the mod's ABOUT and REMOVE: back; a restart question: later;
+    // a download's question takes every key); the calibration and the benchmark's window leave it to the lock below.
+    if (s_native_settings_visible.load(std::memory_order_relaxed) &&
+        ((key != VK_F1 && ui::hdr_calibration::key(accept ? galaxy::input::settings_pad::kKeyAccept : key, was_down)) ||
          mod_question_key(key, was_down) || dlss_prompt_key(key, was_down) || restart_ask_key(key, was_down) ||
-         ui::benchmark_menu::key(accept ? galaxy::input::settings_pad::kKeyAccept : key, was_down,
-                                 show_controls_message))) {
+         (key != VK_F1 && ui::benchmark_menu::key(accept ? galaxy::input::settings_pad::kKeyAccept : key, was_down,
+                                                  show_controls_message)))) {
         // Run benchmark started the run: the menu closes, its draft not applied (the run measures the settings in use).
         if (galaxy::bench::running()) {
             revert_native_settings_draft();
@@ -2054,19 +2087,51 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
         }
         const bool visible = s_native_settings_visible.load(
             std::memory_order_relaxed);
-        if (visible) {
-            request_native_settings_close();
-            return true;
+        // Never past a window or a screen of its own: a screen that only shows something (a mod's page, the log, an
+        // import's result) goes back as Escape does; a question waits for its answer. Launcher mode's update notice asks
+        // first: the menu does not open over it.
+        const int launcher = galaxy::ui::launcher_view();
+        const bool notice = launcher >= 0 && (static_cast<unsigned>(launcher) & galaxy::ui::LauncherModel::kNoticePage) != 0u;
+        switch (ui::settings_key_route(visible ? settings_flow() : ui::SettingsFlow{}, ui::SettingsKey::F1, visible, notice)) {
+        case ui::SettingsKeyRoute::Close: request_native_settings_close(); break;
+        case ui::SettingsKeyRoute::Open: set_native_settings_visible(true); break;
+        case ui::SettingsKeyRoute::Done: close_import_page(s_settings_draft); break;
+        case ui::SettingsKeyRoute::Back: close_mod_options(s_settings_draft); break;
+        default: break;
         }
-        set_native_settings_visible(true);
         return true;
     }
     if (!s_native_settings_visible.load(std::memory_order_relaxed)) {
         return galaxy::ui::launcher_key(key, was_down, accept);
     }
-    expire_display_confirmation();
     if (mods_page_key(key, accept, was_down)) {
         return true;
+    }
+    if (const ui::SettingsFlow flow = settings_flow(); ui::settings_locked(flow)) {
+        // A window or a screen of its own: what it answers was taken above. Nothing here turns a page, applies or undoes
+        // the page's changes, or closes the menu past it (ui/settings_lock.h).
+        switch (ui::settings_key_route(flow, settings_key_of(key, accept), true, false)) {
+        case ui::SettingsKeyRoute::Rows:
+            break;  // up, down, left, right, A and Space on the screen's rows, below
+        case ui::SettingsKeyRoute::Press:
+            if (!was_down) {
+                const std::size_t buttons = selected_settings_buttons();
+                press_settings_button(std::min<unsigned>(selected_settings_button(), static_cast<unsigned>(buttons) - 1u));
+            }
+            return true;
+        case ui::SettingsKeyRoute::Done:
+            if (!was_down) close_import_page(s_settings_draft);
+            return true;
+        case ui::SettingsKeyRoute::Back:
+            if (!was_down) close_mod_options(s_settings_draft);
+            return true;
+        case ui::SettingsKeyRoute::Cancel:
+            if (!was_down) cancel_screen(flow.screen);
+            return true;
+        default:
+            return true;
+        }
+        if (key != VK_UP && key != VK_DOWN && key != VK_LEFT && key != VK_RIGHT && key != VK_SPACE) return true;
     }
     switch (key) {
     case VK_ESCAPE:
@@ -2316,6 +2381,12 @@ std::atomic<ui::SavesStep> s_saves_step{ui::SavesStep::Idle};
 
 bool saves_import_holds_menu() {
     return ui::saves_step_holds_menu(s_saves_step.load(std::memory_order_acquire));
+}
+
+// A save import that waits on the player: the game reading the picked save for the choice, or the choice itself.
+bool saves_import_asking() {
+    const ui::SavesStep step = s_saves_step.load(std::memory_order_acquire);
+    return step == ui::SavesStep::Reading || step == ui::SavesStep::Confirm;
 }
 std::shared_ptr<const galaxy::save_transfer::ImportPlan> s_saves_plan;  // under s_saves_mutex: the plan Confirm asks about
 bool s_saves_replace = false;                                            // under s_saves_mutex
@@ -3906,9 +3977,6 @@ std::vector<SettingsRow> log_page(const std::vector<galaxy::mods::ModInfo>& mods
         none.names = 1u;
         rows.push_back(std::move(none));
     }
-    SettingsRow done = button_row({}, {"DONE"}, [](RenderConfig& draft, unsigned) { close_mod_options(draft); }, {});
-    done.key = "log-buttons";
-    rows.push_back(std::move(done));
     if (!s_mod_log_facts) {
         s_mod_log_facts = true;
         for (std::size_t r = 0; r < rows.size(); ++r) {
@@ -3958,9 +4026,6 @@ std::vector<SettingsRow> import_page() {
             rows.push_back(std::move(found));
         }
     }
-    SettingsRow done = button_row({}, {"DONE"}, [](RenderConfig& draft, unsigned) { close_import_page(draft); }, {});
-    done.key = "import-buttons";
-    rows.push_back(std::move(done));
     return rows;
 }
 
@@ -4727,7 +4792,7 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
     // removed and imported again); UNBLOCK leaves it off for the player to turn on. A modpack's member: REMOVE takes
     // the pack, RESET PACK gives every member the author's choices again, and with the pack's own saves COPY MAIN SAVE
     // (KEEP PACK SAVE takes that back before the start that would copy).
-    enum class ModButton { About, Remove, Block, ResetPack, CopySave, KeepSave, Done };
+    enum class ModButton { About, Remove, Block, ResetPack, CopySave, KeepSave };
     // Dev Mode's toolkit is neither removed nor blocked from here ('-': unavailable).
     std::vector<std::string> words = {about ? "ABOUT" : "-ABOUT", mod.mandatory ? "-REMOVE" : "REMOVE",
                                       mod.mandatory ? "-BLOCK" : galaxy::mods::mod_blocked(mod.id) ? "UNBLOCK" : "BLOCK"};
@@ -4741,10 +4806,8 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
             actions.push_back(asked ? ModButton::KeepSave : ModButton::CopySave);
         }
     }
-    words.push_back("DONE");
-    actions.push_back(ModButton::Done);
     SettingsRow buttons = button_row({}, words,
-                                     [actions](RenderConfig& draft, unsigned button) {
+                                     [actions](RenderConfig&, unsigned button) {
                                          if (button >= actions.size()) return;
                                          switch (actions[button]) {
                                          case ModButton::About:
@@ -4779,9 +4842,6 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
                                              }
                                              break;
                                          }
-                                         case ModButton::Done:
-                                             close_mod_options(draft);
-                                             break;
                                          }
                                      },
                                      {});
@@ -5069,7 +5129,6 @@ std::vector<SettingsRow> offer_page_locked() {
             row.names |= 1u;
             rows.push_back(std::move(row));
         }
-        rows.push_back(button_row({}, {"NO"}, [](RenderConfig&, unsigned) { deny_asks(); }, {}));
         return rows;
     }
     SettingsRow confirm{galaxy::modlog::row_words("Save.OfferConfirm", ask.asker, {{"file", std::to_string(ask.picked)}}),
@@ -5112,6 +5171,137 @@ bool screens_screen_up() {
     const bool on_mods = s_native_settings_visible.load(std::memory_order_relaxed) &&
                          s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount == kModsTab;
     return s_consent_open || ((s_crash_showing || !s_common.empty()) && on_mods);
+}
+
+ui::SettingsScreen mods_screen() {
+    using Screen = ui::SettingsScreen;
+#if defined(__APPLE__)
+    return Screen::None;  // the page is one line there
+#else
+    if (s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount != kModsTab) return Screen::None;
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (s_offer_ask) return Screen::ModOffer;
+        if (s_install_ask && !s_install_ask->importing) return Screen::ModInstall;
+    }
+    if (s_import_page_open.load(std::memory_order_acquire)) return Screen::ModImportResult;
+    {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        if (s_crash_showing) return Screen::ModCrash;
+        if (!s_common.empty()) return Screen::ModCommon;
+        if (s_consent_open) return Screen::ModConsent;
+        if (s_mod_log_open) return Screen::ModLog;
+        if (!s_mod_options.empty()) return Screen::ModPage;
+    }
+    if (s_mod_import_busy.load(std::memory_order_acquire) || s_mod_dialog_open.load(std::memory_order_acquire)) {
+        return Screen::ModImporting;
+    }
+    return Screen::None;
+#endif
+}
+
+// The window over the page, the first of them as they take the keys.
+ui::SettingsWindow settings_window() {
+    using Window = ui::SettingsWindow;
+    if (s_settings_leave_asking) return Window::Leave;
+    if (s_joycon_pairing) return Window::JoyCon;
+    if (galaxy::host::touch_arranging()) return Window::Arrange;
+    if (settings_display_confirming()) return Window::KeepDisplay;
+    if (restart_asking()) return Window::Restart;
+    if (vendor_prompting()) return Window::Vendor;
+    if (mod_question_up()) return Window::ModQuestion;
+    if (ui::benchmark_menu::up()) return Window::Benchmark;
+    if (ui::hdr_calibration::up()) return Window::Calibration;
+    if (controls_capturing()) return Window::Capture;
+    if (s_text_editing.load(std::memory_order_acquire)) return Window::Text;
+    return Window::None;
+}
+
+ui::SettingsFlow settings_flow() {
+    ui::SettingsFlow flow;
+    flow.window = settings_window();
+    flow.screen = saves_import_asking()       ? ui::SettingsScreen::SaveAsk
+                  : saves_import_holds_menu() ? ui::SettingsScreen::SaveWriting
+                                              : mods_screen();
+    flow.row_buttons = flow.screen != ui::SettingsScreen::None && selected_settings_buttons() != 0u;
+    return flow;
+}
+
+bool settings_window_up() {
+    return settings_window() != ui::SettingsWindow::None;
+}
+
+bool settings_subflow_locked() {
+    return ui::settings_locked(settings_flow());
+}
+
+// A screen's safe no (settings_key_route's Cancel): nothing chosen, nothing changed.
+void cancel_screen(ui::SettingsScreen screen) {
+    switch (screen) {
+    case ui::SettingsScreen::ModOffer:
+    case ui::SettingsScreen::ModInstall: deny_asks(); break;
+    case ui::SettingsScreen::ModCrash: answer_crash(CrashAnswer::Closed); break;
+    case ui::SettingsScreen::ModCommon: answer_common(CommonAnswer::Closed); break;
+    case ui::SettingsScreen::ModConsent: answer_consent(ConsentAnswer::NotNow); break;
+    case ui::SettingsScreen::SaveAsk: cancel_saves_import(); break;
+    default: break;
+    }
+}
+
+// A key as settings_key_route names it; Count for one it does not name (it does nothing on a screen).
+ui::SettingsKey settings_key_of(std::uintptr_t key, bool accept) {
+    using Key = ui::SettingsKey;
+    if (accept) return Key::Accept;
+    switch (key) {
+    case VK_F1: return Key::F1;
+    case VK_TAB: return Key::Tab;
+    case VK_PRIOR: return Key::PageBack;
+    case VK_NEXT: return Key::PageOn;
+    case VK_RETURN: return Key::Enter;
+    case VK_BACK: return Key::Backspace;
+    case VK_ESCAPE: return Key::Escape;
+    case VK_SPACE: return Key::Space;
+    case VK_UP: return Key::Up;
+    case VK_DOWN: return Key::Down;
+    case VK_LEFT: return Key::Left;
+    case VK_RIGHT: return Key::Right;
+    default: return Key::Count;
+    }
+}
+
+// The view's lock and changes waiting, and for a screen of its own where it is and its footer: back (or its question's
+// safe no) with Back's key, an import's result Done with Apply's, nothing while a mod or a save is being imported.
+void fill_screen_view(NativeSettingsView& view) {
+    static_assert(static_cast<unsigned>(ui::SettingsFooter::Page) == static_cast<unsigned>(NativeSettingsFooter::Page) &&
+                  static_cast<unsigned>(ui::SettingsFooter::Done) == static_cast<unsigned>(NativeSettingsFooter::Done) &&
+                  static_cast<unsigned>(ui::SettingsFooter::Back) == static_cast<unsigned>(NativeSettingsFooter::Back) &&
+                  static_cast<unsigned>(ui::SettingsFooter::None) == static_cast<unsigned>(NativeSettingsFooter::None));
+    const ui::SettingsFlow flow = settings_flow();
+    view.locked = ui::settings_locked(flow);
+    view.pending = pending_settings_changes() != 0u;
+    const ui::SettingsScreenLook look = ui::settings_screen_look(flow.screen);
+    for (std::size_t i = 0; i < look.crumb_count; ++i) view.crumbs.emplace_back(look.crumbs[i]);
+    view.footer = static_cast<NativeSettingsFooter>(look.footer);
+    view.footer_word = look.footer_word;
+    if (!look.named) return;
+    // The screen's name: the mod it is about (or that asks).
+    std::string id;
+    {
+        const std::lock_guard<std::mutex> lock(s_ask_mutex);
+        if (flow.screen == ui::SettingsScreen::ModOffer && s_offer_ask) id = s_offer_ask->asker;
+        if (flow.screen == ui::SettingsScreen::ModInstall && s_install_ask) id = s_install_ask->asker;
+    }
+    std::string name;
+    {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        if (flow.screen == ui::SettingsScreen::ModCommon) id = s_common;
+        if (flow.screen == ui::SettingsScreen::ModPage) id = s_mod_options;
+        const galaxy::mods::ModInfo* const mod =
+            flow.screen == ui::SettingsScreen::ModCrash ? crashed_mod_locked() : mod_by_id_locked(id);
+        name = mod != nullptr ? mod_title(*mod) : mods_ui_text(id, 40u);
+    }
+    view.crumbs.push_back(std::move(name));
+    view.crumb_last_name = true;
 }
 
 // The menu on MODS over the paused game, on `row` of the request's page.
@@ -5583,45 +5773,8 @@ bool mods_page_key(std::uintptr_t key, bool accept, bool was_down) {
             if (!was_down) open_log_entry(static_cast<std::size_t>(std::strtoul(rows[at].key.c_str() + 4, nullptr, 10)));
             return true;
         }
-        if (request_screen_up()) {
-            // A mod's request: Escape, Backspace or B is the player's no; the rest are its rows' own.
-            if (key != VK_ESCAPE && key != VK_BACK) return false;
-            if (!was_down) deny_asks();
-            return true;
-        }
-        if (s_import_page_open.load(std::memory_order_acquire)) {
-            // An import's result: Escape, Backspace or B is Done.
-            if (key != VK_ESCAPE && key != VK_BACK) return false;
-            if (!was_down) close_import_page(s_settings_draft);
-            return true;
-        }
-        bool crash = false;
-        bool common = false;
-        bool asking = false;
-        {
-            const std::lock_guard<std::mutex> lock(s_mods_mutex);
-            crash = s_crash_showing;
-            common = !s_common.empty();
-            asking = s_consent_open;
-        }
-        if (common && !crash) {
-            // The common-place question: Escape, Backspace or B closes it, nothing changed.
-            if (key != VK_ESCAPE && key != VK_BACK) return false;
-            if (!was_down) answer_common(CommonAnswer::Closed);
-            return true;
-        }
-        if (crash) {
-            // The crash question: Escape, Backspace or B closes it, nothing changed; the rest are the rows' own.
-            if (key != VK_ESCAPE && key != VK_BACK) return false;
-            if (!was_down) answer_crash(CrashAnswer::Closed);
-            return true;
-        }
-        if (asking) {
-            // The consent question: Escape, Backspace or B is Not now (consent.md 2.4); the rest are the rows' own.
-            if (key != VK_ESCAPE && key != VK_BACK) return false;
-            if (!was_down) answer_consent(ConsentAnswer::NotNow);
-            return true;
-        }
+        // The screens' other keys (Done, Back, a question's safe no) are settings_key_route's (handle_native_settings_key).
+        if (s_import_page_open.load(std::memory_order_acquire) || request_screen_up()) return false;
         if ((accept || key == VK_SPACE) && !rows.empty() && rows[at].key.rfind("number:", 0) == 0) {
             // A number option: A or Space types its value in (left and right step it).
             if (!was_down) {
@@ -5641,9 +5794,7 @@ bool mods_page_key(std::uintptr_t key, bool accept, bool was_down) {
             }
             return true;
         }
-        if (key != VK_ESCAPE) return false;
-        if (!was_down) close_mod_options(s_settings_draft);
-        return true;
+        return false;
     }
     const unsigned selected = std::min(s_native_settings_row.load(std::memory_order_relaxed),
                                        static_cast<unsigned>(rows.size()) - 1u);
@@ -6835,7 +6986,7 @@ bool mod_question_key(std::uintptr_t key, bool was_down) {
             const std::vector<SettingsRow> after = mods_page(s_settings_draft);
             const auto next = std::find_if(after.begin(), after.end(),
                                            [](const SettingsRow& r) { return r.key.rfind("kept:", 0) == 0; });
-            select_mods_row(s_settings_draft, next != after.end() ? next->key : std::string("log-buttons"));
+            if (next != after.end()) select_mods_row(s_settings_draft, next->key);
         } else if (key == VK_ESCAPE || key == VK_BACK || key == VK_F1) {
             s_mod_forget_ask.clear();
         }
@@ -7342,6 +7493,7 @@ NativeSettingsView build_native_settings_view() {
     } else if (tab == 6u && renderer_change_pending(row_caps)) {
         view.status = NativeSettingsStatus::RendererRestart;
     }
+    fill_screen_view(view);
     return view;
 }
 
@@ -7660,12 +7812,6 @@ NativeSettingsView native_settings_view() {
     return host_window::build_native_settings_view();
 }
 
-// A save import that waits on the player: the game reading the picked save for the choice, or the choice itself.
-static bool saves_import_asking() {
-    const ui::SavesStep step = s_saves_step.load(std::memory_order_acquire);
-    return step == ui::SavesStep::Reading || step == ui::SavesStep::Confirm;
-}
-
 // Whether the menu asks the player something: a question over the page, changes not applied (closing would ask first),
 // a save import's choice, or a screen of the Mods page (an import running or its result waiting for its Done, a file
 // dialog, a mod's request, the consent question).
@@ -7715,6 +7861,11 @@ void native_settings_input(NativeSettingsInput input, int arg) {
         std::cerr << "[settings] overlay held: the game shows no menu here; its question waits" << std::endl;
         return;
     case NativeSettingsInput::Apply:
+        // An import's result: the footer's Done, whichever row is selected.
+        if (visible && !settings_window_up() && mods_screen() == ui::SettingsScreen::ModImportResult) {
+            close_import_page(s_settings_draft);
+            return;
+        }
         if (visible) (void)handle_native_settings_key(VK_RETURN, false, true);
         return;
     case NativeSettingsInput::Revert:
@@ -7741,6 +7892,7 @@ void native_settings_input(NativeSettingsInput input, int arg) {
     }
     switch (input) {
     case NativeSettingsInput::SelectPage: {
+        if (settings_subflow_locked()) return;  // a screen of its own is left by its own answer
         const int current = static_cast<int>(shown_position(s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount));
         if (arg >= 0 && arg < static_cast<int>(shown_tabs().count) && arg != current) {
             cycle_native_settings_tab(arg - current);

@@ -1196,7 +1196,11 @@ namespace {
     void ShownView::copyFrom(const NebulaSettingsView& rFrom) {
         const u32 pageCount = rFrom.pages != nullptr ? rFrom.page_count : 0;
         const u32 rowCount = rFrom.rows != nullptr ? rFrom.total_rows : 0;
-        u32 units = textUnits(rFrom.help) + textUnits(rFrom.status_text) + textUnits(rFrom.long_text);
+        const u32 crumbCount = rFrom.crumb_count < NEBULA_SETTINGS_CRUMBS_MAX ? rFrom.crumb_count : NEBULA_SETTINGS_CRUMBS_MAX;
+        u32 units = textUnits(rFrom.help) + textUnits(rFrom.status_text) + textUnits(rFrom.long_text) + textUnits(rFrom.footer_word);
+        for (u32 i = 0; i < crumbCount; i++) {
+            units += textUnits(rFrom.crumbs[i]);
+        }
         for (u32 i = 0; i < pageCount; i++) {
             units += textUnits(rFrom.pages[i]);
         }
@@ -1224,6 +1228,52 @@ namespace {
         help = putText(&pAt, rFrom.help);
         status_text = putText(&pAt, rFrom.status_text);
         long_text = putText(&pAt, rFrom.long_text);
+        crumb_count = crumbCount;
+        for (u32 i = 0; i < NEBULA_SETTINGS_CRUMBS_MAX; i++) {
+            crumbs[i] = i < crumbCount ? putText(&pAt, rFrom.crumbs[i]) : nullptr;
+        }
+        footer_word = putText(&pAt, rFrom.footer_word);
+    }
+
+    // Two host texts alike; a missing one is empty.
+    bool isSameText(const char* pA, const char* pB) {
+        return MR::isEqualString(pA != nullptr ? pA : "", pB != nullptr ? pB : "");
+    }
+
+    // A screen of its own's place alike in two views.
+    bool isSameCrumbs(const NebulaSettingsView& rA, const NebulaSettingsView& rB) {
+        if (rA.crumb_count != rB.crumb_count || rA.crumb_last_name != rB.crumb_last_name) {
+            return false;
+        }
+        for (u32 i = 0; i < rA.crumb_count && i < NEBULA_SETTINGS_CRUMBS_MAX; i++) {
+            if (!isSameText(rA.crumbs[i], rB.crumbs[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The lock, the changes waiting, the place and the footer alike: the hints and the footer stay as they are.
+    bool isSameChrome(const NebulaSettingsView& rA, const NebulaSettingsView& rB) {
+        return rA.locked == rB.locked && rA.pending == rB.pending && rA.footer == rB.footer &&
+               isSameText(rA.footer_word, rB.footer_word) && isSameCrumbs(rA, rB);
+    }
+
+    // The footer's buttons the view shows: Apply (or Done) and Back.
+    bool footerShown(const NebulaSettingsView& rView, s32 button) {
+        const u32 footer = rView.footer;
+        return footer == NEBULA_SETTINGS_FOOTER_PAGE || (footer == NEBULA_SETTINGS_FOOTER_DONE && button == 0) ||
+               (footer == NEBULA_SETTINGS_FOOTER_BACK && button == 1);
+    }
+
+    // A key's cap faint (its action does nothing now) or as it is.
+    void dimKeyCap(KeyCap& rCap, bool dim) {
+        const f32 alpha = dim ? 0.45f : 1.0f;
+        rCap.mWord->SetAlpha(alpha);
+        for (s32 i = 0; i < 2; i++) {
+            rCap.mBadges[i]->SetAlpha(alpha);
+            rCap.mLabels[i]->SetAlpha(alpha);
+        }
     }
 
     // Two rows of the host's view that look alike.
@@ -1409,6 +1459,8 @@ private:
     Window* mShadow;
     Window* mPanel;
     TextBox* mTitle;
+    TextBox* mCrumb;  // a screen of its own's place, in the pages' buttons' place ("Mods » Log")
+    f32 mCrumbWidth;
     MR::GrowBuffer< Chip > mTabs;  // the page buttons, made as the pages need them
     MR::GrowBuffer< FitLine > mTabLines;  // the page buttons' words
     s32 mTabsMade;
@@ -1709,7 +1761,7 @@ namespace {
 
 NebulaSettingsScreen::NebulaSettingsScreen()
     : LayoutActor("NebulaSettingsMenu", true), mBuilt(false), mRoot(nullptr), mDim(nullptr), mMenu(nullptr), mPage(nullptr), mShadow(nullptr),
-      mPanel(nullptr), mTitle(nullptr), mList(nullptr), mHighlight(nullptr), mTrack(nullptr), mThumb(nullptr), mStatus(nullptr),
+      mPanel(nullptr), mTitle(nullptr), mCrumb(nullptr), mCrumbWidth(0.0f), mList(nullptr), mHighlight(nullptr), mTrack(nullptr), mThumb(nullptr), mStatus(nullptr),
       mStatusWidth(0.0f), mStatusRoom(-1.0f), mQuestion(nullptr), mQuestionDim(nullptr), mQuestionShadow(nullptr), mQuestionPanel(nullptr),
       mQuestionText(nullptr), mProgressTrack(nullptr), mProgressFill(nullptr), mChoiceCount(0), mJoyCon(nullptr), mJoyConPaired(false), mJoyConBits(0), mQuestionInk(0.0f), mModPicture(nullptr), mModPictureRecord(nullptr), mModPictureRoom(0), mModPictureFrom(nullptr), mModPictureWidth(0), mModPictureHeight(0), mModPictureReady(false), mModPictureNew(false), mOpen(0.0f), mClosing(false), mFading(false), mQuestionShown(-1), mHome(false), mHomeView(-1),
       mFocusButton(nullptr), mFrame(0), mScroll(0.0f),
@@ -2054,6 +2106,12 @@ bool NebulaSettingsScreen::build() {
         return false;
     }
     setTextStyle(mTitle, cTitleSize, cText, cText, 3);
+    mCrumb = makeText(mKits, mPage, "NsCrumb", 160);
+    if (mCrumb == nullptr) {
+        return false;
+    }
+    setTextStyle(mCrumb, cTabSize, cAccent, cAccent, 3);
+    mCrumb->SetVisible(false);
     while (mTabsMade < cTabsFirst) {
         if (!addTab()) {
             return false;
@@ -2408,6 +2466,27 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             setLine(rTab.mText, mTabLines[i], text.c_str());
         }
     }
+    // A screen of its own's place: its parts in the played language, joined ("Mods » Mod Name"); the last one a name
+    // shown as is when the view says so.
+    if (rView.crumb_count > 0 && (pShown == nullptr || !isSameCrumbs(*pShown, rView) || pShown->input != rView.input)) {
+        MR::Text16 joined[2];
+        s32 at = 0;
+        const u32 count = rView.crumb_count < NEBULA_SETTINGS_CRUMBS_MAX ? rView.crumb_count : NEBULA_SETTINGS_CRUMBS_MAX;
+        for (u32 i = 0; i < count; i++) {
+            const bool name = rView.crumb_last_name != 0 && i + 1 == count;
+            if (i == 0) {
+                translateLine(joined[0], rView.crumbs[i], name);
+                continue;
+            }
+            MR::Text16 part;
+            translateLine(part, rView.crumbs[i], name);
+            const char16_t* const args[] = {joined[at].c_str(), part.c_str()};
+            getExpanded(joined[1 - at], "SettingsJoinCrumb", args, 2);
+            at = 1 - at;
+        }
+        setText(mCrumb, joined[at].c_str());
+        measure(mCrumb, 4000.0f, &mCrumbWidth, &height);
+    }
     const bool samePage = pShown != nullptr && pShown->page == rView.page && pShown->input == rView.input;
     s32 onPlace = 0;  // the mods on, counted
     const bool modLists = hasModLists(rView);
@@ -2459,7 +2538,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         setLine(rRow.mLabel, rRow.mLabelLine, text.c_str());
         rRow.mLabelWidth = rRow.mLabelLine.mFullWidth;
         rRow.mRule->SetVisible(heading);
-        rRow.mFrame->SetVisible(!heading);
+        rRow.mFrame->SetVisible(!heading && !(hasButtons(&rData) && rData.label[0] == '\0'));
         rRow.mValue->SetVisible(!heading && !hasButtons(&rData));
         rRow.mValueWidth = 0.0f;
         rRow.mValueLine.mFullWidth = 0.0f;
@@ -2520,7 +2599,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
     const s32 hint = firstHint(rView);
     if (pShown != nullptr && pShown->status == rView.status && pShown->status_number == rView.status_number && pShown->help_as_is == rView.help_as_is &&
         MR::isEqualString(pShown->help, rView.help) && MR::isEqualString(pShown->status_text, rView.status_text) &&
-        MR::isEqualString(pShown->long_text, rView.long_text) && pShown->page == rView.page && pShown->input == rView.input && firstHint(*pShown) == hint) {
+        MR::isEqualString(pShown->long_text, rView.long_text) && pShown->page == rView.page && pShown->input == rView.input && firstHint(*pShown) == hint &&
+        isSameChrome(*pShown, rView)) {
         return;
     }
 
@@ -2604,8 +2684,15 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         } else if (i == 0 && hint != HintChange && !binding) {
             key = KeyPress;
             pWord = cFirstWords[hint];
+        } else if (i > 0 && rView.locked != 0) {
+            // A question or a screen of its own: no page is turned, nothing behind it undone.
+            key = -1;
+            pWord = nullptr;
         }
         fillKeyCap(rHint.mKey, key, rView.input, controls);
+        const bool faint = i == 1 && !binding && rView.pending == 0;  // nothing to undo
+        dimKeyCap(rHint.mKey, faint);
+        setTextColor(rHint.mWord, faint ? cDisabled : cSubText, faint ? cDisabled : cSubText);
         text.room(1);
         if (pWord != nullptr && rView.input != NEBULA_SETTINGS_INPUT_TOUCH) {
             getText(text, pWord);
@@ -2613,10 +2700,22 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         setText(rHint.mWord, text.c_str());
         measure(rHint.mWord, 4000.0f, &rHint.mWordWidth, &height);
     }
-    fillButton(mFooter[FooterApply], "SettingsApply");
-    fillKeyCap(mFooter[FooterApply].mKey, KeyApply, rView.input, controls);
-    fillButton(mFooter[FooterBack], "SettingsBack");
-    fillKeyCap(mFooter[FooterBack].mKey, KeyBack, rView.input, controls);
+    // The footer: Apply and Back on a page; on a screen of its own one button, its word the screen's (Done with Apply's
+    // key, a question's safe no or Back with Back's), or none.
+    const bool ownWord = rView.footer_word != nullptr && rView.footer_word[0] != '\0';
+    for (s32 i = 0; i < FooterNum; i++) {
+        Button& rButton = mFooter[i];
+        const bool screenWord = ownWord && rView.footer != NEBULA_SETTINGS_FOOTER_PAGE;
+        if (screenWord) {
+            translateLine(text, rView.footer_word, false);
+            setText(rButton.mChip.mText, text.c_str());
+            measure(rButton.mChip.mText, 4000.0f, &rButton.mWordWidth, &height);
+        } else {
+            fillButton(rButton, i == FooterApply ? "SettingsApply" : "SettingsBack");
+        }
+        fillKeyCap(rButton.mKey, i == FooterApply ? KeyApply : KeyBack, rView.input, controls);
+        setOff(rButton, i == FooterApply && rView.footer == NEBULA_SETTINGS_FOOTER_PAGE && rView.pending == 0);
+    }
 
     // A question over the page.
     s32 question = -1;
@@ -4165,13 +4264,14 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
             return;
         }
     } else {
-        for (u32 i = 0; i < rView.page_count; i++) {
+        for (u32 i = 0; i < rView.page_count && rView.locked == 0; i++) {
             if (i != rView.page && isOnButton(x, y, mTabs[i].mX, mTabY, mTabs[i].mWidth, cTabHeight, cTabGap)) {
                 mHoverTab = static_cast< s32 >(i);
             }
         }
         for (s32 i = 0; i < FooterNum; i++) {
-            if (isOnButton(x, y, mFooter[i].mChip.mX, mFooterY, mFooter[i].mChip.mWidth, cButtonHeight, cButtonGap)) {
+            if (footerShown(rView, i) && !mFooter[i].mOff &&
+                isOnButton(x, y, mFooter[i].mChip.mX, mFooterY, mFooter[i].mChip.mWidth, cButtonHeight, cButtonGap)) {
                 mHoverButton = &mFooter[i];
             }
         }
@@ -4306,7 +4406,7 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
     }
     if (mTapped && mHoverButton != nullptr) {
         NebulaHost::settingsInput(mHoverButton->mAction, 0);
-    } else if (mTapped && mHoverTab >= 0) {
+    } else if (mTapped && mHoverTab >= 0 && rView.locked == 0) {
         NebulaHost::settingsInput(NEBULA_SETTINGS_SELECT_PAGE, mHoverTab);
     } else if (mPressed && !hasModLists(rView) && mQuestionShown < 0 && x >= mLeft && x <= mRight && y <= mListTop &&
                y >= mListBottom) {
@@ -5264,10 +5364,18 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
     mTitle->mTranslate = Vec3f(mLeft + 2.0f, textCentre(mTitleY, cTitleSize), 0.0f);
 
     // The pages' buttons share the window's width; a word too long for its button is narrowed, then cut, to fit.
+    // A screen of its own shows where it is in their place instead.
+    const bool crumbed = rView.crumb_count > 0;
+    mCrumb->SetVisible(crumbed);
+    if (crumbed) {
+        mCrumb->mScale = Vec2f(squeezeOf(mCrumbWidth, mRight - mLeft - 4.0f), 1.0f);
+        mCrumb->mTranslate = Vec3f(mLeft + 2.0f, textCentre(mTabY, cTabSize), 0.0f);
+    }
     const s32 pages = static_cast< s32 >(rView.page_count);
     const f32 tabWidth = pages > 0 ? (mRight - mLeft - cTabGap * (pages - 1)) / pages : 0.0f;
     for (s32 i = 0; i < pages; i++) {
         Chip& rTab = mTabs[i];
+        rTab.mRoot->SetVisible(!crumbed);
         const bool active = i == static_cast< s32 >(rView.page);
         rTab.mFocusLevel += ((active ? 1.0f : i == mHoverTab ? 0.6f : 0.0f) - rTab.mFocusLevel) * 0.35f;
         rTab.mX = mLeft + tabWidth * 0.5f + i * (tabWidth + cTabGap);
@@ -5298,14 +5406,25 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
     // narrowed when a language runs long.
     f32 buttonWidths[FooterNum];
     f32 buttonsWidth = 0.0f;
+    s32 footerCount = 0;
     for (s32 i = 0; i < FooterNum; i++) {
         const Button& rButton = mFooter[i];
+        const bool shown = footerShown(rView, i);
+        mFooter[i].mChip.mRoot->SetVisible(shown);
+        buttonWidths[i] = 0.0f;
+        if (!shown) {
+            continue;
+        }
         buttonWidths[i] = rButton.mKey.mWidth + cKeyGap + rButton.mWordWidth + 44.0f;
         buttonWidths[i] = buttonWidths[i] < 110.0f ? 110.0f : buttonWidths[i];
-        buttonsWidth += buttonWidths[i] + (i > 0 ? cButtonGap : 0.0f);
+        buttonsWidth += buttonWidths[i] + (footerCount > 0 ? cButtonGap : 0.0f);
+        footerCount++;
     }
     f32 x = mRight;
     for (s32 i = FooterNum - 1; i >= 0; i--) {
+        if (!footerShown(rView, i)) {
+            continue;
+        }
         placeButton(mFooter[i], x - buttonWidths[i] * 0.5f, mFooterY, buttonWidths[i]);
         x -= buttonWidths[i] + cButtonGap;
     }
@@ -5921,7 +6040,7 @@ namespace NebulaSettingsMenu {
         // Launcher mode's home screen opens it there. A question the host asks (an imported mod's code) is never answered
         // by this close: it shows, and the boot waits for the player's answer.
         if (sView.open && !sScreen->isShown() && !GameSystemFunction::isOccurredSystemWarning() &&
-            MR::isCurrentScene(SceneKind_Boot) && !NebulaLauncher::isHolding() && !isAsking(sView.status)) {
+            MR::isCurrentScene(SceneKind_Boot) && !NebulaLauncher::isHolding() && !isAsking(sView.status) && sView.locked == 0) {
             NebulaHost::settingsInput(NEBULA_SETTINGS_CLOSE, 0);
             sView.open = 0;
         }

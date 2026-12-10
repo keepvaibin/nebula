@@ -2713,6 +2713,12 @@ struct SettingsContent {
     uint32_t picture_header = 0;
     galaxy::render::NativeSettingsGraph graph;
     uint32_t scene_live = 0;
+    uint32_t locked = 0;
+    uint32_t pending = 0;
+    std::vector<std::string> crumbs;
+    uint32_t crumb_last_name = 0;
+    uint32_t footer = 0;
+    std::string footer_word;
     bool operator==(const SettingsContent&) const = default;
 };
 
@@ -2784,6 +2790,12 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsInput::Open) =
               static_cast<uint32_t>(galaxy::render::NativeSettingsInput::MoveMod) == NEBULA_SETTINGS_MOVE_MOD &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsInput::SetValue) == NEBULA_SETTINGS_SET_VALUE,
               "the settings inputs are numbered alike");
+static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsFooter::Page) == NEBULA_SETTINGS_FOOTER_PAGE &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsFooter::Done) == NEBULA_SETTINGS_FOOTER_DONE &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsFooter::Back) == NEBULA_SETTINGS_FOOTER_BACK &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsFooter::None) == NEBULA_SETTINGS_FOOTER_NONE &&
+              galaxy::render::kNativeSettingsCrumbsMax == NEBULA_SETTINGS_CRUMBS_MAX,
+              "the settings footers are numbered alike");
 #endif
 
 // The settings menu for the game's own (NebulaSettingsMenu): the overlay's state, which the game draws from then on.
@@ -2835,6 +2847,13 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.picture_header = source.picture != nullptr && source.picture_header ? 1u : 0u;
     next.graph = source.picture != nullptr ? source.graph : galaxy::render::NativeSettingsGraph{};
     next.scene_live = galaxy::live_pause::active() ? 1u : 0u;  // a mod's live pause: the scene plays under the menu
+    next.locked = source.locked ? 1u : 0u;
+    next.pending = source.pending ? 1u : 0u;
+    next.crumbs = source.crumbs;
+    if (next.crumbs.size() > NEBULA_SETTINGS_CRUMBS_MAX) next.crumbs.resize(NEBULA_SETTINGS_CRUMBS_MAX);
+    next.crumb_last_name = source.crumb_last_name && !next.crumbs.empty() ? 1u : 0u;
+    next.footer = static_cast<uint32_t>(source.footer);
+    next.footer_word = source.footer_word;
 
     SettingsViewStorage& held = g_settings_view;
     if (!held.built || !(next == held.content)) {
@@ -2869,6 +2888,13 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     view->status_text = content.status_text.c_str();
     view->long_text = content.long_text.c_str();
     view->scene_live = content.scene_live;
+    view->locked = content.locked;
+    view->pending = content.pending;
+    view->crumb_count = static_cast<uint32_t>(content.crumbs.size());
+    for (std::size_t i = 0; i < content.crumbs.size(); ++i) view->crumbs[i] = content.crumbs[i].c_str();
+    view->crumb_last_name = content.crumb_last_name;
+    view->footer = content.footer;
+    view->footer_word = content.footer_word.c_str();
     if (content.picture != nullptr && !content.picture->rgba.empty()) {
         view->picture = content.picture->rgba.data();
         view->picture_width = content.picture->width;

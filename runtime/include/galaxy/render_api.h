@@ -326,6 +326,14 @@ struct NativeSettingsGraph {
     std::vector<unsigned> stage_starts;
     bool operator==(const NativeSettingsGraph&) const = default;
 };
+// The footer's buttons (nebula_game_api.h NEBULA_SETTINGS_FOOTER_*).
+enum class NativeSettingsFooter : unsigned {
+    Page,  // Apply and Back
+    Done,  // one button with Apply's key (Apply): an import's result
+    Back,  // one button with Back's key (Close): back from a screen, or a question's safe no
+    None,  // none: the answer is on the screen's rows, or nothing is answered (a save being written)
+};
+inline constexpr std::size_t kNativeSettingsCrumbsMax = 3u;
 struct NativeSettingsView {
     bool open = false;
     unsigned page = 0u;
@@ -344,6 +352,15 @@ struct NativeSettingsView {
     std::shared_ptr<const NativeSettingsPicture> picture;
     bool picture_header = false;  // the picture goes over the page's text (a mod's banner on its first ABOUT page)
     NativeSettingsGraph graph;  // the picture's plot when it is the benchmark's frame-time graph
+    // A question or a screen of its own is up (settings_subflow_locked): no page is turned, by key, button or swipe.
+    bool locked = false;
+    bool pending = false;  // changes wait to be applied
+    // A screen of its own: where it is, in parts shown in the pages' buttons' place (host words, "MODS", "LOG"; at most
+    // kNativeSettingsCrumbsMax); the last one a name shown as is when crumb_last_name. Empty on a page.
+    std::vector<std::string> crumbs;
+    bool crumb_last_name = false;
+    NativeSettingsFooter footer = NativeSettingsFooter::Page;
+    std::string footer_word;  // Done's or Back's word (a host word); empty: Apply's or Back's own
 };
 // The menu as it stands. The first call hands the drawing to the game: the overlay draws nothing of its own after.
 [[nodiscard]] NativeSettingsView native_settings_view();

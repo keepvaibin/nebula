@@ -8,6 +8,7 @@
 #include "galaxy/luma.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/luma_guard_host.h"
+#include "galaxy/luma_input_service.h"
 #include "galaxy/luma_services_host.h"
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_log.h"
@@ -418,6 +419,8 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     if (!plugins.empty()) {
         galaxy::luma_services::provide_all(find_symbol, log, {});
     }
+    // The mods' key options are the player's to bind on CONTROLS, a mod with code or not (services/input.md).
+    galaxy::luma_input::declare_actions(log);
     if (plugins.empty() && rows.empty()) return 0;
     if (game_api == nullptr || game_api->size < sizeof(NebulaModApi)) {
         say("the game module has no plugin interface");

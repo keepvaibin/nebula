@@ -623,6 +623,7 @@ SettingsInUse	(in use)		(utilisé)	(utilisé)	(en uso)	(en uso)	(aktiv)	(in uso)
 SettingsJoinAside	{0} ({1})		{0} ({1})	{0} ({1})	{0} ({1})	{0} ({1})	{0} ({1})	{0} ({1})	{0} ({1})	{0} ({1})	{0}（{1}）	{0} ({1})	{0}（{1}）	{0}（{1}）
 SettingsJoinSentence	{0}. {1}		{0}. {1}	{0}. {1}	{0}. {1}	{0}. {1}	{0}. {1}	{0}. {1}	{0}. {1}	{0}. {1}	{0}。{1}	{0}. {1}	{0}。{1}	{0}。{1}
 SettingsJoinLabel	{0}: {1}		{0} : {1}	{0} : {1}	{0}: {1}	{0}: {1}	{0}: {1}	{0}: {1}	{0}: {1}	{0}: {1}	{0}：{1}	{0}: {1}	{0}：{1}	{0}：{1}
+SettingsJoinCrumb	{0} » {1}		{0} » {1}	{0} » {1}	{0} » {1}	{0} » {1}	{0} » {1}	{0} » {1}	{0} » {1}	{0} » {1}	{0} → {1}	{0} → {1}	{0} → {1}	{0} → {1}
 SettingsJoinList	{0}, {1}		{0}, {1}	{0}, {1}	{0}, {1}	{0}, {1}	{0}, {1}	{0}, {1}	{0}, {1}	{0}, {1}	{0}、{1}	{0}, {1}	{0}、{1}	{0}、{1}
 S.OVERRIDES	Overrides		Remplace	Remplace	Reemplaza a	Reemplaza a	Ersetzt	Sostituisce	Vervangt	Substitui	上書きする MOD	덮어쓰는 대상	覆盖	覆蓋
 S.OVERRIDDEN_BY	Overridden by		Remplacé par	Remplacé par	Reemplazado por	Reemplazado por	Ersetzt durch	Sostituita da	Vervangen door	Substituído por	上書きされる MOD	덮어쓰는 모드	被覆盖于	被覆蓋於
@@ -2467,6 +2468,7 @@ S.SUMMARY	Summary		Résumé	Résumé	Resumen	Resumen	Übersicht	Riepilogo	Overzi
 S.STAGES	Stages		Niveaux	Niveaux	Niveles	Niveles	Level	Livelli	Levels	Fases	ステージ	스테이지	关卡	關卡
 S.WHERE_THE_TIME_GOES	Where the time goes		Répartition du temps	Répartition du temps	En qué se va el tiempo	En qué se va el tiempo	Wohin die Zeit geht	Dove va il tempo	Waar de tijd heen gaat	Para onde vai o tempo	時間の内わけ	시간 내역	时间分布	時間分配
 S.EARLIER_RUNS	Earlier runs		Tests précédents	Tests précédents	Pruebas anteriores	Pruebas anteriores	Frühere Durchläufe	Esecuzioni precedenti	Eerdere metingen	Execuções anteriores	これまでの結果	이전 실행	以往的测试	以往的測試
+S.PERMISSIONS	Permissions		Autorisations	Autorisations	Permisos	Permisos	Berechtigungen	Autorizzazioni	Machtigingen	Permissões	権限	권한	权限	權限
 S.RESULT	Result		Résultat	Résultat	Resultado	Resultado	Ergebnis	Risultato	Resultaat	Resultado	結果	결과	结果	結果
 S.REASON	Reason		Raison	Raison	Motivo	Motivo	Grund	Motivo	Reden	Motivo	理由	이유	原因	原因
 S.A_STAGE_DID_NOT_LOAD	A stage did not load		Un niveau ne s'est pas chargé	Un niveau ne s'est pas chargé	Un nivel no se cargó	Un nivel no se cargó	Ein Level wurde nicht geladen	Un livello non si è caricato	Een level is niet geladen	Uma fase não carregou	ステージを読みこめませんでした	스테이지를 불러오지 못했습니다	有关卡未能载入	有關卡未能載入

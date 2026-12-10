@@ -80,7 +80,7 @@ const LumaServiceKernel* mod_kernel() noexcept {
     return g_kernel.load(std::memory_order_acquire);
 }
 void (*g_log)(const char*) = nullptr;  // set by providers() before the first mod
-bool g_declared = false;              // game thread: the session's actions are declared (at the first mod's begin)
+bool g_declared = false;              // game thread: the session's actions are declared (at the mods' start)
 // Game thread, from declare: (mod, a mod it needs) for each started mod, so a library reads the actions of the mods that
 // need it (a kit's move started by its user's action).
 std::vector<std::pair<std::string, std::string>> g_needs;
@@ -718,8 +718,8 @@ void read_reports(OpenDevice* device, std::size_t report_bytes) {
 
 // ---- The actions (input 1.0) ----------------------------------------------------------------------------------------
 
-// Game thread, once: every action of the mods this session started with (their key options), in the Mods list's order.
-// A mod that is off has none: its bindings stay in the settings, unread.
+// Game thread, once: every action of the mods this session started with (their key options), in the Mods list's order,
+// a mod with code or not. A mod that is off has none: its bindings stay in the settings, unread.
 void declare() {
     if (g_declared) {
         return;
@@ -1695,7 +1695,8 @@ void registered(void*, const LumaServiceKernel* k) {
     g_kernel.store(k, std::memory_order_release);
 }
 
-// Game thread, before each mod's begin: the first declares the session's actions (the start has recorded its mods).
+// Game thread, before each mod's begin: the session's actions are declared (at the mods' start; here too, for a host
+// that starts mods without it).
 void mod_begin(void*, const LumaMod*) {
     declare();
     g_mods.store(true, std::memory_order_release);
@@ -1812,6 +1813,11 @@ const LumaServiceProvider* const kProviders[] = {&kInputProvider, &kInjectProvid
 std::span<const LumaServiceProvider* const> providers(void (*log)(const char*)) noexcept {
     g_log = log;
     return kProviders;
+}
+
+void declare_actions(void (*log)(const char*)) noexcept {
+    if (g_log == nullptr) g_log = log;
+    declare();
 }
 
 void frame_begun() noexcept {

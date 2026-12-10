@@ -25,6 +25,10 @@ void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t de
 [[nodiscard]] std::uint8_t mod_rumble(std::uint32_t player) noexcept;
 // Game thread, as each game frame begins (svc_frame_begun): the look starts the frame from none, the rumbles count it.
 void frame_begun() noexcept;
+// Game thread, at the mods' start (mod_plugins start_plugins), once the session's mods are recorded: every action of
+// the mods it started with (their key options) is declared, so the CONTROLS page lists them whether or not a mod with
+// code is on (MODQA-060). A later call does nothing. `log` says an action left out.
+void declare_actions(void (*log)(const char*)) noexcept;
 // The mouse for input 1.5 (mouse_state, mouse_wheel, capture_game_input), from the host at each game frame's start
 // (game thread): the cursor in the picture's pixels and the picture's size (0: none known), the LUMA_INPUT_MOUSE_* held,
 // whether the cursor is over the picture, the wheel's turn since the last frame in notches, whether the device has a

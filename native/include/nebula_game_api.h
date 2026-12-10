@@ -801,6 +801,17 @@ typedef struct NebulaMenuFinger {
     float vx, vy;    /* its speed as it was lifted, in the same units a second (0 when it held still first) */
 } NebulaMenuFinger;
 
+/* The most parts a screen's place has (NebulaSettingsView's crumbs). */
+#define NEBULA_SETTINGS_CRUMBS_MAX 3u
+
+/* The settings footer's buttons (NebulaSettingsView's footer). */
+enum {
+    NEBULA_SETTINGS_FOOTER_PAGE = 0, /* Apply (NEBULA_SETTINGS_APPLY) and Back (NEBULA_SETTINGS_CLOSE) */
+    NEBULA_SETTINGS_FOOTER_DONE,     /* one button with Apply's key: NEBULA_SETTINGS_APPLY (an import's result: Done) */
+    NEBULA_SETTINGS_FOOTER_BACK,     /* one button with Back's key: NEBULA_SETTINGS_CLOSE (back, or a question's safe no) */
+    NEBULA_SETTINGS_FOOTER_NONE,     /* none: the screen's answer is on its rows, or nothing is answered (a save written) */
+};
+
 typedef struct NebulaSettingsView {
     uint32_t open;
     uint32_t page;
@@ -848,6 +859,22 @@ typedef struct NebulaSettingsView {
     /* 1: `picture` is the page's header, over its text (a mod's banner on its first ABOUT page, at most
        NEBULA_ABOUT_HEADER_ROWS - 1 of the page's rows high, the last row the room under it); 0: it goes under the text. */
     uint32_t picture_header;
+    /* 1: a question or a screen of its own is up (a window over the page, a mod's page, the mod log, an import's result,
+       a MODS question, a save import): the pages are not turned, by key, button or swipe, until it is answered or left. */
+    uint32_t locked;
+    /* 1: changes wait to be applied: Apply and Undo have something to do. */
+    uint32_t pending;
+    /* A screen of its own: where it is, `crumb_count` parts shown in order in the pages' buttons' place, which do not
+       show ("MODS", "LOG"). Each part is a host text, translated as the rows' are; the last one is a name, shown as is,
+       when `crumb_last_name` is 1. With no parts the pages' buttons show. */
+    uint32_t crumb_count;
+    const char* crumbs[NEBULA_SETTINGS_CRUMBS_MAX];
+    uint32_t crumb_last_name;
+    /* The footer's buttons: NEBULA_SETTINGS_FOOTER_*. */
+    uint32_t footer;
+    /* NEBULA_SETTINGS_FOOTER_DONE's and _BACK's one button: its word, a host text translated as the rows' are (empty:
+       Apply's or Back's own word). */
+    const char* footer_word;
 } NebulaSettingsView;
 
 /* The rows of 18 units (the page's 12-unit letters, 1.5 apart) the ABOUT window's first page keeps for a header. */

@@ -5,6 +5,7 @@
 #include "galaxy/mod_import.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
+#include "galaxy/native_settings_pad.h"
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/ui/settings_threads.h"
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstring>
+#include <functional>
 #include <luma_modlog.h>
 #include <string>
 #include <thread>
@@ -95,6 +97,21 @@ bool press(const std::string& word) {
     galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
     return true;
 }
+
+// Leaves a screen of its own by its footer's one button: Back (the pointer's Close, Escape) on a mod's page or the log,
+// Done (the pointer's Apply, Enter) on an import's result. False when the screen shows another footer.
+bool leave(galaxy::render::NativeSettingsFooter footer) {
+    const NativeSettingsView v = view();
+    if (!v.locked || v.footer != footer) {
+        std::fprintf(stderr, "  locked %d, footer %u\n", v.locked ? 1 : 0, static_cast<unsigned>(v.footer));
+        return false;
+    }
+    galaxy::render::native_settings_input(
+        footer == galaxy::render::NativeSettingsFooter::Done ? NativeSettingsInput::Apply : NativeSettingsInput::Close, 0);
+    return true;
+}
+constexpr galaxy::render::NativeSettingsFooter kBack = galaxy::render::NativeSettingsFooter::Back;
+constexpr galaxy::render::NativeSettingsFooter kDone = galaxy::render::NativeSettingsFooter::Done;
 
 std::string value_of(const std::string& label) {
     const NativeSettingsView v = view();
@@ -323,7 +340,7 @@ void log_open() {
     galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
     v = view();
     expect(v.status != galaxy::render::NativeSettingsStatus::ModAbout, "and closes back to the log");
-    expect(press("DONE"), "the log closes");
+    expect(leave(kBack), "the log closes");
     galaxy::modlog::begin(nullptr, 0u);
 }
 
@@ -360,7 +377,7 @@ void import_finding_open(const std::filesystem::path& folder) {
     galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
     v = view();
     expect(v.status != galaxy::render::NativeSettingsStatus::ModAbout, "and closes back to the result");
-    expect(press("DONE"), "the result page closes");
+    expect(leave(kDone), "the result page closes");
 }
 
 // A mod's page, NEEDS and OVERLAPS: a need that is off is turned on from it, one not installed says so; a mod overridden
@@ -374,14 +391,14 @@ void needs_and_overlaps() {
     expect(value_of("Helper Mod") == "TURN ON", "a need that is off offers TURN ON");
     if (value_of("Helper Mod") != "TURN ON") dump(v);
     expect(press("TURN ON") && value_of("Helper Mod") == "ON", "TURN ON puts the need on");
-    expect(press("DONE"), "the page closes");
+    expect(leave(kBack), "the page closes");
 
     expect(open_page("Loser Mod"), "the overridden mod's page opens");
     v = view();
     expect(value_of("Winner Mod") == "MOVE ABOVE", "the mod that wins offers MOVE ABOVE");
     if (value_of("Winner Mod") != "MOVE ABOVE") dump(v);
     expect(press("MOVE ABOVE") && value_of("Winner Mod") == "OVERRIDES", "after MOVE ABOVE this mod overrides it");
-    expect(press("DONE"), "the page closes");
+    expect(leave(kBack), "the page closes");
 }
 // The heading named `label`; -1 for none.
 int heading_of(const NativeSettingsView& v, const std::string& label) {
@@ -479,7 +496,7 @@ void card() {
         for (const std::string& page : pages) std::fprintf(stderr, "  ---- %s\n", page.substr(0, 80).c_str());
     }
     galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
-    expect(press("DONE"), "the card mod's page closes");
+    expect(leave(kBack), "the card mod's page closes");
 }
 
 // A modpack member's page, CONTENTS: every member in the pack's order with its switch; the optional one is turned on
@@ -519,7 +536,7 @@ void pack_contents() {
         const int own = row_of(v, "Pack Beta");
         expect(own >= 0 && v.rows[static_cast<std::size_t>(own)].value == "ON", "OPEN shows the other member's page");
         if (own < 0 || v.rows[static_cast<std::size_t>(own)].value != "ON") dump(v);
-        expect(press("DONE"), "its DONE");
+        expect(leave(kBack), "its Back");
         v = view();
         const int back = row_of(v, "Pack Beta");
         expect(back >= 0 && v.rows[static_cast<std::size_t>(back)].value == "ON|OPEN" &&
@@ -547,7 +564,7 @@ void pack_contents() {
         expect(after == changes, "off and on again counts no change");
         if (after != changes) std::fprintf(stderr, "  changes before %u, after %u\n", changes, after);
     }
-    expect(press("DONE"), "the first member's page closes");
+    expect(leave(kBack), "the first member's page closes");
     v = view();
     expect(row_of(v, "Pack Alpha") >= 0 && heading_of(v, "CONTENTS") < 0, "to the lists");
     const int alpha_listed = row_of(v, "Pack Alpha");
@@ -557,6 +574,136 @@ void pack_contents() {
     if (alpha_listed < 0 || beta_listed != alpha_listed + 1) dump(v);
 }
 }  // namespace
+
+// The input matrix on a screen of its own: every key the keyboard and a controller send to the menu, one at a time from
+// a row of the screen without buttons, and the pointer's page buttons and Apply. A change waits on the page behind it the
+// whole time. No key reaches that page: the menu stays open on MODS, the change still waits, and the screen stays up,
+// unless the key is its way out (`exits`): then the lists show again, unlocked, with the change still waiting.
+struct KeyIn {
+    const char* name;
+    std::uintptr_t key;
+    bool pad;  // from a controller (native_settings_pad: View+Menu F1, LB/RB pages, Y Enter, X Backspace, B Escape, A)
+};
+const KeyIn kKeys[] = {
+    {"F1", 0x70u, false},        {"Tab", 0x09u, false},         {"Page Up", 0x21u, false},    {"Page Down", 0x22u, false},
+    {"Enter", 0x0Du, false},     {"Backspace", 0x08u, false},   {"Escape", 0x1Bu, false},     {"Space", 0x20u, false},
+    {"Up", 0x26u, false},        {"Down", 0x28u, false},        {"Left", 0x25u, false},       {"Right", 0x27u, false},
+    {"View+Menu", 0x70u, true},  {"LB", 0x21u, true},           {"RB", 0x22u, true},          {"Y", 0x0Du, true},
+    {"X", 0x08u, true},          {"B", 0x1Bu, true},            {"A", galaxy::input::settings_pad::kKeyAccept, true},
+    {"pointer: page", 0u, false}, {"pointer: Apply", 1u, false}, {"pointer: Undo", 2u, false},
+};
+
+void fire(const KeyIn& in) {
+    if (std::strncmp(in.name, "pointer: ", 9u) == 0) {
+        const NativeSettingsView v = view();
+        if (in.key == 0u) galaxy::render::native_settings_input(NativeSettingsInput::SelectPage, v.page == 0u ? 1 : 0);
+        if (in.key == 1u) galaxy::render::native_settings_input(NativeSettingsInput::Apply, 0);
+        if (in.key == 2u) galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
+        return;
+    }
+    if (in.pad) {
+        (void)galaxy::render::native_settings_pad_key(in.key);
+    } else {
+        (void)galaxy::render::native_settings_handle_window_key(in.key, false);
+    }
+}
+
+int changes_of(const NativeSettingsView& v) {
+    return v.pending ? (v.status == galaxy::render::NativeSettingsStatus::Pending ? v.status_number : -1) : 0;
+}
+
+// `enter` shows the screen from the lists; `crumbs` and `footer` are what its view says; `exits` names the keys that leave.
+void lock_matrix(const char* screen, const std::function<bool()>& enter, const std::vector<std::string>& crumbs,
+                 galaxy::render::NativeSettingsFooter footer, const std::string& footer_word,
+                 const std::vector<std::string>& exits) {
+    NativeSettingsView lists = view();
+    const unsigned page = lists.page;
+    const int changes = changes_of(lists);
+    expect(!lists.locked && lists.crumbs.empty() && lists.footer == galaxy::render::NativeSettingsFooter::Page && lists.pending,
+           "the lists: unlocked, the pages shown, a change waiting");
+    for (const KeyIn& in : kKeys) {
+        if (!view().locked && !enter()) {
+            std::fprintf(stderr, "FAIL: %s: the screen does not show (before %s)\n", screen, in.name);
+            ++s_failures;
+            return;
+        }
+        NativeSettingsView v = view();
+        // On a row that only says something (a mod's VERSION; a press or a switch is the rows' own, tried above).
+        for (std::size_t r = 0; r < v.rows.size(); ++r) {
+            if (!v.rows[r].buttons && !v.rows[r].heading && (v.rows[r].value.empty() || v.rows[r].label == "VERSION")) {
+                galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, static_cast<int>(r));
+                break;
+            }
+        }
+        v = view();
+        const bool looks = v.locked && v.crumbs == crumbs && v.footer == footer && v.footer_word == footer_word &&
+                           v.crumb_last_name == (crumbs.size() == 2u && crumbs[1] != "LOG");
+        if (!looks) {
+            std::fprintf(stderr, "FAIL: %s: the view (locked %d, footer %u '%s', crumbs", screen, v.locked ? 1 : 0,
+                         static_cast<unsigned>(v.footer), v.footer_word.c_str());
+            for (const std::string& c : v.crumbs) std::fprintf(stderr, " '%s'", c.c_str());
+            std::fprintf(stderr, ")\n");
+            ++s_failures;
+        }
+        const NativeSettingsView shown = v;
+        fire(in);
+        v = view();
+        if (v.status == galaxy::render::NativeSettingsStatus::ModAbout) galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+        v = view();
+        const bool exit = std::find(exits.begin(), exits.end(), std::string(in.name)) != exits.end();
+        const bool kept = v.open && v.page == page && changes_of(v) == changes;
+        const bool where = exit ? (!v.locked && v.crumbs.empty()) : (v.locked && v.crumbs == crumbs);
+        if (!kept || !where) {
+            std::fprintf(stderr, "FAIL: %s: %s %s (open %d, page %u of %u, changes %d of %d, locked %d)\n", screen, in.name,
+                         exit ? "does not go back" : "leaks", v.open ? 1 : 0, v.page, page, changes_of(v), changes,
+                         v.locked ? 1 : 0);
+            ++s_failures;
+            std::fprintf(stderr, "  on row %u of:\n", shown.selected);
+            dump(shown);
+            if (!v.open) galaxy::render::native_settings_input(NativeSettingsInput::Open, 0);
+            if (v.page != page) galaxy::render::native_settings_input(NativeSettingsInput::SelectPage, static_cast<int>(page));
+        }
+    }
+    if (view().locked) galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
+}
+
+// A change waits (Helper Mod on), then a mod's page, the log and an import's result each take every key.
+void lock_matrices(const std::filesystem::path& dropped) {
+    NativeSettingsView v = view();
+    const int helper = row_of(v, "Helper Mod");
+    expect(helper >= 0, "the matrix: Helper Mod is listed");
+    if (helper < 0) return;
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, helper);
+    galaxy::render::native_settings_input(NativeSettingsInput::MoveMod, 2 << 16);
+    const std::vector<std::string> back = {"F1", "Backspace", "Escape", "View+Menu", "X", "B", "pointer: Undo"};
+    lock_matrix("a mod's page", [] { return open_page("Winner Mod"); }, {"MODS", "Winner Mod"}, kBack, "", back);
+    lock_matrix("the log",
+                [] {
+                    galaxy::modlog::begin(&fake_symbol, 1u);  // the log's button shows while it has an entry
+                    int row = -1;
+                    int place = -1;
+                    if (!button_of(view(), "LOG (1)", row, place)) return false;
+                    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+                    galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
+                    return true;
+                },
+                {"MODS", "LOG"}, kBack, "", back);
+    galaxy::modlog::begin(nullptr, 0u);
+    std::vector<std::string> done = back;
+    for (const char* also : {"Enter", "Space", "Y", "A", "pointer: Apply"}) done.emplace_back(also);
+    lock_matrix("an import's result",
+                [&dropped] {
+                    galaxy::render::native_settings_files_dropped({dropped});
+                    for (int tries = 0; tries < 400; ++tries) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                        if (view().crumbs == std::vector<std::string>{"MODS", "IMPORT", "RESULT"}) return true;
+                    }
+                    return false;
+                },
+                {"MODS", "IMPORT", "RESULT"}, kDone, "DONE", done);
+    galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
+    expect(!view().pending, "the matrix's change is undone");
+}
 
 int main() {
     const std::filesystem::path root = galaxy::test_temp_path("nebula_settings_mods_toolkit");
@@ -674,7 +821,7 @@ int main() {
                    "and offers neither");
         }
     }
-    expect(press("DONE"), "the toolkit's page closes");
+    expect(leave(kBack), "the toolkit's page closes");
     fault_marks(toolkit);
     export_choice();
     export_head_text();
@@ -683,6 +830,7 @@ int main() {
     card();
     log_open();
     import_finding_open(root / "dropped" / "drop-mod");
+    lock_matrices(root / "dropped" / "drop-mod");
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
