@@ -182,6 +182,13 @@ pub const SPHERES: [(&str, &str); 6] = [
     ("reversegravitytowerplanetlow", "IceMat_v"),
     ("astrodomeentrancemachine", "mekadome1_v"),
 ];
+/// A sphere whose program's colour is a register the game sets live (the cooked one white): its row gives the light cyan
+/// cast the owner asks of clear glass (a cast, never the game's full cyan; RTAAA-002's crystals the same), as a colour
+/// whose hue is in SPHERE_CAST_HUE and saturation in SPHERE_CAST_SAT. The Snow Capsule's ball laid its cooked white
+/// as a veil over the disc and the clouds inside, where the game lays its cyan (RTAAA-007, Agent 3 and Agent 9 12-10 06:06).
+pub const SPHERE_CASTS: [(&str, &str); 1] = [("ufobluestarcupsule", "FaceMat")];
+pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 200.0);
+pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.55);
 pub const SPHERE_SHELLS: [(&str, &str); 3] =
     [("bluestarcupsuleplanet", "BackMat_v"), ("bluestarcupsuleplanet", "HaloMat_v_x"), ("ufobluestarcupsule", "BackMat")];
 

@@ -418,6 +418,16 @@ fn every_glass_sphere_is_clear() {
     let (mut faults, count) = held_to(review, &spheres, &SPHERE, "sphere");
     assert_eq!(count, SPHERES.len(), "each sphere a material of the game");
     faults.extend(hidden(review, &in_family(&families, &SPHERE_SHELLS), "sphere shell"));
+    for (model, material) in SPHERE_CASTS {
+        let colour = review.merged(model, material).and_then(|r| r.colour);
+        let ok = colour.is_some_and(|c| {
+            let (hue, sat) = super::super::material_marks::hue_saturation(c);
+            (SPHERE_CAST_HUE.0..=SPHERE_CAST_HUE.1).contains(&hue) && (SPHERE_CAST_SAT.0..=SPHERE_CAST_SAT.1).contains(&sat)
+        });
+        if !ok {
+            faults.push(format!("sphere {model} {material}: not a light cyan cast ({colour:?})"));
+        }
+    }
     for &(model, material) in &spheres {
         let inside_out = SPHERE_SHELLS.iter().any(|(m, _)| *m == model);
         if inside_out && !review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0)) {
