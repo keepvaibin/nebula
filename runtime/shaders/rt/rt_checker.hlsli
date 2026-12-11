@@ -21,10 +21,16 @@ bool rt_checker_skipped(uint2 pixel) {
     return g_pass.y != 0u && ((pixel.x + pixel.y + g_pass.y) & 1u) != 0u;
 }
 
-// Two pixels of the clear layer's guide (r the eye distance, g b the item, a 0 where none) on one surface: the same item
-// at the same distance give or take 2 % (rt_clear_time.hlsl's rule for its fill and its history).
+// Two normals of one face: within about 26 degrees (a cut stone's facets meet at more; a wave's slope turns less from
+// one pixel to the next).
+static const float kFacetAgree = 0.90f;
+// Two pixels of the clear layer's guide (r the eye distance, g b the item, a the packed normal, 0 where none) on one
+// surface: the same item at the same distance give or take 2 %, its normals agreeing (kFacetAgree): rt_clear_time.hlsl's
+// rule for its fill, its neighbours and its history. By item and distance alone a crystal's facets were one surface,
+// each facet's mirror smeared over its neighbour's across the edge.
 bool rt_checker_same_surface(float4 guide, float4 other) {
-    return other.a != 0.0f && other.g == guide.g && other.b == guide.b && abs(other.r - guide.r) < 0.02f * guide.r + 1.0f;
+    return other.a != 0.0f && other.g == guide.g && other.b == guide.b && abs(other.r - guide.r) < 0.02f * guide.r + 1.0f &&
+           dot(rt_unpack_normal(guide.a), rt_unpack_normal(other.a)) >= kFacetAgree;
 }
 
 // A pixel the checkerboard leaves out that no traced pixel of its surface stands beside (left, right, up or down: the

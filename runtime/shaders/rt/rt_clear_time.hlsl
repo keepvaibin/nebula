@@ -3,7 +3,7 @@
 // each light a pixel and frame, its stipple plain on shallow water and on a bubble's film) averaged with what the same
 // surface point showed in the frames before, found by where it was (the clear layer's motion) and taken only where the
 // pixel there was the same item at the same depth (its guide's: a moving edge, a bubble that pops, leaves no trail).
-// The history is held inside what this frame shows over three by three pixels of the same item, their mean give or
+// The history is held inside what this frame shows over three by three pixels of the same item and face (kFacetAgree), their mean give or
 // take 1.25 of their spread (rt_near_time.hlsl's rule), so a wave's or a moving reflection's change is taken at once,
 // and a lone pixel brighter than all eight of its neighbours of the same item is first brought down to the brightest of
 // them (a firefly: one light ray's lucky hit). The cover (a) is this frame's: the renderer draws rgb over the scene by
@@ -36,9 +36,16 @@ bool same_item(float4 guide, float4 other) {
     return other.a != 0.0f && other.g == guide.g && other.b == guide.b;
 }
 
-// The history's rule: `away` the distance the pixel had the frame before (rt_checker_same_surface's 2 %).
+// The history's rule: `away` the distance the pixel had the frame before (rt_checker_same_surface's 2 %), its normal
+// then (in the frame before's eye space, turned into this one's by the camera's turn: g_before's rows, transposed)
+// agreeing with this one's (kFacetAgree).
 bool same_surface(float4 guide, float4 before, float away) {
-    return same_item(guide, before) && abs(before.r - away) < 0.02f * away + 1.0f;
+    if (!same_item(guide, before) || !(abs(before.r - away) < 0.02f * away + 1.0f)) {
+        return false;
+    }
+    const float3 was = rt_unpack_normal(before.a);
+    const float3 now = g_before[0].xyz * was.x + g_before[1].xyz * was.y + g_before[2].xyz * was.z;
+    return dot(rt_unpack_normal(guide.a), now) >= kFacetAgree * length(now);
 }
 
 // A pixel the checkerboard left out: the mean of its traced neighbours on its surface (left, right, up, down), each by
@@ -82,6 +89,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Left out this frame, and not traced as a lone one (rt_checker_lone: rt_transmit.hlsl and rt_clear.hlsl wrote it).
     const bool skipped = rt_checker_skipped(id.xy) && !rt_checker_lone(pixel, g_guide, width, height);
     bool own = !skipped;  // what the pixel shows is its surface's own (traced, or a traced neighbour of it met)
+    const float3 normal = rt_unpack_normal(guide.a);
     const float4 raw = !skipped ? g_clear.Load(int3(pixel, 0)) : guide.a != 0.0f ? filled(pixel, guide, width, height, own)
                                                                                  : float4(0.0f, 0.0f, 0.0f, 0.0f);
     if ((raw.a <= 0.0f && !skipped) || guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // nothing clear here, or raw signals
@@ -100,7 +108,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                 continue;
             }
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
-            if (rt_checker_skipped(uint2(at)) || !same_item(guide, g_guide.Load(int3(at, 0)))) {  // a lone one too
+            // Its item's, on its face (kFacetAgree: a crystal's next facet mirrors another way). A lone one too.
+            const float4 other = g_guide.Load(int3(at, 0));
+            if (rt_checker_skipped(uint2(at)) || !same_item(guide, other) || dot(normal, rt_unpack_normal(other.a)) < kFacetAgree) {
                 continue;
             }
             const float4 near = g_clear.Load(int3(at, 0));

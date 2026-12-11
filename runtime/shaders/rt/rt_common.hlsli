@@ -917,6 +917,13 @@ static const float kClearSlack = 0.005f;
 // The share of that slack a shore's edge eases over: a clear surface behind the drawn ground by more is hidden by it
 // (rt_transmit.hlsl main's share), and never named the clear layer's in place of a nearer one (rt_primary_vis.hlsl).
 static const float kShoreEdge = 0.25f;
+// Sheets of water this near one another, across the water (along the player's up), are one surface drawn as stacked
+// sheets (Beach Bowl: its code-drawn sea, the CxSea waves and the GxCup lagoon a few units apart, their waves crossing).
+// Beach Bowl's OceanBowl heaves its vertices up to 70 units (OceanBowlPoint.cpp: 40 + 30): by a 30-unit gap a crest
+// over its CxSeaMat or GxCupMat split the stacked sheets, a sharp seam moving across the cove.
+// rt_primary_vis.hlsl shows one of them; a look out of the water through its surface meets none of them again
+// (rt_water_nearest, g_water_left).
+static const float kClearSheetGap = 85.0f;
 
 // A direction within `spread` (a tangent) of `toward`, by two numbers in 0-1.
 float3 within(float3 toward, float spread, float2 noise) {
@@ -1578,6 +1585,15 @@ float rt_paint_cover(uint at, float alpha) {
 float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
+}
+// The art a clear thing's body shows (rt_clear.hlsl ice's frost, rt_transmit.hlsl a gem's in-scatter albedo) (linear, held under 0.9 as an albedo): the record's where it carries a configured
+// tint and no live program paints the pixel (rt_transmit.hlsl transmit_filter: the configured cast is the material's
+// whole colour), else the pixel's own where the layer knows it, else the record's.
+float3 rt_clear_body_art(uint at, float4 layer) {
+    const bool configured = (g_items.Load(at + 60u) & 255u) != 0u;
+    const bool live_paint = layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint);
+    const bool own = layer.a > 0.5f * kRtLayerOwn && (live_paint || !configured);
+    return own ? min(rt_lin(layer.rgb), 0.9f) : rt_clear_art(at);
 }
 // By a given art colour (linear): the pixel's own, as its program gives it (its maps and vertex colour: rt_transmit.hlsl
 // takes the clear layer's), where the record's colour is the material's alone (rt_clear_through).

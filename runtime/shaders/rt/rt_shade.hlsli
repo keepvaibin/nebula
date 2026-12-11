@@ -269,7 +269,12 @@ float3 rt_water_way(float3 origin, float3 dir, float reach) {
 // its faces are not met again. The traced sheet and the surface the screen shows stand apart by its waves and its
 // facets, so the look out could start under its own sheet: it met it as water entered from the air, and the deep
 // water's colour took the whole window, the fortress past Bonefin's ball lost in teal.
+// Nor any other water face within kClearSheetGap of the place the look left by (g_water_left_at): a body drawn as stacked
+// sheets (Beach Bowl's OceanBowl, CxSeaMat and GxCupMat) is one surface, and by its own sheet alone the look out met
+// the next sheet a few units above and went back into the deep water's colour: a thin dark seam curving across the
+// sky seen up through Snell's window.
 static uint g_water_left = 0xFFFFFFFFu;
+static float3 g_water_left_at = float3(0.0f, 0.0f, 0.0f);
 bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out uint item, out uint triangle_, out float2 where_,
                       out float t) {
     RayDesc ray;
@@ -290,6 +295,12 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
             continue;
         }
         const float at_t = query.CandidateTriangleRayT();
+        if (g_water_left != 0xFFFFFFFFu) {
+            const float3 off = origin + dir * at_t - g_water_left_at;
+            if (dot(off, off) < kClearSheetGap * kClearSheetGap) {
+                continue;  // another sheet of the surface just left
+            }
+        }
         if (at_t < t) {
             t = at_t;
             item = candidate;
