@@ -6,6 +6,7 @@
 #include "galaxy/render/affine.h"
 #include "galaxy/render/render_config.h"
 #include "render/core/frame_core.h"
+#include "render/core/picture_eye.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_sphere.h"
 #include "render/core/rt_stages.h"
@@ -518,6 +519,27 @@ bool a_beam_keeps_its_way_share_and_reach() {
 // the cone through them: a spindle (a tip, a ring of 100 at the middle, a ring of 60 at the far end) and a Star Bit (five
 // spikes of 40 about its middle between a tip and a spread of spikes at the far end). As a lamp its spread rides in its kind word
 // (1/4096 a unit), it keeps a candela, and finish makes its colour I spread^2 / r^2 over the exposure.
+// A kept picture's camera line (core/picture_eye.h, RTQA-052): the harness camera step's form. The identity view's eye is
+// the origin looking along -z, up +y; a camera at (10, 20, 30) turned to look along +x (its rows: x (0, 0, 1), y up,
+// z (-1, 0, 0); t = -R e) gives that eye, a point 1000 along +x and its up, its fov_y in degrees. A view with no look
+// and an orthographic one (fov_y 0) give no line.
+bool a_pictures_camera_is_logged_as_the_camera_step_takes_it() {
+    bool ok = true;
+    const std::array<float, 12> identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    ok &= expect(picture_eye_line(identity, 0.7853982f) ==
+                     "[rt] picture eye: eye -0.000 -0.000 -0.000 at -0.000 -0.000 -1000.000 up 0.00000 1.00000 0.00000 fov_y 45.0000" ||
+                     picture_eye_line(identity, 0.7853982f) ==
+                         "[rt] picture eye: eye 0.000 0.000 0.000 at 0.000 0.000 -1000.000 up 0.00000 1.00000 0.00000 fov_y 45.0000",
+                 "the identity view: the origin, looking along -z");
+    const std::array<float, 12> turned = {0, 0, 1, -30, 0, 1, 0, -20, -1, 0, 0, 10};
+    ok &= expect(picture_eye_line(turned, 1.0471976f) ==
+                     "[rt] picture eye: eye 10.000 20.000 30.000 at 1010.000 20.000 30.000 up 0.00000 1.00000 0.00000 fov_y 60.0000",
+                 "a camera at (10, 20, 30) looking along +x");
+    ok &= expect(picture_eye_line(std::array<float, 12>{}, 1.0f).empty() && picture_eye_line(identity, 0.0f).empty(),
+                 "no look, or an orthographic view: no line");
+    return ok;
+}
+
 bool a_cone_of_light_is_measured_and_spreads() {
     bool ok = true;
     const auto rings = [](float near_r, float far_r, float far_z) {
@@ -2373,6 +2395,7 @@ int main() {
     ok &= the_emitters_are_finished_binned_and_linked();
     ok &= a_beam_keeps_its_way_share_and_reach();
     ok &= a_cone_of_light_is_measured_and_spreads();
+    ok &= a_pictures_camera_is_logged_as_the_camera_step_takes_it();
     ok &= the_stage_rows_are_read();
     ok &= the_effect_rows_are_read();
     if (!ok) {

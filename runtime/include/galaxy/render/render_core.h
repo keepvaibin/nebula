@@ -558,6 +558,8 @@ private:
     [[nodiscard]] gpu::Address ring_item_before(std::uint32_t index, gpu::Address own) const noexcept;
     void walk_scene_begin(const NebulaFramePass& pass);
     void walk_opaque_end(const NebulaFramePass& pass);
+    // The file an extension keeps this present's picture in (present_snapshot_path), the scene camera's line logged with it.
+    [[nodiscard]] std::string picture_snapshot_path(std::uint32_t kind) const;
     void walk_scene_end();
     void walk_target_begin(const NebulaFramePass& pass);
     void walk_target_end(std::uint32_t channels);
@@ -838,6 +840,11 @@ private:
     bool post_scene_known_ = false;
     SceneView post_scene_view_{};
     std::array<float, 12> post_scene_camera_{};
+    // The newest walked scene's perspective camera (its view rows and fov_y, radians), logged with each picture an
+    // extension keeps (picture_snapshot_path, core/picture_eye.h): a test can pin its camera at a picture's own pose.
+    bool picture_eye_known_ = false;
+    std::array<float, 12> picture_eye_view_{};
+    float picture_eye_fov_y_ = 0.0f;
     bool post_scene_ortho_ = false;
     float post_scene_target_[2]{};  // the scene target's pixels the viewport was placed in
     // draw.native's `picture`: which picture of the list this walk draws (0 the first, interpolated ones after).

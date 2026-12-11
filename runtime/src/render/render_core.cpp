@@ -33,6 +33,7 @@
 #include "galaxy/render/render_core.h"
 #include "render/core/frame_plan.h"
 #include "render/core/compose_plan.h"
+#include "render/core/picture_eye.h"
 #include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/present_pointer.h"
 #include "galaxy/render/render_queue.h"
@@ -151,7 +152,7 @@ std::uint32_t g_drawn_game_frame = 0u;
 // The file an extension keeps this present of the game's picture in (host_extension.h), or none. `kind` is a
 // NEBULA_EXT_PICTURE_*: the picture the game made shown for the first time, shown again, or a frame generated between
 // two of the game's, so a capture with interpolation on compares with one with it off by its game frames alone.
-std::string present_snapshot_path(std::uint32_t kind) {
+std::string present_snapshot_path_of(std::uint32_t kind) {
     if (!galaxy::extensions::keeps_pictures()) {
         return {};
     }
@@ -180,6 +181,17 @@ struct GameWaitTimer {
 };
 
 }  // anonymous namespace
+
+std::string RenderCore::picture_snapshot_path(std::uint32_t kind) const {
+    std::string path = present_snapshot_path_of(kind);
+    if (!path.empty() && picture_eye_known_) {
+        const std::string line = core::picture_eye_line(picture_eye_view_, picture_eye_fov_y_);
+        if (!line.empty()) {
+            std::cerr << line << '\n';
+        }
+    }
+    return path;
+}
 
 void lose_gpu_device() noexcept {
     g_lose_device.store(true, std::memory_order_release);
@@ -1893,7 +1905,7 @@ void RenderCore::present_black_picture(bool in_frame) {
     if (layout == nullptr || (black_shown_ && !native_settings_overlay_visible())) {
         return;
     }
-    const std::string snapshot_path = present_snapshot_path(NEBULA_EXT_PICTURE_GAME);
+    const std::string snapshot_path = picture_snapshot_path(NEBULA_EXT_PICTURE_GAME);
     if (!snapshot_path.empty()) {
         renderer_.set_debug_capture_paths(snapshot_path);
     }
@@ -1944,7 +1956,7 @@ void RenderCore::present_cached_display_on_thread(
     if (skip_duplicate_present) {
         return;
     }
-    const std::string snapshot_path = !count_game_display_present ? std::string{} : present_snapshot_path(duplicate_stamp ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
+    const std::string snapshot_path = !count_game_display_present ? std::string{} : picture_snapshot_path(duplicate_stamp ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
     if (!snapshot_path.empty()) {
         renderer_.set_debug_capture_paths(snapshot_path);
     }
@@ -2506,7 +2518,7 @@ void RenderCore::walk_frame(ListEntry& entry, const core::WalkTime& time, bool p
     galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);
     const bool real = time.t >= 1.0f;
     const DisplayTexture* selected = present ? display_pictures_.latest() : nullptr;
-    const std::string snapshot_path = selected != nullptr ? present_snapshot_path(real ? NEBULA_EXT_PICTURE_GAME : NEBULA_EXT_PICTURE_GENERATED) : std::string{};
+    const std::string snapshot_path = selected != nullptr ? picture_snapshot_path(real ? NEBULA_EXT_PICTURE_GAME : NEBULA_EXT_PICTURE_GENERATED) : std::string{};
     if (selected != nullptr) {
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths(snapshot_path);
@@ -2669,7 +2681,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     }
     std::int64_t handed_qpc = 0;  // the picture handed to the renderer's present (the step's work ends here on Metal)
     if (present_swap_chain) {
-        const std::string snapshot_path = present_snapshot_path(duplicate_display_present ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
+        const std::string snapshot_path = picture_snapshot_path(duplicate_display_present ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths(snapshot_path);
         }

@@ -2600,6 +2600,11 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
             post_scene_view_ = scene_depth_view(walk_view_projections_[pass.scene_view], viewport);
             std::memcpy(post_scene_camera_.data(), walk_cameras_[pass.scene_camera].data(), sizeof(post_scene_camera_));
             post_scene_ortho_ = view.orthographic != 0u;
+            if (!post_scene_ortho_) {
+                picture_eye_view_ = post_scene_camera_;
+                picture_eye_fov_y_ = walk_view_projections_[pass.scene_view].fov_y;
+                picture_eye_known_ = true;
+            }
             post_scene_target_[0] = static_cast<float>(renderer_.frame_map().width);
             post_scene_target_[1] = static_cast<float>(renderer_.frame_map().height);
             post_scene_known_ = true;
@@ -2619,6 +2624,11 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
             post_scene_view_ = scene_depth_view(walk_view_projections_[pass.scene_view], viewport);
             std::memcpy(post_scene_camera_.data(), walk_cameras_[pass.scene_camera].data(), sizeof(post_scene_camera_));
             post_scene_ortho_ = view.orthographic != 0u;
+            if (!post_scene_ortho_) {
+                picture_eye_view_ = post_scene_camera_;
+                picture_eye_fov_y_ = walk_view_projections_[pass.scene_view].fov_y;
+                picture_eye_known_ = true;
+            }
             post_scene_target_[0] = static_cast<float>(renderer_.frame_map().width);
             post_scene_target_[1] = static_cast<float>(renderer_.frame_map().height);
             post_scene_known_ = true;
