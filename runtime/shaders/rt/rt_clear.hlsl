@@ -335,9 +335,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
                            lamps;
         under = rt_blend_shown(t, (1.0f - cover).xxx, rt_fall_paint(art_whole, white, lit, v), cover);
         frame_share = (1.0f - cover) * saturate(2.0f * (1.0f - through.a));
-    } else if (glass && !air_body && !film && !crystal) {
+    } else if (glass && !air_body && !film && (!crystal || optics.body > 0.0f)) {
         // Its body's share: what its record keeps of the face from clear (transmission) and its painted body over that;
-        // ice at least kIceFrost of frost. Crystal, films and air bubbles are clear whole (their optics alone).
+        // ice at least kIceFrost of frost. Films and air bubbles are clear whole (their optics alone), and crystal with no
+        // body in its row: a crystal whose row gives it one (a station's deck or wall over empty space, RTAAA-023)
+        // scatters it softly as frosted glass does, never a black hole where nothing lies behind it.
         const float body_share = mode == kOpticIce ? max(optics.body, kIceFrost) : optics.body;
         const float clear_ = saturate(optics.clear_ * (1.0f - body_share));
         if (clear_ < 1.0f) {
@@ -347,7 +349,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
             // a void; else lit by the sun and the sky where its colour sums the lights (item word 1, kItemLit), as the
             // game draws it where it takes none.
             const float3 body = clear_body_art(at, g_layer_base.Load(here));
-            const bool soft = mode == kOpticIce || (mode == kOpticGlass && optics.body > 0.0f);
+            const bool soft = mode == kOpticIce || ((mode == kOpticGlass || crystal) && optics.body > 0.0f);
             const bool body_lit = (g_items.Load(at + 4u) & kItemLit) != 0u;
             const float3 lit = soft ? clear_soft_lit(at, n, v, sun_traced, sky)
                                : body_lit ? (sun_traced ? rt_sun_facing(dot(n, g_sun.xyz)) : float3(0.0f, 0.0f, 0.0f)) * v + sky

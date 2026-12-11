@@ -77,6 +77,7 @@ static const uint kFallLooks = 2u;  // a fall's looks a pixel (main: fall_side)
 // Under water, the window's edge: past this share of Fresnel's mirror from inside, the window's look and the mirror's
 // both (main), each by its share.
 static const float kWindowEdge = 0.08f, kWindowSoft = 0.02f, kWindowSoftMost = 0.12f;
+static const float kUnderWaveBend = 0.25f;  // the ripple's share of the surface's tilt seen from under water
 // The ray cone's refracted spread (ray cones' curvature term, below) at most this many pixels' angles: where the
 // normal turns sharply between neighbours (a crest's edge, a fall's rib, two triangles of a coarse sheet) the cone
 // otherwise took the whole turn, and the bed's texture switched between its finest level and a blur from one pixel to
@@ -491,6 +492,7 @@ float rt_paint_line(int3 here, float4 layer, uint item) {
 // its own. A shelf's bed goes on down kShelfSlope units a unit from its edge.
 static const uint kShelfLooks = 8u;
 static const float kShelfReach = 1600.0f, kShelfDip = 0.45f, kShelfSlope = 1.0f;
+static const float kFloorFarthest = 65536.0f;  // a drawn floor's way under water past which the depth holds no floor
 bool shelf_near(float3 at, float3 n, out float3 bed, out float off, out float deep) {
     bed = float3(0.0f, 0.0f, 0.0f);
     off = kShelfReach;
@@ -576,23 +578,42 @@ void main(uint3 thread : SV_DispatchThreadID) {
         // toward the eye: from the air as it is, from the bed by the way back down to it.
         const RtSurface u = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
         const float3 eye_dir = normalize(u.at);
-        // Toward the eye (down into the water). The look's cone is widened by the waves' curvature, magnified as
-        // refraction out of the water magnifies it toward the window's rim, and the rim is eased over the cosines
-        // kWindowSoft about the pixel's (and the waves' turn). By the pixel's angle alone each pixel near the critical
-        // angle went to the sky or the mirror on its own: Bonefin's sea ceiling a posterized patchwork (RTAAA-028). The
-        // waves' tilt stays whole: damped toward the facet's normal, the sea's flat triangles showed as straight edges.
-        const float3 un = dot(u.smooth_, eye_dir) < 0.0f ? u.smooth_ : u.normal;
+        // Toward the eye (down into the water). The surface's own smooth shape (its vertices' normal where the eye's ray
+        // meets it, no ripple: rt_hit_read) with kUnderWaveBend of the ripple's tilt over it, as the look down from the
+        // air takes kWaterWaveBend of it. By the ripple whole each pixel near the critical angle went to the sky or the
+        // mirror on its own: Bonefin's sea ceiling a camouflage of green, yellow and dark blue patches (RTAAA-028); damped
+        // toward the flat facet's normal instead, the sea's triangles showed as straight edges.
+        const float3 un_waves = dot(u.smooth_, eye_dir) < 0.0f ? u.smooth_ : -u.smooth_;
+        float3 un_shape = un_waves;
+        {
+            uint s_item, s_triangle;
+            float2 s_where;
+            float s_t;
+            if (rt_water_nearest(float3(0.0f, 0.0f, 0.0f), eye_dir, 0.0f, length(u.at) * 1.02f + 2.0f, s_item, s_triangle, s_where, s_t) &&
+                s_item == item - 1u) {
+                RtHit sh;
+                rt_hit_read(s_item, s_triangle, s_where, s_t, float3(0.0f, 0.0f, 0.0f), eye_dir, abs(g_ray.x), sh);
+                un_shape = dot(sh.ns, eye_dir) < 0.0f ? sh.ns : -sh.ns;
+            }
+        }
+        const float3 un_mixed = lerp(un_shape, un_waves, kUnderWaveBend);
+        const float3 un = dot(un_mixed, un_mixed) > 1e-6f ? normalize(un_mixed) : un_shape;
         const uint water_ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
         const float water_ior = water_ior_bits != 0u ? 1.0f + float(water_ior_bits) / 100.0f : 1.333f;
         const float c_in = saturate(-dot(eye_dir, un));
         const float c_out = sqrt(max(1.0f - water_ior * water_ior * (1.0f - c_in * c_in), 0.0f));
-        const float turn_under = normals_turn(int2(id.xy), item, u.smooth_);
-        const float under_cone = abs(g_ray.x) + min((water_ior - 1.0f) * turn_under * water_ior * c_in / max(c_out, 0.1f),
+        // The waves' spread of slopes about the pixel: the ripple's own tilt from the shape (at its kept share) and its
+        // turn to the neighbours. The look's cone takes it, magnified as refraction out of the water magnifies it toward
+        // the window's rim; the rim is the Fresnel share averaged over that spread of cosines (a binomial five-tap
+        // kernel, kWindowSoft at least), so the window fades into the mirror as a real rippled surface does.
+        const float tilt = kUnderWaveBend * (length(un_waves - un_shape) + normals_turn(int2(id.xy), item, u.smooth_));
+        const float under_cone = abs(g_ray.x) + min((water_ior - 1.0f) * tilt * water_ior * c_in / max(c_out, 0.1f),
                                                     kConeTurnPixels * abs(g_ray.x));
-        const float rim = min(kWindowSoft + water_ior * turn_under, kWindowSoftMost);
+        const float rim = min(kWindowSoft + water_ior * sqrt(max(1.0f - c_in * c_in, 0.0f)) * tilt, kWindowSoftMost);
         float mirror_share = 0.0f;
-        [unroll] for (int tap = -1; tap <= 1; ++tap) {
-            mirror_share += rt_fresnel_seen(1.0f / water_ior, c_in + float(tap) * rim) / 3.0f;
+        [unroll] for (int tap = -2; tap <= 2; ++tap) {
+            const float weight = tap == 0 ? 6.0f : abs(tap) == 1 ? 4.0f : 1.0f;
+            mirror_share += weight / 16.0f * rt_fresnel_seen(1.0f / water_ior, c_in + 0.5f * float(tap) * rim);
         }
         // Out at the rim where the pixel's own cosine is past it: along the surface, the window's edge.
         const float3 out_bent = refract(eye_dir, un, water_ior);
@@ -904,39 +925,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
                         to_surface = s.skin / max(-dot(dir, n), 0.05f);
                     }
                 }
-                // A floor the game draws that the tracer does not hold (the depth has a bed behind the surface, but no
-                // look meets it: Beach Bowl's pool floor past its sand shelf): the bed goes on down from the nearest
-                // traced shelf's edge (shelf_near), the look aimed at the shelf's sand, the way under water that look's
-                // plus kShelfSlope of the way from the edge, the deep share rising with it. Left bottomless there, the
-                // pool beside the shelf took the game's deep paint whole at the sand mesh's edge: a straight seam
-                // between the shallows and the pool across the cove (RTAAA-036; seen in a debug view: no look met,
-                // the depth's bed behind, a shelf near). Water over the open (no bed in the depth: a ring, a ball, a sea
-                // over the void) keeps its own way.
-                bool shelf_used = false;
-                if (!k.met && eye_way > 1.0f && !rt_eye_under() && !unbent) {
-                    float3 shelf_bed;
-                    float shelf_off;
-                    if (shelf_near(above, n, shelf_bed, shelf_off, shelf_deep)) {
-                        const float3 to_bed = shelf_bed - above;
-                        const float reach = length(to_bed);
-                        const TransmitLook again = transmit_look(above, to_bed / reach, reach + kBedSlack, cone, true);
-                        if (again.met) {
-                            k = again;
-                            dir = again.dir;
-                            to_surface = s.skin / max(-dot(dir, n), 0.05f);
-                            // From the shelf's edge down to the drawn floor's own depth (the depth's bed, eye_way past
-                            // the surface) over kShelfReach of the way from the edge: the edge's way at the edge, the
-                            // floor's by the reach, where the traced floor further out takes over (s4: by the edge's
-                            // slope alone the way stayed a shelf's, a step where the traced pool floor began).
-                            const float look_way = max(k.far_ - to_surface, 0.0f);
-                            const float edge_way = kShelfSlope * shelf_off;
-                            shelf_way = lerp(edge_way, max(eye_way - look_way, edge_way), smoothstep(0.0f, kShelfReach, shelf_off));
-                            shelf_used = true;
-                        }
-                    }
-                }
-                // A floor stands there (the depth's): never bottomless, its depth the way's.
-                shelf_deep = 0.0f;
                 // A sheet under the shore's edge: the water mesh runs on under the sand, and the pixel's point lies
                 // within the depth's slack behind the drawn sand (kClearSlack). The look from over that point starts
                 // inside the sand and meets nothing, which read as deep water: a dark line along every shore. Its bed
@@ -954,6 +942,44 @@ void main(uint3 thread : SV_DispatchThreadID) {
                         shore_way = max(eye_way, 0.0f);
                     }
                 }
+                // A floor the game draws that the tracer does not hold (the depth has a bed behind the surface, but no
+                // look meets it: Beach Bowl's pool floor past its sand shelf): the bed goes on down from the nearest
+                // traced shelf's edge (shelf_near), the look aimed at the shelf's sand, the way under water that look's
+                // plus kShelfSlope of the way from the edge, the deep share rising with it. Left bottomless there, the
+                // pool beside the shelf took the game's deep paint whole at the sand mesh's edge: a straight seam
+                // between the shallows and the pool across the cove (RTAAA-036; seen in a debug view: no look met,
+                // the depth's bed behind, a shelf near). Water over the open (no bed in the depth: a ring, a ball, a sea
+                // over the void) keeps its own way. After the shore's look: where the depth's bed is a traced surface (the
+                // shelf's own side under the eye's ray) that look meets it; taken by the shelf's look first, the side's
+                // shaded face showed through no water, a brown line along the shelf's edge (s4 to m13). So does water whose depth holds the sky or the far plane (no
+                // floor: eye_way not under kFloorFarthest; at infinity the ramp below was 0 x inf, a NaN pixel along
+                // Beach Bowl's shoreline, RTAAA-042).
+                bool shelf_used = false;
+                if (!k.met && eye_way > 1.0f && eye_way < kFloorFarthest && !rt_eye_under() && !unbent) {
+                    float3 shelf_bed;
+                    float shelf_off;
+                    if (shelf_near(above, n, shelf_bed, shelf_off, shelf_deep)) {
+                        const float3 to_bed = shelf_bed - above;
+                        const float reach = length(to_bed);
+                        const TransmitLook again = transmit_look(above, to_bed / reach, reach + kBedSlack, cone, true);
+                        if (again.met) {
+                            k = again;
+                            dir = again.dir;
+                            to_surface = s.skin / max(-dot(dir, n), 0.05f);
+                            // From the shelf's edge down to the drawn floor's own depth (the depth's bed, eye_way past
+                            // the surface) over kShelfReach of the way from the edge: the edge's way at the edge, the
+                            // floor's by the reach, where the traced floor further out takes over (s4: by the edge's
+                            // slope alone the way stayed a shelf's, a step where the traced pool floor began).
+                            const float look_way = max(k.far_ - to_surface, 0.0f);
+                            const float edge_way = kShelfSlope * shelf_off;
+                            const float floor_way = clamp(eye_way - look_way, edge_way, kFloorFarthest);
+                            shelf_way = edge_way + smoothstep(0.0f, kShelfReach, shelf_off) * (floor_way - edge_way);
+                            shelf_used = true;
+                        }
+                    }
+                }
+                // A floor stands there (the depth's): never bottomless, its depth the way's.
+                shelf_deep = 0.0f;
             }
             if (!solid || k.met) {
                 // The end: a solid thing met, or the look on into the scene.
