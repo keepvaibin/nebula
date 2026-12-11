@@ -1129,7 +1129,28 @@ fn unlit_insides_show_their_art() {
         }
     }
     let lit = in_family(&families, &LIT_PAINT);
-    assert!(lit.len() >= 11, "the lit paint: {}", lit.len());
+    // Good Egg's capsule (8) and the garbage Gearmo; the other Gearmos are ATLAS_PAINT (12-11, RTAAA-041).
+    assert!(lit.len() >= 9, "the lit paint: {}", lit.len());
+    let atlas = in_family(&families, &ATLAS_PAINT);
+    assert_eq!(atlas.len(), ATLAS_PAINT.len(), "each atlas paint a material of the game");
+    for &(model, material) in &atlas {
+        let row = review.merged(model, material);
+        let want = if material == "BodyMat2_v" { ATLAS_PAINT_FACE } else { ATLAS_PAINT_BODY };
+        let ok = row.as_ref().is_some_and(|r| {
+            r.class == Some(Class::Dielectric)
+                && !r.keep_program
+                && r.metal == Some(0.0)
+                && r.roughness == Some(ATLAS_PAINT_ROUGHNESS)
+                && r.traced_hidden != Some(true)
+                && r.colour == Some(want)
+        });
+        if !ok {
+            faults.push(format!("atlas paint {model} {material}: not paint in its atlas's colour {want:?} ({:?})", row.map(|r| (r.class, r.metal, r.colour))));
+        }
+        if in_family(&families, &BARE_METALS).contains(&(model, material)) {
+            faults.push(format!("atlas paint {model} {material}: also a bare metal"));
+        }
+    }
     for &(model, material) in &lit {
         let row = review.merged(model, material);
         if !row.as_ref().is_some_and(|r| r.class == Some(Class::Dielectric) && r.keep_program && r.metal == Some(0.0) && r.traced_hidden != Some(true) && r.colour.is_none()) {
@@ -1177,6 +1198,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let gold: BTreeSet<_> = coins.union(&program).copied().collect();
     let bare = in_family(&families, &BARE_METALS);
     let lit_paint = in_family(&families, &LIT_PAINT);
+    let atlas_paint = in_family(&families, &ATLAS_PAINT);
     let backed = in_family(&families, &BACKED_WINDOWS);
     let (frosted, void_tubes, globes) = (in_family(&families, &FROSTED_VOID_GLASS), in_family(&families, &VOID_TUBES), in_family(&families, &WATER_GLOBES));
     let (airs, fills) = (in_family(&families, &AIR_BUBBLES), in_family(&families, &HIDDEN_FILLS));
@@ -1260,6 +1282,14 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         let violet = c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).zip(PURPLE_COLOUR).all(|(got, want)| (got - want).abs() <= 0.006);
         if purple.contains(&key) && (class != "gloss" || (number(4) - PURPLE_METAL).abs() > 0.005 || c[13] == "1" || !violet) {
             faults.push(format!("{pair}: the purple coin cooked {class} metal {}", c[4]));
+        }
+        // Gearmo's atlas paint cooks dielectric in its row's colour, its program not kept (RTAAA-041).
+        if atlas_paint.contains(&key) {
+            let want = if material == "BodyMat2_v" { ATLAS_PAINT_FACE } else { ATLAS_PAINT_BODY };
+            let base_ok = c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).zip(want).filter(|(got, w)| (got - w).abs() <= 0.006).count() == 3;
+            if class != "dielectric" || c[13] == "1" || !base_ok || c[24] == rt_measure::PROGRAM_KEPT {
+                faults.push(format!("{pair}: atlas paint cooked {class} base {} rule {:?}", c[8], c[24]));
+            }
         }
         if lit_paint.contains(&key) && (class != "dielectric" || c[13] == "1") {
             faults.push(format!("{pair}: lit paint cooked {class} hidden {}", c[13]));
