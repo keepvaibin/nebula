@@ -599,6 +599,11 @@ struct RtFrameInput {
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
 
+// The eye stands where it stood the frame before (eye_from_before the identity: its turn to 1e-4, its move to 1e-4 and a
+// millionth of the eye's distance from the origin, past a still view's float drift): the path tracer's means go on and
+// the radiance cache's cells do not age.
+[[nodiscard]] bool rt_view_held(const RtFrameInput& in) noexcept;
+
 // What a frame did.
 struct RtFrameReport {
     std::uint32_t recorded = 0u;     // passes recorded

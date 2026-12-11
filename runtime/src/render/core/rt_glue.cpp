@@ -1689,8 +1689,19 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                                  : 2u * counted[60] >= traced     ? "the most kept"
                                  : 2u * counted[59] >= traced     ? "1024 or more"
                                                                   : "under 1024";
-            std::fprintf(stderr, "[rt] frame %llu: paths a pixel: %u pixels traced, the fewest %u, the median %s; %u at 1024 or more, %u at the most kept (%u)\n",
-                         static_cast<unsigned long long>(frame_index_), traced, fewest, median, counted[59], counted[60], core::kRtPathsMost);
+            // The view's move from the frame before and the eye's farthest coordinate: the means start again past what
+            // rt_walk.cpp rt_view_held holds (a turn of 1e-4, a move of 1e-4 and a millionth of that coordinate).
+            double turned = 0.0, moved = 0.0, eye_out = 0.0;
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    turned = std::max(turned, std::fabs(double{in.eye_from_before[r][c]} - (r == c ? 1.0 : 0.0)));
+                }
+                moved = std::max(moved, std::fabs(double{in.eye_from_before[r][3]}));
+                eye_out = std::max(eye_out, std::fabs(double{in.world_from_eye[r][3]}));
+            }
+            std::fprintf(stderr, "[rt] frame %llu: paths a pixel: %u pixels traced, the fewest %u, the median %s; %u at 1024 or more, %u at the most kept (%u); the view's move %.2g turned, %.2g units, the eye's farthest coordinate %.0f\n",
+                         static_cast<unsigned long long>(frame_index_), traced, fewest, median, counted[59], counted[60], core::kRtPathsMost,
+                         turned, moved, eye_out);
         }
         if (frame_index_ >= rt_->next_summary) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.

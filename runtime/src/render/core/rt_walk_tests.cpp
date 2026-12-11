@@ -3,6 +3,7 @@
 // scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene
 // is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
 // none.
+#include "galaxy/render/affine.h"
 #include "galaxy/render/render_config.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_stages.h"
@@ -818,6 +819,44 @@ bool active_runs_the_graph() {
 
     walk.stop();
     ok &= expect(!walk.started(), "stopping lets everything go");
+    return ok;
+}
+
+// The eye held: a view the same as the frame before's, its move made as rt_glue.cpp makes it (the view times the inverse
+// of the view before, in floats), is held at every distance from the world's origin; a real move or turn, however
+// small against the scene, is not.
+bool a_still_view_is_held_anywhere() {
+    bool ok = true;
+    const auto input = [](const Affine34& now, const Affine34& before) {
+        RtFrameInput in;
+        Affine34 world_from_eye{}, world_from_before{};
+        (void)affine_inverse(now, world_from_eye);
+        (void)affine_inverse(before, world_from_before);
+        const Affine34 eye_from_before = affine_multiply(now, world_from_before);
+        std::memcpy(in.world_from_eye, world_from_eye.data(), sizeof(in.world_from_eye));
+        std::memcpy(in.eye_from_before, eye_from_before.data(), sizeof(in.eye_from_before));
+        return in;
+    };
+    // A view turned about two axes (no term of it 0 or 1), its eye `away` units out along (0.6, 0.48, -0.64).
+    const auto view = [](float away, float nudge, float turn) {
+        const float a = 0.7f + turn, b = 0.4f, ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+        const float r[3][3] = {{ca, 0.0f, -sa}, {sa * sb, cb, ca * sb}, {sa * cb, -sb, ca * cb}};
+        const float eye[3] = {0.6f * away + nudge, 0.48f * away, -0.64f * away};
+        Affine34 v{};
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                v[static_cast<std::size_t>(i * 4 + j)] = r[i][j];
+            }
+            v[static_cast<std::size_t>(i * 4 + 3)] = -(r[i][0] * eye[0] + r[i][1] * eye[1] + r[i][2] * eye[2]);
+        }
+        return v;
+    };
+    for (const float away : {0.0f, 300.0f, 2000.0f, 8000.0f, 30000.0f, 120000.0f}) {
+        const Affine34 still = view(away, 0.0f, 0.0f);
+        ok &= expect(rt_view_held(input(still, still)), "a still view is held, however far from the origin");
+        ok &= expect(!rt_view_held(input(view(away, 0.05f + 2e-6f * away, 0.0f), still)), "a move of a twentieth of a unit is not");
+        ok &= expect(!rt_view_held(input(view(away, 0.0f, 3e-4f), still)), "a turn of 0.0003 radians is not");
+    }
     return ok;
 }
 
@@ -1786,6 +1825,7 @@ int main() {
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= the_reference_traces_every_sample();
+    ok &= a_still_view_is_held_anywhere();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_guides_are_made_when_asked();
     ok &= the_signals_go_raw_only_with_the_guides();

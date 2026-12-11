@@ -214,20 +214,27 @@ struct SkinConstants {
     float root[3][4];      // the root's space from the eye's: here the world's, so the posed vertices are the world's
 };
 
-// The eye stands where it stood the frame before: its move from there none, to a part in ten thousand (the path
-// tracer's means go on; the radiance cache's cells do not age).
+}  // namespace
+
 bool rt_view_held(const RtFrameInput& in) noexcept {
+    // The eye's farthest coordinate: a still view's move, the view times the inverse of the same view in floats, keeps
+    // up to 2.4e-7 of the eye's distance from the world's origin (1e-4 alone held no still view past ~1000 units, so the
+    // path tracer's means started again every frame at 16 paths and the radiance cache aged under a still view).
+    float away = 0.0f;
+    for (int r = 0; r < 3; ++r) {
+        away = std::max(away, std::fabs(in.world_from_eye[r][3]));
+    }
+    const float moved_most = 1e-4f + 1e-6f * away;
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 4; ++c) {
-            if (!(std::fabs(in.eye_from_before[r][c] - (r == c ? 1.0f : 0.0f)) <= 1e-4f)) {
+            const float most = c == 3 ? moved_most : 1e-4f;
+            if (!(std::fabs(in.eye_from_before[r][c] - (r == c ? 1.0f : 0.0f)) <= most)) {
                 return false;
             }
         }
     }
     return true;
 }
-
-}  // namespace
 
 const RtResInfo& rt_res_info(RtRes res) noexcept { return kInfo[static_cast<std::size_t>(res)]; }
 
