@@ -856,10 +856,24 @@ fn no_raster_crutch_and_no_clear_stone() {
         }
     }
     let live = in_family(&families, &LIVE_PROGRAMS);
-    assert!(live.len() >= 20, "the live programs: {}", live.len());
+    assert!(live.len() >= 22, "the live programs: {}", live.len());
     for (model, material) in live {
         if !review.merged(model, material).is_some_and(|r| r.keep_program && r.colour.is_none()) {
             faults.push(format!("live program {model} {material}: its program not kept"));
+        }
+    }
+    let (brass, glows) = (in_family(&families, &LIVE_BRASS), in_family(&families, &LIVE_GLOWS));
+    assert_eq!((brass.len(), glows.len()), (LIVE_BRASS.len(), LIVE_GLOWS.len()), "each live brass and glow a material of the game");
+    for &(model, material) in &brass {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Gloss) && r.metal == Some(1.0) && r.roughness == Some(LIVE_BRASS_ROUGHNESS)) {
+            faults.push(format!("live brass {model} {material}: {:?}", row.map(|r| (r.class, r.metal, r.roughness))));
+        }
+    }
+    for &(model, material) in &glows {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Emissive) && r.metal.is_none() && r.emission.is_none()) {
+            faults.push(format!("live glow {model} {material}: {:?}", row.map(|r| (r.class, r.metal, r.emission))));
         }
     }
     let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
@@ -1167,9 +1181,13 @@ fn unlit_insides_show_their_art() {
             faults.push(format!("lit paint {model} {material}: not lit paint that keeps its program ({:?})", row.map(|r| (r.class, r.metal_kind))));
         }
     }
+    // A live glow (LIVE_GLOWS, by name only) keeps its program as an emissive: its colour is its live vertex colour,
+    // which no cooked base holds (RTAAA-043).
+    let live_glows = in_family(&families, &LIVE_GLOWS);
     for (model, material) in families.keys() {
         let Some(row) = review.merged(model, material) else { continue };
-        if row.keep_program && !matches!(row.class, Some(Class::Gloss | Class::Dielectric | Class::Painted)) {
+        let glow = live_glows.contains(&(model.as_str(), material.as_str())) && row.class == Some(Class::Emissive);
+        if row.keep_program && !glow && !matches!(row.class, Some(Class::Gloss | Class::Dielectric | Class::Painted)) {
             faults.push(format!("{model} {material}: kind program on a {:?} (a clear or metal class has no program to keep)", row.class));
         }
     }
@@ -1209,6 +1227,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let bare = in_family(&families, &BARE_METALS);
     let lit_paint = in_family(&families, &LIT_PAINT);
     let atlas_paint = in_family(&families, &ATLAS_PAINT);
+    let (live_brass, live_glows) = (in_family(&families, &LIVE_BRASS), in_family(&families, &LIVE_GLOWS));
     let backed = in_family(&families, &BACKED_WINDOWS);
     let (frosted, void_tubes, globes) = (in_family(&families, &FROSTED_VOID_GLASS), in_family(&families, &VOID_TUBES), in_family(&families, &WATER_GLOBES));
     let (airs, fills) = (in_family(&families, &AIR_BUBBLES), in_family(&families, &HIDDEN_FILLS));
@@ -1301,6 +1320,14 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
             if class != "dielectric" || c[13] == "1" || !base_ok || c[24] == rt_measure::PROGRAM_KEPT {
                 faults.push(format!("{pair}: atlas paint cooked {class} base {} rule {:?}", c[8], c[24]));
             }
+        }
+        // The Observatory's brass and compass star cook with their live program (RTAAA-043): never the clear glass
+        // that drew them black.
+        if live_brass.contains(&key) && (class != "gloss" || number(4) != 1.0 || c[13] == "1" || c[24] != rt_measure::PROGRAM_KEPT) {
+            faults.push(format!("{pair}: live brass cooked {class} metal {} hidden {} rule {:?}", c[4], c[13], c[24]));
+        }
+        if live_glows.contains(&key) && (class != "emissive" || c[13] == "1" || c[24] != rt_measure::PROGRAM_KEPT) {
+            faults.push(format!("{pair}: a live glow cooked {class} hidden {} rule {:?}", c[13], c[24]));
         }
         if lit_paint.contains(&key) && (class != "dielectric" || c[13] == "1") {
             faults.push(format!("{pair}: lit paint cooked {class} hidden {}", c[13]));
