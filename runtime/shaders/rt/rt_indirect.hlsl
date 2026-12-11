@@ -235,30 +235,34 @@ void main(uint3 id : SV_DispatchThreadID) {
         // whose bound reaches past it, the Lava Reactor's lava sun): the ray looks on to kRtFarAway, and a glowing
         // surface met there gives its own light in place of the sky's (the dome is the backdrop behind it). By the
         // reach alone the rock faces turned to that lava took the black of space.
-        bool far_lit = false;
-        if (met != 2u && (g_more.z & kRtFarGlow) != 0u) {
-            uint far_item, far_triangle;
-            float2 far_where;
-            float far_t;
-            const float3 past = from + dir * kIndirectReach;
-            if (rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSolid | kMaskCutout | kMaskGlow, far_item, far_triangle, far_where, far_t)) {
-                RtHit h;
-                rt_hit_read(far_item, far_triangle, far_where, far_t, past, dir, 0.05f, h);
+        // Both hits are read by one rt_hit_read, a look a turn ([loop]: the pass holds one copy of the read, not two):
+        // look 0 the far glowing surface (when the far ray met one), look 1 the gathered hit. A far hit that does not
+        // glow falls back to the gathered one, as before.
+        uint far_item = 0u, far_triangle = 0u;
+        float2 far_where = float2(0.0f, 0.0f);
+        float far_t = 0.0f;
+        const float3 past = from + dir * kIndirectReach;
+        const bool far_met = met != 2u && (g_more.z & kRtFarGlow) != 0u &&
+                             rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSolid | kMaskCutout | kMaskGlow, far_item, far_triangle, far_where, far_t);
+        [loop] for (uint look = far_met ? 0u : 1u; look < 2u; ++look) {
+            const bool far_look = look == 0u;
+            if (!far_look && met == 0u) {
+                fresh.at = from + dir * kIndirectReach;
+                fresh.light = rt_sky_mean();  // nothing at all, no dome: the lighting sky's mean
+                break;
+            }
+            RtHit h;
+            rt_hit_read(far_look ? far_item : item, far_look ? far_triangle : triangle_, far_look ? far_where : where_,
+                        far_look ? far_t : far_, far_look ? past : from, dir, 0.05f, h);
+            if (far_look) {
                 if (h.glows || (h.item_flags & kRtItemArea) != 0u) {
                     fresh.at = h.at;
                     fresh.n = h.ng;
                     fresh.light = rt_hit_emission(h, true);
-                    far_lit = true;
+                    break;
                 }
+                continue;
             }
-        }
-        if (far_lit) {
-        } else if (met == 0u) {
-            fresh.at = from + dir * kIndirectReach;
-            fresh.light = rt_sky_mean();  // nothing at all, no dome: the lighting sky's mean
-        } else {
-            RtHit h;
-            rt_hit_read(item, triangle_, where_, far_, from, dir, 0.05f, h);
             fresh.at = h.at;
             if (met == 1u || (h.item_flags & kItemSky) != 0u) {
                 fresh.light = rt_sky_lighting(rt_dome_light(h));  // against the dome's mean: rt_count_dome_directions
