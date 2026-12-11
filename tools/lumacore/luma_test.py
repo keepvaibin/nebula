@@ -823,7 +823,7 @@ def read_steps(t, bare, classes, rate=None):
     pictures = set()
     actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "row", "picture", "call", "read", "stage", "wait", "hash",
                "end", "take_out", "reload", "forget", "copy_file", "load_file", "erase_file", "new_file", "window",
-               "lose_device"}
+               "lose_device", "freeze"}
     for i, s in enumerate(steps):
         path = "steps[%d]" % i
         if not isinstance(s, dict):
@@ -945,6 +945,15 @@ def read_steps(t, bare, classes, rate=None):
             if not (isinstance(v, list) and len(v) == 2 and all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 65535 for n in v)):
                 raise HarnessError("%s.window is [width, height] in pixels, each 1 to 65535" % path)
             step["line"] = "window %d %d" % (v[0], v[1])
+        elif action == "freeze":
+            # The world held from the next frame (the time service's hold), or let go: no world step while held, so Mario,
+            # lava, particles and the camera stand still, and the game draws the held scene each frame as under the HOME
+            # Menu, without a menu. The frames go on, so later steps (a picture) come at their frames. Held to the run's
+            # end unless a later "freeze": false lets go. For the path-traced reference's stills (rt-paths: 1024 paths
+            # a pixel need the same scene for 64 frames or more).
+            if not isinstance(v, bool):
+                raise HarnessError("%s.freeze takes true (the world held from the next frame) or false (let go)" % path)
+            step["line"] = "game freeze %d" % (1 if v else 0)
         elif action == "lose_device":
             # The graphics device lost at the renderer's next frame, as a driver reset loses it.
             if v is not True:

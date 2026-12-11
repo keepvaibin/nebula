@@ -186,6 +186,7 @@ A fact condition takes any check from [Fact checks](#fact-checks) except `far`. 
 | `forget` | `{"forget": "gold-throw"}` | Presses **FORGET** on a removed mod in the **MODS** page. |
 | `wait` | `{"wait": true}` | Does nothing. Use it to hang an `after` on. |
 | `window` | `{"window": [960, 540]}` | Resizes the inside of the game's window, as a player dragging its edge does: `[width, height]` in pixels, each 1 to 65535. |
+| `freeze` | `{"freeze": true}` | Holds the world from the next frame: nothing in it moves (Mario, enemies, lava, particles, the camera), and the game draws the same scene every frame, as under the HOME Menu but with no menu. Frames go on, so later steps still come at their frames. `{"freeze": false}` lets go; otherwise it holds to the end. For pictures that need a still scene for many frames, such as the path-traced reference (`rt-paths`). |
 | `lose_device` | `{"lose_device": true}` | Loses the graphics device at the renderer's next frame, as a driver reset does. The game must make it again and go on. |
 | `end` | `{"end": true}` | Ends the test on this frame. |
 
