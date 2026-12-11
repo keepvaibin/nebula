@@ -921,14 +921,19 @@ void main(uint3 id : SV_DispatchThreadID) {
                             k = again;
                             dir = again.dir;
                             to_surface = s.skin / max(-dot(dir, n), 0.05f);
-                            shelf_way = kShelfSlope * shelf_off;
+                            // From the shelf's edge down to the drawn floor's own depth (the depth's bed, eye_way past
+                            // the surface) over kShelfReach of the way from the edge: the edge's way at the edge, the
+                            // floor's by the reach, where the traced floor further out takes over (s4: by the edge's
+                            // slope alone the way stayed a shelf's, a step where the traced pool floor began).
+                            const float look_way = max(k.far_ - to_surface, 0.0f);
+                            const float edge_way = kShelfSlope * shelf_off;
+                            shelf_way = lerp(edge_way, max(eye_way - look_way, edge_way), smoothstep(0.0f, kShelfReach, shelf_off));
                             shelf_used = true;
                         }
                     }
                 }
-                if (!shelf_used) {
-                    shelf_deep = 0.0f;
-                }
+                // A floor stands there (the depth's): never bottomless, its depth the way's.
+                shelf_deep = 0.0f;
                 // A sheet under the shore's edge: the water mesh runs on under the sand, and the pixel's point lies
                 // within the depth's slack behind the drawn sand (kClearSlack). The look from over that point starts
                 // inside the sand and meets nothing, which read as deep water: a dark line along every shore. Its bed
