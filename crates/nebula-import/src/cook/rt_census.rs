@@ -550,6 +550,9 @@ pub const PURPLE_METAL: f32 = 0.5;
 /// it read one flat blue-violet under the castle's night sky, RTAAA-009), no light of its own (a lamp lit the patch
 /// inside its own sun shadow, purple streaks under each coin at night: Agent 3 12-10 02:53).
 pub const PURPLE_COINS: [(&str, &str); 1] = [("purplecoin", "lambert3_v")];
+/// The purple coin's colour (RTAAA-040): the violet its stage shows (it squares its purple Env5 map, mean 0.60 0.42
+/// 0.74), not its sheen's unsquared hue, which read deep indigo in RT and the path tracer alike.
+pub const PURPLE_COLOUR: [f32; 3] = [0.65, 0.31, 1.0];
 
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
 pub const SOFT: Recipe = Recipe { class: "dielectric", roughness: Some(0.8), ior: None, tint_keep: None, body: None };

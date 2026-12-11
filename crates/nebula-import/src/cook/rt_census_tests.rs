@@ -633,7 +633,7 @@ fn metals_are_bare_painted_or_collectible() {
     }
     for (model, material) in in_family(&families, &PURPLE_COINS) {
         let row = review.merged(model, material).unwrap_or_default();
-        if row.class != Some(Class::Gloss) || row.metal != Some(PURPLE_METAL) || row.roughness != Some(GOLD_ROUGHNESS) || row.metal_kind != Some(255) || row.colour.is_some()
+        if row.class != Some(Class::Gloss) || row.metal != Some(PURPLE_METAL) || row.roughness != Some(GOLD_ROUGHNESS) || row.metal_kind != Some(255) || row.colour != Some(PURPLE_COLOUR)
             || row.traced_hidden == Some(true) || row.traced_raster || glow_of(&glows, model, material).is_some_and(|g| g > 0.0) || row.emission.is_some()
         {
             more.push(format!("purple coin {model} {material}: {:?}", (row.class, row.metal, row.metal_kind, row.roughness, row.colour)));
@@ -1198,7 +1198,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
                 faults.push(format!("{pair}: a coin's colour {} not gold's F0 {f0:?} in its tint", c[8]));
             }
         }
-        if purple.contains(&key) && (class != "gloss" || (number(4) - PURPLE_METAL).abs() > 0.005 || c[13] == "1") {
+        let violet = c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).zip(PURPLE_COLOUR).all(|(got, want)| (got - want).abs() <= 0.006);
+        if purple.contains(&key) && (class != "gloss" || (number(4) - PURPLE_METAL).abs() > 0.005 || c[13] == "1" || !violet) {
             faults.push(format!("{pair}: the purple coin cooked {class} metal {}", c[4]));
         }
         if lit_paint.contains(&key) && (class != "dielectric" || c[13] == "1") {
