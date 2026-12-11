@@ -259,13 +259,20 @@ pub const FROSTED_VOID_VALUE_LEAST: f32 = 0.9;
 /// off shows a teal tube (80 150 148).
 pub const VOID_TUBES: [(&str, &str); 1] = [("stardustrollingstepa", "lambert12_v")];
 pub const VOID_TUBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.30), body: Some(FROSTED_VOID_BODY) };
-/// The water-filled glass globes (Snow Cap's, Space Junk's water planets: lavatransparentplanet, near and far): a thin
-/// smooth glass pane, WATER_GLOBE (body 0, so nothing hazes it), crisp highlights and a clear view of the island inside, in the cyan-blue of the water that
-/// fills it (WATER_GLOBE_HUE, WATER_GLOBE_SAT): the game paints that water with its inner shell (BackMat, a tinted
-/// copy of the frame), which the tracer leaves out. With no row the globe cooked clear white and showed no water
-/// (RTAAA-024).
+/// The water-filled globes (Snow Cap's, Space Junk's water planets: lavatransparentplanet, near and far): a ball of
+/// water, WATER_GLOBE (body 0, so nothing hazes it), crisp highlights and a clear view of the island inside, in the
+/// cyan-blue of that water (WATER_GLOBE_HUE, WATER_GLOBE_SAT). The game paints the water with its inner shell (BackMat,
+/// a tinted copy of the frame), which the tracer leaves out. With no row the globe cooked clear white and showed no
+/// water (RTAAA-024); as a 1.5 pane its tint was a faint cast; as a solid at water's index with no law, its 1.333 lens
+/// doubled the dark core over the lower globe.
+/// Water's index (WATER_GLOBE_IOR, within 0.015) and a solid's thickness (WATER_GLOBE_THICKNESS) are the key to the
+/// water-globe law (Agent 10, rt_transmit, 12-11): the globe is walked straight through, as the game draws it, with no
+/// lens; over its chord it keeps colour ^ (way inside / thickness), and the seas' water light (kWaterBody) fills what
+/// that takes. So the row's colour per WATER_GLOBE_THICKNESS is the water's strength, the same law as every sea.
 pub const WATER_GLOBES: [(&str, &str); 2] = [("lavatransparentplanet", "FaceMat"), ("lavatransparentplanetlow", "FaceMat")];
-pub const WATER_GLOBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.30), body: Some(0.0) };
+pub const WATER_GLOBE_IOR: f32 = 1.333;
+pub const WATER_GLOBE_THICKNESS: f32 = 1000.0;
+pub const WATER_GLOBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(WATER_GLOBE_IOR), tint_keep: Some(0.30), body: Some(0.0) };
 /// The globe's inner shell, the game's water (a tinted copy of the frame): left out while tracing, its colour the row's.
 pub const WATER_GLOBE_SHELLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat")];
 pub const WATER_GLOBE_HUE: (f32, f32) = (190.0, 205.0);

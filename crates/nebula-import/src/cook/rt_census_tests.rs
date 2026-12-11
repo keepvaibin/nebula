@@ -229,10 +229,14 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     }
     assert!(sheens >= 40 && dust >= 2, "the cages' layers: {sheens} sheens, {dust} dust");
     let ice = in_family(&families, &ICE_FLOORS);
+    // The water globes' tint is held exactly by WATER_GLOBE: their colour is the water law's per WATER_GLOBE_THICKNESS,
+    // not a solid glass's tint.
+    let water_globes = in_family(&families, &WATER_GLOBES);
     for (model, material) in families.keys() {
         let Some(row) = review.merged(model, material) else { continue };
         let clear = row.class == Some(Class::Glass) || row.ior.is_some_and(|i| i >= 1.7 || (1.30..=1.32).contains(&i));
-        if !clear || ICE_FORMS.contains(&model.as_str()) || ice.contains(&(model.as_str(), material.as_str())) {
+        let water_globe = water_globes.contains(&(model.as_str(), material.as_str()));
+        if !clear || water_globe || ICE_FORMS.contains(&model.as_str()) || ice.contains(&(model.as_str(), material.as_str())) {
             continue;
         }
         let most = clear_tint_most(row.ior, row.thickness == Some(0.0));
@@ -500,6 +504,12 @@ fn every_glass_sphere_is_clear() {
     faults.extend(tube_faults);
     let globes = in_family(&families, &WATER_GLOBES);
     let (globe_faults, globe_count) = held_to(review, &globes, &WATER_GLOBE, "water globe");
+    for &(model, material) in &globes {
+        let thickness = review.merged(model, material).and_then(|r| r.thickness);
+        if thickness != Some(WATER_GLOBE_THICKNESS) {
+            faults.push(format!("water globe {model} {material}: thickness {thickness:?}, not a ball of water {WATER_GLOBE_THICKNESS} deep"));
+        }
+    }
     assert_eq!(globe_count, WATER_GLOBES.len(), "each water globe a material of the game");
     faults.extend(globe_faults);
     let globe_shells = in_family(&families, &WATER_GLOBE_SHELLS);
@@ -1238,11 +1248,12 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
             faults.push(format!("{pair}: a fall's back face not a twin"));
         }
         // As test 3: clear glass keeps 0.15 of its tint, a shell (its row's thickness 0) or a crystal (ior 1.7 or more)
-        // 0.35, an ice floor and the Ice Flower's forms 0.7.
+        // 0.35, an ice floor and the Ice Flower's forms 0.7. A water globe is held at WATER_GLOBE's tint exactly (below).
         let ice = ice_floors.contains(&(model.as_str(), material.as_str()));
+        let water_globe = globes.contains(&(model.as_str(), material.as_str()));
         let shell = review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0));
         let most = clear_tint_most(c[5].parse::<f32>().ok(), shell);
-        if matches!(class, "glass" | "translucent" | "water") && !ice && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > most + 0.005) {
+        if matches!(class, "glass" | "translucent" | "water") && !ice && !water_globe && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > most + 0.005) {
             faults.push(format!("{pair}: {class} keeps {} of its tint", c[7]));
         }
         // The universal families as cooked (tests 9 to 13 read the rows; here the cook's own numbers).
@@ -1356,14 +1367,15 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
             let v: Vec<f32> = c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).collect();
             v.len() == 3 && (hues.0..=hues.1).contains(&super::super::material_marks::hue_saturation([v[0], v[1], v[2]]).0)
         };
-        for (members, tint, hues, what) in [
-            (&frosted, None, SPHERE_CAST_HUE, "a frosted sphere"),
-            (&void_tubes, VOID_TUBE.tint_keep, CRYSTAL_CAST_HUE, "a void tube"),
-            (&globes, WATER_GLOBE.tint_keep, WATER_GLOBE_HUE, "a water globe"),
+        for (members, tint, ior, hues, what) in [
+            (&frosted, None, None, SPHERE_CAST_HUE, "a frosted sphere"),
+            (&void_tubes, VOID_TUBE.tint_keep, None, CRYSTAL_CAST_HUE, "a void tube"),
+            (&globes, WATER_GLOBE.tint_keep, Some(WATER_GLOBE_IOR), WATER_GLOBE_HUE, "a water globe"),
         ] {
             let tint_ok = tint.is_none_or(|t| (number(7) - t).abs() <= 0.005);
-            if members.contains(&key) && (class != "glass" || c[13] == "1" || !tint_ok || !hue_in(hues)) {
-                faults.push(format!("{pair}: {what} cooked {class} tint {} hidden {} base {}", c[7], c[13], c[8]));
+            let ior_ok = ior.is_none_or(|i| (number(5) - i).abs() <= 0.015);
+            if members.contains(&key) && (class != "glass" || c[13] == "1" || !tint_ok || !ior_ok || !hue_in(hues)) {
+                faults.push(format!("{pair}: {what} cooked {class} ior {} tint {} hidden {} base {}", c[5], c[7], c[13], c[8]));
             }
         }
         // A backed window cooks a clear coat over its pale silver pane, drawn (RTAAA-032): never glass on the opaque
