@@ -570,8 +570,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         float4 m = g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate, level);
         // Its colour from the map whose colour it shows (item word 20; rt_shade.hlsli rt_hit_read), its alpha from
         // the first.
-        const uint colour_word = g_items.Load(at_item + 80u);  // a framed draw's marker reads the first map
-        const uint colour_map = colour_word == kRtFramedCopy || colour_word == kRtFramedMirror ? third.x : colour_word;
+        // A word of the reserved top sixteen (none, or a marker the glue no longer gives a meaning) reads the first map:
+        // never an index past the maps.
+        const uint colour_word = g_items.Load(at_item + 80u);
+        const uint colour_map = colour_word >= 0xFFFFFFF0u ? third.x : colour_word;
         if (colour_map != third.x && colour_map != 0xFFFFFFFFu) {
             g_textures[NonUniformResourceIndex(colour_map)].GetDimensions(map_width, map_height);
             const float colour_level = stepped ? rt_footprint_level(colour_map, map_steps.xy, map_steps.zw)

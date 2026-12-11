@@ -696,6 +696,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         float inside = 0.0f;    // a body: the way inside
         float chord = 0.0f;     // a body: its first chord inside (a crystal's colour over it where the record gives no thickness)
         bool interior = false;  // a crystal: a solid met inside it (kGemInteriorBend, kGemInteriorKeep)
+        // A crystal: its placement's hue, the vertex colour of the first face met inside (the Star Bit boxes' emerald in
+        // Gusty Garden, teal in Melty Molten), at its brightest channel whole: a grey vertex colour (a cage's) is white.
+        float3 placement = float3(1.0f, 1.0f, 1.0f);
+        bool placed = false;
         uint segment = 0u;
         float3 above = float3(0.0f, 0.0f, 0.0f), below = above;
         float to_surface = 0.0f;
@@ -733,7 +737,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                 }
             }
         } else {
-            dir = refract(look, n, 1.0f / c_ior);
+            // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it.
+            dir = refract(look, n, 1.0f / seen_ior);
             from = s.at - n * s.skin;
             // Turned back whole at the face (air in water past the critical angle): nothing passes; the mirror is
             // rt_clear.hlsl's (its Fresnel share 1 there).
@@ -883,12 +888,21 @@ void main(uint3 id : SV_DispatchThreadID) {
                 from = h.at + look * max(0.003f * length(h.at), 0.5f);
                 phase = kStepLast;
             } else {
+                if (crystal && !placed) {
+                    placement = h.vertex / max(max(h.vertex.r, max(h.vertex.g, h.vertex.b)), 0.002f);
+                    placed = true;
+                }
                 inside += own_far;
                 from = h.at;
                 out_normal = -h.ns;  // h.ns faces the ray, inside
-                const float3 bent = refract(dir, h.ns, c_ior);
+                // Whether the way leaves or turns back by the middle index, so a crystal's colours take one way inside
+                // (each by its own index, the walks met other faces and turned back at others: the stone torn into red,
+                // green and blue blocks, Koopa Jr.'s bow crystal); each leaves by its own (its fire), the middle's way
+                // where its own turns back at the edge of the critical angle.
+                const float3 bent = refract(dir, h.ns, seen_ior);
                 if (dot(bent, bent) > 0.0f) {
-                    dir = bent;
+                    const float3 own_bent = refract(dir, h.ns, c_ior);
+                    dir = dot(own_bent, own_bent) > 0.0f ? own_bent : bent;
                     phase = kStepLast;
                 } else {
                     dir = reflect(dir, h.ns);  // total internal reflection: on inside
@@ -1009,7 +1023,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             // a crystal through its cast at the tint keep (kGemInteriorKeep at least).
             const float body_thick = thickness >= kThinGlass ? thickness : max(chord, 1.0f);
             const float keep = max(float(g_items.Load(at + 60u) & 255u) / 255.0f, kGemInteriorKeep);
-            const float3 sigma = -log(interior ? lerp(float3(1.0f, 1.0f, 1.0f), colour, keep) : colour) / body_thick * kGlassTint;
+            const float3 placed_cast = colour * saturate(placement);
+            const float3 cast = !crystal ? colour : clamp(placed_cast / max(max(placed_cast.r, max(placed_cast.g, placed_cast.b)), 0.002f), 1e-4f, 1.0f);
+            const float3 sigma = -log(interior ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) / body_thick * kGlassTint;
             if (colours == 3u) {
                 t[c] = seen[c] * exp(-sigma[c] * inside);
             } else {
