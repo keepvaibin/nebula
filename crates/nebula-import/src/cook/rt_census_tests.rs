@@ -51,7 +51,10 @@ fn glows() -> BTreeMap<String, f32> {
     let mut out = BTreeMap::new();
     for line in GLOW.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
         let c: Vec<&str> = line.split('\t').collect();
-        assert_eq!(c.len(), 3, "rt_glow.tsv {line:?}: a key, a colour and a strength, nothing more");
+        assert!(
+            c.len() == 3 || c.len() == 4 && super::super::hit_record::parse_spot(c[3]).is_ok_and(|s| s.is_some()),
+            "rt_glow.tsv {line:?}: a key, a colour, a strength and at most a spot, nothing more"
+        );
         let colour: Vec<f32> = c[1].split_whitespace().filter_map(|v| v.parse().ok()).collect();
         assert!(c[1] == "own" || colour.len() == 3 && colour.iter().all(|v| (0.0..=1.0).contains(v)), "rt_glow.tsv {line:?}: colour");
         let strength: f32 = c[2].trim().parse().unwrap_or_else(|_| panic!("rt_glow.tsv {line:?}: strength"));
@@ -381,7 +384,7 @@ fn every_ice_floor_is_one_clear_ice() {
     faults.extend(more);
     let (more, sheets) = held_to(review, &in_family(&families, &ICE_SHEETS), &ICE_SHEET, "ice sheet");
     faults.extend(more);
-    assert!(count + faces + sheets >= 25 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
+    assert!(count + faces + sheets >= 23 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
     let stones = in_family(&families, &STONE_NOT_CLEAR);
     assert_eq!(stones.len(), STONE_NOT_CLEAR.len(), "each stone a material of the game");
     let (more, _) = held_to(review, &stones, &STONE, "stone");
@@ -679,6 +682,14 @@ fn no_raster_crutch_and_no_clear_stone() {
             faults.push(format!("glazed window {model} {material}: not a thin pane over its own art"));
         }
     }
+    let domes = in_family(&families, &GLASS_DOMES);
+    assert_eq!(domes.len(), GLASS_DOMES.len(), "each glass dome a material of the game");
+    faults.extend(held_to(review, &domes, &GLAZED, "glass dome").0);
+    for &(model, material) in &domes {
+        if !review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0)) {
+            faults.push(format!("glass dome {model} {material}: not a thin pane"));
+        }
+    }
     let openings = in_family(&families, &MATTE_OPENINGS);
     assert_eq!(openings.len(), MATTE_OPENINGS.len(), "each opening a material of the game");
     for (model, material) in openings {
@@ -715,7 +726,7 @@ fn no_raster_crutch_and_no_clear_stone() {
             faults.push(format!("live program {model} {material}: its program not kept"));
         }
     }
-    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
+    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
         .iter()
         .flat_map(|p| in_family(&families, p))
         .collect();
@@ -869,6 +880,10 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
     let (key, least, most) = CAPTAIN_TOAD_LAMP;
     if !glows.get(key).is_some_and(|g| (least..=most).contains(g)) || glows.get(key.split('/').next().unwrap()).is_some() {
         faults.push(format!("{key}: Captain Toad's headlamp not a warm lamp of its own ({:?})", glows.get(key)));
+    }
+    let spot = super::super::hit_record::glow_spot("kinopiogoodslight", "lambert27_v_x");
+    if spot != Some(CAPTAIN_TOAD_SPOT) {
+        faults.push(format!("{key}: Captain Toad's headlamp not its spot ({spot:?})"));
     }
     for model in GLINTS {
         assert!(families.keys().any(|(m, _)| m == model), "{model}: a model of the game");

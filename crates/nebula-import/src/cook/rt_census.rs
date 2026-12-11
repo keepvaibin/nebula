@@ -125,7 +125,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// the ice beings are not floors.
 /// The spec (AAA 12-10): roughness 0.025, 0.25 of its tint, a 0.22 frost body.
 pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.25), body: Some(0.22) };
-pub const ICE_FLOORS: [(&str, &str); 16] = [
+pub const ICE_FLOORS: [(&str, &str); 14] = [
     ("iceringiceplanet", "BackFaceMat"),
     ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Ice01_v"),
@@ -138,8 +138,6 @@ pub const ICE_FLOORS: [(&str, &str); 16] = [
     ("icestepnoslip", "IceStepNoSlip_Mat"),
     ("astrorotatestep?", "Ice_v"),
     ("assemblyblockpartsice?", "IceFaceMat_v"),
-    ("smallmazeplanet", "IceMat"),
-    ("smallmazeplanetlow", "IceMat"),
     ("tshapeplanetlow", "MaterialCode:Ice_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
 ];
@@ -269,8 +267,10 @@ pub const ADDED_SHEEN_FACES: [(&str, &str); 1] = [("sidespikemovestepa", "lamber
 /// the coins and Star Bits a collectible's glint (GLINTS).
 pub const UNLIT_GLOWS: [&str; 1] = ["astrodomecomet"];
 /// Captain Toad's headlamp: its lamp's material a warm gold light of this many candela (1000 washed Toy Time's red
-/// block to salmon, RTQA-041; the spot's cone is the renderer's).
+/// block to salmon, RTQA-041), a spot of CAPTAIN_TOAD_SPOT (inner, outer half-angles in degrees: its mesh a flat disc,
+/// so only its row can make it one, Agent 3 12-10 18:46).
 pub const CAPTAIN_TOAD_LAMP: (&str, f32, f32) = ("kinopiogoodslight/lambert27_v_x", 400.0, 500.0);
+pub const CAPTAIN_TOAD_SPOT: (f32, f32) = (20.0, 38.0);
 /// The collectibles whose glow is a gentle close-range glint (GLINT candela): no pool on the ground under them (the
 /// orange pool under Captain Toad was the coin pick-up's sparkle effect, rt_effects.tsv CoinGet01, now 0).
 pub const GLINTS: [&str; 8] =
@@ -329,6 +329,9 @@ pub const GLAZED_WINDOWS: [(&str, &str); 5] = [
     ("teardropplanet", "shipwindow_v"),
     ("warppod", "LensMat"),
 ];
+/// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
+/// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
+pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
 /// Openings the game draws as a dark hole: matte (dielectric, roughness 1, metal 0), no reflection, their program kept:
 /// the warp pipe's inner cap (L-MTL-pipe1: its inside traced a glossy green bowl where the game draws black).
 pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v_x")];
