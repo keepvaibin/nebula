@@ -337,19 +337,26 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.10), body: Some(0.0) };
-pub const GLAZED_WINDOWS: [(&str, &str); 6] = [
+pub const GLAZED_WINDOWS: [(&str, &str); 5] = [
     ("ufokinoko", "lambert4_v"),
     ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
     ("phantomship?", "shipwindow_v"),
-    ("teardropplanet", "shipwindow_v"),
     ("warppod", "LensMat"),
 ];
-/// Starshroom windows with no cabin modelled behind them (no CockpitMeter_v or UFO_InsideWall_v in the model):
-/// GLAZED over a lit frosted backing of BACKED_BODY (the game's pale silver pane): as clear glass a dark mirror over a
-/// black void (RTAAA-032, Deep Dark and Bubble Breeze). The models with a cabin stay clear (GLAZED_WINDOWS).
-pub const BACKED_WINDOWS: [(&str, &str); 2] = [("ufokinokolow", "lambert4_v"), ("ufokinokolandingastro", "lambert4_v")];
-pub const BACKED_BODY: f32 = 0.8;
+/// Windows with nothing modelled behind them: the Starshrooms with no cabin (no CockpitMeter_v or UFO_InsideWall_v in
+/// the model) and the wooden ship's window on teardropplanet (its cockpit is the Starshroom's, behind lambert4_v).
+/// The game draws them opaque (blend 0, no copy of the frame), so the renderer puts them on the opaque layer, where a
+/// glass row's frosted body (rt_clear.hlsl) never runs: as glass, body 0.8, they were dark mirrors over black (m12,
+/// RTAAA-032). A crisp clear coat over the lit pale silver pane instead: BACKED_COAT (gloss, roughness 0.02, metal 0)
+/// in BACKED_COLOUR, the sky mirrored sharply over a lit backing, in the real time and the path tracer alike. The
+/// Starshrooms with a cabin stay clear glass (GLAZED_WINDOWS), their Toad seen inside.
+pub const BACKED_WINDOWS: [(&str, &str); 3] =
+    [("ufokinokolow", "lambert4_v"), ("ufokinokolandingastro", "lambert4_v"), ("teardropplanet", "shipwindow_v")];
+pub const BACKED_COAT: Recipe = Recipe { class: "gloss", roughness: Some(0.02), ior: None, tint_keep: None, body: None };
+/// The pane's pale silvery blue (sRGB): the hue of the Starshroom window's program (0.50 0.66 0.70 as cooked), lifted to
+/// a pale silver, the one colour of every backed window.
+pub const BACKED_COLOUR: [f32; 3] = [0.75, 0.80, 0.84];
 /// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
 /// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
 pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
@@ -531,6 +538,11 @@ pub const TIER_C_MEMBERS: [(&str, &str); 3] = [
 /// Egg's capsule star (foostar) traced pink (i58), and as a gloss whose base a rule made its white map, white-pink
 /// (m5b): each time its base was not the read one and its program was dropped.
 pub const TIER_C_PROGRAM: [(&str, &str); 3] = [("powerstar", "FooMat"), ("foostar", "lambert2_v*"), ("grandstar", "FooMat")];
+/// Tier C coats whose colour is their program's (the Launch Star's live gold, pink or green): TIER_C's coat (metal 0),
+/// of kind program so the record keeps the program (rt_measure::PROGRAM_KEPT). As kind art its program was dropped, and
+/// the Launch Star in Good Egg's capsule (superspindriver, whose materials are named lambert2_v and lambert2_v(2) like
+/// the Power Star's) traced its record's white (RTAAA-033, 12-11).
+pub const TIER_C_COAT_PROGRAM: [(&str, &str); 1] = [("superspindriver", "lambert2_v*")];
 /// The gold collectibles (AAA 12-10): gleaming metallic gold, a gloss whose metal cell is GOLD_METAL (the shader's F0
 /// the art's gold, or the program's live colour for the stars: TIER_C_PROGRAM), roughness GOLD_ROUGHNESS, their
 /// emission and glow kept. The coins of kind art: GOLD_COLLECTIBLES; the stars of kind program: TIER_C_PROGRAM.
@@ -677,6 +689,11 @@ pub const LAVA_GLOWS: [&str; 2] = ["submarinevolcanoinside/lavaundergorund_v", "
 pub const ACCENT_LAMPS: &str = "reversegravityroomplanet/";
 pub const CAPSULE_LAMPS: [&str; 2] = ["reversegravitytowerinside/downglight", "reversegravitytowerinside/lambert39"];
 pub const ACCENT_LAMP: (f32, f32) = (80.0, 150.0);
+/// The capsule's two lamps (CAPSULE_LAMPS), each CAPSULE_LAMP candela: each is one large mesh of many fixtures (bounds
+/// about 1800 x 3250 x 1800), which the engine lights as a chain of lamps, one a fixture, each scaled by 2 x its radius
+/// in metres (about 0.5 at 25 units). At 150 a lamp the 32-metre tower beside outdoor daylight stayed dark (RTAAA-033,
+/// 12-11).
+pub const CAPSULE_LAMP: f32 = 450.0;
 /// Rock with lava in it, one material (traced hot: HIT2_HOT_HUE): lit as rock, its hot texels self-lit, emission over 0.
 pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalamOp_Mat_v")];
 

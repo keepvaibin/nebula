@@ -605,17 +605,20 @@ fn metals_are_bare_painted_or_collectible() {
     assert!(count >= 4, "tier C: {count}");
     more.extend(more_c);
     let program = in_family(&families, &TIER_C_PROGRAM);
+    let coat_programs = in_family(&families, &TIER_C_COAT_PROGRAM);
+    assert!(coat_programs.len() >= 2 && coat_programs.iter().all(|p| c.contains(p)), "the Launch Star's materials: {coat_programs:?}");
     let gold = in_family(&families, &GOLD_COLLECTIBLES);
     assert!(gold.len() >= 6 && program.len() >= 4, "the gold collectibles: {}, the stars: {}", gold.len(), program.len());
     for &(model, material) in c.iter().chain(gold.iter()).chain(program.iter()) {
         let row = review.merged(model, material).unwrap_or_default();
         let lit = row.emission.is_some_and(|e| e.iter().all(|v| *v > 0.0 && *v <= 1.0));
         let is_program = program.contains(&(model, material));
+        let coat_program = coat_programs.contains(&(model, material));
         let is_gold = is_program || gold.contains(&(model, material));
         let gold_kind = hit_record::METAL_KINDS.iter().position(|(n, _)| *n == GOLD_KIND).map(|k| k as u8 + 1);
-        let kind = if is_program { None } else if is_gold { gold_kind } else { Some(255) };
+        let kind = if is_program || coat_program { None } else if is_gold { gold_kind } else { Some(255) };
         let metal_ok = if is_gold { row.metal == Some(GOLD_METAL) && row.roughness == Some(GOLD_ROUGHNESS) } else { row.metal == Some(0.0) };
-        if row.class != Some(Class::Gloss) || row.metal_kind != kind || row.keep_program != is_program || row.colour.is_some() || !metal_ok || !lit
+        if row.class != Some(Class::Gloss) || row.metal_kind != kind || row.keep_program != (is_program || coat_program) || row.colour.is_some() || !metal_ok || !lit
             || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0)
         {
             more.push(format!("tier C {model} {material}: {:?} kind {:?} metal {:?} roughness {:?} emission {:?} glow {:?}", row.class, row.metal_kind, row.metal,
@@ -734,12 +737,19 @@ fn no_raster_crutch_and_no_clear_stone() {
     assert_eq!(fills.len(), HIDDEN_FILLS.len(), "each fill a material of the game");
     faults.extend(hidden(review, &fills, "glass planet's warp shell"));
     let windows = in_family(&families, &GLAZED_WINDOWS);
-    assert!(windows.len() >= 6, "the glazed windows: {}", windows.len());
+    assert!(windows.len() >= 5, "the glazed windows: {}", windows.len());
     let backed = in_family(&families, &BACKED_WINDOWS);
     assert_eq!(backed.len(), BACKED_WINDOWS.len(), "each backed window a material of the game");
-    let backed_recipe = Recipe { body: Some(BACKED_BODY), ..GLAZED };
-    faults.extend(held_to(review, &backed, &backed_recipe, "backed window").0);
-    for &(model, _) in &backed {
+    faults.extend(held_to(review, &backed, &BACKED_COAT, "backed window").0);
+    for &(model, material) in &backed {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.metal == Some(0.0) && r.colour == Some(BACKED_COLOUR)) {
+            faults.push(format!("backed window {model} {material}: not a clear coat over its pale silver pane ({:?})", row.map(|r| (r.metal, r.colour))));
+        }
+    }
+    // A Starshroom's cabin is its own: a backed Starshroom window with one is clear glass. The ship's window on
+    // teardropplanet is backed whatever the Starshroom beside it holds.
+    for &(model, _) in backed.iter().filter(|(m, _)| m.starts_with("ufokinoko")) {
         if families.keys().any(|(m, n)| m == model && (n.starts_with("CockpitMeter") || n.starts_with("UFO_InsideWall"))) {
             faults.push(format!("backed window {model}: its model has a cabin, so its window is clear (GLAZED_WINDOWS)"));
         }
@@ -799,7 +809,7 @@ fn no_raster_crutch_and_no_clear_stone() {
             faults.push(format!("live program {model} {material}: its program not kept"));
         }
     }
-    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &BACKED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
+    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
         .iter()
         .flat_map(|p| in_family(&families, p))
         .collect();
@@ -1006,9 +1016,12 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
     }
     let lamps: Vec<(&String, &f32)> = glows.iter().filter(|(k, _)| k.starts_with(ACCENT_LAMPS) && k.contains("lamp")).collect();
     assert!(lamps.len() >= 30, "Good Egg's lamps: {}", lamps.len());
-    let mut accents: Vec<(String, f32)> = lamps.into_iter().map(|(k, v)| (k.clone(), *v)).collect();
+    let accents: Vec<(String, f32)> = lamps.into_iter().map(|(k, v)| (k.clone(), *v)).collect();
     for key in CAPSULE_LAMPS {
-        accents.push((key.to_string(), glows.get(key).copied().unwrap_or(0.0)));
+        let candela = glows.get(key).copied().unwrap_or(0.0);
+        if candela != CAPSULE_LAMP {
+            faults.push(format!("{key}: {candela} cd, not the capsule's lamp ({CAPSULE_LAMP} a fixture chain)"));
+        }
     }
     for (key, candela) in accents {
         if !(ACCENT_LAMP.0..=ACCENT_LAMP.1).contains(&candela) {
@@ -1113,6 +1126,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let (crystals, crystal_shells) = (in_family(&families, &CRYSTAL_BODIES), in_family(&families, &CRYSTAL_SHELLS));
     let crystal_sheens = in_family(&families, &CRYSTAL_SHEENS);
     let program = in_family(&families, &TIER_C_PROGRAM);
+    let kept: BTreeSet<_> = program.union(&in_family(&families, &TIER_C_COAT_PROGRAM)).copied().collect();
     let insides = in_family(&families, &UNLIT_INSIDES);
     let coated: BTreeSet<(&str, &str)> = TIER_B_COATED.iter().copied().collect();
     let purple = in_family(&families, &PURPLE_COINS);
@@ -1120,6 +1134,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let gold: BTreeSet<_> = coins.union(&program).copied().collect();
     let bare = in_family(&families, &BARE_METALS);
     let lit_paint = in_family(&families, &LIT_PAINT);
+    let backed = in_family(&families, &BACKED_WINDOWS);
     let (airs, fills) = (in_family(&families, &AIR_BUBBLES), in_family(&families, &HIDDEN_FILLS));
     let (ice_floors, ice_shells) = (in_family(&families, &ICE_FLOORS), in_family(&families, &ICE_SHELLS));
     let (spheres, sphere_shells) = (in_family(&families, &SPHERES), in_family(&families, &SPHERE_SHELLS));
@@ -1205,8 +1220,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if lit_paint.contains(&key) && (class != "dielectric" || c[13] == "1") {
             faults.push(format!("{pair}: lit paint cooked {class} hidden {}", c[13]));
         }
-        if program.contains(&key) && c[24] != rt_measure::PROGRAM_KEPT {
-            faults.push(format!("{pair}: a Power Star's colour program dropped (rule {:?})", c[24]));
+        if kept.contains(&key) && c[24] != rt_measure::PROGRAM_KEPT {
+            faults.push(format!("{pair}: a star's colour program dropped (rule {:?})", c[24]));
         }
         if (insides.contains(&key) || coated.contains(&key)) && (class != "painted" || c[13] == "1") {
             faults.push(format!("{pair}: an inside or a coated panel cooked {class} hidden {}", c[13]));
@@ -1253,6 +1268,13 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         }
         if key == POLARI && !c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).all(|v| v <= POLARI_VALUE_MOST + 0.005) {
             faults.push(format!("{pair}: Polari cooked {}, not deep chocolate-brown", c[8]));
+        }
+        // A backed window cooks a clear coat over its pale silver pane, drawn (RTAAA-032): never glass on the opaque
+        // layer, where its body never runs. Gloss is shaded by the tracer whatever the game's own channel sums (column
+        // 11, HIT_LIT, is 0 on the Starshrooms' windows), so the class is the check, not that column.
+        let silver = c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).zip(BACKED_COLOUR).all(|(got, want)| (got - want).abs() <= 0.006);
+        if backed.contains(&key) && (class != "gloss" || (number(3) - 0.02).abs() > 0.006 || number(4) != 0.0 || c[13] == "1" || !silver) {
+            faults.push(format!("{pair}: a backed window cooked {class} roughness {} metal {} hidden {} base {}", c[3], c[4], c[13], c[8]));
         }
         if FOAM_SPLASHES.contains(&key) && !(FOAM_ROUGHNESS.0 - 0.005..=FOAM_ROUGHNESS.1 + 0.005).contains(&number(3)) {
             faults.push(format!("{pair}: splash foam cooked roughness {}", c[3]));
