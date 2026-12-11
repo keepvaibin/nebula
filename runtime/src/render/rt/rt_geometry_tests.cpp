@@ -103,6 +103,25 @@ bool a_mesh_is_built_compacted_and_released() {
     return ok;
 }
 
+// A mesh wanted again with other vertices or indices before its build (its curved form after its plain one) is built
+// from the last: the items name that form's triangles, and a structure of the first would answer with another's.
+bool a_queued_mesh_is_built_from_its_last_form() {
+    Run run;
+    const fake::Log& log = fake::log();
+    run.geometry.want(1u, mesh(1000u, 0x1000u));
+    run.geometry.want(1u, mesh(1010u, 0x40000u));
+    bool ok = expect(run.geometry.stats().waiting == 1u, "a mesh wanted twice before its build waits once");
+    run.step();
+    ok &= expect(log.builds == 1u && run.geometry.stats().built_triangles == 1010u, "and is built once, from the form wanted last");
+    run.geometry.want(1u, mesh(1010u, 0x40000u));
+    ok &= expect(run.geometry.stats().waiting == 0u, "the same form again builds nothing");
+    run.geometry.want(1u, mesh(1000u, 0x1000u));
+    run.step();
+    ok &= expect(log.builds == 2u && run.geometry.stats().built_triangles == 1000u, "another form after the build is built again");
+    ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
 bool a_budget_spreads_builds() {
     Run run;
     const fake::Log& log = fake::log();
@@ -447,6 +466,7 @@ int main() {
     ok &= a_ceiling_releases_the_least_recently_named();
     ok &= the_ceiling_is_a_share_of_the_budget();
     ok &= a_mesh_is_built_compacted_and_released();
+    ok &= a_queued_mesh_is_built_from_its_last_form();
     ok &= a_budget_spreads_builds();
     ok &= what_is_drawn_is_built_first_the_nearest_first();
     ok &= scratch_is_used_again_only_after_a_barrier();
