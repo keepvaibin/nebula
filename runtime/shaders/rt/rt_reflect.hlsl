@@ -243,12 +243,11 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // The brighter of it and the sky laid the sky's grey-blue over Flip-Swap's red panels, whose added map
                 // stage is most of their look (RTAAA-008).
                 end = painted_coat && !look_.hit ? painted_seen * painted_light : max(end, painted_seen * painted_light);
-            } else if (look_.hit && painted_coat && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
-                // A non-metal whose painted reflection is its colour (Launch Star's SpinDriverMat: gloss, its look the
-                // map whole): the paint as where the ray meets nothing, what the ray met its coat's reflection over it.
-                // The green pod and ground in place of its gold where the met thing alone stood (RTAAA-001).
-                end += painted_seen * painted_light;
             }
+            // A painted coat's ray that meets another thing shows that thing alone, as the reference's does (its paint is
+            // the floor only where the ray meets nothing). The paint added over the met thing too (RTAAA-001's rule) made
+            // the Launch Star 1.30 of the converged reference in Skull Shark, flat orange where the reference's bevels
+            // mirror the green planet below (RTAAA-040); its gold under the arms is the cook's (env_tint) and the glow's.
             seen_sum += mirror_sprites(from, dir, look_.hit ? look_.h.far : kReflectReach, cone, look_.added + look_.tint * end);
         }
         seen = seen_sum / float(rays);
