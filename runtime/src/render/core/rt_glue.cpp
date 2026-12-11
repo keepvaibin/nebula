@@ -1113,7 +1113,10 @@ void RenderCore::rt_start() {
         std::fprintf(stderr, "[rt] the device did not start the tracer: ray tracing is off\n");
         return;
     }
-    // Meshes placed before it started want their structures too.
+    // Meshes placed before it started want their structures too, in the form the config draws: the first frame starts the
+    // tracer (rt_follow_setting) before it reads the setting into curved_refine_ (begin_walk_frame), so by the member every
+    // mesh placed at boot was wanted plain and wanted again curved a frame later (RTAAA-044; rt_geometry.cpp keeps the last).
+    curved_refine_ = get_render_config().curved_surfaces;
     rt_curved_ = curved_refine_;
     registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     // Its pipelines are made on threads of their own while the raster draws (a cold driver cache held the game 19 to 21 s
