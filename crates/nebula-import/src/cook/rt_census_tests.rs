@@ -361,7 +361,17 @@ fn every_crystal_is_one_clear_crystal() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     let bodies = in_family(&families, &CRYSTAL_BODIES);
-    let (mut faults, count) = held_to(review, &bodies, &CRYSTAL, "crystal");
+    // The crystals in the void a translucent body (VOID_CRYSTALS, RTAAA-023), every other crystal clear whole; a
+    // breakable gem (the cages and boxes) never one of them.
+    let void = in_family(&families, &VOID_CRYSTALS);
+    assert!(void.len() >= VOID_CRYSTALS.len() && void.is_subset(&bodies), "each void crystal a crystal of the game: {}", void.len());
+    assert!(void.is_disjoint(&in_family(&families, &CAGE_BODIES)), "a breakable gem a void crystal");
+    assert!((VOID_BODY_RANGE.0..=VOID_BODY_RANGE.1).contains(&VOID_CRYSTAL_BODY), "the void crystals' body {VOID_CRYSTAL_BODY}");
+    let whole: BTreeSet<_> = bodies.difference(&void).copied().collect();
+    let (mut faults, whole_count) = held_to(review, &whole, &CRYSTAL, "crystal");
+    let (void_faults, void_count) = held_to(review, &void, &VOID_CRYSTAL, "void crystal");
+    faults.extend(void_faults);
+    let count = whole_count + void_count;
     assert!(count >= 100, "the crystals: {count}");
     let shells = in_family(&families, &CRYSTAL_SHELLS);
     assert!(shells.len() >= 15, "the crystals' shells: {}", shells.len());
@@ -465,12 +475,42 @@ fn every_glass_sphere_is_clear() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     let spheres = in_family(&families, &SPHERES);
-    let (mut faults, count) = held_to(review, &spheres, &SPHERE, "sphere");
-    assert_eq!(count, SPHERES.len(), "each sphere a material of the game");
+    // Space Junk's dome and balls frosted over the void (FROSTED_VOID_GLASS, RTAAA-023), every other sphere clear whole.
+    let frosted = in_family(&families, &FROSTED_VOID_GLASS);
+    assert!(frosted.len() == FROSTED_VOID_GLASS.len() && frosted.is_subset(&spheres), "each frosted sphere a sphere of the game");
+    assert!((VOID_BODY_RANGE.0..=VOID_BODY_RANGE.1).contains(&FROSTED_VOID_BODY), "the frosted spheres' body {FROSTED_VOID_BODY}");
+    let whole: BTreeSet<_> = spheres.difference(&frosted).copied().collect();
+    let (mut faults, whole_count) = held_to(review, &whole, &SPHERE, "sphere");
+    let (frosted_faults, frosted_count) = held_to(review, &frosted, &FROSTED_SPHERE, "frosted sphere");
+    faults.extend(frosted_faults);
+    assert_eq!(whole_count + frosted_count, SPHERES.len(), "each sphere a material of the game");
+    for &(model, material) in &frosted {
+        let colour = review.merged(model, material).and_then(|r| r.colour);
+        let pale = colour.is_some_and(|c| {
+            let (_, sat) = super::super::material_marks::hue_saturation(c);
+            sat <= FROSTED_VOID_SAT_MOST && c.iter().copied().fold(0.0, f32::max) >= FROSTED_VOID_VALUE_LEAST
+        });
+        if !pale {
+            faults.push(format!("frosted sphere {model} {material}: not a pale cyan-white ({colour:?})"));
+        }
+    }
+    let tubes = in_family(&families, &VOID_TUBES);
+    let (tube_faults, tube_count) = held_to(review, &tubes, &VOID_TUBE, "void tube");
+    assert_eq!(tube_count, VOID_TUBES.len(), "each void tube a material of the game");
+    faults.extend(tube_faults);
+    let globes = in_family(&families, &WATER_GLOBES);
+    let (globe_faults, globe_count) = held_to(review, &globes, &WATER_GLOBE, "water globe");
+    assert_eq!(globe_count, WATER_GLOBES.len(), "each water globe a material of the game");
+    faults.extend(globe_faults);
+    let globe_shells = in_family(&families, &WATER_GLOBE_SHELLS);
+    assert_eq!(globe_shells.len(), WATER_GLOBE_SHELLS.len(), "each globe's water shell a material of the game");
+    faults.extend(hidden(review, &globe_shells, "water globe shell"));
     faults.extend(hidden(review, &in_family(&families, &SPHERE_SHELLS), "sphere shell"));
     let crystal_casts = in_family(&families, &CRYSTAL_CASTS);
     assert!(crystal_casts.len() >= CRYSTAL_CASTS.len(), "each crystal cast a material of the game");
     let casts = SPHERE_CASTS.iter().map(|&p| (p, SPHERE_CAST_HUE, SPHERE_CAST_SAT, "a light cyan cast"));
+    let casts = casts.chain(VOID_TUBES.iter().map(|&p| (p, CRYSTAL_CAST_HUE, CRYSTAL_CAST_SAT, "a crystal's identity hue")));
+    let casts = casts.chain(WATER_GLOBES.iter().map(|&p| (p, WATER_GLOBE_HUE, WATER_GLOBE_SAT, "the water's cyan-blue")));
     let casts = casts.chain(crystal_casts.iter().map(|&p| (p, CRYSTAL_CAST_HUE, CRYSTAL_CAST_SAT, "a crystal's identity hue")));
     let boxes = in_family(&families, &CRYSTAL_BOXES);
     assert!(boxes.len() >= CRYSTAL_BOXES.len(), "each Star Bit box a material of the game");
@@ -661,13 +701,16 @@ fn beings_are_soft_and_never_metal() {
             faults.push(format!("soft {model} {material}: roughness {:?} metal {:?}", row.roughness, row.metal));
         }
     }
-    let polari = review.merged(POLARI.0, POLARI.1).and_then(|r| r.colour);
-    let brown = polari.is_some_and(|c| {
-        let (hue, sat) = super::super::material_marks::hue_saturation(c);
-        (POLARI_HUE.0..=POLARI_HUE.1).contains(&hue) && sat >= POLARI_SATURATION && c.iter().all(|v| *v <= POLARI_VALUE_MOST)
-    });
-    if !brown {
-        faults.push(format!("Polari {} {}: not deep chocolate-brown ({polari:?})", POLARI.0, POLARI.1));
+    for (model, material) in POLARIS {
+        assert!(soft.contains(&(model, material)), "Polari {model} {material} a soft being of the game");
+        let polari = review.merged(model, material).and_then(|r| r.colour);
+        let brown = polari.is_some_and(|c| {
+            let (hue, sat) = super::super::material_marks::hue_saturation(c);
+            (POLARI_HUE.0..=POLARI_HUE.1).contains(&hue) && sat >= POLARI_SATURATION && c.iter().all(|v| *v <= POLARI_VALUE_MOST)
+        });
+        if !brown {
+            faults.push(format!("Polari {model} {material}: not deep chocolate-brown ({polari:?})"));
+        }
     }
     for (model, material) in family(&families, "character") {
         let metal = review.merged(model, material).is_some_and(|r| r.class == Some(Class::Metal) || r.metal.is_some_and(|m| m > 0.0));
@@ -1135,6 +1178,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let bare = in_family(&families, &BARE_METALS);
     let lit_paint = in_family(&families, &LIT_PAINT);
     let backed = in_family(&families, &BACKED_WINDOWS);
+    let (frosted, void_tubes, globes) = (in_family(&families, &FROSTED_VOID_GLASS), in_family(&families, &VOID_TUBES), in_family(&families, &WATER_GLOBES));
     let (airs, fills) = (in_family(&families, &AIR_BUBBLES), in_family(&families, &HIDDEN_FILLS));
     let (ice_floors, ice_shells) = (in_family(&families, &ICE_FLOORS), in_family(&families, &ICE_SHELLS));
     let (spheres, sphere_shells) = (in_family(&families, &SPHERES), in_family(&families, &SPHERE_SHELLS));
@@ -1266,8 +1310,24 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if (tier_c.contains(&key) || gold.contains(&key)) && (glow <= 0.0 || c[9].split_whitespace().all(|v| v.parse::<f32>().unwrap_or(0.0) == 0.0)) {
             faults.push(format!("{pair}: a collectible cooked with no glow ({glow}) or emission {}", c[9]));
         }
-        if key == POLARI && !c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).all(|v| v <= POLARI_VALUE_MOST + 0.005) {
+        if POLARIS.contains(&key) && !c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).all(|v| v <= POLARI_VALUE_MOST + 0.005) {
             faults.push(format!("{pair}: Polari cooked {}, not deep chocolate-brown", c[8]));
+        }
+        // Space Junk's frosted globes and tube and the water globes cook as glass, drawn, at their row's tint, in their
+        // row's hue (RTAAA-023, RTAAA-024): with no row a globe cooked clear white and showed no water.
+        let hue_in = |hues: (f32, f32)| {
+            let v: Vec<f32> = c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).collect();
+            v.len() == 3 && (hues.0..=hues.1).contains(&super::super::material_marks::hue_saturation([v[0], v[1], v[2]]).0)
+        };
+        for (members, tint, hues, what) in [
+            (&frosted, None, SPHERE_CAST_HUE, "a frosted sphere"),
+            (&void_tubes, VOID_TUBE.tint_keep, CRYSTAL_CAST_HUE, "a void tube"),
+            (&globes, WATER_GLOBE.tint_keep, WATER_GLOBE_HUE, "a water globe"),
+        ] {
+            let tint_ok = tint.is_none_or(|t| (number(7) - t).abs() <= 0.005);
+            if members.contains(&key) && (class != "glass" || c[13] == "1" || !tint_ok || !hue_in(hues)) {
+                faults.push(format!("{pair}: {what} cooked {class} tint {} hidden {} base {}", c[7], c[13], c[8]));
+            }
         }
         // A backed window cooks a clear coat over its pale silver pane, drawn (RTAAA-032): never glass on the opaque
         // layer, where its body never runs. Gloss is shaded by the tracer whatever the game's own channel sums (column
