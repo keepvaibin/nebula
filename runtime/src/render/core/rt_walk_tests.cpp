@@ -830,6 +830,21 @@ bool active_runs_the_graph() {
     ok &= expect(walk.image(RtRes::Clear) != rt::kNoImage && walk.image(RtRes::ClearAverage) != rt::kNoImage &&
                      clear.clear_texture != raw_clear,
                  "the renderer draws the clear layer's colour over time (rt_clear_time.hlsl), not its single frame");
+    const unsigned transmit = static_cast<unsigned>(RtShader::Transmit), under = static_cast<unsigned>(RtShader::TransmitUnder);
+    ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u,
+                 "the camera above water: T by transmit alone (its build leaves water seen from under it out)");
+    // The camera under water: transmit_under after transmit, with its binds, for the water seen from under its surface
+    // (rt_transmit.hlsl RT_TRANSMIT_PIXELS: one build of both was a minute's cold compile, RTQA-051).
+    ++world.frame_index;
+    RtFrameInput in_water = world.input();
+    in_water.clear = true;
+    in_water.under_water = true;
+    const std::uint32_t before_under = log.passes;
+    const RtFrameReport under_frame = walk.frame(in_water);
+    // The back end's passes: the frame's nodes, the instances' pass, and transmit_under's (one node, two dispatches).
+    ok &= expect(under_frame.refused == 0u && under_frame.clear_texture != nullptr && log.passes == before_under + under_frame.recorded + 2u &&
+                     log.shader_passes[transmit] == 2u && log.shader_passes[under] == 1u,
+                 "the camera under water: transmit and transmit_under, one node, the water seen from under its surface the second's");
 
     // What the frame lacks: it says why and records no pass of the graph.
     ++world.frame_index;

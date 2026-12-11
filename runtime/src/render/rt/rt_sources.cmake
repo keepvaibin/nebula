@@ -50,6 +50,12 @@ endif()
 set(galaxy_rt_test_includes "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
 galaxy_test(galaxy_rt_caps_tests SOURCES "${galaxy_rt_dir}/rt_caps_tests.cpp" "${galaxy_rt_dir}/rt_caps.cpp"
     "${galaxy_rt_dir}/rt_shaders.cpp")
+# A build with the tracer's shaders tests the table the game links (rt_caps_tests: a DXIL container, and every pass the
+# start makes under kRtStartPassBytesMost); one without, the empty table.
+if(GALAXY_RT_SHADER_DIR_DXIL)
+    target_include_directories(galaxy_rt_caps_tests PRIVATE "${GALAXY_RT_SHADER_DIR_DXIL}")
+    target_compile_definitions(galaxy_rt_caps_tests PRIVATE GALAXY_RT_DXIL=1)
+endif()
 galaxy_test(galaxy_rt_geometry_tests SOURCES "${galaxy_rt_dir}/rt_geometry_tests.cpp" "${galaxy_rt_dir}/rt_geometry.cpp"
     "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp" "${galaxy_rt_dir}/rt_active.cpp"
     "${galaxy_rt_dir}/rt_caps.cpp")

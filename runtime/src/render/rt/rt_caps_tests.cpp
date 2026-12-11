@@ -4,10 +4,22 @@
 // build holds the tracer's shaders.
 #include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/rt/rt_caps.h"
+#include "galaxy/render/program_table.h"
 
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <iostream>
+#include <vector>
+
+namespace galaxy::render {
+// The game reads a dev run's shaders from dev/ beside the program under its diagnostics (program_table.cpp); a test has
+// no such folder, so the table it reads is the one linked.
+bool dev_shader_file(const char*, std::vector<unsigned char>& into) {
+    into.clear();
+    return false;
+}
+}  // namespace galaxy::render
 
 namespace {
 
@@ -89,6 +101,16 @@ bool the_build_holds_the_shaders() {
     bool ok = true;
     if (galaxy::render::rt_shaders_present()) {
         ok &= expect(probe.size > 4u && std::memcmp(probe.data, "DXBC", 4u) == 0, "the measuring shader is a DXIL container");
+        // Every pass the start makes is one a cold driver cache compiles in seconds (RTQA-051): the reference's, made
+        // at their first use under its diagnostics, are the developer's wait.
+        for (unsigned index = 0; index < static_cast<unsigned>(galaxy::render::RtShader::Count); ++index) {
+            const auto shader = static_cast<galaxy::render::RtShader>(index);
+            const std::size_t size = galaxy::render::rt_shader(shader).size;
+            if (!galaxy::render::rt_shader_made_on_first_use(shader) && size > galaxy::render::kRtStartPassBytesMost) {
+                std::fprintf(stderr, "  %s: %zu bytes of DXIL\n", galaxy::render::kRtShaderNames[index], size);
+                ok &= expect(false, "a pass made at the start holds at most kRtStartPassBytesMost of DXIL");
+            }
+        }
     } else {
         ok &= expect(probe.size == 0u, "a build without ray tracing holds no tracer shader");
         galaxy::render::RtCaps caps;

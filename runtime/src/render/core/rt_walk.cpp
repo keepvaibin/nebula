@@ -1363,6 +1363,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 backend_.time_mark(stretch, false);
             }
             done = backend_.dispatch(node.shader, binds, staged.groups[0], staged.groups[1]);
+            // The camera under water: the water seen from under its surface is transmit_under's, with transmit's binds
+            // and grid (rt_transmit.hlsl RT_TRANSMIT_PIXELS; transmit leaves those pixels). Refused, T is not written:
+            // half of it is not one the clear pass may read.
+            if (done && node.shader == RtShader::Transmit && in.under_water) {
+                done = backend_.dispatch(RtShader::TransmitUnder, binds, staged.groups[0], staged.groups[1]);
+            }
             if (timing_ && done) {
                 backend_.time_mark(stretch, true);
             }
