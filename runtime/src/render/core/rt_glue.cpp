@@ -4636,8 +4636,10 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     std::copy_n(cone.way, 3u, lamp.direction);
                     std::copy_n(colour, 3u, lamp.colour);
                     lamp.radius = cone.radius;
-                    lamp.outer_degrees = std::atan(cone.spread) * (180.0f / 3.14159265f);
-                    lamp.inner_degrees = lamp.outer_degrees * core::kRtSpotInnerShare;
+                    // Its cones: its row's where the row names a spot (rt_glow.tsv's reviewed angles: Kingfin 4.4, Megaleg
+                    // 15.5), the apex and axis the mesh's; else the measured cone's half angle.
+                    lamp.outer_degrees = look.spot_outer > 0.0f ? look.spot_outer : std::atan(cone.spread) * (180.0f / 3.14159265f);
+                    lamp.inner_degrees = look.spot_outer > 0.0f ? look.spot_inner : lamp.outer_degrees * core::kRtSpotInnerShare;
                     const float wide_metres = (cone.radius + cone.spread * cone.length) / core::kRtUnitsPerMetre;
                     lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * wide_metres * wide_metres * kRtGlowShare;
                     lamp.kind = core::kRtEmitterSpot;
