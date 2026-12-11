@@ -8,6 +8,10 @@
 # 2000. The values below are stylised upward so a glow reads in daylight, and are ordered as the things are: a coin's
 # glint under a star bit, a star bit under a launch star or a Luma, those under a power star, under a grand
 # star, under the Observatory's core. A long thin model (an electric rail) takes its value a metre of its length.
+# A fourth cell, spot, makes the light a spot: `inner outer`, the half-angles in degrees from the lamp's axis within
+# which its light is whole and past which there is none (0 < inner <= outer <= 90). The axis is the way the lamp's flat
+# face turns (the runtime's). The record keeps the outer in 3-degree steps and the inner as fifteenths of it
+# (rt_measure.rs RTMT_SPOT_STEP). No cell: a lamp that lights every way.
 # A mod's pack may carry a file of the same form.
 # AAA (12-10, the owner: physical truth, never RT-off's unlit): every coin and Star Bit a collectible's gentle glint
 # (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
@@ -55,7 +59,6 @@ invinciblemario	own	1500
 invincibleluigi	own	1500
 invinciblemariohandl	own	40
 invinciblemariohandr	own	40
-# kinopiogoodslight: no light (12-10, RTQA-010 and RTQA-041): the Toad Brigade's headlamp is a glow sprite the game draws and lights nothing with. As a 1000 cd lamp it laid a white wedge over Toy Time's red block (salmon, saturation 0.75x) and an orange pool on Gusty Garden's pier through the planks. Strength 0, not no row: without a row its additive beam is an emissive the class lights
 # astrodomecomet: no light (12-10, Agent 9's 09:27): a comet sprite in the Observatory dome's sky, far from anything it
 # could light; as a bloom-rule light of -150 it only lifted the dome
 astrodomecomet	own	0
@@ -343,7 +346,11 @@ foostar	own	900
 # its light spills warm orange on the teal rock (the material is no emitter: its rock is lit, its light a lamp's).
 submarinevolcanobigcolumn/bigcalamop_mat_v	1.0 0.36 0.08	1000
 # AAA (12-10): the hazards and heroes the census found unlit.
-kinopiogoodslight/lambert27_v_x	1.0 0.92 0.72	450
+# Captain Toad's headlamp (AAA 12-10): a warm gold spot of 450 cd, inner 20 and outer 38 degrees from its axis (the
+# disc's face, the model's +z): the lamp's mesh is a flat disc, so only its row can say it shines one way (Agent 3
+# 12-10 18:46). As a 1000 cd lamp of every way it washed Toy Time's red block to salmon (RTQA-041); the orange pool on
+# Gusty Garden's pier was the coin pick-up's sparkle (CoinGet01, now 0).
+kinopiogoodslight/lambert27_v_x	1.0 0.92 0.72	450	20 38
 beamgoroundbeam/sparkmat	own	800
 beamgoroundplanet/sparkmat	own	800
 bosskameckbarrier/kekkai_v_x	own	600
@@ -351,5 +358,7 @@ dorayakifortressplanet/birikage_v_x	own	600
 piefortress/birikage_v_x	own	600
 searchbeamer/lambert5_v	own	400
 ringbeamerrushplanet/z_beamering_v	own	500
-reversegravitytowerinside/downglight	1.0 0.85 0.65	120
-reversegravitytowerinside/lambert39	1.0 0.85 0.65	100
+reversegravitytowerinside/downglight	1.0 0.85 0.65	150
+# The capsule's top star (lambert39, its emission orange 1.87 0.38 0.03) lights in its own orange: as a warm white
+# lamp it read white over its orange (RTAAA-033). Both lamps at the spec's 150, the capsule's inside dark at 100-120.
+reversegravitytowerinside/lambert39	own	150

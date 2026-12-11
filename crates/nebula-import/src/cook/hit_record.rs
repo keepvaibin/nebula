@@ -210,6 +210,15 @@ pub fn check_glow_table(text: &str, label: &str) -> anyhow::Result<()> {
         if !fields[2].trim().parse::<f32>().is_ok_and(f32::is_finite) {
             anyhow::bail!("{label} line {number} ({}): the candela {:?} is not a number", fields[0].trim(), fields[2].trim());
         }
+        if let Some(spot) = fields.get(3) {
+            if parse_spot(spot).is_err() {
+                anyhow::bail!(
+                    "{label} line {number} ({}): the spot {:?} is not two half-angles in degrees, inner then outer, 0 < inner <= outer <= {SPOT_WIDEST}",
+                    fields[0].trim(),
+                    spot.trim()
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -357,6 +366,39 @@ pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
 fn in_bloom(stem: &str, material: &str) -> bool {
     let twins = TWINS.read().unwrap_or_else(|e| e.into_inner());
     twins.as_ref().and_then(|t| t.bloom.get(stem)).is_some_and(|names| names.contains(&material.to_ascii_lowercase()))
+}
+
+/// The widest spot half-angle a glow row may give (degrees): past it a lamp lights its whole front, a lamp of every way.
+pub const SPOT_WIDEST: f32 = 90.0;
+
+/// A glow row's spot cell (rt_glow.tsv's fourth column, `inner outer`): the half-angles in degrees from the lamp's axis
+/// within which its light is whole and past which there is none. Ok(None): no cell, a lamp that lights every way.
+pub fn parse_spot(cell: &str) -> Result<Option<(f32, f32)>, ()> {
+    let cell = cell.trim();
+    if cell.is_empty() {
+        return Ok(None);
+    }
+    let parts: Vec<f32> = cell.split_whitespace().map(|v| v.parse::<f32>().map_err(|_| ())).collect::<Result<_, _>>()?;
+    match parts[..] {
+        [inner, outer] if inner > 0.0 && inner <= outer && outer <= SPOT_WIDEST => Ok(Some((inner, outer))),
+        _ => Err(()),
+    }
+}
+
+/// The spot of a material of the model `stem`'s light (rt_glow.tsv's spot cell, inner then outer half-angle in degrees):
+/// a lamp that shines one way, its axis the side its flat face turns to (Captain Toad's headlamp, a disc the runtime's
+/// cone test cannot read as a spot). From the row glow_with_rule takes the light from (the highest layer's, a material's
+/// row before its model's); None: no row, or a row of a lamp that lights every way.
+pub fn glow_spot(stem: &str, material: &str) -> Option<(f32, f32)> {
+    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    let one = format!("{stem}/{}", material.to_ascii_lowercase());
+    let line = with_glow_tables(|tables| tables.iter().find_map(|table| glow_line(table, &one).or_else(|| glow_line(table, &stem))).map(str::to_string))?;
+    parse_spot(line.split('\t').nth(3).unwrap_or("")).ok().flatten()
+}
+
+/// A glow table's whole row for `wanted` (a model's stem, or `model/material`).
+fn glow_line<'a>(table: &'a str, wanted: &str) -> Option<&'a str> {
+    table.lines().filter(|line| !line.starts_with('#')).map(|line| line.trim_end_matches('\r')).find(|line| line.split('\t').next().is_some_and(|name| name.trim() == wanted))
 }
 
 /// A glow table's row for `wanted` (a model's stem, or `model/material`): its colour and strength fields.
@@ -634,6 +676,25 @@ pub fn coat_in_its_sheen(reviewed: bool, r: &mut Reading) {
 
 /// The least brightness of a hero collectible's coat (coat_in_its_sheen).
 pub const COAT_LEAST: f32 = 0.8;
+
+/// A review's gloss of a named metal kind (rt_census.rs GOLD_COLLECTIBLES, the coins: kind gold) takes its kind's
+/// measured F0 (METAL_KINDS) as its colour. Its painted reflection's hue (or, with none, its art's) tints it by
+/// METAL_TINT, as metal_finish does for a metal. As a coat in its sheen's hue at the art's brightness (coat_in_its_sheen),
+/// the coin's F0 was linear 0.73 0.54 0.21 and read dark olive-bronze in RT and the path tracer alike (RTAAA-035, Agent 9
+/// 12-10 21:22); gold's own is 1.0 0.766 0.336. Its ior stays 1.5: only a metal's ior carries its kind.
+pub fn coat_of_kind(reviewed: bool, r: &mut Reading) {
+    if !reviewed || r.class != Class::Gloss {
+        return;
+    }
+    let Some(&(_, f0)) = METAL_KINDS.get(usize::from(r.metal_kind).wrapping_sub(1)) else { return };
+    let tint = if r.env_map != 0xFF { r.env_tint } else { r.base };
+    let art = tint.map(srgb_to_linear);
+    let top = art[0].max(art[1]).max(art[2]);
+    let hue = if top > 1e-4 { art.map(|v| v / top) } else { [1.0; 3] };
+    for c in 0..3 {
+        r.base[c] = linear_to_srgb(f0[c] * (1.0 + (hue[c] - 1.0) * METAL_TINT));
+    }
+}
 
 /// A metal a review makes another class (rt_census.rs TIER_B: a painted or weathered metal, a satin coat over its art;
 /// SOFT_BEINGS) shows its art: the colour its stages give (`art`, so its colour program is kept), not the colour a
@@ -2425,6 +2486,46 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!(coat.base, [1.0, 0.89, 0.57], "a coat in its sheen's hue (coat_in_its_sheen) instead");
     }
 
+    #[test]
+    fn a_reviews_gloss_of_a_metal_kind_takes_its_kinds_f0() {
+        // A coin of kind gold over a gold painted reflection: gold's F0, the reflection's hue a tint of METAL_TINT.
+        let coin = || {
+            let mut r = read(&painted());
+            r.class = Class::Gloss;
+            r.metal = 0.95;
+            r.metal_kind = 1;
+            r.env_map = 1;
+            r.env_tint = [0.87, 0.76, 0.49];
+            r.base = [1.0, 1.0, 1.0];
+            r.ior = 1.5;
+            r.rule = REVIEW_RULE;
+            r
+        };
+        let gold = METAL_KINDS[0].1;
+        let hue = [0.87f32, 0.76, 0.49].map(srgb_to_linear);
+        let want: [f32; 3] = std::array::from_fn(|c| linear_to_srgb(gold[c] * (1.0 + (hue[c] / hue[0] - 1.0) * METAL_TINT)));
+        let mut r = coin();
+        coat_of_kind(true, &mut r);
+        assert_eq!((r.base, r.ior), (want, 1.5), "gold's F0 in its sheen's hue; its ior kept");
+        assert!(r.base[0] > 0.99 && srgb_to_linear(r.base[2]) >= gold[2] * (1.0 - METAL_TINT), "{:?}", r.base);
+        let mut plain = coin();
+        plain.env_map = 0xFF;
+        coat_of_kind(true, &mut plain);
+        assert_eq!(plain.base, gold.map(linear_to_srgb), "no painted reflection: its white art leaves gold's own F0");
+        for (label, change) in [
+            ("no review", (|r: &mut Reading| r.rule = "x") as fn(&mut Reading)),
+            ("kind art", |r: &mut Reading| r.metal_kind = 255),
+            ("no kind", |r: &mut Reading| r.metal_kind = 0),
+            ("a metal (metal_finish's)", |r: &mut Reading| r.class = Class::Metal),
+        ] {
+            let mut r = coin();
+            change(&mut r);
+            let reviewed = r.rule == REVIEW_RULE;
+            coat_of_kind(reviewed, &mut r);
+            assert_eq!(r.base, [1.0, 1.0, 1.0], "{label}: its colour stays");
+        }
+    }
+
     fn painted() -> MaterialIr {
         let mut m = MaterialIr { pixel_stage_count: 1, channel_count: 1, depth_write: 1, cull: 2, alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
         let mut s = stage([15, 15, 15, 10], [7, 7, 7, 5]);
@@ -2993,12 +3094,13 @@ lake	Body	painted				0.24 0.51 0.68
 
     #[test]
     fn the_reviews_falling_water_rows_say_water_foam() {
-        // The shipped rows for two falls (white water scatters: no tint, no mirror) name the class.
+        // The shipped rows for two falls' splash foam (white water scatters: no tint, no mirror) name the class, wet
+        // with a sheen (roughness 0.35 to 0.45, the owner's m12 audit 12-10: at 1.0 it read as chalk).
         for (stem, name) in [("heavenlybeachplanetwater", "ExFallMatSplash_v"), ("reversekingdomplanet", "taki_ike_v")] {
             let mut r = read(&painted());
             finish(stem, name, 0.0, &mut r);
             assert_eq!(r.class, Class::WaterFoam, "{stem} {name}");
-            assert!(r.roughness == 1.0 && r.tint_keep == 0.0, "{stem} {name}");
+            assert!((0.35..=0.45).contains(&r.roughness) && r.tint_keep == 0.0, "{stem} {name}");
         }
     }
 

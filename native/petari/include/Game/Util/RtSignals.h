@@ -85,8 +85,9 @@ typedef struct NebulaRtLanding {
     uint32_t valid;
     float feet[3];
     float gravity[3]; /* the player's gravity vector, as the game has it (unit length) */
-    uint32_t reserved;
+    uint32_t flags;   /* NEBULA_RT_LANDING_ON_GROUND: the player stands on ground this frame (MR::isOnGroundPlayer) */
 } NebulaRtLanding;
+#define NEBULA_RT_LANDING_ON_GROUND 1u
 
 typedef struct NebulaRtSignals {
     uint32_t version;  /* NEBULA_RT_SIGNALS_VERSION: fixed when the module starts */

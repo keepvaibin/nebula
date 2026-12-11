@@ -1129,6 +1129,13 @@ bool the_record_round_trips() {
                  "thickness and the flags");
     ok &= expect(look.environment == 3u && look.env_coord == 2u && look.env_space == 1u && look.base_coord == 4u,
                  "the painted reflection's map and coordinate, the colour map's coordinate");
+    ok &= expect(look.spot_outer == 0.0f && look.spot_inner == 0.0f, "no spot bits: not a spot");
+    // Captain Toad's headlamp as cooked (Agent 8 23d68362fa): byte 116 128, byte 117 104: 39 degrees, 8/15 of it inside.
+    r[kRtmtEnvCoordAt] = 2u | 8u << 4u, r[kRtmtEnvCoordAt + 1u] = 1u | 13u << 3u;
+    rt_look_of_record(r, look);
+    ok &= expect(look.spot_outer == 39.0f && std::fabs(look.spot_inner - 20.8f) < 1e-4f, "the spot's outer and inner half angles");
+    ok &= expect(look.env_coord == 2u && look.env_space == 1u, "the spot's bits leave the painted reflection's coordinate as it was");
+    r[kRtmtEnvCoordAt] = 2u, r[kRtmtEnvCoordAt + 1u] = 1u;
     ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == 300.0f && look.glow_source == 0x45u,
                  "the glow and its source");
     // The optics (transmission 16, body 104, shine 108) and the painted reflection's colour (env_tint 88).

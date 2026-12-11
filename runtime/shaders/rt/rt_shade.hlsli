@@ -578,6 +578,17 @@ float3 rt_dome_light(RtHit h) {
 float3 rt_sky_mean() {
     return g_sky_light.rgb;  // lin(A), the host's (rt_frame.hlsli)
 }
+// A bare conductor (metal at least kRtBareMetal) whose mirror ray meets nothing sees at least this: the dome
+// prefiltered whole (the lighting sky's mean, at least open space's starlight) or the art's fill in the frame's
+// ambient hue. One floor for the real time (rt_reflect.hlsl) and the reference (rt_reference.hlsl), so the two
+// agree on gold, brass and chrome in open space (RTAAA-035); both take it only where the art paints no reflection of
+// its own, which is the floor there (RTAAA-037: Battlerock's saucers).
+static const float kRtBareMetal = 0.7f;
+float3 rt_bare_metal_floor() {
+    const float3 sky = rt_sky_mean();
+    const float fill = max(g_sun_curve[1].w, 0.0f);
+    return max(sky, rt_frame_ambient(sky) * (fill / max(rt_lum(sky), 1e-6f)));
+}
 // The dome's mean luminance as the bounce rays see it (0 until the host has measured it).
 float rt_dome_mean_lum() {
     if (g_shade.dome.w > 0.0f) {
@@ -698,7 +709,9 @@ ShadeMaterial rt_hit_material(RtHit h, bool lighting) {
     // A surface that shows itself takes no light (the emissive class): black under its emission. A painted surface is
     // a diffuse one (its colour the art's, partly debaked by the cook): a bounce and a mirror light it as they light the
     // rest, sun, lamps and bounce, so a cave or a planet's underside takes the light around it.
-    const bool own = h.glows;
+    // A glowing solid body (word 14 bit 25: a Star Bit, a coin, a lit emissive model) is a surface too: its art takes
+    // the light and its glow is added over it (RTAAA-026). A surface that only shows itself (lava, painted light) none.
+    const bool own = h.glows && !h.glow_body;
     return shade_material(own ? float3(0.0f, 0.0f, 0.0f) : rt_lin(h.base), h.roughness, h.metal, h.ior, rt_hit_emission(h, lighting), behind);
 }
 
@@ -1016,7 +1029,9 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     }
     const bool lighting = (options & kRtShadeLighting) != 0u;
     const ShadeMaterial m = rt_hit_material(h, lighting);
-    if (h.glows) {
+    // A surface that only shows itself: its emission. A glowing solid body is shaded whole, its glow added
+    // (shade_surface's m.emit): a Star Bit in a crystal takes the sun's form and highlight, not one flat colour.
+    if (h.glows && !h.glow_body) {
         return m.emit;
     }
     const float facing = rt_hit_facing(h);
@@ -1044,7 +1059,7 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
     }
     const bool lighting = (options & kRtShadeLighting) != 0u;
     const ShadeMaterial m = rt_hit_material(h, lighting);
-    if (h.glows) {
+    if (h.glows && !h.glow_body) {  // a glowing solid body is shaded whole (rt_hit_radiance_with)
         return m.emit;
     }
     const float turned = dot(h.ns, toward);

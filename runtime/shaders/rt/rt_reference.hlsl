@@ -142,6 +142,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                 painted = painted_seen * max(painted_share, saturate(pm.metal)) / max(pl.mirror, float3(0.05f, 0.05f, 0.05f));
                 map_alone = rough > kTracedRoughHigh;
             }
+            // A bare conductor's mirror path that meets nothing sees at least the real time's floor (rt_bare_metal_floor),
+            // where the art paints no reflection of its own (the real time's rule, rt_reflect.hlsl; RTAAA-037).
+            float3 art_painted;
+            if (pm.metal >= kRtBareMetal && !environment_seen(here, s.smooth_, rough, rt_lin(eye.h.base), art_painted)) {
+                painted = max(painted, rt_bare_metal_floor());
+            }
         }
     }
     const uint paths = max(uint(g_pass_value[0].x), 1u);

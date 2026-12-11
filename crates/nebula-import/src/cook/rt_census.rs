@@ -125,7 +125,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// the ice beings are not floors.
 /// The spec (AAA 12-10): roughness 0.025, 0.25 of its tint, a 0.22 frost body.
 pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.25), body: Some(0.22) };
-pub const ICE_FLOORS: [(&str, &str); 16] = [
+pub const ICE_FLOORS: [(&str, &str); 14] = [
     ("iceringiceplanet", "BackFaceMat"),
     ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Ice01_v"),
@@ -138,8 +138,6 @@ pub const ICE_FLOORS: [(&str, &str); 16] = [
     ("icestepnoslip", "IceStepNoSlip_Mat"),
     ("astrorotatestep?", "Ice_v"),
     ("assemblyblockpartsice?", "IceFaceMat_v"),
-    ("smallmazeplanet", "IceMat"),
-    ("smallmazeplanetlow", "IceMat"),
     ("tshapeplanetlow", "MaterialCode:Ice_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
 ];
@@ -190,6 +188,11 @@ pub const STONE_WORDS: [&str; 5] = ["rock", "stone", "brick", "iwa_", "renga"];
 /// ice by the ICE recipe (ICE_FLOORS), a sheet (thickness 0) drawn, its program kept (no colour cell), the lake's own
 /// blue as its program gives it: model, body, face, the lake's colour.
 pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
+/// A lake body's mirror-ice silver share (the owner, m12 audit 12-10, RTAAA-022): glass of metal ICE_LAKE_METAL (a
+/// back silvering, as MIRROR_FLOORS) at roughness ICE_LAKE_ROUGHNESS, ICE's ior, tint and body otherwise. As bare ice
+/// (ior 1.31) it reflected 2.4% at 50 degrees: Mario under his boots invisible in RT and the path tracer alike.
+pub const ICE_LAKE_METAL: (f32, f32) = (0.30, 0.35);
+pub const ICE_LAKE_ROUGHNESS: f32 = 0.02;
 pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
@@ -205,13 +208,13 @@ pub const ICE_CRACKS: [(&str, &str); 5] = [
 /// out is a shell (thickness 0, its two walls): its far face was that inside, so as a solid a look into it met no face
 /// to leave by and ended on nothing, the disc and the fish inside the Snow Capsule's ball gone (RTAAA-007, Agent 3
 /// 12-10 04:25, p26).
-/// Each sphere's tint its own (SPHERE_TINTS, AAA 12-10): Space Junk's dome and balls a crisp blue 0.18, Good Egg's
-/// capsule crystal clear 0.10, the rest 0.15.
+/// Each sphere's tint its own (SPHERE_TINTS, AAA 12-10): Space Junk's balls a sapphire-cyan edge 0.30 (the owner, m12
+/// audit 12-10: at 0.18 they read as nothing against dark space), Good Egg's capsule crystal clear 0.10, the rest 0.15.
 pub const SPHERE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: None, body: Some(0.0) };
 pub const SPHERE_TINTS: [(&str, &str, f32); 6] = [
     ("tamakoro", "Empty", 0.15),
-    ("bluestarcupsuleplanet", "FaceMat_v", 0.18),
-    ("ufobluestarcupsule", "FaceMat", 0.18),
+    ("bluestarcupsuleplanet", "FaceMat_v", 0.30),
+    ("ufobluestarcupsule", "FaceMat", 0.30),
     ("reversegravitytowerplanet", "IceMat_v", 0.10),
     ("reversegravitytowerplanetlow", "IceMat_v", 0.10),
     ("astrodomeentrancemachine", "mekadome1_v", 0.15),
@@ -234,18 +237,28 @@ pub const SPHERE_CASTS: [(&str, &str); 2] = [("ufobluestarcupsule", "FaceMat"), 
 /// whose program reads grey or white, took the hut's wood as rose-pink rims). The crystal body's hue is the record's
 /// colour alone (Agent 10, AAA 12-10), so each crystal whose program carries no hue holds a cast here.
 pub const CRYSTAL_CASTS: [(&str, &str); 8] = [
-    ("crystalbox", "IndTex*"),
-    ("crystalboxbreak", "IndTex*"),
     ("crystalcagel", "IndTex*"),
     ("crystalcagelbreak", "IndTex*"),
     ("crystalcagem", "IndTex*"),
     ("crystalcages", "IndTex*"),
     ("crystalcagesbreak", "IndTex*"),
     ("crystalcagestick", "IndTex*"),
+    ("starduststartplanet", "CryA_v"),
+    ("tshapeplanet", "crystal_v"),
 ];
+/// A crystal's cast (CRYSTAL_CASTS, AAA 12-10): its identity hue as the game shows it, from green-teal to cyan (the
+/// Star Bit boxes' green-teal, the cages' teal, Space Junk's teal), clearly coloured (RTAAA-025/026 on m11: the pale cyan
+/// casts read as sky-blue plastic and Space Junk's near-white crystal vanished against black space). The cages' teal is
+/// their stage's own: K0 (0 136 131) x (1 - MAT0) + the screen x MAT0, over the dark (Agent 3 12-10 20:33).
+pub const CRYSTAL_CAST_HUE: (f32, f32) = (150.0, 200.0);
+pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.45, 0.85);
+/// The Star Bit boxes: their stage is the screen behind them times MAT0, cooked CRYSTAL_BOX_MAT0, a pale blue filter
+/// (Agent 3 12-10 20:33); each row's colour is that MAT0 over its largest channel. A placement's MAT0 is set live.
+pub const CRYSTAL_BOXES: [(&str, &str); 2] = [("crystalbox", "IndTex*"), ("crystalboxbreak", "IndTex*")];
+pub const CRYSTAL_BOX_MAT0: [f32; 3] = [161.0, 188.0, 238.0];
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
-pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.6);
+pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.7);
 pub const SPHERE_SHELLS: [(&str, &str); 3] =
     [("bluestarcupsuleplanet", "BackMat_v"), ("bluestarcupsuleplanet", "HaloMat_v_x"), ("ufobluestarcupsule", "BackMat")];
 
@@ -269,8 +282,10 @@ pub const ADDED_SHEEN_FACES: [(&str, &str); 1] = [("sidespikemovestepa", "lamber
 /// the coins and Star Bits a collectible's glint (GLINTS).
 pub const UNLIT_GLOWS: [&str; 1] = ["astrodomecomet"];
 /// Captain Toad's headlamp: its lamp's material a warm gold light of this many candela (1000 washed Toy Time's red
-/// block to salmon, RTQA-041; the spot's cone is the renderer's).
+/// block to salmon, RTQA-041), a spot of CAPTAIN_TOAD_SPOT (inner, outer half-angles in degrees: its mesh a flat disc,
+/// so only its row can make it one, Agent 3 12-10 18:46).
 pub const CAPTAIN_TOAD_LAMP: (&str, f32, f32) = ("kinopiogoodslight/lambert27_v_x", 400.0, 500.0);
+pub const CAPTAIN_TOAD_SPOT: (f32, f32) = (20.0, 38.0);
 /// The collectibles whose glow is a gentle close-range glint (GLINT candela): no pool on the ground under them (the
 /// orange pool under Captain Toad was the coin pick-up's sparkle effect, rt_effects.tsv CoinGet01, now 0).
 pub const GLINTS: [&str; 8] =
@@ -322,13 +337,22 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.10), body: Some(0.0) };
-pub const GLAZED_WINDOWS: [(&str, &str); 5] = [
-    ("ufokinoko*", "lambert4_v"),
+pub const GLAZED_WINDOWS: [(&str, &str); 6] = [
+    ("ufokinoko", "lambert4_v"),
+    ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
     ("phantomship?", "shipwindow_v"),
     ("teardropplanet", "shipwindow_v"),
     ("warppod", "LensMat"),
 ];
+/// Starshroom windows with no cabin modelled behind them (no CockpitMeter_v or UFO_InsideWall_v in the model):
+/// GLAZED over a lit frosted backing of BACKED_BODY (the game's pale silver pane): as clear glass a dark mirror over a
+/// black void (RTAAA-032, Deep Dark and Bubble Breeze). The models with a cabin stay clear (GLAZED_WINDOWS).
+pub const BACKED_WINDOWS: [(&str, &str); 2] = [("ufokinokolow", "lambert4_v"), ("ufokinokolandingastro", "lambert4_v")];
+pub const BACKED_BODY: f32 = 0.8;
+/// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
+/// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
+pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
 /// Openings the game draws as a dark hole: matte (dielectric, roughness 1, metal 0), no reflection, their program kept:
 /// the warp pipe's inner cap (L-MTL-pipe1: its inside traced a glossy green bowl where the game draws black).
 pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v_x")];
@@ -512,6 +536,13 @@ pub const TIER_C_PROGRAM: [(&str, &str); 3] = [("powerstar", "FooMat"), ("foosta
 /// emission and glow kept. The coins of kind art: GOLD_COLLECTIBLES; the stars of kind program: TIER_C_PROGRAM.
 pub const GOLD_COLLECTIBLES: [(&str, &str); 3] = [("coin", "lambert3_v"), ("questioncoin", "lambert*"), ("koopaplatecoin", "MetalMat_v*")];
 pub const GOLD_METAL: f32 = 0.95;
+/// The coins' kind (GOLD_COLLECTIBLES): gold's measured F0 (hit_record::METAL_KINDS), their painted reflection's hue a
+/// tint (hit_record::coat_of_kind). As their sheen's hue at the art's brightness they read dark olive-bronze (RTAAA-035).
+pub const GOLD_KIND: &str = "gold";
+/// Megaleg's hull (its core's MetalBody, near and far): weathered bronze, kind HULL_KIND, its art (Core_Metal, a
+/// rust-brown) a tint. By its pale base it took silver near and iron far, a silver mirror of the dark sea (RTAAA-035).
+pub const BRONZE_HULLS: [(&str, &str); 1] = [("tripod*", "MetalBody*")];
+pub const HULL_KIND: &str = "brass";
 pub const GOLD_ROUGHNESS: f32 = 0.14;
 /// The purple coin: glossy anodized violet-gold, a gloss of metal PURPLE_METAL at GOLD_ROUGHNESS, kind art.
 pub const PURPLE_METAL: f32 = 0.5;
@@ -519,10 +550,29 @@ pub const PURPLE_METAL: f32 = 0.5;
 /// it read one flat blue-violet under the castle's night sky, RTAAA-009), no light of its own (a lamp lit the patch
 /// inside its own sun shadow, purple streaks under each coin at night: Agent 3 12-10 02:53).
 pub const PURPLE_COINS: [(&str, &str); 1] = [("purplecoin", "lambert3_v")];
+/// The purple coin's colour (RTAAA-040): the violet its stage shows (it squares its purple Env5 map, mean 0.60 0.42
+/// 0.74), not its sheen's unsquared hue, which read deep indigo in RT and the path tracer alike.
+pub const PURPLE_COLOUR: [f32; 3] = [0.65, 0.31, 1.0];
 
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
 pub const SOFT: Recipe = Recipe { class: "dielectric", roughness: Some(0.8), ior: None, tint_keep: None, body: None };
 pub const SOFT_ROUGHNESS: (f32, f32) = (0.75, 0.85);
+/// Polari (the owner, m12 audit 12-10, RTAAA-021): deep dark chocolate-brown, a colour of POLARI_HUE at a saturation
+/// of at least POLARI_SATURATION and a value of at most POLARI_VALUE_MOST (his program's register cooks a pale
+/// stand-in, which read light grey).
+pub const POLARI: (&str, &str) = ("ticojii", "Body1_v");
+pub const POLARI_HUE: (f32, f32) = (15.0, 35.0);
+pub const POLARI_SATURATION: f32 = 0.45;
+pub const POLARI_VALUE_MOST: f32 = 0.3;
+/// Falling water's splash foam: wet, with a sheen, roughness in FOAM_ROUGHNESS (the owner, m12 audit 12-10: at 1.0
+/// it read as chalk).
+pub const FOAM_SPLASHES: [(&str, &str); 4] = [
+    ("heavenlybeachplanetwater", "ExFallMatSplash_v"),
+    ("reversekingdomplanet", "taki_ike_v"),
+    ("twinfalllakeplanet", "taki_v"),
+    ("twinfalllakeplanetlow", "taki_v"),
+];
+pub const FOAM_ROUGHNESS: (f32, f32) = (0.35, 0.45);
 pub const SOFT_BEINGS: [(&str, &str); 10] = [
     ("butler", "Body1_v"),
     ("tico", "Body1_v"),

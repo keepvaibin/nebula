@@ -598,6 +598,8 @@ constexpr std::uint8_t kRtPhaseNoShadow = 1u;
 // Its phase of the fill (MotionSignal::ScenePhase_SilhouetteAndFillShadow): half black where the stencil is set, by the
 // drop shadows' volumes the tracer leaves to the game and by the player's mark where a surface hides him.
 constexpr std::uint8_t kRtPhaseFill = 6u;
+// The player's mark where a surface hides him: NEBULA_CATEGORY_DRAW + MR::DrawType_PlayerSilhouette (35).
+constexpr std::uint32_t kRtCategoryPlayerSilhouette = NEBULA_CATEGORY_DRAW + 35u;
 constexpr std::uint32_t kRtNoMap = 0xFFFFFFFFu;
 // The share of a lit face's light the sun gives, the rest the lighting sky's, where no key light is named.
 constexpr float kRtSunShare = 0.7f;
@@ -1312,7 +1314,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 // The menu's PLATFORMING LANDING SHADOW (rt_apply.hlsl landing_cue: off, airborne, classic).
                 const unsigned cue_mode = std::min(get_render_config().ray_tracing_landing_shadow, RenderConfig::kRtLandingShadowClassic);
                 in.cue[2][1] = static_cast<float>(cue_mode);
-                in.landing_cue = cue_mode != RenderConfig::kRtLandingShadowOff;
+                // Airborne: none while the game has him on ground, whatever the ground's shape. By his height over each
+                // pixel alone, a small planet's face curving away beside his boots read as a drop: a grey disc under
+                // grounded Mario on Boo's Boneyard (RTAAA-039). Classic keeps its disc, as its name says.
+                in.landing_cue = cue_mode != RenderConfig::kRtLandingShadowOff &&
+                                 !(cue_mode == RenderConfig::kRtLandingShadowAirborne && rt_->frame_on_ground);
             }
         }
         // The game's lamps this walk read (rt_takes_lamps), as emitters in the eye's space, finished at the stage's
@@ -1888,6 +1894,7 @@ bool RenderCore::rt_takes_lamps() {
     rt_->frame_hidden_site.clear();
     rt_->frame_clear_picture = nullptr;
     rt_->frame_cue_on = false;
+    rt_->frame_on_ground = false;
     rt_->frame_drops_taken = 0u;
     if (!rt::rt_active()) {
         return false;
@@ -1983,6 +1990,7 @@ void RenderCore::rt_drops(const NebulaRtSignals& signals) {
         return std::binary_search(slots.begin(), slots.end(), slot);
     };
     const NebulaRtLanding& landing = signals.landing;
+    rt_->frame_on_ground = landing.valid != 0u && (landing.flags & NEBULA_RT_LANDING_ON_GROUND) != 0u;
     for (std::uint32_t d = 0; d < count; ++d) {
         const NebulaRtDropShadow& drop = signals.drop_shadows[d];
         const float size = vector_length(drop.direction);
@@ -2106,8 +2114,11 @@ void RenderCore::rt_review_hidden() {
                 continue;
             }
             // A shadow model drawn by hand (its record's HIT_DRAWN_SHADOW: marioshadow, spindrivershadow, a boss leg's
-            // shadow), however it is drawn: the tracer casts the real one.
-            if (look.drawn_shadow) {
+            // shadow), however it is drawn: the tracer casts the real one. Not the player's mark where a surface hides
+            // him (MarioShadow drawn as DrawType_PlayerSilhouette): it sets only the stencil the fill darkens, his shape
+            // through the wall (L-SIL, RTQA-047), no shadow.
+            if (look.drawn_shadow &&
+                (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT != kRtCategoryPlayerSilhouette) {
                 hidden.push_back(i);
                 continue;
             }
@@ -4130,9 +4141,41 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                         }
                     });
                 }
+                // A lamp its row names a spot (rt_glow.tsv spot: Captain Toad's headlamp, a flat disc no cone test can
+                // find): from its bound's centre along its mesh's thinnest side (model +z for the headlamp), turned by the
+                // joint it is drawn under, its row's cones about that axis.
+                float spot_way[3]{};
+                bool rowed_spot = false, spot_flipped = false;
+                if (lamp_strength != 0.0f && !coned && look.spot_outer > 0.0f && block.joints != nullptr && block.calc_mode == 0u &&
+                    block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u) {
+                    const core::ModelTables* model = compose_models_.size() > item.block ? compose_models_[item.block] : nullptr;
+                    std::uint32_t joint = model == nullptr ? item.matrix : NEBULA_NONE32;
+                    if (model != nullptr && item.matrix < model->draw_matrix_count && model->draw_matrices[item.matrix].weighted == 0u) {
+                        joint = model->draw_matrices[item.matrix].index;
+                    }
+                    const float local[3] = {mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]};
+                    const unsigned thin = local[0] <= local[1] && local[0] <= local[2] ? 0u : local[1] <= local[2] ? 1u : 2u;
+                    if (joint < block.joint_count) {
+                        const float(*rows)[4] = block.joints + 3u * joint;
+                        const float way[3] = {rows[0][thin], rows[1][thin], rows[2][thin]};
+                        const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+                        // Out from the joint it hangs on (Toad's head): the lamp stands in front of the joint's origin,
+                        // so its way is the side of the axis the lamp lies on. Pointed back, its cone lit his own head
+                        // white at 450 cd from a few units (RTAAA-038); out, his head is behind the disc, past the cone.
+                        const float off[3] = {bound[0] - rows[0][3], bound[1] - rows[1][3], bound[2] - rows[2][3]};
+                        const float side = off[0] * way[0] + off[1] * way[1] + off[2] * way[2] < 0.0f ? -1.0f : 1.0f;
+                        if (length > 1e-6f && std::isfinite(length)) {
+                            for (unsigned c = 0; c < 3u; ++c) {
+                                spot_way[c] = side * way[c] / length;
+                            }
+                            rowed_spot = true;
+                            spot_flipped = side < 0.0f;
+                        }
+                    }
+                }
                 // Its chain, where it is not one lamp and the game drew it from its own vertices under one world matrix.
                 std::vector<RtGlowLink> chain;
-                if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && mesh.site_stride >= 12u) {
+                if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && mesh.site_stride >= 12u) {
                     if (block.calc_mode == 0u && block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u &&
                         item.matrix < block.joint_count && block.joints != nullptr) {
                         const float(*rows)[4] = block.joints + 3u * item.matrix;
@@ -4143,7 +4186,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                             }
                         });
                     }
-                } else if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && mesh.site_stride == 0u &&
+                } else if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && mesh.site_stride == 0u &&
                            !skinned && mesh.spine.size() >= 3u && block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
                            (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u && block.joints != nullptr) {
                     // A model's long glowing part (an electric rail's model, RTQA-022): the chain along its spine
@@ -4170,7 +4213,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                                  "chain %zu, %s%s\n",
                                  shape_name, static_cast<double>(sides[0]), static_cast<double>(sides[1]), static_cast<double>(sides[2]),
                                  static_cast<double>(share), lamp_fits ? "fits a lamp" : "past a lamp", long_shape ? "long" : "not long",
-                                 unsigned{mesh.site_stride}, chain.size(), coned ? "a cone" : "no cone", hot_rock ? ", hot rock" : "");
+                                 unsigned{mesh.site_stride}, chain.size(), coned ? "a cone" : rowed_spot ? (spot_flipped ? "its row's spot, out along -axis" : "its row's spot, out along +axis") : "no cone",
+                                 hot_rock ? ", hot rock" : "");
                 }
                 for (std::size_t c = 0; c < chain.size(); ++c) {
                     core::RtLamp lamp;
@@ -4200,6 +4244,21 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     lamp.inner_degrees = lamp.outer_degrees * core::kRtSpotInnerShare;
                     const float wide_metres = (cone.radius + cone.spread * cone.length) / core::kRtUnitsPerMetre;
                     lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * wide_metres * wide_metres * kRtGlowShare;
+                    lamp.kind = core::kRtEmitterSpot;
+                    lamp.slot = item.block;
+                    rt_->frame_beam_lamps.push_back(lamp);
+                    ++rt_->frame_glow_cones;
+                } else if (rowed_spot) {
+                    core::RtLamp lamp;
+                    lamp.id = std::uint64_t{5} << 60u | std::uint64_t{item.block & 0xFFFFFFu} << 32u | item.mesh;
+                    std::copy_n(bound.data(), 3u, lamp.position);
+                    std::copy_n(spot_way, 3u, lamp.direction);
+                    std::copy_n(colour, 3u, lamp.colour);
+                    lamp.radius = bound[3];
+                    lamp.outer_degrees = look.spot_outer;
+                    lamp.inner_degrees = look.spot_inner;
+                    const float metres = bound[3] / core::kRtUnitsPerMetre;
+                    lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * metres * metres * kRtGlowShare;
                     lamp.kind = core::kRtEmitterSpot;
                     lamp.slot = item.block;
                     rt_->frame_beam_lamps.push_back(lamp);

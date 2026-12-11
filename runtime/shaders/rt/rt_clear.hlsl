@@ -50,6 +50,7 @@ static const float kFoamThrough = 0.5f;
 // The glint's roughness: water's surface carries waves below a pixel's size; polished glass and crystal a trace of
 // scratches (0.02: the sun's disc mirrored crisp, not a blur).
 static const float kWaterGlint = 0.15f, kGlassGlint = 0.02f, kCrystalGlint = 0.012f;
+static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is a pane of two faces (rt_transmit.hlsl kThinGlass)
 // A cut stone's edges: where a facet turns from the eye its mirror rises past Schlick's, the light caught by the
 // bevels and the facets behind it (a sparkle, (1 - n.v)^4 of the rest of the mirror at kCrystalSparkle).
 static const float kCrystalSparkle = 0.25f;
@@ -283,10 +284,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
     // silver's kSilver, seen through the glass twice (in and back out: (1 - F)^2) with the light it sends back between the
     // two faces (1 / (1 - F R)). The view through passes what the silver does not take.
     const float silver = mode == kOpticGlass ? kSilver * float(g_items.Load(at + 44u) >> 24u) / 255.0f : 0.0f;
-    const float silvered_f = silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : f;
+    // A pane (glass or ice thinner than kPaneThick: a dome's, a ball's, a window's shell) is a slab of two faces: what
+    // passes the first and comes back off the second, again and again between them (Stokes), sends back 2F / (1 + F) in
+    // all and passes (1 - F) / (1 + F) (rt_transmit.hlsl the far wall's the same). By the one face's F a glass dome in
+    // space mirrored half the starfield, the lava and the sun a real one does: dull and dark over what it holds.
+    const bool pane = (mode == kOpticGlass || mode == kOpticIce) && rt_finite(asfloat(g_items.Load(at + 68u))) < kPaneThick;
+    const float face_f = pane ? 2.0f * f / (1.0f + f) : f;
+    const float silvered_f = silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f) : silvered_f;
-    const float3 glint = (shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * sun * v + rt_grid_glints(s.at, n, -look, m, lobes)) * (shine * film_swing);
+    const float3 glint = (shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * sun * v + rt_grid_glints(s.at, n, -look, m, lobes)) *
+                         (shine * film_swing * (pane ? 2.0f / (1.0f + f) : 1.0f));
     float3 under = t;
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     float fall_matte = 0.0f;   // a fall: the share its white water covers (no mirror there)

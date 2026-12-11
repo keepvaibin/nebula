@@ -824,6 +824,7 @@ public:
     std::vector<std::uint32_t> frame_drawn_slots, frame_player_slots;  // the scene's opaque draws' slots, the player's
     float frame_cue[2][4]{};
     bool frame_cue_on = false;
+    bool frame_on_ground = false;  // the player stands on ground (NEBULA_RT_LANDING_ON_GROUND, rt_glue.cpp rt_drops)
     bool sun_traced = false;                       // the last frame traced a sun (the drops it shadows itself)
     float sun_traced_world[3]{};                   // the last frame's traced sun, toward it in the stage's world
     std::uint32_t frame_drops_taken = 0u;          // drop shadows the tracer draws in place of the game's

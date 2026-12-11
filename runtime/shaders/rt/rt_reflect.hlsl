@@ -274,11 +274,18 @@ void main(uint3 id : SV_DispatchThreadID) {
                 }
                 end = rt_hit_radiance_with(look_.h, kRtShadeSunRay | kRtShadeLightRay, o, d_known, d_seen, seed);
             }
-            // A ray that meets nothing shows the dome as drawn along it, as the path-traced reference's mirror paths do
-            // (ref_path_painted): no floor for a bare metal. The lighting sky's mean (by the stage's sky gain: 2 on
-            // Battlerock) as a floor over every miss laid one flat colour over a metal's dark sky, so Battlerock's steel
-            // saucers read as pale pink putty with the nebula's streaks over it (RTAAA-037). The game's painted
-            // reflection below is the floor where the art has one, here and in the reference alike.
+            // A bare conductor (metal at least kRtBareMetal) whose ray meets nothing: never darker than the dome prefiltered
+            // whole (the split sum's roughest level: the lighting sky's mean, a nebula's colour, at least open space's
+            // starlight) or the art's fill in the frame's ambient hue (the starlight and the stage's bounce that a void
+            // between stars still gives back): a gold or chrome plate in open space keeps its edge and its colour where a
+            // sharp ray into the black between the stars showed it pitch black. A met thing is the reflection as it stands.
+            // Only where the art paints no reflection of its own (environment_seen: none here): a painted one is the floor
+            // below, and the flat sky mean over it turned Battlerock's steel saucers (a painted map, metal 1, roughness
+            // 0.25, sky gain 2) to pale pink putty (RTAAA-037). The reference takes the same rule.
+            float3 art_painted;
+            if (!look_.hit && m.metal >= kRtBareMetal && !environment_seen(here, s.smooth_, roughness, art, art_painted)) {
+                end = max(end, rt_bare_metal_floor());  // the reference's too (rt_shade.hlsli)
+            }
             // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
             // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:
             // Space Junk's chrome, never black where the game shows it bright), a channel at a time. Where the ray meets a

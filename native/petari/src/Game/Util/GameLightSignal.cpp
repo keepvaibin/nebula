@@ -146,8 +146,11 @@ namespace GameLightSignal {
             sWork.landing.gravity[0] = pGravity->x;
             sWork.landing.gravity[1] = pGravity->y;
             sWork.landing.gravity[2] = pGravity->z;
+            // Read only: whether he stands on ground (the airborne landing cue gives way to it on any ground's shape).
+            sWork.landing.flags = MR::isOnGroundPlayer() ? NEBULA_RT_LANDING_ON_GROUND : 0u;
         } else {
             sWork.landing.valid = 0;
+            sWork.landing.flags = 0u;
         }
 
         // The player's form's light: read only (his form and place), never written.
