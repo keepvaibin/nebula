@@ -2432,6 +2432,11 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         const std::uint32_t settings =
             samples | (wide ? 4u : 0u) | (motion ? 8u : 0u) | (pixel_lit_ ? 16u : 0u) | (one_pass ? 32u : 0u);
         if (settings != pipelines_settings_) {
+            if (pipelines_queued_.load(std::memory_order_relaxed) != 0u) {
+                // Every registered pipeline queued again for the new settings (samples, wide, motion, lit, one pass).
+                std::fprintf(stderr, "[pipelines] the scene's settings changed (%x -> %x): every pipeline is queued again\n",
+                             pipelines_settings_, settings);
+            }
             pipelines_settings_ = settings;
             pipelines_queued_.store(0u, std::memory_order_relaxed);
         }
@@ -2463,6 +2468,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             pipelines_.drain();
         }
     }
+    rt_hold_for_start();  // a hidden start's tracer, made beside the raster's pipelines just queued (core/rt_glue.cpp)
     renderer_.bind_scene();
 }
 

@@ -237,6 +237,7 @@ private:
     // scheduled (spec row 14).
     core::RtWalk* rt_ = nullptr;
     bool rt_ready_ = false;       // the tracer's start's pipelines all made: it runs (told once a start)
+    bool rt_hold_start_ = false;  // a hidden start waits for them once its walk has queued the raster's (rt_hold_for_start)
     bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
     bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
     bool rt_refusal_told_ = false;
@@ -268,6 +269,7 @@ private:
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
     void rt_start();
     void rt_ready_told();       // tells the start once its pipelines are all made
+    void rt_hold_for_start();   // begin_walk_frame, the raster's pipelines queued: a hidden start waits for the tracer's
     void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
     void rt_meshes(const core::RegistryOps& ops);  // a list's new and freed meshes, before they are applied
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
@@ -363,6 +365,7 @@ private:
     void rt_draw_held_overlays() noexcept {}
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
+    void rt_hold_for_start() noexcept {}
     void rt_stop() noexcept {}
     void rt_meshes(const core::RegistryOps&) noexcept {}
     void rt_sky_capture(const NebulaFramePass&) noexcept {}
