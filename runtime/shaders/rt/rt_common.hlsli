@@ -996,6 +996,9 @@ bool rt_on_triangle(uint item, uint triangle_, float3 p, float edge) {
 // How far behind the opaque depth a clear sheet may stand and still be the clear layer's: a share of the depth (in front of
 // the eye), at least a unit (rt_primary_vis.hlsl names it, rt_transmit.hlsl keeps it: one test).
 static const float kClearSlack = 0.005f;
+// The share of that slack a shore's edge eases over: a clear surface behind the drawn ground by more is hidden by it
+// (rt_transmit.hlsl main's share), and never named the clear layer's in place of a nearer one (rt_primary_vis.hlsl).
+static const float kShoreEdge = 0.25f;
 
 // A direction within `spread` (a tangent) of `toward`, by two numbers in 0-1.
 float3 within(float3 toward, float spread, float2 noise) {

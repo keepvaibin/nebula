@@ -329,6 +329,11 @@ def test_finite() -> None:
     check(len(r.faults) == 3, f"each frame line with a pixel not finite: refused {r.faults}")
     r = log_report(OFF.format(a=4.0, b=4.0, c=4.0), "finite")
     check(not r.faults and r.unproven, "no frame line: unproven")
+    holed = clean.replace("not finite 0", "not finite 0; uncovered 0")
+    r = log_report(holed, "finite")
+    check(not r.faults and not r.unproven and r.passed and "0 uncovered" in r.passed[0], f"uncovered 0 on every line: passes {r.faults} {r.passed}")
+    r = log_report(holed.replace("not finite 0; uncovered 0\n[rt] frame 621", "not finite 0; uncovered 20\n[rt] frame 621"), "finite")
+    check(len(r.faults) == 1 and "frame 321: 20 clear-layer pixels uncovered" in r.faults[0], f"20 uncovered at frame 321: refused {r.faults}")
 
 
 PATHS = """[rt] caps d3d12: ray-queries=1 enabled=1 setting=1: ray tracing can run

@@ -50,7 +50,9 @@ static const float kWaterIor = 1.333f, kGlassIor = 1.5f;
 static const float kFoamThrough = 0.5f;
 // The glint's roughness: water's surface carries waves below a pixel's size; polished glass and crystal a trace of
 // scratches (0.02: the sun's disc mirrored crisp, not a blur).
-static const float kWaterGlint = 0.15f, kGlassGlint = 0.02f, kCrystalGlint = 0.012f;
+static const float kWaterGlint = 0.15f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
+// The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
+static const float kPolishedMost = 0.025f;
 static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is a pane of two faces (rt_transmit.hlsl kThinGlass)
 // A cut stone's edges: where a facet turns from the eye its mirror rises past Schlick's, the light caught by the
 // bevels and the facets behind it (a sparkle, (1 - n.v)^4 of the rest of the mirror at kCrystalSparkle).
@@ -168,9 +170,9 @@ float3 rt_film_swing(float c, float3 n, float3 at) {
     return 4.0f * s * s;
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 thread : SV_DispatchThreadID) {
-    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
+// One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
+// its surface stands beside (rt_checker_lone), which the census does not count again (its traced partner stands for it).
+void clear_pixel(uint3 id, bool lone) {
     uint width, height;
     g_out.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
@@ -187,7 +189,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     // The census of items (rt_apply.hlsl): the clear layer's item counts its pixels too, so the census names a glass, a
     // crystal or water over the opaque surface it shows.
-    if ((g_more.z & kRtCountItems) != 0u && item < kRtItemCensusRows) {
+    if ((g_more.z & kRtCountItems) != 0u && item < kRtItemCensusRows && !lone) {
         const uint census_at = kOccluderFirst + item * 3u;
         const uint stands_for = rt_checker_weight();
         InterlockedAdd(g_counters[census_at], stands_for);
@@ -217,7 +219,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
         // and the eye (rt_eye_medium).
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-        g_out[id.xy] = rt_finite(float4(rt_tone(rt_eye_medium(t, air, air_traced, length(s.at))), 1.0f));
+        const float3 seen_under = rt_tone(rt_eye_medium(t, air, air_traced, length(s.at)));
+        rt_count_sum(52u, rt_is_finite(seen_under) ? 0u : 1u);  // a colour not finite, counted before rt_finite hides it
+        g_out[id.xy] = rt_finite(float4(seen_under, 1.0f));
         return;
     }
     const float3 look = normalize(s.at);
@@ -267,7 +271,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
-    const float rough = max(material_rough, water || foam ? kWaterGlint : crystal ? kCrystalGlint : kGlassGlint);
+    // Crystal and glass (not ice) are polished dielectric skins: kCrystalGlint or kGlassGlint to kPolishedMost whatever
+    // the row's roughness, so the Fresnel mirror of Mario, the coins and the sky and the glints stay crisp on them.
+    const bool polished = crystal || mode == kOpticGlass;
+    const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
+                                 : max(material_rough, water || foam ? kWaterGlint : kGlassGlint);
     // The highlight's index is the face's relative one, as the mirror's, its reciprocal where under 1 (the same
     // reflectance head-on): by the record's own 1.01 an air bubble's head-on reflectance was 0.000025 where water against
     // air gives 0.02. A body of no index (1) has none.
@@ -335,26 +343,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
                            lamps;
         under = rt_blend_shown(t, (1.0f - cover).xxx, rt_fall_paint(art_whole, white, lit, v), cover);
         frame_share = (1.0f - cover) * saturate(2.0f * (1.0f - through.a));
-    } else if (glass && !air_body && !film && (!crystal || optics.body > 0.0f)) {
-        // Its body's share: what its record keeps of the face from clear (transmission) and its painted body over that;
-        // ice at least kIceFrost of frost. Films and air bubbles are clear whole (their optics alone), and crystal with no
-        // body in its row: a crystal whose row gives it one (a station's deck or wall over empty space, RTAAA-023)
-        // scatters it softly as frosted glass does, never a black hole where nothing lies behind it.
-        const float body_share = mode == kOpticIce ? max(optics.body, kIceFrost) : optics.body;
-        const float clear_ = saturate(optics.clear_ * (1.0f - body_share));
-        if (clear_ < 1.0f) {
-            // Its painted body in the colour its own program gives at the pixel (its maps and vertex colour); the
-            // record's colour where only that is known or where it carries a configured tint (clear_body_art). A glaze
-            // or a frost (ice, glass with a body) scatters the light it takes: lit softly (clear_soft_lit), no face of it
-            // a void; else lit by the sun and the sky where its colour sums the lights (item word 1, kItemLit), as the
-            // game draws it where it takes none.
-            const float3 body = clear_body_art(at, g_layer_base.Load(here));
-            const bool soft = mode == kOpticIce || ((mode == kOpticGlass || crystal) && optics.body > 0.0f);
-            const bool body_lit = (g_items.Load(at + 4u) & kItemLit) != 0u;
-            const float3 lit = soft ? clear_soft_lit(at, n, v, sun_traced, sky)
-                               : body_lit ? (sun_traced ? rt_sun_facing(dot(n, g_sun.xyz)) : float3(0.0f, 0.0f, 0.0f)) * v + sky
-                                          : float3(1.0f, 1.0f, 1.0f);
-            under = lerp(body * lit, t, clear_);
+    } else if (glass && !air_body && !film && !crystal) {
+        // Ice alone has a frosted skin: its crystals and bubbles scatter at the face, at least kIceFrost of its body,
+        // in the colour its program gives at the pixel (clear_body_art), lit softly (clear_soft_lit: no face a void).
+        // Crystal and glass are polished skins over a volume: their body is the light scattered inside them along the
+        // way through (rt_transmit.hlsl, a gem's Beer-Lambert walk and its in-scatter), never a flat paint laid on the
+        // face: laid there it read as matte clay over every crystal with a body in its row (Space Junk's, Gusty
+        // Garden's, the breakable ones), the mirror and the stone inside under it.
+        if (mode == kOpticIce) {
+            const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, kIceFrost)));
+            under = lerp(clear_body_art(at, g_layer_base.Load(here)) * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
         }
         // A silvered pane passes what its silver does not send back, through the glass's two crossings.
         under *= 1.0f - silver;
@@ -385,6 +383,23 @@ void main(uint3 thread : SV_DispatchThreadID) {
     const float3 toned = foam ? rt_tone(colour) / max(sheet_a, 1.0f / 255.0f) : rt_tone(colour);
     // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
     const float3 shown = view == 0u && !rt_eye_under() ? rt_fogged(at, toned, -s.at.z) : toned;  // under water: the medium alone
-    // Over the opaque layer by its share (a shore's edge; a fall's alpha).
+    // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
+    // shows it black (rt_transmit.hlsl's count, RTAAA-042).
+    rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);
     g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : saturate(through.a)));
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 thread : SV_DispatchThreadID) {
+    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
+    uint width, height;
+    g_out.GetDimensions(width, height);
+    // Its row partner, left out with no traced pixel of its surface beside it, traced here too. One call in a loop: the
+    // body inlined once (twice, the SPIR-V of rt_transmit.hlsl overflows its ids).
+    const uint3 partner = rt_checker_partner(id);
+    const bool also = g_pass.y != 0u && partner.x < width && partner.y < height &&
+                      rt_checker_lone(int2(partner.xy), g_guide, width, height);
+    [loop] for (uint n = 0u; n < (also ? 2u : 1u); ++n) {
+        clear_pixel(n == 0u ? id : partner, n != 0u);
+    }
 }
