@@ -7,6 +7,7 @@
 #include <luma.h>
 #include <luma_harness.h>
 #include <luma_time.h>
+#include <luma_draw_view.h>
 
 typedef struct Vec3 {
     float x, y, z;
@@ -16,6 +17,14 @@ static const LumaCore* core;
 static const LumaMod* self;
 static const LumaHarness* harness;
 static const LumaTimeService* time_service; /* the world clock's rate and hold (the plan's `rate` and `freeze` lines) */
+static const LumaDrawViewService* view_service; /* draw.view 1.1: the picture's camera (the plan's `camera` line) */
+static const LumaFunction* cam_pos;   /* const Vec3f MR::getCamPos(): the camera's place as the game reads it */
+static const LumaFunction* cam_watch; /* const Vec3f& MR::getCameraWatchPos(): the point it looks at */
+/* Frames until the camera is read back as the game sees it; 0: none owed. The hold is put on (or let go) right after
+   the game's camera moves in the next world step, so the read is a frame after the line: camera.pos and camera.watch
+   for a held camera, camera.back.pos and camera.back.watch for the game's own again (camera_back). */
+static uint32_t camera_tell;
+static int camera_back;
 
 /* The game's functions, by name and signature as the game's source writes them. */
 static const LumaFunction* change_stage;    /* void MR::requestChangeStageInGameMoving(const char *, s32) */
@@ -1751,6 +1760,50 @@ static void do_line(const char* line) {
         finish(1, 0);
         return;
     }
+    if (same(w.word[0], "camera") && (w.count == 2u || w.count == 11u)) {
+        /* The picture's camera held at eye, looking at at, up its up, fov_y degrees high (services/draw-view.md
+           main_eye), from the next world step on, or (`camera off`) the game's own camera again. The game's camera
+           keeps running under the held one, so letting go returns to where the game's would be. */
+        if (view_service == 0) {
+            finish(0, "camera: the game has no draw.view service 1.1");
+            return;
+        }
+        if (w.count == 2u) {
+            if (!same(w.word[1], "off")) {
+                finish(0, "camera: off, or eye, at, up and fov_y");
+                return;
+            }
+            if (view_service->main_eye(self, 0) != LUMA_OK) {
+                finish(0, "camera: draw.view did not give the camera back");
+                return;
+            }
+            camera_tell = 1u;
+            camera_back = 1;
+            fact_bool("camera.held", 0);
+            finish(1, 0);
+            return;
+        }
+        LumaDrawViewEye eye;
+        float* const numbers[10] = {&eye.eye[0], &eye.eye[1], &eye.eye[2], &eye.at[0], &eye.at[1], &eye.at[2],
+                                    &eye.up[0], &eye.up[1], &eye.up[2], &eye.fov_y};
+        for (uint32_t i = 0; i < 10u; i++) {
+            int good = 0;
+            *numbers[i] = to_float(w.word[1u + i], &good);
+            if (!good) {
+                finish(0, "camera: ten numbers, eye, at, up and fov_y");
+                return;
+            }
+        }
+        if (view_service->main_eye(self, &eye) != LUMA_OK) {
+            finish(0, "camera: draw.view refused the camera (an eye at its look, up along it, or fov_y outside 1 to 179)");
+            return;
+        }
+        fact_bool("camera.held", 1);
+        camera_tell = 1u;
+        camera_back = 0;
+        finish(1, 0);
+        return;
+    }
     finish(0, "not a line the game half knows");
 }
 
@@ -1779,6 +1832,26 @@ static int32_t on_frame(LumaCall* call, void* user) {
             finish(0, why.text);
         } else {
             return 0;
+        }
+    }
+    if (camera_tell != 0u && --camera_tell == 0u) {
+        /* The camera as the game reads it back: a test proves the picture's frame moved to the eye given, and back. */
+        Out o;
+        if (cam_pos != 0) {
+            Vec3 at;
+            call0(cam_pos, &at);
+            out_empty(&o);
+            put_vec(&o, &at);
+            fact(camera_back ? "camera.back.pos" : "camera.pos", &o);
+        }
+        if (cam_watch != 0) {
+            const Vec3* watch = 0;
+            call0(cam_watch, &watch);
+            if (watch != 0) {
+                out_empty(&o);
+                put_vec(&o, watch);
+                fact(camera_back ? "camera.back.watch" : "camera.watch", &o);
+            }
         }
     }
     for (uint32_t guard = 0; guard < 256u && pending == Pending_None; guard++) {
@@ -1892,6 +1965,10 @@ static const LumaImport imports[] = {
     LUMA_HOOK_ON("GameSystem::calcAnim", "void()", LUMA_BEFORE, on_step_end),
     /* Optional: only a test with a rate needs it; without it the line `rate` fails, naming the service. */
     {LUMA_IMPORT_SERVICE, LUMA_OPTIONAL, LUMA_TIME_NAME, "1.0", &time_service, 0, 0, 0},
+    /* Optional: only a test with a camera step needs them; without the service the line `camera` fails, naming it. */
+    {LUMA_IMPORT_SERVICE, LUMA_OPTIONAL, LUMA_DRAW_VIEW_NAME, "1.1", &view_service, 0, 0, 0},
+    {LUMA_IMPORT_FUNCTION, LUMA_OPTIONAL, "MR::getCamPos", "const Vec3f()", &cam_pos, 0, 0, 0},
+    {LUMA_IMPORT_FUNCTION, LUMA_OPTIONAL, "MR::getCameraWatchPos", "const Vec3f &()", &cam_watch, 0, 0, 0},
 };
 
 LUMA_MOD(imports, start, 0);
