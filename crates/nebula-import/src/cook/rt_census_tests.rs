@@ -357,8 +357,8 @@ fn no_pair_has_a_cell_set_twice() {
 }
 
 /// 9. One gem family (CRYSTAL, the owner's m15 order): every crystal a solid translucent gemstone by the one recipe
-/// (its body GEM_BODY inside the solid, its skin a crisp mirror, 0.14 of its hue, thickness CRYSTAL_THICKNESS: never
-/// the shell hack of thickness 0, never a per-place body), its painted shells and the cages' sheens left out
+/// (its body GEM_BODY inside the solid, its skin a crisp mirror, 0.14 of its hue, as thick as itself: no row gives a
+/// thickness, the cook sets it by gem_thickness; never the shell hack of thickness 0, never a per-place body), its painted shells and the cages' sheens left out
 /// (CRYSTAL_SHELLS, CRYSTAL_SHEENS); no crystal's layer the game's raster; and no glass outside the family a gem (an ior
 /// in GEM_IOR_RANGE) or a crystal with a body.
 #[test]
@@ -377,10 +377,16 @@ fn every_crystal_is_one_gemstone() {
     faults.extend(hidden(review, &shells, "crystal shell"));
     let sheens = in_family(&families, &CRYSTAL_SHEENS);
     assert!(sheens.len() >= 40, "the cages' sheens: {}", sheens.len());
+    // A gem is as thick as itself: its closed solid's 3V/A, or an open sheet's wall, which the cook sets.
+    assert_eq!(gem_thickness(84.0, true), 84.0, "a closed gem takes its measure");
+    assert_eq!(gem_thickness(372.0, false), OPEN_GEM_THICKNESS, "an open sheet is a sheet, not half its bounds");
+    assert_eq!(gem_thickness(0.0, true), OPEN_GEM_THICKNESS, "a closed gem with no volume is a sheet");
+    assert!(OPEN_GEM_THICKNESS < 4.0, "an open gem under the tracer's thin-glass line (kThinGlass 4)");
+    assert!(is_gem(true, CRYSTAL.ior.unwrap()) && !is_gem(true, 1.5) && !is_gem(false, 1.78), "a gem by its optics");
     for &(model, material) in &bodies {
         let thickness = review.merged(model, material).and_then(|r| r.thickness);
-        if thickness != Some(CRYSTAL_THICKNESS) {
-            faults.push(format!("crystal {model} {material}: thickness {thickness:?}, not a solid gem {CRYSTAL_THICKNESS} deep"));
+        if thickness.is_some() {
+            faults.push(format!("crystal {model} {material}: a row's thickness {thickness:?}; a gem is as thick as itself"));
         }
     }
     faults.extend(hidden(review, &sheens, "crystal sheen"));
@@ -1208,7 +1214,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let mut cooked: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for line in text.lines() {
         let c: Vec<String> = line.split('\t').map(str::to_string).collect();
-        if c.len() >= 25 && c[0] != "NebulaPlaceholder" {
+        if c.len() >= 28 && c[0] != "NebulaPlaceholder" {
             cooked.entry((c[0].clone(), c[1].clone())).or_insert(c);
         }
     }
@@ -1241,6 +1247,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let soft = in_family(&families, &SOFT_BEINGS);
     let stones = in_family(&families, &STONE_NOT_CLEAR);
     let (mut faults, mut checked) = (Vec::new(), 0usize);
+    let mut gems = (0usize, 0usize);
     for ((model, material), f) in &families {
         let c = &cooked[&(model.clone(), material.clone())];
         let (class, glow) = (c[2].as_str(), c[19].parse::<f32>().unwrap_or(0.0));
@@ -1441,7 +1448,21 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if c[20] == "class" && glow != 0.0 {
             faults.push(format!("{pair}: a light by its class alone ({glow})"));
         }
+        // Columns 25 thickness, 26 measured, 27 closed: a gem is as thick as its closed solid, or an open sheet
+        // (gem_thickness, Agent 10's m16 gem law); no other cooked glass is a gem.
+        if is_gem(class == "glass", number(5)) {
+            let (thickness, measured, closed) = (number(25), number(26), c[27] == "1");
+            let want = gem_thickness(measured, closed);
+            if (thickness - want).abs() > 0.006 * want.max(1.0) {
+                faults.push(format!("{pair}: a gem cooked thickness {thickness}, its own {want} (measured {measured}, closed {closed})"));
+            }
+            if !crystals.contains(&key) {
+                faults.push(format!("{pair}: a gem outside the gem family"));
+            }
+            if closed { gems.0 += 1 } else { gems.1 += 1 }
+        }
     }
+    assert!(gems.0 >= 75 && gems.1 >= 30, "the gems cooked closed {} and open {}", gems.0, gems.1);
     assert!(faults.is_empty(), "{} of {checked} pairs:\n{}", faults.len(), faults.join("\n"));
 }
 

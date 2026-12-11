@@ -519,7 +519,7 @@ lit\tblend\thidden\tlens\tdrawn sheen\tdrawn shadow\ttwin backface\tglow\tglow s
 
 /// The full census's row of one record (Reports::census): what the record says, its hit flags read back into words,
 /// its glow and the rule that chose its class. Nothing is written without it.
-fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4], glow_rule: u8) {
+fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4], glow_rule: u8, measure: &Measure) {
     use std::io::Write;
     let Some(path) = report_path(|r| &r.census) else { return };
     let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -528,7 +528,7 @@ fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4
     let tint_keep = if r.tint_keep < 0.0 { "class".to_string() } else { format!("{:.2}", r.tint_keep) };
     let _ = writeln!(
         file,
-        "{stem}\t{name}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{tint_keep}\t{:.2} {:.2} {:.2}\t{:.2} {:.2} {:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2} {:.2} {:.2}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{}",
+        "{stem}\t{name}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{tint_keep}\t{:.2} {:.2} {:.2}\t{:.2} {:.2} {:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2} {:.2} {:.2}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{}\t{:.2}\t{:.2}\t{}",
         r.class.name(),
         r.roughness,
         r.metal,
@@ -556,7 +556,10 @@ fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4
         r.metal_kind,
         r.through,
         r.wave_scale,
-        r.rule
+        r.rule,
+        r.thickness,
+        measure.thickness(),
+        u8::from(measure.closed)
     );
 }
 
@@ -864,6 +867,10 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             hit_record::apply_ray_rows(&mut r, &m.ray);
         }
         finish_reading(ir, stem, i, measures[i].thickness(), &mut r);
+        // A gem is as thick as its own solid, or an open sheet's wall (rt_census::gem_thickness).
+        if super::rt_census::is_gem(r.class == Class::Glass, r.ior) {
+            r.thickness = super::rt_census::gem_thickness(measures[i].thickness(), measures[i].closed);
+        }
         keep_program(read_base, &mut r);
         // A vertex colour its `ray` calls albedo holds no painted light: no environment share of it.
         if m.ray.vertex_albedo() {
@@ -917,7 +924,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             }
         }
         let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::map_debaked(ir, stem, meshes, i))];
-        census_row(stem, &m.name, &r, flags, glow, rule);
+        census_row(stem, &m.name, &r, flags, glow, rule, &measures[i]);
         records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
     records.extend_from_slice(&stages);

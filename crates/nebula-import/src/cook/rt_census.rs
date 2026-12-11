@@ -66,8 +66,8 @@ pub struct Recipe {
 /// one class for every solid crystal of the game. Its skin a crisp glass mirror: ior 1.78 (within GEM_IOR_RANGE),
 /// roughness 0.015. Its body a volume of GEM_BODY (within GEM_BODY_RANGE) in the gem's own hue (its colour or cast:
 /// jade, sapphire, amber, cyan), scattered inside the solid, never on its skin, so a thick crystal glows like backlit
-/// jade or sapphire and a look in is bent by it and leaves by its far face (thickness CRYSTAL_THICKNESS, never the
-/// thickness-0 pane). 0.14 of the art's hue through it (the spec, AAA 12-10). Never drawn by the game over the traced
+/// jade or sapphire and a look in is bent by it and leaves by its far face (its own thickness, gem_thickness: never
+/// the thickness-0 pane). 0.14 of the art's hue through it (the spec, AAA 12-10). Never drawn by the game over the traced
 /// picture (no raster row anywhere). The members: the cages and boxes (whole and breaking: Gusty's and Freezeflame's
 /// among them), the Crystal Switch, the Comet Observatory's jewels, Space Junk's crystals and its octagonal tube, the
 /// assembly blocks', the Power Star's and Grand Star's shells, Kamek's wand jewel and the Observatory's crystal backs.
@@ -77,7 +77,27 @@ pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior
 pub const GEM_BODY: f32 = 0.40;
 pub const GEM_BODY_RANGE: (f32, f32) = (0.35, 0.45);
 pub const GEM_IOR_RANGE: (f32, f32) = (1.72, 1.78);
-pub const CRYSTAL_THICKNESS: f32 = 60.0;
+/// A gem is as thick as itself (Agent 10's m16 gem law, 12-11, board 10:16; zero patchwork). The rows give no
+/// thickness: the cook sets it by the optics (a glass of a gem's index, GEM_IOR_RANGE) and the mesh, never by name
+/// (gem_thickness). A closed gem (every edge shared by two faces) takes its measured 3V/A, so one traverse of its solid
+/// (entry face to back-facing exit face, every TIR leg counted) is inside / thickness ~ 1: the shards 27 to 90 units,
+/// the Power Star 36, the cages up to 509. An open crystal sheet (one wall and no far face: Space Junk's octagonal tube
+/// and plates, the T-shape planet's crystal, the Observatory entrance tower's jewels) has no solid; half its bounds
+/// read 135 to 383, a solid it is not. It takes OPEN_GEM_THICKNESS, 0, under the tracer's thin-glass line (kThinGlass
+/// 4), and rt_transmit walks it as a sheet: each wall crossed one traverse, inside = wall / max(|cos|, 0.25), whose
+/// wall cancels (scatter 1 - e^(-1/|cos|)): thin and clear straight on, three or four times along a grazing bevel,
+/// never collapsed to nothing. A closed gem thinner than that line (crystalbox's walls, 2.7) is a sheet too.
+pub const OPEN_GEM_THICKNESS: f32 = 0.0;
+
+/// A gem's thickness: its measured 3V/A where its mesh is closed, else an open sheet's (OPEN_GEM_THICKNESS).
+pub fn gem_thickness(measured: f32, closed: bool) -> f32 {
+    if closed && measured > 0.0 { measured } else { OPEN_GEM_THICKNESS }
+}
+
+/// A gem by its optics: glass of a gem's index (the census holds every such glass to the gem family).
+pub fn is_gem(glass: bool, ior: f32) -> bool {
+    glass && ior >= GEM_IOR_RANGE.0
+}
 /// The coin cages' and the Star Bit boxes' bodies, solid crystals as every crystal (their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
 pub const CRYSTAL_BODIES: [(&str, &str); 24] = [
