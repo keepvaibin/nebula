@@ -276,16 +276,6 @@ constexpr std::uint32_t kRtSiteBubbleLook = kRtClassGlass | 4u << 16u, kRtSiteBu
 // the opaque layer), alpha-tested by its first map at kRtSitePropCutoff. Only one written into the depth, or the
 // thread: Luma's own blended sheets write none and stay out.
 constexpr float kRtSitePropCutoff = 0.5f;
-// A snow floor's layer (SnowFloor, SnowFloorTile: NEBULA_SHADER_COLOR_TEX_ALPHA drawn into the depth as a normal-mapped
-// object, category NEBULA_CATEGORY_DRAW + MR::DrawType_NormalMap): a shell at its height whose dig map's alpha passes
-// its threshold (its constants' second row, x in 255ths), in its colour (the first row). Its own pixels stay the
-// raster's layers; the tracer's other rays meet the shells as they meet a prop (rt::kMaskSolid: shadows, bounce,
-// reflections), its holes where Mario dug. Seen by the eye's rays too and its raster left out, Snow Cap's snow showed
-// the ground under it (r103): the eye's alpha test of a code-drawn shell is not yet proven.
-constexpr std::uint32_t kRtCategoryNormalMapObj = NEBULA_CATEGORY_DRAW + 21u;
-bool rt_site_snow(std::uint32_t shader, std::uint32_t category, std::uint32_t state) noexcept {
-    return shader == NEBULA_SHADER_COLOR_TEX_ALPHA && category == kRtCategoryNormalMapObj && (state & kRtDepthWrite) != 0u;
-}
 bool rt_site_prop(std::uint32_t shader, std::uint32_t state) noexcept {
     return shader == NEBULA_SHADER_SPIDER_THREAD ||
            ((shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT) && (state & kRtDepthWrite) != 0u);
@@ -3474,9 +3464,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // A normal-mapped object (NormalMapBase: Snow Cap's island, a shape the game lights through a gradient of
             // its own) is a solid of the world whatever its blend: traced as one, its raster draw left out (rt_review_hidden).
             const bool site_normal = second && site_shader == NEBULA_SHADER_NORMAL_MAP;
-            const bool site_snow =
-                second && rt_site_snow(site_shader, (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT, state);
-            if (mesh.site_stride != 0u && (site_clear || site_prop || site_normal || site_snow || !second)) {
+            if (mesh.site_stride != 0u && (site_clear || site_prop || site_normal || !second)) {
                 // Its corners as the tracer's mesh (the frame's site arena, sent after the loop), posed by the skin pass.
                 const core::PipelineEntry& site = registries_.pipeline(item.pipeline);
                 const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
@@ -3612,22 +3600,6 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 } else if (site_prop) {
                     words[1] |= words[8] != kRtNoMap ? kRtItemAlphaTested : 0u;
                     std::memcpy(&words[9], &kRtSitePropCutoff, sizeof(float));
-                } else if (site_snow) {
-                    // Its alpha from its dig map (word 8), its colour its layer's (word 12), no colour map (word 20).
-                    const NebulaFrameConstants* const snow =
-                        item.constants < list.constants_count && list.constants != nullptr ? &list.constants[item.constants] : nullptr;
-                    words[20] = kRtNoMap;
-                    if (words[8] != kRtNoMap && snow != nullptr && snow->rows != nullptr && snow->vertex_rows + snow->pixel_rows >= 2u) {
-                        const auto byte_of = [](float v) {
-                            return static_cast<std::uint32_t>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 1.0f) * 255.0f));
-                        };
-                        words[12] = byte_of(snow->rows[0][0]) | byte_of(snow->rows[0][1]) << 8u | byte_of(snow->rows[0][2]) << 16u;
-                        // Drawn where the alpha is above its reference: the tracer's test keeps an alpha at least the cutoff.
-                        const float reference = std::isfinite(snow->rows[1][0]) ? std::clamp(snow->rows[1][0], 0.0f, 255.0f) : 0.0f;
-                        const float cutoff = (reference + 0.5f) / 255.0f;
-                        words[1] |= kRtItemAlphaTested;
-                        std::memcpy(&words[9], &cutoff, sizeof(float));
-                    }
                 }
                 // An ocean ring's pipe (OceanRingPipeOutside: the tube under Loopdeeswoop's and Sea Slide's water): the game
                 // paints it opaque in the stage's colour (its constants' first row) with a highlight by the normal, by no
@@ -3673,7 +3645,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 if (census) {
                     // Its sea's paint as its block holds it: kind, alpha, the tint of what shows through, the highlight,
                     // its painted environment; lit where its program sums the lights.
-                    std::string name = site_water ? "code-drawn water" : site_bubble ? "code-drawn bubble" : site_prop ? "code-drawn prop" : site_snow ? "code-drawn snow" : "code-drawn solid";
+                    std::string name = site_water ? "code-drawn water" : site_bubble ? "code-drawn bubble" : site_prop ? "code-drawn prop" : "code-drawn solid";
                     if (words[17] != 0u) {
                         const std::uint32_t* const sea = seas.data() + std::size_t{words[17] - 1u} * kRtSeaWords;
                         float value[12];
@@ -3709,11 +3681,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 skin.rows_byte = row * 16u;
                 skin.one_matrix = true;
                 skin.id = id;
-                const bool site_cut = (site_prop || site_snow) && (words[1] & kRtItemAlphaTested) != 0u;
-                skin.mask = site_clear               ? rt::kMaskBlended
-                            : site_prop || site_snow ? rt::kMaskSolid
-                                                     : rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskSolid;
-                skin.kind = site_cut ? rt::kKindCutout : 0u;
+                skin.mask = site_clear ? rt::kMaskBlended : site_prop ? rt::kMaskSolid : rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskSolid;
+                skin.kind = site_prop && (words[1] & kRtItemAlphaTested) != 0u ? rt::kKindCutout : 0u;
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
                 if (site_clear) {
