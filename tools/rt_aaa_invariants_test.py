@@ -254,6 +254,10 @@ def log_report(text: str, kind: str, mode: str = "airborne", from_frame: int = 3
         path.write_text(text, encoding="utf-8")
         if kind == "grounded":
             gate.check_grounded(path, mode, from_frame, report)
+        elif kind == "finite":
+            gate.check_finite(path, report)
+        elif kind == "paths":
+            gate.check_paths(path, report)
         else:
             gate.check_off(path, report)
     return report
@@ -315,9 +319,44 @@ def test_off_gpu() -> None:
         check(not r.faults and r.unproven, "no old runs: unproven")
 
 
+def test_finite() -> None:
+    clean = GROUNDED.replace("{cue}", "").replace("{k}", "0")
+    r = log_report(clean, "finite")
+    check(not r.faults and not r.unproven and r.passed, f"every frame line at not finite 0: passes {r.faults} {r.unproven}")
+    r = log_report(clean.replace("under the landing cue 0; not finite 0\n[rt] frame 621", "under the landing cue 0; not finite 3\n[rt] frame 621"), "finite")
+    check(len(r.faults) == 1 and "frame 321: 3 pixels" in r.faults[0], f"3 pixels not finite at frame 321: refused {r.faults}")
+    r = log_report(clean.replace("not finite 0", "not finite 1"), "finite")
+    check(len(r.faults) == 3, f"each frame line with a pixel not finite: refused {r.faults}")
+    r = log_report(OFF.format(a=4.0, b=4.0, c=4.0), "finite")
+    check(not r.faults and r.unproven, "no frame line: unproven")
+
+
+PATHS = """[rt] caps d3d12: ray-queries=1 enabled=1 setting=1: ray tracing can run
+[rt] frame 30: paths a pixel: 0 pixels traced, the fewest 0, the median none; 0 at 1024 or more, 0 at the most kept (4096)
+[rt] frame 60: paths a pixel: 3686400 pixels traced, the fewest {a}, the median 1024 or more; 3686400 at 1024 or more, 0 at the most kept (4096)
+{snap}[rt] frame 90: paths a pixel: 3686400 pixels traced, the fewest {b}, the median the most kept; 3686400 at 1024 or more, 3686400 at the most kept (4096)
+"""
+
+
+def test_paths() -> None:
+    snap = "[snapshot] C:/runs/x/pictures/later.ppm \n"
+    r = log_report(PATHS.format(a=1040, b=4096, snap=""), "paths")
+    check(not r.faults and not r.unproven and "frame 90" in r.passed[0], f"the log's last line, 4096 paths: passes {r.faults} {r.unproven}")
+    r = log_report(PATHS.format(a=1040, b=4096, snap=snap), "paths")
+    check(not r.faults and "frame 60" in r.passed[0], f"the last line before the picture is judged: {r.passed}")
+    r = log_report(PATHS.format(a=480, b=4096, snap=snap), "paths")
+    check(len(r.faults) == 1 and "fewest paths a pixel 480" in r.faults[0], f"480 paths at the picture: refused {r.faults}")
+    r = log_report(PATHS.format(a=1023, b=4096, snap=snap), "paths")
+    check(len(r.faults) == 1, f"1023 paths, one under the floor: refused {r.faults}")
+    r = log_report(PATHS.format(a=1040, b=4096, snap="").split("[rt] frame 60")[0], "paths")
+    check(not r.faults and r.unproven, "no pixel traced: unproven")
+    r = log_report(GROUNDED.replace("{cue}", "").replace("{k}", "0"), "paths")
+    check(not r.faults and r.unproven, "not an rt-paths run: unproven")
+
+
 def main() -> int:
     for test in (test_code_only, test_raster_rows, test_clean_tree, test_planted_faults, test_look_alikes_pass, test_grounded,
-                 test_off, test_off_gpu):
+                 test_off, test_off_gpu, test_finite, test_paths):
         test()
     if FAILED:
         print(f"rt_aaa_invariants_test: {len(FAILED)} failed")

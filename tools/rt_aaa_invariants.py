@@ -36,9 +36,17 @@ Log checks (each needs a log of its kind; a log that cannot prove its check exit
                           ([present-stats] gpu-ms(avg), the first 3 windows dropped, a median a run): refused when the
                           new runs' lowest median stands more than 0.1 ms over the old runs' highest (the speed bar,
                           above every run's noise).
+  --finite LOG            a run with ray tracing on: every frame line's `not finite K` (rt_apply.hlsl counter 52, the
+                          pixels whose light or shown colour is NaN or infinite before the tone curve, the slot's last
+                          frame) is 0; a log with no such line proves nothing.
+  --paths LOG             a path-traced ground truth (--diagnostics rt-paths): the last `[rt] frame N: paths a pixel:`
+                          line before the picture (the first [snapshot] line; the log's last without one) has pixels
+                          traced and the fewest paths a traced pixel holds at 1024 or more (rt_reference.hlsl counters
+                          58 to 61); none such line proves nothing.
 
     python -X utf8 -I tools/rt_aaa_invariants.py [--tree DIR] [--only NAME,...] [--grounded LOG[=MODE]]...
                                                 [--off LOG]... [--off-gpu LOG]... [--off-gpu-base LOG]...
+                                                [--finite LOG]... [--paths LOG]...
 
 Exit 1 when a check refuses, 2 when a log cannot be read or proves nothing, 0 otherwise.
 """
@@ -61,6 +69,7 @@ SOURCE_CHECKS = ("raster-rows", "framed", "drop-shadow", "rail-glow", "big-bubbl
 LANDING_MODES = ("off", "airborne", "classic")
 SPEED_BAR_MS = 0.1
 SKIP_WINDOWS = 3
+PATHS_PROVEN = 1024  # rt_reference.hlsl kPathsProven: the ground truth's floor a pixel
 
 
 @dataclass
@@ -413,6 +422,9 @@ FRAME_LINE = re.compile(r"^\[rt\] frame (\d+): .*?drop shadows traced( \(the pla
 CAPS_LINE = re.compile(r"^\[rt\] caps \S+: .*")
 ALLOWED_OFF = (re.compile(r"^\[rt\] the pak's "), CAPS_LINE)
 GPU_MS = re.compile(r"\[present-stats\].*?gpu-ms\(avg\)=([0-9.]+)")
+NOT_FINITE = re.compile(r"^\[rt\] frame (\d+): .*; not finite (\d+)$")
+PATHS_LINE = re.compile(r"^\[rt\] frame (\d+): paths a pixel: (\d+) pixels traced, the fewest (\d+)")
+SNAPSHOT = re.compile(r"^\[snapshot\] ")
 
 
 def read_log(path: pathlib.Path) -> list[str]:
@@ -519,6 +531,50 @@ def check_off_gpu(new: list[pathlib.Path], old: list[pathlib.Path], report: Repo
         report.passed.append(text)
 
 
+def check_finite(path: pathlib.Path, report: Report) -> None:
+    try:
+        lines = read_log(path)
+    except OSError as e:
+        report.unproven.append(f"finite {path}: {e}")
+        return
+    counts = [(int(m.group(1)), int(m.group(2))) for line in lines if (m := NOT_FINITE.match(line))]
+    if not counts:
+        report.unproven.append(f"finite {path.name}: no `[rt] frame N: ... not finite K` line (ray tracing never ran a frame line)")
+        return
+    bad = [(f, k) for f, k in counts if k > 0]
+    for f, k in bad[:8]:
+        report.faults.append(f"finite {path.name}: frame {f}: {k} pixels not finite before the tone curve")
+    if len(bad) > 8:
+        report.faults.append(f"finite {path.name}: {len(bad) - 8} more frame lines with pixels not finite")
+    if not bad:
+        report.passed.append(f"finite {path.name}: 0 pixels not finite in {len(counts)} frame lines")
+
+
+def check_paths(path: pathlib.Path, report: Report) -> None:
+    try:
+        lines = read_log(path)
+    except OSError as e:
+        report.unproven.append(f"paths {path}: {e}")
+        return
+    last = None
+    for line in lines:
+        if SNAPSHOT.match(line):
+            break
+        if m := PATHS_LINE.match(line):
+            last = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    if last is None:
+        report.unproven.append(f"paths {path.name}: no `[rt] frame N: paths a pixel:` line before the picture (not an rt-paths run of this build)")
+        return
+    frame, traced, fewest = last
+    if traced == 0:
+        report.unproven.append(f"paths {path.name}: frame {frame}: no pixel traced")
+    elif fewest < PATHS_PROVEN:
+        report.faults.append(f"paths {path.name}: frame {frame}: the fewest paths a pixel {fewest}, under {PATHS_PROVEN} "
+                             f"(the view moved, or the picture came too soon)")
+    else:
+        report.passed.append(f"paths {path.name}: frame {frame}: {traced} pixels traced, the fewest {fewest} paths")
+
+
 # --- Main --------------------------------------------------------------------------------------------------------------
 
 
@@ -566,6 +622,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--off", action="append", default=[], type=pathlib.Path)
     ap.add_argument("--off-gpu", action="append", default=[], type=pathlib.Path)
     ap.add_argument("--off-gpu-base", action="append", default=[], type=pathlib.Path)
+    ap.add_argument("--finite", action="append", default=[], type=pathlib.Path)
+    ap.add_argument("--paths", action="append", default=[], type=pathlib.Path)
     ap.add_argument("--quiet", action="store_true", help="print refusals and unproven checks only")
     args = ap.parse_args(argv)
     only = {o.strip() for o in args.only.split(",") if o.strip()}
@@ -581,6 +639,10 @@ def main(argv: list[str] | None = None) -> int:
     for path in args.off:
         check_off(path, report)
     check_off_gpu(args.off_gpu, args.off_gpu_base, report)
+    for path in args.finite:
+        check_finite(path, report)
+    for path in args.paths:
+        check_paths(path, report)
 
     if not args.quiet:
         for p in report.passed:

@@ -67,6 +67,7 @@ bool rt_count_items() {
 // x and y over 8; row 0 the traced pixels the item map names no item, row r item r (from 1); the rows the bins hold.
 constexpr std::uint32_t kRtItemCensusWords = 3u, kRtItemCensusRows = 2u * rt::kOccluderBins / kRtItemCensusWords;
 constexpr std::uint64_t kRtCensusEvery = 32u;  // frames between censuses
+constexpr std::uint64_t kRtPathsTellEvery = 30u;  // frames between the path-traced reference's counts (--diagnostics rt-paths)
 
 // Each item the census counted on screen, most pixels first: its row, pixels, the middle of them (render pixels) and
 // its material's name.
@@ -1679,6 +1680,18 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                                          rt_->frame_raster_over.end());
         }
         // The draws the review hides while tracing stay left out (rt_review_hidden, the walk's start: frame_hidden_review).
+        // The path-traced reference's means (--diagnostics rt-paths; rt_reference.hlsl counters 58 to 61, the slot's last
+        // frame) every kRtPathsTellEvery frames: the paths each traced pixel holds, the proof of a picture's ground truth.
+        if (in.paths && counts && frame_index_ % kRtPathsTellEvery == 0u) {
+            const std::uint32_t traced = counted[58];
+            const std::uint32_t fewest = traced != 0u ? core::kRtPathsMost - std::min(counted[61], core::kRtPathsMost) : 0u;
+            const char* median = traced == 0u                     ? "none"
+                                 : 2u * counted[60] >= traced     ? "the most kept"
+                                 : 2u * counted[59] >= traced     ? "1024 or more"
+                                                                  : "under 1024";
+            std::fprintf(stderr, "[rt] frame %llu: paths a pixel: %u pixels traced, the fewest %u, the median %s; %u at 1024 or more, %u at the most kept (%u)\n",
+                         static_cast<unsigned long long>(frame_index_), traced, fewest, median, counted[59], counted[60], core::kRtPathsMost);
+        }
         if (frame_index_ >= rt_->next_summary) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.
             rt_->next_summary = frame_index_ + kRtSummaryFrames;

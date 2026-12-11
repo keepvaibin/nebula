@@ -19,6 +19,9 @@
 // Pass constants: g_pass.z bit 0 start again, bit 2 the host reads the dome's counts; g_pass.w the shading frame's
 // first byte in t4; g_pass_value[0].x paths a pixel this frame, .y the most the means keep. g_more.y the frame (rt_seed's
 // stream: each frame's paths are new ones).
+// Counters 58 to 61, the paths each traced pixel's means hold after this frame (rt_glue.cpp prints them with
+// --diagnostics rt-paths, so a picture's ground truth is proven by its samples): the pixels traced, those at
+// kPathsProven or more, those at the most the means keep, and the fewest (as the most kept less it, a maximum).
 #include "rt_shade.hlsli"
 #include "rt_mirror.hlsli"
 #include "rt_environment.hlsli"
@@ -36,6 +39,18 @@ RT_FORMAT(rgba32f) RWTexture2D<float4> g_i : register(u2);
 RT_FORMAT(rgba32f) RWTexture2D<float4> g_r : register(u3);
 
 #include "rt_reference_paths.hlsli"
+
+static const float kPathsProven = 1024.0f;  // the ground truth's floor (RT-AAA-DEFINITIVE-SPEC G-PT)
+
+void count_paths(float total) {
+    rt_count(58u);
+    rt_count_sum(59u, total >= kPathsProven ? 1u : 0u);
+    rt_count_sum(60u, total >= g_pass_value[0].y ? 1u : 0u);
+    const uint most_short = WaveActiveMax(uint(max(g_pass_value[0].y - total, 0.0f)));
+    if (WaveIsFirstLane()) {
+        InterlockedMax(g_counters[61], most_short);
+    }
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -74,6 +89,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float facing = thin ? abs(turned) : turned;
     if (count >= g_pass_value[0].y) {
         // Converged: the means stay.
+        count_paths(count);
         g_v[id.xy] = rt_finite(v_mean);
         g_d[id.xy] = rt_finite(d_mean);
         g_i[id.xy] = rt_finite(i_mean);
@@ -171,6 +187,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float total = count + float(paths);
     const float before = count / total, now = 1.0f / total;
+    count_paths(total);
     g_v[id.xy] = rt_finite(float4(v_mean.rgb * before + v_sum * now, total));
     g_d[id.xy] = rt_finite(float4(d_mean.rgb * before + d_sum * now, facing));
     g_i[id.xy] = rt_finite(float4(i_mean.rgb * before + i_sum * now, 1.0f));
