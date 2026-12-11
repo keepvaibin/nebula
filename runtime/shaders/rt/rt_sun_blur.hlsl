@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The sun filter's blur, run twice (g_pass.y 0, then 1: the disc turned a quarter and half as wide): V
-// spread over a disc as wide as the penumbra really is at the pixel. The sun's disc seen from the surface is
-// 2 * tan(its half angle) wide a unit of way, so a shadow whose caster stands d away has a penumbra
+// spread over a disc half as wide as the penumbra really is at the pixel. Each ray already goes to a point of the
+// sun's disc (rt_sun.hlsl), so V's mean is the penumbra itself and the blur is there to take the noise out, not to
+// make the edge: a disc as wide as the penumbra laid it twice, and an airborne Mario's thin shadow on Beach Bowl's
+// grass came out at 78-80 where the path tracer's core is 66-67, a soft blob where the path tracer shows his head and
+// arm (its broad shadows equal, RTQA-039; half the disc: 77, head and arm back). The sun's disc seen from the
+// surface is 2 * tan(its half angle) wide a unit of way, so a shadow whose caster stands d away has a penumbra
 // w = 2 * g_sun.w * d wide: sharp where the caster touches the ground, wide under a high branch (the method of
 // NVIDIA's SIGMA, from its public descriptions). Eight taps on a Poisson disc laid in the surface's own plane (so it
 // does not run off an edge at a grazing look), turned a pixel by the blue noise; a tap counts if it is the same
@@ -67,7 +71,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The penumbra on the surface: 2 tan(d) x the caster's distance, over how squarely the sun meets the surface (B4;
     // a sheet lit from behind by |n.s|).
     const float penumbra = 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(abs(dot(n, g_sun.xyz)), 0.2f);
-    float radius = clamp(penumbra / (2.0f * pixel_wide), 1.0f, 24.0f);
+    float radius = clamp(penumbra / (4.0f * pixel_wide), 1.0f, 24.0f);
     if (centre.a < 4.0f / 16.0f) {
         radius *= 2.0f;
     }
