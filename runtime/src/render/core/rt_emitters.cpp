@@ -217,6 +217,26 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
     e.id = emitter_id(lamp.id);
     e.kind = lamp.kind;
     e.slot = lamp.slot;
+    if (lamp.kind == kRtEmitterSpot) {
+        // A spot: a lamp's light and falloff about its way (eye space), within its cones.
+        float way[3];
+        for (unsigned r = 0; r < 3u; ++r) {
+            way[r] = eye[r * 4u] * lamp.direction[0] + eye[r * 4u + 1u] * lamp.direction[1] + eye[r * 4u + 2u] * lamp.direction[2];
+        }
+        const float size = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+        const float outer = std::isfinite(lamp.outer_degrees) ? std::clamp(lamp.outer_degrees, kRtSpotAngleStep, 90.0f) : 0.0f;
+        const float inner = std::isfinite(lamp.inner_degrees) ? std::clamp(lamp.inner_degrees, 0.0f, outer) : 0.0f;
+        if (!(size > 1e-6f) || !std::isfinite(size) || !(outer > 0.0f)) {
+            emitters_.pop_back();
+            return false;
+        }
+        for (float& w : way) {
+            w /= size;
+        }
+        const auto step = [](float degrees) { return static_cast<std::uint32_t>(std::clamp(std::lround(degrees / kRtSpotAngleStep), 0L, 255L)); };
+        e.shape = kRtShapeBeam | octahedral_way(way);
+        e.kind = kRtEmitterSpot | step(inner) << 16u | std::max(step(outer), 1u) << 24u;
+    }
     macro_.push_back(lamp.macro);
     return true;
 }

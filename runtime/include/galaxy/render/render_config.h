@@ -95,6 +95,10 @@ struct RenderConfig {
     // ray_tracing_reconstruction (0 auto, 1 on, 2 off: the same numbers).
     unsigned ray_tracing_denoiser = 0;
     static constexpr unsigned kRtDenoiserAuto = 0u, kRtDenoiserDlss = 1u, kRtDenoiserBuiltIn = 2u, kRtDenoiserNrd = 3u;
+    // config.ini's ray_tracing_landing_shadow by name (off, airborne, classic) or number: the landing shadow
+    // under the player (rt_apply.hlsl landing_cue). 1 airborne by default.
+    unsigned ray_tracing_landing_shadow = 1;
+    static constexpr unsigned kRtLandingShadowOff = 0u, kRtLandingShadowAirborne = 1u, kRtLandingShadowClassic = 2u;
     // Whether DLSS Ray Reconstruction may take the traced light this run (the renderer also asks for DLSS upscaling,
     // the tracer running and the plug-in's support).
     [[nodiscard]] bool ray_tracing_denoiser_allows_rr() const noexcept {

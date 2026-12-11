@@ -1119,7 +1119,8 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
         }
         // A drop shadow's volume the tracer draws, and water or glass whose colour it gave, are left out by themselves:
         // they never ride in a run that is drawn.
-        if (rt_hides(next.slot) != rt_hides(head.slot) || rt_hides_clear(first + count) != rt_hides_clear(first)) {
+        if (rt_hides(next.slot) != rt_hides(head.slot) || rt_hides_clear(first + count) != rt_hides_clear(first) ||
+            rt_hides_site(first + count) != rt_hides_site(first)) {
             break;
         }
         index_count += next.count;
@@ -2058,6 +2059,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 ++i;
                 continue;
             }
+            // A code-drawn stand-in the traced picture replaces (rt_hides_site), in whichever layer it is drawn.
+            if (rt_hides_site(i)) {
+                ++i;
+                continue;
+            }
             const NebulaFrameItem& item = list.items[i];
             const bool ring = (item.flags & NEBULA_ITEM_RING) != 0u;
             const bool instanced = (item.flags & NEBULA_ITEM_INSTANCES) != 0u;
@@ -2284,6 +2290,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     }
                     if (next_culled ||
                         (scene_layer && state_stencil(state) && (state_color_write(state) ? rt_hides_light(next.slot) : rt_hides(next.slot))) ||
+                        rt_hides_site(i + instances) ||
                         (scene_picture && (rt_hides_clear(i + instances) || rt_lays_clear(i + instances) ||
                                             rt_holds_overlay(i + instances) != rt_overlay_walk_ ||
                                             (rt_zero_walk_ && !rt_zeroes_stencil(i + instances)))) ||

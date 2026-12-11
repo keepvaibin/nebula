@@ -5,14 +5,15 @@ channel multiplied again). A reading of runtime/shaders/rt, run by ctest (galaxy
 Refused:
 - a shader reading the character flag (kItemSetCharacter) to change light or colour: it may be read only by
   rt_frame.hlsli (its definition, the thin cut-out's rule), rt_common.hlsli's rt_item_light (a character takes the
-  frame's light) and rt_fill_light (a character takes no fill), and to set g_ray_own_slot (a ray passes over its own
+  frame's light), and to set g_ray_own_slot (a ray passes over its own
   body at its start: geometry, not light);
-- rt_item_light or rt_fill_light without their character clause;
+- rt_item_light without its character clause;
 - a light set's fill read past its 32 bytes (kSetFillBytes: no camera key beside it); the set's lights after it (the
   raster's rows) read anywhere but rt_set_light_alpha, or there as anything but an alpha: they light a colour
   program's lit alpha channel, the art's own alpha arithmetic (the Observatory floor's 1.4 (1 - RASA), RTQA-021),
   never a pixel;
-- the rig's helpers back: rt_eye_key, rt_base_over, kEyeKeyShare, rt_item_character;
+- the rig's helpers back: rt_eye_key, rt_base_over, kEyeKeyShare, rt_item_character, and its fill rt_fill_light (the
+  camera rig's light 1, unshadowed: the traced sky, bounce and lamps fill a face turned from the sun);
 - what a ray meets: a glow's emission decoded twice (rt_lin(h.emission): its strength over 1 raised to the 2.4th
   power, a glowing body flat white in glass and mirrors), a character's emission over its art's colour (rt_hit_read
   without its being clause), the local lamps' light through a draw's sky share (rt_item_sky(own, d...): lamps
@@ -26,7 +27,7 @@ import sys
 SHADERS = "runtime/shaders/rt"
 COMMON = "rt_common.hlsli"
 FLAG = "kItemSetCharacter"
-GONE = ("rt_eye_key", "rt_base_over", "kEyeKeyShare", "rt_item_character")
+GONE = ("rt_eye_key", "rt_base_over", "kEyeKeyShare", "rt_item_character", "rt_fill_light")
 FILL_BYTES = 32
 LIGHTS_READER = "rt_set_light_alpha"
 
@@ -68,7 +69,7 @@ def problems(root):
             continue
         allowed = set()
         if path.name == COMMON:
-            for name in ("rt_item_light", "rt_fill_light"):
+            for name in ("rt_item_light",):
                 body = function_body(text, name)
                 if body is not None:
                     start = text.count("\n", 0, text.index(body)) + 1
@@ -117,7 +118,7 @@ def problems(root):
     emission = re.search(r"h\.emission\s*=\s*own_most[^;]*;", shade or "", re.S)
     if emission is None or not re.search(r"h\.being\s*\?\s*1\.0f?", emission.group(0)):
         found.append(f"{SHADERS}/rt_shade.hlsli: rt_hit_read's emission has no being clause (a character shows its art's colour at most)")
-    for name, why in (("rt_item_light", "a character takes the frame's light"), ("rt_fill_light", "a character takes no fill")):
+    for name, why in (("rt_item_light", "a character takes the frame's light"),):
         body = function_body(common, name)
         if body is None:
             found.append(f"{SHADERS}/{COMMON}: {name} not found")

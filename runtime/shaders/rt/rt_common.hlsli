@@ -140,26 +140,12 @@ float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
     return held * min(own.sky, 1.0f) + extra * open_;
 }
 ByteAddressBuffer g_sets : register(t2);   // a light set's fill and lights (rt_glue.cpp rt_set_fills, kRtSetFloats)
-// A set's entry: its fill (32 bytes); the count of its lights (a word, then three unused); its first kSetLightsMost
+// A set's entry: a fill slot (32 bytes, zero: the game's rig fill is not traced light); the count of its lights (a word, then three unused); its first kSetLightsMost
 // lights, kSetLightBytes each in the raster's four rows (program.hlsli one_light_term), in the eye's space.
 static const uint kSetFillBytes = 32u, kSetLightsMost = 16u, kSetLightBytes = 64u;
 static const uint kSetBytes = kSetFillBytes + 16u + kSetLightsMost * kSetLightBytes;
 
-// Item word 1 bit 25 (rt_glue.cpp kRtItemFill): its material's colour channel sums its light set's fill (light 1). Its
-// light set from 1 in bits 8-24.
-static const uint kItemFill = 1u << 25u;
-// The fill's light on a face of the item at `at` whose shading normal is `n` (the eye's space), in linear light, as the
-// raster sums it (program.hlsli light_term): the ambient A and the fill F by n.l in the display's encoding, clamped at
-// white, lin(sat(A + F n.l)) - lin(A) over the ambient the sky gives already. A its own (the frame's A by its own share,
-// rt_item_light). Unshadowed, as the game's: the near field's openness takes it where the caller has it. None where the
-// item does not sum the fill, its set has none, or the frame's ambient is not known.
-// The way toward a set's light (g_sets: its place in the eye's space, rt_glue.cpp rt_set_fills) from the place `from`
-// (the eye's space), as the raster lights a vertex: from the vertex to the light. None where the two meet.
-float3 rt_set_toward(float3 light, float3 from) {
-    const float3 d = light - from;
-    const float l = length(d);
-    return l > 1e-3f && rt_is_finite(d) ? d / l : float3(0.0f, 0.0f, 0.0f);
-}
+// An item's light set from 1: item word 1 bits 8-24.
 // Where a lit alpha channel is lit (rt_program_colour_over), as GX lights it: per vertex, the clamped result taken
 // across the triangle. The corners of the hit's triangle (their places in the eye's space and their normals, unit, as
 // program.hlsli lit_normal turns them), the hit's weights among them, and the draw's light set from 1 (item word 1 bits
@@ -248,24 +234,6 @@ float rt_set_alpha(uint set, uint mask, uint atten, uint diffuse, float3 pos, fl
         }
     }
     return sum / 255.0f;
-}
-float3 rt_fill_light(uint at, float3 n, float3 from, RtItemLight own) {
-    const uint flags = g_items.Load(at + 4u);
-    const uint set = flags >> 8u & 0x1FFFFu;
-    // Not a character's: its fill is its rig's light by the camera (light 1), unshadowed (Toy Time's Mario lit whole
-    // in the shade).
-    if ((flags & kItemFill) == 0u || (flags & kItemSetCharacter) != 0u || set == 0u || g_sun_curve[0].w == 0.0f) {
-        return float3(0.0f, 0.0f, 0.0f);
-    }
-    const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes));
-    if (toward.w == 0.0f) {
-        return float3(0.0f, 0.0f, 0.0f);
-    }
-    const float3 fill = max(asfloat(g_sets.Load4((set - 1u) * kSetBytes + 16u)).rgb, 0.0f);
-    const float3 shade = pow(max(saturate(g_sun_curve[0].rgb), 1e-6f), 2.2f) * own.sky;
-    const float3 a = pow(max(shade, 1e-9f), 1.0f / 2.2f);
-    const float facing = saturate(dot(n, rt_set_toward(toward.xyz, from)));
-    return max(pow(max(saturate(a + fill * facing), 1e-6f), 2.2f) - min(shade, 1.0f), 0.0f);
 }
 // The least sky and bounce light a surface the eye sees takes (rt_apply.hlsl): the art's fill (g_sun_curve[1].w, the
 // frame's ambient share in linear light) by its own ambient's ratio, in the frame's ambient hue; the near field's
@@ -1236,13 +1204,6 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
 static uint g_ray_own_slot = 0xFFFFFFFFu;
 static float g_ray_own_reach = 0.0f;
 static const float kCharacterSkin = 12.0f, kCharacterSkinFront = 3.0f;
-// An instance whose caster's drop volume the raster keeps (rt_glue.cpp kRtKindDropKept: a clipped card, a pair no other
-// instance takes): the game's shadow is its shadow, so the sun's rays (a shadow ray's mask with the glowing bodies:
-// rt_sun.hlsl, rt_shade.hlsli's sun mask; the lamps' leave kMaskGlow out) pass it. One shadow a caster.
-static const uint kKindDropKept = kKindCard | kKindClipped;
-bool rt_sun_ray(uint mask) {
-    return (mask & (kMaskShadowOnly | kMaskGlow)) == (kMaskShadowOnly | kMaskGlow);
-}
 // The one walk of every ray that wants what it meets (occluder_at_but here, rt_closest in rt_shade.hlsli): the item,
 // triangle, the weights of its second and third corners and the distance of the hit it keeps; false where none.
 // `cull`: RAY_FLAG_CULL_BACK_FACING_TRIANGLES for a ray that sees what the raster draws (the eye's, rt_primary_vis.hlsl):
@@ -1267,9 +1228,6 @@ bool nearest_on_ray(float3 origin, float3 direction, float reach, uint mask, boo
         }
         const uint id = query.CandidateInstanceID();
         const uint kind = rt_hit_kind(id);
-        if ((kind & kKindDropKept) == kKindDropKept && rt_sun_ray(mask)) {
-            continue;  // a caster whose shadow the game draws
-        }
         if (own != 0xFFFFFFFFu && rt_hit_item(id) == own_id && ((own & kOwnWhole) != 0u || (kind & kKindCard) != 0u)) {
             continue;  // the billboard's own sun card; its own clump
         }
@@ -1925,9 +1883,6 @@ bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint o
             continue;
         }
         const uint id = query.CandidateInstanceID();
-        if ((rt_hit_kind(id) & kKindDropKept) == kKindDropKept && rt_sun_ray(mask)) {
-            continue;  // a caster whose shadow the game draws (nearest_on_ray)
-        }
         bool passed = false;
         const uint at = g_at.x + rt_hit_item(id) * kItemBytes;
         if (!plain && g_items.Load(at) == own) {
@@ -1965,6 +1920,18 @@ bool blocked_but(float3 origin, float3 direction, float reach, uint mask, uint o
 // headlamp's spreads as it goes).
 static const uint kRtEmitterBeam = 3u;
 static const float kBeamEdge = 0.15f, kBeamSpread = 0.06f;
+// A spotlight (rt_emitters.h kRtEmitterSpot): a lamp's light and falloff, whole within its inner cone about its way and
+// none past its outer (kind word bits 16-23 and 24-31, kSpotAngleStep degrees each), smooth between.
+static const uint kRtEmitterSpot = 4u;
+static const float kSpotAngleStep = 90.0f / 255.0f;
+// A beam's or a spot's way (its shape word's bits 4-31: octahedral, 14 bits each).
+float3 emitter_way(uint shape) {
+    float3 n = float3(float2(shape >> 4u & 0x3FFFu, shape >> 18u) * (2.0f / 16383.0f) - 1.0f, 0.0f);
+    n.z = 1.0f - abs(n.x) - abs(n.y);
+    const float fold = saturate(-n.z);
+    n.xy += float2(n.x >= 0.0f ? -fold : fold, n.y >= 0.0f ? -fold : fold);
+    return normalize(n);
+}
 float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out float4 place, out uint slot) {
     place = asfloat(g_drops.Load4(emitter));
     const float4 colour = asfloat(g_drops.Load4(emitter + 16u));
@@ -1980,12 +1947,15 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     float3 lit_from = place.xyz;
     float disc_cosine = 1.0f;
     const uint shape = g_drops.Load(emitter + 40u);
+    if ((kind_word & 0xFFFFu) == kRtEmitterSpot) {
+        const float3 out_way = at - place.xyz;
+        const float c = dot(out_way, emitter_way(shape)) * rsqrt(max(dot(out_way, out_way), 1e-4f));
+        const float inner = cos(radians(float(kind_word >> 16u & 255u) * kSpotAngleStep));
+        const float outer = cos(radians(float(kind_word >> 24u) * kSpotAngleStep));
+        disc_cosine = smoothstep(outer, max(inner, outer + 1e-3f), c);
+    }
     if ((g_drops.Load(emitter + 36u) == 1u && (shape & 7u) == 5u) || beam) {
-        float3 n = float3(float2(shape >> 4u & 0x3FFFu, shape >> 18u) * (2.0f / 16383.0f) - 1.0f, 0.0f);
-        n.z = 1.0f - abs(n.x) - abs(n.y);
-        const float fold = saturate(-n.z);
-        n.xy += float2(n.x >= 0.0f ? -fold : fold, n.y >= 0.0f ? -fold : fold);
-        n = normalize(n);
+        const float3 n = emitter_way(shape);
         const float3 off = at - place.xyz;
         float3 across = off - dot(off, n) * n;
         const float wide = length(across);

@@ -72,7 +72,7 @@ float3 sharc_vertex(RtHit h, float3 o, inout uint seed, out float3 albedo) {
     const ShadeLobes lobes = shade_lobes(m, max(dot(h.ns, h.view), kShadeNvLeast));
     albedo = lobes.diffuse;
     const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
-    return lobes.diffuse * (rt_own_sun(own, rt_sun_facing(facing) * own.sun) * v + d + rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own) + o) + m.emit;
+    return lobes.diffuse * (rt_own_sun(own, rt_sun_facing(facing) * own.sun) * v + d + o) + m.emit;
 }
 
 [numthreads(8, 8, 1)]

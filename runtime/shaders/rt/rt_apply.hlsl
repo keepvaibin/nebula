@@ -11,8 +11,9 @@
 // the record's colour is known (S.base a 0: no triangle found, a mesh past the bound arenas) that colour is shaded the
 // same way: no pixel of the opaque layer takes the scene's colour by a factor. A glowing surface, the sky and a pixel
 // with no surface keep the scene's.
-// Under the player, the landing cue: the game's drop shadow under him (drawn by the raster no more) as a soft disc of
-// shade along his drop, so where he will land shows as it does in the game.
+// Under the player, the landing cue (the menu's PLATFORMING LANDING SHADOW): airborne by default, a gentle soft disc
+// along his drop only while he is in the air, so where he will land shows; none while he stands on the ground, where
+// his boots' traced shadow is his only one. Every other shadow is the traced sun's and the lamps' alone.
 // The surface's specular picture (rt_reflect_out.hlsl: the reflections, or I's light over the specular albedo, the
 // lamps' highlights, the sun's highlight) adds over the diffuse, which takes the diffuse share its alpha holds.
 // The lamps' light D in light units goes to LampsSeen, which the next frame's gather and reflections read at the hits
@@ -51,9 +52,14 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);  // rgb what is added over the scene's colour
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lamps_seen : register(u2);  // rgb D in light units (the next frame's hits)
 
-// How much of the light the landing cue takes at its middle: the game's drop shadow under him reads plainly on lit
-// grass and stone (L-DROP); at 0.30 it showed as a faint smudge where he would land.
-static const float kLandingCue = 0.65f;
+// The landing cue's modes (g_pass_value[2].y: RenderConfig::ray_tracing_landing_shadow): off, airborne, classic.
+static const uint kCueOff = 0u, kCueAirborne = 1u, kCueClassic = 2u;
+// How much of the light the cue takes at its middle: airborne, a gentle mark of where he will land; classic, the
+// game's disc as it reads on lit grass (L-DROP).
+static const float kLandingCueAirborne = 0.30f, kLandingCueClassic = 0.65f;
+// Airborne: his clearance over the ground below him (along his gravity) at which the cue starts and is whole. Under
+// kCueGrounded he stands on it (a step, a slope, a jump's first frames) and his boots' traced shadow is his only one.
+static const float kCueGrounded = 25.0f, kCueWhole = 80.0f;
 // The sun a leaf's far side takes: a crown of leaves this share of its own (the cook's 0.6: some 0.36), a card or a
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
@@ -63,27 +69,17 @@ static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
 // in corners and under things still reads (game engines' ambient occlusion at a share).
 static const float kFillOcclusion = 0.5f;
 // The least share of a face square to the sun's light a face the sun does not reach takes, from the sky and the bounce
-// together (the near field's occlusion by kFillOcclusion): the owner's reference 1 (Good Egg) shows a shade a third of
-// its sunlit face. By the art's fill alone a space stage's shade was a tenth of its sun (0.106 against 0.849 on 22 of
-// the 44 stages): the Skull Shark's lip rim and the pipe's inside black where the game shows them grey and green,
-// Koopa Jr.'s hull and the Astro Dome's floor crushed. At 0.25 Koopa Jr.'s hull (its colour the game's, 84 45 0)
-// still read 34 15 0 where the game shows 79 43 0. Not by a draw's own ambient past the frame's: a character's high
-// ambient on top would light it as by a lamp.
-static const float kShadeOfSun = 0.33f;
+// together (the near field's occlusion by kFillOcclusion): a readability floor for a space stage's dark side, which
+// no sky lights. The traced sky, bounce (ReSTIR GI, the radiance cache) and the sky dome fill the rest of the shade as
+// they fall, with their colour; at a third of the sun (the Wii-era floor) every shadow read a flat grey wash.
+static const float kShadeOfSun = 0.14f;
 // The share of the water's own hue a glow seen under water takes (the rest its luminance alone): its light comes from
 // the body itself, far stronger than what the water scatters into the way, so it keeps its hue as a lamp in fog does.
 static const float kUnderGlowHue = 0.25f;
 // The least share for a face turned to the sun that something else shades (a cast shadow on sunlit grass or stone):
-// a sixth of the sun's, the sky's fill in daylight against a direct sun. At kShadeOfSun Buoy Base's shadows read faint
-// smudges on the grass under its low sun, two thirds of the lit grass on the display. A face turned from the sun
-// keeps kShadeOfSun (a space stage's dark sides stay readable); between them by how square it is to the sun.
-static const float kShadeOfSunCast = 0.15f, kShadeCastSquare = 0.25f;
-// The most light a surface takes from the sun, the sky, the bounce and the fill together, by its luminance: a surface
-// the game shows fully lit shows its art (GX clamps its light at white, program.hlsli light_term's saturate). Summed past
-// it the sun and a bright sky drove sunlit stone past white (the Dark Room's path 18 % white where the game shows 3 %).
-// Held by its luminance, not a channel at a time, a warm sun keeps its hue: clamped per channel its red stopped at white
-// while green and blue rose, and the sunlit ground went pale. The lamps, the mirror and the sun's highlight stay over it.
-static const float kLightMost = 1.0f;
+// a twentieth of the sun's, so a cast shadow under a bright sun reads crisp and deep, its fill the traced sky's and
+// the bounce's. A face turned from the sun keeps kShadeOfSun; between them by how square it is to the sun.
+static const float kShadeOfSunCast = 0.05f, kShadeCastSquare = 0.25f;
 
 // A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within
 // kLensReach R of its centre is bent toward it as a point mass bends light: what is seen at b from the centre comes
@@ -217,13 +213,21 @@ void apply_put(uint2 id, float4 factor, float4 added) {
 // light's (g_stage.w) and its shade fading toward the end. 1: no cue there.
 // The cue's ground test (landing_cue): its ray starts kCueLift off the face and ends kCueClear under his feet.
 static const float kCueLift = 0.5f, kCueClear = 5.0f;
-float landing_cue(int2 pixel, float3 normal) {
+// `sun_v`: the traced sun's visibility there (1 lit); where his real shadow already marks the ground the airborne cue
+// gives way to it.
+float landing_cue(int2 pixel, float3 normal, float sun_v) {
     const float3 place = place_at(pixel);
     const float4 feet = g_pass_value[0], way = g_pass_value[1];
     const float start = g_pass_value[2].x;
     const float3 off = place - feet.xyz;
     const float along = dot(off, way.xyz);
-    if (place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
+    const uint mode = uint(g_pass_value[2].y + 0.5f);
+    if (mode == kCueOff || place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
+        return 1.0f;
+    }
+    // Airborne: none while he stands on this ground (his clearance over it, feet to face along his gravity).
+    const float rise = mode == kCueClassic ? 1.0f : smoothstep(kCueGrounded, kCueWhole, along);
+    if (rise <= 0.0f) {
         return 1.0f;
     }
     const float height = along - start;
@@ -241,7 +245,8 @@ float landing_cue(int2 pixel, float3 normal) {
     if (up > 0.0f && rt_through_of(place + normal * kCueLift, -way.xyz, up, 0xFFFFFFFFu, kMaskSolid | kMaskCutout).x < 0.5f) {
         return 1.0f;
     }
-    return lerp(1.0f, 1.0f - under * fade, kLandingCue);
+    const float strength = mode == kCueClassic ? kLandingCueClassic : kLandingCueAirborne * rise * saturate(2.0f * sun_v);
+    return lerp(1.0f, 1.0f - under * fade, strength);
 }
 
 [numthreads(8, 8, 1)]
@@ -373,16 +378,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                                          lerp(1.0f, open_, kFillOcclusion));
         }
     }
-    // The fill the raster lights it by besides the key (a planet's second light); none on a character (rt_fill_light).
-    if (own_item != 0u) {
-        sky_seen += rt_fill_light(g_at.x + (own_item - 1u) * kItemBytes, smooth_, place_at(pixel.xy), own) * open_;
-    }
     // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
     const float4 base = g_base.Load(pixel);
     const float3 lamps = (g_pass.w & 2u) != 0u ? max(g_lamps.Load(pixel).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     float cue = 1.0f;
     if ((g_more.z & 8192u) != 0u) {
-        cue = landing_cue(pixel.xy, smooth_);
+        cue = landing_cue(pixel.xy, smooth_, dot(v, kLuminance));
         rt_count_sum(33u, cue < 1.0f ? 1u : 0u);  // pixels under the landing cue
     }
     const float3 colour = rt_lin(base.rgb);
@@ -395,7 +396,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float3 sun = rt_own_sun(own, (sun_traced ? rt_sun_facing(facing) : float3(0.0f, 0.0f, 0.0f)) * own.sun);  // by n.l, the raster's curve
     float3 light = sun * sun_tint * v + sky_seen;
-    light *= min(kLightMost / max(dot(light, kLuminance), 1e-6f), 1.0f);
+    // The light as it falls, past white too (no console clamp at white): the display curve (rt_tone.hlsli rt_shoulder)
+    // rolls a blazing sunlit face toward white keeping its hue, so the sun's highlights and the shade beside them keep
+    // their whole range.
     if (g_lens[0].w > 0.0f) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
     }

@@ -31,6 +31,15 @@ inline constexpr std::uint32_t kRtEmitterBeam = 3u;
 inline constexpr std::uint32_t kRtShapeBeam = 6u;
 inline constexpr float kRtBeamSpreadUnit = 4096.0f;
 inline constexpr float kRtBeamMostSpread = 4.0f;  // a cone's half angle at most 76 degrees
+// A spotlight (RtEmitter::kind): a point lamp that sends its light about one way (a headlamp's, a flashlight's pool),
+// whole within its inner cone, none past its outer, a soft rim between (rt_common.hlsli emitter_light), its candela a
+// true intensity on its axis and its falloff a lamp's. Its shape bits 0-2 kRtShapeBeam, bits 4-31 its way as a beam's;
+// its kind word's bits 16-23 the inner cone's half angle, bits 24-31 the outer's, in kRtSpotAngleStep degrees.
+inline constexpr std::uint32_t kRtEmitterSpot = 4u;
+inline constexpr float kRtSpotAngleStep = 90.0f / 255.0f;
+// A cone of light's spot (rt_cone_of): its inner cone this share of its outer, the measured cone (a headlamp's 20 of
+// 38 degrees).
+inline constexpr float kRtSpotInnerShare = 20.0f / 38.0f;
 
 // One emitter, 48 bytes (rt_common.hlsli emitter_light reads it so).
 struct RtEmitter {
@@ -59,6 +68,8 @@ struct RtLamp {
     float spread = 0.0f;                // a cone's widening: its radius grows by this a unit along it (tan of its half
                                         // angle; 0 a beam as wide as its disc), its candela then a true intensity
     bool macro = false;                 // a landmark's light (the Comet Observatory's star core): the macro caps below
+    float inner_degrees = 0.0f;         // a spot's (kRtEmitterSpot) inner and outer cones' half angles, along `direction`
+    float outer_degrees = 0.0f;
 };
 // A lamp's caps: its candela, its body's radius, its reach (where it adds under a fiftieth of a lit surface). A
 // landmark's (RtLamp::macro) lights a whole plaza: the star core's light reached 4000 units, a quarter of the

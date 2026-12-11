@@ -1033,8 +1033,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
 }
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water,
@@ -1056,8 +1055,7 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
     const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
 }
 
 // ---- What a mirrored ray sees: one function for every mirror the passes trace.
