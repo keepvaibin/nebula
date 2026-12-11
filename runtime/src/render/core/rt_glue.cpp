@@ -278,8 +278,10 @@ constexpr std::uint32_t kRtSiteBubbleLook = kRtClassGlass | 4u << 16u, kRtSiteBu
 constexpr float kRtSitePropCutoff = 0.5f;
 // A snow floor's layer (SnowFloor, SnowFloorTile: NEBULA_SHADER_COLOR_TEX_ALPHA drawn into the depth as a normal-mapped
 // object, category NEBULA_CATEGORY_DRAW + MR::DrawType_NormalMap): a shell at its height whose dig map's alpha passes
-// its threshold (its constants' second row, x in 255ths), in its colour (the first row). Twelve shells traced so are
-// the snow's surface where it stands, its holes where Mario dug; its raster layers are left out (rt_review_hidden).
+// its threshold (its constants' second row, x in 255ths), in its colour (the first row). Its own pixels stay the
+// raster's layers; the tracer's other rays meet the shells as they meet a prop (rt::kMaskSolid: shadows, bounce,
+// reflections), its holes where Mario dug. Seen by the eye's rays too and its raster left out, Snow Cap's snow showed
+// the ground under it (r103): the eye's alpha test of a code-drawn shell is not yet proven.
 constexpr std::uint32_t kRtCategoryNormalMapObj = NEBULA_CATEGORY_DRAW + 21u;
 bool rt_site_snow(std::uint32_t shader, std::uint32_t category, std::uint32_t state) noexcept {
     return shader == NEBULA_SHADER_COLOR_TEX_ALPHA && category == kRtCategoryNormalMapObj && (state & kRtDepthWrite) != 0u;
@@ -2049,8 +2051,8 @@ void RenderCore::rt_review_hidden() {
     // (OCEAN_SPHERE_ENV: the traced sphere gives both its sides), and where the clear layer is traced, the screen's
     // underwater warp and darkening while the camera is in water (WATER_CAMERA: the traced water's volume and bend are
     // that view; over it the picture was fogged twice and its edges warped) and a sea's bloom (OCEAN_BOWL_BLOOM,
-    // OCEAN_RING_BLOOM: over the traced water it brightened it twice), a normal-mapped object the game blends and a snow
-    // floor's layers (traced as solids).
+    // OCEAN_RING_BLOOM: over the traced water it brightened it twice), and a normal-mapped object the game blends (traced
+    // as a solid).
     {
         const RenderConfig& config = get_render_config();
         const std::uint32_t parts = config.ray_tracing_custom ? core::rt_parts_of_levels(config.ray_tracing_levels)
@@ -2073,9 +2075,7 @@ void RenderCore::rt_review_hidden() {
                 const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
                 const bool normal_blended = shader == NEBULA_SHADER_NORMAL_MAP && draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u &&
                                             ((state & kRtBlendBits) != 0u || (state & kRtDepthWrite) == 0u);
-                const bool snow_layer = draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u &&
-                                        rt_site_snow(shader, (list.items[i].flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT, state);
-                if (normal_blended || snow_layer || shader == NEBULA_SHADER_OCEAN_SPHERE_ENV ||
+                if (normal_blended || shader == NEBULA_SHADER_OCEAN_SPHERE_ENV ||
                     (clear_traced && ((shader == NEBULA_SHADER_WATER_CAMERA && under_water) || shader == NEBULA_SHADER_OCEAN_BOWL_BLOOM ||
                                       shader == NEBULA_SHADER_OCEAN_RING_BLOOM))) {
                     site_hidden.push_back(i);
@@ -3710,9 +3710,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 skin.one_matrix = true;
                 skin.id = id;
                 const bool site_cut = (site_prop || site_snow) && (words[1] & kRtItemAlphaTested) != 0u;
-                skin.mask = site_clear  ? rt::kMaskBlended
-                            : site_prop ? rt::kMaskSolid
-                            : rt::kMaskOpaque | rt::kMaskEarly | (site_cut ? rt::kMaskCutout : rt::kMaskSolid);
+                skin.mask = site_clear               ? rt::kMaskBlended
+                            : site_prop || site_snow ? rt::kMaskSolid
+                                                     : rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskSolid;
                 skin.kind = site_cut ? rt::kKindCutout : 0u;
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
