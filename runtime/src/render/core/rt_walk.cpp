@@ -1136,7 +1136,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // while the eye stood still is one out of sight of a scene that did not change for it, not a stale one, so a
         // paused game, a held calibration picture or a still camera keeps every cell (rt_sharc.hlsl sharc_resolve).
         fc.sharc[1] = (shading_frame ? 3u : 0u) | (rt_view_held(in) && history ? 0u : 4u);
-        fc.sharc[2] = kRtSharcStride;
+        fc.sharc[2] = rt_sharc_stride(std::uint64_t{in.width} * in.height);
         fc.sharc[3] = kRtSharcMostSamples;
     }
     std::memcpy(frame_constants.cpu, &fc, sizeof(fc));
@@ -1159,7 +1159,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
-    const std::uint32_t checker = rt_clear_checker_phase(in.parts, plan.paths, clear_before_, in.frame_index);
+    const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, in.frame_index);
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
@@ -1333,8 +1333,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 groups_x = rt::kSharcCells / 64u;
                 groups_y = 1u;
             } else if (node.grid == RtGrid::Sparse) {
-                groups_x = ceil_div(ceil_div(in.width, kRtSharcStride), 8u);
-                groups_y = ceil_div(ceil_div(in.height, kRtSharcStride), 8u);
+                const unsigned stride = rt_sharc_stride(std::uint64_t{in.width} * in.height);
+                groups_x = ceil_div(ceil_div(in.width, stride), 8u);
+                groups_y = ceil_div(ceil_div(in.height, stride), 8u);
             } else if (node.grid == RtGrid::Froxels) {
                 groups_x = ceil_div(kRtFroxels[0], 8u);
                 groups_y = ceil_div(kRtFroxels[1], 8u) * kRtFroxels[2];  // a slice is ceil(54 / 8) = 7 group rows
