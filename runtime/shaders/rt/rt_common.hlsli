@@ -2013,7 +2013,7 @@ struct RtSurface {
     float3 at;         // the eye-space place
     float3 smooth_;    // the shading normal, toward the eye
     float3 normal;     // the geometric normal, toward the eye
-    float lift;        // the smooth surface's point over the geometric (S.motion.w)
+    float lift;        // the smooth surface's point over `at` along the geometric normal (S.motion.w)
     uint slot;         // the object's slot
     float skin;        // how far off the surface a ray leaves (the depth's steps grow with distance)
     float3 origin;     // where a ray toward a light leaves from on the lit side

@@ -427,6 +427,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     float away = -rt_eye_z(g_depth, depth);
     float3 at = rt_eye_ray(g_ray, centre) * away;
+    // The place every later pass takes for the opaque layer (rt_surface: the depth's, at full precision). The lift is
+    // measured from it, so a ray leaves from the smooth surface's point off by the skin wherever the depth stands
+    // from the facet: by the facet's place, a depth behind it by more than the skin (the facet is taken within 2 %
+    // of the distance) started the ray under its own surface, and the mirror met the wall itself (Bowser's coin
+    // tube: a green line one or two pixels wide along an edge).
+    const float3 at_depth = at;
     float3 normal;
     // The pixel's triangle: the prepass's, or where it could not name one the ray's. The first layer with none
     // found keeps the depth's own normal (no mesh: kMeshNone).
@@ -513,7 +519,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float2 was = float2((before.x / away_before - g_ray_before.y) / g_ray_before.x, (before.y / away_before - g_ray_before.w) / g_ray_before.z);
             move = was - centre;
         }
-        g_motion[id.xy] = rt_finite(float4(move, away_before, dot(lifted - at, normal)));  // xy, z: both layers
+        g_motion[id.xy] = rt_finite(float4(move, away_before, dot(lifted - (second ? at : at_depth), normal)));  // xy, z: both layers
     }
     g_guide[id.xy] = rt_finite(float4(away, float(words4.x & 1023u), float(words4.x >> 10u), rt_pack_normal(smooth_)));
     // Water shades by its rippled normal; the guide keeps the smooth one for the filters. `shaded` and the
