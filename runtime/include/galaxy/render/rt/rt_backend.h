@@ -171,6 +171,10 @@ public:
     // passes run. False while they are being made, or when one was refused (`failed`). `wait`: until they are made or
     // refused (a test's start: its pictures traced from the scene's first frame, as when the start made them).
     [[nodiscard]] bool poll() noexcept;
+    // The clear layer's passes made too (rt_shader_clear_layer): poll is true once every other pass is made, and the
+    // tracer runs without the clear layer (the raster draws its water, glass and crystals) until this is true. True
+    // with poll on a start whose pipelines were all made at once (a warm driver cache, the fake).
+    [[nodiscard]] bool clear_ready() noexcept;
     void wait() noexcept;
 
     [[nodiscard]] BuildSizes sizes(const TriangleInput& input, BuildKind kind) const;

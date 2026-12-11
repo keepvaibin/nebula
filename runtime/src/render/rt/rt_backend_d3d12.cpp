@@ -92,10 +92,11 @@ struct Backend::State {
     ComPtr<ID3D12PipelineState> pipelines[static_cast<unsigned>(RtShader::Count)];
     bool refused[static_cast<unsigned>(RtShader::Count)]{};
     [[nodiscard]] bool make_pipeline(unsigned index);  // false: refused (remembered)
-    // The start's pipelines, made on threads of their own (Backend::poll); `counted`: all made, note_backend_started
-    // called for it.
+    // The start's pipelines, made on threads of their own (Backend::poll); `running`: all but the clear layer's made
+    // (or all), note_backend_started called for it; `counted`: all made (Backend::clear_ready).
     RtMaking maker;
     bool counted = false;
+    bool running = false;
     std::chrono::steady_clock::time_point making_since{};
     unsigned making_count = 0u, making_later = 0u;
     // Counters: the GPU adds to `counters`; `counters_zero` clears it; a frame slot's copy is read a frame later.
@@ -256,11 +257,30 @@ bool Backend::started() const noexcept { return state_ != nullptr; }
 bool Backend::failed() const noexcept { return state_ != nullptr && state_->maker.result() < 0; }
 
 bool Backend::poll() noexcept {
+    if (state_ == nullptr || state_->counted || state_->running) {
+        return state_ != nullptr;
+    }
+    if (state_->maker.result() > 0) {
+        return clear_ready();  // every one made
+    }
+    if (!state_->maker.core_made()) {
+        return false;  // still making, or refused (failed)
+    }
+    // Every pass but the clear layer's made (RtMaking::core_made): the tracer runs, the clear layer the raster's until
+    // clear_ready finds its passes made too (a cold driver cache: transmit's compile some 20 s, RTQA-051).
+    std::fprintf(stderr, "[rt] passes: the start's made in %.1f ms but the clear layer's: the tracer runs, water, glass and crystals "
+                 "the raster's until they are made\n",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count());
+    state_->running = true;
+    note_backend_started();
+    return true;
+}
+
+bool Backend::clear_ready() noexcept {
     if (state_ == nullptr || state_->counted) {
         return state_ != nullptr;
     }
-    const int result = state_->maker.result();
-    if (result <= 0) {
+    if (state_->maker.result() <= 0) {
         return false;  // still making, or refused (failed)
     }
     state_->maker.wait();
@@ -268,7 +288,10 @@ bool Backend::poll() noexcept {
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count(),
                  state_->making_later);
     state_->counted = true;
-    note_backend_started();
+    if (!state_->running) {
+        note_backend_started();
+    }
+    state_->running = true;
     return true;
 }
 
@@ -497,7 +520,7 @@ bool Backend::State::make_passes() {
 void Backend::stop() noexcept {
     if (state_ != nullptr) {
         state_->maker.wait();  // nothing it writes goes before it is done
-        if (state_->counted) {
+        if (state_->running) {
             note_backend_stopped();
         }
     }
@@ -785,9 +808,12 @@ TextureView Backend::image_to_read(std::uint32_t image) {
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y) {
     State& s = *state_;
     const auto index = static_cast<unsigned>(shader);
-    if (!s.counted || index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || s.descriptors == nullptr || groups_x == 0u ||
+    if (!s.running || index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || s.descriptors == nullptr || groups_x == 0u ||
         groups_y == 0u) {
-        return false;  // (no pass before the start's pipelines are all made: poll)
+        return false;  // (no pass before the start's pipelines are made: poll)
+    }
+    if (!s.counted && rt_shader_clear_layer(shader)) {
+        return false;  // still being made on the start's threads (clear_ready): never made twice at once
     }
     if (s.pipelines[index] == nullptr && !s.make_pipeline(index)) {
         return false;  // made at the start, or here at the first use (rt_shader_made_on_first_use); false: refused

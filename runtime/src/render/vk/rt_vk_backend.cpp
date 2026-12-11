@@ -120,7 +120,9 @@ struct Backend::State {
     // start's, its pipelines made on threads of their own (Backend::poll).
     [[nodiscard]] bool use_images_layout(VkDescriptorSetLayout images, bool behind = false);
     bool failed = false;
-    bool counted = false;  // the start's pipelines all made, note_backend_started called for it (rt_active.h)
+    bool counted = false;  // the start's pipelines all made (Backend::clear_ready)
+    bool running = false;  // all but the clear layer's made (or all), note_backend_started called for it (rt_active.h)
+    VkDescriptorSetLayout seen_layout = VK_NULL_HANDLE;  // the renderer's image set layout at the last begin
     RtMaking maker;
     std::chrono::steady_clock::time_point making_since{};
     unsigned making_count = 0u, making_later = 0u;
@@ -464,11 +466,30 @@ bool Backend::started() const noexcept { return state_ != nullptr; }
 bool Backend::failed() const noexcept { return state_ != nullptr && (state_->failed || state_->maker.result() < 0); }
 
 bool Backend::poll() noexcept {
+    if (state_ == nullptr || state_->counted || state_->running) {
+        return state_ != nullptr;
+    }
+    if (state_->maker.result() > 0) {
+        return clear_ready();  // every one made
+    }
+    if (!state_->maker.core_made()) {
+        return false;  // still making, or refused (failed)
+    }
+    // Every pass but the clear layer's made (RtMaking::core_made): the tracer runs, the clear layer the raster's until
+    // clear_ready finds its passes made too (a cold driver cache: transmit's compile some 20 s, RTQA-051).
+    std::fprintf(stderr, "[rt] passes: the start's made in %.1f ms but the clear layer's: the tracer runs, water, glass and crystals "
+                 "the raster's until they are made\n",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count());
+    state_->running = true;
+    note_backend_started();
+    return true;
+}
+
+bool Backend::clear_ready() noexcept {
     if (state_ == nullptr || state_->counted) {
         return state_ != nullptr;
     }
-    const int result = state_->maker.result();
-    if (result <= 0) {
+    if (state_->maker.result() <= 0) {
         return false;  // still making, or refused (failed)
     }
     state_->maker.wait();
@@ -476,7 +497,10 @@ bool Backend::poll() noexcept {
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count(),
                  state_->making_later);
     state_->counted = true;
-    note_backend_started();
+    if (!state_->running) {
+        note_backend_started();
+    }
+    state_->running = true;
     return true;
 }
 
@@ -730,7 +754,7 @@ void Backend::stop() noexcept {
     for (std::uint32_t buffer = 0; buffer < state_->buffers.size(); ++buffer) {
         free_buffer(buffer);
     }
-    if (state_->counted) {
+    if (state_->running) {
         note_backend_stopped();
     }
     delete state_;
@@ -879,6 +903,7 @@ void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noex
     if (const auto* textures = static_cast<const TextureTable*>(descriptors); textures != nullptr && textures->layout != nullptr) {
         s.texture_set = static_cast<VkDescriptorSet>(textures->set);
         const auto images_layout = static_cast<VkDescriptorSetLayout>(textures->layout);
+        s.seen_layout = images_layout;
         // (Not while the start's pipelines are being made: they are made with the start's layout, and a change after
         // is met here at the first begin once they are.)
         if (s.counted && !s.failed && s.images_layout != images_layout && !s.use_images_layout(images_layout)) {
@@ -1172,8 +1197,13 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     const auto index = static_cast<unsigned>(shader);
     // No pass runs before the renderer's image set exists (its first texture): the passes' layout names set 1.
     // Nor before the start's pipelines are all made (poll).
-    if (!s.counted || index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || groups_x == 0u || groups_y == 0u ||
+    if (!s.running || index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || groups_x == 0u || groups_y == 0u ||
         s.layout == VK_NULL_HANDLE || s.texture_set == VK_NULL_HANDLE) {
+        return false;
+    }
+    // The clear layer's passes still being made on the start's threads (clear_ready): never made twice at once. And while
+    // any are, an image set layout other than the one they are made with runs nothing (begin applies it once they are).
+    if (!s.counted && (rt_shader_clear_layer(shader) || s.images_layout != s.seen_layout)) {
         return false;
     }
     if (s.pipelines[index] == VK_NULL_HANDLE && !s.make_pipeline(index)) {

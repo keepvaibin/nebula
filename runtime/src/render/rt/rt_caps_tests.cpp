@@ -6,10 +6,13 @@
 #include "galaxy/render/rt/rt_caps.h"
 #include "galaxy/render/program_table.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 namespace galaxy::render {
@@ -123,11 +126,65 @@ bool the_build_holds_the_shaders() {
 
 }  // namespace
 
+// A start's making (RtMaking, RTQA-051): every pass but the clear layer's made is told while transmit is still being made,
+// so the tracer runs before it; then all made. A pass of the rest refused is never "made", and the making refused.
+bool the_start_runs_before_the_clear_layer() {
+    using galaxy::render::RtShader;
+    bool ok = true;
+    const std::vector<unsigned> passes = {static_cast<unsigned>(RtShader::Sun), static_cast<unsigned>(RtShader::Transmit),
+                                          static_cast<unsigned>(RtShader::Apply), static_cast<unsigned>(RtShader::Clear)};
+    const auto until = [](auto done) {
+        const auto start = std::chrono::steady_clock::now();
+        while (!done() && std::chrono::steady_clock::now() - start < std::chrono::seconds(20)) {
+            std::this_thread::yield();
+        }
+        return done();
+    };
+    {
+        std::atomic<bool> release{false};
+        galaxy::render::RtMaking making;
+        making.begin(passes, [&](unsigned p) {
+            if (p == static_cast<unsigned>(RtShader::Transmit)) {
+                until([&] { return release.load(); });
+            }
+            return true;
+        });
+        ok &= expect(until([&] { return making.core_made(); }), "the rest are told made while transmit is still being made");
+        ok &= expect(making.result() == 0, "the making is not done while transmit is held");
+        release.store(true);
+        making.wait();
+        ok &= expect(making.result() == 1 && making.core_made(), "then every one made");
+    }
+    {
+        galaxy::render::RtMaking making;
+        making.begin(passes, [](unsigned p) { return p != static_cast<unsigned>(RtShader::Apply); });
+        making.wait();
+        ok &= expect(making.result() < 0 && !making.core_made(), "one of the rest refused: never made, the making refused");
+    }
+    {
+        // The clear layer's made and the rest still held: the start is not made.
+        std::atomic<bool> release{false};
+        galaxy::render::RtMaking making;
+        making.begin(passes, [&](unsigned p) {
+            if (p != static_cast<unsigned>(RtShader::Transmit) && p != static_cast<unsigned>(RtShader::Clear)) {
+                until([&] { return release.load(); });  // the rest held: not made yet
+            }
+            return true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        ok &= expect(!making.core_made(), "the clear layer's made alone is not the start made");
+        release.store(true);
+        making.wait();
+    }
+    return ok;
+}
+
 int main() {
     bool ok = each_missing_piece_refuses();
     ok &= unified_memory_and_micromaps_refuse_nothing();
     ok &= the_record_reads_back();
     ok &= the_build_holds_the_shaders();
+    ok &= the_start_runs_before_the_clear_layer();
     if (ok) {
         std::cout << "rt caps tests passed\n";
     }

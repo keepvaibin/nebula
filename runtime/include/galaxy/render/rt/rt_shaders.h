@@ -6,6 +6,7 @@
 // nothing. A build without the bytes holds none: rt_shader() is empty, rt_shaders_present() false, and no back end starts.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -67,6 +68,14 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
            shader == RtShader::VolumeReference;
 }
 
+// The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water, glass and crystals, its under-water
+// part, the layer's colour and its filter over time): the largest of the start's (transmit 449 kB of DXIL, a cold driver
+// cache 19.5 s on Direct3D 12 and 24 s on Vulkan, where every other pass is made in under 7). A start runs the tracer
+// once the others are made, the clear layer the raster's until its passes are too (RtMaking::core_made, RTQA-051).
+[[nodiscard]] constexpr bool rt_shader_clear_layer(RtShader shader) noexcept {
+    return shader == RtShader::Transmit || shader == RtShader::TransmitUnder || shader == RtShader::Clear || shader == RtShader::ClearTime;
+}
+
 // Each of `passes` made by `make(pass)` (true: made), the passes shared out over worker threads, up to the machine's
 // processors less two, the calling thread one of them; true when every one was made. A driver compiles a pipeline on
 // the thread that asks for it: made one after another on a cold driver cache (a new build, a new driver) the tracer's
@@ -99,8 +108,10 @@ template <typename Make>
 
 // A start's pipelines made on a thread of their own (rt_make_each there) while the frames go on: a player's start,
 // where a cold driver cache held the game 19 to 21 s at the tracer's first frame; the raster draws until they are all
-// made. `result`: 1 every one made (or none asked), -1 one refused, 0 still making. `wait`: until the thread is done,
-// before anything it writes goes (the back end's stop) or where a start waits for it (a test's).
+// made. `result`: 1 every one made (or none asked), -1 one refused, 0 still making. `core_made`: every pass asked but
+// the clear layer's (rt_shader_clear_layer) made, those begun first, so the tracer runs while they are still being made.
+// `wait`: until the thread is done, before anything it writes goes (the back end's stop) or where a start waits for it
+// (a test's).
 class RtMaking {
 public:
     RtMaking() = default;
@@ -111,12 +122,42 @@ public:
     void begin(std::vector<unsigned> passes, Make make) {
         wait();
         result_.store(0, std::memory_order_relaxed);
+        for (unsigned p = 0; p < kPasses; ++p) {
+            asked_[p].store(false, std::memory_order_relaxed);
+            made_[p].store(false, std::memory_order_relaxed);
+        }
+        for (const unsigned p : passes) {
+            if (p < kPasses) {
+                asked_[p].store(true, std::memory_order_relaxed);
+            }
+        }
+        // The clear layer's first: the slowest begin at once, beside the rest.
+        std::stable_partition(passes.begin(), passes.end(),
+                              [](unsigned p) { return p < kPasses && rt_shader_clear_layer(static_cast<RtShader>(p)); });
         thread_ = std::thread([this, passes = std::move(passes), make]() mutable {
-            const bool all = rt_make_each(passes, make);
+            const bool all = rt_make_each(passes, [this, &make](unsigned p) {
+                const bool made = make(p);
+                if (made && p < kPasses) {
+                    made_[p].store(true, std::memory_order_release);
+                }
+                return made;
+            });
             result_.store(all ? 1 : -1, std::memory_order_release);
         });
     }
     [[nodiscard]] int result() const noexcept { return result_.load(std::memory_order_acquire); }
+    [[nodiscard]] bool core_made() const noexcept {
+        if (result() != 0) {
+            return result() > 0;
+        }
+        for (unsigned p = 0; p < kPasses; ++p) {
+            if (asked_[p].load(std::memory_order_relaxed) && !rt_shader_clear_layer(static_cast<RtShader>(p)) &&
+                !made_[p].load(std::memory_order_acquire)) {
+                return false;
+            }
+        }
+        return true;
+    }
     void wait() noexcept {
         if (thread_.joinable()) {
             thread_.join();
@@ -124,8 +165,11 @@ public:
     }
 
 private:
+    static constexpr unsigned kPasses = static_cast<unsigned>(RtShader::Count);
     std::thread thread_;
     std::atomic<int> result_{1};
+    std::array<std::atomic<bool>, kPasses> asked_{};
+    std::array<std::atomic<bool>, kPasses> made_{};
 };
 
 struct RtShaderBytes {

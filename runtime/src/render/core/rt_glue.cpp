@@ -1696,6 +1696,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             const RenderConfig& config = get_render_config();
             const char* const preset = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) ? "rt-toggle"
                                        : config.ray_tracing_custom                      ? "custom"
+        // A start whose clear layer's passes are still being made (a cold driver cache, RTQA-051): the tracer runs
+        // with WATER, GLASS AND CRYSTALS off, the raster drawing them, until they are (the parts' line names it).
+        if (!rt_->clear_ready()) {
+            in.parts = core::rt_parts_without(in.parts, 4u);
+        }
                                                                                         : kPresets[config.ray_tracing_quality > 3u ? 3u : config.ray_tracing_quality];
             std::fprintf(stderr, "[rt] parts: preset %s sun %s lights %s gi %s reflections %s clear %s volume %s (word 0x%05x)\n",
                          preset, kLevels[core::rt_part_level(in.parts, 0u)], kLevels[core::rt_part_level(in.parts, 1u)],
@@ -2062,7 +2067,7 @@ void RenderCore::rt_review_hidden() {
         const RenderConfig& config = get_render_config();
         const std::uint32_t parts = config.ray_tracing_custom ? core::rt_parts_of_levels(config.ray_tracing_levels)
                                                               : core::rt_parts_of_quality(config.ray_tracing_quality);
-        const bool clear_traced = core::rt_part_level(parts, 4u) != 0u;
+        const bool clear_traced = core::rt_part_level(parts, 4u) != 0u && rt_->clear_ready();  // (made: RTQA-051)
         const bool under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
         std::vector<std::uint32_t>& site_hidden = rt_->frame_hidden_site;
         for (std::uint32_t p = 0; p < list.pass_count; ++p) {

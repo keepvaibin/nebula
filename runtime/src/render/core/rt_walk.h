@@ -47,12 +47,14 @@
 #include "render/rt/rt_scene.h"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <iterator>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -515,6 +517,11 @@ inline constexpr unsigned kRtPartCount = 6u;
     const unsigned level = (parts >> (part * 2u)) & 3u;
     return level == 3u && (parts & (1u << (kRtPartUltraShift + part))) != 0u ? 4u : level;
 }
+// The parts word with one part off (its level and its Ultra bit; the reflections' two rays with them).
+[[nodiscard]] constexpr std::uint32_t rt_parts_without(std::uint32_t parts, unsigned part) noexcept {
+    parts &= ~((3u << (part * 2u)) | (1u << (kRtPartUltraShift + part)));
+    return part == 3u ? parts & ~kRtPartsTwoRays : parts;
+}
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
 // at Low or Medium the light through water, glass and crystals (the transmit and clear passes) is traced at half the
@@ -712,7 +719,16 @@ public:
     // The back end's start's pipelines all made (rt::Backend::poll): the tracer runs from then. `wait_ready`: until
     // they are made or refused.
     [[nodiscard]] bool ready() noexcept { return backend_.poll(); }
-    void wait_ready() noexcept { backend_.wait(); }
+    // The clear layer's passes made too (Backend::clear_ready): until then the frame's parts take it as off.
+    [[nodiscard]] bool clear_ready() noexcept { return backend_.clear_ready(); }
+    // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed), not
+    // for the clear layer's passes, which a cold driver cache takes some 20 s to make (RTQA-051): its first frames
+    // traced as a player's, the clear layer the raster's until they are made.
+    void wait_ready() noexcept {
+        while (!backend_.poll() && !backend_.failed()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
 
     // A mesh of the renderer's wants a structure of its vertices as they lie, and goes (RenderCore's registry). Cheap and
     // harmless while not started.

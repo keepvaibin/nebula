@@ -64,6 +64,7 @@ Backend::~Backend() { stop(); }
 bool Backend::started() const noexcept { return state_ != nullptr; }
 bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return started(); }  // (its start makes everything at once)
+bool Backend::clear_ready() noexcept { return started(); }
 void Backend::wait() noexcept {}
 
 bool Backend::start(gpu::Device*, void*) {

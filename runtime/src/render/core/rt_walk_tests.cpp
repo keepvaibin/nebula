@@ -1787,6 +1787,15 @@ bool every_mix_of_parts_plans_a_whole_graph() {
         std::array<bool, kRtResCount> written{};
         bool whole = plan.count > 0u && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply;
         bool sun = false, lights = false, indirect = false, reflect = false, clear = false, volume = false, cache = false;
+        // One part off (the clear layer while its passes are made, RTQA-051): that part 0, every other as it was.
+        for (unsigned part = 0; part < kRtPartCount; ++part) {
+            const std::uint32_t without = rt_parts_without(rt_parts_of_quality(quality), part);
+            bool others = rt_part_level(without, part) == 0u && (part != 3u || (without & kRtPartsTwoRays) == 0u);
+            for (unsigned other = 0; other < kRtPartCount; ++other) {
+                others &= other == part || rt_part_level(without, other) == rt_part_level(rt_parts_of_quality(quality), other);
+            }
+            ok &= expect(others, "a part taken off is off, the rest as they were");
+        }
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
             for (const RtRes res : node.reads) {
