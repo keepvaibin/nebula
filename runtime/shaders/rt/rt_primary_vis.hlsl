@@ -138,8 +138,18 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint clear_item, clear_triangle;
         const bool far_ = rt_far(g_depth, depth);
         const float drawn = far_ ? 0.0f : -rt_eye_z(g_depth, depth);
-        const float reach = far_ ? kClearReach : drawn + max(kClearSlack * drawn, 1.0f);
-        const bool met = in_viewport(centre) && clear_on_ray(rt_eye_ray(g_ray, centre), reach, clear_item, clear_triangle);
+        const float drawn_reach = far_ ? kClearReach : drawn + max(kClearSlack * drawn, 1.0f);
+        // An opaque surface of the scene the eye meets first hides what lies behind it, glass or water too, though the
+        // depth held a farther one (a face the game draws without writing the depth, FloaterOtaKing's lava over a cage
+        // sphere's glass inside it, RTQA-045): the reach ends past the nearest opaque hit by its slack.
+        const float3 eye_way = rt_eye_ray(g_ray, centre);
+        uint solid_item, solid_triangle;
+        float2 solid_where;
+        float solid_at;
+        const bool solid = nearest_on_ray(float3(0.0f, 0.0f, 0.0f), eye_way, drawn_reach, kMaskOpaque | kMaskCutout, false, 0xFFFFFFFFu,
+                                          solid_item, solid_triangle, solid_where, solid_at, RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
+        const float reach = solid ? min(drawn_reach, solid_at + max(kClearSlack * solid_at, 1.0f)) : drawn_reach;
+        const bool met = in_viewport(centre) && clear_on_ray(eye_way, reach, clear_item, clear_triangle);
         g_vis[id.xy] = met ? uint2(clear_item + 1u, clear_triangle) : uint2(0u, kItemNoTriangle);
         return;
     }

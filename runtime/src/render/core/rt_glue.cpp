@@ -598,6 +598,8 @@ constexpr std::uint8_t kRtPhaseNoShadow = 1u;
 // Its phase of the fill (MotionSignal::ScenePhase_SilhouetteAndFillShadow): half black where the stencil is set, by the
 // drop shadows' volumes the tracer leaves to the game and by the player's mark where a surface hides him.
 constexpr std::uint8_t kRtPhaseFill = 6u;
+// The player's mark where a surface hides him: NEBULA_CATEGORY_DRAW + MR::DrawType_PlayerSilhouette (35).
+constexpr std::uint32_t kRtCategoryPlayerSilhouette = NEBULA_CATEGORY_DRAW + 35u;
 constexpr std::uint32_t kRtNoMap = 0xFFFFFFFFu;
 // The share of a lit face's light the sun gives, the rest the lighting sky's, where no key light is named.
 constexpr float kRtSunShare = 0.7f;
@@ -2106,8 +2108,11 @@ void RenderCore::rt_review_hidden() {
                 continue;
             }
             // A shadow model drawn by hand (its record's HIT_DRAWN_SHADOW: marioshadow, spindrivershadow, a boss leg's
-            // shadow), however it is drawn: the tracer casts the real one.
-            if (look.drawn_shadow) {
+            // shadow), however it is drawn: the tracer casts the real one. Not the player's mark where a surface hides
+            // him (MarioShadow drawn as DrawType_PlayerSilhouette): it sets only the stencil the fill darkens, his shape
+            // through the wall (L-SIL, RTQA-047), no shadow.
+            if (look.drawn_shadow &&
+                (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT != kRtCategoryPlayerSilhouette) {
                 hidden.push_back(i);
                 continue;
             }
@@ -4134,7 +4139,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // find): from its bound's centre along its mesh's thinnest side (model +z for the headlamp), turned by the
                 // joint it is drawn under, its row's cones about that axis.
                 float spot_way[3]{};
-                bool rowed_spot = false;
+                bool rowed_spot = false, spot_flipped = false;
                 if (lamp_strength != 0.0f && !coned && look.spot_outer > 0.0f && block.joints != nullptr && block.calc_mode == 0u &&
                     block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u) {
                     const core::ModelTables* model = compose_models_.size() > item.block ? compose_models_[item.block] : nullptr;
@@ -4148,11 +4153,17 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                         const float(*rows)[4] = block.joints + 3u * joint;
                         const float way[3] = {rows[0][thin], rows[1][thin], rows[2][thin]};
                         const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+                        // Out from the joint it hangs on (Toad's head): the lamp stands in front of the joint's origin,
+                        // so its way is the side of the axis the lamp lies on. Pointed back, its cone lit his own head
+                        // white at 450 cd from a few units (RTAAA-038); out, his head is behind the disc, past the cone.
+                        const float off[3] = {bound[0] - rows[0][3], bound[1] - rows[1][3], bound[2] - rows[2][3]};
+                        const float side = off[0] * way[0] + off[1] * way[1] + off[2] * way[2] < 0.0f ? -1.0f : 1.0f;
                         if (length > 1e-6f && std::isfinite(length)) {
                             for (unsigned c = 0; c < 3u; ++c) {
-                                spot_way[c] = way[c] / length;
+                                spot_way[c] = side * way[c] / length;
                             }
                             rowed_spot = true;
+                            spot_flipped = side < 0.0f;
                         }
                     }
                 }
@@ -4196,7 +4207,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                                  "chain %zu, %s%s\n",
                                  shape_name, static_cast<double>(sides[0]), static_cast<double>(sides[1]), static_cast<double>(sides[2]),
                                  static_cast<double>(share), lamp_fits ? "fits a lamp" : "past a lamp", long_shape ? "long" : "not long",
-                                 unsigned{mesh.site_stride}, chain.size(), coned ? "a cone" : rowed_spot ? "its row's spot" : "no cone",
+                                 unsigned{mesh.site_stride}, chain.size(), coned ? "a cone" : rowed_spot ? (spot_flipped ? "its row's spot, out along -axis" : "its row's spot, out along +axis") : "no cone",
                                  hot_rock ? ", hot rock" : "");
                 }
                 for (std::size_t c = 0; c < chain.size(); ++c) {

@@ -122,7 +122,7 @@ float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting,
         }
         before_opaque = false;
         const ShadeMaterial m = rt_hit_material(h, lighting);
-        if (h.glows) {
+        if (h.glows && !h.glow_body) {  // a glowing solid body is shaded whole, its glow added (rt_shade.hlsli)
             result += weight * m.emit;
             break;
         }
