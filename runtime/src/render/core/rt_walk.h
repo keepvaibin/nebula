@@ -528,6 +528,25 @@ inline constexpr std::uint64_t kRtClearWholePixels = 2560u * 1440u;
     return checkered && !paths && filtered_before ? 1u + static_cast<std::uint32_t>(frame_index & 1u) : 0u;
 }
 
+// Glass the game draws opaque after the tracer's point, by what it is (RenderCore's walk of the frame's draws):
+//   LeftOut: the game's own see-through art over the traced picture, no solid of the world. Met as one, Good Egg's
+//            capsule (reversegravitytowerplanet IceMat_v, metal 0) shut the sun and the sky out of the tower inside it
+//            (RTQA-005); left to the raster, it is drawn over the picture as the game draws it.
+//   Clear:   a silvered sheet (metal over 0: Freezeflame's lake, iceringiceplanet BackFaceMat, which the game draws over
+//            its mirror camera's picture of the world) or glass over a copy of the frame: a body of the clear layer,
+//            traced as the clear layer's and its raster draw left out (frame_clear_draws), the layer's colour laid at
+//            its place in the draws instead. Left to the raster, the lake laid the game's mirror picture over both the
+//            real time and the path tracer: an upright Mario beside him, and no traced mirror under his boots (RTAAA-022).
+//   NotGlass: any other draw (before the point, blended, the dome, not glass): the walk's other rules.
+enum class RtLaterGlass : unsigned { NotGlass, LeftOut, Clear };
+[[nodiscard]] constexpr RtLaterGlass rt_later_glass(bool later, bool blended, bool dome, bool glass, std::uint32_t metal_byte,
+                                                    bool framed) noexcept {
+    if (!later || blended || dome || !glass) {
+        return RtLaterGlass::NotGlass;
+    }
+    return metal_byte != 0u || framed ? RtLaterGlass::Clear : RtLaterGlass::LeftOut;
+}
+
 // The reactive pass's call (RtWalk::reactive), at the scene's end: the frame's commands and the renderer's reactive
 // mask in the tracer's write use (u7: Direct3D 12 its resource and format; Vulkan a storage view, general layout).
 struct RtReactiveInput {

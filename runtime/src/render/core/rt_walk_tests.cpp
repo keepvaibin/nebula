@@ -917,6 +917,26 @@ bool the_cache_traces_1440ps_paths_at_4k() {
     return ok;
 }
 
+// Glass drawn opaque after the tracer's point (rt_later_glass): a silvered sheet or framed glass is the clear layer's,
+// bare glass the game's art over the picture.
+bool silvered_glass_after_the_point_is_the_clear_layers() {
+    bool ok = true;
+    // Freezeflame's lake: BackFaceMat, glass, metal 0.32 (82 of 255), drawn opaque after the point.
+    ok &= expect(rt_later_glass(true, false, false, true, 82u, false) == RtLaterGlass::Clear,
+                 "a silvered lake after the point is traced as the clear layer's, its raster draw left out (RTAAA-022)");
+    // Good Egg's capsule: IceMat_v, glass, metal 0, no frame copy.
+    ok &= expect(rt_later_glass(true, false, false, true, 0u, false) == RtLaterGlass::LeftOut,
+                 "bare glass after the point stays the game's art over the picture (RTQA-005: the capsule keeps its sun)");
+    ok &= expect(rt_later_glass(true, false, false, true, 0u, true) == RtLaterGlass::Clear,
+                 "glass over a copy of the frame after the point is the clear layer's");
+    ok &= expect(rt_later_glass(false, false, false, true, 82u, false) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, true, false, true, 82u, false) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, false, true, true, 82u, true) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, false, false, false, 255u, true) == RtLaterGlass::NotGlass,
+                 "before the point, blended, the dome and a draw not of glass are the walk's other rules");
+    return ok;
+}
+
 bool a_still_view_is_held_anywhere() {
     bool ok = true;
     const auto input = [](const Affine34& now, const Affine34& before) {
@@ -1998,6 +2018,7 @@ int main() {
     ok &= a_still_view_is_held_anywhere();
     ok &= the_clear_layer_is_checkered_below_high();
     ok &= the_cache_traces_1440ps_paths_at_4k();
+    ok &= silvered_glass_after_the_point_is_the_clear_layers();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_guides_are_made_when_asked();
     ok &= the_signals_go_raw_only_with_the_guides();
