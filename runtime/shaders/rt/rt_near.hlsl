@@ -70,7 +70,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_ray_own_slot = 0xFFFFFFFFu;  // the hit's own rays (its sun) are another ray's
         RtHit h;
         rt_hit_read(item, triangle_, where_, t, origin, dir, 0.05f, h);
-        float3 o = rt_sky_mean();
+        float3 o = rt_sky_about(h.ns);
         float3 seen;
         if (rt_sharc_find(h.at, h.ns, seen)) {
             o = seen;

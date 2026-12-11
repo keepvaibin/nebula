@@ -1644,6 +1644,8 @@ core::ReplayKey RenderCore::replay_key() {
     key.flags |= renderer_.bindless() ? 32u : 0u;
 #endif
     key.detail = detail_eased_;
+    key.flags |= rt_sky_walk_ ? 256u : 0u;
+    key.rt = rt_replay_state();
     return key;
 }
 
@@ -2080,10 +2082,12 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             }
             // A drop shadow's stencil volume whose shadow the tracer draws (rt_drops) is left out, in the game's volume
             // phase alone: the player's mark where a surface hides him (DrawType_PlayerSilhouette, the phase after) writes
-            // the same stencil, and left out with the volumes it took his shape from the fill. A lamp beam's volume with
-            // its colour draw is left out where the tracer lights by the beam (rt_light_volumes).
+            // the same stencil, and left out with the volumes it took his shape from the fill. A lamp beam's draws are left
+            // out where the tracer lights by the beam (rt_light_volumes): its colour draw and the volume's marks with it.
+            // Its colour draw clears the marks it reads (IF_SET, ZERO); left out alone, the marks stood in the stencil
+            // and every later draw that reads it (the player's silhouette, a fill) took the beam's shape (C5).
             if (scene_layer && state_stencil(state) &&
-                (state_color_write(state) ? rt_hides_light(item.slot) : pass.phase == kPhaseVolumes && rt_hides(item.slot))) {
+                (rt_hides_light(item.slot) || (!state_color_write(state) && pass.phase == kPhaseVolumes && rt_hides(item.slot)))) {
                 ++i;
                 continue;
             }

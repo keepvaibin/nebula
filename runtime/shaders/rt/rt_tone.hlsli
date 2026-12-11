@@ -27,6 +27,13 @@ float3 rt_display(float3 c) {
     return lerp(1.055f * pow(c, 1.0f / 2.4f) - 0.055f, c * 12.92f, step(c, 0.0031308f));
 }
 
+// The wide scene's encode (HDR output, g_more.z bit 19): the inverse of the 2.2 power its last write decodes the scene
+// by (post_process.hlsl FinalWriteHdr), unclamped above 1. By sRGB's encode the traced shade a 2.2 power then decoded
+// read 0.27 of its light near black (linear 0.003): HDR10's shadows crushed where the raster's are not (C15).
+float3 rt_display_wide(float3 c) {
+    return pow(max(c, 0.0f), 1.0f / 2.2f);
+}
+
 // Linear light into the display's range, linear out: lit sand, white stone and snow past white keep their hue and
 // their texture's steps and never clip.
 float3 rt_shoulder(float3 c) {
@@ -46,7 +53,7 @@ float3 rt_shoulder(float3 c) {
 // display's range, or in the wide scene (g_more.z bit 19) the light past white as it is.
 float3 rt_tone(float3 c) {
     c *= kDisplayKey;
-    return (g_more.z & 524288u) != 0u ? rt_display(c) : rt_display(rt_shoulder(c));
+    return (g_more.z & 524288u) != 0u ? rt_display_wide(c) : rt_display(rt_shoulder(c));
 }
 
 #endif

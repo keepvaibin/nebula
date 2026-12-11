@@ -19,6 +19,7 @@
 // reused ReSTIR GI sample's spike is brought down too before the steps over space spread it.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_same_surface.hlsli"
 
 Texture2D<float4> g_raw : register(t9);            // this frame's shares, one ray each
 Texture2D<float4> g_history : register(t10);       // the frame before's averages
@@ -39,9 +40,11 @@ float most_frames() {
 }
 
 bool same_surface(float4 guide, float4 before, float away) {
-    return before.a != 0.0f && before.g == guide.g && before.b == guide.b && abs(before.r - away) < 0.02f * away + 1.0f;
+    return rt_same_surface_before(guide, before, away);  // the same item, distance and facing (rt_same_surface.hlsli)
 }
 
+// The least lit neighbours of the pixel's own surface its firefly bound takes (rt_lights_time main).
+static const float kFireflyLeast = 4.0f;
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -73,16 +76,26 @@ void main(uint3 id : SV_DispatchThreadID) {
         // Its lit neighbours (on a surface of the layer; their kept light seen: weight > 0; not left out by Low): the
         // luminance they wrote. (Where the second layer has no surface its reservoirs are not rewritten and its shares
         // are the opaque layer's: the guide says so.)
+        // A surface two pixels wide (a panel's metal bevel beside an electric rail's lamps) has under kFireflyLeast of
+        // them in the 3x3: the ring about it (5x5) is taken too, its own surface's alone, so a spike there is bounded as
+        // one on a wide face is. With the 3x3's two or fewer, the filter let every spike through (RTAAA-050).
         float total = 0.0f, lit = 0.0f;
-        for (int y = -1; y <= 1; ++y) {
-            for (int x = -1; x <= 1; ++x) {
-                const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
-                const float4 near = g_raw.Load(int3(at, 0));
-                const float4 near_guide = g_guide.Load(int3(at, 0));
-                const bool kept = lamps ? g_reservoirs_now.Load(int3(at, 0)).b > 0.0f : near_guide.g == guide.g && near_guide.b == guide.b;
-                if ((x != 0 || y != 0) && near_guide.a != 0.0f && kept && near.g >= 0.0f) {
-                    total += dot(near.rba, kLuminance);
-                    lit += 1.0f;
+        for (int ring = 1; ring <= 2 && lit < kFireflyLeast; ++ring) {
+            for (int y = -ring; y <= ring; ++y) {
+                for (int x = -ring; x <= ring; ++x) {
+                    if (max(abs(x), abs(y)) != ring) {
+                        continue;
+                    }
+                    const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
+                    const float4 near = g_raw.Load(int3(at, 0));
+                    const float4 near_guide = g_guide.Load(int3(at, 0));
+                    // the pixel's own surface, facing its way (the bevel's own pixels, not the top face beside it), and with the
+                    // lamps their kept light seen
+                    const bool kept = rt_same_surface_now(guide, near_guide) && (!lamps || g_reservoirs_now.Load(int3(at, 0)).b > 0.0f);
+                    if (kept && near.g >= 0.0f) {
+                        total += dot(near.rba, kLuminance);
+                        lit += 1.0f;
+                    }
                 }
             }
         }
@@ -107,7 +120,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         for (int x = -2; x <= 2; ++x) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            if (near.a != 0.0f && near.g == guide.g && near.b == guide.b) {
+            if (rt_same_surface_now(guide, near)) {
                 const float4 shares = g_raw.Load(int3(at, 0));
                 if (shares.g < 0.0f) {
                     continue;  // left out by Low's checkerboard
@@ -181,5 +194,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The upscaler's history lags a light that changed: its reactive mask takes this frame there. The
     // averages are compared, not this frame's rays (their noise is no change), and the history before its clamp.
     const float changed = abs(dot(now, kLuminance) - dot(sum / weight, kLuminance)) > 0.25f ? 1.0f : 0.0f;
-    g_moments[id.xy] = rt_finite(float4(both, (count < 4.0f ? max(over_time, around) : over_time) / min(count, 16.0f), changed));
+    // The variance of the average: over time's over the frames it averages, at most the ~16.7 the step's floor (0.06 at
+    // 60 a second, over rt_history_scale) leaves at any rate (C2: 16 alone held a 240 a second average's at a quarter).
+    g_moments[id.xy] = rt_finite(float4(both, (count < 4.0f ? max(over_time, around) : over_time) / min(count, 16.0f * rt_history_scale()), changed));
 }

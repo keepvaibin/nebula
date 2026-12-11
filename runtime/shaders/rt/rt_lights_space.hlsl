@@ -8,6 +8,7 @@
 // read them. Run for the lamps' light and for the sky and bounce light (rt_walk.h kRtNodes).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_same_surface.hlsli"
 
 Texture2D<float4> g_guide : register(t11);  // eye distance, the object's slot in two parts, the normal packed (0: no surface)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
@@ -48,7 +49,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         for (int vx = -1; vx <= 1; ++vx) {
             const int2 at = clamp(pixel + int2(vx, vy), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            if (near.a != 0.0f && near.g == guide.g && near.b == guide.b) {
+            if (rt_same_surface_now(guide, near)) {
                 const float w = kNear[abs(vx)] * kNear[abs(vy)];
                 variance += g_moments.Load(int3(at, 0)).b * w;
                 counted += w;
@@ -77,13 +78,15 @@ void main(uint3 id : SV_DispatchThreadID) {
                 continue;
             }
             const float4 near = g_guide.Load(int3(at, 0));
-            if (near.a == 0.0f || near.g != guide.g || near.b != guide.b) {
-                continue;
+            if (!rt_same_surface_now(guide, near)) {
+                continue;  // another item, or the same one facing another way (a bevel beside its face: RTAAA-050)
             }
             const float3 there = rt_eye_ray(g_ray, float2(at) + 0.5f) * near.r;
             const float apart = abs(dot(normal, there - place));
             const float facing = saturate(dot(normal, rt_unpack_normal(near.a)));
-            const float same = saturate(1.0f - apart / (off_plane * float(step_))) * facing * facing * facing * facing;
+            // Facing: SVGF's order of strictness (cos^32: a half at 12 degrees). The fourth power kept a quarter at 45
+            // degrees, and a bevel took its face's rail light through it.
+            const float same = saturate(1.0f - apart / (off_plane * float(step_))) * pow(facing, 32.0f);
             if (same <= 0.0f) {
                 continue;
             }

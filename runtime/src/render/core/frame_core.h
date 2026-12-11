@@ -15,6 +15,7 @@
 #include "render/core/gpu_encoder.h"
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
+#include "render/core/rt_cone.h"
 #include "render/core/rt_record.h"
 #include "render/core/walk_plan.h"
 
@@ -106,6 +107,14 @@ inline bool mesh_wants_spine(const float (&sides)[3], float area, bool glows) no
     return long_box || thin || room;
 }
 
+// Whether a glowing model part wider than one lamp (or long or thin) lights as a chain of lamps along its spine: a long, thin
+// or room-wide one always (mesh_wants_spine), and any blended one, which has no light else (an area light, met by the
+// rays, is an opaque part's): the RingBeamer's red ring, 26 x 89 x 89 in its own units, scaled past one lamp as it grows,
+// lit nothing (RTAAA-049). Every glowing mesh takes a spine for it (registries.cpp mesh_spine_of).
+inline bool glow_lights_as_chain(const float (&sides)[3], float area, bool blended) noexcept {
+    return blended || mesh_wants_spine(sides, area, true);
+}
+
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.
 struct GpuMesh {
     gpu::Address positions = 0u;
@@ -130,6 +139,9 @@ struct GpuMesh {
     std::uint8_t index_bytes = 4u;
     std::uint8_t billboard = 0u;  // NebulaModelMesh.billboard: 1 a billboard, 2 a Y billboard (it turns to the eye)
     float min[3]{}, max[3]{};
+    // A model mesh's shape as a cone of light, measured once from its file's positions (rt_cone.h rt_cone_shape_of):
+    // the tracer places it each frame by the matrix it is drawn under (rt_glue.cpp). Not found: no cone.
+    RtConeShape cone;
     // Its triangles' surface in its own units (registries.cpp mesh_area_of): a model mesh's, summed as it is registered;
     // -1 where it is not known (a code-drawn mesh, whose vertices change: rt_glue.cpp rt_glow_thinness reads them).
     float area = -1.0f;

@@ -581,6 +581,15 @@ float3 rt_dome_light(RtHit h) {
 float3 rt_sky_mean() {
     return g_sky_light.rgb;  // lin(A), the host's (rt_frame.hlsli)
 }
+// The open sky's light about a hit that faces `n` where nothing better is known of it (the radiance cache holds no cell
+// there: a character, a moving thing, a place no update ray met): the sky's mean over the share of its cosine-weighted
+// half of the world that lies above the horizon, (1 + n.up) / 2 by the player's up (g_up: where the sky is). The whole
+// mean took a hit facing down as one bathed in open sky: the Gearmo's belly over the grass, in its tower's shade, sent
+// that sky down as a bright green disc under it that the path-traced reference does not have (rt_near.hlsl).
+float3 rt_sky_about(float3 n) {
+    const float share = dot(g_up.xyz, g_up.xyz) > 0.25f ? saturate(0.5f + 0.5f * dot(n, normalize(g_up.xyz))) : 1.0f;
+    return rt_sky_mean() * share;
+}
 // A bare conductor (metal at least kRtBareMetal) whose mirror ray meets nothing sees at least this: the dome
 // prefiltered whole (the lighting sky's mean, at least open space's starlight) or the art's fill in the frame's
 // ambient hue. One floor for the real time (rt_reflect.hlsl) and the reference (rt_reference.hlsl), so the two
@@ -590,7 +599,7 @@ static const float kRtBareMetal = 0.7f;
 float3 rt_bare_metal_floor() {
     const float3 sky = rt_sky_mean();
     const float fill = max(g_sun_curve[1].w, 0.0f);
-    return max(sky, rt_frame_ambient(sky) * (fill / max(rt_lum(sky), 1e-6f)));
+    return max(sky, rt_ambient_hue(sky) * fill);
 }
 // The dome's mean luminance as the bounce rays see it (0 until the host has measured it).
 float rt_dome_mean_lum() {
@@ -1013,11 +1022,16 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
 // reflection (kRtHitEnvironment) at least its own map of it along its normal as the game draws it, over its mirror albedo
 // (rt_reflect.hlsl painted_light). With `o` alone a metal met by a ray mirrored nothing: Bowser's first arena's coins and
 // tower panels behind their glass panes a dark teal where the game shows them gold, blue and yellow.
-float3 rt_hit_mirrored(RtHit h, ShadeMaterial m, ShadeLobes lobes, float3 d, float3 o) {
+// A hit that lights (`lighting`: the gather's bounce, kRtShadeLighting) takes `d` and `o` alone, as the reference's
+// lighting path takes no painted reflection at any surface it meets (rt_reference_paths.hlsli ref_path_painted): the
+// painted map is the game's picture for an eye, not light that leaves the surface. Laid over a lighting hit, it made
+// Gearmo's shaded underside (CaretakerKankyo, env 0.38 and 1.00, its o near 0 under the body) a lamp that lit the
+// grass under it green where the reference leaves it in shade (RTAAA-048).
+float3 rt_hit_mirrored(RtHit h, ShadeMaterial m, ShadeLobes lobes, float3 d, float3 o, bool lighting) {
     float3 mirrored = d + o;
     const uint at = g_at.x + h.item * kItemBytes;
     float4 painted;
-    if ((h.flags & kRtHitEnvironment) != 0u && rt_environment_sample(at, h.ns, h.roughness, painted)) {
+    if (!lighting && (h.flags & kRtHitEnvironment) != 0u && rt_environment_sample(at, h.ns, h.roughness, painted)) {
         const float3 painted_light = rt_painted_light(at, h.share, m.metal, lobes.mirror);
         mirrored = max(mirrored, rt_lin(painted.rgb) * rt_env_tint_art(at, h.vertex) * painted_light);
     }
@@ -1051,10 +1065,14 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     // rt_apply takes I): by the ambient's ratio the lamps were dimmed on a dark-ambient draw and the art's fill floor
     // added to them, while the sky and bounce went in unscaled.
     const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
-    const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));
+    float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));
+    if (!lighting) {
+        // A hit the eye sees (through glass and water, in a mirror) takes the floors it takes seen first (rt_apply.hlsl).
+        sky_o = rt_ambient_floor(own, sky_o, rt_sky_mean(), rt_hit_open(o), dot(h.ns, g_sun.xyz), rt_sun_traced());
+    }
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o, lighting), highlight);
 }
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water,
@@ -1073,10 +1091,13 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
     const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
     const float3 sun = rt_sun_light() * own.sun * v;
     const float3 d = rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);  // the local lights
-    const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce
+    float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce
+    if (!lighting) {
+        sky_o = rt_ambient_floor(own, sky_o, rt_sky_mean(), rt_hit_open(o), turned, rt_sun_traced());  // as rt_hit_radiance_with
+    }
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o, lighting), highlight);
 }
 
 // ---- What a mirrored ray sees: one function for every mirror the passes trace.
@@ -1203,28 +1224,77 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     float run = 0.0f;
     bool dome = false;
     bool watered = false;  // the walk crossed water's surface (once a walk)
-    [loop] for (uint leg = 0u; leg < clear_faces + 2u; ++leg) {
-        const float3 origin = dome ? float3(0.0f, 0.0f, 0.0f) : at_;
+    // One read of a hit a leg (each textual rt_hit_read is another copy of the material program in every pass that walks:
+    // a cold driver cache's compile, RTQA-051): a water face met in air is read, then its leg resumed for the solid hit
+    // behind it (`resume`: that leg's own trace, kept), which is read at the same place.
+    uint legs = 0u;
+    bool resume = false;
+    float3 kept_origin = float3(0.0f, 0.0f, 0.0f);
+    bool kept_met = false;
+    uint kept_item = 0u, kept_triangle = 0u;
+    float2 kept_where = float2(0.0f, 0.0f);
+    float kept_t = 0.0f;
+    [loop] for (uint step = 0u; step < clear_faces + 3u; ++step) {
+        const bool resumed = resume;
+        resume = false;
+        if (!resumed && legs == clear_faces + 2u) {
+            break;
+        }
+        const uint leg = resumed ? legs - 1u : legs;
+        legs = resumed ? legs : legs + 1u;
+        const float3 origin = resumed ? kept_origin : dome ? float3(0.0f, 0.0f, 0.0f) : at_;
         // The first leg's reach as given (a wall's distance may be under 1); a later face's what is left of it.
         const float leg_reach = dome ? kDomeReach : leg == 0u ? reach : max(reach - run, 1.0f);
-        uint item, triangle_;
-        float2 where_;
-        float t;
-        const bool met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
+        uint item = kept_item, triangle_ = kept_triangle;
+        float2 where_ = kept_where;
+        float t = kept_t;
+        bool met = kept_met;
+        if (!resumed) {
+            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
+        }
         const bool in_water = g_look_under && !watered && !dome;
-        if (g_look_shells && !dome && !in_water) {
+        if (!resumed && g_look_shells && !dome && !in_water) {
             float3 shell_light, shell_passes;
             rt_look_shells(origin, dir, 0.0f, met ? t : leg_reach, cone, shell_light, shell_passes);
             l.added += l.tint * shell_light;
             l.tint *= shell_passes;
         }
-        if (!dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces))) {
-            uint w_item, w_triangle;
-            float2 w_where;
-            float w_t;
-            if (rt_water_nearest(origin, dir, leg == 0u ? kWaterLayer : 0.0f, met ? t : leg_reach, w_item, w_triangle, w_where, w_t)) {
-                RtHit w;
-                rt_hit_read(w_item, w_triangle, w_where, w_t, origin, dir, cone, w);
+        uint w_item = 0u, w_triangle = 0u;
+        float2 w_where = float2(0.0f, 0.0f);
+        float w_t = 0.0f;
+        const bool water_ = !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces)) &&
+                            rt_water_nearest(origin, dir, leg == 0u ? kWaterLayer : 0.0f, met ? t : leg_reach, w_item, w_triangle, w_where, w_t);
+        if (!water_) {
+            if (!met && !dome) {
+                l.far_ = l.far_ < 0.0f ? reach : l.far_;
+                if (in_water) {
+                    // In water to the end of its reach: the deep water's own colour, no sky.
+                    l.added += l.tint * rt_under_scattered(1.0e30f, float3(1.0f, 1.0f, 1.0f));
+                    l.tint = float3(0.0f, 0.0f, 0.0f);
+                    break;
+                }
+                if (!sky) {
+                    break;
+                }
+                if (rt_sky_drawn()) {
+                    // The sky picture along the ray: what the screen shows that way past the scene (the dome as met from
+                    // the eye, and what is drawn about it), with no ray of its own.
+                    l.shown = rt_sky_light(dir);
+                    break;
+                }
+                dome = true;
+                continue;
+            }
+            if (!met) {
+                l.shown = rt_lin(g_sky.rgb);  // no dome on that line
+                break;
+            }
+        }
+        RtHit h;
+        rt_hit_read(water_ ? w_item : item, water_ ? w_triangle : triangle_, water_ ? w_where : where_, water_ ? w_t : t, origin, dir, cone, h);
+        if (water_) {
+            {
+                const RtHit w = h;
                 if (in_water) {
                     // Out of the water: its way to the surface, then the surface from inside.
                     l.added += l.tint * rt_under_scattered(w_t, float3(1.0f, 1.0f, 1.0f));
@@ -1258,33 +1328,16 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
                 watered = true;
                 ++l.faces;
             }
-        }
-        if (!met && !dome) {
-            l.far_ = l.far_ < 0.0f ? reach : l.far_;
-            if (in_water) {
-                // In water to the end of its reach: the deep water's own colour, no sky.
-                l.added += l.tint * rt_under_scattered(1.0e30f, float3(1.0f, 1.0f, 1.0f));
-                l.tint = float3(0.0f, 0.0f, 0.0f);
-                break;
-            }
-            if (!sky) {
-                break;
-            }
-            if (rt_sky_drawn()) {
-                // The sky picture along the ray: what the screen shows that way past the scene (the dome as met from
-                // the eye, and what is drawn about it), with no ray of its own.
-                l.shown = rt_sky_light(dir);
-                break;
-            }
-            dome = true;
+            // On to what stands under it: this leg again, its trace kept, the solid hit (or its miss) at the one read.
+            resume = true;
+            kept_origin = origin;
+            kept_met = met;
+            kept_item = item;
+            kept_triangle = triangle_;
+            kept_where = where_;
+            kept_t = t;
             continue;
         }
-        if (!met) {
-            l.shown = rt_lin(g_sky.rgb);  // no dome on that line
-            break;
-        }
-        RtHit h;
-        rt_hit_read(item, triangle_, where_, t, origin, dir, cone, h);
         if (dome) {
             l.shown = rt_dome_light(h);
             break;

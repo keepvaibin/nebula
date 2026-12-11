@@ -631,7 +631,10 @@ bool Backend::start(gpu::Device* device, void* texture_layout) {
     // device must take (4 of each), as a phone's may not. (Its 16 sampled images, 2 uniform buffers and 2 sets are within
     // every device's.)
     const VkPhysicalDeviceLimits& device_limits = context.properties().limits;
-    constexpr std::uint32_t kStorageBuffers = kPassBuffers + 2u + kPassMeshBuffers;
+    // The pass's buffers, the counters and the written buffer, the mesh arenas and rows, and the SHaRC cache's four
+    // (kSharcBindings; the pool counts them alike): without the four a device short of them passed the check and failed
+    // at the first set (C10).
+    constexpr std::uint32_t kStorageBuffers = kPassBuffers + 2u + kPassMeshBuffers + 4u;
     // Work groups: rt_omm.hlsl [numthreads(256, 1, 1)] and rt_sun_tiles.hlsl [numthreads(16, 16, 1)] are above the
     // minimum every Vulkan device must take (128 invocations, 128 across); a change there changes these.
     if (device_limits.maxComputeWorkGroupInvocations < 256u || device_limits.maxComputeWorkGroupSize[0] < 256u ||

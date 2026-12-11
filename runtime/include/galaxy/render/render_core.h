@@ -341,7 +341,11 @@ private:
     // The held overlays once a walk (none, or drawn already: null); marks them drawn.
     [[nodiscard]] const std::vector<std::uint32_t>* rt_take_held_overlays() noexcept;
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass& pass) const noexcept;
+    // The tracer's say over this walk's draws, as one word for the replay key (core::ReplayKey::rt): its hide, hold, zero
+    // and fill lists and whether its clear layer is still to be drawn. 0 where it does not trace.
+    [[nodiscard]] std::uint64_t rt_replay_state() const noexcept;
 #else
+    [[nodiscard]] std::uint64_t rt_replay_state() const noexcept { return 0u; }
     bool rt_takes_lamps() noexcept { return false; }
     [[nodiscard]] bool rt_hides(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_light(std::uint32_t) const noexcept { return false; }

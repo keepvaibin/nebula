@@ -7,6 +7,7 @@
 #include "galaxy/render/render_config.h"
 #include "render/core/frame_core.h"
 #include "render/core/rt_record.h"
+#include "render/core/rt_sphere.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_walk.h"
 
@@ -429,6 +430,39 @@ bool the_light_grid_lists_each_emitter_where_it_reaches() {
         }
     }
     ok &= expect(total == list.grid_entries() && total >= 1u && far_listed == 0u, "the far lamp is in no cell");
+    // Held (C6): the most emitters, each a landmark's reach over every cell, list at most kRtGridMostEntries entries,
+    // the strongest among them; and the particles among a full grid stand for those left out.
+    RtEmitterList full;
+    full.begin();
+    RtLamp landmark = near_lamp;
+    landmark.macro = true;
+    landmark.radius = 1000.0f;
+    landmark.candela = 100000.0f;
+    for (std::uint32_t n = 0; n < kRtMostEmitters; ++n) {
+        landmark.id = 1000u + n;
+        landmark.candela = n == 300u ? 200000.0f : 100000.0f;
+        landmark.kind = n % 4u == 3u ? 2u : 0u;
+        full.add_lamp(landmark, eye);
+    }
+    full.finish(100.0f);
+    full.grid(up);
+    const std::span<const std::uint32_t> held = full.grid_words();
+    std::size_t held_total = 0u, strongest = 0u, standing_for = 0u, particle_entries = 0u;
+    for (std::uint32_t c = 0; c < kRtGridCells; ++c) {
+        held_total += held[c * 2u + 1u];
+        for (std::uint32_t e = 0; e < held[c * 2u + 1u]; ++e) {
+            const std::uint32_t entry = held[std::size_t{kRtGridCells} * 2u + held[c * 2u] + e];
+            strongest += (entry & 0xFFFFu) == 300u ? 1u : 0u;
+            if ((entry & 0xFFFFu) % 4u == 3u) {
+                ++particle_entries;
+                standing_for += entry >> 16u;
+            }
+        }
+    }
+    ok &= expect(held_total == full.grid_entries() && held_total <= kRtGridMostEntries && held_total > kRtGridMostEntries / 2u,
+                 "a full grid is held to its most entries");
+    ok &= expect(strongest == kRtGridCells, "the strongest lamp keeps every cell it reaches");
+    ok &= expect(particle_entries != 0u && standing_for > particle_entries, "the particles kept stand for those left out");
     return ok;
 }
 
@@ -518,6 +552,33 @@ bool a_cone_of_light_is_measured_and_spreads() {
     std::vector<float> funnel = rings(10.0f, 100.0f, 60.0f);
     const float lo_f[3] = {-100, -100, 0}, hi_f[3] = {100, 100, 60};
     ok &= expect(!rt_cone_of(bytes(funnel), 16u, 12u, lo_f, hi_f, identity, none), "a short wide funnel is none");
+    // A model's mesh (C6): its shape measured once from its positions (rt_cone_shape_of, as the registries do), then
+    // placed under each frame's matrix (rt_cone_place), is the cone measured and placed at once under that matrix.
+    const RtConeShape shape = rt_cone_shape_of(bytes(cone_v), 16u, 12u, lo, hi);
+    RtCone placed, placed_big;
+    ok &= expect(shape.found && rt_cone_place(shape, identity, placed) && rt_cone_place(shape, doubled, placed_big),
+                 "a shape measured once places under any matrix");
+    ok &= expect(std::memcmp(&placed, &cone, sizeof(RtCone)) == 0 && std::memcmp(&placed_big, &big, sizeof(RtCone)) == 0,
+                 "placed, it is the cone measured where it is placed");
+    ok &= expect(!rt_cone_place(rt_cone_shape_of(bytes(rod), 16u, 12u, lo, hi), identity, none) && !rt_cone_place(RtConeShape{}, identity, none),
+                 "a cylinder's shape places as none, and no shape at all as none");
+    // A glow chain's links share the part's length (C6): four links of radius 150 along 900 units share 1200, each 300;
+    // the same links out of order the same; links of radius 400 about a bend share their walk, not 8 x 400; one link
+    // keeps its diameter.
+    {
+        const float line_at[12] = {0, 0, 0, 300, 0, 0, 600, 0, 0, 900, 0, 0}, line_r[4] = {150, 150, 150, 150};
+        const std::vector<float> line = rt_chain_lengths(line_at, line_r, 4u);
+        const float mixed_at[12] = {600, 0, 0, 0, 0, 0, 900, 0, 0, 300, 0, 0};
+        const std::vector<float> mixed = rt_chain_lengths(mixed_at, line_r, 4u);
+        ok &= expect(line.size() == 4u && std::fabs(line[0] - 300.0f) < 0.01f && std::fabs(line[3] - 300.0f) < 0.01f &&
+                         std::fabs(mixed[0] + mixed[1] + mixed[2] + mixed[3] - 1200.0f) < 0.01f,
+                     "a straight chain's links share its length, in any order");
+        const float bend_at[12] = {0, 0, 0, 300, 0, 0, 300, 300, 0, 0, 300, 0}, bend_r[4] = {400, 400, 400, 400};
+        const std::vector<float> bend = rt_chain_lengths(bend_at, bend_r, 4u);
+        ok &= expect(std::fabs(bend[0] + bend[1] + bend[2] + bend[3] - 1700.0f) < 0.01f, "a bent chain shares its walk and its ends, not each link's diameter");
+        const float one_r[1] = {80};
+        ok &= expect(rt_chain_lengths(line_at, one_r, 1u)[0] == 160.0f && rt_chain_lengths(nullptr, nullptr, 0u).empty(), "one link keeps its diameter");
+    }
     // As a lamp.
     const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     RtEmitterList list;
@@ -727,6 +788,24 @@ bool the_emitters_are_finished_binned_and_linked() {
     list.bin(64u, 64u, ray);
     list.link(false);
     ok &= expect(list.count_before() == 0u && list.emitters().empty(), "a cut links none");
+    // Two lamps whose ids fold to the same 32 bits (their halves crossed: 1:2 and 2:1, C6) keep their own histories.
+    RtLamp crossed_a = lamp, crossed_b = lamp;
+    crossed_a.id = std::uint64_t{1} << 32u | 2u;
+    crossed_b.id = std::uint64_t{2} << 32u | 1u;
+    crossed_b.position[0] = 500.0f;
+    list.begin();
+    ok &= expect(list.add_lamp(crossed_a, eye), "the first lamp");
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    list.link(true);
+    list.begin();
+    ok &= expect(list.add_lamp(crossed_b, eye) && list.add_lamp(crossed_a, eye), "a lamp of the same folded id before it");
+    ok &= expect(list.emitters()[0].id == list.emitters()[1].id, "the two fold to one 32-bit id");
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    list.link(true);
+    ok &= expect(list.count_before() == 1u && list.remap()[0] == 1u, "the lamp before is found as itself, not the other");
+    ok &= expect(list.places_before()[3] == 0.0f && list.places_before()[4 + 3] > 0.0f, "the new lamp was not there; the old one was");
     return ok;
 }
 
@@ -987,6 +1066,37 @@ bool a_still_view_is_held_anywhere() {
         ok &= expect(!rt_view_held(input(view(away, 0.05f + 2e-6f * away, 0.0f), still)), "a move of a twentieth of a unit is not");
         ok &= expect(!rt_view_held(input(view(away, 0.0f, 3e-4f), still)), "a turn of 0.0003 radians is not");
     }
+    // The path tracer's view (RTQA-052): held within a tenth of a pixel of where its means began, however the eye got
+    // there. A 4K pixel at 45 degrees: 3.8e-4 of a unit a unit away; a tenth of it 1.9e-3 units at kRtPathsNearest.
+    const float pixel = 2.0f * std::tan(0.3927f) / 2160.0f;
+    const auto paths_input = [&](const Affine34& now) {
+        RtFrameInput in = input(now, now);
+        in.ray[0] = -pixel;  // (its sign is the image's way: the angle is its size)
+        return in;
+    };
+    for (const float away : {0.0f, 2000.0f, 120000.0f}) {
+        float b[3][4];
+        std::memcpy(b, paths_input(view(away, 0.0f, 0.0f)).world_from_eye, sizeof(b));
+        ok &= expect(rt_view_held_since(b, paths_input(view(away, 0.0f, 0.0f))), "the view the means began at is held");
+        ok &= expect(rt_view_held_since(b, paths_input(view(away, 1e-4f, 0.0f))), "a spring's ten-thousandth of a unit is held");
+        ok &= expect(rt_view_held_since(b, paths_input(view(away, 0.0f, 0.02f * pixel))), "a turn of a fiftieth of a pixel is held");
+        ok &= expect(!rt_view_held_since(b, paths_input(view(away, 0.01f + 2e-6f * away, 0.0f))), "a move of a hundredth of a unit is not");
+        ok &= expect(!rt_view_held_since(b, paths_input(view(away, 0.0f, 0.3f * pixel))), "a turn of 0.3 pixels is not");
+        // Drift that adds up: each frame's step half the frame-to-frame rule's bound, 80 of them past a tenth of a pixel from
+        // where the means began.
+        const float step = 0.5f * (1e-4f + 1e-6f * away);
+        bool every_step_held = true;
+        for (int k = 1; k <= 80; ++k) {
+            every_step_held &= rt_view_held(input(view(away, step * float(k), 0.0f), view(away, step * float(k - 1), 0.0f)));
+        }
+        ok &= expect(every_step_held && !rt_view_held_since(b, paths_input(view(away, 80.0f * step, 0.0f))),
+                     "drift held frame to frame, past a tenth of a pixel from the start, starts the means again");
+    }
+    RtFrameInput no_pixel = paths_input(view(0.0f, 0.0f, 0.0f));
+    no_pixel.ray[0] = 0.0f;
+    float b0[3][4];
+    std::memcpy(b0, no_pixel.world_from_eye, sizeof(b0));
+    ok &= expect(!rt_view_held_since(b0, no_pixel), "no pixel's angle known: never held");
     return ok;
 }
 
@@ -1301,6 +1411,125 @@ bool the_strongest_lamps_are_kept() {
     return ok;
 }
 
+// The histories' length factor from the real time between frames (C2): the frame rate over 60, 0.5 to 4, from a mean
+// that a pause or a hitch does not move.
+bool the_histories_hold_their_seconds_at_any_rate() {
+    bool ok = true;
+    const auto settle = [](float interval) {
+        float mean = 0.0f;
+        for (int i = 0; i < 200; ++i) {
+            mean = rt_frame_interval_mean(mean, interval);
+        }
+        return mean;
+    };
+    const auto close = [](float a, float b) { return std::fabs(a - b) <= 1e-3f * std::max(1.0f, std::fabs(b)); };
+    ok &= expect(rt_history_scale_of(0.0f) == 1.0f, "no mean known: 1");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 60.0f)), 1.0f), "60 frames a second: 1");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 120.0f)), 2.0f), "120: 2");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 240.0f)), 4.0f), "240: 4");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 30.0f)), 0.5f), "30: a half");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 500.0f)), 4.0f), "500: held at 4");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 10.0f)), 0.5f), "10: held at a half");
+    const float at_120 = settle(1.0f / 120.0f);
+    ok &= expect(rt_frame_interval_mean(at_120, 2.0f) == at_120, "a two-second pause does not move the mean");
+    ok &= expect(rt_frame_interval_mean(at_120, 0.0f) == at_120 && rt_frame_interval_mean(at_120, -1.0f) == at_120,
+                 "nor an interval of none");
+    const float one_slow = rt_frame_interval_mean(at_120, 1.0f / 30.0f);
+    ok &= expect(std::fabs(one_slow - (at_120 + 0.1f * (1.0f / 30.0f - at_120))) < 1e-6f && rt_history_scale_of(one_slow) > 1.5f,
+                 "one slow frame moves the mean a tenth of the way, not all of it");
+    ok &= expect(close(rt_frame_interval_mean(0.0f, 1.0f / 144.0f), 1.0f / 144.0f), "the first interval is the mean");
+    return ok;
+}
+
+// The camera's move both ways (C1): eye_from_before carries a point the frame before saw into this frame's eye space,
+// before_from_eye a point of this frame back to where the frame before's eye saw it, and the frame's g_before (the
+// passes that reproject by the camera: rt_surface, rt_reflect_time, rt_lights, rt_volume, rt_rr_guides) is the latter.
+// The stencil-zero form drawn over the player's own depth passes where equal (C5): LESS to LEQUAL, GREATER to GEQUAL,
+// every other test kept, and a state with no depth test as it was.
+static_assert(rt_zero_depth_func(1u << 10u | 1u << 11u | 1u << 17u) == (1u << 10u | 3u << 11u | 1u << 17u));
+static_assert(rt_zero_depth_func(1u << 10u | 4u << 11u) == (1u << 10u | 6u << 11u));
+static_assert(rt_zero_depth_func(1u << 10u | 3u << 11u) == (1u << 10u | 3u << 11u));
+static_assert(rt_zero_depth_func(1u << 10u | 7u << 11u) == (1u << 10u | 7u << 11u));
+static_assert(rt_zero_depth_func(1u << 17u) == 1u << 17u);
+
+bool the_frame_before_is_found_from_this_frames_eye() {
+    bool ok = true;
+    // Two views turned about two axes and moved (no term 0 or 1): the eye from the world.
+    const auto view = [](float a, float b, float x, float y, float z) {
+        const float ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+        const float r[3][3] = {{ca, 0.0f, -sa}, {sa * sb, cb, ca * sb}, {sa * cb, -sb, ca * cb}};
+        const float eye[3] = {x, y, z};
+        Affine34 v{};
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                v[static_cast<std::size_t>(i * 4 + j)] = r[i][j];
+            }
+            v[static_cast<std::size_t>(i * 4 + 3)] = -(r[i][0] * eye[0] + r[i][1] * eye[1] + r[i][2] * eye[2]);
+        }
+        return v;
+    };
+    const auto apply = [](const Affine34& m, const std::array<float, 3>& p) {
+        std::array<float, 3> q{};
+        for (int i = 0; i < 3; ++i) {
+            q[static_cast<std::size_t>(i)] = m[static_cast<std::size_t>(i * 4)] * p[0] + m[static_cast<std::size_t>(i * 4 + 1)] * p[1] +
+                                             m[static_cast<std::size_t>(i * 4 + 2)] * p[2] + m[static_cast<std::size_t>(i * 4 + 3)];
+        }
+        return q;
+    };
+    const auto close_to = [](const std::array<float, 3>& a, const std::array<float, 3>& b, float most) {
+        return std::fabs(a[0] - b[0]) <= most && std::fabs(a[1] - b[1]) <= most && std::fabs(a[2] - b[2]) <= most;
+    };
+    const Affine34 before = view(0.7f, 0.4f, 120.0f, 40.0f, -300.0f);
+    const Affine34 now = view(0.78f, 0.35f, 131.0f, 38.5f, -287.0f);  // turned 0.08 and 0.05 radians, moved 17 units
+    const RtEyeMotion motion = rt_eye_motion(now, before, true);
+    const Affine34 round = affine_multiply(motion.before_from_eye, motion.eye_from_before);
+    const Affine34 id = affine_identity();
+    float most = 0.0f;
+    for (std::size_t i = 0; i < 12u; ++i) {
+        most = std::max(most, std::fabs(round[i] - id[i]));
+    }
+    ok &= expect(most <= 1e-4f, "before_from_eye times eye_from_before is the identity");
+    const std::array<float, 3> world_point = {80.0f, 55.0f, -420.0f};
+    const std::array<float, 3> seen_now = apply(now, world_point), seen_before = apply(before, world_point);
+    ok &= expect(close_to(apply(motion.before_from_eye, seen_now), seen_before, 1e-3f),
+                 "before_from_eye takes this frame's point to where the frame before's eye saw it");
+    ok &= expect(close_to(apply(motion.eye_from_before, seen_before), seen_now, 1e-3f),
+                 "eye_from_before takes the frame before's point to this frame's eye");
+    ok &= expect(!close_to(apply(motion.eye_from_before, seen_now), seen_before, 1.0f),
+                 "and the two are not the same matrix under a real move (the fault C1 was)");
+    const RtEyeMotion unknown = rt_eye_motion(now, before, false);
+    ok &= expect(unknown.before_from_eye == id && unknown.eye_from_before == id, "no frame before known: both the identity");
+
+    // The frame's g_before is before_from_eye.
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    const RtAllocate inner = in.allocate;
+    RtFrameConstants* constants = nullptr;
+    in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+        const RtUpload up = inner(bytes, alignment);
+        if (constants == nullptr && bytes == kRtFrameConstantBytes) {
+            constants = static_cast<RtFrameConstants*>(up.cpu);
+        }
+        return up;
+    };
+    std::memcpy(in.eye_from_before, motion.eye_from_before.data(), sizeof(in.eye_from_before));
+    std::memcpy(in.before_from_eye, motion.before_from_eye.data(), sizeof(in.before_from_eye));
+    const RtFrameReport report = walk.frame(in);
+    ok &= expect(report.factor && constants != nullptr, "a frame with its constants");
+    if (constants != nullptr) {
+        ok &= expect(std::memcmp(constants->before, motion.before_from_eye.data(), sizeof(constants->before)) == 0,
+                     "the frame's g_before is the frame before's eye from this frame's");
+    }
+    walk.stop();
+    return ok;
+}
+
 // The radiance cache's cells age only while the view moves (frame constants g_sharc.y bit 2, rt_sharc.hlsl
 // sharc_resolve): a paused game, a held calibration picture or a still camera keeps every cell a second on; a moving
 // view, a cut or the first frame ages them.
@@ -1569,6 +1798,55 @@ bool the_effect_rows_are_read() {
     ok &= expect(table.find(game_hash("AppleHit00")) == nullptr && table.find(game_hash("Spark00")) == nullptr,
                  "an effect of no light is no row");
     ok &= expect(rt_effect_hash("") == 0u && table.read("") == 0u, "no name, no table: none");
+    // The shape column: a bubble of no light is a row (its particles are drawn as traced spheres), a lit one keeps its
+    // light; a table without the column reads as before.
+    const std::size_t shaped = table.read(
+        "effect\tclass\tluminance\tbehaviour\tshape\r\n"
+        "AirBubbleGeneratorShoot00\twater\t0\tsteady\tbubble\r\n"
+        "Splash00\twater\t0\tsteady\t\r\n"
+        "FireBubble00\tfire or lava\t500\tflicker\tbubble\r\n"
+        "2PGlowActiveLoop00\tglow or lamp\t300\tsteady\tsprite\r\n");
+    const RtEffect* air = table.find(game_hash("AirBubbleGeneratorShoot00"));
+    const RtEffect* fire_bubble = table.find(game_hash("FireBubble00"));
+    const RtEffect* sprite = table.find(game_hash("2PGlowActiveLoop00"));
+    ok &= expect(shaped == 3u && air != nullptr && air->bubble && air->luminance == 0.0f && table.find(game_hash("Splash00")) == nullptr,
+                 "a bubble of no light is a row; water of no light and no shape is none");
+    ok &= expect(fire_bubble != nullptr && fire_bubble->bubble && fire_bubble->luminance == 500.0f && sprite != nullptr && !sprite->bubble,
+                 "a lit bubble keeps its light; another shape is the sprite's");
+    return ok;
+}
+
+// The sphere a particle bubble is traced as (rt_sphere.h): 80 faces at one cut, every corner on the unit sphere, every
+// face turned outward (a ray from without meets its front), its surface the sphere's within the facets' share.
+bool the_bubble_sphere_is_closed_and_outward() {
+    bool ok = true;
+    const std::vector<std::array<float, 3>> corners = rt_sphere_corners(kRtBubbleCuts);
+    ok &= expect(corners.size() == 240u && rt_sphere_corners(0u).size() == 60u, "one cut: 80 faces, 240 corners; none: the icosahedron's 20");
+    const auto outward = [](const std::vector<std::array<float, 3>>& all, double& area, float& farthest_off) {
+        std::size_t out = 0u;
+        area = 0.0;
+        farthest_off = 0.0f;
+        for (std::size_t k = 0; k + 2u < all.size(); k += 3u) {
+            const auto &a = all[k], &b = all[k + 1u], &c = all[k + 2u];
+            const float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+            const float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+            out += n[0] * (a[0] + b[0] + c[0]) + n[1] * (a[1] + b[1] + c[1]) + n[2] * (a[2] + b[2] + c[2]) > 0.0f ? 1u : 0u;
+            area += 0.5 * std::sqrt(double{n[0]} * n[0] + double{n[1]} * n[1] + double{n[2]} * n[2]);
+            for (const auto* p : {&a, &b, &c}) {
+                farthest_off = std::max(farthest_off, std::abs(std::sqrt((*p)[0] * (*p)[0] + (*p)[1] * (*p)[1] + (*p)[2] * (*p)[2]) - 1.0f));
+            }
+        }
+        return out;
+    };
+    double area = 0.0;
+    float off = 0.0f;
+    ok &= expect(outward(corners, area, off) == 80u, "every face turned outward");
+    ok &= expect(off < 1e-5f, "every corner on the unit sphere (its place its normal)");
+    ok &= expect(area > 0.9 * 4.0 * 3.14159265 && area < 4.0 * 3.14159265, "its surface within a tenth under the sphere's");
+    // Planted: one face turned inward is found.
+    std::vector<std::array<float, 3>> turned = corners;
+    std::swap(turned[1], turned[2]);
+    ok &= expect(outward(turned, area, off) == 79u, "a face turned inward is counted (planted)");
     return ok;
 }
 
@@ -1737,6 +2015,15 @@ bool the_quality_presets_set_each_part() {
         unsigned levels[6]{};
         galaxy::render::RenderConfig::ray_tracing_preset_levels(quality, levels);
         ok &= expect(rt_parts_of_levels(levels) == rt_parts_of_quality(quality), "a preset's levels are its parts");
+        // One part off (the clear layer while its passes are made, RTQA-051): that part 0, every other as it was.
+        for (unsigned part = 0; part < kRtPartCount; ++part) {
+            const std::uint32_t without = rt_parts_without(rt_parts_of_quality(quality), part);
+            bool others = rt_part_level(without, part) == 0u && (part != 3u || (without & kRtPartsTwoRays) == 0u);
+            for (unsigned other = 0; other < kRtPartCount; ++other) {
+                others &= other == part || rt_part_level(without, other) == rt_part_level(rt_parts_of_quality(quality), other);
+            }
+            ok &= expect(others, "a part taken off is off, the rest as they were");
+        }
     }
     ok &= expect((ultra & kRtPartsAllUltra) == kRtPartsAllUltra && (high & kRtPartsAllUltra) == 0u, "Ultra sets every part's Ultra bit");
     {
@@ -1787,15 +2074,6 @@ bool every_mix_of_parts_plans_a_whole_graph() {
         std::array<bool, kRtResCount> written{};
         bool whole = plan.count > 0u && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply;
         bool sun = false, lights = false, indirect = false, reflect = false, clear = false, volume = false, cache = false;
-        // One part off (the clear layer while its passes are made, RTQA-051): that part 0, every other as it was.
-        for (unsigned part = 0; part < kRtPartCount; ++part) {
-            const std::uint32_t without = rt_parts_without(rt_parts_of_quality(quality), part);
-            bool others = rt_part_level(without, part) == 0u && (part != 3u || (without & kRtPartsTwoRays) == 0u);
-            for (unsigned other = 0; other < kRtPartCount; ++other) {
-                others &= other == part || rt_part_level(without, other) == rt_part_level(rt_parts_of_quality(quality), other);
-            }
-            ok &= expect(others, "a part taken off is off, the rest as they were");
-        }
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
             for (const RtRes res : node.reads) {
@@ -2025,6 +2303,14 @@ bool a_glowing_room_takes_a_spine() {
     ok &= expect(!mesh_wants_spine(room, wide_area, false), "the same room unlit takes none");
     ok &= expect(!mesh_wants_spine(lamp, 0.9f * 300.0f * 300.0f, true), "a glowing lamp one lamp holds takes none");
     ok &= expect(mesh_wants_spine(rail, -1.0f, false), "a long box takes one, glowing or not");
+    // The RingBeamer's ring (RTAAA-049): a blended glowing ring scaled past one lamp lights as a chain along its spine;
+    // the same ring opaque keeps its area light; a long rail is a chain either way.
+    const float ring[3] = {26.0f, 89.0f, 89.0f};
+    const float ring_area = 1.313f * 89.0f * 89.0f;
+    ok &= expect(!mesh_wants_spine(ring, ring_area, true), "the ring is neither long, thin nor room-wide");
+    ok &= expect(glow_lights_as_chain(ring, ring_area, true), "a blended glowing ring lights as a chain");
+    ok &= expect(!glow_lights_as_chain(ring, ring_area, false), "an opaque one keeps its area light");
+    ok &= expect(glow_lights_as_chain(rail, -1.0f, false), "a long rail is a chain, blended or not");
     return ok;
 }
 
@@ -2032,6 +2318,7 @@ int main() {
     bool ok = true;
     ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
+    ok &= the_bubble_sphere_is_closed_and_outward();
     ok &= a_normal_less_clear_mesh_is_smooth_across_strips();
     ok &= a_glowing_room_takes_a_spine();
     ok &= the_quality_presets_set_each_part();
@@ -2043,6 +2330,8 @@ int main() {
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= the_reference_traces_every_sample();
     ok &= a_still_view_is_held_anywhere();
+    ok &= the_frame_before_is_found_from_this_frames_eye();
+    ok &= the_histories_hold_their_seconds_at_any_rate();
     ok &= the_clear_layer_is_checkered_below_high();
     ok &= the_cache_traces_1440ps_paths_at_4k();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();

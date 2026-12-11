@@ -130,16 +130,20 @@ void nrd_pack_sh(uint3 id : SV_DispatchThreadID) {
         g_spec_sh1[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
-    const float3 look = normalize(rt_eye_ray(g_ray, float2(id.xy) + 0.5f));
-    const float3 at = look * guide.r;
+    // The point: the eye's ray times its distance along -z (guide r, as rt_surface.hlsl S.at), not the unit ray's (C3).
+    const float3 at = rt_eye_ray(g_ray, float2(id.xy) + 0.5f) * guide.r;
+    const float3 look = normalize(at);  // the eye's way to it
     const float view_z = -at.z;
     const float roughness = g_material.Load(here).r;
     const float3 eye_n = rt_unoct(g_normals.Load(here).rg);
     const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
     {
-        const float4 raw = g_indirect_raw.Load(here);
+        // I raw and its reservoirs are at half size (the indirect pass's grid, rt_walk.h RtGrid::Half): the pixel's own
+        // half-size pixel. At the full-size pixel the pack read a quarter of the picture, stretched (C3).
+        const int3 half_at = int3(id.xy / 2u, 0);
+        const float4 raw = g_indirect_raw.Load(half_at);
         const float3 light = max(float3(raw.r, raw.b, raw.a), 0.0f);
-        const float3 kept = asfloat(g_gi_reservoirs.Load(here).xyz);
+        const float3 kept = asfloat(g_gi_reservoirs.Load(half_at).xyz);
         const float3 toward = kept - at;
         const float3 dir = dot(toward, toward) > 1e-6f ? normalize(nrd_world(normalize(toward))) : normalize(nrd_world(eye_n));
         g_diff_sh0[id.xy] = float4(light, nrd_norm_hit(raw.g, view_z, 1.0f));

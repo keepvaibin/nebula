@@ -146,9 +146,61 @@ void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noex
     to_unit_luma(out);
 }
 
+std::vector<float> rt_chain_lengths(const float* at, const float* radius, std::size_t count) {
+    std::vector<float> out(count, 0.0f);
+    if (count == 0u || at == nullptr || radius == nullptr) {
+        return out;
+    }
+    if (count == 1u) {
+        out[0] = 2.0f * radius[0];
+        return out;
+    }
+    double mean[3]{};
+    double radii = 0.0;
+    for (std::size_t n = 0; n < count; ++n) {
+        for (unsigned c = 0; c < 3u; ++c) {
+            mean[c] += at[n * 3u + c] / static_cast<double>(count);
+        }
+        radii += radius[n];
+    }
+    const auto distance = [&](std::size_t a, const double* b) {
+        const double dx = at[a * 3u] - b[0], dy = at[a * 3u + 1u] - b[1], dz = at[a * 3u + 2u] - b[2];
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+    std::size_t first = 0u;
+    for (std::size_t n = 1; n < count; ++n) {
+        first = distance(n, mean) > distance(first, mean) ? n : first;
+    }
+    std::vector<bool> walked(count, false);
+    walked[first] = true;
+    std::size_t here = first;
+    double length = radius[first];
+    for (std::size_t step = 1; step < count; ++step) {
+        const double from[3] = {at[here * 3u], at[here * 3u + 1u], at[here * 3u + 2u]};
+        std::size_t next = count;
+        for (std::size_t n = 0; n < count; ++n) {
+            if (!walked[n] && (next == count || distance(n, from) < distance(next, from))) {
+                next = n;
+            }
+        }
+        walked[next] = true;
+        length += distance(next, from);
+        here = next;
+    }
+    length += radius[here];
+    if (!(radii > 0.0) || !std::isfinite(length)) {
+        return out;
+    }
+    for (std::size_t n = 0; n < count; ++n) {
+        out[n] = static_cast<float>(length * radius[n] / radii);
+    }
+    return out;
+}
+
 void RtEmitterList::begin() noexcept {
     emitters_.clear();
     macro_.clear();
+    ids_.clear();
 }
 
 bool RtEmitterList::is_light(const RtLamp& lamp) noexcept {
@@ -195,6 +247,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         }
         e.slot = lamp.slot;
         macro_.push_back(false);
+        ids_.push_back(lamp.id);
         return true;
     }
     // Its intensity: the caller's, or from the game's own falloff: its light is half at `reach`, and the game means a
@@ -217,6 +270,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
     e.id = emitter_id(lamp.id);
     e.kind = lamp.kind;
     e.slot = lamp.slot;
+    e.shape = lamp.own_body ? kRtShapeOwnBody : 0u;
     if (lamp.kind == kRtEmitterSpot) {
         // A spot: a lamp's light and falloff about its way (eye space), within its cones.
         float way[3];
@@ -238,95 +292,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         e.kind = kRtEmitterSpot | step(inner) << 16u | std::max(step(outer), 1u) << 24u;
     }
     macro_.push_back(lamp.macro);
-    return true;
-}
-
-bool rt_cone_of(const unsigned char* vertices, std::uint32_t count, std::uint32_t stride, const float lo[3], const float hi[3],
-                const float (*rows)[4], RtCone& cone) noexcept {
-    if (vertices == nullptr || count < 3u || stride < 12u) {
-        return false;
-    }
-    unsigned axis = 0u;
-    for (unsigned c = 1u; c < 3u; ++c) {
-        axis = hi[c] - lo[c] > hi[axis] - lo[axis] ? c : axis;
-    }
-    const float along_local = hi[axis] - lo[axis];
-    if (!(along_local > 0.0f) || !std::isfinite(along_local)) {
-        return false;
-    }
-    const unsigned a1 = (axis + 1u) % 3u, a2 = (axis + 2u) % 3u;
-    // Each end's middle across (the mean of its band's vertices), then its width about that middle.
-    double middle[2][2]{};
-    std::uint32_t in_band[2]{};
-    const auto place = [&](std::uint32_t v, float p[3]) {
-        std::memcpy(p, vertices + std::size_t{v} * stride, 3u * sizeof(float));
-        return std::isfinite(p[0] + p[1] + p[2]);
-    };
-    const auto band_of = [&](const float p[3]) {
-        const float t = (p[axis] - lo[axis]) / along_local;
-        return t <= kRtConeBand ? 0 : t >= 1.0f - kRtConeBand ? 1 : -1;
-    };
-    for (std::uint32_t v = 0; v < count; ++v) {
-        float p[3];
-        if (!place(v, p)) {
-            return false;
-        }
-        const int b = band_of(p);
-        if (b >= 0) {
-            middle[b][0] += p[a1];
-            middle[b][1] += p[a2];
-            ++in_band[b];
-        }
-    }
-    if (in_band[0] == 0u || in_band[1] == 0u) {
-        return false;
-    }
-    float width[2]{};
-    for (int b = 0; b < 2; ++b) {
-        middle[b][0] /= in_band[b];
-        middle[b][1] /= in_band[b];
-    }
-    for (std::uint32_t v = 0; v < count; ++v) {
-        float p[3];
-        place(v, p);
-        const int b = band_of(p);
-        if (b >= 0) {
-            const double d1 = p[a1] - middle[b][0], d2 = p[a2] - middle[b][1];
-            width[b] = std::max(width[b], static_cast<float>(std::sqrt(d1 * d1 + d2 * d2)));
-        }
-    }
-    const int narrow = width[0] <= width[1] ? 0 : 1, wide = 1 - narrow;
-    // The rows' scale along the axis and across it (the world's units a unit of the mesh's).
-    float scale[3]{};
-    for (unsigned c = 0; c < 3u; ++c) {
-        scale[c] = std::sqrt(rows[0][c] * rows[0][c] + rows[1][c] * rows[1][c] + rows[2][c] * rows[2][c]);
-    }
-    const float across = 0.5f * (scale[a1] + scale[a2]);
-    const float r_narrow = width[narrow] * across, r_wide = width[wide] * across, length = along_local * scale[axis];
-    if (!(r_wide >= kRtConeRatio * std::max(r_narrow, kRtConeNarrowest)) || !(length >= r_wide) || !std::isfinite(r_wide + length)) {
-        return false;
-    }
-    float apex_local[3]{}, run_local[3]{};
-    apex_local[axis] = narrow == 0 ? lo[axis] : hi[axis];
-    apex_local[a1] = static_cast<float>(middle[narrow][0]);
-    apex_local[a2] = static_cast<float>(middle[narrow][1]);
-    run_local[axis] = narrow == 0 ? 1.0f : -1.0f;
-    float size = 0.0f;
-    for (unsigned r = 0; r < 3u; ++r) {
-        cone.apex[r] = rows[r][0] * apex_local[0] + rows[r][1] * apex_local[1] + rows[r][2] * apex_local[2] + rows[r][3];
-        cone.way[r] = rows[r][0] * run_local[0] + rows[r][1] * run_local[1] + rows[r][2] * run_local[2];
-        size += cone.way[r] * cone.way[r];
-    }
-    size = std::sqrt(size);
-    if (!(size > 1e-6f) || !std::isfinite(size + cone.apex[0] + cone.apex[1] + cone.apex[2])) {
-        return false;
-    }
-    for (float& w : cone.way) {
-        w /= size;
-    }
-    cone.radius = std::max(r_narrow, kRtConeNarrowest);
-    cone.length = length;
-    cone.spread = std::min((r_wide - r_narrow) / length, kRtBeamMostSpread);
+    ids_.push_back(lamp.id);
     return true;
 }
 
@@ -456,22 +422,22 @@ void RtEmitterList::bin(unsigned width, unsigned height, const float ray[4]) {
 void RtEmitterList::link(bool history) {
     remap_.clear();
     places_before_.assign(std::max<std::size_t>(emitters_.size(), 1u) * 4u, 0.0f);
-    if (history) {
-        std::unordered_map<std::uint32_t, std::uint32_t> now;
+    if (history && ids_before_.size() == before_.size() && ids_.size() == emitters_.size()) {
+        std::unordered_map<std::uint64_t, std::uint32_t> now;
         now.reserve(emitters_.size());
         for (std::size_t n = 0; n < emitters_.size(); ++n) {
-            now.try_emplace(emitters_[n].id, static_cast<std::uint32_t>(n));
+            now.try_emplace(ids_[n], static_cast<std::uint32_t>(n));
         }
-        std::unordered_map<std::uint32_t, std::uint32_t> was;
+        std::unordered_map<std::uint64_t, std::uint32_t> was;
         was.reserve(before_.size());
         remap_.resize(before_.size());
         for (std::size_t n = 0; n < before_.size(); ++n) {
-            const auto found = now.find(before_[n].id);
+            const auto found = now.find(ids_before_[n]);
             remap_[n] = found != now.end() ? found->second : 0xFFFFFFFFu;
-            was.try_emplace(before_[n].id, static_cast<std::uint32_t>(n));
+            was.try_emplace(ids_before_[n], static_cast<std::uint32_t>(n));
         }
         for (std::size_t n = 0; n < emitters_.size(); ++n) {
-            const auto found = was.find(emitters_[n].id);
+            const auto found = was.find(ids_[n]);
             if (found == was.end()) {
                 continue;
             }
@@ -484,6 +450,7 @@ void RtEmitterList::link(bool history) {
         }
     }
     before_ = emitters_;
+    ids_before_ = ids_;
 }
 
 void RtEmitterList::grid(const float up_in[3]) {
@@ -531,7 +498,7 @@ void RtEmitterList::grid(const float up_in[3]) {
     };
     const std::size_t count = std::min<std::size_t>(emitters_.size(), 0xFFFFu);
     std::vector<Range> ranges(count);
-    std::size_t entries = 0u, particle_entries = 0u;
+    std::vector<std::size_t> cells_of(count, 0u);
     for (std::size_t e = 0; e < count; ++e) {
         const RtEmitter& emitter = emitters_[e];
         Range& r = ranges[e];
@@ -554,14 +521,59 @@ void RtEmitterList::grid(const float up_in[3]) {
             r.low[0] = 1;
             r.high[0] = 0;
         }
-        entries += cells;
-        particle_entries += emitter.kind == 2u ? cells : 0u;
+        cells_of[e] = cells;
+    }
+    // Held to kRtGridMostEntries: the lamps and glows strongest first, to seven eighths of it where particles share it;
+    // then the particles one in keep_every (each standing for keep_every) in what is left. Unheld, 512 lamps of a
+    // landmark's reach (every cell each) listed eight million entries a frame, 32 MB uploaded (C6).
+    // A particle's number among the particles (one in keep_every by it: by its place in the list, a list whose
+    // particles sat at odd places kept none at keep_every 2).
+    std::vector<std::uint8_t> listed(count, 1u);
+    std::vector<std::uint32_t> ordinal(count, 0u);
+    std::size_t lasting = 0u, particles = 0u;
+    std::uint32_t particle_count = 0u;
+    for (std::size_t e = 0; e < count; ++e) {
+        (emitters_[e].kind == 2u ? particles : lasting) += cells_of[e];
+        ordinal[e] = emitters_[e].kind == 2u ? particle_count++ : 0u;
+    }
+    const std::size_t lasting_most = particles != 0u ? kRtGridMostEntries - kRtGridMostEntries / 8u : kRtGridMostEntries;
+    if (lasting > lasting_most) {
+        std::vector<std::uint32_t> order;
+        std::vector<float> strength(count, 0.0f);
+        for (std::size_t e = 0; e < count; ++e) {
+            if (emitters_[e].kind != 2u && cells_of[e] != 0u) {
+                const RtEmitter& emitter = emitters_[e];
+                strength[e] = std::max({emitter.colour[0], emitter.colour[1], emitter.colour[2], 0.0f}) * emitter.radius * emitter.radius;
+                order.push_back(static_cast<std::uint32_t>(e));
+            }
+        }
+        std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return strength[a] > strength[b]; });
+        lasting = 0u;
+        for (const std::uint32_t e : order) {
+            if (lasting + cells_of[e] > lasting_most) {
+                listed[e] = 0u;
+            } else {
+                lasting += cells_of[e];
+            }
+        }
     }
     std::uint32_t keep_every = 1u;
-    while (entries - particle_entries + particle_entries / keep_every > kRtGridMostEntries && keep_every < 64u) {
+    const auto particles_kept = [&] {
+        std::size_t sum = 0u;
+        for (std::size_t e = 0; e < count; ++e) {
+            sum += emitters_[e].kind == 2u && ordinal[e] % keep_every == 0u ? cells_of[e] : 0u;
+        }
+        return sum;
+    };
+    while (particles != 0u && lasting + particles_kept() > kRtGridMostEntries && keep_every < 0x8000u) {
         keep_every *= 2u;
     }
-    const auto kept = [&](std::size_t e) { return emitters_[e].kind != 2u || e % keep_every == 0u; };
+    if (particles != 0u && lasting + particles_kept() > kRtGridMostEntries) {
+        for (std::size_t e = 0; e < count; ++e) {
+            listed[e] = emitters_[e].kind == 2u ? 0u : listed[e];
+        }
+    }
+    const auto kept = [&](std::size_t e) { return listed[e] != 0u && (emitters_[e].kind != 2u || ordinal[e] % keep_every == 0u); };
     const auto each_cell = [&](const Range& r, auto&& with) {
         for (int z = r.low[2]; z <= r.high[2]; ++z) {
             for (int y = r.low[1]; y <= r.high[1]; ++y) {

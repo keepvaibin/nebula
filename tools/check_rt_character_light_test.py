@@ -19,6 +19,7 @@ import check_rt_character_light as checker  # noqa: E402
 
 APPLY = "runtime/shaders/rt/rt_apply.hlsl"
 COMMON = "runtime/shaders/rt/rt_common.hlsli"
+AMBIENT = "runtime/shaders/rt/rt_ambient.hlsli"
 SHADE = "runtime/shaders/rt/rt_shade.hlsli"
 LIT = "    const float3 lit = colour * (light * cue + lamps);"
 
@@ -90,8 +91,8 @@ class CharacterLight(unittest.TestCase):
         self.refused(lambda t: t.replace(SHADE, "* (h.being ? 1.0f : strength)", "* strength"), "no being clause")
 
     def test_the_lamps_through_a_hits_sky_share(self):
-        self.refused(lambda t: t.replace(SHADE, "    const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce",
-                                         "    const float3 sky_o = rt_item_sky(own, d, rt_sky_mean(), 1.0f);"), "sky share")
+        self.refused(lambda t: t.replace(SHADE, "    float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce",
+                                         "    float3 sky_o = rt_item_sky(own, d, rt_sky_mean(), 1.0f);"), "sky share")
 
     def test_the_rig_multiply_by_its_old_name(self):
         self.refused(lambda t: t.replace(APPLY, LIT, LIT + "\n    const float over = rt_base_over(base.a);"), "rt_base_over")
@@ -105,7 +106,7 @@ class CharacterLight(unittest.TestCase):
         self.refused(plant, "rt_shade.hlsli")
 
     def test_its_own_light_set(self):
-        self.refused(lambda t: t.replace(COMMON,
+        self.refused(lambda t: t.replace(AMBIENT,
                                          "    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u && (stored >> 31u) != 0u ? 0u : stored;",
                                          "    const uint word = stored;"),
                      "rt_item_light has no character clause")

@@ -100,7 +100,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         // Not on itself: a light adds nothing to its own body, the parts of its model that glow this frame (item word 14
         // bit 25); the model's other parts take its light. A pixel whose item is not known keeps its slot's rule.
         const uint here = g_item_map.Load(int3(pixel, 0)).x;
-        const uint self = here == 0u || (g_items.Load(g_at.x + (here - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? s.slot : 0xFFFFFFFFu;
+        // Its other parts are lit by those lamps but one inside its body (a being's own glow: kSelfOnlyOwnBody).
+        const uint self = here == 0u || (g_items.Load(g_at.x + (here - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? s.slot
+                                                                                                                   : s.slot | kSelfOnlyOwnBody;
         float4 place;
         uint slot;
         {

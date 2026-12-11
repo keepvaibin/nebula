@@ -394,6 +394,9 @@ bool Backend::start(gpu::Device* device, void*) {
         if (index == static_cast<unsigned>(RtShader::Omm) && !state->micromaps) {
             continue;
         }
+        if (index == static_cast<unsigned>(RtShader::Probe)) {
+            continue;  // shaders_load's own root signature (its u0 a buffer): never a pass, as on Vulkan (C10)
+        }
         if (rt_shader_made_on_first_use(static_cast<RtShader>(index))) {
             ++later;
             continue;

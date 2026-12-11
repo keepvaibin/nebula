@@ -143,9 +143,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The reflected point's motion: the virtual image of what the mirror shows stands along the eye's ray at the
     // surface's distance plus the ray's length; where it stood the frame before (the camera's move, g_before), less
     // where it stands. None where nothing reflects or the reflection met nothing.
+    // The surface's point is the eye's ray times its distance along -z (guide r, as rt_surface.hlsl S.at), the image
+    // `image_at` past it along the unit ray. By the unit ray times the depth the point stood short by the ray's length
+    // off the axis (C3). kRrFarImage (the clear layer's mirror, past kNoOccluder) moves as the far scene does: with the
+    // test against kNoOccluder alone water, glass and ice gave DLSS-RR no specular motion at all.
     float2 specular_motion = float2(0.0f, 0.0f);
-    if (image_at > 0.0f && image_at < kNoOccluder) {
-        const float3 seen_at = look * (surface_at + image_at);
+    if (image_at > 0.0f && (image_at < kNoOccluder || image_at == kRrFarImage)) {
+        const float3 seen_at = rt_eye_ray(g_ray, float2(id.xy) + 0.5f) * surface_at + look * image_at;
         const float4 h = float4(seen_at, 1.0f);
         const float3 before = float3(dot(g_before[0], h), dot(g_before[1], h), dot(g_before[2], h));
         if (before.z < -1.0f) {

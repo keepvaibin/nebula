@@ -267,7 +267,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const uint options = kRtShadeSunRay | kRtShadeLighting | kRtShadeLightRay;
                 // The hit's own sky and bounce light: the screen's I where the screen shows that very surface (more than
                 // one bounce over time), else the open sky's.
-                float3 o = rt_sky_mean();
+                float3 o = rt_sky_about(h.ns);
                 float3 seen;
                 if (mode == kModeHigh && (g_pass.z & 1u) != 0u && rt_screen_cache(g_guide, g_out_before, h, seen)) {
                     o = seen;

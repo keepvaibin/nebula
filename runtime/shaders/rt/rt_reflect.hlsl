@@ -83,6 +83,9 @@ bool reflects(uint bits, float roughness, bool high, bool painted) {
 
 #include "rt_mirror_sprites.hlsli"  // mirror_sprites: the particles on a mirror ray's way
 
+// How far over the face a mirror ray turned under it is laid (rt_reflect main): along the face, just off it.
+static const float kReflectLift = 0.02f;
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -148,8 +151,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint klass_here = bits & 15u;
     const bool painted_coat = (bits & kSurfaceEnvironment) != 0u && painted_share > 0.0f && m.metal < kRtPaintedCoatMetal &&
                               klass_here != kRtGlass && klass_here != kRtWater;
-    const float3 art = mirror_lin(g_base.Load(here).rgb);
-    const bool map_alone = painted_only && environment_seen(here, s.smooth_, roughness, art, seen);
+    const float3 vertex = environment_vertex(here, s.at);  // for a reflection its stage multiplies by the vertex colour
+    const bool map_alone = painted_only && environment_seen(here, s.smooth_, roughness, vertex, seen);
     if (painted_only && !map_alone && !painted && !reflects(bits, material.r, high, false)) {
         // a rough surface reflected only for its map, whose map is not seen here: no reflection, as before
         g_raw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -177,8 +180,11 @@ void main(uint3 id : SV_DispatchThreadID) {
                     u = rt_random2(seed);
                 }
             }
-            if (dot(dir, s.normal) <= 0.0f) {
-                dir = reflect(dir, s.normal);  // the mirror's own under the geometric surface (a smooth normal far off it)
+            if (dot(dir, s.normal) <= kReflectLift) {
+                // The mirror's own under the geometric surface (a smooth normal far off it): laid along the face, lifted
+                // kReflectLift off it, where the rays that just clear it go. Flipped in the flat face it jumped to the far
+                // side of the normal, and each triangle of a smooth dome showed its own crease at grazing (C8).
+                dir = normalize(dir - s.normal * (dot(dir, s.normal) - kReflectLift));
             }
             const float3 from = rt_ray_origin(s, dir);
             const float cone = abs(g_ray.x) + 0.5f * roughness;
@@ -193,7 +199,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             float3 end = look_.shown;
             if (look_.hit) {
-                float3 o = rt_sky_mean();
+                float3 o = rt_sky_about(look_.h.ns);
                 float3 d_seen = float3(0.0f, 0.0f, 0.0f);
                 bool d_known = false;
                 if (look_.faces == 0u) {
@@ -217,9 +223,12 @@ void main(uint3 id : SV_DispatchThreadID) {
             // sharp ray into the black between the stars showed it pitch black. A met thing is the reflection as it stands.
             // Only where the art paints no reflection of its own (environment_seen: none here): a painted one is the floor
             // below, and the flat sky mean over it turned Battlerock's steel saucers (a painted map, metal 1, roughness
-            // 0.25, sky gain 2) to pale pink putty (RTAAA-037). The reference takes the same rule.
+            // 0.25, sky gain 2) to pale pink putty (RTAAA-037). The reference takes the same rule. "Paints" is the painted
+            // floor below taking the miss: a share and a map seen. A map with no share (C7: bare metals whose map the art
+            // gives no weight) took neither floor, and a sharp ray into the void left them pitch black.
             float3 art_painted;
-            if (!look_.hit && m.metal >= kRtBareMetal && !environment_seen(here, s.smooth_, roughness, art, art_painted)) {
+            const bool painted_floor = painted_share > 0.0f && environment_seen(here, s.smooth_, roughness, vertex, art_painted);
+            if (!look_.hit && m.metal >= kRtBareMetal && !painted_floor) {
                 end = max(end, rt_bare_metal_floor());  // the reference's too (rt_shade.hlsli)
             }
             // Only a surface the art gives a painted share (item byte 51, as rt_reference.hlsl takes it): a bare metal with
@@ -238,7 +247,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const bool own_body = look_.hit && item_here != 0u && look_.h.slot != 0u &&
                                   look_.h.slot == g_items.Load(g_at.x + (item_here - 1u) * kItemBytes);
             float3 painted_seen;
-            if ((!look_.hit || own_body) && (bits & kSurfaceEnvironment) != 0u && painted_share > 0.0f && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
+            if ((!look_.hit || own_body) && (bits & kSurfaceEnvironment) != 0u && painted_share > 0.0f && environment_seen(here, s.smooth_, roughness, vertex, painted_seen)) {
                 // A painted coat (its map is its paint) where the ray meets nothing: the paint alone, as the game draws it.
                 // The brighter of it and the sky laid the sky's grey-blue over Flip-Swap's red panels, whose added map
                 // stage is most of their look (RTAAA-008).
@@ -248,7 +257,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             // the floor only where the ray meets nothing). The paint added over the met thing too (RTAAA-001's rule) made
             // the Launch Star 1.30 of the converged reference in Skull Shark, flat orange where the reference's bevels
             // mirror the green planet below (RTAAA-040); its gold under the arms is the cook's (env_tint) and the glow's.
-            seen_sum += mirror_sprites(from, dir, look_.hit ? look_.h.far : kReflectReach, cone, look_.added + look_.tint * end);
+            // The sprites before the first thing the ray met (look_.far_, from `from`): they lie over all of it, untinted.
+            // The hit's own far is its last leg's, from the last pane it passed (C8): a ray through glass cut them short.
+            seen_sum += mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, look_.added + look_.tint * end);
         }
         seen = seen_sum / float(rays);
     }

@@ -218,20 +218,26 @@ std::size_t RtEffectTable::read(std::string_view text) {
             head = std::move(cells);
             continue;
         }
-        std::string name, luminance;
+        std::string name, luminance, shape;
         for (std::size_t i = 0; i < head.size() && i < cells.size(); ++i) {
             if (head[i] == "effect") {
                 name = cells[i];
             } else if (head[i] == "luminance") {
                 luminance = cells[i];
+            } else if (head[i] == "shape") {
+                shape = cells[i];
             }
         }
         float v = 0.0f;
-        if (name.empty() || !number(luminance, v) || !(v > 0.0f)) {
+        const bool lit = number(luminance, v) && v > 0.0f;
+        const bool bubble = shape == "bubble";
+        if (name.empty() || (!lit && !bubble)) {
             rows_.erase(rt_effect_hash(name));  // a later row of none takes an earlier one's light away
             continue;
         }
-        rows_[rt_effect_hash(name)].luminance = std::min(v, 100000.0f);
+        RtEffect& row = rows_[rt_effect_hash(name)];
+        row.luminance = lit ? std::min(v, 100000.0f) : 0.0f;
+        row.bubble = bubble;
     }
     return rows_.size();
 }

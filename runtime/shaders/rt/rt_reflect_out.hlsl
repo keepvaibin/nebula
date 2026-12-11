@@ -30,6 +30,7 @@ Texture2D<float4> g_indirect : register(t16);     // I (rt_indirect_up.hlsl), wh
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_mirror : register(u0);
 ByteAddressBuffer g_items : register(t1);    // the item table (rt_common.hlsli's)
 Texture2D<uint2> g_item_map : register(t6);  // the pixel's item, from 1
+#include "rt_ambient.hlsli"
 
 float3 unoct(float2 o) {
     float3 n = float3(o, 1.0f - abs(o.x) - abs(o.y));
@@ -96,7 +97,16 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         spec = lobes.mirror * r.rgb;
     } else {
-        spec = lobes.mirror * i + highlight_near(pixel, guide, width, height);
+        // A lobe not traced takes the sky and bounce light as the surface's diffuse takes it (rt_apply.hlsl): by the draw's
+        // own ambient and at least its floors (rt_ambient.hlsli; the near field's openness is in I already). By I raw a
+        // rough metal in a dark room mirrored less than its own diffuse light (C8).
+        RtItemLight own = rt_item_light_frame();
+        if (item != 0u) {
+            own = rt_item_light(g_at.x + (item - 1u) * kItemBytes);
+        }
+        const float3 i_seen = rt_ambient_floor(own, rt_item_sky(own, i, g_sky_light.rgb, 1.0f), g_sky_light.rgb, 1.0f,
+                                               dot(n, g_sun.xyz), (g_more.z & 1u) != 0u);
+        spec = lobes.mirror * i_seen + highlight_near(pixel, guide, width, height);
     }
     const float keep = (1.0f - m.metal) * (1.0f - dot(lobes.mirror, float3(0.2126f, 0.7152f, 0.0722f)));
     g_mirror[id.xy] = rt_finite(float4(spec + sun, saturate(keep)));

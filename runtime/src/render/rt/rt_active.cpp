@@ -24,6 +24,8 @@ bool rt_active() noexcept {
            rt_capable(rt_caps());
 }
 
+bool rt_will_trace() noexcept { return s_wanted.load(std::memory_order_relaxed) && rt_capable(rt_caps()); }
+
 bool rt_start_allowed(const char* api) {
     const char* why = nullptr;
     if (!s_wanted.load(std::memory_order_relaxed)) {

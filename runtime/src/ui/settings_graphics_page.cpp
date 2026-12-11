@@ -126,9 +126,12 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         },
                         "HIGHER FINDS MORE EDGES"});
     }
+    // Ray tracing on (and offered): the renderers take no MSAA and no screen-space occlusion under it (the tracer reads
+    // the scene's single-sample depth, and its sky and bounce light is the occlusion), so those rows go while it runs.
+    const bool traced = state.ray_tracing_offered && render.ray_tracing_enabled;
     // MSAA up to the samples the renderer's scene target takes (P-087): the row shows the count that runs. None: no row.
     const unsigned most_samples = std::bit_floor(std::clamp(state.msaa_max_samples, 1u, 8u));
-    if (!temporal && most_samples > 1u) {
+    if (!temporal && !traced && most_samples > 1u) {
         const unsigned samples = std::bit_floor(std::clamp(render.msaa_samples, 1u, most_samples));
         const std::string value = samples <= 1u ? "OFF" : std::to_string(samples) + "X";
         rows.push_back({"MSAA", value,
@@ -279,7 +282,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             ? "HIGHLIGHTS, SOFT SKY LIGHT AND SHINIER METALS FROM THE GAME'S OWN LIGHTS"
                             : "PER PIXEL LIGHTS EVERY PIXEL INSTEAD OF EVERY CORNER"});
     }
-    {
+    if (!traced) {
         static constexpr const char* kOcclusion[] = {"OFF", "SSAO", "GTAO"};
         const auto occlusion_mode = [](const RenderConfig& config) {
             return !config.ambient_occlusion ? 0u : config.ambient_occlusion_ssao ? 1u : 2u;

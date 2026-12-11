@@ -904,7 +904,9 @@ bool RendererD3D12::create_scene_targets(const FrameMap& map) {
 
 unsigned RendererD3D12::wanted_msaa_samples() const {
     const unsigned asked = std::min(get_render_config().msaa_samples, 8u);
-    if (asked <= 1u || !device_ || temporal_mode()) {
+    // A temporal upscaler antialiases the scene itself; under ray tracing the tracer reads the scene's single-sample
+    // depth and guides, and a multisampled scene left its pictures black (C4).
+    if (asked <= 1u || !device_ || temporal_mode() || rt::rt_will_trace()) {
         return 1u;
     }
     return std::min(std::bit_floor(asked), msaa_max_samples());

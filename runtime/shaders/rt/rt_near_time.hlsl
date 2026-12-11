@@ -8,6 +8,7 @@
 // three pixels.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_same_surface.hlsli"
 
 Texture2D<float4> g_raw : register(t9);            // raw (rt_near.hlsl): rgb the near light, a V_near
 Texture2D<float2> g_history : register(t10);       // the frame before's: x V_near, y frames / most
@@ -24,7 +25,7 @@ float most_frames() {
 }
 
 bool same_surface(float4 guide, float4 before, float away) {
-    return before.a != 0.0f && before.g == guide.g && before.b == guide.b && abs(before.r - away) < 0.02f * away + 1.0f;
+    return rt_same_surface_before(guide, before, away);  // the same item, distance and facing (rt_same_surface.hlsli)
 }
 
 [numthreads(8, 8, 1)]
@@ -50,7 +51,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         for (int x = -2; x <= 2; ++x) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            if (near.a != 0.0f && near.g == guide.g && near.b == guide.b) {
+            if (rt_same_surface_now(guide, near)) {
                 const float4 both = g_raw.Load(int3(at, 0));
                 const float value = both.a;
                 first += value;

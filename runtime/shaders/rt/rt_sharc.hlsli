@@ -35,6 +35,7 @@ static const float kSharcLightMost = 256.0f;  // one sample's most light (a fire
 static const float kSharcLevelReach = 800.0f; // units: the near cells' reach from the camera
 static const uint kSharcLevels = 15u;
 static const uint kSharcSampleBits = 0xFFFFu;
+static const uint kSharcSamplesMost = 16384u;  // a cell's samples a frame (rt_sharc_add)
 
 // Item word 1 bit 26: a dynamic item, which reads the cache and never writes it (the host sets it for skinned models,
 // actors and every map part whose matrix changed since the stage began; the light set's number keeps bits 8-25, bit 27
@@ -154,6 +155,13 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light) {
     }
     const uint3 fixed_ = uint3(rt_radiance(light, kSharcLightMost) * kSharcScale + 0.5f);  // a NaN's uint is any value
     const uint at = slot * 16u;
+    // A cell holds at most kSharcSamplesMost a frame: one sample's most (kSharcLightMost x kSharcScale, 2^18) that many
+    // times fills a channel's 32 bits, and past them the sum wrapped to a near-black cell and the count ran into the
+    // age's bits (C8). Read before the adds, so a sample is counted only with its light; the threads racing past the
+    // read add at most a wave's worth more, far under the 2^16 the count holds.
+    if ((g_sharc_data_rw.Load(at + 12u) & kSharcSampleBits) >= kSharcSamplesMost) {
+        return;
+    }
     g_sharc_data_rw.InterlockedAdd(at, fixed_.x);
     g_sharc_data_rw.InterlockedAdd(at + 4u, fixed_.y);
     g_sharc_data_rw.InterlockedAdd(at + 8u, fixed_.z);

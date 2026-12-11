@@ -125,7 +125,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             rt_count_occluder(on_water, dimmed ? kOccluderBlended : kOccluderReached);
         }
         // Ultra: a second ray to another point of the sun's disc, the two averaged (half the noise in a penumbra before
-        // the filters), its blended things' tint the first ray's; the distance the nearer caster's.
+        // the filters), its blended things' tint its own; the distance the nearer caster's.
         if (rt_part_ultra(kPartSun)) {
             const float3 toward2 = within(g_sun.xyz, g_sun.w, rt_sample(id.xy, g_more.y, kSampleSun | kSampleSecond));
             uint met2;
@@ -135,7 +135,15 @@ void main(uint3 id : SV_DispatchThreadID) {
                                                     kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow, false,
                                                     own_item != 0u ? (own_item - 1u) | (clump ? kOwnWhole : 0u) : 0xFFFFFFFFu, met2);
             g_ray_own_slot = 0xFFFFFFFFu;
-            const float3 seen2 = occluder2 >= 0.0f ? float3(0.0f, 0.0f, 0.0f) : occluder >= 0.0f ? float3(1.0f, 1.0f, 1.0f) : v.rgb;
+            // Its blended things' tint by its own way (caustics, coloured glass: the first ray's tint where the first was
+            // blocked was white, and a penumbra's lit half lost the glass's colour and the caustics; C7).
+            float3 seen2 = float3(0.0f, 0.0f, 0.0f);
+            if (occluder2 < 0.0f) {
+                float first2 = -1.0f;
+                seen2 = rt_part(kPartSun) >= 3u || (g_more.z & 4096u) != 0u
+                            ? let_through_from(from_surface + toward2 * clear, toward2, 200000.0f, on_water, first2)
+                            : float3(1.0f, 1.0f, 1.0f);  // as the first ray: below that, blended things cast no shadow
+            }
             const float w2 = occluder >= 0.0f || occluder2 < 0.0f ? v.w : min(occluder2 + clear, kFarthestOccluder);
             v = float4(0.5f * (v.rgb + seen2), w2);
         }

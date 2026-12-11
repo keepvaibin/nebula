@@ -27,6 +27,7 @@ inline void set_rt_wanted(bool) noexcept {}
 [[nodiscard]] constexpr bool rt_wanted() noexcept { return false; }
 [[nodiscard]] constexpr bool rt_active() noexcept { return false; }
 [[nodiscard]] constexpr bool rt_start_allowed(const char*) noexcept { return false; }
+[[nodiscard]] constexpr bool rt_will_trace() noexcept { return false; }
 inline void note_backend_started() noexcept {}
 inline void note_backend_stopped() noexcept {}
 #else
@@ -40,6 +41,11 @@ void set_rt_wanted(bool wanted) noexcept;
 // A back end's start() asks this first: the setting is on and the device's record says it can trace. False logs why (once
 // a call, to stderr) and the back end makes nothing. `api` names the back end in the line.
 [[nodiscard]] bool rt_start_allowed(const char* api);
+
+// The setting is on and the device's record says it can trace (rt_start_allowed's test, without its line): the frame
+// will be traced once the back end has started. What must not change under the tracer's start (the scene targets'
+// samples: no MSAA under ray tracing) follows this, not rt_active, so it is chosen once and not again at the start.
+[[nodiscard]] bool rt_will_trace() noexcept;
 
 // A back end tells the gate when it has started and stopped (each call to start that succeeded pairs with one stop).
 void note_backend_started() noexcept;

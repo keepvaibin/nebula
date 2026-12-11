@@ -72,7 +72,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     // a sheet lit from behind by |n.s|).
     const float penumbra = 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(abs(dot(n, g_sun.xyz)), 0.2f);
     float radius = clamp(penumbra / (4.0f * pixel_wide), 1.0f, 24.0f);
-    if (centre.a < 4.0f / 16.0f) {
+    // a: the frames averaged over rt_sun_time.hlsl's most (16 at 60 a second, times rt_history_scale): four frames are
+    // four samples at any rate (C2: 4/16 was four only at 60, sixteen at 240).
+    if (centre.a < 4.0f / (16.0f * rt_history_scale())) {
         radius *= 2.0f;
     }
     const bool second = g_pass.y != 0u;

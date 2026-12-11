@@ -63,23 +63,9 @@ static const float kCueGrounded = 25.0f, kCueWhole = 80.0f;
 // The sun a leaf's far side takes: a crown of leaves this share of its own (the cook's 0.6: some 0.36), a card or a
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
-// The share of the near field's occlusion the art's fill floor (rt_common.hlsli rt_fill_floor) takes: the game's
-// ambient reaches every face alike, and by the whole openness Bowser's Star Reactor's arena walls (a trench that sees
-// a quarter of the sky) took 0.025 of light, near black, where the game shows them green; at half the contact shade
-// in corners and under things still reads (game engines' ambient occlusion at a share).
-static const float kFillOcclusion = 0.5f;
-// The least share of a face square to the sun's light a face the sun does not reach takes, from the sky and the bounce
-// together (the near field's occlusion by kFillOcclusion): a readability floor for a space stage's dark side, which
-// no sky lights. The traced sky, bounce (ReSTIR GI, the radiance cache) and the sky dome fill the rest of the shade as
-// they fall, with their colour; at a third of the sun (the Wii-era floor) every shadow read a flat grey wash.
-static const float kShadeOfSun = 0.14f;
 // The share of the water's own hue a glow seen under water takes (the rest its luminance alone): its light comes from
 // the body itself, far stronger than what the water scatters into the way, so it keeps its hue as a lamp in fog does.
 static const float kUnderGlowHue = 0.25f;
-// The least share for a face turned to the sun that something else shades (a cast shadow on sunlit grass or stone):
-// a twentieth of the sun's, so a cast shadow under a bright sun reads crisp and deep, its fill the traced sky's and
-// the bounce's. A face turned from the sun keeps kShadeOfSun; between them by how square it is to the sun.
-static const float kShadeOfSunCast = 0.05f, kShadeCastSquare = 0.25f;
 
 // A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within
 // kLensReach R of its centre is bent toward it as a point mass bends light: what is seen at b from the centre comes
@@ -370,17 +356,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (own_item != 0u) {
         own = rt_item_light(g_at.x + (own_item - 1u) * kItemBytes);
     }
-    sky_seen = rt_item_sky(own, sky_seen, sky, open_);
-    sky_seen = max(sky_seen, rt_fill_floor(own, sky) * lerp(1.0f, open_, kFillOcclusion));
-    if (sun_traced) {
-        const float sky_luma = dot(sky, kLuminance);
-        const float square = dot(rt_own_sun(own, rt_sun_facing(1.0f) * own.sun), kLuminance);
-        if (sky_luma > 1e-6f) {
-            const float shade_of_sun = lerp(kShadeOfSun, kShadeOfSunCast, saturate(turned / kShadeCastSquare));
-            sky_seen = max(sky_seen, rt_frame_ambient(sky) * (min(own.sky, 1.0f) * (shade_of_sun * square / sky_luma)) *
-                                         lerp(1.0f, open_, kFillOcclusion));
-        }
-    }
+    // Its floors: the art's fill and the sun's shade share (rt_common.hlsli rt_ambient_floor, every surface the eye sees).
+    sky_seen = rt_ambient_floor(own, rt_item_sky(own, sky_seen, sky, open_), sky, open_, turned, sun_traced);
     // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
     const float4 base = g_base.Load(pixel);
     const float3 lamps = (g_pass.w & 2u) != 0u ? max(g_lamps.Load(pixel).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);

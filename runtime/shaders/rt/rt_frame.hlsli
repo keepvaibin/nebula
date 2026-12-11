@@ -75,6 +75,13 @@ cbuffer FrameConstants : register(b0) {
 // so in linear light a face takes lin(sat(A + K n.l)) - lin(A) of the sun, concave in n.l and never past white; this
 // over the same at n.l 1 times g_sun_light (lin(sat(A + K)) - lin(A), the stage's gains and air on it). The sun's
 // visibility multiplies it. Unknown A and K (no key light named): n.l alone.
+// sRGB's decode (the pictures the programs read are linear; the raster's colours, its ambient and its key alike).
+// Unclamped above 1, as traced_lin.
+float3 rt_lin(float3 c) {
+    c = max(c, 0.0f);
+    return lerp(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, step(c, 0.04045f));
+}
+
 float3 rt_sun_facing(float facing) {
     facing = saturate(facing);
     const float3 sun = max(g_sun_light.rgb, 0.0f);
@@ -82,9 +89,11 @@ float3 rt_sun_facing(float facing) {
         return sun * facing;
     }
     const float3 a = saturate(g_sun_curve[0].rgb), k = max(g_sun_curve[1].rgb, 0.0f);
-    const float3 shade = pow(max(a, 1e-6f), 2.2f);
-    const float3 whole = pow(max(saturate(a + k), 1e-6f), 2.2f) - shade;
-    const float3 part = pow(max(saturate(a + k * facing), 1e-6f), 2.2f) - shade;
+    // By sRGB's decode, as every colour of the raster's is taken (C8: by a 2.2 power the curve's foot, the shade's
+    // ambient, read a tenth of what the same colour reads on a surface).
+    const float3 shade = rt_lin(a);
+    const float3 whole = rt_lin(saturate(a + k)) - shade;
+    const float3 part = rt_lin(saturate(a + k * facing)) - shade;
     return sun * select(whole > 1e-6f, saturate(part / max(whole, 1e-6f)), facing.xxx);
 }
 

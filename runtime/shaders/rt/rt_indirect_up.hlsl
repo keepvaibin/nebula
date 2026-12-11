@@ -12,6 +12,7 @@
 // Pass constants: g_pass_value[0].z 1: the near field ran.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_same_surface.hlsli"
 
 Texture2D<float4> g_half : register(t9);         // the filtered I (half res)
 Texture2D<float4> g_half_guide : register(t10);  // its receivers' guide (half res)
@@ -28,7 +29,7 @@ float4 near_seen(int2 pixel, float4 guide, uint width, uint height) {
         for (int x = -1; x <= 1; ++x) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            if (near.a != 0.0f && near.g == guide.g && near.b == guide.b && abs(near.r - guide.r) < 0.02f * guide.r + 1.0f) {
+            if (rt_same_surface_now(guide, near) && abs(near.r - guide.r) < 0.02f * guide.r + 1.0f) {
                 const float w = (x == 0 ? 2.0f : 1.0f) * (y == 0 ? 2.0f : 1.0f);  // the 1 2 1 tent
                 sum += float4(g_near.Load(int3(at, 0)).x, g_near_light.Load(int3(at, 0)).rgb) * w;
                 weight += w;

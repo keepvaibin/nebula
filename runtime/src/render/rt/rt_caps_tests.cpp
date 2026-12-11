@@ -121,6 +121,13 @@ bool the_build_holds_the_shaders() {
         ok &= expect(!galaxy::render::rt_capable(caps), "a build without ray tracing never traces");
     }
     ok &= expect(galaxy::render::rt_shader(galaxy::render::RtShader::Count).size == 0u, "a number past the table is empty");
+    // The reference picture's passes, its running mean among them, are made at their first use; play's are not (C10).
+    using galaxy::render::RtShader;
+    ok &= expect(galaxy::render::rt_shader_made_on_first_use(RtShader::Accumulate) &&
+                     galaxy::render::rt_shader_made_on_first_use(RtShader::Reference) &&
+                     !galaxy::render::rt_shader_made_on_first_use(RtShader::Apply) &&
+                     !galaxy::render::rt_shader_made_on_first_use(RtShader::Transmit),
+                 "the reference's passes, Accumulate too, wait for their first use; play's are made at the start");
     return ok;
 }
 

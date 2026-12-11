@@ -26,6 +26,7 @@
 // before the clamp, as rt_lights_time.hlsl marks D; rt_reactive.hlsl puts it into the upscaler's reactive mask.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_same_surface.hlsli"
 
 Texture2D<float4> g_raw : register(t9);
 Texture2D<float4> g_history : register(t10);       // the frame before's average
@@ -60,7 +61,7 @@ float fb_history_scale() {
 // slot's own far parts (the far side of a sphere turning in, a fold of the same mesh) passed their mirror image on.
 bool same_surface(float4 guide, float4 before, float away, float3 normal_before) {
     return before.a != 0.0f && before.g == guide.g && before.b == guide.b && abs(before.r - away) < 0.02f * away + 1.0f &&
-           dot(rt_unpack_normal(before.a), normal_before) >= 0.9f;
+           dot(rt_unpack_normal(before.a), normal_before) >= kRtSameFacing;
 }
 
 // The frame before's average about `centre` (a pixel's middle there), and its n, from the taps that showed the same
@@ -126,7 +127,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
             const float4 value = g_raw.Load(int3(at, 0));
-            if (near.a != 0.0f && near.g == guide.g && near.b == guide.b && value.a > 0.0f) {
+            if (rt_same_surface_now(guide, near) && value.a > 0.0f) {
                 first += value.rgb;
                 square += value.rgb * value.rgb;
                 length_sum += value.a;

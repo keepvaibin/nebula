@@ -74,71 +74,7 @@ float3 rt_world_dir(float3 d) {
 float3 rt_eye_dir(float3 w) {
     return g_world_from_eye[0].xyz * w.x + g_world_from_eye[1].xyz * w.y + g_world_from_eye[2].xyz * w.z;
 }
-// A lit draw's own light against the frame's (item word 22, rt_glue.cpp rt_item_light): the game lights each draw by
-// its own set's key and its material's ambient, the traced sun and sky are the set most draws read. Its sky over the
-// frame's sky, channel by channel (a byte each: 16 steps a doubling, 1 at 128), and its sun over the frame's sun (x 32);
-// 1 where the word is 0.
-struct RtItemLight {
-    float3 sky;
-    float sun;
-    bool whole;  // lit whole (kRtOwnWhole): the sun's strength alone, not its hue (rt_own_sun)
-};
-// Word 22 of a draw the game shows whole on every side that the tracer lights by the frame's light (rt_glue.cpp
-// kRtOwnWhole, rt_whole_light: a colour that does not rise with light, a de-baked painted one): the frame's own light
-// raised so its face square to the key is whole (ratios and sun alike, 1 where the stage's key reaches white), bit 31
-// clear where every draw's own light has it set.
-RtItemLight rt_item_light(uint at) {
-    // A character's light set is the game's rig for it (a key that follows the camera, an ambient up to 9 times the
-    // frame's: Sea Slide's penguins, Mario), not light of the world: a lit character takes the frame's, as the ground
-    // under it. One drawn whole (bit 31 clear: painted, colour_unlit) keeps its word: the whole flag and the frame's
-    // raise for a dim stage, else it took the sun's hue (Buoy Base's Gearmo pink to orange-brown, 0.58x luma).
-    const uint stored = g_items.Load(at + 88u);
-    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u && (stored >> 31u) != 0u ? 0u : stored;
-    RtItemLight own;
-    own.sky = word != 0u ? exp2((float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) - 128.0f) / 16.0f)
-                         : float3(1.0f, 1.0f, 1.0f);
-    own.sun = word != 0u ? float(word >> 24u & 127u) / 32.0f : 1.0f;
-    own.whole = word != 0u && (word >> 31u) == 0u;
-    return own;
-}
-// The sky and bounce light `held` as a draw with its own ambient takes it: less of it where the ambient is lower; where
-// higher, the extra ambient as open sky (`open_`: how open it is near by) over the bounce as traced, so a bright pod's
-// fill does not multiply the sun its neighbours bounce.
-RtItemLight rt_item_light_frame() {
-    RtItemLight own;
-    own.sky = float3(1.0f, 1.0f, 1.0f);
-    own.sun = 1.0f;
-    own.whole = false;
-    return own;
-}
-// The sun as a draw takes it: a draw lit whole its strength alone (its luminance, grey), as the game shows its colour
-// whole by no light: by the frame's key's hue Lava Reactor's de-baked rocks lost their blue to its orange key (1, 0.66,
-// 0) where the game shows them blue-grey. Its shade, the lamps' and lava's own coloured light, as they are.
-float3 rt_own_sun(RtItemLight own, float3 sun) {
-    return own.whole ? dot(sun, float3(0.2126f, 0.7152f, 0.0722f)).xxx : sun;
-}
-// The extra (own.sky the ratio of the raster's own ambient to the frame's) is in the frame's ambient colour
-// (g_sun_curve[0], the display's) at the lighting sky's strength; the sky's where it is not known. In the sky's colour a character lit
-// mostly by its own high ambient (the key adds little before the raster's clamp) took the sky picture's hue: Sea
-// Slide's penguins lavender, their navy and white gone, Mario's face blue.
-float3 rt_frame_ambient(float3 sky) {
-    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
-    const float3 a = pow(saturate(g_sun_curve[0].rgb), 2.2f);
-    // its hue, at the sky's strength (the frame's lighting sky is the art's ambient share at the dome's hue)
-    return g_sun_curve[0].w != 0.0f && dot(a, luma) > 1e-5f ? a * (dot(max(sky, 0.0f), luma) / dot(a, luma)) : sky;
-}
-// A draw's own ambient over the frame's gives a face turned from the sun the art's fill (g_sun_curve[1].w: the frame's
-// ambient share in linear light, before the sky's floor) by its ratio, less what the sky gives it already. By the
-// floored sky times the ratio a white ambient on a day stage (Heavenly Beach's sand and grass, the sky raised to a share
-// of the sun) took 7 times a sky already brighter than the art's fill: white sand, flat lime grass, 1.4 times the game.
-// Where the art's fill is not known, the sky by the ratio.
-float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
-    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
-    const float sky_luma = dot(max(sky, 0.0f), luma);
-    const float3 more = g_sun_curve[1].w > 0.0f ? max(own.sky * g_sun_curve[1].w - sky_luma, 0.0f) : max(own.sky - 1.0f, 0.0f) * sky_luma;
-    const float3 extra = sky_luma > 1e-6f ? rt_frame_ambient(sky) * (more / sky_luma) : float3(0.0f, 0.0f, 0.0f);
-    return held * min(own.sky, 1.0f) + extra * open_;
-}
+#include "rt_ambient.hlsli"
 ByteAddressBuffer g_sets : register(t2);   // a light set's fill and lights (rt_glue.cpp rt_set_fills, kRtSetFloats)
 // A set's entry: a fill slot (32 bytes, zero: the game's rig fill is not traced light); the count of its lights (a word, then three unused); its first kSetLightsMost
 // lights, kSetLightBytes each in the raster's four rows (program.hlsli one_light_term), in the eye's space.
@@ -234,20 +170,6 @@ float rt_set_alpha(uint set, uint mask, uint atten, uint diffuse, float3 pos, fl
         }
     }
     return sum / 255.0f;
-}
-// The least sky and bounce light a surface the eye sees takes (rt_apply.hlsl): the art's fill (g_sun_curve[1].w, the
-// frame's ambient share in linear light) by its own ambient's ratio, in the frame's ambient hue; the near field's
-// openness takes it where the caller has it. The traced light a face turned from the sun takes is what it sees of the
-// sky picture: in space that is the star field, and Ghostly's tower, the Galaxy Reactor's walls and stone and the fire
-// rings' cores traced near black (0.02 of light where the art's fill is 0.09) though the game shows them in its ambient
-// and the owner's order keeps dark and space stages lit. On a day stage the sky gives more than this (Good Egg's shade
-// is its blue sky's), so there it changes nothing.
-float3 rt_fill_floor(RtItemLight own, float3 sky) {
-    const float sky_luma = dot(max(sky, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
-    if (!(g_sun_curve[1].w > 0.0f) || !(sky_luma > 1e-6f)) {
-        return float3(0.0f, 0.0f, 0.0f);
-    }
-    return rt_frame_ambient(sky) * (own.sky * (g_sun_curve[1].w / sky_luma));
 }
 ByteAddressBuffer g_drops : register(t3);  // the emitters (48 bytes each, from g_glow.x) and the reservoirs' remap (g_kept.x)
 ByteAddressBuffer g_tiles : register(t4);  // the emitters' tiles (two uints a tile: first entry, how many) and entries
@@ -370,11 +292,7 @@ void rt_count_occluder(bool water, uint bin) {
 }
 
 static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
-// sRGB's decode (the pictures the programs read are linear). Unclamped above 1, as traced_lin.
-float3 rt_lin(float3 c) {
-    c = max(c, 0.0f);
-    return lerp(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, step(c, 0.04045f));
-}
+// sRGB's decode: rt_lin (rt_frame.hlsli).
 
 // What multiplies the vertex's colour on a hit record's base: the cooker read the material with the vertex's colour mid
 // grey (hit_record.rs raster_colour) and undoes only the colour map's grey (`read`: twice where a stage samples a
@@ -1414,17 +1332,21 @@ float3 rt_env_tint(uint at) {
                                      : float3(1.0f, 1.0f, 1.0f);
 }
 // rt_env_tint, and for a draw whose stage multiplies its reflection by the vertex colour (bit 25: rt_record.h
-// kRtEnvTintArt) the art's hue at the point too: `art` its colour in linear light (the vertex colour, or the surface's
-// colour where that is all the pass has), largest channel 1. Bowser's Star Reactor's green walls and yellow and blue
-// tower, by the material's one tint, mirrored a grey teal over their dim art.
-float3 rt_env_tint_art(uint at, float3 art) {
+// kRtEnvTintArt) that colour at the point too: `vertex` the vertex colour over the grey the cook measured the tint with
+// (kVertexGrey times it: h.vertex, environment_vertex; 1 is that grey). Bowser's Star Reactor's green walls and yellow
+// and blue tower, by the material's one tint, mirrored a grey teal over their dim art.
+float3 rt_env_tint_art(uint at, float3 vertex) {
     const float3 tint = rt_env_tint(at);
     if ((g_items.Load(at + 96u) & 0x2000000u) == 0u) {
         return tint;
     }
-    // The art's hue as far as it carries one (shade_sure_hue): a near-black art's hue taken whole mirrored
-    // Freezeflame's stone tower (its traced colour 4 0 6 of 255) solid magenta (RTAAA-019).
-    return tint * shade_sure_hue(art);
+    // The stage multiplies its map by the colour, its value as well as its hue: in linear light, the colour's over the
+    // stand-in grey's. By its hue alone every vertex mirrored at the grey's brightness: Polari's dark brown body (butler
+    // Body1_v, the reflection its whole look) at the grey's 0.89 0.83 0.81, 80 of luma where the game shows 35
+    // (RTAAA-021). A near-black vertex mirrors dark, as in the game: its hue taken whole mirrored Freezeflame's stone
+    // tower (its traced colour 4 0 6 of 255) solid magenta (RTAAA-019).
+    const float3 grey = float3(1.0f, 1.0f, 1.0f) / kVertexGrey;
+    return tint * (rt_lin(saturate(vertex * grey)) / rt_lin(grey));
 }
 // An eye-space way `n` in the model's own space for the item at `at`: its draw's place rows (word 7) turned back,
 // unit length (rt_environment_sample's space 1).
@@ -1517,8 +1439,8 @@ bool rt_map_painted(uint at, uint map) {
 // item's painted reflection is added over its colour (kLookEnvAdded) its map with kRtEnvAddedOut.
 // What a painted reflection's map stands for over a surface's mirror albedo `mirror` (its light along the ray, which
 // rt_reflect_out.hlsl multiplies back by that albedo): its share of the look, or a metal's whole; where its stage adds
-// over the colour (kLookEnvAdded) a coat the surface's own Fresnel weighs (the albedo itself: 1 here), its colour
-// kept whole under it.
+// over the colour (kLookEnvAdded) a coat over the colour, kept whole under it. The real-time passes and the path-traced
+// reference (rt_reference.hlsl) weigh it here alike.
 float3 rt_painted_light(uint at, float share, float metal, float3 mirror) {
     // A painted surface that shows itself (kLookShowsItself) under a clear coat: the game's picture of it already holds
     // its painted reflection, so the coat mirrors the scene alone. With the map again at its share the castle's purple
@@ -1526,8 +1448,12 @@ float3 rt_painted_light(uint at, float share, float metal, float3 mirror) {
     if ((g_items.Load(at + 60u) & kLookShowsItself) != 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
+    // The added coat reflects the art's share face on (the most its stage adds: the game adds the map at its stage's
+    // full weight at every angle), the surface's own Fresnel where that is more, toward grazing. By the Fresnel alone,
+    // 0.04 face on, the Gearmo bodies lost the sky-blue map the game adds over them (CaretakerKankyo x the vertex
+    // colour), in sun and shade alike, where the reference weighed it by its share (RTAAA-046).
     if ((g_items.Load(at + 60u) & kLookEnvAdded) != 0u && metal < 0.5f) {
-        return float3(1.0f, 1.0f, 1.0f);
+        return max(share.xxx, mirror) / max(mirror, float3(0.05f, 0.05f, 0.05f));
     }
     return max(share, metal) / max(mirror, float3(0.05f, 0.05f, 0.05f));
 }
@@ -1936,6 +1862,9 @@ float3 emitter_way(uint shape) {
     n.xy += float2(n.x >= 0.0f ? -fold : fold, n.y >= 0.0f ? -fold : fold);
     return normalize(n);
 }
+// `self`: the slot whose lamps light nothing here (none: 0xFFFFFFFF). Its bit 31 set: the slot in its low bits is lit
+// by its lamps but those inside its body (shape bit 3 on a sphere, kRtShapeOwnBody: a being's own glow).
+static const uint kSelfOnlyOwnBody = 0x80000000u, kShapeOwnBody = 8u;
 float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out float4 place, out uint slot) {
     place = asfloat(g_drops.Load4(emitter));
     const float4 colour = asfloat(g_drops.Load4(emitter + 16u));
@@ -1981,7 +1910,9 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     const float3 to = lit_from - at;
     const float far2 = dot(to, to);
     // Within its reach only (a reach of 0 lights nothing, so the window's division never sees 0).
-    if ((self != 0xFFFFFFFFu && slot == self) || !(far2 < colour.w * colour.w)) {
+    const bool own_body = (shape & 7u) == 0u && (shape & kShapeOwnBody) != 0u;
+    const bool on_self = self != 0xFFFFFFFFu && slot == (self & ~kSelfOnlyOwnBody) && ((self & kSelfOnlyOwnBody) == 0u || own_body);
+    if (on_self || !(far2 < colour.w * colour.w)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const float facing_it = max(dot(facing, to) * rsqrt(max(far2, 1e-4f)), 0.0f);

@@ -185,11 +185,14 @@ int main() {
         check(row(rows, "RAY TRACING PRESET").value == "LOW" && row(rows, "  SUN SHADOWS").value == "MEDIUM" &&
                   row(rows, "  FOG AND LIGHT BEAMS").value == "OFF" && row(rows, "  REFLECTIONS").value == "LOW",
               "Low shows its parts: the sun at medium, reflections low, no fog");
+        check(!has(rows, "MSAA") && !has(rows, "AMBIENT OCCLUSION") && has(rows, "SMAA QUALITY"),
+              "ray tracing on: no MSAA and no screen-space occlusion rows (the renderers take neither under it)");
         row(rows, "RAY TRACING PRESET").change(config, -1);
         row(rows, "RAY TRACING PRESET").change(config, -1);
         rows = galaxy::ui::graphics_page(config, host);
         check(!config.ray_tracing_enabled && row(rows, "RAY TRACING PRESET").value == "OFF" && !has(rows, "  SUN SHADOWS"),
               "back past Off stays Off (the menu's steps stop at their ends)");
+        check(has(rows, "MSAA") && has(rows, "AMBIENT OCCLUSION"), "ray tracing off: MSAA and occlusion are offered again");
         for (int s = 0; s < 6; ++s) {
             row(rows, "RAY TRACING PRESET").change(config, 1);
         }

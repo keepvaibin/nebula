@@ -64,8 +64,9 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
 // ground truth, not play. The back ends make their pipelines at their first
 // dispatch, not at the start, so the player's start never waits on the driver's compile of the largest modules.
 [[nodiscard]] constexpr bool rt_shader_made_on_first_use(RtShader shader) noexcept {
+    // Accumulate: the reference picture's running mean (--diagnostics rt-reference) alone, never play (C10).
     return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference ||
-           shader == RtShader::VolumeReference;
+           shader == RtShader::VolumeReference || shader == RtShader::Accumulate;
 }
 
 // The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water, glass and crystals, its under-water

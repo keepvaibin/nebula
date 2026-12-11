@@ -599,6 +599,10 @@ struct RtFrameInput {
     float sun_light[4]{}, sky_light[4]{};  // light units: the sun's on a face square to it, the lighting sky's mean
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
+    // The frame before's eye space from this frame's (rt_eye_motion's before_from_eye): the frame's g_before, which the
+    // passes that find where a point of this frame stood the frame before read (rt_frame.hlsli). eye_from_before is its
+    // inverse (rt_indirect.hlsl's reuse, which carries the frame before's points into this frame).
+    float before_from_eye[3][4]{{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
     float eye_from_world[3][4]{};          // the camera's view: a skinned instance's transform (its vertices are the world's)
     float history_scale = 1.0f;
     float stage_seconds = 0.0f;            // the game's time, wrapped at an hour (g_stage.z)
@@ -658,6 +662,45 @@ struct RtFrameInput {
 // millionth of the eye's distance from the origin, past a still view's float drift): the path tracer's means go on and
 // the radiance cache's cells do not age.
 [[nodiscard]] bool rt_view_held(const RtFrameInput& in) noexcept;
+
+// The histories' length factor (RtFrameInput::history_scale, g_kept.w: a history holds as many seconds at any rate as
+// at 60 frames a second) from the mean time between the frames the tracer ran: the frame rate over 60, 0.5 to 4; 1
+// before a mean is known. rt_frame_interval_mean moves the mean a tenth of the way to a frame's interval; an interval
+// over kRtIntervalLongest (a pause, a load, a hitch) or not positive leaves it (C2: the scale was never set, and at
+// 120 to 240 frames a second every history held a half to a quarter of its time).
+inline constexpr float kRtIntervalLongest = 0.25f;
+[[nodiscard]] float rt_frame_interval_mean(float mean, float interval) noexcept;
+[[nodiscard]] float rt_history_scale_of(float mean_interval) noexcept;
+
+// The camera's move between two frames' views (each the eye from the world): this frame's eye space from the frame
+// before's (eye_from_before, a point the frame before saw carried into this frame) and its inverse, the frame before's
+// from this frame's (before_from_eye, where a point of this frame stood for the frame before's eye). Both the identity
+// when the frame before's view is not known or either view has no inverse (C1: g_before took eye_from_before, the
+// wrong way, and every pass that reprojects by the camera alone looked twice the camera's move away from the point).
+// A draw's state drawn again over its own depth (the player's stencil-zero form, rt_zero_pipeline): its depth test passes
+// on equal (LESS to LEQUAL, GREATER to GEQUAL; bits 11-13, NEBULA_COMPARE_*), every other test and bit as it was.
+[[nodiscard]] constexpr std::uint32_t rt_zero_depth_func(std::uint32_t state) noexcept {
+    constexpr std::uint32_t kTest = 1u << 10u, kFunc = 7u << 11u;
+    const std::uint32_t func = (state & kFunc) >> 11u;
+    const std::uint32_t equal_too = func == 1u ? 3u : func == 4u ? 6u : func;  // LESS, GREATER
+    return (state & kTest) == 0u ? state : (state & ~kFunc) | equal_too << 11u;
+}
+
+struct RtEyeMotion {
+    Affine34 eye_from_before = affine_identity();
+    Affine34 before_from_eye = affine_identity();
+};
+[[nodiscard]] RtEyeMotion rt_eye_motion(const Affine34& view_now, const Affine34& view_before, bool before_known) noexcept;
+
+// The path tracer's means go on while the eye stays within a tenth of a pixel of the view they began at (`began`, its
+// world_from_eye; RTQA-052): turned by at most kRtPathsHeldShare of a pixel's angle (|ray[0]|), moved by at most that
+// share of a pixel's footprint at kRtPathsNearest units (the nearest a surface stands to the game's camera), and a
+// millionth of the eye's distance from the origin for a float's drift. Measured from where the means began, not from
+// the frame before: a still camera's spring (a ten-thousandth of a unit each frame, lk-pol-late) started them again on
+// every frame by the frame-to-frame rule, and no picture ever converged; a real move, or drift that adds up past a
+// tenth of a pixel, still starts them again. What the means blur by is under a tenth of a pixel.
+inline constexpr float kRtPathsNearest = 50.0f, kRtPathsHeldShare = 0.1f;
+[[nodiscard]] bool rt_view_held_since(const float (&began)[3][4], const RtFrameInput& in) noexcept;
 
 // What a frame did.
 struct RtFrameReport {
@@ -760,6 +803,10 @@ public:
     Affine34 view_before{};
     float ray_before[4]{};
     bool view_before_known = false;
+    // When the tracer's frame before began and the mean time between its frames (rt_frame_interval_mean; 0 not known).
+    std::chrono::steady_clock::time_point frame_clock{};
+    bool frame_clock_known = false;
+    float frame_interval = 0.0f;
     // The game frame of the last cut list the history dropped at (cut_seen: one has): a list's pictures are one shot.
     std::uint32_t cut_game_frame = 0u;
     bool cut_seen = false;
@@ -876,6 +923,11 @@ public:
     std::uint32_t frame_blended = 0u;  // instances of the second layer (blended draws: glass, water, a translucent sheet)
     std::uint32_t frame_site_water = 0u;  // of them, code-drawn water (rt_glue.cpp rt_site_water) posed by the skin pass
     std::uint32_t frame_site_solid = 0u;  // code-drawn meshes drawn into the depth, posed by the skin pass (opaque)
+    // Bubble effects' particles traced as spheres (rt_glue.cpp rt_scene_items): the draws, the spheres, and the bubbles
+    // left as the game's sprites (past the frame's nearest kRtBubblesMost, or no room in the arena).
+    std::uint32_t frame_bubble_draws = 0u, frame_bubbles = 0u, frame_bubbles_left = 0u;
+    // The unit sphere a bubble is drawn as (rt_sphere.h rt_sphere_corners), its corners in threes; made once.
+    std::vector<std::array<float, 3>> bubble_sphere;
     std::uint32_t frame_framed_glass = 0u;  // of the second layer, glass drawn opaque over the frame's copy (rt_glue.cpp)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.
@@ -1018,6 +1070,7 @@ private:
     bool indirect_before_ = false;  // the frame before ran the sky and bounce light: its reservoirs, filters and I are its
     bool volume_before_ = false;    // the frame before ran the light volume: its volumes are its history
     bool paths_before_ = false;     // the frame before ran the path tracer: its means are its history
+    float paths_began_[3][4]{};     // the view (world_from_eye) the path tracer's means began at (rt_view_held_since)
     // What the reactive pass reads, from the walk of frame reactive_frame_ (none: ~0): the frame's constants and item
     // table, the lamps' moments (t9), the reflections' change (t10), the clear layer's items (t6); g_pass.w its bits.
     rt::PassBinds reactive_binds_{};

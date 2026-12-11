@@ -46,6 +46,7 @@
 
 #include "galaxy/display_aspect.h"
 #include "galaxy/content_viewport.h"
+#include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/mod_plugins.h"
 #include "galaxy/windows_power.h"
@@ -2159,7 +2160,9 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     // G10.15: the renderer's last choice (dynamic_resolution.h: 0 in a run of fixed steps unless a test's switch walks it).
     detail_eased_ = g_detail_eased.load(std::memory_order_relaxed);
     wide_scene_ = scene_wide(render);
-    ambient_occlusion_ = render.ambient_occlusion && renderer_.ambient_occlusion_ready();
+    // Not under the tracer: its sky and bounce light is the occlusion, and the screen's over it darkened every corner
+    // twice and cost its time for nothing (C14). Until the tracer has started (its staged start) the screen's stays.
+    ambient_occlusion_ = render.ambient_occlusion && !rt::rt_active() && renderer_.ambient_occlusion_ready();
     // The complete native list is available before begin_frame can resize a
     // ring. Include all eye/world rows, even rows a particular program omits.
     const NebulaFrameList& list = *entry.data.list;

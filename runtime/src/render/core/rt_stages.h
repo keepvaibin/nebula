@@ -71,14 +71,18 @@ private:
 // The particle effects that are lights: the pak's NebulaData/RtEffects.tsv, cooked from crates/nebula-import/data/
 // rt_effects.tsv (a mod's pack may lay rows over it; cook/rt_data.rs checks every cell). Columns: effect (its
 // ParticleNames.bcsv name), class, luminance (cd/m^2 of a particle's face at full colour; 0: no light), behaviour (how
-// its light moves: the game's own particles move it, so the renderer reads none).
+// its light moves: the game's own particles move it, so the renderer reads none), and shape where it has the column
+// ("bubble": each particle a gas bubble, which the tracer draws as a sphere of the clear layer, rt_glue.cpp
+// rt_scene_items; any other value or none: the game's sprite).
 struct RtEffect {
     float luminance = 0.0f;
+    bool bubble = false;
 };
 
 class RtEffectTable {
 public:
-    // Replaces the rows with the text's; returns how many give light. A luminance out of 0 to 100000 is held to it.
+    // Replaces the rows with the text's; returns how many it keeps: those that give light and the bubbles. A luminance
+    // out of 0 to 100000 is held to it.
     std::size_t read(std::string_view text);
     // The effect's row by rt_effect_hash, or null.
     [[nodiscard]] const RtEffect* find(std::uint32_t hash) const noexcept;

@@ -237,6 +237,52 @@ bool rt_view_held(const RtFrameInput& in) noexcept {
     return true;
 }
 
+float rt_frame_interval_mean(float mean, float interval) noexcept {
+    if (!(interval > 0.0f) || !(interval <= kRtIntervalLongest)) {
+        return mean;
+    }
+    return mean > 0.0f ? mean + (interval - mean) * 0.1f : interval;
+}
+
+float rt_history_scale_of(float mean_interval) noexcept {
+    if (!(mean_interval > 0.0f)) {
+        return 1.0f;
+    }
+    return std::clamp(1.0f / (60.0f * mean_interval), 0.5f, 4.0f);
+}
+
+RtEyeMotion rt_eye_motion(const Affine34& view_now, const Affine34& view_before, bool before_known) noexcept {
+    RtEyeMotion motion;
+    Affine34 world_from_before{}, world_from_eye{};
+    if (before_known && affine_inverse(view_before, world_from_before) && affine_inverse(view_now, world_from_eye)) {
+        motion.eye_from_before = affine_multiply(view_now, world_from_before);
+        motion.before_from_eye = affine_multiply(view_before, world_from_eye);
+    }
+    return motion;
+}
+
+bool rt_view_held_since(const float (&began)[3][4], const RtFrameInput& in) noexcept {
+    const float pixel = std::fabs(in.ray[0]);
+    if (!(pixel > 0.0f) || !std::isfinite(pixel)) {
+        return false;  // no pixel's angle known: never held
+    }
+    float away = 0.0f;
+    for (int r = 0; r < 3; ++r) {
+        away = std::max(away, std::fabs(in.world_from_eye[r][3]));
+    }
+    const float turned_most = kRtPathsHeldShare * pixel;
+    const float moved_most = kRtPathsHeldShare * pixel * kRtPathsNearest + 1e-6f * away;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const float most = c == 3 ? moved_most : turned_most;
+            if (!(std::fabs(in.world_from_eye[r][c] - began[r][c]) <= most)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 const RtResInfo& rt_res_info(RtRes res) noexcept { return kInfo[static_cast<std::size_t>(res)]; }
 
 bool RtWalk::reactive(const RtReactiveInput& in) {
@@ -1109,7 +1155,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.mesh_at, in.mesh_at, sizeof(in.mesh_at));
     std::memcpy(fc.up, in.up, sizeof(fc.up));
     std::memcpy(fc.ray_before, in.ray_before, sizeof(fc.ray_before));
-    std::memcpy(fc.before, in.eye_from_before, sizeof(fc.before));
+    std::memcpy(fc.before, in.before_from_eye, sizeof(fc.before));  // g_before: the frame before's eye from this frame's
     fc.kept[2] = history ? 1u : 0u;
     const float history_scale = std::clamp(in.history_scale, 0.5f, 4.0f);
     std::memcpy(&fc.kept[3], &history_scale, sizeof(float));
@@ -1153,10 +1199,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
     std::array<std::uint8_t, kRtResCount> written{};
     const bool indirect_history = history && indirect_before_;
-    // The path tracer's means go on where the frame before ran it from the same view (the eye's move from the frame
-    // before none, to a part in ten thousand): else they start again.
-    const bool view_held = rt_view_held(in);
-    const bool paths_history = history && paths_before_ && view_held;
+    // The path tracer's means go on where the frame before ran it and the eye is within a tenth of a pixel of the view
+    // they began at (rt_view_held_since): else they start again, from this view.
+    const bool paths_history = history && paths_before_ && rt_view_held_since(paths_began_, in);
+    if (!paths_history) {
+        std::memcpy(paths_began_, in.world_from_eye, sizeof(paths_began_));
+    }
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.

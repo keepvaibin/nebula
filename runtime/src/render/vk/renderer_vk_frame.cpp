@@ -264,8 +264,9 @@ bool RendererVk::create_scene_targets(const FrameMap& map, unsigned samples) {
 }
 
 unsigned RendererVk::wanted_msaa_samples() const {
-    // A temporal upscaler antialiases the scene itself.
-    if (temporal_mode()) {
+    // A temporal upscaler antialiases the scene itself; under ray tracing the tracer reads the scene's single-sample
+    // depth and guides, and a multisampled scene left its pictures black (C4).
+    if (temporal_mode() || rt::rt_will_trace()) {
         return 1u;
     }
     return std::min(std::bit_floor(std::clamp(get_render_config().msaa_samples, 1u, 8u)), msaa_max_samples_);

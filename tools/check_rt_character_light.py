@@ -4,7 +4,7 @@ channel multiplied again). A reading of runtime/shaders/rt, run by ctest (galaxy
 
 Refused:
 - a shader reading the character flag (kItemSetCharacter) to change light or colour: it may be read only by
-  rt_frame.hlsli (its definition, the thin cut-out's rule), rt_common.hlsli's rt_item_light (a character takes the
+  rt_frame.hlsli (its definition, the thin cut-out's rule), rt_ambient.hlsli's rt_item_light (a character takes the
   frame's light), and to set g_ray_own_slot (a ray passes over its own
   body at its start: geometry, not light);
 - rt_item_light without its character clause;
@@ -26,6 +26,7 @@ import sys
 
 SHADERS = "runtime/shaders/rt"
 COMMON = "rt_common.hlsli"
+AMBIENT = "rt_ambient.hlsli"  # rt_item_light's file (a draw's own light and the floors, shared with rt_reflect_out)
 FLAG = "kItemSetCharacter"
 GONE = ("rt_eye_key", "rt_base_over", "kEyeKeyShare", "rt_item_character", "rt_fill_light")
 FILL_BYTES = 32
@@ -56,11 +57,14 @@ def problems(root):
     if not files:
         return [f"{SHADERS}: no shaders found under {root}"]
     common = None
+    ambient = None
     shade = None
     for path in files:
         text = strip_comments(path.read_text(encoding="utf-8"))
         if path.name == COMMON:
             common = text
+        if path.name == AMBIENT:
+            ambient = text
         for word in GONE:
             for n, line in enumerate(text.splitlines(), 1):
                 if re.search(r"\b" + word + r"\b", line):
@@ -68,7 +72,7 @@ def problems(root):
         if path.name == "rt_frame.hlsli":
             continue
         allowed = set()
-        if path.name == COMMON:
+        if path.name == AMBIENT:
             for name in ("rt_item_light",):
                 body = function_body(text, name)
                 if body is not None:
@@ -115,15 +119,17 @@ def problems(root):
             shade = text
     if common is None:
         return found + [f"{SHADERS}/{COMMON}: missing"]
+    if ambient is None:
+        return found + [f"{SHADERS}/{AMBIENT}: missing"]
     emission = re.search(r"h\.emission\s*=\s*own_most[^;]*;", shade or "", re.S)
     if emission is None or not re.search(r"h\.being\s*\?\s*1\.0f?", emission.group(0)):
         found.append(f"{SHADERS}/rt_shade.hlsli: rt_hit_read's emission has no being clause (a character shows its art's colour at most)")
     for name, why in (("rt_item_light", "a character takes the frame's light"),):
-        body = function_body(common, name)
+        body = function_body(ambient, name)
         if body is None:
-            found.append(f"{SHADERS}/{COMMON}: {name} not found")
+            found.append(f"{SHADERS}/{AMBIENT}: {name} not found")
         elif FLAG not in body:
-            found.append(f"{SHADERS}/{COMMON}: {name} has no character clause ({why})")
+            found.append(f"{SHADERS}/{AMBIENT}: {name} has no character clause ({why})")
     return found
 
 

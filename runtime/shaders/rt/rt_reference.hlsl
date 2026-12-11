@@ -138,14 +138,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             glint_lobes = shade_lobes(pm, max(-dot(s.smooth_, look_along), kShadeNvLeast));
             glinting = !shade_matte(pm);
             float3 painted_seen;
-            if (painted_share > 0.0f && environment_seen(here, s.smooth_, rough, rt_lin(eye.h.base), painted_seen)) {
-                painted = painted_seen * max(painted_share, saturate(pm.metal)) / max(pl.mirror, float3(0.05f, 0.05f, 0.05f));
+            if (painted_share > 0.0f && environment_seen(here, s.smooth_, rough, eye.h.vertex, painted_seen)) {
+                painted = painted_seen * rt_painted_light(at, painted_share, saturate(pm.metal), pl.mirror);  // the real time's weight
                 map_alone = rough > kTracedRoughHigh;
             }
             // A bare conductor's mirror path that meets nothing sees at least the real time's floor (rt_bare_metal_floor),
-            // where the art paints no reflection of its own (the real time's rule, rt_reflect.hlsl; RTAAA-037).
+            // where the art paints no reflection of its own (the real time's rule, rt_reflect.hlsl; RTAAA-037, C7).
             float3 art_painted;
-            if (pm.metal >= kRtBareMetal && !environment_seen(here, s.smooth_, rough, rt_lin(eye.h.base), art_painted)) {
+            if (pm.metal >= kRtBareMetal && !(painted_share > 0.0f && environment_seen(here, s.smooth_, rough, eye.h.vertex, art_painted))) {
                 painted = max(painted, rt_bare_metal_floor());
             }
         }
@@ -172,7 +172,17 @@ void main(uint3 id : SV_DispatchThreadID) {
                                                                                                        : float3(0.0f, 0.0f, 0.0f);
                 }
                 const float3 from = (turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;
-                v = rt_through_of(from, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(lit));
+                // As rt_sun.hlsl's ray: the pixel's own model passed over where the ray leaves it (a clump's whole), and a
+                // character's own body within its skin (g_ray_own_slot). Without them a character's sleeve or cap edge
+                // shadowed itself in the reference where the real time's sun lights it (C7).
+                const bool clump = (g_items.Load(at + 56u) >> 26u) != 0u;
+                g_ray_own_slot = (item_flags & kItemSetCharacter) != 0u ? g_items.Load(at) : 0xFFFFFFFFu;
+                g_ray_own_reach = kCharacterSkin;
+                uint met;
+                const float occluder = occluder_at_but(from, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, rt_sun_mask(lit),
+                                                       true, (item - 1u) | (clump ? kOwnWhole : 0u), met);
+                g_ray_own_slot = 0xFFFFFFFFu;
+                v = occluder >= 0.0f ? float3(0.0f, 0.0f, 0.0f) : float3(1.0f, 1.0f, 1.0f);
             }
         }
         v_sum += v;

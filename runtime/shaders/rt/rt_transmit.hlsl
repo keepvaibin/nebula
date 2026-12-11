@@ -323,9 +323,9 @@ float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
 // and I ran this frame), else the radiance cache's where it holds that place (an exit's floor, the bed, the room behind
 // the glass), else the open sky's mean.
 float3 transmit_light(RtHit h, bool screen) {
-    float3 o = rt_sky_mean();
+    float3 o = rt_sky_about(h.ns);  // the open sky over the hit's upper share (rt_shade.hlsli)
     if (!(screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_indirect, h, o))) {
-        o = rt_sharc_find_smooth(h.at, h.ns, rt_sky_mean());
+        o = rt_sharc_find_smooth(h.at, h.ns, rt_sky_about(h.ns));
     }
     return o;
 }
@@ -1194,7 +1194,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 uint options = kRtShadeLightRay | kRtShadeLightWhole;
                 if (bed) {
                     const float3 fill = under_fill(way, sun_v) + bed_light(last, n, way, sun_v);
-                    o = max(rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, max(rt_sky_mean(), fill)), fill);
+                    o = max(rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, max(rt_sky_about(last.l.h.ns), fill)), fill);
                     toward = water_sun(n);
                     v = bed_sun(last.l.h, n, toward, way * saturate(-dot(dir, n)), sun_v, sea_calm(g_items.Load(at + 60u)));
                 } else {

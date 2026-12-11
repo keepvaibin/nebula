@@ -8,6 +8,8 @@
 // (16 pixels a tile; past eight, the tile's four strongest first), and for the reservoirs the frame before's emitters
 // by what they are. No GPU, no Windows: tested offline (rt_walk_tests.cpp).
 
+#include "render/core/rt_cone.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -29,8 +31,12 @@ inline constexpr std::size_t kRtMostEmitters = 512u;  // NEBULA_RT_MAX_LIGHTS
 // its light spread over the cone's width, and its colour from a true candela (finish).
 inline constexpr std::uint32_t kRtEmitterBeam = 3u;
 inline constexpr std::uint32_t kRtShapeBeam = 6u;
+// A sphere's (shape bits 0-2 zero) bit 3: its light is inside its own body (a being's glow by its model's root: Fire
+// Mario's, Boo Mario's, a Luma's), so it lights no part of its slot, glowing or not (rt_common.hlsli emitter_light).
+// Its other parts took the lamp at their own middle as a light outside them, Fire Mario's cap and overalls lit orange
+// from within (C5). A disc's bit 3 is its two sides.
+inline constexpr std::uint32_t kRtShapeOwnBody = 8u;
 inline constexpr float kRtBeamSpreadUnit = 4096.0f;
-inline constexpr float kRtBeamMostSpread = 4.0f;  // a cone's half angle at most 76 degrees
 // A spotlight (RtEmitter::kind): a point lamp that sends its light about one way (a headlamp's, a flashlight's pool),
 // whole within its inner cone, none past its outer, a soft rim between (rt_common.hlsli emitter_light), its candela a
 // true intensity on its axis and its falloff a lamp's. Its shape bits 0-2 kRtShapeBeam, bits 4-31 its way as a beam's;
@@ -68,6 +74,7 @@ struct RtLamp {
     float spread = 0.0f;                // a cone's widening: its radius grows by this a unit along it (tan of its half
                                         // angle; 0 a beam as wide as its disc), its candela then a true intensity
     bool macro = false;                 // a landmark's light (the Comet Observatory's star core): the macro caps below
+    bool own_body = false;              // a sphere inside its own body: lights none of its slot (kRtShapeOwnBody)
     float inner_degrees = 0.0f;         // a spot's (kRtEmitterSpot) inner and outer cones' half angles, along `direction`
     float outer_degrees = 0.0f;
 };
@@ -92,21 +99,15 @@ inline float rt_lamp_score(const RtLamp& lamp, const float world_from_eye[3][4])
     return std::isfinite(score) ? static_cast<float>(std::min(score, 3.0e38)) : 0.0f;
 }
 
-// A glowing part shaped as a cone of light (the game's flat translucent cones under a headlamp, a searchlight, a boss's
-// eye): its vertices (`count` places of three floats `stride` bytes apart, the mesh's own space, its box `lo` to `hi`)
-// measured along the box's longest side, each end's width the farthest of the vertices in the end's kRtConeBand of the
-// length from that end's middle. A cone where the wide end is at least kRtConeRatio times the narrow one (at least
-// kRtConeNarrowest) and the length at least the wide end's radius: its apex the narrow end's middle and its way toward
-// the wide end, taken to the world by `rows` (3 rows of 4), its radius at the apex, its length and its widening a unit
-// along it. False for any other shape (a bulb, a ring, a rod: their glow stays a lamp about them).
-struct RtCone {
-    float apex[3]{};
-    float way[3]{};
-    float radius = 0.0f, length = 0.0f, spread = 0.0f;
-};
-inline constexpr float kRtConeBand = 0.15f, kRtConeRatio = 2.5f, kRtConeNarrowest = 5.0f;
-[[nodiscard]] bool rt_cone_of(const unsigned char* vertices, std::uint32_t count, std::uint32_t stride, const float lo[3],
-                              const float hi[3], const float (*rows)[4], RtCone& cone) noexcept;
+// A cone of light's shape, placement and RtCone: rt_cone.h.
+
+// A glowing part's chain of `count` links (centres `at`, three floats each; `radius` each) as lamps along it: each
+// link's share of the part's length, in its units. The length is the walk through the links from one end (the link
+// farthest from their mean), each step to the nearest link not yet walked, and the end links' radii past it. That
+// length is shared by the links' radii. Each link took twice its radius, the farthest of its vertices from its middle:
+// a link about a bend or a thick part measured its cell's diagonal, and a rail bent about a cube's corners lit at up
+// to 1.7 times its length (C6). A lone link keeps its diameter.
+[[nodiscard]] std::vector<float> rt_chain_lengths(const float* at, const float* radius, std::size_t count);
 
 // The lamps of `lamps` the list takes when it has room for `room`: all of them, else the `room` that light the view
 // most (rt_lamp_score), in their own order. The rest are left out (the emitter list's cap), never the strongest.
@@ -190,13 +191,15 @@ public:
     void bin(unsigned width, unsigned height, const float ray[4]);
     // Where the frame before's emitters are in this list (past the list: gone), and where this list's were, in the frame
     // before's eye space with their reach (0: not there). A frame with no history (a cut) links none. Then this list
-    // is kept as the next frame's before.
+    // is kept as the next frame's before. Linked by each lamp's whole id (RtLamp::id), never the 32 bits it folds to.
     void link(bool history);
     // The world light grid the bounce rays read where the screen does not show their hit (rt_shade.hlsli
     // rt_grid_light): kRtGridAcross x kRtGridUp x kRtGridAcross cells of kRtGridCell units about the eye, the middle
     // axis `up` (the player's, the eye's space). Two words a cell (its first entry, how many), then the entries: an
-    // emitter's number in the low 16 bits, how many it stands for in the high 16 (past kRtGridMostEntries particles are
-    // kept one in two, then four...).
+    // emitter's number in the low 16 bits, how many it stands for in the high 16. At most kRtGridMostEntries entries:
+    // past it the lamps and glows are kept strongest first (their light at their source's radius, times its area) to
+    // seven eighths of it, and the particles one in two, then four... in what is left; a lamp left out lights only what
+    // the screen's tiles show.
     void grid(const float up[3]);
 
     [[nodiscard]] std::span<const RtEmitter> emitters() const noexcept { return emitters_; }
@@ -216,6 +219,10 @@ private:
     std::vector<RtEmitter> emitters_;
     std::vector<bool> macro_;  // per emitter: a landmark's (its caps kRtMacroMost*)
     std::vector<RtEmitter> before_;  // the frame before's, finished, in its eye space
+    // Per emitter: its lamp's whole id (RtLamp::id), this frame's and the frame before's. The frames are linked by it:
+    // RtEmitter::id folds it to 32 bits (two halves XORed), and two lamps whose halves cross (a glowing part's
+    // block and mesh against another's mesh and block) took each other's history (C6).
+    std::vector<std::uint64_t> ids_, ids_before_;
     std::uint32_t across_ = 0u, down_ = 0u;
     std::vector<std::uint32_t> tiles_, entries_, remap_;
     std::vector<float> places_before_;

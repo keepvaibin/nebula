@@ -117,13 +117,16 @@ float mesh_area_of(const NebulaModelMesh& mesh, const std::byte* positions, cons
 // A model mesh's spine (GpuMesh::spine): where its box is long (its longest side over kMeshSpineLong times the next) or its
 // surface thin (under kMeshSpineThin of its longest side squared: a rail bent about a cube's corners), its vertices
 // gathered by cubic cell, a cell a 32nd of the longest side, grown until at most kMeshSpineMost cells hold them;
-// each cell's mean. Which meshes take one: frame_core.h mesh_wants_spine (a glowing room's too: its lamp fixtures).
+// each cell's mean. Which meshes take one: frame_core.h mesh_wants_spine (a glowing room's too: its lamp fixtures), and
+// every glowing mesh besides: the game scales some past what one lamp holds as they play (the RingBeamer's red ring,
+// "beam", 26 x 89 x 89 in its own units, grown to some 1200 across), and a blended one has no light but its chain
+// (rt_glue.cpp rt_scene_items: an area light is an opaque part's). The ring lit nothing (RTAAA-049).
 constexpr std::size_t kMeshSpineMost = 64u;
 std::vector<float> mesh_spine_of(const NebulaModelMesh& mesh, const std::byte* positions, float area, bool glows) {
     float sides[3] = {mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]};
     std::sort(sides, sides + 3);
     if (positions == nullptr || mesh.vertex_count == 0u || !std::isfinite(sides[2]) || !(sides[2] > 0.0f) ||
-        !mesh_wants_spine(sides, area, glows)) {
+        !(glows || mesh_wants_spine(sides, area, glows))) {
         return {};
     }
     struct Cell {
@@ -723,6 +726,12 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
                                      mesh.indices_at != 0u ? at<std::byte>(file, mesh.indices_at) : nullptr);
         gpu_mesh.spine = mesh_spine_of(mesh, at<std::byte>(file, mesh.positions_at), gpu_mesh.area,
                                        mesh.material < looks.size() && looks[mesh.material].glow[3] != 0.0f);
+        // Its shape as a cone of light (a spotlight's flat cone: Kingfin's eyes, Megaleg's beam), from the file's
+        // positions (three floats a vertex, as mesh_area_of reads them); the tracer places it by its draw's matrix.
+        if (mesh.positions_at != 0u) {
+            gpu_mesh.cone = rt_cone_shape_of(reinterpret_cast<const unsigned char*>(at<std::byte>(file, mesh.positions_at)),
+                                             mesh.vertex_count, 12u, mesh.min, mesh.max);
+        }
         object_slots_of(mesh, at<std::byte>(file, mesh.positions_at),
                         mesh.matrices_at != 0u ? at<std::byte>(file, mesh.matrices_at) : nullptr, model.object_slots,
                         gpu_mesh.object_slots_first, gpu_mesh.object_slots_count);
