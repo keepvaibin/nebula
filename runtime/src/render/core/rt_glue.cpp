@@ -1314,7 +1314,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 // The menu's PLATFORMING LANDING SHADOW (rt_apply.hlsl landing_cue: off, airborne, classic).
                 const unsigned cue_mode = std::min(get_render_config().ray_tracing_landing_shadow, RenderConfig::kRtLandingShadowClassic);
                 in.cue[2][1] = static_cast<float>(cue_mode);
-                in.landing_cue = cue_mode != RenderConfig::kRtLandingShadowOff;
+                // Airborne: none while the game has him on ground, whatever the ground's shape. By his height over each
+                // pixel alone, a small planet's face curving away beside his boots read as a drop: a grey disc under
+                // grounded Mario on Boo's Boneyard (RTAAA-039). Classic keeps its disc, as its name says.
+                in.landing_cue = cue_mode != RenderConfig::kRtLandingShadowOff &&
+                                 !(cue_mode == RenderConfig::kRtLandingShadowAirborne && rt_->frame_on_ground);
             }
         }
         // The game's lamps this walk read (rt_takes_lamps), as emitters in the eye's space, finished at the stage's
@@ -1890,6 +1894,7 @@ bool RenderCore::rt_takes_lamps() {
     rt_->frame_hidden_site.clear();
     rt_->frame_clear_picture = nullptr;
     rt_->frame_cue_on = false;
+    rt_->frame_on_ground = false;
     rt_->frame_drops_taken = 0u;
     if (!rt::rt_active()) {
         return false;
@@ -1985,6 +1990,7 @@ void RenderCore::rt_drops(const NebulaRtSignals& signals) {
         return std::binary_search(slots.begin(), slots.end(), slot);
     };
     const NebulaRtLanding& landing = signals.landing;
+    rt_->frame_on_ground = landing.valid != 0u && (landing.flags & NEBULA_RT_LANDING_ON_GROUND) != 0u;
     for (std::uint32_t d = 0; d < count; ++d) {
         const NebulaRtDropShadow& drop = signals.drop_shadows[d];
         const float size = vector_length(drop.direction);

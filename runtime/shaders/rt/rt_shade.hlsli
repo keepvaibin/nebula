@@ -578,6 +578,16 @@ float3 rt_dome_light(RtHit h) {
 float3 rt_sky_mean() {
     return g_sky_light.rgb;  // lin(A), the host's (rt_frame.hlsli)
 }
+// A bare conductor (metal at least kRtBareMetal) whose mirror ray meets nothing sees at least this: the dome
+// prefiltered whole (the lighting sky's mean, at least open space's starlight) or the art's fill in the frame's
+// ambient hue. One floor for the real time (rt_reflect.hlsl) and the reference (rt_reference.hlsl), so the two
+// agree on gold, brass and chrome in open space (RTAAA-035).
+static const float kRtBareMetal = 0.7f;
+float3 rt_bare_metal_floor() {
+    const float3 sky = rt_sky_mean();
+    const float fill = max(g_sun_curve[1].w, 0.0f);
+    return max(sky, rt_frame_ambient(sky) * (fill / max(rt_lum(sky), 1e-6f)));
+}
 // The dome's mean luminance as the bounce rays see it (0 until the host has measured it).
 float rt_dome_mean_lum() {
     if (g_shade.dome.w > 0.0f) {
