@@ -1435,9 +1435,9 @@ mod tests {
     fn a_packs_glow_rows_change_the_light_a_record_gives() {
         use super::super::pack_tables::{test_scope, Kind::Glow};
         let glow = |r: &[u8]| [72, 76, 80, 84].map(|at| float(r, at));
-        // The shipped row: coin, its gold kept but no light (12-10, RTQA-010: coins are no lamps).
+        // The shipped row: coin, its gold a collectible's gentle glint (AAA 12-10: 50 cd, no pool).
         let shipped = record_of("coin", "CoinMat_v");
-        assert_eq!((glow(&shipped), shipped[3] >> 5), ([1.0, 0.8, 0.25, 0.0], hit_record::GLOW_ROW));
+        assert_eq!((glow(&shipped), shipped[3] >> 5), ([1.0, 0.8, 0.25, 50.0], hit_record::GLOW_ROW));
         {
             let _pack = test_scope(&[(Glow, "# a blue coin\ncoin\t0 0 1\t55\n")]);
             let over = record_of("coin", "CoinMat_v");

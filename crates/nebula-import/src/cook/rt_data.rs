@@ -35,9 +35,9 @@ const STAGE_COLUMNS: [&str; 14] = [
 const EFFECT_COLUMNS: [&str; 4] = ["effect", "class", "luminance", "behaviour"];
 
 /// The words of an effect's `class`: what kind of light it is, as the table says it.
-pub const EFFECT_CLASSES: [&str; 21] = [
-    "beam or laser", "cannon flash", "cutscene effect", "electricity", "explosion or fuse", "fire or lava", "glow or lamp", "ice or crystal sparkle",
-    "impact flash", "launch or pull star", "luma or magic", "mark, emote or screen", "motion streak", "not added to the picture", "pick-up glow", "signal or energy",
+pub const EFFECT_CLASSES: [&str; 23] = [
+    "beam or laser", "cannon flash", "cutscene effect", "dark or shadow", "debris, shard or leaf", "electricity", "explosion or fuse", "fire or lava",
+    "glow or lamp", "ice or crystal sparkle", "impact flash", "launch or pull star", "luma or magic", "mark, emote or screen", "motion streak", "not added to the picture", "pick-up glow", "signal or energy",
     "smoke, steam or dust", "spin of the player", "star sparkle", "warp or appearance", "water",
 ];
 /// The words of an effect's `behaviour`: how its light moves (empty: steady).
@@ -354,9 +354,10 @@ mod tests {
         let effects = parse(Table::Effects, EFFECTS, "rt_effects.tsv", false).unwrap();
         assert_eq!(effects.rows.len(), 3327, "the effects of data/rt_effects.tsv");
         assert!(effects.rows.iter().all(|r| !effects.cell(r, "class").is_empty() && !effects.cell(r, "behaviour").is_empty()));
-        // Every class and behaviour word the table lists is used by a row (a word nothing uses is a typo of the list).
-        for word in EFFECT_CLASSES {
-            assert!(effects.rows.iter().any(|r| effects.cell(r, "class") == word), "{word}");
+        // Every class and behaviour word the table lists is used by a row (a word nothing uses is a typo of the list), but
+        // "not added to the picture": a pack's word, the game's table leaves no effect out (AAA 12-10).
+        for word in EFFECT_CLASSES.iter().filter(|w| **w != "not added to the picture") {
+            assert!(effects.rows.iter().any(|r| effects.cell(r, "class") == *word), "{word}");
         }
         for word in EFFECT_BEHAVIOURS {
             assert!(effects.rows.iter().any(|r| effects.cell(r, "behaviour") == word), "{word}");
