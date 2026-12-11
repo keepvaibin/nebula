@@ -113,7 +113,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             float first;
             float3 tint = float3(1.0f, 1.0f, 1.0f);  // below high, blended things cast no shadow
             first = -1.0f;
-            if (rt_part(kPartSun) >= 3u) {
+            // Ultra, or the eye under water at any level: its beds take the sun through the waves overhead, their
+            // caustics (caustic_there) with it (RTAAA-029: Beach Bowl's sand under water with none on High).
+            if (rt_part(kPartSun) >= 3u || (g_more.z & 4096u) != 0u) {
                 tint = let_through_from(from, toward, 200000.0f, on_water, first);
             }
             const bool dimmed = first >= 0.0f && dot(tint, float3(0.2126f, 0.7152f, 0.0722f)) < 0.05f;

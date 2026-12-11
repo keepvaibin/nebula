@@ -1277,8 +1277,10 @@ float occluder_at(float3 origin, float3 direction, float reach, uint mask, bool 
 // Water's clear way: green's 1/e way in units, the stage's (rt_stages.tsv water clear, g_look.w; default 1770:
 // pure water's 0.0565 per metre at 550 nm with a unit a centimetre, Mario 160 units tall) times kWaterClarity.
 // The owner's water is clearer than pure water at that scale (12-08: "more clear than blue", twice): at the
-// stage's way alone, and at 2.5 times it, Beach Bowl's shallows read a green veil over their sand.
-static const float kWaterClarity = 3.5f;
+// stage's way alone, and at 2.5 times it, Beach Bowl's shallows read a green veil over their sand. At 3.5 the eye under
+// Beach Bowl's water saw its sand green-teal a dozen metres off (red's way 1.8 of its 1/e, green's 0.3), the clam's pink
+// lip maroon, the open water a pale veil (RTAAA-029); at 7 the sand keeps its colour under a cool cast.
+static const float kWaterClarity = 7.0f;
 float rt_water_clear() {
     return (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
 }
@@ -1288,8 +1290,11 @@ static const float kWaterLayer = 2.0f;  // water hits this near one another are 
 // of Jerlov's coastal types, which takes blue first), so a long way reads cyan to teal, as the game's seas are, and never
 // bluer than them (the owner's rule: clearer, never bluer). By pure water's blue a few metres of it turned a white bed
 // royal blue and the open sea navy; at 0.035 Sea Slide's wave still went from the game's cyan to a deep navy and
-// Loopdeeloop's green sea blue (RTQA-016). The way is in units of the stage's water clear, green's 1/e way.
-static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.0565f) / 0.0565f;
+// Loopdeeloop's green sea blue (RTQA-016). With blue as green's a white bed under water read green (Beach Bowl's sand
+// from under its water, RTAAA-029); a tropical reef's blue, 0.038, keeps it sand under a turquoise cast, at twice the
+// clear way (kWaterClarity 7) a half of the old 0.035's shift toward blue. The way is in units of the stage's water
+// clear, green's 1/e way.
+static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
 // Water's colour: what its way absorbs, at the stage's share of its hue (g_water.y, rt_stages.tsv water hue). Whole (1): the way's own
 // absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
 // half, red came back halfway toward grey and Beach Bowl's lagoon read a grey violet over its sand).
