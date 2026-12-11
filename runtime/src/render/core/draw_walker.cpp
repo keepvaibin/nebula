@@ -2141,6 +2141,10 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             gpu::Pipeline* pipeline = rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
                                       : fill        ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
                                                     : pipelines_.get(item.pipeline, entry, target_variant, aux);
+            // The fill by one of its parked forms takes the parked bit as its stencil reference. Before its forms are
+            // made (its first frames) it is the game's own pipeline, which holds its own reference: Vulkan refuses a
+            // reference set for it (VUID-vkCmdDrawIndexed-None-08608, four at each boot's title).
+            const bool fill_parked = fill && pipeline != nullptr && pipeline != pipelines_.get(item.pipeline, entry, target_variant, aux);
             if (pipeline == nullptr && fill && rt_overlay_walk_) {
                 ++i;  // not parked at its place: drawn there as the game's
                 continue;
@@ -2325,7 +2329,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             encoder.set_pipeline(pipeline);
             if (fade != kFadeSteps) {
                 encoder.set_stencil_reference(core::fade_reference(fade));
-            } else if (fill || rt_zero_walk_) {
+            } else if (fill_parked || rt_zero_walk_) {
                 encoder.set_stencil_reference(core::kParkStencilBit);  // the game's tests read it 0 (kGameStencilMask)
             }
             encoder.set_view(view.address);
