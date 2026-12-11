@@ -7,6 +7,7 @@
 #include "Game/System/SaveErrorSequence.hpp"
 #include "Game/System/SaveRequest.hpp"
 #include "Game/System/SaveDataHandler.hpp"
+#include "Game/System/NebulaPresetSave.hpp"
 #include "Game/System/UserFile.hpp"
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/NerveUtil.hpp"
@@ -401,7 +402,8 @@ void SaveDataHandleSequence::exePreLoad() {
     if (MR::isFirstStep(this)) {
         if (!mSaveDataHandler->requestLoadSaveData(mSaveCopyLoading)) {
             mSaveCopyLoading = 0;
-            if (!mSaveDamaged && mSaveDataHandler->acceptStartImport()) {
+            // Dev Mode's preset first: its folder is its own, never the player's, so no import is meant for it.
+            if (!mSaveDamaged && (NebulaPresetSave::start(mSaveDataHandler) || mSaveDataHandler->acceptStartImport())) {
                 mSucceeded = true;
                 mPreLoadState = 1;
                 if (!mIsNoSaveMode && !mIsCorrupted) {

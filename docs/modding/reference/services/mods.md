@@ -10,9 +10,10 @@ contentType: reference
 | | `mods` | `mods.ids` | `mods.install` |
 |---|---|---|---|
 | What it does | The session's list of mods, your mod's options, kit data, and news of other mods stopping | Numbers for your names in the game's numbered spaces | Asks the player to install a `.luma` |
-| Version | 1.1 | 1.0 | 1.0 |
+| Version | 1.2 | 1.0 | 1.0 |
 | Header | `luma_mods.h` | `luma_mods.h` | `luma_mods.h` |
 | Permission | None | None | None |
+| C import | `LUMA_SERVICE(slot, "mods", "1.2")` | `LUMA_SERVICE(slot, "mods.ids", "1.0")` | `LUMA_SERVICE(slot, "mods.install", "1.0")` |
 | LumaScript | `use svc.mods` | `use svc.mods.ids`, then `ids.get(...)` | `use svc.mods.install`, then `install.request(...)` |
 
 `mods.install` needs no permission because nothing installs without the player's answer on the import screen.
@@ -120,7 +121,11 @@ Gets an `OPTION` event each time the player changes one of your options while yo
 int32_t (*watch_options)(const LumaMod* mod, LumaEventFn fn, void* user);
 ```
 
-Not callable from LumaScript yet: LumaLink refuses the call with S0800, because it does not write this stream's events yet.
+```lumascript
+mods.watch_options(fn(e: mods.Event)?)
+```
+
+Events: `OPTION(value)`. `value` is the option's place in `luma.json`'s `options`, 0 for the first.
 
 Game thread. Returns `LUMA_OK`. One event arrives for each option changed, in `luma.json` order, at the start of a frame after the **Mods** page applied the change. `option` called in the event gives the new value. A later call replaces `fn`. A null `fn`, or `none`, stops the events.
 
@@ -136,7 +141,11 @@ Gets a `STOPPED` event each time another mod stops while yours runs, and a `FORG
 int32_t (*watch_mods)(const LumaMod* mod, LumaEventFn fn, void* user);
 ```
 
-Not callable from LumaScript yet: LumaLink refuses the call with S0800, because it does not write this stream's events yet.
+```lumascript
+mods.watch_mods(fn(e: mods.Event)?)
+```
+
+Events: `STOPPED(data)` and `FORGOTTEN(data)`. `data` is the other mod's ID, as text.
 
 Game thread. Returns `LUMA_OK`.
 
@@ -144,6 +153,24 @@ Game thread. Returns `LUMA_OK`.
 * A mod's data is forgotten when the player uses **Forget** on its line under the **Mods** page's removed mods. The game drops its numbers, its values in the game files and every value a mod keeps for it under `<id>/` keys, its global file and its data folder. A library drops anything else it holds for that ID.
 
 A later call replaces `fn`. A null `fn`, or `none`, stops the events.
+
+This mod logs each mod that stops or is forgotten:
+
+```lumascript
+use svc.mods
+
+fn heard(e: mods.Event) {
+    match e {
+        mods.Event.Stopped(data) => log "{data} stopped"
+        mods.Event.Forgotten(data) => log "{data}'s data was forgotten"
+        else => return
+    }
+}
+
+on start {
+    mods.watch_mods(heard)
+}
+```
 
 In a library mod written in LumaScript, `on mods.stopped(gone) { }` runs when a mod that called the library's functions stops. For more information, see [Library mods](../lumascript/modules.md#library-mods).
 
@@ -233,6 +260,57 @@ Game thread. A library uses it to put what it holds for each mod in the **Mods**
 | `LUMA_E_NOT_FOUND` | `none` | `which` is no mod the game runs now: 0, any other number, or a mod that stopped. |
 | `LUMA_E_ARGUMENT` (reported) | `none` | A null `out`, or an `out->size` below 260. |
 
+### stats
+
+Each running mod's numbers: how long its code takes, what it draws, its hooks, its reloads and its faults. Needs `mods` 1.2 or later.
+
+```c
+int32_t (*stats)(const LumaMod* mod, LumaModsStats* out, uint32_t capacity, uint32_t* count);
+```
+
+```lumascript
+mods.stats() -> list<mods.Stats>
+```
+
+Game thread. The mods come in the **Mods** list's order, one `LumaModsStats` each. The times are measured around every call into the mod's own code: its handlers, hooks, events and draw points. A dev panel uses it to show which mod costs the most.
+
+| Returns | LumaScript | When |
+|---|---|---|
+| `LUMA_OK` | The list | Always for a script. In C, `*count` is the number of running mods, which may be more than `capacity`. |
+| `LUMA_E_ARGUMENT` (reported) | | A null `count`, a null `out` with a `capacity` above 0, or an `out[i].size` below 108. |
+
+### session_hash
+
+The session's mod stack as a short fingerprint, such as `LUMA-4F9A-8C21`. Needs `mods` 1.2 or later.
+
+```c
+int32_t (*session_hash)(const LumaMod* mod, char* buf, uint32_t size);
+```
+
+```lumascript
+mods.session_hash() -> text
+```
+
+Game thread. The fingerprint comes from Nebula's version and each mod of the list, in its order, with its version and whether it is on. The same mods, versions, states and order give the same text on any machine. Show it in a bug report or a speedrun's overlay so others can match your mod list.
+
+In C, `buf` gets the text and a NUL, 15 bytes. A null `buf` or a `size` below 15 is `LUMA_E_ARGUMENT` (reported).
+
+### watch_reload
+
+Gets a `RELOAD` event after each hot reload of any mod in dev mode. Needs `mods` 1.2 or later.
+
+```c
+int32_t (*watch_reload)(const LumaMod* mod, LumaEventFn fn, void* user);
+```
+
+```lumascript
+mods.watch_reload(fn(e: mods.Event)?)
+```
+
+Events: `RELOAD(data)`. `data` is the reload's result as JSON text, with the same fields as the result file LumaLink reads: `n`, `kind`, `ok`, `ms`, `count`, `why` and `restart`. `value` is the reload's time in milliseconds. A failed reload has the status `LUMA_E_FORMAT`, and the mod runs as it was.
+
+Game thread. A later call replaces the function. Pass `none` (a null `fn` in C) to stop the events. Returns `LUMA_OK`. Outside dev mode, no reload happens, so no event comes.
+
 ## mods limits
 
 | C constant | LumaScript | Value | Meaning |
@@ -250,8 +328,9 @@ The kinds are the header's `LumaModsEvent`:
 | `LUMA_MODS_EVENT_OPTION` | 1 | `mods.Event.Option(value)` | To `watch_options`' function. `value` is the option's place in `options` in `luma.json`, 0 for the first. No data. |
 | `LUMA_MODS_EVENT_STOPPED` | 2 | `mods.Event.Stopped(data)` | To `watch_mods`' function. `data` is the stopped mod's ID as UTF-8 text, valid during the call. `value` is 0. |
 | `LUMA_MODS_EVENT_FORGOTTEN` | 3 | `mods.Event.Forgotten(data)` | To `watch_mods`' function. `data` is the forgotten mod's ID. `value` is 0. |
+| `LUMA_MODS_EVENT_RELOAD` | 4 | `mods.Event.Reload(data)` | To `watch_reload`'s function. `data` is the reload's result as JSON text. `value` is its time in milliseconds. Needs `mods` 1.2 or later. |
 
-Each event's status is `LUMA_OK`.
+Each event's status is `LUMA_OK`, except a failed reload's, which is `LUMA_E_FORMAT`.
 
 ## mods structs and enums
 
@@ -270,6 +349,24 @@ Each event's status is `LUMA_OK`.
 | `id` | `char[68]` | `text` | Its ID. |
 | `name` | `char[132]` | `text` | Its name as the **Mods** page shows it: its name in `luma.json`'s `text` for the player's language, else its `name`, else its ID. |
 | `version` | `char[36]` | `text` | Its `version` in `luma.json`. Empty when it has none. |
+
+### LumaModsStats
+
+`mods.Stats` in LumaScript. Needs `mods` 1.2 or later. Its size in version 1.2 is 108 bytes.
+
+| Field | C type | LumaScript | Description |
+|---|---|---|---|
+| `size` | `uint32_t` | | `sizeof(LumaModsStats)` as the mod was built. |
+| `order` | `uint32_t` | `u32` | Its place in the list from the top, from 1. |
+| `id` | `char[68]` | `text` | Its ID. |
+| `frame_us` | `uint32_t` | `u32` | Its code's time in a frame, in microseconds, averaged over the last 120 frames. |
+| `worst_us` | `uint32_t` | `u32` | Its code's longest time in one of those 120 frames, in microseconds. |
+| `draw_prims` | `uint32_t` | `u32` | The primitives it drew in the last frame. |
+| `hooks` | `uint32_t` | `u32` | The hooks it has installed now. |
+| `reloads` | `uint32_t` | `u32` | Its hot reloads this session. |
+| `guard_faults` | `uint32_t` | `u32` | The faults caught in its code this session. |
+| `last_reload_ms` | `uint32_t` | `u32` | How long its last reload took, in milliseconds. 0 before any. |
+| `last_reload_ok` | `int32_t` | `i32` | 1 when its last reload worked, 0 when it failed, -1 before any. |
 
 ### LumaModsKind
 

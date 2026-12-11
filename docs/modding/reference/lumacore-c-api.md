@@ -353,7 +353,7 @@ Gives back what `alloc` gave this mod; null does nothing.
 void report(const LumaMod* mod, const char* file, uint32_t line, uint32_t code, const char* const* args, uint32_t arg_count);
 ```
 
-Something went wrong in the mod's code at `file`:`line`. `code` picks the words: 900 to 9999 lumart's (Script.S0901...), args {0}, {1}... in order; 1 to 99 the kernel's and luma.h's own (`LUMA_REPORT_`*). Said once in the game's log and kept for the **Mods** page in the player's language; repeats are counted. Args are UTF-8 and copied; at most 8 are kept. From any thread.
+Something went wrong in the mod's code at `file`:`line`. `code` picks the words: 900 to 9999 are LumaScript's run-time errors (`Script.S0901` and on), with the args as {0}, {1}... in order; 1 to 99 are LumaCore's own (`LUMA_REPORT_`*). Said once in the game's log and kept for the **Mods** page in the player's language; repeats are counted. Args are UTF-8 and copied; at most 8 are kept. From any thread.
 
 ### `own_class`
 

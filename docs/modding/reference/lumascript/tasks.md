@@ -36,7 +36,9 @@ start blink(ref(self))            // runs from the next frame; returns a task ha
 - `stop` ends the task; `t.stop()` from outside; a task whose `ref` argument empties is not stopped by itself (the
   script checks, as above).
 
-11.1a A task with a result. `task f(params) -> T { ... }` gives a value: each `return v` is
+### A task with a result
+
+`task f(params) -> T { ... }` gives a value: each `return v` is
 checked against `T`, and a path that ends without one is S0101 (MISSING_RETURN), as in a function. A call `f(args)`
 starts the task as `start` does and gives `pending<T>`; `start f(args)` still gives its `task`. `wait p` gives the
 value when the task returns it. `p.stop()` cancels: the task is stopped (its `defer`s run, its way out as any stopped

@@ -1,0 +1,196 @@
+{
+  "harness": 1,
+  "name": "3818-ui-panels",
+  "about": "ju-panels (ui 1.4): a top-right corner panel with one row of each kind and an empty bottom-left one open; a second panel in a corner the mod already holds LUMA_E_LIMIT; a corner past the enum and a null out LUMA_E_ARGUMENT; the title badge set. Then each wrong row (too many, null, short, a kind past the enum, a NaN fill, keys not of the form) and each wrong badge (a line break, null, 65 units) LUMA_E_ARGUMENT, changing nothing; a handle never given LUMA_E_HANDLE; hide, show, empty and refill. Last the panel closed, closed again LUMA_E_HANDLE, the badge taken away",
+  "proves": [
+    "ui.panels"
+  ],
+  "mods": [
+    "../mods/ju-panels"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3818
+      ]
+    },
+    {
+      "at": 110,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3819
+      ]
+    },
+    {
+      "at": 150,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3820
+      ]
+    },
+    {
+      "at": 170,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ju-panels.open_tr",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.rows",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.second_tr",
+      "is": -4
+    },
+    {
+      "fact": "mod.ju-panels.open_bl",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.bad_corner",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.null_out",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.badge",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.too_many",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.null_rows",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.small_row",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.bad_kind",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.nan_fill",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.bad_keys",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.upper_keys",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.badge_break",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.badge_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.badge_long",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-panels.unknown",
+      "is": -3
+    },
+    {
+      "fact": "mod.ju-panels.hide",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.show",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.empty",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.again",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.close",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-panels.close_again",
+      "is": -3
+    },
+    {
+      "fact": "mod.ju-panels.badge_off",
+      "is": 0
+    },
+    {
+      "fact": "ui.panel.1",
+      "has": {
+        "state": "rows",
+        "corner": 1,
+        "rows": 6
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.panel.1",
+      "has": {
+        "state": "closed"
+      }
+    },
+    {
+      "fact": "ui.panel.2",
+      "has": {
+        "state": "visible",
+        "corner": 2,
+        "rows": 0,
+        "on": true
+      }
+    },
+    {
+      "fact": "ui.badge",
+      "has": {
+        "suffix": "MODDED",
+        "colour": 1339621375
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.badge",
+      "has": {
+        "suffix": ""
+      }
+    },
+    {
+      "log": "ju-panels: ui\\.panel_rows was given a LumaUiPanelRow of 8 bytes; it needs at least 40\\.",
+      "times": 1
+    }
+  ]
+}

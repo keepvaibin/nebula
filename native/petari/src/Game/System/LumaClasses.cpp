@@ -1,5 +1,6 @@
 // Mods' own classes (LumaClasses.hpp; docs/modding/reference/lumascript/defining-classes.md).
 #include "Game/System/LumaClasses.hpp"
+#include "Game/System/LumaAliasNames.hpp"
 
 #include "Game/Gravity/PlanetGravity.hpp"
 #include "Game/NameObj/NameObj.hpp"
@@ -320,6 +321,19 @@ namespace luma {
                 return nullptr;
             }
 
+            // Under sLock. The alias a placement's name makes: the live one of the name, else a pack member's kind of it.
+            // A kit names a member's kinds by its id in the mods list ("<pack id>+<mod id>/<name>"), its stage files by
+            // its own ("<mod id>/<name>"): they placed a placeholder (MODQA-045). The mods list has one copy of a mod on.
+            AliasRow* placedAliasLocked(const char* pName) {
+                AliasRow* const pExact = aliasLocked(pName);
+                for (u32 a = 0; pExact == nullptr && pName != nullptr && a < sAliasCount; a++) {
+                    if (aliasAt(a)->live && LumaAliasNames::memberAliasOf(aliasAt(a)->name, pName)) {
+                        return aliasAt(a);
+                    }
+                }
+                return pExact;
+            }
+
             // A live row by the name the factory is asked for: its own name, the name it replaces, or an alias of it.
             // -1: none.
             s32 rowForPlacement(const char* pName) {
@@ -332,7 +346,7 @@ namespace luma {
                         return static_cast<s32>(r);
                     }
                 }
-                const AliasRow* const pAlias = aliasLocked(pName);
+                const AliasRow* const pAlias = placedAliasLocked(pName);
                 return pAlias != nullptr ? static_cast<s32>(pAlias->row) : -1;
             }
 
@@ -1250,7 +1264,7 @@ namespace luma {
                 return;
             }
             lock();
-            const AliasRow* const pAlias = aliasLocked(pName);
+            const AliasRow* const pAlias = placedAliasLocked(pName);
             if (pAlias != nullptr) {
                 __builtin_memcpy(mArgs, pAlias->args, sizeof(mArgs));
                 mSet = true;

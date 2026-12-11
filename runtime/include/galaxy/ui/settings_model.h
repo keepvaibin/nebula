@@ -30,6 +30,7 @@ struct SettingsRow {
     std::function<void(RenderConfig&, unsigned)> press;
     std::uint8_t list = 0u;  // the MODS page's lists: 1 off, 2 on (a mod, or the list's title)
     bool held = false;       // a mod picked up to move
+    bool fault = false;      // a mod with errors (its line says what): shown red on the lists
     // A setting along a range (a slider): its steps from the first value and where it is.
     std::uint16_t slider_steps = 0u;
     std::uint16_t slider_at = 0u;

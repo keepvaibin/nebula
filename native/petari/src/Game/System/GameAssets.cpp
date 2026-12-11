@@ -265,6 +265,21 @@ namespace GameAssets {
         sHeld[sHeldCount++] = {hashPath(pPath), pCopy, pFolder, pArena, game};
     }
 
+    void replaceArchive(const char* pPath, AssetFolder* pFolder, NebulaArena* pArena) {
+        const u32 hash = hashPath(pPath);
+        for (u32 i = 0; i < sHeldCount; i++) {
+            if (sHeld[i].mHash == hash && !sHeld[i].mGame && isSamePath(sHeld[i].mPath, pPath)) {
+                // The path too goes with pArena: the old one's arena may go first.
+                const u32 length = static_cast< u32 >(strlen(pPath));
+                char* const pCopy = static_cast< char* >(NebulaArena::alloc(length + 1, 4, pArena));
+                memcpy(pCopy, pPath, length + 1);
+                sHeld[i] = {hash, pCopy, pFolder, pArena, false};
+                return;
+            }
+        }
+        holdArchive(pPath, pFolder, pArena, false);
+    }
+
     namespace {
         u32 sLoadedFiles;
         u64 sLoadedBytes;

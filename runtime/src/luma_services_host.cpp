@@ -148,6 +148,7 @@ bool provide_all(void* (*find_symbol)(const char*), void (*log)(const char*),
     for (const LumaServiceProvider* const provider : galaxy::luma_mods::providers(log)) {
         provide(provider);
     }
+    galaxy::luma_mods::set_game(find_symbol);
     const auto kept = reinterpret_cast<LumaSaveKept>(find_symbol("luma_save_kept"));
     const auto forget = reinterpret_cast<LumaSaveForget>(find_symbol("luma_save_forget"));
     if ((kept == nullptr || forget == nullptr) && log != nullptr) {

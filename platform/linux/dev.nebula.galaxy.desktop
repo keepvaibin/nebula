@@ -10,6 +10,6 @@ Icon=dev.nebula.galaxy
 Exec=nebula-launch --import %u
 Terminal=false
 Categories=Game;ActionGame;
-MimeType=application/x-nebula-luma;x-scheme-handler/nebula;
+MimeType=application/x-nebula-luma;application/x-nebula-lumas;x-scheme-handler/nebula;
 StartupWMClass=nebula
 SingleMainWindow=true

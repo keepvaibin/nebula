@@ -50,6 +50,8 @@ Services that wait for the outside world, such as a web request, answer with an 
 | `input` | None | The mod's own actions, which the player binds in **Controls**. |
 | `input.dev` | `input.devices` | Bluetooth, USB and MIDI devices. |
 | `input.inject` | `input.inject` | Presses buttons as if the mod were the player. |
+| `inspect` | None (`inspect.progress` for one function) | Reads the stage list, the scene's actors, and collision and gravity near a point, for tools. Restarts the scenario and sets the Grand Stars the Observatory shows. |
+| `game` | None | Sets rules of the game for the session: new galaxies with their map place and hungry Luma, progression rows, object swaps, a comet dome's schedule, a comet mission's time limit, and Mario's and Luigi's movement constants. |
 | `mods`, `mods.ids`, `mods.install` | None | The list of mods, unique numbers for your names, and asking to install a mod. |
 | `movie` | None | Plays movies on the screen or on a model. |
 | `net.internet` | `net.internet` | Connects to hosts on the internet: HTTP, WebSocket, TCP and UDP. |

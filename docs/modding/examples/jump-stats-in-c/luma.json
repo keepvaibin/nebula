@@ -1,0 +1,72 @@
+{
+  "format": "1.0",
+  "id": "jump-stats",
+  "version": "0.1.0",
+  "name": "Jump Stats",
+  "summary": "Counts Mario's jumps in C and logs his quickest pair of jumps.",
+  "text": {
+    "EuEnglish": {
+      "name": "Jump Stats",
+      "summary": "Counts Mario's jumps in C and logs his quickest pair of jumps."
+    },
+    "UsFrench": {
+      "name": "Statistiques de sauts",
+      "summary": "Compte les sauts de Mario en C et note sa paire de sauts la plus rapide."
+    },
+    "EuFrench": {
+      "name": "Statistiques de sauts",
+      "summary": "Compte les sauts de Mario en C et note sa paire de sauts la plus rapide."
+    },
+    "UsSpanish": {
+      "name": "Estadísticas de saltos",
+      "summary": "Cuenta los saltos de Mario en C y anota su par de saltos más rápido."
+    },
+    "EuSpanish": {
+      "name": "Estadísticas de saltos",
+      "summary": "Cuenta los saltos de Mario en C y anota su par de saltos más rápido."
+    },
+    "EuGerman": {
+      "name": "Sprungstatistik",
+      "summary": "Zählt Marios Sprünge in C und schreibt sein schnellstes Sprungpaar ins Log."
+    },
+    "EuItalian": {
+      "name": "Statistiche dei salti",
+      "summary": "Conta i salti di Mario in C e annota la sua coppia di salti più rapida."
+    },
+    "EuDutch": {
+      "name": "Sprongstatistieken",
+      "summary": "Telt Mario's sprongen in C en noteert zijn snelste paar sprongen."
+    },
+    "UsPortuguese": {
+      "name": "Estatísticas de pulos",
+      "summary": "Conta os pulos do Mario em C e registra seu par de pulos mais rápido."
+    },
+    "JpJapanese": {
+      "name": "ジャンプ記録",
+      "summary": "マリオのジャンプを C で数え、いちばん速い2回のジャンプをログに書きます。"
+    },
+    "KrKorean": {
+      "name": "점프 기록",
+      "summary": "마리오의 점프를 C로 세고 가장 빠른 두 번의 점프를 로그에 남깁니다."
+    },
+    "CnSimpChinese": {
+      "name": "跳跃统计",
+      "summary": "用 C 统计马力欧的跳跃次数，并在日志中记下最快的两次跳跃。"
+    },
+    "TwTradChinese": {
+      "name": "跳躍統計",
+      "summary": "用 C 統計瑪利歐的跳躍次數，並在記錄中寫下最快的兩次跳躍。"
+    }
+  },
+  "authors": [
+    "you"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  }
+}

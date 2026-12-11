@@ -57,7 +57,7 @@ impl<'a> Mod<'a> {
         }
     }
 
-    fn from_zip(shown: String, mut bytes: Box<dyn Bytes + 'a>) -> Result<Mod<'a>, (String, OpenError)> {
+    pub fn from_zip(shown: String, mut bytes: Box<dyn Bytes + 'a>) -> Result<Mod<'a>, (String, OpenError)> {
         let entries = zip::read_directory(bytes.as_mut()).map_err(|p| (shown.clone(), OpenError::Zip(p)))?;
         let items = entries
             .iter()

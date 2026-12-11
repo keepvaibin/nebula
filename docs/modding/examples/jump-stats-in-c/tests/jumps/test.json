@@ -1,0 +1,43 @@
+{
+  "harness": 1,
+  "name": "two-jumps",
+  "about": "Two jumps in Good Egg Galaxy: the C code counts both and reports the gap between them",
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 30,
+      "hold": [
+        "A"
+      ],
+      "frames": 8
+    },
+    {
+      "at": 150,
+      "hold": [
+        "A"
+      ],
+      "frames": 8
+    },
+    {
+      "at": 240,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "jump 1"
+    },
+    {
+      "log": "jump 2"
+    },
+    {
+      "log": "new record: [0-9]+ frames between jumps"
+    }
+  ]
+}

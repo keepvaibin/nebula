@@ -11,15 +11,13 @@ The `draw.post` service runs your mod's full-screen pixel programs over the pict
 
 A program's code has the same rules as a material shader's ([What a shader can't do](../../how-tos/writing-material-shaders.md)). Loops are counted before the shader is compiled, because the GPU runs it for every pixel and a loop that never ends stops the game. A loop is a `for` that counts its own counter from a whole number written in it to another, by a written step: `for (int i = 0; i < 16; i++)`, or with `<=`, `>`, `>=`, `--`, `+= 2`, `-= 2`. Nothing else in the loop may change the counter, and it is never given alone as an `out` or `inout` argument. `while` and `do` are refused, and so is a loop in a `#define` or a `#define`d name in a loop. A loop turns at most 256 times, and all the loops of a program together, counting the loops around each one and the functions it calls, at most 1024 times a pixel. The game checks a program again when `program` loads it, before compiling it, and a compile that takes more than 30 seconds is refused.
 
+The `.hlsl` file defines `float4 post(PostIn i)`. It reads the picture so far with `scene(uv)` and `scene_texel(pixel)`. When the program's json lists them under `reads`, it can also read `depth(uv)`, the distance from the eye along the view axis in game units, and `motion(uv)`, where that surface was the frame before, minus `uv`. Its parameters are globals of the same names, set from the stage's 16 floats. A program runs at one of two stages: `WORLD`, after the 3-D scene and the game's bloom and before the HUD, or `FRAME`, after the HUD. A mod has one program at each stage. Within a stage, mods' programs run in Mods-list order, bottom first, each reading the picture the one before it left, and they run for every picture drawn, in-between pictures included.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `draw.post` | 1.0 | None | `LUMA_SERVICE(slot, "draw.post", "1.0")` | `use svc.draw.post` |
 
 The header is `native/include/luma_draw_post.h`. In LumaScript, a service is called by the last part of its name, such as `post.` for `draw.post`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's draw.post service: a mod's full-screen pixel programs over the frame. No permission. A post program is cooked from the mod's assets/post/<name>.hlsl and post/<name>.json into <name>.post (LumaLink's `post` kind). The file defines `float4 post(PostIn i)`; it reads the frame so far with scene(uv) and scene_texel(pixel), and, when its json `reads` lists them, depth(uv) (the distance from the eye along the view axis, game units) and motion(uv) (where that surface was the frame before, minus uv). Its parameters are globals of their names, set from the stage's params (16 floats). Stages: WORLD, after the 3-D scene and the game's bloom, before 2-D; FRAME, after the HUD, before the present point. A mod has one program in each (its slot). In a stage the mods' programs run in Mods-list order, bottom first, each reading the one before. Every picture the host draws runs them, interpolated pictures too.
 
 ## Limits and constants
 
@@ -28,7 +26,7 @@ LumaCore's draw.post service: a mod's full-screen pixel programs over the frame.
 | `LUMA_DRAW_POST_PROGRAMS_MOST` | `8` | Programs one mod holds at once. |
 | `LUMA_DRAW_POST_PARAMS_MOST` | `16` | A stage's parameter floats (four rows of four). |
 | `LUMA_DRAW_POST_STAGES` | `2` | The number of stages, `LUMA_DRAW_POST_WORLD` and `LUMA_DRAW_POST_FRAME`. |
-| `LUMA_DRAW_POST_FILE_MAGIC` | `"NBPOST01"` | <name>.post in a mod's store, written by LumaLink's cook: little-endian, unaligned. `LUMA_DRAW_POST_FILE_MAGIC`, then u32 version (1), u32 reads (`LUMA_DRAW_POST_READS_`*), u32 param count, u32 text bytes, then each param (`LUMA_DRAW_POST_PARAM_BYTES`: char name[32] NUL-padded, u32 floats 1 to 4, u32 row 0 to 3, u32 column 0 to 3, float default[4]), then the text (UTF-8, the part LumaLink writes: the params mapped onto post_params and the mod's code; the host adds its prelude and entry). |
+| `LUMA_DRAW_POST_FILE_MAGIC` | `"NBPOST01"` | &lt;name&gt;.post in a mod's store, written by LumaLink's cook: little-endian, unaligned. `LUMA_DRAW_POST_FILE_MAGIC`, then u32 version (1), u32 reads (`LUMA_DRAW_POST_READS_`*), u32 param count, u32 text bytes, then each param (`LUMA_DRAW_POST_PARAM_BYTES`: char name[32] NUL-padded, u32 floats 1 to 4, u32 row 0 to 3, u32 column 0 to 3, float default[4]), then the text (UTF-8, the part LumaLink writes: the params mapped onto post_params and the mod's code; the host adds its prelude and entry). |
 | `LUMA_DRAW_POST_FILE_VERSION` | `1` | The version in a `.post` file (the u32 after the magic). |
 | `LUMA_DRAW_POST_HEADER_BYTES` | `24` | The bytes of a `.post` file's header: the magic and four u32. |
 | `LUMA_DRAW_POST_PARAM_BYTES` | `60` | The bytes of one param in a `.post` file. |
@@ -64,7 +62,7 @@ post.program(name: text) -> post.Program?
 int32_t program(const LumaMod* mod, const char* name, LumaDrawPostProgram* out);
 ```
 
-Call it on the game thread. The mod's cooked post program `name` (<name>.post in its store), compiled by the host for this device. It returns `LUMA_OK` and sets `*out`. A null or empty name or out, a name from the store's root ('/'), with "..", '\\' or ':' (another mod's programs are not the mod's): `LUMA_E_ARGUMENT` (reported); no such program: `LUMA_E_NOT_FOUND`, `Draw.Post.Missing` (540); the device's compiler refused it: `LUMA_E_ARGUMENT`, `Draw.Post.Compile` (541) with the compiler's first error; it reads motion and this frame has no motion vectors (temporal upscaling off): `LUMA_E_ABSENT`, `Draw.Post.NoMotion` (542); `LUMA_DRAW_POST_PROGRAMS_MOST` held: `LUMA_E_LIMIT` (reported).
+Call it on the game thread. The mod's cooked post program `name` (&lt;name&gt;.post in its store), compiled by the host for this device. It returns `LUMA_OK` and sets `*out`. A null or empty name or out, a name from the store's root ('/'), with "..", '\\' or ':' (another mod's programs are not the mod's): `LUMA_E_ARGUMENT` (reported); no such program: `LUMA_E_NOT_FOUND`, `Draw.Post.Missing` (540); the device's compiler refused it: `LUMA_E_ARGUMENT`, `Draw.Post.Compile` (541) with the compiler's first error; it reads motion and this frame has no motion vectors (temporal upscaling off): `LUMA_E_ABSENT`, `Draw.Post.NoMotion` (542); `LUMA_DRAW_POST_PROGRAMS_MOST` held: `LUMA_E_LIMIT` (reported).
 
 ### `set`
 

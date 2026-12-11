@@ -710,9 +710,29 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
                 pad_levels[pad_count++] = {pad.sample.scheme, pad.sample};
             }
         }
-        galaxy::input::mod_actions::sample(frame.host_menu || galaxy::luma_input::text_open(), use_keyboard, keyboard_levels,
-                                           std::span<const galaxy::input::mod_actions::PadLevels>(pad_levels.data(), pad_count),
-                                           game_held);
+        const galaxy::input::mod_actions::GameGate gate = galaxy::input::mod_actions::sample(
+            frame.host_menu || galaxy::luma_input::text_open(), use_keyboard, keyboard_levels,
+            std::span<const galaxy::input::mod_actions::PadLevels>(pad_levels.data(), pad_count), game_held);
+        // A chord's buttons as the game gets them (GameGate, MODQA-053): a mod's Minus+Left no longer pauses the game.
+        if ((gate.hide | gate.tap) != 0u) {
+            const auto gated = [&gate](bool& button, GameInput target) {
+                const std::uint32_t bit = galaxy::input::game_input_bit(target);
+                button = (button && (gate.hide & bit) == 0u) || (gate.tap & bit) != 0u;
+            };
+            gated(snapshot.buttons.a, GameInput::A);
+            gated(snapshot.buttons.b, GameInput::B);
+            gated(snapshot.buttons.one, GameInput::One);
+            gated(snapshot.buttons.two, GameInput::Two);
+            gated(snapshot.buttons.plus, GameInput::Plus);
+            gated(snapshot.buttons.minus, GameInput::Minus);
+            gated(snapshot.buttons.home, GameInput::Home);
+            gated(snapshot.buttons.up, GameInput::DpadUp);
+            gated(snapshot.buttons.down, GameInput::DpadDown);
+            gated(snapshot.buttons.left, GameInput::DpadLeft);
+            gated(snapshot.buttons.right, GameInput::DpadRight);
+            gated(snapshot.buttons.c, GameInput::C);
+            gated(snapshot.buttons.z, GameInput::Z);
+        }
     }
     return result;
 }

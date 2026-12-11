@@ -42,7 +42,7 @@ A mod can ask to load after or before other mods with the `load` key in `luma.js
 
 ## A mod's code library
 
-A mod with code carries one library for each platform in its `code` folder. Nebula loads the library for the device it runs on. A mod with code but no library for the device is off on that device, with the reason on the **Mods** page. By default, `lumalink build` builds all nine platforms.
+A mod with code carries one library for each platform in its `code` folder. Nebula loads the library for the device it runs on. A mod with code but no library for the device is off on that device, with the reason on the **Mods** page. By default, `lumalink build` builds the seven platforms Nebula runs mods on, and `lumalink check` checks the code for the same seven.
 
 When Nebula refuses a library, the reason is one of the validator's codes, shown in the player's language on the **Mods** page and in English in the game's log. For the list of codes, see [Validator rules](../reference/validator-rules.md).
 

@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 177u
+#define NEBULA_GAME_API_VERSION 179u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -468,6 +468,13 @@ enum {
     /* The window's safe area (notches, rounded corners, system bars) at its top right: the top inset in thousandths of
        the window's height in the low 16 bits, the right inset in thousandths of its width in the high 16; 0 none. */
     NEBULA_OPTION_SAFE_TOP_RIGHT,
+    /* 1 when this start plays on Dev Mode's 120-star preset saves (--dev-save preset:120stars): a save folder with no
+       save yet starts with user file 1 a finished game (NebulaPresetSave); 0 otherwise. The same all session. */
+    NEBULA_OPTION_DEV_PRESET_SAVE,
+    /* Dev Mode's messages reloads asked so far (0 without Dev Mode; CONTRACT-M1-M2 8.3): when it is not the number the
+       game last took, the game reads its messages again from the store as it is now, then reports
+       NEBULA_CONTEXT_DEV_TEXT_READ with it. */
+    NEBULA_OPTION_DEV_TEXT_RELOAD,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */
@@ -539,7 +546,8 @@ enum {
     NEBULA_SETTINGS_ROW_HELD = 256,      /* the mod picked up to move: the arrows move it */
     NEBULA_SETTINGS_ROW_SLIDER = 512,    /* a setting along a range: `slider_steps` from its first value, at `slider_at` */
     NEBULA_SETTINGS_ROW_BINDING = 1024,  /* a control's binding: changing it waits for an input */
-    NEBULA_SETTINGS_ROW_SHARED = 2048,   /* a binding with an input another control is bound to as well: shown red */
+    NEBULA_SETTINGS_ROW_SHARED = 2048,   /* shown red: a binding with an input another control is bound to as well, or
+                                            (with MOD_OFF or MOD_ON) a mod with errors */
 };
 
 /* The game's button icons (its picture font's A, B, C, Z, 1, 2, Plus, Minus, HOME and Control Pad, in this order):
@@ -681,7 +689,8 @@ enum {
                                                 hidden): save: APPLY, every control where the game places it: REVERT,
                                                 cancel: CLOSE */
     NEBULA_SETTINGS_STATUS_MOD_ABOUT,        /* a mod's description and pictures, a page at a time: `long_text` the page's
-                                                text, `picture` its picture (either may be empty), `status_number` its
+                                                text, `picture` its picture (either may be empty; over the text with
+                                                picture_header), `status_number` its
                                                 number from 1, or for a picture page whose picture is not shown
                                                 -(number * 4 + 1 it loads, 2 it can't be read, 3 it is missing);
                                                 next: APPLY, before: REVERT, back: CLOSE */
@@ -792,6 +801,17 @@ typedef struct NebulaMenuFinger {
     float vx, vy;    /* its speed as it was lifted, in the same units a second (0 when it held still first) */
 } NebulaMenuFinger;
 
+/* The most parts a screen's place has (NebulaSettingsView's crumbs). */
+#define NEBULA_SETTINGS_CRUMBS_MAX 3u
+
+/* The settings footer's buttons (NebulaSettingsView's footer). */
+enum {
+    NEBULA_SETTINGS_FOOTER_PAGE = 0, /* Apply (NEBULA_SETTINGS_APPLY) and Back (NEBULA_SETTINGS_CLOSE) */
+    NEBULA_SETTINGS_FOOTER_DONE,     /* one button with Apply's key: NEBULA_SETTINGS_APPLY (an import's result: Done) */
+    NEBULA_SETTINGS_FOOTER_BACK,     /* one button with Back's key: NEBULA_SETTINGS_CLOSE (back, or a question's safe no) */
+    NEBULA_SETTINGS_FOOTER_NONE,     /* none: the screen's answer is on its rows, or nothing is answered (a save written) */
+};
+
 typedef struct NebulaSettingsView {
     uint32_t open;
     uint32_t page;
@@ -836,7 +856,29 @@ typedef struct NebulaSettingsView {
     /* 1: the scene plays under the menu (a mod's live pause), given no controls, so the menu does not hold it; it holds
        it again at 0. */
     uint32_t scene_live;
+    /* 1: `picture` is the page's header, over its text (a mod's banner on its first ABOUT page, at most
+       NEBULA_ABOUT_HEADER_ROWS - 1 of the page's rows high, the last row the room under it); 0: it goes under the text. */
+    uint32_t picture_header;
+    /* 1: a question or a screen of its own is up (a window over the page, a mod's page, the mod log, an import's result,
+       a MODS question, a save import): the pages are not turned, by key, button or swipe, until it is answered or left. */
+    uint32_t locked;
+    /* 1: changes wait to be applied: Apply and Undo have something to do. */
+    uint32_t pending;
+    /* A screen of its own: where it is, `crumb_count` parts shown in order in the pages' buttons' place, which do not
+       show ("MODS", "LOG"). Each part is a host text, translated as the rows' are; the last one is a name, shown as is,
+       when `crumb_last_name` is 1. With no parts the pages' buttons show. */
+    uint32_t crumb_count;
+    const char* crumbs[NEBULA_SETTINGS_CRUMBS_MAX];
+    uint32_t crumb_last_name;
+    /* The footer's buttons: NEBULA_SETTINGS_FOOTER_*. */
+    uint32_t footer;
+    /* NEBULA_SETTINGS_FOOTER_DONE's and _BACK's one button: its word, a host text translated as the rows' are (empty:
+       Apply's or Back's own word). */
+    const char* footer_word;
 } NebulaSettingsView;
+
+/* The rows of 18 units (the page's 12-unit letters, 1.5 apart) the ABOUT window's first page keeps for a header. */
+#define NEBULA_ABOUT_HEADER_ROWS 6u
 
 /* What a benchmark step measures (NebulaBenchmarkState). */
 enum {
@@ -1182,6 +1224,12 @@ typedef struct NebulaHostServices {
     /* How many device restarts have dropped what texture_hd handed over: when it changes, the game hands its larger
        paintings again. Game thread. */
     uint32_t (*texture_hd_lost)(void* user);
+    /* A mod's input action (a key option of its luma.json, services/input.md) as the player presses it now, for its
+       keycap: on the controller the button icons show, the player's first binding there, else its default there (the
+       keyboard's key, or its game controls joined by '+'). Short names as Controls shows them ("F5", "W",
+       "MouseMiddle", "Minus+Plus"). Written with its 0 into `text`; returns its length, 0 when the mod has no such
+       action, it has nothing on that controller, or it does not fit in `capacity` bytes. Game thread. */
+    uint32_t (*mod_action_keys)(void* user, const char* mod_id, const char* action, char* text, uint32_t capacity);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */
@@ -1220,6 +1268,7 @@ enum {
     NEBULA_CONTEXT_SCENE_LOADING,         /* each frame: 1 while the scene controller loads a scene (from the old scene's end
                                              to the new one's start, the title to galaxy load among them), 0 while a scene
                                              plays: the host's display lead moves only then (render/present_clock.h) */
+    NEBULA_CONTEXT_DEV_TEXT_READ,         /* the NEBULA_OPTION_DEV_TEXT_RELOAD number whose messages the game has read again */
 };
 
 #define NEBULA_MOVIE_AUDIO_QUEUE_FRAMES 20

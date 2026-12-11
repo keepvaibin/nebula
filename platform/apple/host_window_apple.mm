@@ -1973,7 +1973,7 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
 }
 
 // The system's save panel, answered on the main thread; the file is copied where the player chose.
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+void save_copy(const std::filesystem::path& file, SaveKind kind, std::function<void(SaveCopy)> done) {
     using namespace galaxy::sdl;
     auto shared = std::make_shared<std::function<void(SaveCopy)>>(std::move(done));
     const std::filesystem::path source = file;
@@ -1982,7 +1982,7 @@ void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> 
         @autoreleasepool {
             NSSavePanel* const panel = [NSSavePanel savePanel];
             panel.nameFieldStringValue = @(name.c_str());
-            panel.message = said("Export saves");
+            panel.message = said(kind == SaveKind::Modpack ? "Export modpack" : "Export saves");
             g_panels.fetch_add(1, std::memory_order_relaxed);
             update_cursor();
             const auto finished = ^(NSModalResponse result) {

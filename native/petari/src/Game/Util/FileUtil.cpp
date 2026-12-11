@@ -107,6 +107,19 @@ namespace MR {
         return archiveIn(pFilePath, nullptr, true, ppArena);
     }
 
+    AssetFolder* reloadArchive(const char* pFilePath, NebulaArena* pArena) {
+        MR::FormattedName filePath;
+        languagePath(filePath, pFilePath, false);
+        const s32 entry = findIn(filePath.c_str(), false);
+        const AssetFolder* const pHeld = GameAssets::findArchive(filePath.c_str(), nullptr);
+        if (entry < 0 || (pHeld != nullptr && pHeld->getEntry() == entry)) {
+            return nullptr;
+        }
+        AssetFolder* const pFolder = new (pArena, 0) AssetFolder(entry, GameAssets::load(entry, nullptr, 0, pArena, nullptr));
+        GameAssets::replaceArchive(filePath.c_str(), pFolder, pArena);
+        return pFolder;
+    }
+
     NebulaArena* getArchiveArena(const char* pFilePath) {
         MR::FormattedName filePath;
         makeFileNameConsideringLanguage(filePath, pFilePath);

@@ -5,6 +5,13 @@
   ],
   "sections": [
     { "id": "get-started", "group": "learn", "dir": "get-started", "icon": "✦" },
+    {
+      "id": "learn-lumascript",
+      "group": "learn",
+      "dir": "get-started/learn-lumascript",
+      "shortTitle": "Learn LumaScript",
+      "icon": "▶"
+    },
     { "id": "concepts", "group": "learn", "dir": "concepts", "icon": "◎" },
     { "id": "how-tos", "group": "learn", "dir": "how-tos", "icon": "✓" },
     { "id": "tutorials", "group": "learn", "dir": "tutorials", "icon": "★" },
@@ -47,6 +54,8 @@
       "icon": "≡",
       "pages": [
         "luma-json.md",
+        "pack-json.md",
+        "rich-text.md",
         "luma-file-format.md",
         "table-keys.md",
         "test-files.md",

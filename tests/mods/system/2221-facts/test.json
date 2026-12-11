@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2221-facts",
-  "about": "facts: the system's platform, x64 on Windows and Linux and ARM64 on Android and iOS, the run's renderer, the disc's region and id, LumaCore 1.0, en-US, os and gpu empty",
+  "about": "facts: the system's platform, x64 on Windows and Linux and ARM64 on Android and iOS, the run's renderer, the disc's region and id, LumaCore 1.0, en-US, os and gpu empty, Dev Mode off, and a 1.0-sized struct given no more than 1.0 has",
   "proves": [
     "services.system"
   ],
@@ -125,6 +125,22 @@
     },
     {
       "fact": "mod.sys-facts.gpu_empty",
+      "is": 1
+    },
+    {
+      "fact": "mod.sys-facts.dev_mode",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-facts.reserved2",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-facts.facts_320",
+      "is": 0
+    },
+    {
+      "fact": "mod.sys-facts.facts_320_untouched",
       "is": 1
     }
   ]

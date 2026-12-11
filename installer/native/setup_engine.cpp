@@ -3,6 +3,7 @@
 
 #include "text.h"
 
+#include <tuple>
 #include <objbase.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -846,6 +847,7 @@ namespace integration {
 namespace {
 const wchar_t* const kUninstallKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Nebula";
 const wchar_t* const kLumaFileType = L"Nebula.LumaMod";
+const wchar_t* const kPackFileType = L"Nebula.LumaPack";
 const wchar_t* const kLinkScheme = L"nebula";
 const wchar_t* const kRemoverPrefix = L"Nebula-Uninstall-";
 
@@ -900,19 +902,19 @@ void DeleteTreeKey(const wstring& path) {
     RegDeleteKeyW(HKEY_CURRENT_USER, path.c_str());
 }
 
-// Nebula's own entries of HKCU\Software\Classes\.luma (the default, when it is still Nebula's, and its Open with
-// entry) go; the rest, such as LumaLink's, stays. The key goes only once it is empty.
-void RemoveLumaEntries() {
-    const wstring extension = L"Software\\Classes\\.luma";
+// Nebula's own entries of HKCU\Software\Classes\<ending> (the default, when it is still Nebula's `fileType`, and
+// its Open with entry) go; the rest, such as LumaLink's, stays. The key goes only once it is empty.
+void RemoveFileEntries(const wchar_t* ending, const wchar_t* fileType) {
+    const wstring extension = wstring(L"Software\\Classes\\") + ending;
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, extension.c_str(), 0, KEY_READ | KEY_WRITE, &key) != ERROR_SUCCESS) return;
     wchar_t value[256] = {};
     DWORD size = sizeof(value);
-    if (RegGetValueW(key, nullptr, nullptr, RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS && wcscmp(value, kLumaFileType) == 0)
+    if (RegGetValueW(key, nullptr, nullptr, RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS && wcscmp(value, fileType) == 0)
         RegDeleteValueW(key, nullptr);
     HKEY openWith = nullptr;
     if (RegOpenKeyExW(key, L"OpenWithProgids", 0, KEY_READ | KEY_WRITE, &openWith) == ERROR_SUCCESS) {
-        RegDeleteValueW(openWith, kLumaFileType);
+        RegDeleteValueW(openWith, fileType);
         DWORD values = 0, keys = 0;
         RegQueryInfoKeyW(openWith, nullptr, nullptr, nullptr, &keys, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr);
         RegCloseKey(openWith);
@@ -961,17 +963,18 @@ std::vector<wstring> Register(const InstallLayout& layout, const wstring& versio
         for (const wchar_t* name : {L"LumaLinkWindow", L"LumaLinkCommand", L"LumaLinkPath"}) nebula.Delete(name);
     }
 #if !defined(NEBULA_NO_MODS)
-    // Double-clicking a mod's file adds it; Nebula is also listed under Open with, beside LumaLink.
-    {
-        Key extension(L"Software\\Classes\\.luma");
-        extension.Set(nullptr, kLumaFileType);
-        Key openWith(L"Software\\Classes\\.luma\\OpenWithProgids");
-        openWith.SetNone(kLumaFileType);
-        Key type(wstring(L"Software\\Classes\\") + kLumaFileType);
-        type.Set(nullptr, L"Nebula mod");
-        Key typeIcon(wstring(L"Software\\Classes\\") + kLumaFileType + L"\\DefaultIcon");
+    // Double-clicking a mod's or a modpack's file adds it; Nebula is also listed under Open with, beside LumaLink.
+    for (const auto& [ending, fileType, name] : {std::tuple{L".luma", kLumaFileType, L"Nebula mod"},
+                                                 std::tuple{L".lumas", kPackFileType, L"Nebula modpack"}}) {
+        Key extension(wstring(L"Software\\Classes\\") + ending);
+        extension.Set(nullptr, fileType);
+        Key openWith(wstring(L"Software\\Classes\\") + ending + L"\\OpenWithProgids");
+        openWith.SetNone(fileType);
+        Key type(wstring(L"Software\\Classes\\") + fileType);
+        type.Set(nullptr, name);
+        Key typeIcon(wstring(L"Software\\Classes\\") + fileType + L"\\DefaultIcon");
         typeIcon.Set(nullptr, icon);
-        Key open(wstring(L"Software\\Classes\\") + kLumaFileType + L"\\shell\\open\\command");
+        Key open(wstring(L"Software\\Classes\\") + fileType + L"\\shell\\open\\command");
         open.Set(nullptr, L"\"" + starter + L"\" --import \"%1\"");
     }
     // nebula: links: the mod they name is imported (the game asks before it downloads anything).
@@ -1079,7 +1082,9 @@ void Uninstall(const InstallLayout& layout, bool removeUserData) {
         DeleteTreeKey(kUninstallKey);
         DeleteTreeKey(L"Software\\Nebula");
         DeleteTreeKey(wstring(L"Software\\Classes\\") + kLumaFileType);
-        RemoveLumaEntries();
+        DeleteTreeKey(wstring(L"Software\\Classes\\") + kPackFileType);
+        RemoveFileEntries(L".luma", kLumaFileType);
+        RemoveFileEntries(L".lumas", kPackFileType);
         DeleteTreeKey(wstring(L"Software\\Classes\\") + kLinkScheme);
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     }

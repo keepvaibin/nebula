@@ -127,7 +127,7 @@ game's languages.
 | Disc | Languages |
 |---|---|
 | North America (RMGE01) | English, French, Spanish |
-| Europe (RMGP01) | English, French, German, Spanish, Italian |
+| Europe (RMGP01) | English, French, German, Spanish, Italian, Dutch |
 | Japan (RMGJ01) | Japanese |
 
 ## Mods

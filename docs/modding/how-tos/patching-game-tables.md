@@ -37,6 +37,14 @@ A patch is a JSON file at `layers/LAYER/patches/GAME-PATH.json` in your mod. For
 layers/base/patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json
 ```
 
+To start one with the table's key already in it, run `lumalink add patch` in your mod's folder:
+
+```shell
+lumalink add patch StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo
+```
+
+It writes the file above with `"key": ["l_id"]` and an empty `set`, and never writes over a patch that is there. In the LumaLink window, **Explore the game** does the same for any table you find in it. For more information, see [The LumaLink window](../reference/lumalink-commands/window.md#exploring-your-game).
+
 The file says which key it uses and what to change:
 
 ```json

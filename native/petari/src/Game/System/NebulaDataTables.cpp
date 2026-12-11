@@ -88,7 +88,15 @@ namespace {
     }
 }  // namespace
 
+namespace {
+    const u8* sGalaxyInfoTable = nullptr;
+}  // namespace
+
 namespace NebulaDataTables {
+    bool isGalaxyInfoTableMade() {
+        return sGalaxyInfoTable != nullptr;
+    }
+
     void addGalaxy(const AddedGalaxy& rGalaxy) {
         AddedGalaxy* pGalaxies = new (NebulaArena::root(), 0) AddedGalaxy[sAddedGalaxyCount + 1];
         for (s32 i = 0; i < sAddedGalaxyCount; i++) {
@@ -101,14 +109,14 @@ namespace NebulaDataTables {
     }
 
     const void* getGalaxyInfoTable() {
-        static const u8* sTable = nullptr;
-        if (sTable == nullptr) {
-            sTable = load("GalaxyInfoTable.bcsv");
+        if (sGalaxyInfoTable == nullptr) {
+            const u8* pTable = load("GalaxyInfoTable.bcsv");
             if (sAddedGalaxyCount != 0) {
-                sTable = withAddedGalaxies(sTable);
+                pTable = withAddedGalaxies(pTable);
             }
+            sGalaxyInfoTable = pTable;
         }
-        return sTable;
+        return sGalaxyInfoTable;
     }
 
     const void* getStoryProgressTable() {

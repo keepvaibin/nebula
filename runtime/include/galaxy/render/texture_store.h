@@ -183,6 +183,7 @@ public:
     // While a scene waits for them behind its loading screen: more of each frame goes to their uploads.
     void set_replacements_hurried(bool hurried) noexcept { replacements_hurried_.store(hurried, std::memory_order_relaxed); }
     [[nodiscard]] TexturePacks::Stats texture_pack_stats() const noexcept { return packs_.stats(); }
+    [[nodiscard]] std::uint64_t texture_pack_live_reload() const noexcept { return packs_.live_reload(); }
 
     // The movie: `frame`'s planes as textures NEBULA_TEXTURE_MOVIE_Y, _U and _V until the next call; null: none.
     void set_movie_override(const MovieFrameMark& mark, const MovieFrame* frame);

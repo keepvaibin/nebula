@@ -9,7 +9,8 @@ namespace galaxy::input {
 
 // Controller access to the native settings overlay. View+Menu (XInput Back+Start) toggles it.
 // While it is open, the pad drives it: the D-pad or left stick moves and changes, A changes (or chooses in the HOME Menu),
-// Y applies, X reverts, LB/RB switch pages, and B or Menu closes it. The game sees a neutral pad.
+// Y applies, X reverts, LB/RB switch pages, B closes it and Menu closes it as View+Menu does (no question is answered
+// by it). The game sees a neutral pad.
 // Buttons held across a toggle, or while the overlay is open, stay hidden from the game until
 // released, so the chord never reaches the pause menu and the closing press never reaches the
 // game. Output keys are the overlay's keyboard keys (Win32 virtual-key codes).
@@ -45,6 +46,10 @@ inline constexpr std::uint8_t kKeyDown = 0x28u;
 inline constexpr std::uint8_t kKeyAccept = 0x2Bu;
 // The controller's own home button while a menu shows: VK_HOME, which closes the HOME Menu it opened.
 inline constexpr std::uint8_t kKeyHome = 0x24u;
+// Menu (Start) alone: VK_APPS, a key of its own. The settings menu reads it as F1 (a page closes, asking first with
+// changes waiting; a mod's page, the log or an import's result goes back; a question takes it and does nothing:
+// MODQA-064); the benchmark's run, the HOME Menu and the boot read it as Escape, as before.
+inline constexpr std::uint8_t kKeyMenu = 0x5Du;
 
 inline constexpr std::uint64_t kRepeatDelayMs = 400u;
 inline constexpr std::uint64_t kRepeatIntervalMs = 110u;
@@ -112,8 +117,11 @@ struct NativeSettingsPadStep {
         if ((pressed & kHome) != 0u) {
             emit(kKeyHome);
             state.repeat = 0u;
-        } else if ((pressed & (kB | kStart)) != 0u) {
+        } else if ((pressed & kB) != 0u) {
             emit(kKeyClose);
+            state.repeat = 0u;
+        } else if ((pressed & kStart) != 0u) {
+            emit(kKeyMenu);
             state.repeat = 0u;
         } else {
             if ((pressed & kShoulderLeft) != 0u) emit(kKeyPreviousPage);

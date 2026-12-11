@@ -113,7 +113,7 @@
         </dict>
     </array>
     <!-- mods:begin (build_ios.sh -n takes everything to mods:end out: a build with no mod support) -->
-    <!-- .luma mods: "Open in Nebula" from Files or a share sheet imports them (the game's Mods page shows the result). -->
+    <!-- .luma mods and .lumas modpacks: "Open in Nebula" from Files or a share sheet imports them (the game's Mods page shows the result). -->
     <key>UTExportedTypeDeclarations</key>
     <array>
         <dict>
@@ -133,6 +133,27 @@
                 </array>
             </dict>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>dev.nebula.lumas</string>
+            <key>UTTypeDescription</key>
+            <string>Nebula modpack</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>lumas</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>application/x-nebula-lumas</string>
+                </array>
+            </dict>
+        </dict>
     </array>
     <key>CFBundleDocumentTypes</key>
     <array>
@@ -146,6 +167,18 @@
             <key>LSItemContentTypes</key>
             <array>
                 <string>dev.nebula.luma</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Nebula modpack</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>dev.nebula.lumas</string>
             </array>
         </dict>
     </array>

@@ -3,6 +3,7 @@
 // the index stays in memory; any thread may read at once.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -30,6 +31,13 @@ class AssetStore {
 public:
     // Mods' cooked files over this store (cook/overlay.rs): found first, by the same paths. False when it cannot be read.
     bool attach_overlay(const std::filesystem::path& path);
+    // Dev Mode's tables and messages reloads (CONTRACT-M1-M2 8.3): the mods' store at `path`, cooked again, stands for the
+    // newest one attached. A find gives its files from now on, and no longer the old one's; an entry, index or position
+    // given out before still reads the old one's bytes, as the old store stays open until this one closes. Any thread
+    // may read meanwhile. False, and nothing changed, when none is attached or `path` cannot be read.
+    bool replace_overlay(const std::filesystem::path& path);
+    // A mods' store is attached (attach_overlay).
+    [[nodiscard]] bool has_overlay() const noexcept { return over() != nullptr; }
     AssetStore() = default;
     AssetStore(const AssetStore&) = delete;
     AssetStore& operator=(const AssetStore&) = delete;
@@ -106,7 +114,14 @@ private:
 
     // Positions past this are the overlay's; indices past count_ are its nodes.
     static constexpr std::uint64_t kOverlayPosition = std::uint64_t{1} << 50u;
-    std::unique_ptr<AssetStore> overlay_;
+    // The mods' store over this one (attach_overlay, replace_overlay), owned by overlay_owned_. Read by any thread: set
+    // before it is published, and never taken away while this store is open.
+    std::atomic<AssetStore*> overlay_{nullptr};
+    std::unique_ptr<AssetStore> overlay_owned_;
+    // Replaced by a newer mods' store (replace_overlay): a find no longer gives this store's own entries, though one
+    // given out before still reads them.
+    std::atomic<bool> retired_{false};
+    [[nodiscard]] AssetStore* over() const noexcept { return overlay_.load(std::memory_order_acquire); }
     // With mods: the game's own language folder (its English, else its first) that a language a mod adds falls back to.
     std::string language_fallback_;
     std::vector<std::uint8_t> index_;

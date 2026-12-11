@@ -9,23 +9,21 @@ contentType: reference
 
 The `assets` service finds and reads files of the game and of your mod, lets your mod provide files the game reads, and cooks content at run time.
 
+Reading needs no permission. Every call returns at once: the game's files are mapped for the whole session, so only the first read of a file's bytes can touch the drive, as the game's own first read does. From 1.1, your mod can also hand files to the game while it runs, and the game cooks them as it cooks its own.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `assets` | 1.1 | None | `LUMA_SERVICE(slot, "assets", "1.1")` | `use svc.assets` |
 
 The header is `native/include/luma_assets.h`. In LumaScript, a service is called by the last part of its name, such as `assets.` for `assets`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
-### Details from the header
-
-LumaCore's assets service. Layer 1: the game's files as the game reads them, by path: what is there, its bytes, a folder's entries, with the mods' files over the game's or the game's own under them. No permission: every mod may read the game. Every call is the game thread's and returns at once (the store is mapped for the whole session: no call waits on the drive; the first read of a file's bytes may, as the game's own first read of them does). 1.1: a mod's files given to the game at run time (providers), in the game's form or in the disc's, cooked by the game's own cooker.
-
 ## Limits and constants
 
 | Name | Value | Description |
 |---|---|---|
-| `LUMA_ASSETS_PATH_MOST` | `1023` | A path (the game's, from the store's root): '/' between parts, letters in either case, "." and ".." steps; a disc path is taken as the game's (an archive "ObjectData/Kuribo.arc" is the folder "ObjectData/Kuribo", a file inside it "ObjectData/Kuribo.arc/kuribo.bdl" that folder's file; ".szs" likewise). A mod path `<id>:<path>` is the file a mod's layer has at assets/<path>, any mod's. At most `LUMA_ASSETS_PATH_MOST` bytes. |
+| `LUMA_ASSETS_PATH_MOST` | `1023` | A path (the game's, from the store's root): '/' between parts, letters in either case, "." and ".." steps; a disc path is taken as the game's (an archive "ObjectData/Kuribo.arc" is the folder "ObjectData/Kuribo", a file inside it "ObjectData/Kuribo.arc/kuribo.bdl" that folder's file; ".szs" likewise). A mod path `<id>:<path>` is the file a mod's layer has at assets/&lt;path&gt;, any mod's. At most `LUMA_ASSETS_PATH_MOST` bytes. |
 | `LUMA_ASSETS_GAME_ONLY` | `1` | The game's own file or folder, under any mod's that replaces it. |
-| `LUMA_ASSETS_PROVIDE_FILES_MOST` | `4096` | 1.1. At most this many files in one provide, and this many bytes provided by one mod over a session (copies of what it provided and withdrew included: the game may still hold them, so they stay until the game ends). |
+| `LUMA_ASSETS_PROVIDE_FILES_MOST` | `4096` | 1.1. At most this many files in one provide, and this many bytes provided by one mod over a session (copies of what it provided and withdrew included: the game may still hold them, so they stay until the game ends; counted by the mod's id, so its reloads and starts again in the session share them). |
 | `LUMA_ASSETS_PROVIDE_MOST` | `(256ull * 1024ull * 1024ull)` | 1.1. Bytes one mod may provide over a session, copies of what it provided and withdrew included. |
 | `LUMA_ASSETS_COOKS_MOST` | `8` | 1.1. Cooks one mod may have waiting or running at once. |
 
@@ -87,7 +85,7 @@ Its size in version 1.0 is 32 bytes.
 |---|---|
 | `const char* path` | Inside the folder provided: '/' between parts, no "." or ".." parts; null or "" with a count of 1: the file is the path itself. |
 | `const void* data` | Its bytes, copied by the call; null only with bytes 0. |
-| `uint64_t bytes` | A file's length; a folder's 0. |
+| `uint64_t bytes` | The bytes at `data`. |
 
 ## `assets` functions
 
@@ -103,7 +101,7 @@ assets.find(path: text, flags: u32) -> assets.AssetInfo?
 int32_t find(const LumaMod* mod, const char* path, uint32_t flags, LumaAssetInfo* out);
 ```
 
-What is at `path` into `*out` (out->size set by the mod). `LUMA_OK`; nothing there: `LUMA_E_NOT_FOUND` (an answer, not reported). A null or too long path, a null out or out->size under 8, flags other than `LUMA_ASSETS_GAME_ONLY`: `LUMA_E_ARGUMENT` (reported).
+What is at `path` into `*out` (out-&gt;size set by the mod). `LUMA_OK`; nothing there: `LUMA_E_NOT_FOUND` (an answer, not reported). A null or too long path, a null out or out-&gt;size under 8, flags other than `LUMA_ASSETS_GAME_ONLY`: `LUMA_E_ARGUMENT` (reported).
 
 ### `bytes`
 

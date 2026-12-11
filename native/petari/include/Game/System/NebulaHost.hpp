@@ -121,6 +121,12 @@ namespace NebulaHost {
         nebula_host()->button_icons(nebula_host()->user, pIcons);
     }
 
+    // A mod's input action as the player presses it now ("F5", "Minus+Plus"): its length, 0 for none.
+    inline u32 modActionKeys(const char* pModId, const char* pAction, char* pText, u32 capacity) {
+        const NebulaHostServices* const host = nebula_host();
+        return host->mod_action_keys != nullptr ? host->mod_action_keys(host->user, pModId, pAction, pText, capacity) : 0;
+    }
+
     inline void textureHd(u32 texture, const void* pHd) {
         nebula_host()->texture_hd(nebula_host()->user, texture, pHd);
     }

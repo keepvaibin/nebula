@@ -293,7 +293,8 @@ void TexturePacks::configure(const TexturePackSettings& settings) {
     const bool enable = settings.enabled && !settings.packs.empty();
     const bool was_enabled = configured_ && settings_.enabled && !settings_.packs.empty();
     const bool reindex = enable && (!was_enabled || settings.packs != settings_.packs ||
-                                    settings.pack_categories_off != settings_.pack_categories_off);
+                                    settings.pack_categories_off != settings_.pack_categories_off ||
+                                    settings.reload != settings_.reload);
     const bool disable = !enable && (was_enabled || !configured_);
     // Dumping covers textures decoded from now on: the cache decodes everything again.
     changed_ = changed_ || (configured_ && settings.dump != settings_.dump);
@@ -315,8 +316,10 @@ void TexturePacks::configure(const TexturePackSettings& settings) {
     const std::vector<std::filesystem::path> packs = settings_.packs;
     const std::vector<std::uint32_t> categories_off = settings_.pack_categories_off;
     const std::uint64_t generation = ++generation_;
-    submit([this, packs, categories_off, generation] {
+    const std::uint64_t reload = settings_.reload;
+    submit([this, packs, categories_off, generation, reload] {
         std::shared_ptr<Index> index = build_index(packs, categories_off, generation);
+        index->reload = reload;
         std::lock_guard<std::mutex> lock(mutex_);
         built_ = std::move(index);
     });

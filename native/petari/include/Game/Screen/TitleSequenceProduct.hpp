@@ -41,6 +41,7 @@ private:
     void decide();
     void initVersion();
     void stepVersion(f32 target);
+    void setVersionText();
 
     TitleSequenceProductSub::LogoLayout* mLogoLayout;
     SimpleLayout* mPressStartLayout;
@@ -52,6 +53,7 @@ private:
     Ui::Pane* mVersionRoot;
     Ui::TextBox* mVersionText;
     f32 mVersionAlpha;
+    u32 mVersionBadge;  // the mods' title badge (ui 1.4) the line shows: luma::ui::panels::badgeRevision()
 };
 
 namespace TitleSequenceProductSub {

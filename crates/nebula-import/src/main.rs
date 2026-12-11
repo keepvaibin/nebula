@@ -11,6 +11,9 @@
 //!       Cooks a content folder packed before cooking (an update's migration, D-07), with the same output lines.
 //!   nebula-import movie <AV1 WebM or IVF> [<WAV, FLAC or Ogg Vorbis>] <name>.nmov
 //!       A replacement movie for the movies folder, played on every system in place of the game's movie <name>.
+//!   nebula-import luma-target <luma folder> <Nebula version> [--no-dev-mode]
+//!       Writes target.json and capabilities.json into a package's luma folder (its self-description, services list
+//!       and SDK already there), as LumaLink reads them to match this Nebula (CONTRACT-M1-M2 2).
 //!
 //! A failure prints `Error: <reason>` on stderr and exits with code 1.
 
@@ -37,8 +40,25 @@ fn main() -> ExitCode {
     }
 }
 
+/// `--help`: each command, on stdout.
+const USAGE: &str = "\
+Usage: nebula-import COMMAND
+  identify IMAGE                          names the disc image and whether Nebula plays it (JSON)
+  import IMAGE --output FOLDER            packs the disc image's files as game.pak in FOLDER
+  cook FOLDER --output FOLDER             cooks a game.pak's files for Nebula
+  overlay PLAN --output FILE              cooks the mods a start's plan lists
+  movie VIDEO [SOUND] NAME.nmov           an AV1 WebM or IVF video (and its sound) as a Nebula movie
+  luma-target LUMA-FOLDER VERSION [--no-dev-mode]
+                                          writes target.json and capabilities.json for LumaLink in LUMA-FOLDER
+  --help                                  prints this
+";
+
 fn run(arguments: &[OsString]) -> Result<ExitCode> {
     match arguments {
+        [option] if option == "--help" || option == "-h" => {
+            print!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
         #[cfg(feature = "proof-tools")]
         [command, input, output] if command == "model-census" => {
             cook::model_census::run(Path::new(input), Path::new(output))?;
@@ -112,6 +132,8 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             println!("collision models proved: {models}, octree leaves agreeing: {leaves}");
             Ok(ExitCode::SUCCESS)
         }
+        [command, luma, version] if command == "luma-target" => luma_target(luma, version, true),
+        [command, luma, version, option] if command == "luma-target" && option == "--no-dev-mode" => luma_target(luma, version, false),
         [command, input, output] if command == "movie" => movie(input, None, output),
         [command, input, audio, output] if command == "movie" => movie(input, Some(audio), output),
         [command, input, output] if command == "programs" => {
@@ -137,12 +159,49 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             println!("{}", stats.summary());
             Ok(ExitCode::SUCCESS)
         }
-        _ => bail!(
-            "usage: nebula-import identify <image> | nebula-import import <image> --output <content folder> | \
-             nebula-import cook <content folder> --output <content folder> | \
-             nebula-import movie <AV1 WebM or IVF> [<sound>] <name>.nmov"
-        ),
+        _ => bail!("these are not a command it knows: nebula-import --help lists each"),
     }
+}
+
+/// `nebula-import luma-target`: target.json and capabilities.json from the luma folder's own files, read as LumaLink
+/// reads them (Names::from_rows_folder), so the two never say more than the folder holds.
+fn luma_target(luma: &OsString, version: &OsString, dev_mode: bool) -> Result<ExitCode> {
+    use luma_validate::names::Names;
+    let luma = Path::new(luma);
+    let version = version.to_string_lossy();
+    let Some(nebula) = luma_validate::semver::Version::parse(&version) else { bail!("{version} is not a version") };
+    // LUMA_API, from the self-description the folder ships.
+    let self_path = luma.join("smg_game.luma-self.json");
+    let self_bytes = std::fs::read(&self_path).map_err(|e| anyhow::anyhow!("{}: {e}", self_path.display()))?;
+    let root = luma_validate::json::parse(&self_bytes).map_err(|e| anyhow::anyhow!("{}: line {}: {}", self_path.display(), e.pos.line, e.what))?;
+    let Some(api) = root.get("module").and_then(|m| m.get("luma_api")).and_then(|v| v.as_i64()).filter(|n| (1..=u32::MAX as i64).contains(n)) else {
+        bail!("{}: no module.luma_api", self_path.display())
+    };
+    let mut names = Names::from_rows_folder(luma, api as u32).map_err(|e| anyhow::anyhow!("{e}"))?;
+    if names.renderer_features.is_none() && root.get("renderer").is_some() {
+        names.renderer_features = Some(luma_validate::names::renderer_features_from_json(&self_bytes).map_err(|e| anyhow::anyhow!("{}: {e}", self_path.display()))?);
+    }
+    let Some(services) = names.services.as_ref() else { bail!("{} has no {}", luma.display(), luma_validate::names::SERVICES_FILE) };
+    // LumaKit's version, from the shipped kit's own luma.json.
+    let kit = luma.join("mods").join("lumakit.luma");
+    let lumakit = kit.is_file().then(|| {
+        let input = luma_validate::Input { source: luma_validate::Source::File(&kit), game: None, installed: &[], platforms: &[], options: None, position: None };
+        luma_validate::validate(&input).about.map(|a| a.version.to_string())
+    });
+    let lumakit = lumakit.flatten();
+    let input = luma_validate::target::TargetInput {
+        nebula: &nebula,
+        store: (cook::store::VERSION, cook::store::MINOR),
+        lumakit: lumakit.as_deref(),
+        services,
+        renderer_features: names.renderer_features.as_ref(),
+        api: api as u32,
+        dev_mode,
+    };
+    std::fs::write(luma.join("target.json"), luma_validate::target::target_json(&input))?;
+    std::fs::write(luma.join("capabilities.json"), luma_validate::target::capabilities_json(&input))?;
+    println!("luma-target: Nebula {nebula}, LumaCore {}, {} services", luma_validate::target::lumacore_api(services, api as u32), services.rows.len());
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `nebula-import movie`: the cooked movie written to `output`, and what it is.

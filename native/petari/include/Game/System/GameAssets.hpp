@@ -42,6 +42,9 @@ namespace GameAssets {
     AssetFolder* findArchive(const char* pPath, NebulaArena** ppArena, bool game = false);
     // Holds pFolder under pPath until pArena goes.
     void holdArchive(const char* pPath, AssetFolder* pFolder, NebulaArena* pArena, bool game = false);
+    // pFolder held under pPath (not the game's own copy) in place of the one held there, until pArena goes (Dev Mode's
+    // reloads); held anew when none is.
+    void replaceArchive(const char* pPath, AssetFolder* pFolder, NebulaArena* pArena);
 
     // A whole file or folder (an archive: the bytes of its files, side by side), or its first `maxLength` bytes when that is not 0, read into pDst, or into a new block of pArena (the
     // current arena when null): null when there is no such file. A block has a zero past the file.

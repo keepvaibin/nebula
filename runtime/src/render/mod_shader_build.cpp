@@ -168,7 +168,7 @@ ModShaderBuild build_missing_mod_shaders(const std::filesystem::path& sources, c
                             good = false;
                             const std::lock_guard<std::mutex> guard(lock);
                             if (result.problem.empty()) {
-                                result.problem = problem;
+                                result.problem = first_compile_error(problem);
                             }
                             break;
                         }

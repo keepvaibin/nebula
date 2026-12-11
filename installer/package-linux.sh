@@ -78,7 +78,9 @@ done
 if [ -z "$nomods" ]; then
     mkdir -p "$files/luma"
     if [ -d "$bin/luma" ]; then
-        cp -R "$bin/luma/." "$files/luma/"
+        # Only the function rows and the JSON descriptions, each in its folder: beside each .rows the build keeps the
+        # unit's instrumented copy and nine side files (MODQA-013), which neither the game nor LumaLink reads.
+        (cd "$bin/luma" && find . -type f \( -name '*.rows' -o -name '*.json' \) -exec cp --parents {} "$files/luma/" \;)
     else
         for f in luma_types.json luma_functions.json luma_numbers.json smg_game.luma-placement.json smg_game.luma-self.json luma_services.json; do
             [ -f "$bin/$f" ] && cp "$bin/$f" "$files/luma/"
@@ -90,6 +92,15 @@ if [ -z "$nomods" ]; then
     if [ -n "$shipped" ]; then
         mkdir -p "$files/luma/mods"
         cp "$shipped"/*.luma "$files/luma/mods/"
+    fi
+    # What LumaLink matches this Nebula by (luma/target.json) and what it serves (luma/capabilities.json), read from the
+    # luma folder's own self-description and services list by the package's importer.
+    "$files/nebula-import" luma-target "$files/luma" "$version"
+    # luma/ holds rows, JSON, the SDK and the shipped mods, nothing else (no source, no build inputs).
+    stray=$(cd "$files/luma" && find . -type f ! -name '*.rows' ! -name '*.json' ! -path './sdk/*' ! -path './mods/*' | head -1)
+    if [ -n "$stray" ]; then
+        echo "package-linux: luma/ would ship a file that is no rows, description, SDK or mod: $stray" >&2
+        exit 1
     fi
 fi
 for f in LICENSE THIRD-PARTY-NOTICES.md README.md; do cp "$repo/$f" "$files/"; done

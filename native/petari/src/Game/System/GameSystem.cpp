@@ -11,6 +11,8 @@
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/NebulaSaveImport.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/System/GameSystemObjHolder.hpp"
+#include "Game/System/MessageHolder.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/System/NebulaLoadTrace.hpp"
 #include "Game/System/NebulaArena.hpp"
@@ -290,6 +292,9 @@ void GameSystem::update() {
     NebulaPrepare::update();
     NebulaBenchmarkPanel::update();
     NebulaSaveImport::update();  // the settings' save import's read; one load when none waits
+    if (mObjHolder->mMessageHolder != nullptr) {
+        mObjHolder->mMessageHolder->reloadIfAsked();  // Dev Mode's messages reload; one host call
+    }
     luma::takeOutRequested();  // mods asked to be taken out (reload.md 2); one load when none is
     luma::frame();             // replaced hook lists and taken-out mods no call holds; nothing when there are none
     luma::services::frameStart();  // the services' events, then time's frame handlers; one load when nothing waits

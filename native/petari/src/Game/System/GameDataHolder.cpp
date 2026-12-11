@@ -182,7 +182,12 @@ bool GameDataHolder::hasPowerStar(const char* pGalaxyName, s32 scenarioNum) cons
     return makeGalaxyScenarioAccessor(pGalaxyName, scenarioNum).hasPowerStar();
 }
 
+s32 GameDataHolder::sShownGrandStars = -1;
+
 bool GameDataHolder::hasGrandStar(int index) const {
+    if (sShownGrandStars >= 0 && index >= 1 && index <= 6) {
+        return index <= sShownGrandStars;
+    }
     return isOnGameEventFlag(MR::FormattedName("SpecialStarGrand%1d", index).c_str());
 }
 

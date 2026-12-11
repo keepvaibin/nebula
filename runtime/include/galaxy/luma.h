@@ -34,7 +34,11 @@ struct Choice {
 struct KeyOption {
     std::string id;
     Text name;
-    std::string fallback;
+    std::string fallback;  // the default as mods.option reads it: the keyboard's when it has one, else the pad's
+    // Its defaults by device (format 1.1): `key:<key>` or `mouse:<button>` on a keyboard; a game control or a chord of
+    // 2 or 3 joined by '+' (all held) on every device. Either may be empty, never both for a valid mod.
+    std::string keyboard;
+    std::string pad;
 };
 
 struct Option {
@@ -276,7 +280,27 @@ struct Manifest : Rows {
     std::string license;
     std::string homepage;  // links.home
     std::string icon;
-    std::vector<std::string> pictures;  // extra PNG pictures shown after the icon (up to kMaxPictures)
+    std::vector<std::string> pictures;  // extra pictures shown after the icon (up to kMaxPictures)
+    std::vector<std::string> captions;  // each picture's caption, "" for none (format 1.1 {path, caption}); as pictures
+    std::string banner;                 // format 1.1: media/<file>, the wide picture over its page; empty: none
+    // Format 1.1's description, Nebula Rich Text (rich_text.h): `about` as given in each language (text.<language>.
+    // description), each the text itself or a media/*.md file's path (is_about_file); `about_file` the default's path
+    // when it is one. Empty: none (`description` above is the summary).
+    std::string about_file;
+    Text about;
+    // Format 1.1's credits (each a name and what they did, in order), categories (the validator's ten) and tags.
+    struct Credit {
+        std::string name;
+        std::string role;
+    };
+    std::vector<Credit> credits;
+    std::vector<std::string> categories;
+    std::vector<std::string> tags;
+    // links.source and links.issues (links.home is homepage), and "nebula": the range of Nebula versions it is made
+    // for, as written (empty: any).
+    std::string source;
+    std::string issues;
+    std::string nebula;
     std::vector<Achievement> achievements;  // pre_standard; up to kMaxAchievements, unique ids
     std::vector<Dependency> needs;
     std::vector<Dependency> conflicts;      // id only (the form's `why` is the mod's own words)
@@ -302,19 +326,64 @@ struct Manifest : Rows {
     std::vector<Permission> permissions;  // in the manifest's order
 };
 
-// The luma.json format this game reads: "1.0". A newer one is read no further than its format and id (the validator's
-// L205 refuses it).
+// The luma.json format this game reads: "1.1" (and 1.0, which it extends). A newer one is read no further than its
+// format and id (the validator's L205 refuses it).
 inline constexpr std::uint32_t kFormat = 1;
-inline constexpr std::uint32_t kFormatMinor = 0;
+inline constexpr std::uint32_t kFormatMinor = 1;
 // Most pictures a mod page shows besides the icon; extra ones are ignored.
 inline constexpr std::size_t kMaxPictures = 16;
 // Most achievements one mod can add; extra ones are ignored.
 inline constexpr std::size_t kMaxAchievements = 64;
+// Most credits, categories and tags read, as the validator allows them (L204 past these).
+inline constexpr std::size_t kMaxCredits = 32;
+inline constexpr std::size_t kMaxCategories = 3;
+inline constexpr std::size_t kMaxTags = 8;
 
 // Null when luma.json is no JSON object, its format is not "<major>.<minor>", its id is not an id, or a pre_standard row
 // cannot be read. What else the form requires is the validator's to refuse.
 [[nodiscard]] std::optional<Manifest> parse_manifest(std::string_view text);
+// A description's value that names its file (format 1.1): media/<path>.md inside the package, one line.
+[[nodiscard]] bool is_about_file(std::string_view text);
 [[nodiscard]] std::optional<Manifest> read_manifest(const std::filesystem::path& folder);
+
+// What changed between two texts of a luma.json (Dev Mode's manifest reload, CONTRACT-M1-M2 8.3): its top-level keys
+// whose values differ as JSON (spacing and the order of an object's keys do not count), and the keys only one text has;
+// the later text's keys first, in its order, then the earlier's it lacks. Nothing when either is not a JSON object.
+[[nodiscard]] std::optional<std::vector<std::string>> changed_keys(std::string_view before, std::string_view after);
+// Whether a running mod takes a change of this top-level key only at a restart: every key but its words and choices
+// ("name", "version", "authors", "summary", "license", "links", "icon", "pictures", "options", "keys", "text"), which
+// the Mods page reads again. "permissions", "needs", "code" and "layers" are among those that need one.
+[[nodiscard]] bool key_needs_restart(std::string_view key);
+
+// An installed .lumas modpack's pack.json (CONTRACT-M1-M2 6), as the mods' scan reads it: the pack was checked whole
+// at import (luma_validate_pack), so only what places its members is read. Nothing when pack.json is missing, larger
+// than a manifest may be, not of format 1.0, or its id or a member's id is not an id.
+struct PackManifest {
+    struct Member {
+        std::string id;
+        std::string version;
+        std::string file;  // "mods/<name>.luma"; empty for an external member
+        bool required = true;
+        bool on_by_default = true;
+        std::string role;
+        std::string note;
+        // The values pack.json's "options" gives this member's options, by option id, as its luma.json writes a
+        // default: a toggle's "on" or "off", a choice's id, a number (number_text), a text, a key or control.
+        std::vector<std::pair<std::string, std::string>> options;
+    };
+    std::string id;
+    std::string name;
+    std::string version;
+    bool saves_own = false;
+    std::vector<Member> members;  // in pack order, the top first
+};
+[[nodiscard]] std::optional<PackManifest> parse_pack_manifest(std::string_view text);
+[[nodiscard]] std::optional<PackManifest> read_pack_manifest(const std::filesystem::path& folder);
+// A modpack member's manifest with the pack's values for its options (PackManifest::Member::options) as their defaults,
+// each one its option takes: a toggle's on or off, one of a choice's ids, a number on its range's steps, a text within
+// max_length and with no control characters, a key's or control's name. The player's own choices still win over them
+// (the Mods page keeps those); a value its option does not take leaves the member's default (the validator's L909).
+void apply_pack_options(Manifest& manifest, const std::vector<std::pair<std::string, std::string>>& values);
 
 // Compares dotted versions part by part: 2.10 > 2.9, and 2.1 == 2.1.0 (the import's update message).
 [[nodiscard]] int compare_versions(std::string_view a, std::string_view b);
@@ -373,5 +442,9 @@ struct Situation {
 // no "." at the end, and no first part Windows keeps for itself (con, com1...), so it names a folder on every device.
 // The one rule for every reader of a mod's id: the package, the ids record (mods.ids), the data folders (fs).
 [[nodiscard]] bool valid_mod_id(std::string_view id) noexcept;
+// A mod's id as the session names it, and as the services key what they keep for it: its luma.json id, or a modpack
+// member's "<pack id>+<member id>" (mods.h pack_member_key), each part by valid_mod_id. At most 129 characters.
+inline constexpr std::size_t kSessionModIdMost = 129u;
+[[nodiscard]] bool valid_session_mod_id(std::string_view id) noexcept;
 
 }  // namespace galaxy::luma

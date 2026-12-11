@@ -25,6 +25,8 @@ This page lists the types of LumaScript values.
 | `struct S { ... }` | named fields, values | C struct |
 | `enum E { A, B(int), C { x: f32 } }` | a choice, each case with or without data | tagged union |
 | `fn(A, B) -> R` | a function, or a closure | function pointer + owned environment |
+| `task` | a running task, as `start f()` gives it: `t.stop()` stops it | runtime handle |
+| `pending<T>`, `pending<>` | a result a task or a service gives later, as `f()` gives a task's; `wait p` takes it, `p.stop()` cancels it | runtime handle |
 | `ref<C>` | a handle to a game object of class `C` (or a mod's own derived class): empty once the object is gone | generation-checked handle |
 | game classes `C` | a view of a live game object, valid during the statement or hook that has it | pointer, not storable |
 | game enums, game structs by value | as the self-description gives them | the game's own layout |

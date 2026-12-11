@@ -1,0 +1,5 @@
+use kit.stage
+
+on start {
+    stage.music("EggStarGalaxy", none, sound "GoodEggTheme")
+}

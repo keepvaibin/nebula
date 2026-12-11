@@ -7,6 +7,7 @@
 #include "Game/Screen/LayoutManager.hpp"
 #include "Game/Render/Clip.hpp"
 #include "Game/Screen/NebulaMenuFocus.hpp"
+#include "Game/Screen/NebulaPanelKeys.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/GameAssets.hpp"
@@ -18,6 +19,7 @@
 #include "Game/System/PlayerInputs.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/NebulaClock.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 #include "Game/Ui/Font.hpp"
@@ -1245,6 +1247,343 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            // ---- 1.4: corner panels and the title badge ----
+
+            luma::GrowTable< panels::Panel > sPanelSlots;  // game thread; entries never move
+            panels::Row sRowsRead[LUMA_UI_PANEL_ROWS_MOST];  // panel_rows reads here first (8 KiB: not on the stack)
+            char sBadgeQuoted[4 * (LUMA_UI_BADGE_MOST + 1) * 6 + 3];
+            char sBadgeJson[sizeof(sBadgeQuoted) + 48];
+            u32 sPanelHigh = 0;
+            u32 sPanelRevision = 0;
+
+            // The badges set, oldest first: the newest shows; a mod's stop takes its own away.
+            struct Badge {
+                const LumaMod* mod;  // null: a free slot
+                u32 order;           // when it was set (the newest shows)
+                u32 colour;
+                char16_t text[LUMA_UI_BADGE_MOST + 1];
+            };
+            luma::GrowTable< Badge > sBadges;
+            u32 sBadgeHigh = 0;
+            u32 sBadgeOrder = 0;
+            u32 sBadgeRevision = 0;
+
+            panels::Panel* panelOf(const LumaMod* pMod, LumaHandle handle) {
+                for (u32 i = 0; i < sPanelHigh; i++) {
+                    panels::Panel& rPanel = sPanelSlots.at(i);
+                    if (handle != 0 && rPanel.handle == handle && rPanel.mod == pMod) {
+                        return &rPanel;
+                    }
+                }
+                return nullptr;
+            }
+
+            void panelFact(const panels::Panel& rPanel, const char* pState) {
+                if (!luma::modlog::facts()) {
+                    return;
+                }
+                char json[160];
+                nebula_snprintf(json, sizeof(json), "{\"state\":\"%s\",\"corner\":%u,\"rows\":%u,\"on\":%s}", pState,
+                                rPanel.corner, rPanel.rowCount, rPanel.on ? "true" : "false");
+                char key[48];
+                nebula_snprintf(key, sizeof(key), "ui.panel.%llu", static_cast< unsigned long long >(rPanel.handle));
+                luma::modlog::fact(key, json);
+            }
+
+            void endPanel(panels::Panel& rPanel) {
+                panelFact(rPanel, "closed");
+                rPanel.handle = 0;
+                rPanel.mod = nullptr;
+                rPanel.rowCount = 0;
+                sPanelRevision++;
+            }
+
+            int32_t svcPanelOpen(const LumaMod* pMod, LumaUiCorner corner, LumaUiPanel* pOut) {
+                const char* const pWhere = "ui.panel_open";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (luma_out_ready(sKernel, pMod, pOut) != LUMA_OK) {
+                    report(pMod, pWhere, 101u, "out", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                (void)luma_value_out(sKernel, pMod, pOut, LumaUiPanel{0});
+                const u32 place = static_cast< u32 >(corner);
+                if (place > LUMA_UI_BOTTOM_RIGHT) {
+                    report(pMod, pWhere, 101u, "corner", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                u32 open = 0;
+                panels::Panel* pFree = nullptr;
+                u32 freeAt = sPanelHigh;
+                for (u32 i = 0; i < sPanelHigh; i++) {
+                    panels::Panel& rPanel = sPanelSlots.at(i);
+                    if (rPanel.handle == 0) {
+                        if (pFree == nullptr) {
+                            pFree = &rPanel;
+                            freeAt = i;
+                        }
+                        continue;
+                    }
+                    if (rPanel.mod == pMod) {
+                        open++;
+                        if (rPanel.corner == place) {
+                            report(pMod, pWhere, 104u, "1", nullptr);  // Service.Limit: one panel a corner
+                            return LUMA_E_LIMIT;
+                        }
+                    }
+                }
+                if (open >= LUMA_UI_PANELS_MOST) {
+                    char most[8];
+                    nebula_snprintf(most, sizeof(most), "%u", LUMA_UI_PANELS_MOST);
+                    report(pMod, pWhere, 104u, most, nullptr);
+                    return LUMA_E_LIMIT;
+                }
+                if (pFree == nullptr) {
+                    pFree = sPanelSlots.reserve(sPanelHigh);
+                    if (pFree == nullptr) {
+                        return LUMA_E_MEMORY;
+                    }
+                    freeAt = sPanelHigh++;
+                }
+                (void)freeAt;
+                memset(pFree, 0, sizeof(*pFree));
+                pFree->handle = ++sNextHandle;
+                pFree->mod = pMod;
+                pFree->corner = place;
+                pFree->order = sKernel->mod_order(pMod);
+                pFree->on = true;
+                pFree->fadeNs = 0;  // shown at once
+                pFree->fadeFrom = 1.0f;
+                sPanelRevision++;
+                (void)luma_value_out(sKernel, pMod, pOut, pFree->handle);
+                panelFact(*pFree, "open");
+                return LUMA_OK;
+            }
+
+            // A keys string (NebulaPanelKeys.hpp): comma-separated items, each "key:<name>", "mouse:<button>",
+            // "action:<option key>" or "action:<mod id>/<option key>".
+            bool keysValid(const char* pKeys) {
+                return NebulaPanelKeys::valid(pKeys);
+            }
+
+            // A mod's UTF-8 text read through the kernel into `pOut` (cut at `most` units, whole characters). False: not
+            // UTF-8 or unreadable.
+            bool panelText(const LumaMod* pMod, const char* pGiven, char16_t* pOut, u32 most) {
+                pOut[0] = 0;
+                if (pGiven == nullptr) {
+                    return true;
+                }
+                char text[512];
+                if (luma_text_in(sKernel, pMod, pGiven, text) != LUMA_OK) {
+                    // Longer than the room: read the start (a label is cut on screen anyway).
+                    if (sKernel->copy_in(pMod, text, pGiven, sizeof(text) - 1) != LUMA_OK) {
+                        return false;
+                    }
+                    text[sizeof(text) - 1] = 0;
+                    // Never half a character at the cut.
+                    u32 end = sizeof(text) - 1;
+                    while (end > 0 && (static_cast< u8 >(text[end - 1]) & 0xC0u) == 0x80u) {
+                        end--;
+                    }
+                    if (end > 0 && static_cast< u8 >(text[end - 1]) >= 0xC0u) {
+                        end--;
+                    }
+                    text[end] = 0;
+                }
+                bool cut = false;
+                return toUtf16(text, pOut, most, &cut);
+            }
+
+            int32_t svcPanelRows(const LumaMod* pMod, LumaUiPanel panel, const LumaUiPanelRow* pRows, uint32_t count) {
+                const char* const pWhere = "ui.panel_rows";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                panels::Panel* const pPanel = panelOf(pMod, panel);
+                if (pPanel == nullptr) {
+                    report(pMod, pWhere, 102u, nullptr, nullptr);
+                    return LUMA_E_HANDLE;
+                }
+                if (count > LUMA_UI_PANEL_ROWS_MOST) {
+                    report(pMod, pWhere, 101u, "count", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                if (count != 0 && pRows == nullptr) {
+                    report(pMod, pWhere, 101u, "rows", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                // Read whole first: a refusal changes nothing.
+                panels::Row* const sRead = sRowsRead;
+                for (u32 i = 0; i < count; i++) {
+                    LumaUiPanelRow row = {};
+                    u32 size = 0;
+                    if (luma_struct_size(sKernel, pMod, &pRows[i], &size) != LUMA_OK) {
+                        report(pMod, pWhere, 101u, "rows", nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (size < sizeof(LumaUiPanelRow)) {
+                        char found[12];
+                        char least[12];
+                        nebula_snprintf(found, sizeof(found), "%u", size);
+                        nebula_snprintf(least, sizeof(least), "%u", static_cast< u32 >(sizeof(LumaUiPanelRow)));
+                        const char* args[3] = {"LumaUiPanelRow", found, least};
+                        sKernel->report(pMod, pWhere, 103u, args, 3);  // Service.StructSize
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (luma_struct_in(sKernel, pMod, &pRows[i], size, &row) != LUMA_OK) {
+                        report(pMod, pWhere, 101u, "rows", nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    const u32 kind = static_cast< u32 >(row.kind);
+                    if (kind > LUMA_UI_ROW_TEXT) {
+                        report(pMod, pWhere, 101u, "kind", nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (!(row.fill == row.fill) || row.fill > 3.0e38f || row.fill < -3.0e38f) {
+                        report(pMod, pWhere, 101u, "fill", nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    panels::Row& rOut = sRead[i];
+                    memset(&rOut, 0, sizeof(rOut));
+                    rOut.kind = kind;
+                    rOut.fill = row.fill < 0.0f ? 0.0f : row.fill > 1.0f ? 1.0f : row.fill;
+                    rOut.accent = row.accent;
+                    if (!panelText(pMod, row.label, rOut.label, panels::cLabelMost) ||
+                        !panelText(pMod, row.value, rOut.value, panels::cValueMost)) {
+                        report(pMod, pWhere, cNotUtf8Code, nullptr, nullptr);  // Ui.NotUtf8
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (kind == LUMA_UI_ROW_KEYS) {
+                        if (row.keys == nullptr || luma_text_in(sKernel, pMod, row.keys, rOut.keys) != LUMA_OK ||
+                            !keysValid(rOut.keys)) {
+                            report(pMod, pWhere, 101u, "keys", nullptr);
+                            return LUMA_E_ARGUMENT;
+                        }
+                    }
+                }
+                for (u32 i = 0; i < count; i++) {
+                    pPanel->rows[i] = sRead[i];
+                }
+                pPanel->rowCount = count;
+                pPanel->revision++;
+                sPanelRevision++;
+                panelFact(*pPanel, "rows");
+                return LUMA_OK;
+            }
+
+            int32_t svcPanelVisible(const LumaMod* pMod, LumaUiPanel panel, bool on) {
+                const char* const pWhere = "ui.panel_visible";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                panels::Panel* const pPanel = panelOf(pMod, panel);
+                if (pPanel == nullptr) {
+                    report(pMod, pWhere, 102u, nullptr, nullptr);
+                    return LUMA_E_HANDLE;
+                }
+                if (pPanel->on != on) {
+                    // From where the fade is now: a call within a fade turns it back from there.
+                    pPanel->fadeFrom = panels::alpha(*pPanel);
+                    pPanel->fadeNs = NebulaClock::nowNs();
+                    pPanel->on = on;
+                    sPanelRevision++;
+                }
+                panelFact(*pPanel, "visible");
+                return LUMA_OK;
+            }
+
+            int32_t svcPanelClose(const LumaMod* pMod, LumaUiPanel panel) {
+                const char* const pWhere = "ui.panel_close";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                panels::Panel* const pPanel = panelOf(pMod, panel);
+                if (pPanel == nullptr) {
+                    report(pMod, pWhere, 102u, nullptr, nullptr);
+                    return LUMA_E_HANDLE;
+                }
+                endPanel(*pPanel);
+                return LUMA_OK;
+            }
+
+            void badgeFact() {
+                if (!luma::modlog::facts()) {
+                    return;
+                }
+                char16_t text[LUMA_UI_BADGE_MOST + 1];
+                u32 colour = 0;
+                const bool any = panels::badge(text, sizeof(text) / sizeof(text[0]), &colour);
+                char utf8[4 * (LUMA_UI_BADGE_MOST + 1)];
+                luma::modlog::toUtf8(utf8, sizeof(utf8), any ? text : u"");
+                luma::modlog::jsonString(sBadgeQuoted, sizeof(sBadgeQuoted), utf8);
+                nebula_snprintf(sBadgeJson, sizeof(sBadgeJson), "{\"suffix\":%s,\"colour\":%u}", sBadgeQuoted, colour);
+                luma::modlog::fact("ui.badge", sBadgeJson);
+            }
+
+            void dropBadge(const LumaMod* pMod) {
+                for (u32 i = 0; i < sBadgeHigh; i++) {
+                    if (sBadges.at(i).mod == pMod) {
+                        sBadges.at(i).mod = nullptr;
+                        sBadgeRevision++;
+                    }
+                }
+            }
+
+            int32_t svcSetTitleBadge(const LumaMod* pMod, const char* pSuffixGiven, LumaColor colour) {
+                const char* const pWhere = "ui.set_title_badge";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                char suffix[4 * LUMA_UI_BADGE_MOST + 1];
+                if (pSuffixGiven == nullptr || luma_text_in(sKernel, pMod, pSuffixGiven, suffix) != LUMA_OK) {
+                    report(pMod, pWhere, 101u, "suffix", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                char16_t text[LUMA_UI_BADGE_MOST + 2];
+                bool cut = false;
+                if (!toUtf16(suffix, text, LUMA_UI_BADGE_MOST + 1, &cut) || cut) {
+                    report(pMod, pWhere, 101u, "suffix", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                u32 length = 0;
+                for (; text[length] != 0; length++) {
+                    if (text[length] < 0x20u || text[length] == 0x7Fu || text[length] == 0x2028u || text[length] == 0x2029u) {
+                        report(pMod, pWhere, 101u, "suffix", nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                }
+                if (length > LUMA_UI_BADGE_MOST) {
+                    report(pMod, pWhere, 101u, "suffix", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                dropBadge(pMod);
+                if (length != 0) {
+                    Badge* pFree = nullptr;
+                    for (u32 i = 0; i < sBadgeHigh && pFree == nullptr; i++) {
+                        if (sBadges.at(i).mod == nullptr) {
+                            pFree = &sBadges.at(i);
+                        }
+                    }
+                    if (pFree == nullptr) {
+                        pFree = sBadges.reserve(sBadgeHigh);
+                        if (pFree == nullptr) {
+                            return LUMA_E_MEMORY;
+                        }
+                        sBadgeHigh++;
+                    }
+                    pFree->mod = pMod;
+                    pFree->order = ++sBadgeOrder;
+                    pFree->colour = colour;
+                    for (u32 i = 0; i <= length; i++) {
+                        pFree->text[i] = text[i];
+                    }
+                }
+                sBadgeRevision++;
+                badgeFact();
+                return LUMA_OK;
+            }
+
             const LumaUiService cTable = {
                 {sizeof(LumaUiService), LUMA_UI_MAJOR, LUMA_UI_MINOR},
                 svcOpen,
@@ -1263,6 +1602,11 @@ namespace luma {
                 svcShareRows,
                 svcSharedFocus,
                 svcPlayPane,
+                svcPanelOpen,
+                svcPanelRows,
+                svcPanelVisible,
+                svcPanelClose,
+                svcSetTitleBadge,
             };
 
             // The service's rows (services/registry.md 11: ui's block, 570-619).
@@ -1277,6 +1621,17 @@ namespace luma {
             // The mod's stop (or its taking out): its screens stop drawing.
             void modGone(void* pUser, const LumaMod* pMod) {
                 (void)pUser;
+                // Its panels go; its badge gives the line back to the one before it.
+                for (u32 i = 0; i < sPanelHigh; i++) {
+                    if (sPanelSlots.at(i).handle != 0 && sPanelSlots.at(i).mod == pMod) {
+                        endPanel(sPanelSlots.at(i));
+                    }
+                }
+                const u32 badgeWas = sBadgeRevision;
+                dropBadge(pMod);
+                if (sBadgeRevision != badgeWas) {
+                    badgeFact();
+                }
                 for (u32 i = 0; i < sHigh; i++) {
                     if (sScreens.at(i).handle != 0 && sScreens.at(i).mod == pMod) {
                         end(sScreens.at(i), "mod", true);
@@ -1531,5 +1886,53 @@ namespace luma {
         }
 
         const LumaServiceProvider* provider() { return &cProvider; }
+
+        namespace panels {
+            u32 revision() { return sPanelRevision; }
+            u32 high() { return sPanelHigh; }
+            const Panel* at(u32 i) {
+                const Panel& rPanel = sPanelSlots.at(i);
+                return rPanel.handle != 0 ? &rPanel : nullptr;
+            }
+
+            f32 alpha(const Panel& rPanel) {
+                const f32 target = rPanel.on ? 1.0f : 0.0f;
+                if (rPanel.fadeNs == 0) {
+                    return target;
+                }
+                const f32 t = static_cast< f32 >(NebulaClock::nowNs() - rPanel.fadeNs) / (cFadeMs * 1000000.0f);
+                if (t >= 1.0f) {
+                    return target;
+                }
+                const f32 at = t < 0.0f ? 0.0f : t;
+                return rPanel.fadeFrom + (target - rPanel.fadeFrom) * at;
+            }
+
+            u32 badgeRevision() { return sBadgeRevision; }
+
+            bool badge(char16_t* pOut, u32 room, u32* pColour) {
+                const Badge* pNewest = nullptr;
+                for (u32 i = 0; i < sBadgeHigh; i++) {
+                    const Badge& rBadge = sBadges.at(i);
+                    if (rBadge.mod != nullptr && (pNewest == nullptr || rBadge.order > pNewest->order)) {
+                        pNewest = &rBadge;
+                    }
+                }
+                if (pNewest == nullptr || room == 0) {
+                    if (room != 0) {
+                        pOut[0] = 0;
+                    }
+                    *pColour = 0;
+                    return false;
+                }
+                u32 i = 0;
+                for (; pNewest->text[i] != 0 && i + 1 < room; i++) {
+                    pOut[i] = pNewest->text[i];
+                }
+                pOut[i] = 0;
+                *pColour = pNewest->colour;
+                return true;
+            }
+        }
     }
 }

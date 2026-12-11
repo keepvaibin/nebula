@@ -9,6 +9,8 @@ contentType: reference
 
 `audio.microphone` gives your mod a microphone's samples, and `capture.camera` gives it a camera's pictures. Each needs its permission, and the operating system may also ask the player. On platforms with no capture backend, the calls answer `LUMA_E_ABSENT`.
 
+The player grants each permission on the consent screen. The device opens on a thread of its own, so no call waits for it, and what it hears or sees arrives as events at the start of a frame. When your mod stops, its devices close the same frame. The game's own picture and mix need no permission: they come from `draw` and the audio tap.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `audio.microphone` | 1.0 | `audio.microphone` | `LUMA_SERVICE(slot, "audio.microphone", "1.0")` | `use svc.audio.microphone` |
@@ -16,18 +18,14 @@ contentType: reference
 
 The header is `native/include/luma_capture.h`. In LumaScript, a service is called by the last part of its name, such as `microphone.` for `audio.microphone`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
-### Details from the header
-
-LumaCore's capture services: the player's microphone (`audio.microphone` 1.0) and camera (`capture.camera` 1.0), each its own permission of the same name, granted on the consent screen and checked when the mod binds. The game's own picture and mix need no permission: they are draw's and audio.tap's. Every call is the game thread's and never blocks: the device opens on a thread of its own and what it hears or sees comes as events at a frame's start. A mod that stops closes them the same frame. Where the platform or the device has none: open answers `LUMA_E_ABSENT`, or (the device found missing or refused on its own thread) ENDED with `LUMA_E_ABSENT` follows.
-
 ## Limits and constants
 
 | Name | Value | Description |
 |---|---|---|
 | `LUMA_AUDIO_MICROPHONE_BLOCK_FRAMES` | `1024` | Frames in a SAMPLES block. |
-| `LUMA_CAPTURE_CAMERA_WIDTH_MOST` | `3840` |  |
-| `LUMA_CAPTURE_CAMERA_HEIGHT_MOST` | `2160` |  |
-| `LUMA_CAPTURE_CAMERA_FPS_MOST` | `60` |  |
+| `LUMA_CAPTURE_CAMERA_WIDTH_MOST` | `3840` | The widest camera picture asked for, in pixels. |
+| `LUMA_CAPTURE_CAMERA_HEIGHT_MOST` | `2160` | The tallest camera picture asked for, in pixels. |
+| `LUMA_CAPTURE_CAMERA_FPS_MOST` | `60` | The most camera pictures a second asked for. |
 
 ## Enumerations
 
@@ -58,7 +56,7 @@ The camera's events (`LumaEvent`.kind); `handle` is the open's.
 | `uint32_t size` | `sizeof(LumaAudioMicrophoneDesc)`. |
 | `uint32_t rate` | 8000 to 192000 Hz (resampled from the device's); 0: 48000. |
 | `uint32_t channels` | 1 or 2. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 
 ### `LumaCaptureCameraDesc`
 
@@ -75,9 +73,9 @@ A FRAME's data: RGBA, 8 bits each, rows top first (draw's texture from pixels ta
 
 | Name | Description |
 |---|---|
-| `uint32_t size` | `sizeof(LumaAudioMicrophoneDesc)`. |
-| `uint32_t width` | Wanted, to `LUMA_CAPTURE_CAMERA_WIDTH_MOST`; 0: the camera's own (FRAME says what it gives). |
-| `uint32_t height` | To `LUMA_CAPTURE_CAMERA_HEIGHT_MOST`; 0 with width 0. |
+| `uint32_t size` | `sizeof(LumaCaptureCameraFrame)`. |
+| `uint32_t width` | The picture's width, in pixels. |
+| `uint32_t height` | The picture's height, in pixels. |
 | `uint32_t stride` | Bytes from a row to the next: width × 4. |
 | `uint64_t time_ns` | When the camera took it, steady clock. |
 | `const uint8_t* pixels` |  |

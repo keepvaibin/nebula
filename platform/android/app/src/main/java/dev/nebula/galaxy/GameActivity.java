@@ -688,7 +688,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             }
             final Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("application/zip");
+            // A modpack is no zip to a document app (it would add ".zip"): MODQA-044.
+            intent.setType(saveCopyFile.getName().endsWith(".lumas") ? "application/octet-stream" : "application/zip");
             intent.putExtra(Intent.EXTRA_TITLE, saveCopyFile.getName());
             try {
                 startActivityForResult(intent, SAVE_COPY_REQUEST);

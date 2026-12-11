@@ -74,19 +74,24 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_nebula_galaxy_ModImport_importF
             if (update == nullptr) env->ExceptionClear();
             env->DeleteLocalRef(type);
         }
-        const galaxy::mods::ImportResult result = galaxy::mods::import_mod(
-            fs::path(text_of(env, source)), folder / "mods",
-            [&](const galaxy::mods::ImportProgress& state) {
-                if (update == nullptr) return;
-                const jboolean more = env->CallBooleanMethod(progress, update, static_cast<jlong>(state.done),
-                                                             static_cast<jlong>(state.total));
-                if (env->ExceptionCheck()) {
-                    env->ExceptionClear();
-                    return;
-                }
-                if (!more) cancel.store(true, std::memory_order_relaxed);
-            },
-            &cancel, check);
+        const auto report = [&](const galaxy::mods::ImportProgress& state) {
+            if (update == nullptr) return;
+            const jboolean more = env->CallBooleanMethod(progress, update, static_cast<jlong>(state.done),
+                                                         static_cast<jlong>(state.total));
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                return;
+            }
+            if (!more) cancel.store(true, std::memory_order_relaxed);
+        };
+        // A .lumas is a modpack: checked whole, placed in the packs folder (CONTRACT-M1-M2 6).
+        const fs::path picked(text_of(env, source));
+        const galaxy::mods::ImportResult result =
+            galaxy::mods::is_pack_file(picked)
+                ? galaxy::mods::import_pack(picked, folder / "mods",
+                                            galaxy::modlog::check::pack_import(game, galaxy::modlog::check::placed_packages, {}),
+                                            report, &cancel)
+                : galaxy::mods::import_mod(picked, folder / "mods", report, &cancel, check);
         std::string message = result.message;
         if (result.refused) {
             for (const galaxy::mods::ImportResult::Finding& f : result.findings) message += "\n" + f.text;

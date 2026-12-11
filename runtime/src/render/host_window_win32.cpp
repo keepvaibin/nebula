@@ -403,6 +403,7 @@ AcquiredHostPointerCoordinates update_pointer_absolute(
     const int raw_y = signed_lparam_y(lp);
     const bool inside =
         raw_x >= 0 && raw_y >= 0 && raw_x < width && raw_y < height;
+    galaxy::render::host_window::mod_mouse_at(static_cast<float>(raw_x), static_cast<float>(raw_y), inside);
     coordinates = {
         true,
         inside,
@@ -443,6 +444,7 @@ AcquiredHostPointerCoordinates update_pointer_absolute(
 void update_pointer_button(HWND hwnd, LPARAM lp, bool left, bool down) {
     const AcquiredHostPointerCoordinates publication =
         update_pointer_absolute(hwnd, lp);
+    galaxy::render::host_window::mod_mouse_button(left ? 0u : 1u, down);
     if (left) {
         s_pointer_left_button.store(down, std::memory_order_relaxed);
     } else {
@@ -1040,6 +1042,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
     }
+    // F10 and a lone Alt never start the menu bar's mode (it would take the next key press); Alt+Space's system menu
+    // stays Windows' (window_keys.h).
+    if (msg == WM_SYSCOMMAND && galaxy::input::window_keeps_key_menu(static_cast<std::uintptr_t>(wp), static_cast<std::intptr_t>(lp))) {
+        return 0;
+    }
     if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
         // Alt+Space belongs to the native system menu, not the game's A key.
         if (msg == WM_SYSKEYDOWN && wp == VK_SPACE) {
@@ -1120,6 +1127,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const std::uint32_t vk = (msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP)
             ? VK_MBUTTON
             : (GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2);
+        galaxy::render::host_window::mod_mouse_button(vk == VK_MBUTTON ? 2u : vk == VK_XBUTTON1 ? 3u : 4u, down);
         if (!galaxy::host::native_keyboard_capture_active()) {
             if (down) galaxy::host::publish_native_window_input_origin(vk, input_message_injected());
             if (down) galaxy::host::publish_native_window_key_press(vk);
@@ -1133,6 +1141,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEWHEEL) {
         // The game's own screens scroll by it (the achievement board).
         host_window::pointer_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(wp), std::memory_order_relaxed);
+        host_window::mod_wheel.fetch_add(GET_WHEEL_DELTA_WPARAM(wp), std::memory_order_relaxed);
+        host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
         return 0;
     }
     if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
@@ -1189,6 +1199,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_MOUSELEAVE) {
         s_tracking_mouse_leave = false;
+        host_window::mod_mouse_over.store(false, std::memory_order_relaxed);
         mark_pointer_outside();
         return 0;
     }
@@ -1741,7 +1752,7 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
                 const std::wstring kind_name = said("Mods and texture packs (luma, zip, 7z, rar, tar)");
                 const std::wstring all = said("All files");
                 const COMDLG_FILTERSPEC filters[] = {
-                    {kind_name.c_str(), L"*.luma;*.zip;*.7z;*.rar;*.tar;*.tgz;*.gz;*.txz;*.xz;*.tbz2;*.bz2;*.tzst;*.zst"},
+                    {kind_name.c_str(), L"*.luma;*.lumas;*.zip;*.7z;*.rar;*.tar;*.tgz;*.gz;*.txz;*.xz;*.tbz2;*.bz2;*.tzst;*.zst"},
                     {all.c_str(), L"*.*"}};
                 dialog->SetFileTypes(2u, filters);
                 dialog->SetTitle(said("Import mods").c_str());
@@ -1775,19 +1786,20 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
 }
 
 // The save dialog on its own thread, as the picker; the file is copied where the player chose.
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+void save_copy(const std::filesystem::path& file, SaveKind kind, std::function<void(SaveCopy)> done) {
     const HWND owner = reinterpret_cast<HWND>(settings_window.load(std::memory_order_acquire));
-    std::thread([owner, file, done = std::move(done)] {
+    std::thread([owner, file, kind, done = std::move(done)] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         SaveCopy result = SaveCopy::Failed;
         IFileSaveDialog* dialog = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
-            const std::wstring kind_name = said("Zip archive");
-            const COMDLG_FILTERSPEC filters[] = {{kind_name.c_str(), L"*.zip"}};
+            const bool pack = kind == SaveKind::Modpack;
+            const std::wstring kind_name = said(pack ? "Nebula modpack" : "Zip archive");
+            const COMDLG_FILTERSPEC filters[] = {{kind_name.c_str(), pack ? L"*.lumas" : L"*.zip"}};
             dialog->SetFileTypes(1u, filters);
-            dialog->SetDefaultExtension(L"zip");
+            dialog->SetDefaultExtension(pack ? L"lumas" : L"zip");
             dialog->SetFileName(file.filename().c_str());
-            dialog->SetTitle(said("Export saves").c_str());
+            dialog->SetTitle(said(pack ? "Export modpack" : "Export saves").c_str());
             DWORD options = 0u;
             dialog->GetOptions(&options);
             dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);

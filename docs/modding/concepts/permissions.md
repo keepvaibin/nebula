@@ -22,6 +22,7 @@ Mod code is native code. It runs in the game's process and can do anything on th
 | `fs.exchange` | Exchange folder | Reads and writes files in the Exchange folder, which the player and other mods can open. |
 | `input.devices` | Other devices | Uses Bluetooth, USB and MIDI devices. |
 | `input.inject` | Controls | Presses buttons and moves the controls as if the mod were the player. |
+| `inspect.progress` | Observatory progress | Shows the Observatory with a number of Grand Stars it chooses, for this session. The save does not change. Dev mode allows it without the permission. |
 | `native` | Native libraries | Calls the system's own libraries and loads libraries of its own, and draws with the renderer's own handles (`draw.native`). |
 | `net.internet` | Internet | Connects to the internet hosts the mod lists. |
 | `net.local` | Local network | Connects to devices on the local network and to programs on the same device. |

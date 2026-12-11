@@ -12,19 +12,22 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace galaxy::render {
 
 enum class ModShadersResult { Loaded, Unreadable, OtherInterface };
-// Loads one file before the renderer starts; anything else adds nothing. OtherInterface: compiled for a build whose program
-// headers differ: the mod must be converted again.
+// Loads one file; anything else adds nothing. Before the renderer starts, or while it runs (Dev Mode's shader reload):
+// the program table's readers on any thread see the programs before the load or after it, never locked. A program
+// already loaded keeps its bytes (the same text in two mods is one program). OtherInterface: compiled for a build whose
+// program headers differ: the mod must be converted again.
 ModShadersResult load_mod_shaders(const std::filesystem::path& file);
 [[nodiscard]] ProgramBytes mod_program_bytes(std::uint64_t id, unsigned variant, bool pixel) noexcept;
 // A mod's program has no program_table row: what the table keeps a row for (its flags: 1 reads the world, 2 lit, 4 sums
 // the key; a vertex stage's coordinates) comes from the cook's flags.tsv beside the texts (one line a text:
-// "<v|p><16 hex digits>\t<flags>\t<coords>"). Loaded once before the renderer starts, with load_mod_shaders; a line
-// that is not one of those is skipped. False when the file is absent or unreadable.
+// "<v|p><16 hex digits>\t<flags>\t<coords>"). Loaded with load_mod_shaders, as it is; a line that is not one of those
+// is skipped. False when the file is absent or unreadable.
 bool load_mod_program_flags(const std::filesystem::path& file);
 struct ModProgramFlags {
     bool known = false;  // flags.tsv names the program
@@ -32,11 +35,17 @@ struct ModProgramFlags {
     std::uint32_t coords = 0u;
 };
 [[nodiscard]] ModProgramFlags mod_program_flags(std::uint64_t id, bool pixel) noexcept;
+// What a modder is told of a program that did not compile (Dev Mode's shader reload, the start's build): the compiler's
+// first error as "<file>:<line>: <words>", whichever compiler said it (dxc's "<file>:<line>:<column>: error: <words>",
+// glslang's "ERROR: <file>:<line>: <words>", the Direct3D 11 compiler's "<file>(<line>,<column>): error X<n>: <words>").
+// The file is the mod's own shader's package path where the error is in its code (the cook's #line), else "program",
+// the part the game generates. The text as it was when no line is of those forms.
+[[nodiscard]] std::string first_compile_error(std::string_view said);
 // What building a mod's missing programs came to.
 struct ModShaderBuild {
     unsigned wanted = 0;  // programs neither the build nor `brought` holds
     unsigned built = 0;
-    std::string problem;  // the first thing that went wrong
+    std::string problem;  // the first thing that went wrong (a compile error: first_compile_error's form)
 };
 // Every program in `sources` (the cooker's v<hash>.hlsl and p<hash>.hlsl, and the headers they include) that neither this build
 // nor a file of `brought` holds, built into `output` in this format.

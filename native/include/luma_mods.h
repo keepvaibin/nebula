@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* LumaCore's mods services (docs/modding/reference/services/mods.md): the session's list of mods (`mods`), numbers in the game's
    numbered spaces by `<mod id>/<name>` (`mods.ids`), and a request to install a mod through the import screen
-   (`mods.install`). None needs a permission. Calling another mod's functions is the loader's (import kind 6). */
+   (`mods.install`). None needs a permission. Calling another mod's functions is the loader's (import kind 6).
+   1.2: each running mod's cost and reload counts (stats), the session's stack fingerprint (session_hash), and an event
+   at each hot reload (watch_reload). */
 #ifndef LUMA_MODS_H
 #define LUMA_MODS_H
 
@@ -13,7 +15,7 @@ extern "C" {
 
 #define LUMA_MODS_NAME "mods"
 #define LUMA_MODS_MAJOR 1u
-#define LUMA_MODS_MINOR 1u
+#define LUMA_MODS_MINOR 2u
 #define LUMA_MODS_IDS_NAME "mods.ids"
 #define LUMA_MODS_IDS_MAJOR 1u
 #define LUMA_MODS_IDS_MINOR 0u
@@ -47,6 +49,22 @@ typedef struct LumaModsInfo {
     char name[132];      /* as the Mods page shows it: text.<the player's language>.name, else name, else the id */
     char version[36];    /* luma.json `version`, "" when it has none */
 } LumaModsInfo;          /* 1.0: 260 bytes */
+
+/* 1.2. One mod's numbers (stats). Times are measured by the loader around the mod's own code. */
+typedef struct LumaModsStats {
+    uint32_t size;           /* sizeof(LumaModsStats) as the mod was built */
+    uint32_t order;          /* as LumaModsInfo.order */
+    char id[68];             /* as LumaModsInfo.id */
+    uint32_t frame_us;       /* its code's time a frame, microseconds, averaged over the last 120 frames (handlers,
+                                hooks, events, draw points: every call into the mod, as the guard counts it) */
+    uint32_t worst_us;       /* its code's most in one of those 120 frames, microseconds */
+    uint32_t draw_prims;     /* primitives it drew in the last frame */
+    uint32_t hooks;          /* hooks it has installed now */
+    uint32_t reloads;        /* hot reloads this session */
+    uint32_t guard_faults;   /* faults the guard caught in its code this session */
+    uint32_t last_reload_ms; /* the last reload's time; 0: none yet */
+    int32_t last_reload_ok;  /* 1 the last reload worked, 0 it failed, -1 none yet */
+} LumaModsStats;             /* 1.2: 108 bytes */
 
 typedef struct LumaModsService {
     LumaServiceTable base;
@@ -118,6 +136,20 @@ typedef struct LumaModsService {
        stopped): an answer, not reported. A null out: LUMA_E_ARGUMENT, a size below 1.0's: LUMA_E_ARGUMENT
        (Service.StructSize), both reported. */
     int32_t (*of_mod)(const LumaMod* mod, uint64_t which, LumaModsInfo* out);
+    /* 1.2. Game thread. The running mods' numbers in the Mods list's order into out[] (up to capacity; each
+       out[i].size set by the caller, all the same), and how many running mods there are into *count (may exceed
+       capacity). LUMA_OK; a null count, a null out with capacity above 0: LUMA_E_ARGUMENT; a size below 1.2's:
+       LUMA_E_ARGUMENT (Service.StructSize); both reported. */
+    int32_t (*stats)(const LumaMod* mod, LumaModsStats* out, uint32_t capacity, uint32_t* count);
+    /* 1.2. Game thread. The session's stack fingerprint into buf as "LUMA-XXXX-XXXX" and a NUL (15 bytes): the top
+       32 bits, upper-case hex, of FNV-1a 64 over Nebula's version and each mod of the list as "<id>@<version>:<1|0>"
+       (on or off), joined by "\n" in list order. The same mods, versions, states and order on any machine give the
+       same text. LUMA_OK; a null buf or a size below 15: LUMA_E_ARGUMENT, reported. */
+    int32_t (*session_hash)(const LumaMod* mod, char* buf, uint32_t size);
+    /* 1.2. Game thread. `fn` gets a RELOAD event (at the start of a frame) after each hot reload of any mod in Dev
+       Mode. A later call replaces fn and user; a null fn stops the events. LUMA_OK. */
+    /* events: RELOAD(data) */
+    int32_t (*watch_reload)(const LumaMod* mod, LumaEventFn fn, void* user);
 } LumaModsService;
 
 /* The largest kit file kit_read gives: 4 MiB. */
@@ -129,8 +161,12 @@ typedef enum LumaModsEvent {
     LUMA_MODS_EVENT_STOPPED = 2,  /* to watch_mods' fn: data: the stopped mod's id, UTF-8 text with a NUL (valid
                                      during the call); data_size: its length without the NUL; value: 0; status:
                                      LUMA_OK */
-    LUMA_MODS_EVENT_FORGOTTEN = 3 /* 1.1, to watch_mods' fn: data: the forgotten mod's id, as STOPPED's; value: 0;
+    LUMA_MODS_EVENT_FORGOTTEN = 3, /* 1.1, to watch_mods' fn: data: the forgotten mod's id, as STOPPED's; value: 0;
                                      status: LUMA_OK */
+    LUMA_MODS_EVENT_RELOAD = 4    /* 1.2, to watch_reload's fn: data: the reload's result, JSON in UTF-8 with a NUL
+                                     (valid during the call; its fields are the .reload result file's); data_size: its
+                                     length without the NUL; value: the reload's milliseconds; status: LUMA_OK, or
+                                     LUMA_E_FORMAT when it failed (the mod runs as it was) */
 } LumaModsEvent;
 
 /* The spaces of 1.0 (services/mods.md): numbers 0x01000000 to 0x01FFFFFF in each. */

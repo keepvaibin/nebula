@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace galaxy::mods {
@@ -79,6 +80,43 @@ using ImportCheck = std::function<bool(const std::filesystem::path& staged, cons
                                       const std::atomic<bool>* cancel = nullptr, const ImportCheck& check = {},
                                       bool allow_older = false);
 
+// A .lumas modpack (CONTRACT-M1-M2 6) as its check read it (modlog::check::pack): what import_pack places.
+struct PackFacts {
+    struct Member {
+        std::string id;
+        std::string version;
+        std::string file;  // "mods/<name>.luma"; empty for an external member (not bundled: not placed)
+        bool required = true;
+        bool on_by_default = true;
+        std::string role;
+        std::string note;
+    };
+    std::string id;
+    std::string version;
+    std::string name;
+    bool saves_own = false;
+    std::vector<Member> members;  // in pack order, the top first
+};
+// Checks a .lumas before anything is placed: fills `facts` and result.findings, sets result.checked and refused; true
+// lets the import go on.
+using PackCheck = std::function<bool(const std::filesystem::path& source, PackFacts& facts, ImportResult& result)>;
+
+// True when `path` names a .lumas modpack (by its extension, any case).
+[[nodiscard]] bool is_pack_file(const std::filesystem::path& path);
+// Where installed packs are: <mods>/packs, each in <pack-id>/. The mods' scan reads each as its members, never the
+// folder as a mod.
+[[nodiscard]] std::filesystem::path packs_folder(const std::filesystem::path& mods_folder);
+
+// Imports a .lumas into <mods>/packs/<pack-id>/ on the calling thread: pack.json, media/ and mods/*.luma as shipped,
+// and each bundled member unpacked under members/<member-id>/ for the game to read. `check` is required: without it, or
+// when it refuses (any Error), nothing is placed. The same pack again is "already"; an update replaces the pack's
+// folder (a pack this run plays waits in packs/.update-<id> for the next start, as a mod's update); the player's
+// choices for its members (their own mods.ini sections) stay. result.id is the pack's id, result.title its name.
+[[nodiscard]] ImportResult import_pack(const std::filesystem::path& source, const std::filesystem::path& mods_folder,
+                                       const PackCheck& check,
+                                       const std::function<void(const ImportProgress&)>& progress = {},
+                                       const std::atomic<bool>* cancel = nullptr);
+
 // The mod a folder or archive holds, read before importing it (services-mods 9: the install screen's UPDATE): its
 // manifest's id and version, and the version of the installed mod of that id in `mods_folder` (empty: none installed,
 // or no manifest). Reads the archive's luma.json only (at its top or in its one top folder, at most 1 MiB). Any thread.
@@ -111,10 +149,14 @@ void note_shipped_mods(const std::filesystem::path& shipped, const std::filesyst
 // Removes a mod's folder, to the recycle bin where there is one. Its settings stay until the next save. A folder in
 // use is left untouched (IN USE); a mod is never half removed.
 bool remove_mod(const std::filesystem::path& mods_folder, const std::string& id, std::string* message);
+// Removes an installed .lumas (<mods>/packs/<pack-id>) as remove_mod removes a mod: every member goes with it. Its
+// saves (<mods>/.saves/packs/<pack-id>) and the players' choices stay.
+bool remove_pack(const std::filesystem::path& mods_folder, const std::string& pack_id, std::string* message);
 
-// Called at start before any mod is read. Applies waiting updates (.update-<name>); one still in use (another Nebula
-// running) waits again. Cleans up after an import, update or removal that a closed game cut short: a mod moved aside
-// for an update that never landed is put back, and staging folders are deleted.
+// Called at start before any mod is read. Applies waiting updates (.update-<name>), of mods and of packs
+// (packs_folder); one still in use (another Nebula running) waits again. Cleans up after an import, update or removal
+// that a closed game cut short: a mod moved aside for an update that never landed is put back, and staging folders
+// are deleted.
 void apply_pending_updates(const std::filesystem::path& mods_folder);
 
 }  // namespace galaxy::mods

@@ -41,10 +41,10 @@ The manifest. For every key, see [luma.json](luma-json.md).
 | Code | Level | Words |
 |---|---|---|
 | L200 | Error | {file} has no luma.json. |
-| L201 | Error | {mod}: luma.json line {line}: {found}. |
-| L202 | Error | {mod}: luma.json line {line}: "{key}" is not a key that can be here. |
-| L203 | Error | {mod}: luma.json line {line}: "{key}" is missing. |
-| L204 | Error | {mod}: luma.json line {line}: "{key}" is {found}; it must be {expected}. |
+| L201 | Error | {mod}: {file} line {line}: {found}. |
+| L202 | Error | {mod}: {file} line {line}: "{key}" is not a key that can be here. |
+| L203 | Error | {mod}: {file} line {line}: "{key}" is missing. |
+| L204 | Error | {mod}: {file} line {line}: "{key}" is {found}; it must be {expected}. |
 | L205 | Error | {mod} was made for a newer Nebula (format {found}); this one reads format {expected} and older. |
 | L206 | Error | {mod}: the id "{found}" may only use lowercase letters, digits, - and ., start with a letter, and be 3 to 64 long; its part before the first . may not be a name Windows keeps (con, prn, aux, nul, com1 to com9, lpt1 to lpt9). |
 | L207 | Error | {mod} is for {found}, not Super Mario Galaxy. |
@@ -54,7 +54,7 @@ The manifest. For every key, see [luma.json](luma-json.md).
 | L211 | Error | {mod}: permission "{key}": {why}. |
 | L212 | Error | {mod}: the load order cannot be met: {found}. |
 | L213 | Error | {mod}: takes_over "{found}": {why}. |
-| L214 | Error | {mod}: luma.json line {line}: "{found}" is not a language of the game. |
+| L214 | Error | {mod}: {file} line {line}: "{found}" is not a language of the game. |
 | L215 | Error | {mod}: "{entry}" is in media/ but luma.json does not name it. |
 | L216 | Error | {mod}: save "{entry}": {why}. |
 | L217 | Error | {mod}: "{entry}" is in saves/ but luma.json does not name it. |
@@ -62,6 +62,8 @@ The manifest. For every key, see [luma.json](luma-json.md).
 | L219 | Note | {mod}: permission "{key}" is a test permission: only a test run provides it. |
 | L220 | Error | {mod}: luma.json line {line}: "{key}" is the previous engine's; write {expected}. |
 | L221 | Note | {mod}: luma.json line {line}: "{key}" is the previous engine's, read for now; a later game will not read it. Write it in the mod format's own keys. |
+| L222 | Error | {mod}: {file} line {line}: "{key}" is new in format 1.1; write "format": "1.1". |
+| L223 | Error | {mod}: {key} line {row}: {why} ("{found}"). |
 
 ## Layers and files (L300)
 
@@ -79,6 +81,7 @@ The content in `layers/`.
 | L307 | Error | {mod}: layer "{layer}" is chosen by the mod's code, which does not run on {platform}. |
 | L308 | Error | {mod}: {file}: hides "{found}", which is no model of the game. |
 | L309 | Error | {mod}: "{entry}" is in merge/, which adds only to tables (.json), messages (.json), particles (.jpc, .jpc.json) and lighting rows (NebulaData/Rt*.tsv). |
+| L310 | Note | {mod}: {file}: this Nebula no longer has "{found}"; that file is skipped and the rest of the mod is used. |
 
 ## Table patches (L400)
 
@@ -141,6 +144,7 @@ What the game finds when it prepares, loads and starts the mods.
 | L806 | Error | {mod} needs {feature}, which this device's graphics do not have. |
 | L807 | Error | {mod} was not checked, so it is off: {why}. |
 | L808 | Error | {mod}: {file} needs more {what} than one mod may use ({max}). |
+| L809 | Note | {mod} was built for Nebula {expected}; this is {found}. Its content checks out against this version. |
 
 L807 is the game's: when the check cannot finish, the mod is not imported, or it is off at the start and its code does
 not run. It is never checked again without the game's description of itself.
@@ -148,6 +152,26 @@ not run. It is never checked again without the game's description of itself.
 L808: a mod's check, and the cook of each of its files, has one budget: 2 GiB of memory, 64 Mi records, 64 levels of
 nesting and 2^30 steps of work. A patch selector's `glob` or a library's data schema that would need more is refused,
 as the game's start would meet it every time; a file the cook would need more for is refused with `Cook.Budget`.
+
+## Modpacks (L900)
+
+A modpack (`.lumas`) and its `pack.json`. For every key, see [pack.json](pack-json.md).
+
+| Code | Level | Words |
+|---|---|---|
+| L900 | Error | {mod}: {why}. |
+| L901 | Error | {mod}: "{entry}": {why}. |
+| L902 | Error | {mod}: "{entry}" does not match its sha256 in pack.json (pack.json: {expected}; the file: {found}). |
+| L903 | Error | {mod}: "{entry}" says its {key} is "{found}"; pack.json says "{expected}". |
+| L904 | Error | {mod}: "{entry}" has errors of its own ({count}), listed under its name. |
+| L905 | Error | {mod}: the mods in the pack load in a circle: {chain}. |
+| L906 | Error | {mod}: {found} needs {other}, which the pack leaves off. |
+| L907 | Error | {mod}: {found} and {other} conflict, and the pack turns both on. |
+| L908 | Note | {mod}: {winner} and {other} both replace "{found}"; {winner}'s is used (it is higher in the pack). |
+| L909 | Error | {mod}: pack.json options: "{found}": {why}. |
+| L910 | Error | {mod}: the outside mod {found}: {why}. |
+| L911 | Note | {mod}: {found} ask for the permission {permission}. |
+| L912 | Error | {mod}: the pack lists {found} twice. |
 
 ## Reasons
 
@@ -222,6 +246,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Name.Method` | virtual function "{found}" with the signature "{sig}" |
 | `Name.MethodHas` | virtual function "{found}" with the signature "{sig}" (its signatures: {has}) |
 | `Name.ModFunction` | function "{found}" of a mod that is on |
+| `Name.ModNoCode` | function "{found}" of {other}, which has no code for {platform} |
 | `Name.NotUtf8` | it is not written in UTF-8 |
 | `Name.Reserved` | a part is a device name Windows reserves (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 and the like) |
 | `Name.Service` | service "{found}" at version {sig} or a later one with the same major number |
@@ -272,9 +297,11 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 |---|---|
 | `Expect.Array` | a list |
 | `Expect.Bool` | true or false |
+| `Expect.Category` | one of Gameplay, Stages, Graphics, Textures, Audio, UI, Characters, Quality of Life, Library or Dev Tools |
 | `Expect.Count` | a list of {min} to {max} items |
 | `Expect.Feature` | a graphics feature the game's renderer lists |
 | `Expect.FeatureName` | a feature name: up to 32 lowercase letters, digits and single _, starting with a letter and not ending in _ |
+| `Expect.FileOrExternal` | either file or external, not both |
 | `Expect.Format` | a format version such as 1.0 |
 | `Expect.Host` | a host: a name such as example.com or *.example.com, an IPv4 address, or *, with no port |
 | `Expect.Https` | a link that starts with https:// |
@@ -293,10 +320,15 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Expect.OptionKind` | one of choice, number, toggle, text or key |
 | `Expect.Platform` | one of windows-x64, windows-arm64, linux-x64, linux-arm64, macos-arm64, macos-x64, android-arm64, android-x64 or ios-arm64 |
 | `Expect.Range` | a version range such as >=1.2.0 or ^1.0 |
-| `Expect.Region` | one of RMGE01, RMGP01 or RMGJ01 |
+| `Expect.Region` | one of RMGE01, RMGP01, RMGJ01 or RMGK01 |
+| `Expect.RequiredIsOn` | true: a required mod is on by default |
+| `Expect.SaveMode` | "shared", "own" or "copy" |
+| `Expect.SavesMode` | "own" or "shared" |
 | `Expect.SchemaVersion` | a whole number from 1 to 1000000 |
+| `Expect.Sha256` | 64 lowercase hex digits |
 | `Expect.Spdx` | an SPDX license name such as MIT or CC-BY-4.0 |
 | `Expect.String` | text |
+| `Expect.Tag` | 1 to 24 of a-z, 0-9 and -, not starting or ending with - |
 | `Expect.True` | true |
 | `Expect.Version` | a version such as 1.0.0 |
 
@@ -317,11 +349,15 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 
 | Key | Words |
 |---|---|
+| `Media.Animated` | it is an animated WebP: Nebula shows still pictures only |
+| `Media.BannerSize` | a banner is 16 to 2048 pixels wide and 16 to 1024 high |
+| `Media.DescriptionTooLarge` | the description file is over 64 KiB |
 | `Media.IconSize` | the icon must be square, 64 to 1024 pixels on a side |
 | `Media.Missing` | the mod has no such file |
 | `Media.NotInMedia` | the file must be directly in media/ |
-| `Media.NotPicture` | it is not a PNG or JPEG picture |
+| `Media.NotPicture` | it is not a PNG, JPEG or WebP picture |
 | `Media.NotPng` | the icon must be a PNG picture |
+| `Media.NotUtf8` | it is not UTF-8 text |
 | `Media.PictureSize` | a picture may be at most 4096 pixels on a side |
 | `Media.Unreadable` | the file cannot be read |
 
@@ -333,7 +369,10 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Option.DefaultOffStep` | its default is not min plus a whole number of steps |
 | `Option.DefaultOutside` | its default is outside min to max |
 | `Option.DefaultTooLong` | its default is longer than max_length or is more than one line |
-| `Option.KeyDefaultUnknown` | its default "{value}" is not a control the game names (a, b, one, two, plus, minus, home, c, z, dpad_up, stick_up, shake, pointer_up and the like) |
+| `Option.KeyChordTwice` | its default "{value}" names a control twice |
+| `Option.KeyDefaultDevice` | its default "{value}" is not for that device (keyboard takes key: and mouse:, pad takes game controls) |
+| `Option.KeyDefaultEmpty` | its default names neither keyboard nor pad |
+| `Option.KeyDefaultUnknown` | its default "{value}" is not a control the game names (a, b, one, two, plus, minus, home, c, z, dpad_up, stick_up, shake, pointer_up and the like), a chord of them (minus+dpad_up), key:<key> or mouse:<button> |
 | `Option.MinNotBelowMax` | min must be less than max |
 | `Option.NameOfNoValue` | value_names names "{value}", which is not one of its values |
 | `Option.StepNotPositive` | step must be more than 0 |
@@ -518,6 +557,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Lib.InfoTooSmall` | it is shorter than luma.h's LumaModInfo (it was not built with luma.h) |
 | `Lib.InfoUnreadable` | it points outside the library |
 | `Lib.NoIos` | it does not say it is built for iOS devices (no LC_BUILD_VERSION or LC_VERSION_MIN_IPHONEOS) |
+| `Lib.NoMemory` | the game has no memory left to take one more mod with code |
 | `Lib.NoNames` | loaded as a whole |
 | `Lib.NotALibrary` | not a library of any system |
 | `Lib.NotIos` | it is built for {found}, not for iOS devices |
@@ -529,7 +569,6 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Lib.StartRefused` | its start refused to run (it returned {found}) |
 | `Lib.ThirtyTwoBit` | a 32-bit library |
 | `Lib.TooManyImports` | it lists more than 65536 imports |
-| `Lib.NoMemory` | the game has no memory left to take one more mod with code |
 | `Lib.Universal` | a universal Mach-O file holding several machines (give one file per platform) |
 | `Lib.WholeLibrary` | loaded as a whole |
 
@@ -646,6 +685,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Anim.TooLong` | animation {animation} lasts {seconds} seconds; a clip lasts at most {max} |
 | `Cook.Anim.Twice` | two animations are named {name} |
 | `Cook.Anim.WhichModel` | {archive} has more than one model ({models}) and none has the archive's name: an animation file there cannot tell which it moves |
+| `Cook.Budget` | it needs more {what} than one mod file may use ({max}) |
 | `Cook.Camera.NoAnimation` | no animation moves the camera's node or its yfov |
 | `Cook.Camera.NoFov` | camera {camera} has no yfov |
 | `Cook.Camera.None` | no node has a camera: give the camera's node a "camera" |
@@ -662,6 +702,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Clip.Undrawn` | the animation {animation} changes the material {material}, which no mesh draws |
 | `Cook.Collision.Attribute` | a collision part uses material {found}; the most is {max} |
 | `Cook.ConsoleOnly` | {file}: only the console reads this file (its banner, HOME menu or module list); the game has no use for it |
+| `Cook.Cooked` | it is already in the form Nebula cooks to ({kind}), which a mod does not give; give the game's own form ({expected}) |
 | `Cook.Effect.Choice` | {where} is "{value}", which is not one of {expected} |
 | `Cook.Effect.Color` | {where} is "{value}", not a color written as rrggbbaa |
 | `Cook.Effect.Count` | the mods' particles come to {count}; the game takes at most {max} |
@@ -808,7 +849,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Post.TooLarge` | {file} is {value} bytes; a screen pass has at most {max} |
 | `Cook.Post.TooManyParams` | {file}: the parameters take {count} floats; a screen pass has {max}, in 4 rows of 4, and a parameter never crosses a row |
 | `Cook.Post.Twice` | {file}: the name "{name}" is given twice |
-| `Cook.RayData` | lighting data: read and not used by this game (a note: shader.json `ray`, a glTF material's `extras.nebula.ray`, or a `merge/NebulaData/Rt*.tsv` table; none of them is read) |
+| `Cook.RayData` | lighting data: read and not used by this game |
 | `Cook.Shader.Compile` | {file} line {line} does not compile for {target}: {detail} |
 | `Cook.Shader.CompileProgram` | the material {material} with the shader {file} does not compile for {target} where the shader's code meets the material's: {detail} |
 | `Cook.Shader.Compiler` | the shader compiler {file} did not run: {detail} |
@@ -873,6 +914,45 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Text.UnknownTag` | {key}, column {column}: "[{word}" is no message tag; write a tag word, or "[[" for a bracket of its own |
 | `Cook.Texture.DdsForm` | the image {image} is a DDS the game does not read; it reads one flat picture in BC1 to BC5, BC7, or 8-bit RGBA or BGRA |
 | `Cook.ToolFile` | {file} is left out: only the tools that made the game use a file like it, and no code opens it |
+
+### Modpacks
+
+| Key | Words |
+|---|---|
+| `Pack.ExternalSha` | its sha256 must be 64 lowercase hex digits |
+| `Pack.ExternalUrl` | its url must be an https:// address |
+| `Pack.ManifestNotFirst` | pack.json must be its first entry |
+| `Pack.MemberMissing` | the pack has no such file |
+| `Pack.MemberPath` | a member is a .luma directly in mods/ |
+| `Pack.MemberUnreadable` | it cannot be read |
+| `Pack.NoManifest` | it has no pack.json |
+| `Pack.NotStored` | a member must be stored, not compressed |
+| `Pack.OptionsNoMember` | the pack has no such mod |
+| `Pack.OptionsNoOption` | that mod has no such option |
+| `Pack.OptionsValue` | that option does not take this value |
+| `Pack.Unnamed` | no member of pack.json names it |
+
+### Other reasons
+
+| Key | Words |
+|---|---|
+| `Rich.BadgeColor` | a badge is gold, cyan, green, red, purple, blue or gray |
+| `Rich.BadgeText` | a badge holds 1 to 24 characters of plain text |
+| `Rich.CalloutKind` | a callout is [!NOTE], [!TIP] or [!WARNING] |
+| `Rich.Caption` | a caption is 1 to 120 characters of plain text |
+| `Rich.CloseWithoutOpen` | this closes nothing |
+| `Rich.Color` | a colour is written #RRGGBB |
+| `Rich.Control` | a control character is not allowed |
+| `Rich.Crossed` | marks cross: close the inner one first |
+| `Rich.Html` | raw HTML is not allowed |
+| `Rich.Link` | a link is an https:// or http:// address without a user name |
+| `Rich.LongLine` | the line is over 2000 characters |
+| `Rich.Picture` | a picture is a .png, .jpg, .jpeg or .webp file directly in media/ |
+| `Rich.PictureAlone` | a picture must stand alone on its line |
+| `Rich.TooLong` | the text is over 64 KiB |
+| `Rich.TooManyBlocks` | the text has over 400 blocks |
+| `Rich.Unclosed` | this is opened and never closed |
+| `Rich.UnknownTag` | Nebula Rich Text has no such tag |
 
 ## Further reading
 

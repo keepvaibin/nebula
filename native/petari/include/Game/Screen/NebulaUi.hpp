@@ -143,7 +143,7 @@ namespace NebulaUi {
     void setInfluencedAlphaRecursive(Pane* pPane, s32 depth);
     // Nebula's screens with small text ask the host for the 2D layer at the window's resolution while they show (the
     // HUD otherwise follows the internal scale, and small letters lose strokes): one bit each.
-    enum { SharpBoard = 1, SharpSettings = 2, SharpPrepare = 4 };
+    enum { SharpBoard = 1, SharpSettings = 2, SharpPrepare = 4, SharpPanels = 8 };
     void setSharp(u32 screen, bool shown);
     bool isSharpScreenShown();
     // The screen in screen units: the square layout canvas.

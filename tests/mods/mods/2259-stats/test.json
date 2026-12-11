@@ -1,0 +1,125 @@
+{
+  "harness": 1,
+  "name": "2259-stats",
+  "about": "mods 1.2: stats gives the running mods (the game half and mods-a), its own line its order, its one hook, no reloads (-1 for the last), no faults, the worst frame at least the average; capacity 0 asks the count; a struct below 108 bytes, a null count or a null out with capacity LUMA_E_ARGUMENT, reported; session_hash LUMA-XXXX-XXXX the same twice, a buffer below 15 LUMA_E_ARGUMENT; watch_reload on and off LUMA_OK",
+  "proves": [
+    "services.mods",
+    "services.registry"
+  ],
+  "mods": [
+    "../mods/mods-a"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4250
+      ]
+    },
+    {
+      "at": 20,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.mods-a.stats",
+      "is": 0
+    },
+    {
+      "fact": "mod.mods-a.stats_count",
+      "is": 2
+    },
+    {
+      "fact": "mod.mods-a.stats_ask",
+      "is": 0
+    },
+    {
+      "fact": "mod.mods-a.stats_ask_count",
+      "is": 2
+    },
+    {
+      "fact": "mod.mods-a.own_seen",
+      "is": 1
+    },
+    {
+      "fact": "mod.mods-a.own_size",
+      "is": 108
+    },
+    {
+      "fact": "mod.mods-a.own_order",
+      "is": 1
+    },
+    {
+      "fact": "mod.mods-a.own_hooks",
+      "is": 1
+    },
+    {
+      "fact": "mod.mods-a.own_reloads",
+      "is": 0
+    },
+    {
+      "fact": "mod.mods-a.own_reload_ms",
+      "is": 0
+    },
+    {
+      "fact": "mod.mods-a.own_reload_ok",
+      "is": -1
+    },
+    {
+      "fact": "mod.mods-a.own_faults",
+      "is": 0
+    },
+    {
+      "fact": "mod.mods-a.own_worst_at_least_average",
+      "is": 1
+    },
+    {
+      "fact": "mod.mods-a.stats_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.mods-a.stats_null_count",
+      "is": -1
+    },
+    {
+      "fact": "mod.mods-a.stats_null_out",
+      "is": -1
+    },
+    {
+      "fact": "mod.mods-a.hash",
+      "is": 0
+    },
+    {
+      "fact": "mod.mods-a.hash_length",
+      "is": 14
+    },
+    {
+      "fact": "mod.mods-a.hash_head",
+      "is": 1
+    },
+    {
+      "fact": "mod.mods-a.hash_same",
+      "is": 1
+    },
+    {
+      "fact": "mod.mods-a.hash_short",
+      "is": -1
+    },
+    {
+      "fact": "mod.mods-a.watch_reload",
+      "is": 0
+    },
+    {
+      "fact": "mod.mods-a.watch_reload_off",
+      "is": 0
+    },
+    {
+      "log": "mods-a: mods\\.stats was given a LumaModsStats of 100 bytes; it needs at least 108\\.",
+      "times": 1
+    }
+  ]
+}

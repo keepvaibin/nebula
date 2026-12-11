@@ -67,6 +67,15 @@ native_test(native_index_pattern_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/index_
 native_test(native_stencil_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stencil_volume_tests.cpp")
 # The shape program's widened line (R4.5) against TypedDraw::widen's corners as the widened program moved them.
 native_test(native_widen_line_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/widen_line_tests.cpp")
+native_test(native_panel_fit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_fit_tests.cpp")
+native_test(native_row_buttons_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/row_buttons_tests.cpp")
+native_test(native_mods_page_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mods_page_tests.cpp")
+# A corner panel's key hints: an action of the panel's own mod, or of the mod a kit draws it for (MODQA-023, header only).
+native_test(native_panel_keys_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_keys_tests.cpp")
+# A pack member's kinds by the name its stage files place, "<mod id>/<name>" (MODQA-045, header only).
+native_test(native_alias_names_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/alias_names_tests.cpp")
+# A mod's ABOUT page styled: Rich Text's marks laid out as text and boxes (MODQA-032, header only).
+native_test(native_rich_page_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/rich_page_tests.cpp")
 # The particle shapes' corners (R4.4) against the old eye-space matrices through the camera's inverse.
 native_test(native_particle_shape_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_shape_tests.cpp")
 # The renderer's numbers for the game's textures: kept as the table grows; a table the heap cannot hold panics (P-255).

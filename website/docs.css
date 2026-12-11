@@ -853,6 +853,23 @@ a.docs-nav-heading[aria-current='page'] {
   color: #c3a6ff;
 }
 
+/* A block the reader opens (a challenge's solution) */
+.docs-details {
+  margin: 0 0 22px;
+  padding: 10px 20px;
+  border: 1px solid #2b3d5c;
+  border-radius: 12px;
+  background: #0c1528;
+}
+.docs-details > summary {
+  cursor: pointer;
+  font: 15px var(--display);
+  color: #8fc8f5;
+}
+.docs-details[open] > summary {
+  margin-bottom: 12px;
+}
+
 /* Previous / next */
 .docs-pager {
   grid-area: pager;

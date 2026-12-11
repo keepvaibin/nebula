@@ -145,6 +145,19 @@ int main() {
           "normal saves unless pre_standard says");
     check(plain && plain->regions.empty(), "no game.regions: every disc");
     {
+        // Format 1.1's save_mode, at the top: the three modes, the tag the mod's id; it wins over pre_standard.save's mode.
+        const auto mode_of = [](const std::string& more) {
+            const std::optional<Manifest> m = parse_manifest(one_form("abc", R"(,"layers":[])" + more));
+            return m ? std::optional<std::pair<SaveMode, std::string>>({m->save_mode, m->save_tag}) : std::nullopt;
+        };
+        check(mode_of(R"(,"save_mode":"own")") == std::make_pair(SaveMode::Own, std::string("abc")), "save_mode own");
+        check(mode_of(R"(,"save_mode":"copy")") == std::make_pair(SaveMode::Copy, std::string("abc")), "save_mode copy");
+        check(mode_of(R"(,"save_mode":"shared")") == std::make_pair(SaveMode::Shared, std::string("abc")), "save_mode shared");
+        check(mode_of(R"(,"save_mode":"own","pre_standard":{"save":{"mode":"copy","tag":"family"}})") ==
+                  std::make_pair(SaveMode::Own, std::string("family")),
+              "save_mode over pre_standard.save's mode, its tag kept");
+    }
+    {
         // pre_standard's keys are read there only: the same keys at the top or in a form layer are not read.
         const std::optional<Manifest> top = parse_manifest(one_form("abc", R"(,"layers":[{"name":"l","tunables":{"A.b":1}}],"save":{"mode":"own"})"));
         check(top && top->layers.size() == 1u && top->layers[0].tunables.empty() && top->save_mode == SaveMode::Shared,
@@ -533,6 +546,126 @@ int main() {
               "a surrogate's own code and a code past Unicode");
         char16_t small[4];
         check(nebula_text::encode("abcdef", small, 4) == 6u && small[2] == u'c' && small[3] == 0, "cut to its room, with its 0");
+    }
+
+    {
+        // Dev Mode's manifest reload: luma.json compared by top-level key.
+        const char* before = R"({"format":"1.0","id":"dev-mod","name":"A","options":[{"id":"o","kind":"toggle"}],"permissions":[{"name":"net"}],"code":{"platforms":{"windows-x64":true}}})";
+        const auto same = changed_keys(before, R"({ "code": {"platforms": {"windows-x64": true}}, "permissions": [{"name": "net"}],
+            "options": [{"kind": "toggle", "id": "o"}], "name": "A", "id": "dev-mod", "format": "1.0" })");
+        check(same && same->empty(), "changed_keys: spacing and an object's key order do not count");
+        const auto live = changed_keys(before, R"({"format":"1.0","id":"dev-mod","name":"B","options":[{"id":"o","kind":"toggle"},{"id":"p","kind":"toggle"}],"permissions":[{"name":"net"}],"code":{"platforms":{"windows-x64":true}}})");
+        check(live && *live == std::vector<std::string>{"name", "options"}, "changed_keys: a new name and an added option");
+        const auto restart = changed_keys(before, R"({"format":"1.0","id":"dev-mod","name":"A","options":[{"id":"o","kind":"toggle"}],"permissions":[],"needs":[{"id":"other-mod","version":"^1"}]})");
+        check(restart && *restart == std::vector<std::string>{"permissions", "needs", "code"},
+              "changed_keys: changed and added keys in the new order, then the removed");
+        check(!changed_keys(before, "[]") && !changed_keys("{", before), "changed_keys: not an object, nothing");
+        check(!key_needs_restart("name") && !key_needs_restart("options") && !key_needs_restart("text") &&
+                  key_needs_restart("permissions") && key_needs_restart("needs") && key_needs_restart("code") &&
+                  key_needs_restart("layers") && key_needs_restart("pre_standard"),
+              "key_needs_restart: words and choices live; permissions, needs, code, layers and the rest at a restart");
+    }
+
+    // A key option's defaults by device (format 1.1): a keyboard key, a chord, both, and the older single control.
+    {
+        const auto keyed = parse_manifest(one_form("keys", R"(,"layers":[],"options":[)"
+                                                       R"({"key":"cam","kind":"key","name":"Cam","default":{"keyboard":"key:f5","pad":"minus+plus"}},)"
+                                                       R"({"key":"up","kind":"key","name":"Up","default":"key:space"},)"
+                                                       R"({"key":"zoom","kind":"key","name":"Zoom","default":"c+z"},)"
+                                                       R"({"key":"pad","kind":"key","name":"Pad","default":{"pad":"one"}},)"
+                                                       R"({"key":"jump","kind":"key","name":"Jump","default":"a"}])"));
+        check(keyed && keyed->keys.size() == 5u, "five key options");
+        if (keyed && keyed->keys.size() == 5u) {
+            check(keyed->keys[0].keyboard == "key:f5" && keyed->keys[0].pad == "minus+plus" && keyed->keys[0].fallback == "key:f5",
+                  "an object default: each device's, the keyboard's read as the option");
+            check(keyed->keys[1].keyboard == "key:space" && keyed->keys[1].pad.empty(), "key: is the keyboard's");
+            check(keyed->keys[2].keyboard.empty() && keyed->keys[2].pad == "c+z", "a chord is every device's");
+            check(keyed->keys[3].keyboard.empty() && keyed->keys[3].pad == "one" && keyed->keys[3].fallback == "one",
+                  "an object with the pad's only");
+            check(keyed->keys[4].pad == "a" && keyed->keys[4].fallback == "a", "a 1.0 game control reads as before");
+        }
+    }
+
+    // Format 1.1 is read whole: its name, layers and save_mode, the banner, the description (a file or the text) and
+    // captioned pictures. Before, the reader took a 1.1 luma.json as a newer format and read its format and id only.
+    {
+        const std::string head = R"({"format":"1.1","id":"rich","name":"Rich","version":"1.0.0","summary":"S","authors":["A"],)"
+                                 R"("game":{"id":"RMG"},"layers":[{"name":"base"}],"save_mode":"own","banner":"media/banner.webp",)"
+                                 R"("pictures":["media/a.png",{"path":"media/b.webp","caption":"The dome at dusk"}],)";
+        const auto rich = parse_manifest(head + R"("description":"media/about.md","text":{"EuFrench":{"description":"media/fr.md"}}})");
+        check(rich && rich->format_minor == 1u && rich->name.fallback == "Rich" && rich->layers.size() == 1u &&
+                  rich->save_mode == SaveMode::Own,
+              "a 1.1 luma.json is read whole: name, layers, save_mode");
+        check(rich && rich->banner == "media/banner.webp", "1.1: the banner");
+        const auto card = parse_manifest(head + R"("credits":[{"name":"Ana","role":"Art"},{"role":"none"},{"name":"Bo","role":"Code"}],)"
+                                                R"("categories":["Gameplay","Quality of Life"],"tags":["speedrun","hard"],)"
+                                                R"("links":{"home":"https://h.example","source":"https://s.example","issues":"https://i.example"},)"
+                                                R"("nebula":">=2.0.0 <3.0.0"})");
+        check(card && card->credits.size() == 2u && card->credits[0].name == "Ana" && card->credits[0].role == "Art" &&
+                  card->credits[1].name == "Bo" && card->credits[1].role == "Code",
+              "1.1: credits, each a name and a role (one with no name is none)");
+        check(card && card->categories == std::vector<std::string>{"Gameplay", "Quality of Life"} &&
+                  card->tags == std::vector<std::string>{"speedrun", "hard"},
+              "1.1: categories and tags");
+        check(card && card->homepage == "https://h.example" && card->source == "https://s.example" && card->issues == "https://i.example" &&
+                  card->nebula == ">=2.0.0 <3.0.0",
+              "links home, source and issues, and the nebula range");
+        check(rich && rich->pictures == std::vector<std::string>{"media/a.png", "media/b.webp"} &&
+                  rich->captions == std::vector<std::string>{"", "The dome at dusk"},
+              "1.1: a picture as a path or {path, caption}");
+        check(rich && rich->about_file == "media/about.md" && rich->about.in("fr") == "media/fr.md",
+              "1.1: a description file, and each language's");
+        const auto inline_text = parse_manifest(head + R"("description":"# Rich\n\nHand-painted **4K**."})");
+        check(inline_text && inline_text->about_file.empty() && inline_text->about.fallback == "# Rich\n\nHand-painted **4K**.",
+              "1.1: a description written in luma.json is its text");
+        const auto outside = parse_manifest(head + R"("description":"media/../../x.md"})");
+        check(outside && outside->about_file.empty(), "1.1: a description path leaving the package is no file");
+        const auto old = parse_manifest(one_form("old", R"(,"layers":[],"banner":"media/b.png","description":"Old")"));
+        check(old && old->banner.empty() && old->about.fallback.empty() && old->description.fallback == "S",
+              "1.0: banner and description are not read (description was the summary's old name, L220)");
+        check(!is_about_file("media/a.md\nx") && !is_about_file("about.md") && is_about_file("media/docs/about.md"),
+              "is_about_file: media/*.md on one line");
+    }
+
+    // A mod's id this session: a luma.json id, or a modpack member's "<pack id>+<member id>", each part an id.
+    check(valid_session_mod_id("abc") && valid_session_mod_id("qa.showcase+qa.showcase.hud"), "session ids: an id, a member's");
+    for (const char* bad : {"ab", "abc+", "+abc", "abc+de", "abc+def+ghi", "abc+DEF", "a/b+abc", "con+abc"}) {
+        check(!valid_session_mod_id(bad), bad);
+    }
+
+    // A modpack's values for its members' options (pack.json "options"): read by member, each kind's value as the
+    // member's form writes a default, and taken as the member's defaults where its option takes them.
+    {
+        const std::optional<PackManifest> pack = parse_pack_manifest(
+            R"({"format":"1.0","id":"test-pack","name":"P","version":"1.0.0","mods":[{"id":"abc","version":"1.0.0"},{"id":"other","version":"1.0.0"}],)"
+            R"("options":{"abc":{"lives":"off","hard":false,"label":"Pack","jump":"key:j","steps":0.75,"nope":"x"},"ghost":{"a":"b"}}})");
+        check(pack && pack->members.size() == 2u && pack->members[1].options.empty(), "pack options: only the members it names");
+        if (pack && pack->members.size() == 2u) {
+            const std::vector<std::pair<std::string, std::string>> want = {
+                {"lives", "off"}, {"hard", "off"}, {"label", "Pack"}, {"jump", "key:j"}, {"steps", "0.75"}, {"nope", "x"}};
+            check(pack->members[0].options == want, "pack options: each value as a default is written");
+            std::optional<Manifest> member = parse_manifest(one_form("abc", std::string(R"(,"layers":[],"options":[)") +
+                R"({"key":"lives","kind":"choice","name":"L","default":"one","values":["off","one"]},)" +
+                R"({"key":"hard","kind":"toggle","name":"H","default":true},)" +
+                R"({"key":"label","kind":"text","name":"T","default":"x","max_length":8},)" +
+                R"({"key":"jump","kind":"key","name":"J","default":"a"},)" +
+                R"({"key":"steps","kind":"number","name":"S","default":0.5,"min":0,"max":1,"step":0.25}])"));
+            check(member.has_value() && member->options.size() == 5u && member->keys.size() == 1u, "pack options: the member read");
+            if (member && member->options.size() == 5u && member->keys.size() == 1u) {
+                apply_pack_options(*member, pack->members[0].options);
+                check(member->options[0].fallback == "off" && member->options[1].fallback == "off" && member->options[2].fallback == "Pack" &&
+                          member->options[4].fallback == "0.75",
+                      "pack options: a choice, a toggle, a text and a number start at the pack's values");
+                check(member->options[3].fallback == "key:j" && member->keys[0].keyboard == "key:j" && member->keys[0].pad == "a" &&
+                          member->keys[0].fallback == "key:j",
+                      "pack options: a key's keyboard default set, its pad default kept");
+                apply_pack_options(*member, {{"lives", "two"}, {"hard", "maybe"}, {"label", "far too long"}, {"steps", "0.3"},
+                                             {"label", std::string("a\nb")}, {"steps", "2"}});
+                check(member->options[0].fallback == "off" && member->options[1].fallback == "off" && member->options[2].fallback == "Pack" &&
+                          member->options[4].fallback == "0.75",
+                      "pack options: a value its option does not take leaves the default");
+            }
+        }
     }
 
     if (failed == 0) std::puts("luma: all passed");

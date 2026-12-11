@@ -54,8 +54,13 @@ ROWS = [
     ("macos", "link scheme nebula://", "6.1 import by link",
      "platform/apple/**/*.plist*", r"CFBundleURLSchemes[\s\S]*nebula", "yes"),
     # Windows (the installer writes the registry)
+    # One loop writes both endings: a row each for its entry, and one for the key it writes per entry.
     ("windows", "file association .luma", "6.1 import: double click, Open with",
-     "installer/native/setup_engine.cpp", r'Key extension\(L"Software\\\\Classes\\\\\.luma"\)', "yes"),
+     "installer/native/setup_engine.cpp", r'std::tuple\{L"\.luma", kLumaFileType', "yes"),
+    ("windows", "file association .lumas", "6.1 import: double click, Open with (a modpack)",
+     "installer/native/setup_engine.cpp", r'std::tuple\{L"\.lumas", kPackFileType', "yes"),
+    ("windows", "an ending's key under Software\\Classes", "6.1 import: double click, Open with",
+     "installer/native/setup_engine.cpp", r'Key extension\(wstring\(L"Software\\\\Classes\\\\"\) \+ ending\)', "yes"),
     ("windows", "link scheme nebula://", "6.1 import by link",
      "installer/native/setup_engine.cpp", r'Set\(L"URL Protocol", L""\)', "yes"),
     ("windows", "both open the install's Nebula.exe with --import", "6.1 import: double click, by link",

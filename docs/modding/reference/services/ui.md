@@ -9,15 +9,13 @@ contentType: reference
 
 The `ui` service shows your mod's cooked screens and lets your code read and change their parts. For how screens are made, see [Adding screens and fonts](../../how-tos/adding-screens-and-fonts.md).
 
+Screens are drawn by the game's own layout drawer, with its picture and text panes, its fonts and its 16:9 widening. From 1.4, the service also reaches Nebula's own corner panels and the title screen's version badge.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `ui` | 1.3 | None | `LUMA_SERVICE(slot, "ui", "1.3")` | `use svc.ui` |
+| `ui` | 1.4 | None | `LUMA_SERVICE(slot, "ui", "1.4")` | `use svc.ui` |
 
 The header is `native/include/luma_ui.h`. In LumaScript, a service is called by the last part of its name, such as `ui.` for `ui`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's ui service: a screen layout of the mod's or the game's, shown over the game as the game shows its own (the game's layout drawer: picture and text panes, its fonts, its 16:9 widening), its panes found by name, their text, visibility, scale and place set. for set_position, share_rows, shared_focus and play_pane ("1.2" menu_rows and menu_chosen, "1.1" alive and set_scale, "1.0" the rest).
 
 ## Limits and constants
 
@@ -27,6 +25,9 @@ LumaCore's ui service: a screen layout of the mod's or the game's, shown over th
 | `LUMA_UI_MOST_PANES` | `256` | Panes a mod has found across its open screens, at most. |
 | `LUMA_UI_MENU_ROWS_MOST` | `32` | The rows one screen's menu takes (menu_rows). |
 | `LUMA_UI_TEXT_MOST` | `255` | A text pane's text: at most this many UTF-16 units (a longer text is shown cut, with a note). |
+| `LUMA_UI_PANELS_MOST` | `4` | Panels one mod has open at once (one a corner). |
+| `LUMA_UI_PANEL_ROWS_MOST` | `24` | The rows one panel takes (panel_rows). |
+| `LUMA_UI_BADGE_MOST` | `64` | The title badge: at most this many UTF-16 units. |
 
 ## Types
 
@@ -34,6 +35,7 @@ LumaCore's ui service: a screen layout of the mod's or the game's, shown over th
 |---|---|---|
 | `LumaUiScreen` | `typedef LumaHandle LumaUiScreen;` | An open screen: owned by the mod, ended by close, by its scene's end, or by the mod's. |
 | `LumaUiPane` | `typedef LumaHandle LumaUiPane;` | A pane of an open screen: ends with its screen. |
+| `LumaUiPanel` | `typedef LumaHandle LumaUiPanel;` | 1.4. A corner panel: owned by the mod, ended by panel_close or the mod's end (not by a scene's end). |
 
 ## Enumerations
 
@@ -44,6 +46,30 @@ The events a screen's animation gives (`LumaEvent`.kind; handle: the screen, or 
 | Name | Description |
 |---|---|
 | `LUMA_UI_EVENT_ANIMATION_END = 1` | Status `LUMA_OK`: it played to its end; `LUMA_E_CANCELLED`: another play, stop, close, the scene's end or the mod's stopped it first. |
+
+### `LumaUiCorner`
+
+1.4. The corner of the window a panel stands in, inside the safe area.
+
+| Name | Description |
+|---|---|
+| `LUMA_UI_TOP_LEFT = 0` |  |
+| `LUMA_UI_TOP_RIGHT = 1` |  |
+| `LUMA_UI_BOTTOM_LEFT = 2` |  |
+| `LUMA_UI_BOTTOM_RIGHT = 3` |  |
+
+### `LumaUiRowKind`
+
+1.4. What a panel row shows.
+
+| Name | Description |
+|---|---|
+| `LUMA_UI_ROW_TITLE = 0` | Label: the panel's title; value: an accent value at its right (may be null). |
+| `LUMA_UI_ROW_VALUE = 1` | Label at the left, value at the right. |
+| `LUMA_UI_ROW_BAR = 2` | Label at the left, a pill bar filled to `fill`, value (may be null) at the right. |
+| `LUMA_UI_ROW_SEPARATOR = 3` | A thin line; label and value unused. |
+| `LUMA_UI_ROW_KEYS = 4` | `keys` as keycaps (keyboard) or button glyphs (a pad), then label as the hint. |
+| `LUMA_UI_ROW_TEXT = 5` | Label as one line of plain text. |
 
 ### `LumaUiLayer`
 
@@ -67,6 +93,22 @@ A row of a screen's menu (menu_rows, 1.2): its pane and whether it can be taken.
 | `LumaUiPane pane` | A pane of the screen. |
 | `bool enabled` | False: shown at half its alpha, skipped by up and down, never taken. |
 
+### `LumaUiPanelRow`
+
+1.4. One row of a corner panel. Strings are UTF-8, copied by panel_rows.
+
+Its size in version 1.4 is 40 bytes.
+
+| Name | Description |
+|---|---|
+| `uint32_t size` | `sizeof(LumaUiPanelRow)` as the mod was built. |
+| `LumaUiRowKind kind` | 4 bytes, a C enum. |
+| `const char* label` | TITLE: the title; VALUE, BAR: the left text; KEYS: the hint; TEXT: the line. |
+| `const char* value` | The right-hand text (TITLE: accent value; VALUE: value; BAR: may be null). |
+| `float fill` | BAR: 0 to 1. |
+| `LumaColor accent` | 0: the panel's own (gold for a TITLE value, cyan for a BAR's fill); else 0xRRGGBBAA. |
+| `const char* keys` | KEYS: "key:f5", "key:w,key:a,key:s,key:d", "mouse:middle", or "action:&lt;option key&gt;" (the mod's own action, drawn as the player bound it); null otherwise. |
+
 ## `ui` functions
 
 In C, each function takes your mod (`const LumaMod* mod`) first. LumaScript passes it for you.
@@ -81,7 +123,7 @@ ui.open(layout: text, layer: ui.Layer) -> ui.Screen?
 int32_t open(const LumaMod* mod, const char* layout, LumaUiLayer layer, LumaUiScreen* out);
 ```
 
-Game thread, in a scene. The layout `layout` (LayoutData/<layout>.arc: the mod's cooked one, 3.8, or the game's) opened on `layer`, shown. It returns `LUMA_OK` and sets `*out`. A layout in no store: `LUMA_E_NOT_FOUND`, `Ui.MissingLayout` in the mod log. No scene running (the game is loading one, or at boot its fonts): `LUMA_E_BUSY` (reported) (`Ui.NoScene`). An empty or null name, a layer outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_UI_MOST_SCREENS` open: `LUMA_E_LIMIT` (reported); the scene's memory full: `LUMA_E_MEMORY`. Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`. A layout opened again on the layer after this mod closed it may be that screen again: its panes' visibility is the layout's again, their text as the mod left it.
+Game thread, in a scene. The layout `layout` (LayoutData/&lt;layout&gt;.arc: the mod's cooked one, 3.8, or the game's) opened on `layer`, shown. It returns `LUMA_OK` and sets `*out`. A layout in no store: `LUMA_E_NOT_FOUND`, `Ui.MissingLayout` in the mod log. No scene running (the game is loading one, or at boot its fonts): `LUMA_E_BUSY` (reported) (`Ui.NoScene`). An empty or null name, a layer outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); `LUMA_UI_MOST_SCREENS` open: `LUMA_E_LIMIT` (reported); the scene's memory full: `LUMA_E_MEMORY`. Off the game thread: `LUMA_E_THREAD` (reported); while the game takes the mod out: `LUMA_E_CANCELLED`. A layout opened again on the layer after this mod closed it may be that screen again: its panes' visibility is the layout's again, their text as the mod left it.
 
 ### `pane`
 
@@ -282,6 +324,76 @@ Needs `ui` 1.3 or later.
 Call it on the game thread. The layout's animation `animation` played from its first frame on the pane `pane` of `screen` and the panes under it only, as the game plays a button's own (its ButtonSelectIn, ButtonSelectOut): two buttons of one screen light one at a time. Once (`loop` false, then it stays on its last frame) or looping. With `fn`, `LUMA_UI_EVENT_ANIMATION_END` comes to fn(user, event) as play's does, its handle the pane; another play_pane on the pane, the screen's end or the mod's give `LUMA_E_CANCELLED`. On the screen's root pane it is the screen's play (each cancels the other). `LUMA_OK`; no animation of that name: `LUMA_E_NOT_FOUND`, `Ui.MissingAnimation` in the mod log; an ended screen or pane, or a pane not of that screen: `LUMA_E_HANDLE` (reported); a null or empty name: `LUMA_E_ARGUMENT` (reported). Thread and taking out as open.
 
 Events: `ANIMATION_END(status)`.
+
+### `panel_open`
+
+```lumascript
+ui.panel_open(corner: ui.Corner) -> ui.Panel
+```
+
+```c
+int32_t panel_open(const LumaMod* mod, LumaUiCorner corner, LumaUiPanel* out);
+```
+
+Needs `ui` 1.4 or later.
+
+Call it on the game thread. A corner panel in `corner`, empty and shown, drawn by Nebula in its own panel style (a rounded dark frame with a shadow, pill bars, keycaps) at the window's full resolution inside its safe area, over the HUD, and hidden while Settings or the HOME menu is open. Panels of several mods in one corner stack toward the window's middle in the Mods list's order. It returns `LUMA_OK` and sets `*out`. A corner outside the enum, a null out: `LUMA_E_ARGUMENT` (reported); this mod already has a panel in that corner, or `LUMA_UI_PANELS_MOST` open: `LUMA_E_LIMIT` (reported). Off the game thread: `LUMA_E_THREAD` (reported).
+
+### `panel_rows`
+
+```lumascript
+ui.panel_rows(panel: ui.Panel, rows: list<ui.PanelRow>)
+```
+
+```c
+int32_t panel_rows(const LumaMod* mod, LumaUiPanel panel, const LumaUiPanelRow* rows, uint32_t count);
+```
+
+Needs `ui` 1.4 or later.
+
+Call it on the game thread. The panel's rows, top first (count of them, at most `LUMA_UI_PANEL_ROWS_MOST`; 0 empties it), copied: shown from the next drawn frame until the next call. The panel sizes itself to its rows. `LUMA_OK`; an ended panel: `LUMA_E_HANDLE` (reported); null rows with a count, a count past the most, a row's size below 1.4's, a kind outside the enum, a fill not finite, a label or value not UTF-8, a keys string not of the form above: `LUMA_E_ARGUMENT` (reported) (nothing changed).
+
+### `panel_visible`
+
+```lumascript
+ui.panel_visible(panel: ui.Panel, on: bool)
+```
+
+```c
+int32_t panel_visible(const LumaMod* mod, LumaUiPanel panel, bool on);
+```
+
+Needs `ui` 1.4 or later.
+
+Call it on the game thread. The panel shown (`on` true) or hidden: a 120 ms fade, at once when called again within it. `LUMA_OK`; an ended panel: `LUMA_E_HANDLE` (reported).
+
+### `panel_close`
+
+```lumascript
+ui.panel_close(panel: ui.Panel)
+```
+
+```c
+int32_t panel_close(const LumaMod* mod, LumaUiPanel panel);
+```
+
+Needs `ui` 1.4 or later.
+
+Call it on the game thread. The panel is no longer drawn; its handle ends. `LUMA_OK`; an ended panel: `LUMA_E_HANDLE` (reported).
+
+### `set_title_badge`
+
+```lumascript
+ui.set_title_badge(suffix: text, colour: color)
+```
+
+```c
+int32_t set_title_badge(const LumaMod* mod, const char* suffix, LumaColor colour);
+```
+
+Needs `ui` 1.4 or later.
+
+Call it on the game thread. The title screen's version line reads "v&lt;Nebula's version&gt; &lt;suffix&gt;" in `colour` (0: the line's own color; else 0xRRGGBBAA), until the mod stops or calls again; "" takes its badge away. One badge shows at a time: the latest call of any mod; a mod's stop gives the line back to the badge before it. `LUMA_OK`; a null suffix, not UTF-8, a line break or control character, or past `LUMA_UI_BADGE_MOST` UTF-16 units: `LUMA_E_ARGUMENT` (reported).
 
 ## Further reading
 

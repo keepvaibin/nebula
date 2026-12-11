@@ -307,6 +307,49 @@ fn check_among(bytes: &[u8], platform: &str, installed: &[luma_validate::Install
 }
 
 #[test]
+fn a_needed_library_function_s_permission_is_in_use() {
+    // MODQA-049: the library's interface file names what a function needs of the mod that calls it; kept in its
+    // report, it shows the permission in use for a mod that imports the function (no L218), as LumaLink's S0164 reads it.
+    let platform = "windows-x64";
+    let interface = "// The library's interface.\n// the permission net.local (a header comment, of no module)\nmodule hud\n\
+                     // The meter. In dev mode, or for a calling mod the player\n// granted the permission inspect.progress; nothing otherwise.\n\
+                     pub fn meter(v: u32)  // lumi1:0123456789abcdef\n// A bar.\npub fn bar()  // lumi1:aaaaaaaaaaaaaaaa\n\
+                     // the permission system.links\nlet x = 1\npub fn after_a_line()  // lumi1:01\n\
+                     module player/state\n// Needs the permission \"input.inject\".\npub task play()  // lumi1:02\n";
+    let code = format!(r#"{{"platforms": ["{platform}"]}}"#);
+    let kit_bytes = luma(
+        &[("id", "\"lumakit\""), ("code", code.as_str())],
+        &[file(&format!("code/{platform}/mod.dll"), &lib("pe-x64/library_mod.dll")), file("code/lumakit.lumi", interface.as_bytes())],
+    );
+    let kit = check_among(&kit_bytes, platform, &[]);
+    assert!(kit.findings.is_empty(), "{:?}", kit.findings);
+    assert_eq!(kit.touches.export_permissions, vec!["hud.meter\u{1f}inspect.progress".to_string(), "player.state.play\u{1f}input.inject".to_string()]);
+    // As the game keeps it in the library's report, and as LumaLink takes it from the mod folder.
+    let again = luma_validate::Saved::parse(&luma_validate::Saved::from_report(&kit, "game").to_bytes()).unwrap();
+    let installed = [again.installed("lumakit.luma", true).unwrap()];
+    assert_eq!(installed[0].touches.export_permissions, kit.touches.export_permissions);
+
+    // mod_function imports lumakit/hud.meter (and hud.dial, optional).
+    let asking = |permission: &str| {
+        let permissions = format!(r#"[{{"name": "{permission}", "why": "The meter it shows."}}]"#);
+        luma(
+            &[("id", "\"test.mod\""), ("code", code.as_str()), ("needs", r#"[{"id": "lumakit", "version": ">=1.0.0"}]"#), ("permissions", permissions.as_str())],
+            &[file(&format!("code/{platform}/mod.dll"), &lib("pe-x64/mod_function.dll"))],
+        )
+    };
+    let r = check_among(&asking("inspect.progress"), platform, &installed);
+    assert!(r.findings.is_empty(), "the permission hud.meter needs is in use: {:?}", r.findings);
+    // One that no function it imports needs (play's, a function it does not import) is still unused.
+    let r = check_among(&asking("input.inject"), platform, &installed);
+    assert_eq!(codes(&r), vec![218], "{:?}", r.findings);
+    // A library without the interface file says nothing of it: L218 as before.
+    let mut plain = installed[0].clone();
+    plain.touches.export_permissions.clear();
+    let r = check_among(&asking("inspect.progress"), platform, &[plain]);
+    assert_eq!(codes(&r), vec![218], "{:?}", r.findings);
+}
+
+#[test]
 fn a_needed_mod_s_exports_bind_its_imports() {
     // Each format's library mod and the mods importing from it: the exports are read from LumaModInfo through the
     // format's relocations (PE base relocations, ELF RELA, Mach-O rebase opcodes and chained fixups), kept in the
@@ -347,10 +390,60 @@ fn a_needed_mod_s_exports_bind_its_imports() {
         let r = importer("mod_function_missing");
         assert_eq!(codes(&r), vec![505], "{library}: {:?}", r.findings);
         assert!(english(&r, 505).contains("\"lumakit/hud.dial\" of a mod that is on"), "{}", english(&r, 505));
+        // The needed mod installed with code for another platform only (MODQA-021): L505 says it has no code here, not
+        // that it lacks the function.
+        let mut elsewhere = installed[0].clone();
+        let other_platform = if platform == "ios-arm64" { "android-x64" } else { "ios-arm64" };
+        elsewhere.touches.exports = elsewhere.touches.exports.iter().map(|e| e.replacen(platform, other_platform, 1)).collect();
+        let r = check_among(&needing_mod(platform, &lib(&format!("{folder}/mod_function.{ext}")), "test.mod"), platform, std::slice::from_ref(&elsewhere));
+        assert!(!r.findings.is_empty() && r.findings.iter().all(|f| f.code == 505), "{library}: {:?}", r.findings);
+        assert!(english(&r, 505).contains(&format!("of lumakit, which has no code for {platform}.")), "{}", english(&r, 505));
         // The needed mod not installed: L800, not a guess about its exports.
         let alone = check_among(&needing_mod(platform, &lib(&format!("{folder}/mod_function_missing.{ext}")), "test.mod"), platform, &[]);
         assert_eq!(codes(&alone), vec![800], "{library}: {:?}", alone.findings);
     }
+}
+
+/// A modpack of the library mod and a mod importing from it (MODQA-029): the importer's imports bind against the
+/// member's exports as against an installed library's, with the library first or after it; a function the library
+/// does not give is still L505, and the member's count of errors reads without a plural.
+#[test]
+fn a_pack_member_s_imports_bind_against_a_member_library() {
+    use luma_validate::pack::{validate_pack, PackInput};
+    use sha2::{Digest, Sha256};
+    let sha = |d: &[u8]| -> String { Sha256::digest(d).iter().map(|b| format!("{b:02x}")).collect() };
+    let platform = "windows-x64";
+    let names = names();
+    let game = Game { nebula: Version::parse("2.0.0").unwrap(), region: Some("RMGE01"), extra_languages: &[], device_features: None, names: Some(&names), store: None };
+    let platforms = [platform];
+    let pack_of = |members: &[(&str, &Vec<u8>)]| -> Vec<u8> {
+        let list: Vec<String> = members
+            .iter()
+            .map(|(id, b)| format!(r#"{{"id": "{id}", "version": "1.0.0", "file": "mods/{id}.luma", "sha256": "{}", "required": true, "enabled_by_default": true}}"#, sha(b)))
+            .collect();
+        let json = format!(
+            r#"{{"format": "1.0", "id": "test.pack", "version": "1.0.0", "name": "Test Pack", "summary": "A pack made to test.", "authors": ["G"], "game": {{"id": "RMG"}}, "mods": [{}]}}"#,
+            list.join(", ")
+        );
+        let mut entries = vec![file("pack.json", json.as_bytes())];
+        entries.extend(members.iter().map(|(id, b)| file(&format!("mods/{id}.luma"), b)));
+        zip(&entries)
+    };
+    let check = |bytes: &[u8]| validate_pack(&PackInput { source: Source::Bytes(bytes, "test.lumas"), game: Some(&game), installed: &[], platforms: &platforms });
+    let kit = needing_mod(platform, &lib("pe-x64/library_mod.dll"), "lumakit");
+    let user = needing_mod(platform, &lib("pe-x64/mod_function.dll"), "test.mod");
+    for order in [[("lumakit", &kit), ("test.mod", &user)], [("test.mod", &user), ("lumakit", &kit)]] {
+        let r = check(&pack_of(&order));
+        assert!(r.passed(), "{:?}: {:?}", order.map(|(id, _)| id), r.findings);
+        assert!(!r.findings.iter().any(|f| f.code == 505), "{:?}", r.findings);
+    }
+    let missing = needing_mod(platform, &lib("pe-x64/mod_function_missing.dll"), "test.mod");
+    let r = check(&pack_of(&[("lumakit", &kit), ("test.mod", &missing)]));
+    let codes: Vec<u16> = r.findings.iter().map(|f| f.code).collect();
+    assert_eq!(codes.iter().filter(|&&c| c == 505).count(), 1, "{:?}", r.findings);
+    assert!(codes.contains(&904), "{:?}", r.findings);
+    let count = r.findings.iter().find(|f| f.code == 904).map(|f| message(f, "UsEnglish")).unwrap_or_default();
+    assert!(count.ends_with("\"mods/test.mod.luma\" has errors of its own (1), listed under its name."), "{count}");
 }
 
 #[test]
@@ -1022,6 +1115,29 @@ fn every_byte_of_the_unwind_tables_changed_reads_or_is_refused() {
                 let r = check(&code_mod(platform, &u.data, &[], false), platform, true);
                 assert!(r.findings.iter().all(|f| f.code == 502), "{path} byte {at:#x} = {v:#x}: {:?}", r.findings);
             }
+        }
+    }
+}
+
+/// Tier 2 and 3 (CONTRACT-M1-M2 4), on real libraries: imports of services (kind 5) or another mod's functions
+/// (kind 6) alone are Tier 2; any import of the game's own (a function here) is Tier 3.
+#[test]
+fn a_mod_s_tier_is_what_its_libraries_import() {
+    for (variant, tier) in [
+        ("service", luma_validate::Tier::Services),
+        ("mod_function", luma_validate::Tier::Services),
+        ("no_imports", luma_validate::Tier::Services),
+        ("good", luma_validate::Tier::Native),
+    ] {
+        for platform in ["windows-x64", "linux-x64"] {
+            let folder = if platform.starts_with("windows") { "pe-x64" } else { "elf-x64" };
+            let ending = if platform.starts_with("windows") { "dll" } else { "so" };
+            let path = format!("{folder}/{variant}.{ending}");
+            if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(&path).exists() {
+                continue;
+            }
+            let r = check(&code_mod(platform, &lib(&path), &[], false), platform, true);
+            assert_eq!(r.tier, tier, "{path}");
         }
     }
 }

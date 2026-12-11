@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Texture packs' image codecs (texture_pack.h): PNG through stb_image and stb_image_write, DDS block formats through
-// bcdec (third_party/stb, third_party/bcdec; MIT or public domain), all to RGBA8 levels.
+// bcdec (third_party/stb, third_party/bcdec; MIT or public domain), mods' WebP pictures through libwebp's decoder
+// (third_party/libwebp, BSD-3-Clause), all to RGBA8 levels.
 
 #include "galaxy/render/texture_pack.h"
 
@@ -25,6 +26,7 @@
 #endif
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
 #define STBI_NO_STDIO
 #define STBI_MAX_DIMENSIONS 16384
 #include "../../../third_party/stb/stb_image.h"
@@ -33,6 +35,7 @@
 #include "../../../third_party/stb/stb_image_write.h"
 #define BCDEC_IMPLEMENTATION
 #include "../../../third_party/bcdec/bcdec.h"
+#include "src/webp/decode.h"
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #elif defined(__clang__)
@@ -222,12 +225,40 @@ bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t w
 
 namespace {
 
-bool load_image(const std::filesystem::path& file, bool dds, TexturePackPixels& out, std::string* error) {
+// `picture_side`: 0 for a texture pack's file (a PNG or a DDS); else a mod's picture, a PNG, a JPEG or a still WebP at
+// most that many texels a side, its size read from its header before anything is decoded.
+bool load_image(const std::filesystem::path& file, bool dds, std::uint32_t picture_side, TexturePackPixels& out,
+                std::string* error) {
     out = TexturePackPixels{};
     std::vector<std::uint8_t> bytes;
     if (!read_file(file, bytes)) {
         if (error != nullptr) *error = "cannot read the file";
         return false;
+    }
+    static constexpr std::uint8_t kPng[8] = {0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
+    const bool png = bytes.size() >= sizeof(kPng) && std::memcmp(bytes.data(), kPng, sizeof(kPng)) == 0;
+    const bool jpeg = bytes.size() >= 3u && bytes[0] == 0xFFu && bytes[1] == 0xD8u && bytes[2] == 0xFFu;
+    const bool webp = bytes.size() >= 12u && std::memcmp(bytes.data(), "RIFF", 4u) == 0 &&
+                      std::memcmp(bytes.data() + 8u, "WEBP", 4u) == 0;
+    if (!dds && !png && !((jpeg || webp) && picture_side != 0u)) {
+        if (error != nullptr) *error = picture_side != 0u ? "not a PNG, JPEG or WebP" : "not a PNG";
+        return false;
+    }
+    if (picture_side != 0u) {
+        int width = 0;
+        int height = 0;
+        int channels = 0;
+        const bool sized = webp ? WebPGetInfo(bytes.data(), bytes.size(), &width, &height) != 0
+                                : stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height,
+                                                        &channels) != 0;
+        if (!sized || width <= 0 || height <= 0) {
+            if (error != nullptr) *error = "cannot read the picture's size";
+            return false;
+        }
+        if (static_cast<std::uint32_t>(width) > picture_side || static_cast<std::uint32_t>(height) > picture_side) {
+            if (error != nullptr) *error = "larger than " + std::to_string(picture_side) + " a side";
+            return false;
+        }
     }
     if (dds) {
         DdsLayout layout{};
@@ -246,6 +277,21 @@ bool load_image(const std::filesystem::path& file, bool dds, TexturePackPixels& 
             }
             out.levels.push_back(std::move(pixels));
         }
+    } else if (webp) {
+        // A still picture, lossy or lossless, with or without alpha; an animated one is refused (WebPDecode reads no
+        // animation).
+        int width = 0;
+        int height = 0;
+        std::uint8_t* const pixels = WebPDecodeRGBA(bytes.data(), bytes.size(), &width, &height);
+        if (pixels == nullptr || width <= 0 || height <= 0) {
+            if (error != nullptr) *error = "cannot decode the WebP";
+            WebPFree(pixels);
+            return false;
+        }
+        out.width = static_cast<std::uint32_t>(width);
+        out.height = static_cast<std::uint32_t>(height);
+        out.levels.emplace_back(pixels, pixels + static_cast<std::size_t>(width) * height * 4u);
+        WebPFree(pixels);
     } else {
         int width = 0;
         int height = 0;
@@ -274,7 +320,18 @@ bool load_image(const std::filesystem::path& file, bool dds, TexturePackPixels& 
 // one: the loader threads must not die of it.
 bool load_texture_pack_image(const std::filesystem::path& file, bool dds, TexturePackPixels& out, std::string* error) {
     try {
-        return load_image(file, dds, out, error);
+        return load_image(file, dds, 0u, out, error);
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
+    }
+    out = TexturePackPixels{};
+    if (error != nullptr) *error = "not enough memory for the picture";
+    return false;
+}
+
+bool load_mod_picture(const std::filesystem::path& file, std::uint32_t side_most, TexturePackPixels& out, std::string* error) {
+    try {
+        return load_image(file, false, side_most == 0u ? 1u : side_most, out, error);
     } catch (const std::bad_alloc&) {
     } catch (const std::length_error&) {
     }

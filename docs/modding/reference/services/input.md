@@ -21,17 +21,15 @@ An action in `luma.json` looks like this:
 
 The key is the action's id: 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`. A mod can declare at most 64 actions.
 
+The player's bindings are saved in the game's settings, and they are kept while your mod is off or removed.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
-| `input` | 1.4 | None | `LUMA_SERVICE(slot, "input", "1.4")` | `use svc.input` |
+| `input` | 1.5 | None | `LUMA_SERVICE(slot, "input", "1.5")` | `use svc.input` |
 | `input.inject` | 1.0 | `input.inject` | `LUMA_SERVICE(slot, "input.inject", "1.0")` | `use svc.input.inject` |
 | `input.dev` | 1.0 | `input.devices` | `LUMA_SERVICE(slot, "input.dev", "1.0")` | `use svc.input.dev` |
 
 The header is `native/include/luma_input.h`. In LumaScript, a service is called by the last part of its name, such as `input.` for `input`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's input services. `input` 1.4, no permission: `LUMA_SERVICE(slot, "input", "1.4")`. - The mod's own actions (1.0), which the player binds in Controls. An action is a `key` option of the mod's luma.json: its `key` is the action's id, its `name` what Controls shows, its `default` the game control it follows until the player binds it (one of input_bindings.cpp's kTargetIds: "c" follows the game's C wherever the player has put it). The bindings live only in the game's settings (`modbind.` lines), kept while the mod is off or removed. - What the game gets from a player's controller this frame, the kind of device the player uses and an event when it changes, text typed with the system keyboard, and rumble (1.1). - What aims the main player's pointer (1.2). - The actions of a mod that needs this one, found by their ids (1.3). - A first-person look (1.4): the window holds the mouse, every pointer source turns the view, the pointer stays at the picture's middle. `input.inject` 1.0, permission "input.inject" (the Mods page says the mod moves the player): the mod supplies a player's controller. `input.dev` 1.0, permission "input.devices": the computer's HID devices, listed and read raw.
 
 ## Limits and constants
 
@@ -109,6 +107,16 @@ The kind of device a player plays with.
 
 ### Other constants
 
+| Name | Description |
+|---|---|
+| `LUMA_INPUT_MOUSE_LEFT = 1u << 0` |  |
+| `LUMA_INPUT_MOUSE_RIGHT = 1u << 1` |  |
+| `LUMA_INPUT_MOUSE_MIDDLE = 1u << 2` |  |
+| `LUMA_INPUT_MOUSE_X1 = 1u << 3` |  |
+| `LUMA_INPUT_MOUSE_X2 = 1u << 4` |  |
+
+### Other constants
+
 What a text request takes.
 
 | Name | Description |
@@ -173,10 +181,24 @@ Its size in version 1.4 is 20 bytes.
 | Name | Description |
 |---|---|
 | `uint32_t size` | `sizeof(LumaInputLook)` as the mod was built. |
-| `float yaw` | Radians the view turned right this frame (left negative), the mod's scale applied. |
+| `float yaw` | Radians turned right this frame (left negative), times the asking mod's look scale (1: none). |
 | `float pitch` | Radians it turned up (down negative). |
 | `uint32_t on` | 1: the look holds the controls this frame (look_mode on, in play, the window in front, no menu). |
 | `uint32_t device` | `LUMA_INPUT_DEVICE_`* that turned it last; 0 before any. |
+
+### `LumaInputMouse`
+
+1.5. The mouse in one frame (mouse_state).
+
+Its size in version 1.5 is 28 bytes.
+
+| Name | Description |
+|---|---|
+| `uint32_t size` | `sizeof(LumaInputMouse)` as the mod was built. |
+| `float x, y` | The cursor in layout units: the 16:9 screen space ui uses (0 to 1216 across, 0 to 684 down at 16:9; wider windows widen it as ui does). |
+| `float dx, dy` | Window pixels it moved this frame. |
+| `uint32_t buttons` | `LUMA_INPUT_MOUSE_`* held, a bit each. |
+| `uint32_t over_window` | 1: the cursor is over the game's picture. |
 
 ### `LumaInputTextRequest`
 
@@ -187,7 +209,7 @@ Its size in version 1.1 is 24 bytes.
 | `uint32_t size` | `sizeof(LumaInputTextRequest)` as the mod was built. |
 | `uint32_t kind` | `LUMA_INPUT_TEXT_`*. |
 | `uint32_t max_length` | Code points, 1 to `LUMA_INPUT_TEXT_MOST`. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 | `const char* initial` | UTF-8 the field starts with (cut to max_length); null: empty. |
 
 ### `LumaInputDeviceInfo`
@@ -382,7 +404,7 @@ Call it on the game thread. As `action`, the action `id` of the mod `of` (a mod 
 ### `look_mode`
 
 ```lumascript
-input.look_mode(pad: input.Pad, on: i32, scale: f32)
+input.look_mode(pad: input.Pad, on: i32, scale: f32) -> bool
 ```
 
 ```c
@@ -391,7 +413,7 @@ int32_t look_mode(const LumaMod* mod, LumaInputPad pad, int32_t on, float scale)
 
 Needs `input` 1.4 or later.
 
-Call it on the game thread. A first-person look for `pad` (`LUMA_INPUT_PAD_MAIN`) on (`on` 1) or off (0). While on and the game is in play with its window in front and no menu over it (a pause, the HOME menu, the settings, text being typed): - the window holds the mouse: its cursor hidden and kept inside, its moves turning the view by their own counts; - the pointer stick and the pointer keys turn it at the player's pointer speed, a controller's gyro (when it points) as far as the controller turns, a controller's touch surface and a phone's finger by their travel; - the pointer stays at the picture's middle: the game's pointer is the crosshair (Star Bits are aimed by looking). A menu or the window losing focus gives the mouse back until play resumes. `scale` (above 0, at most 8) times every turn: a mod's sensitivity option. The newest mod's on holds; it ends with off or the mod. `LUMA_OK`; a pad other than `LUMA_INPUT_PAD_MAIN`, a scale out of range with on: `LUMA_E_ARGUMENT` (reported).
+Call it on the game thread. A first-person look for `pad` (`LUMA_INPUT_PAD_MAIN`) on (`on` 1) or off (0). While on and the game is in play with its window in front and no menu over it (a pause, the HOME menu, the settings, text being typed): - the window holds the mouse: its cursor hidden and kept inside, its moves turning the view by their own counts; - the pointer stick and the pointer keys turn it at the player's pointer speed, a controller's gyro (when it points) as far as the controller turns, a controller's touch surface and a phone's finger by their travel; - the pointer stays at the picture's middle: the game's pointer is the crosshair (Star Bits are aimed by looking). A menu or the window losing focus gives the mouse back until play resumes. `scale` (above 0, at most 8) times every turn the mod reads: a mod's sensitivity option. Each mod's on is kept: the newest holds, and its off or its mod's end gives the look to the mod on before it. `LUMA_OK`; a pad other than `LUMA_INPUT_PAD_MAIN`, a scale out of range with on: `LUMA_E_ARGUMENT` (reported); no memory: `LUMA_E_MEMORY`.
 
 ### `look`
 
@@ -406,6 +428,48 @@ int32_t look(const LumaMod* mod, LumaInputPad pad, LumaInputLook* out);
 Needs `input` 1.4 or later.
 
 Call it on the game thread. The main player's look this game frame (the turn the game's read of the controller carries): It returns `LUMA_OK` and sets `*out`; yaw and pitch 0 while no look is on or nothing turned it. A pad other than `LUMA_INPUT_PAD_MAIN`, a null out: `LUMA_E_ARGUMENT` (reported); an out smaller than 1.4's: `LUMA_E_ARGUMENT` (reported) (`Service.StructSize`).
+
+### `mouse_wheel`
+
+```lumascript
+input.mouse_wheel() -> f32
+```
+
+```c
+int32_t mouse_wheel(const LumaMod* mod, float* out);
+```
+
+Needs `input` 1.5 or later.
+
+Call it on the game thread. The mouse wheel's notches this frame into `*out`, up and away positive (a touchpad's scroll in notches, fractions kept). 0 on a device without a mouse, or while a host menu is open. `LUMA_OK`; a null out: `LUMA_E_ARGUMENT` (reported).
+
+### `mouse_state`
+
+```lumascript
+input.mouse_state() -> input.Mouse?
+```
+
+```c
+int32_t mouse_state(const LumaMod* mod, LumaInputMouse* out);
+```
+
+Needs `input` 1.5 or later.
+
+Call it on the game thread. The mouse this frame into `*out`. `LUMA_OK`; a device without a mouse: `LUMA_E_ABSENT` (an answer, not reported); a null out, an out smaller than 1.5's: `LUMA_E_ARGUMENT` (reported) (`Service.StructSize`). Buttons read 0 while a host menu is open.
+
+### `capture_game_input`
+
+```lumascript
+input.capture_game_input(on: i32)
+```
+
+```c
+int32_t capture_game_input(const LumaMod* mod, int32_t on);
+```
+
+Needs `input` 1.5 or later.
+
+Call it on the game thread. `on` 1: the game (Mario, the camera, the game's menus) reads a controller at rest while this mod's own actions, game_raw, the mouse and look keep reading the player; 0 lets go. Each mod's on is kept: the newest holds, and its off or its mod's end gives it to the mod on before it (as look_mode). Let go while Settings or the HOME menu is open, held again after. `LUMA_OK`; `on` other than 0 or 1: `LUMA_E_ARGUMENT` (reported).
 
 ## `input.inject` functions
 
