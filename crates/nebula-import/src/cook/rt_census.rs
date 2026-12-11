@@ -82,7 +82,7 @@ pub const JADE_BODY_RANGE: (f32, f32) = (0.25, 0.32);
 pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), body: Some(CLEAR_BODY), ..CRYSTAL };
 pub const CLEAR_BODY: f32 = 0.10;
 pub const CLEAR_BODY_RANGE: (f32, f32) = (0.08, 0.12);
-pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
+pub const CLEAR_CRYSTALS: [(&str, &str); 9] = [
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
     ("crystalbox*", "IndTex*"),
@@ -90,6 +90,8 @@ pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
     ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("powerstar", "Empty"),
     ("grandstar", "GrandStarEmpty"),
+    ("bosskameck", "StarEmptyMat"),
+    ("superspindriverempty", "lambert2_v*"),
 ];
 pub const GEM_IOR_RANGE: (f32, f32) = (1.72, 1.78);
 /// A gem is as thick as itself (Agent 10's m16 gem law, 12-11, board 10:16; zero patchwork). The rows give no
@@ -115,7 +117,7 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 24] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 33] = [
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
@@ -140,6 +142,15 @@ pub const CRYSTAL_BODIES: [(&str, &str); 24] = [
     ("astrodecoratepartsgeara", "CrystalBackFace*"),
     ("bosskameck", "StickJewelIndTex_v"),
     ("spinningbox", "lambert15"),
+    ("bosskameck", "StarEmptyMat"),
+    ("superspindriverempty", "lambert2_v*"),
+    ("starwand", "WandHead_v"),
+    ("wormeatenhill", "lambert5_v"),
+    ("wormeatenplanetd", "lambert2_v(4)"),
+    ("wormeatenplanetd", "lambert2_v(5)"),
+    ("wormeatenplanetd", "lambert2_v(6)"),
+    ("wormeatenplanetd", "lambert2_v(7)"),
+    ("wormeatenplanetd", "lambert2_v(8)"),
 ];
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
 /// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
@@ -184,6 +195,10 @@ pub const ICE_FLOORS: [(&str, &str); 14] = [
     ("tshapeplanetlow", "MaterialCode:Ice_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
 ];
+/// Ice blocks (m17 audit): clear ice by the ICE recipe, thickness by their solid; each one's painted sheen layer left out
+/// while tracing (ICE_BLOCK_SHEENS), the traced ice its reflection. Were translucent 0.45 and a matte dielectric 1.0.
+pub const ICE_BLOCKS: [(&str, &str); 2] = [("icebox", "IceBox01_Mat_v"), ("icecube", "lambert2")];
+pub const ICE_BLOCK_SHEENS: [(&str, &str); 2] = [("icebox", "IceBox00_Mat_v_x"), ("icecube", "lambert2(2)")];
 pub const ICE_SHELLS: [(&str, &str); 4] = [
     ("icesliproad", "BackFaceMat"),
     ("icecannonplanet", "BackFaceMat"),
@@ -294,6 +309,21 @@ pub const WATER_GLOBE: Recipe = Recipe { class: "glass", roughness: Some(0.015),
 /// The globe's inner shell, the game's water (a tinted copy of the frame): left out while tracing, its colour the row's.
 pub const WATER_GLOBE_SHELLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat")];
 pub const WATER_GLOBE_HUE: (f32, f32) = (190.0, 205.0);
+/// Balls of water fired through the air (m17 audit: the water cannon's bullets, translucent 0.45 before): the water
+/// globe recipe, as thick as their own solid (no thickness cell), their painted rim left out (WATER_BALL_HALOS).
+pub const WATER_BALLS: [(&str, &str); 1] = [("waterbullet", "WaterBullet01_Mat")];
+pub const WATER_BALL_HALOS: [(&str, &str); 1] = [("waterbullet", "WaterBullet00_Mat_v_x")];
+/// Water the game draws opaque (blend 0: no copy of the frame, nothing seen through it): smooth water over its own
+/// colour (WATER_COAT: gloss, roughness 0.05, metal 0), never a painted sprite highlight (0.58 to 0.65 before).
+pub const WATER_COAT: Recipe = Recipe { class: "gloss", roughness: Some(0.05), ior: None, tint_keep: None, body: None };
+pub const WATER_COATS: [(&str, &str); 6] = [
+    ("waterbazooka", "WaterBazooka1_v"),
+    ("waterbazooka", "WaterBazooka2_v"),
+    ("waterbazookabreak", "WaterBazooka1_v*"),
+    ("waterbazookabreak", "WaterBazooka2_v*"),
+    ("waterpressure", "WaterPressure1_v"),
+    ("waterpressure", "WaterPressure2_v"),
+];
 pub const WATER_GLOBE_SAT: (f32, f32) = (0.6, 0.9);
 /// A sphere whose program's colour is a register the game sets live (the cooked one white): its row gives the light cyan
 /// cast the owner asks of clear glass (a cast, never the game's full cyan; RTAAA-002's crystals the same), as a colour
@@ -328,6 +358,37 @@ pub const CRYSTAL_BOX_MAT0: [f32; 3] = [161.0, 188.0, 238.0];
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.7);
+/// Glass balls seen against black space (m17 audit): clear glass with nothing behind them but the dark, they vanished but
+/// for their reflections; a faint milky body (VOID_SPHERE_BODY, within VOID_SPHERE_BODY_RANGE) shows the ball, its
+/// inside still seen clearly.
+pub const VOID_SPHERES: [(&str, &str); 2] = [("bluestarcupsuleplanet", "FaceMat_v"), ("ufobluestarcupsule", "FaceMat")];
+pub const VOID_SPHERE_BODY: f32 = 0.08;
+pub const VOID_SPHERE_BODY_RANGE: (f32, f32) = (0.06, 0.10);
+/// Tinted clear glass (m17 audit): hollow glass (HOLLOW_GLASS) that keeps more of its own colour than a window, each
+/// its share: the Bowser stages' green glass, the reverse-gravity road's panes, the Observatory's pink floor, the light
+/// dome, the Life Mushroom's case, the bubble planet's and the marble's glass.
+pub const TINTED_PANES: [(&str, &str, f32); 12] = [
+    ("astrobasec", "PinkClearfloor_v", 0.30),
+    ("koopabattlemapplanet", "GlassMat", 0.30),
+    ("koopabattlemapplanetvs3lv3", "GlassMat", 0.30),
+    ("koopaplatedamage", "GlassMat_v_x", 0.30),
+    ("koopavs2partsreversegroada", "DMMatA_v", 0.30),
+    ("koopavs2partsreversegroada", "DMMatAb_v", 0.30),
+    ("koopavs2partsreversegroadb", "DMMatA_v", 0.30),
+    ("koopavs2partsreversegroadb", "DMMatAb_v", 0.30),
+    ("lightdome", "LightDomeMat_v_x", 0.15),
+    ("poweruplife", "Glass", 0.15),
+    ("trialbubblesplanet", "lambert4_v", 0.15),
+    ("marbleplanet", "BackInsideMat", 0.15),
+];
+/// Insect wings (m17 audit): a thin clear membrane, chitin's index, 0.35 of its painted veins kept (a clear shell's
+/// most, clear_tint_most), no body, thickness 0.
+pub const INSECT_WING: Recipe = Recipe { class: "glass", roughness: Some(0.05), ior: Some(1.56), tint_keep: Some(0.35), body: Some(0.0) };
+pub const INSECT_WINGS: [(&str, &str); 4] =
+    [("beemariowing", "WingMat"), ("honeyqueenwing", "lambert2_v_x*"), ("bossstinkbugwing", "Wing_v*"), ("bossstinkbugwing", "lambert2_v_x*")];
+/// The census families every pair of which a row reviews (m17: zero unreviewed glass or water): the review's
+/// (rt_materials.tsv) or, for water, the water table's (rt_water.tsv).
+pub const REVIEWED_FAMILIES: [&str; 2] = ["crystal, glass or shell", "water"];
 pub const SPHERE_SHELLS: [(&str, &str); 3] =
     [("bluestarcupsuleplanet", "BackMat_v"), ("bluestarcupsuleplanet", "HaloMat_v_x"), ("ufobluestarcupsule", "BackMat")];
 
@@ -386,15 +447,14 @@ pub const GLINTS: [&str; 8] =
     ["coin", "coinflower", "koopaplatecoin", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece"];
 pub const GLINT: (f32, f32) = (45.0, 60.0);
 /// The heroes' and hazards' lights (rt_glow.tsv key, least candela): the spec's values (AAA 12-10).
-pub const HERO_LIGHTS: [(&str, f32); 19] = [
+/// The player's forms are FORM_LIGHTS (their light split over their materials).
+pub const HERO_LIGHTS: [(&str, f32); 17] = [
     ("powerstar", 1000.0),
     ("grandstar", 2500.0),
-    ("invinciblemario", 1500.0),
     ("tico", 650.0),
     ("ticobaby", 650.0),
     ("ticofat", 650.0),
     ("ticocomet", 650.0),
-    ("icemario", 350.0),
     ("skeletalfishbosslight/lightcone_eyea_v_x", 1800.0),
     ("submarinevolcanoinside/lavaundergorund_v", 1500.0),
     ("electricrail", 1000.0),
@@ -406,6 +466,27 @@ pub const HERO_LIGHTS: [(&str, f32); 19] = [
     ("dorayakifortressplanet/birikage_v_x", 600.0),
     ("piefortress/birikage_v_x", 600.0),
     ("koopashockwave", 1200.0),
+];
+/// The player's forms' lights (m17): the form's whole light in candela, split over its materials by their own rows
+/// (rt_glow.tsv model/material), its model row 0. The renderer makes one lamp of each glowing draw (rt_glue.cpp: a lamp
+/// a mesh), so a model row of 1500 made the rainbow form's seven drawn materials 10500 cd and the ice form's 2450.
+pub const FORM_LIGHTS: [(&str, f32); 7] = [
+    ("invinciblemario", 1500.0),
+    ("invincibleluigi", 1500.0),
+    ("icemario", 350.0),
+    ("iceluigi", 350.0),
+    ("icemariomat", 350.0),
+    ("teresamario", 60.0),
+    ("teresaluigi", 60.0),
+];
+/// The light cones (m17): rt_glow.tsv key, then the cone's half-angles (inner, outer) in degrees as measured from its
+/// mesh the runtime's way (rt_emitters.h rt_cone_of: the box's longest side, each end's widest vertex within 0.15 of the
+/// length; outer the atan of the widening, inner kRtSpotInnerShare of it). Each a spot with its row's light.
+pub const CONE_LIGHTS: [(&str, f32, f32); 4] = [
+    ("skeletalfishbosslight/lightcone_eyea_v_x", 2.3, 4.4),
+    ("tripodbosseyelight/eyelightcone_v_x", 8.2, 15.5),
+    ("bosscrab/lightcone_v_x", 2.5, 4.7),
+    ("searchlightcone/searchlightcone1_v_x", 1.4, 2.7),
 ];
 /// Bubbles, traced (Seam 2, 12-10): never the game's raster shell. In air a soap film (THIN_FILM): water's index, a shell
 /// of thickness 0, no tint, no body: the clear pass's film colours (rt_clear.hlsl rt_film_swing: glass of water's index
@@ -431,12 +512,26 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { tint_keep: Some(0.10), ..HOLLOW_GLASS };
-pub const GLAZED_WINDOWS: [(&str, &str); 5] = [
+pub const GLAZED_WINDOWS: [(&str, &str); 19] = [
     ("ufokinoko", "lambert4_v"),
     ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
     ("phantomship?", "shipwindow_v"),
     ("warppod", "LensMat"),
+    ("astrodomeentrancekitchen", "glass_v_x"),
+    ("astrodomeentrancewell", "glass_v_x"),
+    ("astrodomeentrancemachine", "glass_v"),
+    ("astrodomewell", "zz_kasan_v_x"),
+    ("mariolauncherroomplanet", "gulass_v_x"),
+    ("sandstreamhightowerplanet", "glass00_v"),
+    ("shockwavegenerator", "glass_omote_v"),
+    ("teresamansionplanet?", "glass_v"),
+    ("teresaroomplanet", "DummyMat_v"),
+    ("teresaracegoalplanet", "lambert23_v"),
+    ("electricbazookaplanet", "Glass_00_v"),
+    ("glassbottletall", "Glass_00_v"),
+    ("waterbazookacapsule", "WBCapsule_Mat_v*"),
+    ("bathtubplanet", "lambert3_v"),
 ];
 /// Windows with nothing modelled behind them: the Starshrooms with no cabin (no CockpitMeter_v or UFO_InsideWall_v in
 /// the model) and the wooden ship's window on teardropplanet (its cockpit is the Starshroom's, behind lambert4_v).
@@ -445,8 +540,16 @@ pub const GLAZED_WINDOWS: [(&str, &str); 5] = [
 /// RTAAA-032). A crisp clear coat over the lit pale silver pane instead: BACKED_COAT (gloss, roughness 0.02, metal 0)
 /// in BACKED_COLOUR, the sky mirrored sharply over a lit backing, in the real time and the path tracer alike. The
 /// Starshrooms with a cabin stay clear glass (GLAZED_WINDOWS), their Toad seen inside.
-pub const BACKED_WINDOWS: [(&str, &str); 3] =
-    [("ufokinokolow", "lambert4_v"), ("ufokinokolandingastro", "lambert4_v"), ("teardropplanet", "shipwindow_v")];
+pub const BACKED_WINDOWS: [(&str, &str); 10] =
+    [("ufokinokolow", "lambert4_v"), ("ufokinokolandingastro", "lambert4_v"), ("teardropplanet", "shipwindow_v"),
+    ("oceanringplanet", "window_v"),
+    ("astrodomekitchen", "Window01_v"),
+    ("astrodomebedroom", "DomeMat_v"),
+    ("beamgoroundplanet", "beamglass_v"),
+    ("beamgoroundplanet", "beamglass_v(2)"),
+    ("koopabattlemapplanetvs2", "GlassMat"),
+    ("electricbazookaplanetlow", "bottleLow_v"),
+];
 pub const BACKED_COAT: Recipe = Recipe { class: "gloss", roughness: Some(0.02), ior: None, tint_keep: None, body: None };
 /// The pane's pale silvery blue (sRGB): the hue of the Starshroom window's program (0.50 0.66 0.70 as cooked), lifted to
 /// a pale silver, the one colour of every backed window.
@@ -518,9 +621,13 @@ pub const EFFECT_LIGHTS_LEAST: usize = 1300;
 /// soap bubbles' breaking and merging. While tracing the renderer draws each particle as a refractive sphere, not its
 /// flat quad. Not a fire inside a bubble (FireBubble's flames, class fire), a wind streak (BigBubblePushWind), the
 /// steam or sand trail an emitter leaves beside its bubbles, or a sleeping Mario's snore (an emote). No bubble is a
-/// light (luminance 0).
+/// light (luminance 0). The sprites are the game's round water balls as their textures show them (m17, each decoded
+/// and looked at): mr_mizutama00_i, 01_ia and 03_ia (the soap film), dkm_mizutama_i, IP2_mizutama1_ia. Not
+/// test_Bubble00 or mr_steam03_ia (a foam splatter), mr_sand00_ia (a cloud of fine specks, a fizz on one card, not one
+/// ball), mr_steam and mr_smoke (puffs), mr_wave01_ia (a ripple), mr_draw00_rgb565 (a film's rainbow) or mr_ring03_i
+/// (streaks): those cards stay flat, a sphere would draw a ball where the game draws foam or fizz.
 pub const BUBBLE_WORD: &str = "bubble";
-pub const BUBBLE_SPRITES: [&str; 3] = ["mr_mizutama00_i", "mr_mizutama03_ia", "test_Bubble00"];
+pub const BUBBLE_SPRITES: [&str; 5] = ["mr_mizutama00_i", "mr_mizutama01_ia", "mr_mizutama03_ia", "dkm_mizutama_i", "IP2_mizutama1_ia"];
 pub const BUBBLE_SHAPE: &str = "bubble";
 pub const BUBBLES_LEAST: usize = 55;
 
@@ -613,20 +720,23 @@ pub const CLEARCOAT_MEMBERS: [(&str, &str); 11] = [
 /// metal and named so makes it a metal (class metal, or a metal cell of 0.5 or more), unless PAINTED_OVER_METAL says
 /// why not (AAA 12-10, the owner: never again a metal downgraded to match RT-off).
 pub const NAMED_METAL_WORDS: [&str; 9] = ["gold", "silver", "platinum", "iron", "metal", "tetu", "tekkotu", "chain", "steel"];
-/// Painted metal, never bare (the owner's m16 order 12-11, a law of physics, no list): real bare iron, steel and chrome
-/// are a low-chroma grey or silver; only gold, brass and copper are warm (hue within WARM_METAL_HUE). A material named a
-/// metal (names_a_metal) whose paint, what the game shows of it (hit_record::paint_colour: its maps at their means, its
-/// vertex colour at its meshes' mean), is saturated (PAINTED_METAL_SAT_LEAST, at least PAINTED_METAL_VALUE_LEAST bright)
-/// in any other hue, or one named for its paint's colour (named_for_paint), is coloured paint over metal: the cook makes it Tier B painted metal (PAINTED_METAL_RULE: gloss,
-/// metal 0, satin PAINTED_METAL_ROUGHNESS, its art's colour), never a mirror metal 1. Bowser's blue coin ramp
-/// (koopavs1partsspiralroad iron_v) reflected the gold coin pillars like a bowling ball; the JumpBeamer room's blue,
-/// red and yellow metal and the Bowser-stage steps' painted iron with it. A metal of a named kind (gold, silver, ...),
-/// a material named gold, and the owner's Tier A choices (TIER_A) stand as they are.
+/// Painted metal, never bare (the owner's m16 order 12-11 and m17 brief, a law of physics, no list): real bare iron,
+/// steel and chrome are a low-chroma grey or silver; only gold, brass and copper are warm (hue within WARM_METAL_HUE,
+/// the cook's own gold and copper hues, hit_record::metal_kind_of_colour). Any metal (class metal, or a metal of 0.5
+/// or more) whose paint, what the game shows of it (hit_record::paint_colour: its maps at their means, its vertex
+/// colour at its meshes' mean), is saturated (PAINTED_METAL_SAT_LEAST, at least PAINTED_METAL_VALUE_LEAST bright) in
+/// any other hue, or a named metal named for its paint's colour (named_for_paint), is coloured paint over metal: the
+/// cook makes it Tier B painted metal (PAINTED_METAL_RULE: gloss, metal 0, satin PAINTED_METAL_ROUGHNESS, its stages'
+/// colour and program), never a mirror metal 1. Bowser's blue coin ramp (koopavs1partsspiralroad iron_v) reflected
+/// the gold coin pillars like a bowling ball; the JumpBeamer room's blue, red and yellow metal, the Topman spikes and
+/// heads, the blue chips and the Bowser-stage steps' painted iron with it. The law runs before the cook guesses a
+/// metal's kind (rt_measure.rs finish_reading, before metal_finish): a kind its review row names (gold, silver, ...)
+/// and the owner's Tier A choices (TIER_A) stand; a kind the cook guessed from a name or a colour does not.
 pub const PAINTED_METAL_SAT_LEAST: f32 = 0.45;
 pub const PAINTED_METAL_VALUE_LEAST: f32 = 0.10;
-pub const WARM_METAL_HUE: (f32, f32) = (15.0, 55.0);
+pub const WARM_METAL_HUE: (f32, f32) = (15.0, 65.0);
 pub const PAINTED_METAL_ROUGHNESS: f32 = 0.32;
-pub const PAINTED_METAL_RULE: &str = "painted metal: a named metal whose paint is saturated and not a warm metal's hue (rt_census.rs painted_not_bare)";
+pub const PAINTED_METAL_RULE: &str = "painted metal: a metal whose paint is saturated and not a warm metal's hue (rt_census.rs painted_not_bare)";
 /// The least painted metals the cook finds (m16: 50).
 pub const PAINTED_METALS_LEAST: usize = 40;
 
@@ -664,9 +774,13 @@ pub fn named_for_paint(material: &str) -> bool {
     names_a_metal(material) && PAINT_COLOUR_WORDS.iter().any(|w| name.contains(w))
 }
 
-/// Whether a metal stands whatever its paint: of a named kind (METAL_KINDS: 1 to 7), or one of the owner's Tier A.
+/// Whether a metal stands whatever its paint: of a kind its review row names (METAL_KINDS: 1 to 7; the caller passes
+/// the review's kind, never the cook's guess), one of the owner's Tier A, or the purple coin (PURPLE_COINS: the owner's
+/// anodized violet, PURPLE_METAL, RTAAA-040; m17 found the law, run before metal_finish, had made it a gloss of metal 0).
 pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool {
-    (1..=7).contains(&metal_kind) || TIER_A.iter().any(|(m, n, ..)| m.eq_ignore_ascii_case(model) && *n == material)
+    (1..=7).contains(&metal_kind)
+        || TIER_A.iter().any(|(m, n, ..)| m.eq_ignore_ascii_case(model) && *n == material)
+        || PURPLE_COINS.iter().any(|(m, n)| m.eq_ignore_ascii_case(model) && *n == material)
 }
 
 pub const PAINTED_OVER_METAL: [(&str, &str, &str); 9] = [
@@ -681,7 +795,10 @@ pub const PAINTED_OVER_METAL: [(&str, &str, &str); 9] = [
     ("koopaplatecoin", "MetalMat_v*", "a gold collectible: gloss of metal 0.95 (GOLD_COLLECTIBLES)"),
 ];
 /// Tier B's satin: walls, concrete, marble, a lens, an apple, machine bodies, painted (never bare) metal.
-pub const TIER_B_MEMBERS: [(&str, &str); 25] = [
+pub const TIER_B_MEMBERS: [(&str, &str); 27] = [
+    // Megaleg's maroon plating and pipes (m17 audit): painted metal, a satin coat, never the fallback matte.
+    ("tripodboss*", "FixMainBody*"),
+    ("tripodboss*", "FixPipeA*"),
     ("floaterlandparts?", "meisaiwall_v"),
     ("floaterlandparts?", "conclito_v"),
     ("floaterlandplanet", "akasabiwall_v"),
@@ -714,9 +831,11 @@ pub const TIER_B_MEMBERS: [(&str, &str); 25] = [
 /// their rt_glow row a light) so they gleam in space and in shade: Launch Stars, Sling Stars, ? blocks. The coins and
 /// the stars are gold metal (GOLD_COLLECTIBLES, TIER_C_PROGRAM).
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
-pub const TIER_C_MEMBERS: [(&str, &str); 3] = [
+pub const TIER_C_MEMBERS: [(&str, &str); 5] = [
     ("superspindriver", "lambert2_v*"),
+    ("superspindriver", "SpinDriverMat"),
     ("spindriver", "SpinDriverMat"),
+    ("itemappearstonespindriver", "SpinDriver_00_v*"),
     ("itemblock", "ItemBlock"),
 ];
 /// Tier C whose colour is its program's (a Power Star's gold, green, red or bronze from the game's live colour
@@ -760,6 +879,9 @@ pub const PURPLE_COINS: [(&str, &str); 1] = [("purplecoin", "lambert3_v")];
 /// The purple coin's colour (RTAAA-040): the violet its stage shows (it squares its purple Env5 map, mean 0.60 0.42
 /// 0.74), not its sheen's unsquared hue, which read deep indigo in RT and the path tracer alike.
 pub const PURPLE_COLOUR: [f32; 3] = [0.76, 0.20, 1.0];
+/// The purple coin's own violet glow on screen (m17, the brief's value): an emission, never a light (no rt_glow row:
+/// its violet lamp lit the patch inside each coin's own shadow at the castle's night, RTAAA-009).
+pub const PURPLE_EMISSION: [f32; 3] = [0.35, 0.12, 0.45];
 
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
 pub const SOFT: Recipe = Recipe { class: "dielectric", roughness: Some(0.8), ior: None, tint_keep: None, body: None };
@@ -917,7 +1039,7 @@ pub const UNLIT_INSIDES: [(&str, &str); 7] = [
 /// atlas times its lit colour, and C0 is set per Gearmo by its colour animation (pink, yellow, the garbage one's): only the
 /// live program carries it. A fixed colour row painted Sky Station's yellow Gearmo maroon (RTAAA-046, m15). The tracer
 /// reads that shape, C0 + lerp(black, map, light), at full light (rt_common.hlsli), so the atlas stays.
-pub const LIT_PAINT: [(&str, &str); 12] = [
+pub const LIT_PAINT: [(&str, &str); 8] = [
     ("reversegravitytowerinside", "lambert2_v"),
     ("reversegravitytowerinside", "lambert4_v"),
     ("reversegravitytowerinside", "lambert5_v"),
@@ -926,10 +1048,18 @@ pub const LIT_PAINT: [(&str, &str); 12] = [
     ("reversegravitytowerinside", "blinn8_v"),
     ("reversegravitytowerinside", "MapColor00002_v"),
     ("reversegravitytowerinside", "CollOp_MapColor00001_v"),
-    ("caretakergarbage", "BodyMat_v"),
-    ("caretaker", "BodyMat_v"),
-    ("caretakerlow", "BodyMat_v"),
-    ("caretakermiddle", "BodyMat_v"),
+];
+/// Coats over a live program's colour (m17): a gloss of metal 0 at its roughness that keeps its program (kind program,
+/// rt_measure::PROGRAM_KEPT), lit physically, never a flat unlit row. Every Gearmo's body (its C0 set per Gearmo by its
+/// colour animation, so only the live program carries it, RTAAA-046) a painted robot's satin coat, as Tier B's (it was
+/// dielectric 0.45 under LIT_PAINT); the clam's shell and its inside a polished nacre.
+pub const PROGRAM_COATS: [(&str, &str, f32); 6] = [
+    ("caretaker", "BodyMat_v", 0.32),
+    ("caretakerlow", "BodyMat_v", 0.32),
+    ("caretakermiddle", "BodyMat_v", 0.32),
+    ("caretakergarbage", "BodyMat_v", 0.32),
+    ("shellfish", "ShellFishBody_m_v*", 0.20),
+    ("shellfish", "ShellFishBodyUra_m1_v*", 0.20),
 ];
 /// Gearmo's head (caretaker, near and far; RTAAA-041, RTQA-010): BodyMat2_v, the painted face and the gear crown, in the
 /// body's atlas (Caretaker). Its C0 is black on every Gearmo (no colour of its own to carry), and as a bare metal it was a

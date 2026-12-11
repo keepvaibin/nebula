@@ -103,7 +103,8 @@ pub struct Signals {
     pub environment_share: f32,
     /// The result with no light and black environment maps: what the surface shows by itself.
     pub unlit: [f32; 3],
-    /// What full light adds to it.
+    /// What full light adds to it (below 0 where the light darkens it: a lit alpha that mixes a glow out on the lit
+    /// side, colour_unlit's Ghostly tower), so that unlit + lit_gain is the colour under full light.
     pub lit_gain: [f32; 3],
     /// What a white environment map adds (the colour it is multiplied by), its hue, 0 to 360, and its saturation.
     pub environment_tint: [f32; 3],
@@ -266,7 +267,7 @@ pub fn twins_add(name: &str, bytes: &[u8]) {
         .enumerate()
         .map(|(i, m)| {
             let mut r = read(m);
-            super::rt_measure::finish_reading(&ir, &stem, i, 0.0, &mut r);
+            super::rt_measure::finish_reading(&ir, &stem, i, 0.0, [0.5; 3], &mut r);
             (m.name.to_ascii_lowercase(), r)
         })
         .collect();
@@ -454,9 +455,13 @@ pub enum SheenKind {
 /// What part of a face a material is, by its name: 2 an eye (eye, pupil, hitomi; not a lid), 1 another
 /// face part (a lid, mouth, lip, moustache, cheek, eyebrow, lash, tooth, a name beginning "face"), 0 none. A part of a
 /// skinned mesh (a character's, programs.rs mesh_skinned) is a face part: face_plain, never a sheen layer, and its
-/// program takes the game's light as any other.
+/// program takes the game's light as any other. A light, a cone or a beam (NOT_A_FACE_WORDS: Kingfin's and Megaleg's
+/// eye-light cones, an eye beamer's beam) is none: a skinned eye-light is never made a matte face part.
 pub fn face_kind(material: &str) -> u32 {
     let name = material.to_ascii_lowercase();
+    if NOT_A_FACE_WORDS.iter().any(|w| name.contains(w)) {
+        return 0;
+    }
     if (name.contains("eye") || name.contains("pupil") || name.contains("hitomi")) && !name.contains("lid") {
         return 2;
     }
@@ -473,9 +478,11 @@ pub fn face_kind(material: &str) -> u32 {
 /// An eye (face_kind's 2) that is no light by its name (an eye-light cone, a beamer's beam): it is never a
 /// mirror ball (finish) and never glows with its model (glow_with_rule).
 pub fn is_eye(material: &str) -> bool {
-    let name = material.to_ascii_lowercase();
-    face_kind(&name) == 2 && !["light", "cone", "beam"].iter().any(|w| name.contains(w))
+    face_kind(material) == 2
 }
+
+/// The words of a light, a cone or a beam: no face part (face_kind), never an eye (is_eye).
+pub const NOT_A_FACE_WORDS: [&str; 3] = ["light", "cone", "beam"];
 
 /// A face part is a plain surface: no light through it (the thin sheet's), and no mirror, clear or metal
 /// class (an environment map's, a painted sprite's): a dielectric at 0.45. Its painted reflection stays as drawn (a
@@ -958,7 +965,10 @@ pub fn paint_colour(m: &MaterialIr, mean: &dyn Fn(u8) -> Option<[f32; 4]>, verte
     [out[0], out[1], out[2]].map(|v| v.clamp(0.0, 1.0))
 }
 
-/// raster_colour with the vertex colour at `vertex` (RGBA, 0 to 1) where a channel reads it.
+/// raster_colour with the vertex colour at `vertex` (RGBA, 0 to 1) where a channel reads it. As the game's channels
+/// (programs.rs channel_lines): the colour channel makes RGB and its alpha channel A, each its material colour (the
+/// vertex's or its register's) times its ambient (the vertex's, ambient_source, or its register's) plus its light,
+/// where it is lit. Kingfin's bones take their ambient from the vertex; a lit alpha is lit.
 fn raster_colour_rgb(m: &MaterialIr, code: u8, light: f32, vertex: [f32; 4]) -> [f32; 4] {
     let channels = 2 * (m.channel_count as usize).min(2);
     let n = match code {
@@ -969,20 +979,18 @@ fn raster_colour_rgb(m: &MaterialIr, code: u8, light: f32, vertex: [f32; 4]) -> 
     if n * 2 >= channels {
         return [1.0; 4];
     }
-    let colour = &m.channels[n * 2];
-    let base = if colour.material_source != 0 {
-        vertex
-    } else {
-        let c = m.material_color[n & 1];
-        [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, f32::from(c[3]) / 255.0]
-    };
-    let mut out = base;
-    if colour.enable != 0 {
-        let a = m.ambient_color[n & 1];
-        let amb = [f32::from(a[0]) / 255.0, f32::from(a[1]) / 255.0, f32::from(a[2]) / 255.0];
-        for c in 0..3 {
-            let sum = if colour.light_mask != 0 { (amb[c] + light).min(1.0) } else { amb[c] };
-            out[c] = base[c] * sum;
+    let register = |c: [u8; 4]| c.map(|v| f32::from(v) / 255.0);
+    let (material, ambient) = (register(m.material_color[n & 1]), register(m.ambient_color[n & 1]));
+    let mut out = [0.0; 4];
+    for (parts, channel) in [(0..3, &m.channels[n * 2]), (3..4, &m.channels[n * 2 + 1])] {
+        for k in parts {
+            let base = if channel.material_source != 0 { vertex[k] } else { material[k] };
+            out[k] = if channel.enable == 0 {
+                base
+            } else {
+                let amb = if channel.ambient_source != 0 { vertex[k] } else { ambient[k] };
+                base * if channel.light_mask != 0 { (amb + light).min(1.0) } else { amb }
+            };
         }
     }
     out
@@ -1076,7 +1084,9 @@ pub const UNLIT_TONE: &str =
 /// platform and the spikes and trim of RTQA-023, their painted stripes the traced reflection's to give: Ghostly's door
 /// ring of kind silver was made painted here).
 pub fn unlit_tone_rule(m: &MaterialIr, r: &mut Reading) {
-    if r.rule == REVIEW_RULE && r.class == Class::Metal {
+    // A review's metal, and a metal the painted-metal law made a satin coat (rt_census.rs painted_not_bare), keep their
+    // class: Bowser's blue coin ramp and the JumpBeamer room's panels add their vertex colour, yet are paint over metal.
+    if (r.rule == REVIEW_RULE && r.class == Class::Metal) || r.rule == super::rt_census::PAINTED_METAL_RULE {
         return;
     }
     let channels = 2 * (m.channel_count as usize).min(2);
@@ -1109,26 +1119,7 @@ const BIAS_LESS_HALF: u8 = 2;
 /// Colour channel n as the rasteriser hands it over (raster_colour) with its alpha channel lit too: the alpha's own
 /// material and ambient alpha, the light added where its channel sums lights.
 fn raster_lit(m: &MaterialIr, code: u8, light: f32) -> [f32; 4] {
-    let mut out = raster_colour(m, code, light);
-    let channels = 2 * (m.channel_count as usize).min(2);
-    let n = match code {
-        0 | 4 => 0usize,
-        1 | 5 => 1usize,
-        _ => return out,
-    };
-    if n * 2 + 1 < channels {
-        let alpha = &m.channels[n * 2 + 1];
-        let base = if alpha.material_source != 0 { 1.0 } else { f32::from(m.material_color[n & 1][3]) / 255.0 };
-        let ambient = f32::from(m.ambient_color[n & 1][3]) / 255.0;
-        out[3] = if alpha.enable == 0 {
-            base
-        } else if alpha.light_mask != 0 {
-            base * (ambient + light).min(1.0)
-        } else {
-            base * ambient
-        };
-    }
-    out
+    raster_colour(m, code, light)
 }
 
 /// A lit material whose colour does not rise with light: its program run under no light and under full light (both
@@ -1206,7 +1197,7 @@ pub fn signals(m: &MaterialIr) -> Signals {
         animated_coords: m.matrices.len() > 0 && m.coords.iter().any(|c| c.matrix != NONE),
         environment_share: if environment.is_empty() { 0.0 } else { share.clamp(0.0, 1.0) },
         unlit: [unlit[0], unlit[1], unlit[2]].map(|v| v.clamp(0.0, 4.0)),
-        lit_gain: [full[0] - unlit[0], full[1] - unlit[1], full[2] - unlit[2]].map(|v| v.clamp(0.0, 4.0)),
+        lit_gain: [full[0] - unlit[0], full[1] - unlit[1], full[2] - unlit[2]].map(|v| v.clamp(-4.0, 4.0)),
         environment_tint: tint.map(|v| v.clamp(0.0, 1.0)),
         environment_hue: hue,
         environment_saturation: saturation,
@@ -2323,6 +2314,24 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_takes_its_ambient_from_the_vertex_and_lights_its_alpha() {
+        // m17: a channel reads its ambient from the vertex where ambient_source says so (Kingfin's bones), and the alpha
+        // channel (channels[1]) is lit as the game lights it, not passed as its material register alone.
+        let mut m = MaterialIr { channel_count: 1, ..Default::default() };
+        m.material_color = [[200, 100, 50, 128]; 2];
+        m.ambient_color = [[0; 4]; 2];
+        m.channels[0] = super::super::model_ir::ChannelIr { enable: 1, ambient_source: 1, light_mask: 1, ..Default::default() };
+        m.channels[1] = super::super::model_ir::ChannelIr { enable: 1, ..Default::default() };
+        let vertex = [0.5, 0.25, 0.0, 1.0];
+        let dark = raster_colour_rgb(&m, 0, 0.0, vertex);
+        assert!((dark[0] - 200.0 / 255.0 * 0.5).abs() < 1e-6 && (dark[1] - 100.0 / 255.0 * 0.25).abs() < 1e-6 && dark[2] == 0.0, "{dark:?}");
+        // The alpha: its material 128 times its ambient register 0, no light mask: 0, not the register's 128.
+        assert_eq!(dark[3], 0.0);
+        let lit = raster_colour_rgb(&m, 0, 1.0, vertex);
+        assert!((lit[0] - 200.0 / 255.0).abs() < 1e-6 && lit[3] == 0.0, "{lit:?}");
+    }
+
+    #[test]
     fn a_stage_modulates_a_map_by_a_constant() {
         // lerp(0, map, constant) with the fixed constant 1/2 (selection 4: 128/255).
         let mut m = MaterialIr { pixel_stage_count: 1, ..Default::default() };
@@ -2715,7 +2724,7 @@ lake	Body	painted				0.24 0.51 0.68
     #[test]
     fn the_players_forms_and_the_core_read_their_rows() {
         // The game's own tables: Boo Mario a ghost, the spring's coil iron, the core's light a luminance (so it
-        // grows with the core) and its halo none, the rainbow form 1500 cd.
+        // grows with the core) and its halo none, the rainbow form 1500 cd over its materials.
         let mut boo = read(&painted());
         finish("teresamario", "body_m_v", 10.0, &mut boo);
         assert_eq!(boo.class, Class::Translucent);
@@ -2728,7 +2737,9 @@ lake	Body	painted				0.24 0.51 0.68
         assert!(glow_of("astrocore", "CoreMat", &r)[3] < 0.0);
         assert_eq!(glow_of("astrocore", "NovaMat_v_x", &r)[3], 0.0);
         assert_eq!(glow_of("astrocore", "GlowMat", &r)[3], 0.0);
-        assert_eq!(glow_of("invinciblemario", "Body1_v", &r)[3], 1500.0);
+        // The rainbow form's 1500 cd split over its materials (rt_census.rs FORM_LIGHTS): the body's 600, an eyeball none.
+        assert_eq!(glow_of("invinciblemario", "Body1_v", &r)[3], 600.0);
+        assert_eq!(glow_of("invinciblemario", "EyeballL_v", &r)[3], 0.0);
     }
 
     #[test]
@@ -2814,6 +2825,12 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!(face_kind("Face_v"), 1);
         assert_eq!(face_kind("Body1_v"), 0);
         assert_eq!(face_kind("SideFaceMat_v"), 0);
+        assert_eq!(face_kind("lightcone_eyeA_v_x"), 0);
+        assert_eq!(face_kind("EyeLightCone_v_x"), 0);
+        assert_eq!(face_kind("EyeBeam_v"), 0);
+        // An eye's light named for its light alone (Megaleg's core bloom), never an eye.
+        assert_eq!(face_kind("EyeLight_v_x"), 0);
+        assert!(!is_eye("eyelightcone_v_x") && is_eye("EyeballL_v"));
         assert_eq!(face_kind("FlipPanel"), 0);
     }
 
@@ -3199,10 +3216,11 @@ lake	Body	painted				0.24 0.51 0.68
         ] {
             assert!(!finished(stem, name).twin_backface, "{stem} {name}");
         }
-        // Completeness by name: a row is a twin exactly when its name says back face (the ice layers are not here).
+        // Completeness by name: a row is a twin exactly when its name says back face or inside (the Gambol planet's
+        // water_insied, its surface's inner sheet; the ice layers are not here).
         for row in &table.0 {
             let lower = row.material.to_ascii_lowercase();
-            let named = lower.contains("backface") || lower.contains("buckface") || lower.contains("waterback");
+            let named = lower.contains("backface") || lower.contains("buckface") || lower.contains("waterback") || lower.contains("insied");
             assert_eq!(row.twin_backface, named, "{} {}", row.model, row.material);
         }
         // The open sea 1, the calm bodies 0.25 to 0.45, and what the cook reads.
@@ -3215,7 +3233,8 @@ lake	Body	painted				0.24 0.51 0.68
         for row in table.0.iter().filter(|r| r.wave_scale < 1.0) {
             assert!((0.25..=0.45).contains(&row.wave_scale), "{} {}: {}", row.model, row.material, row.wave_scale);
         }
-        assert!(table.0.iter().any(|r| r.wave_scale < 1.0) && table.0.iter().filter(|r| r.twin_backface).count() == 9, "eight water and fall twins, and the cup fall's");
+        assert!(finished("pukupukugambolplanet", "water_insied").twin_backface && !finished("pukupukugambolplanet", "water_up_v_x").twin_backface);
+        assert!(table.0.iter().any(|r| r.wave_scale < 1.0) && table.0.iter().filter(|r| r.twin_backface).count() == 11, "eight water and fall twins, the cup fall's and the Gambol planet's two");
     }
 
     #[test]
