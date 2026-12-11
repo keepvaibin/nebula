@@ -582,7 +582,8 @@ fn metals_are_bare_painted_or_collectible() {
         let lit = row.emission.is_some_and(|e| e.iter().all(|v| *v > 0.0 && *v <= 1.0));
         let is_program = program.contains(&(model, material));
         let is_gold = is_program || gold.contains(&(model, material));
-        let kind = if is_program { None } else { Some(255) };
+        let gold_kind = hit_record::METAL_KINDS.iter().position(|(n, _)| *n == GOLD_KIND).map(|k| k as u8 + 1);
+        let kind = if is_program { None } else if is_gold { gold_kind } else { Some(255) };
         let metal_ok = if is_gold { row.metal == Some(GOLD_METAL) && row.roughness == Some(GOLD_ROUGHNESS) } else { row.metal == Some(0.0) };
         if row.class != Some(Class::Gloss) || row.metal_kind != kind || row.keep_program != is_program || row.colour.is_some() || !metal_ok || !lit
             || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0)
@@ -1068,7 +1069,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let insides = in_family(&families, &UNLIT_INSIDES);
     let coated: BTreeSet<(&str, &str)> = TIER_B_COATED.iter().copied().collect();
     let purple = in_family(&families, &PURPLE_COINS);
-    let gold: BTreeSet<_> = in_family(&families, &GOLD_COLLECTIBLES).union(&program).copied().collect();
+    let coins = in_family(&families, &GOLD_COLLECTIBLES);
+    let gold: BTreeSet<_> = coins.union(&program).copied().collect();
     let bare = in_family(&families, &BARE_METALS);
     let lit_paint = in_family(&families, &LIT_PAINT);
     let (airs, fills) = (in_family(&families, &AIR_BUBBLES), in_family(&families, &HIDDEN_FILLS));
@@ -1139,6 +1141,15 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         }
         if gold.contains(&key) && (class != "gloss" || number(4) < 0.9) {
             faults.push(format!("{pair}: a gold collectible cooked {class} metal {}", c[4]));
+        }
+        // A coin's colour is gold's F0, its sheen's hue a tint: each channel (linear) from F0 x (1 - METAL_TINT) to F0.
+        if coins.contains(&key) {
+            let f0 = hit_record::METAL_KINDS.iter().find(|(n, _)| *n == GOLD_KIND).unwrap().1;
+            let base: Vec<f32> = c[8].split_whitespace().map(|v| v.parse::<f32>().unwrap_or(f32::NAN)).collect();
+            let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            if base.len() != 3 || (0..3).any(|i| !(f0[i] * (1.0 - hit_record::METAL_TINT) - 0.01..=f0[i] + 0.01).contains(&linear(base[i]))) {
+                faults.push(format!("{pair}: a coin's colour {} not gold's F0 {f0:?} in its tint", c[8]));
+            }
         }
         if purple.contains(&key) && (class != "gloss" || (number(4) - PURPLE_METAL).abs() > 0.005 || c[13] == "1") {
             faults.push(format!("{pair}: the purple coin cooked {class} metal {}", c[4]));

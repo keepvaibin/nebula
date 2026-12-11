@@ -531,6 +531,9 @@ pub const TIER_C_PROGRAM: [(&str, &str); 3] = [("powerstar", "FooMat"), ("foosta
 /// emission and glow kept. The coins of kind art: GOLD_COLLECTIBLES; the stars of kind program: TIER_C_PROGRAM.
 pub const GOLD_COLLECTIBLES: [(&str, &str); 3] = [("coin", "lambert3_v"), ("questioncoin", "lambert*"), ("koopaplatecoin", "MetalMat_v*")];
 pub const GOLD_METAL: f32 = 0.95;
+/// The coins' kind (GOLD_COLLECTIBLES): gold's measured F0 (hit_record::METAL_KINDS), their painted reflection's hue a
+/// tint (hit_record::coat_of_kind). As their sheen's hue at the art's brightness they read dark olive-bronze (RTAAA-035).
+pub const GOLD_KIND: &str = "gold";
 pub const GOLD_ROUGHNESS: f32 = 0.14;
 /// The purple coin: glossy anodized violet-gold, a gloss of metal PURPLE_METAL at GOLD_ROUGHNESS, kind art.
 pub const PURPLE_METAL: f32 = 0.5;

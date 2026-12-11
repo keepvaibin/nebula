@@ -677,6 +677,25 @@ pub fn coat_in_its_sheen(reviewed: bool, r: &mut Reading) {
 /// The least brightness of a hero collectible's coat (coat_in_its_sheen).
 pub const COAT_LEAST: f32 = 0.8;
 
+/// A review's gloss of a named metal kind (rt_census.rs GOLD_COLLECTIBLES, the coins: kind gold) takes its kind's
+/// measured F0 (METAL_KINDS) as its colour. Its painted reflection's hue (or, with none, its art's) tints it by
+/// METAL_TINT, as metal_finish does for a metal. As a coat in its sheen's hue at the art's brightness (coat_in_its_sheen),
+/// the coin's F0 was linear 0.73 0.54 0.21 and read dark olive-bronze in RT and the path tracer alike (RTAAA-035, Agent 9
+/// 12-10 21:22); gold's own is 1.0 0.766 0.336. Its ior stays 1.5: only a metal's ior carries its kind.
+pub fn coat_of_kind(reviewed: bool, r: &mut Reading) {
+    if !reviewed || r.class != Class::Gloss {
+        return;
+    }
+    let Some(&(_, f0)) = METAL_KINDS.get(usize::from(r.metal_kind).wrapping_sub(1)) else { return };
+    let tint = if r.env_map != 0xFF { r.env_tint } else { r.base };
+    let art = tint.map(srgb_to_linear);
+    let top = art[0].max(art[1]).max(art[2]);
+    let hue = if top > 1e-4 { art.map(|v| v / top) } else { [1.0; 3] };
+    for c in 0..3 {
+        r.base[c] = linear_to_srgb(f0[c] * (1.0 + (hue[c] - 1.0) * METAL_TINT));
+    }
+}
+
 /// A metal a review makes another class (rt_census.rs TIER_B: a painted or weathered metal, a satin coat over its art;
 /// SOFT_BEINGS) shows its art: the colour its stages give (`art`, so its colour program is kept), not the colour a
 /// metal's rules gave it (its kind's F0, its painted reflection's tint over a dark base). A review's coat of kind art
@@ -2465,6 +2484,46 @@ lake	Body	painted				0.24 0.51 0.68
         coat.metal_kind = 255;
         review_unmetal(true, [0.2, 0.6, 0.3], &mut coat);
         assert_eq!(coat.base, [1.0, 0.89, 0.57], "a coat in its sheen's hue (coat_in_its_sheen) instead");
+    }
+
+    #[test]
+    fn a_reviews_gloss_of_a_metal_kind_takes_its_kinds_f0() {
+        // A coin of kind gold over a gold painted reflection: gold's F0, the reflection's hue a tint of METAL_TINT.
+        let coin = || {
+            let mut r = read(&painted());
+            r.class = Class::Gloss;
+            r.metal = 0.95;
+            r.metal_kind = 1;
+            r.env_map = 1;
+            r.env_tint = [0.87, 0.76, 0.49];
+            r.base = [1.0, 1.0, 1.0];
+            r.ior = 1.5;
+            r.rule = REVIEW_RULE;
+            r
+        };
+        let gold = METAL_KINDS[0].1;
+        let hue = [0.87f32, 0.76, 0.49].map(srgb_to_linear);
+        let want: [f32; 3] = std::array::from_fn(|c| linear_to_srgb(gold[c] * (1.0 + (hue[c] / hue[0] - 1.0) * METAL_TINT)));
+        let mut r = coin();
+        coat_of_kind(true, &mut r);
+        assert_eq!((r.base, r.ior), (want, 1.5), "gold's F0 in its sheen's hue; its ior kept");
+        assert!(r.base[0] > 0.99 && srgb_to_linear(r.base[2]) >= gold[2] * (1.0 - METAL_TINT), "{:?}", r.base);
+        let mut plain = coin();
+        plain.env_map = 0xFF;
+        coat_of_kind(true, &mut plain);
+        assert_eq!(plain.base, gold.map(linear_to_srgb), "no painted reflection: its white art leaves gold's own F0");
+        for (label, change) in [
+            ("no review", (|r: &mut Reading| r.rule = "x") as fn(&mut Reading)),
+            ("kind art", |r: &mut Reading| r.metal_kind = 255),
+            ("no kind", |r: &mut Reading| r.metal_kind = 0),
+            ("a metal (metal_finish's)", |r: &mut Reading| r.class = Class::Metal),
+        ] {
+            let mut r = coin();
+            change(&mut r);
+            let reviewed = r.rule == REVIEW_RULE;
+            coat_of_kind(reviewed, &mut r);
+            assert_eq!(r.base, [1.0, 1.0, 1.0], "{label}: its colour stays");
+        }
     }
 
     fn painted() -> MaterialIr {
