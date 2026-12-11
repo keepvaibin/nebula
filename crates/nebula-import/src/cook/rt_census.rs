@@ -538,6 +538,11 @@ pub const TIER_C_MEMBERS: [(&str, &str); 3] = [
 /// Egg's capsule star (foostar) traced pink (i58), and as a gloss whose base a rule made its white map, white-pink
 /// (m5b): each time its base was not the read one and its program was dropped.
 pub const TIER_C_PROGRAM: [(&str, &str); 3] = [("powerstar", "FooMat"), ("foostar", "lambert2_v*"), ("grandstar", "FooMat")];
+/// Tier C coats whose colour is their program's (the Launch Star's live gold, pink or green): TIER_C's coat (metal 0),
+/// of kind program so the record keeps the program (rt_measure::PROGRAM_KEPT). As kind art its program was dropped, and
+/// the Launch Star in Good Egg's capsule (superspindriver, whose materials are named lambert2_v and lambert2_v(2) like
+/// the Power Star's) traced its record's white (RTAAA-033, 12-11).
+pub const TIER_C_COAT_PROGRAM: [(&str, &str); 1] = [("superspindriver", "lambert2_v*")];
 /// The gold collectibles (AAA 12-10): gleaming metallic gold, a gloss whose metal cell is GOLD_METAL (the shader's F0
 /// the art's gold, or the program's live colour for the stars: TIER_C_PROGRAM), roughness GOLD_ROUGHNESS, their
 /// emission and glow kept. The coins of kind art: GOLD_COLLECTIBLES; the stars of kind program: TIER_C_PROGRAM.
@@ -684,6 +689,11 @@ pub const LAVA_GLOWS: [&str; 2] = ["submarinevolcanoinside/lavaundergorund_v", "
 pub const ACCENT_LAMPS: &str = "reversegravityroomplanet/";
 pub const CAPSULE_LAMPS: [&str; 2] = ["reversegravitytowerinside/downglight", "reversegravitytowerinside/lambert39"];
 pub const ACCENT_LAMP: (f32, f32) = (80.0, 150.0);
+/// The capsule's two lamps (CAPSULE_LAMPS), each CAPSULE_LAMP candela: each is one large mesh of many fixtures (bounds
+/// about 1800 x 3250 x 1800), which the engine lights as a chain of lamps, one a fixture, each scaled by 2 x its radius
+/// in metres (about 0.5 at 25 units). At 150 a lamp the 32-metre tower beside outdoor daylight stayed dark (RTAAA-033,
+/// 12-11).
+pub const CAPSULE_LAMP: f32 = 450.0;
 /// Rock with lava in it, one material (traced hot: HIT2_HOT_HUE): lit as rock, its hot texels self-lit, emission over 0.
 pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalamOp_Mat_v")];
 

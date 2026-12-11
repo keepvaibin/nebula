@@ -605,17 +605,20 @@ fn metals_are_bare_painted_or_collectible() {
     assert!(count >= 4, "tier C: {count}");
     more.extend(more_c);
     let program = in_family(&families, &TIER_C_PROGRAM);
+    let coat_programs = in_family(&families, &TIER_C_COAT_PROGRAM);
+    assert!(coat_programs.len() >= 2 && coat_programs.iter().all(|p| c.contains(p)), "the Launch Star's materials: {coat_programs:?}");
     let gold = in_family(&families, &GOLD_COLLECTIBLES);
     assert!(gold.len() >= 6 && program.len() >= 4, "the gold collectibles: {}, the stars: {}", gold.len(), program.len());
     for &(model, material) in c.iter().chain(gold.iter()).chain(program.iter()) {
         let row = review.merged(model, material).unwrap_or_default();
         let lit = row.emission.is_some_and(|e| e.iter().all(|v| *v > 0.0 && *v <= 1.0));
         let is_program = program.contains(&(model, material));
+        let coat_program = coat_programs.contains(&(model, material));
         let is_gold = is_program || gold.contains(&(model, material));
         let gold_kind = hit_record::METAL_KINDS.iter().position(|(n, _)| *n == GOLD_KIND).map(|k| k as u8 + 1);
-        let kind = if is_program { None } else if is_gold { gold_kind } else { Some(255) };
+        let kind = if is_program || coat_program { None } else if is_gold { gold_kind } else { Some(255) };
         let metal_ok = if is_gold { row.metal == Some(GOLD_METAL) && row.roughness == Some(GOLD_ROUGHNESS) } else { row.metal == Some(0.0) };
-        if row.class != Some(Class::Gloss) || row.metal_kind != kind || row.keep_program != is_program || row.colour.is_some() || !metal_ok || !lit
+        if row.class != Some(Class::Gloss) || row.metal_kind != kind || row.keep_program != (is_program || coat_program) || row.colour.is_some() || !metal_ok || !lit
             || !glow_of(&glows, model, material).is_some_and(|g| g > 0.0)
         {
             more.push(format!("tier C {model} {material}: {:?} kind {:?} metal {:?} roughness {:?} emission {:?} glow {:?}", row.class, row.metal_kind, row.metal,
@@ -1013,9 +1016,12 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
     }
     let lamps: Vec<(&String, &f32)> = glows.iter().filter(|(k, _)| k.starts_with(ACCENT_LAMPS) && k.contains("lamp")).collect();
     assert!(lamps.len() >= 30, "Good Egg's lamps: {}", lamps.len());
-    let mut accents: Vec<(String, f32)> = lamps.into_iter().map(|(k, v)| (k.clone(), *v)).collect();
+    let accents: Vec<(String, f32)> = lamps.into_iter().map(|(k, v)| (k.clone(), *v)).collect();
     for key in CAPSULE_LAMPS {
-        accents.push((key.to_string(), glows.get(key).copied().unwrap_or(0.0)));
+        let candela = glows.get(key).copied().unwrap_or(0.0);
+        if candela != CAPSULE_LAMP {
+            faults.push(format!("{key}: {candela} cd, not the capsule's lamp ({CAPSULE_LAMP} a fixture chain)"));
+        }
     }
     for (key, candela) in accents {
         if !(ACCENT_LAMP.0..=ACCENT_LAMP.1).contains(&candela) {
@@ -1120,6 +1126,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let (crystals, crystal_shells) = (in_family(&families, &CRYSTAL_BODIES), in_family(&families, &CRYSTAL_SHELLS));
     let crystal_sheens = in_family(&families, &CRYSTAL_SHEENS);
     let program = in_family(&families, &TIER_C_PROGRAM);
+    let kept: BTreeSet<_> = program.union(&in_family(&families, &TIER_C_COAT_PROGRAM)).copied().collect();
     let insides = in_family(&families, &UNLIT_INSIDES);
     let coated: BTreeSet<(&str, &str)> = TIER_B_COATED.iter().copied().collect();
     let purple = in_family(&families, &PURPLE_COINS);
@@ -1213,8 +1220,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if lit_paint.contains(&key) && (class != "dielectric" || c[13] == "1") {
             faults.push(format!("{pair}: lit paint cooked {class} hidden {}", c[13]));
         }
-        if program.contains(&key) && c[24] != rt_measure::PROGRAM_KEPT {
-            faults.push(format!("{pair}: a Power Star's colour program dropped (rule {:?})", c[24]));
+        if kept.contains(&key) && c[24] != rt_measure::PROGRAM_KEPT {
+            faults.push(format!("{pair}: a star's colour program dropped (rule {:?})", c[24]));
         }
         if (insides.contains(&key) || coated.contains(&key)) && (class != "painted" || c[13] == "1") {
             faults.push(format!("{pair}: an inside or a coated panel cooked {class} hidden {}", c[13]));

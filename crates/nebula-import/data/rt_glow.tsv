@@ -358,7 +358,8 @@ dorayakifortressplanet/birikage_v_x	own	600
 piefortress/birikage_v_x	own	600
 searchbeamer/lambert5_v	own	400
 ringbeamerrushplanet/z_beamering_v	own	500
-reversegravitytowerinside/downglight	1.0 0.85 0.65	150
+reversegravitytowerinside/downglight	1.0 0.85 0.65	450
 # The capsule's top star (lambert39, its emission orange 1.87 0.38 0.03) lights in its own orange: as a warm white
-# lamp it read white over its orange (RTAAA-033). Both lamps at the spec's 150, the capsule's inside dark at 100-120.
-reversegravitytowerinside/lambert39	own	150
+# lamp it read white over its orange (RTAAA-033). Both lamps 450 (12-11): each is one mesh of many fixtures, lit as a
+# chain of lamps scaled by 2 x a fixture's radius in metres (about 0.5), and at 150 the tower stayed dark.
+reversegravitytowerinside/lambert39	own	450
