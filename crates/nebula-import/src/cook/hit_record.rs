@@ -945,6 +945,21 @@ pub const VERTEX_SHOWN_MOST: f32 = 4.0;
 
 /// raster_colour with the vertex colour at `vertex` (grey, 0 to 1) where a channel reads it.
 fn raster_colour_with(m: &MaterialIr, code: u8, light: f32, vertex: f32) -> [f32; 4] {
+    raster_colour_rgb(m, code, light, [vertex, vertex, vertex, 1.0])
+}
+
+/// What the game shows of a material under full light: every map at its own mean (`mean`, its painted reflections
+/// too; None: mid grey) and its vertex colour at `vertex` (its meshes' mean, 0 to 1), as its stages draw it: the paint a
+/// player sees. The census's painted-metal guard reads it (rt_census::painted_not_bare): Bowser's blue coin ramp is
+/// blue paint over iron, not bare iron.
+pub fn paint_colour(m: &MaterialIr, mean: &dyn Fn(u8) -> Option<[f32; 4]>, vertex: [f32; 3]) -> [f32; 3] {
+    let map = |n: u8| mean(n).unwrap_or([0.5, 0.5, 0.5, 1.0]);
+    let out = evaluate(m, &map, &|code| raster_colour_rgb(m, code, 1.0, [vertex[0], vertex[1], vertex[2], 1.0]));
+    [out[0], out[1], out[2]].map(|v| v.clamp(0.0, 1.0))
+}
+
+/// raster_colour with the vertex colour at `vertex` (RGBA, 0 to 1) where a channel reads it.
+fn raster_colour_rgb(m: &MaterialIr, code: u8, light: f32, vertex: [f32; 4]) -> [f32; 4] {
     let channels = 2 * (m.channel_count as usize).min(2);
     let n = match code {
         0 | 4 => 0usize,
@@ -956,7 +971,7 @@ fn raster_colour_with(m: &MaterialIr, code: u8, light: f32, vertex: f32) -> [f32
     }
     let colour = &m.channels[n * 2];
     let base = if colour.material_source != 0 {
-        [vertex, vertex, vertex, 1.0]
+        vertex
     } else {
         let c = m.material_color[n & 1];
         [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, f32::from(c[3]) / 255.0]

@@ -62,20 +62,35 @@ pub struct Recipe {
     pub body: Option<f32>,
 }
 
-/// Solid translucent gemstone (the owner's m15 order 12-11, zero patchwork; with Agent 10's unified volumetric gem law):
-/// one class for every solid crystal of the game. Its skin a crisp glass mirror: ior 1.78 (within GEM_IOR_RANGE),
-/// roughness 0.015. Its body a volume of GEM_BODY (within GEM_BODY_RANGE) in the gem's own hue (its colour or cast:
-/// jade, sapphire, amber, cyan), scattered inside the solid, never on its skin, so a thick crystal glows like backlit
-/// jade or sapphire and a look in is bent by it and leaves by its far face (its own thickness, gem_thickness: never
-/// the thickness-0 pane). 0.14 of the art's hue through it (the spec, AAA 12-10). Never drawn by the game over the traced
-/// picture (no raster row anywhere). The members: the cages and boxes (whole and breaking: Gusty's and Freezeflame's
-/// among them), the Crystal Switch, the Comet Observatory's jewels, Space Junk's crystals and its octagonal tube, the
-/// assembly blocks', the Power Star's and Grand Star's shells, Kamek's wand jewel and the Observatory's crystal backs.
-/// The m13-m14 per-place bodies (0.28 on the crystals over the void, the cages clear at 0, the tube a frosted pane) are
-/// gone: one recipe everywhere.
-pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.14), body: Some(GEM_BODY) };
-pub const GEM_BODY: f32 = 0.40;
-pub const GEM_BODY_RANGE: (f32, f32) = (0.35, 0.45);
+/// Two gems, by what each is in the world (the owner's m16 order 12-11, zero patchwork; with Agent 10's volumetric gem
+/// law). Both: a skin of crisp glass mirror, ior 1.78 (within GEM_IOR_RANGE), roughness 0.015; a body that scatters
+/// inside the solid in the gem's own hue (its colour or cast), never on its skin; a look in bent by it and out by its
+/// far face; as thick as itself (gem_thickness); never drawn by the game over the traced picture (no raster row).
+///
+/// Translucent jade or gemstone (CRYSTAL): a decorative stone over space, its body JADE_BODY (within JADE_BODY_RANGE),
+/// 0.14 of its art's hue, so a thick one glows like backlit jade or sapphire: Space Junk's crystals and octagonal tube,
+/// the assembly blocks' jade, sapphire and amber, the Crystal Switch, the Comet Observatory's jewels and crystal backs,
+/// the miniature's crystals, Kamek's wand jewel.
+pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.14), body: Some(JADE_BODY) };
+pub const JADE_BODY: f32 = 0.28;
+pub const JADE_BODY_RANGE: (f32, f32) = (0.25, 0.32);
+/// Clear cut crystal (CLEAR_CRYSTAL): a crystal that holds something inside, which must read clearly through crisp
+/// refracting glass: the coin and Star Bit cages and boxes (whole and breaking: the Sling Pod's, Gusty's and
+/// Freezeflame's), the capsule cages, the Observatory's inner cage, and the collected star's clear shell (the Power
+/// Star's and Grand Star's Empty). Its body CLEAR_BODY (within CLEAR_BODY_RANGE), 0.06 of its art's hue: a pale clear
+/// cast. Dense jade scatter (m15's 0.40 on every crystal) read these opaque teal.
+pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), body: Some(CLEAR_BODY), ..CRYSTAL };
+pub const CLEAR_BODY: f32 = 0.10;
+pub const CLEAR_BODY_RANGE: (f32, f32) = (0.08, 0.12);
+pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
+    ("crystalcage*", "IndTex*"),
+    ("crystalcage*", "CrackMat*"),
+    ("crystalbox*", "IndTex*"),
+    ("capsulecage", "CrystalBackFace*"),
+    ("heavensdoorinsidecage", "CrystalBackFace*"),
+    ("powerstar", "Empty"),
+    ("grandstar", "GrandStarEmpty"),
+];
 pub const GEM_IOR_RANGE: (f32, f32) = (1.72, 1.78);
 /// A gem is as thick as itself (Agent 10's m16 gem law, 12-11, board 10:16; zero patchwork). The rows give no
 /// thickness: the cook sets it by the optics (a glass of a gem's index, GEM_IOR_RANGE) and the mesh, never by name
@@ -98,7 +113,7 @@ pub fn gem_thickness(measured: f32, closed: bool) -> f32 {
 pub fn is_gem(glass: bool, ior: f32) -> bool {
     glass && ior >= GEM_IOR_RANGE.0
 }
-/// The coin cages' and the Star Bit boxes' bodies, solid crystals as every crystal (their lamps: CRYSTAL_LAMP_MODELS).
+/// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
 pub const CRYSTAL_BODIES: [(&str, &str); 24] = [
     ("stardustrollingstepa", "lambert12_v"),
@@ -497,6 +512,18 @@ pub const NON_LIGHT_EFFECT_CLASSES: [&str; 7] =
 /// The game's rt_effects.tsv leaves no effect out: every row has its class (AAA 12-10), and at least this many of the
 /// effects once left out are lights now (fire, flame, lava, sparks, beams, magic, the stars' and the Lumas' lights).
 pub const EFFECT_LIGHTS_LEAST: usize = 1300;
+/// A bubble emitter (rt_effects.tsv shape bubble, the owner's m16 order 12-11): an effect named for a bubble
+/// (BUBBLE_WORD), of class water, whose sprite is a round water ball (BUBBLE_SPRITES) drawn as a billboard: the
+/// underwater air bubbles (Mario's, the Penguru's, the fish's, the generators', the Gringill's and Kingfin's), the
+/// soap bubbles' breaking and merging. While tracing the renderer draws each particle as a refractive sphere, not its
+/// flat quad. Not a fire inside a bubble (FireBubble's flames, class fire), a wind streak (BigBubblePushWind), the
+/// steam or sand trail an emitter leaves beside its bubbles, or a sleeping Mario's snore (an emote). No bubble is a
+/// light (luminance 0).
+pub const BUBBLE_WORD: &str = "bubble";
+pub const BUBBLE_SPRITES: [&str; 3] = ["mr_mizutama00_i", "mr_mizutama03_ia", "test_Bubble00"];
+pub const BUBBLE_SHAPE: &str = "bubble";
+pub const BUBBLES_LEAST: usize = 55;
+
 /// The words of an effect's name that make it a mark or the screen's, whatever its class: no light.
 pub const NON_LIGHT_EFFECT_WORDS: [&str; 4] = ["HitMark", "Counter", "Pointer", "FileIcon"];
 pub const PROGRAM_SATURATED_LEAST: f32 = 0.85;
@@ -585,7 +612,63 @@ pub const CLEARCOAT_MEMBERS: [(&str, &str); 11] = [
 /// The words of a material's name that name a bare metal: a row that sets the class of a pair the census files as
 /// metal and named so makes it a metal (class metal, or a metal cell of 0.5 or more), unless PAINTED_OVER_METAL says
 /// why not (AAA 12-10, the owner: never again a metal downgraded to match RT-off).
-pub const NAMED_METAL_WORDS: [&str; 8] = ["gold", "silver", "platinum", "iron", "metal", "tetu", "chain", "steel"];
+pub const NAMED_METAL_WORDS: [&str; 9] = ["gold", "silver", "platinum", "iron", "metal", "tetu", "tekkotu", "chain", "steel"];
+/// Painted metal, never bare (the owner's m16 order 12-11, a law of physics, no list): real bare iron, steel and chrome
+/// are a low-chroma grey or silver; only gold, brass and copper are warm (hue within WARM_METAL_HUE). A material named a
+/// metal (names_a_metal) whose paint, what the game shows of it (hit_record::paint_colour: its maps at their means, its
+/// vertex colour at its meshes' mean), is saturated (PAINTED_METAL_SAT_LEAST, at least PAINTED_METAL_VALUE_LEAST bright)
+/// in any other hue, or one named for its paint's colour (named_for_paint), is coloured paint over metal: the cook makes it Tier B painted metal (PAINTED_METAL_RULE: gloss,
+/// metal 0, satin PAINTED_METAL_ROUGHNESS, its art's colour), never a mirror metal 1. Bowser's blue coin ramp
+/// (koopavs1partsspiralroad iron_v) reflected the gold coin pillars like a bowling ball; the JumpBeamer room's blue,
+/// red and yellow metal and the Bowser-stage steps' painted iron with it. A metal of a named kind (gold, silver, ...),
+/// a material named gold, and the owner's Tier A choices (TIER_A) stand as they are.
+pub const PAINTED_METAL_SAT_LEAST: f32 = 0.45;
+pub const PAINTED_METAL_VALUE_LEAST: f32 = 0.10;
+pub const WARM_METAL_HUE: (f32, f32) = (15.0, 55.0);
+pub const PAINTED_METAL_ROUGHNESS: f32 = 0.32;
+pub const PAINTED_METAL_RULE: &str = "painted metal: a named metal whose paint is saturated and not a warm metal's hue (rt_census.rs painted_not_bare)";
+/// The least painted metals the cook finds (m16: 50).
+pub const PAINTED_METALS_LEAST: usize = 40;
+
+/// Whether a material's name names a bare metal (NAMED_METAL_WORDS, gold aside: gold is warm).
+pub fn names_a_metal(material: &str) -> bool {
+    let name = material.to_ascii_lowercase();
+    !name.contains("gold") && NAMED_METAL_WORDS.iter().any(|w| *w != "gold" && name.contains(w))
+}
+
+/// Whether a paint (0 to 1) is coloured paint, not a bare metal's own colour: saturated, not near black, and not a warm
+/// metal's hue.
+pub fn painted_not_bare(paint: [f32; 3]) -> bool {
+    let (high, low) = (paint[0].max(paint[1]).max(paint[2]), paint[0].min(paint[1]).min(paint[2]));
+    if high < PAINTED_METAL_VALUE_LEAST || high <= 0.0 || (high - low) / high < PAINTED_METAL_SAT_LEAST {
+        return false;
+    }
+    let d = high - low;
+    let hue = if high == paint[0] {
+        60.0 * ((paint[1] - paint[2]) / d).rem_euclid(6.0)
+    } else if high == paint[1] {
+        60.0 * ((paint[2] - paint[0]) / d + 2.0)
+    } else {
+        60.0 * ((paint[0] - paint[1]) / d + 4.0)
+    };
+    !(WARM_METAL_HUE.0..=WARM_METAL_HUE.1).contains(&hue)
+}
+
+/// The paint colours a metal's name can carry (bluemetal_v, redmetal_v, yellowmetal_v, redtekkotu_v, PinkMetalMat_v):
+/// a metal named for its paint is painted whatever its hue reads (yellow paint and brass share a hue).
+pub const PAINT_COLOUR_WORDS: [&str; 7] = ["red", "blue", "green", "yellow", "purple", "pink", "orange"];
+
+/// Whether a named metal is named for its paint's colour (PAINT_COLOUR_WORDS).
+pub fn named_for_paint(material: &str) -> bool {
+    let name = material.to_ascii_lowercase();
+    names_a_metal(material) && PAINT_COLOUR_WORDS.iter().any(|w| name.contains(w))
+}
+
+/// Whether a metal stands whatever its paint: of a named kind (METAL_KINDS: 1 to 7), or one of the owner's Tier A.
+pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool {
+    (1..=7).contains(&metal_kind) || TIER_A.iter().any(|(m, n, ..)| m.eq_ignore_ascii_case(model) && *n == material)
+}
+
 pub const PAINTED_OVER_METAL: [(&str, &str, &str); 9] = [
     ("hatchwaterplanet*", "orangemetal_v*", "orange paint over metal: a clearcoat, as Buoy Base's hatch planet's near twin"),
     ("hatchwaterplanet*", "redmetal*", "red paint over metal: a clearcoat"),
