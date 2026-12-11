@@ -24,7 +24,9 @@ static const float kSkyFar = 60000.0f;
 static const float kClearReach = 4000000.0f;
 // Sheets of water this near one another, across the water (along the player's up), are one surface drawn as stacked
 // sheets (Beach Bowl: its code-drawn sea, the CxSea waves and the GxCup lagoon a few units apart, their waves crossing).
-static const float kClearSheetGap = 30.0f;
+// Beach Bowl's OceanBowl heaves its vertices up to 70 units (OceanBowlPoint.cpp: 40 + 30): by a 30-unit gap a crest
+// over its CxSeaMat or GxCupMat split the stacked sheets, a sharp seam moving across the cove.
+static const float kClearSheetGap = 85.0f;
 
 // The blended surface (kMaskBlended) the eye ray meets nearest to the drawn depth, within `slack` of it. One that only
 // adds light (kItemAdds: a beam, a glow) is the depth's only where no other is: a glow that writes the depth

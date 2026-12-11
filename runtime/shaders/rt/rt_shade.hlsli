@@ -1107,6 +1107,8 @@ static bool g_look_no_glass = false;
 // dome drawn blended, which the solid walk never meets (kMaskBlended). Without them the floor under Rosalina's bubble
 // and the Kamek barriers mirrored the one inside and no shell (the owner, 12-09).
 static bool g_look_shells = false;
+// The item a shell look leaves from (rt_clear.hlsl: a glass dome's own mirror ray), never met as a shell on its way.
+static uint g_look_shells_own = 0xFFFFFFFFu;
 static const uint kLookShellsMost = 4u;
 // The shells on [from_t, to_t) of a ray (water and a fall's veil left to the walk's own water): `added` the light they
 // lay over what lies past them, `passes` what they let through. A shell that adds (kItemAdds: a bubble's sheen, a
@@ -1133,6 +1135,9 @@ void rt_look_shells(float3 origin, float3 dir, float from_t, float to_t, float c
     uint seen = 0u;
     while (query.Proceed()) {
         const uint item = rt_hit_item(query.CandidateInstanceID());
+        if (item == g_look_shells_own) {
+            continue;
+        }
         const uint at = g_at.x + item * kItemBytes;
         const uint class_ = g_items.Load(at + 44u) & 255u;
         const bool adds = (g_items.Load(at + 4u) & kItemAdds) != 0u;

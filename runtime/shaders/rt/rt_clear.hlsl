@@ -26,6 +26,7 @@
 // frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
+#include "rt_mirror_sprites.hlsli"
 #include "rt_sharc.hlsli"
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
@@ -88,7 +89,9 @@ uint clear_mode(uint at, bool water, bool foam, float ior) {
         return rt_eye_under() ? kOpticAirBubble : (g_items.Load(at + 60u) & 255u) == 0u ? kOpticFilm : kOpticGlass;
     }
     // Falling water's sheet has water's index too (rt_clear_fall): a veil, not a film.
-    if (abs(ior - kShadeIorWater) < 0.015f && rt_finite(asfloat(g_items.Load(at + 68u))) < kRtFilmThick && !rt_clear_fall(at)) {
+    // Seen from under water a sheet of water's index is water against water (no film of air about it).
+    if (abs(ior - kShadeIorWater) < 0.015f && rt_finite(asfloat(g_items.Load(at + 68u))) < kRtFilmThick && !rt_clear_fall(at) &&
+        !rt_eye_under()) {
         return kOpticFilm;
     }
     if (ior >= 1.7f) {
@@ -244,10 +247,21 @@ void main(uint3 id : SV_DispatchThreadID) {
     // reflection past it), never the open sky.
     const bool under_look = rt_eye_under() && !water && !foam;
     g_look_under = under_look;
-    const RtLook l = rt_look(rt_ray_origin(s, dir), dir, kMirrorReach, abs(g_ray.x), kClearFaces, true);
+    // The shells on its way (rt_look_shells: a bubble, a barrier, a dome drawn blended, never its own) and the
+    // particles (mirror_sprites), as the opaque layer's mirrors see them: by the solid walk alone the Observatory's
+    // glass floor mirrored Rosalina and no bubble about her, the Kamek barriers none.
+    g_look_shells = !under_look;
+    g_look_shells_own = item - 1u;
+    const float3 mirror_from = rt_ray_origin(s, dir);
+    const RtLook l = rt_look(mirror_from, dir, kMirrorReach, abs(g_ray.x), kClearFaces, true);
     g_look_under = false;
+    g_look_shells = false;
+    g_look_shells_own = 0xFFFFFFFFu;
     const float3 o = l.hit ? rt_sharc_find_smooth(l.h.at, l.h.ns, rt_sky_mean()) : rt_sky_mean();
     float3 r = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay | kRtShadeLightWhole, o, seed);
+    if (!under_look) {
+        r = mirror_sprites(mirror_from, dir, l.hit ? l.h.far : kMirrorReach, abs(g_ray.x), r);
+    }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
     const float rough = max(material_rough, water || foam ? kWaterGlint : crystal ? kCrystalGlint : kGlassGlint);
@@ -277,10 +291,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // A crystal's glints never under the class's own (a cut stone's facets flash the sun whole); a bubble's whole.
     const float shine = !glass || air_body || film ? 1.0f : crystal ? max(optics.shine, 1.0f) : optics.shine;
-    // A silvered pane (kOpticGlass with a metal share: a mirror floor): the pane's own Fresnel F, and under it the
+    // A silvered pane (glass or ice with a metal share: a mirror floor, Freezeflame's mirror ice, RTAAA-022; by glass
+    // alone the ice's silver was dropped and Mario showed in none of it): the pane's own Fresnel F, and under it the
     // silver's kSilver, seen through the glass twice (in and back out: (1 - F)^2) with the light it sends back between the
     // two faces (1 / (1 - F R)). The view through passes what the silver does not take.
-    const float silver = mode == kOpticGlass ? kSilver * float(g_items.Load(at + 44u) >> 24u) / 255.0f : 0.0f;
+    const float silver = mode == kOpticGlass || mode == kOpticIce ? kSilver * float(g_items.Load(at + 44u) >> 24u) / 255.0f : 0.0f;
     // A pane (glass or ice thinner than kPaneThick: a dome's, a ball's, a window's shell) is a slab of two faces: what
     // passes the first and comes back off the second, again and again between them (Stokes), sends back 2F / (1 + F) in
     // all and passes (1 - F) / (1 + F) (rt_transmit.hlsl the far wall's the same). By the one face's F a glass dome in
