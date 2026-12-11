@@ -62,18 +62,26 @@ pub struct Recipe {
     pub body: Option<f32>,
 }
 
-/// Crystal: a solid cut crystal. ior 1.78, roughness 0.015 (a crisp mirror), no body (all clear: a body made the cages
-/// milky), 0.14 of the art's hue through it (the spec, AAA 12-10; at 0.35 the coin cages read murky green, pak-m5b), a
-/// solid of thickness CRYSTAL_THICKNESS_LEAST or more (a look in is bent by the crystal and leaves by its far face: the
-/// thickness-0 shell the cages were in m10 bent nothing, a pane, not a crystal), never drawn by the game over the
-/// traced picture (no raster row anywhere). One recipe for every crystal of the game: the cages and boxes (whole and
-/// breaking), the Crystal Switch, the Comet Observatory's jewels, Space Junk's crystals, the Power Star's and Grand
-/// Star's clear shells, Kamek's wand jewel and the Observatory's crystal backs.
-pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.14), body: Some(0.0) };
-pub const CRYSTAL_THICKNESS_LEAST: f32 = 40.0;
+/// Solid translucent gemstone (the owner's m15 order 12-11, zero patchwork; with Agent 10's unified volumetric gem law):
+/// one class for every solid crystal of the game. Its skin a crisp glass mirror: ior 1.78 (within GEM_IOR_RANGE),
+/// roughness 0.015. Its body a volume of GEM_BODY (within GEM_BODY_RANGE) in the gem's own hue (its colour or cast:
+/// jade, sapphire, amber, cyan), scattered inside the solid, never on its skin, so a thick crystal glows like backlit
+/// jade or sapphire and a look in is bent by it and leaves by its far face (thickness CRYSTAL_THICKNESS, never the
+/// thickness-0 pane). 0.14 of the art's hue through it (the spec, AAA 12-10). Never drawn by the game over the traced
+/// picture (no raster row anywhere). The members: the cages and boxes (whole and breaking: Gusty's and Freezeflame's
+/// among them), the Crystal Switch, the Comet Observatory's jewels, Space Junk's crystals and its octagonal tube, the
+/// assembly blocks', the Power Star's and Grand Star's shells, Kamek's wand jewel and the Observatory's crystal backs.
+/// The m13-m14 per-place bodies (0.28 on the crystals over the void, the cages clear at 0, the tube a frosted pane) are
+/// gone: one recipe everywhere.
+pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.14), body: Some(GEM_BODY) };
+pub const GEM_BODY: f32 = 0.40;
+pub const GEM_BODY_RANGE: (f32, f32) = (0.35, 0.45);
+pub const GEM_IOR_RANGE: (f32, f32) = (1.72, 1.78);
+pub const CRYSTAL_THICKNESS: f32 = 60.0;
 /// The coin cages' and the Star Bit boxes' bodies, solid crystals as every crystal (their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 23] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 24] = [
+    ("stardustrollingstepa", "lambert12_v"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
     ("crystalbox*", "IndTex*"),
@@ -98,23 +106,6 @@ pub const CRYSTAL_BODIES: [(&str, &str); 23] = [
     ("bosskameck", "StickJewelIndTex_v"),
     ("spinningbox", "lambert15"),
 ];
-/// Crystals that stand in the void (Space Junk's deck and the assembly blocks' crystals): CRYSTAL with a translucent
-/// body of VOID_CRYSTAL_BODY in the crystal's own colour (its cast or its art), so against black space the crystal shows
-/// its own substance. Clear whole (body 0), a crystal over nothing showed nothing: Mario's mint deck a black hole, the
-/// blocks' crystals black (RTAAA-023, m10-m13 against RT off). The breakable gems (cages, boxes) stay clear whole: a
-/// void crystal is never one of them.
-pub const VOID_CRYSTALS: [(&str, &str); 5] = [
-    ("starduststartplanet", "CryA_v"),
-    ("assemblyblockplanet", "CryA_v"),
-    ("assemblyblockplanet", "CryB_v"),
-    ("assemblyblockparts?", "crystal_v"),
-    ("assemblyblockpartstimera", "crystal_v"),
-];
-pub const VOID_CRYSTAL_BODY: f32 = 0.28;
-pub const VOID_CRYSTAL: Recipe = Recipe { body: Some(VOID_CRYSTAL_BODY), ..CRYSTAL };
-/// The range a translucent body in the void keeps (VOID_CRYSTAL_BODY, FROSTED_VOID_BODY): enough substance to read
-/// over black, little enough that what is inside or behind still shows.
-pub const VOID_BODY_RANGE: (f32, f32) = (0.26, 0.32);
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
 /// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
 pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
@@ -218,8 +209,15 @@ pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("icemountainseesawslip?", "CIceCrack01_v"),
 ];
 
-/// Glass spheres and domes (Rolling Gizmo's Star Ball the reference; the owner over RTQA-013): clear crisp glass, ior
-/// 1.5, roughness 0.015, a light 0.15 tint, no body: sharp reflections of the sky and starfield, what is inside seen
+/// Clear hollow glass shell (the owner's m15 order 12-11, zero patchwork): every hollow glass of the game, a thin
+/// double-faced wall (thickness HOLLOW_GLASS_THICKNESS), ior 1.5, roughness 0.015, no body at all: crisp reflective
+/// glass, never an opaque or frosted fill. The spheres and domes below (SPHERE), the Starshrooms' and the Phantom ship's
+/// windows and the warp pod's lens (GLAZED), Space Junk's dome over its maze (GLASS_DOMES). The m13-m14 frosted bodies
+/// over the void (0.30 on Space Junk's dome and balls) are gone.
+pub const HOLLOW_GLASS: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: None, body: Some(0.0) };
+pub const HOLLOW_GLASS_THICKNESS: f32 = 0.0;
+/// Glass spheres and domes (Rolling Gizmo's Star Ball the reference; the owner over RTQA-013): HOLLOW_GLASS, a light
+/// 0.15 tint: sharp reflections of the sky and starfield, what is inside seen
 /// through. Space Junk's pull-star bubbles and the UFO's dome, Good Egg's capsule, the Observatory's machine dome. Their
 /// painted inside and rim glow are left out (SPHERE_SHELLS): no opaque or cloudy shell. A sphere whose inside is left
 /// out is a shell (thickness 0, its two walls): its far face was that inside, so as a solid a look into it met no face
@@ -227,7 +225,7 @@ pub const ICE_CRACKS: [(&str, &str); 5] = [
 /// 12-10 04:25, p26).
 /// Each sphere's tint its own (SPHERE_TINTS, AAA 12-10): Space Junk's balls a sapphire-cyan edge 0.30 (the owner, m12
 /// audit 12-10: at 0.18 they read as nothing against dark space), Good Egg's capsule crystal clear 0.10, the rest 0.15.
-pub const SPHERE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: None, body: Some(0.0) };
+pub const SPHERE: Recipe = HOLLOW_GLASS;
 pub const SPHERE_TINTS: [(&str, &str, f32); 6] = [
     ("tamakoro", "Empty", 0.15),
     ("bluestarcupsuleplanet", "FaceMat_v", 0.30),
@@ -244,21 +242,6 @@ pub const SPHERES: [(&str, &str); 6] = [
     ("reversegravitytowerplanetlow", "IceMat_v"),
     ("astrodomeentrancemachine", "mekadome1_v"),
 ];
-/// Space Junk's dome and balls (frosted glass in the void): SPHERE with a frosted body of FROSTED_VOID_BODY in a pale
-/// cyan-white, its crisp mirror and the view through kept. Clear whole over black space they read as bare rings and
-/// the dome vanished, where RT off shows luminous milky globes with their planets inside (RTAAA-023, m10-m13).
-pub const FROSTED_VOID_GLASS: [(&str, &str); 2] = [("bluestarcupsuleplanet", "FaceMat_v"), ("ufobluestarcupsule", "FaceMat")];
-pub const FROSTED_VOID_BODY: f32 = 0.30;
-pub const FROSTED_SPHERE: Recipe = Recipe { body: Some(FROSTED_VOID_BODY), ..SPHERE };
-/// Their colour a pale cyan-white (a SPHERE_CASTS hue, at a saturation of at most FROSTED_VOID_SAT_MOST and a largest
-/// channel of at least FROSTED_VOID_VALUE_LEAST): RT off's globes, 95 135 137 over black, never a deep blue body.
-pub const FROSTED_VOID_SAT_MOST: f32 = 0.45;
-pub const FROSTED_VOID_VALUE_LEAST: f32 = 0.9;
-/// Space Junk's glass tube (the rolling step's lambert12_v): a thin pane of frosted teal glass,
-/// VOID_TUBE, its colour a crystal cast. With no row it cooked clear and untinted and showed black over space, where RT
-/// off shows a teal tube (80 150 148).
-pub const VOID_TUBES: [(&str, &str); 1] = [("stardustrollingstepa", "lambert12_v")];
-pub const VOID_TUBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.30), body: Some(FROSTED_VOID_BODY) };
 /// The water-filled globes (Snow Cap's, Space Junk's water planets: lavatransparentplanet, near and far): a ball of
 /// water, WATER_GLOBE (body 0, so nothing hazes it), crisp highlights and a clear view of the island inside, in the
 /// cyan-blue of that water (WATER_GLOBE_HUE, WATER_GLOBE_SAT). The game paints the water with its inner shell (BackMat,
@@ -286,7 +269,8 @@ pub const SPHERE_CASTS: [(&str, &str); 2] = [("ufobluestarcupsule", "FaceMat"), 
 /// Koopa Jr.'s ship and Hell Prominence read yellow-white through clear crystal; RTQA-044 on m10: Freezeflame's cages,
 /// whose program reads grey or white, took the hut's wood as rose-pink rims). The crystal body's hue is the record's
 /// colour alone (Agent 10, AAA 12-10), so each crystal whose program carries no hue holds a cast here.
-pub const CRYSTAL_CASTS: [(&str, &str); 8] = [
+pub const CRYSTAL_CASTS: [(&str, &str); 9] = [
+    ("stardustrollingstepa", "lambert12_v"),
     ("crystalcagel", "IndTex*"),
     ("crystalcagelbreak", "IndTex*"),
     ("crystalcagem", "IndTex*"),
@@ -312,12 +296,37 @@ pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.7);
 pub const SPHERE_SHELLS: [(&str, &str); 3] =
     [("bluestarcupsuleplanet", "BackMat_v"), ("bluestarcupsuleplanet", "HaloMat_v_x"), ("ufobluestarcupsule", "BackMat")];
 
-/// Tier A, bare polished metal: metal 1, roughness TIER_A_ROUGHNESS (a real traced mirror, never a chalky one). Every
+/// Tier A, bare metal: metal 1 at its physical finish (tier_a_finish: a real traced mirror, never a chalky one). Every
 /// row of class metal is Tier A; these the owner named, each with its metal kind and the de-baking that takes the
 /// Wii's baked light out (debake_audit.rs OWNER_DEBAKE): Space Junk's start platform and assembly planet,
 /// Loopdeeswoop's two gold spheres on its gate; and RTQA-023's metal trim, polished silver: the flip panels' rims (as a
 /// coat over their khaki art they read flat khaki) and Ghostly's Starshroom door ring (in its art's grey 0.34 of it).
-pub const TIER_A_ROUGHNESS: (f32, f32) = (0.10, 0.28);
+/// Tier A's two finishes (the owner's m15 order 12-11): polished or machined bare metal at TIER_A_POLISHED, weathered
+/// or bolted hull iron at TIER_A_WEATHERED, each within the owner's range. The e39/e43/RTQA-023 blur of 0.25 to 0.28 is
+/// gone: under a uniform sky it turned flat metal into flat grey (Megaleg's pedestal cap, holeplanet iron02_v/iron03_v).
+pub const TIER_A_POLISHED: f32 = 0.14;
+pub const TIER_A_WEATHERED: f32 = 0.22;
+pub const TIER_A_POLISHED_RANGE: (f32, f32) = (0.12, 0.16);
+pub const TIER_A_WEATHERED_RANGE: (f32, f32) = (0.20, 0.24);
+/// A metal the game paints as a mirror (a painted reflection of this share or more of its look, census column 10) is
+/// polished whatever its name.
+pub const TIER_A_MIRROR_SHARE: f32 = 0.30;
+/// The words (in the art's names: English and the artists' romaji) of iron, steel, bolts, screws, nuts, rust, burnt and
+/// dark metal and cannon iron: weathered hull iron.
+pub const TIER_A_WEATHERED_WORDS: [&str; 17] = [
+    "iron", "tetu", "tethu", "tetsu", "tekkotu", "steel", "bolt", "neji", "screw", "nut", "sabi", "rust", "burn", "kusizasi", "darkmetal",
+    "cannonshell", "cannonball",
+];
+
+/// A Tier A material's finish: polished when the game paints it as a mirror (env_share at least TIER_A_MIRROR_SHARE),
+/// else weathered when its name is of hull iron (TIER_A_WEATHERED_WORDS), else polished.
+pub fn tier_a_finish(material: &str, env_share: f32) -> f32 {
+    if env_share >= TIER_A_MIRROR_SHARE {
+        return TIER_A_POLISHED;
+    }
+    let name = material.to_ascii_lowercase();
+    if TIER_A_WEATHERED_WORDS.iter().any(|w| name.contains(w)) { TIER_A_WEATHERED } else { TIER_A_POLISHED }
+}
 /// Tier A metals whose program saturates to white where the game draws it (lerp(C0, C1, map) + ras, the ras its lit
 /// vertex colour near 1): Space Junk's rim, C0 orange-red. Read without the ras, the map's dark lines showed C0 as red
 /// stripes (L-SJP). Its row sets the white (each channel at least PROGRAM_SATURATED_LEAST, within
@@ -386,7 +395,7 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// dark mirror, as clear glass a dark cabin seen through (RTQA-007).
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
-pub const GLAZED: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.10), body: Some(0.0) };
+pub const GLAZED: Recipe = Recipe { tint_keep: Some(0.10), ..HOLLOW_GLASS };
 pub const GLAZED_WINDOWS: [(&str, &str); 5] = [
     ("ufokinoko", "lambert4_v"),
     ("ufokinokolanding", "lambert4_v"),
@@ -417,22 +426,33 @@ pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v
 /// class metal, which keeps none): the Observatory's star plates, a polished silver (a gloss of metal 1: the F0 the
 /// program's colour, dark with no Grand Star returned; as class metal a cooked white silver, 4.6x RT off at 0 stars);
 /// the warp pipe, its inside its baked dark.
-pub const LIVE_PROGRAMS: [(&str, &str); 4] = [
+pub const LIVE_PROGRAMS: [(&str, &str); 5] = [
     ("astrostarplate*", "silver_v*"),
     ("earthenpipe", "EarthenPipeMat_v*"),
     ("astrodomeobservatory", "Telescope_v"),
     ("astrodomeobservatory", "Pointer_v"),
+    ("astrodomeobservatory", "Window_v"),
 ];
 /// Live brass (RTAAA-043): the Observatory's telescope, whose brass is its vertex colour times its map and a metal sphere
 /// map, unlit. Read as a base it is a flat 0.5 grey, so the cook filed it as clear glass and the tracer drew it black. As
-/// the star plates' silver: a gloss of metal 1 (LIVE_BRASS_ROUGHNESS), the F0 its live program's colour.
+/// the star plates' silver: a gloss of metal 1 (LIVE_BRASS_ROUGHNESS: Tier A's polished finish, m15), the F0 its live
+/// program's colour.
 pub const LIVE_BRASS: [(&str, &str); 1] = [("astrodomeobservatory", "Telescope_v")];
-pub const LIVE_BRASS_ROUGHNESS: f32 = 0.25;
+pub const LIVE_BRASS_ROUGHNESS: f32 = TIER_A_POLISHED;
 /// Live glows (RTAAA-043): the Observatory's compass star on the floor of the galaxy map, an unlit layer blended over the
 /// floor (about 0.7 alpha) whose gold is its vertex colour times its map and a metal sphere map. Filed as clear glass it
 /// read as an opaque black mirror; it is a glow (class emissive) of its live program's colour, blended as the game blends
 /// it, the floor tiles seen through it.
 pub const LIVE_GLOWS: [(&str, &str); 1] = [("astrodomeobservatory", "Pointer_v")];
+/// Live panes (m15): the Observatory's skylight over the telescope, whose colour is its vertex colour times its window
+/// map and a metal sphere map, unlit, with nothing modelled behind it. Filed as clear glass at its 0.5 grey read base
+/// it showed the black void through it (the same program as the telescope and the compass star). A backed window's
+/// crisp clear coat (BACKED_COAT: gloss 0.02, metal 0) over its own live program's colour.
+pub const LIVE_PANES: [(&str, &str); 1] = [("astrodomeobservatory", "Window_v")];
+/// The cook's read base when a colour is wholly a live program (vertex colour on an unlit channel): no cooked glass of
+/// the class rule "blended with a painted reflection or a warp" may hold it, for that glass draws black over nothing
+/// (Telescope_v, Pointer_v, Window_v): its family is LIVE_PROGRAMS.
+pub const PROGRAM_READ_BASE: &str = "0.50 0.50 0.50";
 /// The glass the game drew over its raster until m10, traced clear since (AAA 12-10: no raster row at all): Floater
 /// Land's cage pane, a thin pane as its twin in breakablecage.
 pub const TRACED_PANES: [(&str, &str); 2] = [("breakablecagel", "gaeasu_v"), ("breakablecage", "gaeasu_v")];
