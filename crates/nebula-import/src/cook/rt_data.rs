@@ -32,7 +32,7 @@ const STAGE_COLUMNS: [&str; 16] = [
     "wave scale", "shadow sets", "note", "water hue", "sky hue",
 ];
 /// The columns of an effect table.
-const EFFECT_COLUMNS: [&str; 4] = ["effect", "class", "luminance", "behaviour"];
+const EFFECT_COLUMNS: [&str; 5] = ["effect", "class", "luminance", "behaviour", "shape"];
 
 /// The words of an effect's `class`: what kind of light it is, as the table says it.
 pub const EFFECT_CLASSES: [&str; 23] = [
@@ -42,6 +42,9 @@ pub const EFFECT_CLASSES: [&str; 23] = [
 ];
 /// The words of an effect's `behaviour`: how its light moves (empty: steady).
 pub const EFFECT_BEHAVIOURS: [&str; 6] = ["steady", "flicker", "pulse", "flash", "streak", "own"];
+/// The words of an effect's `shape`: what the tracer draws its particles as (empty: the game's flat sprite). A bubble:
+/// a round air or soap bubble the renderer draws, while tracing, as a refractive sphere in place of its flat quad.
+pub const EFFECT_SHAPES: [&str; 1] = ["bubble"];
 /// The words of a stage's `sun`, besides a direction of three numbers (empty: auto).
 pub const SUN_WORDS: [&str; 4] = ["auto", "object", "key", "none"];
 
@@ -207,6 +210,10 @@ fn check_effect(parsed: &Parsed, row: &Row, at: &str, complete: bool) -> Result<
     let behaviour = cell("behaviour").to_ascii_lowercase();
     if !behaviour.is_empty() && !EFFECT_BEHAVIOURS.contains(&behaviour.as_str()) {
         bail!("{at}: behaviour {:?} is not one of {}", cell("behaviour"), EFFECT_BEHAVIOURS.join(", "));
+    }
+    let shape = cell("shape").to_ascii_lowercase();
+    if !shape.is_empty() && !EFFECT_SHAPES.contains(&shape.as_str()) {
+        bail!("{at}: shape {:?} is not one of {}", cell("shape"), EFFECT_SHAPES.join(", "));
     }
     Ok(())
 }
