@@ -87,7 +87,9 @@ bool reflects(uint bits, float roughness, bool high, bool painted) {
 // (particle.hlsl: its colour mode, prm and env); hidden where the ray met a thing before the near side of its round. One
 // that adds adds its light; the others lie over what the ray met by their weighted mean (their order along the ray is
 // not kept: few overlap in a mirror).
-static const uint kSpriteAdds = 1u << 8u, kSpritesMost = 128u;
+// Word 6 (rt_glue.cpp rt_mirror_sprites): the colour mode in bits 0-7, kSpriteAdds, kSpriteAlphaPrm (alpha mode 1:
+// prm's alpha alone), kSpriteHasMask (a second map, its index in bits 12-31, multiplying colour and alpha).
+static const uint kSpriteAdds = 1u << 8u, kSpriteAlphaPrm = 1u << 9u, kSpriteHasMask = 1u << 10u, kSpritesMost = 128u;
 float4 sprite_rgba(uint w) {
     return float4(float(w >> 24u), float(w >> 16u & 255u), float(w >> 8u & 255u), float(w & 255u)) / 255.0f;
 }
@@ -115,13 +117,22 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
             continue;
         }
         const uint4 look = g_items.Load4(at + 16u);
+        const float2 uv = float2(0.5f + 0.5f * q.x, 0.5f - 0.5f * q.y);
         float4 map = float4(1.0f, 1.0f, 1.0f, 1.0f);
         if (look.w != 0xFFFFFFFFu) {
             const uint texture = look.w & kRtMapIndex;
             uint w, h;
             g_textures[NonUniformResourceIndex(texture)].GetDimensions(w, h);
             const float level = max(log2(max(cone * t / (2.0f * place.w) * float(max(w, h)), 1e-6f)), 0.0f);
-            map = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, float2(0.5f + 0.5f * q.x, 0.5f - 0.5f * q.y), level);
+            map = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, uv, level);
+        }
+        float4 mask = float4(1.0f, 1.0f, 1.0f, 1.0f);
+        if ((look.z & kSpriteHasMask) != 0u) {
+            const uint texture = look.z >> 12u;
+            uint w, h;
+            g_textures[NonUniformResourceIndex(texture)].GetDimensions(w, h);
+            const float level = max(log2(max(cone * t / (2.0f * place.w) * float(max(w, h)), 1e-6f)), 0.0f);
+            mask = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, uv, level);
         }
         const float4 prm = sprite_rgba(look.x);
         const float3 env = sprite_rgba(look.y).rgb;
@@ -134,7 +145,8 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
         case 5u: c = env + prm.rgb * map.rgb; break;
         default: break;
         }
-        const float a = saturate(map.a * prm.a);
+        c = saturate(c) * mask.rgb;
+        const float a = saturate(((look.z & kSpriteAlphaPrm) != 0u ? prm.a : map.a * prm.a) * mask.a);
         const float3 light = rt_lin(saturate(c)) * a;
         if ((look.z & kSpriteAdds) != 0u) {
             added += light;

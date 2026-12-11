@@ -5,6 +5,7 @@
 // none.
 #include "galaxy/render/affine.h"
 #include "galaxy/render/render_config.h"
+#include "render/core/frame_core.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_walk.h"
@@ -1934,10 +1935,58 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     return ok;
 }
 
+// A normal-less clear mesh's smooth normals (rt_smooth_corner_normals): two strips meeting at a fold, the shared edge's
+// vertices repeated in each (as a strip list keeps them), take one normal across the seam, the faces' area-weighted
+// mean; a flat corner keeps its face's; a degenerate place none.
+bool a_normal_less_clear_mesh_is_smooth_across_strips() {
+    bool ok = true;
+    const float corners[][3] = {
+        {0, 0, 0}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {0, 0, 1}, {1, 0, 1},  // strip A: flat, up
+        {1, 0, 0}, {1, 0, 1}, {2, 1, 0}, {2, 1, 0}, {1, 0, 1}, {2, 1, 1},  // strip B: tilted 45 degrees, its own copies of x = 1
+        {5, 5, 5}, {5, 5, 5}, {6, 5, 5},                                    // a degenerate face alone
+    };
+    constexpr std::uint32_t n = 15u;
+    std::uint32_t places[n * 3u];
+    std::memcpy(places, corners, sizeof(places));
+    float normals[n * 3u];
+    rt_smooth_corner_normals(places, n, normals);
+    const auto close_to = [&](std::uint32_t c, float x, float y, float z) {
+        const float* v = normals + c * 3u;
+        return std::fabs(v[0] - x) < 1e-5f && std::fabs(v[1] - y) < 1e-5f && std::fabs(v[2] - z) < 1e-5f;
+    };
+    const float s = 1.0f / std::sqrt(10.0f);  // at (1, 0, 0): (0, 1, 0) twice and (-1, 1, 0) once: (-1, 3, 0)
+    ok &= expect(close_to(2u, -s, 3.0f * s, 0.0f) && close_to(3u, -s, 3.0f * s, 0.0f) && close_to(6u, -s, 3.0f * s, 0.0f),
+                 "the shared place takes one normal in both strips, the faces' area-weighted mean");
+    const float t = 1.0f / std::sqrt(13.0f);  // at (1, 0, 1): (0, 1, 0) once, (-1, 1, 0) twice: (-2, 3, 0)
+    ok &= expect(close_to(5u, -2.0f * t, 3.0f * t, 0.0f) && close_to(7u, -2.0f * t, 3.0f * t, 0.0f) && close_to(10u, -2.0f * t, 3.0f * t, 0.0f),
+                 "the seam's far corner too");
+    ok &= expect(close_to(0u, 0.0f, 1.0f, 0.0f), "a flat corner keeps its face's normal");
+    const float h = 1.0f / std::sqrt(2.0f);
+    ok &= expect(close_to(8u, -h, h, 0.0f) && close_to(11u, -h, h, 0.0f), "the tilted strip's own corners its face's");
+    ok &= expect(close_to(12u, 0.0f, 0.0f, 0.0f) && close_to(14u, 0.0f, 0.0f, 0.0f), "a degenerate place has none");
+    return ok;
+}
+
+// Which model meshes take a spine (frame_core.h mesh_wants_spine): a long box or a thin surface whatever it is, and a
+// glowing mesh wider than one lamp holds (Good Egg's capsule lamps, RTAAA-033); a plain wide one, or a small glowing
+// one, none.
+bool a_glowing_room_takes_a_spine() {
+    bool ok = true;
+    const float room[3] = {1800.0f, 1800.0f, 3250.0f}, lamp[3] = {100.0f, 200.0f, 300.0f}, rail[3] = {20.0f, 20.0f, 900.0f};
+    const float wide_area = 0.9f * 3250.0f * 3250.0f;  // a solid surface: not thin
+    ok &= expect(mesh_wants_spine(room, wide_area, true), "a glowing room wider than one lamp takes a spine");
+    ok &= expect(!mesh_wants_spine(room, wide_area, false), "the same room unlit takes none");
+    ok &= expect(!mesh_wants_spine(lamp, 0.9f * 300.0f * 300.0f, true), "a glowing lamp one lamp holds takes none");
+    ok &= expect(mesh_wants_spine(rail, -1.0f, false), "a long box takes one, glowing or not");
+    return ok;
+}
+
 int main() {
     bool ok = true;
     ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
+    ok &= a_normal_less_clear_mesh_is_smooth_across_strips();
+    ok &= a_glowing_room_takes_a_spine();
     ok &= the_quality_presets_set_each_part();
     ok &= every_mix_of_parts_plans_a_whole_graph();
     ok &= the_graph_is_in_order();

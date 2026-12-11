@@ -844,6 +844,7 @@ public:
         std::uint32_t id = 0u, skin = 0u, at = 0u;
     };
     std::vector<std::uint32_t> frame_water_words;
+    std::vector<float> frame_smooth_normals;  // a normal-less clear mesh's smooth normals, 3 a corner (reused)
     std::vector<SiteWaterPart> frame_water_parts;
     // The scene's draws the tracer leaves out this frame, by why (the audit's coverage, G1): not a surface of the world
     // (a dome, a glow, a drawn shadow); another camera's or no rows; blended or not in the depth; a mesh with no
@@ -1057,5 +1058,13 @@ struct RtSchedule {
 // The window's line: "<width>x<height> parts 0x<parts>, mean of <n> frames: walk <ms> ms (<passes> passes in
 // <levels> levels); <node> <ms> <node> <ms> ..." with the nodes in kRtNodes' order (those timed), "" with no frame timed.
 [[nodiscard]] std::string rt_pass_times_line(const RtPassTimes& times);
+
+// Smooth normals for a code-drawn clear mesh that gives none (OceanBowl, OceanRing, OceanRingPipeInside, WhirlPool: no
+// NORMAL input): `places` 3 words a corner (its position's float bits), `corners` a list of triangles; `normals` 3
+// floats a corner. Each corner takes the area-weighted sum of the faces about its position, matched bit for bit (a
+// strip list repeats a shared vertex at the same place, so a corner's index alone left a crease at every strip's
+// seam); {0, 0, 0} where the sum is degenerate. With no normal the clear layer shaded each triangle flat, the grid's
+// facets shimmering on the sea.
+void rt_smooth_corner_normals(const std::uint32_t* places, std::uint32_t corners, float* normals);
 
 }  // namespace galaxy::render::core

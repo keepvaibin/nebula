@@ -91,6 +91,21 @@ struct FormMap {
     std::uint8_t entries[8]{0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
 };
 
+// Whether a model mesh takes a spine (registries.cpp mesh_spine_of), by its box's sides (sorted, least first), its
+// surface (-1 not known) and whether its material glows: a long box (its longest side over kMeshSpineLong times the
+// next), a thin surface (under kMeshSpineThin of its longest side squared), or a glowing mesh wider than one lamp holds
+// (its longest side over kMeshSpineRoom: twice rt_glue.cpp's kRtGlowMostRadius). A large room's lamp fixtures (Good
+// Egg's capsule, DownGLight and lambert39 in reversegravitytowerinside, 1800 x 3250 x 1800) were neither long nor
+// thin: with no spine its one lamp, too wide to place, was dropped, and the room stood unlit (RTAAA-033). The
+// thresholds are rt_glue.cpp's kRtGlowLongShape and kRtGlowThinShare.
+constexpr float kMeshSpineLong = 3.0f, kMeshSpineThin = 0.25f, kMeshSpineRoom = 800.0f;
+inline bool mesh_wants_spine(const float (&sides)[3], float area, bool glows) noexcept {
+    const bool long_box = sides[2] > kMeshSpineLong * (sides[1] > 1e-3f ? sides[1] : 1e-3f);
+    const bool thin = area >= 0.0f && area < kMeshSpineThin * sides[2] * sides[2];
+    const bool room = glows && sides[2] > kMeshSpineRoom;
+    return long_box || thin || room;
+}
+
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.
 struct GpuMesh {
     gpu::Address positions = 0u;
@@ -118,7 +133,7 @@ struct GpuMesh {
     // Its triangles' surface in its own units (registries.cpp mesh_area_of): a model mesh's, summed as it is registered;
     // -1 where it is not known (a code-drawn mesh, whose vertices change: rt_glue.cpp rt_glow_thinness reads them).
     float area = -1.0f;
-    // A long or thin model mesh's spine (registries.cpp mesh_spine_of): the means of its vertices by cell, three floats
+    // A long or thin model mesh's spine, or a glowing room's (mesh_wants_spine; registries.cpp mesh_spine_of): the means of its vertices by cell, three floats
     // each in its own units, at most kMeshSpineMost; empty for any other. A glowing one (an electric rail) is a chain of
     // emitters along it (rt_glue.cpp rt_glow_chain), as a code-drawn one is along its vertices.
     std::vector<float> spine;

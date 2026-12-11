@@ -2501,10 +2501,15 @@ bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {
 // ray never met them, and a glass floor or a lake showed Rosalina without her bubble (RTQA-024), a torch without its
 // flame. Each particle of the scene camera's particle draws: its place in the eye's space, its half side (as the lamps
 // take it: rt_effect_lamps), its prm and env colours, its colour mode, whether it adds (the raster's blend: one
-// to the destination), and its first map. A ray sees it as a square facing the ray. The frame keeps the
+// to the destination), and its map. A ray sees it as a square facing the ray. The frame keeps the
 // kRtSpritesMost that look largest from the eye (half side over the way to it).
+// Its map and alpha as particle.hlsl takes them, from its params row (MaterialConstants row 21: y the alpha mode, z the
+// flags): a child particle reads map 1, not map 0 (flags 8); alpha mode 1 is prm's alpha alone, not the map's by it
+// (kRtSpriteAlphaPrm); a second map (flags 2, map 3) multiplies colour and alpha, its index in word 6's bits 12-31
+// (kRtSpriteHasMask). Map 0 alone, unmasked, Rosalina's bubble's sparkles mirrored as some 25 opaque rainbow squares.
 constexpr std::size_t kRtSpritesMost = 128u;
-constexpr std::uint32_t kRtSpriteWords = 8u, kRtSpriteAdds = 1u << 8u;
+constexpr std::uint32_t kRtSpriteWords = 8u, kRtSpriteAdds = 1u << 8u, kRtSpriteAlphaPrm = 1u << 9u, kRtSpriteHasMask = 1u << 10u;
+constexpr std::uint32_t kRtParticleParamsRow = 21u;
 void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin) {
     rt_->frame_sprites.clear();
     if (list.instance_rows == nullptr || pass.scene_camera >= walk_cameras_.size()) {
@@ -2531,14 +2536,31 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 continue;
             }
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
-            std::uint32_t map = kRtNoMap;
-            if (item.textures != 0u) {
-                const core::TextureTable& table = registries_.table(item.textures);
-                if (table.count != 0u && table.list_pairs.size() >= 2u && (table.list_pairs[0] & core::kTargetMap) == 0u &&
-                    table.list_pairs[0] <= kRtMapIndex) {
-                    map = table.list_pairs[0];
+            std::uint32_t alpha_mode = 0u, flags = 0u;
+            if (item.constants < list.constants_count && list.constants != nullptr) {
+                const NebulaFrameConstants& constants = list.constants[item.constants];
+                if (constants.rows != nullptr && constants.vertex_rows + constants.pixel_rows > kRtParticleParamsRow) {
+                    const float* const params = constants.rows[kRtParticleParamsRow];
+                    alpha_mode = std::isfinite(params[1]) && params[1] > 0.0f ? static_cast<std::uint32_t>(params[1]) : 0u;
+                    flags = std::isfinite(params[2]) && params[2] > 0.0f ? static_cast<std::uint32_t>(params[2]) : 0u;
                 }
             }
+            // A map of the draw's table at `slot`, kRtNoMap where it binds none or a target.
+            const auto map_at = [&](std::uint32_t slot) {
+                if (item.textures == 0u) {
+                    return kRtNoMap;
+                }
+                const core::TextureTable& table = registries_.table(item.textures);
+                const std::size_t at = std::size_t{slot} * 2u;
+                return slot < table.count && at + 1u < table.list_pairs.size() && (table.list_pairs[at] & core::kTargetMap) == 0u &&
+                               table.list_pairs[at] <= kRtMapIndex
+                           ? table.list_pairs[at]
+                           : kRtNoMap;
+            };
+            const std::uint32_t map = map_at((flags & 8u) != 0u ? 1u : 0u);
+            const std::uint32_t mask = (flags & 2u) != 0u ? map_at(3u) : kRtNoMap;
+            const std::uint32_t look_bits = (adds ? kRtSpriteAdds : 0u) | (alpha_mode != 0u ? kRtSpriteAlphaPrm : 0u) |
+                                            (mask != kRtNoMap ? kRtSpriteHasMask | (mask & kRtMapIndex) << 12u : 0u);
             for (std::uint32_t k = 0; k < item.ring_count; ++k) {
                 NebulaParticleShape s;
                 std::memcpy(&s, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(s));
@@ -2567,7 +2589,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 std::memcpy(&sprite.words[3], &r, sizeof(r));
                 sprite.words[4] = s.prm;
                 sprite.words[5] = s.env;
-                sprite.words[6] = (s.colour_mode & 255u) | (adds ? kRtSpriteAdds : 0u);
+                sprite.words[6] = (s.colour_mode & 255u) | look_bits;
                 sprite.words[7] = map;
                 rt_->frame_sprites.push_back(sprite);
             }
@@ -3515,6 +3537,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                         return v < vertex_total ? vertices + std::size_t{v} * stride : nullptr;
                     };
                     std::uint32_t* water_out = water_words.data() + water_at / 4u;
+                    const std::uint32_t* const places = water_out;
                     for (std::uint32_t c = 0; c < corners; ++c, water_out += 3) {
                         const std::byte* const from = vertex_of(c);
                         std::uint32_t place[3]{};
@@ -3523,9 +3546,19 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                         }
                         std::memcpy(water_out, place, sizeof(place));
                     }
+                    // A clear mesh drawn with no normal (the code-drawn seas and pipes): smooth normals from its places.
+                    std::vector<float>& smooth = rt_->frame_smooth_normals;
+                    const bool smoothed = site_clear && normal_at == NEBULA_NONE32;
+                    if (smoothed) {
+                        smooth.assign(std::size_t{corners} * 3u, 0.0f);
+                        core::rt_smooth_corner_normals(places, corners, smooth.data());
+                    }
                     for (std::uint32_t c = 0; c < corners; ++c, water_out += 6) {
                         const std::byte* const from = vertex_of(c);
                         std::uint32_t attributes[6] = {0u, 0u, 0u, 0xFFFFFFFFu, 0u, 0u};
+                        if (smoothed) {
+                            std::memcpy(attributes, smooth.data() + std::size_t{c} * 3u, 12u);
+                        }
                         if (from != nullptr) {
                             if (normal_at != NEBULA_NONE32) {
                                 std::memcpy(attributes, from + normal_at, 12u);
