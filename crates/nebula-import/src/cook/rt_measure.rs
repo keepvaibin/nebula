@@ -290,6 +290,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     hit_record::unlit_tone_rule(m, r);
     hit_record::review_unmetal(reviewed && was_metal, art, r);
     hit_record::coat_in_its_sheen(reviewed, r);
+    hit_record::coat_of_kind(reviewed, r);
     // A review's colour over every rule's.
     if let Some(colour) = r.review_colour {
         r.base = colour;
