@@ -29,8 +29,8 @@
 // a its share over the opaque layer where traced (1; less at a shore's edge), 0 elsewhere (the pixel is left to the
 // opaque layer). Water's refracted ray that slips past the bed
 // (kBedWays) is aimed at the bed the depth holds behind the surface.
-// Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.w the shading
-// frame's first byte in t4.
+// Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z (real time)
+// bit 0 the opaque layer's I is there to read (t16), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
@@ -45,6 +45,12 @@ Texture2D<float4> g_motion : register(t11);   // the second layer's motion (w: t
 Texture2D<float4> g_sun_seen : register(t13); // the second layer's sun visibility V, raw (rt_sun_soft), where traced
 Texture2D<float4> g_layer_base : register(t14);  // the second layer's colour (rt_surface.hlsl g_base: a the game's alpha)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
+#if !RT_TRANSMIT_REFERENCE
+// The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_shade): its guide and its I,
+// as rt_reflect.hlsl reads them for its hits.
+Texture2D<float4> g_screen_guide : register(t15);
+Texture2D<float4> g_screen_indirect : register(t16);
+#endif
 #if RT_TRANSMIT_REFERENCE
 Texture2D<float4> g_t_before : register(t12);               // the reference's T sums, the walk before's
 RT_FORMAT(rgba32f) RWTexture2D<float4> g_t_mean : register(u1);  // this walk's: rgb the mean, a the samples
@@ -312,7 +318,25 @@ float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
 // down (kUnderDiffuse of it, as a diffuse light's mean radiance: / pi, through the water's way); the open sky's mean, a
 // dry surface's, holds none of it. Without it a steep face under water that the sun leaves (Beach Bowl's island skirt
 // where it drops to the sea floor) took the sky's dim blue alone and drew a dark ribbon along the shore.
-float3 transmit_shade(TransmitLook k, float3 fill, inout uint seed) {
+// `screen`: a thing met through glass, which the screen may show (the last hit of the walk, not a bed under water: the
+// screen's pixel there is the water's): it takes the screen's I there, as a mirror's hit does (rt_reflect.hlsl); else the
+// radiance cache's. With the cache alone the cabin behind Phantom's Starshroom porthole was lit as the open air around the
+// ship, 1.37 of the converged path tracer's light and Toad in it 2.53 (RTAAA-032); with the screen's I, 1.02 and 1.09.
+// Its lamps stay the world grid's: the screen's own D at such a pixel, taken too, gave half again the path tracer's light
+// there (Rosalina's floor ring under her bubble, 51 against 34; the Good Egg capsule's inner room, 1.20 of it).
+#if !RT_TRANSMIT_REFERENCE
+// What a thing met through the layer takes of the light around it: the screen's I where the screen shows it (`screen`,
+// and I ran this frame), else the radiance cache's where it holds that place (an exit's floor, the bed, the room behind
+// the glass), else the open sky's mean.
+float3 transmit_light(RtHit h, bool screen) {
+    float3 o = rt_sky_about(h.ns);  // the open sky over the hit's upper share (rt_shade.hlsli)
+    if (!(screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_indirect, h, o))) {
+        o = rt_sharc_find_smooth(h.at, h.ns, rt_sky_about(h.ns));
+    }
+    return o;
+}
+#endif
+float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed) {
 #if RT_TRANSMIT_REFERENCE
     // The mean of the walk's paths (its light traced on, mirrors traced on).
     const uint paths = max(uint(g_pass_value[0].x), 1u);
@@ -322,9 +346,10 @@ float3 transmit_shade(TransmitLook k, float3 fill, inout uint seed) {
     }
     return sum / float(paths);
 #else
-    // What the thing met takes of the light around it: the radiance cache's where it holds that place (an exit's
-    // floor, the bed, the room behind the glass), else the open sky's mean.
-    const float3 o = k.l.hit ? rt_sharc_find_smooth(k.l.h.at, k.l.h.ns, rt_sky_about(k.l.h.ns)) : rt_sky_mean();  // the open sky over the hit's upper share (rt_shade.hlsli)
+    // What the thing met takes of the light around it: the screen's I where the screen shows it (`screen`), else the
+    // radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
+    // sky's mean; the lamps on it the grid's.
+    const float3 o = k.l.hit ? transmit_light(k.l.h, screen) : rt_sky_mean();
     return rt_look_shaded(k.l, kRtShadeSunRay | kRtShadeLightRay | kRtShadeLightWhole, max(o, fill), seed);
 #endif
 }
@@ -721,7 +746,7 @@ void transmit_pixel(uint3 id, bool lone) {
             g_water_left = 0xFFFFFFFFu;
             g_look_under = false;
             const float share = !window ? 1.0f : out_ ? (looks == 2u ? 1.0f - mirror_share : 1.0f) : mirror_share;
-            under += share * transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(k.met ? k.far_ : 1e30f, under_sun.xxx), under_seed);
+            under += share * transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(k.met ? k.far_ : 1e30f, under_sun.xxx), false, under_seed);
         }
         rt_count(24u);
         if ((g_more.z & 65536u) != 0u) {
@@ -1035,26 +1060,65 @@ void transmit_pixel(uint3 id, bool lone) {
             const float look_reach = !solid || !own_met ? kSeenReach
                                      : way_kind == kWayWater ? own_far + 2.0f * to_surface
                                                              : own_far;
-            g_look_under = under_glass && !solid;
             // A crystal's first look inside, for a solid it holds: along the eye's way bent kGemInteriorBend of the
             // facet's turn (the stone's far faces are walked along the refracted way itself, below).
             const bool gem_inside = crystal && way_kind == kWayBody && solid && segment == 0u;
             const float3 look_dir = gem_inside ? normalize(lerp(look, dir, kGemInteriorBend)) : dir;
-            TransmitLook k = transmit_look(look_from, look_dir, look_reach, cone, solid,
-                                           solid && (way_kind == kWayWalls || (way_kind == kWayBody && !crystal)));
-            g_look_under = false;
-            if (way_kind == kWayWater && first) {
-                const float3 bed = place_at(int2(id.xy));
-                const float eye_way = dot(bed, bed) > 0.0f ? length(bed) - length(s.at) : -1.0f;
-                const float bent_way = k.met ? k.far_ - to_surface : 1e30f;
-                if (eye_way > 0.0f && bent_way > kBedWays * eye_way + kBedSlack) {
-                    const float3 to_bed = bed - above;
-                    const float reach = length(to_bed);
-                    const TransmitLook again = transmit_look(above, to_bed / reach, reach + kBedSlack, cone, true);
-                    if (again.met) {
-                        k = again;
-                        dir = again.dir;
+            // The step's look, and on the water's first step the bed's after it where the look found none or found it
+            // too far: one textual call in a [loop], each turn's look set by the turn before (stage: 0 the step's own,
+            // 1 the depth's bed, 2 the shelf's sand, 3 the shore's drawn surface). Each call of transmit_look is
+            // inlined whole with its ray queries; four in a row made the pass's code 4 looks long, and the driver took a
+            // minute to make the pass on a cold cache.
+            TransmitLook k = (TransmitLook)0;
+            uint stage = 0u;
+            float3 q_from = look_from, q_dir = look_dir;
+            float q_reach = look_reach;
+            bool q_solid = solid, q_waters = solid && (way_kind == kWayWalls || (way_kind == kWayBody && !crystal));
+            float3 bed_at = float3(0.0f, 0.0f, 0.0f);
+            float eye_way = -1.0f, shelf_off = 0.0f;
+            [loop] for (uint turn = 0u; turn < 4u; ++turn) {
+                g_look_under = under_glass && !q_solid;
+                const TransmitLook got = transmit_look(q_from, q_dir, q_reach, cone, q_solid, q_waters);
+                g_look_under = false;
+                if (stage == 0u) {
+                    k = got;
+                } else if (got.met) {
+                    k = got;
+                    if (stage == 3u) {
+                        dir = look;
+                        shore = true;
+                        shore_way = max(eye_way, 0.0f);
+                    } else {
+                        dir = got.dir;
                         to_surface = s.skin / max(-dot(dir, n), 0.05f);
+                        if (stage == 2u) {
+                            // From the shelf's edge down to the drawn floor's own depth (the depth's bed, eye_way past
+                            // the surface) over kShelfReach of the way from the edge: the edge's way at the edge, the
+                            // floor's by the reach, where the traced floor further out takes over (s4: by the edge's
+                            // slope alone the way stayed a shelf's, a step where the traced pool floor began).
+                            const float look_way = max(k.far_ - to_surface, 0.0f);
+                            const float edge_way = kShelfSlope * shelf_off;
+                            const float floor_way = clamp(eye_way - look_way, edge_way, kFloorFarthest);
+                            shelf_way = edge_way + smoothstep(0.0f, kShelfReach, shelf_off) * (floor_way - edge_way);
+                        }
+                    }
+                }
+                if (!(way_kind == kWayWater && first)) {
+                    break;
+                }
+                bool more = false;
+                if (stage == 0u) {
+                    bed_at = place_at(int2(id.xy));
+                    eye_way = dot(bed_at, bed_at) > 0.0f ? length(bed_at) - length(s.at) : -1.0f;
+                    const float bent_way = k.met ? k.far_ - to_surface : 1e30f;
+                    if (eye_way > 0.0f && bent_way > kBedWays * eye_way + kBedSlack) {
+                        const float3 to_bed = bed_at - above;
+                        q_reach = length(to_bed);
+                        q_from = above;
+                        q_dir = to_bed / q_reach;
+                        q_reach += kBedSlack;
+                        stage = 1u;
+                        more = true;
                     }
                 }
                 // A floor the game draws that the tracer does not hold (the depth has a bed behind the surface, but no
@@ -1069,45 +1133,41 @@ void transmit_pixel(uint3 id, bool lone) {
                 // shaded face showed through no water, a brown line along the shelf's edge (s4 to m13). So does water whose depth holds the sky or the far plane (no
                 // floor: eye_way not under kFloorFarthest; at infinity the ramp below was 0 x inf, a NaN pixel along
                 // Beach Bowl's shoreline, RTAAA-042).
-                if (!k.met && eye_way > 1.0f && eye_way < kFloorFarthest && !rt_eye_under() && !unbent) {
+                if (!more && stage <= 1u) {
+                    stage = 2u;
                     float3 shelf_bed;
-                    float shelf_off;
-                    if (shelf_near(above, n, shelf_bed, shelf_off)) {
+                    if (!k.met && eye_way > 1.0f && eye_way < kFloorFarthest && !rt_eye_under() && !unbent &&
+                        shelf_near(above, n, shelf_bed, shelf_off)) {
                         const float3 to_bed = shelf_bed - above;
-                        const float reach = length(to_bed);
-                        const TransmitLook again = transmit_look(above, to_bed / reach, reach + kBedSlack, cone, true);
-                        if (again.met) {
-                            k = again;
-                            dir = again.dir;
-                            to_surface = s.skin / max(-dot(dir, n), 0.05f);
-                            // From the shelf's edge down to the drawn floor's own depth (the depth's bed, eye_way past
-                            // the surface) over kShelfReach of the way from the edge: the edge's way at the edge, the
-                            // floor's by the reach, where the traced floor further out takes over (s4: by the edge's
-                            // slope alone the way stayed a shelf's, a step where the traced pool floor began).
-                            const float look_way = max(k.far_ - to_surface, 0.0f);
-                            const float edge_way = kShelfSlope * shelf_off;
-                            const float floor_way = clamp(eye_way - look_way, edge_way, kFloorFarthest);
-                            shelf_way = edge_way + smoothstep(0.0f, kShelfReach, shelf_off) * (floor_way - edge_way);
-                        }
+                        q_reach = length(to_bed);
+                        q_from = above;
+                        q_dir = to_bed / q_reach;
+                        q_reach += kBedSlack;
+                        more = true;
                     }
                 }
-                // A sheet under the shore's edge: the water mesh runs on under the sand, and the pixel's point lies
-                // within the depth's slack behind the drawn sand (kClearSlack). The look from over that point starts
-                // inside the sand and meets nothing, which read as deep water: a dark line along every shore. Its bed
-                // is the drawn surface on the eye's ray, met by a look along that ray from just in front of it, and
-                // the way under water the eye's past the surface (none where the sand stands in front of it), so the
-                // water thins to nothing at the sand's edge.
-                if (!k.met && dot(bed, bed) > 0.0f) {
-                    const float bed_far = length(bed);
-                    const float back = max(0.01f * bed_far, 2.0f);
-                    const TransmitLook along = transmit_look(look * max(bed_far - back, 0.0f), look, 2.0f * back, cone, true);
-                    if (along.met) {
-                        k = along;
-                        dir = look;
-                        shore = true;
-                        shore_way = max(eye_way, 0.0f);
+                if (!more && stage == 2u) {
+                    stage = 3u;
+                    // A sheet under the shore's edge: the water mesh runs on under the sand, and the pixel's point lies
+                    // within the depth's slack behind the drawn sand (kClearSlack). The look from over that point starts
+                    // inside the sand and meets nothing, which read as deep water: a dark line along every shore. Its bed
+                    // is the drawn surface on the eye's ray, met by a look along that ray from just in front of it, and
+                    // the way under water the eye's past the surface (none where the sand stands in front of it), so the
+                    // water thins to nothing at the sand's edge.
+                    if (!k.met && dot(bed_at, bed_at) > 0.0f) {
+                        const float bed_far = length(bed_at);
+                        const float back = max(0.01f * bed_far, 2.0f);
+                        q_from = look * max(bed_far - back, 0.0f);
+                        q_dir = look;
+                        q_reach = 2.0f * back;
+                        more = true;
                     }
                 }
+                if (!more) {
+                    break;
+                }
+                q_solid = true;
+                q_waters = false;
             }
             if (!solid || k.met) {
                 // The end: a solid thing met, or the look on into the scene.
@@ -1201,20 +1261,31 @@ void transmit_pixel(uint3 id, bool lone) {
         }
         if (shade) {
 #if !RT_TRANSMIT_REFERENCE
-            if (bed && last.l.hit) {
-                // The bed under water: its light as the water gives it (bed_light, under_fill), the sun along its way
-                // refracted into the water (water_sun, bed_sun). Its depth: the way along the refracted ray by its
-                // cosine to the surface's normal.
-                const float3 fill = under_fill(way, sun_v) + bed_light(last, n, way, sun_v);
-                const float3 o = rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, max(rt_sky_about(last.l.h.ns), fill));
-                const float3 toward = water_sun(n);
-                const float3 v = bed_sun(last.l.h, n, toward, way * saturate(-dot(dir, n)), sun_v, sea_calm(g_items.Load(at + 60u)));
-                seen = last.l.added + last.l.tint * rt_hit_radiance_sun(last.l.h, kRtShadeLightRay | kRtShadeLightWhole, max(o, fill), toward, v, seed);
+            if (last.l.hit) {
+                // The thing met, shaded once whichever light reaches it: one hit shading in the pass's code, not two (each
+                // inlined whole: the driver took a minute to make the pass from them, cold). The bed under water: its light
+                // as the water gives it (bed_light, under_fill), the sun along its way refracted into the water (water_sun,
+                // bed_sun), its depth the way along the refracted ray by its cosine to the surface's normal. Anything else
+                // met: transmit_shade's light (the screen's I where it shows the hit, else the radiance cache's, else the
+                // sky's mean), the sun along its way in air with one ray's visibility where it faces it.
+                float3 o, toward, v;
+                uint options = kRtShadeLightRay | kRtShadeLightWhole;
+                if (bed) {
+                    const float3 fill = under_fill(way, sun_v) + bed_light(last, n, way, sun_v);
+                    o = max(rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, max(rt_sky_about(last.l.h.ns), fill)), fill);
+                    toward = water_sun(n);
+                    v = bed_sun(last.l.h, n, toward, way * saturate(-dot(dir, n)), sun_v, sea_calm(g_items.Load(at + 60u)));
+                } else {
+                    o = transmit_light(last.l.h, true);
+                    toward = g_sun.xyz;
+                    v = rt_hit_facing(last.l.h) > 0.0f ? rt_hit_sun(last.l.h, false, float2(0.0f, 0.0f)) : float3(1.0f, 1.0f, 1.0f);
+                }
+                seen = last.l.added + last.l.tint * rt_hit_radiance_sun(last.l.h, options, o, toward, v, seed);
             } else {
-                seen = transmit_shade(last, float3(0.0f, 0.0f, 0.0f), seed);
+                seen = last.l.added + last.l.tint * last.l.shown;
             }
 #else
-            seen = transmit_shade(last, float3(0.0f, 0.0f, 0.0f), seed);
+            seen = transmit_shade(last, float3(0.0f, 0.0f, 0.0f), false, seed);
 #endif
         }
         // The game's other sheets under this one (sheets_under), looked for once after the chain below: a water's paint
