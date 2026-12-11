@@ -252,7 +252,14 @@ void Geometry::want(std::uint64_t key, const TriangleInput& input) {
         entry.kind = BuildKind::Static;
         entry.moved = false;
     }
-    if (entry.queued || (entry.structure && same_input(entry.input, input))) {
+    if (entry.queued) {
+        // Not built yet: it is built from what is wanted now. A form wanted again before its build (the plain form at
+        // the tracer's start, then the curved one the first walked frame asks) is the one the items' words name; built
+        // from the first, a hit's triangle read another form's corners (RTAAA-044: File Select's faceted planets).
+        entry.input = input;
+        return;
+    }
+    if (entry.structure && same_input(entry.input, input)) {
         return;
     }
     // A key given to other vertices: the structure it had is the old mesh's.
