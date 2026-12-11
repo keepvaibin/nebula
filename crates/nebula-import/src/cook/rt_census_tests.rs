@@ -1155,13 +1155,13 @@ fn unlit_insides_show_their_art() {
         }
     }
     let lit = in_family(&families, &LIT_PAINT);
-    // Good Egg's capsule (8) and the garbage Gearmo; the other Gearmos are ATLAS_PAINT (12-11, RTAAA-041).
-    assert!(lit.len() >= 9, "the lit paint: {}", lit.len());
+    // Good Egg's capsule (8) and every Gearmo's body (4); the Gearmos' heads are ATLAS_PAINT (RTAAA-041, RTAAA-046).
+    assert!(lit.len() >= 12, "the lit paint: {}", lit.len());
     let atlas = in_family(&families, &ATLAS_PAINT);
     assert_eq!(atlas.len(), ATLAS_PAINT.len(), "each atlas paint a material of the game");
     for &(model, material) in &atlas {
         let row = review.merged(model, material);
-        let want = if material == "BodyMat2_v" { ATLAS_PAINT_FACE } else { ATLAS_PAINT_BODY };
+        let want = ATLAS_PAINT_FACE;
         let ok = row.as_ref().is_some_and(|r| {
             r.class == Some(Class::Dielectric)
                 && !r.keep_program
@@ -1318,7 +1318,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         }
         // Gearmo's atlas paint cooks dielectric in its row's colour, its program not kept (RTAAA-041).
         if atlas_paint.contains(&key) {
-            let want = if material == "BodyMat2_v" { ATLAS_PAINT_FACE } else { ATLAS_PAINT_BODY };
+            let want = ATLAS_PAINT_FACE;
             let base_ok = c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).zip(want).filter(|(got, w)| (got - w).abs() <= 0.006).count() == 3;
             if class != "dielectric" || c[13] == "1" || !base_ok || c[24] == rt_measure::PROGRAM_KEPT {
                 faults.push(format!("{pair}: atlas paint cooked {class} base {} rule {:?}", c[8], c[24]));
@@ -1332,8 +1332,9 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if live_glows.contains(&key) && (class != "emissive" || c[13] == "1" || c[24] != rt_measure::PROGRAM_KEPT) {
             faults.push(format!("{pair}: a live glow cooked {class} hidden {} rule {:?}", c[13], c[24]));
         }
-        if lit_paint.contains(&key) && (class != "dielectric" || c[13] == "1") {
-            faults.push(format!("{pair}: lit paint cooked {class} hidden {}", c[13]));
+        // Lit paint cooks dielectric, drawn, its live program kept: a Gearmo's colour is its own C0 (RTAAA-046).
+        if lit_paint.contains(&key) && (class != "dielectric" || c[13] == "1" || c[24] != rt_measure::PROGRAM_KEPT) {
+            faults.push(format!("{pair}: lit paint cooked {class} hidden {} rule {:?}", c[13], c[24]));
         }
         if kept.contains(&key) && c[24] != rt_measure::PROGRAM_KEPT {
             faults.push(format!("{pair}: a star's colour program dropped (rule {:?})", c[24]));

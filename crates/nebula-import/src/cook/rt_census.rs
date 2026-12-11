@@ -809,10 +809,12 @@ pub const UNLIT_INSIDES: [(&str, &str); 7] = [
     ("asteroidclow", "Asteroid_v"),
 ];
 
-/// Lit physically, never a flat unlit row (AAA 12-10): Good Egg's capsule inside (by its lamps, CAPSULE_LAMPS) and the
-/// garbage Gearmo's painted body: dielectric, metal 0, their program's colour kept (kind program). The other Gearmos are
-/// ATLAS_PAINT.
-pub const LIT_PAINT: [(&str, &str); 9] = [
+/// Lit physically, never a flat unlit row (AAA 12-10): Good Egg's capsule inside (by its lamps, CAPSULE_LAMPS) and every
+/// Gearmo's painted body: dielectric, metal 0, their program's colour kept (kind program). A Gearmo's body is C0 plus its
+/// atlas times its lit colour, and C0 is set per Gearmo by its colour animation (pink, yellow, the garbage one's): only the
+/// live program carries it. A fixed colour row painted Sky Station's yellow Gearmo maroon (RTAAA-046, m15). The tracer
+/// reads that shape, C0 + lerp(black, map, light), at full light (rt_common.hlsli), so the atlas stays.
+pub const LIT_PAINT: [(&str, &str); 12] = [
     ("reversegravitytowerinside", "lambert2_v"),
     ("reversegravitytowerinside", "lambert4_v"),
     ("reversegravitytowerinside", "lambert5_v"),
@@ -822,25 +824,21 @@ pub const LIT_PAINT: [(&str, &str); 9] = [
     ("reversegravitytowerinside", "MapColor00002_v"),
     ("reversegravitytowerinside", "CollOp_MapColor00001_v"),
     ("caretakergarbage", "BodyMat_v"),
-];
-/// Gearmo (caretaker, near and far; RTAAA-041, RTQA-010): body (BodyMat_v) and head (BodyMat2_v: the painted face and
-/// the gear crown) share one atlas, Caretaker, drawn by a program that is the atlas times the raster colour plus a
-/// register. With the traced light in place of the raster colour the atlas drops out: the program read with no light
-/// is the register alone (BodyMat_v 0.71 0.63 0.00, an olive that traced brown), and as a bare metal the head was a
-/// chrome dome with the eyes floating in it. So both are lit paint whose colour is the atlas itself (no program, a
-/// colour row over the map): the pink body ATLAS_PAINT_BODY and the cream face ATLAS_PAINT_FACE, RT off's (219 149
-/// 149, 248 245 218) over the atlas's near-neutral paint; the gear stays dark by its own map. Never a bare metal: a
-/// painted face is paint.
-pub const ATLAS_PAINT: [(&str, &str); 6] = [
     ("caretaker", "BodyMat_v"),
     ("caretakerlow", "BodyMat_v"),
     ("caretakermiddle", "BodyMat_v"),
+];
+/// Gearmo's head (caretaker, near and far; RTAAA-041, RTQA-010): BodyMat2_v, the painted face and the gear crown, in the
+/// body's atlas (Caretaker). Its C0 is black on every Gearmo (no colour of its own to carry), and as a bare metal it was a
+/// chrome dome with the eyes floating in it: lit paint whose colour is the atlas under the cream face ATLAS_PAINT_FACE (RT
+/// off's 248 245 218); the gear stays dark by its own map. Never a bare metal: a painted face is paint. The body is
+/// LIT_PAINT, its live colour kept.
+pub const ATLAS_PAINT: [(&str, &str); 3] = [
     ("caretaker", "BodyMat2_v"),
     ("caretakerlow", "BodyMat2_v"),
     ("caretakermiddle", "BodyMat2_v"),
 ];
 pub const ATLAS_PAINT_ROUGHNESS: f32 = 0.45;
-pub const ATLAS_PAINT_BODY: [f32; 3] = [1.0, 0.68, 0.68];
 pub const ATLAS_PAINT_FACE: [f32; 3] = [1.0, 0.98, 0.88];
 
 /// A far twin's ground that would follow its near model's largest class (hit_record::twin_of: Buoy Base's walls, now
