@@ -1417,6 +1417,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (done && node.shader == RtShader::Transmit && in.under_water) {
                 done = backend_.dispatch(RtShader::TransmitUnder, binds, staged.groups[0], staged.groups[1]);
             }
+            // Glass, crystals and bubbles are transmit_glass's, with transmit's binds and grid (RT_TRANSMIT_PIXELS 3;
+            // transmit leaves them): one build of the walk's water and its gems compiled 19.7 s cold (RTQA-051).
+            if (done && node.shader == RtShader::Transmit) {
+                done = backend_.dispatch(RtShader::TransmitGlass, binds, staged.groups[0], staged.groups[1]);
+            }
             if (timing_ && done) {
                 backend_.time_mark(stretch, true);
             }

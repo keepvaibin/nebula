@@ -25,6 +25,7 @@ rr_guides	rt_rr_guides.hlsl	main	table
 transmit	rt_transmit.hlsl	main	table
 transmit_ref	rt_transmit_ref.hlsl	main	table
 transmit_under	rt_transmit_under.hlsl	main	table
+transmit_glass	rt_transmit_glass.hlsl	main	table
 omm	rt_omm.hlsl	main	table
 near	rt_near.hlsl	main	table
 near_time	rt_near_time.hlsl	main	table

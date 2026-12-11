@@ -27,7 +27,7 @@ enum class RtShader : unsigned {
     Probe, Skin, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
     SunBlur, Reactive,
     Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
-    ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, Omm, NearRays, NearTime,
+    ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, NearRays, NearTime,
     SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Count
 };
 
@@ -36,7 +36,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "probe", "skin", "lights_time", "lights_space", "surface", "sun", "lights", "noise_fill", "sun_tiles", "sun_time",
     "sun_blur", "reactive",
     "reference", "reference_out", "indirect", "indirect_up", "reflect", "reflect_time",
-    "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under", "omm", "near",
+    "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under", "transmit_glass", "omm", "near",
     "near_time",
     "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
     "clear_time"};
@@ -69,12 +69,14 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
            shader == RtShader::VolumeReference || shader == RtShader::Accumulate;
 }
 
-// The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water, glass and crystals, its under-water
-// part, the layer's colour and its filter over time): the largest of the start's (transmit 449 kB of DXIL, a cold driver
-// cache 19.5 s on Direct3D 12 and 24 s on Vulkan, where every other pass is made in under 7). A start runs the tracer
-// once the others are made, the clear layer the raster's until its passes are too (RtMaking::core_made, RTQA-051).
+// The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water and falls, through glass, crystals and
+// bubbles, its under-water part, the layer's colour and its filter over time). Transmit is three builds of one file
+// (rt_transmit.hlsl RT_TRANSMIT_PIXELS), as one it compiled 19.7 s cold on Direct3D 12 at 382 kB of DXIL. A start runs
+// the tracer once the others are made, the clear layer the raster's until its passes are too (RtMaking::core_made,
+// RTQA-051).
 [[nodiscard]] constexpr bool rt_shader_clear_layer(RtShader shader) noexcept {
-    return shader == RtShader::Transmit || shader == RtShader::TransmitUnder || shader == RtShader::Clear || shader == RtShader::ClearTime;
+    return shader == RtShader::Transmit || shader == RtShader::TransmitUnder || shader == RtShader::TransmitGlass || shader == RtShader::Clear ||
+           shader == RtShader::ClearTime;
 }
 
 // Each of `passes` made by `make(pass)` (true: made), the passes shared out over worker threads, up to the machine's

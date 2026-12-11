@@ -629,8 +629,8 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
 // One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
 // its surface stands beside (rt_checker_lone), which the census does not count again (its traced partner stands for it).
 // Which of the clear layer's pixels this build draws (RTQA-051): 0 every one (the reference, made at its first use);
-// 1 all but water seen from under it (transmit); 2 only water seen from under it (transmit_under,
-// rt_transmit_under.hlsl). The walk dispatches 2 after 1 on a frame with the camera under water, so each pixel is written
+// 1 water and falls but water seen from under it (transmit); 2 only water seen from under it (transmit_under,
+// rt_transmit_under.hlsl); 3 only glass, crystals and bubbles (transmit_glass, rt_transmit_glass.hlsl). The walk dispatches 2 after 1 on a frame with the camera under water, so each pixel is written
 // by one of the two. The branch a build leaves out is cut from its text, not skipped at run time: one build of both
 // paths was a 1.05 MB DXIL (1.96 MB SPIR-V) that a cold driver cache compiled 61 s (Direct3D 12) and 80 s (Vulkan)
 // before the tracer could start.
@@ -659,7 +659,19 @@ void transmit_pixel(uint3 id, bool lone) {
     }
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint look_word = g_items.Load(at + 44u);
+#if RT_TRANSMIT_PIXELS == 3
+    if ((look_word & 255u) != kClassGlass) {
+        return;  // transmit's
+    }
+    const uint klass = kClassGlass;
+#elif RT_TRANSMIT_PIXELS == 1
     const uint klass = look_word & 255u;
+    if (klass == kClassGlass) {
+        return;  // transmit_glass's
+    }
+#else
+    const uint klass = look_word & 255u;
+#endif
     const bool water = klass == kClassWater;
     const bool foam = klass == kClassWaterFoam;
     const float thickness = max(rt_finite(asfloat(g_items.Load(at + 68u))), 0.0f);  // a record's word: finite, never under 0
