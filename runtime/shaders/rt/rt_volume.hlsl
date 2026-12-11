@@ -177,15 +177,20 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         }
     }
     // The eye under water (g_more.z bit 12): the sun's and the sky's light reach the froxel down through the water over
-    // it, its way up to the surface (the nearest blended sheet toward the sun, else up) taking what rt_water_absorb
-    // takes of a beam (by its luminance: the volume holds one visibility). Whole at every depth, Bonefin's ball of
-    // water 1500 units over the fortress read as a bright teal haze where the game paints deep blue, and the light
-    // about its vents was lost in it.
+    // it, its way up to the surface (the nearest water face toward the sun, else up: rt_water_nearest, water's class
+    // alone) taking what rt_water_absorb takes of a beam (by its luminance: the volume holds one visibility). Whole at
+    // every depth, Bonefin's ball of water 1500 units over the fortress read as a bright teal haze where the game paints
+    // deep blue, and the light about its vents was lost in it. By the nearest blended thing a bubble rising 50 units
+    // over the point (a Kingfin's swim bubbles, an air bubble) stood for the surface 1500 units up: bright spikes in
+    // the water's light and a mottled ceiling (RTAAA-028).
     if ((g_more.z & 4096u) != 0u) {
         const float3 toward = rt_sun_traced() ? g_sun.xyz : dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : float3(0.0f, 0.0f, 0.0f);
         if (dot(toward, toward) > 0.25f) {
             uint met;
-            float up_way = occluder_at(at, toward, kRtFarAway, kMaskBlended, false, met);
+            uint surface_item, surface_triangle;
+            float2 surface_where;
+            float surface_t;
+            float up_way = rt_water_nearest(at, toward, 0.0f, kRtFarAway, surface_item, surface_triangle, surface_where, surface_t) ? surface_t : -1.0f;
             // No surface over it (inside an enclosed body, Bonefin's ball, whose surface the ray leaves by no sheet): the
             // water reaches the wall or what stands over it, two clear ways at most. Whole there, the ball's light came
             // in untinted.

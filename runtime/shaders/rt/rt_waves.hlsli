@@ -143,11 +143,16 @@ float2 sea_waves(float2 at, float pixel, float calm, out float variance) {
 // water takes waves all round and a level sea one plane's alone). `at` the point, `n` the smooth normal, both in the
 // mesh's space; `pixel` the footprint in its units; `calm` the body's (sea_calm). The gradient (dh/dx, dh/dy, dh/dz); `variance` the slope the
 // filter took away (sea_waves).
-float3 sea_field(float3 at, float3 n, float pixel, float calm, out float variance) {
+// The planes' weights (x = 0, y = 0, z = 0) for a surface of normal `n`: its components to the fourth power, a plane
+// under 2 % none, the rest summing to 1.
+float3 sea_weights(float3 n) {
     float3 w = n * n;
     w *= w;
     w = max(w / (w.x + w.y + w.z) - 0.02f, 0.0f);
-    w /= w.x + w.y + w.z;
+    return w / (w.x + w.y + w.z);
+}
+float3 sea_field(float3 at, float3 n, float pixel, float calm, out float variance) {
+    const float3 w = sea_weights(n);
     float3 gradient = float3(0.0f, 0.0f, 0.0f);
     variance = 0.0f;
     float v;
@@ -168,17 +173,36 @@ float3 sea_field(float3 at, float3 n, float pixel, float calm, out float varianc
     }
     return gradient;
 }
-// The waves' curvature on the plane a surface faces most (its mesh's space; `n` its normal there), as sea_field
-// places the planes: (d2h/da2, d2h/dadb, d2h/db2). `pixel`: the footprint the caustic is seen at (waves shorter than
-// it focus nothing that shows).
+// The waves' curvature on a surface (its mesh's space; `n` its normal there), of the same field sea_field gives:
+// each plane's (d2h/da2, d2h/dadb, d2h/db2) set in space, summed by sea_weights, and read on the surface's tangent
+// plane along two ways across it (t1, t2: (t1.H.t1, t1.H.t2, t2.H.t2)). Its determinant and trace, all the caustics
+// read, are the same whichever two ways. By the one plane the surface faced most the curvature jumped where the
+// facing changed plane: Bonefin's and Buoy Base's ball seas showed a caustic seam and a wave step along three great
+// circles, where their waves (sea_field) blend. `pixel`: the footprint the caustic is seen at (waves shorter than it
+// focus nothing that shows).
 float3 sea_curvature(float3 at, float3 n, float pixel, float calm) {
-    const float3 a = abs(n);
-    const float2 plane = a.y >= a.x && a.y >= a.z ? at.xz : a.x >= a.z ? at.zy + float2(3719.0f, 1931.0f) : at.xy + float2(-2659.0f, 4421.0f);
+    const float3 w = sea_weights(n);
     float2 slope;
-    float3 curvature;
+    float3 h;
     float variance;
-    sea_waves_at(plane, pixel, calm, slope, curvature, variance);
-    return curvature;
+    float3x3 hessian = float3x3(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (w.y > 0.0f) {  // the level plane: a = x, b = z
+        sea_waves_at(at.xz, pixel, calm, slope, h, variance);
+        hessian += w.y * float3x3(h.x, 0.0f, h.y, 0.0f, 0.0f, 0.0f, h.y, 0.0f, h.z);
+    }
+    if (w.x > 0.0f) {  // a = z, b = y
+        sea_waves_at(at.zy + float2(3719.0f, 1931.0f), pixel, calm, slope, h, variance);
+        hessian += w.x * float3x3(0.0f, 0.0f, 0.0f, 0.0f, h.z, h.y, 0.0f, h.y, h.x);
+    }
+    if (w.z > 0.0f) {  // a = x, b = y
+        sea_waves_at(at.xy + float2(-2659.0f, 4421.0f), pixel, calm, slope, h, variance);
+        hessian += w.z * float3x3(h.x, h.y, 0.0f, h.y, h.z, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    const float3 un = normalize(n);
+    const float3 t1 = normalize(abs(un.y) < 0.9f ? cross(un, float3(0.0f, 1.0f, 0.0f)) : cross(un, float3(1.0f, 0.0f, 0.0f)));
+    const float3 t2 = cross(un, t1);
+    const float3 h1 = mul(hessian, t1), h2 = mul(hessian, t2);
+    return float3(dot(t1, h1), dot(t1, h2), dot(t2, h2));
 }
 
 // Falling water's surface (a fall's sheet, WaterFoam): a falling sheet is never flat. Its face breaks into ribs along

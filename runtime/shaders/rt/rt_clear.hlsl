@@ -65,7 +65,7 @@ static const float kRtFilmThick = 4.0f;  // units: a film's shell, as rt_transmi
 //   an air bubble in water (kOpticAirBubble: an index under kRtAirMost): water to air, its rim a total internal
 //     reflection (a silver ring of what lies about it), its middle clear;
 //   a thin film (kOpticFilm: a shell of water's index thinner than kRtFilmThick, in air: a soap bubble): its two faces'
-//     interference (rt_film_swing), the far face's mirror (kFilmBack), its middle clear;
+//     interference (rt_film_airy: what it sends back of each colour, the rest through), the far face's mirror, its middle clear;
 //   crystal (kOpticCrystal: index 1.7 and over): cut facets (the facet's own normal, not the smooth one: each facet
 //     mirrors one way, crisp), its configured cast through it, its glints at kCrystalGlint;
 //   ice (kOpticIce: index 1.295 to 1.325): a clear top coat over the way through and at least kIceFrost of its frost
@@ -105,12 +105,8 @@ uint clear_mode(uint at, bool water, bool foam, float ior) {
     }
     return kOpticGlass;
 }
-// A film's far face mirrors too: seen through the near face, its inner reflection of what lies about the bubble at the
-// same Fresnel share. kFilmBack of what lies about it stands for it, the near face's traced mirror and the view
-// through the bubble each half (its far face turns back the world about the bubble, mirrored once more): its rim never
-// darker than that share of what it stands in front of. By the near face's mirror alone a bubble against open space
-// showed a black ring (e50, RTQA-040).
-static const float kFilmBack = 0.6f;
+// How far over a face a mirror ray turned under it is lifted (the sine of its angle to the face).
+static const float kMirrorLift = 0.02f;
 // Ice: the least share of its frost body (light scattered by the ice's own crystals and bubbles) over the view
 // through, where its record gives less. Clear, with none, Freezeflame's ice read a sheet of window glass.
 static const float kIceFrost = 0.06f;
@@ -120,15 +116,6 @@ static const float kIceFrost = 0.06f;
 static const float kGlazeWrap = 0.5f, kGlazeShade = 0.5f;
 // A silvered pane's metal (silver's reflectance, the metal share of the record giving how much of it).
 static const float kSilver = 0.92f;
-// The art a clear thing's body shows (linear, held under 0.9 as an albedo): the record's where it carries a configured
-// tint and no live program paints the pixel (rt_transmit.hlsl transmit_filter: the configured cast is the material's
-// whole colour), else the pixel's own where the layer knows it, else the record's.
-float3 clear_body_art(uint at, float4 layer) {
-    const bool configured = (g_items.Load(at + 60u) & 255u) != 0u;
-    const bool live_paint = layer.a > 0.5f * (kRtLayerOwn + kRtLayerPaint);
-    const bool own = layer.a > 0.5f * kRtLayerOwn && (live_paint || !configured);
-    return own ? min(rt_lin(layer.rgb), 0.9f) : rt_clear_art(at);
-}
 // A body lit softly (a glaze, a frost): the sky, and the sun wrapped about the face (kGlazeWrap) and through its shadow
 // (kGlazeShade), where its program sums the lights (item word 1 kItemLit); whole where it takes none.
 float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) {
@@ -168,6 +155,13 @@ float3 rt_film_swing(float c, float3 n, float3 at) {
     const float3 delta = (2.0f * 3.14159265f * 2.0f * kShadeIorWater * d * ct) / float3(650.0f, 550.0f, 450.0f);
     const float3 s = sin(0.5f * delta);
     return 4.0f * s * s;
+}
+// A film's reflectance from one face's (`face`, R) and its swing (4 sin^2(delta / 2), rt_film_swing): Airy's sum of
+// every reflection between its two faces, 4 R sin^2 / ((1 - R)^2 + 4 R sin^2), in [0, 1]; what it does not send back
+// it lets through (a film absorbs nothing). Its mean over the swing is the slab's 2R / (1 + R) (rt_transmit.hlsl's pane).
+float3 rt_film_airy(float face, float3 swing) {
+    const float3 k = face * swing;
+    return k / max((1.0f - face) * (1.0f - face) + k, 1e-6f);
 }
 
 // One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
@@ -244,9 +238,12 @@ void clear_pixel(uint3 id, bool lone) {
     // A wave's normal far off the plane at a grazing look sends the mirror under the water's own surface: turned up
     // over it, as the reflections' rays are (rt_reflect.hlsl). Left under it, the ray started below the sheet and met
     // the dark under the sea: Tear Drop's far water showed dark stripes along every crest where the game shows the sky.
+    // Lifted along the face to just over it (kMirrorLift), a turn that goes to nothing as the ray comes up to the face:
+    // mirrored again in the flat face, each triangle of a low curved dome (the Observatory's window, the blue star
+    // capsules) turned the horizon its own way, a hard crease in the reflection along every edge.
     float3 dir = reflect(look, n);
     if (dot(dir, s.normal) <= 0.0f) {
-        dir = reflect(dir, s.normal);
+        dir = normalize(dir - s.normal * (dot(dir, s.normal) - kMirrorLift));
     }
     uint seed = rt_seed(id.xy, g_more.y, 59u);
     // The eye under water: the mirror ray leaves a glass or a bubble in the water (rt_shade.hlsli g_look_under), so what
@@ -267,7 +264,9 @@ void clear_pixel(uint3 id, bool lone) {
     const float3 o = l.hit ? rt_sharc_find_smooth(l.h.at, l.h.ns, rt_sky_mean()) : rt_sky_mean();
     float3 r = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay | kRtShadeLightWhole, o, seed);
     if (!under_look) {
-        r = mirror_sprites(mirror_from, dir, l.hit ? l.h.far : kMirrorReach, abs(g_ray.x), r);
+        // To the first thing the mirror ray meets on its line (l.far_): by its last leg's length (l.h.far, from the last
+        // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
+        r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, abs(g_ray.x), r);
     }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
@@ -292,13 +291,15 @@ void clear_pixel(uint3 id, bool lone) {
     const bool air_body = mode == kOpticAirBubble;
     // A soap film: a thin shell (thinner than kRtFilmThick units) of water's index, in air.
     const bool film = mode == kOpticFilm;
-    // A film's own colours (rt_film_swing), tinted by the hue its record carries (a code-drawn bubble's warning pulse,
-    // the item's colour word; white for a bubble of no colour).
-    float3 film_swing = float3(1.0f, 1.0f, 1.0f);
+    // A film's reflectance, each colour (rt_film_airy over its two faces' interference, rt_film_swing), tinted by the hue
+    // its record carries (a code-drawn bubble's warning pulse, the item's colour word; white for a bubble of no colour);
+    // what it lets through the rest. `film_gain` its glints against one face's.
+    float3 film_r = f.xxx, film_gain = float3(1.0f, 1.0f, 1.0f);
     if (film) {
         const uint colour_word = g_items.Load(at + 48u);
         const float3 hue = rt_lin(float3(float(colour_word & 255u), float(colour_word >> 8u & 255u), float(colour_word >> 16u & 255u)) / 255.0f);
-        film_swing = rt_film_swing(c, n, s.at) * hue / max(max(hue.r, max(hue.g, hue.b)), 0.002f);
+        film_r = rt_film_airy(f, rt_film_swing(c, n, s.at)) * hue / max(max(hue.r, max(hue.g, hue.b)), 0.002f);
+        film_gain = film_r / max(f, 1e-4f);
     }
     // A crystal's glints never under the class's own (a cut stone's facets flash the sun whole); a bubble's whole.
     const float shine = !glass || air_body || film ? 1.0f : crystal ? max(optics.shine, 1.0f) : optics.shine;
@@ -317,7 +318,7 @@ void clear_pixel(uint3 id, bool lone) {
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f) : silvered_f;
     const float3 glint = (shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * sun * v + rt_grid_glints(s.at, n, -look, m, lobes)) *
-                         (shine * film_swing * (pane ? 2.0f / (1.0f + f) : 1.0f));
+                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f));
     float3 under = t;
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     float fall_matte = 0.0f;   // a fall: the share its white water covers (no mirror there)
@@ -352,7 +353,7 @@ void clear_pixel(uint3 id, bool lone) {
         // Garden's, the breakable ones), the mirror and the stone inside under it.
         if (mode == kOpticIce) {
             const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, kIceFrost)));
-            under = lerp(clear_body_art(at, g_layer_base.Load(here)) * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
+            under = lerp(rt_clear_body_art(at, g_layer_base.Load(here)) * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
         }
         // A silvered pane passes what its silver does not send back, through the glass's two crossings.
         under *= 1.0f - silver;
@@ -361,16 +362,20 @@ void clear_pixel(uint3 id, bool lone) {
     // 4.1: the sky, the clouds, the islands, the piers and Mario mirrored over shallow and deep water alike); a fall's
     // over all but its white water (fall_matte: aerated water scatters, it mirrors nothing crisp).
     const float paint_share = foam ? fall_matte : 0.0f;
-    r *= film_swing;
-    // A film's far face mirrors too: seen through the near face, its inner reflection at the same Fresnel share (a
-    // sphere's chord meets both faces at one angle), in its own colours, of what lies about the bubble: its mirror
-    // and the view through it, each half (kFilmBack).
-    const float3 film_back = film ? f * kFilmBack * (0.5f * r + 0.5f * film_swing * t) : float3(0.0f, 0.0f, 0.0f);
-    const float3 mirrored = mirror_f * r * (1.0f - paint_share) + film_back;
-    // What the mirror takes from the face: its Fresnel share, where a painted share (a fall's white water) does not
-    // carry the surface's picture itself.
+    // A film: its near face sends back film_r and passes the rest, 1 - film_r (Airy: every light it does not send back
+    // goes through). Its far face (a sphere's chord meets both at one angle) sends back film_r of what lies about the
+    // bubble on the eye's side, seen through the near face twice ((1 - film_r)^2), the near face's mirror standing for
+    // it; what lies behind the bubble came through the far face in T (rt_transmit.hlsl's pane law, the films' mean).
+    // By one face's mirror times the swing (to 4) with a second mirror over it, a bubble sent back up to 2.5 times
+    // the light it met at a grazing band of its colours (RTAAA-020).
+    const float3 film_back = film ? (1.0f - film_r) * (1.0f - film_r) * film_r * r : float3(0.0f, 0.0f, 0.0f);
+    const float3 mirror_rgb = film ? film_r : (mirror_f * (1.0f - paint_share)).xxx;
+    const float3 mirrored = mirror_rgb * r + film_back;
+    // What the mirror takes from the face: its Fresnel share (a film's, each colour), where a painted share (a fall's
+    // white water) does not carry the surface's picture itself.
     const float keep = 1.0f - mirror_f * (1.0f - paint_share);
-    float3 colour = view == 2u ? keep * under : view == 5u ? mirrored + glint : mirrored + glint + keep * under;
+    const float3 keep_rgb = 1.0f - mirror_rgb;
+    float3 colour = view == 2u ? keep_rgb * under : view == 5u ? mirrored + glint : mirrored + glint + keep_rgb * under;
     if (view == 0u) {
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
