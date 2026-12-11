@@ -684,6 +684,31 @@ fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow
     out.try_into().expect("a record is RTMT_BYTES long")
 }
 
+/// A spot lamp's cone (rt_glow.tsv's spot cell, hit_record::glow_spot) in the high bits of the painted reflection's
+/// coordinate bytes, which a lamp with no painted reflection (env_map 255) never uses: byte 117 bits 3-7 the outer
+/// half-angle in RTMT_SPOT_STEP-degree steps (1 to 30; 0: not a spot), byte 116 bits 4-7 the inner half-angle as
+/// fifteenths of the outer as packed (the runtime reads env_coord as byte 116 & 15 and env_space as byte 117 & 7).
+/// Written only on a light (glow strength not 0) with no painted reflection.
+pub const RTMT_SPOT_STEP: f32 = 3.0;
+pub const RTMT_SPOT_OUTER_SHIFT: u32 = 3;
+pub const RTMT_SPOT_INNER_SHIFT: u32 = 4;
+
+/// The spot's bits as (byte 116's, byte 117's): see RTMT_SPOT_STEP.
+pub fn spot_bits(inner: f32, outer: f32) -> (u8, u8) {
+    let steps = (outer / RTMT_SPOT_STEP).round().clamp(1.0, 30.0);
+    let share = (inner / (steps * RTMT_SPOT_STEP) * 15.0).round().clamp(1.0, 15.0);
+    ((share as u8) << RTMT_SPOT_INNER_SHIFT, (steps as u8) << RTMT_SPOT_OUTER_SHIFT)
+}
+
+/// The half-angles (inner, outer, degrees) a record's bytes 116 and 117 give back; None: not a spot.
+pub fn spot_of(byte116: u8, byte117: u8) -> Option<(f32, f32)> {
+    let steps = byte117 >> RTMT_SPOT_OUTER_SHIFT;
+    (steps != 0).then(|| {
+        let outer = f32::from(steps) * RTMT_SPOT_STEP;
+        (outer * f32::from(byte116 >> RTMT_SPOT_INNER_SHIFT) / 15.0, outer)
+    })
+}
+
 /// What a painted reflection's coordinate reads (record byte 117, low two bits), as the raster's programs give it
 /// (programs.rs coord_source): the normal in the eye's space, the model's own, or the world's.
 pub const ENV_EYE: u8 = 0;
@@ -881,7 +906,15 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
         let env = env_coordinate(m, r.env_map);
         let added = if env_added(m, r.env_map) { RTMT_ENV_ADDED } else { 0 };
-        let coords = [env[0], env[1], base_coordinate(m), warped.map_or(0, |(c, _)| c) | added];
+        let mut coords = [env[0], env[1], base_coordinate(m), warped.map_or(0, |(c, _)| c) | added];
+        // A spot lamp's cone (RTMT_SPOT_STEP), in the painted reflection's bytes a lamp with none never reads.
+        if glow[3] != 0.0 && r.env_map == 0xFF {
+            if let Some((inner, outer)) = hit_record::glow_spot(stem, &m.name) {
+                let (low, high) = spot_bits(inner, outer);
+                coords[0] |= low;
+                coords[1] |= high;
+            }
+        }
         let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::map_debaked(ir, stem, meshes, i))];
         census_row(stem, &m.name, &r, flags, glow, rule);
         records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
@@ -1121,6 +1154,35 @@ mod tests {
     fn record_of(stem: &str, name: &str) -> Vec<u8> {
         let ir = ModelIr { materials: vec![white(name)], ..Default::default() };
         rtmt(&ir, stem, &[], 0).unwrap()[..RTMT_BYTES].to_vec()
+    }
+
+    /// A glow row's spot cell reaches the record in bytes 116 and 117's high bits (RTMT_SPOT_STEP), only on a light with no
+    /// painted reflection: Captain Toad's headlamp (inner 20, outer 38) back as 20.8 and 39; a lamp of every way has none;
+    /// a pack's row stands over the shipped one; a bad cell is refused.
+    #[test]
+    fn a_glow_rows_spot_is_in_the_record() {
+        use super::super::pack_tables::{test_scope, Kind::Glow};
+        assert_eq!(spot_bits(20.0, 38.0), (8 << RTMT_SPOT_INNER_SHIFT, 13 << RTMT_SPOT_OUTER_SHIFT));
+        let lamp = record_of("kinopiogoodslight", "lambert27_v_x");
+        assert_eq!(float(&lamp, 84), 450.0, "its light");
+        let (inner, outer) = spot_of(lamp[116], lamp[117]).expect("a spot");
+        assert!((outer - 39.0).abs() < 1e-4 && (inner - 20.8).abs() < 1e-4, "{inner} {outer}");
+        assert_eq!((lamp[116] & 15, lamp[117] & 7), (0, 0), "its painted reflection's coordinate untouched");
+        assert_eq!(spot_of(record_of("coin", "CoinMat_v")[116], record_of("coin", "CoinMat_v")[117]), None, "a glint lights every way");
+        {
+            let _pack = test_scope(&[(Glow, "kinopiogoodslight/lambert27_v_x\town\t450\t40 60\n")]);
+            let wide = record_of("kinopiogoodslight", "lambert27_v_x");
+            assert_eq!(spot_of(wide[116], wide[117]), Some((40.0, 60.0)));
+        }
+        {
+            let _pack = test_scope(&[(Glow, "kinopiogoodslight/lambert27_v_x\town\t450\n")]);
+            let round = record_of("kinopiogoodslight", "lambert27_v_x");
+            assert_eq!(spot_of(round[116], round[117]), None, "the pack's row has no spot");
+        }
+        for bad in ["40 20", "0 30", "20 120", "twenty 38", "20"] {
+            assert!(hit_record::check_glow_table(&format!("lamp\town\t100\t{bad}\n"), "t").is_err(), "{bad}");
+        }
+        assert!(hit_record::check_glow_table("lamp\town\t100\t20 38\nlamp2\town\t100\t\n", "t").is_ok());
     }
 
     /// A shadow drawn by hand (a shadow model or decal, hit_record::drawn_shadow) has HIT_DRAWN_SHADOW in its record's flags

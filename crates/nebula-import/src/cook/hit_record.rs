@@ -210,6 +210,15 @@ pub fn check_glow_table(text: &str, label: &str) -> anyhow::Result<()> {
         if !fields[2].trim().parse::<f32>().is_ok_and(f32::is_finite) {
             anyhow::bail!("{label} line {number} ({}): the candela {:?} is not a number", fields[0].trim(), fields[2].trim());
         }
+        if let Some(spot) = fields.get(3) {
+            if parse_spot(spot).is_err() {
+                anyhow::bail!(
+                    "{label} line {number} ({}): the spot {:?} is not two half-angles in degrees, inner then outer, 0 < inner <= outer <= {SPOT_WIDEST}",
+                    fields[0].trim(),
+                    spot.trim()
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -357,6 +366,39 @@ pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
 fn in_bloom(stem: &str, material: &str) -> bool {
     let twins = TWINS.read().unwrap_or_else(|e| e.into_inner());
     twins.as_ref().and_then(|t| t.bloom.get(stem)).is_some_and(|names| names.contains(&material.to_ascii_lowercase()))
+}
+
+/// The widest spot half-angle a glow row may give (degrees): past it a lamp lights its whole front, a lamp of every way.
+pub const SPOT_WIDEST: f32 = 90.0;
+
+/// A glow row's spot cell (rt_glow.tsv's fourth column, `inner outer`): the half-angles in degrees from the lamp's axis
+/// within which its light is whole and past which there is none. Ok(None): no cell, a lamp that lights every way.
+pub fn parse_spot(cell: &str) -> Result<Option<(f32, f32)>, ()> {
+    let cell = cell.trim();
+    if cell.is_empty() {
+        return Ok(None);
+    }
+    let parts: Vec<f32> = cell.split_whitespace().map(|v| v.parse::<f32>().map_err(|_| ())).collect::<Result<_, _>>()?;
+    match parts[..] {
+        [inner, outer] if inner > 0.0 && inner <= outer && outer <= SPOT_WIDEST => Ok(Some((inner, outer))),
+        _ => Err(()),
+    }
+}
+
+/// The spot of a material of the model `stem`'s light (rt_glow.tsv's spot cell, inner then outer half-angle in degrees):
+/// a lamp that shines one way, its axis the side its flat face turns to (Captain Toad's headlamp, a disc the runtime's
+/// cone test cannot read as a spot). From the row glow_with_rule takes the light from (the highest layer's, a material's
+/// row before its model's); None: no row, or a row of a lamp that lights every way.
+pub fn glow_spot(stem: &str, material: &str) -> Option<(f32, f32)> {
+    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    let one = format!("{stem}/{}", material.to_ascii_lowercase());
+    let line = with_glow_tables(|tables| tables.iter().find_map(|table| glow_line(table, &one).or_else(|| glow_line(table, &stem))).map(str::to_string))?;
+    parse_spot(line.split('\t').nth(3).unwrap_or("")).ok().flatten()
+}
+
+/// A glow table's whole row for `wanted` (a model's stem, or `model/material`).
+fn glow_line<'a>(table: &'a str, wanted: &str) -> Option<&'a str> {
+    table.lines().filter(|line| !line.starts_with('#')).map(|line| line.trim_end_matches('\r')).find(|line| line.split('\t').next().is_some_and(|name| name.trim() == wanted))
 }
 
 /// A glow table's row for `wanted` (a model's stem, or `model/material`): its colour and strength fields.
