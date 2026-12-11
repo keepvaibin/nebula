@@ -3427,17 +3427,20 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // Its program takes the copy as white (rt_program_colour: no map), so its colour is the glass's tint.
             const bool framed_glass = !blended && !dome && (drawn_mesh.look.look & 255u) == kRtClassGlass &&
                                       draw_map_of(registries_, item, drawn_mesh).map_target;
-            const bool second = (blended || water_body || framed_glass) && !dome;
-            // Glass the game draws opaque after the point (its own see-through art over the traced picture, no frame copy
-            // under it) is not a solid of the world: met as one, Good Egg's capsule (reversegravitytowerplanet IceMat_v)
-            // shut the sun and the sky out of the tower inside it, the lamps alone lighting it purple (RTQA-005).
-            const bool later_glass = later && !blended && !dome && (drawn_mesh.look.look & 255u) == kRtClassGlass;
-            if (later && (dome || (second && !blended) || later_glass)) {
+            // Glass the game draws opaque after the point (rt_later_glass): bare glass is its own see-through art over the
+            // traced picture, not a solid of the world (Good Egg's capsule, RTQA-005); a silvered sheet or glass over a
+            // frame copy is a body of the clear layer, its raster draw left out (Freezeflame's lake, RTAAA-022).
+            const core::RtLaterGlass later_kind = core::rt_later_glass(later, blended, dome, (drawn_mesh.look.look & 255u) == kRtClassGlass,
+                                                                       drawn_mesh.look.look >> 24u, framed_glass);
+            const bool later_clear = later_kind == core::RtLaterGlass::Clear;
+            const bool later_glass = later_kind == core::RtLaterGlass::LeftOut;
+            const bool second = (blended || water_body || framed_glass || later_clear) && !dome;
+            if (later && (dome || (second && !blended && !later_clear) || later_glass)) {
                 if (later_glass) {
                     tell_left(item, "glass drawn opaque after the tracer's point");
                 }
-                continue;  // the sky's dome drawn again after the point (it stands once, from before it), the clear layer
-                           // drawn opaque after it, or glass drawn opaque after it
+                continue;  // the sky's dome drawn again after the point (it stands once, from before it), water drawn
+                           // opaque after it, or bare glass drawn opaque after it
             }
             if (second && ((state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u || (state >> 15u & 3u) == NEBULA_CULL_ALL)) {
                 ++rt_->frame_left[2];
@@ -3874,7 +3877,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // object's slot, which names the object's other parts as well). Water drawn opaque keeps its draw: its depth
             // stands against the opaque draws after it, and the clear layer, drawn over later, covers its colour.
             const std::uint32_t look_class = look.look & 255u;
-            if (second && blended && rt_class_clear(look_class)) {
+            if (second && (blended || later_clear) && rt_class_clear(look_class)) {
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});
             }
