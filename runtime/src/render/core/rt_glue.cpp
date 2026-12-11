@@ -1779,6 +1779,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          rt_->frame_effect_particles, rt_->frame_effect_sprites, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
                          rt_->frame_glow_cones, rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
                          rt_->frame_far_glow ? ", past the gathered rays' reach: they look on for it" : "");
+            std::fprintf(stderr, "[rt] frame %llu: %u draws' meshes in arenas past the %u the passes bind (their surfaces the depth's facets)\n",
+                         static_cast<unsigned long long>(frame_index_), rt_->frame_arena_full, rt::kPassMeshArenas);
             std::fprintf(stderr,
                          "[rt] frame %llu: %zu draws the review hides while tracing; %zu black hole lenses of %u cores drawn (bound bits %u; the nearest at %.0f %.0f "
                          "%.0f in the eye's space, radius %.1f; %u pixels it bends or swallows)\n",
@@ -3103,6 +3105,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_lenses.clear();
     rt_->frame_lens_draws = 0u;
     std::fill(std::begin(rt_->frame_left), std::end(rt_->frame_left), 0u);
+    rt_->frame_arena_full = 0u;
     rt_->frame_raster_opaque = 0u;
     rt_->frame_domes = 0u;
     rt_->frame_glow_lamps.clear();
@@ -3256,7 +3259,11 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
         }
         std::size_t bytes = 0u;
-        if (arenas == rt::kPassMeshArenas || !registries_.arena_memory(arena, base, bytes) || bytes == 0u) {
+        if (arenas == rt::kPassMeshArenas) {
+            ++rt_->frame_arena_full;
+            return kRtMeshNone;
+        }
+        if (!registries_.arena_memory(arena, base, bytes) || bytes == 0u) {
             return kRtMeshNone;
         }
         std::uint32_t offset = 0u;

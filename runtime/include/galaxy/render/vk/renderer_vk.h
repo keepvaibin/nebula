@@ -716,13 +716,16 @@ private:
     void retire_source_set(VkDescriptorSet& set);
     bool create_utility_pipelines();
     // A pipeline of the renderer's own passes: no vertex input, `strip` four-vertex quads or full-screen triangles,
-    // blended over the target when `blend`, depth written (always passing) when `depth_write`.
+    // blended over the target when `blend`, depth written (always passing) when `depth_write`. `unwritten`: the pass's
+    // colour attachments after the first, which the pipeline leaves as they are (write mask 0): a temporal scene pass's
+    // motion vectors or reactive mask and the effects layer's targets.
     [[nodiscard]] VkPipeline create_utility_pipeline(VkRenderPass pass, VkPipelineLayout layout,
                                                      vk::UtilitySpirv vs_shader, vk::UtilitySpirv ps_shader,
                                                      VkColorComponentFlags write_mask, bool blend, bool strip,
                                                      bool depth_write,
                                                      VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
-                                                     bool color_attachment = true, bool multiply = false, bool add = false);
+                                                     bool color_attachment = true, bool multiply = false, bool add = false,
+                                                     unsigned unwritten = 0u);
     [[nodiscard]] VkShaderModule utility_module(vk::UtilitySpirv shader);
 
     // Frame recording.
@@ -1167,7 +1170,10 @@ private:
     // Multiply: a picture of the scene's size times the scene's colour (RGB; the alpha stays): the tracer's factor.
     // Over: the clear layer's colour over the scene's by its alpha (rt_over).
     enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Multiply, Add, Over, Count };
-    std::array<std::array<VkPipeline, kSceneVariantCount>, static_cast<std::size_t>(SceneUtility::Count)> scene_utility_pipelines_{};
+    // By the scene pass open as it is drawn (aux 0 the plain pass, 1 to 3 a temporal one: their attachments differ, and a
+    // pipeline must be made for a pass of the same attachments, VUID-vkCmdDraw-renderPass-02684), then the variant.
+    std::array<std::array<std::array<VkPipeline, kSceneVariantCount>, 4>, static_cast<std::size_t>(SceneUtility::Count)>
+        scene_utility_pipelines_{};
     [[nodiscard]] VkPipeline scene_utility_pipeline(SceneUtility kind);
     // rt_commands_end's draw of the factor or the lamps' light, rt_over's of the clear layer: `width` by `height` from the
     // scene's corner.

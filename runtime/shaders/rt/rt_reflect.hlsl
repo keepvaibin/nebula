@@ -222,6 +222,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             if (!look_.hit && m.metal >= kRtBareMetal && !environment_seen(here, s.smooth_, roughness, art, art_painted)) {
                 end = max(end, rt_bare_metal_floor());  // the reference's too (rt_shade.hlsli)
             }
+            // Only a surface the art gives a painted share (item byte 51, as rt_reference.hlsl takes it): a bare metal with
+            // none (Battlerock's chrome saucers) mirrors the scene, as the reference does; with the map as a floor it was
+            // 1.09 to 1.57 of the converged reference's light and greyed by the map's pink-white (RTAAA-037).
             // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
             // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:
             // Space Junk's chrome, never black where the game shows it bright), a channel at a time. Where the ray meets a
@@ -235,7 +238,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const bool own_body = look_.hit && item_here != 0u && look_.h.slot != 0u &&
                                   look_.h.slot == g_items.Load(g_at.x + (item_here - 1u) * kItemBytes);
             float3 painted_seen;
-            if ((!look_.hit || own_body) && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
+            if ((!look_.hit || own_body) && (bits & kSurfaceEnvironment) != 0u && painted_share > 0.0f && environment_seen(here, s.smooth_, roughness, art, painted_seen)) {
                 // A painted coat (its map is its paint) where the ray meets nothing: the paint alone, as the game draws it.
                 // The brighter of it and the sky laid the sky's grey-blue over Flip-Swap's red panels, whose added map
                 // stage is most of their look (RTAAA-008).

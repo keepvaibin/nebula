@@ -873,6 +873,9 @@ public:
     // (a dome, a glow, a drawn shadow); another camera's or no rows; blended or not in the depth; a mesh with no
     // structure; drawn after the tracer's point in the list (in the depth the apply sees, not in the scene).
     std::uint32_t frame_left[5]{};
+    // Draws whose mesh lies in an arena past the kPassMeshArenas the passes bind: traced, but their surface is the depth's
+    // facet (kMeshNone: no vertex normal, colour or map). Logged by the frame, never silent.
+    std::uint32_t frame_arena_full = 0u;
     // Opaque draws whose review row leaves them to the game (RtLook::raster): the row acts on a blended draw alone, so
     // these are traced as solids and the row does nothing. Counted and named, never silent (an invariant refuses any).
     std::uint32_t frame_raster_opaque = 0u;
