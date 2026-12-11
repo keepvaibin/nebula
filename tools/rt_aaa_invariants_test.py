@@ -333,22 +333,25 @@ def test_finite() -> None:
 
 PATHS = """[rt] caps d3d12: ray-queries=1 enabled=1 setting=1: ray tracing can run
 [rt] frame 30: paths a pixel: 0 pixels traced, the fewest 0, the median none; 0 at 1024 or more, 0 at the most kept (4096)
-[rt] frame 60: paths a pixel: 3686400 pixels traced, the fewest {a}, the median 1024 or more; 3686400 at 1024 or more, 0 at the most kept (4096)
-{snap}[rt] frame 90: paths a pixel: 3686400 pixels traced, the fewest {b}, the median the most kept; 3686400 at 1024 or more, 3686400 at the most kept (4096)
+[rt] frame 60: paths a pixel: 1000000 pixels traced, the fewest 16, the median 1024 or more; {a} at 1024 or more, 0 at the most kept (4096); the view's move 1.2e-07 turned, 0.00098 units, the eye's farthest coordinate 9614
+{snap}[rt] frame 90: paths a pixel: 1000000 pixels traced, the fewest {b}, the median the most kept; 1000000 at 1024 or more, 1000000 at the most kept (4096); the view's move 0 turned, 0 units, the eye's farthest coordinate 9614
 """
 
 
 def test_paths() -> None:
     snap = "[snapshot] C:/runs/x/pictures/later.ppm \n"
-    r = log_report(PATHS.format(a=1040, b=4096, snap=""), "paths")
-    check(not r.faults and not r.unproven and "frame 90" in r.passed[0], f"the log's last line, 4096 paths: passes {r.faults} {r.unproven}")
-    r = log_report(PATHS.format(a=1040, b=4096, snap=snap), "paths")
-    check(not r.faults and "frame 60" in r.passed[0], f"the last line before the picture is judged: {r.passed}")
-    r = log_report(PATHS.format(a=480, b=4096, snap=snap), "paths")
-    check(len(r.faults) == 1 and "fewest paths a pixel 480" in r.faults[0], f"480 paths at the picture: refused {r.faults}")
-    r = log_report(PATHS.format(a=1023, b=4096, snap=snap), "paths")
-    check(len(r.faults) == 1, f"1023 paths, one under the floor: refused {r.faults}")
-    r = log_report(PATHS.format(a=1040, b=4096, snap="").split("[rt] frame 60")[0], "paths")
+    r = log_report(PATHS.format(a=999980, b=4096, snap=""), "paths")
+    check(not r.faults and not r.unproven and "frame 90" in r.passed[0], f"the log's last line, every pixel at the most: passes {r.faults} {r.unproven}")
+    r = log_report(PATHS.format(a=999980, b=4096, snap=snap), "paths")
+    check(not r.faults and "frame 60" in r.passed[0] and "99.998 %" in r.passed[0],
+          f"the last line before the picture is judged; 20 edge pixels started again pass: {r.passed}")
+    r = log_report(PATHS.format(a=995000, b=4096, snap=snap), "paths")
+    check(not r.faults and r.passed, f"99.5 % at 1024 or more: passes {r.faults}")
+    r = log_report(PATHS.format(a=994999, b=4096, snap=snap), "paths")
+    check(len(r.faults) == 1 and "99.4999" not in r.faults[0] and "under 99.5 %" in r.faults[0], f"one pixel under 99.5 %: refused {r.faults}")
+    r = log_report(PATHS.format(a=0, b=4096, snap=snap), "paths")
+    check(len(r.faults) == 1, f"every pixel started again (the m10 hold at 16 paths): refused {r.faults}")
+    r = log_report(PATHS.format(a=999980, b=4096, snap="").split("[rt] frame 60")[0], "paths")
     check(not r.faults and r.unproven, "no pixel traced: unproven")
     r = log_report(GROUNDED.replace("{cue}", "").replace("{k}", "0"), "paths")
     check(not r.faults and r.unproven, "not an rt-paths run: unproven")
