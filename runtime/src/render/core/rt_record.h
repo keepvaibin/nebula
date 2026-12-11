@@ -37,6 +37,9 @@ constexpr std::uint32_t kRtmtBodyAt = 104u;       // f32 body: a clear thing's p
 constexpr std::uint32_t kRtmtShineAt = 108u;      // f32 shine: its highlight's gain (0 to 16); below 0 the class's own
 constexpr std::uint32_t kRtmtTintKeepAt = 112u;   // f32 tint_keep: below 0 the class's own
 constexpr std::uint32_t kRtmtEnvCoordAt = 116u;   // env_coord (from 1, 0 none), then env_space
+// Their low bits (the high bits a lamp's spot: rt_measure.rs spot_bits) and the spot's step in degrees (RTMT_SPOT_STEP).
+constexpr std::uint8_t kRtmtEnvCoordBits = 15u, kRtmtEnvSpaceBits = 7u;
+constexpr float kRtmtSpotStep = 3.0f;
 constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the mesh's own first)
 constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
@@ -101,6 +104,11 @@ struct RtLook {
     std::uint8_t environment = 0xFFu;
     std::uint8_t env_coord = 0u;
     std::uint8_t env_space = 0u;
+    // A lamp's spot (rt_glow.tsv's spot cell; rt_measure.rs spot_bits, in the high bits of bytes 116 and 117): its outer
+    // half angle in degrees (byte 117 bits 3-7, 3-degree steps; 0 not a spot) and its inner (byte 116 bits 4-7,
+    // fifteenths of the outer), about the lamp's axis: its mesh's thinnest side, model +z (rt_glue.cpp).
+    float spot_outer = 0.0f;
+    float spot_inner = 0.0f;
     // The coordinate its colour map is read through where a matrix moves the mesh's first (byte 118, from 1: a
     // scrolling fall's); 0 the mesh's own first.
     std::uint8_t base_coord = 0u;
@@ -217,10 +225,13 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.colour_unlit = (record[kRtmtFlags2At] & kRtmtColourUnlit2) != 0u;
     look.env_tint |= (record[kRtmtFlags2At] & kRtmtEnvByVertex2) != 0u ? kRtEnvTintArt : 0u;
     look.painted_lit = klass == kRtmtPainted && (record[kRtmtFlags2At] & kRtmtPaintedLit2) != 0u;
-    const bool environment = (flags & kRtmtEnvironment) != 0u && record[kRtmtEnvCoordAt] != 0u;
+    const std::uint8_t env_coord = static_cast<std::uint8_t>(record[kRtmtEnvCoordAt] & kRtmtEnvCoordBits);
+    const bool environment = (flags & kRtmtEnvironment) != 0u && env_coord != 0u;
     look.environment = environment ? record[kRtmtEnvMapAt] : std::uint8_t{0xFFu};
-    look.env_coord = environment ? record[kRtmtEnvCoordAt] : std::uint8_t{0u};
-    look.env_space = environment ? record[kRtmtEnvCoordAt + 1u] : std::uint8_t{0u};
+    look.env_coord = environment ? env_coord : std::uint8_t{0u};
+    look.env_space = environment ? static_cast<std::uint8_t>(record[kRtmtEnvCoordAt + 1u] & kRtmtEnvSpaceBits) : std::uint8_t{0u};
+    look.spot_outer = static_cast<float>(record[kRtmtEnvCoordAt + 1u] >> 3u) * kRtmtSpotStep;
+    look.spot_inner = look.spot_outer * static_cast<float>(record[kRtmtEnvCoordAt] >> 4u) / 15.0f;
     look.base_coord = record[kRtmtBaseCoordAt];
     look.warp_coord = static_cast<std::uint8_t>(record[kRtmtWarpAt] & 15u);
     look.warp_matrix = static_cast<std::uint8_t>(record[kRtmtWarpAt] >> 4u & 3u);
