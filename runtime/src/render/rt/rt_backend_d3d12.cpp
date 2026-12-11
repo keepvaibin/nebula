@@ -289,12 +289,14 @@ bool Backend::State::make_pipeline(unsigned index) {
     desc.Flags = pipeline_flags;  // its ray queries meet micromaps where there are any
     // Through the driver cache the renderer's pipelines use: a later start, or ray tracing turned on again, loads the pass
     // instead of compiling it.
+    const auto began = std::chrono::steady_clock::now();
     const HRESULT made = code.size != 0u ? core::utility_pipeline(device.Get(), desc, &pipelines[index]) : E_FAIL;
     if (FAILED(made)) {
         refused[index] = true;
         std::fprintf(stderr, "[rt] pass %u: the driver refused its pipeline (%08lx)\n", index, static_cast<unsigned long>(made));
         return false;
     }
+    rt_note_slow_pass(index, began);
     return true;
 }
 

@@ -1113,19 +1113,40 @@ void RenderCore::rt_start() {
         std::fprintf(stderr, "[rt] the device did not start the tracer: ray tracing is off\n");
         return;
     }
-    // Meshes placed before it started want their structures too.
+    // Meshes placed before it started want their structures too, in the form the config draws: the first frame starts the
+    // tracer (rt_follow_setting) before it reads the setting into curved_refine_ (begin_walk_frame), so by the member every
+    // mesh placed at boot was wanted plain and wanted again curved a frame later (RTAAA-044; rt_geometry.cpp keeps the last).
+    curved_refine_ = get_render_config().curved_surfaces;
     rt_curved_ = curved_refine_;
     registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     // Its pipelines are made on threads of their own while the raster draws (a cold driver cache held the game 19 to 21 s
-    // here); a test's start waits for them, so its pictures are traced from the scene's first frame.
+    // here); a test's start waits for them, so its pictures are traced from the scene's first frame. It waits in this
+    // chunk's walk once the raster's pipelines are queued (rt_hold_for_start), not here: the two sets are then made side by
+    // side. Waiting here left the raster's 30 workers idle while the tracer's passes compiled; on a cold driver cache that
+    // was 57 s of passes and then the start's whole raster set, and an FSR 3 test's boot passed the harness's 120 s hang
+    // limit at frame 9 (RTQA-046).
     rt_ready_ = false;
-    if (::galaxy::launch_args().started_hidden) {
-        rt_->wait_ready();
-    }
+    rt_hold_start_ = ::galaxy::launch_args().started_hidden;
     rt_ready_told();
     if (!rt_ready_) {
         std::fprintf(stderr, "[rt] the tracer's pipelines are being made: the raster draws until they are\n");
     }
+}
+
+// A hidden start's wait (rt_start), in the chunk the tracer started in, after its walk queued the raster's pipelines: the
+// game is told as soon as the tracer runs, as rt_follow_setting tells it, before any list of this chunk is walked. Until
+// then it was told the tracer does not draw, as a start that waited in rt_follow_setting told it until its wait ended.
+void RenderCore::rt_hold_for_start() {
+    if (!rt_hold_start_) {
+        return;
+    }
+    rt_hold_start_ = false;
+    if (rt_ == nullptr) {
+        return;
+    }
+    rt_->wait_ready();
+    rt_ready_told();
+    galaxy::rt_game_set_tracing(rt_ready_ && rt::rt_active());
 }
 
 // The tracer's start told once its pipelines are all made (RtWalk::ready): it runs from this frame.
@@ -1137,6 +1158,7 @@ void RenderCore::rt_ready_told() {
 }
 
 void RenderCore::rt_stop() noexcept {
+    rt_hold_start_ = false;
     if (rt_ != nullptr) {
         rt_->stop();
         delete rt_;
