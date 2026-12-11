@@ -263,9 +263,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (rt_indirect.hlsl).
     const uint view = g_more.z >> 16u & 7u;
     // Through a black hole's lens: the bent ray's light over the scene's (the sky's too) by its share (apply_put); in
-    // place of it where whole.
+    // place of it where whole. A pixel the tracer names no surface is the sky only where no draw stands there either: a
+    // draw it leaves out (no item: a thin rim, a part drawn past its prepass) is as near as the scene's depth puts it, and
+    // a hole behind it bends nothing (RTQA-048: one rim pixel of Flip-Swap's panels, its ray past the hole below them,
+    // swallowed black). A depth-only item (the sky's dome) stays the sky.
     if (view == 0u && g_lens[0].w > 0.0f) {
-        const float3 place = guide.a == 0.0f ? float3(0.0f, 0.0f, 0.0f) : place_at(pixel.xy);
+        const float3 place = guide.a != 0.0f || g_item_map.Load(pixel).x == 0u ? place_at(pixel.xy) : float3(0.0f, 0.0f, 0.0f);
         const float far_ = length(place);
         const float3 dir = far_ > 0.0f ? place / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f));
         float3 seen;
