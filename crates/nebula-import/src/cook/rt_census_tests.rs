@@ -240,6 +240,24 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     }
 }
 
+/// Splash foam is wet (FOAM_SPLASHES: roughness in FOAM_ROUGHNESS).
+#[test]
+fn splash_foam_is_wet() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let foam = in_family(&families, &FOAM_SPLASHES);
+    assert_eq!(foam.len(), FOAM_SPLASHES.len(), "each splash a material of the game");
+    let faults: Vec<String> = foam
+        .iter()
+        .filter_map(|&(model, material)| {
+            let row = review.merged(model, material)?;
+            let ok = row.class == Some(Class::WaterFoam) && row.roughness.is_some_and(|r| (FOAM_ROUGHNESS.0..=FOAM_ROUGHNESS.1).contains(&r));
+            (!ok).then(|| format!("splash {model} {material}: {:?} roughness {:?}", row.class, row.roughness))
+        })
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
 /// 4. Falls: every waterfall is foam (by its name or its row), and every back-face sheet of a fall is its front's
 /// twin (rt_water.tsv twin_backface), left out of the traced scene.
 #[test]
@@ -379,12 +397,15 @@ fn every_ice_floor_is_one_clear_ice() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     let floors = in_family(&families, &ICE_FLOORS);
-    let (mut faults, count) = held_to(review, &floors, &ICE, "ice");
+    // A lake's body is held to its own mirror-ice recipe below (ICE_LAKE_METAL), the other floors to ICE.
+    let lakes: BTreeSet<(&str, &str)> = ICE_LAKES.iter().map(|(m, b, ..)| (*m, *b)).collect();
+    let plain: BTreeSet<(&str, &str)> = floors.difference(&lakes).copied().collect();
+    let (mut faults, count) = held_to(review, &plain, &ICE, "ice");
     let (more, faces) = held_to(review, &in_family(&families, &ICE_FACES), &ICE_FACE, "ice face");
     faults.extend(more);
     let (more, sheets) = held_to(review, &in_family(&families, &ICE_SHEETS), &ICE_SHEET, "ice sheet");
     faults.extend(more);
-    assert!(count + faces + sheets >= 23 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
+    assert!(count + faces + sheets >= 22 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
     let stones = in_family(&families, &STONE_NOT_CLEAR);
     assert_eq!(stones.len(), STONE_NOT_CLEAR.len(), "each stone a material of the game");
     let (more, _) = held_to(review, &stones, &STONE, "stone");
@@ -405,6 +426,15 @@ fn every_ice_floor_is_one_clear_ice() {
         if !in_floors || !sheet {
             faults.push(format!("ice lake {model} {body}: not a drawn ice sheet that keeps its program ({:?})",
                                 b.map(|r| (r.class, r.thickness, r.traced_hidden, r.traced_raster, r.colour))));
+        }
+        // Its mirror-ice silver share: ICE's ior, tint and body, metal in ICE_LAKE_METAL at ICE_LAKE_ROUGHNESS.
+        let b = review.merged(model, body);
+        let mirror = b.as_ref().is_some_and(|r| {
+            r.class == Some(Class::Glass) && r.ior == ICE.ior && r.tint_keep == ICE.tint_keep && r.body == ICE.body
+                && r.roughness == Some(ICE_LAKE_ROUGHNESS) && r.metal.is_some_and(|m| (ICE_LAKE_METAL.0..=ICE_LAKE_METAL.1).contains(&m))
+        });
+        if !mirror {
+            faults.push(format!("ice lake {model} {body}: no mirror-ice silver share ({:?})", b.map(|r| (r.class, r.metal, r.roughness, r.ior))));
         }
         // The face, the game's painted frost sheen, left out: the body's traced mirror stands for it.
         let f = review.merged(model, face);
@@ -627,6 +657,14 @@ fn beings_are_soft_and_never_metal() {
         if !row.roughness.is_some_and(|r| (SOFT_ROUGHNESS.0..=SOFT_ROUGHNESS.1).contains(&r)) || row.metal != Some(0.0) {
             faults.push(format!("soft {model} {material}: roughness {:?} metal {:?}", row.roughness, row.metal));
         }
+    }
+    let polari = review.merged(POLARI.0, POLARI.1).and_then(|r| r.colour);
+    let brown = polari.is_some_and(|c| {
+        let (hue, sat) = super::super::material_marks::hue_saturation(c);
+        (POLARI_HUE.0..=POLARI_HUE.1).contains(&hue) && sat >= POLARI_SATURATION && c.iter().all(|v| *v <= POLARI_VALUE_MOST)
+    });
+    if !brown {
+        faults.push(format!("Polari {} {}: not deep chocolate-brown ({polari:?})", POLARI.0, POLARI.1));
     }
     for (model, material) in family(&families, "character") {
         let metal = review.merged(model, material).is_some_and(|r| r.class == Some(Class::Metal) || r.metal.is_some_and(|m| m > 0.0));
@@ -1181,6 +1219,10 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if let Some((.., lake)) = ICE_LAKES.iter().find(|(m, b, ..)| (*m, *b) == key) {
             let base: Vec<f32> = c[8].split(' ').filter_map(|v| v.parse().ok()).collect();
             let kept = base.len() == 3 && (0..3).all(|i| (base[i] - lake[i]).abs() <= 0.006);
+            let silver = (ICE_LAKE_METAL.0 - 0.005..=ICE_LAKE_METAL.1 + 0.005).contains(&number(4)) && (number(3) - ICE_LAKE_ROUGHNESS).abs() <= 0.006;
+            if !silver {
+                faults.push(format!("{pair}: a lake body cooked metal {} roughness {}, no mirror-ice silver share", c[4], c[3]));
+            }
             if class != "glass" || number(6) != 0.0 || c[13] == "1" || !kept {
                 faults.push(format!("{pair}: a lake body cooked {class} transmission {} hidden {} base {} (its program's {lake:?})", c[6], c[13], c[8]));
             }
@@ -1188,7 +1230,9 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if ice && (class != "glass" || (number(5) - 1.31).abs() > 0.005 || c[13] == "1") {
             faults.push(format!("{pair}: ice cooked {class} ior {} hidden {}", c[5], c[13]));
         }
-        if spheres.contains(&key) && (class != "glass" || number(3) > 0.02 || number(7) > 0.185 || c[13] == "1") {
+        // A sphere keeps its own tint (SPHERE_TINTS), within the cook's two places.
+        let sphere_tint = SPHERE_TINTS.iter().find(|(m, n, _)| (*m, *n) == key).map_or(0.15, |(.., t)| *t);
+        if spheres.contains(&key) && (class != "glass" || number(3) > 0.02 || (number(7) - sphere_tint).abs() > 0.005 || c[13] == "1") {
             faults.push(format!("{pair}: a glass sphere cooked {class} roughness {} tint {} hidden {}", c[3], c[7], c[13]));
         }
         if class == "metal" && (number(4) < 1.0 || !(TIER_A_ROUGHNESS.0 - 0.005..=TIER_A_ROUGHNESS.1 + 0.005).contains(&number(3))) {
@@ -1205,6 +1249,12 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         }
         if (tier_c.contains(&key) || gold.contains(&key)) && (glow <= 0.0 || c[9].split_whitespace().all(|v| v.parse::<f32>().unwrap_or(0.0) == 0.0)) {
             faults.push(format!("{pair}: a collectible cooked with no glow ({glow}) or emission {}", c[9]));
+        }
+        if key == POLARI && !c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).all(|v| v <= POLARI_VALUE_MOST + 0.005) {
+            faults.push(format!("{pair}: Polari cooked {}, not deep chocolate-brown", c[8]));
+        }
+        if FOAM_SPLASHES.contains(&key) && !(FOAM_ROUGHNESS.0 - 0.005..=FOAM_ROUGHNESS.1 + 0.005).contains(&number(3)) {
+            faults.push(format!("{pair}: splash foam cooked roughness {}", c[3]));
         }
         if soft.contains(&key) && (class != "dielectric" || number(4) != 0.0 || !(SOFT_ROUGHNESS.0..=SOFT_ROUGHNESS.1).contains(&number(3))) {
             faults.push(format!("{pair}: a Luma or Polari cooked {class} roughness {} metal {}", c[3], c[4]));

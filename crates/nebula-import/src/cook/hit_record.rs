@@ -3094,12 +3094,13 @@ lake	Body	painted				0.24 0.51 0.68
 
     #[test]
     fn the_reviews_falling_water_rows_say_water_foam() {
-        // The shipped rows for two falls (white water scatters: no tint, no mirror) name the class.
+        // The shipped rows for two falls' splash foam (white water scatters: no tint, no mirror) name the class, wet
+        // with a sheen (roughness 0.35 to 0.45, the owner's m12 audit 12-10: at 1.0 it read as chalk).
         for (stem, name) in [("heavenlybeachplanetwater", "ExFallMatSplash_v"), ("reversekingdomplanet", "taki_ike_v")] {
             let mut r = read(&painted());
             finish(stem, name, 0.0, &mut r);
             assert_eq!(r.class, Class::WaterFoam, "{stem} {name}");
-            assert!(r.roughness == 1.0 && r.tint_keep == 0.0, "{stem} {name}");
+            assert!((0.35..=0.45).contains(&r.roughness) && r.tint_keep == 0.0, "{stem} {name}");
         }
     }
 

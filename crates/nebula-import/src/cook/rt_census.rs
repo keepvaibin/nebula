@@ -188,6 +188,11 @@ pub const STONE_WORDS: [&str; 5] = ["rock", "stone", "brick", "iwa_", "renga"];
 /// ice by the ICE recipe (ICE_FLOORS), a sheet (thickness 0) drawn, its program kept (no colour cell), the lake's own
 /// blue as its program gives it: model, body, face, the lake's colour.
 pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
+/// A lake body's mirror-ice silver share (the owner, m12 audit 12-10, RTAAA-022): glass of metal ICE_LAKE_METAL (a
+/// back silvering, as MIRROR_FLOORS) at roughness ICE_LAKE_ROUGHNESS, ICE's ior, tint and body otherwise. As bare ice
+/// (ior 1.31) it reflected 2.4% at 50 degrees: Mario under his boots invisible in RT and the path tracer alike.
+pub const ICE_LAKE_METAL: (f32, f32) = (0.30, 0.35);
+pub const ICE_LAKE_ROUGHNESS: f32 = 0.02;
 pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
@@ -203,13 +208,13 @@ pub const ICE_CRACKS: [(&str, &str); 5] = [
 /// out is a shell (thickness 0, its two walls): its far face was that inside, so as a solid a look into it met no face
 /// to leave by and ended on nothing, the disc and the fish inside the Snow Capsule's ball gone (RTAAA-007, Agent 3
 /// 12-10 04:25, p26).
-/// Each sphere's tint its own (SPHERE_TINTS, AAA 12-10): Space Junk's dome and balls a crisp blue 0.18, Good Egg's
-/// capsule crystal clear 0.10, the rest 0.15.
+/// Each sphere's tint its own (SPHERE_TINTS, AAA 12-10): Space Junk's balls a sapphire-cyan edge 0.30 (the owner, m12
+/// audit 12-10: at 0.18 they read as nothing against dark space), Good Egg's capsule crystal clear 0.10, the rest 0.15.
 pub const SPHERE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: None, body: Some(0.0) };
 pub const SPHERE_TINTS: [(&str, &str, f32); 6] = [
     ("tamakoro", "Empty", 0.15),
-    ("bluestarcupsuleplanet", "FaceMat_v", 0.18),
-    ("ufobluestarcupsule", "FaceMat", 0.18),
+    ("bluestarcupsuleplanet", "FaceMat_v", 0.30),
+    ("ufobluestarcupsule", "FaceMat", 0.30),
     ("reversegravitytowerplanet", "IceMat_v", 0.10),
     ("reversegravitytowerplanetlow", "IceMat_v", 0.10),
     ("astrodomeentrancemachine", "mekadome1_v", 0.15),
@@ -253,7 +258,7 @@ pub const CRYSTAL_BOXES: [(&str, &str); 2] = [("crystalbox", "IndTex*"), ("cryst
 pub const CRYSTAL_BOX_MAT0: [f32; 3] = [161.0, 188.0, 238.0];
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
-pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.6);
+pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.7);
 pub const SPHERE_SHELLS: [(&str, &str); 3] =
     [("bluestarcupsuleplanet", "BackMat_v"), ("bluestarcupsuleplanet", "HaloMat_v_x"), ("ufobluestarcupsule", "BackMat")];
 
@@ -549,6 +554,22 @@ pub const PURPLE_COINS: [(&str, &str); 1] = [("purplecoin", "lambert3_v")];
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
 pub const SOFT: Recipe = Recipe { class: "dielectric", roughness: Some(0.8), ior: None, tint_keep: None, body: None };
 pub const SOFT_ROUGHNESS: (f32, f32) = (0.75, 0.85);
+/// Polari (the owner, m12 audit 12-10, RTAAA-021): deep dark chocolate-brown, a colour of POLARI_HUE at a saturation
+/// of at least POLARI_SATURATION and a value of at most POLARI_VALUE_MOST (his program's register cooks a pale
+/// stand-in, which read light grey).
+pub const POLARI: (&str, &str) = ("ticojii", "Body1_v");
+pub const POLARI_HUE: (f32, f32) = (15.0, 35.0);
+pub const POLARI_SATURATION: f32 = 0.45;
+pub const POLARI_VALUE_MOST: f32 = 0.3;
+/// Falling water's splash foam: wet, with a sheen, roughness in FOAM_ROUGHNESS (the owner, m12 audit 12-10: at 1.0
+/// it read as chalk).
+pub const FOAM_SPLASHES: [(&str, &str); 4] = [
+    ("heavenlybeachplanetwater", "ExFallMatSplash_v"),
+    ("reversekingdomplanet", "taki_ike_v"),
+    ("twinfalllakeplanet", "taki_v"),
+    ("twinfalllakeplanetlow", "taki_v"),
+];
+pub const FOAM_ROUGHNESS: (f32, f32) = (0.35, 0.45);
 pub const SOFT_BEINGS: [(&str, &str); 10] = [
     ("butler", "Body1_v"),
     ("tico", "Body1_v"),
