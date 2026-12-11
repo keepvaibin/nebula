@@ -514,7 +514,9 @@ bool a_beam_keeps_its_way_share_and_reach() {
 // A cone of light (rt_emitters.h rt_cone_of): a ring of 8 vertices of radius 10 at z 0 and one of radius 100 at z 400
 // is a cone from the narrow ring along +z, its radius 10, its length 400, its spread 90 / 400; taken through rows that
 // double it and move it, all of those doubled and moved. Its rings swapped it runs the other way. A cylinder (both rings
-// 100) and a short wide funnel (length under the wide radius) are none. As a lamp its spread rides in its kind word
+// 100) and a short wide funnel (length under the wide radius) are none, and so is a shape fatter between its ends than
+// the cone through them: a spindle (a tip, a ring of 100 at the middle, a ring of 60 at the far end) and a Star Bit (five
+// spikes of 40 about its middle between a tip and a spread of spikes at the far end). As a lamp its spread rides in its kind word
 // (1/4096 a unit), it keeps a candela, and finish makes its colour I spread^2 / r^2 over the exposure.
 bool a_cone_of_light_is_measured_and_spreads() {
     bool ok = true;
@@ -552,6 +554,27 @@ bool a_cone_of_light_is_measured_and_spreads() {
     std::vector<float> funnel = rings(10.0f, 100.0f, 60.0f);
     const float lo_f[3] = {-100, -100, 0}, hi_f[3] = {100, 100, 60};
     ok &= expect(!rt_cone_of(bytes(funnel), 16u, 12u, lo_f, hi_f, identity, none), "a short wide funnel is none");
+    {
+        std::vector<float> spindle = {0.0f, 0.0f, 0.0f};
+        for (int k = 0; k < 8; ++k) {
+            const float a = 0.785398f * static_cast<float>(k);
+            spindle.insert(spindle.end(), {100.0f * std::cos(a), 100.0f * std::sin(a), 200.0f});
+            spindle.insert(spindle.end(), {60.0f * std::cos(a), 60.0f * std::sin(a), 400.0f});
+        }
+        const float lo_s[3] = {-100, -100, 0}, hi_s[3] = {100, 100, 400};
+        ok &= expect(!rt_cone_shape_of(bytes(spindle), 17u, 12u, lo_s, hi_s).found && !rt_cone_of(bytes(spindle), 17u, 12u, lo_s, hi_s, identity, none),
+                     "a spindle, fat at its middle, is no cone");
+        std::vector<float> star = {0.0f, 0.0f, -41.0f};  // the tip
+        for (int k = 0; k < 5; ++k) {
+            const float a = 1.256637f * static_cast<float>(k);
+            star.insert(star.end(), {40.0f * std::cos(a), 40.0f * std::sin(a), 0.0f});           // a spike about the middle
+            star.insert(star.end(), {12.0f * std::cos(a + 0.6f), 12.0f * std::sin(a + 0.6f), 0.0f});  // between spikes
+            star.insert(star.end(), {30.0f * std::cos(a), 30.0f * std::sin(a), 41.0f});          // the far end's spread
+        }
+        const float lo_b[3] = {-40, -40, -41}, hi_b[3] = {40, 40, 41};
+        ok &= expect(!rt_cone_shape_of(bytes(star), 16u, 12u, lo_b, hi_b).found && !rt_cone_of(bytes(star), 16u, 12u, lo_b, hi_b, identity, none),
+                     "a Star Bit is no cone");
+    }
     // A model's mesh (C6): its shape measured once from its positions (rt_cone_shape_of, as the registries do), then
     // placed under each frame's matrix (rt_cone_place), is the cone measured and placed at once under that matrix.
     const RtConeShape shape = rt_cone_shape_of(bytes(cone_v), 16u, 12u, lo, hi);

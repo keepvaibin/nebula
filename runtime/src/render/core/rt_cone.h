@@ -8,7 +8,9 @@
 //
 // The shape: the vertices (`count` places of three floats `stride` bytes apart, the box `lo` to `hi`) measured along the
 // box's longest side, each end's width the farthest of the vertices in the end's kRtConeBand of the length from that
-// end's middle. Placed: a cone where the wide end is at least kRtConeRatio times the narrow one (at least
+// end's middle, and every vertex within the straight-sided surface between the two ends (its width there by the ends',
+// lerped along the axis, kRtConeSlack of the wide end's width over): a shape fatter between its ends than a cone (a Star
+// Bit, its spike tips at the middle; a spindle, a bulb) is none, whatever its ends. Placed: a cone where the wide end is at least kRtConeRatio times the narrow one (at least
 // kRtConeNarrowest, in the world's units) and the length at least the wide end's radius: its apex the narrow end's
 // middle and its way toward the wide end, taken to the world by `rows` (3 rows of 4), its radius at the apex, its length
 // and its widening a unit along it. False for any other shape (a bulb, a ring, a rod: their glow stays a lamp about
@@ -22,7 +24,7 @@
 
 namespace galaxy::render::core {
 
-inline constexpr float kRtConeBand = 0.15f, kRtConeRatio = 2.5f, kRtConeNarrowest = 5.0f;
+inline constexpr float kRtConeBand = 0.15f, kRtConeRatio = 2.5f, kRtConeNarrowest = 5.0f, kRtConeSlack = 0.1f;
 inline constexpr float kRtBeamMostSpread = 4.0f;  // a cone's half angle at most 76 degrees
 
 struct RtConeShape {
@@ -95,6 +97,23 @@ struct RtCone {
         }
     }
     const int narrow = width[0] <= width[1] ? 0 : 1, wide = 1 - narrow;
+    // Within the cone between the ends: each vertex's distance from the line through the ends' middles at most the width
+    // lerped from the narrow end's to the wide end's at its place along the axis (C6: Star Bits, fat between a spike tip
+    // at one end and a spread of spikes at the other, read as cones and lit one way only).
+    const float slack = kRtConeSlack * width[wide];
+    for (std::uint32_t v = 0; v < count; ++v) {
+        float p[3];
+        place(v, p);
+        const float from_lo = (p[axis] - lo[axis]) / along_local;
+        const double t = narrow == 0 ? from_lo : 1.0f - from_lo;  // 0 at the narrow end, 1 at the wide
+        const double c1 = middle[narrow][0] + (middle[wide][0] - middle[narrow][0]) * t;
+        const double c2 = middle[narrow][1] + (middle[wide][1] - middle[narrow][1]) * t;
+        const double d1 = p[a1] - c1, d2 = p[a2] - c2;
+        const double allowed = width[narrow] + (width[wide] - width[narrow]) * t + slack;
+        if (d1 * d1 + d2 * d2 > allowed * allowed) {
+            return shape;
+        }
+    }
     shape.found = true;
     shape.axis = static_cast<std::uint8_t>(axis);
     shape.apex_local[axis] = narrow == 0 ? lo[axis] : hi[axis];
