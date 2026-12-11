@@ -14,10 +14,6 @@ RT_FORMAT(rgba8) RWTexture2D<float4> g_base : register(u4);
 // The second layer's item at the pixel, from 1 (0: none), as its low ten bits and the rest, each exact in a half: the
 // blended draws own this layer's light where it is theirs (program.hlsli traced_mirror_own). Bound on that layer only.
 RT_FORMAT(rg16f) RWTexture2D<float2> g_layer_item : register(u5);
-// Glass drawn over a copy of the frame (item word 20 kRtFramedCopy): its program's colour with the copy read black, a 1;
-// over a mirror's view (kRtFramedMirror) a 0.5 (0 elsewhere). g_base holds it with the copy read white; rt_clear.hlsl lays the view through by the difference, as
-// the game lays its copy of the frame. Bound on the second layer only.
-RT_FORMAT(rgba8) RWTexture2D<float4> g_framed : register(u6);
 
 // The surface's own normal from the depth around the pixel: across and down, each from the neighbour nearer in
 // depth, so an edge takes its own side.
@@ -227,9 +223,6 @@ void no_surface(uint2 id, bool second) {
     g_motion[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     g_material[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     g_base[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    if (second) {
-        g_framed[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
 }
 
 // The item map's triangle where the prepass could not name it (a Vulkan device without geometry shaders).
@@ -416,7 +409,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     if (second && item == 0u) {
         g_guide[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no blended surface here: its filters leave the pixel
-        g_framed[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;  // and the picture keeps the opaque layer's light
     }
     const float depth = g_depth_map.Load(int3(pixel, 0));
@@ -578,8 +570,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         float4 m = g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate, level);
         // Its colour from the map whose colour it shows (item word 20; rt_shade.hlsli rt_hit_read), its alpha from
         // the first.
-        const uint colour_word = g_items.Load(at_item + 80u);  // a framed draw's marker reads the first map
-        const uint colour_map = colour_word == kRtFramedCopy || colour_word == kRtFramedMirror ? third.x : colour_word;
+        // A word of the reserved top sixteen (none, or a marker the glue no longer gives a meaning) reads the first map:
+        // never an index past the maps.
+        const uint colour_word = g_items.Load(at_item + 80u);
+        const uint colour_map = colour_word >= 0xFFFFFFF0u ? third.x : colour_word;
         if (colour_map != third.x && colour_map != 0xFFFFFFFFu) {
             g_textures[NonUniformResourceIndex(colour_map)].GetDimensions(map_width, map_height);
             const float colour_level = stepped ? rt_footprint_level(colour_map, map_steps.xy, map_steps.zw)
@@ -607,7 +601,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Its material's program (item word 18; rt_hit_read): on the map's sample and the vertex's colour, the light painted
     // into whichever carries it taken out first.
     const uint program = g_items.Load(at_item + 72u);
-    float4 framed = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float over = 1.0f;  // what its program passes white by (rt_program_colour_over)
     float paint_alpha = -1.0f;  // the alpha the game blends its colour by, where that colour is the game's own
     if ((program & kRtProgramFlag) != 0u && shaded.z < kMeshNone) {
@@ -627,57 +620,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                                           g_items.Load(at_item + 64u), lit_place, g_items.Load(at_item + 100u), coordinate,
                                           float2(map_per_pixel, level_bias), other_at, program_env, rt_env_added_mean(at_item, normalize(smooth_), program_env, metal_mean), program_alpha, over);
         paint_alpha = program_alpha;
-        // Glass over the frame's copy: the copy is its colour map, read white above (no map); read black, what the
-        // program lays over it whatever shows through (Freezeflame's cyan lake and crystal cages: lerp(K, copy, ras)).
-        const uint framed_word = g_items.Load(at_item + 80u);
-        if (second && (framed_word == kRtFramedCopy || framed_word == kRtFramedMirror)) {
-            framed = float4(saturate(rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u,
-                                                       float4(0.0f, 0.0f, 0.0f, sample_.a), vertex, g_items.Load(at_item + 64u),
-                                                       lit_place, g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, level_bias))),
-                            framed_word == kRtFramedMirror ? 0.5f : 1.0f);
-        }
-        // A glass shell whose colour is its painted reflection (its colour map is its environment map: the air bubbles
-        // of Space Junk and StarDust, lerp(C1, C0, env x env)): its program on that map read as the draw reads it (the
-        // normal's coordinate, not the mesh's), with its alpha, for the clear layer to lay over the view through as the
-        // game blends it. Read through the mesh's coordinate the shells traced as dark glass with a grey rim.
-        // A glass whose program reads its painted reflection beside another colour map (Good Egg's capsule, IceMat_v:
-        // its vertex colour less C1 plus K x a frost map, at the vertex's alpha less the reflection's) is the same veil:
-        // its program on its colour map at the hit and its reflection's map by the normal. As clear glass it took no
-        // veil, and its tint over the tower read a dark smoke where the game lays a pale frost (RTQA-005).
-        if (second && framed.a == 0.0f && class_ == kClassGlass) {
-            const uint shell_block = g_items.Load(at_item + 84u);
-            const uint shell_texture = shell_block != 0u ? g_items.Load(shell_block) : 0xFFFFFFFFu;
-            // Its reflection's map the map its program samples: the item's colour map, or, where its colour reads no map
-            // (the bubbles' FaceMat: a register's white by the reflection's alpha), none, its program's map that alpha's.
-            const bool own_map = shell_block != 0u && (shell_texture == third.x || third.x == 0xFFFFFFFFu);
-            // Else one of its program's other maps (item word 25: rt_glue.cpp rt_program_maps).
-            const uint program_maps = g_items.Load(at_item + 100u);
-            bool beside = false;
-            if (!own_map && shell_block != 0u && program_maps != 0u) {
-                [unroll] for (uint n = 0u; n < 8u; ++n) {
-                    const uint word = g_items.Load(g_at.x + program_maps + n * 4u);
-                    beside = beside || (word != 0xFFFFFFFFu && (word & kRtMapIndex) == shell_texture);
-                }
-            }
-            float4 shell_map;
-            const bool sampled = (own_map || beside) && rt_environment_sample(at_item, normalize(smooth_), 0.0f, shell_map);
-            // The census of the glass shells (rt_glue.cpp): candidates, with a block, its map the colour map, sampled.
-            rt_count_sum(40u, 1u);
-            rt_count_sum(41u, shell_block != 0u ? 1u : 0u);
-            rt_count_sum(42u, own_map ? 1u : 0u);
-            rt_count_sum(43u, sampled ? 1u : 0u);
-            if (sampled) {
-                float shell_alpha, shell_over;
-                const float3 shell = own_map ? rt_program_colour_alpha(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, shell_map,
-                                                                       vertex, g_items.Load(at_item + 64u), lit_place, program_maps,
-                                                                       coordinate, float2(map_per_pixel, level_bias), shell_alpha)
-                                             : rt_program_colour_over(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_,
-                                                                      vertex, g_items.Load(at_item + 64u), lit_place, program_maps, coordinate,
-                                                                      float2(map_per_pixel, level_bias), other_at, shell_texture, shell_map,
-                                                                      shell_alpha, shell_over);
-                framed = float4(saturate(shell), kRtShellLeast + (kRtShellMost - kRtShellLeast) * saturate(shell_alpha));
-            }
-        }
+        // Glass, crystal and ice are their optics alone (rt_transmit.hlsl, rt_clear.hlsl): what the game paints over a copy
+        // of the frame, over a mirror's view or as a painted reflection on a shell is the console's stand-in for refraction
+        // and reflection, which the tracer gives itself; none of it is laid over the traced view (RT-AAA spec, Rule 0).
         // A body of water whose colour map is its painted environment (Beach Bowl's and the Floater Land's sea, GxCupMat:
         // the sphere map by the normal plus K0, at the register's alpha): its program on that map read as the draw reads
         // it, by the normal's coordinate. Read through the mesh's coordinate the sea took one texel of the sphere map,
@@ -733,7 +678,4 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float layer_alpha = shaded.z >= kMeshNone ? 0.0f : paint_alpha >= 0.0f ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint_alpha)
                                                                                  : kRtLayerOwn;
     g_base[id.xy] = rt_finite(float4(saturate(base.rgb), second ? layer_alpha : rt_base_alpha(shaded.z < kMeshNone, over)));
-    if (second) {
-        g_framed[id.xy] = rt_finite(framed);
-    }
 }
