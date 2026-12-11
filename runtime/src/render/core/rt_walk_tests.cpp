@@ -271,7 +271,9 @@ bool the_indirect_light_plans_its_passes() {
     }
     ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
     // The reads a pass may go without: I and the specular picture at the apply; I and the lamps' highlights at the
-    // reflections and their composite, R at the composite. The gather's histories are pairs.
+    // reflections and their composite, R at the composite; I at the clear layer's transmit, whose hit through glass takes
+    // the opaque layer's I only where it ran this frame (g_pass.z bit 0, rt_transmit.hlsl transmit_shade). The gather's
+    // histories are pairs.
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
             const bool allowed = (node.shader == RtShader::Apply &&
@@ -282,6 +284,7 @@ bool the_indirect_light_plans_its_passes() {
                                   (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
                                    res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem)) ||
                                  (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
+                                 (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
                                  (node.shader == RtShader::ReflectOut && res == RtRes::Reflect);
