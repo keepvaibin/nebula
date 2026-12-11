@@ -417,7 +417,22 @@ pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v
 /// class metal, which keeps none): the Observatory's star plates, a polished silver (a gloss of metal 1: the F0 the
 /// program's colour, dark with no Grand Star returned; as class metal a cooked white silver, 4.6x RT off at 0 stars);
 /// the warp pipe, its inside its baked dark.
-pub const LIVE_PROGRAMS: [(&str, &str); 2] = [("astrostarplate*", "silver_v*"), ("earthenpipe", "EarthenPipeMat_v*")];
+pub const LIVE_PROGRAMS: [(&str, &str); 4] = [
+    ("astrostarplate*", "silver_v*"),
+    ("earthenpipe", "EarthenPipeMat_v*"),
+    ("astrodomeobservatory", "Telescope_v"),
+    ("astrodomeobservatory", "Pointer_v"),
+];
+/// Live brass (RTAAA-043): the Observatory's telescope, whose brass is its vertex colour times its map and a metal sphere
+/// map, unlit. Read as a base it is a flat 0.5 grey, so the cook filed it as clear glass and the tracer drew it black. As
+/// the star plates' silver: a gloss of metal 1 (LIVE_BRASS_ROUGHNESS), the F0 its live program's colour.
+pub const LIVE_BRASS: [(&str, &str); 1] = [("astrodomeobservatory", "Telescope_v")];
+pub const LIVE_BRASS_ROUGHNESS: f32 = 0.25;
+/// Live glows (RTAAA-043): the Observatory's compass star on the floor of the galaxy map, an unlit layer blended over the
+/// floor (about 0.7 alpha) whose gold is its vertex colour times its map and a metal sphere map. Filed as clear glass it
+/// read as an opaque black mirror; it is a glow (class emissive) of its live program's colour, blended as the game blends
+/// it, the floor tiles seen through it.
+pub const LIVE_GLOWS: [(&str, &str); 1] = [("astrodomeobservatory", "Pointer_v")];
 /// The glass the game drew over its raster until m10, traced clear since (AAA 12-10: no raster row at all): Floater
 /// Land's cage pane, a thin pane as its twin in breakablecage.
 pub const TRACED_PANES: [(&str, &str); 2] = [("breakablecagel", "gaeasu_v"), ("breakablecage", "gaeasu_v")];
