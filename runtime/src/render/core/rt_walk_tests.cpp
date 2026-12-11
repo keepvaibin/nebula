@@ -538,6 +538,32 @@ bool a_cone_of_light_is_measured_and_spreads() {
     // Far along it (the shader's (r / R)^2), I / d^2 over the exposure, within the apex's own few percent.
     const float d = 2000.0f, width = e.radius + cone.spread * d, far_share = e.colour[0] * (e.radius / width) * (e.radius / width);
     ok &= expect(std::fabs(far_share - 400.0f / (exposure * 20.0f * 20.0f)) < 0.05f * far_share, "I / d^2 far along it");
+    // As a spot (kRtEmitterSpot, rt_glue.cpp's cones): its inner and outer half angles in its kind word, its way in its
+    // shape as a beam's, its colour and reach a lamp's from its candela; no way, no light.
+    RtEmitterList spots;
+    spots.begin();
+    RtLamp lamp;
+    lamp.id = 0x5908;
+    lamp.kind = kRtEmitterSpot;
+    std::copy_n(cone.way, 3u, lamp.direction);
+    lamp.radius = cone.radius;
+    lamp.outer_degrees = 38.0f;
+    lamp.inner_degrees = 20.0f;
+    lamp.candela = 450.0f;
+    lamp.colour[0] = lamp.colour[1] = lamp.colour[2] = 1.0f;
+    RtLamp wayless = lamp;
+    std::fill_n(wayless.direction, 3u, 0.0f);
+    ok &= expect(!spots.add_lamp(wayless, eye) && spots.emitters().empty(), "a spot with no way is none, and leaves no emitter");
+    ok &= expect(spots.add_lamp(lamp, eye), "a spot is a light");
+    spots.finish(exposure);
+    const RtEmitter& s = spots.emitters()[0];
+    const auto degrees = [](std::uint32_t step) { return static_cast<float>(step) * kRtSpotAngleStep; };
+    ok &= expect((s.kind & 0xFFFFu) == kRtEmitterSpot && (s.shape & 7u) == kRtShapeBeam, "its kind and shape");
+    ok &= expect(std::fabs(degrees(s.kind >> 16u & 255u) - 20.0f) < kRtSpotAngleStep && std::fabs(degrees(s.kind >> 24u) - 38.0f) < kRtSpotAngleStep,
+                 "its inner and outer cones in its kind word");
+    const float spot_metres = s.radius / kRtUnitsPerMetre;
+    ok &= expect(std::fabs(s.colour[0] - 450.0f / (exposure * spot_metres * spot_metres)) < 1e-3f * s.colour[0] && s.reach > s.radius,
+                 "its colour a lamp's from its candela, a reach of its own");
     return ok;
 }
 
@@ -1457,6 +1483,16 @@ bool a_record_reads_back_whole() {
     ok &= expect(look.known && (look.look & 255u) == kRtmtGlass && (look.look >> 16u & 255u) == 10u, "its class and roughness");
     ok &= expect((look.index >> 12u & 255u) == 31u && (look.index & 255u) == 153u, "its index and its tint keep (0.6 x 255)");
     ok &= expect(look.through >> 26u == 63u, "the sun's share on its far side");
+    // Air (ior 1.0, an air bubble's row) is index 1, never 0 (the class's own: glass 1.5); a record of no index keeps 0.
+    RtLook air;
+    put(12u, 1.0f);
+    rt_look_of_record(record, air);
+    ok &= expect((air.index >> 12u & 255u) == 1u, "air's index is 1.01, not the class's own");
+    RtLook unset;
+    put(12u, 0.0f);
+    rt_look_of_record(record, unset);
+    ok &= expect((unset.index >> 12u & 255u) == 0u, "no index: the class's own");
+    put(12u, 1.31f);
     const auto channel = [&](unsigned c) {
         const float root = static_cast<float>(look.through >> (8u * c) & 255u) / 255.0f;
         return root * root * kRtEmissionMost;

@@ -61,10 +61,10 @@ class RasterRows(unittest.TestCase):
         with self.assertRaises(ValueError):
             tool.census("itembubble\tLifeBubble_Mat\tglass\n")
 
-    def test_the_shipped_table_has_its_raster_rows(self):
+    def test_the_shipped_table_has_no_raster_rows(self):
+        # RT-AAA-DEFINITIVE-SPEC: no material is left to the raster while tracing (Agent 8's m11 table: 11 -> 0).
         rows = tool.raster_rows(tool.MATERIALS.read_text(encoding="utf-8"))
-        self.assertGreater(len(rows), 0)
-        self.assertTrue(all(r.model and r.material for r in rows))
+        self.assertEqual([(r.model, r.material) for r in rows], [])
 
     def test_the_command_exits_by_its_faults(self):
         with tempfile.TemporaryDirectory() as folder:

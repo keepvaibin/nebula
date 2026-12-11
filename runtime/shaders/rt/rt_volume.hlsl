@@ -45,8 +45,32 @@ float3 volume_place(float3 cell) {
     return rt_eye_ray(g_ray, pixel) * air_slice_depth(cell.z);
 }
 
-// The local lights in the air: 4 candidates of the grid's cell by RIS, one kept.
+// Under water a lamp's light reaches the eye through the water's forward phase (kUnderForward), whose peak (28 times
+// the mean at g 0.75) is a few degrees wide: narrower than a froxel, which takes the phase at one point. A froxel's
+// phase is held to the peak's mean over a cone kLampPhaseCone about it (Henyey-Greenstein's integral over the cone,
+// hg_cone_mean): the halo about a lamp seen past it keeps its shape, and a lamp just in front of the eye no longer
+// lays its whole peak over every cell between (the held Koopa shell's searchlight bleached the view and Mario a mint
+// white at 2.11 of RT off, L-MTL-shell).
+static const float kLampPhaseCone = 0.766f;  // cos 40 degrees
+float hg_cone_mean(float g, float mu0) {
+    const float d1 = 1.0f / (1.0f - g), d0 = rsqrt(max(1.0f + g * g - 2.0f * g * mu0, 1e-6f));
+    return (1.0f - g * g) / g * (d1 - d0) / max(1.0f - mu0, 1e-4f);
+}
+// A lamp's light in the water's air is the light about it, never more: past kLampAirMost of the stage's full light (the
+// volume's unit) a froxel takes it by a smooth knee (x / (1 + x / most): whole where faint, eased toward most where
+// bright), so the cells next to a lamp at the eye (the shell's lamp a hand's width in front of the camera's subject)
+// cannot outshine the scene behind them, while a vent's halo a way off keeps its colour and its falloff (L-VOLC).
+static const float kLampAirMost = 3.0f;
+float3 lamp_knee(float3 light) {
+    return light / (1.0f + rt_lum(light) / kLampAirMost);
+}
+
+// The local lights in the air: 4 candidates of the grid's cell by RIS, one kept. Under water each candidate by its
+// beam's cone (emitter_light: a beam lights only ahead of its disc) and the one kept by its shadow ray on every preset:
+// a lamp's light reaches the water behind what holds it only round it (the shell's searchlight shines ahead of the
+// shell, never back through Mario onto the water between him and the eye).
 float3 air_lights(float3 at, bool shadowed, inout uint seed) {
+    shadowed = shadowed || rt_eye_under();
     if (g_shade.grid.z == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
@@ -78,7 +102,8 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed) {
         // the froxel on to the eye: a halo where the eye looks toward the lamp), and what the water takes of its beam
         // on the way from the lamp (rt_water_absorb, as the lamp's light on a surface under water: rt_lights.hlsl).
         if (rt_eye_under() && far2 > 1e-8f && dot(at, at) > 1e-8f) {
-            light *= rt_hg4pi(dot(-facing, -normalize(at)), kUnderForward) * rt_water_absorb(sqrt(far2));
+            const float phase = min(rt_hg4pi(dot(-facing, -normalize(at)), kUnderForward), hg_cone_mean(kUnderForward, kLampPhaseCone));
+            light *= phase * rt_water_absorb(sqrt(far2));
         }
         const float target = rt_lum(light);
         if (!(target > 0.0f)) {
@@ -177,7 +202,10 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     // The emitters alone (--diagnostics rt-added, g_more.z bit 7): no sun, no sky in the air either. Else the
     // stage's light's share in linear light, the model's under the relight.
     const float3 share = (g_more.z & 128u) != 0u ? float3(0.0f, 0.0f, 0.0f) : rt_air_share(s, v);
-    const float3 lamps = g_pass.y != 2u ? air_lights(at, high, seed) : float3(0.0f, 0.0f, 0.0f);  // Low: the sun and the sky alone
+    float3 lamps = g_pass.y != 2u ? air_lights(at, high, seed) : float3(0.0f, 0.0f, 0.0f);  // Low: the sun and the sky alone
+    if (rt_eye_under()) {
+        lamps = lamp_knee(lamps);
+    }
     float4 now = float4(share + lamps, (v.r + v.g + v.b) * (1.0f / 3.0f));
     float4 now_lamps = float4(lamps, s);
 #if defined(RT_VOLUME_REFERENCE)

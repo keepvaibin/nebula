@@ -37,6 +37,8 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u0);
 static const float kReflectReach = 4000000.0f;
 static const uint kLobeDraws = 4u;  // draws of the lobe before the mirror's own direction
 
+// A conductor's least metal for the void's floor (the reflection of open space where its ray meets nothing).
+static const float kBareMetal = 0.7f;
 // The pixel's item word 15 (bits 12-19 its index or a metal's kind); 0 where no item is known.
 uint mirror_word(int3 here) {
     const uint item = g_item_map.Load(here).x;
@@ -273,6 +275,16 @@ void main(uint3 id : SV_DispatchThreadID) {
                               rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
                 }
                 end = rt_hit_radiance_with(look_.h, kRtShadeSunRay | kRtShadeLightRay, o, d_known, d_seen, seed);
+            }
+            // A bare conductor (metal at least kBareMetal) whose ray meets nothing: never darker than the dome prefiltered
+            // whole (the split sum's roughest level: the lighting sky's mean, a nebula's colour, at least open space's
+            // starlight) or the art's fill in the frame's ambient hue (the starlight and the stage's bounce that a void
+            // between stars still gives back): a gold or chrome plate in open space keeps its edge and its colour where a
+            // sharp ray into the black between the stars showed it pitch black. A met thing is the reflection as it stands.
+            if (!look_.hit && m.metal >= kBareMetal) {
+                const float3 sky = rt_sky_mean();
+                const float fill = max(g_sun_curve[1].w, 0.0f);
+                end = max(end, max(sky, rt_frame_ambient(sky) * (fill / max(rt_lum(sky), 1e-6f))));
             }
             // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
             // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:

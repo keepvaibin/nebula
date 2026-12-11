@@ -433,9 +433,9 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         }
         // Its colour from the map whose colour it shows (item word 20), its alpha from its first map (word 8), one
         // map where they are the same.
-        // A framed draw's marker in word 20 (kRtFramedCopy, kRtFramedMirror) reads its first map.
+        // A marker in word 20 (none is written: any word past the maps' range) reads its first map, as rt_surface does.
         const uint colour_word = g_items.Load(at + 80u);
-        const uint colour_map = colour_word == kRtFramedCopy || colour_word == kRtFramedMirror ? w2.x : colour_word;
+        const uint colour_map = colour_word >= 0xFFFFFFF0u ? w2.x : colour_word;
         float2 lod = float2(0.0f, 0.0f);  // the colour map's footprint (rt_program_colour)
         float3 other = float3(0.0f, 0.0f, 0.0f);  // the program's other coordinate, z its area the ray's cone covers
         bool painted_map = false;          // the colour map read through the normal's coordinate (rt_map_painted)
@@ -1033,8 +1033,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
 }
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water,
@@ -1056,8 +1055,7 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
     const float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    const float3 fill = rt_fill_light(g_at.x + h.item * kItemBytes, h.ns, h.at, own);
-    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + fill + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + sky_o, rt_hit_mirrored(h, m, lobes, d, sky_o), highlight);
 }
 
 // ---- What a mirrored ray sees: one function for every mirror the passes trace.

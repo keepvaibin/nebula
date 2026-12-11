@@ -9,24 +9,26 @@
 # glint under a star bit, a star bit under a launch star or a Luma, those under a power star, under a grand
 # star, under the Observatory's core. A long thin model (an electric rail) takes its value a metre of its length.
 # A mod's pack may carry a file of the same form.
-# 12-10 (RTQA-010, Agent 9's mark of 09:39): coins and free Star Bits are no lamps; the game lights nothing with them.
-# Lit, 22 Star Bits by the Yellow Toad's pier (the first colour orange) and a coin laid an orange pool on the
-# planks and the sand below. The Star Bits inside crystal cages (starpiecedummy) keep theirs: they light the cage
-# from within.
-starpiece	own	0
-starpiececluster	own	0
-starpiecemother	own	0
-kinopiogoodsstarpiece	own	0
-ticofatgoodsstarpiece	own	0
-coin	1.0 0.80 0.25	0
-coinflower	1.0 0.80 0.25	0
+# AAA (12-10, the owner: physical truth, never RT-off's unlit): every coin and Star Bit a collectible's gentle glint
+# (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
+# (rt_effects.tsv CoinGet01, now 0). Lumas 650 to 900, the Power Star 1000, the Grand Star 2500, Rainbow Mario 1500,
+# Ice Mario 350, Captain Toad's headlamp 450 warm gold, Kingfin's eyes 1800, Bonefin's lava 1500, every electric
+# rail 1000 a metre, the beams 800, the barriers 600, Good Egg's capsule lamps 80 to 150; lava pools a saturated
+# orange-red at 30 cd per square metre.
+starpiece	own	50
+starpiececluster	own	50
+starpiecemother	own	50
+kinopiogoodsstarpiece	own	50
+ticofatgoodsstarpiece	own	50
+coin	1.0 0.80 0.25	50
+coinflower	1.0 0.80 0.25	50
 # purplecoin: no light (12-10, RTAAA-009): shown as the game draws it (rt_census.rs TIER_C_SHOWN); at the castle's night
 # its violet lamp lit the patch inside each coin's own sun shadow, purple streaks where the game draws grey.
 questioncoin	1.0 0.82 0.28	60
-koopaplatecoin	1.0 0.80 0.25	40
+koopaplatecoin	1.0 0.80 0.25	50
 bluechip	0.30 0.62 1.0	40
 yellowchip	1.0 0.85 0.30	40
-powerstar	1.0 0.90 0.40	900
+powerstar	1.0 0.90 0.40	1000
 powerstarhalo	1.0 0.90 0.40	150
 grandstar	1.0 0.90 0.50	2500
 ticocometgoodsstar	1.0 0.90 0.40	300
@@ -35,15 +37,15 @@ spindriver	1.0 0.80 0.30	350
 itemappearstonespindriver	1.0 0.80 0.30	200
 # Lumas (RTQA-022): a soft light of their own colour on the floor, the walls and Mario beside them (450 cd: about
 # a fifth of a day's exposure at 1.5 m).
-tico	own	450
-ticobaby	own	300
-ticolow	own	450
-ticomiddle	own	450
+tico	own	700
+ticobaby	own	650
+ticolow	own	700
+ticomiddle	own	700
 ticofat	own	900
-ticocomet	own	750
-ticojii	own	450
-ticoshop	own	450
-straytico	own	450
+ticocomet	own	800
+ticojii	own	700
+ticoshop	own	700
+straytico	own	700
 kinokooneup	0.45 1.0 0.45	60
 ticoshopgoodsoneup	0.45 1.0 0.45	60
 kinokolifeup	1.0 0.45 0.45	60
@@ -54,7 +56,6 @@ invincibleluigi	own	1500
 invinciblemariohandl	own	40
 invinciblemariohandr	own	40
 # kinopiogoodslight: no light (12-10, RTQA-010 and RTQA-041): the Toad Brigade's headlamp is a glow sprite the game draws and lights nothing with. As a 1000 cd lamp it laid a white wedge over Toy Time's red block (salmon, saturation 0.75x) and an orange pool on Gusty Garden's pier through the planks. Strength 0, not no row: without a row its additive beam is an emissive the class lights
-kinopiogoodslight	own	0
 # astrodomecomet: no light (12-10, Agent 9's 09:27): a comet sprite in the Observatory dome's sky, far from anything it
 # could light; as a bloom-rule light of -150 it only lifted the dome
 astrodomecomet	own	0
@@ -85,8 +86,8 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.50 0.15	300
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	600
-electricrailmoving	own	600
+electricrail	own	1000
+electricrailmoving	own	1000
 electricrailpoint	own	800
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.60 0.25	150
@@ -95,7 +96,7 @@ teresamansioncandlestand	1.0 0.60 0.25	150
 gravitylighta	own	500
 spotmarklight	own	300
 torpedolight	1.0 0.90 0.70	600
-skeletalfishbosslight/lightcone_eyea_v_x	0.70 0.90 1.0	1500
+skeletalfishbosslight/lightcone_eyea_v_x	0.70 0.90 1.0	1800
 tripodbosseyelight	1.0 0.60 0.40	1500
 tripodbossheadlight/redlamp_v_x	1.0 0.90 0.70	3000
 teresaroomglaringlight	1.0 0.95 0.80	1200
@@ -105,13 +106,13 @@ prizering	own	120
 meramera	1.0 0.55 0.20	400
 mariofireball	1.0 0.50 0.15	500
 ballbeamer/ray_v	1.0 0.90 0.77	300
-ringbeamer/ray_v	1.0 0.90 0.77	300
-jumpbeamerbody/ray_v	1.0 0.90 0.77	300
+ringbeamer/ray_v	1.0 0.90 0.77	800
+jumpbeamerbody/ray_v	1.0 0.90 0.77	800
 icelavaislandlavamovablestepa/lava_v	1.0 0.45 0.12	400
 lavageyser	1.0 0.45 0.12	400
 # Bonefin's vents: the lava in each crater (a name the rule reads as the rock under lava) lights the stone,
 # Mario over it and the water around it; 1200, as the water between takes much of it on its way.
-submarinevolcanoinside/lavaundergorund_v	1.0 0.45 0.12	1200
+submarinevolcanoinside/lavaundergorund_v	1.0 0.38 0.08	1500
 lavaminisunplanet	own	3000
 lavaprominence	own	600
 # Lava and suns glow by their name (hit_record.rs lava_or_sun); a row of 0 where the name lies.
@@ -123,11 +124,11 @@ icemerameraking	0.75 0.92 1.0	400
 # Ice Mario and Ice Luigi: a cold light of their ice (D16). Fire Mario is the plain model in other colours (no row:
 # every Mario would glow); his light is his form's (GameLightSignal.cpp, NEBULA_RT_LIGHT_PLAYER), as the Red Star's
 # flying form's. Rainbow Mario is invinciblemario above.
-icemario	0.75 0.92 1.0	300
-iceluigi	0.75 0.92 1.0	300
+icemario	0.75 0.92 1.0	350
+iceluigi	0.75 0.92 1.0	350
 # The ice form's material set (12-09, Agent 9): in m4 the ice form made no lamp ("6 glowing parts as lamps", none his),
 # so the game draws Mario's model with these materials, not the icemario model; the same cold light keyed to them.
-icemariomat	0.75 0.92 1.0	300
+icemariomat	0.75 0.92 1.0	350
 # Bouldergeist's ghostly body and arms (translucent), a dim light of their own colour.
 polta/bodymat_v	own	120
 poltaleftarm/bodymat_v	own	60
@@ -173,49 +174,49 @@ class:crystal	own	40
 meteorstrike/lava_m_v	1.0 0.50 0.15	643
 koopafire/fire	1.0 0.50 0.15	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
-asteroidblockplanet/lava_v	own	-12
-bossplanetr50/yougan	own	-12
-dinopackunbattlelv2planet/lava_v	own	-12
-dinopackunflame/lavamat_v	own	-12
-exterminatemerameraplanet/lavamat_v	own	-12
-floaterotakingplanet/lava00_v	own	-12
+asteroidblockplanet/lava_v	1.0 0.40 0.10	-30
+bossplanetr50/yougan	1.0 0.40 0.10	-30
+dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-30
+dinopackunflame/lavamat_v	1.0 0.40 0.10	-30
+exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-30
+floaterotakingplanet/lava00_v	1.0 0.40 0.10	-30
 heavensdoorinsideplanetpartsa/sunmat	own	-12
-hellballrotatepartsa/lava_v	own	-12
-hellballrotatepartsb/lava_v	own	-12
-hellballrotatepartsc/lava_v	own	-12
-hellballrotatepartsd/lava_v	own	-12
-hellballrotatepartse/lava_v	own	-12
-hellballrotatepartsf/lava_v	own	-12
-hellballrotatepartsg/lava_v	own	-12
-iceringfireplanet/lava_01_v	own	-12
+hellballrotatepartsa/lava_v	1.0 0.40 0.10	-30
+hellballrotatepartsb/lava_v	1.0 0.40 0.10	-30
+hellballrotatepartsc/lava_v	1.0 0.40 0.10	-30
+hellballrotatepartsd/lava_v	1.0 0.40 0.10	-30
+hellballrotatepartse/lava_v	1.0 0.40 0.10	-30
+hellballrotatepartsf/lava_v	1.0 0.40 0.10	-30
+hellballrotatepartsg/lava_v	1.0 0.40 0.10	-30
+iceringfireplanet/lava_01_v	1.0 0.40 0.10	-30
 koopabattlemapplanet/lavamat_v	own	-27.2
-koopabattlemapplanetvs2/lavamat_v	own	-12
-koopabattlemapplanetvs3lv3/lavamat_v	own	-12
+koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-30
+koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-30
 koopabattlesunplanet/sunmat	own	-27.2
-koopavs3cylinderinsideplanetlow/magma_lod_v	own	-12
+koopavs3cylinderinsideplanetlow/magma_lod_v	1.0 0.40 0.10	-30
 koopavs3dryiceplanet/sunmat_v	own	-12
 koopavs3holesuninsideplanet/sunmat_v	own	-12
 koopavs3holesunplanet/sunmat_v	own	-12
-koopavs3rotatestepd/lava00_v	own	-12
-lavaballrisingplanetlava/lava_v	own	-12
-lavadomedplanet/lavamat_v	own	-12
-lavadomedplanetlow/lavamat_v	own	-12
-lavadomedplanetmiddle/lavamat_v	own	-12
-lavahomeplanet/lavamat_v	own	-12
-lavahomeplanetlow/lavamat_v	own	-12
-lavahomevolcanoflow/lavamat	own	-12
-lavahomevolcanoinnerflow/lavamat_v	own	-12
-lavajshapeplanet/lava2_v	own	-12
-lavajshapeplanetlow/lava2_v	own	-12
-lavameteoplanet/lava_m_v	own	-12
-lavameteoplanetlow/lava_m_v	own	-12
-lavameteoplanetmiddle/lava_m_v	own	-12
-lavarotateplanet/lavamat_v	own	-12
-lavarotateplanetlow/lavamat_v	own	-12
-lavarotateplanetmiddle/lavamat_v	own	-12
-lavarotatestepsplanet/lava1_v	own	-12
-reversegravityroomplanet/magma_side_v	own	-12
-reversegravityroomplanet/magma_top_v	own	-12
+koopavs3rotatestepd/lava00_v	1.0 0.40 0.10	-30
+lavaballrisingplanetlava/lava_v	1.0 0.40 0.10	-30
+lavadomedplanet/lavamat_v	1.0 0.40 0.10	-30
+lavadomedplanetlow/lavamat_v	1.0 0.40 0.10	-30
+lavadomedplanetmiddle/lavamat_v	1.0 0.40 0.10	-30
+lavahomeplanet/lavamat_v	1.0 0.40 0.10	-30
+lavahomeplanetlow/lavamat_v	1.0 0.40 0.10	-30
+lavahomevolcanoflow/lavamat	1.0 0.40 0.10	-30
+lavahomevolcanoinnerflow/lavamat_v	1.0 0.40 0.10	-30
+lavajshapeplanet/lava2_v	1.0 0.40 0.10	-30
+lavajshapeplanetlow/lava2_v	1.0 0.40 0.10	-30
+lavameteoplanet/lava_m_v	1.0 0.40 0.10	-30
+lavameteoplanetlow/lava_m_v	1.0 0.40 0.10	-30
+lavameteoplanetmiddle/lava_m_v	1.0 0.40 0.10	-30
+lavarotateplanet/lavamat_v	1.0 0.40 0.10	-30
+lavarotateplanetlow/lavamat_v	1.0 0.40 0.10	-30
+lavarotateplanetmiddle/lavamat_v	1.0 0.40 0.10	-30
+lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-30
+reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-30
+reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-30
 koopafire/fire_v_x	1.0 0.50 0.15	903
 koopaplatedamage/lavamat_v	own	-9.8
 electricball/lightmat	0.60 0.80 1.0	399
@@ -237,17 +238,36 @@ teresamansionglaringlightb	own	400
 tripodbosscore/core_v	own	479
 tripodbosscore/eyelight_v_x	own	400
 whiteroom	own	1500
-jumpbeamerbeam/beam	own	600
+jumpbeamerbeam/beam	own	800
 eyebeamerbeam	own	600
 groundstar	1.0 0.90 0.40	200
 starduststar	1.0 0.90 0.40	200
 # The star bits inside a crystal cage (DummyDisplayModel's StarPieceDummy), each its own colour
 # as a free star bit; the cages themselves are no lamps (their light is the bits inside).
-starpiecedummy	own	100
+starpiecedummy	own	30
 crystalcagemoving	own	0
 crystalcagestick	own	0
 crystalcagelbreak	own	0
 crystalcagesbreak	own	0
+# The crystal shells are no lamps (Seam 5): every crystal cage and Star Bit box, whole and breaking, 0 (by its body's
+# materials: a model's own row makes the cook stop reading its painted sheen as a sheen, rt_census.rs CRYSTAL_LAMPS); the light
+# inside a cage is its Star Bits' (starpiecedummy, 30: a Star Bit's glint, under a Luma's 450).
+crystalbox/indtex	own	0
+crystalboxbreak/indtex	own	0
+crystalboxbreak/indtex(2)	own	0
+crystalboxbreak/indtex(3)	own	0
+crystalboxbreak/indtex(4)	own	0
+crystalboxbreak/indtex(5)	own	0
+crystalboxbreak/indtex(6)	own	0
+crystalboxbreak/indtex(7)	own	0
+crystalboxbreak/indtex(8)	own	0
+crystalcagel/indtex	own	0
+crystalcagel/crackmat	own	0
+crystalcagel/crackmat(2)	own	0
+crystalcagem/indtex	own	0
+crystalcagem/indtex(2)	own	0
+crystalcages/indtex	own	0
+crystalcages/indtex(2)	own	0
 # The rooms' light sources: lamps, flames, screens and crystals the art shows lit that the cook left dark; each a row
 # of its own material.
 astroroomlibrary/light_v	1.0 0.85 0.60	300
@@ -261,12 +281,12 @@ astrodomeentrancemachine/starlightmat_v	1.0 0.90 0.60	600
 astrodomeentrancebedroom/starlightmat_v	1.0 0.90 0.60	600
 astrodomeentranceobservatory/starlightmat_v	1.0 0.90 0.60	600
 astrodomeentrancekitchen/starlightmat_v	1.0 0.90 0.60	600
-astrodecoratepartsa/crystalfacemat	1.0 1.0 0.40	40
-astrodecoratepartsgeara/crystalfacemat	1.0 1.0 0.40	40
+astrodecoratepartsa/crystalfacemat	1.0 1.0 0.40	0
+astrodecoratepartsgeara/crystalfacemat	1.0 1.0 0.40	0
 astromapboard/screen_v	own	60
 # Self-lit parts the art shows lit, and the Starshroom's cockpit meters.
-heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	40
-heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	40
+heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	0
+heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	0
 hellballguidepartsa/light_v	own	60
 assemblyblockpartstimera/crystal_v	own	40
 tripodbossbodya/arrow_v	own	60
@@ -275,40 +295,40 @@ tripodbossleg2a/arrow	own	60
 ufokinoko/cockpitmeter_v	own	30
 ufokinokolanding/cockpitmeter_v	own	30
 # The full-game census's lights (rt_census.rs): lamps the art shows lit that gave no light, each a row of its own material.
-reversegravityroomplanet/blue_lamp_v	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(2)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(3)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(4)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(5)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(6)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(7)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(8)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(9)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(10)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(11)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(12)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(13)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(14)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(15)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(16)	0.35 0.55 1.0	15
-reversegravityroomplanet/blue_lamp_v(17)	0.35 0.55 1.0	15
-reversegravityroomplanet/red_lamp_v	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(2)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(3)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(4)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(5)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(6)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(7)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(8)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(9)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(10)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(11)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(12)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(13)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(14)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(15)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(16)	1.0 0.25 0.20	15
-reversegravityroomplanet/red_lamp_v(17)	1.0 0.25 0.20	15
+reversegravityroomplanet/blue_lamp_v	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(2)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(3)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(4)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(5)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(6)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(7)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(8)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(9)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(10)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(11)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(12)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(13)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(14)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(15)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(16)	0.35 0.55 1.0	80
+reversegravityroomplanet/blue_lamp_v(17)	0.35 0.55 1.0	80
+reversegravityroomplanet/red_lamp_v	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(2)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(3)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(4)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(5)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(6)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(7)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(8)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(9)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(10)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(11)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(12)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(13)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(14)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(15)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(16)	1.0 0.25 0.20	80
+reversegravityroomplanet/red_lamp_v(17)	1.0 0.25 0.20	80
 quarterrollgravityroomarrow/sankakulamp_v	own	60
 mirrormodelpeachcastle/madolight_v	own	150
 lavabegomanplanet/glowlightline	own	60
@@ -321,4 +341,15 @@ foostar	own	900
 # Good Egg capsule (owner 12-09): its 34 blue and red lamps are accents, 15 cd each (at 60 the capsule flooded purple).
 # Bonefin's undersea volcano (owner 12-09, RTQA-022 L-VOLC): the big column's veins share its one material with the rock;
 # its light spills warm orange on the teal rock (the material is no emitter: its rock is lit, its light a lamp's).
-submarinevolcanobigcolumn/bigcalamop_mat_v	1.0 0.40 0.10	800
+submarinevolcanobigcolumn/bigcalamop_mat_v	1.0 0.36 0.08	1000
+# AAA (12-10): the hazards and heroes the census found unlit.
+kinopiogoodslight/lambert27_v_x	1.0 0.92 0.72	450
+beamgoroundbeam/sparkmat	own	800
+beamgoroundplanet/sparkmat	own	800
+bosskameckbarrier/kekkai_v_x	own	600
+dorayakifortressplanet/birikage_v_x	own	600
+piefortress/birikage_v_x	own	600
+searchbeamer/lambert5_v	own	400
+ringbeamerrushplanet/z_beamering_v	own	500
+reversegravitytowerinside/downglight	1.0 0.85 0.65	120
+reversegravitytowerinside/lambert39	1.0 0.85 0.65	100

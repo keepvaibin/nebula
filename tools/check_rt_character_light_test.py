@@ -1,7 +1,7 @@
 """check_rt_character_light.py's own checks, run by ctest (galaxy_rt_character_light_check_tests): the tree as it is
 passes, and each planted fault is refused (the camera key back as a floor in rt_apply, the lit colour multiplied for a
-character, a character's own light set in rt_item_light, its fill in rt_fill_light, a character boost in the hit shading,
-the key read from the set table, the fill back at 64 bytes, the set's lights read outside rt_set_light_alpha or as a
+character, a character's own light set in rt_item_light, the camera rig's fill back (rt_fill_light), a character boost
+in the hit shading, the key read from the set table, the fill back at 64 bytes, the set's lights read outside rt_set_light_alpha or as a
 colour, an emission decoded twice, a character's emission at its light's strength, the lamps through a hit's sky
 share)."""
 import contextlib
@@ -41,6 +41,10 @@ class Tree:
         if text.count(old) != 1:
             raise AssertionError(f"{name}: {old!r} found {text.count(old)} times (the plant must take effect)")
         path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def append(self, name, text):
+        path = self.root / name
+        path.write_text(path.read_text(encoding="utf-8") + "\n" + text + "\n", encoding="utf-8")
 
     def check(self):
         out = io.StringIO()
@@ -106,18 +110,19 @@ class CharacterLight(unittest.TestCase):
                                          "    const uint word = stored;"),
                      "rt_item_light has no character clause")
 
-    def test_its_rig_fill(self):
-        self.refused(lambda t: t.replace(COMMON, " || (flags & kItemSetCharacter) != 0u", ""), "rt_fill_light has no character clause")
+    def test_the_rig_fill_back(self):
+        self.refused(lambda t: t.append(COMMON, "float3 rt_fill_light(uint at, float3 n) { return float3(0.1f, 0.1f, 0.1f); }"),
+                     "rt_fill_light")
 
     def test_the_key_read_from_the_set_table(self):
-        self.refused(lambda t: t.replace(COMMON, "(set - 1u) * kSetBytes + 16u", "(set - 1u) * kSetBytes + 48u"), "past its fill")
+        self.refused(lambda t: t.append(COMMON, "float4 rt_key_of(uint set) { return asfloat(g_sets.Load4((set - 1u) * kSetBytes + 48u)); }"),
+                     "past its fill")
 
     def test_the_fill_back_at_64_bytes(self):
         self.refused(lambda t: t.replace(COMMON, "kSetFillBytes = 32u,", "kSetFillBytes = 64u,"), "kSetFillBytes 64")
 
     def test_the_lights_read_as_light(self):
-        self.refused(lambda t: t.replace(COMMON, "    const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes));",
-                                         "    const float4 toward = asfloat(g_sets.Load4((set - 1u) * kSetBytes + kSetFillBytes + 16u));"),
+        self.refused(lambda t: t.append(COMMON, "float4 rt_light_of(uint set) { return asfloat(g_sets.Load4((set - 1u) * kSetBytes + kSetFillBytes + 16u)); }"),
                      "outside rt_set_light_alpha")
 
     def test_the_lights_colour(self):

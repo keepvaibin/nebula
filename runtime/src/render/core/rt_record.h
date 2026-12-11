@@ -180,7 +180,10 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.through = static_cast<std::uint32_t>(std::lround(record[kRtmtThroughAt] * 63.0f / 255.0f)) << 26u | rt_emission_bytes(emission);
     const float ior = number(12u);
     const bool clear = klass == kRtmtGlass || klass == kRtmtWater || klass == kRtmtWaterFoam;
-    look.index = clear && ior > 1.0f ? std::min(static_cast<std::uint32_t>(std::lround((ior - 1.0f) * 100.0f)), 255u) << 12u : 0u;
+    // Its index's hundredths over 1 in bits 12-19; 0 is the class's own (glass 1.5), so a row of air (ior 1.0, the cooker's
+    // least: an air bubble in water, a body of no index) is 1 (1.01, under the shaders' kRtAirMost 1.05: the shaders read air),
+    // never the 0 that made it 1.5 glass in every pass (RTAAA-020).
+    look.index = clear && ior >= 1.0f ? std::clamp(static_cast<std::uint32_t>(std::lround((ior - 1.0f) * 100.0f)), 1u, 255u) << 12u : 0u;
     // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's).
     look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
     look.index |= clear ? rt_tint_keep_byte(number(kRtmtTintKeepAt)) : 0u;

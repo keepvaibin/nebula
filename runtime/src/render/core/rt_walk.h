@@ -788,6 +788,9 @@ public:
     // Every blended draw of the list the review hides (rt_review_hidden), from the walk's start: left out before the
     // tracer's point too, so its depth never stands where the tracer's scene holds nothing.
     std::vector<std::uint32_t> frame_hidden_review;
+    // Code-drawn stand-ins the tracer replaces, left out in whatever layer the game draws them (RenderCore::rt_hides_site,
+    // rt_glue.cpp rt_review_hidden): a water sphere's painted inside, the underwater screen filter, a sea's bloom.
+    std::vector<std::uint32_t> frame_hidden_site;
     // The clear layer's colour (RtFrameReport::clear_texture) until the renderer draws it over the scene, at the first
     // hidden clear draw's turn in the walk (RenderCore::rt_clear_over): the blended draws the game made before its water
     // stay under it, those after it over it. Null once drawn, or with none this walk.
@@ -808,7 +811,6 @@ public:
     std::uint32_t frame_blended = 0u;  // instances of the second layer (blended draws: glass, water, a translucent sheet)
     std::uint32_t frame_site_water = 0u;  // of them, code-drawn water (rt_glue.cpp rt_site_water) posed by the skin pass
     std::uint32_t frame_site_solid = 0u;  // code-drawn meshes drawn into the depth, posed by the skin pass (opaque)
-    std::vector<std::uint32_t> frame_mirror_targets;  // targets a mirror's view draws (NEBULA_LAYER_MIRROR), sorted
     std::uint32_t frame_framed_glass = 0u;  // of the second layer, glass drawn opaque over the frame's copy (rt_glue.cpp)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.
@@ -821,6 +823,9 @@ public:
     // (a dome, a glow, a drawn shadow); another camera's or no rows; blended or not in the depth; a mesh with no
     // structure; drawn after the tracer's point in the list (in the depth the apply sees, not in the scene).
     std::uint32_t frame_left[5]{};
+    // Opaque draws whose review row leaves them to the game (RtLook::raster): the row acts on a blended draw alone, so
+    // these are traced as solids and the row does nothing. Counted and named, never silent (an invariant refuses any).
+    std::uint32_t frame_raster_opaque = 0u;
     // The frame's other lights (rt_scene_items), in the world: the particle effects' draws that are lights
     // (RtEffects.tsv), and the glowing parts with a bound (their candela by the exposure, once it is known); with
     // how many of each the scene drew and how many the list took (the audit's G6).

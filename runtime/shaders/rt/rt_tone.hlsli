@@ -12,11 +12,14 @@
 
 // The display's key: a white face in full light a little under white, so the shoulder has room for a highlight.
 static const float kDisplayKey = 0.95f;
-// The display curve's shoulder: a colour whose brightest channel is under kShoulder (linear; 0.906 encoded) shows as
-// it is, midtones and saturated colours untouched; past it the brightest channel bends to 1 along an exponential
-// (slope 1 where it starts), the colour scaled with it so its hue and saturation stay. Only light past white loses
-// saturation toward white, as a film's highlights do, slowly (kShoulderWhitening per unit past white).
-static const float kShoulder = 0.8f, kShoulderWhitening = 0.15f;
+// The display curve's shoulder, a filmic one that keeps the hue (as AgX's and ACES's hue-preserving forms do): a
+// colour whose brightest channel is under kShoulder (linear; 0.906 encoded) shows as it is, midtones and saturated
+// colours untouched; past it the brightest channel rolls toward white along Reinhard's extended curve over its excess
+// (slope 1 where it starts, white kFilmWhite spans past it: 8.8 x linear white, some three stops of highlight), the
+// colour scaled with it so its hue and saturation stay. Only light past white loses saturation toward white, as a
+// film's highlights do, slowly (kShoulderWhitening per unit past white). The light reaches it unclamped
+// (rt_apply.hlsl), the path-traced reference's too (it is composited by the same pass).
+static const float kShoulder = 0.8f, kShoulderWhitening = 0.15f, kFilmWhite = 40.0f;
 
 // sRGB's encode, unclamped above 1 (the wide scene keeps light past white).
 float3 rt_display(float3 c) {
@@ -33,7 +36,8 @@ float3 rt_shoulder(float3 c) {
         return c;
     }
     const float span = 1.0f - kShoulder;
-    const float top = kShoulder + span * (1.0f - exp(-(peak - kShoulder) / span));
+    const float excess = (peak - kShoulder) / span;
+    const float top = min(kShoulder + span * excess * (1.0f + excess / (kFilmWhite * kFilmWhite)) / (1.0f + excess), 1.0f);
     const float whiten = 1.0f - 1.0f / (kShoulderWhitening * max(peak - 1.0f, 0.0f) + 1.0f);
     return lerp(c * (top / peak), float3(top, top, top), whiten);
 }

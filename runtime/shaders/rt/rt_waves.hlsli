@@ -192,24 +192,35 @@ float3 sea_curvature(float3 at, float3 n, float pixel, float calm) {
 // `variance` (the roughness), so a far fall shows no grain, its mirror blurred as aerated water's is. `at`, `n`,
 // `down`: the point, the sheet's normal and the flow's way along it, in the world's space; the gradient in the
 // world's space.
+// Broad curtains (RT-AAA spec, Subsystem 4.3): the longest rib kFallLongest, the slopes kFallSlope root mean square (a
+// glossy sheet's, its clear stretches 0.04 to 0.12 rough), and the ribs meander across the flow by kFallMeander units
+// over kFallMeanderLength of it, falling with the water, so no rib runs ruler-straight down the sheet.
 static const uint kFallWaves = 6u;
-static const float kFallLongest = 200.0f, kFallStep = 0.7f, kFallSpread = 0.45f;
+static const float kFallLongest = 240.0f, kFallStep = 0.7f, kFallSpread = 0.15f;
+static const float kFallMeander = 24.0f, kFallMeanderLength = 420.0f;
 // A rib is kept to kFallFootprints pixels' footprints, twice the sea's: the view through a fall and its mirror are
 // one ray a pixel each, and at ten ribs to 8 units Beach Bowl's fall showed a fine grain of sparks over its rock.
 static const float kFallFootprints = 8.0f;
-static const float kFallSpeed = 450.0f, kFallSlope = 0.4f;
+static const float kFallSpeed = 450.0f, kFallSlope = 0.32f;
 static const float2 kFallPatch = float2(90.0f, 300.0f);
 float3 fall_field(float3 at, float3 n, float3 down, float pixel, out float variance) {
     variance = 0.0f;
     const float3 across = cross(n, down);
     const float seconds = g_stage.z;
-    const float2 q = float2(dot(at, across), dot(at, down));
+    float2 q = float2(dot(at, across), dot(at, down));
+    q.x += kFallMeander * (2.0f * sea_noise(float2(q.x / kFallPatch.x * 0.5f, (q.y - kFallSpeed * seconds) / kFallMeanderLength) + 23.7f) - 1.0f);
     const float patch_ = 0.4f + 1.2f * sea_noise(float2(q.x, q.y - kFallSpeed * seconds) / kFallPatch);
     const float steep = kFallSlope * sqrt(2.0f / float(kFallWaves)) * patch_;
     float2 slope = float2(0.0f, 0.0f);
     float length_ = kFallLongest;
     [unroll] for (uint i = 0u; i < kFallWaves; ++i) {
-        const float angle = ((i & 1u) != 0u ? 1.0f : -1.0f) * kFallSpread * frac(0.5f + 0.618034f * float(i));
+        // In mirrored pairs about the flow (each pair's angle by the golden ratio's sequence, one wave to each side), so
+        // the ribs run down the fall on balance. Each wave its own angle (by the sequence over i, signs alternating) put
+        // three of the six to one side at 0.23 to 0.44 and three to the other at 0.05 to 0.27: the ribs leaned, and
+        // Beach Bowl's and Honeyhive's falls showed diagonal lines across their flow. Within kFallSpread of the flow
+        // (0.15 rad): two crests at +-0.45 rad cross in a diamond lattice (Honeyhive's fall cross-hatched, o11 probe);
+        // at 0.15 a lattice cell is some eight times longer than it is wide and reads as ribs down the fall.
+        const float angle = ((i & 1u) != 0u ? 1.0f : -1.0f) * kFallSpread * frac(0.5f + 0.618034f * float(i >> 1u));
         const float2 way = float2(cos(angle), sin(angle));
         const float k = 6.2831853f / length_;
         const float speed = kFallSpeed * (0.85f + 0.3f * frac(0.17f + 0.569840f * float(i)));
