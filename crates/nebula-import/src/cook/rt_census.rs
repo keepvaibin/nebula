@@ -464,7 +464,7 @@ pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
 /// The bare metals the m8 to m10 rows held as a satin or worn coat to match RT-off, restored (AAA 12-10): class metal,
 /// metal 1 (Tier A), each at the spec's roughness, never again a gloss (the invariant NAMED_METAL_WORDS too).
-pub const BARE_METALS: [(&str, &str); 38] = [
+pub const BARE_METALS: [(&str, &str); 37] = [
     ("starduststartplanet", "whitenut_v"),
     ("assemblyblockplanet", "whitenut_v"),
     ("floaterlandplanet", "redtekkotu_v"),
@@ -498,7 +498,6 @@ pub const BARE_METALS: [(&str, &str); 38] = [
     ("koopaship*", "*k_tetu0*"),
     ("kameckshiplv1", "k_tetu_S_v*"),
     ("koopajrshipcannon*", "CannonShell_v"),
-    ("caretaker*", "BodyMat2_v"),
     ("reversegravitytowerinside", "RefIron_v"),
     ("astrodomeentrance*", "whitemetal_v"),
     ("beamgoroundplanet", "whitemetal_v*"),
@@ -619,7 +618,7 @@ pub const SOFT_ROUGHNESS: (f32, f32) = (0.75, 0.85);
 pub const POLARIS: [(&str, &str); 2] = [("butler", "Body1_v"), ("ticojii", "Body1_v")];
 pub const POLARI_HUE: (f32, f32) = (15.0, 35.0);
 pub const POLARI_SATURATION: f32 = 0.45;
-pub const POLARI_VALUE_MOST: f32 = 0.3;
+pub const POLARI_VALUE_MOST: f32 = 0.12;
 /// Falling water's splash foam: wet, with a sheen, roughness in FOAM_ROUGHNESS (the owner, m12 audit 12-10: at 1.0
 /// it read as chalk).
 pub const FOAM_SPLASHES: [(&str, &str); 4] = [
@@ -761,7 +760,8 @@ pub const UNLIT_INSIDES: [(&str, &str); 7] = [
 ];
 
 /// Lit physically, never a flat unlit row (AAA 12-10): Good Egg's capsule inside (by its lamps, CAPSULE_LAMPS) and the
-/// Gearmos' painted bodies: dielectric, metal 0, their program's colour kept (kind program).
+/// garbage Gearmo's painted body: dielectric, metal 0, their program's colour kept (kind program). The other Gearmos are
+/// ATLAS_PAINT.
 pub const LIT_PAINT: [(&str, &str); 9] = [
     ("reversegravitytowerinside", "lambert2_v"),
     ("reversegravitytowerinside", "lambert4_v"),
@@ -771,8 +771,27 @@ pub const LIT_PAINT: [(&str, &str); 9] = [
     ("reversegravitytowerinside", "blinn8_v"),
     ("reversegravitytowerinside", "MapColor00002_v"),
     ("reversegravitytowerinside", "CollOp_MapColor00001_v"),
-    ("caretaker*", "BodyMat_v"),
+    ("caretakergarbage", "BodyMat_v"),
 ];
+/// Gearmo (caretaker, near and far; RTAAA-041, RTQA-010): body (BodyMat_v) and head (BodyMat2_v: the painted face and
+/// the gear crown) share one atlas, Caretaker, drawn by a program that is the atlas times the raster colour plus a
+/// register. With the traced light in place of the raster colour the atlas drops out: the program read with no light
+/// is the register alone (BodyMat_v 0.71 0.63 0.00, an olive that traced brown), and as a bare metal the head was a
+/// chrome dome with the eyes floating in it. So both are lit paint whose colour is the atlas itself (no program, a
+/// colour row over the map): the pink body ATLAS_PAINT_BODY and the cream face ATLAS_PAINT_FACE, RT off's (219 149
+/// 149, 248 245 218) over the atlas's near-neutral paint; the gear stays dark by its own map. Never a bare metal: a
+/// painted face is paint.
+pub const ATLAS_PAINT: [(&str, &str); 6] = [
+    ("caretaker", "BodyMat_v"),
+    ("caretakerlow", "BodyMat_v"),
+    ("caretakermiddle", "BodyMat_v"),
+    ("caretaker", "BodyMat2_v"),
+    ("caretakerlow", "BodyMat2_v"),
+    ("caretakermiddle", "BodyMat2_v"),
+];
+pub const ATLAS_PAINT_ROUGHNESS: f32 = 0.45;
+pub const ATLAS_PAINT_BODY: [f32; 3] = [1.0, 0.68, 0.68];
+pub const ATLAS_PAINT_FACE: [f32; 3] = [1.0, 0.98, 0.88];
 
 /// A far twin's ground that would follow its near model's largest class (hit_record::twin_of: Buoy Base's walls, now
 /// Tier B) and is no metal: matte as the near model's own.
