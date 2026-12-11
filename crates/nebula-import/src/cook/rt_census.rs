@@ -534,6 +534,10 @@ pub const GOLD_METAL: f32 = 0.95;
 /// The coins' kind (GOLD_COLLECTIBLES): gold's measured F0 (hit_record::METAL_KINDS), their painted reflection's hue a
 /// tint (hit_record::coat_of_kind). As their sheen's hue at the art's brightness they read dark olive-bronze (RTAAA-035).
 pub const GOLD_KIND: &str = "gold";
+/// Megaleg's hull (its core's MetalBody, near and far): weathered bronze, kind HULL_KIND, its art (Core_Metal, a
+/// rust-brown) a tint. By its pale base it took silver near and iron far, a silver mirror of the dark sea (RTAAA-035).
+pub const BRONZE_HULLS: [(&str, &str); 1] = [("tripod*", "MetalBody*")];
+pub const HULL_KIND: &str = "brass";
 pub const GOLD_ROUGHNESS: f32 = 0.14;
 /// The purple coin: glossy anodized violet-gold, a gloss of metal PURPLE_METAL at GOLD_ROUGHNESS, kind art.
 pub const PURPLE_METAL: f32 = 0.5;

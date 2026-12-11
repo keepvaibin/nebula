@@ -592,6 +592,15 @@ fn metals_are_bare_painted_or_collectible() {
                               row.roughness, row.emission, glow_of(&glows, model, material)));
         }
     }
+    let hull_kind = hit_record::METAL_KINDS.iter().position(|(n, _)| *n == HULL_KIND).map(|k| k as u8 + 1);
+    let hulls = in_family(&families, &BRONZE_HULLS);
+    assert!(hulls.len() >= 4, "Megaleg's hulls: {}", hulls.len());
+    for (model, material) in hulls {
+        let row = review.merged(model, material).unwrap_or_default();
+        if row.class != Some(Class::Metal) || row.metal_kind != hull_kind {
+            more.push(format!("bronze hull {model} {material}: {:?} kind {:?}", row.class, row.metal_kind));
+        }
+    }
     for (model, material) in in_family(&families, &PURPLE_COINS) {
         let row = review.merged(model, material).unwrap_or_default();
         if row.class != Some(Class::Gloss) || row.metal != Some(PURPLE_METAL) || row.roughness != Some(GOLD_ROUGHNESS) || row.metal_kind != Some(255) || row.colour.is_some()
