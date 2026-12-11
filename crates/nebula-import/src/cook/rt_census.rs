@@ -229,9 +229,20 @@ pub const SPHERES: [(&str, &str); 6] = [
 /// whose hue is in SPHERE_CAST_HUE and saturation in SPHERE_CAST_SAT. The Snow Capsule's ball laid its cooked white
 /// as a veil over the disc and the clouds inside, where the game lays its cyan (RTAAA-007, Agent 3 and Agent 9 12-10 06:06).
 pub const SPHERE_CASTS: [(&str, &str); 2] = [("ufobluestarcupsule", "FaceMat"), ("bluestarcupsuleplanet", "FaceMat_v")];
-/// Crystals holding Star Bits, seen against warm decks: the same light cyan cast (RTAAA-002 on m7: Koopa Jr.'s ship
-/// and Hell Prominence read yellow-white through clear crystal; Freezeflame's cages, cyan, the bar).
-pub const CRYSTAL_CASTS: [(&str, &str); 2] = [("crystalbox", "IndTex*"), ("crystalboxbreak", "IndTex*")];
+/// Crystals holding Star Bits or coins, seen against warm decks and huts: the same light cyan cast (RTAAA-002 on m7:
+/// Koopa Jr.'s ship and Hell Prominence read yellow-white through clear crystal; RTQA-044 on m10: Freezeflame's cages,
+/// whose program reads grey or white, took the hut's wood as rose-pink rims). The crystal body's hue is the record's
+/// colour alone (Agent 10, AAA 12-10), so each crystal whose program carries no hue holds a cast here.
+pub const CRYSTAL_CASTS: [(&str, &str); 8] = [
+    ("crystalbox", "IndTex*"),
+    ("crystalboxbreak", "IndTex*"),
+    ("crystalcagel", "IndTex*"),
+    ("crystalcagelbreak", "IndTex*"),
+    ("crystalcagem", "IndTex*"),
+    ("crystalcages", "IndTex*"),
+    ("crystalcagesbreak", "IndTex*"),
+    ("crystalcagestick", "IndTex*"),
+];
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.6);
