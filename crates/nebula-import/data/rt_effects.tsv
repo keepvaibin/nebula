@@ -3106,7 +3106,7 @@ TorpeadShoot01	smoke, steam or dust	0	steady
 TorpeadShoot02	water	0	steady
 TorpedoBubbleChase00	water	0	steady
 TorpedoBubbleChase01	water	0	steady	bubble
-TorpedoBubbleChase02	water	0	steady	bubble
+TorpedoBubbleChase02	water	0	steady	
 TreasureBoxGoldGlow00	pick-up glow	50	flash
 TreasureBoxGoldGlow01	glow or lamp	300	steady
 TreasureBoxGoldGlow02	pick-up glow	50	flash

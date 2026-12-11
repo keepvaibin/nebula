@@ -55,10 +55,32 @@ ticoshopgoodsoneup	0.45 1.0 0.45	60
 kinokolifeup	1.0 0.45 0.45	60
 ticoshopgoodslifeup	1.0 0.45 0.45	60
 # The rainbow form: 1500 cd, its colour the brk's live register (the floor's light cycles its hues; D16).
-invinciblemario	own	1500
-invincibleluigi	own	1500
-invinciblemariohandl	own	40
-invinciblemariohandr	own	40
+# m17: the renderer makes one lamp of each glowing draw (rt_glue.cpp: a lamp a mesh), so a model row of 1500 gave each
+# of the form's seven drawn materials 1500 and the form 10500 cd. The form's light is split over its materials by their
+# share of the body (rt_census.rs FORM_LIGHTS: the shares sum to the form's light), its model row 0 for the rest.
+invinciblemario	own	0
+invinciblemario/body1_v	own	600
+invinciblemario/cap_v	own	250
+invinciblemario/face_v	own	250
+invinciblemario/hair_v	own	150
+invinciblemario/hand_v	own	125
+invinciblemario/hand_v(2)	own	125
+invinciblemario/eyelid_v	own	0
+invinciblemario/eyeballl_v	own	0
+invinciblemario/eyeballr_v	own	0
+invincibleluigi	own	0
+invincibleluigi/body1_v	own	600
+invincibleluigi/cap_v	own	250
+invincibleluigi/face_v	own	250
+invincibleluigi/hair_v	own	150
+invincibleluigi/hand_v	own	125
+invincibleluigi/hand_v(2)	own	125
+invincibleluigi/eyelid_v	own	0
+invincibleluigi/eyeballl_v	own	0
+invincibleluigi/eyeballr_v	own	0
+# The rainbow hands (a model drawn in place of Mario's hands, eight poses of one material each): 15 cd a draw.
+invinciblemariohandl	own	15
+invinciblemariohandr	own	15
 # astrodomecomet: no light (12-10, Agent 9's 09:27): a comet sprite in the Observatory dome's sky, far from anything it
 # could light; as a bloom-rule light of -150 it only lifted the dome
 astrodomecomet	own	0
@@ -99,8 +121,14 @@ teresamansioncandlestand	1.0 0.60 0.25	150
 gravitylighta	own	500
 spotmarklight	own	300
 torpedolight	1.0 0.90 0.70	600
-skeletalfishbosslight/lightcone_eyea_v_x	0.70 0.90 1.0	1800
-tripodbosseyelight	1.0 0.60 0.40	1500
+# The light cones (m17): a spot of the cone's own half-angle, measured from its mesh as the runtime's cone test reads
+# it (rt_emitters.h rt_cone_of: the box's longest side, each end's width; rt_census.rs CONE_LIGHTS). Megaleg's eye: its
+# light was on the eye's lens disc (PipeTex_v, every way) and none on its cone; now the cone's, the lens 0.
+skeletalfishbosslight/lightcone_eyea_v_x	0.70 0.90 1.0	1800	2.3 4.4
+tripodbosseyelight	1.0 0.60 0.40	0
+tripodbosseyelight/eyelightcone_v_x	1.0 0.60 0.40	1500	8.2 15.5
+bosscrab/lightcone_v_x	own	1500	2.5 4.7
+searchlightcone/searchlightcone1_v_x	1.0 0.95 0.85	2000	1.4 2.7
 tripodbossheadlight/redlamp_v_x	1.0 0.90 0.70	3000
 teresaroomglaringlight	1.0 0.95 0.80	1200
 dashring	own	100
@@ -127,11 +155,50 @@ icemerameraking	0.75 0.92 1.0	400
 # Ice Mario and Ice Luigi: a cold light of their ice (D16). Fire Mario is the plain model in other colours (no row:
 # every Mario would glow); his light is his form's (GameLightSignal.cpp, NEBULA_RT_LIGHT_PLAYER), as the Red Star's
 # flying form's. Rainbow Mario is invinciblemario above.
-icemario	0.75 0.92 1.0	350
-iceluigi	0.75 0.92 1.0	350
+# m17: split over the form's materials as the rainbow form's (rt_census.rs FORM_LIGHTS), 350 cd the form.
+icemario	0.75 0.92 1.0	0
+icemario/body1_v	0.75 0.92 1.0	140
+icemario/cap_v	0.75 0.92 1.0	60
+icemario/face_v	0.75 0.92 1.0	56
+icemario/hair_v	0.75 0.92 1.0	34
+icemario/hand_v	0.75 0.92 1.0	30
+icemario/hand_v(2)	0.75 0.92 1.0	30
+icemario/eyelid_v	0.75 0.92 1.0	0
+icemario/eyeballl_v	0.75 0.92 1.0	0
+icemario/eyeballr_v	0.75 0.92 1.0	0
+iceluigi	0.75 0.92 1.0	0
+iceluigi/body1_v	0.75 0.92 1.0	140
+iceluigi/cap_v	0.75 0.92 1.0	60
+iceluigi/face_v	0.75 0.92 1.0	56
+iceluigi/hair_v	0.75 0.92 1.0	34
+iceluigi/hand_v	0.75 0.92 1.0	30
+iceluigi/hand_v(2)	0.75 0.92 1.0	30
+iceluigi/eyelid_v	0.75 0.92 1.0	0
+iceluigi/eyeballl_v	0.75 0.92 1.0	0
+iceluigi/eyeballr_v	0.75 0.92 1.0	0
+# Boo Mario and Boo Luigi (m17): a faint ghost's light of 60 cd, cool white, the body's and the cap's.
+teresamario	0.85 0.90 1.0	0
+teresamario/body_m_v	0.85 0.90 1.0	50
+teresamario/cap_v	0.85 0.90 1.0	10
+teresamario/eye_v	0.85 0.90 1.0	0
+teresaluigi	0.85 0.90 1.0	0
+teresaluigi/body_m_v	0.85 0.90 1.0	50
+teresaluigi/cap_v	0.85 0.90 1.0	10
+teresaluigi/eye_v	0.85 0.90 1.0	0
 # The ice form's material set (12-09, Agent 9): in m4 the ice form made no lamp ("6 glowing parts as lamps", none his),
 # so the game draws Mario's model with these materials, not the icemario model; the same cold light keyed to them.
-icemariomat	0.75 0.92 1.0	350
+icemariomat	0.75 0.92 1.0	0
+icemariomat/body1_v	0.75 0.92 1.0	140
+icemariomat/cap_v	0.75 0.92 1.0	60
+icemariomat/face_v	0.75 0.92 1.0	56
+icemariomat/hair_v	0.75 0.92 1.0	34
+icemariomat/hand_v	0.75 0.92 1.0	30
+icemariomat/hand_v(2)	0.75 0.92 1.0	30
+icemariomat/eyelid_v	0.75 0.92 1.0	0
+icemariomat/eyeballl_v	0.75 0.92 1.0	0
+icemariomat/eyeballr_v	0.75 0.92 1.0	0
+# The disc has no IceLuigiMat or InvincibleLuigiHand archive (m17, the pak's names read): Luigi's forms are the iceluigi
+# and invincibleluigi models above.
 # Bouldergeist's ghostly body and arms (translucent), a dim light of their own colour.
 polta/bodymat_v	own	120
 poltaleftarm/bodymat_v	own	60
@@ -274,6 +341,11 @@ crystalcages/indtex(2)	own	0
 # The rooms' light sources: lamps, flames, screens and crystals the art shows lit that the cook left dark; each a row
 # of its own material.
 astroroomlibrary/light_v	1.0 0.85 0.60	300
+# The library lamp's halo card (m17 review): the light is the lamp's (light_v above), the halo no second light.
+astroroomlibrary/light_v_x	own	0
+# The pickups (m17 review): the Rainbow Star a star's light in its live rainbow colour, the Red Star its red glow.
+powerupinvincible	own	400
+powerupfoo/gcapture	1.0 0.30 0.25	300
 astrobaseb/bedroomflame_v	1.0 0.55 0.20	400
 teresamansionlighta/omote_v	1.0 0.90 0.60	300
 teresamansionlightb/omote_v	1.0 0.90 0.60	300

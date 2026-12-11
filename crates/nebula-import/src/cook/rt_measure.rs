@@ -219,7 +219,7 @@ fn pbr_means(ir: &ModelIr, m: &MaterialIr, p: &PbrMaterial) -> hit_record::PbrMe
 
 /// A reading as the cook finishes it (hit_record::finish, then the art's numbers): the painted reflection's map gives
 /// its colour and, for metal and gloss, the roughness.
-pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32, r: &mut Reading) {
+pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32, vertex: [f32; 3], r: &mut Reading) {
     use hit_record::{mean_colour, roughness_of_map};
     let Some(m) = ir.materials.get(material) else { return };
     // Its colour as its stages give it, before a metal's rules take another (hit_record::review_unmetal).
@@ -283,6 +283,23 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     // A review row (an ice being's) is kept on its face too.
     if face && r.rule != "the review (rt_materials.tsv)" {
         hit_record::face_plain(r);
+    }
+    // Painted metal, never bare (rt_census.rs painted_not_bare): a metal whose paint, what the game shows of it, is
+    // saturated and not a warm metal's hue is coloured paint over metal, a satin coat of metal 0 in its art's colour.
+    // It runs before the cook guesses a metal's kind by its name or colour (metal_finish), so only a kind its review
+    // row names stands; its colour stays its stages' (its program kept, keep_program).
+    let paint = hit_record::paint_colour(m, &|n| means.get(usize::from(n)).copied().flatten(), vertex);
+    let model = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    if (r.class == Class::Metal || r.metal >= 0.5)
+        && (super::rt_census::painted_not_bare(paint) || super::rt_census::named_for_paint(&m.name))
+        && !super::rt_census::painted_metal_exempt(&model, &m.name, r.metal_kind)
+    {
+        r.class = Class::Gloss;
+        r.metal = 0.0;
+        r.metal_kind = 0;
+        r.ior = 1.5;
+        r.roughness = super::rt_census::PAINTED_METAL_ROUGHNESS;
+        r.rule = super::rt_census::PAINTED_METAL_RULE;
     }
     // A metal's F0 by its kind, the art a tint.
     hit_record::metal_finish(stem, &m.name, r);
@@ -878,31 +895,19 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         if m.surface.is_some() {
             hit_record::apply_ray_rows(&mut r, &m.ray);
         }
-        finish_reading(ir, stem, i, measures[i].thickness(), &mut r);
-        // A gem is as thick as its own solid, or an open sheet's wall (rt_census::gem_thickness).
-        if super::rt_census::is_gem(r.class == Class::Glass, r.ior) {
-            r.thickness = super::rt_census::gem_thickness(measures[i].thickness(), measures[i].closed);
-        }
-        // Painted metal, never bare (rt_census.rs painted_not_bare): a named metal whose paint is saturated and not a
-        // warm metal's hue is coloured paint over metal, a satin coat of metal 0, its art's colour.
+        // Its mean vertex colour (the paint the census reads, hit_record::paint_colour); none, the stand-in 0.5.
         let vertex = match vertex_sums[i] {
             (sum, n) if n > 0 => sum.map(|v| (v / n as f64) as f32),
             _ => [0.5; 3],
         };
+        finish_reading(ir, stem, i, measures[i].thickness(), vertex, &mut r);
+        // A gem is as thick as its own solid, or an open sheet's wall (rt_census::gem_thickness).
+        if super::rt_census::is_gem(r.class == Class::Glass, r.ior) {
+            r.thickness = super::rt_census::gem_thickness(measures[i].thickness(), measures[i].closed);
+        }
+        // The paint the census writes (column 29), as the law in finish_reading read it.
         let means = map_means(ir, m);
         let paint = hit_record::paint_colour(m, &|n| means.get(usize::from(n)).copied().flatten(), vertex);
-        let stem_lower = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-        if (r.class == Class::Metal || r.metal >= 0.5)
-            && super::rt_census::names_a_metal(&m.name)
-            && (super::rt_census::painted_not_bare(paint) || super::rt_census::named_for_paint(&m.name))
-            && !super::rt_census::painted_metal_exempt(&stem_lower, &m.name, r.metal_kind)
-        {
-            r.class = Class::Gloss;
-            r.metal = 0.0;
-            r.metal_kind = 0;
-            r.roughness = super::rt_census::PAINTED_METAL_ROUGHNESS;
-            r.rule = super::rt_census::PAINTED_METAL_RULE;
-        }
         keep_program(read_base, &mut r);
         // A vertex colour its `ray` calls albedo holds no painted light: no environment share of it.
         if m.ray.vertex_albedo() {

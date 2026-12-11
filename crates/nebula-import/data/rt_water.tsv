@@ -74,3 +74,20 @@ underseatunnelplanet	WaterFace_v_x		1.0
 waterroadcaveplanet	stream_v_x
 watersphereobj	OutsideMat
 mirrorreflectiontwinfalllake	MirrorMat_v_x
+# m17 audit: water bodies and their twins the census left without a row: the Observatory's miniatures, far twins,
+# Bubble Blast's and the Honeyhive's waters, the pool's bottom sheet; the Gambol planet's inner sheet is its surface's
+# back-face twin. All calm (0.25).
+bumpappearplanet	mizu_soko_v_x		0.25
+honeyqueenplanetlow	water_v		0.25
+minicosmosgardengalaxy	TopWaterMat_v		0.25
+miniheavenlybeachgalaxy	Water_v		0.25
+miniheavenlybeachgalaxy	Water_v(2)		0.25
+minihoneybeekingdomgalaxy	water_v		0.25
+minioceanfloaterlandgalaxy	water1_v		0.25
+minioceanphantomcavegalaxy	WaterFace_v		0.25
+minioceanphantomcavegalaxy	WaterFace_v(2)		0.25
+minioceanphantomcavegalaxy	WaterFace_v(3)		0.25
+minioceanringgalaxy	Water_v		0.25
+onimasuplanetwater	OnimasuWaterMat_v		0.25
+pukupukugambolplanet	water_insied	1	0.25
+pukupukugambolplanetlow	water_insied	1	0.25
