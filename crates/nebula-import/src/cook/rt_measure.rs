@@ -1430,9 +1430,9 @@ mod tests {
     #[test]
     fn a_packs_material_rows_change_a_game_materials_class_and_numbers() {
         use super::super::pack_tables::{test_scope, Kind::Materials};
-        // The shipped row: breakablecage tethu_v*, a metal of roughness 0.15 and metal 1.
+        // The shipped row: breakablecage tethu_v*, a metal of roughness 0.22 (Tier A weathered) and metal 1.
         let shipped = record_of("breakablecage", "tethu_v");
-        assert_eq!((shipped[0], float(&shipped, 4), float(&shipped, 8)), (Class::Metal as u8, 0.15, 1.0));
+        assert_eq!((shipped[0], float(&shipped, 4), float(&shipped, 8)), (Class::Metal as u8, 0.22, 1.0));
         let other = record_of("breakablecage", "Other_v");
         {
             let _pack = test_scope(&[(Materials, "model\tmaterial\tclass\troughness\tnote\nbreakablecage\ttethu_v\tgloss\t0.6\tits own\n")]);
