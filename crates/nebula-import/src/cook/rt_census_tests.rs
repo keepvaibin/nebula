@@ -440,14 +440,16 @@ fn every_glass_sphere_is_clear() {
     faults.extend(hidden(review, &in_family(&families, &SPHERE_SHELLS), "sphere shell"));
     let crystal_casts = in_family(&families, &CRYSTAL_CASTS);
     assert!(crystal_casts.len() >= CRYSTAL_CASTS.len(), "each crystal cast a material of the game");
-    for (model, material) in SPHERE_CASTS.iter().copied().chain(crystal_casts.iter().copied()) {
+    let casts = SPHERE_CASTS.iter().map(|&p| (p, SPHERE_CAST_HUE, SPHERE_CAST_SAT, "a light cyan cast"));
+    let casts = casts.chain(crystal_casts.iter().map(|&p| (p, CRYSTAL_CAST_HUE, CRYSTAL_CAST_SAT, "a crystal's identity hue")));
+    for ((model, material), hues, sats, what) in casts {
         let colour = review.merged(model, material).and_then(|r| r.colour);
         let ok = colour.is_some_and(|c| {
             let (hue, sat) = super::super::material_marks::hue_saturation(c);
-            (SPHERE_CAST_HUE.0..=SPHERE_CAST_HUE.1).contains(&hue) && (SPHERE_CAST_SAT.0..=SPHERE_CAST_SAT.1).contains(&sat)
+            (hues.0..=hues.1).contains(&hue) && (sats.0..=sats.1).contains(&sat)
         });
         if !ok {
-            faults.push(format!("sphere {model} {material}: not a light cyan cast ({colour:?})"));
+            faults.push(format!("{model} {material}: not {what} ({colour:?})"));
         }
     }
     for (model, material, tint) in SPHERE_TINTS {
@@ -675,7 +677,21 @@ fn no_raster_crutch_and_no_clear_stone() {
     assert_eq!(fills.len(), HIDDEN_FILLS.len(), "each fill a material of the game");
     faults.extend(hidden(review, &fills, "glass planet's warp shell"));
     let windows = in_family(&families, &GLAZED_WINDOWS);
-    assert!(windows.len() >= 8, "the glazed windows: {}", windows.len());
+    assert!(windows.len() >= 6, "the glazed windows: {}", windows.len());
+    let backed = in_family(&families, &BACKED_WINDOWS);
+    assert_eq!(backed.len(), BACKED_WINDOWS.len(), "each backed window a material of the game");
+    let backed_recipe = Recipe { body: Some(BACKED_BODY), ..GLAZED };
+    faults.extend(held_to(review, &backed, &backed_recipe, "backed window").0);
+    for &(model, _) in &backed {
+        if families.keys().any(|(m, n)| m == model && (n.starts_with("CockpitMeter") || n.starts_with("UFO_InsideWall"))) {
+            faults.push(format!("backed window {model}: its model has a cabin, so its window is clear (GLAZED_WINDOWS)"));
+        }
+    }
+    for &(model, _) in &windows {
+        if model.starts_with("ufokinoko") && !families.keys().any(|(m, n)| m == model && n.starts_with("UFO_InsideWall")) {
+            faults.push(format!("glazed window {model}: no cabin behind it, so its window is backed (BACKED_WINDOWS)"));
+        }
+    }
     faults.extend(held_to(review, &windows, &GLAZED, "glazed window").0);
     for &(model, material) in &windows {
         if !review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0) && r.colour.is_none()) {
@@ -726,7 +742,7 @@ fn no_raster_crutch_and_no_clear_stone() {
             faults.push(format!("live program {model} {material}: its program not kept"));
         }
     }
-    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
+    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &BACKED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
         .iter()
         .flat_map(|p| in_family(&families, p))
         .collect();

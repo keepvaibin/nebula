@@ -231,7 +231,7 @@ pub const SPHERE_CASTS: [(&str, &str); 2] = [("ufobluestarcupsule", "FaceMat"), 
 /// Koopa Jr.'s ship and Hell Prominence read yellow-white through clear crystal; RTQA-044 on m10: Freezeflame's cages,
 /// whose program reads grey or white, took the hut's wood as rose-pink rims). The crystal body's hue is the record's
 /// colour alone (Agent 10, AAA 12-10), so each crystal whose program carries no hue holds a cast here.
-pub const CRYSTAL_CASTS: [(&str, &str); 8] = [
+pub const CRYSTAL_CASTS: [(&str, &str); 10] = [
     ("crystalbox", "IndTex*"),
     ("crystalboxbreak", "IndTex*"),
     ("crystalcagel", "IndTex*"),
@@ -240,7 +240,14 @@ pub const CRYSTAL_CASTS: [(&str, &str); 8] = [
     ("crystalcages", "IndTex*"),
     ("crystalcagesbreak", "IndTex*"),
     ("crystalcagestick", "IndTex*"),
+    ("starduststartplanet", "CryA_v"),
+    ("tshapeplanet", "crystal_v"),
 ];
+/// A crystal's cast (CRYSTAL_CASTS, AAA 12-10): its identity hue as the game shows it, from green-teal to cyan (the
+/// Star Bit boxes' green-teal, the cages' teal, Space Junk's teal), clearly coloured (RTAAA-025/026 on m11: the pale cyan
+/// casts read as sky-blue plastic and Space Junk's near-white crystal vanished against black space).
+pub const CRYSTAL_CAST_HUE: (f32, f32) = (150.0, 200.0);
+pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.45, 0.85);
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.6);
@@ -322,13 +329,19 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.10), body: Some(0.0) };
-pub const GLAZED_WINDOWS: [(&str, &str); 5] = [
-    ("ufokinoko*", "lambert4_v"),
+pub const GLAZED_WINDOWS: [(&str, &str); 6] = [
+    ("ufokinoko", "lambert4_v"),
+    ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
     ("phantomship?", "shipwindow_v"),
     ("teardropplanet", "shipwindow_v"),
     ("warppod", "LensMat"),
 ];
+/// Starshroom windows with no cabin modelled behind them (no CockpitMeter_v or UFO_InsideWall_v in the model):
+/// GLAZED over a lit frosted backing of BACKED_BODY (the game's pale silver pane): as clear glass a dark mirror over a
+/// black void (RTAAA-032, Deep Dark and Bubble Breeze). The models with a cabin stay clear (GLAZED_WINDOWS).
+pub const BACKED_WINDOWS: [(&str, &str); 2] = [("ufokinokolow", "lambert4_v"), ("ufokinokolandingastro", "lambert4_v")];
+pub const BACKED_BODY: f32 = 0.8;
 /// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
 /// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
 pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
