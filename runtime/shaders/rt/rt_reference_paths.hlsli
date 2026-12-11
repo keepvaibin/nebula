@@ -134,6 +134,15 @@ float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting,
         const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
         const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
         result += weight * (lobes.diffuse * (rt_sun_facing(facing) * own.sun * v + d) + highlight + m.emit);
+        // A looking path's first opaque surface (through glass and water, in a mirror) takes the sky and bounce by its
+        // draw's own ambient, as the same surface the eye sees first takes I (rt_apply.hlsl: rt_item_sky). That is
+        // I times min(own.sky, 1), the diffuse way's weight below, and the art's fill above the sky by its ratio, added
+        // here. Without it the reference showed Bubble Blast's generator face through the bubble at 78 where seen bare it
+        // reads 163 (its ambient x1.76), and the film was graded against that (RTQA-053, RTAAA-020).
+        const bool eye_seen = !lighting;
+        if (eye_seen) {
+            result += weight * lobes.diffuse * rt_item_sky(own, float3(0.0f, 0.0f, 0.0f), rt_sky_mean(), 1.0f);
+        }
         // The next direction, by the lobes' albedos.
         const float pd = rt_lum(lobes.diffuse), ps = rt_lum(lobes.mirror);
         if (!(pd + ps > 0.0f)) {
@@ -149,7 +158,7 @@ float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting,
             roughness = max(roughness, h.roughness);
         } else {
             dir = rt_cosine(dot(h.ns, h.ng) > 0.0f ? h.ns : h.ng, rt_random2(seed));
-            weight *= lobes.diffuse / (1.0f - p_mirror);
+            weight *= lobes.diffuse / (1.0f - p_mirror) * (eye_seen ? min(own.sky, 1.0f) : 1.0f);
             roughness = 1.0f;
         }
         from = rt_off(h.at, h.ng);
