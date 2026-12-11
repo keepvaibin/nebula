@@ -15,7 +15,7 @@ typedef struct Vec3 {
 static const LumaCore* core;
 static const LumaMod* self;
 static const LumaHarness* harness;
-static const LumaTimeService* time_service; /* the world clock's rate (the plan's `rate` line) */
+static const LumaTimeService* time_service; /* the world clock's rate and hold (the plan's `rate` and `freeze` lines) */
 
 /* The game's functions, by name and signature as the game's source writes them. */
 static const LumaFunction* change_stage;    /* void MR::requestChangeStageInGameMoving(const char *, s32) */
@@ -1727,6 +1727,27 @@ static void do_line(const char* line) {
         }
         rate_mode = 1;
         fact_int("rate.set", n);
+        finish(1, 0);
+        return;
+    }
+    if (same(w.word[0], "freeze") && w.count == 2u) {
+        /* The world held (1) from the next frame, or let go (0): the time service's hold (services/time.md). No world
+           step while held: the scene stands still and the game draws it each frame, as under the HOME Menu without its
+           menu; the frames, and the plan's steps, go on. */
+        const int on = same(w.word[1], "1");
+        if (!on && !same(w.word[1], "0")) {
+            finish(0, "freeze: 1 or 0");
+            return;
+        }
+        if (time_service == 0) {
+            finish(0, "freeze: the game has no time service 1.0");
+            return;
+        }
+        if ((on ? time_service->hold(self) : time_service->release(self)) != LUMA_OK) {
+            finish(0, "freeze: the time service did not take it");
+            return;
+        }
+        fact_int("freeze", on);
         finish(1, 0);
         return;
     }

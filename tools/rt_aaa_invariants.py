@@ -41,8 +41,9 @@ Log checks (each needs a log of its kind; a log that cannot prove its check exit
                           frame) is 0; a log with no such line proves nothing.
   --paths LOG             a path-traced ground truth (--diagnostics rt-paths): the last `[rt] frame N: paths a pixel:`
                           line before the picture (the first [snapshot] line; the log's last without one) has pixels
-                          traced and the fewest paths a traced pixel holds at 1024 or more (rt_reference.hlsl counters
-                          58 to 61); none such line proves nothing.
+                          traced and 99.5 % of them holding 1024 paths or more (rt_reference.hlsl counters 58 to 61; a
+                          pixel whose surface comes and goes at an edge starts again, so the fewest alone is not the
+                          bar); none such line proves nothing.
 
     python -X utf8 -I tools/rt_aaa_invariants.py [--tree DIR] [--only NAME,...] [--grounded LOG[=MODE]]...
                                                 [--off LOG]... [--off-gpu LOG]... [--off-gpu-base LOG]...
@@ -70,6 +71,7 @@ LANDING_MODES = ("off", "airborne", "classic")
 SPEED_BAR_MS = 0.1
 SKIP_WINDOWS = 3
 PATHS_PROVEN = 1024  # rt_reference.hlsl kPathsProven: the ground truth's floor a pixel
+PATHS_SHARE = 0.995  # of the traced pixels at PATHS_PROVEN or more
 
 
 @dataclass
@@ -423,7 +425,8 @@ CAPS_LINE = re.compile(r"^\[rt\] caps \S+: .*")
 ALLOWED_OFF = (re.compile(r"^\[rt\] the pak's "), CAPS_LINE)
 GPU_MS = re.compile(r"\[present-stats\].*?gpu-ms\(avg\)=([0-9.]+)")
 NOT_FINITE = re.compile(r"^\[rt\] frame (\d+): .*; not finite (\d+)$")
-PATHS_LINE = re.compile(r"^\[rt\] frame (\d+): paths a pixel: (\d+) pixels traced, the fewest (\d+)")
+PATHS_LINE = re.compile(r"^\[rt\] frame (\d+): paths a pixel: (\d+) pixels traced, the fewest (\d+), the median [^;]*; "
+                        r"(\d+) at 1024 or more")
 SNAPSHOT = re.compile(r"^\[snapshot\] ")
 
 
@@ -561,18 +564,21 @@ def check_paths(path: pathlib.Path, report: Report) -> None:
         if SNAPSHOT.match(line):
             break
         if m := PATHS_LINE.match(line):
-            last = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            last = (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)))
     if last is None:
         report.unproven.append(f"paths {path.name}: no `[rt] frame N: paths a pixel:` line before the picture (not an rt-paths run of this build)")
         return
-    frame, traced, fewest = last
+    frame, traced, fewest, proven = last
     if traced == 0:
         report.unproven.append(f"paths {path.name}: frame {frame}: no pixel traced")
-    elif fewest < PATHS_PROVEN:
-        report.faults.append(f"paths {path.name}: frame {frame}: the fewest paths a pixel {fewest}, under {PATHS_PROVEN} "
-                             f"(the view moved, or the picture came too soon)")
+        return
+    share = proven / traced
+    text = (f"paths {path.name}: frame {frame}: {proven} of {traced} traced pixels ({100.0 * share:.3f} %) at "
+            f"{PATHS_PROVEN} paths or more, the fewest {fewest}")
+    if share < PATHS_SHARE:
+        report.faults.append(f"{text}: under {100.0 * PATHS_SHARE:.1f} % (the view moved, or the picture came too soon)")
     else:
-        report.passed.append(f"paths {path.name}: frame {frame}: {traced} pixels traced, the fewest {fewest} paths")
+        report.passed.append(text)
 
 
 # --- Main --------------------------------------------------------------------------------------------------------------
