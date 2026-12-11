@@ -734,12 +734,19 @@ fn no_raster_crutch_and_no_clear_stone() {
     assert_eq!(fills.len(), HIDDEN_FILLS.len(), "each fill a material of the game");
     faults.extend(hidden(review, &fills, "glass planet's warp shell"));
     let windows = in_family(&families, &GLAZED_WINDOWS);
-    assert!(windows.len() >= 6, "the glazed windows: {}", windows.len());
+    assert!(windows.len() >= 5, "the glazed windows: {}", windows.len());
     let backed = in_family(&families, &BACKED_WINDOWS);
     assert_eq!(backed.len(), BACKED_WINDOWS.len(), "each backed window a material of the game");
-    let backed_recipe = Recipe { body: Some(BACKED_BODY), ..GLAZED };
-    faults.extend(held_to(review, &backed, &backed_recipe, "backed window").0);
-    for &(model, _) in &backed {
+    faults.extend(held_to(review, &backed, &BACKED_COAT, "backed window").0);
+    for &(model, material) in &backed {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.metal == Some(0.0) && r.colour == Some(BACKED_COLOUR)) {
+            faults.push(format!("backed window {model} {material}: not a clear coat over its pale silver pane ({:?})", row.map(|r| (r.metal, r.colour))));
+        }
+    }
+    // A Starshroom's cabin is its own: a backed Starshroom window with one is clear glass. The ship's window on
+    // teardropplanet is backed whatever the Starshroom beside it holds.
+    for &(model, _) in backed.iter().filter(|(m, _)| m.starts_with("ufokinoko")) {
         if families.keys().any(|(m, n)| m == model && (n.starts_with("CockpitMeter") || n.starts_with("UFO_InsideWall"))) {
             faults.push(format!("backed window {model}: its model has a cabin, so its window is clear (GLAZED_WINDOWS)"));
         }
@@ -799,7 +806,7 @@ fn no_raster_crutch_and_no_clear_stone() {
             faults.push(format!("live program {model} {material}: its program not kept"));
         }
     }
-    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &BACKED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
+    let clear: BTreeSet<(&str, &str)> = [&ICE_FLOORS[..], &ICE_FACES, &ICE_SHEETS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
         .iter()
         .flat_map(|p| in_family(&families, p))
         .collect();
@@ -1120,6 +1127,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let gold: BTreeSet<_> = coins.union(&program).copied().collect();
     let bare = in_family(&families, &BARE_METALS);
     let lit_paint = in_family(&families, &LIT_PAINT);
+    let backed = in_family(&families, &BACKED_WINDOWS);
     let (airs, fills) = (in_family(&families, &AIR_BUBBLES), in_family(&families, &HIDDEN_FILLS));
     let (ice_floors, ice_shells) = (in_family(&families, &ICE_FLOORS), in_family(&families, &ICE_SHELLS));
     let (spheres, sphere_shells) = (in_family(&families, &SPHERES), in_family(&families, &SPHERE_SHELLS));
@@ -1253,6 +1261,13 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         }
         if key == POLARI && !c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).all(|v| v <= POLARI_VALUE_MOST + 0.005) {
             faults.push(format!("{pair}: Polari cooked {}, not deep chocolate-brown", c[8]));
+        }
+        // A backed window cooks a clear coat over its pale silver pane, drawn (RTAAA-032): never glass on the opaque
+        // layer, where its body never runs. Gloss is shaded by the tracer whatever the game's own channel sums (column
+        // 11, HIT_LIT, is 0 on the Starshrooms' windows), so the class is the check, not that column.
+        let silver = c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).zip(BACKED_COLOUR).all(|(got, want)| (got - want).abs() <= 0.006);
+        if backed.contains(&key) && (class != "gloss" || (number(3) - 0.02).abs() > 0.006 || number(4) != 0.0 || c[13] == "1" || !silver) {
+            faults.push(format!("{pair}: a backed window cooked {class} roughness {} metal {} hidden {} base {}", c[3], c[4], c[13], c[8]));
         }
         if FOAM_SPLASHES.contains(&key) && !(FOAM_ROUGHNESS.0 - 0.005..=FOAM_ROUGHNESS.1 + 0.005).contains(&number(3)) {
             faults.push(format!("{pair}: splash foam cooked roughness {}", c[3]));

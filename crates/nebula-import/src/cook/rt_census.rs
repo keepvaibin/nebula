@@ -337,19 +337,26 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.10), body: Some(0.0) };
-pub const GLAZED_WINDOWS: [(&str, &str); 6] = [
+pub const GLAZED_WINDOWS: [(&str, &str); 5] = [
     ("ufokinoko", "lambert4_v"),
     ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
     ("phantomship?", "shipwindow_v"),
-    ("teardropplanet", "shipwindow_v"),
     ("warppod", "LensMat"),
 ];
-/// Starshroom windows with no cabin modelled behind them (no CockpitMeter_v or UFO_InsideWall_v in the model):
-/// GLAZED over a lit frosted backing of BACKED_BODY (the game's pale silver pane): as clear glass a dark mirror over a
-/// black void (RTAAA-032, Deep Dark and Bubble Breeze). The models with a cabin stay clear (GLAZED_WINDOWS).
-pub const BACKED_WINDOWS: [(&str, &str); 2] = [("ufokinokolow", "lambert4_v"), ("ufokinokolandingastro", "lambert4_v")];
-pub const BACKED_BODY: f32 = 0.8;
+/// Windows with nothing modelled behind them: the Starshrooms with no cabin (no CockpitMeter_v or UFO_InsideWall_v in
+/// the model) and the wooden ship's window on teardropplanet (its cockpit is the Starshroom's, behind lambert4_v).
+/// The game draws them opaque (blend 0, no copy of the frame), so the renderer puts them on the opaque layer, where a
+/// glass row's frosted body (rt_clear.hlsl) never runs: as glass, body 0.8, they were dark mirrors over black (m12,
+/// RTAAA-032). A crisp clear coat over the lit pale silver pane instead: BACKED_COAT (gloss, roughness 0.02, metal 0)
+/// in BACKED_COLOUR, the sky mirrored sharply over a lit backing, in the real time and the path tracer alike. The
+/// Starshrooms with a cabin stay clear glass (GLAZED_WINDOWS), their Toad seen inside.
+pub const BACKED_WINDOWS: [(&str, &str); 3] =
+    [("ufokinokolow", "lambert4_v"), ("ufokinokolandingastro", "lambert4_v"), ("teardropplanet", "shipwindow_v")];
+pub const BACKED_COAT: Recipe = Recipe { class: "gloss", roughness: Some(0.02), ior: None, tint_keep: None, body: None };
+/// The pane's pale silvery blue (sRGB): the hue of the Starshroom window's program (0.50 0.66 0.70 as cooked), lifted to
+/// a pale silver, the one colour of every backed window.
+pub const BACKED_COLOUR: [f32; 3] = [0.75, 0.80, 0.84];
 /// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
 /// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
 pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
