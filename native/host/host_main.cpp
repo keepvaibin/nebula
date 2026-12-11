@@ -4996,7 +4996,7 @@ void extension_menu_key(void*, uint32_t key) {
         }
     }
     static constexpr int kKeys[] = {0,         VK_UP,  VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN,
-                                    VK_ESCAPE, VK_TAB, VK_BACK, VK_SPACE, VK_F1};
+                                    VK_ESCAPE, VK_TAB, VK_BACK, VK_SPACE, VK_F1, VK_HOME};
     if (key != 0u && key < std::size(kKeys)) {
         galaxy::render::native_settings_post_keyboard_key(static_cast<std::uintptr_t>(kKeys[key]));
     }

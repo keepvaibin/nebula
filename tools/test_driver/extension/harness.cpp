@@ -581,7 +581,8 @@ std::uint32_t menu_key(const std::string& name) {
     static constexpr std::pair<std::string_view, std::uint32_t> kKeys[] = {
         {"up", NEBULA_EXT_KEY_UP},       {"down", NEBULA_EXT_KEY_DOWN},   {"left", NEBULA_EXT_KEY_LEFT},
         {"right", NEBULA_EXT_KEY_RIGHT}, {"enter", NEBULA_EXT_KEY_ENTER}, {"esc", NEBULA_EXT_KEY_ESCAPE},
-        {"tab", NEBULA_EXT_KEY_TAB},     {"space", NEBULA_EXT_KEY_SPACE}, {"backspace", NEBULA_EXT_KEY_BACKSPACE}};
+        {"tab", NEBULA_EXT_KEY_TAB},     {"space", NEBULA_EXT_KEY_SPACE}, {"backspace", NEBULA_EXT_KEY_BACKSPACE},
+        {"home", NEBULA_EXT_KEY_HOME}};
     for (const auto& [n, key] : kKeys) {
         if (n == name) {
             return key;
