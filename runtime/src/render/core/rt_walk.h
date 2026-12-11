@@ -503,6 +503,17 @@ inline constexpr unsigned kRtPartCount = 6u;
     return level == 3u && (parts & (1u << (kRtPartUltraShift + part))) != 0u ? 4u : level;
 }
 
+// The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
+// at Low or Medium the light through water, glass and crystals (the transmit and clear passes) is traced at half the
+// pixels, on a grid half the picture's width, alternating frame by frame, and its filter over time (clear-time) fills
+// the rest. 0: every pixel (High, Ultra, the path-traced reference, or a frame whose before did not run that filter, so a
+// first frame, or one after the filter failed, is whole); else 1 or 2, the phase, by the frame's parity.
+[[nodiscard]] constexpr std::uint32_t rt_clear_checker_phase(std::uint32_t parts, bool paths, bool filtered_before,
+                                                             std::uint64_t frame_index) noexcept {
+    const unsigned level = rt_part_level(parts, 4u);
+    return (level == 1u || level == 2u) && !paths && filtered_before ? 1u + static_cast<std::uint32_t>(frame_index & 1u) : 0u;
+}
+
 // The reactive pass's call (RtWalk::reactive), at the scene's end: the frame's commands and the renderer's reactive
 // mask in the tracer's write use (u7: Direct3D 12 its resource and format; Vulkan a storage view, general layout).
 struct RtReactiveInput {

@@ -851,6 +851,38 @@ bool active_runs_the_graph() {
 // The eye held: a view the same as the frame before's, its move made as rt_glue.cpp makes it (the view times the inverse
 // of the view before, in floats), is held at every distance from the world's origin; a real move or turn, however
 // small against the scene, is not.
+// The clear layer's checkerboard (rt_clear_checker_phase): WATER, GLASS AND CRYSTALS at Low and Medium trace half the
+// pixels a frame, the phase alternating frame by frame; High and Ultra every pixel; never the path-traced reference, nor
+// a frame whose before did not run the filter that fills the other half.
+bool the_clear_layer_is_checkered_below_high() {
+    bool ok = true;
+    const auto parts_at = [](std::uint32_t clear_level, bool ultra) {
+        const std::uint32_t others = 3u | 3u << 2u | 3u << 4u | 3u << 6u | 3u << 10u;  // the other parts at High
+        return others | clear_level << 8u | (ultra ? 1u << (kRtPartUltraShift + 4u) : 0u);
+    };
+    for (std::uint32_t clear_level = 0u; clear_level <= 3u; ++clear_level) {
+        for (int ultra = 0; ultra < 2; ++ultra) {
+            const std::uint32_t parts = parts_at(clear_level, ultra != 0);
+            const bool below_high = clear_level == 1u || clear_level == 2u;
+            for (std::uint64_t frame = 10u; frame < 14u; ++frame) {
+                const std::uint32_t phase = rt_clear_checker_phase(parts, false, true, frame);
+                ok &= expect(below_high ? phase == 1u + (frame & 1u) : phase == 0u,
+                             "Low and Medium alternate the checkerboard's phase each frame; off, High and Ultra trace every pixel");
+                ok &= expect(rt_clear_checker_phase(parts, true, true, frame) == 0u,
+                             "the path-traced reference traces every pixel of the clear layer");
+                ok &= expect(rt_clear_checker_phase(parts, false, false, frame) == 0u,
+                             "a frame whose before did not run the clear layer's filter traces every pixel");
+            }
+        }
+    }
+    // Only the clear layer's level decides: the others at Low leave it whole at High.
+    ok &= expect(rt_clear_checker_phase(1u | 1u << 2u | 1u << 4u | 1u << 6u | 3u << 8u | 1u << 10u, false, true, 7u) == 0u,
+                 "the other parts' levels do not checker the clear layer");
+    ok &= expect(rt_clear_checker_phase(3u | 3u << 2u | 3u << 4u | 3u << 6u | 1u << 8u | 3u << 10u, false, true, 7u) == 2u,
+                 "the clear layer at Low with the others at High is checkered");
+    return ok;
+}
+
 bool a_still_view_is_held_anywhere() {
     bool ok = true;
     const auto input = [](const Affine34& now, const Affine34& before) {
@@ -1862,6 +1894,7 @@ int main() {
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= the_reference_traces_every_sample();
     ok &= a_still_view_is_held_anywhere();
+    ok &= the_clear_layer_is_checkered_below_high();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_guides_are_made_when_asked();
     ok &= the_signals_go_raw_only_with_the_guides();
