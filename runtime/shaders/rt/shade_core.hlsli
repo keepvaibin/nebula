@@ -33,6 +33,7 @@ static const float kShadeNvLeast = 0.005f;
 // few pixels, not an infinitely thin peak.
 static const float kShadeAlphaLeast = 0.002f;
 // The most a surface's base colour reflects (no real surface sends back all it receives; fresh snow some 0.9).
+static const float kShadeMetalMost = 0.98f;  // a whole metal's F0 at most (shade_material)
 static const float kShadeBaseMost = 0.85f;  // a closed room's sum of bounces, sum 0.85^k, converges (spec 3.2)
 // Index of refraction of water and the default of a dielectric.
 static const float kShadeIorWater = 1.33f;
@@ -63,7 +64,11 @@ struct ShadeMaterial {
 
 ShadeMaterial shade_material(float3 base, float rough, float metal, float ior, float3 emit, uint behind) {
     ShadeMaterial m;
-    m.base = clamp(base, float3(0.0f, 0.0f, 0.0f), float3(kShadeBaseMost, kShadeBaseMost, kShadeBaseMost));
+    // A metal's colour is its F0, not an albedo a bounce keeps: gold's red at 1.0 cut to kShadeBaseMost turned its G/R
+    // from 0.766 to 0.901, olive, and dimmed silver, copper and brass (RTAAA-035, RTAAA-021). Its cap rises with its metal
+    // to kShadeMetalMost; the diffuse lobe still takes (1 - metal) of the base, so the bounces' sum still converges.
+    const float most = lerp(kShadeBaseMost, kShadeMetalMost, saturate(metal));
+    m.base = clamp(base, float3(0.0f, 0.0f, 0.0f), float3(most, most, most));
     m.rough = saturate(rough);
     m.metal = saturate(metal);
     m.ior = max(ior, 1.0f);

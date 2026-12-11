@@ -314,6 +314,7 @@ struct RtHit {
     float paint_alpha;     // the alpha its program gives its colour (the game blends it by); -1 where it has none
     float3 emission;       // what it shows with no light
     float roughness, metal, share, ior, thickness;
+    uint metal_kind;       // a metal's kind (item word 15 bits 12-19: shade_metal_f0's 1-7), 0 none or not a metal
     float far;             // the ray's length to it
     float3 view;           // toward where the ray came from
     bool glows;            // it shows itself and takes no light: an emissive-class surface, or a hot body (item word 1
@@ -374,7 +375,9 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.emission = float3(0.0f, 0.0f, 0.0f);
     // Its index (item word 15 bits 12-19, (ior - 1) x 100; 0: the class's own) and thickness (word 17, units).
     const uint ior_bits = w3.w >> 12u & 255u;
-    h.ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (h.klass == kRtWater ? kShadeIorWater : kShadeIorDefault);
+    // A metal's bits are its kind, not an index (rt_record.h).
+    h.metal_kind = h.klass == kRtMetal ? ior_bits : 0u;
+    h.ior = ior_bits != 0u && h.klass != kRtMetal ? 1.0f + float(ior_bits) / 100.0f : (h.klass == kRtWater ? kShadeIorWater : kShadeIorDefault);
     h.thickness = asfloat(g_items.Load(at + 68u));
     h.far = far_;
     float3 map = float3(1.0f, 1.0f, 1.0f);
@@ -712,7 +715,10 @@ ShadeMaterial rt_hit_material(RtHit h, bool lighting) {
     // A glowing solid body (word 14 bit 25: a Star Bit, a coin, a lit emissive model) is a surface too: its art takes
     // the light and its glow is added over it (RTAAA-026). A surface that only shows itself (lava, painted light) none.
     const bool own = h.glows && !h.glow_body;
-    return shade_material(own ? float3(0.0f, 0.0f, 0.0f) : rt_lin(h.base), h.roughness, h.metal, h.ior, rt_hit_emission(h, lighting), behind);
+    // A metal's F0 by its kind as the screen takes it (rt_mirror.hlsli mirror_material): rays, bounces and the reference
+    // see the same conductor the eye does.
+    const float3 colour = own ? float3(0.0f, 0.0f, 0.0f) : h.klass == kRtMetal ? shade_metal_colour(h.metal_kind, rt_lin(h.base)) : rt_lin(h.base);
+    return shade_material(colour, h.roughness, h.metal, h.ior, rt_hit_emission(h, lighting), behind);
 }
 
 // From just off a surface: along its geometric normal, more the farther from the eye (depth's steps grow).

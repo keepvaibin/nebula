@@ -1564,6 +1564,19 @@ bool a_record_reads_back_whole() {
     put(12u, 0.0f);
     rt_look_of_record(record, unset);
     ok &= expect((unset.index >> 12u & 255u) == 0u, "no index: the class's own");
+    // A metal's kind (metal_finish: ior 1 + kind / 100) in the same bits: gold 1, platinum 7, none (1.5) 0. Zeroed, every
+    // metal took its art's hue and never its kind's conductor F0 (shade_metal_colour).
+    record[0] = kRtmtMetal;
+    RtLook gold, platinum, art;
+    put(12u, 1.01f);
+    rt_look_of_record(record, gold);
+    put(12u, 1.07f);
+    rt_look_of_record(record, platinum);
+    put(12u, 1.5f);
+    rt_look_of_record(record, art);
+    ok &= expect((gold.index >> 12u & 255u) == 1u && (platinum.index >> 12u & 255u) == 7u, "a metal's kind: gold 1, platinum 7");
+    ok &= expect((art.index >> 12u & 255u) == 0u, "a metal of no kind (1.5): 0, its art's colour");
+    record[0] = kRtmtGlass;
     put(12u, 1.31f);
     const auto channel = [&](unsigned c) {
         const float root = static_cast<float>(look.through >> (8u * c) & 255u) / 255.0f;

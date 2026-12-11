@@ -1570,7 +1570,11 @@ bool rt_metal_painted_mean(uint at, out uint texture, out float4 mean) {
     texture = 0xFFFFFFFFu;
     mean = float4(0.0f, 0.0f, 0.0f, 0.0f);
     const uint block = g_items.Load(at + 84u);
-    if ((g_items.Load(at + 44u) & 255u) != kClassMetal || block == 0u || (g_items.Load(block + 12u) & kCoordEnvironment) == 0u) {
+    // A metal, or a gloss at least half metal (a coin, a Power Star, a Grand Star, the Observatory's star plates): its
+    // painted reflection's map under its program, where a class test alone fed those glosses black (RTAAA-035).
+    const uint word11 = g_items.Load(at + 44u);
+    const bool metallic = (word11 & 255u) == kClassMetal || ((word11 & 255u) == kClassGloss && float(word11 >> 24u) / 255.0f >= 0.5f);
+    if (!metallic || block == 0u || (g_items.Load(block + 12u) & kCoordEnvironment) == 0u) {
         return false;
     }
     const uint map = g_items.Load(block);

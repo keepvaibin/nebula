@@ -44,7 +44,7 @@ constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the m
 constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
-constexpr std::uint8_t kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
+constexpr std::uint8_t kRtmtMetal = 2u, kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
 // Item word 15 bit 28 (rt_frame.hlsli kLookShowsItself): a painted material whose light is painted into its art and not
 // taken out (no HIT2_PAINTED_LIT): it shows its colour as its light, never lit again by the tracer.
 constexpr std::uint32_t kRtLookShowsItself = 1u << 28u;
@@ -192,6 +192,13 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     // least: an air bubble in water, a body of no index) is 1 (1.01, under the shaders' kRtAirMost 1.05: the shaders read air),
     // never the 0 that made it 1.5 glass in every pass (RTAAA-020).
     look.index = clear && ior >= 1.0f ? std::clamp(static_cast<std::uint32_t>(std::lround((ior - 1.0f) * 100.0f)), 1u, 255u) << 12u : 0u;
+    // A metal's kind in the same bits (hit_record.rs metal_finish: ior 1 + kind / 100, gold 1 to platinum 7; 1.5 none,
+    // its colour the art's): shade_metal_colour's F0. Left to the clear classes alone, every metal's kind read 0 and its
+    // conductor F0 was never taken (Battlerock's chrome saucers, Megaleg's brass).
+    if (klass == kRtmtMetal) {
+        const long kind = std::lround((ior - 1.0f) * 100.0f);
+        look.index = kind >= 1 && kind <= 7 ? static_cast<std::uint32_t>(kind) << 12u : 0u;
+    }
     // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's).
     look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
     look.index |= clear ? rt_tint_keep_byte(number(kRtmtTintKeepAt)) : 0u;

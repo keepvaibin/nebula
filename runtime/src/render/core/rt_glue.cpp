@@ -987,23 +987,6 @@ std::string rt_environment_missing_why(core::Registries& registries, const Nebul
     return "none of " + std::to_string(mesh.form_maps_count) + " forms is the draw's programs";
 }
 
-// A draw over a mirror's view: its colour map a target a mirror's passes draw (NEBULA_LAYER_MIRROR). It is the game's
-// own reflection, never a stand-in the tracer replaces, whatever its review row says: Freezeflame's lake sheet
-// (iceringiceplanet BackFaceMat, a row's screen-warp layer) draws the mirror's view through a warp, and hidden, the
-// clear layer showed the path under the ice where the game mirrors the rocks above.
-bool rt_over_mirror_view(core::Registries& registries, const NebulaFrameList& list, const NebulaFrameItem& item, const core::GpuMesh& mesh) {
-    const DrawMap map = draw_map_of(registries, item, mesh);
-    if (!map.map_target || map.target_texture == 0u) {
-        return false;
-    }
-    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
-        if (list.passes[p].layer == NEBULA_LAYER_MIRROR && list.passes[p].target == map.target_texture) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // A colour program's maps 0-7 among the renderer's textures, as its draw binds them (a material's map n is the table's
 // entry its form gives it, DrawMap::entries: the form's maps are in the order its program samples them, a warp map
 // first; read as entry n, Reverse's and Honeyhive's falls took their Fall map for their warp map, its streaks moved
@@ -2109,7 +2092,10 @@ void RenderCore::rt_review_hidden() {
             // drawn before it, as the game lays it. Left out, the dust ring stood a hard red disc about a small black dot.
             const core::GpuMesh& mesh = registries_.mesh(item.mesh);
             const core::RtLook& look = rt_material_mesh(registries_, *rt_, item, item.mesh, mesh).look;
-            if (look.hidden && !look.lens && !rt_over_mirror_view(registries_, list, item, mesh)) {
+            // A stand-in hides whatever map it reads, a mirror's view too: Freezeflame's FaceMat (iceringiceplanet,
+            // hidden by its row) laid the game's own mirror view, a shifted upright Mario, over the traced reflection
+            // under the ice (RTAAA-022). The lake sheet the view was once kept for (BackFaceMat) is traced glass now.
+            if (look.hidden && !look.lens) {
                 hidden.push_back(i);
                 continue;
             }
@@ -3824,7 +3810,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 mesh_diagonal += e * e;
             }
             mesh_diagonal = std::sqrt(mesh_diagonal);
-            if (look.hidden && (look.lens || !rt_over_mirror_view(registries_, list, item, registries_.mesh(item.mesh)))) {
+            if (look.hidden) {  // a mirror's view too (rt_review_hidden, RTAAA-022)
                 std::array<float, 4> bound =
                     i < walk_.now->item_bound.size() ? walk_.now->item_bound[i] : std::array<float, 4>{0.0f, 0.0f, 0.0f, -1.0f};
                 const float side = mesh_side, diagonal = mesh_diagonal;

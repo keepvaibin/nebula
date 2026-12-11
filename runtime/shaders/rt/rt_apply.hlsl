@@ -429,6 +429,29 @@ void main(uint3 id : SV_DispatchThreadID) {
     // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
     const float3 lit = colour * (light * cue + lamps);
     float3 shaded = lit * saturate(mirror.a) + max(mirror.rgb, 0.0f) * cue;
+    // A glowing body's own light (item word 14: bits 0-23 the cooked emission, bit 25 a glowing body; word 1 bit 5 an
+    // area glow), decoded as a ray's hit decodes it (rt_shade.hlsli rt_hit_material): the cooked colour by the art's map
+    // and vertex (the pixel's base over the record's colour, word 12), its strength over 1 multiplying the decoded light,
+    // a being's at its art's colour at most. Rays and the reference added it; the screen did not, so a coin, a Power
+    // Star, a Launch Star or an item block glowed in mirrors and the path tracer and showed none of it here (RTAAA-035,
+    // RTAAA-040).
+    if (own_item != 0u) {
+        const uint glow_at = g_at.x + (own_item - 1u) * kItemBytes;
+        const uint glow_word = g_items.Load(glow_at + 56u), item_word = g_items.Load(glow_at + 4u);
+        if ((glow_word >> 25u & 1u) != 0u || (item_word & kRtItemArea) != 0u) {
+            const float3 root = rt_bytes3(glow_word);
+            const float3 glow_own = root * root * kRtEmissionMost;
+            const float glow_most = max(glow_own.r, max(glow_own.g, glow_own.b));
+            if (glow_most > 0.002f) {
+                const float3 record = rt_bytes3(g_items.Load(glow_at + 48u));
+                const float3 art = float3(record.r > 0.02f ? base.r / record.r : base.r, record.g > 0.02f ? base.g / record.g : base.g,
+                                          record.b > 0.02f ? base.b / record.b : base.b);
+                const float glow_strength = max(glow_most, 1.0f);
+                const bool being = (item_word & kRtItemBeing) != 0u;
+                shaded += rt_lin(saturate(glow_own / glow_strength * art)) * (being ? 1.0f : glow_strength);
+            }
+        }
+    }
     {
         const bool air_traced = (g_pass.w & 16u) != 0u;
         const float3 seen_at = place_at(pixel.xy);
