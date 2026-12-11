@@ -1591,14 +1591,6 @@ bool rt_metal_painted_mean(uint at, out uint texture, out float4 mean) {
 }
 // A clear thing's art under full light (item word 12) in linear light, held under 0.9 a channel as the hit shading holds
 // an albedo.
-// Item word 20 of glass the game draws over a copy of the frame (rt_glue.cpp kRtFramedCopy; its word 8 no map).
-static const uint kRtFramedCopy = 0xFFFFFFFEu;
-// The same over a mirror's view (rt_glue.cpp kRtFramedMirror): its share mixes the traced mirror's light.
-static const uint kRtFramedMirror = 0xFFFFFFFDu;
-// The clear layer's framed alpha (rt_surface.hlsl g_framed, rt_clear.hlsl): over 0.75 glass over the frame's copy, 0.25
-// to 0.75 over a mirror's view, kRtShellLeast to kRtShellMost a glass shell whose colour is its painted reflection, its
-// program's alpha from the least to the most (0 none).
-static const float kRtShellLeast = 4.0f / 255.0f, kRtShellMost = 60.0f / 255.0f;
 // The clear layer's colour alpha (rt_surface.hlsl g_base for the second layer; rt_clear.hlsl, rt_transmit.hlsl): 0 the
 // record's colour alone, kRtLayerOwn the mesh's own (its maps and vertex colour) with no alpha the game blends it by,
 // from kRtLayerPaint to 1 the game's own colour (its program's, a code-drawn sea's) with that alpha from 0 to 1.

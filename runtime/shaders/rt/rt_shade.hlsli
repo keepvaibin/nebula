@@ -433,9 +433,9 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         }
         // Its colour from the map whose colour it shows (item word 20), its alpha from its first map (word 8), one
         // map where they are the same.
-        // A framed draw's marker in word 20 (kRtFramedCopy, kRtFramedMirror) reads its first map.
+        // A marker in word 20 (none is written: any word past the maps' range) reads its first map, as rt_surface does.
         const uint colour_word = g_items.Load(at + 80u);
-        const uint colour_map = colour_word == kRtFramedCopy || colour_word == kRtFramedMirror ? w2.x : colour_word;
+        const uint colour_map = colour_word >= 0xFFFFFFF0u ? w2.x : colour_word;
         float2 lod = float2(0.0f, 0.0f);  // the colour map's footprint (rt_program_colour)
         float3 other = float3(0.0f, 0.0f, 0.0f);  // the program's other coordinate, z its area the ray's cone covers
         bool painted_map = false;          // the colour map read through the normal's coordinate (rt_map_painted)
