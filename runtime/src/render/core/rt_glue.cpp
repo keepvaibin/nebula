@@ -2017,7 +2017,8 @@ void RenderCore::rt_review_hidden() {
     // (OCEAN_SPHERE_ENV: the traced sphere gives both its sides), and where the clear layer is traced, the screen's
     // underwater warp and darkening while the camera is in water (WATER_CAMERA: the traced water's volume and bend are
     // that view; over it the picture was fogged twice and its edges warped) and a sea's bloom (OCEAN_BOWL_BLOOM,
-    // OCEAN_RING_BLOOM: over the traced water it brightened it twice).
+    // OCEAN_RING_BLOOM: over the traced water it brightened it twice), and a normal-mapped object the game blends (traced
+    // as a solid).
     {
         const RenderConfig& config = get_render_config();
         const std::uint32_t parts = config.ray_tracing_custom ? core::rt_parts_of_levels(config.ray_tracing_levels)
@@ -2036,7 +2037,11 @@ void RenderCore::rt_review_hidden() {
                     continue;
                 }
                 const std::uint32_t shader = rt_site_shader(vertex);
-                if (shader == NEBULA_SHADER_OCEAN_SPHERE_ENV ||
+                // A blended normal-mapped object of the scene is traced as a solid (rt_scene_items site_normal).
+                const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
+                const bool normal_blended = shader == NEBULA_SHADER_NORMAL_MAP && draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u &&
+                                            ((state & kRtBlendBits) != 0u || (state & kRtDepthWrite) == 0u);
+                if (normal_blended || shader == NEBULA_SHADER_OCEAN_SPHERE_ENV ||
                     (clear_traced && ((shader == NEBULA_SHADER_WATER_CAMERA && under_water) || shader == NEBULA_SHADER_OCEAN_BOWL_BLOOM ||
                                       shader == NEBULA_SHADER_OCEAN_RING_BLOOM))) {
                     site_hidden.push_back(i);
@@ -3432,7 +3437,10 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             const bool site_bubble = second && site_shader == NEBULA_SHADER_BIG_BUBBLE;
             const bool site_clear = site_water || site_bubble;
             const bool site_prop = second && !site_clear && rt_site_prop(site_shader, state);
-            if (mesh.site_stride != 0u && (site_clear || site_prop || !second)) {
+            // A normal-mapped object (NormalMapBase: Snow Cap's island, a shape the game lights through a gradient of
+            // its own) is a solid of the world whatever its blend: traced as one, its raster draw left out (rt_review_hidden).
+            const bool site_normal = second && site_shader == NEBULA_SHADER_NORMAL_MAP;
+            if (mesh.site_stride != 0u && (site_clear || site_prop || site_normal || !second)) {
                 // Its corners as the tracer's mesh (the frame's site arena, sent after the loop), posed by the skin pass.
                 const core::PipelineEntry& site = registries_.pipeline(item.pipeline);
                 const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
@@ -3539,7 +3547,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // A solid one's map: its draw's first texture (a code-drawn mesh's colour map), read through the first
                 // coordinate copied with its corners.
                 const core::TextureTable& site_maps = registries_.table(item.textures);
-                const bool site_map = !site_clear && site_maps.count != 0u && site_maps.list_pairs.size() >= 2u &&
+                // A normal-mapped object's first map is its normals (normal_map.hlsl TEX(0)), no colour: its colour is its
+                // vertices' (the raster's light gradient times them), so it has no map.
+                const bool site_map = !site_clear && site_shader != NEBULA_SHADER_NORMAL_MAP && site_maps.count != 0u && site_maps.list_pairs.size() >= 2u &&
                                       (site_maps.list_pairs[0] & core::kTargetMap) == 0u && coordinate_at != NEBULA_NONE32;
                 words[8] = site_map ? site_maps.list_pairs[0] : kRtNoMap;
                 words[11] = site_water ? kRtSiteWaterLook : core::RtLook{}.look;
@@ -3725,6 +3735,11 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 if (census && site_links != 0u) {
                     const std::string glow_why = "no structure: code-drawn and blended, the raster's; a glow chain of " + std::to_string(site_links);
                     tell_left(item, glow_why.c_str());
+                    continue;
+                }
+                if (census && mesh.site_stride != 0u) {
+                    const std::string site_why = "no structure: code-drawn and blended, not water (the raster's), site shader " + std::to_string(site_shader);
+                    tell_left(item, site_why.c_str());
                     continue;
                 }
                 tell_left(item, mesh.site_stride != 0u ? "no structure: code-drawn and blended, not water (the raster's)" : "no structure");

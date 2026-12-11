@@ -1438,6 +1438,16 @@ bool a_record_reads_back_whole() {
     ok &= expect(look.known && (look.look & 255u) == kRtmtGlass && (look.look >> 16u & 255u) == 10u, "its class and roughness");
     ok &= expect((look.index >> 12u & 255u) == 31u && (look.index & 255u) == 153u, "its index and its tint keep (0.6 x 255)");
     ok &= expect(look.through >> 26u == 63u, "the sun's share on its far side");
+    // Air (ior 1.0, an air bubble's row) is index 1, never 0 (the class's own: glass 1.5); a record of no index keeps 0.
+    RtLook air;
+    put(12u, 1.0f);
+    rt_look_of_record(record, air);
+    ok &= expect((air.index >> 12u & 255u) == 1u, "air's index is 1.01, not the class's own");
+    RtLook unset;
+    put(12u, 0.0f);
+    rt_look_of_record(record, unset);
+    ok &= expect((unset.index >> 12u & 255u) == 0u, "no index: the class's own");
+    put(12u, 1.31f);
     const auto channel = [&](unsigned c) {
         const float root = static_cast<float>(look.through >> (8u * c) & 255u) / 255.0f;
         return root * root * kRtEmissionMost;
