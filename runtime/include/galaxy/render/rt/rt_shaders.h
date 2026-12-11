@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <thread>
 #include <vector>
 
@@ -27,6 +29,29 @@ enum class RtShader : unsigned {
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, Omm, NearRays, NearTime,
     SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Count
 };
+
+// Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
+inline constexpr const char* kRtShaderNames[] = {
+    "probe", "skin", "lights_time", "lights_space", "surface", "sun", "lights", "noise_fill", "sun_tiles", "sun_time",
+    "sun_blur", "reactive",
+    "reference", "reference_out", "indirect", "indirect_up", "reflect", "reflect_time",
+    "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "omm", "near", "near_time",
+    "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
+    "clear_time"};
+static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
+              "a name for each RtShader, in its order");
+
+// A pass whose pipeline took over kRtSlowPassMs to make, named: a compile, where a load from a cache takes milliseconds. A
+// cold start waits for its slowest pass, and a test's start waits for that (RTQA-046: a cold driver cache, 57.5 s).
+inline constexpr double kRtSlowPassMs = 5000.0;
+inline void rt_note_slow_pass(unsigned index, std::chrono::steady_clock::time_point began) noexcept {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    if (ms > kRtSlowPassMs) {
+        const char* const name = index < static_cast<unsigned>(RtShader::Count) ? kRtShaderNames[index] : "?";
+        std::fprintf(stderr, "[rt] pass %u (%s): its pipeline took %.1f s to make (compiled, not loaded from a cache)\n",
+                     index, name, ms / 1000.0);
+    }
+}
 
 // The reference path tracer's passes (core/rt_walk.cpp: dispatched only under --diagnostics rt-paths): a developer's
 // ground truth, not play. The back ends make their pipelines at their first

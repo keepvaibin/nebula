@@ -505,9 +505,13 @@ bool Backend::State::make_pipeline(unsigned index) {
         info.layout = layout;
         // With the renderer's pipeline cache (written to its file): a later start, or ray tracing turned on again, loads
         // the pass from it instead of compiling it, whatever the driver's own disk cache holds.
+        const auto began = std::chrono::steady_clock::now();
         made = vkCreateComputePipelines(device, vk::shared_pipeline_cache(), 1u, &info, nullptr, &pipelines[index]) ==
                VK_SUCCESS;
         vkDestroyShaderModule(device, module, nullptr);
+        if (made) {
+            rt_note_slow_pass(index, began);
+        }
     }
     if (!made) {
         pipelines[index] = VK_NULL_HANDLE;
