@@ -169,7 +169,7 @@ A fact condition takes any check from [Fact checks](#fact-checks) except `far`. 
 | `shake` | `{"shake": 10}` | Shakes for a number of frames, which spins. |
 | `pointer` | `{"pointer": [0.5, 0.5], "frames": 30}` | Moves the pointer, from 0 to 1 across the screen. |
 | `look` | `{"look": [2, 0], "frames": 45}` | Turns a mod's first-person look by degrees each frame: right and up, each from -90 to 90. The mod's look scale does not apply. |
-| `key` | `{"key": "enter"}` | Presses a key in Nebula's own menus: `up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space` or `backspace`. While a mod's text box is open, `enter`, `esc`, `backspace`, `left` and `right` edit it. |
+| `key` | `{"key": "enter"}` | Presses a key in Nebula's own menus: `up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space`, `backspace` or `home` (a controller's HOME button: it closes the HOME menu, as the second press of HOME does on a Wii; a `hold` of `HOME` is the game's Wii remote, which opens that menu but does not reach it). While a mod's text box is open, `enter`, `esc`, `backspace`, `left` and `right` edit it. |
 | `text` | `{"text": "Gold Mario"}` | Types into the open text box, 1 to 256 characters. |
 | `settings` | `{"settings": "mods"}` | Opens Nebula's settings on a page: `display`, `graphics`, `controls`, `audio`, `general`, `mods`, `system` or `advanced`. Then `key` steps move in it. |
 | `row` | `{"row": "RUN BENCHMARK"}` | Chooses the open settings page's row with that label, as the arrow keys would. A page's rows differ from one computer to another (a graphics card choice only where there are two), so name the row rather than counting `down` presses. A page with no such row fails the test. |

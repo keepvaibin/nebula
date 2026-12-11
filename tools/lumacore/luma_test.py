@@ -88,7 +88,9 @@ def library_in(pattern):
 
 EXES = HOST["exes"]
 BUTTONS = {"A", "B", "Z", "C", "PLUS", "MINUS", "ONE", "TWO", "HOME", "UP", "DOWN", "LEFT", "RIGHT"}
-KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "space", "backspace"}
+# "home": a controller's HOME button as the host's menus take it (it closes the HOME menu; {"hold": ["HOME"]} is the
+# game's Wii remote, which opens it from the game but never reaches the host's menu).
+KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "space", "backspace", "home"}
 LANGUAGES = {
     "UsEnglish": "english", "EuEnglish": "english", "UsFrench": "french", "EuFrench": "french",
     "UsSpanish": "spanish", "EuSpanish": "spanish", "EuGerman": "german", "EuItalian": "italian",
