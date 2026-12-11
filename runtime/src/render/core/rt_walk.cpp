@@ -103,7 +103,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Guide Diffuse Hit", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Guide Specular Motion", ImageFormat::Rg16f, RtSize::Guides, false},
     {"Nebula RT Clear Item Map", ImageFormat::Rg32ui, RtSize::Full, false},
-    {"Nebula RT Clear Guide", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Clear Guide", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"clear-guide-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Normal", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Motion", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Material", ImageFormat::Rgba8, RtSize::Full, false},
@@ -113,6 +114,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Clear Average", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"clear-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Volume", ImageFormat::Rgba16f, RtSize::Froxel, true},
     {"volume-before", ImageFormat::Rgba16f, RtSize::Froxel, false},
     {"Nebula RT Volume Lights", ImageFormat::Rgba16f, RtSize::Froxel, true},
@@ -1273,6 +1276,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = shade_at;
             } else if (node.shader == RtShader::ReflectTime) {
                 pc.pass[3] = history && reflect_before_ ? 1u : 0u;  // the walk before's average and frames are its own
+            } else if (node.shader == RtShader::ClearTime) {
+                pc.pass[3] = history && clear_before_ ? 1u : 0u;  // the walk before's average and clear guide are its own
             } else if (node.shader == RtShader::ReflectSpace) {
                 pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
             } else if (node.shader == RtShader::RrGuides) {
@@ -1518,14 +1523,17 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             report.guides = report.guides && report.guide_textures[g] != nullptr;
         }
     }
-    if (report.factor && written[static_cast<std::size_t>(RtRes::Clear)] != 0u) {
-        report.clear_texture = backend_.image_to_sample(image(RtRes::Clear));
+    // The clear layer's colour over time where its filter ran, else as traced (the path-traced reference's).
+    const bool clear_timed = written[static_cast<std::size_t>(RtRes::ClearAverage)] != 0u;
+    if (report.factor && (clear_timed || written[static_cast<std::size_t>(RtRes::Clear)] != 0u)) {
+        report.clear_texture = backend_.image_to_sample(image(clear_timed ? RtRes::ClearAverage : RtRes::Clear));
     }
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::LightsOut)] != 0u;
     lamps_seen_before_ = written[static_cast<std::size_t>(RtRes::LampsSeen)] != 0u;
     reflect_before_ = written[static_cast<std::size_t>(RtRes::ReflectAverage)] != 0u;
+    clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
     volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;
     paths_before_ = written[static_cast<std::size_t>(RtRes::PathV)] != 0u;

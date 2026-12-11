@@ -22,7 +22,10 @@
 // upscaler), so the guides there are the layer's: its shading normal (the waves') and roughness, its specular albedo
 // Fresnel's share at its index (Schlick, as rt_clear.hlsl weighs its mirror), the diffuse albedo the opaque surface's
 // seen through the rest, and its reflection's length unknown (rt_clear.hlsl keeps none): the sky's value, its
-// reflection's motion that of an image far off, so a calm sheet's mirror stays sharp as the camera turns.
+// reflection's motion that of an image far off, so a calm sheet's mirror stays sharp as the camera turns. Over the
+// open sky (a bubble, a dome or a globe with nothing opaque behind it) the layer's guides stand alone, the diffuse
+// albedo the sky's white seen through the rest: the sky's guides there told the denoiser there was no surface, and it
+// smeared the film and the glass with the sky behind.
 // Built as rt_metalfx_guides.hlsl (RT_GUIDES_METALFX) for MetalFX's MTLFXTemporalDenoisedScaler: the normal (rgb) and
 // the roughness (u6) apart, the rest the same.
 // The albedos in linear light in a UNORM target (the DLSS-RR Integration Guide 3.4.1-3.4.2: sRGB formats unsupported).
@@ -63,7 +66,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const int3 here = int3(id.xy, 0);
     const float4 guide = g_guide.Load(here);
-    if (guide.a == 0.0f) {
+    const float4 guide2 = (g_pass.w & 8u) != 0u ? g_guide2.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const bool layer = guide2.a != 0.0f && (guide.a == 0.0f || guide2.r < guide.r);
+    if (guide.a == 0.0f && !layer) {
         g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 1.0f);
         g_specular[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_normal_roughness[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -75,32 +80,36 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
         return;
     }
-    const float4 material = g_material.Load(here);
-    const float3 base = g_base.Load(here).rgb;
-    const float roughness = material.r;
-    // The shading normal whole (the water's ripple too), else the guide's packed one.
-    const float3 eye_normal = (g_pass.w & 2u) != 0u ? rt_unoct(g_normals.Load(here).rg) : rt_unpack_normal(guide.a);
     const float3 look = normalize(rt_eye_ray(g_ray, float2(id.xy) + 0.5f));
-    const uint bits = uint(material.b * 255.0f + 0.5f);
-    const uint item = g_item_map.Load(here).x;
-    const uint word15 = item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 60u) : 0u;
-    const ShadeMaterial m = mirror_material(bits, roughness, material.g, base, word15);
-    const ShadeLobes lobes = shade_lobes(m, max(dot(eye_normal, -look), kShadeNvLeast));
-    const bool lit = mirror_lit(bits);
-    const float3 world_normal = normalize(float3(dot(g_pass_value[0].xyz, eye_normal), dot(g_pass_value[1].xyz, eye_normal),
-                                                 dot(g_pass_value[2].xyz, eye_normal)));
-    float hit = 0.0f;
-    if ((g_pass.w & 1u) != 0u) {
-        hit = max(g_reflect_raw.Load(here).a, 0.0f);
-    }
-    float3 diffuse = lit ? saturate(lobes.diffuse) : float3(1.0f, 1.0f, 1.0f);
-    float3 specular = lit ? saturate(lobes.mirror) : float3(0.0f, 0.0f, 0.0f);
-    float3 guide_normal = world_normal;
-    float guide_roughness = roughness;
-    float image_at = hit;  // the reflected image's distance past the surface, for its motion
+    // The opaque surface's guides; over the sky (the clear layer alone covers) the sky's white seen through it.
+    float3 diffuse = float3(1.0f, 1.0f, 1.0f);
+    float3 specular = float3(0.0f, 0.0f, 0.0f);
+    float3 guide_normal = float3(0.0f, 0.0f, 0.0f);
+    float guide_roughness = 1.0f;
+    float hit = kNoOccluder;
+    float image_at = 0.0f;  // the reflected image's distance past the surface, for its motion
     float surface_at = guide.r;
-    const float4 guide2 = (g_pass.w & 8u) != 0u ? g_guide2.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-    if (guide2.a != 0.0f && guide2.r < guide.r) {
+    if (guide.a != 0.0f) {
+        const float4 material = g_material.Load(here);
+        const float3 base = g_base.Load(here).rgb;
+        const float roughness = material.r;
+        // The shading normal whole (the water's ripple too), else the guide's packed one.
+        const float3 eye_normal = (g_pass.w & 2u) != 0u ? rt_unoct(g_normals.Load(here).rg) : rt_unpack_normal(guide.a);
+        const uint bits = uint(material.b * 255.0f + 0.5f);
+        const uint item = g_item_map.Load(here).x;
+        const uint word15 = item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 60u) : 0u;
+        const ShadeMaterial m = mirror_material(bits, roughness, material.g, base, word15);
+        const ShadeLobes lobes = shade_lobes(m, max(dot(eye_normal, -look), kShadeNvLeast));
+        const bool lit = mirror_lit(bits);
+        hit = (g_pass.w & 1u) != 0u ? max(g_reflect_raw.Load(here).a, 0.0f) : 0.0f;
+        diffuse = lit ? saturate(lobes.diffuse) : float3(1.0f, 1.0f, 1.0f);
+        specular = lit ? saturate(lobes.mirror) : float3(0.0f, 0.0f, 0.0f);
+        guide_normal = normalize(float3(dot(g_pass_value[0].xyz, eye_normal), dot(g_pass_value[1].xyz, eye_normal),
+                                        dot(g_pass_value[2].xyz, eye_normal)));
+        guide_roughness = roughness;
+        image_at = hit;
+    }
+    if (layer) {
         const float3 n2 = rt_unoct(g_normals2.Load(here).rg);
         const float2 halves = g_layer_item2.Load(here);
         const uint item2 = uint(halves.x + 0.5f) | uint(halves.y + 0.5f) << 10u;
@@ -130,7 +139,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     g_hit[id.xy] = rt_finite(min(hit, kNoOccluder));
     // I raw is at half size (rt_indirect.hlsl): the pixel's own half-size pixel.
     g_diffuse_hit[id.xy] =
-        rt_finite((g_pass.w & 4u) != 0u ? min(max(g_indirect_raw.Load(int3(id.xy / 2u, 0)).g, 0.0f), kNoOccluder) : kNoOccluder);
+        rt_finite((g_pass.w & 4u) != 0u && guide.a != 0.0f ? min(max(g_indirect_raw.Load(int3(id.xy / 2u, 0)).g, 0.0f), kNoOccluder) : kNoOccluder);
     // The reflected point's motion: the virtual image of what the mirror shows stands along the eye's ray at the
     // surface's distance plus the ray's length; where it stood the frame before (the camera's move, g_before), less
     // where it stands. None where nothing reflects or the reflection met nothing.

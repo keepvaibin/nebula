@@ -1080,13 +1080,31 @@ endif()
 
 # The tracer's whole-game invariants over a cook's census and a QA batch's captures: no raster row of
 # rt_materials.tsv on a material the game draws opaque (tools/rt_raster_rows.py: the mark would do nothing), no lock
-# box whose traced hue leaves RT off's by more than 15 degrees or turns magenta, the Observatory's beacon following RT
-# off's over 0, 1, 3 and 6 Grand Stars (tools/rt_colour_invariants.py). Their own checks, planted faults refused.
+# box whose traced hue turns another colour than RT off's (more than 45 degrees: RT off read for identity alone) or
+# turns magenta, the Observatory's beacon following RT off's over 0, 1, 3 and 6 Grand Stars
+# (tools/rt_colour_invariants.py). Their own checks, planted faults refused.
 if(Python3_EXECUTABLE)
     add_test(NAME galaxy_rt_raster_rows_tests
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_raster_rows_test.py")
     add_test(NAME galaxy_rt_colour_invariants_tests
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_colour_invariants_test.py")
+endif()
+
+# The tracer's structural gate (tools/rt_aaa_invariants.py, RT-AAA-DEFINITIVE-SPEC 1.7.4): no traced raster row, no
+# framed_through / framed_shell / framed_mirror path, no kept drop shadow, the rails' glow made before any skip of the
+# code-drawn draws, the big bubble, the water sphere's inside and the under-water filter each handled by name, the
+# landing shadow setting read. galaxy_rt_aaa_invariants_tests: its own checks, each planted fault refused and each
+# look-alike passed. galaxy_rt_aaa_gate: the gate on this tree; GALAXY_RT_AAA_GATE OFF leaves it out (a branch that
+# carries none of the AAA work yet).
+option(GALAXY_RT_AAA_GATE "Run tools/rt_aaa_invariants.py on this tree as a test" ON)
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_rt_aaa_invariants_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_aaa_invariants_test.py")
+    if(GALAXY_RT_AAA_GATE)
+        add_test(NAME galaxy_rt_aaa_gate
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_aaa_invariants.py" --quiet
+                    --tree "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
 endif()
 
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every

@@ -99,8 +99,11 @@ enum class RtRes : std::uint8_t {
     // The clear layer (water, glass, ice: the nearest such blended surface in front of the opaque depth): its visibility
     // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it, T
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
-    // its alpha (rt_clear.hlsl: rgb in the display's range, a 1 where it covers; RenderCore::rt_clear_over).
-    ItemMap2, Guide2, Normals2, Motion2, Material2, Base2, LayerItem, Framed2, SunRaw2, Transmit, Clear,
+    // its alpha (rt_clear.hlsl: rgb in the display's range, a 1 where it covers; RenderCore::rt_clear_over); that colour
+    // over time (rt_clear_time.hlsl: rgb, a this frame's cover), which the renderer draws in its place where it ran. The
+    // guide keeps the frame before's for its test of the same surface.
+    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Framed2, SunRaw2, Transmit, Clear,
+    ClearAverage, ClearAverageBefore,
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
     // then the air in front of each cell integrated from the eye (rt_scatter.hlsl: rgb the light the air scatters toward
@@ -261,6 +264,10 @@ inline constexpr RtNode kRtNodes[] = {
       RtRes::None, RtRes::Scatter},
      {RtRes::Clear},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+    // Its colour over time where the surface stayed the same (rt_clear_time.hlsl): one ray of each light a pixel and
+    // frame left its stipple on shallow water, a bubble's film and a crystal's edges.
+    {RtShader::ClearTime, "clear-time", {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2},
+     {RtRes::ClearAverage}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
     // and bounce rays' lengths where those ran this frame, and the clear layer's surface where it covers (water, glass:
     // the denoiser takes the picture with that layer drawn in, so its guides there are the layer's), all where written
@@ -354,6 +361,8 @@ struct RtResInfo {
            : res == RtRes::LampsSeenBefore       ? RtRes::LampsSeen
            : res == RtRes::VolumeBefore          ? RtRes::Volume
            : res == RtRes::VolumeLightsBefore    ? RtRes::VolumeLights
+           : res == RtRes::Guide2Before          ? RtRes::Guide2
+           : res == RtRes::ClearAverageBefore    ? RtRes::ClearAverage
                                              : res;
 }
 inline constexpr unsigned kRtBlueNoiseSize = 128u;
@@ -926,6 +935,7 @@ private:
     bool lamps_before_ = false;  // the frame before ran the lights passes: their histories are its
     bool lamps_seen_before_ = false;  // the frame before wrote LampsSeen (the lamps' light read at hits the screen shows)
     bool reflect_before_ = false;     // the frame before ran the reflections: their average and its frames are its
+    bool clear_before_ = false;       // the frame before ran the clear layer's filter: its average and guide are its
     bool indirect_before_ = false;  // the frame before ran the sky and bounce light: its reservoirs, filters and I are its
     bool volume_before_ = false;    // the frame before ran the light volume: its volumes are its history
     bool paths_before_ = false;     // the frame before ran the path tracer: its means are its history

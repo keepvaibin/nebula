@@ -56,6 +56,7 @@ ray_tracing_reflections	config	ray_tracing_levels	enum	off|low|medium|high|ultra
 ray_tracing_clear	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Water, glass and crystals
 ray_tracing_volume	config	ray_tracing_levels	enum	off|low|medium|high|ultra	3	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan, ray tracing on; a name or a number; read with ray_tracing_custom	Fog and light beams
 ray_tracing_denoiser	config	ray_tracing_denoiser	enum	auto|dlss|built-in|nrd	0	Graphics	-	y	-	ray tracing on (Direct3D 12 and Vulkan); DLSS offered where DLSS Ray Reconstruction is installed and supported (streamline::dlss_rr_supported), NRD where the build holds it; a name or a number	Denoiser
+ray_tracing_landing_shadow	config	ray_tracing_landing_shadow	enum	off|airborne|classic	1	Graphics	-	y	-	ray tracing on (Direct3D 12 and Vulkan); the tracer's mark under the player (core/rt_glue.cpp): off, only in the air, or always; a name or a number	Landing shadow
 ray_tracing_reconstruction	config	ray_tracing_denoiser	enum	auto|on|off	0	-	-	-	-	read from a config.ini written before ray_tracing_denoiser: 0 auto, 1 DLSS Ray Reconstruction, 2 the built-in filters	-
 bloom	config	bloom	int	0..200/10	100	Graphics	-	y	y	-	Bloom
 texture_packs	config	texture_packs	bool	0|1	1	Graphics	-	y	y	one choice with texture_pack_preload	Texture packs

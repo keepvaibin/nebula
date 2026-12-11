@@ -227,6 +227,43 @@ int main() {
         check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn, "the last choice stays at the end");
         row(rows, "  DENOISER").change(config, -1);
         check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserAuto, "and steps back to AUTO");
+        // The landing shadow, under the denoiser: OFF, AIRBORNE (by default), CLASSIC, clamped at both ends; only while
+        // ray tracing runs (with it off the game's own shadow is drawn).
+        {
+            using galaxy::ui::RenderConfig;
+            rows = galaxy::ui::graphics_page(config, host);
+            check(row(rows, "  LANDING SHADOW").value == "AIRBORNE" &&
+                      at(rows, "  LANDING SHADOW") == at(rows, "  DENOISER") + 1u &&
+                      config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne,
+                  "the landing shadow follows the denoiser, AIRBORNE by default");
+            row(rows, "  LANDING SHADOW").change(config, 1);
+            rows = galaxy::ui::graphics_page(config, host);
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowClassic &&
+                      row(rows, "  LANDING SHADOW").value == "CLASSIC",
+                  "a step forward: CLASSIC");
+            row(rows, "  LANDING SHADOW").change(config, 1);
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowClassic, "CLASSIC stays at the end");
+            row(rows, "  LANDING SHADOW").change(config, -1);
+            row(rows, "  LANDING SHADOW").change(config, -1);
+            rows = galaxy::ui::graphics_page(config, host);
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowOff && row(rows, "  LANDING SHADOW").value == "OFF",
+                  "two steps back: OFF");
+            row(rows, "  LANDING SHADOW").change(config, -1);
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowOff, "OFF stays at the start");
+            config.ray_tracing_landing_shadow = 7u;
+            rows = galaxy::ui::graphics_page(config, host);
+            row(rows, "  LANDING SHADOW").change(config, -1);
+            check(row(rows, "  LANDING SHADOW").value == "CLASSIC" &&
+                      config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne,
+                  "a number past the end shows CLASSIC and steps from there");
+            row(rows, "RAY TRACING PRESET").change(config, -9);
+            rows = galaxy::ui::graphics_page(config, host);
+            check(!config.ray_tracing_enabled && !has(rows, "  LANDING SHADOW") && has(rows, "RAY TRACING PRESET"),
+                  "ray tracing off: no landing shadow row");
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne,
+                  "turning ray tracing off keeps the landing shadow's choice");
+            config.ray_tracing_enabled = true;
+        }
         host.reconstruction = true;
         host.nrd = true;
         config.upscaler = 3u;

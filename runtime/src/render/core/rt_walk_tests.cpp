@@ -294,23 +294,25 @@ bool the_indirect_light_plans_its_passes() {
         clear_in.indirect = with_indirect;
         const RtPlan clear_plan = rt_plan(clear_in);
         std::vector<std::string_view> clear_names;
-        std::uint32_t at_clear = 0u, at_apply = 0u;
+        std::uint32_t at_clear = 0u, at_apply = 0u, at_clear_time = 0u;
         for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
             const RtNode& node = kRtNodes[clear_plan.nodes[n]];
             if (node.clear) {
                 clear_names.emplace_back(node.name);
             }
             at_clear = node.shader == RtShader::Clear ? n : at_clear;
+            at_clear_time = node.shader == RtShader::ClearTime ? n : at_clear_time;
             at_apply = node.shader == RtShader::Apply ? n : at_apply;
         }
-        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear"};
+        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear", "clear-time"};
         bool cache = false;
         for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
             cache = cache || kRtNodes[clear_plan.nodes[n]].shader == RtShader::SharcUpdate;
         }
-        ok &= expect(clear_plan.clear && clear_plan.cache && cache && clear_names == expected && at_clear < at_apply,
-                     with_indirect ? "water or glass: the clear layer's five passes before the apply"
-                                   : "water or glass without the sky and bounce light: the same five, the radiance cache for them");
+        ok &= expect(clear_plan.clear && clear_plan.cache && cache && clear_names == expected && at_clear < at_clear_time &&
+                         at_clear < at_apply,
+                     with_indirect ? "water or glass: the clear layer's six passes (its colour then its filter over time) before the apply"
+                                   : "water or glass without the sky and bounce light: the same six, the radiance cache for them");
     }
     RtPlanInput clear_reference{true, true, true};
     clear_reference.reference = true;
@@ -791,8 +793,12 @@ bool active_runs_the_graph() {
     RtFrameInput with_clear = world.input();
     with_clear.clear = true;
     const RtFrameReport clear = walk.frame(with_clear);
-    ok &= expect(clear_nodes() == 5u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
-                 "water or glass: the clear layer's visibility, surfaces, sun, T and colour, then the apply");
+    ok &= expect(clear_nodes() == 6u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
+                 "water or glass: the clear layer's visibility, surfaces, sun, T, colour and its filter over time, then the apply");
+    const void* const raw_clear = reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::Clear)} + 1u);
+    ok &= expect(walk.image(RtRes::Clear) != rt::kNoImage && walk.image(RtRes::ClearAverage) != rt::kNoImage &&
+                     clear.clear_texture != raw_clear,
+                 "the renderer draws the clear layer's colour over time (rt_clear_time.hlsl), not its single frame");
 
     // What the frame lacks: it says why and records no pass of the graph.
     ++world.frame_index;

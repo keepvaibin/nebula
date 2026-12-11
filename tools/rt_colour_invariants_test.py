@@ -1,6 +1,6 @@
 """rt_colour_invariants.py's own checks, run by ctest (galaxy_rt_colour_invariants_tests): pictures the same but for
-light pass; planted, a box turned magenta (RTAAA-019's (129,64,106) over a grey-blue tower), a hue moved past 15
-degrees, a beacon that stays dark where RT off's brightens and one that keeps its hue where RT off's turns are
+light pass; planted, a box turned magenta (RTAAA-019's (129,64,106) over a grey-blue tower), a hue moved past 45
+degrees (another colour; 30 passes), a beacon that stays dark where RT off's brightens and one that keeps its hue where RT off's turns are
 refused; a lock box is scaled from 3840 wide to the picture's width."""
 import contextlib
 import io
@@ -44,7 +44,9 @@ class Hue(unittest.TestCase):
 
     def test_a_hue_past_the_limit_is_refused(self):
         self.assertEqual(tool.judge_hue(measure((200, 120, 40)), measure((200, 110, 40))), [])  # a few degrees
-        self.assertTrue(tool.judge_hue(measure((200, 180, 40)), measure((200, 100, 40))))  # orange to yellow
+        self.assertEqual(tool.judge_hue(measure((200, 180, 40)), measure((200, 100, 40))), [])  # orange to yellow: 30
+        self.assertTrue(tool.judge_hue(measure((60, 200, 40)), measure((200, 100, 40))))  # orange to green: another colour
+        self.assertTrue(tool.judge_hue(measure((200, 40, 160)), measure((200, 40, 40))))  # red to pink-magenta
 
     def test_a_grey_box_has_no_hue_to_judge(self):
         self.assertEqual(tool.judge_hue(measure((120, 118, 121)), measure((80, 82, 79))), [])

@@ -364,6 +364,17 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                                 "CLEANS UP THE NOISE OF THE TRACED LIGHT. AUTO USES DLSS RAY RECONSTRUCTION WITH DLSS UPSCALING, AND THE "
                                 "GAME'S OWN FILTERS OTHERWISE"});
             }
+            // The mark under the player to judge a landing, in RenderConfig::ray_tracing_landing_shadow's order.
+            {
+                static constexpr const char* kLanding[3] = {"OFF", "AIRBORNE", "CLASSIC"};
+                rows.push_back({"  LANDING SHADOW", kLanding[std::min(render.ray_tracing_landing_shadow, 2u)],
+                                [](RenderConfig& draft, int delta) {
+                                    draft.ray_tracing_landing_shadow =
+                                        settings_step(std::min(draft.ray_tracing_landing_shadow, 2u), 3u, delta);
+                                },
+                                "A SOFT MARK UNDER THE PLAYER WHILE IN THE AIR, TO JUDGE A LANDING. CLASSIC SHOWS IT ALWAYS, LIKE THE "
+                                "ORIGINAL GAME"});
+            }
         }
     }
     {
