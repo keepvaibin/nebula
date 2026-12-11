@@ -21,6 +21,41 @@ bool rt_checker_skipped(uint2 pixel) {
     return g_pass.y != 0u && ((pixel.x + pixel.y + g_pass.y) & 1u) != 0u;
 }
 
+// Two pixels of the clear layer's guide (r the eye distance, g b the item, a 0 where none) on one surface: the same item
+// at the same distance give or take 2 % (rt_clear_time.hlsl's rule for its fill and its history).
+bool rt_checker_same_surface(float4 guide, float4 other) {
+    return other.a != 0.0f && other.g == guide.g && other.b == guide.b && abs(other.r - guide.r) < 0.02f * guide.r + 1.0f;
+}
+
+// A pixel the checkerboard leaves out that no traced pixel of its surface stands beside (left, right, up or down: the
+// board's other colour): its fill (rt_clear_time.hlsl) would have nothing of its own, so the tracing passes trace it
+// as well, by the thread whose pixel stands beside it in its row (rt_checker_partner). A one-pixel sliver of a surface
+// (Beach Bowl's shore, where stacked sheets of water meet: its sides another sheet's or the sand's) was otherwise left
+// uncovered, the unshaded pixel under it showing black in a dotted line (RTAAA-042).
+bool rt_checker_lone(int2 pixel, Texture2D<float4> guide_map, uint width, uint height) {
+    if (!rt_checker_skipped(uint2(pixel))) {
+        return false;
+    }
+    const float4 guide = guide_map.Load(int3(pixel, 0));
+    if (guide.a == 0.0f) {
+        return false;
+    }
+    const int2 sides[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+    for (int i = 0; i < 4; ++i) {
+        const int2 at = pixel + sides[i];
+        if (at.x >= 0 && at.y >= 0 && at.x < int(width) && at.y < int(height) &&
+            rt_checker_same_surface(guide, guide_map.Load(int3(at, 0)))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The pixel the checkerboard leaves out beside a traced one in its row (each thread's pair: x and x ^ 1).
+uint3 rt_checker_partner(uint3 pixel) {
+    return uint3(pixel.x ^ 1u, pixel.y, pixel.z);
+}
+
 // How many pixels a traced one stands for (the census of items counts the whole picture's).
 uint rt_checker_weight() {
     return g_pass.y != 0u ? 2u : 1u;

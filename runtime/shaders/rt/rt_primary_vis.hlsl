@@ -68,8 +68,9 @@ bool second_on_depth(float3 direction, float drawn_at, float slack, out uint ite
     return found || found_adds;
 }
 
-// The clear layer's surface on the eye ray before `reach`: the nearest face of a water or glass item.
-bool clear_on_ray(float3 direction, float reach, out uint item, out uint triangle_) {
+// The clear layer's surface on the eye ray before `reach`: the nearest face of a water or glass item. `drawn`: the
+// drawn depth's distance along the ray (kClearReach where it holds the sky).
+bool clear_on_ray(float3 direction, float reach, float drawn, out uint item, out uint triangle_) {
     item = 0u;
     triangle_ = 0u;
     RayDesc ray;
@@ -96,7 +97,11 @@ bool clear_on_ray(float3 direction, float reach, out uint item, out uint triangl
     // (rt_transmit.hlsl sheets_under). By the nearest alone the sheets took the pixel in turns where their waves
     // crossed: Beach Bowl's shallows read as a grid of cells, each its own sheet's composite. The gap is measured across
     // the water, so a grazing look, whose ray runs far between two sheets a few units apart, holds them together too;
-    // only sheets in front of the reach (the drawn surface and its slack) are taken.
+    // only sheets in front of the reach (the drawn surface and its slack) are taken, and none behind the drawn surface
+    // where the nearest stands in front of it: there the drawn ground lies between them (a shelf's lip between the
+    // shallows' sheet and the pool's under it), and the sheet under the ground is hidden (rt_transmit.hlsl's share
+    // leaves it to the ground). Taken by its draw's order, Beach Bowl's pool sheet under the shelf's edge was the
+    // pixel's, and the shelf showed dry along its edge under the water, a brown band (RTAAA-036 with kClearSheetGap 85).
     if ((g_items.Load(g_at.x + item * kItemBytes + 44u) & 255u) == kClassWater) {
         const float nearest = query.CommittedRayT();
         const float length_ = length(direction);
@@ -106,7 +111,8 @@ bool clear_on_ray(float3 direction, float reach, out uint item, out uint triangl
         sheets.Origin = ray.Origin;
         sheets.Direction = direction;
         sheets.TMin = nearest;
-        sheets.TMax = max(min(nearest + kClearSheetGap / across, reach), nearest);
+        const float hidden = drawn + kShoreEdge * max(kClearSlack * drawn, 1.0f);  // past it the ground hides a sheet
+        sheets.TMax = max(min(nearest + kClearSheetGap / across, nearest <= drawn ? min(reach, hidden) : reach), nearest);
         RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> stacked;
         stacked.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kMaskBlended, sheets);
         float shown_at = nearest;
@@ -151,7 +157,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const bool solid = nearest_on_ray(float3(0.0f, 0.0f, 0.0f), eye_way, drawn_reach, kMaskOpaque | kMaskCutout, false, 0xFFFFFFFFu,
                                           solid_item, solid_triangle, solid_where, solid_at, RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
         const float reach = solid ? min(drawn_reach, solid_at + max(kClearSlack * solid_at, 1.0f)) : drawn_reach;
-        const bool met = in_viewport(centre) && clear_on_ray(eye_way, reach, clear_item, clear_triangle);
+        const bool met = in_viewport(centre) && clear_on_ray(eye_way, reach, far_ ? kClearReach : drawn, clear_item, clear_triangle);
         g_vis[id.xy] = met ? uint2(clear_item + 1u, clear_triangle) : uint2(0u, kItemNoTriangle);
         return;
     }

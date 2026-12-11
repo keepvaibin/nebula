@@ -10,10 +10,13 @@
 // it (RenderCore::rt_clear_over), so an edge stays where it is.
 // Below High the clear layer is traced on a checkerboard (rt_checker.hlsli): a pixel it left out this frame is first
 // filled from its four neighbours that were traced, those of its item at its depth (an edge's other side is never
-// blended in), and then averaged with its history as a traced one is; with none of them, the history alone holds it.
+// blended in), and then averaged with its history as a traced one is; with those at a cover of 0 (its surface hidden
+// there: the ground in front), the history alone holds it, or it stays uncovered. A pixel left out with no traced
+// neighbour of its surface is traced as well (rt_checker_lone): it is never filled from another surface.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_counters.hlsli"
 
 Texture2D<float4> g_clear : register(t9);         // rt_clear.hlsl: rgb in the display's range, a the cover
 Texture2D<float4> g_history : register(t10);      // the frame before's output (rgb)
@@ -33,13 +36,16 @@ bool same_item(float4 guide, float4 other) {
     return other.a != 0.0f && other.g == guide.g && other.b == guide.b;
 }
 
+// The history's rule: `away` the distance the pixel had the frame before (rt_checker_same_surface's 2 %).
 bool same_surface(float4 guide, float4 before, float away) {
     return same_item(guide, before) && abs(before.r - away) < 0.02f * away + 1.0f;
 }
 
 // A pixel the checkerboard left out: the mean of its traced neighbours on its surface (left, right, up, down), each by
-// how near its distance is; a 0 cover where none is.
-float4 filled(int2 pixel, float4 guide, uint width, uint height) {
+// how near its distance is; a 0 cover where those are uncovered (its surface hidden there). `own`: one of them is on its
+// surface (a pixel left out with none is traced: rt_checker_lone).
+float4 filled(int2 pixel, float4 guide, uint width, uint height, out bool own) {
+    own = false;
     const int2 sides[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float weight = 0.0f;
@@ -49,9 +55,10 @@ float4 filled(int2 pixel, float4 guide, uint width, uint height) {
             continue;
         }
         const float4 other = g_guide.Load(int3(at, 0));
-        if (!same_surface(guide, other, guide.r)) {
+        if (!rt_checker_same_surface(guide, other)) {
             continue;
         }
+        own = true;
         const float4 near = g_clear.Load(int3(at, 0));
         if (near.a <= 0.0f) {
             continue;
@@ -72,8 +79,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const int2 pixel = int2(id.xy);
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    const bool skipped = rt_checker_skipped(id.xy);
-    const float4 raw = !skipped ? g_clear.Load(int3(pixel, 0)) : guide.a != 0.0f ? filled(pixel, guide, width, height)
+    // Left out this frame, and not traced as a lone one (rt_checker_lone: rt_transmit.hlsl and rt_clear.hlsl wrote it).
+    const bool skipped = rt_checker_skipped(id.xy) && !rt_checker_lone(pixel, g_guide, width, height);
+    bool own = !skipped;  // what the pixel shows is its surface's own (traced, or a traced neighbour of it met)
+    const float4 raw = !skipped ? g_clear.Load(int3(pixel, 0)) : guide.a != 0.0f ? filled(pixel, guide, width, height, own)
                                                                                  : float4(0.0f, 0.0f, 0.0f, 0.0f);
     if ((raw.a <= 0.0f && !skipped) || guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // nothing clear here, or raw signals
         g_out[id.xy] = rt_finite(raw);
@@ -91,7 +100,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 continue;
             }
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
-            if (rt_checker_skipped(uint2(at)) || !same_item(guide, g_guide.Load(int3(at, 0)))) {
+            if (rt_checker_skipped(uint2(at)) || !same_item(guide, g_guide.Load(int3(at, 0)))) {  // a lone one too
                 continue;
             }
             const float4 near = g_clear.Load(int3(at, 0));
@@ -112,7 +121,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 low = min(here, max(mean - 1.25f * spread, 0.0f)), high = max(here, mean + 1.25f * spread);
 
     float3 sum = float3(0.0f, 0.0f, 0.0f);
-    float weight = 0.0f;
+    float weight = 0.0f, sum_cover = 0.0f;  // sum_cover: the history's cover over the same taps
     if (rt_history() && g_pass.w != 0u) {
         const float4 motion = g_motion.Load(int3(pixel, 0));
         if (motion.z > 0.0f) {
@@ -129,21 +138,30 @@ void main(uint3 id : SV_DispatchThreadID) {
                     continue;
                 }
                 const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
-                sum += g_history.Load(int3(from, 0)).rgb * w;
+                const float4 before = g_history.Load(int3(from, 0));
+                sum += before.rgb * w;
+                sum_cover += before.a * w;
                 weight += w;
             }
         }
     }
-    if (weight < 0.01f) {
+    // A pixel with no cover this frame holds the history's only where the history covers it there (sum_cover > 0): an
+    // uncovered history holds nothing, and the pixel falls to the case of none (counted where it is a hole).
+    if (weight < 0.01f || (raw.a <= 0.0f && !(sum_cover > 0.0f))) {
+        // A pixel left out whose cover no traced pixel of its surface gave, with no history either, is a hole: the clear
+        // layer named it, the opaque layer left it to this one, and the unshaded pixel under it shows (counter 62, the
+        // frame line's `uncovered`; `--finite` of tools/rt_aaa_invariants.py refuses any: RTAAA-042). The lone ones
+        // are traced, so none is left; a cover of 0 its own surface's traced pixels give is the ground's in front.
+        rt_count_sum(62u, skipped && !own ? 1u : 0u);
         g_out[id.xy] = rt_finite(float4(here, raw.a));
         return;
     }
     if (raw.a <= 0.0f) {
-        // Left out, with no traced neighbour on its surface: the history alone, under the cover it had (the history's
-        // a is this layer's cover the frame before).
-        const float cover = g_history.Load(int3(clamp(int2(float2(id.xy) + g_motion.Load(int3(pixel, 0)).xy + 0.5f),
-                                                      int2(0, 0), int2(width, height) - 1), 0)).a;
-        g_out[id.xy] = rt_finite(float4(sum / weight, cover));
+        // Left out, with no traced neighbour on its surface: the history alone, under the cover it had there (the
+        // history's a is this layer's cover the frame before), over the same taps of its surface as its colour. By the
+        // one pixel nearest the reprojected place a one-pixel sliver of a surface took its neighbour's cover, another
+        // surface's or the ground's 0, and showed the unshaded pixel the opaque layer left it (RTAAA-042).
+        g_out[id.xy] = rt_finite(float4(sum / weight, sum_cover / weight));
         return;
     }
     // The history's share by how much of the reprojected footprint is the same surface: half or more keeps it whole

@@ -1800,7 +1800,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          rt_->last_overlay_passes[2], rt_->last_overlay_passes[3], rt_->last_overlay_passes[4]);
             std::fprintf(stderr,
                          "[rt] frame %llu: %u instances (%u skinned posed, %u wait for structures), scene %s, %u passes (%u refused), "
-                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer (%u code-drawn water, %u glass over the frame's copy), %u code-drawn solid, %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u; not finite %u\n",
+                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer (%u code-drawn water, %u glass over the frame's copy), %u code-drawn solid, %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u; not finite %u; uncovered %u\n",
                          static_cast<unsigned long long>(frame_index_), report.instances, report.skinned, report.waiting,
                          report.scene ? "built" : "none",
                          report.recorded, report.refused, report.factor ? "applied" : "none",
@@ -1810,7 +1810,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          rt_->frame_painted[0], rt_->frame_painted[1], rt_->frame_painted[2],
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
                          rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u,
-                         counts ? counted[52] : 0u);
+                         counts ? counted[52] : 0u, counts ? counted[62] : 0u);
         }
         // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed): this frame's
         // guides where the graph made them; none, and it evaluates as DLSS alone.

@@ -36,9 +36,12 @@ Log checks (each needs a log of its kind; a log that cannot prove its check exit
                           ([present-stats] gpu-ms(avg), the first 3 windows dropped, a median a run): refused when the
                           new runs' lowest median stands more than 0.1 ms over the old runs' highest (the speed bar,
                           above every run's noise).
-  --finite LOG            a run with ray tracing on: every frame line's `not finite K` (rt_apply.hlsl counter 52, the
-                          pixels whose light or shown colour is NaN or infinite before the tone curve, the slot's last
-                          frame) is 0; a log with no such line proves nothing.
+  --finite LOG            a run with ray tracing on: every frame line's `not finite K` (counter 52: the pixels whose
+                          light or shown colour is NaN or infinite, counted where it is made: rt_apply.hlsl, and the
+                          clear layer's rt_transmit.hlsl and rt_clear.hlsl before rt_radiance or rt_finite hide it; the
+                          slot's last frame) is 0, and its `uncovered K` where it prints one (rt_clear_time.hlsl counter
+                          62: clear-layer pixels the opaque layer left to it that nothing covers, RTAAA-042) is 0; a log
+                          with no such line proves nothing.
   --paths LOG             a path-traced ground truth (--diagnostics rt-paths): the last `[rt] frame N: paths a pixel:`
                           line before the picture (the first [snapshot] line; the log's last without one) has pixels
                           traced and 99.5 % of them holding 1024 paths or more (rt_reference.hlsl counters 58 to 61; a
@@ -424,7 +427,7 @@ FRAME_LINE = re.compile(r"^\[rt\] frame (\d+): .*?drop shadows traced( \(the pla
 CAPS_LINE = re.compile(r"^\[rt\] caps \S+: .*")
 ALLOWED_OFF = (re.compile(r"^\[rt\] the pak's "), CAPS_LINE)
 GPU_MS = re.compile(r"\[present-stats\].*?gpu-ms\(avg\)=([0-9.]+)")
-NOT_FINITE = re.compile(r"^\[rt\] frame (\d+): .*; not finite (\d+)$")
+NOT_FINITE = re.compile(r"^\[rt\] frame (\d+): .*; not finite (\d+)(?:; uncovered (\d+))?$")
 PATHS_LINE = re.compile(r"^\[rt\] frame (\d+): paths a pixel: (\d+) pixels traced, the fewest (\d+), the median [^;]*; "
                         r"(\d+) at 1024 or more")
 SNAPSHOT = re.compile(r"^\[snapshot\] ")
@@ -540,7 +543,11 @@ def check_finite(path: pathlib.Path, report: Report) -> None:
     except OSError as e:
         report.unproven.append(f"finite {path}: {e}")
         return
-    counts = [(int(m.group(1)), int(m.group(2))) for line in lines if (m := NOT_FINITE.match(line))]
+    matches = [m for line in lines if (m := NOT_FINITE.match(line))]
+    counts = [(int(m.group(1)), int(m.group(2))) for m in matches]
+    # The clear layer's holes (rt_clear_time.hlsl counter 62): pixels it named that nothing covers (a build before
+    # RTAAA-042's fix prints no such count).
+    holes = [(int(m.group(1)), int(m.group(3))) for m in matches if m.group(3) is not None]
     if not counts:
         report.unproven.append(f"finite {path.name}: no `[rt] frame N: ... not finite K` line (ray tracing never ran a frame line)")
         return
@@ -549,8 +556,14 @@ def check_finite(path: pathlib.Path, report: Report) -> None:
         report.faults.append(f"finite {path.name}: frame {f}: {k} pixels not finite before the tone curve")
     if len(bad) > 8:
         report.faults.append(f"finite {path.name}: {len(bad) - 8} more frame lines with pixels not finite")
-    if not bad:
-        report.passed.append(f"finite {path.name}: 0 pixels not finite in {len(counts)} frame lines")
+    open_ = [(f, k) for f, k in holes if k > 0]
+    for f, k in open_[:8]:
+        report.faults.append(f"finite {path.name}: frame {f}: {k} clear-layer pixels uncovered (named, nothing shown)")
+    if len(open_) > 8:
+        report.faults.append(f"finite {path.name}: {len(open_) - 8} more frame lines with clear-layer pixels uncovered")
+    if not bad and not open_:
+        held = f", 0 uncovered in {len(holes)}" if holes else " (no uncovered count: a build before it)"
+        report.passed.append(f"finite {path.name}: 0 pixels not finite in {len(counts)} frame lines{held}")
 
 
 def check_paths(path: pathlib.Path, report: Report) -> None:

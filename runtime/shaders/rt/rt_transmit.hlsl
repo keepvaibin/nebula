@@ -65,7 +65,6 @@ static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
 // normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
 // past the bed (the water mesh's edge over a shore, a crack between the ground's meshes) and is aimed at the drawn bed.
 static const float kBedWays = 4.0f, kBedSlack = 30.0f;
-static const float kShoreEdge = 0.25f;  // the share of the depth's slack a shore's edge eases over (main)
 static const float kGlassTint = 1.0f;      // 13.2: the art's whole tint at the thickness (was 0.5)
 static const float kSeenReach = 4000000.0f;
 static const uint kInsideSegments = 2u;
@@ -116,9 +115,13 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
 // Of a painted body of water's traced way, what its paint lays over keeps this share of the way's loss and colour (its
 // paint at kWaterPaintShare of the game's cover: the traced way gives the depth's colour the paint stood for).
 static const float kPaintedWay = 0.5f;
-// The least light about a bed `way` units under water, the sun's visibility at the surface `sun_v` (transmit_shade).
+// The least light about a bed `way` units under water, the sun's visibility at the surface `sun_v` (transmit_shade):
+// the light the water over it scatters back down (as much as that way of it sends up toward the eye, rt_water_scattered:
+// none over a wet shore, the deep water's whole over a deep bed) and the sun's share its waves spread. By the deep
+// water's whole over every bed, Beach Bowl's shallows took a cyan fill over their yellow sand: a pale mint veil 1.2 to
+// 1.3 times the converged path tracer's clear shallows (G-PT, lk-drop-jump's lower tiles, m12 and m13 alike).
 float3 under_fill(float way, float3 sun_v) {
-    return rt_water_scattered(1e30f, sun_v) + g_sun_light.rgb * sun_v * (kUnderDiffuse / 3.14159265f) * rt_water_absorb(way);
+    return rt_water_scattered(way, sun_v) + g_sun_light.rgb * sun_v * (kUnderDiffuse / 3.14159265f) * rt_water_absorb(way);
 }
 
 // Schlick's F of a face of index `ior` crossed at cosine `c`.
@@ -424,6 +427,24 @@ float3 sheets_under(uint self, float3 look, float from_t, float reach, float con
 // textual call of each, so the pass holds one copy of each walk's ray queries (each call of a function that traces is
 // inlined whole). kWalkSteps: the longest walk, a body's (kInsideSegments inside, then out).
 static const uint kWayWater = 0u, kWayWalls = 1u, kWayBody = 2u;
+// A gem's (crystal or glass with a body in its row) light scattered inside (gem_in_scatter): the sun wrapped about the
+// face, kGemWrap of it held on the side turned away (light enters every facet and scatters through the stone), and
+// forward through the stone toward the eye, kGemForward of it, sharpening as the eye looks into the sun
+// (Henyey-Greenstein's forward lobe, its cube: g near 0.6); the stage's lamps (the light grid: coins, Mario's spin,
+// Star Bits) and the sky's light, the sky's mean at least (a stone in deep space by its nebula, never black). A stone
+// whose program sums no lights (item word 1 without kItemLit) is drawn by the game in its colour whole: that is its
+// light (as rt_clear.hlsl clear_soft_lit and the water's paint take it); lit by the sun and the sky alone, Space Junk's
+// unlit crystal ring went black inside.
+static const float kGemWrap = 0.28f, kGemForward = 0.55f;
+float3 gem_in_scatter(uint item_at, float3 at, float3 n, float3 look, float3 sun_v) {
+    if ((g_items.Load(item_at + 4u) & kItemLit) == 0u) {
+        return float3(1.0f, 1.0f, 1.0f);
+    }
+    const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;
+    const float wrap = kGemWrap + (1.0f - kGemWrap) * saturate(dot(n, g_sun.xyz));
+    const float forward = kGemForward * pow(saturate(dot(look, g_sun.xyz)), 3.0f);
+    return sun * (wrap + forward) + rt_grid_light_whole(at, n, 0xFFFFFFFFu, true) + max(max(g_sky_light.rgb, 0.0f), rt_sky_mean());
+}
 // The share of its waves' turn water gives what lies under it (the turn its rippled face gives past its facet's). Whole,
 // Fish Tunnel's fish broke into scattered fragments and Sea Slide's rock into strips, where the game's water draw
 // wavers them gently.
@@ -540,9 +561,9 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
     return turn;
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 thread : SV_DispatchThreadID) {
-    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
+// One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
+// its surface stands beside (rt_checker_lone), which the census does not count again (its traced partner stands for it).
+void transmit_pixel(uint3 id, bool lone) {
     uint width, height;
     g_out.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
@@ -648,6 +669,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
             g_out[id.xy] = float4(float3(4.0f * mirror_share, 4.0f * (1.0f - mirror_share), 0.0f), 1.0f);
             return;
         }
+        rt_count_sum(52u, rt_is_finite(under) ? 0u : 1u);  // a light not finite, counted before rt_radiance hides it
         g_out[id.xy] = float4(rt_radiance(under, 64.0f), 1.0f);
         return;
     }
@@ -686,6 +708,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     // bends by the facet's own normal, one way across the facet and another across the next, as a cut gem's. By the
     // smooth normal the crystals bent the view as a lens, the Star Bits inside smeared across the faces.
     const bool crystal = klass == kClassGlass && ior >= 1.7f;
+    // A solid body of glass of water's index (not a film: thicker than kThinGlass; not an air body or ice by its index):
+    // water held in glass, a water globe (rt_clear.hlsl clear_mode reads it as glass), walked straight through.
+    const bool water_body = klass == kClassGlass && abs(ior - kRtWaterIor) < 0.015f && thickness >= kThinGlass;
     const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
     const float3 n_eye = crystal ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
     float3 n = n_eye;
@@ -784,6 +809,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         float inside = 0.0f;    // a body: the way inside
         float chord = 0.0f;     // a body: its first chord inside (a crystal's colour over it where the record gives no thickness)
         bool interior = false;  // a crystal: a solid met inside it (kGemInteriorBend, kGemInteriorKeep)
+        bool trapped = false;   // a body: its last turn inside was total internal reflection (no way out was left)
         // A crystal: its placement's hue, the vertex colour of the first face met inside (the Star Bit boxes' emerald in
         // Gusty Garden, teal in Melty Molten), at its brightest channel whole: a grey vertex colour (a cage's) is white.
         float3 placement = float3(1.0f, 1.0f, 1.0f);
@@ -827,8 +853,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 }
             }
         } else {
-            // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it.
-            dir = refract(look, n, 1.0f / seen_ior);
+            // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it. A
+            // water globe (water_body) straight on, as the game draws it.
+            dir = water_body ? look : refract(look, n, 1.0f / seen_ior);
             from = s.at - n * s.skin;
             // Turned back whole at the face (air in water past the critical angle): nothing passes; the mirror is
             // rt_clear.hlsl's (its Fresnel share 1 there).
@@ -925,23 +952,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
                         to_surface = s.skin / max(-dot(dir, n), 0.05f);
                     }
                 }
-                // A sheet under the shore's edge: the water mesh runs on under the sand, and the pixel's point lies
-                // within the depth's slack behind the drawn sand (kClearSlack). The look from over that point starts
-                // inside the sand and meets nothing, which read as deep water: a dark line along every shore. Its bed
-                // is the drawn surface on the eye's ray, met by a look along that ray from just in front of it, and
-                // the way under water the eye's past the surface (none where the sand stands in front of it), so the
-                // water thins to nothing at the sand's edge.
-                if (!k.met && dot(bed, bed) > 0.0f) {
-                    const float bed_far = length(bed);
-                    const float back = max(0.01f * bed_far, 2.0f);
-                    const TransmitLook along = transmit_look(look * max(bed_far - back, 0.0f), look, 2.0f * back, cone, true);
-                    if (along.met) {
-                        k = along;
-                        dir = look;
-                        shore = true;
-                        shore_way = max(eye_way, 0.0f);
-                    }
-                }
                 // A floor the game draws that the tracer does not hold (the depth has a bed behind the surface, but no
                 // look meets it: Beach Bowl's pool floor past its sand shelf): the bed goes on down from the nearest
                 // traced shelf's edge (shelf_near), the look aimed at the shelf's sand, the way under water that look's
@@ -980,6 +990,23 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 }
                 // A floor stands there (the depth's): never bottomless, its depth the way's.
                 shelf_deep = 0.0f;
+                // A sheet under the shore's edge: the water mesh runs on under the sand, and the pixel's point lies
+                // within the depth's slack behind the drawn sand (kClearSlack). The look from over that point starts
+                // inside the sand and meets nothing, which read as deep water: a dark line along every shore. Its bed
+                // is the drawn surface on the eye's ray, met by a look along that ray from just in front of it, and
+                // the way under water the eye's past the surface (none where the sand stands in front of it), so the
+                // water thins to nothing at the sand's edge.
+                if (!k.met && dot(bed, bed) > 0.0f) {
+                    const float bed_far = length(bed);
+                    const float back = max(0.01f * bed_far, 2.0f);
+                    const TransmitLook along = transmit_look(look * max(bed_far - back, 0.0f), look, 2.0f * back, cone, true);
+                    if (along.met) {
+                        k = along;
+                        dir = look;
+                        shore = true;
+                        shore_way = max(eye_way, 0.0f);
+                    }
+                }
             }
             if (!solid || k.met) {
                 // The end: a solid thing met, or the look on into the scene.
@@ -1039,9 +1066,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 // (each by its own index, the walks met other faces and turned back at others: the stone torn into red,
                 // green and blue blocks, Koopa Jr.'s bow crystal); each leaves by its own (its fire), the middle's way
                 // where its own turns back at the edge of the critical angle.
-                const float3 bent = refract(dir, h.ns, seen_ior);
+                const float3 bent = water_body ? dir : refract(dir, h.ns, seen_ior);
                 if (dot(bent, bent) > 0.0f) {
-                    const float3 own_bent = refract(dir, h.ns, c_ior);
+                    const float3 own_bent = water_body ? dir : refract(dir, h.ns, c_ior);
                     dir = dot(own_bent, own_bent) > 0.0f ? own_bent : bent;
                     phase = kStepLast;
                 } else {
@@ -1049,13 +1076,23 @@ void main(uint3 thread : SV_DispatchThreadID) {
                     from = h.at + h.ns * s.skin;
                     out_normal = h.ns;
                     ++segment;
-                    phase = segment < inside_segments ? kStepFirst : kStepLast;
+                    if (segment >= inside_segments) {
+                        // Turned back inside on its last segment: the light along it stays in the stone (the bevels'
+                        // rays). It is the stone's own light (below), never a look from inside on into the scene,
+                        // which met the stone's own faces or nothing: black lines and dots along every bevel.
+                        trapped = true;
+                        break;
+                    }
+                    phase = kStepFirst;
                 }
             }
         }
         // A walk that ended in no look (its steps or its turns inside spent): what lies along its last way is open
-        // space as the screen draws it, never black.
-        if (!shade && traced) {
+        // space as the screen draws it, never black. Trapped inside a body: what that light gathers along its chords,
+        // the stone's own scattered light, and the sky it last turned toward off the rim (below).
+        if (trapped) {
+            shade = false;
+        } else if (!shade && traced) {
             seen = under_glass ? rt_under_scattered(1.0e30f, sun_v) : rt_sky_light(dir);
         }
         if (shade) {
@@ -1158,10 +1195,30 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
                 t = t * rt_water_absorb(sheet) + rt_water_scattered(sheet, sun_v);
             }
+        } else if (water_body) {
+            // Water held in glass (a water globe: Snow Cap's, Space Junk's water planets; a row of water's index and a
+            // solid's thickness): its row's colour over its thickness taken over the way inside (Beer-Lambert), and in
+            // place of what it takes the water's own light, every body of water's scattering colour (kWaterBody) under
+            // the stage's light, by the share the way covers (rt_water_cover's rule over the globe's own absorption).
+            // Seen straight through (no lens: the game's globe warps nothing inside it), so the island and the core
+            // inside stand where the art draws them; bent at 1.333 the core swelled to twice its size over the whole
+            // lower globe. By the stage's sea (12,390 units to 1/e) a globe's chord took almost nothing: clouds through
+            // a clear lens where the game shows a teal ball (RTAAA-024).
+            const float3 keep_water = exp(log(clamp(colour, 1e-4f, 1.0f)) / max(thickness, 1.0f) * kGlassTint * inside);
+            const float cover_water = 1.0f - dot(keep_water, float3(0.2126f, 0.7152f, 0.0722f));
+            t = seen * keep_water + cover_water * kWaterBody * (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v);
         } else {
             // Over its thickness, or its first chord where the record gives none (a crystal's shell row); a solid inside
             // a crystal through its cast at the tint keep (kGemInteriorKeep at least).
             const float body_thick = thickness >= kThinGlass ? thickness : max(chord, 1.0f);
+            // A gem's volume (its row's body: a jade, a sapphire, an amber, Space Junk's cyan): one radiative-transfer
+            // law, as a water globe's. What lies behind passes by Beer-Lambert (T below), and the stone's own light
+            // builds along the way inside, scatter_w = (1 - e^(-inside / thickness)) x its body: a thin edge clear,
+            // a thick heart a deep glowing colour, lit by gem_in_scatter. Ice's body is its frost (rt_clear.hlsl); a
+            // body of no body clear whole.
+            const bool gem = klass == kClassGlass && !water_body && !air_bubble && (ior < 1.295f || ior > 1.325f);
+            const float gem_body = gem ? rt_optics(at).body : 0.0f;
+            const float scatter_w = (1.0f - exp(-inside / max(body_thick, 1.0f))) * gem_body;
             const float keep = max(float(g_items.Load(at + 60u) & 255u) / 255.0f, kGemInteriorKeep);
             const float3 placed_cast = colour * saturate(placement);
             const float3 cast = !crystal ? colour : clamp(placed_cast / max(max(placed_cast.r, max(placed_cast.g, placed_cast.b)), 0.002f), 1e-4f, 1.0f);
@@ -1171,10 +1228,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                       : crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, saturate(max(keep * kGemCastOut, kGemCastLeast)))
                                                 : cast) /
                                  body_thick * kGlassTint;
+            // The stone's own light: its cast (its hue, brightest channel whole) times what lights it inside.
+            const float3 own = scatter_w > 0.0f ? cast * gem_in_scatter(at, s.at, n_eye, look, sun_v) : float3(0.0f, 0.0f, 0.0f);
+            // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
+            // to it off the stone's rim, the sky's mean (a bounce has no one direction; by the sky along its last way one
+            // colour of a crystal's three, trapped where the others left, stood out in red wedges), seen through the
+            // stone, under the same light the stone scatters on every other way.
+            const float3 behind = trapped ? rt_sky_mean() : seen;
+            const float3 passed = behind * exp(-sigma * inside) + scatter_w * own;
             if (colours == 3u) {
-                t[c] = seen[c] * exp(-sigma[c] * inside);
+                t[c] = passed[c];
             } else {
-                t = seen * exp(-sigma * inside);
+                t = passed;
             }
         }
     }
@@ -1222,6 +1287,26 @@ void main(uint3 thread : SV_DispatchThreadID) {
         }
     }
 #endif
+    // A light not finite (a NaN, an infinity) counted where it is made, before rt_radiance shows it as black and the clear
+    // layer's filter over time hides it under its neighbours (rt_apply.hlsl counter 52, `--finite` of
+    // tools/rt_aaa_invariants.py): counted only on the screen's own pass, a NaN of the clear layer never reached it, and
+    // 146 black pixels along Beach Bowl's shore passed it (RTAAA-042).
+    rt_count_sum(52u, rt_is_finite(t) && rt_is_finite(share) ? 0u : 1u);
     // A fall: a its frame's share, 1 - foam_passed / 2 (from a half, all of the frame passed, to 1, none).
     g_out[id.xy] = float4(rt_radiance(t, 64.0f), foam ? 1.0f - 0.5f * saturate(foam_passed) : rt_finite(share));
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 thread : SV_DispatchThreadID) {
+    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
+    uint width, height;
+    g_out.GetDimensions(width, height);
+    // Its row partner, left out with no traced pixel of its surface beside it, traced here too. One call in a loop: the
+    // body inlined once (twice, the SPIR-V of rt_transmit.hlsl overflows its ids).
+    const uint3 partner = rt_checker_partner(id);
+    const bool also = g_pass.y != 0u && partner.x < width && partner.y < height &&
+                      rt_checker_lone(int2(partner.xy), g_guide, width, height);
+    [loop] for (uint n = 0u; n < (also ? 2u : 1u); ++n) {
+        transmit_pixel(n == 0u ? id : partner, n != 0u);
+    }
 }
