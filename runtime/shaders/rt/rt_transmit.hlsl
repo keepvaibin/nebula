@@ -49,6 +49,7 @@ RT_FORMAT(rgba32f) RWTexture2D<float4> g_t_mean : register(u1);  // this walk's:
 #endif
 
 static const float kThinGlass = 4.0f;      // units: thinner is a shell (a soap film, a dome's pane)
+static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughness for the sun's glint (rt_clear.hlsl kGlassGlint)
 // A cut stone is always a body (RT-AAA spec, Optical Mode 1): refracted in by its facet, three colours at its index
 // less and more kCrystalSpread (dispersion: rainbow edges), turned back inside by total internal reflection, out
 // again. Its colour is its transmittance over its thickness (item word 17), or where the record gives none (a shell's
@@ -477,6 +478,40 @@ float rt_paint_line(int3 here, float4 layer, uint item) {
     return saturate((own - least) / own);
 }
 
+// A shelf's edge under water: the bed's look past it meets nothing (the game draws no floor there, its deep water
+// painted in the sheet's art: Beach Bowl's pool beside its sand shelf). kShelfLooks looks from the surface's point,
+// slanting down kShelfDip under the surface each way about it, find the shelf's sand within kShelfReach units; the
+// nearest is the bed's place the look aims at, `off` its way from the point. `deep`: the deep water's share, rising
+// to whole toward the reach (whole where no shelf is near), so the open sea past it is deep as before with no edge of
+// its own. A shelf's bed goes on down kShelfSlope units a unit from its edge.
+static const uint kShelfLooks = 8u;
+static const float kShelfReach = 1600.0f, kShelfDip = 0.45f, kShelfSlope = 1.0f;
+bool shelf_near(float3 at, float3 n, out float3 bed, out float off, out float deep) {
+    bed = float3(0.0f, 0.0f, 0.0f);
+    off = kShelfReach;
+    deep = 1.0f;
+    const float3 side = normalize(abs(n.y) < 0.9f ? cross(n, float3(0.0f, 1.0f, 0.0f)) : cross(n, float3(1.0f, 0.0f, 0.0f)));
+    const float3 other = cross(n, side);
+    bool met = false;
+    [loop] for (uint k = 0u; k < kShelfLooks; ++k) {
+        const float angle = float(k) * (6.283185307f / float(kShelfLooks));
+        const float3 way = normalize(side * cos(angle) + other * sin(angle) - n * kShelfDip);
+        uint item, triangle_;
+        float2 where_;
+        float far_;
+        if (nearest_on_ray(at, way, off, kMaskOpaque | kMaskCutout, false, 0xFFFFFFFFu, item, triangle_, where_, far_) &&
+            far_ < off) {
+            off = far_;
+            bed = at + way * far_;
+            met = true;
+        }
+    }
+    if (met) {
+        deep = smoothstep(0.25f, 1.0f, off / kShelfReach);
+    }
+    return met;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -592,7 +627,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (lerp(white, art, k), rt_common.hlsli), not the art's whole colour (transmit_filter: the configured tint where the
     // record gives one). Held off black: the body's absorption is -ln(colour) and the walls take colour's powers, so a
     // black texel or a record of 0 would make an infinite absorption and, times a way of 0, a NaN.
-    const float3 colour = !water && !foam ? transmit_filter(at, g_layer_base.Load(here), crystal) : max(rt_clear_through(at), 1e-4f);
+    // A body of air (an index under kRtAirMost: an air bubble, a film's inside) takes nothing: air is clear whatever
+    // its art's colour (by the art's, Drip Drop's air bubble read a dark olive egg, RTAAA-020).
+    const float3 colour = klass == kClassGlass && ior < kRtAirMost && (rt_eye_under() || (g_items.Load(at + 60u) & 255u) == 0u)
+                              ? float3(1.0f, 1.0f, 1.0f)
+                          : !water && !foam ? transmit_filter(at, g_layer_base.Load(here), crystal)
+                                            : max(rt_clear_through(at), 1e-4f);
     // The look's spread a pixel (a ray cone: the texture detail of what it meets): the pixel's own angle, and the
     // turn the surface's normal makes from it to its neighbour bent on by refraction, (1 - 1 / ior) of it (ray cones'
     // curvature term, Akenine-Moller et al. 2021, for a refracted ray). By the pixel's angle alone the bed under a
@@ -704,7 +744,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 above = float3(0.0f, 0.0f, 0.0f), below = above;
         float to_surface = 0.0f;
         float way = 0.0f;  // water: the way under it
+        float shelf_way = 0.0f, shelf_deep = 0.0f;  // water past a shelf's edge: the way down from it, its deep share
         float3 face = float3(1.0f, 1.0f, 1.0f), factor = face;  // walls: half the body a face, what the walls take
+        float3 inner_glint = float3(0.0f, 0.0f, 0.0f);          // walls: the sun off the far wall's inside, seen through
         if (way_kind == kWayWater) {
             // Into water from air: refract never turns back, and the refracted ray's cosine is at least
             // sqrt(1 - 1/ior^2).
@@ -824,14 +866,27 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float3 bed = place_at(int2(id.xy));
                 const float eye_way = dot(bed, bed) > 0.0f ? length(bed) - length(s.at) : -1.0f;
                 const float bent_way = k.met ? k.far_ - to_surface : 1e30f;
-                if (eye_way > 0.0f && bent_way > kBedWays * eye_way + kBedSlack) {
-                    const float3 to_bed = bed - above;
+                // Past a shelf's edge, where the game draws no floor (its deep water painted in the sheet's art: Beach
+                // Bowl's pool beside its sand shelf), the bed goes on down from the shelf's edge (shelf_near): the look
+                // aimed at the shelf's sand, the way under water that look's plus kShelfSlope of the way from the edge.
+                // Left bottomless there, the water turned from a metre deep to no bottom at the sand mesh's edge: a
+                // straight seam between the shallows and the deep pool across the cove.
+                float3 shelf_bed = float3(0.0f, 0.0f, 0.0f);
+                float shelf_off = 0.0f;
+                const bool shelf = !k.met && !(eye_way > 1.0f) && !rt_eye_under() && !unbent &&
+                                   (g_items.Load(at + 92u) & kRtOpticsDrawnOpaque) != 0u &&
+                                   shelf_near(above, n, shelf_bed, shelf_off, shelf_deep);
+                if ((eye_way > 0.0f && bent_way > kBedWays * eye_way + kBedSlack) || shelf) {
+                    const float3 to_bed = (shelf ? shelf_bed : bed) - above;
                     const float reach = length(to_bed);
                     const TransmitLook again = transmit_look(above, to_bed / reach, reach + kBedSlack, cone, true);
                     if (again.met) {
                         k = again;
                         dir = again.dir;
                         to_surface = s.skin / max(-dot(dir, n), 0.05f);
+                        shelf_way = shelf ? kShelfSlope * shelf_off : 0.0f;
+                    } else if (shelf) {
+                        shelf_deep = 0.0f;
                     }
                 }
                 // A sheet under the shore's edge: the water mesh runs on under the sand, and the pixel's point lies
@@ -858,7 +913,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 shade = true;
                 if (way_kind == kWayWater && first) {
                     bed = true;
-                    way = shore ? shore_way : max(k.far_ - to_surface, 0.0f);
+                    way = shore ? shore_way : max(k.far_ - to_surface, 0.0f) + shelf_way;
                     why_colour = shore ? float3(0.0f, 1.0f, 1.0f) : float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
                 } else if (way_kind == kWayBody && solid) {
                     inside += k.far_;
@@ -884,7 +939,18 @@ void main(uint3 id : SV_DispatchThreadID) {
                 phase = kStepLast;
             } else if (way_kind == kWayWalls) {
                 const float c2 = abs(dot(h.ns, look));
-                factor *= pow(face, 1.0f / transmit_cos_inside(c_ior, c2)) * (1.0f - transmit_fresnel(c_ior, c2));
+                // The far wall is a pane too (kPaneSlab): its two faces pass (1 - F) / (1 + F) between them. Its inside,
+                // a concave mirror facing the eye (h.ns faces the ray), sends the sun back through the near wall: the
+                // second highlight every glass ball and dome shows, by the same slab's reflectance.
+                const float far_f = transmit_fresnel(c_ior, c2);
+                if (klass == kClassGlass && !fall && rt_sun_traced()) {
+                    const ShadeMaterial m_in = shade_material(float3(0.0f, 0.0f, 0.0f), max(h.roughness, kPaneGlint), 0.0f, c_ior,
+                                                              float3(0.0f, 0.0f, 0.0f), 0u);
+                    const ShadeLobes lobes_in = shade_lobes(m_in, max(dot(h.ns, -dir), kShadeNvLeast));
+                    inner_glint += factor * shade_highlight(m_in, lobes_in, h.ns, -dir, g_sun.xyz, g_sun.w) * max(g_sun_light.rgb, 0.0f) *
+                                   sun_v * (2.0f / (1.0f + far_f));
+                }
+                factor *= pow(face, 1.0f / transmit_cos_inside(c_ior, c2)) * (1.0f - far_f) / (1.0f + far_f);
                 from = h.at + look * max(0.003f * length(h.at), 0.5f);
                 phase = kStepLast;
             } else {
@@ -948,7 +1014,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             // faint in it and its paint laid at full cover.
             const float bottomless = deep ? 1.0f
                                      : open_end ? smoothstep(kThroughWays, kBottomlessWays, way / rt_water_clear())
-                                                : 0.0f;
+                                                : shelf_deep;
             if (deep_test) {
                 why_colour = open_end ? float3(1.0f, 0.0f, 0.0f) * (0.5f + 0.5f * bottomless) : float3(0.0f, 0.0f, 1.0f);
             }
@@ -1011,7 +1077,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             foam_passed = 0.0f;
             fall_sum += t;
         } else if (way_kind == kWayWalls) {
-            t = factor * seen;
+            t = factor * seen + inner_glint;
             if (fall) {
                 // Falling water: the veil's way through it (its thickness over the refracted slant) is water, one
                 // medium with the sea, kFoamVeil units of it: the wet cliff behind shows through the clear gaps.
