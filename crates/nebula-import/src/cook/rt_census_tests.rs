@@ -442,6 +442,15 @@ fn every_glass_sphere_is_clear() {
     assert!(crystal_casts.len() >= CRYSTAL_CASTS.len(), "each crystal cast a material of the game");
     let casts = SPHERE_CASTS.iter().map(|&p| (p, SPHERE_CAST_HUE, SPHERE_CAST_SAT, "a light cyan cast"));
     let casts = casts.chain(crystal_casts.iter().map(|&p| (p, CRYSTAL_CAST_HUE, CRYSTAL_CAST_SAT, "a crystal's identity hue")));
+    let boxes = in_family(&families, &CRYSTAL_BOXES);
+    assert!(boxes.len() >= CRYSTAL_BOXES.len(), "each Star Bit box a material of the game");
+    let most = CRYSTAL_BOX_MAT0.iter().copied().fold(0.0, f32::max);
+    for &(model, material) in &boxes {
+        let colour = review.merged(model, material).and_then(|r| r.colour);
+        if !colour.is_some_and(|c| c.iter().zip(CRYSTAL_BOX_MAT0).all(|(got, m)| (got - m / most).abs() <= 0.01)) {
+            faults.push(format!("Star Bit box {model} {material}: {colour:?}, not its MAT0 {CRYSTAL_BOX_MAT0:?} over its largest"));
+        }
+    }
     for ((model, material), hues, sats, what) in casts {
         let colour = review.merged(model, material).and_then(|r| r.colour);
         let ok = colour.is_some_and(|c| {

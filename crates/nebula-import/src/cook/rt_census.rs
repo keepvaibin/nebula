@@ -231,9 +231,7 @@ pub const SPHERE_CASTS: [(&str, &str); 2] = [("ufobluestarcupsule", "FaceMat"), 
 /// Koopa Jr.'s ship and Hell Prominence read yellow-white through clear crystal; RTQA-044 on m10: Freezeflame's cages,
 /// whose program reads grey or white, took the hut's wood as rose-pink rims). The crystal body's hue is the record's
 /// colour alone (Agent 10, AAA 12-10), so each crystal whose program carries no hue holds a cast here.
-pub const CRYSTAL_CASTS: [(&str, &str); 10] = [
-    ("crystalbox", "IndTex*"),
-    ("crystalboxbreak", "IndTex*"),
+pub const CRYSTAL_CASTS: [(&str, &str); 8] = [
     ("crystalcagel", "IndTex*"),
     ("crystalcagelbreak", "IndTex*"),
     ("crystalcagem", "IndTex*"),
@@ -245,9 +243,14 @@ pub const CRYSTAL_CASTS: [(&str, &str); 10] = [
 ];
 /// A crystal's cast (CRYSTAL_CASTS, AAA 12-10): its identity hue as the game shows it, from green-teal to cyan (the
 /// Star Bit boxes' green-teal, the cages' teal, Space Junk's teal), clearly coloured (RTAAA-025/026 on m11: the pale cyan
-/// casts read as sky-blue plastic and Space Junk's near-white crystal vanished against black space).
+/// casts read as sky-blue plastic and Space Junk's near-white crystal vanished against black space). The cages' teal is
+/// their stage's own: K0 (0 136 131) x (1 - MAT0) + the screen x MAT0, over the dark (Agent 3 12-10 20:33).
 pub const CRYSTAL_CAST_HUE: (f32, f32) = (150.0, 200.0);
 pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.45, 0.85);
+/// The Star Bit boxes: their stage is the screen behind them times MAT0, cooked CRYSTAL_BOX_MAT0, a pale blue filter
+/// (Agent 3 12-10 20:33); each row's colour is that MAT0 over its largest channel. A placement's MAT0 is set live.
+pub const CRYSTAL_BOXES: [(&str, &str); 2] = [("crystalbox", "IndTex*"), ("crystalboxbreak", "IndTex*")];
+pub const CRYSTAL_BOX_MAT0: [f32; 3] = [161.0, 188.0, 238.0];
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.6);
