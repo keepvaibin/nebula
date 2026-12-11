@@ -585,6 +585,14 @@ pub const TIER_C_PROGRAM: [(&str, &str); 3] = [("powerstar", "FooMat"), ("foosta
 /// the Launch Star in Good Egg's capsule (superspindriver, whose materials are named lambert2_v and lambert2_v(2) like
 /// the Power Star's) traced its record's white (RTAAA-033, 12-11).
 pub const TIER_C_COAT_PROGRAM: [(&str, &str); 1] = [("superspindriver", "lambert2_v*")];
+/// A glowing hero prop's or collectible's own glow on screen (Tier C, the gold coins and stars): the screen and a ray add
+/// its emission times its art over its record's colour (rt_apply, rt_shade.hlsli rt_hit_material), so the glow is the
+/// emission over the record's brightest channel of its colour: TIER_C_GLOW_SHARE, the same for each. The Launch Star's
+/// record is its program's register read at 0.5 grey, so its emission 0.5 added its whole colour again and doubled it
+/// to a clipped peach-white (RTAAA-033/040, the glow-0 run 12-11: 147 102 60 without, RT off 166 123 63); at 0.25 its
+/// share is every other's.
+pub const TIER_C_GLOW_SHARE: f32 = 0.5;
+pub const TIER_C_GLOW_SHARE_SLACK: f32 = 0.05;
 /// The gold collectibles (AAA 12-10): gleaming metallic gold, a gloss whose metal cell is GOLD_METAL (the shader's F0
 /// the art's gold, or the program's live colour for the stars: TIER_C_PROGRAM), roughness GOLD_ROUGHNESS, their
 /// emission and glow kept. The coins of kind art: GOLD_COLLECTIBLES; the stars of kind program: TIER_C_PROGRAM.
