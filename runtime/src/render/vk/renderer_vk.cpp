@@ -1645,7 +1645,8 @@ VkShaderModule RendererVk::utility_module(vk::UtilitySpirv shader) {
 VkPipeline RendererVk::create_utility_pipeline(VkRenderPass pass, VkPipelineLayout layout, vk::UtilitySpirv vs_shader,
                                                vk::UtilitySpirv ps_shader, VkColorComponentFlags write_mask,
                                                bool blend, bool strip, bool depth_write,
-                                               VkSampleCountFlagBits samples, bool color_attachment, bool multiply, bool add) {
+                                               VkSampleCountFlagBits samples, bool color_attachment, bool multiply, bool add,
+                                               unsigned unwritten) {
     const VkDevice device = vk::Context::get().device();
     const VkShaderModule vs = utility_module(vs_shader);
     const VkShaderModule ps = utility_module(ps_shader);
@@ -1705,8 +1706,11 @@ VkPipeline RendererVk::create_utility_pipeline(VkRenderPass pass, VkPipelineLayo
     }
     VkPipelineColorBlendStateCreateInfo blend_info{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     // A pass with no colour attachment (the depth resolve's) takes no attachment blend state.
-    blend_info.attachmentCount = color_attachment ? 1u : 0u;
-    blend_info.pAttachments = color_attachment ? &target : nullptr;
+    VkPipelineColorBlendAttachmentState targets[4]{};  // the first; the rest written by nothing (colorWriteMask 0)
+    targets[0] = target;
+    unwritten = std::min(unwritten, 3u);
+    blend_info.attachmentCount = color_attachment ? 1u + unwritten : 0u;
+    blend_info.pAttachments = color_attachment ? targets : nullptr;
     const VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     dynamic.dynamicStateCount = 2;
@@ -1768,7 +1772,11 @@ bool RendererVk::create_utility_pipelines() {
 
 VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
     const unsigned samples_log2 = scene_samples_log2();
-    VkPipeline& pipeline = scene_utility_pipelines_[static_cast<unsigned>(kind)][scene_variant()];
+    // The pass it is drawn in: the open temporal pass (FSR 3, DLSS, XeSS, TAA: the scene target with the motion vectors or
+    // the reactive mask, aux 3 the effects layer's two targets as well), else the plain scene pass. A pipeline made for the
+    // plain pass drawn in a temporal one is not compatible with it (Vulkan validation, RTQA-046's Vulkan run).
+    const unsigned aux = scene_pass_open_ ? std::min(scene_pass_aux_, 3u) : 0u;
+    VkPipeline& pipeline = scene_utility_pipelines_[static_cast<unsigned>(kind)][aux][scene_variant()];
     if (pipeline != VK_NULL_HANDLE) {
         return pipeline;
     }
@@ -1776,38 +1784,42 @@ VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
         !vk::Context::get().quirks().clear_with_draw) {
         return VK_NULL_HANDLE;
     }
-    const VkRenderPass pass = draw_layout_.pass_for(scene_variant(), false);
+    const VkRenderPass pass = aux != 0u ? draw_layout_.aux_pass_for(scene_variant(), aux) : draw_layout_.pass_for(scene_variant(), false);
+    if (pass == VK_NULL_HANDLE) {
+        return VK_NULL_HANDLE;
+    }
+    const unsigned unwritten = aux == 3u ? 3u : aux != 0u ? 1u : 0u;
     const auto samples = static_cast<VkSampleCountFlagBits>(1u << samples_log2);
     constexpr VkColorComponentFlags kRgb = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
         VK_COLOR_COMPONENT_B_BIT;
     switch (kind) {
     case SceneUtility::ClearRgba:
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::ClearPs,
-                                           kRgb | VK_COLOR_COMPONENT_A_BIT, false, false, false, samples);
+                                           kRgb | VK_COLOR_COMPONENT_A_BIT, false, false, false, samples, true, false, false, unwritten);
         break;
     case SceneUtility::ClearDepth:
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs,
-                                           vk::UtilitySpirv::ClearDepthPs, 0u, false, false, true, samples);
+                                           vk::UtilitySpirv::ClearDepthPs, 0u, false, false, true, samples, true, false, false, unwritten);
         break;
     case SceneUtility::Conversion:
     case SceneUtility::DisplayFilter:
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs,
                                            kind == SceneUtility::Conversion ? vk::UtilitySpirv::SceneConversionPs
                                                                             : vk::UtilitySpirv::DisplayFilterPs,
-                                           kRgb | VK_COLOR_COMPONENT_A_BIT, false, false, false, samples);
+                                           kRgb | VK_COLOR_COMPONENT_A_BIT, false, false, false, samples, true, false, false, unwritten);
         break;
     case SceneUtility::Multiply:
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
-                                           kRgb, false, false, false, samples, true, true);
+                                           kRgb, false, false, false, samples, true, true, false, unwritten);
         break;
     case SceneUtility::Add:
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
-                                           kRgb, false, false, false, samples, true, false, true);
+                                           kRgb, false, false, false, samples, true, false, true, unwritten);
         break;
     case SceneUtility::Over:
         // The source's alpha over (the overlay's blend); the write mask keeps the target's alpha.
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
-                                           kRgb, true, false, false, samples);
+                                           kRgb, true, false, false, samples, true, false, false, unwritten);
         break;
     case SceneUtility::Count:
         break;
@@ -1869,10 +1881,12 @@ void RendererVk::shutdown() {
             if (*pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
         }
-        for (auto& variants : scene_utility_pipelines_) {
-            for (VkPipeline& pipeline : variants) {
-                if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
-                pipeline = VK_NULL_HANDLE;
+        for (auto& passes : scene_utility_pipelines_) {
+            for (auto& variants : passes) {
+                for (VkPipeline& pipeline : variants) {
+                    if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
+                    pipeline = VK_NULL_HANDLE;
+                }
             }
         }
         retire_ring_.release_all();
