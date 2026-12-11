@@ -65,9 +65,10 @@ constexpr std::uint32_t kSideMost = 8192u;                 // pixels a side (ite
 constexpr std::uint64_t kPixelsMost = 64ull << 20u;        // bytes of RGBA
 constexpr std::size_t kUrlMost = 2048u;                    // bytes of a link (item 7)
 constexpr std::uint64_t kLinkSpacingNs = 10'000'000'000ull; // one link a mod in 10 seconds
-constexpr std::uint32_t kFactsLeast = static_cast<std::uint32_t>(sizeof(LumaSystemFacts));    // 1.0's whole struct
+constexpr std::uint32_t kFactsLeast = 320u;                                                   // 1.0's whole struct
 constexpr std::uint32_t kDisplayLeast = static_cast<std::uint32_t>(sizeof(LumaSystemDisplay)); // 1.0's whole struct
-static_assert(sizeof(LumaSystemFacts) == 320u, "LumaSystemFacts 1.0 is 320 bytes (system.md section 2)");
+static_assert(offsetof(LumaSystemFacts, dev_mode) == kFactsLeast, "LumaSystemFacts 1.0 is 320 bytes (system.md section 2)");
+static_assert(sizeof(LumaSystemFacts) == 328u, "LumaSystemFacts 1.2 is 328 bytes");
 static_assert(sizeof(LumaSystemDisplay) == 56u, "LumaSystemDisplay 1.0 is 56 bytes (system.md section 2)");
 
 const char* const kClipboardName = LUMA_SYSTEM_CLIPBOARD_NAME;
@@ -571,10 +572,14 @@ std::int32_t system_facts(const LumaMod* mod, LumaSystemFacts* out) {
     facts.lumacore_minor = 0;
     const std::string game_id = galaxy::mods::mods_game_id();
     copy_text(facts.game_id, sizeof(facts.game_id), game_id);
-    // Only the three releases' discs run (RMGE01, RMGP01, RMGJ01).
-    facts.region = game_id.size() > 3u && game_id[3] == 'P' ? LUMA_SYSTEM_EU
-                   : game_id.size() > 3u && game_id[3] == 'J' ? LUMA_SYSTEM_JP
-                                                              : LUMA_SYSTEM_US;
+    // The four releases' discs (RMGE01, RMGP01, RMGJ01, RMGK01).
+    const char letter = game_id.size() > 3u ? game_id[3] : 'E';
+    facts.region = letter == 'P'   ? LUMA_SYSTEM_EU
+                   : letter == 'J' ? LUMA_SYSTEM_JP
+                   : letter == 'K' ? LUMA_SYSTEM_KR
+                                   : LUMA_SYSTEM_US;
+    // 1.2: Dev Mode is on only when the host verified a LumaLink dev session at start.
+    facts.dev_mode = galaxy::mods::dev_mode() ? 1u : 0u;
     // The language the game plays, as the host set it before the mods loaded (the one their text is read in).
     copy_text(facts.language, sizeof(facts.language), galaxy::mods::played_language());
     copy_text(facts.game_version, sizeof(facts.game_version), NEBULA_VERSION);

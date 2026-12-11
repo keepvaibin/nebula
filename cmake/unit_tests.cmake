@@ -107,6 +107,10 @@ galaxy_test(galaxy_achievement_hook_tests SOURCES ${rt}/achievement_hook_tests.c
 galaxy_test(galaxy_live_pause_tests SOURCES ${rt}/live_pause_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_stats_tests SOURCES ${rt}/stats_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_controls_tests SOURCES ${rt}/controls_tests.cpp LIBS galaxy_runtime_settings galaxy_native_input)
+galaxy_test(galaxy_mod_actions_tests SOURCES ${rt}/input/mod_actions_tests.cpp LIBS galaxy_runtime_settings)
+galaxy_test(galaxy_rich_text_tests SOURCES ${rt}/ui/rich_text_tests.cpp LIBS galaxy_runtime_settings)
+# Mods' programs loaded at the start and while the game runs (Dev Mode's shader reload), read from another thread.
+galaxy_test(galaxy_mod_shaders_tests SOURCES ${render_src}/mod_shaders.cpp ${render_src}/mod_shaders_tests.cpp)
 galaxy_test(galaxy_keyboard_layout_tests SOURCES ${rt}/input/keyboard_layout_tests.cpp LIBS galaxy_runtime_settings)
 galaxy_test(galaxy_keyboard_state_tests SOURCES ${rt}/input/keyboard_state_tests.cpp)
 # A key event of a host whose keys are physical places (SDL) against the default layout: W A S D, Space and Control.
@@ -139,13 +143,14 @@ galaxy_test(galaxy_precise_wait_tests SOURCES ${rt}/precise_wait_tests.cpp)
 
 # Mods.
 galaxy_test(galaxy_luma_tests SOURCES ${rt}/luma_tests.cpp ${rt}/luma.cpp)
+galaxy_test(galaxy_dev_session_tests SOURCES ${rt}/dev_session_tests.cpp ${rt}/dev_session.cpp ${rt}/luma.cpp LIBS galaxy_atomic_file)
 galaxy_test(galaxy_luma_net_reach_tests SOURCES ${rt}/luma_net_reach_tests.cpp ${rt}/luma_net_reach.cpp)
 # A swap chain's size where the surface sets none (Wayland): follows the window (galaxy/render/vk/swapchain_extent.h).
 galaxy_test(galaxy_vk_swapchain_extent_tests SOURCES ${rt}/render/vk/swapchain_extent_tests.cpp)
 # The devices the system took away: an unplugged camera SDL still lists while open ends with LUMA_E_IO (galaxy/capture_removals.h).
 galaxy_test(galaxy_capture_removals_tests SOURCES ${rt}/capture_removals_tests.cpp)
 # Where crash dumps and reports go: the data folder for a player's program, the Linux SDL host's too (galaxy/crash_folder.h).
-galaxy_test(galaxy_crash_folder_tests SOURCES ${rt}/crash_folder_tests.cpp)
+galaxy_test(galaxy_crash_folder_tests SOURCES ${rt}/crash_folder_tests.cpp LIBS galaxy_atomic_file)
 # The camera's hand-over from a closed opener to the next (galaxy/capture_handover.h, M-012 on Linux).
 galaxy_test(galaxy_capture_handover_tests SOURCES ${rt}/capture_handover_tests.cpp)
 # The refresh period the pacing recorder judges a timed swap chain's presents by: the window system's rate where present timing
@@ -178,6 +183,7 @@ galaxy_test(galaxy_mod_post_tests SOURCES ${render_src}/mod_post_tests.cpp ${ren
 galaxy_test(galaxy_background_writers_tests SOURCES ${rt}/ui/background_writers_tests.cpp)
 galaxy_test(galaxy_home_menu_model_tests SOURCES ${rt}/home_menu_model_tests.cpp)
 galaxy_test(galaxy_launcher_model_tests SOURCES ${rt}/ui/launcher_model_tests.cpp)
+galaxy_test(galaxy_settings_lock_tests SOURCES ${rt}/ui/settings_lock_tests.cpp)
 galaxy_test(galaxy_resolution_fit_tests SOURCES ${render_src}/resolution_fit_tests.cpp)
 galaxy_test(galaxy_benchmark_recommend_tests SOURCES ${rt}/benchmark_recommend_tests.cpp ${rt}/benchmark_recommend.cpp
     ${rt}/strict_json.cpp)

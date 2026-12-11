@@ -18,7 +18,12 @@
    The main camera's cuts: nothing blends across them, neither the picture between two frames nor the player's
    animation. Its view showing first, another mod taking it, its showing in a new scene and the game's own view showing
    again are cuts LumaCore says itself; a turn or a move of the view is never one, however fast (the player's look);
-   main_cut says one for a mod's own jump (a cutscene's new shot). */
+   main_cut says one for a mod's own jump (a cutscene's new shot).
+
+   A staged view (stage, 1.3): one model alone, not the scene (a model preview: LumaKit's ModelView). The model is
+   drawn at the middle of the picture, turned about its middle, in white light (as draw.mesh draws), the camera fitted
+   to the model's size and nothing of the scene in it; what the game's clipping does never reaches it. The view's
+   texture shows it on the HUD (draw.image) or anywhere a draw texture goes. Import 1.3 for stage. */
 #ifndef LUMA_DRAW_VIEW_H
 #define LUMA_DRAW_VIEW_H
 
@@ -34,7 +39,7 @@ extern "C" {
 
 #define LUMA_DRAW_VIEW_NAME "draw.view"
 #define LUMA_DRAW_VIEW_MAJOR 1u
-#define LUMA_DRAW_VIEW_MINOR 2u
+#define LUMA_DRAW_VIEW_MINOR 3u
 
 /* Views one mod has at once, and all mods together. */
 #define LUMA_DRAW_VIEWS_MOST 2u
@@ -46,6 +51,11 @@ extern "C" {
 /* A camera's vertical field of view: above 1 degree, under 179. */
 #define LUMA_DRAW_VIEW_FOV_LEAST 1.0f
 #define LUMA_DRAW_VIEW_FOV_MOST 179.0f
+/* A staged view's zoom (LumaDrawViewStage.zoom): 1 fits the model, more is nearer. */
+#define LUMA_DRAW_VIEW_ZOOM_LEAST 0.1f
+#define LUMA_DRAW_VIEW_ZOOM_MOST 10.0f
+/* A staged model's name, with its NUL: draw.mesh's names fit. */
+#define LUMA_DRAW_VIEW_MODEL_NAME_MOST 248u
 
 /* A view (the script's view.Region): owned by the mod until release or its end. */
 typedef LumaHandle LumaDrawViewRegion;
@@ -89,6 +99,18 @@ typedef struct LumaDrawViewLook {
     float up[3];    /* the picture's up, world axes, not zero, not along look */
     float ahead;    /* the eye moved this far along look from the rig's eye, 0 to LUMA_DRAW_VIEW_AHEAD_MOST */
 } LumaDrawViewLook;
+
+/* 1.3. What a staged view shows (stage). */
+typedef struct LumaDrawViewStage {
+    uint32_t size;                                /* sizeof(LumaDrawViewStage) as the mod was built */
+    char model[LUMA_DRAW_VIEW_MODEL_NAME_MOST];   /* as draw.mesh names one: the mod's "Luma/<id>/<path>" or the
+                                                     game's object model name ("Kuribo"); NUL-terminated */
+    float turn[3];       /* degrees about X, Y and Z, composed as the game composes a joint's (MR::makeMtxRotate), about
+                            the model's middle; all 0 shows its front */
+    float zoom;          /* 1: the model's bound fills the picture's height; LUMA_DRAW_VIEW_ZOOM_LEAST to _MOST */
+    float fov_y;         /* degrees high, as LumaDrawViewEye's; 0: 30 */
+    LumaColor colour;    /* times the model's own colours (0xFFFFFFFF: as it is), as draw.mesh's */
+} LumaDrawViewStage;     /* 1.3: 276 bytes */
 
 typedef struct LumaDrawViewService {
     LumaServiceTable base;
@@ -154,6 +176,13 @@ typedef struct LumaDrawViewService {
        LUMA_OK. The mod does not hold the main camera: LUMA_E_STATE, not reported (the view it would cut is the game's
        own or another mod's). */
     int32_t (*main_cut)(const LumaMod* mod);
+    /* 1.3. Game thread. The view shows `stage`'s model alone from now on (the header's first comment), until another
+       stage, camera, follow or rig (each shows the scene again), or a null stage (the view keeps the camera it had
+       before, or draws nothing without one). Calling it each frame with a new turn turns the model. LUMA_OK. A size
+       below 1.3's, a model "" or not ended in its room, a turn not finite, a zoom or a fov out of range:
+       LUMA_E_ARGUMENT naming it, reported; a model neither the mod nor the game has: LUMA_E_NOT_FOUND
+       (Content.MissingModel, once a scene); no scene (while one ends): LUMA_E_STATE, reported. Handle as camera. */
+    int32_t (*stage)(const LumaMod* mod, LumaDrawViewRegion view, const LumaDrawViewStage* stage);
 } LumaDrawViewService;
 
 #ifdef __cplusplus

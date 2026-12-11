@@ -179,6 +179,20 @@ impl Range {
         Some(Range { groups })
     }
 
+    /// The lowest version the range lets in, when it has a lower bound in every alternative (`>=2.0.0 <3.0.0`:
+    /// 2.0.0); None when some alternative has none (`<3.0.0`, `*` is 0.0.0). A `>` bound gives the version it names,
+    /// which is below every version let in: enough to say whether a release is past the range's start.
+    pub fn floor(&self) -> Option<Version> {
+        let mut lowest: Option<Version> = None;
+        for group in &self.groups {
+            let low = group.iter().filter(|(op, _)| matches!(op, Op::Ge | Op::Gt | Op::Eq)).map(|(_, v)| v).max()?;
+            if lowest.as_ref().map_or(true, |l| low < l) {
+                lowest = Some(low.clone());
+            }
+        }
+        lowest
+    }
+
     pub fn holds(&self, v: &Version) -> bool {
         self.groups.iter().any(|group| {
             group.iter().all(|(op, bound)| match op {

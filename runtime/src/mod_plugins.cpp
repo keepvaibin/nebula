@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/mod_plugins.h"
+#include "galaxy/dev_session.h"
 #include "galaxy/mod_load_sentence.h"
 #include "galaxy/path_text.h"
 #include "galaxy/mods.h"
@@ -7,12 +8,15 @@
 #include "galaxy/luma.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/luma_guard_host.h"
+#include "galaxy/luma_input_service.h"
 #include "galaxy/luma_services_host.h"
+#include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mod_reload_rules.h"
 #include <luma_host.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <cstring>
@@ -22,6 +26,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -77,15 +82,54 @@ std::size_t g_copies = 0;  // running copies made for reloads: the next one's nu
 struct Reload {
     std::string id;
     std::string n = "null";        // the request's number, as JSON
+    galaxy::dev_session::ReloadKind kind = galaxy::dev_session::ReloadKind::Code;
     std::vector<std::string> out;  // the ids taken out for it, as the game told them
     std::uint32_t frames = 0;      // frames since it was asked
     bool asked = false;            // a take-out was asked (the mod was running)
+    std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();  // its time: mods 1.2's stats
 };
 std::optional<Reload> g_reload;
+// A manifest reload's check, on a thread of its own (the validator may take a while): done once its result is set.
+struct ManifestCheck {
+    std::atomic<bool> done{false};
+    bool ok = false;
+    bool restart = false;
+    bool live = false;  // a part the Mods page shows changed
+    std::size_t count = 0;
+    std::string why;
+};
+// A tables, messages or shaders reload's cook (set_overlay_recook), on a thread of its own: done once `result` is set.
+struct RecookJob {
+    std::atomic<bool> done{false};
+    OverlayRecook result;
+};
+// A content reload under way (8.3: every kind but code), one at a time, and never beside a code reload.
+struct ContentReload {
+    std::string id;
+    galaxy::dev_session::ReloadRequest request;
+    std::uint64_t ticket = 0;      // textures: the number asked of the renderer (texture_reload_asked)
+    std::size_t count = 0;
+    std::string why;               // said with an ok result (what is not in use until a restart)
+    bool restart = false;
+    std::uint32_t frames = 0;
+    std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    std::shared_ptr<ManifestCheck> check;  // manifest
+    std::shared_ptr<RecookJob> recook;     // tables, messages, shaders
+    std::uint32_t asked_at = 0;            // tables, messages: the frame the game was asked to read its messages again
+};
+std::optional<ContentReload> g_content;
 // The reloads asked and not begun: reload_later's (any thread) and those asked while another ran (M-154), each with its
-// request's number; dev_frame begins the first once no reload is under way.
+// request; dev_frame begins the first once no reload is under way.
 std::mutex g_later_mutex;
-std::vector<std::pair<std::string, std::string>> g_later;
+std::vector<std::pair<std::string, galaxy::dev_session::ReloadRequest>> g_later;
+// The textures reload's handoff (mod_plugins.h texture_reload_asked): the number asked, and the last the renderer served.
+std::atomic<std::uint64_t> g_textures_asked{0};
+std::atomic<std::uint64_t> g_textures_served{0};
+std::atomic<bool> g_textures_packs_on{true};
+// Tables, messages and shaders (set_overlay_recook, text_reload_asked).
+std::atomic<OverlayRecook (*)(bool)> g_recook{nullptr};
+std::atomic<std::uint64_t> g_text_asked{0};
+std::atomic<std::uint64_t> g_text_served{0};
 
 // NebulaModEvent's names in lower case, in its order: what an achievement's "when" names.
 constexpr const char* kEventNames[] = {
@@ -376,6 +420,8 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     if (!plugins.empty()) {
         galaxy::luma_services::provide_all(find_symbol, log, {});
     }
+    // The mods' key options are the player's to bind on CONTROLS, a mod with code or not (services/input.md).
+    galaxy::luma_input::declare_actions(log);
     if (plugins.empty() && rows.empty()) return 0;
     if (game_api == nullptr || game_api->size < sizeof(NebulaModApi)) {
         say("the game module has no plugin interface");
@@ -548,13 +594,13 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     std::vector<std::size_t> sequence;
     std::vector<bool> placed(plugins.size(), false);
     const auto listed = [&plugins](const std::string& id) {
-        return std::any_of(plugins.begin(), plugins.end(), [&id](const PluginFile& p) { return p.mod_id == id; });
+        return std::any_of(plugins.begin(), plugins.end(), [&id](const PluginFile& p) { return galaxy::mods::key_names_mod(p.mod_id, id); });
     };
     const auto ready = [&](std::size_t i) {
         for (const std::string& need : plugins[i].needs) {
             if (!listed(need)) continue;  // the host's own check (mods.cpp) has said it is missing
             for (std::size_t j = 0; j < plugins.size(); ++j) {
-                if (plugins[j].mod_id == need && j != i && !placed[j]) return false;  // a need on itself orders nothing
+                if (galaxy::mods::key_names_mod(plugins[j].mod_id, need) && j != i && !placed[j]) return false;  // a need on itself orders nothing
             }
         }
         return true;
@@ -575,9 +621,9 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     const auto cycle_through = [&plugins](std::size_t own) {
         const std::string& id = plugins[own].mod_id;
         const auto other_mod = [&plugins, &id](const std::string& want) -> const PluginFile* {
-            if (want == id) return nullptr;
+            if (galaxy::mods::key_names_mod(id, want)) return nullptr;
             for (const PluginFile& p : plugins) {
-                if (p.mod_id == want) return &p;
+                if (galaxy::mods::key_names_mod(p.mod_id, want)) return &p;
             }
             return nullptr;
         };
@@ -598,7 +644,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
         for (std::size_t q = 0; q < queue.size(); ++q) {
             const std::string at = queue[q];
             for (const std::string& n : other_mod(at)->needs) {
-                if (n == id) {
+                if (galaxy::mods::key_names_mod(id, n)) {
                     std::vector<std::string> chain{id, at};
                     for (std::string walk = at; *reached_from(walk) != id; walk = chain[1]) {
                         chain.insert(chain.begin() + 1, *reached_from(walk));
@@ -622,7 +668,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
             std::string other;
             for (const std::string& need : plugins[i].needs) {
                 for (std::size_t j = 0; j < plugins.size() && other.empty(); ++j) {
-                    if (plugins[j].mod_id == need && !placed[j]) other = need;
+                    if (galaxy::mods::key_names_mod(plugins[j].mod_id, need) && !placed[j]) other = need;
                 }
             }
             not_started(plugins[i], plugins[i].mod_id + " (" + galaxy::path_text(plugins[i].path.filename()) + ") not started: it needs " + other +
@@ -667,7 +713,7 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
     const auto drop = reinterpret_cast<LumaDropBegun>(g_find_symbol != nullptr ? g_find_symbol("luma_drop_begun") : nullptr);
     std::vector<Begun> begun;
     const auto has_begun = [&](const std::string& id) {
-        return std::any_of(begun.begin(), begun.end(), [&](const Begun& b) { return plugins[b.index].mod_id == id; });
+        return std::any_of(begun.begin(), begun.end(), [&](const Begun& b) { return galaxy::mods::key_names_mod(plugins[b.index].mod_id, id); });
     };
     for (const std::size_t index : sequence) {
         const PluginFile& file = plugins[index];
@@ -861,21 +907,14 @@ std::string json_list(const std::vector<std::string>& texts) {
     return out + "]";
 }
 
-// A request's number: the file is {"n": <integer>}; anything else is a reload with n null, said.
-std::string request_number(const std::filesystem::path& request, const std::string& id) {
+// A request file's text (at most 1 MiB read), as 8.3 gives it (dev_session::parse_reload_request).
+std::optional<galaxy::dev_session::ReloadRequest> read_request(const std::filesystem::path& request, std::string& why) {
     std::ifstream in(request, std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const std::size_t key = text.find("\"n\"");
-    const std::size_t colon = key == std::string::npos ? std::string::npos : text.find(':', key);
-    std::size_t at = colon == std::string::npos ? text.size() : text.find_first_not_of(" \t\r\n", colon + 1);
-    std::string digits;
-    if (at < text.size() && text[at] == '-') digits += text[at++];
-    while (at < text.size() && text[at] >= '0' && text[at] <= '9' && digits.size() < 19u) digits += text[at++];
-    if (digits.empty() || digits == "-") {
-        say(id + ": the reload request is not {\"n\": <integer>}; reloaded with n null");
-        return "null";
-    }
-    return digits;
+    std::string text;
+    text.resize(1u << 20);
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<std::size_t>(in.gcount()));
+    return galaxy::dev_session::parse_reload_request(text, why);
 }
 
 // A file written whole, then renamed into place: a reader sees the old one or the new one.
@@ -893,24 +932,71 @@ void write_whole(const std::filesystem::path& file, const std::string& text) {
     if (error) std::filesystem::remove(part, error);
 }
 
-// The reload's end: reload.result for LumaLink, the fact reload.<id>, one log line.
-void end_reload(bool ok, const LumaRefusal* refusal, const std::string& why, const std::vector<std::string>& started) {
-    const Reload& r = *g_reload;
+// A request's result (8.3), whole: its kind, ok, how long it took, how many it reloaded, the mods taken out and started
+// (a code reload's), the frames, why not, the validator's refusal (code, names, values) and whether only a restart
+// shows the change.
+struct ResultFacts {
+    bool ok = false;
+    std::uint32_t ms = 0;
+    std::size_t count = 0;
+    std::vector<std::string> took_out;
+    std::vector<std::string> started;
+    std::uint32_t frames = 0;
+    std::string why;
+    const LumaRefusal* refusal = nullptr;
+    bool restart = false;
+};
+
+// The result's JSON (one line) and its facts' part (the fact reload.<id>).
+std::pair<std::string, std::string> result_json(const std::string& n, galaxy::dev_session::ReloadKind kind, const ResultFacts& f) {
     std::string code = "null";
     std::vector<std::string> names;
     std::vector<std::string> values;
-    if (refusal != nullptr && refusal->code != 0u) {
-        code = std::to_string(refusal->code);
-        const std::uint32_t count = refusal->count < LUMA_REFUSAL_MOST ? refusal->count : LUMA_REFUSAL_MOST;
+    if (f.refusal != nullptr && f.refusal->code != 0u) {
+        code = std::to_string(f.refusal->code);
+        const std::uint32_t count = f.refusal->count < LUMA_REFUSAL_MOST ? f.refusal->count : LUMA_REFUSAL_MOST;
         for (std::uint32_t i = 0; i < count; ++i) {
-            names.emplace_back(refusal->names[i] != nullptr ? refusal->names[i] : "?");
-            values.emplace_back(refusal->values[i] != nullptr ? refusal->values[i] : "");
+            names.emplace_back(f.refusal->names[i] != nullptr ? f.refusal->names[i] : "?");
+            values.emplace_back(f.refusal->values[i] != nullptr ? f.refusal->values[i] : "");
         }
     }
-    const std::string facts = "\"ok\": " + std::string(ok ? "true" : "false") + ", \"took_out\": " + json_list(r.out) +
-                              ", \"started\": " + json_list(started) + ", \"frames\": " + std::to_string(r.frames) + ", \"why\": " + json_string(why);
-    write_whole(reload_folder() / (r.id + ".result"), "{\"n\": " + r.n + ", " + facts + ", \"code\": " + code + ", \"names\": " +
-                                                         json_list(names) + ", \"values\": " + json_list(values) + "}\n");
+    const std::string facts = "\"kind\": " + json_string(galaxy::dev_session::reload_kind_name(kind)) + ", \"ok\": " +
+                              std::string(f.ok ? "true" : "false") + ", \"ms\": " + std::to_string(f.ms) +
+                              ", \"count\": " + std::to_string(f.count) + ", \"took_out\": " + json_list(f.took_out) +
+                              ", \"started\": " + json_list(f.started) + ", \"frames\": " + std::to_string(f.frames) +
+                              ", \"why\": " + json_string(f.why);
+    const std::string result = "{\"n\": " + n + ", " + facts + ", \"code\": " + code + ", \"names\": " + json_list(names) +
+                               ", \"values\": " + json_list(values) + ", \"restart\": " + (f.restart ? "true" : "false") + "}";
+    return {result, facts};
+}
+
+// A request answered at once, with no reload begun: a kind not served yet, or a request not of 8.3's form.
+void answer_now(const std::string& id, const std::string& n, galaxy::dev_session::ReloadKind kind, const std::string& why) {
+    ResultFacts f;
+    f.why = why;
+    const auto [result, facts] = result_json(n, kind, f);
+    write_whole(reload_folder() / (id + ".result"), result + "\n");
+    galaxy::luma_mods::reload_ended(id, result, 0u, false);
+    galaxy::modlog::fact("reload." + id, "{" + facts + "}");
+    say(id + ": " + std::string(galaxy::dev_session::reload_kind_name(kind)) + " not reloaded: " + why);
+}
+
+// The reload's end: reload.result for LumaLink, the fact reload.<id>, one log line.
+void end_reload(bool ok, const LumaRefusal* refusal, const std::string& why, const std::vector<std::string>& started) {
+    const Reload& r = *g_reload;
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - r.began).count();
+    ResultFacts f;
+    f.ok = ok;
+    f.ms = took < 0 ? 0u : took > 0xFFFFFFFF ? 0xFFFFFFFFu : static_cast<std::uint32_t>(took);
+    f.count = started.size();
+    f.took_out = r.out;
+    f.started = started;
+    f.frames = r.frames;
+    f.why = why;
+    f.refusal = refusal;
+    const auto [result, facts] = result_json(r.n, r.kind, f);
+    write_whole(reload_folder() / (r.id + ".result"), result + "\n");
+    galaxy::luma_mods::reload_ended(r.id, result, f.ms, ok);
     galaxy::modlog::fact("reload." + r.id, "{" + facts + "}");
     say(r.id + (ok ? " reloaded" : " not reloaded: " + why) + " (" + std::to_string(r.frames) + " frames)");
     g_reload.reset();
@@ -1030,10 +1116,12 @@ void load_again() {
 
 // A reload asked: the mod taken out when it runs (with the mods that use it), else loaded at once.
 void begin_reload(std::string id, std::string n) {
-    if (g_reload) {
-        say(id + ": a reload asked while " + g_reload->id + "'s runs; asked again after it");
+    if (g_reload || g_content) {
+        say(id + ": a reload asked while " + (g_reload ? g_reload->id : g_content->id) + "'s runs; asked again after it");
+        galaxy::dev_session::ReloadRequest later;
+        later.n = std::move(n);
         const std::lock_guard<std::mutex> lock(g_later_mutex);
-        g_later.emplace_back(std::move(id), std::move(n));
+        g_later.emplace_back(std::move(id), std::move(later));
         return;
     }
     Reload r;
@@ -1049,6 +1137,281 @@ void begin_reload(std::string id, std::string n) {
     }
 }
 
+// A picture a texture pack reads (texture_pack.h): .png or .dds, in any case.
+bool pack_picture(const std::filesystem::path& file) {
+    std::string extension = file.extension().string();
+    for (char& c : extension) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    return extension == ".png" || extension == ".dds";
+}
+
+// A content reload's end: its result, as answer_now's, with what it did.
+void end_content(bool ok, const std::string& why) {
+    const ContentReload& c = *g_content;
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - c.began).count();
+    ResultFacts f;
+    f.ok = ok;
+    f.ms = took < 0 ? 0u : took > 0xFFFFFFFF ? 0xFFFFFFFFu : static_cast<std::uint32_t>(took);
+    f.count = ok ? c.count : 0u;
+    f.frames = c.frames;
+    f.why = why;
+    f.restart = c.restart;
+    const auto [result, facts] = result_json(c.request.n, c.request.kind, f);
+    write_whole(reload_folder() / (c.id + ".result"), result + "\n");
+    galaxy::luma_mods::reload_ended(c.id, result, f.ms, ok);
+    galaxy::modlog::fact("reload." + c.id, "{" + facts + "}");
+    say(c.id + ": " + std::string(galaxy::dev_session::reload_kind_name(c.request.kind)) + " reload " + (ok ? "done" : "failed") +
+        " in " + std::to_string(f.ms) + " ms" + (why.empty() ? std::string() : ": " + why));
+    g_content.reset();
+}
+
+// The textures of the mod as this session uses them (its active layers' textures/ folders, mods.h luma_textures): what
+// the request names, or all of them. The renderer reads them again (texture_reload_asked); a folder the session does
+// not use is named, with restart, as only a start finds it.
+void begin_textures(ContentReload& c) {
+    namespace fs = std::filesystem;
+    const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
+    const auto mod = std::find_if(session.started_with.begin(), session.started_with.end(),
+                                  [&](const galaxy::mods::ModInfo& m) { return m.id == c.id; });
+    if (mod == session.started_with.end()) {
+        end_content(false, c.id + " is not one of this session's mods");
+        return;
+    }
+    const auto in_use = [&](const fs::path& folder) {
+        std::error_code error;
+        return std::any_of(mod->luma_textures.begin(), mod->luma_textures.end(),
+                           [&](const fs::path& used) { return used == folder || fs::equivalent(used, folder, error); });
+    };
+    std::vector<std::string> unused;
+    if (c.request.paths.empty()) {
+        for (const fs::path& folder : mod->luma_textures) {
+            std::error_code error;
+            for (fs::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+                if (it->is_regular_file(error) && pack_picture(it->path())) ++c.count;
+            }
+        }
+    } else {
+        for (const std::string& path : c.request.paths) {
+            // layers/<layer>/textures/...: its layer's folder, in use or not.
+            const std::size_t layer_end = path.rfind("layers/", 0) == 0 ? path.find('/', 7u) : std::string::npos;
+            if (layer_end == std::string::npos || path.compare(layer_end, 10u, "/textures/") != 0 || !pack_picture(path)) continue;
+            const std::string folder = path.substr(0, layer_end + 9u);
+            if (in_use(mod->path / galaxy::text_path(folder))) {
+                ++c.count;
+            } else if (std::find(unused.begin(), unused.end(), folder) == unused.end()) {
+                unused.push_back(folder);
+            }
+        }
+    }
+    if (!unused.empty()) {
+        c.restart = true;
+        c.why = "not in use this session (a layer that is off, or a folder new since the start): ";
+        for (std::size_t i = 0; i < unused.size(); ++i) c.why += (i == 0 ? "" : ", ") + unused[i];
+    }
+    c.ticket = g_textures_asked.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+}
+
+// The manifest reload's check (a thread of its own): luma.json read, the package through the validator as an import
+// checks it (against the session's other packages), then compared with its text at the start by top-level key.
+void check_manifest(ManifestCheck& out, const std::filesystem::path& folder, const std::vector<galaxy::modlog::StartPackage>& others,
+                    const std::string& before) {
+    std::string after;
+    {
+        std::ifstream in(folder / "luma.json", std::ios::binary);
+        after.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (!galaxy::luma::parse_manifest(after)) {
+        out.why = "luma.json does not read: it is not a JSON object, or its format or id is not of the form";
+        return;
+    }
+    const galaxy::modlog::ImportCheck found = galaxy::modlog::check_import(folder, others);
+    if (!found.ran || found.refused) {
+        for (const galaxy::modlog::ImportFinding& f : found.findings) {
+            if (!f.error) continue;
+            out.why = (f.code != 0u ? "L" + std::to_string(f.code) + " " : std::string()) +
+                      (f.file.empty() ? std::string() : f.file + (f.line != 0u ? ":" + std::to_string(f.line) : std::string()) + ": ") + f.text;
+            break;
+        }
+        if (out.why.empty()) out.why = found.ran ? "the validator refused it" : "the validator could not check it";
+        return;
+    }
+    out.ok = true;
+    const std::optional<std::vector<std::string>> changed = before.empty() ? std::nullopt : galaxy::luma::changed_keys(before, after);
+    if (!changed) {
+        // Its text at the start is not known (the mod was not a .luma then): only a start is sure to take it whole.
+        out.restart = true;
+        out.live = true;
+        out.why = "its luma.json at the start is not known: restart to apply";
+        return;
+    }
+    out.count = changed->size();
+    std::string restart;
+    for (const std::string& key : *changed) {
+        if (galaxy::luma::key_needs_restart(key)) {
+            restart += (restart.empty() ? "" : ", ") + key;
+        } else {
+            out.live = true;
+        }
+    }
+    if (!restart.empty()) {
+        out.restart = true;
+        out.why = "restart to apply: " + restart;
+    }
+}
+
+// The mod's luma.json checked again; what the Mods page shows of it is read again, and a change only a start takes
+// says restart.
+void begin_manifest(ContentReload& c) {
+    const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
+    const auto mod = std::find_if(session.started_with.begin(), session.started_with.end(),
+                                  [&](const galaxy::mods::ModInfo& m) { return m.id == c.id; });
+    if (mod == session.started_with.end() || !mod->package) {
+        end_content(false, c.id + " is not one of this session's .luma mods");
+        return;
+    }
+    std::vector<galaxy::modlog::StartPackage> others;
+    for (const galaxy::mods::ModInfo& m : session.started_with) {
+        if (m.package && m.id != c.id) others.push_back({m.id, m.path, m.enabled});
+    }
+    c.check = std::make_shared<ManifestCheck>();
+    std::thread([check = c.check, folder = mod->path, others = std::move(others), before = galaxy::mods::session_manifest_text(c.id)] {
+        check_manifest(*check, folder, others, before);
+        check->done.store(true, std::memory_order_release);
+    }).detach();
+}
+
+// Tables and messages: the session's mods cooked again by the host (set_overlay_recook), on a thread of their own, as
+// the cooker may take seconds. Whatever the request names, every mod is cooked again: the store holds them together.
+void begin_overlay(ContentReload& c) {
+    const galaxy::mods::SessionMods session = galaxy::mods::session_mods();
+    if (std::none_of(session.started_with.begin(), session.started_with.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == c.id; })) {
+        end_content(false, c.id + " is not one of this session's mods");
+        return;
+    }
+    OverlayRecook (*const recook)(bool) = g_recook.load(std::memory_order_acquire);
+    if (recook == nullptr) {
+        end_content(false, "this Nebula cooks no mods");
+        return;
+    }
+    c.recook = std::make_shared<RecookJob>();
+    const bool shaders = c.request.kind == galaxy::dev_session::ReloadKind::Shaders;
+    std::thread([job = c.recook, recook, shaders] {
+        job->result = recook(shaders);
+        job->done.store(true, std::memory_order_release);
+    }).detach();
+}
+
+// What a shaders reload says with its ok result: a material takes its program when its model is read, so a model in
+// the stage now shows the new one when the stage loads again.
+std::string shaders_why(const OverlayRecook& r) {
+    return r.programs == 0u ? "no shader's text changed" : "the new shaders show once the stage loads again";
+}
+
+// What a tables or messages reload says with its ok result.
+std::string overlay_why(const OverlayRecook& r) {
+    if (r.changed == 0u) return "nothing the mods cook changed";
+    std::string why;
+    if (r.messages) why = "a talk the stage set up shows the new text once the stage loads again";
+    if (r.stage) why += std::string(why.empty() ? "" : "; ") + "reload the stage to see placement changes";
+    return why;
+}
+
+// A tables or messages reload's next step: the cook's end, then the game's read of its messages when they changed.
+void overlay_step(ContentReload& c) {
+    if (c.ticket == 0u) {
+        if (!c.recook->done.load(std::memory_order_acquire)) {
+            if (std::chrono::steady_clock::now() - c.began > std::chrono::seconds(120)) {
+                end_content(false, "the mods' cook did not finish within 120 seconds");
+            }
+            return;
+        }
+        const OverlayRecook& r = c.recook->result;
+        const bool shaders = c.request.kind == galaxy::dev_session::ReloadKind::Shaders;
+        c.count = shaders ? r.programs : r.changed;
+        c.restart = r.restart;
+        if (!r.ok || r.restart) {
+            end_content(r.ok, r.why);
+        } else if (shaders) {
+            end_content(true, shaders_why(r));
+        } else if (r.messages) {
+            c.ticket = g_text_asked.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+            c.asked_at = c.frames;
+        } else {
+            end_content(true, overlay_why(r));
+        }
+        return;
+    }
+    if (g_text_served.load(std::memory_order_acquire) >= c.ticket) {
+        end_content(true, overlay_why(c.recook->result));
+    } else if (c.frames - c.asked_at > 600u) {
+        end_content(false, "the game did not read its messages again within 600 frames");
+    }
+}
+
+// A request of a served kind: code reloads as 1.0; the others as content reloads, one at a time.
+void begin_request(std::string id, galaxy::dev_session::ReloadRequest request) {
+    using galaxy::dev_session::ReloadKind;
+    if (request.kind == ReloadKind::Code) {
+        begin_reload(std::move(id), std::move(request.n));
+        return;
+    }
+    if (g_reload || g_content) {
+        say(id + ": a reload asked while " + (g_reload ? g_reload->id : g_content->id) + "'s runs; asked again after it");
+        const std::lock_guard<std::mutex> lock(g_later_mutex);
+        g_later.emplace_back(std::move(id), std::move(request));
+        return;
+    }
+    ContentReload c;
+    c.id = std::move(id);
+    c.request = std::move(request);
+    say(c.id + ": " + std::string(galaxy::dev_session::reload_kind_name(c.request.kind)) + " reload (n " + c.request.n + ")");
+    g_content = std::move(c);
+    switch (g_content->request.kind) {
+        case ReloadKind::Textures:
+            begin_textures(*g_content);
+            break;
+        case ReloadKind::Manifest:
+            begin_manifest(*g_content);
+            break;
+        case ReloadKind::Tables:
+        case ReloadKind::Messages:
+        case ReloadKind::Shaders:
+            begin_overlay(*g_content);
+            break;
+        default:
+            end_content(false, "not served yet");
+            break;
+    }
+}
+
+// A content reload's next step (dev_frame, each frame): its end once what it waits for is done.
+void content_step() {
+    ContentReload& c = *g_content;
+    ++c.frames;
+    if (c.request.kind == galaxy::dev_session::ReloadKind::Textures) {
+        if (g_textures_served.load(std::memory_order_acquire) >= c.ticket) {
+            if (!g_textures_packs_on.load(std::memory_order_relaxed)) {
+                end_content(false, "texture packs are off in Nebula's graphics settings");
+            } else {
+                end_content(true, c.why);
+            }
+        } else if (c.frames > 600u) {
+            end_content(false, "the renderer did not read the textures again within 600 frames");
+        }
+    } else if (c.recook != nullptr) {
+        overlay_step(c);
+    } else if (c.request.kind == galaxy::dev_session::ReloadKind::Manifest && c.check != nullptr) {
+        if (c.check->done.load(std::memory_order_acquire)) {
+            const ManifestCheck& check = *c.check;
+            c.count = check.count;
+            c.restart = check.restart;
+            if (check.ok && check.live) galaxy::mods::mods_changed_on_disk();
+            end_content(check.ok, check.why);
+        } else if (std::chrono::steady_clock::now() - c.began > std::chrono::seconds(60)) {
+            end_content(false, "the check of luma.json did not finish within 60 seconds");
+        }
+    }
+}
+
 }  // namespace
 
 void reload(std::string_view mod_id) {
@@ -1057,12 +1420,40 @@ void reload(std::string_view mod_id) {
 
 void reload_later(std::string_view mod_id) {
     const std::lock_guard<std::mutex> lock(g_later_mutex);
-    g_later.emplace_back(std::string(mod_id), "null");
+    g_later.emplace_back(std::string(mod_id), galaxy::dev_session::ReloadRequest{});
+}
+
+std::uint64_t texture_reload_asked() noexcept {
+    return g_textures_asked.load(std::memory_order_acquire);
+}
+
+void texture_reload_served(std::uint64_t asked, bool packs_on) noexcept {
+    g_textures_packs_on.store(packs_on, std::memory_order_relaxed);
+    g_textures_served.store(asked, std::memory_order_release);
+}
+
+void set_overlay_recook(OverlayRecook (*recook)(bool shaders)) noexcept {
+    g_recook.store(recook, std::memory_order_release);
+}
+
+std::uint64_t text_reload_asked() noexcept {
+    return g_text_asked.load(std::memory_order_acquire);
+}
+
+void text_reload_served(std::uint64_t asked) noexcept {
+    // Only forward: a late report of an older number leaves a newer one.
+    std::uint64_t seen = g_text_served.load(std::memory_order_relaxed);
+    while (asked > seen && !g_text_served.compare_exchange_weak(seen, asked, std::memory_order_release, std::memory_order_relaxed)) {
+    }
 }
 
 void dev_frame() {
+    if (g_content) {
+        content_step();
+        return;
+    }
     if (!g_reload) {
-        std::pair<std::string, std::string> next;
+        std::pair<std::string, galaxy::dev_session::ReloadRequest> next;
         {
             const std::lock_guard<std::mutex> lock(g_later_mutex);
             if (!g_later.empty()) {
@@ -1070,7 +1461,8 @@ void dev_frame() {
                 g_later.erase(g_later.begin());
             }
         }
-        if (!next.first.empty()) begin_reload(std::move(next.first), std::move(next.second));
+        if (!next.first.empty()) begin_request(std::move(next.first), std::move(next.second));
+        if (g_content) return;
     }
     if (g_reload) {
         Reload& r = *g_reload;
@@ -1097,9 +1489,18 @@ void dev_frame() {
         const std::filesystem::path request = reload_folder() / (id + ".request");
         std::error_code error;
         if (!std::filesystem::is_regular_file(request, error)) continue;
-        std::string n = request_number(request, id);
+        std::string why;
+        const std::optional<galaxy::dev_session::ReloadRequest> asked = read_request(request, why);
         std::filesystem::remove(request, error);
-        begin_reload(id, std::move(n));
+        if (!asked) {
+            answer_now(id, "null", galaxy::dev_session::ReloadKind::Code, "the request is not of its form: " + why);
+            return;
+        }
+        if (!galaxy::dev_session::reload_kind_served(asked->kind)) {
+            answer_now(id, asked->n, asked->kind, "not served yet");
+            return;
+        }
+        begin_request(id, *asked);
         return;
     }
 }

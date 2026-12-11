@@ -22,13 +22,13 @@ LumaLink compiles LumaScript to C, then to machine code in your mod's own librar
   , `lum/mod.c` (`luma_mod`, `start`, `stop`). The C is C17, no compiler extensions but those named
    here, so any clang of the pinned version compiles it the same way.
 3. Each platform of `code.platforms` is compiled and linked with LumaLink's own clang and lld (one pinned LLVM
-   version per LumaLink release; LLVM 22.1.6 now, the version `crates/luma-validate/tests/data/build.sh` uses), with
+   version per LumaLink release; LLVM 22.1.6 now), with
    the run-time support and the mod's C sources, into `code/<platform>/mod.<ending>`.
 4. The validator runs on the result before packing; a finding stops the pack, as for any mod.
 
 ## Targets and flags
 
-LumaLink's flags (`crates/lumascript/src/emit.rs` `C_FLAGS`, `crates/lumalink-core/src/build.rs` `TARGETS`).
+The flags LumaLink compiles a mod's C with:
 
 Common: `-std=c17 -O2 -nostdlib -ffreestanding -fno-stack-protector -fvisibility=hidden -fno-builtin-malloc
 -fno-common -Wall -Werror=implicit-function-declaration -Wframe-larger-than=4096 -Werror=frame-larger-than
@@ -57,16 +57,17 @@ that builds (it calls `__aarch64_*` helpers when it finds a GCC 9.3.1 or newer),
 live in a runtime a mod does not link.
 
 `lumalink build` with no `--platform` builds every platform the game runs on and every platform the
-mod's `luma.json` lists already. The game does not run on Windows on ARM or iOS yet, so `windows-arm64`
-and `ios-arm64` are built only when named with `--platform` or listed.
+mod's `luma.json` lists already. Windows on ARM runs the game's x64 build, which loads a mod's
+`windows-x64` code, and iOS lets no app load code it did not come with, so `windows-arm64` and
+`ios-arm64` are built only when named with `--platform` or listed.
 
 - The libraries import nothing but what `luma.h` and the loader allow (the compiler's `memcpy`,
   `memset`, `memmove` and, on the MSVC targets, the stack probe, all given by `luma.h`'s freestanding helpers; F,
   1.1). A LumaScript mod with C sources is held to the same: its C may not call the C library either (no `malloc`,
   no `printf`); it has the run-time support's functions and `luma.h`.
-- The gate builds one mod for all nine and reads each library as its platform's loader will
-  (`tools/lumacore/check_luma_platforms.py`: its form, `luma_mod` exported, no import from the system, no executable
-  stack, constructors out of `.init_array`, 16 KiB pages on Android, the Mach-O platform and signature).
+- Each library is checked as its platform's loader will read it: its form, `luma_mod` exported, no import from the
+  system, no executable stack, constructors out of `.init_array`, 16 KiB pages on Android, the Mach-O platform and
+  signature.
 - On Windows the validator reads a library's unwind tables as the system's unwinder will, in a crash too: every
   `.pdata` entry in code, in order, and the unwind data it names in the library, of a known form, any chain ending.
   A library whose tables do not hold is a damaged PE file (L502) and is not loaded.
@@ -142,7 +143,7 @@ script names are `LUMA_ARG(call, n, T)` (n from 1; `call->args[0]` is `this`, `s
 
 ## Values across the boundary
 
-| Language type (language 3, 7.2) | C in the generated code | To or from the game |
+| Language type | C in the generated code | To or from the game |
 |---|---|---|
 | `bool` | `uint8_t` | the game's `bool` (1 byte on every target of 1.1.1) |
 | integers, `f32`, `f64` | `int8_t` ... `uint64_t`, `float`, `double` | the same |
@@ -271,7 +272,7 @@ different order in another language (Japanese puts S0904's `{1}` first).
 | S0908 | `as` that does not fit (`n as u8`) | value, target type | `{0} does not fit in {1}` |
 | S0909 | `text.slice` off a code point boundary | byte offset | `byte {0} is inside a character of the text` |
 | S0910 | `bytes.read_*`/`write_*` out of range | first, end, length | `bytes {0} to {1} are outside {2} bytes` |
-| S0911 | lumart's heap cannot give a block (7.1; the mod goes on) | size | `out of memory: {0} bytes` |
+| S0911 | the run-time heap cannot give a block (the mod goes on) | size | `out of memory: {0} bytes` |
 | S0912 | a call that needs a value that is `none` now | function, the needed name in code (`player`) | `{0} needs {1}, which is none now, so it was not called` |
 | S0913 | a call on an ended LumaKit handle | handle's kind (`kit.hud.meter`) | `{0} was ended, so it can no longer be used` |
 | S0914 | a LumaKit call with an argument outside what it takes | function, parameter, value, condition (`>= 1`, `1..=100`, `!= ""`) | `{0}: {1} is {2}; it must be {3}` |
@@ -344,7 +345,7 @@ different order in another language (Japanese puts S0904's `{1}` first).
    with a default keeps the binding, and the old caller sees the default. A removed field stops the library's build,
    named. A script error in the library is reported at the caller's line, once. A closure's error is reported for
    its owner.
-9. The runtime layout. Text blocks, lists and closures cross between two mods' libraries as lumart's own blocks, so
+9. The runtime layout. Text blocks, lists and closures cross between two mods' libraries as the run-time support's own blocks, so
    two libraries built with different layouts of them must never bind. The layout is 2 since a text block may be a
    row of the game's messages, and 1 for every build before. Every signature is taken over it (item 3): a bind
    between two layouts is refused at load as L505 `Name.FunctionSig`, both ways. The build of a mod whose needed
@@ -451,8 +452,7 @@ the checker types such a parameter and how the compiler and lumart pass it. Unma
 
 - Text: a `const char *` is marked `in` when the game's code proves it read during the call only: the
   function lets the address out nowhere (no member, global, static, return, lambda or initializer list holds it),
-  and every function it hands it to reads it only, as does every override of each (instrument.py's TextUses,
-  gen_types.py's prove_text_in, N-4002; tools/lumacore/texts_fixture_test.py). A function with no row of its own
+  and every function it hands it to reads it only, as does every override of each. A function with no row of its own
   (defined in a header, inline or static) is read where a unit sees its body, and so is an override defined in a
   header, and so is a class template instance's member (its instantiated body). A text handed past a game variadic
   function's named parameters is followed into its `...`: the va_list va_start fills may be read by va_arg (a

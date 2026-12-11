@@ -207,10 +207,16 @@ public:
     void destroySceneData();
     void initSystemData();
     void initGameData();
+    // Dev Mode's messages reload (CONTRACT-M1-M2 8.3; NEBULA_OPTION_DEV_TEXT_RELOAD), at the frame's start: the game's
+    // messages read again when the store has another file for them. A look-up by name has the new text at once; the
+    // scene's talk keeps the data its nodes point into and takes the new data with the next scene (initSceneData). The
+    // old data stays, so a window open now shows its text to the end.
+    void reloadIfAsked();
 
     MessageData* mSystemMessageData;
     MessageData* mGameMessageData;
     MessageData* mSceneMessageData;
+    u32 mTextReloadTaken;  // the last NEBULA_OPTION_DEV_TEXT_RELOAD number taken
 };
 
 class MessageSystem {

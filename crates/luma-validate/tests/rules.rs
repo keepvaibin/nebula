@@ -510,6 +510,12 @@ fn every_rule_has_a_broken_mod() {
         (801, luma(&[], &[]), Setup { installed: std::slice::from_ref(&conflicting), ..NO_GAME }),
         (802, luma(&[], &[]), Setup { installed: std::slice::from_ref(&same_id), ..NO_GAME }),
         (803, luma(&[("nebula", r#"">=9.0.0""#)], &[]), with_game_ref(&game)),
+        // Format 1.1 (CONTRACT-M1-M2 3-5): a 1.1 key under "format": "1.0", a description that is not Nebula Rich Text,
+        // a pure asset pack built for an earlier release losing one file, a mod built for a release below this one.
+        (222, luma(&[("tags", r#"["hd"]"#)], &[]), NO_GAME),
+        (223, luma(&[("format", r#""1.1""#), ("description", r#""a <b>bold</b> claim""#)], &[]), NO_GAME),
+        (310, luma(&[layer[0], ("nebula", r#"">=1.0.0""#)], &[file("layers/base/files/ObjectData/Nothing.arc", b"x")]), with_game_ref(&game)),
+        (809, luma(&[("nebula", r#"">=1.0.0 <2.0.0""#)], &[]), with_game_ref(&game)),
     ];
 
     let mut failures = Vec::new();
@@ -560,12 +566,28 @@ fn every_rule_has_a_broken_mod() {
             failures.push(format!("case {i}: the start's check differs: {:?} {:?} {:?}
   full: {:?} {:?} {:?}", start.findings, start.not_checked, start.touches, report.findings, report.not_checked, report.touches));
         }
+        if start.tier != report.tier {
+            failures.push(format!("case {i}: the start's check gives tier {:?}, the full {:?}", start.tier, report.tier));
+        }
         if start.full != report.fingerprint.is_none() {
             failures.push(format!("case {i}: the start's check ran in full: {}", start.full));
         }
     }
     // The rules no broken mod here can reach yet, each with why (`libraries.rs` covers the code rules on libraries).
-    let elsewhere: [(u16, &str); 15] = [
+    let elsewhere: [(u16, &str); 28] = [
+        (900, "packs.rs"),
+        (901, "packs.rs"),
+        (902, "packs.rs"),
+        (903, "packs.rs"),
+        (904, "packs.rs"),
+        (905, "packs.rs"),
+        (906, "packs.rs"),
+        (907, "packs.rs"),
+        (908, "packs.rs"),
+        (909, "packs.rs"),
+        (910, "packs.rs"),
+        (911, "packs.rs"),
+        (912, "packs.rs"),
         (407, "table_keys.rs"),
         (503, "libraries.rs"),
         (504, "libraries.rs"),
@@ -702,6 +724,10 @@ fn a_start_takes_the_whole_file_findings_from_the_kept_report_and_runs_the_rest(
     // Nor a form 4 report (before `runtime_layouts` touches): a library mod's runtime layout would be read as none.
     let form4 = String::from_utf8(kept_form(&full, 4)).unwrap();
     assert!(Saved::parse(form4.as_bytes()).is_none());
+    // Nor a form 6 report (before `export_permissions` touches): a library's functions' permissions would be read as
+    // none (MODQA-049).
+    let form6 = String::from_utf8(kept_form(&full, 6)).unwrap();
+    assert!(Saved::parse(form6.as_bytes()).is_none());
     assert!(Saved::parse(b"not a kept report").is_none());
     // Cut at any byte, or any byte changed: it does not read.
     let kept = Saved::from_report(&full, "game").to_bytes();

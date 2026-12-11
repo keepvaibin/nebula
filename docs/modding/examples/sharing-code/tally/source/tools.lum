@@ -1,0 +1,15 @@
+// "1 jump", "2 jumps": the count, then the word that fits it.
+pub fn count(n: i64, one: text, many: text) -> text {
+    if n == 1 {
+        return "{n} {one}"
+    }
+    return "{n} {many}"
+}
+
+// The larger of two counts, for a mod that keeps a best.
+pub fn best(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a
+    }
+    return b
+}

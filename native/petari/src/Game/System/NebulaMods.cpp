@@ -662,6 +662,30 @@ namespace NebulaMods {
         return pName;
     }
 
+    int32_t setCometSchedule(int32_t dome, const char* const* ppGalaxies, const int32_t* pCoins, int32_t count) {
+        return apiSetCometSchedule(dome, ppGalaxies, pCoins, count);
+    }
+
+    int32_t setCometTimeLimit(const char* pGalaxy, int32_t mission, int32_t seconds) {
+        return apiSetCometTimeLimit(pGalaxy, mission, seconds);
+    }
+
+    int32_t addGalaxy(const NebulaGalaxy* pGalaxy) {
+        return apiAddGalaxy(pGalaxy);
+    }
+
+    int32_t addHungryLuma(const char* pGalaxy, int32_t slot, int32_t starBits) {
+        return apiAddHungryLuma(pGalaxy, slot, starBits);
+    }
+
+    int32_t setEventFlag(const char* pName, int32_t kind, int32_t a, int32_t b, const char* pFirst, const char* pSecond) {
+        return apiSetEventFlag(pName, kind, a, b, pFirst, pSecond);
+    }
+
+    int32_t setObjectChange(int32_t where, const char* pObject, const char* pBecomes) {
+        return apiSetObjectChange(where, pObject, pBecomes);
+    }
+
     u32 cometTimeLimit(const char* pGalaxy, s32 mission) {
         for (int i = sCometLimits.mCount - 1; i >= 0; i--) {
             const CometLimit& rLimit = sCometLimits.mItems[i];

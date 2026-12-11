@@ -171,7 +171,15 @@ try {
     foreach ($name in 'luma', 'luma_types\luma_types.json', 'luma_types\luma_functions.json', 'luma_types\luma_numbers.json', 'smg_game.luma-placement.json', 'smg_game.luma-self.json') {
         if (-not (Test-Path -LiteralPath (Join-Path $Names $name))) { throw "The names folder has no $name" }
     }
-    Copy-Item -Recurse -Path (Join-Path $Names 'luma\*') -Destination $luma
+    # Of the build's luma\ tree only the function rows and the JSON descriptions ship, each in its folder: beside each
+    # .rows the build keeps the unit's instrumented copy and nine side files it was made from (MODQA-013), which
+    # neither the game nor LumaLink reads and which no package may carry.
+    $lumaBuilt = (Resolve-Path -LiteralPath (Join-Path $Names 'luma')).Path
+    foreach ($file in Get-ChildItem -LiteralPath $lumaBuilt -Recurse -File | Where-Object { $_.Extension -in '.rows', '.json' }) {
+        $to = Join-Path $luma $file.FullName.Substring($lumaBuilt.Length).TrimStart('\')
+        New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $to
+    }
     foreach ($name in 'luma_types\luma_types.json', 'luma_types\luma_functions.json', 'luma_types\luma_numbers.json', 'smg_game.luma-placement.json', 'smg_game.luma-self.json') {
         Copy-Item -LiteralPath (Join-Path $Names $name) -Destination $luma
     }
@@ -200,6 +208,12 @@ try {
     if (-not $shipped.Count) { throw "The shipped mods folder has no .luma file: $ShippedMods" }
     New-Item -ItemType Directory -Force (Join-Path $luma 'mods') | Out-Null
     foreach ($file in $shipped) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $luma 'mods') }
+    # luma\ holds rows, JSON, the SDK and the shipped mods, nothing else (no source, no build inputs).
+    $stray = @(Get-ChildItem -LiteralPath $luma -Recurse -File | Where-Object {
+        $_.Extension -notin '.rows', '.json' -and -not $_.FullName.StartsWith((Join-Path $luma 'sdk\')) -and
+        -not $_.FullName.StartsWith((Join-Path $luma 'mods\'))
+    })
+    if ($stray.Count) { throw "luma\ would ship $($stray.Count) files that are no rows, description, SDK or mod, first $($stray[0].FullName)" }
     }
 
     # build_info.h: what Setup and the install root's Nebula.exe know of this release.
@@ -270,6 +284,11 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' }
     Copy-Item -LiteralPath (Join-Path $targetDir 'dist\nebula-import.exe') -Destination (Join-Path $app 'nebula-import.exe')
     Copy-Item -LiteralPath (Join-Path $targetDir 'dist\nebula_import.dll') -Destination (Join-Path $app 'nebula_import.dll')
+    # What LumaLink matches this Nebula by (luma\target.json) and what it serves (luma\capabilities.json), read from the
+    # luma folder's own self-description and services list by the importer just built.
+    if (-not $NoMods) {
+        Invoke-Checked (Join-Path $app 'nebula-import.exe') @('luma-target', $luma, $Version)
+    }
 
     # The native programs. miniz (third_party/miniz) reads and writes Setup's zip files.
     $miniz = Join-Path $repo 'third_party\miniz'

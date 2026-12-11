@@ -15,8 +15,11 @@ Every tutorial includes a download of the finished mod, with its tests, so you c
 |---|---|
 | [Making a small tweak](a-small-tweak.md) | |
 | [Hiding the HUD](hide-the-hud.md) | |
+| [Giving a galaxy new music](galaxy-theme.md) | |
 | [Adding a new character to talk to](a-new-npc.md) | |
 | [Adding a new power-up](a-new-power-up.md) | |
+| [Writing part of a mod in C](jump-stats-in-c.md) | |
+| [Sharing code between mods](sharing-code.md) | |
 | [Adding a new galaxy](a-new-galaxy.md) | |
 | [Playing a video inside a galaxy](a-video-in-a-galaxy.md) | |
 | [Making a game mode: Balloon World](balloon-world.md) | |

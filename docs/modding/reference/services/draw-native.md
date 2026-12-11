@@ -9,15 +9,13 @@ contentType: reference
 
 The `draw.native` service gives a C mod direct access to the graphics device. Scripts cannot call it. It needs the `native` permission.
 
+Your function runs on the host's render thread, once for every picture drawn from the game's frame, in-between pictures included. It never runs on the game thread, so your mod must synchronize anything that function shares with your game-thread code. The frame and every handle in it are valid only during the call. When your function returns, leave the target and depth in the states and layouts you were given, with no render pass open and nothing submitted on the host's queue. No guard runs there: after your mod stops, the game skips your function, and your library and memory are freed only once a call already running has returned.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `draw.native` | 1.0 | `native` | `LUMA_SERVICE(slot, "draw.native", "1.0")` | `use svc.draw.native` |
 
 The header is `native/include/luma_draw_native.h`. In LumaScript, a service is called by the last part of its name, such as `native.` for `draw.native`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's draw.native service: a mod's own GPU commands at a draw point, with the device's own handles. Permission `native`: a mod the player did not grant it cannot bind the service. A mod's function runs on the host's render thread when the host reaches the point in the frame it draws, once for each picture it draws from the game's frame (interpolated pictures too); never on the game thread, so the mod synchronizes what that function shares with its game-thread code itself. The frame and every handle in it are valid only during the call. The function leaves the target and depth in the states and layouts given, no render pass open, nothing submitted on the host's queue; the host sets its own state again after it. No guard runs there (the `native` permission's consent says the mod has full access): the game skips the function of a stopped mod; one running goes on, and the mod's library and memory go only after it returned (the game thread does not wait for it).
 
 ## Limits and constants
 
@@ -81,7 +79,7 @@ Vulkan's objects (handles as their Vk types: dispatchable as pointers, non-dispa
 | `uint64_t depth_image` | VkImage; 0 at the present point. |
 | `uint64_t depth_view` | VkImageView; 0 at the present point. |
 | `uint32_t depth_layout` | VkImageLayout: DEPTH_STENCIL_ATTACHMENT_OPTIMAL; 0 at the present point. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 
 ### `LumaDrawNativeD3D11`
 
@@ -111,7 +109,7 @@ Metal's objects (the pointers are the Objective-C objects named, borrowed for th
 | `uint32_t target_format` | MTLPixelFormat. |
 | `uint32_t depth_format` | MTLPixelFormat (depth and stencil in one texture); 0 at the present point. |
 | `void* depth` | id&lt;MTLTexture&gt;, depth and stencil; null at the present point. |
-| `void* objc_msg_send` | objc_msgSend. |
+| `void* objc_msg_send` | `objc_msgSend`. |
 | `void* sel_register_name` | SEL sel_registerName(const char*). |
 | `void* objc_get_class` | id objc_getClass(const char*). |
 

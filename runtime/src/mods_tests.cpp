@@ -192,6 +192,29 @@ bool importing() {
     ok &= expect(galaxy::mods::remove_mod(root / "mods", "Pack copy", nullptr), "the second pack removed");
     const galaxy::mods::ImportResult fake = galaxy::mods::import_mod(root / "fake.zip", root / "mods");
     ok &= expect(!fake.ok && !fake.message.empty(), "a file that is no archive is refused with a reason");
+    // A .luma is a package by its name (MODQA-005): one holding no luma.json, or one that is no zip, is refused and nothing
+    // is placed; a check, when given, says why on the file the player gave.
+    make(root / "empty.luma", ARCHIVE_FORMAT_ZIP, {{"readme.txt", "hi"}});
+    write(root / "fake.luma", "PNG, not a zip");
+    const galaxy::mods::ImportResult empty_luma = galaxy::mods::import_mod(root / "empty.luma", root / "mods");
+    ok &= expect(!empty_luma.ok && empty_luma.refused && empty_luma.id.empty() && empty_luma.title == "empty.luma" &&
+                     empty_luma.findings.size() == 1u && empty_luma.findings[0].error && empty_luma.findings[0].code == 200u &&
+                     !fs::exists(root / "mods" / "empty"),
+                 "a .luma with no luma.json is refused, by its file's name, and not placed");
+    const galaxy::mods::ImportResult fake_luma = galaxy::mods::import_mod(root / "fake.luma", root / "mods");
+    ok &= expect(!fake_luma.ok && fake_luma.refused && fake_luma.title == "fake.luma" && !fs::exists(root / "mods" / "fake"),
+                 "a .luma that is no zip is refused as a mod");
+    std::string checked;
+    const galaxy::mods::ImportCheck says = [&](const fs::path& file, const std::string&, galaxy::mods::ImportResult& r) {
+        checked = file.filename().string();
+        r.checked = true;
+        r.refused = true;
+        r.findings.push_back({true, 100u, checked, checked + " is not a .luma", 0u, 0u});
+        return false;
+    };
+    const galaxy::mods::ImportResult said = galaxy::mods::import_mod(root / "fake.luma", root / "mods", {}, nullptr, says);
+    ok &= expect(!said.ok && said.refused && checked == "fake.luma" && said.findings.size() == 1u && said.findings[0].code == 100u,
+                 "the check's words, on the file the player gave");
     std::vector<std::string> left;
     for (const auto& entry : fs::directory_iterator(root / "mods", ec)) left.push_back(entry.path().filename().string());
     std::sort(left.begin(), left.end());
@@ -966,6 +989,68 @@ bool texture_names() {
                      old->category_textures[static_cast<std::size_t>(Category::Enemies)] == 2u &&
                      read_all(mods / "mods" / "Old Pack" / "textures" / "Kuribo" / "KuriboBody.png") == "old",
                  "an installed Dolphin pack converted and sorted");
+
+    // A .luma whose picture names no texture of the game (MODQA-036): that picture is said once in the log, naming the
+    // file, and the mod keeps no problem, so its other changes are used. A texture pack of none of the game's textures
+    // is still for another game.
+    write(mods / "mods" / "tex.mod" / "luma.json",
+          R"({"format":"1.0","id":"tex.mod","name":"T","version":"1.0.0","summary":"S","authors":["A"],"game":{"id":"RMG"},)"
+          R"("layers":[{"name":"base"}]})");
+    write(mods / "mods" / "tex.mod" / "layers" / "base" / "textures" / "Coin" / "CoinBody.png", "coin");
+    write(mods / "mods" / "Other Game" / "textures" / "Coin" / "CoinBody.png", "coin");
+    write(mods / "mods.ini", "[tex.mod]\nenabled=1\norder=1\n[Other Game]\nenabled=1\norder=2\n");
+    static std::vector<std::pair<std::string, std::string>> said;
+    said.clear();
+    galaxy::mods::set_unknown_texture_said([](const std::string& mod_id, const std::string& file) { said.emplace_back(mod_id, file); });
+    for (int round = 0; round < 2; ++round) {
+        const std::vector<galaxy::mods::ModInfo> again = galaxy::mods::scan_mods();
+        const auto luma = std::find_if(again.begin(), again.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "tex.mod"; });
+        const auto other = std::find_if(again.begin(), again.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "Other Game"; });
+        ok &= expect(luma != again.end() && luma->enabled && luma->problem.empty() && luma->own_problem.empty() &&
+                         luma->game_textures == 0u,
+                     "a .luma with a picture the game has no texture for keeps no problem");
+        ok &= expect(other != again.end() && other->problem == "THESE TEXTURES ARE FOR ANOTHER GAME",
+                     "a texture pack of none of the game's textures is for another game");
+    }
+    ok &= expect(said.size() == 1u && said[0].first == "tex.mod" && said[0].second == "layers/base/textures/Coin/CoinBody.png",
+                 "the picture is said once, by the mod and its file");
+    // A new scan with the lists open (MODQA-031): new mods on go above the drafted ones in the scan's order, not
+    // turned round; the draft keeps its own order and on/off; new mods off go last.
+    {
+        const auto made = [](const char* id, bool on) {
+            galaxy::mods::ModInfo m;
+            m.id = id;
+            m.enabled = on;
+            return m;
+        };
+        const std::vector<galaxy::mods::ModInfo> drafted = {made("old.b", true), made("old.a", true), made("gone", true), made("old.c", false)};
+        const std::vector<galaxy::mods::ModInfo> fresh = {made("p+coins", true), made("p+text", true), made("p+hud", true),
+                                                          made("old.a", true), made("old.b", false), made("old.c", true),
+                                                          made("p+size", false)};
+        const std::vector<galaxy::mods::ModInfo> merged = galaxy::mods::merge_rescan(drafted, fresh);
+        std::string ids;
+        for (const galaxy::mods::ModInfo& one : merged) ids += one.id + (one.enabled ? "+" : "-") + std::to_string(one.order) + " ";
+        ok &= expect(ids == "p+coins+1 p+text+2 p+hud+3 old.b+4 old.a+5 old.c-6 p+size-7 ",
+                     "new mods on above the draft in the scan's order");
+        if (ids != "p+coins+1 p+text+2 p+hud+3 old.b+4 old.a+5 old.c-6 p+size-7 ") std::fprintf(stderr, "  merged: %s\n", ids.c_str());
+    }
+    // The validator's Notes on which of two mods' changes is used are dropped for a mod that is off (MODQA-033).
+    static_assert(galaxy::mods::overlap_note(305u) && galaxy::mods::overlap_note(404u));
+    static_assert(!galaxy::mods::overlap_note(801u) && !galaxy::mods::overlap_note(805u) && !galaxy::mods::overlap_note(403u));
+    // What it changes, named by kind (MODQA-033): a messages merge is its text, a table merge or patch its tables.
+    write(mods / "mods" / "tex.mod" / "layers" / "base" / "merge" / "MessageData" / "messages.json",
+          R"({"lines": {"GalaxyName_EggStarGalaxy": "Good Egg"}})");
+    write(mods / "mods" / "tex.mod" / "layers" / "base" / "patches" / "StageData" / "x.json", "{}");
+    {
+        const std::vector<galaxy::mods::ModInfo> kinds = galaxy::mods::scan_mods();
+        const auto luma = std::find_if(kinds.begin(), kinds.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "tex.mod"; });
+        ok &= expect(luma != kinds.end() && galaxy::mods::change_kinds(*luma) == "TEXT, TABLES, TEXTURES",
+                     "a messages merge is text, a patch tables");
+        if (luma != kinds.end() && galaxy::mods::change_kinds(*luma) != "TEXT, TABLES, TEXTURES") {
+            std::fprintf(stderr, "  kinds: %s\n", galaxy::mods::change_kinds(*luma).c_str());
+        }
+    }
+    galaxy::mods::set_unknown_texture_said(nullptr);
     fs::remove_all(pack, ec);
     fs::remove_all(mods, ec);
     return ok;
@@ -1560,6 +1645,448 @@ bool load_sentences() {
     return ok;
 }
 
+// A .lumas installed (mod_import.h import_pack) from the fixture (runtime/tests/make_pack_fixture.py), with a stand-in
+// for the validator's pack check: refused without a check and when the check refuses, nothing placed either way; placed
+// whole (pack.json, the members as shipped and unpacked); the same pack again is "already"; an update keeps the
+// player's choices file; a member whose luma.json names another id refuses the pack and leaves no staging behind; the
+// mods' scan never takes the packs folder for a mod, and no mod takes its name.
+bool pack_import() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_pack_import");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path mods = root / "mods";
+    fs::create_directories(mods);
+    const fs::path fixture = fs::path(MODS_FIXTURES_DIR) / "pack-fixture.lumas";
+    const fs::path pack = galaxy::mods::packs_folder(mods) / "test-pack";
+    const auto facts_of = [](galaxy::mods::PackFacts& facts) {
+        facts.id = "test-pack";
+        facts.version = "1.0.0";
+        facts.name = "Test Pack";
+        facts.saves_own = true;
+        facts.members = {{"pack-alpha", "1.0.0", "mods/pack-alpha.luma", true, true, "Base", ""},
+                         {"pack-beta", "1.0.0", "mods/pack-beta.luma", false, false, "Optional", ""}};
+    };
+    const galaxy::mods::PackCheck passes = [&](const fs::path&, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+        facts_of(facts);
+        result.checked = true;
+        return true;
+    };
+    const galaxy::mods::PackCheck refuses = [&](const fs::path&, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+        facts_of(facts);
+        result.checked = true;
+        result.refused = true;
+        result.findings.push_back({true, 902u, "mods/pack-beta.luma", "its SHA-256 differs", 0u, 0u});
+        return false;
+    };
+    const auto staging_left = [&] {
+        std::error_code walk;
+        for (auto it = fs::directory_iterator(galaxy::mods::packs_folder(mods), walk); !walk && it != fs::directory_iterator(); it.increment(walk)) {
+            if (it->path().filename().string().starts_with(".importing-")) return true;
+        }
+        return false;
+    };
+    ok &= expect(galaxy::mods::is_pack_file("a/B.LUMAS") && !galaxy::mods::is_pack_file("a/b.luma"), "a .lumas by its extension");
+    galaxy::mods::ImportResult r = galaxy::mods::import_pack(fixture, mods, {});
+    ok &= expect(!r.ok && r.refused && !fs::exists(pack), "no check, no pack");
+    r = galaxy::mods::import_pack(fixture, mods, refuses);
+    ok &= expect(!r.ok && r.refused && r.findings.size() == 1u && !fs::exists(pack) && !staging_left(), "a refused pack places nothing");
+    r = galaxy::mods::import_pack(fixture, mods, passes);
+    ok &= expect(r.ok && r.id == "test-pack" && r.title == "Test Pack" && !r.replaced, "the pack is imported");
+    ok &= expect(fs::is_regular_file(pack / "pack.json") && fs::is_regular_file(pack / "mods" / "pack-alpha.luma") &&
+                     fs::is_regular_file(pack / "mods" / "pack-beta.luma"),
+                 "pack.json and the members as shipped");
+    const std::optional<galaxy::luma::Manifest> alpha = galaxy::luma::read_manifest(pack / "members" / "pack-alpha");
+    const std::optional<galaxy::luma::Manifest> beta = galaxy::luma::read_manifest(pack / "members" / "pack-beta");
+    ok &= expect(alpha && alpha->id == "pack-alpha" && beta && beta->id == "pack-beta", "each member unpacked for the game");
+    r = galaxy::mods::import_pack(fixture, mods, passes);
+    ok &= expect(r.ok && r.already && !r.replaced, "the same pack again is already there");
+    write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\n");
+    write(pack / "pack.json", "{\"an\": \"older pack.json\"}");
+    r = galaxy::mods::import_pack(fixture, mods, passes);
+    std::ifstream shipped(pack / "pack.json", std::ios::binary);
+    const std::string shipped_text{std::istreambuf_iterator<char>(shipped), std::istreambuf_iterator<char>()};
+    shipped.close();
+    ok &= expect(r.ok && r.replaced && !r.pending && shipped_text.find("\"test-pack\"") != std::string::npos,
+                 "an update replaces the pack's folder");
+    std::ifstream choices(root / "mods.ini", std::ios::binary);
+    const std::string choices_text{std::istreambuf_iterator<char>(choices), std::istreambuf_iterator<char>()};
+    choices.close();
+    ok &= expect(choices_text == "[test-pack+pack-beta]\nenabled=1\n", "and keeps the player's choices");
+    const galaxy::mods::PackCheck wrong_member = [&](const fs::path&, galaxy::mods::PackFacts& facts, galaxy::mods::ImportResult& result) {
+        facts_of(facts);
+        facts.id = "other-pack";
+        facts.members[0].id = "not-alpha";
+        result.checked = true;
+        return true;
+    };
+    r = galaxy::mods::import_pack(fixture, mods, wrong_member);
+    ok &= expect(!r.ok && !fs::exists(galaxy::mods::packs_folder(mods) / "other-pack") && !staging_left(),
+                 "a member that is not what pack.json names refuses the pack, leaving nothing");
+    fs::remove(root / "mods.ini", ec);  // the player has chosen nothing yet
+    galaxy::mods::set_mods_folder(mods, root / "mods.ini", "RMGE01");
+    const std::vector<galaxy::mods::ModInfo> listed = galaxy::mods::scan_mods();
+    ok &= expect(std::none_of(listed.begin(), listed.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "packs"; }),
+                 "the packs folder is not a mod");
+    // The installed pack read as its members: each by "<pack>+<member>", on as pack.json says until the player chooses.
+    const auto member = [&listed](const char* key) {
+        const auto it = std::find_if(listed.begin(), listed.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
+        return it != listed.end() ? &*it : nullptr;
+    };
+    const galaxy::mods::ModInfo* const a = member("test-pack+pack-alpha");
+    const galaxy::mods::ModInfo* const b = member("test-pack+pack-beta");
+    ok &= expect(a != nullptr && a->enabled && a->pack_id == "test-pack" && a->pack_name == "Test Pack" && a->pack_required &&
+                     a->pack_role == "Base" && a->pack_index == 0u && a->pack_saves_own && a->path == pack / "members" / "pack-alpha",
+                 "the required member is on, with its pack's facts");
+    ok &= expect(b != nullptr && !b->enabled && !b->pack_required && b->pack_index == 1u, "the optional member is off by default");
+    // The player turns the optional one on: both load at the pack's place in the pack's order, on the pack's saves.
+    write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=1\norder=2\n");
+    const std::vector<galaxy::mods::ModInfo> chosen = galaxy::mods::scan_mods();
+    ok &= expect(chosen.size() >= 2u && chosen[0].id == "test-pack+pack-alpha" && chosen[1].id == "test-pack+pack-beta" &&
+                     chosen[1].enabled,
+                 "a pack's members on load in the pack's order");
+    // A required member is on while its pack is (MODQA-039): a list saved with it off has it on again; turning it off
+    // turns the pack off; turning another member on turns it on.
+    {
+        const auto on = [](const std::vector<galaxy::mods::ModInfo>& mods, const char* key) {
+            const auto it = std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
+            return it != mods.end() && it->enabled;
+        };
+        const auto at = [](const std::vector<galaxy::mods::ModInfo>& mods, const char* key) {
+            return static_cast<std::size_t>(
+                std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; }) - mods.begin());
+        };
+        write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=0\norder=2\n");
+        std::vector<galaxy::mods::ModInfo> listed_now = galaxy::mods::scan_mods();
+        ok &= expect(on(listed_now, "test-pack+pack-alpha") && on(listed_now, "test-pack+pack-beta"),
+                     "a required member saved off is on while another member of its pack is");
+        galaxy::mods::set_mod_enabled(listed_now, at(listed_now, "test-pack+pack-alpha"), false);
+        ok &= expect(!on(listed_now, "test-pack+pack-alpha") && !on(listed_now, "test-pack+pack-beta"),
+                     "turning a required member off turns its pack off");
+        galaxy::mods::set_mod_enabled(listed_now, at(listed_now, "test-pack+pack-beta"), true);
+        ok &= expect(on(listed_now, "test-pack+pack-alpha") && on(listed_now, "test-pack+pack-beta"),
+                     "turning an optional member on turns the required one on");
+        galaxy::mods::set_mod_enabled(listed_now, at(listed_now, "test-pack+pack-beta"), false);
+        ok &= expect(on(listed_now, "test-pack+pack-alpha") && !on(listed_now, "test-pack+pack-beta"),
+                     "an optional member turns off alone");
+        write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=1\norder=2\n");
+    }
+    // A member's id installed on its own too (MODQA-037: the game's LumaKit beside a pack's): the newer copy is used,
+    // the other off for the session with its own choice kept, naming the copy used; imports and needs find a member by
+    // its own id.
+    {
+        const auto find = [](const std::vector<galaxy::mods::ModInfo>& list, const char* key) -> const galaxy::mods::ModInfo* {
+            const auto it = std::find_if(list.begin(), list.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
+            return it != list.end() ? &*it : nullptr;
+        };
+        const auto own_copy = [&](const char* version) {
+            write(mods / "pack-alpha" / "luma.json", std::string(R"({"format":"1.0","id":"pack-alpha","version":")") + version +
+                                                         R"(","name":"Own Alpha","game":{"id":"RMG"}})");
+        };
+        own_copy("0.9.0");
+        std::vector<galaxy::mods::ModInfo> copies = galaxy::mods::scan_mods();
+        const galaxy::mods::ModInfo* solo = find(copies, "pack-alpha");
+        const galaxy::mods::ModInfo* in_pack = find(copies, "test-pack+pack-alpha");
+        ok &= expect(solo != nullptr && in_pack != nullptr && in_pack->enabled && in_pack->used_instead.empty() && !solo->enabled &&
+                         solo->shadowed && solo->saved_enabled && solo->used_instead == "test-pack+pack-alpha",
+                     "the pack's newer copy is used; the older one of its own is off for the session, its choice kept");
+        own_copy("2.0.0");
+        copies = galaxy::mods::scan_mods();
+        solo = find(copies, "pack-alpha");
+        in_pack = find(copies, "test-pack+pack-alpha");
+        ok &= expect(solo != nullptr && in_pack != nullptr && solo->enabled && solo->used_instead.empty() && !in_pack->enabled &&
+                         in_pack->used_instead == "pack-alpha",
+                     "a newer copy of its own is used over the pack's");
+        ok &= expect(galaxy::mods::key_names_mod("test-pack+pack-alpha", "pack-alpha") &&
+                         galaxy::mods::key_names_mod("pack-alpha", "pack-alpha") &&
+                         !galaxy::mods::key_names_mod("test-pack+pack-alpha", "alpha") &&
+                         !galaxy::mods::key_names_mod("pack-alpha-two", "pack-alpha"),
+                     "a pack's member answers to its own id, and only to it");
+        std::error_code gone;
+        fs::remove_all(mods / "pack-alpha", gone);
+    }
+    const galaxy::assets::AssetStore store;
+    const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", chosen);
+    ok &= expect(plan.save_folder == mods / ".saves" / "packs" / "test-pack", "a pack with its own saves plays on them");
+
+    // The pack's values for a member's options (pack.json "options") are where the member starts; a player's own
+    // choice still wins over them.
+    {
+        const fs::path member_dir = pack / "members" / "pack-alpha";
+        std::string manifest;
+        {
+            std::ifstream in(member_dir / "luma.json", std::ios::binary);
+            manifest.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        std::string pack_json;
+        {
+            std::ifstream in(pack / "pack.json", std::ios::binary);
+            pack_json.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const std::size_t close = manifest.rfind('}');
+        const std::size_t pack_close = pack_json.rfind('}');
+        ok &= expect(close != std::string::npos && pack_close != std::string::npos, "the member's luma.json and pack.json read");
+        if (close != std::string::npos && pack_close != std::string::npos) {
+            write(member_dir / "luma.json", manifest.substr(0, close) +
+                                           R"(, "options": [{"key": "lives", "kind": "choice", "name": "Lives", "default": "one", )"
+                                           R"("values": ["one", "three"]}]})");
+            write(pack / "pack.json", pack_json.substr(0, pack_close) + R"(, "options": {"pack-alpha": {"lives": "three"}}})");
+            const auto lives = [](const std::vector<galaxy::mods::ModInfo>& mods) {
+                for (const galaxy::mods::ModInfo& mod : mods) {
+                    if (mod.id != "test-pack+pack-alpha") continue;
+                    for (const galaxy::mods::ModOption& option : mod.options) {
+                        if (option.key == "lives" && option.selected != 0u && option.selected <= option.choice_ids.size()) {
+                            return option.choice_ids[option.selected - 1u];
+                        }
+                    }
+                }
+                return std::string("(none)");
+            };
+            ok &= expect(lives(galaxy::mods::scan_mods()) == "three", "a member starts on the pack's value for its option");
+            write(root / "mods.ini", "[test-pack+pack-alpha]\nenabled=1\norder=1\nchoice.lives=one\n");
+            ok &= expect(lives(galaxy::mods::scan_mods()) == "one", "the player's own choice wins over the pack's");
+            write(member_dir / "luma.json", manifest);
+            write(pack / "pack.json", pack_json);
+            write(root / "mods.ini", "[test-pack+pack-beta]\nenabled=1\norder=1\n[test-pack+pack-alpha]\nenabled=1\norder=2\n");
+        }
+    }
+
+    // Reset Pack Defaults: the player's choices for the members go, the answers stay; each member follows the pack.
+    std::vector<galaxy::mods::ModInfo> answered = chosen;
+    for (galaxy::mods::ModInfo& mod : answered) {
+        if (mod.id == "test-pack+pack-beta") mod.install_ask_never = true;
+    }
+    ok &= expect(galaxy::mods::reset_pack_choices(answered, "test-pack"), "the pack's choices reset");
+    const std::vector<galaxy::mods::ModInfo> reset = galaxy::mods::scan_mods();
+    const auto reset_member = [&reset](const char* key) {
+        const auto it = std::find_if(reset.begin(), reset.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == key; });
+        return it != reset.end() ? &*it : nullptr;
+    };
+    const galaxy::mods::ModInfo* const reset_beta = reset_member("test-pack+pack-beta");
+    const galaxy::mods::ModInfo* const reset_alpha = reset_member("test-pack+pack-alpha");
+    ok &= expect(reset_beta != nullptr && !reset_beta->enabled && reset_beta->install_ask_never,
+                 "after the reset the optional member is off again, its answers kept");
+    ok &= expect(reset_alpha != nullptr && reset_alpha->enabled, "after the reset the required member is on");
+
+    // Copy Vanilla Save Here: asked once, taken once by the start that plays the pack's saves.
+    ok &= expect(!galaxy::mods::main_save_copy_requested("test-pack"), "no copy asked at first");
+    ok &= expect(galaxy::mods::request_main_save_copy("test-pack") && galaxy::mods::main_save_copy_requested("test-pack"),
+                 "the copy asked");
+    ok &= expect(!galaxy::mods::request_main_save_copy("../outside"), "a pack id that is no folder name is refused");
+    ok &= expect(galaxy::mods::take_main_save_copy(plan.save_folder), "the start takes the copy");
+    ok &= expect(!galaxy::mods::take_main_save_copy(plan.save_folder) && !galaxy::mods::main_save_copy_requested("test-pack"),
+                 "taken once");
+
+    // An update of the pack that waited for a running game: placed at the next start.
+    fs::create_directories(mods / "packs" / ".update-test-pack", ec);
+    write(mods / "packs" / ".update-test-pack" / "updated.txt", "new\n");
+    galaxy::mods::apply_pending_updates(mods);
+    ok &= expect(fs::is_regular_file(pack / "updated.txt") && !fs::exists(mods / "packs" / ".update-test-pack"),
+                 "a waiting pack update is placed at start");
+
+    // Removing the pack takes every member; its saves stay.
+    fs::create_directories(plan.save_folder, ec);
+    std::string removed;
+    ok &= expect(galaxy::mods::remove_pack(mods, "test-pack", &removed) && !fs::exists(pack), "the pack removed");
+    ok &= expect(fs::is_directory(plan.save_folder), "the pack's saves stay");
+    ok &= expect(!galaxy::mods::remove_pack(mods, "../test-pack", &removed), "only a pack by its id");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+
+// Mod Profiles: a profile keeps which mods are on, their order and choices, never the answers; applying one turns its
+// mods on in its order and every other off with its choices kept; the player's own list is kept as profile 0; the
+// list that matches a profile names it, every mod off is Vanilla.
+// A profile saved while the game's own libraries were written in one (drop 14 and 15: LumaKit) still names the list
+// it holds: the libraries, on whatever a list says, are left out of the comparison with their order lines (MODQA-006).
+bool profile_with_a_shipped_library() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_profile_shipped");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    write(root / "mods" / "Beta" / "StageData" / "BetaGalaxy" / "BetaGalaxyScenario.arc", "b");
+    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\n[Beta]\nenabled=0\norder=2\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    write(root / "mods" / ".profiles" / "1.ini",
+          "; Nebula mod profile: the mods on, in their order (1 is the top and wins), with their choices.\n"
+          "[lumakit]\nenabled=1\norder=1\n[Alpha]\nenabled=1\norder=2\n");
+    const std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    galaxy::mods::set_shipped_mods({"lumakit"});
+    ok &= expect(galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
+                 "a profile that lists the game's own library names the list without it");
+    galaxy::mods::set_shipped_mods({});
+    ok &= expect(!galaxy::mods::matching_mod_profile(mods), "a mod of the player's in a profile is no library of the game's");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+bool mod_profiles_test() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_profiles");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    write(root / "mods" / "Beta" / "StageData" / "BetaGalaxy" / "BetaGalaxyScenario.arc", "b");
+    write(root / "mods" / "Gamma" / "StageData" / "GammaGalaxy" / "GammaGalaxyScenario.arc", "c");
+    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\ncode_ok=token-a\n[Beta]\nenabled=1\norder=2\ntext=game\n"
+                             "[Gamma]\nenabled=0\norder=3\npermission.net.internet=yes digest\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    const auto read_file = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    };
+    const auto ids_on = [](const std::vector<galaxy::mods::ModInfo>& mods) {
+        std::string ids;
+        for (const galaxy::mods::ModInfo& mod : mods) {
+            if (mod.enabled) ids += mod.id + ' ';
+        }
+        return ids;
+    };
+    std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    ok &= expect(galaxy::mods::mod_profiles().empty() && !galaxy::mods::matching_mod_profile(mods), "no profile at first");
+    const unsigned first = galaxy::mods::save_mod_profile(mods);
+    ok &= expect(first == 1u && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
+                 "the list saved as profile 1, which it now matches");
+    const std::string text = read_file(root / "mods" / ".profiles" / "1.ini");
+    ok &= expect(text.find("[Alpha]") != std::string::npos && text.find("[Beta]") != std::string::npos &&
+                     text.find("text=game") != std::string::npos && text.find("[Gamma]") == std::string::npos &&
+                     text.find("code_ok") == std::string::npos && text.find("permission.") == std::string::npos,
+                 "a profile holds the mods on and their choices, no answers");
+    ok &= expect(std::none_of(mods.begin(), mods.end(), [](const galaxy::mods::ModInfo& m) { return m.id == ".profiles"; }),
+                 "the profiles' folder is not a mod");
+    // Vanilla: every mod off, every answer and choice kept; the own list kept first. Delta, a .luma installed since, has
+    // no line in mods.ini and is on by default: Vanilla turns it off too.
+    write(root / "mods" / "Delta" / "luma.json",
+          R"({"format":"1.0","id":"Delta","name":"D","version":"1.0.0","summary":"S","authors":["A"],"game":{"id":"RMG"},)"
+          R"("layers":[{"name":"base"}]})");
+    fs::create_directories(root / "mods" / "Delta" / "layers" / "base", ec);
+    {
+        const std::vector<galaxy::mods::ModInfo> seen = galaxy::mods::scan_mods();
+        ok &= expect(ids_on(seen).find("Delta") != std::string::npos, "a .luma with no line in mods.ini is on");
+    }
+    ok &= expect(galaxy::mods::keep_own_list(mods) && galaxy::mods::apply_mod_profile(galaxy::mods::kVanilla), "Vanilla applied");
+    mods = galaxy::mods::scan_mods();
+    const std::string vanilla_ini = read_file(root / "mods.ini");
+    ok &= expect(ids_on(mods).empty() && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(galaxy::mods::kVanilla),
+                 "Vanilla: every mod off");
+    ok &= expect(vanilla_ini.find("code_ok=token-a") != std::string::npos &&
+                     vanilla_ini.find("permission.net.internet=yes digest") != std::string::npos &&
+                     vanilla_ini.find("text=game") != std::string::npos,
+                 "Vanilla keeps the answers and the choices");
+    ok &= expect(galaxy::mods::mod_profiles() == std::vector<unsigned>{galaxy::mods::kOwnList, 1u}, "the own list kept as profile 0");
+    // A profile of Gamma alone, then profile 1 again: its mods on in its order, the rest off.
+    for (galaxy::mods::ModInfo& mod : mods) mod.enabled = mod.id == "Gamma";
+    ok &= expect(galaxy::mods::save_mod_profile(mods) == 2u, "a second profile");
+    ok &= expect(galaxy::mods::apply_mod_profile(1u), "profile 1 applied");
+    mods = galaxy::mods::scan_mods();
+    ok &= expect(ids_on(mods) == "Alpha Beta " && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
+                 "profile 1's mods on in its order");
+    const std::string applied = read_file(root / "mods.ini");
+    ok &= expect(applied.find("code_ok=token-a") != std::string::npos && applied.find("permission.net.internet=yes digest") != std::string::npos,
+                 "applying a profile keeps every answer");
+    ok &= expect(galaxy::mods::apply_mod_profile(2u) && ids_on(galaxy::mods::scan_mods()) == "Gamma ", "profile 2: Gamma alone");
+    ok &= expect(!galaxy::mods::apply_mod_profile(9u), "a profile that is not there changes nothing");
+    ok &= expect(ids_on(galaxy::mods::scan_mods()) == "Gamma ", "still Gamma alone");
+    ok &= expect(galaxy::mods::delete_mod_profile(2u) && galaxy::mods::mod_profiles() == std::vector<unsigned>{galaxy::mods::kOwnList, 1u},
+                 "a profile deleted");
+    ok &= expect(galaxy::mods::save_mod_profile(galaxy::mods::scan_mods()) == 2u, "its number is free again");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+// Official Dev Mode's mandatory mods: first and on whatever the player's list says, never written to it; the player's mod
+// of the same folder name off for the session with its own choice kept; neither changed by set_mod_enabled; each a dev
+// mod (its code and permissions allowed). And the session's folder for the mods' own saves.
+bool dev_mode_mandatory() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_mandatory");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
+    write(root / "mods" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "player");
+    write(root / "session" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "session");
+    write(root / "mods.ini", "[Alpha]\nenabled=1\norder=1\n[kit]\nenabled=1\norder=2\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    galaxy::mods::set_mandatory_mods({root / "session" / "kit"});
+    std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    const auto index_of = [&mods](bool mandatory) {
+        for (std::size_t i = 0; i < mods.size(); ++i) {
+            if (mods[i].id == "kit" && mods[i].mandatory == mandatory) return i;
+        }
+        return mods.size();
+    };
+    ok &= expect(mods.size() == 3u && mods[0].mandatory && mods[0].enabled && mods[0].path == root / "session" / "kit",
+                 "the mandatory mod is first and on, from the session's folder");
+    const std::size_t player = index_of(false);
+    ok &= expect(player < mods.size() && mods[player].shadowed && !mods[player].enabled && mods[player].saved_enabled,
+                 "the player's mod of its name is off for the session, its choice kept");
+    ok &= expect(galaxy::mods::mandatory_mod("kit") && !galaxy::mods::mandatory_mod("Alpha") && galaxy::mods::dev_mod("kit"),
+                 "a mandatory mod counts as a dev mod");
+    galaxy::mods::set_mod_enabled(mods, 0, false);
+    ok &= expect(mods[0].mandatory && mods[0].enabled, "a mandatory mod cannot be turned off");
+    galaxy::mods::set_mod_enabled(mods, index_of(false), true);
+    ok &= expect(index_of(false) < mods.size() && !mods[index_of(false)].enabled, "the mod it stands in for cannot be turned on");
+    ok &= expect(galaxy::mods::save_mod_settings(mods), "the choices are written");
+    std::ifstream in(root / "mods.ini", std::ios::binary);
+    const std::string ini{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    in.close();
+    const std::size_t first = ini.find("[kit]");
+    ok &= expect(first != std::string::npos && ini.find("[kit]", first + 1) == std::string::npos &&
+                     ini.find("enabled=1", first) == first + 6u && ini.find("session") == std::string::npos,
+                 "the player's own kit is written once, still on; the mandatory one not at all");
+    galaxy::mods::set_mandatory_mods({});
+    mods = galaxy::mods::scan_mods();
+    ok &= expect(mods.size() == 2u && std::all_of(mods.begin(), mods.end(), [](const galaxy::mods::ModInfo& m) { return m.enabled && !m.shadowed; }),
+                 "without the session the player's kit is on again");
+    // The mods' own saves: the session's folder in place of <mods>/.saves.
+    const galaxy::assets::AssetStore store;
+    galaxy::mods::set_mod_saves_folder(root / "dev" / "mod-saves");
+    galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", galaxy::mods::scan_mods());
+    ok &= expect(plan.save_folder.parent_path() == root / "dev" / "mod-saves", "a dev session's mod saves stay in its folder");
+    galaxy::mods::set_mod_saves_folder({});
+    plan = galaxy::mods::plan_mod_changes(store, "RMGE01", "UsEnglish", galaxy::mods::scan_mods());
+    ok &= expect(plan.save_folder.parent_path() == root / "mods" / ".saves", "and the player's beside the mods");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+
+// mods 1.2's session_hash and the Mods page's STACK pill: FNV-1a 64 of the version and each mod, its top 32 bits.
+bool stack_fingerprints() {
+    using galaxy::mods::ModInfo;
+    using galaxy::mods::stack_fingerprint;
+    const auto mod = [](const char* id, const char* version, bool enabled) {
+        ModInfo m;
+        m.id = id;
+        m.enabled = enabled;
+        if (version != nullptr) {
+            auto luma = std::make_shared<galaxy::luma::Manifest>();
+            luma->version = version;
+            m.luma = luma;
+        }
+        return m;
+    };
+    const std::vector<ModInfo> list = {mod("a", "1.0.0", true), mod("b", nullptr, false)};
+    // The same sum, spelled out: the version, then "\na@1.0.0:1\nb@:0".
+    std::uint64_t hash = 0xCBF29CE484222325ull;
+    for (const char c : std::string(NEBULA_VERSION) + "\na@1.0.0:1\nb@:0") {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001B3ull;
+    }
+    char want[16];
+    std::snprintf(want, sizeof(want), "%04X-%04X", static_cast<unsigned>(hash >> 48u), static_cast<unsigned>((hash >> 32u) & 0xFFFFu));
+    const std::string text = stack_fingerprint(list);
+    bool ok = true;
+    ok = expect(text.size() == 14u && text.compare(0, 5, "LUMA-") == 0 && text.substr(5) == want,
+                "the fingerprint is LUMA- and the top 32 bits of the sum, upper-case hex") && ok;
+    ok = expect(stack_fingerprint(list) == text, "the same list gives the same fingerprint") && ok;
+    ok = expect(stack_fingerprint({mod("a", "1.0.0", true), mod("b", nullptr, true)}) != text, "a mod turned on changes it") && ok;
+    ok = expect(stack_fingerprint({mod("b", nullptr, false), mod("a", "1.0.0", true)}) != text, "another order changes it") && ok;
+    ok = expect(stack_fingerprint({mod("a", "1.0.1", true), mod("b", nullptr, false)}) != text, "another version changes it") && ok;
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) {
         std::cout << "mods tests FAILED: give the hostile files' folder (tests/hostile)\n";
@@ -1570,7 +2097,9 @@ int main(int argc, char** argv) {
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
-                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences()};
+                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
+                            stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),
+                            profile_with_a_shipped_library()};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';

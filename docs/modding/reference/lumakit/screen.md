@@ -36,6 +36,7 @@ The module's source is `lumakit/source/screen.lum`.
 | [`layout`](#layout) | Function | A mod's own layout as a screen: opened on the pause layer, the world held while it is open when `pauses`; the screen is the caller's to close (ui.close), and the world goes on when it does or its mod stops. |
 | [`close_layout`](#close_layout) | Function | A layout the calling mod opened through layout(), closed (the kit opened it, so the kit closes it; the world goes on once no pausing one is left). Another mod's, or one already closed: nothing. |
 | [`loading`](#loading) | Function | The tips shown while stages load, one each load in turn, with a picture over them; the newest caller's list shows. An empty list takes this mod's away, and the tips of the mod that gave them before show again. |
+| [`set_title_badge`](#set_title_badge) | Function | The title screen's version line reads "v<Nebula's version> <suffix>" in `color` (color(0.0, 0.0, 0.0, 0.0): the line's own) while this mod's badge is the newest; "" takes this mod's away, and the badge of the mod that set one before shows again. At most 64 characters, on one line. |
 
 ### `ListScreen`
 
@@ -123,6 +124,14 @@ pub fn loading(t: list<text>, picture: draw.Texture? = none)
 ```
 
 The tips shown while stages load, one each load in turn, with a picture over them; the newest caller's list shows. An empty list takes this mod's away, and the tips of the mod that gave them before show again.
+
+### `set_title_badge`
+
+```lumascript
+pub fn set_title_badge(suffix: text, colour: color = color(0.0, 0.0, 0.0, 0.0))
+```
+
+The title screen's version line reads "v<Nebula's version> <suffix>" in `color` (color(0.0, 0.0, 0.0, 0.0): the line's own) while this mod's badge is the newest; "" takes this mod's away, and the badge of the mod that set one before shows again. At most 64 characters, on one line.
 
 ## Further reading
 

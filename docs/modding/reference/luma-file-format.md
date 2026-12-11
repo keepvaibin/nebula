@@ -87,7 +87,7 @@ Paths under `assets/` are the mod's own. The game knows them as `MOD-ID:PATH`, s
 
 ### Texture replacements
 
-`textures/` replaces the game's textures by name, as a texture pack does. Names are the game's `MODEL/TEXTURE.png` (or `.dds`, which keeps its own mip levels), or Dolphin's `tex1_...` names, which the game matches once, at install, against the player's game.
+`textures/` replaces the game's textures by name, as a texture pack does. Names are the game's `MODEL/TEXTURE.png` (or `.dds`, which keeps its own mip levels), or Dolphin's `tex1_...` names, which the game matches once, at install, against the player's game. `MODEL` is the model file's name without `.bdl` or `.bmd`, and `TEXTURE` one of its textures, in any case: `lumalink list models` lists both. A texture file of the game's own (`.bti`) is named by its file name alone. A name the player's game has no texture for is left out; `lumalink check` with the imported game says so (L302).
 
 Nebula reads each picture at start the same way it reads a texture pack. A picture it would refuse is a finding in the mod log that names the mod and the file. Anything else in `textures/` is an error (L306). A texture for the mod's own models goes in the model's file or in `assets/`, not here.
 
@@ -96,7 +96,7 @@ A mod can be texture pictures alone: a `luma.json` and `layers/base/textures/`, 
 ```text
 shiny-coins/
   luma.json
-  layers/base/textures/Coin/CoinBody.png
+  layers/base/textures/Coin/Env2.png
 ```
 
 ### Merged files
@@ -193,7 +193,7 @@ code/PLATFORM/LIBRARY-FILE         Each extra library named in code.libraries, l
 | `android-arm64`, `android-x64` | `mod.so` | Loaded by the game's own loader. |
 | `ios-arm64` | `mod.dylib` | Unsigned. Not run on an iPhone or iPad: iOS runs only code signed with the app. The iOS Simulator runs it. |
 
-`lumalink build` builds all nine platforms by default.
+By default, `lumalink build` builds the seven platforms Nebula runs mods on, and any other platform the mod already lists.
 
 ### Rules for code
 

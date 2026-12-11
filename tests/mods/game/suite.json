@@ -1,0 +1,6 @@
+{
+  "harness": 1,
+  "tests": [
+    "7201-game-rules"
+  ]
+}

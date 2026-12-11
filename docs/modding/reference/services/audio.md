@@ -13,15 +13,13 @@ The `audio` service plays your mod's cooked sounds on the game's buses, streams 
 
 Capture from a microphone or camera is in the [capture services](capture.md).
 
+Your sounds go into the game's own mixer on four buses, and each follows one of the game's volume settings: the effects and UI buses follow Sound effects, the voice bus follows Voices and the music bus follows Music. No call waits for the drive or a device. A stream is a buffer your mod fills; the game never calls your code from its audio thread. When your mod stops, its sounds stop the same moment.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `audio` | 1.1 | None | `LUMA_SERVICE(slot, "audio", "1.1")` | `use svc.audio` |
 
 The header is `native/include/luma_audio.h`. In LumaScript, a service is called by the last part of its name, such as `audio.` for `audio`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's audio service. `audio` 1.0, no permission: a mod plays its cooked sound effects (3.7's NSFX: `layers/<l>/assets/<path>.sound.json`, cooked at the game's start) and pushes sound it makes itself (a synthesiser, a decoded movie, a voice chat) as a stream. Both go into the game's own mixer, after the game's voices, on four buses that follow the game's volume settings: effects and ui (Sound effects), voice (Voices), music (Music); the master volume and the output device are the game's. Every call is the game thread's and never waits for the drive or a device: what waits is an event at a frame's start. A call may wait for the audio thread's mix of one block, which holds the service's lock while it mixes every mod's voices, streams and taps (a block is a few milliseconds of sound; mixing it takes far less). No mod code ever runs on the audio thread: a stream is a ring the mod fills, never a callback. A mod that stops is silent the same audio frame. A voice can be heard from a place in the world (play_at); the game's own sounds start by name (game_play); the game's music can be replaced (music); the mix can be listened to (tap_open). Capture is luma_capture.h.
 
 ## Limits and constants
 
@@ -35,7 +33,7 @@ LumaCore's audio service. `audio` 1.0, no permission: a mod plays its cooked sou
 | `LUMA_AUDIO_RING_MS` | `500` | What a stream holds pushed and not yet played. |
 | `LUMA_AUDIO_NEED_MS` | `100` | Under this much, a stream asks for more (NEED). |
 | `LUMA_AUDIO_VOLUME_MOST` | `4.0f` | A voice's own volume (linear; 1: as cooked). |
-| `LUMA_AUDIO_FADE_MOST_MS` | `10000` | Voice_stop's, music's and music_restore's longest fade. |
+| `LUMA_AUDIO_FADE_MOST_MS` | `10000` | `voice_stop`'s, music's and music_restore's longest fade. |
 | `LUMA_AUDIO_TAPS_MOST` | `2` | Taps a mod holds at once. |
 | `LUMA_AUDIO_TAP_FRAMES` | `1024` | Frames in a SAMPLES block (stereo, float). |
 | `LUMA_AUDIO_GAME_SOUNDS_MOST` | `16` | The game's own sounds a mod holds at once (game_play). |
@@ -95,7 +93,7 @@ Where a sound is heard from: the camera hears it (distance and side), as the gam
 | `uint32_t size` | `sizeof(LumaAudioPlace)`. |
 | `uint32_t follow` | `LumaAudioFollow`. |
 | `float pos[3]` | Game units, each within `LUMA_AUDIO_PLACE_MOST`. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 
 ### `LumaAudioPlay`
 
@@ -108,7 +106,7 @@ How play plays a sound (null: as cooked).
 | `float pitch` | Times the sound's own pick in its pitch range (0.25 to 4). |
 | `uint32_t bus` | `LumaAudioBus`; `LUMA_AUDIO_BUS_SOUND`: the sound's. |
 | `int32_t loop` | -1: as the sound (its loop points); 0: once; 1: its loop points, or the whole sound. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 
 ### `LumaAudioStreamDesc`
 
@@ -121,7 +119,7 @@ What stream_open makes.
 | `uint32_t channels` | 1 or 2 (interleaved: left, right). |
 | `uint32_t bus` | `LumaAudioBus`, not `LUMA_AUDIO_BUS_SOUND`. |
 | `float volume` | 0 to `LUMA_AUDIO_VOLUME_MOST`. |
-| `uint32_t reserved` |  |
+| `uint32_t reserved` | 0. |
 
 ## `audio` functions
 
@@ -137,7 +135,7 @@ audio.play(name: text, how: audio.Play?, fn(e: audio.Event)?) -> audio.Request?
 int32_t play(const LumaMod* mod, const char* name, const LumaAudioPlay* how, LumaEventFn fn, void* user, LumaHandle* out);
 ```
 
-Plays the cooked sound `name`: "<path>", the mod's own (`layers/<l>/assets/<path>.sound.json`), or "<id>:<path>", another mod's. `LUMA_OK` and `*out` (the voice); ENDED to fn (null: no event) when it ends. A name no file has: the placeholder chime (nebula:placeholder/sound, 120 ms) plays in its place with `how`, `LUMA_OK` and `*out`, and the mod log has `Content.MissingSound` (624) naming it, once a name, counted on every call (a store without the chime: `LUMA_E_NOT_FOUND`; the start check lets no mod run on one); a file that is not a cooked sound: `LUMA_E_FORMAT` (reported) (`Audio.NotASound`); a 33rd voice: the mod's voice of the lowest priority (the new one's included; the oldest of equals) ends, ENDED `LUMA_E_LIMIT` (reported); when that is the new one, `LUMA_E_LIMIT` (reported). A null name or out, a name past `LUMA_AUDIO_NAME_MOST`, a `how` of the wrong size or out of range: `LUMA_E_ARGUMENT` (reported). `how` (null: the sound as cooked) sets its volume, pitch, bus and loop.
+Plays the cooked sound `name`: "&lt;path&gt;", the mod's own (`layers/<l>/assets/<path>.sound.json`), or "&lt;id&gt;:&lt;path&gt;", another mod's. `LUMA_OK` and `*out` (the voice); ENDED to fn (null: no event) when it ends. A name no file has: the placeholder chime (nebula:placeholder/sound, 120 ms) plays in its place with `how`, `LUMA_OK` and `*out`, and the mod log has `Content.MissingSound` (624) naming it, once a name, counted on every call (a store without the chime: `LUMA_E_NOT_FOUND`; the start check lets no mod run on one); a file that is not a cooked sound: `LUMA_E_FORMAT` (reported) (`Audio.NotASound`); a 33rd voice: the mod's voice of the lowest priority (the new one's included; the oldest of equals) ends, ENDED `LUMA_E_LIMIT` (reported); when that is the new one, `LUMA_E_LIMIT` (reported). A null name or out, a name past `LUMA_AUDIO_NAME_MOST`, a `how` of the wrong size or out of range: `LUMA_E_ARGUMENT` (reported). `how` (null: the sound as cooked) sets its volume, pitch, bus and loop.
 
 Events: `ENDED(socket, status)`.
 

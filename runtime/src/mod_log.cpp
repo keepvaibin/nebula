@@ -66,22 +66,9 @@ LumaModLogFact harness_fact() {
     return harness->fact;
 }
 
-// `text` as a JSON string, quotes included.
+// `text` as a JSON string, quotes included (mod_log.h).
 void append_json(std::string& out, std::string_view text) {
-    out += '"';
-    for (const char c : text) {
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += c;
-        } else if (static_cast<unsigned char>(c) < 0x20u) {
-            char escaped[8];
-            std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
-            out += escaped;
-        } else {
-            out += c;
-        }
-    }
-    out += '"';
+    append_json_text(out, text);
 }
 
 void add(const LumaModLogEntry& entry) {
@@ -133,6 +120,10 @@ void begin(void* (*find_symbol)(const char*), std::uint32_t mods_on) {
     g_cost.store(reinterpret_cast<LumaGuardCost>(find_symbol("luma_guard_cost")), std::memory_order_release);
     g_faults.store(reinterpret_cast<LumaGuardFaults>(find_symbol("luma_guard_faults")), std::memory_order_release);
     if (session != nullptr) session(mods_on, harness_fact());
+    // A .luma picture the game has no texture of that name for: left out, an Error naming the mod and the file.
+    galaxy::mods::set_unknown_texture_said([](const std::string& mod_id, const std::string& file) {
+        add_row(kSourceCook, LUMA_MODLOG_ERROR, mod_id, 174u, file, "Mods.TextureUnknown", {{"file", file}});
+    });
     begun();
 }
 
@@ -402,10 +393,6 @@ void fact(const std::string& key, const std::string& json) {
 
 bool facts_wanted() {
     return harness_fact() != nullptr;
-}
-
-void append_json_text(std::string& out, std::string_view text) {
-    append_json(out, text);
 }
 
 void page_fact(std::uint32_t row, std::string_view label, std::string_view value) {
@@ -872,6 +859,10 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
             const bool worded = !placed[i].not_checked.empty();
             results.push_back({placed[i].package->id, std::move(placed[i].not_checked), !worded});
         } else if (checked[i]) {
+            // A mod that is off has no overlap to name: which change is used is said when it is turned on (MODQA-033).
+            if (!placed[i].package->on) {
+                std::erase_if(verdict_of[i], [](const Kept& k) { return galaxy::mods::overlap_note(k.code); });
+            }
             results.push_back({placed[i].package->id, std::move(verdict_of[i]), false});
         }
     }
@@ -1090,7 +1081,25 @@ bool package_refused(std::string_view id) {
     return false;
 }
 
+namespace {
+
+// The game an import's check reads: the last start's check's, else (before any) this build's platform, the mods
+// folder's game id and the played language, as that check would take them.
+CheckGame import_game();
+
+}  // namespace
+
 ImportCheck check_import(const std::filesystem::path& folder, const std::vector<StartPackage>& others) {
+    return check::import(folder, others, import_game(), [](std::string_view id) { return package_refused(id); });
+}
+
+galaxy::mods::PackCheck check_pack_import() {
+    return check::pack_import(import_game(), check::placed_packages, [](std::string_view id) { return package_refused(id); });
+}
+
+namespace {
+
+CheckGame import_game() {
     CheckGame side;
     {
         const std::lock_guard<std::mutex> lock(g_start_lock);
@@ -1109,8 +1118,10 @@ ImportCheck check_import(const std::filesystem::path& folder, const std::vector<
         if (!played.empty()) side.played = std::move(played);
 #endif
     }
-    return check::import(folder, others, side, [](std::string_view id) { return package_refused(id); });
+    return side;
 }
+
+}  // namespace
 
 const char* refused_sentence() {
     return "THIS MOD HAS ERRORS. ITS LOG SAYS WHY";

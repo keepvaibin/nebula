@@ -80,6 +80,7 @@ struct ModChanges {
 struct PackTexture {
     std::uint64_t hash = 0;
     std::uint8_t folder_category = galaxy::textures::kCategoryCount;
+    std::string file;  // its path in the mod ("layers/base/textures/Coin/Env2.png"), for the log
 };
 
 // The player's stored answer about one permission (docs/modding/concepts/permissions.md): yes or no, for the declaration whose
@@ -100,8 +101,28 @@ struct ModInfo {
     bool movies = false;
     bool loose = false;
     bool package = false;  // a .luma: luma.json plus layers of files
+    // Official Dev Mode (set_mandatory_mods): a mandatory mod, first in the list and kept on for the session; or the
+    // player's mod of the same id, off for the session with its own choice (`saved_enabled`) kept.
+    bool mandatory = false;
+    bool shadowed = false;
+    // Another copy of its id is used this session: a modpack's member beside it, or it beside a modpack's member
+    // (MODQA-037). That copy's id; the mod is then `shadowed`, off for the session with its own choice kept.
+    std::string used_instead;
+    bool saved_enabled = false;
+    // A member of an installed .lumas (mod_import.h import_pack): its pack's id and name, its place and role in the
+    // pack, whether the pack needs it, and whether the pack plays from its own saves (<mods>/.saves/packs/<pack-id>).
+    // `id` is then "<pack-id>+<member-id>" (pack_member_key); off members follow the pack's default until the player
+    // chooses.
+    std::string pack_id;
+    std::string pack_name;
+    unsigned pack_index = 0;
+    std::string pack_role;
+    std::string pack_note;
+    bool pack_required = false;
+    bool pack_saves_own = false;
     std::shared_ptr<const galaxy::luma::Manifest> luma;
     bool luma_changes_game = false;  // it or its active layers set something read at game start (luma::manifest_sets_game)
+    bool luma_patches = false;       // an active layer patches the game's tables by key (patches/)
     std::vector<std::filesystem::path> luma_textures;  // textures/ of its active layers, in order
     std::vector<std::filesystem::path> luma_movies;    // files/MovieData of its active layers, in order
     std::vector<std::string> languages;       // language folders it changes (UsEnglish, EuFrench, ...)
@@ -112,11 +133,14 @@ struct ModInfo {
     unsigned changed_textures = 0;            // textures its packs replace
     std::vector<ModOverlap> overlaps;         // enabled mods changing the same files or textures
     std::vector<ModOption> options;
-    // Its input actions (key options, services-input): id, the name in the player's language, the game control.
+    // Its input actions (key options, services-input): id, the name in the player's language, its default as given,
+    // and that default by device (luma.h KeyOption).
     struct Action {
         std::string id;
         std::string name;
         std::string follows;
+        std::string keyboard;
+        std::string pad;
     };
     std::vector<Action> actions;
     std::string code_token;     // identifies this device's libraries of a .luma; empty when it has no code
@@ -139,10 +163,16 @@ struct ModInfo {
     std::string pack_title;
     std::string pack_author;
     std::string pack_description;
+    // Format 1.1's description in the played language: Nebula Rich Text, or a media/*.md file's path in the package
+    // (luma::is_about_file). Empty: none, and the Mods page's ABOUT shows pack_description.
+    std::string pack_about;
     std::string problem;      // why it does nothing (another game, unreadable XML), or a conflict with the list
     std::string own_problem;  // its own problem, before conflicts with other mods (settle_mods)
     std::shared_ptr<const ModChanges> changes;
     bool unreadable = false;  // a folder in the mod could not be fully read (`problem` says so when nothing else does)
+    // The start's check refused this package (the Mods page's mark_refused; validator.md 2): an import would refuse it
+    // too, so it is never put in an exported modpack (MODQA-051).
+    bool check_refused = false;
 };
 
 // The kinds of change a mod makes, as the Mods page lists them ("FILES, SETTINGS, TEXTURES"). Empty when none.
@@ -155,6 +185,12 @@ struct ModInfo {
 [[nodiscard]] std::vector<std::uint32_t> texture_folder_categories_off(std::span<const ModInfo> mods);
 // Recounts a pack's textures by category once the game's textures are sorted. Returns true when anything changed.
 bool update_pack_categories(ModInfo& mod);
+// A validator Note that only says which of a mod's change and another's is used (L305 a file, L404 a cell): for a
+// mod that is off, nothing to say until it is on (luma_validate::overlap_note).
+[[nodiscard]] constexpr bool overlap_note(std::uint32_t code) noexcept { return code == 305u || code == 404u; }
+// What says in the mod log each .luma picture left out because the game has no texture of its name (once a run per mod
+// and file; those found before it is set are said when it is). Null: none.
+void set_unknown_texture_said(void (*said)(const std::string& mod_id, const std::string& file));
 // The game store (game.pak) the game's textures are sorted from. Sorting starts once a mod has a pack.
 void set_mods_store_file(const std::filesystem::path& store);
 [[nodiscard]] std::vector<std::filesystem::path> movie_folders(std::span<const ModInfo> mods);
@@ -205,6 +241,11 @@ bool set_mod_blocked(const std::string& id, bool blocked);
 // The mods found, with their saved choices (Riivolution defaults when nothing is saved): enabled mods in load order
 // (first wins), then disabled mods by name. An empty `game_id` means the one given to set_mods_folder.
 [[nodiscard]] std::vector<ModInfo> scan_mods(const std::string& game_id = {});
+// The settings' lists after a new scan (`fresh`, scan_mods) while the player's draft (`drafted`) is open: the drafted
+// mods still there in the draft's order with its on/off and choices; the new ones on above them in the scan's order (a
+// modpack's members as pack.json lists them, MODQA-031); the new ones off at the end; every mod on before every mod
+// off; `order` from 1.
+[[nodiscard]] std::vector<ModInfo> merge_rescan(const std::vector<ModInfo>& drafted, const std::vector<ModInfo>& fresh);
 // The library mods among `mods` (each gives functions to other mods: it ships code/<id>.lumi), by luma id. `idle` are
 // the ones whose luma.json says "library": true that no mod that runs needs, directly or through another needed
 // library: they are not loaded and their code does not count. A mod that gives functions without saying it is a
@@ -222,6 +263,21 @@ void set_shipped_mods(std::set<std::string> ids);
 // permission it declares count as allowed without asking (nothing is saved), a crash in the last run leaves its code
 // on, and its code reloads while the game runs (mod_plugins.h dev_frame). Set once at launch, before any scan.
 void set_dev_mods(std::vector<std::string> ids);
+// Official Dev Mode's mandatory mods (--mandatory-mod, dev_session.h): their folders, imported for the session outside
+// the mods folder. Each is listed first, in this order, kept on, its code and every permission it declares allowed for
+// the session (as a dev mod's), and never written to the player's choices; a player's mod of the same folder name is off
+// for the session, its choices kept. Set once at launch, before any scan.
+// The name of a pack's member as the mods list and its settings know it: "<pack-id>+<member-id>" (no mod id holds a
+// "+", and it makes no subfolder where files are named by it).
+[[nodiscard]] std::string pack_member_key(std::string_view pack_id, std::string_view member_id);
+// Whether the mod listed as `key` is the one a mod's needs and imports call `id`: its own id, or a pack's member
+// "<pack-id>+<id>" (a pack that carries LumaKit gives LumaKit; MODQA-037).
+[[nodiscard]] bool key_names_mod(std::string_view key, std::string_view id) noexcept;
+void set_mandatory_mods(std::vector<std::filesystem::path> folders);
+[[nodiscard]] bool mandatory_mod(std::string_view id);
+// Official Dev Mode's saves (dev_session.h): when not empty, the folder the mods' own save folders go under for this
+// start (in place of <mods>/.saves), so a dev session never writes a player's mod save. Set once at launch.
+void set_mod_saves_folder(std::filesystem::path folder);
 [[nodiscard]] const std::vector<std::string>& dev_mods();
 [[nodiscard]] bool dev_mod(std::string_view id);
 // The harness's own game half (luma-test, placed by tools/lumacore/luma_test.py in a harness run, which sets
@@ -236,6 +292,41 @@ void set_dev_mods(std::vector<std::string> ids);
 void grant_libraries_for_users(std::vector<PluginFile>& plugins, const std::set<std::string>& libraries);
 // Saves order, on/off state and choices for the next start. Returns false when the file could not be written.
 bool save_mod_settings(std::span<const ModInfo> mods);
+// Reset Pack Defaults: saves `mods` with the choices of `pack_id`'s members forgotten, so the next scan gives each the
+// pack author's: on or off by enabled_by_default, its options at their defaults, its place in the pack's order. The
+// player's answers about code and permissions stay.
+bool reset_pack_choices(std::span<const ModInfo> mods, std::string_view pack_id);
+
+// Copy Vanilla Save Here: a pack that plays from its own saves (pack_saves_own) takes the player's main save at the
+// next start, in place of its own (kept beside as "<folder>.before-copy"). take_main_save_copy is the start's: true
+// once when asked for `save_folder` (ModPlan::save_folder), the request then gone.
+// Mod Profiles: named sets of the player's choices (which mods are on, their order and their options), as mods.ini
+// keeps them, without the answers about code and permissions, which stay the player's whatever the profile. Kept in
+// <mods>/.profiles/<n>.ini; the Mods page names profile n "Profile n". Profile 0 (kOwnList) is the player's own
+// list, kept when a profile first takes its place. kVanilla stands for every mod off.
+inline constexpr unsigned kOwnList = 0u;
+inline constexpr unsigned kVanilla = 0xFFFFFFFFu;
+inline constexpr unsigned kMostProfiles = 32u;
+// The profiles there are, by number (kOwnList first when kept).
+[[nodiscard]] std::vector<unsigned> mod_profiles();
+// `mods` (the list as saved, in its order) as a new profile: its number, 0 when none could be written (kMostProfiles
+// there already, or the folder unwritable).
+[[nodiscard]] unsigned save_mod_profile(std::span<const ModInfo> mods);
+// `mods` as profile kOwnList (replacing the one kept).
+bool keep_own_list(std::span<const ModInfo> mods);
+// mods.ini made profile `n`'s (or kVanilla's): its mods on in its order with its options, every other mod off with
+// its options kept, every answer kept. The list is then read again (scan_mods).
+bool apply_mod_profile(unsigned n);
+bool delete_mod_profile(unsigned n);
+// The profile whose choices `mods` are now: kVanilla when every mod is off, a profile's number, else none.
+[[nodiscard]] std::optional<unsigned> matching_mod_profile(std::span<const ModInfo> mods);
+// The text of a profile of `mods` (what save_mod_profile writes).
+[[nodiscard]] std::string mod_profile_text(std::span<const ModInfo> mods);
+
+bool request_main_save_copy(std::string_view pack_id);
+bool cancel_main_save_copy(std::string_view pack_id);
+[[nodiscard]] bool main_save_copy_requested(std::string_view pack_id);
+[[nodiscard]] bool take_main_save_copy(const std::filesystem::path& save_folder);
 // A text option's value as it may be kept (services-mods 8.4): UTF-8, no control character, at most `max_length` code
 // points.
 [[nodiscard]] bool text_option_fits(std::string_view text, std::uint32_t max_length) noexcept;
@@ -259,7 +350,12 @@ void settle_mods(std::vector<ModInfo>& mods);
 void mark_needs(std::vector<ModInfo>& mods);
 // Turns a mod on (moved to the top of the enabled mods) or off (placed among the disabled mods by name), then
 // renumbers the order.
+// A pack's required members follow (MODQA-039): turning a member on turns them on, and turning one of them off turns
+// every member of its pack off.
 void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled);
+// Pack `pack_id`'s members that are on, together in the pack's order (pack.json's, as an import places them) from the
+// place of the highest of them (MODQA-046: turned on again from one member, that member was first).
+void keep_pack_order(std::vector<ModInfo>& mods, std::string_view pack_id);
 
 // The mods this run started with, as recorded by apply_mods, and what they changed.
 struct SessionMods {
@@ -269,6 +365,13 @@ struct SessionMods {
     unsigned unsupported = 0;
 };
 [[nodiscard]] SessionMods session_mods();
+// A dev mod's luma.json as it was when this session's mods were recorded (plan_mod_changes): what Dev Mode's manifest
+// reload compares the file with. Empty for any other mod or before.
+[[nodiscard]] std::string session_manifest_text(std::string_view id);
+// A mod changed on disk while the game runs (Dev Mode's manifest reload): the Mods page reads the list again at its next
+// look, once it holds no choice not yet saved. Any thread.
+void mods_changed_on_disk() noexcept;
+[[nodiscard]] std::uint64_t mods_disk_generation() noexcept;
 // Whether this system plays mods LumaLink has not converted (Riivolution, files, loose files): not Android or iOS, where
 // such a mod is converted on a computer first (M-105).
 [[nodiscard]] bool plays_unconverted_mods();
@@ -317,10 +420,20 @@ struct ModPlan {
 void set_played_language(std::string folder);
 // The folder set_played_language gave (UsEnglish before it); any thread.
 [[nodiscard]] std::string played_language();
+// Dev Mode: on only when the host verified a LumaLink dev session at start (--dev-session); set once before the mods
+// load, read on any thread (system facts' dev_mode, the title badge, the dev corner panel).
+void set_dev_mode(bool on);
+[[nodiscard]] bool dev_mode();
+// The session's stack fingerprint (mods 1.2's session_hash, the Mods page's STACK pill): FNV-1a 64 over Nebula's version
+// and each mod of `list` as "<id>@<version>:<1|0>" (on or off; a mod with no version gives ""), joined by "\n" in list
+// order, its top 32 bits as "LUMA-XXXX-XXXX" in upper-case hex. The same list on any machine gives the same text.
+[[nodiscard]] std::string stack_fingerprint(const std::vector<ModInfo>& list);
 // Builds the plan from the list scan_mods(game_id) returned at start, so the start scans only once. Call
 // set_played_language first.
+// `record_session` false (Dev Mode's tables and messages reloads): the plan alone; the session's mods, the mods on and the
+// manifests a manifest reload compares with stay as the start recorded them.
 [[nodiscard]] ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::string& game_id,
-                                         const std::string& language, std::vector<ModInfo> scanned);
+                                         const std::string& language, std::vector<ModInfo> scanned, bool record_session = true);
 // The game's placement facts (smg_game.luma-placement.json: what a stage patch's arguments by name mean), as the start
 // found them: --luma-facts (Android's app unpacks them), else its package's luma folder. Empty: the cooker reads them
 // beside itself (a build's bins). Set once at start, before the cook.

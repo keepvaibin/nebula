@@ -13,5 +13,7 @@ namespace NebulaDataTables {
         u8 mDome;
     };
     void addGalaxy(const AddedGalaxy& rGalaxy);
+    // Whether GalaxyInfoTable was built: a galaxy added after it is in no table.
+    bool isGalaxyInfoTableMade();
     const void* getStoryProgressTable();
 };  // namespace NebulaDataTables

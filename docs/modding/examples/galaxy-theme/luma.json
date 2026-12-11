@@ -1,0 +1,78 @@
+{
+  "format": "1.0",
+  "id": "galaxy-theme",
+  "version": "0.1.0",
+  "name": "Good Egg Theme",
+  "summary": "Plays new music in Good Egg Galaxy.",
+  "text": {
+    "EuEnglish": {
+      "name": "Good Egg Theme",
+      "summary": "Plays new music in Good Egg Galaxy."
+    },
+    "UsFrench": {
+      "name": "Thème de la Galaxie Œuf-Hamac",
+      "summary": "Joue une nouvelle musique dans la Galaxie Œuf-Hamac."
+    },
+    "EuFrench": {
+      "name": "Thème de la Galaxie Œuf-Hamac",
+      "summary": "Joue une nouvelle musique dans la Galaxie Œuf-Hamac."
+    },
+    "UsSpanish": {
+      "name": "Tema de la Galaxia Huevo Bueno",
+      "summary": "Pone música nueva en la Galaxia Huevo Bueno."
+    },
+    "EuSpanish": {
+      "name": "Tema de la Galaxia Huevo Bueno",
+      "summary": "Pone música nueva en la Galaxia Huevo Bueno."
+    },
+    "EuGerman": {
+      "name": "Thema der Eiergalaxie",
+      "summary": "Spielt neue Musik in der Eiergalaxie."
+    },
+    "EuItalian": {
+      "name": "Tema della Galassia Ovetto",
+      "summary": "Suona nuova musica nella Galassia Ovetto."
+    },
+    "EuDutch": {
+      "name": "Thema van het Goed Ei-sterrenstelsel",
+      "summary": "Speelt nieuwe muziek in het Goed Ei-sterrenstelsel."
+    },
+    "UsPortuguese": {
+      "name": "Tema da Galáxia do Ovo Bom",
+      "summary": "Toca uma música nova na Galáxia do Ovo Bom."
+    },
+    "JpJapanese": {
+      "name": "グッドエッグギャラクシーのテーマ",
+      "summary": "グッドエッグギャラクシーで新しい曲を流します。"
+    },
+    "KrKorean": {
+      "name": "굿에그 갤럭시 테마",
+      "summary": "굿에그 갤럭시에서 새 음악을 틉니다."
+    },
+    "CnSimpChinese": {
+      "name": "好蛋星系主题曲",
+      "summary": "在好蛋星系播放新的音乐。"
+    },
+    "TwTradChinese": {
+      "name": "好蛋星系主題曲",
+      "summary": "在好蛋星系播放新的音樂。"
+    }
+  },
+  "authors": [
+    "you"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.2.0"
+    }
+  ]
+}

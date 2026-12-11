@@ -6,6 +6,8 @@
 #include "Game/System/LumaContentFx.hpp"
 #include "Game/System/LumaContentModel.hpp"
 #include "Game/System/LumaAnim.hpp"
+#include "Game/System/LumaGame.hpp"
+#include "Game/System/LumaInspect.hpp"
 #include "Game/System/LumaPlayer.hpp"
 #include "Game/System/LumaUi.hpp"
 #include "Game/System/LumaDrawLight.hpp"
@@ -51,20 +53,20 @@ namespace luma {
             const CatalogRow cCatalog[] = {
                 {"time", 1, 0, nullptr, "services-time"},
                 {"events", 1, 0, nullptr, "services-events"},
-                {"system", 1, 1, nullptr, "services-system"},
+                {"system", 1, 2, nullptr, "services-system"},
                 {"system.clipboard", 1, 0, LUMA_SYSTEM_CLIPBOARD_PERMISSION, "services-system"},
                 {"system.links", 1, 0, LUMA_SYSTEM_LINKS_PERMISSION, "services-system"},
-                {"mods", 1, 1, nullptr, "services-mods"},
+                {"mods", 1, 2, nullptr, "services-mods"},
                 {"mods.ids", 1, 0, nullptr, "services-mods"},
                 {"mods.install", 1, 0, nullptr, "services-mods"},
                 {"content.fx", 1, 0, nullptr, "effects"},
                 {"content.model", 1, 1, nullptr, "models"},
-                {"ui", 1, 3, nullptr, "ui"},
+                {"ui", 1, 4, nullptr, "ui"},
                 {"draw.light", 1, 0, nullptr, "draw"},
                 {"draw", 1, 0, nullptr, "draw"},
                 {"movie", 1, 0, nullptr, "movies"},
                 {"draw.inst", 1, 0, nullptr, "draw"},
-                {"draw.view", 1, 2, nullptr, "draw"},
+                {"draw.view", 1, 3, nullptr, "draw"},
                 {"draw.post", 1, 0, nullptr, "draw"},
                 {"draw.native", 1, 0, LUMA_DRAW_NATIVE_PERMISSION, "draw"},
                 {"anim", 1, 1, nullptr, "animation"},
@@ -77,12 +79,14 @@ namespace luma {
                 {"net.local", 1, 4, LUMA_NET_LOCAL_PERMISSION, "services-net"},
                 {"net.internet", 1, 4, LUMA_NET_INTERNET_PERMISSION, "services-net"},
                 {"assets", 1, 1, nullptr, "services-assets"},
-                {"input", 1, 4, nullptr, "services-input"},
+                {"input", 1, 5, nullptr, "services-input"},
                 {"input.inject", 1, 0, LUMA_INPUT_INJECT_PERMISSION, "services-input"},
                 {"input.dev", 1, 0, LUMA_INPUT_DEV_PERMISSION, "services-input"},
                 {"audio", 1, 1, nullptr, "services-audio"},
                 {"audio.microphone", 1, 0, LUMA_AUDIO_MICROPHONE_PERMISSION, "services-audio"},
                 {"capture.camera", 1, 0, LUMA_CAPTURE_CAMERA_PERMISSION, "services-audio"},
+                {"inspect", 1, 0, nullptr, "services-inspect"},
+                {"game", 1, 0, nullptr, "services-game"},
                 {nullptr, 0, 0, nullptr, nullptr},
             };
 
@@ -212,6 +216,7 @@ namespace luma {
                 // Content at run time (services/registry.md 11: 620 to 699, shared by the content services; pages
                 // references.md 6, effects, models, animation, movies 6).
                 {"content", 620, 699}, {"anim", 620, 699},    {"movie", 620, 699},
+                {"inspect", 700, 719}, {"game", 720, 739},
             };
             bool rowBlock(const char* pName, u32* pFirst, u32* pLast) {
                 for (u32 i = 0; i < sizeof(cRowBlocks) / sizeof(cRowBlocks[0]); i++) {
@@ -863,6 +868,7 @@ namespace luma {
         const char* const cPermissions[] = {
             "native",       "fs.exchange",      "net.local",      "net.internet",     "input.inject", "input.devices",
             "audio.microphone", "capture.camera", "system.clipboard", "system.links", "save.game",
+            "inspect.progress",
         };
 
         bool knownPermission(const char* pName) {
@@ -908,6 +914,8 @@ namespace luma {
             (void)provide(luma::draw::native::provider());
             (void)provide(luma::anim::provider());
             (void)provide(luma::player::provider());
+            (void)provide(luma::inspect::provider());
+            (void)provide(luma::game::provider());
             (void)provide(luma::save::provider());
             (void)provide(luma::save::globalProvider());
             (void)provide(luma::save::gameProvider());

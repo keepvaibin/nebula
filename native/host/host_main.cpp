@@ -29,6 +29,7 @@
 #include "galaxy/luma_assets_service.h"
 #include "galaxy/luma_audio_service.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/dev_session.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/path_text.h"
 #include "galaxy/platform_paths.h"
@@ -87,6 +88,7 @@
 #endif
 #include "galaxy/frame_timeline.h"
 #include "galaxy/input/host_input.h"
+#include "galaxy/input/mod_actions.h"
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
 #include "galaxy/controller_hid.h"
 #endif
@@ -388,10 +390,28 @@ fs::path crash_folder() {
                                              kPlayersProgram ? ::galaxy::nebula_data_directory() : fs::path{}, kPlayersProgram);
 }
 
-// The player sees the report; a hidden start (a test) and the headless host keep it in its file.
+// Started by a script or a terminal that reads what it writes (MODQA-004): its stdout a pipe, a file or a console (on
+// Windows, not NUL), or --console-log 1. A start from a shortcut, the Start menu, a file manager or a desktop entry has
+// none of these.
+bool output_is_read() {
+    if (::galaxy::launch_args().console_log) return true;
+#if defined(_WIN32)
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out == nullptr || out == INVALID_HANDLE_VALUE) return false;
+    const DWORD type = GetFileType(out);
+    DWORD mode = 0;
+    return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK || (type == FILE_TYPE_CHAR && GetConsoleMode(out, &mode) != 0);
+#else
+    struct stat facts {};
+    return isatty(STDOUT_FILENO) != 0 || (fstat(STDOUT_FILENO, &facts) == 0 && S_ISFIFO(facts.st_mode));
+#endif
+}
+
+// The player sees the report; a hidden start (a test), a start whose output a script or terminal reads (the report is
+// in its log lines there, and no window waits on it) and the headless host keep it in its file.
 bool crash_dialog_wanted() {
 #if defined(NEBULA_HOST_RENDERER) || defined(NEBULA_HOST_SDL)
-    return !::galaxy::launch_args().started_hidden;
+    return !::galaxy::launch_args().started_hidden && !output_is_read();
 #else
     return false;
 #endif
@@ -2198,6 +2218,9 @@ unsigned gStartCheckResizeHeight = 0u;
 #endif
 }
 
+// Official Dev Mode's session, taken at this start, handed on to the start that takes over (take_dev_session).
+void hand_on_dev_session();
+
 #if defined(NEBULA_HOST_RENDERER)
 // The renderer: the game's records reach it in frames (render_frame at the game's frame end and, while the start runs
 // ahead, at the frame, which also presents). All of this runs on the simulation thread, where the game makes these
@@ -2694,8 +2717,15 @@ struct SettingsContent {
     std::string long_text;
     // Held here while the view points at its pixels; the same pointer is the same picture.
     std::shared_ptr<const galaxy::render::NativeSettingsPicture> picture;
+    uint32_t picture_header = 0;
     galaxy::render::NativeSettingsGraph graph;
     uint32_t scene_live = 0;
+    uint32_t locked = 0;
+    uint32_t pending = 0;
+    std::vector<std::string> crumbs;
+    uint32_t crumb_last_name = 0;
+    uint32_t footer = 0;
+    std::string footer_word;
     bool operator==(const SettingsContent&) const = default;
 };
 
@@ -2767,6 +2797,12 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsInput::Open) =
               static_cast<uint32_t>(galaxy::render::NativeSettingsInput::MoveMod) == NEBULA_SETTINGS_MOVE_MOD &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsInput::SetValue) == NEBULA_SETTINGS_SET_VALUE,
               "the settings inputs are numbered alike");
+static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsFooter::Page) == NEBULA_SETTINGS_FOOTER_PAGE &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsFooter::Done) == NEBULA_SETTINGS_FOOTER_DONE &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsFooter::Back) == NEBULA_SETTINGS_FOOTER_BACK &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsFooter::None) == NEBULA_SETTINGS_FOOTER_NONE &&
+              galaxy::render::kNativeSettingsCrumbsMax == NEBULA_SETTINGS_CRUMBS_MAX,
+              "the settings footers are numbered alike");
 #endif
 
 // The settings menu for the game's own (NebulaSettingsMenu): the overlay's state, which the game draws from then on.
@@ -2815,8 +2851,16 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.status_text = source.status_text;
     next.long_text = source.long_text;
     next.picture = source.picture;
+    next.picture_header = source.picture != nullptr && source.picture_header ? 1u : 0u;
     next.graph = source.picture != nullptr ? source.graph : galaxy::render::NativeSettingsGraph{};
     next.scene_live = galaxy::live_pause::active() ? 1u : 0u;  // a mod's live pause: the scene plays under the menu
+    next.locked = source.locked ? 1u : 0u;
+    next.pending = source.pending ? 1u : 0u;
+    next.crumbs = source.crumbs;
+    if (next.crumbs.size() > NEBULA_SETTINGS_CRUMBS_MAX) next.crumbs.resize(NEBULA_SETTINGS_CRUMBS_MAX);
+    next.crumb_last_name = source.crumb_last_name && !next.crumbs.empty() ? 1u : 0u;
+    next.footer = static_cast<uint32_t>(source.footer);
+    next.footer_word = source.footer_word;
 
     SettingsViewStorage& held = g_settings_view;
     if (!held.built || !(next == held.content)) {
@@ -2851,10 +2895,18 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     view->status_text = content.status_text.c_str();
     view->long_text = content.long_text.c_str();
     view->scene_live = content.scene_live;
+    view->locked = content.locked;
+    view->pending = content.pending;
+    view->crumb_count = static_cast<uint32_t>(content.crumbs.size());
+    for (std::size_t i = 0; i < content.crumbs.size(); ++i) view->crumbs[i] = content.crumbs[i].c_str();
+    view->crumb_last_name = content.crumb_last_name;
+    view->footer = content.footer;
+    view->footer_word = content.footer_word.c_str();
     if (content.picture != nullptr && !content.picture->rgba.empty()) {
         view->picture = content.picture->rgba.data();
         view->picture_width = content.picture->width;
         view->picture_height = content.picture->height;
+        view->picture_header = content.picture_header;
         const galaxy::render::NativeSettingsGraph& graph = content.graph;
         if (graph.right > graph.left && graph.bottom > graph.top && graph.right <= content.picture->width &&
             graph.bottom <= content.picture->height && graph.top_fps > 0.0f) {
@@ -2985,6 +3037,32 @@ int64_t svc_calendar_ns(void*) {
 }
 
 std::atomic<int32_t> gStarPointerMode{-1};
+
+// A mod's action for its keycap (nebula_game_api.h mod_action_keys): on the controller the icons show, the player's
+// first binding there, else its default there.
+uint32_t svc_mod_action_keys(void*, const char* mod_id, const char* action, char* text, uint32_t capacity) {
+#if defined(NEBULA_HOST_RENDERER)
+    using galaxy::input::ButtonIconStyle;
+    using galaxy::input::ControlScheme;
+    if (mod_id == nullptr || action == nullptr || text == nullptr || capacity == 0u) return 0u;
+    const galaxy::input::ButtonIconSpec spec = galaxy::host::button_icons(false);
+    const ControlScheme scheme = spec.style == ButtonIconStyle::Keyboard      ? ControlScheme::Keyboard
+                                 : spec.style == ButtonIconStyle::Nintendo    ? ControlScheme::SwitchPro
+                                 : spec.style == ButtonIconStyle::PlayStation ? ControlScheme::PlayStation
+                                                                              : ControlScheme::Xbox;
+    // As the controller in use has it; with nothing there, its keyboard key, never its option's id (MODQA-023).
+    const std::string shown = galaxy::input::mod_actions::shown_keys(scheme, mod_id, action);
+    if (shown.empty() || shown.size() + 1u > capacity) return 0u;
+    std::memcpy(text, shown.c_str(), shown.size() + 1u);
+    return static_cast<uint32_t>(shown.size());
+#else
+    (void)mod_id;
+    (void)action;
+    (void)text;
+    (void)capacity;
+#endif
+    return 0u;
+}
 
 void svc_button_icons(void*, NebulaButtonIcons* icons) {
     *icons = NebulaButtonIcons{};
@@ -3354,6 +3432,8 @@ void svc_game_context(void*, uint32_t what, int32_t value) {
             std::snprintf(text, sizeof(text), "star pointer mode %d held under the wipe", static_cast<int>(value));
             log_line("context:", text);
         }
+    } else if (what == NEBULA_CONTEXT_DEV_TEXT_READ) {
+        galaxy::mods::text_reload_served(static_cast<std::uint32_t>(value));
     } else if (what == NEBULA_CONTEXT_SCREEN_COVERED) {
         follow_star_pointer_mode(gModeHold.covered(value != 0));
 #if defined(NEBULA_HOST_RENDERER)
@@ -3702,6 +3782,23 @@ const char* svc_game_id(void*) {
 
 void svc_frame_begun(void*, int black, uint32_t frame) {
     galaxy::luma_input::frame_begun();
+#if defined(NEBULA_HOST_RENDERER) || defined(NEBULA_HOST_SDL)
+    {
+        // The mouse for input 1.5, as the window last saw it.
+        namespace window = galaxy::render::host_window;
+        galaxy::luma_input::MouseFrame mouse;
+        mouse.x = window::mod_mouse_x.load(std::memory_order_relaxed);
+        mouse.y = window::mod_mouse_y.load(std::memory_order_relaxed);
+        mouse.width = static_cast<float>(window::backbuffer_width);
+        mouse.height = static_cast<float>(window::backbuffer_height);
+        mouse.buttons = window::mod_mouse_buttons.load(std::memory_order_relaxed);
+        mouse.over = window::mod_mouse_over.load(std::memory_order_relaxed);
+        mouse.present = window::mod_mouse_seen.load(std::memory_order_relaxed);
+        mouse.wheel = static_cast<float>(window::mod_wheel.exchange(0, std::memory_order_relaxed)) / 120.0f;
+        mouse.menu_open = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
+        galaxy::luma_input::mouse_frame(mouse);
+    }
+#endif
     gGameFrames.store(frame, std::memory_order_relaxed);
     gFrameShowsPicture.store(black == 0, std::memory_order_relaxed);
 #if defined(NEBULA_HOST_RENDERER)
@@ -3878,6 +3975,9 @@ bool scene_pipelines_wait() {
 // The groups of the last NEBULA_OPTION_RENDER_PATHS (game thread).
 uint32_t gRenderPathsNew = 0u;
 
+// NEBULA_OPTION_DEV_PRESET_SAVE: whether the start plays on Dev Mode's 120-star preset saves (after gDevStart).
+bool dev_preset_saves();
+
 uint32_t svc_option(void*, uint32_t what) {
     switch (what) {
     case NEBULA_OPTION_TEXT_SPEED:
@@ -4044,6 +4144,10 @@ uint32_t svc_option(void*, uint32_t what) {
         const uint64_t right = uint64_t{display.safe_right} * 1000u / display.width;
         return static_cast<uint32_t>(std::min<uint64_t>(top, 0xFFFFu) | (std::min<uint64_t>(right, 0xFFFFu) << 16));
     }
+    case NEBULA_OPTION_DEV_PRESET_SAVE:
+        return dev_preset_saves() ? 1u : 0u;
+    case NEBULA_OPTION_DEV_TEXT_RELOAD:
+        return static_cast<uint32_t>(galaxy::mods::text_reload_asked());
     default:
         return 0;
     }
@@ -5570,6 +5674,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
         // The new start counts this one (launch_args.h started_again; a later value wins).
         add_restart_argument("--started-again");
         add_restart_argument(std::to_string(::galaxy::launch_args().started_again + 1u));
+        hand_on_dev_session();
     }
 #if defined(NEBULA_UPDATE_CHECK)
     galaxy::update::finish();  // a check still running: its answer kept for the next start (at most its timeout)
@@ -5661,12 +5766,14 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
                                passed != 0u ? EXTENDED_STARTUPINFO_PRESENT : 0u, nullptr, nullptr, &startup.StartupInfo, &process)) {
                 // Where crash reports go (--crash-dumps), `restarted` names the process that took over, so a tool
                 // waiting for this one follows it: its id and its creation time (FILETIME as one number), so an id the
-                // system gives again to another process later is never taken for it.
+                // system gives again to another process later is never taken for it (crash_folder.h write_hand_over).
                 if (const fs::path dumps = ::galaxy::launch_args().crash_dumps; !dumps.empty()) {
                     FILETIME created{}, ended{}, kernel{}, user{};
                     if (GetProcessTimes(process.hProcess, &created, &ended, &kernel, &user)) {
                         const unsigned long long when = (static_cast<unsigned long long>(created.dwHighDateTime) << 32u) | created.dwLowDateTime;
-                        std::ofstream(dumps / "restarted", std::ios::binary | std::ios::trunc) << process.dwProcessId << ' ' << when << "\n";
+                        if (!::galaxy::crash::write_hand_over(dumps, process.dwProcessId, when)) {
+                            log_line("host:", ("the new process could not be named in " + ::galaxy::path_text(dumps / "restarted")).c_str());
+                        }
                     }
                 }
                 CloseHandle(process.hThread);
@@ -5778,6 +5885,15 @@ std::optional<galaxy::mods::ModPlan> gLayersPlan;  // the plan made with a chang
 std::vector<galaxy::mods::ModInfo> gStartMods;
 std::string gStartGameId;
 std::string gStartLanguage;
+// Dev Mode's tables and messages reloads (dev_recook): the start's scan, game and language, kept to plan the mods again,
+// and where they are cooked. Set only with Dev Mode on.
+std::vector<galaxy::mods::ModInfo> gDevCookMods;
+std::string gDevCookGameId;
+std::string gDevCookLanguage;
+fs::path gDevCookFolder;      // <settings>/mods/.cooked
+std::uint32_t gDevCooks = 0;  // reload-<n>.pak: this session's cooks for reloads (one reload at a time)
+bool dev_mode_on();
+galaxy::mods::OverlayRecook dev_recook(bool shaders);
 
 // Ends the background cook's wait: with a plan made from a changed answer, or with none (cook as planned).
 void layers_answered(std::optional<galaxy::mods::ModPlan> plan) {
@@ -5970,9 +6086,18 @@ void svc_app_restart(void*) {
 }
 
 
-// The mod tools (run_mods_tool): the first argument names one.
-bool is_mods_tool(std::string_view first) {
-    return galaxy::mod_support() && (first == "--import-mod" || first == "--list-mods" || first == "--remove-mod");
+// The mod tools (run_mods_tool): an argument names one.
+bool is_mods_tool(std::string_view word) {
+    return galaxy::mod_support() && (word == "--import-mod" || word == "--list-mods" || word == "--remove-mod");
+}
+
+// Where the mods tool's option stands among the arguments, wherever it is (the folder options may come first, as a
+// script writes them); 0 for a start of the game.
+int mods_tool_at(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (is_mods_tool(argv[i])) return i;
+    }
+    return 0;
 }
 
 // The launch arguments a mods tool takes too: the folders it works in.
@@ -6055,7 +6180,8 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
     }
     gStartPackages.clear();
     for (const galaxy::mods::ModInfo& mod : mods) {
-        if (mod.package) gStartPackages.push_back({mod.id, mod.path, mod.enabled});
+        // A copy set aside for another of its id (used_instead) does not run, and is not "another installed mod" of it.
+        if (mod.package && mod.used_instead.empty()) gStartPackages.push_back({mod.id, mod.path, mod.enabled});
     }
     // The validator's errors refuse a package at each start as at import (one reading, validator.md 2); its findings go
     // to the mod log once the log exists (add_start_findings).
@@ -6082,6 +6208,21 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         gStartGameId = game_id;
         gStartLanguage = language;
     }
+    if (dev_mode_on()) {
+        gDevCookMods = mods;
+        gDevCookGameId = game_id;
+        gDevCookLanguage = language;
+        gDevCookFolder = settings_folder / "mods" / ".cooked";
+        // The last session's reload cooks: none is attached now.
+        std::error_code clean_error;
+        for (fs::directory_iterator it(gDevCookFolder, clean_error), end; !clean_error && it != end; it.increment(clean_error)) {
+            if (it->path().filename().string().rfind("reload-", 0) == 0) {
+                std::error_code remove_error;
+                fs::remove(it->path(), remove_error);
+            }
+        }
+        galaxy::mods::set_overlay_recook(&dev_recook);
+    }
     const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(gPak.store, game_id, language, std::move(mods));
     gPlugins = plan.plugins;
     gModRows = plan.rows;
@@ -6091,7 +6232,17 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         const fs::path mine = gSaveRoot / gSaveDataPath.substr(1);
         const fs::path theirs = plan.save_folder / gSaveDataPath.substr(1);
         std::error_code save_error;
-        if (!fs::exists(theirs, save_error)) {
+        // Copy Vanilla Save Here (a pack's own saves): the player's main save in place of the pack's, which is kept
+        // beside until the next such copy.
+        if (galaxy::mods::take_main_save_copy(plan.save_folder) && fs::exists(mine, save_error)) {
+            const fs::path kept = theirs.parent_path() / (theirs.filename().native() + fs::path(".before-copy").native());
+            fs::remove_all(kept, save_error);
+            fs::rename(theirs, kept, save_error);
+            save_error.clear();
+            fs::create_directories(theirs, save_error);
+            fs::copy(mine, theirs, fs::copy_options::recursive | fs::copy_options::overwrite_existing, save_error);
+            log_line("mods:", save_error ? "the main save could not be copied to the pack's saves" : "the main save was copied to the pack's saves");
+        } else if (!fs::exists(theirs, save_error)) {
             fs::create_directories(theirs, save_error);
             if (!plan.save_start.empty()) {
                 fs::copy(plan.save_start, plan.save_folder, fs::copy_options::recursive | fs::copy_options::skip_existing, save_error);
@@ -6173,6 +6324,151 @@ std::string cooker_identity() {
     return "cooker " + std::to_string(size) + " " + std::to_string(static_cast<long long>(time)) + "\n";
 }
 
+// The cooker (nebula-import overlay) on `plan_file`, writing the mods' store `overlay`: false when it failed, with why in
+// `<overlay>.why` (cook/overlay.rs).
+bool run_cooker(const fs::path& plan_file, const fs::path& overlay) {
+#if defined(_WIN32)
+    const fs::path cooker = fs::path(::galaxy::windows::executable_path()).parent_path() / "nebula-import.exe";
+    std::wstring command = L"\"" + cooker.wstring() + L"\" overlay \"" + plan_file.wstring() + L"\" --output \"" +
+                           overlay.wstring() + L"\"";
+    PROCESS_INFORMATION process{};
+    DWORD exit_code = 1;
+    // It ends with the game however the game ends (windows_child.h); a start-again comes only after it ended.
+    ::galaxy::windows::child_note().store([](const char* text) { log_line("mods:", text); });
+    if (::galaxy::windows::start_child(cooker.c_str(), command, CREATE_NO_WINDOW, process) != ::galaxy::windows::ChildStart::NotStarted) {
+        WaitForSingleObject(process.hProcess, INFINITE);
+        GetExitCodeProcess(process.hProcess, &exit_code);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    } else {
+        log_line("mods:", "the cooker (nebula-import) could not start");
+    }
+    if (exit_code != 0u) {
+        return false;
+    }
+#elif defined(__APPLE__)
+    // The importer is linked into the program (platform/apple/metal.cmake).
+    if (nebula_cook_overlay(utf8_of(plan_file).c_str(), utf8_of(overlay).c_str()) != 0) {
+        return false;
+    }
+#else
+    // The importer's library.
+    using CookOverlay = int (*)(const char*, const char*);
+    void* const library = dlopen("libnebula_import.so", RTLD_NOW | RTLD_LOCAL);
+    const auto cook = library != nullptr ? reinterpret_cast<CookOverlay>(dlsym(library, "nebula_cook_overlay")) : nullptr;
+    if (cook == nullptr || cook(utf8_of(plan_file).c_str(), utf8_of(overlay).c_str()) != 0) {
+        return false;
+    }
+#endif
+    return true;
+}
+
+// Each file or archive of `fresh` under its folder `folder` (at `prefix`) whose bytes are not those the game's store finds
+// at its path now: counted into `out`, with whether one is a stage's or a language's messages.
+void count_recooked(const galaxy::assets::AssetStore& fresh, std::int32_t folder, const std::string& prefix,
+                    galaxy::mods::OverlayRecook& out, unsigned depth) {
+    for (std::uint32_t i = 0;; ++i) {
+        const std::optional<galaxy::assets::Entry> item = fresh.child(folder, i);
+        if (!item || item->name == nullptr) break;
+        const std::string path = prefix.empty() ? std::string(item->name) : prefix + "/" + item->name;
+        if (item->folder && !item->archive) {
+            if (depth < 16u) count_recooked(fresh, item->index, path, out, depth + 1u);
+            continue;
+        }
+        const std::optional<galaxy::assets::Entry> now = gPak.store.find(path);
+        const auto length = static_cast<std::size_t>(item->length);
+        bool same = now && now->length == item->length;
+        if (same && length != 0u) {
+            const std::uint8_t* const fresh_bytes = fresh.map(item->position, length);
+            const std::uint8_t* const now_bytes = gPak.store.map(now->position, length);
+            same = fresh_bytes != nullptr && now_bytes != nullptr && std::memcmp(fresh_bytes, now_bytes, length) == 0;
+        }
+        if (same) continue;
+        ++out.changed;
+        std::string lower = path;
+        for (char& c : lower) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        out.stage = out.stage || lower.rfind("stagedata/", 0) == 0;
+        out.messages = out.messages || lower.find("/messagedata/") != std::string::npos;
+    }
+}
+
+// Dev Mode's tables and messages reloads (CONTRACT-M1-M2 8.3), on the reload's own thread: the session's mods planned
+// again on the game's own files (game.pak opened again alone, as the start planned on it) and cooked to a store of their
+// own, which then stands for the attached one (AssetStore::replace_overlay). What changed is what a find now gives
+// differently.
+galaxy::mods::OverlayRecook dev_recook(bool shaders) {
+    galaxy::mods::OverlayRecook out;
+    if (!gPak.store.has_overlay()) {
+        out.ok = true;
+        out.restart = true;
+        out.why = "restart to apply: the game started with no mods' files";
+        return out;
+    }
+    galaxy::assets::AssetStore game;
+    if (!game.open(gPak.store_file)) {
+        out.why = "game.pak could not be read again";
+        return out;
+    }
+    const galaxy::mods::ModPlan plan = galaxy::mods::plan_mod_changes(game, gDevCookGameId, gDevCookLanguage, gDevCookMods, false);
+    const std::string name = "reload-" + std::to_string(++gDevCooks);
+    const fs::path plan_file = gDevCookFolder / (name + ".plan");
+    const fs::path overlay = gDevCookFolder / (name + ".pak");
+    if (!galaxy::io::write_file_atomically(plan_file, galaxy::mods::plan_text(plan, gDevCookGameId))) {
+        out.why = "the plan could not be written";
+        return out;
+    }
+    if (!run_cooker(plan_file, overlay)) {
+        fs::path why_file = overlay;
+        why_file.replace_extension("why");
+        std::ifstream in(why_file, std::ios::binary);
+        std::string why((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        while (!why.empty() && (why.back() == '\n' || why.back() == '\r')) why.pop_back();
+        out.why = why.empty() ? "the mods could not be cooked" : "the mods could not be cooked: " + why;
+        return out;
+    }
+    {
+        galaxy::assets::AssetStore fresh;
+        if (!fresh.open(overlay)) {
+            out.why = "the cooked mods could not be read";
+            return out;
+        }
+        count_recooked(fresh, 0, std::string(), out, 0u);
+    }
+    if (shaders) {
+        // The programs whose text changed (a program is its text's hash: the others are loaded already and skipped),
+        // built and loaded before the cooked files are put in place, so a compile error leaves the last cook and its
+        // programs as they were (CONTRACT 8.3). A model takes the new ones when it is read again.
+        fs::path sources = overlay;
+        sources.replace_extension("sources");
+        std::vector<fs::path> brought;
+        for (const fs::path& mod : plan.luma_folders) {
+            brought.push_back(mod / "shaders" / galaxy::render::program_file_name());
+        }
+        const fs::path programs = gDevCookFolder / (name + ".shaders");
+        const galaxy::render::ModShaderBuild built = galaxy::render::build_missing_mod_shaders(sources, brought, programs, {});
+        if (!built.problem.empty()) {
+            out = {};
+            out.why = built.problem;
+            return out;
+        }
+        if (built.built != 0u && galaxy::render::load_mod_shaders(programs) != galaxy::render::ModShadersResult::Loaded) {
+            out = {};
+            out.why = "the mods' new shaders could not be read";
+            return out;
+        }
+        galaxy::render::load_mod_program_flags(sources / "flags.tsv");
+        out.programs = built.built;
+    }
+    if (!gPak.store.replace_overlay(overlay)) {
+        out = {};
+        out.why = "the cooked mods could not be put in place";
+        return out;
+    }
+    out.ok = true;
+    log_line("mods:", ("Dev Mode: the mods cooked again (" + name + "): " + std::to_string(out.changed) + " files changed").c_str());
+    return out;
+}
+
 void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_folder, const std::string& game_id) {
     // A mod of texture pack pictures alone is cooked too: the cooker reads each picture as the pack reader does.
     if (plan.files.empty() && plan.merges.empty() && plan.patches.empty() && plan.textures.empty()) {
@@ -6219,42 +6515,10 @@ void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_
         }
         std::error_code cook_error;
         fs::remove(signature_file, cook_error);
-#if defined(_WIN32)
-        const fs::path cooker = fs::path(::galaxy::windows::executable_path()).parent_path() / "nebula-import.exe";
-        std::wstring command = L"\"" + cooker.wstring() + L"\" overlay \"" + plan_file.wstring() + L"\" --output \"" +
-                               overlay.wstring() + L"\"";
-        PROCESS_INFORMATION process{};
-        DWORD exit_code = 1;
-        // It ends with the game however the game ends (windows_child.h); a start-again comes only after it ended.
-        ::galaxy::windows::child_note().store([](const char* text) { log_line("mods:", text); });
-        if (::galaxy::windows::start_child(cooker.c_str(), command, CREATE_NO_WINDOW, process) != ::galaxy::windows::ChildStart::NotStarted) {
-            WaitForSingleObject(process.hProcess, INFINITE);
-            GetExitCodeProcess(process.hProcess, &exit_code);
-            CloseHandle(process.hThread);
-            CloseHandle(process.hProcess);
-        } else {
-            log_line("mods:", "the cooker (nebula-import) could not start");
-        }
-        if (exit_code != 0u) {
+        if (!run_cooker(plan_file, overlay)) {
             cook_failed(overlay);
             return false;
         }
-#elif defined(__APPLE__)
-        // The importer is linked into the program (platform/apple/metal.cmake).
-        if (nebula_cook_overlay(utf8_of(plan_file).c_str(), utf8_of(overlay).c_str()) != 0) {
-            cook_failed(overlay);
-            return false;
-        }
-#else
-        // The importer's library.
-        using CookOverlay = int (*)(const char*, const char*);
-        void* const library = dlopen("libnebula_import.so", RTLD_NOW | RTLD_LOCAL);
-        const auto cook = library != nullptr ? reinterpret_cast<CookOverlay>(dlsym(library, "nebula_cook_overlay")) : nullptr;
-        if (cook == nullptr || cook(utf8_of(plan_file).c_str(), utf8_of(overlay).c_str()) != 0) {
-            cook_failed(overlay);
-            return false;
-        }
-#endif
         // What a mod holds that couldn't be used: the rest of it goes ahead.
         {
             fs::path left_out = overlay;
@@ -6375,6 +6639,13 @@ bool read_game_id(const fs::path& path, std::string& id) {
     return true;
 }
 
+// The folder of the mods that come with the game (LumaKit): --shipped-mods, else luma/mods beside the program.
+fs::path shipped_mods_folder() {
+    fs::path shipped = ::galaxy::launch_args().shipped_mods;
+    if (shipped.empty() && !galaxy::package_directory().empty()) shipped = galaxy::package_directory() / "luma" / "mods";
+    return shipped;
+}
+
 // The mod tools: Nebula --import-mod <folder or archive>..., --remove-mod <id> or --list-mods
 // [--game <id>] [--pak <game.pak>] [--data, --settings or --crash-dumps <folder>], on the mods folder beside the
 // settings (as the game uses it; the folder options read_launch_args took). One JSON line on stdout; exit code 0 when
@@ -6394,9 +6665,13 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     std::string game_id = "RMGE01";
     std::vector<fs::path> sources;
     fs::path pak;
-    const bool list = !args.empty() && args[0] == "--list-mods";
-    const bool remove = !args.empty() && args[0] == "--remove-mod";
-    for (std::size_t i = 1; i < args.size(); ++i) {
+    std::size_t tool = 0;
+    while (tool < args.size() && !is_mods_tool(utf8_of(args[tool]))) ++tool;
+    const bool list = tool < args.size() && args[tool] == "--list-mods";
+    const bool remove = tool < args.size() && args[tool] == "--remove-mod";
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (i == tool) continue;
+        const std::string word = utf8_of(args[i]);
         if (args[i] == "--game" && i + 1u < args.size()) {
             game_id = utf8_of(args[++i]);
         } else if (args[i] == "--pak" && i + 1u < args.size()) {
@@ -6405,11 +6680,20 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
             if (read_game_id(pak, id)) {
                 game_id = id;
             }
-        } else if (is_tool_folder_option(utf8_of(args[i])) && i + 1u < args.size()) {
+        } else if (is_tool_folder_option(word) && i + 1u < args.size()) {
             ++i;  // read_launch_args took it: not a mod to import
+        } else if (word.rfind("--", 0) == 0) {
+            // An option the tools do not take: said, nothing done (a word for the game is no mod to import).
+            std::printf("{\"ok\":false,\"message\":%s}\n", json_text("unknown option " + word).c_str());
+            return 2;
         } else {
             sources.push_back(args[i]);
         }
+    }
+    if (!list && sources.empty()) {
+        std::printf("{\"ok\":false,\"message\":%s}\n",
+                    json_text(remove ? "--remove-mod needs a mod id" : "--import-mod needs a file or folder").c_str());
+        return 2;
     }
     const fs::path settings_folder = galaxy::runtime_settings_folder();
     if (settings_folder.empty()) {
@@ -6434,9 +6718,7 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     }
     if (list) {
         // A library that comes with the game (LumaKit) is part of it: left out, as the game's Mods page leaves it out.
-        fs::path shipped = ::galaxy::launch_args().shipped_mods;
-        if (shipped.empty() && !galaxy::package_directory().empty()) shipped = galaxy::package_directory() / "luma" / "mods";
-        galaxy::mods::note_shipped_mods(shipped, settings_folder / "mods");
+        galaxy::mods::note_shipped_mods(shipped_mods_folder(), settings_folder / "mods");
         std::string out = "{\"ok\":true,\"folder\":" + json_text(utf8_of(settings_folder / "mods")) + ",\"mods\":[";
         bool first = true;
         for (const galaxy::mods::ModInfo& mod : galaxy::mods::scan_mods(game_id)) {
@@ -6477,6 +6759,14 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
         std::printf("%s\n", out.c_str());
         return 0;
     }
+    // The mods that come with the game, installed or brought up to date first, as a start does: on a settings folder the
+    // game has not started with yet, a mod that needs LumaKit is otherwise refused (L800, not installed). Said on stderr;
+    // stdout keeps its one JSON line.
+    for (const galaxy::mods::ShippedMod& mod : galaxy::mods::install_shipped_mods(shipped_mods_folder(), settings_folder / "mods")) {
+        const std::string said = mod.ok ? mod.id + " " + mod.version + " installed from " + mod.file
+                                        : mod.file + " was not installed: " + mod.message;
+        std::fprintf(stderr, "mods: %s\n", said.c_str());
+    }
     int failed = 0;
     std::string out = "{\"folder\":" + json_text(utf8_of(settings_folder / "mods")) + ",\"results\":[";
     // The same check as the game's own imports (validator.md 2 "at import"): against the packages placed now.
@@ -6494,7 +6784,10 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
         return !found.refused;
     };
     for (std::size_t i = 0; i < sources.size(); ++i) {
-        const galaxy::mods::ImportResult result = galaxy::mods::import_mod(sources[i], settings_folder / "mods", {}, nullptr, check);
+        const galaxy::mods::ImportResult result =
+            galaxy::mods::is_pack_file(sources[i])
+                ? galaxy::mods::import_pack(sources[i], settings_folder / "mods", galaxy::modlog::check_pack_import())
+                : galaxy::mods::import_mod(sources[i], settings_folder / "mods", {}, nullptr, check);
         failed += result.ok ? 0 : 1;
         std::string findings;
         for (const galaxy::mods::ImportResult::Finding& f : result.findings) {
@@ -6518,6 +6811,90 @@ int run_mods_tool([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
 
 namespace {
 
+// Official Dev Mode (dev_session.h): what the start made of --dev-mode, for the log once it is open, and the saves it
+// plays on. Desktop only; a phone or tablet takes none of it.
+struct DevStart {
+    bool asked = false;  // --dev-mode 1, or another Dev Mode option without it
+    bool on = false;
+    std::string why;     // why Dev Mode is off, when asked
+    galaxy::dev_session::Saves saves = galaxy::dev_session::Saves::Isolated;
+    std::vector<fs::path> mandatory;
+    galaxy::dev_session::Session session;  // as taken, for a start-again (hand_on_dev_session)
+};
+DevStart gDevStart;
+
+void take_dev_session() {
+    const galaxy::LaunchArgs& args = galaxy::launch_args();
+    gDevStart.asked = args.dev_mode || !args.dev_session.empty() || !args.mandatory_mods.empty() || !args.dev_save.empty();
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    if (gDevStart.asked) gDevStart.why = "this device has no Dev Mode";
+    return;
+#else
+    if (!gDevStart.asked) return;
+    if (!args.dev_mode) {
+        gDevStart.why = "--dev-session, --mandatory-mod and --dev-save are taken only with --dev-mode 1";
+        return;
+    }
+    if (args.dev_session.empty()) {
+        gDevStart.why = "--dev-mode 1 needs --dev-session, the session file LumaLink writes";
+        return;
+    }
+    std::optional<galaxy::dev_session::Saves> saves;
+    if (!args.dev_save.empty()) {
+        saves = galaxy::dev_session::saves_named(args.dev_save);
+        if (!saves) {
+            gDevStart.why = "--dev-save is not isolated, main or preset:120stars";
+            return;
+        }
+    }
+    galaxy::dev_session::Verdict verdict = galaxy::dev_session::take(args.dev_session);
+    if (!verdict.ok) {
+        gDevStart.why = "the session file was not taken: " + verdict.why;
+        return;
+    }
+    gDevStart.on = true;
+    gDevStart.session = verdict.session;
+    gDevStart.saves = saves.value_or(verdict.session.saves);
+    gDevStart.mandatory = args.mandatory_mods;
+    for (const fs::path& file : verdict.session.mandatory) {
+        if (std::find(gDevStart.mandatory.begin(), gDevStart.mandatory.end(), file) == gDevStart.mandatory.end()) gDevStart.mandatory.push_back(file);
+    }
+    std::vector<std::string> ids = args.mod_dev;
+    for (const std::string& id : verdict.session.dev_mods) {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    galaxy::g_launch_args.mod_dev = std::move(ids);
+#endif
+}
+
+void hand_on_dev_session() {
+#if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+    // A start-again (after a cook, a language or a renderer change) stays in Dev Mode (MODQA-041): LumaLink's file was
+    // removed when taken, so the session goes on in a file of its own for the new start's parent: this process on
+    // Windows, which starts the new one; on Linux and macOS the new image is this process, its parent LumaLink.
+    if (!gDevStart.on) return;
+#if defined(_WIN32)
+    const std::uint64_t parent = GetCurrentProcessId();
+#else
+    const std::uint64_t parent = galaxy::dev_session::this_start().parent_pid;
+#endif
+    const fs::path file = galaxy::dev_session::hand_on(gDevStart.session, parent);
+    if (file.empty()) {
+        log_line("dev mode:", "the session could not be handed on: the next start is not in Dev Mode");
+        return;
+    }
+    add_restart_argument("--dev-session");
+    add_restart_argument(file);
+#endif
+}
+
+// The save folder a start plays on: the player's, or Dev Mode's own under it.
+fs::path dev_save_root(const fs::path& saves) {
+    if (!gDevStart.on || saves.empty()) return saves;
+    const std::string_view folder = galaxy::dev_session::saves_folder(gDevStart.saves);
+    return folder.empty() ? saves : saves / folder;
+}
+
 // The command line's launch arguments (launch_args.h, docs/using-nebula/command-line-arguments.md), before anything reads them. Paths come
 // from the UTF-16 command line on Windows: argv is in the system's code page, which cannot hold every folder name.
 void read_launch_args(int argc, char** argv) {
@@ -6538,8 +6915,8 @@ void read_launch_args(int argc, char** argv) {
     // A mods tool (--import-mod a.luma b.luma --pak P --data D) has its own words between the options, so only its
     // folder options are read, wherever they are (LumaLink's `run` names the data folder it found); a start's
     // arguments are pairs.
-    if (argc >= 2 && is_mods_tool(argv[1])) {
-        for (int i = 2; i + 1 < argc; ++i) {
+    if (mods_tool_at(argc, argv) > 0) {
+        for (int i = 1; i + 1 < argc; ++i) {
             const std::string_view key = argv[i];
             if (key == "--data") {
                 args.data = path_at(++i);
@@ -6553,12 +6930,12 @@ void read_launch_args(int argc, char** argv) {
         }
     }
     // The folders wherever they stand: a start that ends on an option it does not know still reports into them.
-    if (!(argc >= 2 && is_mods_tool(argv[1]))) {
+    if (mods_tool_at(argc, argv) == 0) {
         if (const int at = galaxy::option_value_at(argc, argv, "--data"); at > 0) args.data = path_at(at);
         if (const int at = galaxy::option_value_at(argc, argv, "--settings"); at > 0) args.settings = path_at(at);
         if (const int at = galaxy::option_value_at(argc, argv, "--crash-dumps"); at > 0) args.crash_dumps = path_at(at);
     }
-    for (int i = 1; i + 1 < argc && !(argc >= 2 && is_mods_tool(argv[1])); i += 2) {
+    for (int i = 1; i + 1 < argc && mods_tool_at(argc, argv) == 0; i += 2) {
         const std::string_view key = argv[i];
         if (key == "--data") {
             args.data = path_at(i + 1);
@@ -6609,6 +6986,14 @@ void read_launch_args(int argc, char** argv) {
 #if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
             args.mod_dev.emplace_back(argv[i + 1]);  // desktop only: no dev mode on a phone or tablet
 #endif
+        } else if (key == "--dev-mode") {
+            args.dev_mode = argv[i + 1][0] == '1';
+        } else if (key == "--dev-session") {
+            args.dev_session = path_at(i + 1);
+        } else if (key == "--mandatory-mod") {
+            args.mandatory_mods.push_back(path_at(i + 1));
+        } else if (key == "--dev-save") {
+            args.dev_save = argv[i + 1];
         } else if (key == "--seconds") {
             args.timed = std::atof(argv[i + 1]) > 0.0;
         } else if (key == "--start-check") {
@@ -6647,6 +7032,15 @@ void read_launch_args(int argc, char** argv) {
 #endif
 }
 
+// svc_option's NEBULA_OPTION_DEV_PRESET_SAVE.
+bool dev_preset_saves() {
+    return gDevStart.on && gDevStart.saves == galaxy::dev_session::Saves::Preset120;
+}
+
+bool dev_mode_on() {
+    return gDevStart.on;
+}
+
 }  // namespace
 
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
@@ -6668,9 +7062,87 @@ void use_console(bool own) {
 }
 #endif
 
+namespace {
+// --help: the options a player or a modder gives, on stdout. The rest (test tools', the game's own restarts) are in
+// docs/using-nebula/command-line-arguments.md of the source.
+constexpr const char* kUsage =
+    "Usage: Nebula [OPTIONS]\n"
+    "A start from Nebula's shortcut or app menu entry needs no options.\n"
+    "\n"
+    "Game\n"
+    "  --pak FILE              the game's content (game.pak)\n"
+    "  --saves FOLDER          the saves folder\n"
+    "  --data FOLDER           Nebula's data folder (caches, crash reports)\n"
+    "  --settings FOLDER       the folder of the settings, with the mods folder beside them\n"
+    "  --renderer NAME         d3d12, vulkan or d3d11 for this start (Windows)\n"
+    "  --home 1                the home screen before the title screen\n"
+    "  --safe-start 1          every mod off for this start only\n"
+    "  --seconds N             ends the game after N seconds\n"
+    "\n"
+    "Mods\n"
+    "  --import FILE           imports a .luma or .lumas as dropping it on the window does (repeat for more)\n"
+    "  --import-mod PATH       imports mods without starting the game, and prints the result as JSON\n"
+    "  --remove-mod MOD-ID     removes an imported mod\n"
+    "  --list-mods             prints the imported mods as JSON\n"
+    "\n"
+    "Dev Mode (LumaLink gives these when it starts the game)\n"
+    "  --dev-mode 1            Dev Mode, with --dev-session\n"
+    "  --dev-session FILE      the session file LumaLink wrote for this start\n"
+    "  --mandatory-mod FILE    a .luma kept on and first in the list for the session (repeat for more)\n"
+    "  --dev-save NAME         isolated, main or preset:120stars\n"
+    "  --mod-dev MOD-ID        a mod whose reload requests the game takes (repeat for more)\n"
+    "\n"
+    "Checks\n"
+    "  --start-check N         opens the renderer, shows N frames and exits (0: a picture was shown)\n"
+    "  --module-check 1        loads the game module and exits\n"
+    "  --console-log 1         the log to this terminal instead of logs/latest.log\n"
+    "  --version               prints the version and exits\n"
+    "  --help                  prints this and exits\n";
+
+// --version: Nebula's version, the LumaCore version its luma/target.json gives, and the commit its build came from
+// (commit.txt beside the program), each when known.
+void print_version(const char* program) {
+    std::error_code error;
+    fs::path folder = fs::absolute(fs::path(program), error).parent_path();
+#if defined(_WIN32)
+    folder = fs::path(::galaxy::windows::executable_path()).parent_path();
+#endif
+    const auto read = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    std::string line = "Nebula " NEBULA_VERSION;
+    const std::string target = read(folder / "luma" / "target.json");
+    const std::size_t key = target.find("\"lumacore_api\"");
+    const std::size_t open = key == std::string::npos ? std::string::npos : target.find('"', target.find(':', key));
+    const std::size_t close = open == std::string::npos ? std::string::npos : target.find('"', open + 1u);
+    if (close != std::string::npos && close - open < 16u) line += ", LumaCore " + target.substr(open + 1u, close - open - 1u);
+    std::string commit = read(folder / "commit.txt");
+    while (!commit.empty() && (commit.back() == '\n' || commit.back() == '\r' || commit.back() == ' ')) commit.pop_back();
+    if (!commit.empty() && commit.size() <= 64u && commit.find_first_not_of("0123456789abcdef") == std::string::npos) {
+        line += " (commit " + commit + ")";
+    }
+    std::printf("%s\n", line.c_str());
+}
+}  // namespace
+
 int main(int argc, char** argv) {
     // Before any thread writes: every line of the log whole (galaxy/whole_lines.h).
     galaxy::whole_lines::install();
+    // --help and --version alone: printed, and nothing else runs (no log, no crash report).
+    if (argc == 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0 || std::strcmp(argv[1], "/?") == 0 ||
+                      std::strcmp(argv[1], "--version") == 0)) {
+#if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
+        use_console(false);
+#endif
+        if (std::strcmp(argv[1], "--version") == 0) {
+            print_version(argv[0]);
+        } else {
+            std::fputs(kUsage, stdout);
+        }
+        std::fflush(stdout);
+        return 0;
+    }
 #if !defined(_WIN32)
     gArgv = argv;
     galaxy::luma_guard::set_crash_line(crash_line_from_signal);
@@ -6716,7 +7188,11 @@ int main(int argc, char** argv) {
     }
 #endif
     read_launch_args(argc, argv);
-    if (galaxy::mod_support()) galaxy::mods::set_dev_mods(::galaxy::launch_args().mod_dev);
+    take_dev_session();
+    if (galaxy::mod_support()) {
+        galaxy::mods::set_dev_mods(::galaxy::launch_args().mod_dev);
+        galaxy::mods::set_dev_mode(gDevStart.on);
+    }
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
 #if defined(NEBULA_DIAG_REPORTS)
     const bool report_mode = argc >= 2 && galaxy::diag::is_command_mode(argv[1]);
@@ -6846,7 +7322,7 @@ int main(int argc, char** argv) {
     install_crash_reporter();
 #endif
 #if defined(NEBULA_HOST_RENDERER)
-    if (argc >= 2 && is_mods_tool(argv[1])) {
+    if (mods_tool_at(argc, argv) > 0) {
         return run_mods_tool(argc, argv);
     }
 #endif
@@ -6937,6 +7413,7 @@ int main(int argc, char** argv) {
                    key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
                    key == "--imports-taken" ||
                    key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
+                   key == "--dev-mode" || key == "--dev-session" || key == "--mandatory-mod" || key == "--dev-save" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
                    key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
                    key == "--software-device") {
@@ -6989,13 +7466,25 @@ int main(int argc, char** argv) {
     gPakFolder = pak.parent_path();
 #endif
     if (pak.empty() || (saves.empty() && !benchmark)) {
-        die("usage: nebula_native_host --pak <game.pak> --saves <dir> [--module <smg_game.dll>] [--seconds N] (docs/using-nebula/command-line-arguments.md)");
+        die("usage: Nebula --pak <game.pak> --saves <folder> [--module <smg_game.dll>] [--seconds N] (Nebula --help lists every option)");
     }
     if (module.empty()) {
         module = default_module();
     }
-    gSaveRoot = saves;
+    gSaveRoot = dev_save_root(saves);
     std::error_code error;
+    if (gDevStart.on) {
+        const std::string said = "on; saves in " + galaxy::path_text(gSaveRoot);
+        log_line("dev mode:", said.c_str());
+        if (gSaveRoot != saves) {
+            // The mods' own saves stay in the session's folder too: a dev session never writes a player's save.
+            fs::create_directories(gSaveRoot, error);
+            if (galaxy::mod_support()) galaxy::mods::set_mod_saves_folder(gSaveRoot / "mod-saves");
+        }
+    } else if (gDevStart.asked) {
+        const std::string said = "off: " + gDevStart.why;
+        log_line("dev mode:", said.c_str());
+    }
     if (!open_pak(pak)) return 2;
     galaxy::luma_assets::set_store(&gPak.store);  // the assets service reads it (services/assets.md)
     galaxy::luma_audio::set_store(&gPak.store);   // and the audio service a mod's cooked sounds (services/audio.md)
@@ -7025,12 +7514,34 @@ int main(int argc, char** argv) {
             galaxy::mods::set_mods_folder(mods_folder, settings_folder / "mods.ini", std::string(gPak.store.game_id()));
             // The mods that come with the game (LumaKit), installed or brought up to date before anything reads the
             // mods. A library among them loads only while a mod that is on needs it.
-            fs::path shipped = ::galaxy::launch_args().shipped_mods;
-            if (shipped.empty() && !galaxy::package_directory().empty()) shipped = galaxy::package_directory() / "luma" / "mods";
-            for (const galaxy::mods::ShippedMod& mod : galaxy::mods::install_shipped_mods(shipped, mods_folder)) {
+            for (const galaxy::mods::ShippedMod& mod : galaxy::mods::install_shipped_mods(shipped_mods_folder(), mods_folder)) {
                 const std::string said = mod.ok ? mod.id + " " + mod.version + " installed from " + mod.file
                                                 : mod.file + " was not installed: " + mod.message;
                 log_line("mods:", said.c_str());
+            }
+            // Dev Mode's mandatory mods (--mandatory-mod): imported for this session into a hidden folder of their own,
+            // the last session's cleared first; first in the list and on, never in the player's choices. One that is
+            // itself a mod in development (the dev toolkit's own project, played) is left out: the project plays.
+            if (gDevStart.on && !gDevStart.mandatory.empty()) {
+                const fs::path session_mods = mods_folder / ".dev-mandatory";
+                fs::remove_all(session_mods, error);
+                fs::create_directories(session_mods, error);
+                std::vector<fs::path> folders;
+                for (const fs::path& file : gDevStart.mandatory) {
+                    const galaxy::mods::ImportResult imported = galaxy::mods::import_mod(file, session_mods);
+                    if (imported.ok && galaxy::dev_session::mandatory_played_in_place(gDevStart.session, imported.id)) {
+                        fs::remove_all(session_mods / galaxy::text_path(imported.id), error);
+                        const std::string said = imported.id + " is the mod being played: the project plays, not " +
+                                                 galaxy::path_text(file);
+                        log_line("dev mode:", said.c_str());
+                        continue;
+                    }
+                    const std::string said = imported.ok ? "mandatory " + imported.id + " from " + galaxy::path_text(file)
+                                                         : galaxy::path_text(file) + " was not loaded: " + imported.message;
+                    log_line("dev mode:", said.c_str());
+                    if (imported.ok) folders.push_back(session_mods / galaxy::text_path(imported.id));
+                }
+                galaxy::mods::set_mandatory_mods(std::move(folders));
             }
             // The placement facts the stage cook reads (a stage patch's arguments by name): where the package keeps
             // them, which is not beside the cooker in an installed game or on Android.
@@ -7271,6 +7782,7 @@ int main(int argc, char** argv) {
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;
     services.texture_hd = svc_texture_hd;
     services.texture_hd_lost = svc_texture_hd_lost;
+    services.mod_action_keys = svc_mod_action_keys;
     services.model_register = svc_model_register;
     services.model_free = svc_model_free;
     services.mesh_register = svc_mesh_register;

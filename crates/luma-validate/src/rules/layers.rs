@@ -119,6 +119,15 @@ pub fn mergeable(path: &str) -> bool {
 }
 
 pub(crate) fn check(ctx: &mut Ctx) {
+    // Whether the mod says it was built for an earlier release than the game's (its `nebula` range starts below this
+    // release's major.minor): a pure asset pack's vanished paths are then Notes (CONTRACT-M1-M2 4).
+    let built_earlier = match (ctx.game(), ctx.manifest.as_ref().and_then(|r| r.get("nebula")).and_then(|v| v.as_str()).and_then(crate::semver::Range::parse)) {
+        (Some(game), Some(range)) => {
+            let base = crate::semver::Version { major: game.nebula.major, minor: game.nebula.minor, patch: 0, pre: Vec::new() };
+            range.floor().map_or(true, |floor| floor < base)
+        }
+        _ => false,
+    };
     let listed: Vec<(String, crate::json::Pos, String)> = ctx.facts.layers.clone();
     let mut folders: BTreeSet<String> = BTreeSet::new();
     for item in ctx.m.items.clone() {
@@ -252,7 +261,14 @@ pub(crate) fn check(ctx: &mut Ctx) {
                                 ctx.add(304, &item.name, None, None, vec![("kind", t(*ending)), ("found", t(path)), ("expected", p(expected))]);
                             }
                         } else if !store.may_be_new(&lower) {
-                            ctx.add(302, &item.name, None, None, vec![("found", t(path))]);
+                            // A pure asset pack built for an earlier release loses only this file (L310, a Note): the
+                            // game's later release no longer has it. Anything else, or a mod built for this release,
+                            // names a path the game never had: L302.
+                            if built_earlier && super::assets_only(ctx) {
+                                ctx.add(310, &item.name, None, None, vec![("found", t(path))]);
+                            } else {
+                                ctx.add(302, &item.name, None, None, vec![("found", t(path))]);
+                            }
                         }
                     }
                 }

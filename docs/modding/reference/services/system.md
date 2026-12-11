@@ -10,9 +10,10 @@ contentType: reference
 | | `system` | `system.clipboard` | `system.links` |
 |---|---|---|---|
 | What it does | Facts about the platform and the game, the window's display, and the live pause | Reads and writes text and pictures on the clipboard | Opens web pages in the player's browser |
-| Version | 1.1 | 1.0 | 1.0 |
+| Version | 1.2 | 1.0 | 1.0 |
 | Header | `luma_system.h` | `luma_system.h` | `luma_system.h` |
 | Permission | None | `system.clipboard` | `system.links` |
+| C import | `LUMA_SERVICE(slot, "system", "1.2")` | `LUMA_SERVICE(slot, "system.clipboard", "1.0")` | `LUMA_SERVICE(slot, "system.links", "1.0")` |
 | LumaScript | `use svc.system` | `use svc.system.clipboard`, then `clipboard.get_text(...)` | `use svc.system.links`, then `links.open(...)` |
 
 The clipboard and links never make the game wait. Each call copies what you give it and returns at once. The work runs on the thread the platform needs, and the answer arrives as an event at a frame's start.
@@ -58,7 +59,7 @@ int32_t (*set_live_pause)(const LumaMod* mod, uint32_t on);
 ```
 
 ```lumascript
-system.set_live_pause(on: u32)
+system.set_live_pause(on: u32) -> bool
 ```
 
 Game thread. `on` is 1 to hold the live pause and 0 to let it go. It is off at the start.
@@ -94,7 +95,7 @@ The game's log notes each mod that holds or lets go of it.
 | `renderer` | `LumaSystemRenderer` | `system.Renderer` | The renderer the game draws with this session. |
 | `region` | `LumaSystemRegion` | `system.Region` | The disc's region. |
 | `lumacore_major` | `uint32_t` | `u32` | LumaCore's major version: 1. |
-| `lumacore_minor` | `uint32_t` | `u32` | LumaCore's minor version: 0. |
+| `lumacore_minor` | `uint32_t` | `u32` | LumaCore's minor version, such as 5 for LumaCore 1.5. |
 | `clipboard_images` | `uint32_t` | `u32` | 1 when this platform's clipboard carries pictures. 0 when `get_image` and `set_image` answer `LUMA_E_ABSENT`. |
 | `game_id` | `char[8]` | `text` | The disc's ID, such as `RMGE01`. |
 | `language` | `char[16]` | `text` | The language the game plays in, by the game's folder name, such as `UsEnglish` or `JpJapanese`. |
@@ -102,6 +103,9 @@ The game's log notes each mod that holds or lets go of it.
 | `locale` | `char[40]` | `text` | The player's system locale in BCP 47 form, such as `en-US`, `pt-BR` or `zh-Hant-TW`. `und` when unknown. |
 | `os` | `char[64]` | `text` | The system's name and version for people, such as `Windows 11 (26200)`. Empty when unknown. |
 | `gpu` | `char[128]` | `text` | The renderer's device, such as `NVIDIA GeForce RTX 4070`. Empty when unknown. |
+| `dev_mode` | `uint32_t` | `u32` | 1 when Nebula runs in dev mode, started by LumaLink's dev session. 0 otherwise. Needs `system` 1.2 or later: a mod built for an earlier version doesn't get it. |
+
+Its size in version 1.0 is 320 bytes, and in version 1.2, 328 bytes.
 
 `clipboard_images` is 1 on Windows, macOS, iOS, Android and Linux, except a Linux session whose clipboard offers no data types.
 
@@ -205,7 +209,10 @@ Asks for the clipboard's picture.
 int32_t (*get_image)(const LumaMod* mod, LumaEventFn fn, void* user, LumaHandle* out);
 ```
 
-Not callable from LumaScript yet: LumaLink refuses both the closure form and `wait` with S0800, because it cannot yet size the bytes the event takes.
+```lumascript
+clipboard.get_image(fn(e: clipboard.ImageEvent)) -> clipboard.Request?
+wait clipboard.get_image() -> bytes?
+```
 
 Game thread. Returns `LUMA_PENDING` with the request. An `IMAGE` event follows, whose `value` is `width << 32 | height`. Where `clipboard_images` is 0, it returns `LUMA_E_ABSENT`, an answer. A null `fn` or `out` is `LUMA_E_ARGUMENT`. A fifth open request is `LUMA_E_LIMIT`. Both are reported.
 
@@ -215,7 +222,7 @@ The clipboard's picture is read from PNG. Windows also reads its own bitmap form
 
 ### take_image
 
-Copies the pixels inside the `IMAGE` event's call. C only.
+Copies the pixels inside the `IMAGE` event's call. C only: LumaScript takes the pixels for you, `width * height * 4` bytes of RGBA in `data`.
 
 ```c
 int32_t (*take_image)(const LumaMod* mod, LumaHandle request, uint8_t* rgba, uint64_t size);

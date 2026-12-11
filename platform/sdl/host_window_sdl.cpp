@@ -1952,6 +1952,7 @@ void pump_events(int timeout_ms) noexcept {
             break;
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
             g_input.mouse_inside = false;
+            galaxy::render::host_window::mod_mouse_over.store(false, std::memory_order_relaxed);
             break;
         // Focus gained or lost (point 5 (b)).
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
@@ -2006,6 +2007,9 @@ void pump_events(int timeout_ms) noexcept {
             g_input.finger_ms = galaxy::steady_ms();
             g_input.mouse_pointer = true;
             g_input.mouse_inside = true;
+            if (event.motion.which != SDL_TOUCH_MOUSEID) {
+                galaxy::render::host_window::mod_mouse_at(g_input.finger_x, g_input.finger_y, true);
+            }
             break;
         }
         case SDL_EVENT_MOUSE_WHEEL: {
@@ -2028,6 +2032,9 @@ void pump_events(int timeout_ms) noexcept {
                 : event.button.button == SDL_BUTTON_X1 ? 3u : 4u;
             g_input.keys.mouse = static_cast<std::uint8_t>(
                 down ? (g_input.keys.mouse | (1u << bit)) : (g_input.keys.mouse & ~(1u << bit)));
+            if (event.button.which != SDL_TOUCH_MOUSEID) {
+                galaxy::render::host_window::mod_mouse_button(bit, down);
+            }
             if (down) {
                 g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse | (1u << bit));
                 g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
@@ -2176,6 +2183,8 @@ void pump_events(int timeout_ms) noexcept {
     }
     if (menu_wheel != 0 && !galaxy::render::native_settings_wheel(menu_wheel)) {
         galaxy::render::host_window::pointer_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
+        galaxy::render::host_window::mod_wheel.fetch_add(menu_wheel, std::memory_order_relaxed);
+        galaxy::render::host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
     }
     for (const MenuKey& key : menu_keys) {
         const bool taken = key.down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key.key), key.repeat, static_cast<std::uint32_t>(key.key), key.shift);
@@ -2846,7 +2855,7 @@ std::function<void(SaveCopy)> g_save_copy_done;
 std::string g_save_copy_file;
 }  // namespace
 
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+void save_copy(const std::filesystem::path& file, SaveKind, std::function<void(SaveCopy)> done) {
     bool busy = false;
     {
         const std::lock_guard<std::mutex> lock(g_save_copy_mutex);
@@ -2929,7 +2938,7 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
     galaxy::ios::pick_documents(kind == FilePick::ModFolders, kind != FilePick::Saves, std::move(done));
 }
 
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
+void save_copy(const std::filesystem::path& file, SaveKind, std::function<void(SaveCopy)> done) {
     galaxy::ios::export_copy(file, [done = std::move(done)](int said) {
         done(said == 0 ? SaveCopy::Saved : said == 1 ? SaveCopy::Cancelled : SaveCopy::Failed);
     });
@@ -2979,7 +2988,7 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
          "mii;rcd;rsd;mae;miigx;ncd;nsd;cfcd;cfsd;ffcd;ffsd;charinfo;nfsd;nfcd;mnms;emnms;miic;dat;bin;txt"},
         {"All files", "*"}};
     static constexpr SDL_DialogFileFilter kMods[] = {
-        {"Mods and texture packs (luma, zip, 7z, rar, tar)", "luma;zip;7z;rar;tar;tgz;gz;txz;xz;tbz2;bz2;tzst;zst"},
+        {"Mods and texture packs (luma, zip, 7z, rar, tar)", "luma;lumas;zip;7z;rar;tar;tgz;gz;txz;xz;tbz2;bz2;tzst;zst"},
         {"All files", "*"}};
     static constexpr SDL_DialogFileFilter kSaves[] = {
         {"Saves (zip, Nebula.sav, GameData.bin, Wii SD data.bin)", "zip;sav;bin"},
@@ -2988,11 +2997,14 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
     SDL_ShowOpenFileDialog(picked, request, galaxy::sdl::g_window, filters, 2, nullptr, kind != FilePick::Saves);
 }
 
-// SDL's save dialog; the file is copied where the player chose (a ".zip" added when the name has no extension).
+// SDL's save dialog; the file is copied where the player chose (the kind's extension added when the name has none).
 namespace {
 struct SaveRequest {
     std::filesystem::path file;
     std::function<void(SaveCopy)> done;
+    std::string kind_name;  // the filter's words and pattern, kept until the dialog answers
+    std::string extension;
+    SDL_DialogFileFilter filter{};
 };
 
 void SDLCALL save_chosen(void* userdata, const char* const* files, int) {
@@ -3006,18 +3018,20 @@ void SDLCALL save_chosen(void* userdata, const char* const* files, int) {
         return;
     }
     std::filesystem::path target(files[0]);
-    if (!target.has_extension()) target += ".zip";
+    if (!target.has_extension()) target += "." + request->extension;
     std::error_code error;
     std::filesystem::copy_file(request->file, target, std::filesystem::copy_options::overwrite_existing, error);
     request->done(error ? SaveCopy::Failed : SaveCopy::Saved);
 }
 }  // namespace
 
-void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> done) {
-    static constexpr SDL_DialogFileFilter kZip[] = {{"Zip archive", "zip"}};
-    auto* request = new SaveRequest{file, std::move(done)};
+void save_copy(const std::filesystem::path& file, SaveKind kind, std::function<void(SaveCopy)> done) {
+    const bool pack = kind == SaveKind::Modpack;
+    auto* request = new SaveRequest{file, std::move(done), std::string(galaxy::host_text(pack ? "Nebula modpack" : "Zip archive")),
+                                    pack ? "lumas" : "zip"};
+    request->filter = {request->kind_name.c_str(), request->extension.c_str()};
     const std::string name = galaxy::path_text(file.filename());
-    SDL_ShowSaveFileDialog(save_chosen, request, galaxy::sdl::g_window, kZip, 1, name.c_str());
+    SDL_ShowSaveFileDialog(save_chosen, request, galaxy::sdl::g_window, &request->filter, 1, name.c_str());
 }
 
 // The file manager at the folder (made first, as on Windows).

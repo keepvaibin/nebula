@@ -20,6 +20,9 @@ pub const MAGIC: &[u8; 8] = b"NBSTORE\0";
 /// The store's contents' form, from the one file the game, Setup, the launcher and Android read: a store of another
 /// version is imported again.
 pub const VERSION: u32 = include!("../../../../runtime/include/galaxy/store_version.inc");
+/// Additions to the store's form that a reader of the same VERSION reads all the same (galaxy/store_minor.inc): what
+/// LumaLink matches a target's `store_schema.minor` against. Back to 0 whenever VERSION moves.
+pub const MINOR: u32 = include!("../../../../runtime/include/galaxy/store_minor.inc");
 /// The files start past this.
 pub const HEADER: u64 = 64;
 

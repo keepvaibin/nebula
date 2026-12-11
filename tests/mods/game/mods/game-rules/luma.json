@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "game-rules",
+  "name": "game-rules",
+  "version": "1.0.0",
+  "summary": "game-rules (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

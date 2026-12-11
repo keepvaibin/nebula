@@ -274,6 +274,16 @@ void GalaxyCometTimeTable::advance() {
     updateTimePaperPos();
 }
 
+static bool sSchedulerMade = false;
+
+bool GalaxyCometScheduler::hasTimePaper(s32 dome) {
+    return dome >= 0 && dome < sTimePaperCount && sTimePaperSet[dome] != nullptr;
+}
+
+bool GalaxyCometScheduler::isMade() {
+    return sSchedulerMade;
+}
+
 void GalaxyCometScheduler::setTimePaper(s32 dome, const GalaxyCometTimePaper* pPaper) {
     if (dome < 0) {
         return;
@@ -289,6 +299,7 @@ void GalaxyCometScheduler::setTimePaper(s32 dome, const GalaxyCometTimePaper* pP
 }
 
 GalaxyCometScheduler::GalaxyCometScheduler() : mTimeTables(), mEnabled(true) {
+    sSchedulerMade = true;
     // The game's six and any more a mod gave a schedule, one after another.
     s32 domes = 6;
     while (domes < sTimePaperCount && sTimePaperSet[domes] != nullptr) {

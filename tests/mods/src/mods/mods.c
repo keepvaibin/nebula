@@ -1,6 +1,7 @@
 /* H's services-mods conformance mods (contract services-mods 3), against the host's mods services 1.0
    (native/include/luma_mods.h). One source, one case each (-DCASE=n); the generator's names come in by -D too.
-   mods-a       (1) the list (k 1), mods.ids (k 2, 3, 4, 7), a small struct (k 5), mods.install (k 6), of_mod (k 9).
+   mods-a       (1) the list (k 1), mods.ids (k 2, 3, 4, 7), a small struct (k 5), mods.install (k 6), of_mod (k 9),
+                1.2's stats, session_hash and watch_reload (k 0).
    mods-b       (2) another mod's numbers (k 8): `of` mods-a's keys, `get` of a name meeting mods-a's KA.
    mods-denied  (2) the same code, its code consent not given (NOT_STARTED in mods-a's list).
    mods-refused (3) imports `mods` 1.9 (newer than the provider's 1.0): L505, REFUSED in mods-a's list.
@@ -69,7 +70,55 @@ static int32_t trigger(LumaCall* call, void* user) {
     const int32_t k = LUMA_ARG(call, 2, int32_t) - 4250;
     if (k < 0 || k > 9) return 0;
 #if CASE == 1
-    if (k == 1) {
+    if (k == 0) {
+        /* 1.2: stats over the running mods (the game half and mods-a), its own line; session_hash; watch_reload. */
+        LumaModsStats stats[4];
+        for (uint32_t i = 0; i < 4u; i++) {
+            stats[i].size = sizeof(LumaModsStats);
+        }
+        uint32_t count = 0;
+        lt_fact("stats", mods->stats(lt_mod, stats, 4u, &count));
+        lt_fact("stats_count", count);
+        uint32_t only = 0;
+        lt_fact("stats_ask", mods->stats(lt_mod, 0, 0u, &only));
+        lt_fact("stats_ask_count", only);
+        LumaModsInfo own = {.size = sizeof(LumaModsInfo)};
+        (void)mods->find(lt_mod, "mods-a", &own);
+        long long seen = 0;
+        for (uint32_t i = 0; i < count && i < 4u; i++) {
+            if (text_hash(stats[i].id) != text_hash("mods-a")) continue;
+            seen++;
+            lt_fact("own_size", stats[i].size);
+            lt_fact("own_order", stats[i].order == own.order);
+            lt_fact("own_hooks", stats[i].hooks);
+            lt_fact("own_reloads", stats[i].reloads);
+            lt_fact("own_reload_ms", stats[i].last_reload_ms);
+            lt_fact("own_reload_ok", stats[i].last_reload_ok);
+            lt_fact("own_faults", stats[i].guard_faults);
+            lt_fact("own_worst_at_least_average", stats[i].worst_us >= stats[i].frame_us);
+        }
+        lt_fact("own_seen", seen);
+        LumaModsStats small = {.size = 100u};
+        lt_fact("stats_small", mods->stats(lt_mod, &small, 1u, &count));
+        lt_fact("stats_null_count", mods->stats(lt_mod, stats, 4u, 0));
+        lt_fact("stats_null_out", mods->stats(lt_mod, 0, 1u, &count));
+        char hash[16];
+        char again[16];
+        for (uint32_t i = 0; i < 16u; i++) {
+            hash[i] = 'x';
+            again[i] = 'y';
+        }
+        lt_fact("hash", mods->session_hash(lt_mod, hash, sizeof(hash)));
+        (void)mods->session_hash(lt_mod, again, sizeof(again));
+        uint32_t length = 0;
+        while (length < 16u && hash[length] != 0) length++;
+        lt_fact("hash_length", length);
+        lt_fact("hash_head", hash[0] == 'L' && hash[1] == 'U' && hash[2] == 'M' && hash[3] == 'A' && hash[4] == '-' && hash[9] == '-');
+        lt_fact("hash_same", text_hash(hash) == text_hash(again));
+        lt_fact("hash_short", mods->session_hash(lt_mod, hash, 14u));
+        lt_fact("watch_reload", mods->watch_reload(lt_mod, on_event, 0));
+        lt_fact("watch_reload_off", mods->watch_reload(lt_mod, 0, 0));
+    } else if (k == 1) {
         const uint32_t count = mods->count(lt_mod);
         lt_fact("count", count);
         char key[16];
@@ -144,7 +193,7 @@ static int32_t trigger(LumaCall* call, void* user) {
 
 static const LumaImport imports[] = {
 #if CASE == 1
-    LUMA_SERVICE(mods, LUMA_MODS_NAME, "1.0"),
+    LUMA_SERVICE(mods, LUMA_MODS_NAME, "1.2"),
     LUMA_SERVICE(ids, LUMA_MODS_IDS_NAME, "1.0"),
     LUMA_SERVICE(install, LUMA_MODS_INSTALL_NAME, "1.0"),
 #elif CASE == 2

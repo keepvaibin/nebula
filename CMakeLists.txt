@@ -73,6 +73,7 @@ include(cmake/archive_deps.cmake)
 # TLS (BoringSSL) and gzip answers for the net services (runtime/src/luma_net.cpp, net 1.3).
 include(third_party/boringssl.cmake)
 include(third_party/zlib_inflate.cmake)
+include(third_party/libwebp.cmake)
 
 # NVIDIA's runtime binaries (Streamline, DLSS) never enter the source tree: players install them themselves.
 file(GLOB_RECURSE GALAXY_VENDOR_BINARIES "${CMAKE_SOURCE_DIR}/runtime/*nvngx*.dll"
@@ -207,6 +208,7 @@ add_library(galaxy_native_host STATIC
     runtime/src/mii_import.cpp
     runtime/src/mod_xml.cpp
     runtime/src/luma.cpp
+    runtime/src/dev_session.cpp
     runtime/src/mod_log.cpp
     runtime/src/mod_check.cpp
     runtime/src/luma_game_store.cpp
@@ -543,6 +545,8 @@ endif()
 target_link_libraries(galaxy_render PRIVATE mfplat mfreadwrite mfuuid d3d11)
 # The game window's cloak until its first picture (window_owner.cpp).
 target_link_libraries(galaxy_render PRIVATE dwmapi)
+# Mods' WebP pictures (texture_pack_codecs.cpp).
+target_link_libraries(galaxy_render PRIVATE nebula_webpdec)
 target_link_libraries(galaxy_render
     PUBLIC
         galaxy_save_transfer
@@ -680,6 +684,9 @@ endif()
 galaxy_test(galaxy_inflate_chunk_tests SOURCES ${rt}/inflate_chunk_tests.cpp LIBS nebula_zinflate)
 # The settings menu's view per page: the same rows on every ask, and an ask's time (P-088).
 galaxy_test(galaxy_native_settings_view_tests SOURCES ${rt}/ui/native_settings_view_tests.cpp LIBS galaxy_render)
+# The MODS page with Dev Mode's toolkit: its row, the mod it stands in for, and its page without REMOVE or BLOCK.
+galaxy_test(galaxy_native_settings_mods_tests SOURCES ${rt}/ui/native_settings_mods_tests.cpp LIBS galaxy_render)
+target_compile_definitions(galaxy_native_settings_mods_tests PRIVATE MODS_FIXTURES_DIR="${galaxy_root}/runtime/tests")
 # Run benchmark: started from its question, refused with its reason under a mod's live pause.
 galaxy_test(galaxy_benchmark_menu_tests SOURCES ${rt}/ui/benchmark_menu_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_picked_files_tests SOURCES ${rt}/ui/picked_files_tests.cpp)
@@ -870,6 +877,7 @@ runtime/src/render/host_window_win32.cpp
         target_link_libraries(galaxy_render_vk PRIVATE nebula_fidelityfx_vk)
     endif()
     target_link_libraries(galaxy_render_vk PRIVATE nebula_shader_compiler)
+    target_link_libraries(galaxy_render_vk PRIVATE nebula_webpdec)
     target_link_libraries(galaxy_render_vk
         PUBLIC
             nebula_vulkan_deps
@@ -992,6 +1000,7 @@ if(NEBULA_D3D11)
     target_compile_features(galaxy_render_d3d11 PUBLIC cxx_std_20)
     target_compile_definitions(galaxy_render_d3d11 PUBLIC NEBULA_GPU_D3D11=1)
     target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_vulkan_headers)
+    target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_webpdec)
     target_link_libraries(galaxy_render_d3d11
         PUBLIC
             galaxy_asset_store

@@ -1,0 +1,7 @@
+{
+  "harness": 1,
+  "tests": [
+    "7101-inspect-look",
+    "7102-inspect-grand-stars"
+  ]
+}

@@ -106,10 +106,11 @@ bool is_language_folder(std::string_view name) {
 
 bool AssetStore::attach_overlay(const std::filesystem::path& path) {
     // Over the last one attached: the newest wins.
-    if (overlay_ != nullptr) return overlay_->attach_overlay(path);
+    if (AssetStore* const above = over(); above != nullptr) return above->attach_overlay(path);
     auto overlay = std::make_unique<AssetStore>();
     if (!overlay->open(path)) return false;
-    overlay_ = std::move(overlay);
+    overlay_owned_ = std::move(overlay);
+    overlay_.store(overlay_owned_.get(), std::memory_order_release);
     language_fallback_.clear();
     for (const std::string& folder : language_folders()) {
         if (!find_own(folder)) continue;
@@ -122,9 +123,28 @@ bool AssetStore::attach_overlay(const std::filesystem::path& path) {
     return true;
 }
 
+bool AssetStore::replace_overlay(const std::filesystem::path& path) {
+    // The newest mods' store; each replacement adds a level that positions pass through, so a session has a bound.
+    AssetStore* current = over();
+    std::size_t levels = 1u;
+    while (current != nullptr && current->over() != nullptr) {
+        current = current->over();
+        ++levels;
+    }
+    if (current == nullptr || levels >= 4096u) return false;
+    auto fresh = std::make_unique<AssetStore>();
+    if (!fresh->open(path)) return false;
+    // Over the newest one, which then gives nothing of its own to a find: entries and positions given out from it are
+    // below the fresh store's, so they read on through it.
+    current->overlay_owned_ = std::move(fresh);
+    current->overlay_.store(current->overlay_owned_.get(), std::memory_order_release);
+    current->retired_.store(true, std::memory_order_release);
+    return true;
+}
+
 void AssetStore::let_go_of_files() noexcept {
     // No allocation or free here: a stopped thread may hold the heap's lock.
-    if (overlay_ != nullptr) overlay_->let_go_of_files();
+    if (over() != nullptr) over()->let_go_of_files();
 #if defined(_WIN32)
     if (view_ != nullptr) {
         UnmapViewOfFile(view_);
@@ -142,7 +162,9 @@ void AssetStore::let_go_of_files() noexcept {
 }
 
 void AssetStore::close() {
-    overlay_.reset();
+    overlay_.store(nullptr, std::memory_order_relaxed);
+    overlay_owned_.reset();
+    retired_.store(false, std::memory_order_relaxed);
 #if defined(_WIN32)
     if (view_ != nullptr) {
         UnmapViewOfFile(view_);
@@ -282,7 +304,7 @@ bool AssetStore::open(const std::filesystem::path& path) {
 
 const std::uint8_t* AssetStore::map(std::uint64_t position, std::size_t size) const {
     if (position >= kOverlayPosition) {
-        return overlay_ != nullptr ? overlay_->map(position - kOverlayPosition, size) : nullptr;
+        return over() != nullptr ? over()->map(position - kOverlayPosition, size) : nullptr;
     }
     if (position > size_ || size_ - position < size) {
         return nullptr;
@@ -305,8 +327,8 @@ const std::uint8_t* AssetStore::map(std::uint64_t position, std::size_t size) co
 
 void AssetStore::read_ahead(std::uint64_t position, std::size_t size) const {
     if (position >= kOverlayPosition) {
-        if (overlay_ != nullptr) {
-            overlay_->read_ahead(position - kOverlayPosition, size);
+        if (over() != nullptr) {
+            over()->read_ahead(position - kOverlayPosition, size);
         }
         return;
     }
@@ -327,7 +349,7 @@ void AssetStore::read_ahead(std::uint64_t position, std::size_t size) const {
 
 AssetStore::Residency AssetStore::residency(std::uint64_t position, std::size_t size) const {
     if (position >= kOverlayPosition) {
-        return overlay_ != nullptr ? overlay_->residency(position - kOverlayPosition, size) : Residency{};
+        return over() != nullptr ? over()->residency(position - kOverlayPosition, size) : Residency{};
     }
     Residency found;
 #if defined(__linux__)
@@ -359,8 +381,8 @@ void AssetStore::release_pages() const noexcept {
         (void)madvise(const_cast<std::uint8_t*>(view_), static_cast<std::size_t>(size_), MADV_DONTNEED);
     }
 #endif
-    if (overlay_ != nullptr) {
-        overlay_->release_pages();
+    if (over() != nullptr) {
+        over()->release_pages();
     }
 }
 
@@ -378,7 +400,7 @@ static std::uint64_t view_granularity() noexcept {
 
 std::uint8_t* AssetStore::map_private(std::uint64_t position, std::size_t size) const {
     if (position >= kOverlayPosition) {
-        return overlay_ != nullptr ? overlay_->map_private(position - kOverlayPosition, size) : nullptr;
+        return over() != nullptr ? over()->map_private(position - kOverlayPosition, size) : nullptr;
     }
     const std::uint64_t granularity = view_granularity();
     if (view_ == nullptr || position > size_ || size_ - position < size) {
@@ -417,7 +439,7 @@ void AssetStore::unmap_private(void* data, std::size_t size) const {
 
 bool AssetStore::read(std::uint64_t position, std::size_t size, void* dst) const {
     if (position >= kOverlayPosition) {
-        return overlay_ != nullptr && overlay_->read(position - kOverlayPosition, size, dst);
+        return over() != nullptr && over()->read(position - kOverlayPosition, size, dst);
     }
     if (position > size_ || size_ - position < size) {
         return false;
@@ -464,8 +486,8 @@ bool AssetStore::read(std::uint64_t position, std::size_t size, void* dst) const
 }
 
 std::optional<Entry> AssetStore::entry(std::int32_t index) const {
-    if (overlay_ != nullptr && index >= 0 && static_cast<std::uint32_t>(index) >= count_) {
-        std::optional<Entry> found = overlay_->entry(index - static_cast<std::int32_t>(count_));
+    if (over() != nullptr && index >= 0 && static_cast<std::uint32_t>(index) >= count_) {
+        std::optional<Entry> found = over()->entry(index - static_cast<std::int32_t>(count_));
         if (found) {
             found->index += static_cast<std::int32_t>(count_);
             found->position += kOverlayPosition;
@@ -490,8 +512,8 @@ std::optional<Entry> AssetStore::entry(std::int32_t index) const {
 }
 
 std::optional<Entry> AssetStore::child(std::int32_t folder, std::uint32_t index) const {
-    if (overlay_ != nullptr && folder >= 0 && static_cast<std::uint32_t>(folder) >= count_) {
-        std::optional<Entry> found = overlay_->child(folder - static_cast<std::int32_t>(count_), index);
+    if (over() != nullptr && folder >= 0 && static_cast<std::uint32_t>(folder) >= count_) {
+        std::optional<Entry> found = over()->child(folder - static_cast<std::int32_t>(count_), index);
         if (found) {
             found->index += static_cast<std::int32_t>(count_);
             found->position += kOverlayPosition;
@@ -507,10 +529,11 @@ std::optional<Entry> AssetStore::child(std::int32_t folder, std::uint32_t index)
 }
 
 std::optional<Entry> AssetStore::added_child(std::string_view path, std::uint32_t index) const {
-    if (overlay_ == nullptr || !find_own(path)) {
+    if (over() == nullptr || !find_own(path)) {
         return std::nullopt;
     }
-    const std::optional<Entry> folder = overlay_->find_own(path);
+    // The mods' folder as a find gives it: the newest store's when one replaced another.
+    const std::optional<Entry> folder = over()->find_merged(path);
     if (!folder || !folder->folder) {
         return std::nullopt;
     }
@@ -518,7 +541,7 @@ std::optional<Entry> AssetStore::added_child(std::string_view path, std::uint32_
     if (base.empty() || base.back() != '/') base += '/';
     std::uint32_t added = 0u;
     for (std::uint32_t i = 0u; i < folder->children; ++i) {
-        std::optional<Entry> found = overlay_->child(folder->index, i);
+        std::optional<Entry> found = over()->child(folder->index, i);
         if (!found || find_own(base + (found->name != nullptr ? found->name : ""))) continue;
         if (added++ == index) {
             found->index += static_cast<std::int32_t>(count_);
@@ -539,25 +562,27 @@ std::optional<Entry> AssetStore::find(std::string_view path) const {
     const std::string_view rest = path.substr(path.find_first_not_of('/') == std::string_view::npos ? path.size() : path.find_first_not_of('/'));
     const std::size_t slash = rest.find('/');
     const std::string_view folder = rest.substr(0, slash == std::string_view::npos ? rest.size() : slash);
-    if (slash == std::string_view::npos || !is_language_folder(folder) || find_own(folder) || !overlay_->find(folder)) {
+    if (slash == std::string_view::npos || !is_language_folder(folder) || find_own(folder) || !over()->find(folder)) {
         return std::nullopt;
     }
     return find_merged(language_fallback_ + std::string(rest.substr(slash)));
 }
 
 std::optional<Entry> AssetStore::find_merged(std::string_view path) const {
-    if (overlay_ != nullptr) {
+    if (AssetStore* const above = over(); above != nullptr) {
         // A file or an archive of the mods first. A plain folder of theirs only lists what they change: the game's
-        // stands, unless the game has none of that name.
-        std::optional<Entry> found = overlay_->find(path);
+        // stands, unless the game has none of that name. A retired store has nothing of its own to give.
+        const bool retired = retired_.load(std::memory_order_acquire);
+        std::optional<Entry> found = above->find(path);
         if (found) {
-            if (!found->folder || found->archive || !find_own(path)) {
+            if (retired || !found->folder || found->archive || !find_own(path)) {
                 found->index += static_cast<std::int32_t>(count_);
                 found->position += kOverlayPosition;
                 found->from_overlay = true;
                 return found;
             }
         }
+        if (retired) return std::nullopt;
     }
     return find_own(path);
 }
@@ -617,7 +642,7 @@ std::optional<Entry> AssetStore::find_own(std::string_view path) const {
 
 std::vector<std::string> AssetStore::language_folders() const {
     std::vector<std::string> folders;
-    for (std::uint32_t i = 0;; i++) {
+    for (std::uint32_t i = 0; !retired_.load(std::memory_order_acquire); i++) {
         const std::optional<Entry> item = child(0, i);
         if (!item) {
             break;
@@ -626,8 +651,8 @@ std::vector<std::string> AssetStore::language_folders() const {
             folders.emplace_back(item->name);
         }
     }
-    if (overlay_ != nullptr) {
-        for (std::string& added : overlay_->language_folders()) {
+    if (over() != nullptr) {
+        for (std::string& added : over()->language_folders()) {
             if (std::find(folders.begin(), folders.end(), added) == folders.end()) folders.push_back(std::move(added));
         }
     }

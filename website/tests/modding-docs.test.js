@@ -10,6 +10,22 @@ test('modding docs build with no broken links, missing fields or unplaced pages'
   assert.ok(pages.length > 100, 'expected the full set of modding pages');
 });
 
+test('the front page offers four paths, each leading to real pages', () => {
+  const hub = [...files].find(([path]) => path.endsWith('docs/index.html'))?.[1]?.toString() ?? '';
+  const band = hub.slice(
+    hub.indexOf('id="band-paths"'),
+    hub.indexOf('</section>', hub.indexOf('id="band-paths"')),
+  );
+  const names = [...band.matchAll(/<strong>([^<]+)<\/strong>/g)].map((m) => m[1]);
+  assert.deepEqual(names, ['Players', 'Artists and mappers', 'Coders', 'Reference']);
+  for (const card of band.split('<article').slice(1)) {
+    assert.ok(
+      (card.match(/<li><a href=/g) || []).length >= 3,
+      'each path lists at least three pages',
+    );
+  }
+});
+
 test('every section has pages, and every page has one heading, a description and unique IDs', () => {
   for (const section of sections) assert.ok(section.pages.length, `${section.id} has no pages`);
   assert.ok(groups.length >= 2);
@@ -32,8 +48,21 @@ test('in-page links point at headings that exist', () => {
 
 test('published pages contain no internal notes or repository paths', () => {
   const internal =
-    /INBOX-|agents\/luma|PLANS-UNSTARTED|Nebula-L\d|DECISIONS \d|State: generated from|contracts\/docs\.md|<!--|\]\(\.\.\/guides\/|^Not yet:|\bD\d+\.\d+\b|A\d\d[A-Z]-\d|`(?:language|format|lumalink|content)\/[a-z-]+\.md`/m;
+    /INBOX-|agents\/luma|PLANS-UNSTARTED|Nebula-L\d|DECISIONS \d|State: generated from|contracts\/docs\.md|<!--|\]\(\.\.\/guides\/|^Not yet:|\bD\d+\.\d+\b|A\d\d[A-Z]-\d|\([A-Z]-\d{3,4}\)|\bTests? (?:classes |gone )?\d{4}\b|\bcrates\/[a-z-]+\/(?:src|tests|data)\/|\b[A-Z]\w+\.cpp:\d+|\([A-Z]\w+\.cpp\)|\blumart's\b|^\d{1,2}\.\d{1,2}[a-z] [A-Z]|\b\d\.\d's (?:last )?paragraph|\bnative\/petari\/|`(?:language|format|lumalink|content)\/[a-z-]+\.md`/m;
   for (const page of pages) assert.doesNotMatch(page.body, internal, page.key);
+});
+
+test('every opened block on a page is closed, and its summary is plain text', () => {
+  for (const [path, html] of files) {
+    const opened = (html.match(/<details\b/g) || []).length;
+    assert.equal((html.match(/<\/details>/g) || []).length, opened, path);
+  }
+  for (const page of pages) {
+    const opens = (page.body.match(/^<details>/gm) || []).length;
+    assert.equal(opens, (page.body.match(/^<\/details>$/gm) || []).length, page.key);
+    for (const [line] of page.body.matchAll(/^<details>.*$/gm))
+      assert.match(line, /^<details><summary>[^<>]{1,80}<\/summary>$/, page.key);
+  }
 });
 
 test('old addresses redirect to pages that exist', () => {

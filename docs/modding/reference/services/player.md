@@ -9,15 +9,13 @@ contentType: reference
 
 The `player` service adds extra players to the running scene. Each is one of the game's own player actors, driven by the second controller or by nothing. The game's own player keeps the camera, the HUD, the lives and the end of the level.
 
+An extra player is the same brother as the game's player, since the scene loaded only that one's files. From 1.1, `set_drawn` chooses which parts of a player are drawn, for example to hide the body under a first-person camera.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `player` | 1.1 | None | `LUMA_SERVICE(slot, "player", "1.1")` | `use svc.player` |
 
 The header is `native/include/luma_player.h`. In LumaScript, a service is called by the last part of its name, such as `player.` for `player`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
-
-### Details from the header
-
-LumaCore's player service: extra players in the running scene, each a MarioActor of the game's own (the same brother as the game's player: the scene loaded only that one's files), driven by the second controller or by nothing. The game's own player stays the scene's: its camera, its HUD, its lives, the level's end. What of a player is drawn (1.1, set_drawn): a first-person camera's body.
 
 ## Limits and constants
 

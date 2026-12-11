@@ -361,6 +361,10 @@ namespace GameEventFlagTable {
         ::sMergedFlags = nullptr;
     }
 
+    bool isNameFree(const char* pName) {
+        return nameIsFree(pName);
+    }
+
     bool addGalaxy(const char* pGalaxyName) {
         // A galaxy's flag is saved (mSaveFlag 0), by its name.
         if (!nameIsFree(pGalaxyName)) {

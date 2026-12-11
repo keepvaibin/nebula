@@ -419,6 +419,13 @@ struct LaunchArgs {
     // --mod-dev, each time given: a mod in dev mode (reload.md 4; `lumalink run` passes it): its reload requests
     // (<mods>/.reload/<id>.request) are taken while the game runs.
     std::vector<std::string> mod_dev;
+    // Official Dev Mode (desktop only; dev_session.h): --dev-mode 1 with --dev-session <file>, the session LumaLink
+    // wrote for this start. --mandatory-mod, each time given: a .luma loaded first and kept on, for the session only.
+    // --dev-save isolated|main|preset:120stars: the saves it plays on (else the session's, else isolated).
+    bool dev_mode = false;
+    std::filesystem::path dev_session;
+    std::vector<std::filesystem::path> mandatory_mods;
+    std::string dev_save;
     // Android (arm64): a Vulkan driver the player imported in place of the system's (the launcher's Graphics driver).
     // --gpu-driver: its package's folder; --gpu-driver-library: the driver's library in it (the package's meta.json
     // libraryName); --gpu-driver-hooks: the app's native library folder, which holds libadrenotools' hooks. The

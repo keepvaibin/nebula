@@ -39,7 +39,11 @@ public:
     void incPlayerMissNum();
     s32 getPlayerMissNum() const;
     bool hasPowerStar(const char*, s32) const;
+    // Grand Stars 1 to 6 by the save, or by sShownGrandStars while it is set; the last one (7) by the save alone.
     bool hasGrandStar(int) const;
+    // The Grand Stars a mod's inspect.set_grand_stars shows the Observatory with for the session (Grand Stars 1 to it
+    // count); -1: the save answers. The save never changes for it.
+    static s32 sShownGrandStars;
     void setPowerStar(const char*, s32, bool);
     s32 getPowerStarNumOwned(const char*) const;
     s32 calcCurrentPowerStarNum() const;

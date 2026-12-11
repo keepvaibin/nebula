@@ -1,0 +1,205 @@
+{
+  "harness": 1,
+  "name": "7101-inspect-look",
+  "about": "inspect 1.0 on EggStarGalaxy 1: the stage, the stage list, the actors, a pick, the collision and gravity at the player, the Grand Stars; each planted mistake answered and reported, set_grand_stars refused outside Dev Mode",
+  "proves": [
+    "services.inspect",
+    "kernel.services.mod_memory"
+  ],
+  "mods": [
+    "../mods/insp-look"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7101
+      ]
+    },
+    {
+      "at": 120,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.insp-look.now",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-look.now_stage",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.now_scenario",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.now_zones",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.now_unmapped",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.list_count_only",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-look.list_count",
+      "at_least": 40
+    },
+    {
+      "fact": "mod.insp-look.list",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-look.list_same_count",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.egg_listed",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.egg_scenarios",
+      "at_least": 3
+    },
+    {
+      "fact": "mod.insp-look.egg_display",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.egg_star_named",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.egg_modded",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-look.list_null_out",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.list_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.list_count_unmapped",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.actors",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-look.actors_count",
+      "at_least": 20
+    },
+    {
+      "fact": "mod.insp-look.actors_player",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.actors_named",
+      "at_least": 20
+    },
+    {
+      "fact": "mod.insp-look.actors_nerve",
+      "at_least": 1
+    },
+    {
+      "fact": "mod.insp-look.picked",
+      "at_least": 1
+    },
+    {
+      "fact": "mod.insp-look.pick_nothing",
+      "is": -7
+    },
+    {
+      "fact": "mod.insp-look.pick_zero_dir",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.pick_zero_dist",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.collision",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-look.collision_count",
+      "at_least": 1
+    },
+    {
+      "fact": "mod.insp-look.collision_first_floor",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.collision_too_many",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.collision_no_radius",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.collision_huge",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.gravity",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-look.gravity_count",
+      "at_least": 1
+    },
+    {
+      "fact": "mod.insp-look.gravity_pulls",
+      "at_least": 1
+    },
+    {
+      "fact": "mod.insp-look.grand_stars",
+      "is": 0
+    },
+    {
+      "fact": "mod.insp-look.grand_stars_in_range",
+      "is": 1
+    },
+    {
+      "fact": "mod.insp-look.set_seven",
+      "is": -1
+    },
+    {
+      "fact": "mod.insp-look.set_denied",
+      "is": -5
+    },
+    {
+      "fact": "mod.insp-look.grand_stars_unchanged",
+      "is": 1
+    },
+    {
+      "log": "insp-look: inspect\\.stage_list was given a wrong out; it did nothing\\."
+    },
+    {
+      "log": "insp-look: inspect\\.pick_actor was given a wrong dir; it did nothing\\."
+    },
+    {
+      "log": "insp-look: inspect\\.collision_near was given a wrong capacity; it did nothing\\."
+    },
+    {
+      "log": "insp-look: inspect\\.set_grand_stars was refused: outside Dev Mode it needs the permission inspect\\.progress\\."
+    }
+  ]
+}

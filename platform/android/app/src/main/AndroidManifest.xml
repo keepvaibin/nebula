@@ -105,6 +105,9 @@
                 <data android:pathPattern=".*\\.luma" />
                 <data android:pathPattern=".*\\..*\\.luma" />
                 <data android:pathPattern=".*\\..*\\..*\\.luma" />
+                <data android:pathPattern=".*\\.lumas" />
+                <data android:pathPattern=".*\\..*\\.lumas" />
+                <data android:pathPattern=".*\\..*\\..*\\.lumas" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

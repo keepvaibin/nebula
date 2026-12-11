@@ -25,6 +25,12 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 get_filename_component(nebula_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include_directories("${nebula_root}/native/include")
+# The game's version, from the main project's file, as native/CMakeLists.txt reads it (the mod list's fingerprint
+# includes it: mods.cpp).
+file(STRINGS "${nebula_root}/CMakeLists.txt" nebula_project_line REGEX "^project\\(Nebula VERSION ")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" nebula_version "${nebula_project_line}")
+include("${nebula_root}/cmake/nebula_options.cmake")
+add_compile_definitions(NEBULA_VERSION="${nebula_version}${NEBULA_VERSION_SUFFIX}")
 # The mods importer's archive libraries (zlib, liblzma, libarchive), BoringSSL and zlib's inflate, from third_party.
 set(NEBULA_ARCHIVE_SOURCES "${nebula_root}/third_party/archive" CACHE PATH "zlib, xz and libarchive sources")
 include("${nebula_root}/cmake/archive_deps.cmake")

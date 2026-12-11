@@ -219,6 +219,34 @@ void reload_later(std::string_view mod_id);
 // Game thread, once a frame at its start: a reload_later begun, every 30 frames each dev mod's request (<id>.request)
 // looked for, and a reload under way takes its next step. Without dev mods and with no reload, two tests.
 void dev_frame();
+// Dev Mode's textures reload (CONTRACT-M1-M2 8.3), between dev_frame (game thread) and the renderer (render thread).
+// The renderer builds its texture packs' index again, from the files as they are now, whenever texture_reload_asked()
+// is not the number it last took; once that index is live it says texture_reload_served with that number (at once, and
+// packs_on false, when texture packs are off in the settings). Every replacement is then looked up again: a changed
+// picture shows from its next upload, a few frames later.
+[[nodiscard]] std::uint64_t texture_reload_asked() noexcept;
+void texture_reload_served(std::uint64_t asked, bool packs_on) noexcept;
+// Dev Mode's tables and messages reloads (CONTRACT-M1-M2 8.3). The host's cook of the session's mods again, run on a
+// thread of the reload's own: the mods planned again on the game's own files and cooked to a new store, which then
+// stands for the attached one (AssetStore::replace_overlay). Without it (a host that cooks no mods) both kinds are
+// answered not ok.
+struct OverlayRecook {
+    bool ok = false;
+    bool restart = false;     // only a start can use the mods' files (none were attached at this start)
+    std::size_t changed = 0;  // files and archives whose bytes differ from what a find gave before
+    bool stage = false;       // one of them is a stage's (StageData)
+    bool messages = false;    // one of them is a language's messages (<Language>/MessageData)
+    std::size_t programs = 0; // shaders: the mods' programs built and loaded (those whose text changed)
+    std::string why;          // not ok, or restart: why (a shader's compile error: the compiler's words)
+};
+// The host's cook of the session's mods again (Dev Mode's tables, messages and shaders reloads), on a thread of its own.
+// `shaders`: the mods' programs whose text changed are built and loaded before the cooked files are put in place; a
+// compile error leaves the last cook and its programs as they were.
+void set_overlay_recook(OverlayRecook (*recook)(bool shaders)) noexcept;
+// When a recook changed messages, the game reads them again (game thread): whenever text_reload_asked() is not the number
+// it last took, it reads its messages from the store as it is now and says text_reload_served with that number.
+[[nodiscard]] std::uint64_t text_reload_asked() noexcept;
+void text_reload_served(std::uint64_t asked) noexcept;
 // Sets where unlocked mod achievements are saved (galaxy::achievements::unlock_mod, which returns true when new). When
 // unset (the headless host), unlocks last only for the run.
 void set_achievement_store(bool (*unlock)(std::string_view key)) noexcept;

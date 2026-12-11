@@ -10,6 +10,7 @@
 #include "Game/System/GameSystemSceneController.hpp"
 #include "Game/Util/SingletonHolder.hpp"
 
+#include <nebula_game_api.h>
 #include <nebula_module.h>
 #include <stdlib.h>
 
@@ -599,6 +600,55 @@ namespace luma {
         return nullptr;
     }
 
+    namespace {
+        // Each owner's hooks now (luma_hook_count: a mod's figures, mods 1.2's stats), kept as hooks are added and
+        // removed; game thread only, as adding and removing are.
+        struct OwnerHooks {
+            const void* owner;
+            u32 count;
+        };
+        OwnerHooks* sOwnerHooks = nullptr;
+        u32 sOwnerHooksUsed = 0;
+        u32 sOwnerHooksRoom = 0;
+
+        void countHooks(const void* pOwner, s32 delta) {
+            for (u32 i = 0; i < sOwnerHooksUsed; i++) {
+                if (sOwnerHooks[i].owner != pOwner) {
+                    continue;
+                }
+                const s32 now = static_cast<s32>(sOwnerHooks[i].count) + delta;
+                if (now <= 0) {
+                    sOwnerHooks[i] = sOwnerHooks[--sOwnerHooksUsed];
+                } else {
+                    sOwnerHooks[i].count = static_cast<u32>(now);
+                }
+                return;
+            }
+            if (delta <= 0) {
+                return;
+            }
+            if (sOwnerHooksUsed == sOwnerHooksRoom) {
+                const u32 room = sOwnerHooksRoom == 0 ? 16u : sOwnerHooksRoom * 2u;
+                OwnerHooks* const pGrown = static_cast<OwnerHooks*>(::realloc(sOwnerHooks, room * sizeof(OwnerHooks)));
+                if (pGrown == nullptr) {
+                    return;  // a figure for people: with no memory the owner reads 0, and hooking goes on
+                }
+                sOwnerHooks = pGrown;
+                sOwnerHooksRoom = room;
+            }
+            sOwnerHooks[sOwnerHooksUsed++] = {pOwner, static_cast<u32>(delta)};
+        }
+    }  // namespace
+
+    u32 hookCount(const void* pOwner) {
+        for (u32 i = 0; i < sOwnerHooksUsed; i++) {
+            if (sOwnerHooks[i].owner == pOwner) {
+                return sOwnerHooks[i].count;
+            }
+        }
+        return 0;
+    }
+
     HookResult addHook(const Function* pFunction, HookKind kind, HookCallback pCallback, void* pUser, const void* pOwner, s32 order) {
         prepare();
         if (!tGameThread) {
@@ -631,6 +681,7 @@ namespace luma {
             pNew->hooks[i + 1] = pOld->hooks[i];
         }
         publish(pFunction, pNew);
+        countHooks(pOwner, 1);
         return HookResult_Added;
     }
 
@@ -661,6 +712,7 @@ namespace luma {
             return -1;
         }
         publish(pFunction, pNew);
+        countHooks(pOwner, -1);
         return 0;
     }
 
@@ -678,6 +730,7 @@ namespace luma {
                 continue;
             }
             publish(sSorted[f], pNew);
+            countHooks(pOwner, -static_cast<s32>(removed));
         }
     }
 
@@ -853,4 +906,11 @@ namespace luma {
             callHook(pChain->hooks[i], &call, LUMA_GUARD_TELL, &answer);
         }
     }
+}
+
+extern "C" {
+// The hooks `owner` (a mod's LumaMod) has now: a figure of mods 1.2's stats, found by the host by name. Game thread.
+NEBULA_GAME_API uint32_t luma_hook_count(const void* pOwner) {
+    return luma::hookCount(pOwner);
+}
 }

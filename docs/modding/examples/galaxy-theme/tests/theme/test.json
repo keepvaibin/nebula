@@ -1,0 +1,29 @@
+{
+  "harness": 1,
+  "name": "good-egg-theme",
+  "about": "Entering Good Egg Galaxy plays the mod's theme, looped, in place of the galaxy's music",
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "kit.stage: music galaxy-theme:GoodEggTheme over EggStarGalaxy"
+    },
+    {
+      "fact": "audio.music",
+      "has": {
+        "looping": 1
+      }
+    }
+  ]
+}

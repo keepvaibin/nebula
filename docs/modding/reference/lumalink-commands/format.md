@@ -21,6 +21,12 @@ lumalink format moon-jump/source
 lumalink format [OPTIONS] <PATH>...
 ```
 
+## Arguments
+
+| Argument | Description |
+|---|---|
+| `<PATH>...` | .lum files, or folders (every .lum under each). |
+
 ## Options
 
 | Option | Description |

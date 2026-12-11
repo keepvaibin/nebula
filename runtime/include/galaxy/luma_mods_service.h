@@ -62,4 +62,12 @@ void set_chunk_half(LumaSaveKept kept_ids, LumaSaveForget forget) noexcept;
 // and the next session derives them again, in the order they are asked). Logs when the wait runs out.
 void flush_ids(unsigned wait_ms) noexcept;
 
+// Game thread, at each hot reload's end (mod_plugins.cpp end_reload): `id` reloaded or not (`ok`) in `ms`
+// milliseconds, `result` the .reload result's JSON. Counted for mods 1.2's stats, and told to every running mod that
+// watches reloads (watch_reload: one RELOAD event at its next frame).
+void reload_ended(std::string_view id, std::string_view result, std::uint32_t ms, bool ok);
+// Game thread, at the services' start (luma_services_host): the game module's exports mods 1.2's stats read
+// (luma_hook_count, luma_draw_primitives, luma_guard_caught). Without one, its figure reads 0.
+void set_game(void* (*find_symbol)(const char*)) noexcept;
+
 }  // namespace galaxy::luma_mods

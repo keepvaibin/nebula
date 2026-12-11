@@ -103,7 +103,7 @@ bool settings_pad_toggles_navigates_and_hides_buttons() {
                  "Menu then View still toggles");
     s = step(0u, true, 750u);
     s = step(pad::kStart, true, 760u);
-    ok &= expect(only_key(s, pad::kKeyClose), "Menu alone closes the overlay");
+    ok &= expect(only_key(s, pad::kKeyMenu), "Menu alone closes the overlay (as View+Menu: no question's answer)");
     // Every key one poll can emit reaches the overlay (P-287: four slots dropped the last two).
     s = step(0u, true, 800u);
     s = step(pad::kShoulderLeft | pad::kShoulderRight | pad::kA | pad::kY | pad::kX | pad::kDown, true, 810u);

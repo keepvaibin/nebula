@@ -1,0 +1,111 @@
+{
+  "harness": 1,
+  "name": "2516-mouse-capture",
+  "about": "input 1.5: mouse_state and mouse_wheel refusals, the wheel 0 with none turned; capture_game_input: while on, the game reads no A the harness holds and game_raw reads it; off, the game reads the next hold",
+  "proves": [
+    "services.input"
+  ],
+  "mods": [
+    "../mods/in-capture"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.in-capture.running",
+        "exists": true
+      },
+      "hold": [
+        "A"
+      ],
+      "frames": 30
+    },
+    {
+      "after": {
+        "fact": "mod.in-capture.released",
+        "exists": true
+      },
+      "hold": [
+        "A"
+      ],
+      "frames": 30
+    },
+    {
+      "after": {
+        "fact": "mod.in-capture.game_a_after",
+        "at_least": 25
+      },
+      "end": true,
+      "timeout": 1200
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.in-capture.mouse_small",
+      "is": -1
+    },
+    {
+      "fact": "mod.in-capture.mouse_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.in-capture.mouse_status_known",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-capture.mouse_buttons_known",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-capture.wheel_status",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-capture.wheel_at_rest",
+      "is": 1
+    },
+    {
+      "fact": "mod.in-capture.wheel_null",
+      "is": -1
+    },
+    {
+      "fact": "mod.in-capture.capture_two",
+      "is": -1
+    },
+    {
+      "fact": "mod.in-capture.capture_on",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-capture.capture_on_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-capture.captured_raw_a",
+      "at_least": 25
+    },
+    {
+      "fact": "mod.in-capture.captured_game_a",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-capture.capture_off",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-capture.capture_off_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-capture.game_a_after",
+      "at_least": 25
+    },
+    {
+      "log": "in-capture: input\\.mouse_state was given a LumaInputMouse of 24 bytes; it needs at least 28\\.",
+      "times": 1
+    }
+  ]
+}

@@ -28,7 +28,7 @@ lumalink list [OPTIONS] <ITEM> [FILTER]
 | Argument | Description |
 |---|---|
 | `[FILTER]` | Only those whose path or column holds this (tables, models); the folder (files); the language (messages). |
-| `<ITEM>` | A .luma file, or what to list from your imported game: tables, models, messages, sounds or files. |
+| `<ITEM>` | A .luma or .lumas file, or what to list from your imported game: tables, models, messages, sounds or files. |
 
 ## Options
 

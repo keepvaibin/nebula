@@ -13,7 +13,7 @@ When LumaLink builds a mod, each mistake it finds in the scripts is a line with 
 error S0012: `&&` is written `and` (source/main.lum:2:10)
 ```
 
-An error stops the build: nothing is built until every error is put right. A note does not stop it. LumaLink lists every error and note of a build, not only the first. It writes the message in the language it speaks (`--language`, one of the game's 14).
+An error stops the build: nothing is built until every error is put right. A note does not stop it. `lumalink check` on a mod folder runs the same checks on its scripts and lists their errors and notes before the validator's report, with a count line of their own, such as `Scripts (source/): Errors: 0. Notes: 1.` No library is built. LumaLink lists every error and note of a build, not only the first. It writes the message in the language it speaks (`--language`, one of the game's 14).
 
 In the messages below, a word in braces is filled in for each mistake: `{found}` is what the script has, `{expected}` what the rule wants, `{what}` the kind of thing, `{name}` a name.
 
@@ -181,7 +181,13 @@ Codes S0901 and above are script errors while the game runs, not build codes. Fo
 | S0160 | error | {need} was built with another LumaLink (runtime layout {found}, this one {layout}); rebuild {need} with a current LumaLink |
 | S0161 | error | task `{found}` takes no `var` parameter: it runs on after the call, when the caller's value may be gone; give the value back as the task's result |
 | S0162 | error | `optional` goes before a call of a game function, such as `optional MR::f(x)`: only a game function can be missing from a game |
+| S0163 | error | the game reads `{field}` without testing it for none: write a `{expected}`. To clear it on purpose, do it in an `extern c fn` |
+| S0164 | note | `{call}` needs the permission "{permission}", and luma.json does not ask for it: {when}. Add it with lumalink add permission {permission} MOD-FOLDER --why "what it is for" |
 | S0800 | error | LumaLink cannot build {what} yet |
+
+## What S0164 names
+
+S0164 is a call that needs a permission the mod's `luma.json` does not ask for. It is given for a service function whose description names a permission, such as `inspect.set_grand_stars`, and for a library function whose description names one, such as LumaKit's `progress.set_grand_stars`. The message says when the game refuses the call: always, or only outside Dev Mode.
 
 ## What S0800 names
 
@@ -280,7 +286,7 @@ S0800 is a construct that LumaScript has and LumaLink cannot build yet. These ar
 * a service function taking or giving {type}
 * a service its header gives no version
 * a set in JSON
-* a stream whose events' fields or takes are not written yet
+* a stream whose events' fields or takes LumaLink does not write
 * a string
 * a string as {type}
 * a struct function called without its value
