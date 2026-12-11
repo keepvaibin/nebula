@@ -3,6 +3,7 @@
 // scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene
 // is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
 // none.
+#include "galaxy/render/affine.h"
 #include "galaxy/render/render_config.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_stages.h"
@@ -294,23 +295,25 @@ bool the_indirect_light_plans_its_passes() {
         clear_in.indirect = with_indirect;
         const RtPlan clear_plan = rt_plan(clear_in);
         std::vector<std::string_view> clear_names;
-        std::uint32_t at_clear = 0u, at_apply = 0u;
+        std::uint32_t at_clear = 0u, at_apply = 0u, at_clear_time = 0u;
         for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
             const RtNode& node = kRtNodes[clear_plan.nodes[n]];
             if (node.clear) {
                 clear_names.emplace_back(node.name);
             }
             at_clear = node.shader == RtShader::Clear ? n : at_clear;
+            at_clear_time = node.shader == RtShader::ClearTime ? n : at_clear_time;
             at_apply = node.shader == RtShader::Apply ? n : at_apply;
         }
-        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear"};
+        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear", "clear-time"};
         bool cache = false;
         for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
             cache = cache || kRtNodes[clear_plan.nodes[n]].shader == RtShader::SharcUpdate;
         }
-        ok &= expect(clear_plan.clear && clear_plan.cache && cache && clear_names == expected && at_clear < at_apply,
-                     with_indirect ? "water or glass: the clear layer's five passes before the apply"
-                                   : "water or glass without the sky and bounce light: the same five, the radiance cache for them");
+        ok &= expect(clear_plan.clear && clear_plan.cache && cache && clear_names == expected && at_clear < at_clear_time &&
+                         at_clear < at_apply,
+                     with_indirect ? "water or glass: the clear layer's six passes (its colour then its filter over time) before the apply"
+                                   : "water or glass without the sky and bounce light: the same six, the radiance cache for them");
     }
     RtPlanInput clear_reference{true, true, true};
     clear_reference.reference = true;
@@ -817,8 +820,12 @@ bool active_runs_the_graph() {
     RtFrameInput with_clear = world.input();
     with_clear.clear = true;
     const RtFrameReport clear = walk.frame(with_clear);
-    ok &= expect(clear_nodes() == 5u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
-                 "water or glass: the clear layer's visibility, surfaces, sun, T and colour, then the apply");
+    ok &= expect(clear_nodes() == 6u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
+                 "water or glass: the clear layer's visibility, surfaces, sun, T, colour and its filter over time, then the apply");
+    const void* const raw_clear = reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::Clear)} + 1u);
+    ok &= expect(walk.image(RtRes::Clear) != rt::kNoImage && walk.image(RtRes::ClearAverage) != rt::kNoImage &&
+                     clear.clear_texture != raw_clear,
+                 "the renderer draws the clear layer's colour over time (rt_clear_time.hlsl), not its single frame");
 
     // What the frame lacks: it says why and records no pass of the graph.
     ++world.frame_index;
@@ -838,6 +845,44 @@ bool active_runs_the_graph() {
 
     walk.stop();
     ok &= expect(!walk.started(), "stopping lets everything go");
+    return ok;
+}
+
+// The eye held: a view the same as the frame before's, its move made as rt_glue.cpp makes it (the view times the inverse
+// of the view before, in floats), is held at every distance from the world's origin; a real move or turn, however
+// small against the scene, is not.
+bool a_still_view_is_held_anywhere() {
+    bool ok = true;
+    const auto input = [](const Affine34& now, const Affine34& before) {
+        RtFrameInput in;
+        Affine34 world_from_eye{}, world_from_before{};
+        (void)affine_inverse(now, world_from_eye);
+        (void)affine_inverse(before, world_from_before);
+        const Affine34 eye_from_before = affine_multiply(now, world_from_before);
+        std::memcpy(in.world_from_eye, world_from_eye.data(), sizeof(in.world_from_eye));
+        std::memcpy(in.eye_from_before, eye_from_before.data(), sizeof(in.eye_from_before));
+        return in;
+    };
+    // A view turned about two axes (no term of it 0 or 1), its eye `away` units out along (0.6, 0.48, -0.64).
+    const auto view = [](float away, float nudge, float turn) {
+        const float a = 0.7f + turn, b = 0.4f, ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+        const float r[3][3] = {{ca, 0.0f, -sa}, {sa * sb, cb, ca * sb}, {sa * cb, -sb, ca * cb}};
+        const float eye[3] = {0.6f * away + nudge, 0.48f * away, -0.64f * away};
+        Affine34 v{};
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                v[static_cast<std::size_t>(i * 4 + j)] = r[i][j];
+            }
+            v[static_cast<std::size_t>(i * 4 + 3)] = -(r[i][0] * eye[0] + r[i][1] * eye[1] + r[i][2] * eye[2]);
+        }
+        return v;
+    };
+    for (const float away : {0.0f, 300.0f, 2000.0f, 8000.0f, 30000.0f, 120000.0f}) {
+        const Affine34 still = view(away, 0.0f, 0.0f);
+        ok &= expect(rt_view_held(input(still, still)), "a still view is held, however far from the origin");
+        ok &= expect(!rt_view_held(input(view(away, 0.05f + 2e-6f * away, 0.0f), still)), "a move of a twentieth of a unit is not");
+        ok &= expect(!rt_view_held(input(view(away, 0.0f, 3e-4f), still)), "a turn of 0.0003 radians is not");
+    }
     return ok;
 }
 
@@ -1816,6 +1861,7 @@ int main() {
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= the_reference_traces_every_sample();
+    ok &= a_still_view_is_held_anywhere();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_guides_are_made_when_asked();
     ok &= the_signals_go_raw_only_with_the_guides();

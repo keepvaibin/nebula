@@ -2,15 +2,17 @@
 
 The tracer takes each material's colour from the game's own shading program (the cook's albedo, rt_measure.rs); a program read
 wrong turns a surface another hue (RTAAA-019: Freezeflame's tower solid magenta). Light may brighten or darken a
-surface, never turn it another colour. Two checks, on captures a QA batch made (cap-TAG/<stop>-on-<api>.png beside
+surface, never turn it another colour. RT off is read for that identity alone (RT-AAA-DEFINITIVE-SPEC 0: red stays
+red, grass stays green), never as the light, shade or depth the traced picture should have. Two checks, on captures a QA batch made (cap-TAG/<stop>-on-<api>.png beside
 <stop>-off-<api>.png):
 
   hue      every box of locks.tsv: where both pictures' mean colour has a hue (saturation 0.2 or more), the traced
-           one's is within 15 degrees of RT off's; and the box's magenta share (hue 285-335, saturation 0.4 or more)
+           one's is within 45 degrees of RT off's (the same colour; the 15 of m10 graded closeness to RT off); and the box's magenta share (hue 285-335, saturation 0.4 or more)
            is no more than RT off's plus 2 points.
   beacon   the Observatory at 0, 1, 3 and 6 Grand Stars (lk-astro-gN): the beacon box's brightness follows RT off's
            order from count to count (a step RT off makes 10% brighter or darker the traced picture makes the same
-           way), its hue moves where RT off's moves (more than 15 degrees), and each count passes the hue check.
+           way), its hue moves where RT off's moves (more than 15 degrees: the beacon's own turn with the count), and
+           each count passes the hue check.
 
     python -X utf8 -I tools/rt_colour_invariants.py hue CAPDIR LOCKS.tsv [--api d3d12] [--only L-NAME ...]
     python -X utf8 -I tools/rt_colour_invariants.py beacon CAPDIR LOCKS.tsv [--api d3d12]
@@ -28,7 +30,8 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
-HUE_LIMIT = 15.0  # degrees
+HUE_LIMIT = 45.0  # degrees: past it another colour
+BEACON_TURN = 15.0  # degrees: the beacon's hue turns with the Grand Star count where RT off's turns this much
 HUED = 0.2  # the mean colour's saturation from which it has a hue
 MAGENTA = (285.0, 335.0)
 MAGENTA_SATURATION = 0.4
@@ -174,8 +177,8 @@ def judge_beacon(on: list[BoxColour], off: list[BoxColour]) -> list[str]:
         if off_step <= -STEP and on_step >= 0.0:
             faults.append(f"{was} -> {now} Grand Stars: RT off darkens {100 * off_step:+.0f}%, traced {100 * on_step:+.0f}%")
         hued = min(off[k].saturation, off[k - 1].saturation) >= HUED
-        if hued and hue_apart(off[k].hue, off[k - 1].hue) > HUE_LIMIT and \
-                min(on[k].saturation, on[k - 1].saturation) >= HUED and hue_apart(on[k].hue, on[k - 1].hue) <= HUE_LIMIT / 3.0:
+        if hued and hue_apart(off[k].hue, off[k - 1].hue) > BEACON_TURN and \
+                min(on[k].saturation, on[k - 1].saturation) >= HUED and hue_apart(on[k].hue, on[k - 1].hue) <= BEACON_TURN / 3.0:
             faults.append(f"{was} -> {now} Grand Stars: RT off's beacon turns {hue_apart(off[k].hue, off[k - 1].hue):.0f} degrees, "
                           f"the traced one {hue_apart(on[k].hue, on[k - 1].hue):.0f}")
     return faults

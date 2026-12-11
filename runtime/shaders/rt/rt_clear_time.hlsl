@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The clear layer's filter over time: the colour of water, glass, ice, bubbles and crystals (rt_clear.hlsl: one ray of
+// each light a pixel and frame, its stipple plain on shallow water and on a bubble's film) averaged with what the same
+// surface point showed in the frames before, found by where it was (the clear layer's motion) and taken only where the
+// pixel there was the same item at the same depth (its guide's: a moving edge, a bubble that pops, leaves no trail).
+// The history is held inside what this frame shows over three by three pixels of the same item, their mean give or
+// take 1.25 of their spread (rt_near_time.hlsl's rule), so a wave's or a moving reflection's change is taken at once,
+// and a lone pixel brighter than all eight of its neighbours of the same item is first brought down to the brightest of
+// them (a firefly: one light ray's lucky hit). The cover (a) is this frame's: the renderer draws rgb over the scene by
+// it (RenderCore::rt_clear_over), so an edge stays where it is.
+#include "rt_bindings.hlsli"
+#include "rt_frame.hlsli"
+
+Texture2D<float4> g_clear : register(t9);         // rt_clear.hlsl: rgb in the display's range, a the cover
+Texture2D<float4> g_history : register(t10);      // the frame before's output (rgb)
+Texture2D<float4> g_guide : register(t11);        // the clear layer's surfaces: r the distance, g b the item, a the normal
+Texture2D<float4> g_guide_before : register(t12);
+Texture2D<float4> g_motion : register(t13);       // xy the move in pixels, z the distance before (0: not known)
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);  // rgb over time, a this frame's cover
+// Pass constants: g_pass.w 1: the clear layer ran the frame before (its history and guide hold it).
+
+// The frames the average holds at most: water's waves move its reflections every frame, so a short memory.
+float most_frames() {
+    return 8.0f * rt_history_scale();
+}
+
+bool same_item(float4 guide, float4 other) {
+    return other.a != 0.0f && other.g == guide.g && other.b == guide.b;
+}
+
+bool same_surface(float4 guide, float4 before, float away) {
+    return same_item(guide, before) && abs(before.r - away) < 0.02f * away + 1.0f;
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint width, height;
+    g_out.GetDimensions(width, height);
+    if (id.x >= width || id.y >= height) {
+        return;
+    }
+    const int2 pixel = int2(id.xy);
+    const float4 raw = g_clear.Load(int3(pixel, 0));
+    const float4 guide = g_guide.Load(int3(pixel, 0));
+    if (raw.a <= 0.0f || guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // nothing clear here, or raw signals: through
+        g_out[id.xy] = rt_finite(raw);
+        return;
+    }
+    // This frame's neighbours of the same item: their mean and spread, and the brightest of the eight around.
+    float3 first = raw.rgb, square = raw.rgb * raw.rgb, brightest = float3(0.0f, 0.0f, 0.0f);
+    float taps = 1.0f;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            if (x == 0 && y == 0) {
+                continue;
+            }
+            const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
+            if (!same_item(guide, g_guide.Load(int3(at, 0)))) {
+                continue;
+            }
+            const float4 near = g_clear.Load(int3(at, 0));
+            if (near.a <= 0.0f) {
+                continue;
+            }
+            first += near.rgb;
+            square += near.rgb * near.rgb;
+            brightest = max(brightest, near.rgb);
+            taps += 1.0f;
+        }
+    }
+    // A firefly: brighter than every neighbour of its item (with four or more of them), down to the brightest.
+    const float3 here = taps >= 5.0f ? min(raw.rgb, brightest) : raw.rgb;
+    const float3 mean = first / taps;
+    const float3 spread = sqrt(max(square / taps - mean * mean, 0.0f));
+    const float3 low = min(here, max(mean - 1.25f * spread, 0.0f)), high = max(here, mean + 1.25f * spread);
+
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    float weight = 0.0f;
+    if (rt_history() && g_pass.w != 0u) {
+        const float4 motion = g_motion.Load(int3(pixel, 0));
+        if (motion.z > 0.0f) {
+            const float2 at = float2(id.xy) + motion.xy;
+            const float2 corner = floor(at);
+            const float2 part = at - corner;
+            for (int tap = 0; tap < 4; ++tap) {
+                const int2 offset = int2(tap & 1, tap >> 1);
+                const int2 from = int2(corner) + offset;
+                if (from.x < 0 || from.y < 0 || from.x >= int(width) || from.y >= int(height)) {
+                    continue;
+                }
+                if (!same_surface(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
+                    continue;
+                }
+                const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
+                sum += g_history.Load(int3(from, 0)).rgb * w;
+                weight += w;
+            }
+        }
+    }
+    if (weight < 0.01f) {
+        g_out[id.xy] = rt_finite(float4(here, raw.a));
+        return;
+    }
+    // The history's share by how much of the reprojected footprint is the same surface: half or more keeps it whole
+    // (rt_near_time.hlsl's rule), a sliver beside a disocclusion little.
+    const float share = lerp(1.0f, 1.0f / most_frames(), saturate(weight * 2.0f));
+    g_out[id.xy] = rt_finite(float4(lerp(clamp(sum / weight, low, high), here, share), raw.a));
+}

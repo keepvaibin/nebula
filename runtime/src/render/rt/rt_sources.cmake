@@ -79,6 +79,7 @@ if(TARGET galaxy_render_vk)
     galaxy_test(galaxy_rt_vk_context_tests SOURCES "${galaxy_rt_render_dir}/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
 endif()
 galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_tests.cpp" "${galaxy_rt_render_dir}/core/rt_walk.cpp"
+    "${galaxy_rt_render_dir}/affine.cpp"
     "${galaxy_rt_render_dir}/core/rt_emitters.cpp" "${galaxy_rt_render_dir}/core/rt_stages.cpp"
     "${galaxy_rt_dir}/rt_geometry.cpp" "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp"
     "${galaxy_rt_dir}/rt_active.cpp" "${galaxy_rt_dir}/rt_caps.cpp" "${galaxy_rt_dir}/rt_shaders.cpp")

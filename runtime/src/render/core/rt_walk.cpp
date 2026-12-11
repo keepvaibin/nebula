@@ -103,7 +103,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Guide Diffuse Hit", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Guide Specular Motion", ImageFormat::Rg16f, RtSize::Guides, false},
     {"Nebula RT Clear Item Map", ImageFormat::Rg32ui, RtSize::Full, false},
-    {"Nebula RT Clear Guide", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Clear Guide", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"clear-guide-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Normal", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Motion", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Material", ImageFormat::Rgba8, RtSize::Full, false},
@@ -113,6 +114,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Clear Average", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"clear-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Volume", ImageFormat::Rgba16f, RtSize::Froxel, true},
     {"volume-before", ImageFormat::Rgba16f, RtSize::Froxel, false},
     {"Nebula RT Volume Lights", ImageFormat::Rgba16f, RtSize::Froxel, true},
@@ -211,20 +214,27 @@ struct SkinConstants {
     float root[3][4];      // the root's space from the eye's: here the world's, so the posed vertices are the world's
 };
 
-// The eye stands where it stood the frame before: its move from there none, to a part in ten thousand (the path
-// tracer's means go on; the radiance cache's cells do not age).
+}  // namespace
+
 bool rt_view_held(const RtFrameInput& in) noexcept {
+    // The eye's farthest coordinate: a still view's move, the view times the inverse of the same view in floats, keeps
+    // up to 2.4e-7 of the eye's distance from the world's origin (1e-4 alone held no still view past ~1000 units, so the
+    // path tracer's means started again every frame at 16 paths and the radiance cache aged under a still view).
+    float away = 0.0f;
+    for (int r = 0; r < 3; ++r) {
+        away = std::max(away, std::fabs(in.world_from_eye[r][3]));
+    }
+    const float moved_most = 1e-4f + 1e-6f * away;
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 4; ++c) {
-            if (!(std::fabs(in.eye_from_before[r][c] - (r == c ? 1.0f : 0.0f)) <= 1e-4f)) {
+            const float most = c == 3 ? moved_most : 1e-4f;
+            if (!(std::fabs(in.eye_from_before[r][c] - (r == c ? 1.0f : 0.0f)) <= most)) {
                 return false;
             }
         }
     }
     return true;
 }
-
-}  // namespace
 
 const RtResInfo& rt_res_info(RtRes res) noexcept { return kInfo[static_cast<std::size_t>(res)]; }
 
@@ -1273,6 +1283,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = shade_at;
             } else if (node.shader == RtShader::ReflectTime) {
                 pc.pass[3] = history && reflect_before_ ? 1u : 0u;  // the walk before's average and frames are its own
+            } else if (node.shader == RtShader::ClearTime) {
+                pc.pass[3] = history && clear_before_ ? 1u : 0u;  // the walk before's average and clear guide are its own
             } else if (node.shader == RtShader::ReflectSpace) {
                 pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
             } else if (node.shader == RtShader::RrGuides) {
@@ -1518,14 +1530,17 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             report.guides = report.guides && report.guide_textures[g] != nullptr;
         }
     }
-    if (report.factor && written[static_cast<std::size_t>(RtRes::Clear)] != 0u) {
-        report.clear_texture = backend_.image_to_sample(image(RtRes::Clear));
+    // The clear layer's colour over time where its filter ran, else as traced (the path-traced reference's).
+    const bool clear_timed = written[static_cast<std::size_t>(RtRes::ClearAverage)] != 0u;
+    if (report.factor && (clear_timed || written[static_cast<std::size_t>(RtRes::Clear)] != 0u)) {
+        report.clear_texture = backend_.image_to_sample(image(clear_timed ? RtRes::ClearAverage : RtRes::Clear));
     }
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::LightsOut)] != 0u;
     lamps_seen_before_ = written[static_cast<std::size_t>(RtRes::LampsSeen)] != 0u;
     reflect_before_ = written[static_cast<std::size_t>(RtRes::ReflectAverage)] != 0u;
+    clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
     volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;
     paths_before_ = written[static_cast<std::size_t>(RtRes::PathV)] != 0u;

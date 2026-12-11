@@ -67,6 +67,7 @@ bool rt_count_items() {
 // x and y over 8; row 0 the traced pixels the item map names no item, row r item r (from 1); the rows the bins hold.
 constexpr std::uint32_t kRtItemCensusWords = 3u, kRtItemCensusRows = 2u * rt::kOccluderBins / kRtItemCensusWords;
 constexpr std::uint64_t kRtCensusEvery = 32u;  // frames between censuses
+constexpr std::uint64_t kRtPathsTellEvery = 30u;  // frames between the path-traced reference's counts (--diagnostics rt-paths)
 
 // Each item the census counted on screen, most pixels first: its row, pixels, the middle of them (render pixels) and
 // its material's name.
@@ -1724,6 +1725,29 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                                          rt_->frame_raster_over.end());
         }
         // The draws the review hides while tracing stay left out (rt_review_hidden, the walk's start: frame_hidden_review).
+        // The path-traced reference's means (--diagnostics rt-paths; rt_reference.hlsl counters 58 to 61, the slot's last
+        // frame) every kRtPathsTellEvery frames: the paths each traced pixel holds, the proof of a picture's ground truth.
+        if (in.paths && counts && frame_index_ % kRtPathsTellEvery == 0u) {
+            const std::uint32_t traced = counted[58];
+            const std::uint32_t fewest = traced != 0u ? core::kRtPathsMost - std::min(counted[61], core::kRtPathsMost) : 0u;
+            const char* median = traced == 0u                     ? "none"
+                                 : 2u * counted[60] >= traced     ? "the most kept"
+                                 : 2u * counted[59] >= traced     ? "1024 or more"
+                                                                  : "under 1024";
+            // The view's move from the frame before and the eye's farthest coordinate: the means start again past what
+            // rt_walk.cpp rt_view_held holds (a turn of 1e-4, a move of 1e-4 and a millionth of that coordinate).
+            double turned = 0.0, moved = 0.0, eye_out = 0.0;
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    turned = std::max(turned, std::fabs(double{in.eye_from_before[r][c]} - (r == c ? 1.0 : 0.0)));
+                }
+                moved = std::max(moved, std::fabs(double{in.eye_from_before[r][3]}));
+                eye_out = std::max(eye_out, std::fabs(double{in.world_from_eye[r][3]}));
+            }
+            std::fprintf(stderr, "[rt] frame %llu: paths a pixel: %u pixels traced, the fewest %u, the median %s; %u at 1024 or more, %u at the most kept (%u); the view's move %.2g turned, %.2g units, the eye's farthest coordinate %.0f\n",
+                         static_cast<unsigned long long>(frame_index_), traced, fewest, median, counted[59], counted[60], core::kRtPathsMost,
+                         turned, moved, eye_out);
+        }
         if (frame_index_ >= rt_->next_summary) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.
             rt_->next_summary = frame_index_ + kRtSummaryFrames;

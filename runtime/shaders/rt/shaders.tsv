@@ -36,6 +36,7 @@ apply	rt_apply.hlsl	main	table
 accumulate	rt_accumulate.hlsl	main	table
 clear	rt_clear.hlsl	main	table
 volume_ref	rt_volume_ref.hlsl	main	table
+clear_time	rt_clear_time.hlsl	main	table
 metalfx_guides	rt_metalfx_guides.hlsl	main	extra
 nrd_pack	rt_nrd_pack.hlsl	nrd_pack	extra
 nrd_pack_sh	rt_nrd_pack.hlsl	nrd_pack_sh	extra

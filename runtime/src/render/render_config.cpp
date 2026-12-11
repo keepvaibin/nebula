@@ -170,6 +170,8 @@ static constexpr const char* kRtLevelKeys[6] = {"ray_tracing_sun",         "ray_
 static constexpr const char* kRtLevelNames[5] = {"off", "low", "medium", "high", "ultra"};
 // The denoiser's names in config.ini, by RenderConfig::ray_tracing_denoiser.
 static constexpr const char* kRtDenoiserNames[4] = {"auto", "dlss", "built-in", "nrd"};
+// The landing shadow's names in config.ini, by RenderConfig::ray_tracing_landing_shadow.
+static constexpr const char* kRtLandingShadowNames[3] = {"off", "airborne", "classic"};
 
 static bool parse_bool(const char* v, bool def) {
     if (std::strcmp(v, "1") == 0 || std::strcmp(v, "true") == 0) return true;
@@ -222,6 +224,9 @@ static void apply_kv(RenderConfig& cfg, const char* key, const char* val) {
                                    : ::galaxy::text_iequal(val, "builtin") || ::galaxy::text_iequal(val, "off")
                                        ? RenderConfig::kRtDenoiserBuiltIn
                                        : parse_choice(val, kRtDenoiserNames, cfg.ray_tracing_denoiser);
+    }
+    else if (std::strcmp(key, "ray_tracing_landing_shadow") == 0) {
+        cfg.ray_tracing_landing_shadow = parse_choice(val, kRtLandingShadowNames, cfg.ray_tracing_landing_shadow);
     }
     // A file from before the denoiser's key: DLSS Ray Reconstruction 0 auto, 1 on, 2 off, the denoiser's own numbers.
     else if (std::strcmp(key, "ray_tracing_reconstruction") == 0) cfg.ray_tracing_denoiser = std::min(parse_uint(val, cfg.ray_tracing_denoiser), 2u);
@@ -723,6 +728,7 @@ bool save_render_config_to_file() {
         contents << kRtLevelKeys[p] << '=' << kRtLevelNames[std::min(cfg.ray_tracing_levels[p], 4u)] << '\n';
     }
     contents << "ray_tracing_denoiser=" << kRtDenoiserNames[std::min(cfg.ray_tracing_denoiser, 3u)] << '\n'
+             << "ray_tracing_landing_shadow=" << kRtLandingShadowNames[std::min(cfg.ray_tracing_landing_shadow, 2u)] << '\n'
              << "post_process=" << (cfg.post_process ? 1u : 0u) << '\n'
              << "aa=" << cfg.aa_mode << '\n'
              << "smaa_quality=" << cfg.smaa_quality << '\n'
