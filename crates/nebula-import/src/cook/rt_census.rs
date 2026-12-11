@@ -98,6 +98,23 @@ pub const CRYSTAL_BODIES: [(&str, &str); 23] = [
     ("bosskameck", "StickJewelIndTex_v"),
     ("spinningbox", "lambert15"),
 ];
+/// Crystals that stand in the void (Space Junk's deck and the assembly blocks' crystals): CRYSTAL with a translucent
+/// body of VOID_CRYSTAL_BODY in the crystal's own colour (its cast or its art), so against black space the crystal shows
+/// its own substance. Clear whole (body 0), a crystal over nothing showed nothing: Mario's mint deck a black hole, the
+/// blocks' crystals black (RTAAA-023, m10-m13 against RT off). The breakable gems (cages, boxes) stay clear whole: a
+/// void crystal is never one of them.
+pub const VOID_CRYSTALS: [(&str, &str); 5] = [
+    ("starduststartplanet", "CryA_v"),
+    ("assemblyblockplanet", "CryA_v"),
+    ("assemblyblockplanet", "CryB_v"),
+    ("assemblyblockparts?", "crystal_v"),
+    ("assemblyblockpartstimera", "crystal_v"),
+];
+pub const VOID_CRYSTAL_BODY: f32 = 0.28;
+pub const VOID_CRYSTAL: Recipe = Recipe { body: Some(VOID_CRYSTAL_BODY), ..CRYSTAL };
+/// The range a translucent body in the void keeps (VOID_CRYSTAL_BODY, FROSTED_VOID_BODY): enough substance to read
+/// over black, little enough that what is inside or behind still shows.
+pub const VOID_BODY_RANGE: (f32, f32) = (0.26, 0.32);
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
 /// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
 pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
@@ -227,6 +244,32 @@ pub const SPHERES: [(&str, &str); 6] = [
     ("reversegravitytowerplanetlow", "IceMat_v"),
     ("astrodomeentrancemachine", "mekadome1_v"),
 ];
+/// Space Junk's dome and balls (frosted glass in the void): SPHERE with a frosted body of FROSTED_VOID_BODY in a pale
+/// cyan-white, its crisp mirror and the view through kept. Clear whole over black space they read as bare rings and
+/// the dome vanished, where RT off shows luminous milky globes with their planets inside (RTAAA-023, m10-m13).
+pub const FROSTED_VOID_GLASS: [(&str, &str); 2] = [("bluestarcupsuleplanet", "FaceMat_v"), ("ufobluestarcupsule", "FaceMat")];
+pub const FROSTED_VOID_BODY: f32 = 0.30;
+pub const FROSTED_SPHERE: Recipe = Recipe { body: Some(FROSTED_VOID_BODY), ..SPHERE };
+/// Their colour a pale cyan-white (a SPHERE_CASTS hue, at a saturation of at most FROSTED_VOID_SAT_MOST and a largest
+/// channel of at least FROSTED_VOID_VALUE_LEAST): RT off's globes, 95 135 137 over black, never a deep blue body.
+pub const FROSTED_VOID_SAT_MOST: f32 = 0.45;
+pub const FROSTED_VOID_VALUE_LEAST: f32 = 0.9;
+/// Space Junk's glass tube (the rolling step's lambert12_v): a thin pane of frosted teal glass,
+/// VOID_TUBE, its colour a crystal cast. With no row it cooked clear and untinted and showed black over space, where RT
+/// off shows a teal tube (80 150 148).
+pub const VOID_TUBES: [(&str, &str); 1] = [("stardustrollingstepa", "lambert12_v")];
+pub const VOID_TUBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.30), body: Some(FROSTED_VOID_BODY) };
+/// The water-filled glass globes (Snow Cap's, Space Junk's water planets: lavatransparentplanet, near and far): a thin
+/// smooth glass pane, WATER_GLOBE (body 0, so nothing hazes it), crisp highlights and a clear view of the island inside, in the cyan-blue of the water that
+/// fills it (WATER_GLOBE_HUE, WATER_GLOBE_SAT): the game paints that water with its inner shell (BackMat, a tinted
+/// copy of the frame), which the tracer leaves out. With no row the globe cooked clear white and showed no water
+/// (RTAAA-024).
+pub const WATER_GLOBES: [(&str, &str); 2] = [("lavatransparentplanet", "FaceMat"), ("lavatransparentplanetlow", "FaceMat")];
+pub const WATER_GLOBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.5), tint_keep: Some(0.30), body: Some(0.0) };
+/// The globe's inner shell, the game's water (a tinted copy of the frame): left out while tracing, its colour the row's.
+pub const WATER_GLOBE_SHELLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat")];
+pub const WATER_GLOBE_HUE: (f32, f32) = (190.0, 205.0);
+pub const WATER_GLOBE_SAT: (f32, f32) = (0.6, 0.9);
 /// A sphere whose program's colour is a register the game sets live (the cooked one white): its row gives the light cyan
 /// cast the owner asks of clear glass (a cast, never the game's full cyan; RTAAA-002's crystals the same), as a colour
 /// whose hue is in SPHERE_CAST_HUE and saturation in SPHERE_CAST_SAT. The Snow Capsule's ball laid its cooked white
@@ -564,15 +607,16 @@ pub const PURPLE_METAL: f32 = 0.5;
 pub const PURPLE_COINS: [(&str, &str); 1] = [("purplecoin", "lambert3_v")];
 /// The purple coin's colour (RTAAA-040): the violet its stage shows (it squares its purple Env5 map, mean 0.60 0.42
 /// 0.74), not its sheen's unsquared hue, which read deep indigo in RT and the path tracer alike.
-pub const PURPLE_COLOUR: [f32; 3] = [0.65, 0.31, 1.0];
+pub const PURPLE_COLOUR: [f32; 3] = [0.76, 0.20, 1.0];
 
 /// Lumas and Polari: soft and matte (dielectric, roughness in SOFT_ROUGHNESS, metal 0), never a mirror or a coat.
 pub const SOFT: Recipe = Recipe { class: "dielectric", roughness: Some(0.8), ior: None, tint_keep: None, body: None };
 pub const SOFT_ROUGHNESS: (f32, f32) = (0.75, 0.85);
-/// Polari (the owner, m12 audit 12-10, RTAAA-021): deep dark chocolate-brown, a colour of POLARI_HUE at a saturation
+/// Polari (the owner, m12 audit 12-10, RTAAA-021): the Observatory's (butler, his model where Rosalina stands) and the
+/// one in the stages (ticojii), deep dark chocolate-brown, a colour of POLARI_HUE at a saturation
 /// of at least POLARI_SATURATION and a value of at most POLARI_VALUE_MOST (his program's register cooks a pale
 /// stand-in, which read light grey).
-pub const POLARI: (&str, &str) = ("ticojii", "Body1_v");
+pub const POLARIS: [(&str, &str); 2] = [("butler", "Body1_v"), ("ticojii", "Body1_v")];
 pub const POLARI_HUE: (f32, f32) = (15.0, 35.0);
 pub const POLARI_SATURATION: f32 = 0.45;
 pub const POLARI_VALUE_MOST: f32 = 0.3;
