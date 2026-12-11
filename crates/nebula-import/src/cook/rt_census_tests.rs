@@ -855,7 +855,7 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
     }
     for &(model, material) in &airs {
         // rt_clear.hlsl: an air body is glass under kRtAirMost (1.05); a solid, so rt_transmit bends the view through it.
-        if !review.merged(model, material).is_some_and(|r| r.ior.is_some_and(|i| i < 1.05) && r.thickness.is_some_and(|t| t >= AIR_BODY_THICKNESS)) {
+        if !review.merged(model, material).is_some_and(|r| r.ior.is_some_and(|i| i > 1.0 && i < AIR_MOST) && r.thickness.is_some_and(|t| t >= AIR_BODY_THICKNESS)) {
             faults.push(format!("air bubble {model} {material}: an index the clear pass does not read as air, or no solid ball"));
         }
     }
@@ -1087,7 +1087,8 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if crystal_sheens.contains(&key) && (c[13] != "1" || glow != 0.0) {
             faults.push(format!("{pair}: a cage's sheen drawn while tracing, or a light"));
         }
-        if airs.contains(&key) && (class != "glass" || number(5) >= 1.05) {
+        // Over 1.0: the record packs 1.0 as 0, the class's own glass 1.5 (Agent 10 12-10 17:45).
+        if airs.contains(&key) && (class != "glass" || number(5) <= 1.0 || number(5) >= AIR_MOST) {
             faults.push(format!("{pair}: an air bubble cooked {class} ior {}", c[5]));
         }
         if fills.contains(&key) && c[13] != "1" {

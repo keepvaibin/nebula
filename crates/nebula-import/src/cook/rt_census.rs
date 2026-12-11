@@ -305,8 +305,13 @@ pub const HERO_LIGHTS: [(&str, f32); 19] = [
 pub const THIN_FILM: Recipe = Recipe { class: "glass", roughness: Some(0.012), ior: Some(1.333), tint_keep: Some(0.0), body: Some(0.0) };
 pub const THIN_FILM_BUBBLES: [(&str, &str); 1] = [("itembubble", "LifeBubble_Mat")];
 /// The air bubble a solid ball of air (AAA 12-10): thickness AIR_BODY_THICKNESS, so rt_transmit bends the view through
-/// it as air in water does (a shell of thickness 0 bent nothing), its rim the mirror past the critical angle.
-pub const AIR_BODY: Recipe = Recipe { class: "glass", roughness: Some(0.01), ior: Some(1.0), tint_keep: Some(0.0), body: Some(0.0) };
+/// it as air in water does (a shell of thickness 0 bent nothing), its rim the mirror past the critical angle. Its index
+/// AIR_INDEX: over 1.0, since the record packs a clear index as (ior - 1) x 100 and 0 means the class's own glass 1.5
+/// (Agent 10 12-10 17:45: at 1.0 the bubble reached the shaders as glass), under kRtAirMost (1.05).
+pub const AIR_BODY: Recipe = Recipe { class: "glass", roughness: Some(0.01), ior: Some(AIR_INDEX), tint_keep: Some(0.0), body: Some(0.0) };
+pub const AIR_INDEX: f32 = 1.01;
+/// kRtAirMost: a clear index under it is air to the shaders.
+pub const AIR_MOST: f32 = 1.05;
 pub const AIR_BODY_THICKNESS: f32 = 80.0;
 pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// Glazed windows (RTAAA-005, Seam 2): clear glass, ior 1.5, roughness 0.03, a thin pane (thickness 0) whose art is a
