@@ -262,8 +262,11 @@ inline constexpr RtNode kRtNodes[] = {
      0u, 0u, false, false, false, true},
     {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
      RtGrid::Pixels, 0u, 0u, false, false, false, true},
-    {RtShader::Transmit, "transmit", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::None, RtRes::SunRaw2, RtRes::Base2}, {RtRes::Transmit},
-     RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+    // T's last hit through glass takes the opaque layer's I where the screen shows it (t15 the guide, t16 I where it ran
+    // this frame: rt_optional_read), as a mirror's hit does.
+    {RtShader::Transmit, "transmit",
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::None, RtRes::SunRaw2, RtRes::Base2, RtRes::Guide, RtRes::Indirect},
+     {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
     {RtShader::TransmitReference, "transmit-paths", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2},
@@ -316,6 +319,7 @@ inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
                                                res == RtRes::NearAverage || (res == RtRes::SunOut && !node.reference))) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
+           (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||

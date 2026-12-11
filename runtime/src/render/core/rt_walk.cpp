@@ -1311,6 +1311,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             if (node.shader == RtShader::Transmit) {
                 pc.pass[1] = checker;  // g_pass.y: the checkerboard's phase (rt_checker.hlsli)
+                // g_pass.z bit 0 the opaque layer's I is there to read (t16): a hit through glass that the screen shows takes
+                // it (rt_transmit.hlsl transmit_shade).
+                pc.pass[2] = indirect_ran ? 1u : 0u;
             }
             if (node.shader == RtShader::LightsTime) {
                 // g_pass.w bit 0: this frame's reservoirs are bound (t15, the lamps'): the boiling filter asks which
