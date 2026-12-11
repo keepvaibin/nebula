@@ -126,6 +126,15 @@ enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Half, Cells, Sparse, Fr
 inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr unsigned kRtSharcStride = 4u;
 inline constexpr std::uint32_t kRtSharcMostSamples = 32u;
+// The cache's update rays a frame: one pixel in a stride by stride block, kRtSharcStride up to twice 1440p's pixels and
+// kRtSharcWideStride from there (4K: 3840 x 2160 / 36 = 2560 x 1440 / 16, the same 230,400 paths). The cache's cells
+// are world-sized (by their distance from the eye, rt_sharc.hlsli), so the paths a frame, not the picture's pixels, set
+// how fast each fills; at 4K the stride of 4 traced twice 1440p's paths into the same cells (Beach Bowl: 0.86 ms).
+inline constexpr unsigned kRtSharcWideStride = 6u;
+inline constexpr std::uint64_t kRtSharcWideFrom = 2u * 2560u * 1440u;
+[[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint64_t pixels) noexcept {
+    return pixels >= kRtSharcWideFrom ? kRtSharcWideStride : kRtSharcStride;
+}
 
 // One pass of the frame graph. `reads` and `writes` are by register: reads[i] is t(9 + i), writes[i] u(i); None leaves
 // the register unbound. The blue noise is bound at t20 for every pass (rt_sample.hlsli), and the renderer's depth and the
@@ -501,6 +510,22 @@ inline constexpr unsigned kRtPartCount = 6u;
 [[nodiscard]] constexpr unsigned rt_part_level(std::uint32_t parts, unsigned part) noexcept {
     const unsigned level = (parts >> (part * 2u)) & 3u;
     return level == 3u && (parts & (1u << (kRtPartUltraShift + part))) != 0u ? 4u : level;
+}
+
+// The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
+// at Low or Medium the light through water, glass and crystals (the transmit and clear passes) is traced at half the
+// pixels, on a grid half the picture's width, alternating frame by frame, and its filter over time (clear-time) fills
+// the rest. At High so is a picture whose half is still a whole 2560 x 1440 or more (4K: its half 4.1 million pixels a
+// frame, 1440p's whole 3.7): the same rays a frame as 1440p's at every pixel, the cost of the layer's light at 4K
+// halved (Beach Bowl: 6.7 ms). 0: every pixel (High at 1440p and up to twice it, Ultra, the path-traced reference, or a
+// frame whose before did not run that filter, so a first frame, or one after the filter failed, is whole); else 1 or 2,
+// the phase, by the frame's parity.
+inline constexpr std::uint64_t kRtClearWholePixels = 2560u * 1440u;
+[[nodiscard]] constexpr std::uint32_t rt_clear_checker_phase(std::uint32_t parts, std::uint64_t pixels, bool paths,
+                                                             bool filtered_before, std::uint64_t frame_index) noexcept {
+    const unsigned level = rt_part_level(parts, 4u);
+    const bool checkered = level == 1u || level == 2u || (level == 3u && pixels >= 2u * kRtClearWholePixels);
+    return checkered && !paths && filtered_before ? 1u + static_cast<std::uint32_t>(frame_index & 1u) : 0u;
 }
 
 // The reactive pass's call (RtWalk::reactive), at the scene's end: the frame's commands and the renderer's reactive

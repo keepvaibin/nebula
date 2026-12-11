@@ -8,8 +8,12 @@
 // and a lone pixel brighter than all eight of its neighbours of the same item is first brought down to the brightest of
 // them (a firefly: one light ray's lucky hit). The cover (a) is this frame's: the renderer draws rgb over the scene by
 // it (RenderCore::rt_clear_over), so an edge stays where it is.
+// Below High the clear layer is traced on a checkerboard (rt_checker.hlsli): a pixel it left out this frame is first
+// filled from its four neighbours that were traced, those of its item at its depth (an edge's other side is never
+// blended in), and then averaged with its history as a traced one is; with none of them, the history alone holds it.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_checker.hlsli"
 
 Texture2D<float4> g_clear : register(t9);         // rt_clear.hlsl: rgb in the display's range, a the cover
 Texture2D<float4> g_history : register(t10);      // the frame before's output (rgb)
@@ -17,7 +21,8 @@ Texture2D<float4> g_guide : register(t11);        // the clear layer's surfaces:
 Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);       // xy the move in pixels, z the distance before (0: not known)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);  // rgb over time, a this frame's cover
-// Pass constants: g_pass.w 1: the clear layer ran the frame before (its history and guide hold it).
+// Pass constants: g_pass.y the checkerboard (rt_checker.hlsli); g_pass.w 1: the clear layer ran the frame before (its
+// history and guide hold it).
 
 // The frames the average holds at most: water's waves move its reflections every frame, so a short memory.
 float most_frames() {
@@ -32,6 +37,32 @@ bool same_surface(float4 guide, float4 before, float away) {
     return same_item(guide, before) && abs(before.r - away) < 0.02f * away + 1.0f;
 }
 
+// A pixel the checkerboard left out: the mean of its traced neighbours on its surface (left, right, up, down), each by
+// how near its distance is; a 0 cover where none is.
+float4 filled(int2 pixel, float4 guide, uint width, uint height) {
+    const int2 sides[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+    float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float weight = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        const int2 at = pixel + sides[i];
+        if (at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
+            continue;
+        }
+        const float4 other = g_guide.Load(int3(at, 0));
+        if (!same_surface(guide, other, guide.r)) {
+            continue;
+        }
+        const float4 near = g_clear.Load(int3(at, 0));
+        if (near.a <= 0.0f) {
+            continue;
+        }
+        const float w = 1.0f / (1.0f + abs(other.r - guide.r));
+        sum += near * w;
+        weight += w;
+    }
+    return weight > 0.0f ? sum / weight : float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -40,22 +71,27 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const int2 pixel = int2(id.xy);
-    const float4 raw = g_clear.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    if (raw.a <= 0.0f || guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // nothing clear here, or raw signals: through
+    const bool skipped = rt_checker_skipped(id.xy);
+    const float4 raw = !skipped ? g_clear.Load(int3(pixel, 0)) : guide.a != 0.0f ? filled(pixel, guide, width, height)
+                                                                                 : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if ((raw.a <= 0.0f && !skipped) || guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // nothing clear here, or raw signals
         g_out[id.xy] = rt_finite(raw);
         return;
     }
-    // This frame's neighbours of the same item: their mean and spread, and the brightest of the eight around.
+    // This frame's traced neighbours of the same item: their mean and spread, and the brightest of the eight around.
     float3 first = raw.rgb, square = raw.rgb * raw.rgb, brightest = float3(0.0f, 0.0f, 0.0f);
-    float taps = 1.0f;
+    float taps = raw.a > 0.0f ? 1.0f : 0.0f;
+    if (taps == 0.0f) {
+        first = square = float3(0.0f, 0.0f, 0.0f);
+    }
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
             if (x == 0 && y == 0) {
                 continue;
             }
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
-            if (!same_item(guide, g_guide.Load(int3(at, 0)))) {
+            if (rt_checker_skipped(uint2(at)) || !same_item(guide, g_guide.Load(int3(at, 0)))) {
                 continue;
             }
             const float4 near = g_clear.Load(int3(at, 0));
@@ -68,10 +104,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             taps += 1.0f;
         }
     }
-    // A firefly: brighter than every neighbour of its item (with four or more of them), down to the brightest.
-    const float3 here = taps >= 5.0f ? min(raw.rgb, brightest) : raw.rgb;
-    const float3 mean = first / taps;
-    const float3 spread = sqrt(max(square / taps - mean * mean, 0.0f));
+    // A firefly: brighter than every neighbour of its item (with four or more of them), down to the brightest. A filled
+    // pixel is already its neighbours' mean.
+    const float3 here = taps >= 5.0f && !skipped ? min(raw.rgb, brightest) : raw.rgb;
+    const float3 mean = taps > 0.0f ? first / taps : here;
+    const float3 spread = taps > 0.0f ? sqrt(max(square / taps - mean * mean, 0.0f)) : float3(0.0f, 0.0f, 0.0f);
     const float3 low = min(here, max(mean - 1.25f * spread, 0.0f)), high = max(here, mean + 1.25f * spread);
 
     float3 sum = float3(0.0f, 0.0f, 0.0f);
@@ -99,6 +136,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     if (weight < 0.01f) {
         g_out[id.xy] = rt_finite(float4(here, raw.a));
+        return;
+    }
+    if (raw.a <= 0.0f) {
+        // Left out, with no traced neighbour on its surface: the history alone, under the cover it had (the history's
+        // a is this layer's cover the frame before).
+        const float cover = g_history.Load(int3(clamp(int2(float2(id.xy) + g_motion.Load(int3(pixel, 0)).xy + 0.5f),
+                                                      int2(0, 0), int2(width, height) - 1), 0)).a;
+        g_out[id.xy] = rt_finite(float4(sum / weight, cover));
         return;
     }
     // The history's share by how much of the reprojected footprint is the same surface: half or more keeps it whole

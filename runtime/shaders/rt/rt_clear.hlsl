@@ -22,13 +22,14 @@
 // ended (rt_transmit.hlsl transmit_why); in view 2 (1 - F) T alone, in view 5 (the specular picture) F R and the glint
 // alone, in view 6 nothing (the opaque layer under it seen).
 // The air between the eye and the surface (a stage with air): its light added, the rest let through by its share.
-// Pass constants: g_pass.x 1 (the second layer), g_pass.z bit 1 the air's scatter is bound (t18), g_pass.w the shading
-// frame's first byte in t4.
+// Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z bit 1 the air's
+// scatter is bound (t18), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
+#include "rt_checker.hlsli"
 
 Texture2D<float4> g_guide : register(t9);     // the clear layer's guide (r its eye distance, a 0 where none)
 Texture2D<float4> g_normals : register(t10);  // its normals (rg the waves' shading normal, ba the facet's)
@@ -165,7 +166,8 @@ float3 rt_film_swing(float c, float3 n, float3 at) {
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 thread : SV_DispatchThreadID) {
+    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
     uint width, height;
     g_out.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
@@ -184,9 +186,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     // crystal or water over the opaque surface it shows.
     if ((g_more.z & kRtCountItems) != 0u && item < kRtItemCensusRows) {
         const uint census_at = kOccluderFirst + item * 3u;
-        InterlockedAdd(g_counters[census_at], 1u);
-        InterlockedAdd(g_counters[census_at + 1u], id.x >> 3u);
-        InterlockedAdd(g_counters[census_at + 2u], id.y >> 3u);
+        const uint stands_for = rt_checker_weight();
+        InterlockedAdd(g_counters[census_at], stands_for);
+        InterlockedAdd(g_counters[census_at + 1u], (id.x >> 3u) * stands_for);
+        InterlockedAdd(g_counters[census_at + 2u], (id.y >> 3u) * stands_for);
     }
     const uint klass = g_items.Load(at + 44u) & 255u;
     const bool water = klass == kClassWater;

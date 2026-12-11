@@ -58,6 +58,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float unsure = sqrt(max(variance / max(counted, 1e-4f), 0.0f)) / float(g_pass.y);
     const float like = 1.0f / (4.0f * unsure + 0.004f);
     const float bright = dot(centre.rba, kLuminance);
+    if (bright <= 0.0f && unsure <= 0.0f) {
+        // No light here and no noise about it (a lamp's light steadily none: past its reach, or shadowed): the taps
+        // would weigh a lit neighbour by exp(-250 x its luminance), light leaked into the dark. None is added, and a
+        // daytime stage's lampless pixels (most of them) skip the 24 taps.
+        g_out[id.xy] = rt_finite(g_pass.z != 0u ? float4(centre.r, centre.b, centre.a, 1.0f) : float4(centre.r, frames, centre.b, centre.a));
+        return;
+    }
     float3 sum = centre.rba * (kTap[0] * kTap[0]);
     float weight = kTap[0] * kTap[0];
     for (int y = -2; y <= 2; ++y) {

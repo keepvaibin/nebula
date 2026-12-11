@@ -851,6 +851,71 @@ bool active_runs_the_graph() {
 // The eye held: a view the same as the frame before's, its move made as rt_glue.cpp makes it (the view times the inverse
 // of the view before, in floats), is held at every distance from the world's origin; a real move or turn, however
 // small against the scene, is not.
+// The clear layer's checkerboard (rt_clear_checker_phase): WATER, GLASS AND CRYSTALS at Low and Medium trace half the
+// pixels a frame, the phase alternating frame by frame; High and Ultra every pixel; never the path-traced reference, nor
+// a frame whose before did not run the filter that fills the other half.
+bool the_clear_layer_is_checkered_below_high() {
+    bool ok = true;
+    // The pictures' pixels: 1440p, 4K, an ultrawide 1440p and a 4K window short of its title bar.
+    constexpr std::uint64_t kQ = 2560u * 1440u, kK = 3840u * 2160u, kWide = 3440u * 1440u, kTall = 3840u * 2130u;
+    const auto parts_at = [](std::uint32_t clear_level, bool ultra) {
+        const std::uint32_t others = 3u | 3u << 2u | 3u << 4u | 3u << 6u | 3u << 10u;  // the other parts at High
+        return others | clear_level << 8u | (ultra ? 1u << (kRtPartUltraShift + 4u) : 0u);
+    };
+    for (std::uint32_t clear_level = 0u; clear_level <= 3u; ++clear_level) {
+        for (int ultra = 0; ultra < 2; ++ultra) {
+            const std::uint32_t parts = parts_at(clear_level, ultra != 0);
+            const bool below_high = clear_level == 1u || clear_level == 2u;
+            for (std::uint64_t frame = 10u; frame < 14u; ++frame) {
+                const std::uint32_t phase = rt_clear_checker_phase(parts, kQ, false, true, frame);
+                ok &= expect(below_high ? phase == 1u + (frame & 1u) : phase == 0u,
+                             "Low and Medium alternate the checkerboard's phase each frame; off, High and Ultra trace every pixel");
+                ok &= expect(rt_clear_checker_phase(parts, kQ, true, true, frame) == 0u,
+                             "the path-traced reference traces every pixel of the clear layer");
+                ok &= expect(rt_clear_checker_phase(parts, kQ, false, false, frame) == 0u,
+                             "a frame whose before did not run the clear layer's filter traces every pixel");
+            }
+        }
+    }
+    // Only the clear layer's level decides: the others at Low leave it whole at High.
+    ok &= expect(rt_clear_checker_phase(1u | 1u << 2u | 1u << 4u | 1u << 6u | 3u << 8u | 1u << 10u, kQ, false, true, 7u) == 0u,
+                 "the other parts' levels do not checker the clear layer");
+    ok &= expect(rt_clear_checker_phase(3u | 3u << 2u | 3u << 4u | 3u << 6u | 1u << 8u | 3u << 10u, kQ, false, true, 7u) == 2u,
+                 "the clear layer at Low with the others at High is checkered");
+    // High: whole up to twice 1440p's pixels (its half there is still 1440p's whole); checkered from there (4K).
+    const std::uint32_t high = 3u | 3u << 2u | 3u << 4u | 3u << 6u | 3u << 8u | 3u << 10u;
+    ok &= expect(rt_clear_checker_phase(high, kQ, false, true, 8u) == 0u && rt_clear_checker_phase(high, kWide, false, true, 8u) == 0u,
+                 "High at 1440p and at an ultrawide 1440p traces every pixel of the clear layer");
+    ok &= expect(rt_clear_checker_phase(high, kK, false, true, 8u) == 1u && rt_clear_checker_phase(high, kK, false, true, 9u) == 2u &&
+                     rt_clear_checker_phase(high, kTall, false, true, 9u) == 2u,
+                 "High at 4K (and a 4K window short of its title bar) alternates the checkerboard's phase");
+    ok &= expect(rt_clear_checker_phase(high, 2u * kRtClearWholePixels - 1u, false, true, 8u) == 0u &&
+                     rt_clear_checker_phase(high, 2u * kRtClearWholePixels, false, true, 8u) == 1u,
+                 "High's line is twice 1440p's pixels");
+    ok &= expect(rt_clear_checker_phase(high | 1u << (kRtPartUltraShift + 4u), kK, false, true, 8u) == 0u,
+                 "Ultra at 4K traces every pixel");
+    ok &= expect(rt_clear_checker_phase(high, kK, true, true, 8u) == 0u && rt_clear_checker_phase(high, kK, false, false, 8u) == 0u,
+                 "at 4K the path-traced reference and a frame with no filter before trace every pixel");
+    return ok;
+}
+
+// The cache's update paths a frame (rt_sharc_stride): 1440p's count at 4K, the stride 4 up to twice 1440p's pixels.
+bool the_cache_traces_1440ps_paths_at_4k() {
+    bool ok = true;
+    const auto paths = [](std::uint64_t width, std::uint64_t height) {
+        const std::uint64_t stride = rt_sharc_stride(width * height);
+        return ((width + stride - 1u) / stride) * ((height + stride - 1u) / stride);
+    };
+    ok &= expect(rt_sharc_stride(2560u * 1440u) == 4u && rt_sharc_stride(3440u * 1440u) == 4u && rt_sharc_stride(1920u * 1080u) == 4u,
+                 "1080p, 1440p and an ultrawide 1440p keep the stride of 4");
+    ok &= expect(rt_sharc_stride(3840u * 2160u) == 6u && rt_sharc_stride(3840u * 2130u) == 6u && rt_sharc_stride(kRtSharcWideFrom) == 6u &&
+                     rt_sharc_stride(kRtSharcWideFrom - 1u) == 4u,
+                 "4K (and a 4K window short of its title bar) takes the stride of 6, from twice 1440p's pixels");
+    ok &= expect(paths(3840u, 2160u) == paths(2560u, 1440u) && paths(2560u, 1440u) == 230400u,
+                 "4K traces 1440p's 230,400 cache paths a frame");
+    return ok;
+}
+
 bool a_still_view_is_held_anywhere() {
     bool ok = true;
     const auto input = [](const Affine34& now, const Affine34& before) {
@@ -1869,6 +1934,8 @@ int main() {
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= the_reference_traces_every_sample();
     ok &= a_still_view_is_held_anywhere();
+    ok &= the_clear_layer_is_checkered_below_high();
+    ok &= the_cache_traces_1440ps_paths_at_4k();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_guides_are_made_when_asked();
     ok &= the_signals_go_raw_only_with_the_guides();

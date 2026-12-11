@@ -29,10 +29,12 @@
 // a its share over the opaque layer where traced (1; less at a shore's edge), 0 elsewhere (the pixel is left to the
 // opaque layer). Water's refracted ray that slips past the bed
 // (kBedWays) is aimed at the bed the depth holds behind the surface.
-// Pass constants: g_pass.x 1 (the second layer), g_pass.w the shading frame's first byte in t4.
+// Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.w the shading
+// frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
+#include "rt_checker.hlsli"
 #if RT_TRANSMIT_REFERENCE
 #include "rt_reference_paths.hlsli"
 #endif
@@ -513,7 +515,8 @@ bool shelf_near(float3 at, float3 n, out float3 bed, out float off, out float de
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 thread : SV_DispatchThreadID) {
+    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
     uint width, height;
     g_out.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {

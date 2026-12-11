@@ -1136,7 +1136,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // while the eye stood still is one out of sight of a scene that did not change for it, not a stale one, so a
         // paused game, a held calibration picture or a still camera keeps every cell (rt_sharc.hlsl sharc_resolve).
         fc.sharc[1] = (shading_frame ? 3u : 0u) | (rt_view_held(in) && history ? 0u : 4u);
-        fc.sharc[2] = kRtSharcStride;
+        fc.sharc[2] = rt_sharc_stride(std::uint64_t{in.width} * in.height);
         fc.sharc[3] = kRtSharcMostSamples;
     }
     std::memcpy(frame_constants.cpu, &fc, sizeof(fc));
@@ -1158,6 +1158,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool paths_history = history && paths_before_ && view_held;
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
+    // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
+    const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, in.frame_index);
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
@@ -1248,6 +1250,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[2] = shading_frame ? 1u : 0u;
                 pc.pass[3] = shading_frame ? shade_at : 0u;
             } else if (node.shader == RtShader::Clear) {
+                pc.pass[1] = checker;
                 pc.pass[2] = scatter_ran ? 2u : 0u;  // g_pass.z bit 1: the air's scatter is bound (t18)
             } else if (node.shader == RtShader::Volume || node.shader == RtShader::VolumeReference) {
                 pc.pass[1] = volume_preset(volume_level(in.parts));
@@ -1284,6 +1287,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.shader == RtShader::ReflectTime) {
                 pc.pass[3] = history && reflect_before_ ? 1u : 0u;  // the walk before's average and frames are its own
             } else if (node.shader == RtShader::ClearTime) {
+                pc.pass[1] = checker;  // the pixels the checkerboard left out, which it fills
                 pc.pass[3] = history && clear_before_ ? 1u : 0u;  // the walk before's average and clear guide are its own
             } else if (node.shader == RtShader::ReflectSpace) {
                 pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
@@ -1304,6 +1308,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = (plan.paths ? 1u : 0u) | (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
                              (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u) | (sun_ran ? 16u : 0u);
             }
+            if (node.shader == RtShader::Transmit) {
+                pc.pass[1] = checker;  // g_pass.y: the checkerboard's phase (rt_checker.hlsli)
+            }
             if (node.shader == RtShader::LightsTime) {
                 // g_pass.w bit 0: this frame's reservoirs are bound (t15, the lamps'): the boiling filter asks which
                 // neighbours kept a light; the bounce's filter has none and asks the neighbours on a surface.
@@ -1312,7 +1319,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
             unsigned groups_x = ceil_div(in.width, 8u), groups_y = ceil_div(in.height, 8u);
-            if (node.grid == RtGrid::Tiles) {
+            if (checker != 0u && (node.shader == RtShader::Transmit || node.shader == RtShader::Clear)) {
+                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);  // half of each row a frame
+            } else if (node.grid == RtGrid::Tiles) {
                 groups_x = ceil_div(in.width, 16u);
                 groups_y = ceil_div(in.height, 16u);
             } else if (node.grid == RtGrid::Noise) {
@@ -1324,8 +1333,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 groups_x = rt::kSharcCells / 64u;
                 groups_y = 1u;
             } else if (node.grid == RtGrid::Sparse) {
-                groups_x = ceil_div(ceil_div(in.width, kRtSharcStride), 8u);
-                groups_y = ceil_div(ceil_div(in.height, kRtSharcStride), 8u);
+                const unsigned stride = rt_sharc_stride(std::uint64_t{in.width} * in.height);
+                groups_x = ceil_div(ceil_div(in.width, stride), 8u);
+                groups_y = ceil_div(ceil_div(in.height, stride), 8u);
             } else if (node.grid == RtGrid::Froxels) {
                 groups_x = ceil_div(kRtFroxels[0], 8u);
                 groups_y = ceil_div(kRtFroxels[1], 8u) * kRtFroxels[2];  // a slice is ceil(54 / 8) = 7 group rows

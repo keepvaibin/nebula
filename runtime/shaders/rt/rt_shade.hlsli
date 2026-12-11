@@ -581,7 +581,8 @@ float3 rt_sky_mean() {
 // A bare conductor (metal at least kRtBareMetal) whose mirror ray meets nothing sees at least this: the dome
 // prefiltered whole (the lighting sky's mean, at least open space's starlight) or the art's fill in the frame's
 // ambient hue. One floor for the real time (rt_reflect.hlsl) and the reference (rt_reference.hlsl), so the two
-// agree on gold, brass and chrome in open space (RTAAA-035).
+// agree on gold, brass and chrome in open space (RTAAA-035); both take it only where the art paints no reflection of
+// its own, which is the floor there (RTAAA-037: Battlerock's saucers).
 static const float kRtBareMetal = 0.7f;
 float3 rt_bare_metal_floor() {
     const float3 sky = rt_sky_mean();

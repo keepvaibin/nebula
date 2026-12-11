@@ -279,7 +279,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             // starlight) or the art's fill in the frame's ambient hue (the starlight and the stage's bounce that a void
             // between stars still gives back): a gold or chrome plate in open space keeps its edge and its colour where a
             // sharp ray into the black between the stars showed it pitch black. A met thing is the reflection as it stands.
-            if (!look_.hit && m.metal >= kRtBareMetal) {
+            // Only where the art paints no reflection of its own (environment_seen: none here): a painted one is the floor
+            // below, and the flat sky mean over it turned Battlerock's steel saucers (a painted map, metal 1, roughness
+            // 0.25, sky gain 2) to pale pink putty (RTAAA-037). The reference takes the same rule.
+            float3 art_painted;
+            if (!look_.hit && m.metal >= kRtBareMetal && !environment_seen(here, s.smooth_, roughness, art, art_painted)) {
                 end = max(end, rt_bare_metal_floor());  // the reference's too (rt_shade.hlsli)
             }
             // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
