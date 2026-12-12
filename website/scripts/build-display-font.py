@@ -5,8 +5,9 @@ Font Name; https://github.com/fontdasu/Mochiypop). This script keeps its Latin l
 punctuation, and reshapes them:
 
 - the Latin moved up onto the baseline (the source sets it about 75 units low, for Japanese text);
-- capitals, lowercase, figures and the rest each widened and shortened by their own amount, the
-  whole set at a size that suits the site's CSS, with looser spacing on capitals;
+- capitals, lowercase, figures and the rest each narrowed and shortened by their own amount, the
+  whole set at a size that suits the site's CSS, with a little more room after capitals;
+- a shorter foot on L, so it sits close to the letter after it;
 - tall straight stems bowed into a gentle curve, and every glyph a touch wider at the top;
 - round dots on i and j in place of the square ones, set over the stem and lifted a little;
 - each glyph tilted by a small angle, one way or the other, and some lifted or dropped by a few
@@ -35,7 +36,7 @@ from fontTools.subset import Options, Subsetter
 from fontTools.ttLib import TTFont
 
 FAMILY = 'NebulaDisplay'
-VERSION = '2.100'
+VERSION = '2.200'
 COPYRIGHT = (
     'Copyright 2020 The MochiyPop Project Authors (https://github.com/fontdasu/Mochiypop). '
     'NebulaDisplay modifications copyright 2026 keepvaibin.'
@@ -49,44 +50,47 @@ LICENSE_URL = 'https://openfontlicense.org'
 BASELINE_SHIFT = 75  # source units the Latin sits below the baseline
 EM_SCALE = 0.85  # the whole face; the source's Latin is large for its em
 # Horizontal and vertical scale by kind of glyph, before EM_SCALE.
-CAPITALS = (1.06, 0.99)
-LOWERCASE = (1.02, 0.95)
-FIGURES = (1.02, 0.97)
-OTHER = (1.02, 0.95)
-# Units added to each advance (at 1000 units per em): capitals get more room than the rest.
-TRACKING_CAPITALS, TRACKING_OTHER = 6, 2
+CAPITALS = (0.98, 0.99)
+LOWERCASE = (0.94, 0.95)
+FIGURES = (0.95, 0.97)
+OTHER = (0.95, 0.95)
+# Units added to each advance (at 1000 units per em): capitals get a little more room than the rest.
+TRACKING_CAPITALS, TRACKING_OTHER = 2, 0
 WORD_SPACE = 0.28  # of the em
+# L's foot: source points right of L_FOOT_FROM move toward it by L_FOOT_SCALE, and its advance loses
+# L_ADVANCE_TRIM source units.
+L_FOOT_FROM, L_FOOT_SCALE, L_ADVANCE_TRIM = 260, 0.76, 95
 
 # Stem bow: x moves by BOW * sin(pi * t), t running 0 at the baseline to 1 at the stem's top, so the
 # middle of the stem curves and its ends stay put. Units after EM_SCALE.
 BOW = {
     **dict.fromkeys('ilj', -24 * EM_SCALE),
     **dict.fromkeys('tILfhpdbk', -12 * EM_SCALE),
-    **dict.fromkeys('EFHNPRBT', -9 * EM_SCALE),
+    **dict.fromkeys('EFHNPRBT', -8 * EM_SCALE),
 }
 TALL = set('ltfhdbk')  # lowercase whose stems reach the capitals' height
 BOW_HEIGHT_TALL, BOW_HEIGHT_SHORT = 760, 560  # source units above the baseline, before the y scale
 # Taper: horizontal scale 1 + TAPER * yn about the glyph's centre, yn = (y - TAPER_MID) / TAPER_SPAN.
-TAPER, TAPER_MID, TAPER_SPAN = 0.025, 250 * EM_SCALE, 400 * EM_SCALE
+TAPER, TAPER_MID, TAPER_SPAN = 0.022, 250 * EM_SCALE, 400 * EM_SCALE
 # Round dots on i and j: radii as fractions of the square dot's scaled width and height.
 DOT_RX, DOT_RY, DOT_LIFT = 0.54, 0.50, 16  # DOT_LIFT in source units
 DOT_FLOOR = 450  # a contour wholly above this, in source units, is the dot
 
-# Tilt in degrees, positive leaning left. Letters not listed get an angle from their name, between
-# TILT_MIN and TILT_MAX either way; every angle is held to that range.
-TILT_MIN, TILT_MAX = 1.4, 2.6
+# Tilt in degrees, positive leaning left, 1.0 to 2.8 either way for the letters listed. The rest get
+# an angle from their name, up to TILT_OTHER either way.
 TILT_MAP = {
-    'N': 2.0, 'E': -2.2, 'B': 1.5, 'U': -1.8, 'L': 2.2, 'A': -1.6,
-    'G': -1.8, 'P': 1.6, 'S': -2.0, 'D': 1.4, 'M': -1.5, 'R': 1.8,
-    'i': -2.6, 'l': -2.6, 'j': -2.5, 't': -2.0, 'f': -1.8,
-    'r': 2.2, 'e': -1.8, 'a': 1.4, 'p': -1.6, 'h': 1.6, 'c': -2.0,
-    's': 1.8, 'o': -1.4, 'm': 1.4, 'n': -1.4, 'g': 1.8, 'd': -1.5,
+    'N': 1.6, 'E': -1.8, 'B': 1.2, 'U': -1.5, 'L': 1.6, 'A': -1.4,
+    'G': -1.6, 'P': 1.4, 'S': -1.6, 'D': 1.2, 'M': -1.2, 'R': 1.5,
+    'i': -2.8, 'l': -2.4, 'j': -2.2, 't': -1.8, 'f': -1.6,
+    'r': 1.8, 'e': -1.5, 'a': 1.2, 'p': -1.4, 'h': 1.4, 'c': -1.6,
+    's': 1.5, 'o': -1.2, 'm': 1.0, 'n': -1.2, 'g': 1.5, 'd': -1.3,
 }
+TILT_OTHER = 1.6
 TILT_PIVOT_Y = 260 * EM_SCALE
-# Baseline bounce, in units after EM_SCALE: at most 5 either way.
+# Baseline bounce in source units (3 to 6 either way), scaled by EM_SCALE.
 HOP_MAP = {
-    'N': -4, 'E': 5, 'B': -3, 'U': 4, 'L': -4, 'A': 3,
-    'i': 3, 'r': -3, 'e': 4, 'a': -2, 'c': 3, 's': -2, 'o': 3, 'p': -2, 'h': 2, 'n': -2, 'f': 2,
+    'N': -5, 'E': 6, 'B': -4, 'U': 5, 'L': -4, 'A': 4,
+    'i': 5, 'r': -4, 'e': 5, 'a': -3, 'c': 4, 's': -3, 'o': 4, 'p': -3, 'h': 3, 'n': -3, 'f': 3,
 }
 
 # Line metrics: the same line height as before (ascent + descent + gap), split so the line box is
@@ -128,13 +132,9 @@ def kind(char):
 def tilt(letter, name):
     """The glyph's angle in radians, the same on every run."""
     if letter in TILT_MAP:
-        degrees = TILT_MAP[letter]
-    else:
-        digest = hashlib.sha256(name.encode()).digest()
-        size = TILT_MIN + (TILT_MAX - TILT_MIN) * int.from_bytes(digest[:2], 'big') / 65535
-        degrees = size if digest[2] & 1 else -size
-    degrees = math.copysign(min(max(abs(degrees), TILT_MIN), TILT_MAX), degrees)
-    return math.radians(degrees)
+        return math.radians(TILT_MAP[letter])
+    value = int.from_bytes(hashlib.sha256(name.encode()).digest()[:2], 'big') / 65535
+    return math.radians((value * 2 - 1) * TILT_OTHER)
 
 
 def contours(recording):
@@ -182,15 +182,20 @@ def reshaper(char, name, advance):
     letter = base_letter(char)
     (sx, sy), tracking = kind(char)
     sx, sy = sx * EM_SCALE, sy * EM_SCALE
+    short_foot = char == 'L'
+    if short_foot:
+        advance -= L_ADVANCE_TRIM
     new_advance = max(round(advance * sx) + tracking, 0) if advance else 0
     centre = new_advance / 2
     angle = tilt(letter, name)
     cos, sin = math.cos(angle), math.sin(angle)
-    hop = HOP_MAP.get(letter, 0)
+    hop = HOP_MAP.get(letter, 0) * EM_SCALE
     bow = BOW.get(letter, 0.0)
     bow_height = (BOW_HEIGHT_TALL if letter.isupper() or letter in TALL else BOW_HEIGHT_SHORT) * sy
 
     def point(x, y, bowed=True):
+        if short_foot and x > L_FOOT_FROM:
+            x = L_FOOT_FROM + (x - L_FOOT_FROM) * L_FOOT_SCALE
         y = (y + BASELINE_SHIFT) * sy
         x = (x - advance / 2) * sx + centre
         if bow and bowed:
