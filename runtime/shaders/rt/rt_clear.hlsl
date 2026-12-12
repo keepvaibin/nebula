@@ -241,9 +241,13 @@ void clear_pixel(uint3 id, bool lone) {
     // Lifted along the face to just over it (kMirrorLift), a turn that goes to nothing as the ray comes up to the face:
     // mirrored again in the flat face, each triangle of a low curved dome (the Observatory's window, the blue star
     // capsules) turned the horizon its own way, a hard crease in the reflection along every edge.
+    // Over the face on the eye's side (`facet`): the surface's own normal faces away from an eye that sees its back (a
+    // skylight's pane from inside, its normals outward), and by it every mirror ray there was "under" the face and lifted
+    // to graze its far side, where the sky picture's bright horizon laid a grey veil over the Observatory's skylight and
+    // hid its stars (RTAAA-055, m17: the window 2.9 times m15's and the path tracer's).
     float3 dir = reflect(look, n);
-    if (dot(dir, s.normal) <= 0.0f) {
-        dir = normalize(dir - s.normal * (dot(dir, s.normal) - kMirrorLift));
+    if (dot(dir, facet) <= 0.0f) {
+        dir = normalize(dir - facet * (dot(dir, facet) - kMirrorLift));
     }
     uint seed = rt_seed(id.xy, g_more.y, 59u);
     // The eye under water: the mirror ray leaves a glass or a bubble in the water (rt_shade.hlsli g_look_under), so what
