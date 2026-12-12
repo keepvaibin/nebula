@@ -75,21 +75,49 @@ RtSurface ref_point(RtHit h) {
     return p;
 }
 
+// The first opaque surface a looking path meets (through glass and water, in a mirror) is one the eye sees, and it
+// takes the sky and bounce light the real time gives it there (rt_shade.hlsli rt_hit_radiance_with, as rt_apply.hlsl
+// a surface seen first): I by its draw's own ambient and the art's fill above the sky (rt_item_sky), at least the floors
+// (rt_ambient_floor: the art's fill, the sun's shade share). Its I is what the rest of the path brings by the diffuse
+// way (`i`, 0 where it took the mirror's: on average I); the path returns its linear part, coef x (scale x i + more),
+// and the floor, a max over I's mean, is laid once over the paths that met one (RefEyeSum: ref_eye_add, ref_eye_floor).
+// Without the floors the reference showed Bubble Blast's generator face through the bubble at 88 where seen bare it
+// reads 163, and graded the film against that (RTQA-053, RTAAA-020).
+struct RefEye {
+    float3 coef;    // the path's weight there times its diffuse lobe
+    float3 more;    // rt_item_sky's fill above the sky (held 0)
+    float3 floor_;  // rt_ambient_floor's least sky and bounce light (seen 0)
+    float3 i;       // I as this path drew it
+    float3 scale;   // min(own.sky, 1): I by its draw's own ambient
+    bool met;
+};
+// Adds `x` to what the path brings: past the eye-seen surface's diffuse way, to its I (`cont`).
+void ref_put(inout float3 result, inout float3 cont, bool in_cont, float3 x) {
+    if (in_cont) {
+        cont += x;
+    } else {
+        result += x;
+    }
+}
+
 // The radiance arriving at `from` along `dir`, by path tracing (the shared model at every vertex). `lighting`: the path
 // lights something (the sky and bounce light I), so a miss shows the lighting sky and a listed glow lights through
 // the emitter list alone (next-event estimation, ref_light), never again by being met; a path that looks (a mirror's)
 // shows the drawn dome and every glow as it shines, until its first opaque bounce, after which it lights that
-// surface. At each surface: its emission, the sun by a ray to a uniform point of its disc and the sun's highlight,
-// one local light of all, and the next direction drawn from its lobes by their albedos (the diffuse lobe by the
-// cosine, the specular by GGX), weighed by the lobe's albedo over its chance: the split sum's own weights, the
-// real-time hit's. A clear thing (glass-class, not glowing) chooses by its exact Fresnel to mirror or to let the ray
-// through (half its body's through-colour a face), each way unweighed. A path that lights takes the water on its way
-// (rt_water_way), as the gather's rays.
+// surface (`eye`: that surface, RefEye). At each surface: its emission, the sun by a ray to a uniform point of its disc
+// and the sun's highlight, one local light of all, and the next direction drawn from its lobes by their albedos (the
+// diffuse lobe by the cosine, the specular by GGX), weighed by the lobe's albedo over its chance: the split sum's own
+// weights, the real-time hit's. A clear thing (glass-class, not glowing) chooses by its exact Fresnel to mirror or to
+// let the ray through (half its body's through-colour a face), each way unweighed. A path that lights takes the water
+// on its way (rt_water_way), as the gather's rays.
 // `painted`: where the path meets nothing before its first opaque surface, the light it shows is at least this, a
 // channel at a time (a mirror's painted reflection, as the reflections pass takes it where its ray meets nothing:
 // rt_reflect.hlsl); 0 for none.
-float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting, float3 painted, inout uint seed) {
+float3 ref_path_eye(float3 from, float3 dir, float roughness, bool lighting, float3 painted, inout uint seed, out RefEye eye) {
+    eye = (RefEye)0;
     float3 result = float3(0.0f, 0.0f, 0.0f), weight = float3(1.0f, 1.0f, 1.0f);
+    float3 cont = float3(0.0f, 0.0f, 0.0f), carried = float3(1.0f, 1.0f, 1.0f);  // past the eye's surface: its I, and its weight
+    bool in_cont = false;
     bool before_opaque = true;
     for (uint bounce = 0u; bounce < kRefBounces; ++bounce) {
         const float cone = abs(g_ray.x) + 0.35f * roughness;
@@ -99,7 +127,7 @@ float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting,
         }
         if (!l.hit) {
             const float3 shown = lighting ? rt_sky_lighting(l.shown) : l.shown;
-            result += weight * (before_opaque ? max(shown, painted) : shown);
+            ref_put(result, cont, in_cont, weight * (before_opaque ? max(shown, painted) : shown));
             break;
         }
         const RtHit h = l.h;
@@ -123,7 +151,7 @@ float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting,
         before_opaque = false;
         const ShadeMaterial m = rt_hit_material(h, lighting);
         if (h.glows && !h.glow_body) {  // a glowing solid body is shaded whole, its glow added (rt_shade.hlsli)
-            result += weight * m.emit;
+            ref_put(result, cont, in_cont, weight * m.emit);
             break;
         }
         const float facing = rt_hit_facing(h);
@@ -133,15 +161,14 @@ float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting,
         const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
         const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
         const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
-        result += weight * (lobes.diffuse * (rt_sun_facing(facing) * own.sun * v + d) + highlight + m.emit);
-        // A looking path's first opaque surface (through glass and water, in a mirror) takes the sky and bounce by its
-        // draw's own ambient, as the same surface the eye sees first takes I (rt_apply.hlsl: rt_item_sky). That is
-        // I times min(own.sky, 1), the diffuse way's weight below, and the art's fill above the sky by its ratio, added
-        // here. Without it the reference showed Bubble Blast's generator face through the bubble at 78 where seen bare it
-        // reads 163 (its ambient x1.76), and the film was graded against that (RTQA-053, RTAAA-020).
+        ref_put(result, cont, in_cont, weight * (lobes.diffuse * (rt_sun_facing(facing) * own.sun * v + d) + highlight + m.emit));
         const bool eye_seen = !lighting;
         if (eye_seen) {
-            result += weight * lobes.diffuse * rt_item_sky(own, float3(0.0f, 0.0f, 0.0f), rt_sky_mean(), 1.0f);
+            eye.met = true;
+            eye.coef = weight * lobes.diffuse;
+            eye.scale = min(own.sky, 1.0f);
+            eye.more = rt_item_sky(own, float3(0.0f, 0.0f, 0.0f), rt_sky_mean(), 1.0f);
+            eye.floor_ = rt_ambient_floor(own, float3(0.0f, 0.0f, 0.0f), rt_sky_mean(), 1.0f, dot(h.ns, g_sun.xyz), rt_sun_traced());
         }
         // The next direction, by the lobes' albedos.
         const float pd = rt_lum(lobes.diffuse), ps = rt_lum(lobes.mirror);
@@ -158,12 +185,19 @@ float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting,
             roughness = max(roughness, h.roughness);
         } else {
             dir = rt_cosine(dot(h.ns, h.ng) > 0.0f ? h.ns : h.ng, rt_random2(seed));
-            weight *= lobes.diffuse / (1.0f - p_mirror) * (eye_seen ? min(own.sky, 1.0f) : 1.0f);
+            if (eye_seen) {
+                // What the rest of the path brings is the eye's surface's I, by the diffuse way's chance alone.
+                in_cont = true;
+                carried = eye.coef * eye.scale;
+                weight = (1.0f / (1.0f - p_mirror)).xxx;
+            } else {
+                weight *= lobes.diffuse / (1.0f - p_mirror);
+            }
             roughness = 1.0f;
         }
         from = rt_off(h.at, h.ng);
         lighting = true;  // past its first opaque bounce a path lights that surface
-        const float most = max(weight.r, max(weight.g, weight.b));
+        const float most = max(carried.r * weight.r, max(carried.g * weight.g, carried.b * weight.b));
         if (!(most > 0.0f)) {
             break;
         }
@@ -175,12 +209,43 @@ float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting,
             weight /= keep;
         }
     }
+    if (eye.met) {
+        eye.i = cont;
+        result += eye.coef * (eye.scale * cont + eye.more);
+    }
     return result;
+}
+float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting, float3 painted, inout uint seed) {
+    RefEye eye;
+    return ref_path_eye(from, dir, roughness, lighting, painted, seed, eye);
 }
 float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, inout uint seed) {
     return ref_path_painted(from, dir, roughness, lighting, float3(0.0f, 0.0f, 0.0f), seed);
 }
 
+// The eye-seen surfaces a walk's looking paths met (RefEye), summed: their floors over their mean I.
+struct RefEyeSum {
+    float3 coef_floor, coef_scale, coef_more, i;
+    float count;
+};
+void ref_eye_add(inout RefEyeSum s, RefEye e) {
+    if (e.met) {
+        s.coef_floor += e.coef * e.floor_;
+        s.coef_scale += e.coef * e.scale;
+        s.coef_more += e.coef * e.more;
+        s.i += e.i;
+        s.count += 1.0f;
+    }
+}
+// What the floors add over the paths' sum (each path returned coef x (scale x its i + more)): the share of
+// coef x floor above coef x (scale x the walk's mean I + more), as rt_apply.hlsl's max over I's mean. One surface a
+// pixel's paths meet (a few take a pane's mirror way), so the sums stand for each path's.
+float3 ref_eye_floor(RefEyeSum s) {
+    if (!(s.count > 0.0f)) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    return max(s.coef_floor - (s.coef_scale * (s.i / s.count) + s.coef_more), 0.0f);
+}
 // I at a point, by path tracing: the radiance arriving along a cosine-drawn direction about `n` (its mean is the
 // irradiance over pi, light units), each ray from the side it leaves by (rt_ray_origin), as the gather's.
 float3 ref_irradiance(RtSurface p, float3 n, inout uint seed) {
@@ -188,9 +253,10 @@ float3 ref_irradiance(RtSurface p, float3 n, inout uint seed) {
     return ref_path(rt_ray_origin(p, dir), dir, 1.0f, true, seed);
 }
 
-// What a mirror ray sees from `from` along `dir`: the path that looks first.
-float3 ref_mirror(float3 from, float3 dir, float roughness, float3 painted, inout uint seed) {
-    return ref_path_painted(from, dir, roughness, false, painted, seed);
+// What a mirror ray sees from `from` along `dir`: the path that looks first; `eye` the surface the eye sees there
+// (its floors laid over the walk's paths: ref_eye_add, ref_eye_floor).
+float3 ref_mirror_eye(float3 from, float3 dir, float roughness, float3 painted, inout uint seed, out RefEye eye) {
+    return ref_path_eye(from, dir, roughness, false, painted, seed, eye);
 }
 
 #endif  // NEBULA_RT_REFERENCE_PATHS_HLSLI
