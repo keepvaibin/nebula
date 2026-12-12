@@ -934,52 +934,91 @@ static const uint kRtShadeLightWhole = 32u; // the grid's every light, each by o
 // them, in their colour and at their distance: a cell of Star Bits beside one lamp lit as twelve Star Bits. The frame's
 // count of cells past kGridWhole is logged ("the lamp grid", rt_glue.cpp): Gearmo's Buoy Base 0 to 44 of them.
 static const uint kGridWhole = 8u;  // rt_emitters.h kRtGridWholeRays
-float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
+// The walk over the cell's lights in pieces, so a caller can trace their shadow rays with its own in one textual
+// shadow walk (rt_transmit.hlsl's walk end: the lights and the sun; RTQA-051, each textual ray query is another copy of
+// the walk in the pass): rt_grid_whole_begin, then for each k < `count` rt_grid_whole_light (true: trace its ray, then
+// rt_grid_whole_took with what it let through), then rt_grid_whole_end. rt_grid_light_whole is the same walk with
+// rt_through.
+struct RtGridWhole {
+    uint2 run;       // the cell's entries: the first, how many (0: none)
+    float3 at, n, from;
+    float3 sum, rest;
+    float open_, lit;  // the traced lights' luminance unshadowed and as their rays found it
+    uint traced;
+    bool shadowed;
+};
+RtGridWhole rt_grid_whole_begin(float3 at, float3 n, bool shadowed) {
+    RtGridWhole g;
+    g.run = uint2(0u, 0u);
+    g.at = at;
+    g.n = n;
+    g.from = rt_off(at, n);
+    g.sum = float3(0.0f, 0.0f, 0.0f);
+    g.rest = g.sum;
+    g.open_ = 0.0f;
+    g.lit = 0.0f;
+    g.traced = 0u;
+    g.shadowed = shadowed;
     if (g_shade.grid.z == 0u) {
-        return float3(0.0f, 0.0f, 0.0f);
+        return g;
     }
     const int3 cell = int3(floor(float3(dot(at, g_shade.axis[0].xyz) + g_shade.axis[0].w, dot(at, g_shade.axis[1].xyz) + g_shade.axis[1].w,
                                         dot(at, g_shade.axis[2].xyz) + g_shade.axis[2].w)));
     if (any(cell < int3(0, 0, 0)) || any(cell >= int3(32, 16, 32))) {
-        return float3(0.0f, 0.0f, 0.0f);
+        return g;
     }
-    const uint2 run = g_tiles.Load2(g_shade.grid.x + uint((cell.z * 16 + cell.y) * 32 + cell.x) * 8u);
-    if (run.y == 0u) {
-        return float3(0.0f, 0.0f, 0.0f);
+    g.run = g_tiles.Load2(g_shade.grid.x + uint((cell.z * 16 + cell.y) * 32 + cell.x) * 8u);
+    return g;
+}
+// Light k (< g.run.y): true where its shadow ray is to be traced, from g.from along `dir` to `reach` (rt_through's:
+// `slot`, `place`); `light` then what reaches unshadowed. Lights that take no ray are summed here.
+bool rt_grid_whole_light(inout RtGridWhole g, uint k, uint self, out float3 light, out float3 dir, out float reach, out uint slot,
+                         out float4 place) {
+    dir = float3(0.0f, 0.0f, 1.0f);
+    reach = 0.0f;
+    const uint entry = g_tiles.Load(g_shade.grid.y + (g.run.x + k) * 4u);
+    light = rt_emitter_light(entry & 0xFFFFu, g.at, g.n, self, place, slot) * float(max(entry >> 16u, 1u));
+    if (!(rt_lum(light) > 0.0f)) {
+        return false;
     }
-    const float3 from = rt_off(at, n);
-    float3 sum = float3(0.0f, 0.0f, 0.0f), rest = sum;
-    float open_ = 0.0f, lit = 0.0f;  // the traced lights' luminance unshadowed and as their rays found it
-    uint traced = 0u;
-    [loop] for (uint k = 0u; k < run.y; ++k) {
-        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
-        float4 place;
+    light *= rt_lamp_water(place.xyz - g.at);
+    if (!g.shadowed) {
+        g.sum += light;
+        return false;
+    }
+    if (g.traced >= kGridWhole) {
+        g.rest += light;
+        return false;
+    }
+    ++g.traced;
+    g.open_ += rt_lum(light);
+    const float3 to = place.xyz - g.from;
+    const float far_ = length(to);
+    dir = to / max(far_, 1e-3f);
+    reach = rt_short_of_light(g.from, dir, far_, place);
+    return true;
+}
+// A traced light's answer: `through` what its ray let through (1 where its reach is 1 or less: rt_grid_whole_light's).
+void rt_grid_whole_took(inout RtGridWhole g, float3 light, float3 through) {
+    light *= through;
+    g.lit += rt_lum(light);
+    g.sum += light;
+}
+float3 rt_grid_whole_end(RtGridWhole g) {
+    return g.sum + g.rest * (g.open_ > 0.0f ? g.lit / g.open_ : 0.0f);
+}
+float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
+    RtGridWhole g = rt_grid_whole_begin(at, n, shadowed);
+    [loop] for (uint k = 0u; k < g.run.y; ++k) {
+        float3 light, dir;
+        float reach;
         uint slot;
-        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u));
-        if (!(rt_lum(light) > 0.0f)) {
-            continue;
+        float4 place;
+        if (rt_grid_whole_light(g, k, self, light, dir, reach, slot, place)) {
+            rt_grid_whole_took(g, light, reach > 1.0f ? rt_through(g.from, dir, reach, slot, place) : float3(1.0f, 1.0f, 1.0f));
         }
-        light *= rt_lamp_water(place.xyz - at);
-        if (!shadowed) {
-            sum += light;
-            continue;
-        }
-        if (traced >= kGridWhole) {
-            rest += light;
-            continue;
-        }
-        ++traced;
-        open_ += rt_lum(light);
-        const float3 to = place.xyz - from;
-        const float far_ = length(to);
-        const float reach = rt_short_of_light(from, to / max(far_, 1e-3f), far_, place);
-        if (reach > 1.0f) {
-            light *= rt_through(from, to / max(far_, 1e-3f), reach, slot, place);
-        }
-        lit += rt_lum(light);
-        sum += light;
     }
-    return sum + rest * (open_ > 0.0f ? lit / open_ : 0.0f);
+    return rt_grid_whole_end(g);
 }
 // The lights' highlights on a smooth clear face (water, a bubble, glass) at `at` (n toward the eye, v to it): each of
 // its grid cell's lights (at most kGridWhole) as a sphere of its own size by shade_highlight, its light square to it,
@@ -1196,7 +1235,13 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water,
 // which the sun reaches along its way refracted into the water (rt_transmit.hlsl bed_sun), not along its way in air.
+// `d` the local lights at the hit (rt_grid_light_as's), given: a caller that traced their shadow rays with its own.
+float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, float3 v, float3 d, inout uint seed);
 float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float3 v, inout uint seed) {
+    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
+                                 seed);
+}
+float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, float3 v, float3 d, inout uint seed) {
     if ((h.item_flags & kItemSky) != 0u) {
         return rt_dome_light(h);
     }
@@ -1209,7 +1254,6 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
     const float facing = turned < 0.0f && h.through > 0.0f ? -h.through * turned : max(turned, 0.0f);  // as rt_hit_facing
     const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
     const float3 sun = rt_sun_light() * own.sun * v;
-    const float3 d = rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);  // the local lights
     float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce
     if (!lighting) {
         sky_o = rt_ambient_floor(own, sky_o, rt_sky_mean(), rt_hit_open(o), turned, rt_sun_traced());  // as rt_hit_radiance_with

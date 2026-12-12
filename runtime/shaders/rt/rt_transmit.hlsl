@@ -1344,12 +1344,41 @@ void transmit_pixel(uint3 id, bool lone) {
                     sun_ray = rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;
                     rt_hit_sun_way(last.l.h, sun_from, sun_self);
                 }
-                if (sun_ray) {
-                    v = rt_through_of(sun_from, toward, sun_reach, sun_self, rt_sun_mask((last.l.h.item_flags & kItemLit) != 0u));
-                    v = bed ? bed_sun(last.l.h.at, n, toward, bed_depth, v, sun_v, sea_calm(g_items.Load(at + 60u)))
-                            : rt_hit_sun_blended(sun_from, toward, v);
+                // The cell's lights (rt_grid_light_whole's walk, every one shadowed: kRtShadeLightRay, kRtShadeLightWhole)
+                // and then the sun as turns of one loop, their rays by one textual shadow walk (each textual ray query
+                // is another copy of the walk in the pass: RTQA-051).
+                RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, true);
+                const uint lamp_self = last.l.h.glow_body ? last.l.h.slot : 0xFFFFFFFFu;
+                [loop] for (uint k = 0u; k <= lamps.run.y; ++k) {
+                    const bool sun_turn = k == lamps.run.y;
+                    float3 light = float3(0.0f, 0.0f, 0.0f), ray_from = sun_from, ray_dir = toward;
+                    float ray_reach = sun_reach;
+                    uint ray_self = sun_self, ray_mask = rt_sun_mask((last.l.h.item_flags & kItemLit) != 0u);
+                    float4 place = float4(0.0f, 0.0f, 0.0f, 0.0f);
+                    bool ray = sun_ray;
+                    if (!sun_turn) {
+                        if (!rt_grid_whole_light(lamps, k, lamp_self, light, ray_dir, ray_reach, ray_self, place)) {
+                            continue;
+                        }
+                        ray_from = lamps.from;
+                        ray_mask = kMaskSolid | kMaskCutout;
+                        ray = ray_reach > 1.0f;  // rt_grid_light_whole's: a reach of 1 or less lets the light through
+                    }
+                    float3 through = float3(1.0f, 1.0f, 1.0f);
+                    // rt_through's walk for a light (its own body passed over, its model beyond its sphere shadowing it),
+                    // rt_through_of's for the sun.
+                    if (ray && shadow_walk(ray_from, ray_dir, ray_reach, ray_mask, ray_self, !sun_turn,
+                                           place, ray_self == 0xFFFFFFFFu)) {
+                        through = float3(0.0f, 0.0f, 0.0f);
+                    }
+                    if (!sun_turn) {
+                        rt_grid_whole_took(lamps, light, through);
+                    } else if (sun_ray) {
+                        v = bed ? bed_sun(last.l.h.at, n, toward, bed_depth, through, sun_v, sea_calm(g_items.Load(at + 60u)))
+                                : rt_hit_sun_blended(sun_from, toward, through);
+                    }
                 }
-                seen = last.l.added + last.l.tint * rt_hit_radiance_sun(last.l.h, options, o, toward, v, seed);
+                seen = last.l.added + last.l.tint * rt_hit_radiance_sun_d(last.l.h, options, o, toward, v, rt_grid_whole_end(lamps), seed);
             } else {
                 seen = last.l.added + last.l.tint * last.l.shown;
             }
