@@ -86,7 +86,6 @@ static const uint kRefInsideSegments = 64u;
 // A wall of a gem crossed at a slant: its way through it a wall over the cosine, the cosine at least kGemGrazeLeast
 // (a sheet seen edge-on is a wall 4 times its own, not endless).
 static const float kGemGrazeLeast = 0.25f;
-static const float kUnderDiffuse = 0.5f;  // the sun's share spread into diffuse light under water (transmit_shade's fill)
 // Water left by its own far face onto nothing: under kThroughWays clear ways inside, a body in the open seen through;
 // past kBottomlessWays, a sea over the void, deep (rt_water_view keeps under a tenth of the green past 2).
 static const float kThroughWays = 1.5f, kBottomlessWays = 4.0f;
@@ -135,11 +134,14 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
 static const float kPaintedWay = 0.5f;
 // The least light about a bed `way` units under water, the sun's visibility at the surface `sun_v` (transmit_shade):
 // the light the water over it scatters back down (as much as that way of it sends up toward the eye, rt_water_scattered:
-// none over a wet shore, the deep water's whole over a deep bed) and the sun's share its waves spread. By the deep
-// water's whole over every bed, Beach Bowl's shallows took a cyan fill over their yellow sand: a pale mint veil 1.2 to
-// 1.3 times the converged path tracer's clear shallows (G-PT, lk-drop-jump's lower tiles, m12 and m13 alike).
+// none over a wet shore, the deep water's whole over a deep bed); its sky and bounce light the radiance cache's.
+// By the deep water's whole over every bed, Beach Bowl's shallows took a cyan fill over their yellow sand: a pale mint
+// veil 1.2 to 1.3 times the converged path tracer's clear shallows (G-PT, lk-drop-jump's lower tiles, m12 and m13
+// alike). With half the sun's light besides as diffuse light under water (the waves do not spread it: they focus and
+// part it, bed_caustic's mean 1), the shallows' sand stood 1.4 times the path tracer's and whiter, its blue lost
+// (RTAAA-029, m18).
 float3 under_fill(float way, float3 sun_v) {
-    return rt_water_scattered(way, sun_v) + g_sun_light.rgb * sun_v * (kUnderDiffuse / 3.14159265f) * rt_water_absorb(way);
+    return rt_water_scattered(way, sun_v);
 }
 
 // Schlick's F of a face of index `ior` crossed at cosine `c`.
@@ -319,9 +321,7 @@ float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
 #endif
 // `fill`: the least light around the thing met (0: none). A bed under water stands in the water's own scattered light, which
 // reaches it from every side (the light under the sea is diffuse: what the water scatters back toward the eye it scatters
-// toward the bed as well), and the share of the sun's light its waves and its body spread into every direction on the way
-// down (kUnderDiffuse of it, as a diffuse light's mean radiance: / pi, through the water's way); the open sky's mean, a
-// dry surface's, holds none of it. Without it a steep face under water that the sun leaves (Beach Bowl's island skirt
+// toward the bed as well); the open sky's mean, a dry surface's, holds none of it. Without it a steep face under water that the sun leaves (Beach Bowl's island skirt
 // where it drops to the sea floor) took the sky's dim blue alone and drew a dark ribbon along the shore.
 // `screen`: a thing met through glass, which the screen may show (the last hit of the walk, not a bed under water: the
 // screen's pixel there is the water's): it takes the screen's I there, as a mirror's hit does (rt_reflect.hlsl); else the
