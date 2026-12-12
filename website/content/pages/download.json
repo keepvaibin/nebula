@@ -66,7 +66,7 @@
     "before": {
       "div_1": "YOUR GAME",
       "heading_1": "Game files",
-      "paragraph_1": "Nebula includes no game files. You need Super Mario Galaxy for Wii from North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01), as an ISO, RVZ or extracted folder.",
+      "paragraph_1": "Nebula includes no game files. You need Super Mario Galaxy for Wii from North America (RMGE01), Europe (RMGP01) or Japan (RMGJ01), as an ISO, RVZ or WBFS file or an extracted folder.",
       "link_1": "System requirements"
     },
     "footer": {

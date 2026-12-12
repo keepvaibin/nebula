@@ -62,9 +62,9 @@ The home page alone loads Three.js. Everything on it is made for this site:
 
 ## Font
 
-The lettering is NebulaDisplay, built from [Shantell Sans](https://github.com/arrowtype/shantell-sans) and released
+The lettering is NebulaDisplay, built from [Mochiy Pop P One](https://github.com/fontdasu/Mochiypop) and released
 under the SIL Open Font License 1.1 ([`public/fonts/OFL-NebulaDisplay.txt`](public/fonts/OFL-NebulaDisplay.txt)).
-`scripts/build-display-font.py` makes `NebulaDisplay.ttf` and `.woff2` from the Shantell Sans release; its header
+`scripts/build-display-font.py` makes `NebulaDisplay.ttf` and `.woff2` from the Mochiy Pop P One release; its header
 says how to run it. The font's license is not the GPL; see `THIRD-PARTY-NOTICES.md` at the repository root.
 
 Nebula is not affiliated with Nintendo.

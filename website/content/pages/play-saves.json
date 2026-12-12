@@ -62,6 +62,7 @@
       "item_2": "Linux: ~/.local/share/Nebula/saves",
       "item_3": "macOS: ~/Library/Application Support/Nebula/saves",
       "item_4": "Android: inside the app. Use Export saves and Import saves.",
+      "item_5": "iPhone and iPad: inside the app. Use Export saves before you delete Nebula: deleting the app deletes your saves.",
       "paragraph_1": "Replaced saves move to a saves-backup-<date> folder beside the saves folder. Saves folder on the GENERAL page opens it.",
       "paragraph_2": "Export a backup before a major update or a move to another computer."
     },

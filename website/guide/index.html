@@ -144,7 +144,7 @@
                   <td>
                     Windows 7 SP1 or newer, 64-bit (Direct3D 12 needs Windows 10); Linux on x86-64
                     with glibc 2.39 or newer (for example Ubuntu 24.04 or Fedora 40); macOS 12 or
-                    newer; Android 8 or newer
+                    newer; Android 8 or newer; iOS or iPadOS 16 or newer (Metal, built on a Mac)
                   </td>
                 </tr>
                 <tr>
@@ -154,8 +154,8 @@
                 <tr>
                   <th scope="row">Graphics</th>
                   <td>
-                    Direct3D 12 or 11 on Windows, Vulkan on Linux, Metal on macOS, Vulkan 1.1 on
-                    Android.
+                    Direct3D 12, Direct3D 11 or Vulkan on Windows, Vulkan on Linux, Metal on macOS,
+                    iPhone and iPad, Vulkan 1.1 on Android.
                   </td>
                 </tr>
                 <tr>
@@ -175,7 +175,7 @@
                 </tr>
                 <tr>
                   <th scope="row">Accepted formats</th>
-                  <td>ISO, RVZ or an extracted game folder</td>
+                  <td>ISO, RVZ, WBFS or an extracted game folder</td>
                 </tr>
               </tbody>
             </table>
@@ -251,7 +251,28 @@
                 >GitHub releases page.</a
               >
             </li>
-            <li>On macOS, open Nebula.app. The first start asks for the disc image once.</li>
+            <li>
+              macOS: move Nebula.app to Applications and open it. Nebula is not signed by Apple, so
+              macOS stops it the first time: open System Settings &gt; Privacy &amp; Security and
+              choose Open Anyway. The first start asks for the disc image once.
+            </li>
+            <li>
+              Linux, AppImage: make the file executable (chmod +x Nebula-Linux-x86_64.AppImage) and
+              open it. On a system without FUSE, start it with --appimage-extract-and-run.
+            </li>
+            <li>
+              Linux, package: unpack Nebula-Linux-x64.tar.gz, open a terminal in its folder and run
+              ./install.sh. It asks for your disc image.
+            </li>
+            <li>
+              Android: open Nebula-Android.apk on the device and allow installing apps when Android
+              asks.
+            </li>
+            <li>
+              Windows 7 and 8.1: Setup asks for the Universal C Runtime update (KB2999226) when
+              Windows Update has not installed it. On Windows 7, mods’ own shaders on Direct3D 11
+              also need the shader compiler update (KB4019990).
+            </li>
           </ul>
         </div>
       </section>
@@ -310,17 +331,32 @@
             </li>
             <li>
               Xcode with a free Apple ID: add the Apple ID in Settings &gt; Accounts, turn on
-              Developer Mode on the device, build with your Personal Team's identity and a profile
-              for dev.nebula.galaxy (build_ios.sh -c and -e), install with xcrun devicectl device
-              install app, then trust your certificate in Settings &gt; General &gt; VPN &amp;
-              Device Management.
+              Developer Mode on the device, build with your Personal Team’s identity and a profile
+              for dev.nebula.galaxy (build_ios.sh -c and -e), install it with the command below,
+              then trust your certificate in Settings &gt; General &gt; VPN &amp; Device Management.
             </li>
           </ul>
+          <p>
+            <code
+              >xcrun devicectl device install app --device &lt;device&gt;
+              ~/nebula-work/ios-device/Nebula.app</code
+            >
+          </p>
+          <p>
+            When you sign it yourself, give the App ID in your provisioning profile the Extended
+            Virtual Addressing capability. Nebula maps the whole 3.7 GB game.pak into memory, which
+            needs it.
+          </p>
           <h3>First start</h3>
           <p>
             Nebula asks for your disc image once and prepares the game. This takes about a minute
             and needs about 4.4 GB free. Tap Choose disc image and pick it in Files, or put it in
-            Files › On My iPhone › Nebula and open Nebula.
+            Files › On My iPhone (or On My iPad) › Nebula and open Nebula. A game.pak prepared by
+            Nebula on a Mac works too: put it in the same folder and open Nebula.
+          </p>
+          <p>
+            Nebula keeps the prepared game and your saves inside the app. Deleting Nebula from the
+            iPhone or iPad deletes them, so export your saves first.
           </p>
           <h3>Mods</h3>
           <p>
@@ -380,6 +416,10 @@
               installed with install.sh.
             </li>
             <li>Android: install the new app over the old one.</li>
+            <li>
+              iPhone and iPad: build the new version, make a new .ipa and install it over the old
+              one with the same tool. Your prepared game and saves stay.
+            </li>
           </ul>
           <p>Before a major update, choose Export saves on the GENERAL page.</p>
           <a class="button primary" href="../play/saves/">Back up or import saves</a>

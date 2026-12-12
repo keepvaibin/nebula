@@ -1,7 +1,6 @@
-Copyright 2022 The Shantell Sans Project Authors (https://github.com/arrowtype/shantell-sans)
-NebulaDisplay modifications copyright 2026 keepvaibin (https://nebula.keepvaibin.com/)
+Copyright 2020 The MochiyPop Project Authors (https://github.com/fontdasu/Mochiypop). NebulaDisplay modifications copyright 2026 keepvaibin.
 
-NebulaDisplay is a Modified Version of Shantell Sans. It uses no Reserved Font Name.
+NebulaDisplay is a Modified Version of Mochiy Pop P One by FONTDASU. It uses no Reserved Font Name.
 The script that builds it is website/scripts/build-display-font.py.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

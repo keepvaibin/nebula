@@ -372,10 +372,10 @@ Design references, with no code copied: Dolphin's native-resolution bloom graphi
 ## NebulaDisplay font (website)
 
 `website/public/fonts/NebulaDisplay.ttf` and `.woff2`, the website's lettering, are a Modified Version of
-[Shantell Sans](https://github.com/arrowtype/shantell-sans) by Stephen Nixon, Anya Danilova and Shantell Martin.
-Copyright 2022 The Shantell Sans Project Authors; modifications copyright 2026 keepvaibin. Licensed under the SIL
+[Mochiy Pop P One](https://github.com/fontdasu/Mochiypop) by FONTDASU.
+Copyright 2020 The MochiyPop Project Authors; modifications copyright 2026 keepvaibin. Licensed under the SIL
 Open Font License 1.1, not the GPL: `website/public/fonts/OFL-NebulaDisplay.txt`. It uses no Reserved Font Name.
-`website/scripts/build-display-font.py` builds it from the Shantell Sans release.
+`website/scripts/build-display-font.py` builds it from the Mochiy Pop P One release.
 
 ## Nintendo content
 
