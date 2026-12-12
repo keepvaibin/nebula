@@ -175,6 +175,11 @@ struct GpuModel {
     // Each material's colour channel's lights (NebulaModelMatl.light_masks[0]: bit n light n; 0 unlit): which of its
     // light set's lights the raster sums for it (rt_glue.cpp: a lit alpha channel's lights, rt_program_live).
     std::vector<std::uint32_t> material_light_masks;
+    // Its colour programs (RTMT after its records, as the tracer reads them from the arena) from the file's byte
+    // `programs_from`: a draw's painted reflection colour measured with the values the game gives it (rt_glue.cpp,
+    // rt_program_tint.h). Empty where it has none.
+    std::vector<std::uint32_t> programs;
+    std::uint32_t programs_from = 0u;
     ModelTables tables{};
     std::uint32_t first_mesh = 0u, mesh_count = 0u;
     std::uint32_t arena = 0u;

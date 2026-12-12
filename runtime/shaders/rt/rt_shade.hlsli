@@ -685,6 +685,23 @@ float3 rt_bare_metal_floor() {
     const float fill = max(g_sun_curve[1].w, 0.0f);
     return max(sky, rt_ambient_hue(sky) * fill);
 }
+// The floor of a bare conductor whose art paints its surroundings into a map it gives no share of its look (the item at
+// `at`; `painted` that map along the ray as environment_seen reads it, tint and all): the floor's light, laid out as the
+// map lays it out. The map's mean carries the floor's luminance, so the plate is no brighter than the floor alone
+// (RTAAA-035, RTAAA-037), and it keeps the map's grain and hue. Battlerock's chrome saucers (MetalMat: metal 1, no
+// share): by the floor alone they were a flat pink-grey putty with none of the brushed rings the game paints; by the
+// dome alone (no floor) a dark olive mirror (RTAAA-054). The real time (rt_reflect.hlsl) and the reference
+// (rt_reference.hlsl) take it alike. The floor alone where the item has no such map or its mean is black.
+float3 rt_bare_metal_floor_painted(uint at, float3 painted) {
+    const float3 floor_ = rt_bare_metal_floor();
+    uint map;
+    float4 mean;
+    if (!rt_metal_painted_mean(at, map, mean)) {
+        return floor_;
+    }
+    const float mean_lum = rt_lum(rt_lin(mean.rgb) * rt_env_tint(at));
+    return mean_lum > 1e-4f ? painted * (rt_lum(floor_) / mean_lum) : floor_;
+}
 // The dome's mean luminance as the bounce rays see it (0 until the host has measured it).
 float rt_dome_mean_lum() {
     if (g_shade.dome.w > 0.0f) {
@@ -1266,11 +1283,28 @@ static const uint kLookShellsMost = 4u;
 // cloud, a ghost) its lit art by its cover, half its cover kept from what lies past it, as let_through_from weighs it.
 // Unordered (the candidates come in any order): each lays its light by the walk's tint as it stood, at most
 // kLookShellsMost of them.
-void rt_look_shells(float3 origin, float3 dir, float from_t, float to_t, float cone, out float3 added, out float3 passes) {
-    added = float3(0.0f, 0.0f, 0.0f);
-    passes = float3(1.0f, 1.0f, 1.0f);
+// rt_look_shells_met gathers the candidates (in the order the walk meets them) and rt_look reads each with its one
+// rt_hit_read, a shell a turn of its loop, laid by rt_look_shell_lay. A read inside the walk's candidate loop was a
+// second inlined hit read: with it the reflect pass took 6.5 s and the clear pass 9 s to compile on Vulkan with no
+// cache, 4.6 s and 6.2 s without it (RTQA-051).
+struct RtShellsMet {
+    uint n;
+    uint item[kLookShellsMost];
+    uint triangle_[kLookShellsMost];
+    float2 where_[kLookShellsMost];
+    float t[kLookShellsMost];
+};
+RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float from_t, float to_t) {
+    RtShellsMet s;
+    s.n = 0u;
+    [unroll] for (uint k = 0u; k < kLookShellsMost; ++k) {
+        s.item[k] = 0u;
+        s.triangle_[k] = 0u;
+        s.where_[k] = float2(0.0f, 0.0f);
+        s.t[k] = 0.0f;
+    }
     if (!(to_t > from_t)) {
-        return;
+        return s;
     }
     RayDesc ray;
     ray.Origin = origin;
@@ -1279,7 +1313,6 @@ void rt_look_shells(float3 origin, float3 dir, float from_t, float to_t, float c
     ray.TMax = to_t;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
-    uint seen = 0u;
     while (query.Proceed()) {
         const uint item = rt_hit_item(query.CandidateInstanceID());
         if (item == g_look_shells_own) {
@@ -1291,35 +1324,37 @@ void rt_look_shells(float3 origin, float3 dir, float from_t, float to_t, float c
         if (!adds && class_ != kClassGlass && class_ != kClassTranslucent) {
             continue;
         }
-        RtHit h;
-        rt_hit_read(item, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), query.CandidateTriangleRayT(),
-                    origin, dir, cone, h);
-        if (adds) {
-            added += saturate(h.base) * saturate(h.alpha);
-        } else if (class_ == kClassGlass) {
-            const float f = shade_fresnel_exact(abs(dot(h.ns, dir)), rt_clear_ior(at));
-            float4 painted;
-            const float sheen_share = float(g_items.Load(at + 48u) >> 24u) / 255.0f;
-            const float3 sheen = rt_environment_sample(at, h.ns, 0.0f, painted) ? sheen_share * rt_lin(painted.rgb) * rt_env_tint(at)
-                                                                              : float3(0.0f, 0.0f, 0.0f);
-            added += passes * rt_sheen_held(f * rt_sky_light(reflect(dir, h.ns)), sheen);
-            passes *= rt_clear_face(at) * (1.0f - f);
-        } else {
-            const float cover = smoothstep(0.4f, 0.6f, saturate(h.alpha));
-            added += passes * (0.5f * cover) * saturate(h.base) * rt_sky_mean();
-            passes *= 1.0f - 0.5f * cover;
-        }
-        if (++seen == kLookShellsMost) {
+        s.item[s.n] = item;
+        s.triangle_[s.n] = query.CandidatePrimitiveIndex();
+        s.where_[s.n] = query.CandidateTriangleBarycentrics();
+        s.t[s.n] = query.CandidateTriangleRayT();
+        if (++s.n == kLookShellsMost) {
             query.Abort();
         }
     }
+    return s;
 }
-// The walk alone, its end unshaded, so that a pass shades the one hit a walk ends on by one call of the hit shading
-// (each textual call of a function that traces is another copy of its ray queries in the compiled pass). One ray
-// query a leg: the faces (`clear_faces` passed at most, the last met shaded whatever it is) and, after a miss, the dome
-// along `dir` from the eye (the miss rule above, rt_dome_ray's ray). What it shows is added + tint x (hit ? the hit's light :
-// shown). `sky` false: a miss ends it unmet (no dome; met false), a walk that only asks what solid thing stands within
-// `reach` (clear_faces 0: the first thing met is the end, whatever its class).
+// One shell met along `dir`, read as `h`: its light over what lies past it into `added`, by what the shells before it let
+// through (`passes`), and what it lets through into `passes` (rt_look_shells' rules).
+void rt_look_shell_lay(RtHit h, uint item, float3 dir, inout float3 added, inout float3 passes) {
+    const uint at = g_at.x + item * kItemBytes;
+    const uint class_ = g_items.Load(at + 44u) & 255u;
+    if ((g_items.Load(at + 4u) & kItemAdds) != 0u) {
+        added += saturate(h.base) * saturate(h.alpha);
+    } else if (class_ == kClassGlass) {
+        const float f = shade_fresnel_exact(abs(dot(h.ns, dir)), rt_clear_ior(at));
+        float4 painted;
+        const float sheen_share = float(g_items.Load(at + 48u) >> 24u) / 255.0f;
+        const float3 sheen = rt_environment_sample(at, h.ns, 0.0f, painted) ? sheen_share * rt_lin(painted.rgb) * rt_env_tint(at)
+                                                                          : float3(0.0f, 0.0f, 0.0f);
+        added += passes * rt_sheen_held(f * rt_sky_light(reflect(dir, h.ns)), sheen);
+        passes *= rt_clear_face(at) * (1.0f - f);
+    } else {
+        const float cover = smoothstep(0.4f, 0.6f, saturate(h.alpha));
+        added += passes * (0.5f * cover) * saturate(h.base) * rt_sky_mean();
+        passes *= 1.0f - 0.5f * cover;
+    }
+}
 struct RtLook {
     float3 added;  // the stand-in mirrors of the clear faces passed, each by the tint before it
     float3 tint;   // what the clear faces passed let through
@@ -1391,8 +1426,15 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     uint kept_item = 0u, kept_triangle = 0u;
     float2 kept_where = float2(0.0f, 0.0f);
     float kept_t = 0.0f;
-    [loop] for (uint step = 0u; step < clear_faces + 3u; ++step) {
-        const bool resumed = resume;
+    // The shells on the leg being walked (g_look_shells): `shells` its candidates, `shell` the next to read; their light
+    // and what they let through summed as rt_look_shells summed them, laid on the walk once the last is read, before
+    // the leg's water or hit (the leg resumed as for water).
+    RtShellsMet shells = (RtShellsMet)0;
+    uint shell = 0u;
+    float3 shell_light = float3(0.0f, 0.0f, 0.0f), shell_passes = float3(1.0f, 1.0f, 1.0f);
+    [loop] for (uint step = 0u; step < clear_faces + 3u + (clear_faces + 2u) * (kLookShellsMost + 1u); ++step) {
+        const bool reading_shell = shell < shells.n;
+        const bool resumed = resume || reading_shell;
         resume = false;
         if (!resumed && legs == clear_faces + 2u) {
             break;
@@ -1411,17 +1453,26 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         }
         const bool in_water = g_look_under && !watered && !dome;
         if (!resumed && g_look_shells && !dome && !in_water) {
-            float3 shell_light, shell_passes;
-            rt_look_shells(origin, dir, 0.0f, met ? t : leg_reach, cone, shell_light, shell_passes);
-            l.added += l.tint * shell_light;
-            l.tint *= shell_passes;
+            shells = rt_look_shells_met(origin, dir, 0.0f, met ? t : leg_reach);
+            shell = 0u;
+            shell_light = float3(0.0f, 0.0f, 0.0f);
+            shell_passes = float3(1.0f, 1.0f, 1.0f);
+            if (shells.n != 0u) {
+                kept_origin = origin;  // the leg resumed once its shells are read
+                kept_met = met;
+                kept_item = item;
+                kept_triangle = triangle_;
+                kept_where = where_;
+                kept_t = t;
+                continue;
+            }
         }
         uint w_item = 0u, w_triangle = 0u;
         float2 w_where = float2(0.0f, 0.0f);
         float w_t = 0.0f;
-        const bool water_ = !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces)) &&
+        const bool water_ = !reading_shell && !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces)) &&
                             rt_water_nearest(origin, dir, leg == 0u ? kWaterLayer : 0.0f, met ? t : leg_reach, w_item, w_triangle, w_where, w_t);
-        if (!water_) {
+        if (!water_ && !reading_shell) {
             if (!met && !dome) {
                 l.far_ = l.far_ < 0.0f ? reach : l.far_;
                 if (in_water) {
@@ -1448,11 +1499,26 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
             }
         }
         RtHit h;
+        const uint read_item = reading_shell ? shells.item[shell] : water_ ? w_item : item;
+        const uint read_triangle = reading_shell ? shells.triangle_[shell] : water_ ? w_triangle : triangle_;
+        const float2 read_where = reading_shell ? shells.where_[shell] : water_ ? w_where : where_;
+        const float read_t = reading_shell ? shells.t[shell] : water_ ? w_t : t;
 #if RT_LOOK_SHAPE
-        rt_hit_read_shape(water_ ? w_item : item, water_ ? w_triangle : triangle_, water_ ? w_where : where_, water_ ? w_t : t, origin, dir, h);
+        rt_hit_read_shape(read_item, read_triangle, read_where, read_t, origin, dir, h);
 #else
-        rt_hit_read(water_ ? w_item : item, water_ ? w_triangle : triangle_, water_ ? w_where : where_, water_ ? w_t : t, origin, dir, cone, h);
+        rt_hit_read(read_item, read_triangle, read_where, read_t, origin, dir, cone, h);
 #endif
+        if (reading_shell) {
+            rt_look_shell_lay(h, shells.item[shell], dir, shell_light, shell_passes);
+            if (++shell == shells.n) {
+                l.added += l.tint * shell_light;
+                l.tint *= shell_passes;
+                shells.n = 0u;
+                shell = 0u;
+                resume = true;  // the leg's own water or hit, from its kept trace
+            }
+            continue;
+        }
         if (water_) {
             {
                 const RtHit w = h;

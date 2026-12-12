@@ -226,10 +226,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             // 0.25, sky gain 2) to pale pink putty (RTAAA-037). The reference takes the same rule. "Paints" is the painted
             // floor below taking the miss: a share and a map seen. A map with no share (C7: bare metals whose map the art
             // gives no weight) took neither floor, and a sharp ray into the void left them pitch black.
-            float3 art_painted;
-            const bool painted_floor = painted_share > 0.0f && environment_seen(here, s.smooth_, roughness, vertex, art_painted);
+            // A map with no share carries that floor as the art lays it out (rt_bare_metal_floor_painted): Battlerock's
+            // saucers' brushed rings, where the floor alone was a flat putty (RTAAA-054).
+            float3 painted_seen;
+            const bool map_seen = environment_seen(here, s.smooth_, roughness, vertex, painted_seen);
+            const bool painted_floor = painted_share > 0.0f && map_seen;
             if (!look_.hit && m.metal >= kRtBareMetal && !painted_floor) {
-                end = max(end, rt_bare_metal_floor());  // the reference's too (rt_shade.hlsli)
+                end = max(end, map_seen ? rt_bare_metal_floor_painted(g_at.x + (item_here - 1u) * kItemBytes, painted_seen)
+                                        : rt_bare_metal_floor());  // the reference's too (rt_reference.hlsl)
             }
             // Only a surface the art gives a painted share (item byte 51, as rt_reference.hlsl takes it): a bare metal with
             // none (Battlerock's chrome saucers) mirrors the scene, as the reference does; with the map as a floor it was
@@ -246,8 +250,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             // the game paints them gold (RTQA-037, FishTunnel). There the map is a floor as where the ray meets nothing.
             const bool own_body = look_.hit && item_here != 0u && look_.h.slot != 0u &&
                                   look_.h.slot == g_items.Load(g_at.x + (item_here - 1u) * kItemBytes);
-            float3 painted_seen;
-            if ((!look_.hit || own_body) && (bits & kSurfaceEnvironment) != 0u && painted_share > 0.0f && environment_seen(here, s.smooth_, roughness, vertex, painted_seen)) {
+            if ((!look_.hit || own_body) && (bits & kSurfaceEnvironment) != 0u && painted_floor) {
                 // A painted coat (its map is its paint) where the ray meets nothing: the paint alone, as the game draws it.
                 // The brighter of it and the sky laid the sky's grey-blue over Flip-Swap's red panels, whose added map
                 // stage is most of their look (RTAAA-008).
