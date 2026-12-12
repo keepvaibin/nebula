@@ -1033,6 +1033,14 @@ bool texture_names() {
         ok &= expect(ids == "p+coins+1 p+text+2 p+hud+3 old.b+4 old.a+5 old.c-6 p+size-7 ",
                      "new mods on above the draft in the scan's order");
         if (ids != "p+coins+1 p+text+2 p+hud+3 old.b+4 old.a+5 old.c-6 p+size-7 ") std::fprintf(stderr, "  merged: %s\n", ids.c_str());
+        // A mod page's drafted texture categories and MAY ASK TO INSTALL MODS wait for Apply: a scan keeps them.
+        std::vector<galaxy::mods::ModInfo> chose = drafted;
+        chose[1].categories_off = 5u;
+        chose[1].install_ask_never = true;
+        const std::vector<galaxy::mods::ModInfo> kept = galaxy::mods::merge_rescan(chose, fresh);
+        const auto old_a = std::find_if(kept.begin(), kept.end(), [](const galaxy::mods::ModInfo& m) { return m.id == "old.a"; });
+        ok &= expect(old_a != kept.end() && old_a->categories_off == 5u && old_a->install_ask_never,
+                     "a scan keeps the draft's texture categories and its install question's answer");
     }
     // The validator's Notes on which of two mods' changes is used are dropped for a mod that is off (MODQA-033).
     static_assert(galaxy::mods::overlap_note(305u) && galaxy::mods::overlap_note(404u));
