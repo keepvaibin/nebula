@@ -103,7 +103,7 @@ Your saves, settings, mods and game files stay. To remove them too, run `./unins
 
 ## Updating Nebula
 
-Nebula checks GitHub for a new version when it starts. To check now, open the settings and go to **SYSTEM** > **UPDATES** > **Check for updates**. To turn off the check at start, set **Check at start** to **OFF**.
+Nebula checks GitHub for a new version when it starts. To check now, open the settings and go to **SYSTEM** > **UPDATES** > **Check for updates**. To turn off the check at start, set **Check at start** to **OFF** and press **Apply**.
 
 Updates are signed, and Nebula checks the signature before it installs one.
 

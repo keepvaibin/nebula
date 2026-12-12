@@ -59,6 +59,113 @@ bool display_settings_differ(const RenderConfig& a, const RenderConfig& b) {
          (a.window_width != b.window_width || a.window_height != b.window_height));
 }
 
+unsigned lighting_mode(const RenderConfig& render) {
+    return render.enhanced_lighting ? 2u : render.per_pixel_lighting ? 1u : 0u;
+}
+
+namespace {
+// RAY TRACING PRESET and the six parts under it. A preset is one change; a part stepped on its own makes the preset
+// CUSTOM, which is that part's change and no other (two parts, two changes). Ray tracing turned on or off is the preset.
+unsigned ray_tracing_changes(const RenderConfig& draft, const RenderConfig& live) {
+    const unsigned preset = draft.ray_tracing_preset();
+    const unsigned was = live.ray_tracing_preset();
+    constexpr unsigned kCustom = 5u;
+    if (preset != kCustom || was == 0u) return preset != was ? 1u : 0u;
+    unsigned levels[6]{};
+    unsigned live_levels[6]{};
+    draft.ray_tracing_running_levels(levels);
+    live.ray_tracing_running_levels(live_levels);
+    unsigned parts = 0u;
+    for (unsigned p = 0; p < 6u; ++p) parts += levels[p] != live_levels[p] ? 1u : 0u;
+    // CUSTOM over a preset with every part as the preset has it: the preset row's change alone.
+    return std::max(parts, preset != was ? 1u : 0u);
+}
+}  // namespace
+
+unsigned render_draft_changes(const RenderConfig& draft, const RenderConfig& live) {
+    const RenderConfig& d = draft;
+    unsigned changes = 0u;
+    const auto count = [&changes](bool changed) { changes += changed ? 1u : 0u; };
+    // DISPLAY
+    count(d.display_mode != live.display_mode);
+    count(d.monitor != live.monitor);
+    count(d.display_mode == render::kDisplayWindowed &&
+          (d.window_width != live.window_width || d.window_height != live.window_height));
+    count(d.aspect_mode != live.aspect_mode);
+    count(d.vsync_interval != live.vsync_interval);
+    count(d.hdr != live.hdr || d.paper_white != live.paper_white);
+    count(d.ten_bit_output != live.ten_bit_output);
+    count(d.hud_output_resolution != live.hud_output_resolution);
+    count(d.hud_internal_resolution != live.hud_internal_resolution);
+    // GRAPHICS
+    count(d.max_fps != live.max_fps);
+    count(d.frame_generation != live.frame_generation);
+    count(d.aa_mode != live.aa_mode);
+    count(d.smaa_quality != live.smaa_quality);
+    count(d.msaa_samples != live.msaa_samples);
+    count(d.upscaler != live.upscaler);
+    count(d.temporal_quality != live.temporal_quality);
+    count(d.spatial_quality != live.spatial_quality);
+    count(d.internal_height != live.internal_height);
+    count(d.dynamic_resolution != live.dynamic_resolution);
+    count(d.sharpness != live.sharpness);
+    count(d.anisotropic_filtering != live.anisotropic_filtering);
+    count(d.curved_surfaces != live.curved_surfaces);
+    count(lighting_mode(d) != lighting_mode(live));
+    // One row (off, SSAO, GTAO): one change.
+    count(d.ambient_occlusion != live.ambient_occlusion ||
+          (d.ambient_occlusion && d.ambient_occlusion_ssao != live.ambient_occlusion_ssao));
+    changes += ray_tracing_changes(d, live);
+    // DENOISER and LANDING SHADOW show only while ray tracing is on.
+    count(d.ray_tracing_enabled && d.ray_tracing_denoiser != live.ray_tracing_denoiser);
+    count(d.ray_tracing_enabled && d.ray_tracing_landing_shadow != live.ray_tracing_landing_shadow);
+    count(d.bloom != live.bloom);
+    count(d.texture_packs != live.texture_packs || (d.texture_packs && d.texture_pack_preload != live.texture_pack_preload));
+    count(d.texture_dump != live.texture_dump);
+    return changes;
+}
+
+void take_render_draft(RenderConfig& applied, const RenderConfig& draft) {
+    applied.display_mode = draft.display_mode;
+    applied.monitor = draft.monitor;
+    applied.window_width = draft.window_width;
+    applied.window_height = draft.window_height;
+    applied.aspect_mode = draft.aspect_mode;
+    applied.vsync_interval = draft.vsync_interval;
+    applied.hdr = draft.hdr;
+    applied.paper_white = draft.paper_white;
+    applied.ten_bit_output = draft.ten_bit_output;
+    applied.hud_output_resolution = draft.hud_output_resolution;
+    applied.hud_internal_resolution = draft.hud_internal_resolution;
+    applied.max_fps = draft.max_fps;
+    applied.frame_generation = draft.frame_generation;
+    applied.aa_mode = draft.aa_mode;
+    applied.smaa_quality = draft.smaa_quality;
+    applied.msaa_samples = draft.msaa_samples;
+    applied.upscaler = draft.upscaler;
+    applied.temporal_quality = draft.temporal_quality;
+    applied.spatial_quality = draft.spatial_quality;
+    applied.internal_height = draft.internal_height;
+    applied.dynamic_resolution = draft.dynamic_resolution;
+    applied.sharpness = draft.sharpness;
+    applied.anisotropic_filtering = draft.anisotropic_filtering;
+    applied.curved_surfaces = draft.curved_surfaces;
+    applied.per_pixel_lighting = draft.per_pixel_lighting;
+    applied.enhanced_lighting = draft.enhanced_lighting;
+    applied.ambient_occlusion = draft.ambient_occlusion;
+    applied.ambient_occlusion_ssao = draft.ambient_occlusion_ssao;
+    applied.ray_tracing_enabled = draft.ray_tracing_enabled;
+    applied.ray_tracing_quality = draft.ray_tracing_quality;
+    applied.ray_tracing_custom = draft.ray_tracing_custom;
+    for (unsigned p = 0; p < 6u; ++p) applied.ray_tracing_levels[p] = draft.ray_tracing_levels[p];
+    applied.ray_tracing_denoiser = draft.ray_tracing_denoiser;
+    applied.ray_tracing_landing_shadow = draft.ray_tracing_landing_shadow;
+    applied.bloom = draft.bloom;
+    applied.texture_packs = draft.texture_packs;
+    applied.texture_pack_preload = draft.texture_pack_preload;
+    applied.texture_dump = draft.texture_dump;
+}
+
 unsigned frame_rate_target(float max_fps) {
     if (render::unlimited_frame_rate(max_fps)) return kUnlimitedTarget;
     if (!(max_fps > 0.0f)) return 0u;

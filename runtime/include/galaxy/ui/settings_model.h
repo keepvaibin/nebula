@@ -43,6 +43,15 @@ std::string game_language_name(std::string_view language);
 unsigned native_settings_first_row(unsigned first, unsigned selected, unsigned count);
 float step_gain(float current, int delta);
 bool display_settings_differ(const RenderConfig& a, const RenderConfig& b);
+// The LIGHTING row: 0 per vertex, 1 per pixel, 2 enhanced.
+unsigned lighting_mode(const RenderConfig& render);
+// The settings the DISPLAY and GRAPHICS pages edit, as changes to apply: one for each row whose setting the draft
+// changed (a row that sets two values, as AMBIENT OCCLUSION does, is one change). Every one applies only with Apply, so
+// a setting a row writes into the draft is counted here and taken by take_render_draft, or Apply never shows and leaving
+// the menu loses it without asking.
+unsigned render_draft_changes(const RenderConfig& draft, const RenderConfig& live);
+// The settings render_draft_changes counts, from `draft` into `applied`; the rest keep applied's values.
+void take_render_draft(RenderConfig& applied, const RenderConfig& draft);
 float quality_render_fraction(unsigned quality);
 std::string percent_text(float value);
 std::string mods_ui_text(std::string_view text, std::size_t width);

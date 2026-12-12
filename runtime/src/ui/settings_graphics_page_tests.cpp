@@ -5,8 +5,12 @@
 #endif
 
 #include <algorithm>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 class Host final : public galaxy::ui::GraphicsPageHost {
@@ -59,6 +63,57 @@ bool has(const std::vector<galaxy::ui::SettingsRow>& rows, const char* label) {
 std::size_t at(const std::vector<galaxy::ui::SettingsRow>& rows, const char* label) {
     return static_cast<std::size_t>(std::find_if(rows.begin(), rows.end(), [label](const auto& r) { return r.label == label; }) -
                                     rows.begin());
+}
+
+// The page as the player reads it: each row's label and value.
+std::vector<std::pair<std::string, std::string>> shown(const std::vector<galaxy::ui::SettingsRow>& rows) {
+    std::vector<std::pair<std::string, std::string>> text;
+    for (const auto& r : rows) {
+        if (!r.heading) text.emplace_back(r.label, r.value);
+    }
+    return text;
+}
+
+void fail(const std::string& text) { throw std::runtime_error(text); }
+
+// Every setting applies only with Apply: each row turned (both ways) or pressed on the page `base` shows that changes
+// what the page shows is at least one change to apply, and Apply (take_render_draft over `base`) leaves the page as the
+// draft showed it, with nothing left to apply. A row whose setting the count or the apply leaves out fails here.
+void every_row_applies(const Host& host, const galaxy::ui::RenderConfig& base, const char* what) {
+    using galaxy::ui::RenderConfig;
+    const std::vector<galaxy::ui::SettingsRow> rows = galaxy::ui::graphics_page(base, host);
+    const auto before = shown(rows);
+    check(galaxy::ui::render_draft_changes(base, base) == 0u, "a draft as it is has nothing to apply");
+    int turned = 0;
+    for (const auto& r : rows) {
+        std::vector<std::function<void(RenderConfig&)>> moves;
+        if (r.change) {
+            moves.push_back([&r](RenderConfig& draft) { r.change(draft, 1); });
+            moves.push_back([&r](RenderConfig& draft) { r.change(draft, -1); });
+        }
+        for (unsigned b = 0; b < r.buttons.size() && r.press; ++b) {
+            moves.push_back([&r, b](RenderConfig& draft) { r.press(draft, b); });
+        }
+        for (const auto& move : moves) {
+            RenderConfig draft = base;
+            move(draft);
+            const auto after = shown(galaxy::ui::graphics_page(draft, host));
+            if (after == before) continue;  // at its end, or an action (a folder opened): nothing to apply
+            ++turned;
+            if (galaxy::ui::render_draft_changes(draft, base) == 0u) {
+                fail(std::string(what) + ": " + r.label + " changes the page but is no change to apply");
+            }
+            RenderConfig applied = base;
+            galaxy::ui::take_render_draft(applied, draft);
+            if (shown(galaxy::ui::graphics_page(applied, host)) != after) {
+                fail(std::string(what) + ": " + r.label + " is not what Apply applies");
+            }
+            if (galaxy::ui::render_draft_changes(draft, applied) != 0u) {
+                fail(std::string(what) + ": " + r.label + " is still a change after Apply");
+            }
+        }
+    }
+    if (turned == 0) fail(std::string(what) + ": no row turned");
 }
 }
 
@@ -320,6 +375,129 @@ int main() {
         check(config.upscaler == 2, "the listed upscaler can be chosen (it runs FSR 1 meanwhile)");
         host.fsr3_needs = nullptr;
         config.upscaler = 0;
+
+        // The owner's playtest of m19b: the RAY TRACING page changed the draft but were no change to apply, so Apply stayed
+        // dim, leaving asked nothing and config.ini kept ray_tracing_enabled=0. Each row is one change, Apply takes it.
+        {
+            using galaxy::ui::RenderConfig;
+            using galaxy::ui::render_draft_changes;
+            using galaxy::ui::take_render_draft;
+            Host traced;
+            traced.ray_tracing = true;
+            traced.reconstruction = true;
+            traced.nrd = true;
+            RenderConfig live;
+            live.upscaler = 3u;
+            live.max_fps = 60;
+            // Off to LOW: one change, applied as ray tracing on at Low.
+            RenderConfig draft = live;
+            auto page = galaxy::ui::graphics_page(draft, traced);
+            row(page, "RAY TRACING PRESET").change(draft, 1);
+            check(render_draft_changes(draft, live) == 1u, "RAY TRACING PRESET Off to Low: one change to apply");
+            RenderConfig applied = live;
+            take_render_draft(applied, draft);
+            check(applied.ray_tracing_enabled && applied.ray_tracing_quality == 0u && !applied.ray_tracing_custom,
+                  "Apply turns ray tracing on at Low");
+            // From HIGH: a preset is one change, not one for each part it moves.
+            live.ray_tracing_enabled = true;
+            live.ray_tracing_quality = 2u;
+            draft = live;
+            page = galaxy::ui::graphics_page(draft, traced);
+            row(page, "RAY TRACING PRESET").change(draft, 1);
+            check(draft.ray_tracing_quality == 3u && render_draft_changes(draft, live) == 1u, "High to Ultra: one change");
+            row(page, "RAY TRACING PRESET").change(draft, -1);
+            check(render_draft_changes(draft, live) == 0u, "and back to High: nothing to apply");
+            // Each part from the preset: one change each (the preset's CUSTOM is that part's change), applied as custom.
+            static constexpr const char* kParts[6] = {"  SUN SHADOWS", "  LOCAL LIGHTS", "  GLOBAL ILLUMINATION",
+                                                      "  REFLECTIONS", "  WATER, GLASS AND CRYSTALS", "  FOG AND LIGHT BEAMS"};
+            for (unsigned p = 0; p < 6u; ++p) {
+                draft = live;
+                page = galaxy::ui::graphics_page(draft, traced);
+                row(page, kParts[p]).change(draft, -1);
+                if (render_draft_changes(draft, live) != 1u) fail(std::string(kParts[p]) + " stepped: not one change to apply");
+                applied = live;
+                take_render_draft(applied, draft);
+                unsigned levels[6]{};
+                applied.ray_tracing_running_levels(levels);
+                if (!applied.ray_tracing_custom || levels[p] != 2u) fail(std::string(kParts[p]) + ": Apply does not take its level");
+                if (render_draft_changes(draft, applied) != 0u) fail(std::string(kParts[p]) + ": still a change after Apply");
+            }
+            draft = live;
+            page = galaxy::ui::graphics_page(draft, traced);
+            row(page, "  SUN SHADOWS").change(draft, -1);
+            page = galaxy::ui::graphics_page(draft, traced);
+            row(page, "  REFLECTIONS").change(draft, 1);
+            check(render_draft_changes(draft, live) == 2u, "two parts stepped: two changes");
+            page = galaxy::ui::graphics_page(draft, traced);
+            row(page, "  REFLECTIONS").change(draft, -1);
+            page = galaxy::ui::graphics_page(draft, traced);
+            row(page, "  SUN SHADOWS").change(draft, 1);
+            check(draft.ray_tracing_custom && render_draft_changes(draft, live) == 1u,
+                  "parts stepped back: CUSTOM with High's levels is the preset row's one change");
+            // DENOISER and LANDING SHADOW: one change each, applied.
+            draft = live;
+            page = galaxy::ui::graphics_page(draft, traced);
+            row(page, "  DENOISER").change(draft, 1);
+            check(draft.ray_tracing_denoiser != live.ray_tracing_denoiser && render_draft_changes(draft, live) == 1u,
+                  "DENOISER stepped: one change");
+            applied = live;
+            take_render_draft(applied, draft);
+            check(applied.ray_tracing_denoiser == draft.ray_tracing_denoiser, "Apply takes the denoiser");
+            draft = live;
+            page = galaxy::ui::graphics_page(draft, traced);
+            row(page, "  LANDING SHADOW").change(draft, 1);
+            check(render_draft_changes(draft, live) == 1u, "LANDING SHADOW stepped: one change");
+            applied = live;
+            take_render_draft(applied, draft);
+            check(applied.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowClassic, "Apply takes the landing shadow");
+            // HIGH to OFF: one change, and Apply turns it off.
+            draft = live;
+            page = galaxy::ui::graphics_page(draft, traced);
+            for (int s = 0; s < 3; ++s) row(page, "RAY TRACING PRESET").change(draft, -1);
+            check(!draft.ray_tracing_enabled && render_draft_changes(draft, live) == 1u, "High to Off: one change");
+            applied = live;
+            take_render_draft(applied, draft);
+            check(!applied.ray_tracing_enabled, "Apply turns ray tracing off");
+
+            // Every row of the page, on pages of every shape: what it changes is a change to apply, and Apply takes it.
+            Host plain;
+            RenderConfig base;
+            base.max_fps = 60;
+            every_row_applies(plain, base, "defaults, no ray tracing");
+            base.upscaler = 0u;
+            base.aa_mode = 1u;
+            base.ambient_occlusion = true;
+            base.texture_packs = true;
+            every_row_applies(plain, base, "upscaling off, SMAA, occlusion, texture packs");
+            base.ambient_occlusion_ssao = true;
+            base.texture_pack_preload = true;
+            base.per_pixel_lighting = true;
+            base.enhanced_lighting = true;
+            plain.dynamic_offered = true;
+            every_row_applies(plain, base, "SSAO, preload, enhanced lighting, dynamic resolution");
+            Host temporal;
+            temporal.temporal = true;
+            RenderConfig upscaled;
+            upscaled.upscaler = 5u;
+            upscaled.max_fps = 0.0f;
+            every_row_applies(temporal, upscaled, "a temporal upscaler, interpolation");
+            RenderConfig rt;
+            rt.max_fps = 60;
+            every_row_applies(traced, rt, "ray tracing offered, off");
+            rt.ray_tracing_enabled = true;
+            for (unsigned quality = 0; quality < 4u; ++quality) {
+                rt.ray_tracing_quality = quality;
+                every_row_applies(traced, rt, "ray tracing at a preset");
+            }
+            rt.ray_tracing_custom = true;
+            const unsigned custom[6] = {0u, 1u, 2u, 3u, 4u, 2u};
+            for (unsigned p = 0; p < 6u; ++p) rt.ray_tracing_levels[p] = custom[p];
+            rt.ray_tracing_landing_shadow = RenderConfig::kRtLandingShadowOff;
+            every_row_applies(traced, rt, "ray tracing custom, landing shadow off");
+            rt.upscaler = 3u;
+            rt.ray_tracing_denoiser = RenderConfig::kRtDenoiserDlss;
+            every_row_applies(traced, rt, "ray tracing with DLSS and Ray Reconstruction");
+        }
         std::cout << "graphics page: passed\n";
         return 0;
     } catch (const std::exception& error) {
