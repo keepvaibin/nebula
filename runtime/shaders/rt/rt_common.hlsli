@@ -1743,6 +1743,11 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
     // are that layer) and the nearest and farthest.
     uint waters = 0u;
     float water_near = 3.0e38f, water_far = 0.0f;
+    // The water face it counts (the first met): its caustic read after the walk, once, not inside the walk's candidate
+    // loop (RTQA-051: the waves' curvature and the face's corners inlined in every ray query's traversal of it).
+    uint caustic_item = 0xFFFFFFFFu, caustic_triangle = 0u;
+    float2 caustic_where = float2(0.0f, 0.0f);
+    float caustic_t = 0.0f;
     while (query.Proceed()) {
         const uint item = rt_hit_item(query.CandidateInstanceID());
         const uint at = g_at.x + item * kItemBytes;
@@ -1764,11 +1769,13 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
                 water_far = max(water_far, t_water);
             }
             counts = !watered;
-            passes = !counts ? float3(1.0f, 1.0f, 1.0f)
-                             : 0.98f * (rt_part(kPartTransmit) >= 2u  // 1 - F head on; the caustics with the clear layer
-                                           ? caustic_there(item, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(),
-                                                           on_water ? 0.0f : query.CandidateTriangleRayT())
-                                           : 1.0f).xxx;
+            passes = (counts ? 0.98f : 1.0f).xxx;  // 1 - F head on; its caustic after the walk
+            if (counts) {
+                caustic_item = item;
+                caustic_triangle = query.CandidatePrimitiveIndex();
+                caustic_where = query.CandidateTriangleBarycentrics();
+                caustic_t = on_water ? 0.0f : query.CandidateTriangleRayT();
+            }
             watered = true;
         } else if (class_ == kClassWaterFoam) {
             // A fall's veil: its water and the half its droplets scatter away.
@@ -1785,6 +1792,10 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         if (counts && ++weighed == 4u) {
             query.Abort();
         }
+    }
+    // The caustics with the clear layer: the counted water face's.
+    if (caustic_item != 0xFFFFFFFFu && rt_part(kPartTransmit) >= 2u) {
+        tint *= caustic_there(caustic_item, caustic_triangle, caustic_where, caustic_t);
     }
     // One layer: the point is under that water, the way is to it; two or more: the ray crosses a body of water.
     if (waters != 0u && !on_water) {

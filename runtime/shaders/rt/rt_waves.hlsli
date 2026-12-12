@@ -115,7 +115,9 @@ void sea_waves_at(float2 at, float pixel, float calm, out float2 slope, out floa
     [unroll] for (uint b = 0u; b < 3u; ++b) {
         patch_[b] = 0.35f + 1.3f * sea_noise(at / kSeaPatch[b] + float2(17.0f * float(b), 5.0f * float(b)) + drift);
     }
-    [unroll] for (uint i = 0u; i < kSeaWaves; ++i) {
+    // Looped, not unrolled (RTQA-051): unrolled, each of a pass's wave fields was 32 copies of the sum, six fields in
+    // water transmit's code (the bed's caustic and the sun's through the water, each over three planes).
+    [loop] for (uint i = 0u; i < kSeaWaves; ++i) {
         const float4 wave = kSeaWave[i];
         const float k = 6.2831853f / wave.z;
         const float omega = sqrt(kSeaGravity * k);
@@ -151,25 +153,26 @@ float3 sea_weights(float3 n) {
     w = max(w / (w.x + w.y + w.z) - 0.02f, 0.0f);
     return w / (w.x + w.y + w.z);
 }
+// The three planes in the order y (the level sea's: a = x, b = z), x (a = z, b = y), z (a = x, b = y), each offset so
+// the planes' waves are unalike: plane p's coordinates on it and its weight (sea_plane). One call to the waves in a
+// loop over them (RTQA-051: three calls were three copies of the sum).
+float2 sea_plane(float3 at, float3 w, uint p, out float weight) {
+    weight = p == 0u ? w.y : p == 1u ? w.x : w.z;
+    return p == 0u ? at.xz : p == 1u ? at.zy + float2(3719.0f, 1931.0f) : at.xy + float2(-2659.0f, 4421.0f);
+}
 float3 sea_field(float3 at, float3 n, float pixel, float calm, out float variance) {
     const float3 w = sea_weights(n);
     float3 gradient = float3(0.0f, 0.0f, 0.0f);
     variance = 0.0f;
-    float v;
-    if (w.y > 0.0f) {
-        const float2 s = sea_waves(at.xz, pixel, calm, v);
-        gradient += w.y * float3(s.x, 0.0f, s.y);
-        variance += w.y * v;
-    }
-    if (w.x > 0.0f) {
-        const float2 s = sea_waves(at.zy + float2(3719.0f, 1931.0f), pixel, calm, v);  // offset: the planes' waves unalike
-        gradient += w.x * float3(0.0f, s.y, s.x);
-        variance += w.x * v;
-    }
-    if (w.z > 0.0f) {
-        const float2 s = sea_waves(at.xy + float2(-2659.0f, 4421.0f), pixel, calm, v);
-        gradient += w.z * float3(s.x, s.y, 0.0f);
-        variance += w.z * v;
+    [loop] for (uint p = 0u; p < 3u; ++p) {
+        float weight;
+        const float2 on = sea_plane(at, w, p, weight);
+        if (weight > 0.0f) {
+            float v;
+            const float2 s = sea_waves(on, pixel, calm, v);
+            gradient += weight * (p == 0u ? float3(s.x, 0.0f, s.y) : p == 1u ? float3(0.0f, s.y, s.x) : float3(s.x, s.y, 0.0f));
+            variance += weight * v;
+        }
     }
     return gradient;
 }
@@ -186,17 +189,15 @@ float3 sea_curvature(float3 at, float3 n, float pixel, float calm) {
     float3 h;
     float variance;
     float3x3 hessian = float3x3(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-    if (w.y > 0.0f) {  // the level plane: a = x, b = z
-        sea_waves_at(at.xz, pixel, calm, slope, h, variance);
-        hessian += w.y * float3x3(h.x, 0.0f, h.y, 0.0f, 0.0f, 0.0f, h.y, 0.0f, h.z);
-    }
-    if (w.x > 0.0f) {  // a = z, b = y
-        sea_waves_at(at.zy + float2(3719.0f, 1931.0f), pixel, calm, slope, h, variance);
-        hessian += w.x * float3x3(0.0f, 0.0f, 0.0f, 0.0f, h.z, h.y, 0.0f, h.y, h.x);
-    }
-    if (w.z > 0.0f) {  // a = x, b = y
-        sea_waves_at(at.xy + float2(-2659.0f, 4421.0f), pixel, calm, slope, h, variance);
-        hessian += w.z * float3x3(h.x, h.y, 0.0f, h.y, h.z, 0.0f, 0.0f, 0.0f, 0.0f);
+    [loop] for (uint p = 0u; p < 3u; ++p) {  // sea_plane's order: y (a = x, b = z), x (a = z, b = y), z (a = x, b = y)
+        float weight;
+        const float2 on = sea_plane(at, w, p, weight);
+        if (weight > 0.0f) {
+            sea_waves_at(on, pixel, calm, slope, h, variance);
+            hessian += weight * (p == 0u ? float3x3(h.x, 0.0f, h.y, 0.0f, 0.0f, 0.0f, h.y, 0.0f, h.z)
+                                 : p == 1u ? float3x3(0.0f, 0.0f, 0.0f, 0.0f, h.z, h.y, 0.0f, h.y, h.x)
+                                           : float3x3(h.x, h.y, 0.0f, h.y, h.z, 0.0f, 0.0f, 0.0f, 0.0f));
+        }
     }
     const float3 un = normalize(n);
     const float3 t1 = normalize(abs(un.y) < 0.9f ? cross(un, float3(0.0f, 1.0f, 0.0f)) : cross(un, float3(1.0f, 0.0f, 0.0f)));
