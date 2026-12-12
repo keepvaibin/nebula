@@ -153,6 +153,59 @@ enum Diagnostic : std::uint64_t {
     // the store makes it smaller and the run goes on with no texture blank
     kDiagnoseTextureRefuse = std::uint64_t{1} << 58u,
 };
+// The ray tracer's developer runs (none a setting), --diagnostics names like the others but in their own word
+// (LaunchArgs::rt_diagnostics): the Diagnostic word has no eight bits left for them.
+enum RtDiagnostic : std::uint32_t {
+    // rt-reference (the ray tracer's proof, tools/rt_verify): with ray tracing on, every frame's traced light is the
+    // reference's, the sun pass at 1024 samples a pixel and no filter (core/rt_walk.h), not the real-time filter's
+    kRtDiagnoseReference = 1u << 0u,
+    // rt-no-history (the cut gate's proof, tools/rt_verify): with ray tracing on, every frame is traced with no history,
+    // as the first frame after a camera cut must be; a separate input to the walk from its cut, so a walk that keeps its
+    // history across a cut still differs from this run
+    kRtDiagnoseNoHistory = 1u << 1u,
+    // rt-paths (the ray tracer's ground truth): with ray tracing on, every frame's sun, lamps, sky and bounce light and
+    // reflections are the path tracer's (rt_reference.hlsl, kRtPathsEach paths a pixel a frame kept over the frames while
+    // the view holds, every bounce traced, no cache, no filter), composed by the real-time composite (core/rt_walk.h)
+    kRtDiagnosePaths = 1u << 2u,
+    // rt-view-* (a developer's view of the traced composite): three bits, the view's number (core::RtFrameInput::view,
+    // rt_apply.hlsl): source 1 what each pixel is shaded from, colour 2, light 3, sun 4, specular 5 the specular
+    // picture, bounce 6 I as traced, bounce-own 7 I with no neighbour's reservoir
+    kRtDiagnoseView = 7u << 3u,
+    // rt-toggle (the tracer's start and stop under the validation layers): with ray tracing on, the tracer is stopped
+    // and started again every kRtToggleFrames rendered frames (RenderCore::rt_follow_setting), as a player turning the
+    // setting off and on
+    kRtDiagnoseToggle = 1u << 6u,
+    // rt-items (a developer's census): each traced item's pixels on screen, the middle of them and its material,
+    // written with the tracer's summary (rt_glue.cpp rt_print_items): which draw a picture's pixel is
+    kRtDiagnoseItems = 1u << 7u,
+    // rt-pass-times (the tracer's GPU time by pass): with ray tracing on, each real-time pass of the frame graph and the
+    // walk's whole stretch timed on the GPU, their means logged every core::kRtPassTimesFrames frames ("[rt] pass times",
+    // tools/rt_pass_times.py makes the table)
+    kRtDiagnosePassTimes = 1u << 8u,
+};
+inline constexpr std::uint64_t kRtToggleFrames = 90u;
+inline constexpr unsigned kRtDiagnoseViewShift = 3u;  // kRtDiagnoseView's lowest bit
+
+struct RtDiagnosticName {
+    std::string_view name;
+    std::uint32_t what;
+};
+inline constexpr RtDiagnosticName kRtDiagnosticNames[] = {
+    {"rt-reference", kRtDiagnoseReference},
+    {"rt-no-history", kRtDiagnoseNoHistory},
+    {"rt-paths", kRtDiagnosePaths},
+    {"rt-toggle", kRtDiagnoseToggle},
+    {"rt-items", kRtDiagnoseItems},
+    {"rt-pass-times", kRtDiagnosePassTimes},
+    {"rt-view-source", 1u << kRtDiagnoseViewShift},
+    {"rt-view-colour", 2u << kRtDiagnoseViewShift},
+    {"rt-view-light", 3u << kRtDiagnoseViewShift},
+    {"rt-view-sun", 4u << kRtDiagnoseViewShift},
+    {"rt-view-specular", 5u << kRtDiagnoseViewShift},
+    {"rt-view-bounce", 6u << kRtDiagnoseViewShift},
+    {"rt-view-bounce-own", 7u << kRtDiagnoseViewShift},
+};
+
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
 inline constexpr double kGpuRampMostMs = 24.0;
@@ -258,11 +311,13 @@ inline constexpr unsigned kHintShareLeast = 10u;
     return true;
 }
 
-// The items a comma-separated list names, and the hint's share where an item gives it (`hint_share` is left as it is
-// otherwise); false (and `unknown` the first item it does not take) when one is not a name or a share it takes.
-[[nodiscard]] inline bool diagnostics_from_text(std::string_view list, std::uint64_t& what, unsigned& hint_share,
-                                                std::string_view& unknown) noexcept {
+// The items a comma-separated list names (`what`, and the ray tracer's in `rt_what`), and the hint's share where an
+// item gives it (`hint_share` is left as it is otherwise); false (and `unknown` the first item it does not take) when
+// one is not a name or a share it takes.
+[[nodiscard]] inline bool diagnostics_from_text(std::string_view list, std::uint64_t& what, std::uint32_t& rt_what,
+                                                unsigned& hint_share, std::string_view& unknown) noexcept {
     what = 0u;
+    rt_what = 0u;
     if (list.empty()) {
         return true;
     }
@@ -276,6 +331,13 @@ inline constexpr unsigned kHintShareLeast = 10u;
             for (const DiagnosticName& entry : kDiagnosticNames) {
                 if (entry.name == name) {
                     what |= entry.what;
+                    known = true;
+                    break;
+                }
+            }
+            for (const RtDiagnosticName& entry : kRtDiagnosticNames) {
+                if (!known && entry.name == name) {
+                    rt_what |= entry.what;
                     known = true;
                     break;
                 }
@@ -312,6 +374,7 @@ struct LaunchArgs {
     std::filesystem::path crash_dumps;  // --crash-dumps: crash dumps and reports; empty: <data>/crashes
     std::filesystem::path timeline;     // --timeline: the recorded timeline's file; empty: the diagnostics folder's
     std::uint64_t diagnostics = 0u;     // --diagnostics: Diagnostic bits
+    std::uint32_t rt_diagnostics = 0u;  // --diagnostics: the ray tracer's RtDiagnostic bits
     unsigned hint_share = kHintShareDefault;  // --diagnostics hint-share-N: the hint target's share of its cycle, per cent
     unsigned gpu_validation = 0u;       // --gpu-validation: 1 the graphics API's validation layer, 2 also Direct3D 12's GPU-based
     bool console_log = false;           // --console-log 1: the log stays on the console, not logs/latest.log
@@ -395,6 +458,11 @@ inline constexpr unsigned kResolutionStepsPictures = 120u;
 // Whether this run records any of `what` (Diagnostic bits).
 [[nodiscard]] inline bool diagnosing(std::uint64_t what) noexcept {
     return (g_launch_args.diagnostics & what) != 0u;
+}
+
+// Whether this run is any of the ray tracer's developer runs `what` (RtDiagnostic bits).
+[[nodiscard]] inline bool rt_diagnosing(std::uint32_t what) noexcept {
+    return (g_launch_args.rt_diagnostics & what) != 0u;
 }
 
 }  // namespace galaxy

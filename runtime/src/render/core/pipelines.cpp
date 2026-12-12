@@ -8,6 +8,7 @@
 #include "galaxy/windows_power.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -631,10 +632,21 @@ void Pipelines::worker() {
 void Pipelines::drain() {
     set_hurried(true);
     {
+        // Told every kDrainToldS while it waits: how far it is (a cold driver cache makes thousands, and the host sees the
+        // render thread make no frame meanwhile; RTQA-046).
+        constexpr auto kDrainToldS = std::chrono::seconds(5);
+        const auto began = std::chrono::steady_clock::now();
+        const std::uint64_t made_before = created_.load(std::memory_order_relaxed);
         std::unique_lock guard(lock_);
-        made_.wait(guard, [this] {
+        const auto done = [this] {
             return quit_ || (pending_.load(std::memory_order_acquire) == 0u && later_.load(std::memory_order_acquire) == 0u);
-        });
+        };
+        while (!made_.wait_for(guard, kDrainToldS, done)) {
+            std::fprintf(stderr, "[pipelines] draining for %.0f s: %u queued, %u left for a load, %llu made since it began\n",
+                         std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
+                         pending_.load(std::memory_order_relaxed), later_.load(std::memory_order_relaxed),
+                         static_cast<unsigned long long>(created_.load(std::memory_order_relaxed) - made_before));
+        }
     }
     set_hurried(false);
 }

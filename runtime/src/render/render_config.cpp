@@ -130,6 +130,49 @@ static std::string frame_rate_text(float max_fps) {
     return text.str();
 }
 
+// Ray tracing's quality: low, medium, high, ultra (any case) or 0 to 3; anything else keeps `def`.
+static unsigned parse_rt_quality(const char* v, unsigned def) {
+    if (v == nullptr) return def;
+    static constexpr const char* kNames[4] = {"low", "medium", "high", "ultra"};
+    for (unsigned i = 0; i < 4u; ++i) {
+        const char* a = v;
+        const char* b = kNames[i];
+        while (*a != '\0' && *b != '\0' && std::tolower(static_cast<unsigned char>(*a)) == *b) {
+            ++a;
+            ++b;
+        }
+        if (*a == '\0' && *b == '\0') return i;
+    }
+    const unsigned n = parse_uint(v, 4u);
+    return n <= 3u ? n : def;
+}
+
+// One part's level: off, low, medium, high, ultra (any case) or 0 to 4; anything else keeps `def`.
+static unsigned parse_rt_level(const char* v, unsigned def) {
+    if (v == nullptr) return def;
+    static constexpr const char* kNames[5] = {"off", "low", "medium", "high", "ultra"};
+    for (unsigned i = 0; i < 5u; ++i) {
+        const char* a = v;
+        const char* b = kNames[i];
+        while (*a != '\0' && *b != '\0' && std::tolower(static_cast<unsigned char>(*a)) == *b) {
+            ++a;
+            ++b;
+        }
+        if (*a == '\0' && *b == '\0') return i;
+    }
+    const unsigned n = parse_uint(v, 5u);
+    return n <= 4u ? n : def;
+}
+
+// The parts' keys in config.ini, in the order of RenderConfig::ray_tracing_levels, and the levels' names.
+static constexpr const char* kRtLevelKeys[6] = {"ray_tracing_sun",         "ray_tracing_lights", "ray_tracing_gi",
+                                                "ray_tracing_reflections", "ray_tracing_clear",  "ray_tracing_volume"};
+static constexpr const char* kRtLevelNames[5] = {"off", "low", "medium", "high", "ultra"};
+// The denoiser's names in config.ini, by RenderConfig::ray_tracing_denoiser.
+static constexpr const char* kRtDenoiserNames[4] = {"auto", "dlss", "built-in", "nrd"};
+// The landing shadow's names in config.ini, by RenderConfig::ray_tracing_landing_shadow.
+static constexpr const char* kRtLandingShadowNames[3] = {"off", "airborne", "classic"};
+
 static bool parse_bool(const char* v, bool def) {
     if (std::strcmp(v, "1") == 0 || std::strcmp(v, "true") == 0) return true;
     if (std::strcmp(v, "0") == 0 || std::strcmp(v, "false") == 0) return false;
@@ -172,6 +215,27 @@ static void apply_kv(RenderConfig& cfg, const char* key, const char* val) {
     else if (std::strcmp(key, "enhanced_lighting") == 0) cfg.enhanced_lighting = parse_bool(val, cfg.enhanced_lighting);
     else if (std::strcmp(key, "ambient_occlusion") == 0) cfg.ambient_occlusion = parse_bool(val, cfg.ambient_occlusion);
     else if (std::strcmp(key, "ambient_occlusion_ssao") == 0) cfg.ambient_occlusion_ssao = parse_bool(val, cfg.ambient_occlusion_ssao);
+    else if (std::strcmp(key, "ray_tracing_enabled") == 0) cfg.ray_tracing_enabled = parse_bool(val, false);
+    else if (std::strcmp(key, "ray_tracing_quality") == 0) cfg.ray_tracing_quality = parse_rt_quality(val, cfg.ray_tracing_quality);
+    else if (std::strcmp(key, "ray_tracing_custom") == 0) cfg.ray_tracing_custom = parse_bool(val, false);
+    else if (std::strcmp(key, "ray_tracing_denoiser") == 0) {
+        // Its names, its numbers, and the names a player may write for them.
+        cfg.ray_tracing_denoiser = ::galaxy::text_iequal(val, "dlss-rr") || ::galaxy::text_iequal(val, "on") ? RenderConfig::kRtDenoiserDlss
+                                   : ::galaxy::text_iequal(val, "builtin") || ::galaxy::text_iequal(val, "off")
+                                       ? RenderConfig::kRtDenoiserBuiltIn
+                                       : parse_choice(val, kRtDenoiserNames, cfg.ray_tracing_denoiser);
+    }
+    else if (std::strcmp(key, "ray_tracing_landing_shadow") == 0) {
+        cfg.ray_tracing_landing_shadow = parse_choice(val, kRtLandingShadowNames, cfg.ray_tracing_landing_shadow);
+    }
+    // A file from before the denoiser's key: DLSS Ray Reconstruction 0 auto, 1 on, 2 off, the denoiser's own numbers.
+    else if (std::strcmp(key, "ray_tracing_reconstruction") == 0) cfg.ray_tracing_denoiser = std::min(parse_uint(val, cfg.ray_tracing_denoiser), 2u);
+    else if (std::strcmp(key, "ray_tracing_sun") == 0) cfg.ray_tracing_levels[0] = parse_rt_level(val, cfg.ray_tracing_levels[0]);
+    else if (std::strcmp(key, "ray_tracing_lights") == 0) cfg.ray_tracing_levels[1] = parse_rt_level(val, cfg.ray_tracing_levels[1]);
+    else if (std::strcmp(key, "ray_tracing_gi") == 0) cfg.ray_tracing_levels[2] = parse_rt_level(val, cfg.ray_tracing_levels[2]);
+    else if (std::strcmp(key, "ray_tracing_reflections") == 0) cfg.ray_tracing_levels[3] = parse_rt_level(val, cfg.ray_tracing_levels[3]);
+    else if (std::strcmp(key, "ray_tracing_clear") == 0) cfg.ray_tracing_levels[4] = parse_rt_level(val, cfg.ray_tracing_levels[4]);
+    else if (std::strcmp(key, "ray_tracing_volume") == 0) cfg.ray_tracing_levels[5] = parse_rt_level(val, cfg.ray_tracing_levels[5]);
     else if (std::strcmp(key, "wide_scene") == 0) cfg.wide_scene = parse_bool(val, cfg.wide_scene);
     else if (std::strcmp(key, "bloom") == 0) cfg.bloom = std::min(parse_uint(val, cfg.bloom), kMaxBloom);
     else if (std::strcmp(key, "post_process") == 0) cfg.post_process = parse_bool(val, cfg.post_process);
@@ -445,7 +509,16 @@ RenderFeatureStatus make_render_feature_status(
 namespace {
 std::atomic<bool> s_curved_surfaces_offered{false};
 std::atomic<bool> s_dynamic_resolution_offered{false};
+std::atomic<bool> s_ray_tracing_offered{false};
 }  // namespace
+
+void set_ray_tracing_offered(bool offered) noexcept {
+    s_ray_tracing_offered.store(offered, std::memory_order_relaxed);
+}
+
+bool ray_tracing_offered() noexcept {
+    return s_ray_tracing_offered.load(std::memory_order_relaxed);
+}
 
 void set_dynamic_resolution_offered(bool offered) noexcept {
     s_dynamic_resolution_offered.store(offered, std::memory_order_relaxed);
@@ -644,6 +717,18 @@ bool save_render_config_to_file() {
              << "bloom=" << std::min(cfg.bloom, kMaxBloom) << '\n'
              << "wide_scene=" << (cfg.wide_scene ? 1u : 0u) << '\n'
              << "ambient_occlusion_ssao=" << (cfg.ambient_occlusion_ssao ? 1u : 0u) << '\n'
+             << "ray_tracing_enabled=" << (cfg.ray_tracing_enabled ? 1u : 0u) << '\n'
+             << "ray_tracing_quality=" << (cfg.ray_tracing_quality == 0u   ? "low"
+                                          : cfg.ray_tracing_quality == 1u ? "medium"
+                                          : cfg.ray_tracing_quality == 3u ? "ultra"
+                                                                          : "high")
+             << '\n'
+             << "ray_tracing_custom=" << (cfg.ray_tracing_custom ? 1u : 0u) << '\n';
+    for (unsigned p = 0; p < 6u; ++p) {
+        contents << kRtLevelKeys[p] << '=' << kRtLevelNames[std::min(cfg.ray_tracing_levels[p], 4u)] << '\n';
+    }
+    contents << "ray_tracing_denoiser=" << kRtDenoiserNames[std::min(cfg.ray_tracing_denoiser, 3u)] << '\n'
+             << "ray_tracing_landing_shadow=" << kRtLandingShadowNames[std::min(cfg.ray_tracing_landing_shadow, 2u)] << '\n'
              << "post_process=" << (cfg.post_process ? 1u : 0u) << '\n'
              << "aa=" << cfg.aa_mode << '\n'
              << "smaa_quality=" << cfg.smaa_quality << '\n'

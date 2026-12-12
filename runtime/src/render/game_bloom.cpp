@@ -476,7 +476,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[0] = s.w1;
         c.size[1] = s.h1;
         c.size[2] = s.f;
-        c.params[0] = in.unclamped ? 1.0f : 0.0f;
+        c.params[0] = bloom::source_ceiling(in.unclamped, in.traced);
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
         transition(list, work_, gpu::Use::ComputeWrite);
@@ -550,7 +550,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[0] = s.w2;
         c.size[1] = s.h2;
         c.size[2] = s.n;
-        c.params[0] = in.unclamped ? 1.0f : 0.0f;
+        c.params[0] = bloom::source_ceiling(in.unclamped, in.traced);
         c.uv[0] = static_cast<float>(s.w1);
         c.uv[1] = static_cast<float>(s.h1);
         transition(list, level2_in_, gpu::Use::ComputeWrite);

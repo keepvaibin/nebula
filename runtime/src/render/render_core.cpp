@@ -33,6 +33,7 @@
 #include "galaxy/render/render_core.h"
 #include "render/core/frame_plan.h"
 #include "render/core/compose_plan.h"
+#include "render/core/picture_eye.h"
 #include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/present_pointer.h"
 #include "galaxy/render/render_queue.h"
@@ -46,6 +47,7 @@
 
 #include "galaxy/display_aspect.h"
 #include "galaxy/content_viewport.h"
+#include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/mod_plugins.h"
 #include "galaxy/windows_power.h"
@@ -150,7 +152,7 @@ std::uint32_t g_drawn_game_frame = 0u;
 // The file an extension keeps this present of the game's picture in (host_extension.h), or none. `kind` is a
 // NEBULA_EXT_PICTURE_*: the picture the game made shown for the first time, shown again, or a frame generated between
 // two of the game's, so a capture with interpolation on compares with one with it off by its game frames alone.
-std::string present_snapshot_path(std::uint32_t kind) {
+std::string present_snapshot_path_of(std::uint32_t kind) {
     if (!galaxy::extensions::keeps_pictures()) {
         return {};
     }
@@ -179,6 +181,17 @@ struct GameWaitTimer {
 };
 
 }  // anonymous namespace
+
+std::string RenderCore::picture_snapshot_path(std::uint32_t kind) const {
+    std::string path = present_snapshot_path_of(kind);
+    if (!path.empty() && picture_eye_known_) {
+        const std::string line = core::picture_eye_line(picture_eye_view_, picture_eye_fov_y_);
+        if (!line.empty()) {
+            std::cerr << line << '\n';
+        }
+    }
+    return path;
+}
 
 void lose_gpu_device() noexcept {
     g_lose_device.store(true, std::memory_order_release);
@@ -1571,6 +1584,8 @@ bool RenderCore::restart_device() {
             mark = now;
         };
         lap(steps.waited);
+        rt_stop();  // the device's memory goes: nothing recorded runs any more, so no wait (it starts again at the next chunk)
+        rt_gave_up_ = false;
         pipelines_.shutdown();
         lap(steps.pipelines);
         movie_playback_.shutdown();
@@ -1890,7 +1905,7 @@ void RenderCore::present_black_picture(bool in_frame) {
     if (layout == nullptr || (black_shown_ && !native_settings_overlay_visible())) {
         return;
     }
-    const std::string snapshot_path = present_snapshot_path(NEBULA_EXT_PICTURE_GAME);
+    const std::string snapshot_path = picture_snapshot_path(NEBULA_EXT_PICTURE_GAME);
     if (!snapshot_path.empty()) {
         renderer_.set_debug_capture_paths(snapshot_path);
     }
@@ -1941,7 +1956,7 @@ void RenderCore::present_cached_display_on_thread(
     if (skip_duplicate_present) {
         return;
     }
-    const std::string snapshot_path = !count_game_display_present ? std::string{} : present_snapshot_path(duplicate_stamp ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
+    const std::string snapshot_path = !count_game_display_present ? std::string{} : picture_snapshot_path(duplicate_stamp ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
     if (!snapshot_path.empty()) {
         renderer_.set_debug_capture_paths(snapshot_path);
     }
@@ -2157,7 +2172,9 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     // G10.15: the renderer's last choice (dynamic_resolution.h: 0 in a run of fixed steps unless a test's switch walks it).
     detail_eased_ = g_detail_eased.load(std::memory_order_relaxed);
     wide_scene_ = scene_wide(render);
-    ambient_occlusion_ = render.ambient_occlusion && renderer_.ambient_occlusion_ready();
+    // Not under the tracer: its sky and bounce light is the occlusion, and the screen's over it darkened every corner
+    // twice and cost its time for nothing (C14). Until the tracer has started (its staged start) the screen's stays.
+    ambient_occlusion_ = render.ambient_occlusion && !rt::rt_active() && renderer_.ambient_occlusion_ready();
     // The complete native list is available before begin_frame can resize a
     // ring. Include all eye/world rows, even rows a particular program omits.
     const NebulaFrameList& list = *entry.data.list;
@@ -2299,6 +2316,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         galaxy::timeline::record(galaxy::timeline::Event::ListOpsBegin, entry.data.serial, 0u);
         g_drawn_game_frame = entry.data.list->game_frame;
         advance_idle_clock(entry.data.serial);
+        rt_meshes(entry.registry_ops);  // the tracer's structures for the meshes this list brings or frees
         registries_.apply(entry.registry_ops, renderer_.submitted_fence_value());
         if (const std::string bad = registries_.bad_id(*entry.data.list); !bad.empty()) [[unlikely]] {
             entry.data.refused = true;
@@ -2429,6 +2447,11 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         const std::uint32_t settings =
             samples | (wide ? 4u : 0u) | (motion ? 8u : 0u) | (pixel_lit_ ? 16u : 0u) | (one_pass ? 32u : 0u);
         if (settings != pipelines_settings_) {
+            if (pipelines_queued_.load(std::memory_order_relaxed) != 0u) {
+                // Every registered pipeline queued again for the new settings (samples, wide, motion, lit, one pass).
+                std::fprintf(stderr, "[pipelines] the scene's settings changed (%x -> %x): every pipeline is queued again\n",
+                             pipelines_settings_, settings);
+            }
             pipelines_settings_ = settings;
             pipelines_queued_.store(0u, std::memory_order_relaxed);
         }
@@ -2460,6 +2483,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             pipelines_.drain();
         }
     }
+    rt_hold_for_start();  // a hidden start's tracer, made beside the raster's pipelines just queued (core/rt_glue.cpp)
     renderer_.bind_scene();
 }
 
@@ -2494,7 +2518,7 @@ void RenderCore::walk_frame(ListEntry& entry, const core::WalkTime& time, bool p
     galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);
     const bool real = time.t >= 1.0f;
     const DisplayTexture* selected = present ? display_pictures_.latest() : nullptr;
-    const std::string snapshot_path = selected != nullptr ? present_snapshot_path(real ? NEBULA_EXT_PICTURE_GAME : NEBULA_EXT_PICTURE_GENERATED) : std::string{};
+    const std::string snapshot_path = selected != nullptr ? picture_snapshot_path(real ? NEBULA_EXT_PICTURE_GAME : NEBULA_EXT_PICTURE_GENERATED) : std::string{};
     if (selected != nullptr) {
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths(snapshot_path);
@@ -2555,6 +2579,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         std::cerr << "[gpu] device lost (asked) at frame " << frame_index_ << '\n';
         renderer_.lose_device();
     }
+    rt_follow_setting();  // ray tracing starts or stops with the config.ini flag (core/rt_glue.cpp); nothing when it is off
     {
         // Interpolated frames: a present rate above 60. Decided per list.
         const RenderConfig cfg = get_render_config();
@@ -2656,7 +2681,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     }
     std::int64_t handed_qpc = 0;  // the picture handed to the renderer's present (the step's work ends here on Metal)
     if (present_swap_chain) {
-        const std::string snapshot_path = present_snapshot_path(duplicate_display_present ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
+        const std::string snapshot_path = picture_snapshot_path(duplicate_display_present ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths(snapshot_path);
         }

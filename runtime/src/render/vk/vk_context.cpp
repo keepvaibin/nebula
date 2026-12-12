@@ -8,6 +8,8 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/renderer_choice.h"
+#include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/runtime_settings.h"
 
 #include "galaxy/render/vk/temporal_upscaler_vk.h"
@@ -21,6 +23,8 @@
 #include "galaxy/windows_later.h"
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <winternl.h>
+#include <d3dkmthk.h>
 #include <xess/xess_vk.h>
 #endif
 
@@ -40,6 +44,7 @@
 #include <stdexcept>
 #include <mutex>
 #include <set>
+
 #include <string>
 
 #if !defined(_WIN32)
@@ -200,6 +205,151 @@ std::vector<std::uint64_t> dxgi_performance_order() {
 }
 #endif
 
+#if defined(_WIN32)
+// The Vulkan driver of the DXGI adapter with this LUID: the manifest its adapter key names ("VulkanDriverName", as the
+// Vulkan loader reads it), its file name alone; empty when it names none (a display-only adapter, a software one).
+// Drivers write the value as REG_MULTI_SZ or as REG_SZ (NVIDIA's and AMD's on the test PC: REG_SZ), and the kernel
+// refuses a query of the other type (STATUS_INVALID_PARAMETER), so each type is asked in turn.
+std::wstring adapter_vulkan_driver(std::uint64_t luid) {
+    const HMODULE gdi = luid != 0u ? ::galaxy::win::load_system_library(L"gdi32.dll") : nullptr;
+    const auto open = gdi != nullptr ? reinterpret_cast<decltype(&D3DKMTOpenAdapterFromLuid)>(GetProcAddress(gdi, "D3DKMTOpenAdapterFromLuid")) : nullptr;
+    const auto query = gdi != nullptr ? reinterpret_cast<decltype(&D3DKMTQueryAdapterInfo)>(GetProcAddress(gdi, "D3DKMTQueryAdapterInfo")) : nullptr;
+    const auto close = gdi != nullptr ? reinterpret_cast<decltype(&D3DKMTCloseAdapter)>(GetProcAddress(gdi, "D3DKMTCloseAdapter")) : nullptr;
+    if (open == nullptr || query == nullptr || close == nullptr) {
+        return {};
+    }
+    D3DKMT_OPENADAPTERFROMLUID opened{};
+    static_assert(sizeof(opened.AdapterLuid) == sizeof(luid));
+    std::memcpy(&opened.AdapterLuid, &luid, sizeof(luid));
+    if (open(&opened) != 0) {
+        return {};
+    }
+    const auto ask = [&](ULONG type) {
+        std::wstring named;
+        std::vector<std::uint64_t> buffer((sizeof(D3DDDI_QUERYREGISTRY_INFO) + 7u) / 8u);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            auto* const info = reinterpret_cast<D3DDDI_QUERYREGISTRY_INFO*>(buffer.data());
+            std::memset(info, 0, buffer.size() * 8u);
+            info->QueryType = D3DDDI_QUERYREGISTRY_ADAPTERKEY;
+            info->QueryFlags.TranslatePath = 1u;
+            info->ValueType = type;
+            wcscpy_s(info->ValueName, L"VulkanDriverName");
+            D3DKMT_QUERYADAPTERINFO asked{};
+            asked.hAdapter = opened.hAdapter;
+            asked.Type = KMTQAITYPE_QUERYREGISTRY;
+            asked.pPrivateDriverData = info;
+            asked.PrivateDriverDataSize = static_cast<UINT>(buffer.size() * 8u);
+            if (query(&asked) != 0) {
+                break;
+            }
+            if (info->Status == D3DDDI_QUERYREGISTRY_STATUS_BUFFER_OVERFLOW && attempt == 0) {
+                buffer.resize((sizeof(D3DDDI_QUERYREGISTRY_INFO) + info->OutputValueSize + 7u) / 8u);
+                continue;
+            }
+            if (info->Status == D3DDDI_QUERYREGISTRY_STATUS_SUCCESS) {
+                named.assign(info->OutputString, wcsnlen(info->OutputString, info->OutputValueSize / sizeof(WCHAR)));
+            }
+            break;
+        }
+        return named;
+    };
+    std::wstring manifest = ask(REG_MULTI_SZ);
+    if (manifest.empty()) {
+        manifest = ask(REG_SZ);
+    }
+    D3DKMT_CLOSEADAPTER closed{};
+    closed.hAdapter = opened.hAdapter;
+    close(&closed);
+    return manifest.empty() ? std::wstring{} : std::filesystem::path(manifest).filename().wstring();
+}
+
+// Every DXGI adapter with a Vulkan driver, by Nebula Settings' name for it and its own (for the GRAPHICS CARD choice when
+// the loader starts one driver alone), with its driver's file name and LUID.
+struct DriverAdapter {
+    std::string identity;
+    std::string name;
+    std::wstring driver;
+    std::uint64_t luid = 0u;
+};
+std::vector<DriverAdapter> dxgi_driver_adapters() {
+    std::vector<DriverAdapter> found;
+    const HMODULE module = ::galaxy::win::load_system_library(L"dxgi.dll");
+    using Create = HRESULT(WINAPI*)(REFIID, void**);
+    const auto create = module != nullptr ? reinterpret_cast<Create>(GetProcAddress(module, "CreateDXGIFactory1")) : nullptr;
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (create == nullptr || FAILED(create(IID_PPV_ARGS(&factory)))) {
+        return found;
+    }
+    for (UINT index = 0u;; ++index) {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+        if (factory->EnumAdapters1(index, &adapter) == DXGI_ERROR_NOT_FOUND) {
+            return found;
+        }
+        DXGI_ADAPTER_DESC1 description{};
+        if (FAILED(adapter->GetDesc1(&description)) || (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0u) {
+            continue;
+        }
+        DriverAdapter a;
+        std::memcpy(&a.luid, &description.AdapterLuid, sizeof(a.luid));
+        a.driver = adapter_vulkan_driver(a.luid);
+        if (a.driver.empty()) {
+            continue;
+        }
+        a.identity = render::gpu_identity(description.VendorId, description.DeviceId, description.SubSysId);
+        char name[256] = {};
+        WideCharToMultiByte(CP_UTF8, 0, description.Description, -1, name, static_cast<int>(sizeof(name) - 1u), nullptr, nullptr);
+        a.name = name;
+        found.push_back(std::move(a));
+    }
+}
+
+// The loader started with the rendering adapter's driver alone (select_rendering_driver).
+bool s_driver_selected = false;
+
+// The Vulkan loader starts every installed driver at the first instance call, and a driver's start-up can end the
+// process: AMD's (its hook amdihk64, started by amdvlk64 as the loader negotiates with it) fast-fails when the exe's
+// folder is about 174 characters or more, so on a PC with an AMD integrated GPU beside another card the Vulkan
+// renderer closed at start with no word (RTQA-019). The loader starts here only the driver of the adapter that renders:
+// the one chosen in Nebula Settings, else Windows' first for performance (as the device ranking takes it), by the
+// manifest its adapter key names (VK_LOADER_DRIVERS_SELECT, read by the loader at its first instance call). A driver
+// choice already made in the environment (the loader's own variables) stands.
+void select_rendering_driver(const std::string& chosen_gpu) {
+    for (const wchar_t* name : {L"VK_LOADER_DRIVERS_SELECT", L"VK_LOADER_DRIVERS_DISABLE", L"VK_DRIVER_FILES", L"VK_ICD_FILENAMES",
+                                L"VK_ADD_DRIVER_FILES"}) {
+        if (GetEnvironmentVariableW(name, nullptr, 0u) != 0u) {
+            return;
+        }
+    }
+    const std::vector<DriverAdapter> adapters = dxgi_driver_adapters();
+    const DriverAdapter* pick = nullptr;
+    for (const DriverAdapter& a : adapters) {
+        if (!chosen_gpu.empty() && a.identity == chosen_gpu) {
+            pick = &a;
+        }
+    }
+    const std::vector<std::uint64_t> order = dxgi_performance_order();
+    for (std::size_t i = 0; pick == nullptr && i < order.size(); ++i) {
+        for (const DriverAdapter& a : adapters) {
+            if (pick == nullptr && a.luid == order[i]) {
+                pick = &a;
+            }
+        }
+    }
+    std::size_t others = 0u;
+    for (const DriverAdapter& a : adapters) {
+        others += pick != nullptr && a.driver != pick->driver ? 1u : 0u;
+    }
+    if (pick == nullptr || others == 0u) {
+        return;
+    }
+    if (SetEnvironmentVariableW(L"VK_LOADER_DRIVERS_SELECT", pick->driver.c_str()) != 0) {
+        s_driver_selected = true;
+        std::fprintf(stderr, "[vulkan] drivers: %ls alone, the driver of %s (%zu other adapter driver(s) not started)\n",
+                     pick->driver.c_str(), pick->name.c_str(), others);
+    }
+}
+#endif
+
 // A device as Nebula Settings names it.
 struct Adapter {
     std::string identity;  // gpu_identity
@@ -337,6 +487,11 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         return true;
     }
     failure_.clear();
+#if defined(_WIN32)
+    if (!::galaxy::launch_args().software_device) {
+        select_rendering_driver(chosen_gpu);
+    }
+#endif
     if (load_vulkan() != VK_SUCCESS) {
         std::fprintf(stderr, "[vulkan] no Vulkan loader\n");
         if (::galaxy::launch_args().software_device) {
@@ -579,6 +734,17 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         for (std::size_t i = 0; i < ranked.size(); ++i) {
             devices[i] = ranked[i].second;
         }
+#if defined(_WIN32)
+        // With the rendering adapter's driver alone started, the other cards are Windows' list of them (the same
+        // names: gpu_identity of the PCI ids), so the GRAPHICS CARD choice still offers them.
+        if (s_driver_selected) {
+            for (const DriverAdapter& a : dxgi_driver_adapters()) {
+                if (std::none_of(choices.begin(), choices.end(), [&a](const GpuChoice& c) { return c.identity == a.identity; })) {
+                    choices.push_back(GpuChoice{a.identity, a.name});
+                }
+            }
+        }
+#endif
         record_gpu_choices(std::move(choices));
     }
     // What the renderer needs of a device (vulkan_refusal): swapchains; Vulkan 1.1, or 1.0 with what Nebula takes from
@@ -1182,12 +1348,99 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
             std::fprintf(stderr, "[vulkan] FSR 3 is not offered on this device: it lacks %s\n", fsr3_lacks.c_str());
         }
     }
+    // Ray tracing (rt/rt_caps.h): acceleration structures and ray queries, with device addresses, on Vulkan 1.2
+    // (descriptor indexing, SPIR-V 1.4 and the address feature are core there). Each extension and feature is asked for
+    // only where the device offers all of it, so a device without ray tracing is made exactly as before and device
+    // creation never fails for want of it. Nothing is allocated here: the tracer's back end makes its buffers, and only
+    // when rt_start_allowed() lets it. The setting can change in play, so a capable device is made with the features
+    // whatever the setting is now.
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR rt_structures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR rt_queries{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    const char* rt_empty_extension = nullptr;
+    rt_caps_ = RtCaps{};
+    rt_caps_.empty_slots = false;
+    rt_caps_.shaders = rt_shaders_present();
+    rt_caps_.bindless = bindless_;
+    rt_caps_.unified_memory = properties_.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    // (Android holds no tracer, rt_active.h: its devices are made as they always were.)
+    if (rt::kRtCompiledIn && core_12 && has_device_extension(physical_, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+        has_device_extension(physical_, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+        has_device_extension(physical_, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME)) {
+        VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        rt_structures.pNext = &rt_queries;
+        rt_queries.pNext = &have12;
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        features.pNext = &rt_structures;
+        vkGetPhysicalDeviceFeatures2(physical_, &features);
+        rt_caps_.acceleration_structures = rt_structures.accelerationStructure == VK_TRUE && have12.bufferDeviceAddress == VK_TRUE;
+        rt_caps_.ray_queries = rt_queries.rayQuery == VK_TRUE;
+        // Opacity micromaps: the extension and its feature, with synchronization2's barriers (a micromap
+        // build's stage has no version-1 bit).
+        if (has_device_extension(physical_, VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME) && (sync2_core || sync2_extension)) {
+            VkPhysicalDeviceOpacityMicromapFeaturesEXT have_micromaps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT};
+            VkPhysicalDeviceFeatures2 micromap_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            micromap_features.pNext = &have_micromaps;
+            vkGetPhysicalDeviceFeatures2(physical_, &micromap_features);
+            rt_caps_.micromaps = have_micromaps.micromap == VK_TRUE;
+        }
+        // A pass reads the texture a ray meets: an index that differs from pixel to pixel.
+        rt_caps_.bindless = bindless_ && have12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
+        // A slot a pass leaves empty holds a null descriptor (rt_vk_backend.cpp dispatch): a set from a reset pool keeps
+        // whatever an earlier set left there, a buffer freed since among it.
+        rt_empty_extension = has_device_extension(physical_, VK_KHR_ROBUSTNESS_2_EXTENSION_NAME)   ? VK_KHR_ROBUSTNESS_2_EXTENSION_NAME
+                             : has_device_extension(physical_, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) ? VK_EXT_ROBUSTNESS_2_EXTENSION_NAME
+                                                                                                    : nullptr;
+        if (rt_empty_extension != nullptr) {
+            VkPhysicalDeviceRobustness2FeaturesKHR have_empty{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR};
+            VkPhysicalDeviceFeatures2 empty_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            empty_features.pNext = &have_empty;
+            vkGetPhysicalDeviceFeatures2(physical_, &empty_features);
+            rt_caps_.empty_slots = have_empty.nullDescriptor == VK_TRUE;
+        } else {
+            rt_caps_.empty_slots = false;
+        }
+    }
+    // The prepass's pixel stage reads its triangle's number where Vulkan gives a fragment shader one: on a device with
+    // geometry shaders. Without them the prepass names its item only and the surface pass finds the triangle by a ray.
+    rt_caps_.triangle_ids = available.geometryShader == VK_TRUE;
+    const bool rt_enable = rt_caps_.ray_queries && rt_caps_.acceleration_structures && rt_caps_.bindless && rt_caps_.empty_slots;
+    if (rt_enable && rt_caps_.triangle_ids) {
+        enabled.geometryShader = VK_TRUE;
+    }
+    // Only what the tracer uses is enabled, whatever else the device reports in these structures.
+    rt_structures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    rt_structures.accelerationStructure = VK_TRUE;
+    rt_queries = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    rt_queries.rayQuery = VK_TRUE;
+    VkPhysicalDeviceOpacityMicromapFeaturesEXT micromaps_on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT};
+    micromaps_on.micromap = VK_TRUE;
+    VkPhysicalDeviceRobustness2FeaturesKHR empty_on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR};
+    empty_on.nullDescriptor = VK_TRUE;
+    if (rt_enable) {
+        device_extensions.push_back(rt_empty_extension);
+        device_extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+        device_extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+        device_extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+        if (rt_caps_.micromaps) {
+            device_extensions.push_back(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
+        }
+    }
     depth_clamp_ = available.depthClamp == VK_TRUE;
     VkDeviceCreateInfo device_info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     if (depth_clip_enable_) {
         depth_clip.pNext = nullptr;
         depth_clip.depthClipEnable = VK_TRUE;
         device_info.pNext = &depth_clip;
+    }
+    if (rt_enable) {
+        empty_on.pNext = const_cast<void*>(device_info.pNext);
+        rt_queries.pNext = &empty_on;
+        rt_structures.pNext = &rt_queries;
+        device_info.pNext = &rt_structures;
+    }
+    if (rt_enable && rt_caps_.micromaps) {
+        micromaps_on.pNext = const_cast<void*>(device_info.pNext);
+        device_info.pNext = &micromaps_on;
     }
     if (sync2_extension) {
         sync2.pNext = const_cast<void*>(device_info.pNext);
@@ -1229,6 +1482,10 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         device_info.pNext = &timeline_features;
     }
     if (core_12) {
+        if (rt_enable) {
+            features12.bufferDeviceAddress = VK_TRUE;
+            features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+        }
         if (temporal_upscaling_) {
             features11.storageBuffer16BitAccess = VK_TRUE;
             features12.shaderFloat16 = VK_TRUE;
@@ -1369,6 +1626,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         return fail("vkCreateDevice failed");
     }
     volkLoadDevice(device_);
+    rt_caps_.enabled = rt_enable;
     count_drains();
     if (::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
         count_pass_commands();
@@ -1444,10 +1702,17 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     if (memory_budget_) {
         allocator_info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     }
+    if (rt_caps_.enabled) {
+        // Buffers an acceleration structure is built from are named by device address (core in the device's Vulkan 1.2,
+        // which allocator_api_version reports to VMA as the lower of the instance's and the device's).
+        allocator_info.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    }
     if (vmaCreateAllocator(&allocator_info, &allocator_) != VK_SUCCESS) {
         allocator_ = nullptr;
         return fail("vmaCreateAllocator failed");
     }
+    // The record the tracer's gate and back ends read (rt/rt_caps.h), from what this device was made with.
+    set_rt_caps(rt_caps_);
     std::fprintf(stderr, "[vulkan] device=\"%s\" api=%u.%u driver=0x%x validation=%d\n", device_name_.c_str(),
                  VK_API_VERSION_MAJOR(properties_.apiVersion), VK_API_VERSION_MINOR(properties_.apiVersion),
                  properties_.driverVersion, layers.empty() ? 0 : 1);
@@ -1472,6 +1737,12 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
                  sync2_core ? "core" : sync2_extension ? "extension" : "off",
                  device_fault_binary_ ? "report+binary" : device_fault_ ? "report" : "off", host_image_copy_ ? 1 : 0,
                  present_wait_ ? 1 : 0, present_mode_switching_ ? 1 : 0, pipeline_libraries_ ? 1 : 0);
+    std::fprintf(stderr,
+                 "[vulkan] ray tracing: device %s (ray-queries=%d acceleration-structures=%d bindless=%d null-descriptors=%d micromaps=%d "
+                 "triangle-ids=%d shaders=%d)\n",
+                 rt_caps_.enabled ? "made with it" : "made without it", rt_caps_.ray_queries ? 1 : 0, rt_caps_.acceleration_structures ? 1 : 0,
+                 rt_caps_.bindless ? 1 : 0, rt_caps_.empty_slots ? 1 : 0, rt_caps_.micromaps ? 1 : 0, rt_caps_.triangle_ids ? 1 : 0,
+                 rt_caps_.shaders ? 1 : 0);
     // The memory BufferPlace chooses from: each heap's size (L: device-local), each type's heap and flags (L device
     // local, V host visible, C coherent, $ cached).
     {
@@ -1510,6 +1781,8 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
 }
 
 void Context::shutdown() noexcept {
+    rt_caps_ = RtCaps{};
+    set_rt_caps(rt_caps_);
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         release_shared_pipeline_cache();
@@ -2459,10 +2732,15 @@ UploadMemory create_upload_memory(Device*, std::size_t bytes, const char* name, 
     const bool local = place == UploadPlace::GpuLocal && context.device_mapped_memory();
     // One buffer serves any ring: vertices, indices, constants (uniform) and rows (storage). A binding's whole range must
     // lie in its buffer at any offset an allocation can have, hence the room past the end.
+    // With ray tracing's features on the device, an acceleration structure is built from the vertices and indices where
+    // they lie: the usage flags only; no memory or object is made for it here.
+    const VkBufferUsageFlags traced = context.rt_caps().enabled ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                                                                      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                                                                : VkBufferUsageFlags{0u};
     std::shared_ptr<vk::Buffer> buffer = context.create_buffer(
         bytes + kBindingRoom,
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | traced,
         name, local ? vk::BufferPlace::DeviceMapped : vk::BufferPlace::Host, bytes >= kOwnMemoryFrom);
     if (!buffer) {
         return {};

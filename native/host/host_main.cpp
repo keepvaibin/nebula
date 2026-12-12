@@ -76,6 +76,7 @@
 #include "galaxy/pointer_control.h"
 #if defined(NEBULA_HOST_RENDERER)
 #include "galaxy/display_aspect.h"
+#include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/ui/benchmark_menu.h"
@@ -865,7 +866,9 @@ std::string windows_error_text(DWORD code) {
 // `why` is the line to stop with.
 void* open_module(const fs::path& path, std::string& why) {
 #if defined(_WIN32)
-    void* module = LoadLibraryW(path.wstring().c_str());
+    // By its \\?\ form where the path is long (windows_paths.h library_path): from a 240-character folder the plain
+    // form was refused with error 206 and the game stopped at its start (RTQA-019).
+    void* module = LoadLibraryW(::galaxy::windows::library_path(path.wstring()).c_str());
     const std::string system_text = module == nullptr ? windows_error_text(GetLastError()) : std::string{};
 #else
     // Global: find_function (a native plugin's hook) finds the game's functions here.
@@ -885,7 +888,8 @@ void load_module(const fs::path& path) {
     const fs::path absolute = fs::absolute(path, absolute_error);
     gModuleFolder = (absolute_error ? path : absolute).parent_path();
     std::string why;
-    void* const module = open_module(path, why);
+    // By its whole path: library_path gives a long one its \\?\ form only from a drive or a share.
+    void* const module = open_module(absolute_error ? path : absolute, why);
     if (module == nullptr) {
         // The whole path in the log (the line the report quotes names the file and its folder's last two names).
         log_line("game module:", ("tried " + utf8_of(absolute_error ? path : absolute)).c_str());
@@ -2512,6 +2516,9 @@ void submit_frame(bool present, bool black, bool list_shows = false) {
 void svc_game_stage(void*, const char* name) {
     if (name != nullptr && gSceneStage != name) {
         gSceneStage = name;
+#if defined(NEBULA_HOST_RENDERER)
+        galaxy::render::rt::note_rt_stage(name);  // the tracer's row for the stage (render/core/rt_stages.h)
+#endif
         // Another stage is loaded (the name comes with each 3D scene, so only a change is one): its first cycles are not
         // the hint session's measure of the work (Android, API 36).
         galaxy::host::perf_hint_workload_spike("stage load");
@@ -3464,6 +3471,26 @@ const galaxy::assets::AssetStore& asset_table() {
     return gPak.store;
 }
 
+#if defined(NEBULA_HOST_RENDERER)
+// Ray tracing's table of each stage's numbers in the pak (nebula-import cook/rt_data.rs, with the mods' rows), read once
+// before the renderer starts; a pak without it leaves every stage the defaults.
+// So is its table of the particle effects that are lights.
+void load_rt_stage_table() {
+    const auto read = [](const char* path) {
+        std::string text;
+        const std::optional<galaxy::assets::Entry> entry = asset_table().find(path);
+        if (entry && !entry->folder) {
+            text.resize(static_cast<std::size_t>(entry->length));
+            if (!gPak.store.read(entry->position, text.size(), text.data())) {
+                text.clear();
+            }
+        }
+        return text;
+    };
+    galaxy::render::rt::set_rt_stage_table(read(galaxy::render::rt::kRtStagesPath));
+    galaxy::render::rt::set_rt_effect_table(read(galaxy::render::rt::kRtEffectsPath));
+}
+#endif
 
 int asset_entry_out(const std::optional<galaxy::assets::Entry>& entry, NebulaAssetEntry* out) {
     if (!entry) {
@@ -5073,7 +5100,7 @@ void extension_menu_key(void*, uint32_t key) {
         }
     }
     static constexpr int kKeys[] = {0,         VK_UP,  VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN,
-                                    VK_ESCAPE, VK_TAB, VK_BACK, VK_SPACE, VK_F1};
+                                    VK_ESCAPE, VK_TAB, VK_BACK, VK_SPACE, VK_F1, VK_HOME};
     if (key != 0u && key < std::size(kKeys)) {
         galaxy::render::native_settings_post_keyboard_key(static_cast<std::uintptr_t>(kKeys[key]));
     }
@@ -6984,10 +7011,12 @@ void read_launch_args(int argc, char** argv) {
         } else if (key == "--diagnostics") {
             std::string_view unknown;
             std::uint64_t what = 0u;
-            if (!galaxy::diagnostics_from_text(argv[i + 1], what, args.hint_share, unknown)) {
+            std::uint32_t rt_what = 0u;
+            if (!galaxy::diagnostics_from_text(argv[i + 1], what, rt_what, args.hint_share, unknown)) {
                 die("--diagnostics: %.*s is not a diagnostic's name or a value it takes (docs/using-nebula/diagnostics.md)", static_cast<int>(unknown.size()), unknown.data());
             }
             args.diagnostics |= what;
+            args.rt_diagnostics |= rt_what;
         }
     }
     // A restart of a start whose window took its --import files (they were imported then).
@@ -7680,6 +7709,9 @@ int main(int argc, char** argv) {
             galaxy::render::set_movie_mod_folders(galaxy::mods::movie_folders(mods));
             prepare_mod_files(settings_folder, game_id, std::move(mods));
         }
+#if defined(NEBULA_HOST_RENDERER)
+        load_rt_stage_table();  // with the mods' rows, now that their store is attached
+#endif
         {
             // The session's mods, for crash reports: one line each, and whether one changes the game itself.
             std::string lines;

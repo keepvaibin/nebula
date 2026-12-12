@@ -7,6 +7,7 @@
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include "Game/Util/Color.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/PlayerUtil.hpp"
 #include <luma_draw_light.h>
 #include <luma_modlog.h>
@@ -376,6 +377,8 @@ namespace luma {
                         continue;
                     }
                     const f32 half = halfOf(rLight);
+                    GameLightSignal::modLight(NebulaHost::objectId(&rLight), rLight.position, rLight.colour, half, rLight.candela,
+                                              rLight.radius, rLight.flags);
                     if (pPoint != nullptr) {
                         const Vec3f at(rLight.position[0], rLight.position[1], rLight.position[2]);
                         const f32 distance = player ? MR::calcDistanceToPlayer(at) : cFar;

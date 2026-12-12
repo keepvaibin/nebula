@@ -61,6 +61,8 @@ namespace ParticleMaterial {
     // The colours as R << 24 | G << 16 | B << 8 | A.
     u32 prmWord();
     u32 envWord();
+    // The material's colour mode (particle.hlsl params.x: how prm, env and the texture mix).
+    u32 colourMode();
     void prm(const NebulaColor8& rColor);
     void env(const NebulaColor8& rColor);
     void prmEnv(const NebulaColor8& rPrm, const NebulaColor8& rEnv);

@@ -24,6 +24,9 @@ struct GraphicsPageState {
     bool spatial_upscaling = false;
     bool curved_surfaces_offered = false;
     bool dynamic_resolution_offered = false;
+    bool ray_tracing_offered = false;  // the device can trace (ray_tracing_offered())
+    bool ray_reconstruction_offered = false;  // DLSS Ray Reconstruction is installed and supported
+    bool nrd_offered = false;                 // this build holds NRD (rt/rt_denoiser.h DenoiserCaps::nrd_built)
     // The most MSAA samples the renderer's scene target takes (RenderFeatureCaps::msaa_max_samples), 1 for none: the
     // MSAA row offers no more. 8 before a renderer reports one.
     unsigned msaa_max_samples = 8;

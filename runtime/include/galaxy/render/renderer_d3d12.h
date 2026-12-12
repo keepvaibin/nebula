@@ -38,6 +38,7 @@
 #include "galaxy/render/scene_camera.h"
 #include "galaxy/render/game_bloom.h"
 #include "galaxy/render/scene_view.h"
+#include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/gpu_placed_textures.h"
 #include "galaxy/render/gpu_pass_times.h"
 #include "galaxy/render/texture_sampler.h"
@@ -411,6 +412,39 @@ public:
     // The scene's models (ambient_occlusion_objects.h).
     void set_scene_ao_objects(std::vector<ao::ObjectOccluder>& objects) noexcept { scene_ao_objects_.swap(objects); }
     void record_scene_ao();
+    // Ray tracing's hooks (core/rt_walk.h): the frame's commands (and, on Direct3D 12, its descriptor ring) for the tracer's passes,
+    // and the scene's depth as a pass reads it, between rt_depth_begin and rt_depth_end, with its size in pixels. False without
+    // a single-sampled scene. The passes leave their own pipeline bound: rt_commands_end puts the scene's back.
+    struct RtCommands {
+        void* commands = nullptr;
+        void* descriptors = nullptr;
+    };
+    [[nodiscard]] RtCommands rt_commands_begin();
+    void rt_commands_end();
+    // The reactive mask as the tracer writes it, at the scene's end (RenderCore::rt_reactive): false without one this
+    // scene (no temporal upscaler) or where it was made without unordered access. Until rt_reactive_end.
+    [[nodiscard]] bool rt_reactive_begin(rt::TextureView& reactive);
+    void rt_reactive_end();
+    [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
+    void rt_depth_end();
+    // The colour of the target `key` drew (the tracer's sky picture) as a pass reads it, until rt_target_read_end. False
+    // without that target.
+    [[nodiscard]] bool rt_target_read_begin(std::uint64_t key, rt::TextureView& view);
+    void rt_target_read_end(std::uint64_t key) noexcept;
+    // The tracer's factor (core/rt_walk.h RtRes::Factor, `factor` its ID3D12Resource in shader-read use, `width` by
+    // `height` from the scene's corner) multiplied into the scene's colour: a draw over the scene target that blends the
+    // colour by it. After rt_depth_end, before rt_commands_end; the scene's targets are bound again after it.
+    void rt_apply(void* factor, unsigned width, unsigned height) { rt_blit(factor, width, height, RtBlit::Multiply); }
+    // The lamps' light (RtRes::Added) added to the scene's colour, after rt_apply.
+    void rt_add(void* added, unsigned width, unsigned height) { rt_blit(added, width, height, RtBlit::Add); }
+    // The clear layer's colour (RtRes::Clear) over the scene's by its alpha, in the walk (RenderCore::rt_clear_over); whether
+    // the scene's target takes such a picture (rt_over_ready: a single-sampled one, as rt_apply's).
+    void rt_over(void* picture, unsigned width, unsigned height) { rt_blit(picture, width, height, RtBlit::Over); }
+    [[nodiscard]] bool rt_over_ready() const noexcept;
+    void rt_wait_idle() { wait_for_gpu(); }
+    // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
+    [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
+    [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's image array layout; none here
     // The game's bloom (game_bloom.h): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return game_bloom_.ready(); }
     void game_bloom(std::uint32_t kind, const bloom::Values& v);
@@ -1001,6 +1035,7 @@ private:
     std::future<std::unique_ptr<TemporalUpscaler>> temporal_pending_;
     unsigned temporal_kind_ = 0;       // upscaler setting it was made for (2 FSR 3, 3 DLSS)
     bool temporal_wide_ = false;       // made for the float scene (HDR output): colour past white
+    bool temporal_rr_ = false;         // DLSS made as Ray Reconstruction (the tracer running)
     unsigned temporal_quality_ = 0;
     std::int64_t temporal_last_upscale_us_ = 0;
     // A presented frame's Streamline markers have begun (begin_frame) and not yet ended (present).
@@ -1168,6 +1203,11 @@ private:
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,
         kSwapChainBuffers> backbuffers_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> blit_pipeline_;
+    // rt_apply's multiply blend, rt_add's add and rt_over's alpha over, two scene colour formats each (made at the first use).
+    enum class RtBlit : unsigned { Multiply, Add, Over, Count };
+    void rt_blit(void* texture, unsigned width, unsigned height, RtBlit mode);
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> rt_apply_pipelines_[static_cast<unsigned>(RtBlit::Count)][2];
+    DXGI_FORMAT rt_apply_formats_[static_cast<unsigned>(RtBlit::Count)][2]{};
     // Presentation image quality; present() keeps the plain blit while it is
     // not ready.
     PostProcessor post_process_;

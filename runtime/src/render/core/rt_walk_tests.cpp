@@ -1,0 +1,2473 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RtWalk (core/rt_walk.h) against the stand-in back end. Row 14 of the spec: with ray tracing not active no pass is
+// scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene
+// is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
+// none.
+#include "galaxy/render/affine.h"
+#include "galaxy/render/render_config.h"
+#include "render/core/frame_core.h"
+#include "render/core/picture_eye.h"
+#include "render/core/rt_program_tint.h"
+#include "render/core/rt_record.h"
+#include "render/core/rt_sphere.h"
+#include "render/core/rt_stages.h"
+#include "render/core/rt_walk.h"
+
+#include "render/rt/rt_backend_fake.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using namespace galaxy::render;
+using namespace galaxy::render::core;
+
+bool expect(bool condition, const char* message) {
+    if (!condition) {
+        std::cerr << "FAILED: " << message << '\n';
+    }
+    return condition;
+}
+
+// Upload memory that outlives the frame: every allocation its own block, 256-byte aligned by padding.
+class Arena {
+public:
+    RtAllocate allocator() {
+        return [this](std::size_t bytes, std::size_t alignment) {
+            blocks_.emplace_back(bytes + alignment, std::uint8_t{0});
+            const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(blocks_.back().data());
+            const std::uintptr_t at = (base + alignment - 1u) & ~(std::uintptr_t{alignment} - 1u);
+            return RtUpload{reinterpret_cast<void*>(at), static_cast<gpu::Address>(at)};
+        };
+    }
+
+private:
+    std::deque<std::vector<std::uint8_t>> blocks_;
+};
+
+rt::TriangleInput triangle_mesh(std::uint64_t at) {
+    rt::TriangleInput input;
+    input.positions = at;
+    input.vertex_count = 3000u;
+    input.indices = at + 0x100000u;
+    input.index_count = 3000u;
+    return input;
+}
+
+// An instance names its rows by byte (the GPU reads its transform there), never a pose.
+RtInstanceIn instance(std::uint64_t key, std::uint32_t id) {
+    RtInstanceIn in{};
+    in.rows_at = id * 96u;
+    in.key = key;
+    in.id = id;
+    in.mask = rt::kMaskOpaque;
+    return in;
+}
+
+// A frame with everything the graph reads: depth, the frame's rows and two instances.
+struct World {
+    Arena arena;
+    int depth = 0;
+    std::vector<RtInstanceIn> instances{instance(1u, 1u), instance(2u, 2u)};
+    std::uint64_t frame_index = 0u;
+
+    RtFrameInput input() {
+        RtFrameInput in;
+        in.commands = &depth;
+        in.descriptors = &depth;  // a ring of descriptors: without one no pass is recorded
+        in.frame_slot = static_cast<unsigned>(frame_index % kFramesInFlight);
+        in.frame_index = frame_index;
+        in.width = 640u;
+        in.height = 360u;
+        in.depth.texture = &depth;
+        in.mesh[rt::kPassMeshArenas] = {0x40000000u, 1u << 20};
+        in.allocate = arena.allocator();
+        in.instances = instances;
+        in.sun[2] = 1.0f;
+        return in;
+    }
+};
+
+rt::fake::Log snapshot() { return rt::fake::log(); }
+
+bool nothing_made(const rt::fake::Log& log) {
+    return log.pages == 0u && log.buffers == 0u && log.images == 0u && log.passes == 0u && log.builds == 0u && log.scenes == 0u &&
+           log.structures == 0u && log.barriers == 0u;
+}
+
+// The graph itself: every pass reads only what an earlier pass writes, the frame before's image of one some pass writes,
+// or nothing; the visibility pass comes first; no pass binds more than the registers hold; and the last pass writes the
+// factor the renderer applies.
+bool the_graph_is_in_order() {
+    bool ok = true;
+    bool written[kRtResCount] = {};
+    ok &= expect(kRtNodes[0].shader == RtShader::PrimaryVis, "the visibility buffer is the first pass");
+    for (std::size_t i = 0; i < kRtNodeCount; ++i) {
+        const RtNode& node = kRtNodes[i];
+        for (const RtRes res : node.reads) {
+            if (res == RtRes::None) {
+                continue;
+            }
+            const RtRes base = rt_res_base(res);
+            const bool before = base != res;
+            ok &= expect(!before || rt_res_info(base).history, "a Before is the pair of a resource with history");
+            if (!before && !written[static_cast<std::size_t>(res)]) {
+                std::cerr << "  " << node.name << " reads " << rt_res_info(res).name << " before any pass writes it\n";
+                ok = false;
+            }
+        }
+        for (const RtRes res : node.writes) {
+            if (res == RtRes::None) {
+                continue;
+            }
+            ok &= expect(rt_res_base(res) == res && res != RtRes::BlueNoise, "a pass writes this frame's image, never the noise");
+            written[static_cast<std::size_t>(res)] = true;
+        }
+    }
+    for (std::size_t r = 1; r < kRtResCount; ++r) {
+        const RtRes res = static_cast<RtRes>(r);
+        if (rt_res_base(res) == res && res != RtRes::BlueNoise) {
+            if (!written[r]) {
+                std::cerr << "  " << rt_res_info(res).name << " is made but no pass writes it\n";
+                ok = false;
+            }
+        }
+    }
+    ok &= expect(kRtNodes[kRtNodeCount - 1u].shader == RtShader::Apply, "the factor is the last pass");
+    // Each plan, real-time and reference, starts with the visibility buffer and ends with the factor; the reference's
+    // has none of the filter's passes, the real-time one none of the reference's.
+    rt::fake::ScopedRtOn on;
+    RtWalk started;  // active needs a started tracer
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (const bool reference : {false, true}) {
+        RtPlanInput in{true, true, true};
+        in.reference = reference;
+        const RtPlan plan = rt_plan(in);
+        if (!expect(plan.count > 2u && plan.reference == reference, "a plan with everything it needs has its passes")) {
+            ok = false;
+            continue;
+        }
+        ok &= expect(kRtNodes[plan.nodes[0]].shader == RtShader::PrimaryVis && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply,
+                     "each plan starts with the visibility buffer and ends with the factor");
+        bool filter = false, own = false;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtShader shader = kRtNodes[plan.nodes[n]].shader;
+            filter = filter || shader == RtShader::SunTime || shader == RtShader::SunBlur || shader == RtShader::SunTiles;
+            own = own || kRtNodes[plan.nodes[n]].reference;
+        }
+        ok &= expect(reference ? !filter && own && plan.count == 7u : filter && !own,
+                     reference ? "the reference: the sun and its mean, no filter" : "the real-time plan: the filter, none of the reference's");
+    }
+    return ok;
+}
+
+// The clear layer's nodes (planned on a frame with water or glass).
+std::uint32_t clear_nodes() {
+    std::uint32_t count = 0u;
+    for (const RtNode& node : kRtNodes) {
+        count += node.clear && !node.paths ? 1u : 0u;  // the real-time graph's (the reference's T is its own)
+    }
+    return count;
+}
+
+// The real-time graph's node count on a frame without the game's lamps, water or glass: every node but the reference's,
+// the lamps' passes, the apply that adds their light and the clear layer's.
+std::uint32_t real_time_nodes() {
+    std::uint32_t count = 0u;
+    for (const RtNode& node : kRtNodes) {
+        const bool lamps = !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
+                                              node.shader == RtShader::LightsSpace ||
+                                              (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
+        count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides ? 0u : 1u;
+    }
+    return count;
+}
+
+// A frame with the game's lamps plans their passes and the apply that adds their light, after the near field's; one
+// without them plans the plain apply alone. The reference has none of them.
+bool the_lamps_plan_their_passes() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (const bool lamps : {false, true}) {
+        RtPlanInput in{true, true, true};
+        in.lamps = lamps;
+        const RtPlan plan = rt_plan(in);
+        std::uint32_t lights = 0u, plain = 0u, lit = 0u, at_lit = 0u, at_near = 0u;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtNode& node = kRtNodes[plan.nodes[n]];
+            lights += !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
+                                         node.shader == RtShader::LightsSpace)
+                          ? 1u
+                          : 0u;
+            if (node.shader == RtShader::Apply) {
+                (node.reads[5] == RtRes::LightsOut ? lit : plain) += 1u;
+                at_lit = node.reads[5] == RtRes::LightsOut ? n : at_lit;
+            }
+            at_near = node.shader == RtShader::NearTime ? n : at_near;
+        }
+        ok &= expect(plan.lamps == lamps, "the plan says whether the lamps are traced");
+        ok &= expect(lamps ? lights == 5u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
+                           : lights == 0u && lit == 0u && plain == 1u,
+                     lamps ? "with lamps: the lights pass, its time filter, three steps over space, the apply that adds them"
+                           : "without lamps: the plain apply alone");
+    }
+    RtPlanInput reference{true, true, true};
+    reference.reference = true;
+    reference.lamps = true;
+    const RtPlan plan = rt_plan(reference);
+    bool any = false;
+    for (std::uint32_t n = 0; n < plan.count; ++n) {
+        any = any || kRtNodes[plan.nodes[n]].shader == RtShader::Lights;
+    }
+    ok &= expect(!any && !plan.lamps, "the reference traces no lamps");
+    return ok;
+}
+
+// The sky and bounce light's part plans the radiance cache (cleared, updated, resolved), the gather at half size, its
+// filters over time and space and the step up to full size, all before the apply that reads I; with the part off, or
+// in the reference, none of them.
+bool the_indirect_light_plans_its_passes() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (const bool indirect : {false, true}) {
+        RtPlanInput in{true, true, true};
+        in.indirect = indirect;
+        const RtPlan plan = rt_plan(in);
+        std::vector<std::string_view> names;
+        std::uint32_t at_apply = 0u, at_up = 0u;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtNode& node = kRtNodes[plan.nodes[n]];
+            if (node.indirect) {
+                names.emplace_back(node.name);
+            }
+            at_apply = node.shader == RtShader::Apply ? n : at_apply;
+            at_up = node.shader == RtShader::IndirectUp ? n : at_up;
+        }
+        const std::vector<std::string_view> expected{"sharc-clear",      "sharc-update",     "sharc-resolve",    "indirect",   "indirect-time",
+                                                     "indirect-space-1", "indirect-space-2", "indirect-space-4", "indirect-up"};
+        ok &= expect(plan.indirect == indirect, "the plan says whether the sky and bounce light is traced");
+        ok &= expect(indirect ? names == expected && at_up < at_apply : names.empty(),
+                     indirect ? "with the part on: the cache, the gather, its filters, I at full size, then the apply"
+                              : "with the part off: none of them");
+    }
+    RtPlanInput reference{true, true, true};
+    reference.reference = true;
+    reference.indirect = true;
+    const RtPlan plan = rt_plan(reference);
+    bool any = false;
+    for (std::uint32_t n = 0; n < plan.count; ++n) {
+        any = any || kRtNodes[plan.nodes[n]].indirect;
+    }
+    ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
+    // The reads a pass may go without: I and the specular picture at the apply; I and the lamps' highlights at the
+    // reflections and their composite, R at the composite; I at the clear layer's transmit, whose hit through glass takes
+    // the opaque layer's I only where it ran this frame (g_pass.z bit 0, rt_transmit.hlsl transmit_shade). The gather's
+    // histories are pairs.
+    for (const RtNode& node : kRtNodes) {
+        for (const RtRes res : node.reads) {
+            const bool allowed = (node.shader == RtShader::Apply &&
+                                  (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter || res == RtRes::NearAverage ||
+                                   (res == RtRes::SunOut && !node.reference))) ||
+                                 (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
+                                 (node.shader == RtShader::RrGuides &&
+                                  (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
+                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem)) ||
+                                 (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
+                                 (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
+                                 ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
+                                  (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
+                                 (node.shader == RtShader::ReflectOut && res == RtRes::Reflect);
+            ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
+        }
+    }
+    // The clear layer: planned with water or glass whatever the sky and bounce light's part (the shading frame and the
+    // radiance cache run for it), its visibility first and its colour before the apply; never in the reference.
+    for (const bool with_indirect : {false, true}) {
+        RtPlanInput clear_in{true, true, true};
+        clear_in.clear = true;
+        clear_in.indirect = with_indirect;
+        const RtPlan clear_plan = rt_plan(clear_in);
+        std::vector<std::string_view> clear_names;
+        std::uint32_t at_clear = 0u, at_apply = 0u, at_clear_time = 0u;
+        for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
+            const RtNode& node = kRtNodes[clear_plan.nodes[n]];
+            if (node.clear) {
+                clear_names.emplace_back(node.name);
+            }
+            at_clear = node.shader == RtShader::Clear ? n : at_clear;
+            at_clear_time = node.shader == RtShader::ClearTime ? n : at_clear_time;
+            at_apply = node.shader == RtShader::Apply ? n : at_apply;
+        }
+        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear", "clear-time"};
+        bool cache = false;
+        for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
+            cache = cache || kRtNodes[clear_plan.nodes[n]].shader == RtShader::SharcUpdate;
+        }
+        ok &= expect(clear_plan.clear && clear_plan.cache && cache && clear_names == expected && at_clear < at_clear_time &&
+                         at_clear < at_apply,
+                     with_indirect ? "water or glass: the clear layer's six passes (its colour then its filter over time) before the apply"
+                                   : "water or glass without the sky and bounce light: the same six, the radiance cache for them");
+    }
+    RtPlanInput clear_reference{true, true, true};
+    clear_reference.reference = true;
+    clear_reference.clear = true;
+    clear_reference.indirect = true;
+    const RtPlan clear_ref_plan = rt_plan(clear_reference);
+    bool clear_any = false;
+    for (std::uint32_t n = 0; n < clear_ref_plan.count; ++n) {
+        clear_any = clear_any || kRtNodes[clear_ref_plan.nodes[n]].clear;
+    }
+    ok &= expect(!clear_any && !clear_ref_plan.clear, "the reference plans no clear layer");
+    ok &= expect(rt_res_info(RtRes::GiReservoirs).history && rt_res_info(RtRes::GiReservoirs).size == RtSize::Half &&
+                     rt_res_info(RtRes::Indirect).size == RtSize::Full && rt_res_info(RtRes::LampsSeen).history,
+                 "the reservoirs keep their history at half size, I at full size, the lamps' light for the next gather");
+    return ok;
+}
+
+// The light in the air: planned where the frame has air (or water about the eye, or a beam) whatever the sky and bounce
+// light's part, the volume then its integral before the clear layer and the apply that read it; never in the reference.
+// Its images are volumes of kRtFroxels, the volume's two with their frame before's.
+bool the_air_plans_its_passes() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (const bool air : {false, true}) {
+        for (const bool indirect : {false, true}) {
+            RtPlanInput in{true, true, true};
+            in.volume = air;
+            in.indirect = indirect;
+            in.clear = true;
+            const RtPlan plan = rt_plan(in);
+            std::vector<std::string_view> names;
+            std::uint32_t at_scatter = 0u, at_clear = 0u, at_apply = 0u;
+            for (std::uint32_t n = 0; n < plan.count; ++n) {
+                const RtNode& node = kRtNodes[plan.nodes[n]];
+                if (node.volume) {
+                    names.emplace_back(node.name);
+                }
+                at_scatter = node.shader == RtShader::Scatter ? n : at_scatter;
+                at_clear = node.shader == RtShader::Clear ? n : at_clear;
+                at_apply = node.shader == RtShader::Apply ? n : at_apply;
+            }
+            const bool planned = air;
+            const std::vector<std::string_view> expected{"volume", "scatter"};
+            ok &= expect(plan.volume == planned && (planned ? names == expected && at_scatter < at_clear && at_clear < at_apply : names.empty()),
+                         planned ? "air: the volume, its integral, then the clear layer and the apply, with or without the bounce"
+                                 : "no air: no volume");
+        }
+    }
+    RtPlanInput reference{true, true, true};
+    reference.reference = true;
+    reference.volume = true;
+    reference.indirect = true;
+    const RtPlan plan = rt_plan(reference);
+    bool any = false;
+    for (std::uint32_t n = 0; n < plan.count; ++n) {
+        any = any || kRtNodes[plan.nodes[n]].volume;
+    }
+    ok &= expect(!any && !plan.volume, "the reference plans no volume");
+    ok &= expect(rt_res_info(RtRes::Volume).size == RtSize::Froxel && rt_res_info(RtRes::Volume).history &&
+                     rt_res_info(RtRes::VolumeLights).history && rt_res_info(RtRes::Scatter).size == RtSize::Froxel &&
+                     !rt_res_info(RtRes::Scatter).history && rt_res_base(RtRes::VolumeBefore) == RtRes::Volume &&
+                     rt_res_base(RtRes::VolumeLightsBefore) == RtRes::VolumeLights,
+                 "the volumes are froxels; the volume's two keep the frame before's, the integral none");
+    return ok;
+}
+
+// The world light grid (RtEmitterList::grid): an emitter is listed in the cells its reach touches about the eye, and in
+// no other; one past the grid in none.
+bool the_light_grid_lists_each_emitter_where_it_reaches() {
+    bool ok = true;
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    RtEmitterList list;
+    list.begin();
+    RtLamp near_lamp;
+    near_lamp.id = 1u;
+    near_lamp.position[0] = 100.0f;
+    near_lamp.reach = 100.0f;
+    near_lamp.colour[0] = near_lamp.colour[1] = near_lamp.colour[2] = 1.0f;
+    RtLamp far_lamp = near_lamp;
+    far_lamp.id = 2u;
+    far_lamp.position[0] = 100000.0f;
+    ok &= expect(list.add_lamp(near_lamp, eye) && list.add_lamp(far_lamp, eye), "two lamps");
+    list.finish(100.0f);
+    const float up[3] = {0.0f, 1.0f, 0.0f};
+    list.grid(up);
+    const auto& axis = list.grid_axis();
+    const std::span<const std::uint32_t> words = list.grid_words();
+    ok &= expect(words.size() >= std::size_t{kRtGridCells} * 2u + 1u, "two words a cell, then the entries");
+    const auto cell_at = [&](const float at[3]) {
+        int c[3];
+        for (unsigned a = 0; a < 3u; ++a) {
+            c[a] = static_cast<int>(std::floor(at[0] * axis[a][0] + at[1] * axis[a][1] + at[2] * axis[a][2] + axis[a][3]));
+        }
+        return (static_cast<std::uint32_t>(c[2]) * kRtGridUp + static_cast<std::uint32_t>(c[1])) * kRtGridAcross + static_cast<std::uint32_t>(c[0]);
+    };
+    const float at_lamp[3] = {100.0f, 0.0f, 0.0f};
+    const std::uint32_t cell = cell_at(at_lamp);
+    const std::uint32_t first = words[cell * 2u], count = words[cell * 2u + 1u];
+    ok &= expect(count == 1u && (words[std::size_t{kRtGridCells} * 2u + first] & 0xFFFFu) == 0u &&
+                     words[std::size_t{kRtGridCells} * 2u + first] >> 16u == 1u,
+                 "the near lamp is listed in its own cell, standing for itself");
+    std::uint32_t total = 0u, far_listed = 0u;
+    for (std::uint32_t c = 0; c < kRtGridCells; ++c) {
+        total += words[c * 2u + 1u];
+        for (std::uint32_t e = 0; e < words[c * 2u + 1u]; ++e) {
+            far_listed += (words[std::size_t{kRtGridCells} * 2u + words[c * 2u] + e] & 0xFFFFu) == 1u ? 1u : 0u;
+        }
+    }
+    ok &= expect(total == list.grid_entries() && total >= 1u && far_listed == 0u, "the far lamp is in no cell");
+    std::uint32_t most_seen = 0u, over_seen = 0u;
+    for (std::uint32_t c = 0; c < kRtGridCells; ++c) {
+        most_seen = std::max(most_seen, words[c * 2u + 1u]);
+        over_seen += words[c * 2u + 1u] > 0u ? 1u : 0u;
+    }
+    ok &= expect(list.grid_cell_most() == most_seen && most_seen == 1u && list.grid_cells_over(0u) == over_seen &&
+                     list.grid_cells_over(1u) == 0u,
+                 "the grid's census: the most entries in one cell, and the cells over a count");
+    // Held (C6): the most emitters, each a landmark's reach over every cell, list at most kRtGridMostEntries entries,
+    // the strongest among them; and the particles among a full grid stand for those left out.
+    RtEmitterList full;
+    full.begin();
+    RtLamp landmark = near_lamp;
+    landmark.macro = true;
+    landmark.radius = 1000.0f;
+    landmark.candela = 100000.0f;
+    for (std::uint32_t n = 0; n < kRtMostEmitters; ++n) {
+        landmark.id = 1000u + n;
+        landmark.candela = n == 300u ? 200000.0f : 100000.0f;
+        landmark.kind = n % 4u == 3u ? 2u : 0u;
+        full.add_lamp(landmark, eye);
+    }
+    full.finish(100.0f);
+    full.grid(up);
+    const std::span<const std::uint32_t> held = full.grid_words();
+    std::size_t held_total = 0u, strongest = 0u, standing_for = 0u, particle_entries = 0u;
+    for (std::uint32_t c = 0; c < kRtGridCells; ++c) {
+        held_total += held[c * 2u + 1u];
+        for (std::uint32_t e = 0; e < held[c * 2u + 1u]; ++e) {
+            const std::uint32_t entry = held[std::size_t{kRtGridCells} * 2u + held[c * 2u] + e];
+            strongest += (entry & 0xFFFFu) == 300u ? 1u : 0u;
+            if ((entry & 0xFFFFu) % 4u == 3u) {
+                ++particle_entries;
+                standing_for += entry >> 16u;
+            }
+        }
+    }
+    ok &= expect(held_total == full.grid_entries() && held_total <= kRtGridMostEntries && held_total > kRtGridMostEntries / 2u,
+                 "a full grid is held to its most entries");
+    ok &= expect(strongest == kRtGridCells, "the strongest lamp keeps every cell it reaches");
+    ok &= expect(particle_entries != 0u && standing_for > particle_entries, "the particles kept stand for those left out");
+    return ok;
+}
+
+// A lamp's beam (rt_emitters.h kRtEmitterBeam, the game's light volumes): one emitter whose way turns with the eye
+// and comes back from its octahedral bits as the shader reads them, whose colour stays the share the game's alpha
+// gives (finish leaves it, as its reach) and which is no light without a way or a share.
+bool a_beam_keeps_its_way_share_and_reach() {
+    bool ok = true;
+    const float eye[12] = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, -500};  // the world's z is the eye's -y: a turn about x
+    RtEmitterList list;
+    list.begin();
+    RtLamp beam;
+    beam.id = 0xBEA;
+    beam.kind = kRtEmitterBeam;
+    beam.position[1] = 300.0f;
+    beam.direction[2] = 1.0f;  // along the world's z: the eye's -y
+    beam.radius = 150.0f;
+    beam.reach = 1600.0f;
+    beam.candela = 1.2f;
+    beam.colour[0] = beam.colour[1] = beam.colour[2] = 1.0f;
+    ok &= expect(list.add_lamp(beam, eye), "a beam with a way, a share and a reach is a light");
+    RtLamp wayless = beam;
+    wayless.direction[2] = 0.0f;
+    ok &= expect(!list.add_lamp(wayless, eye), "a beam with no way is none");
+    RtLamp dark = beam;
+    dark.candela = 0.0f;
+    ok &= expect(!list.add_lamp(dark, eye), "a beam with no share is none");
+    ok &= expect(list.emitters().size() == 1u, "one emitter");
+    const float shared_before = list.emitters()[0].colour[2];
+    list.finish(rt_stage_exposure(0.2f, 0.5f));
+    const RtEmitter& e = list.emitters()[0];
+    ok &= expect(e.kind == kRtEmitterBeam && (e.shape & 7u) == kRtShapeBeam, "its kind and shape");
+    ok &= expect(e.reach == 1600.0f && e.radius == 150.0f, "finish keeps its reach and radius");
+    ok &= expect(e.colour[2] == shared_before && std::fabs(e.colour[2] - 1.2f) < 1e-4f, "finish keeps its share (white at 1.2)");
+    ok &= expect(e.centre[1] == 0.0f && e.centre[2] == -200.0f, "its disc in the eye's space");
+    // The shader's decoding (rt_common.hlsli emitter_light).
+    float n[3] = {static_cast<float>(e.shape >> 4u & 0x3FFFu) * (2.0f / 16383.0f) - 1.0f,
+                  static_cast<float>(e.shape >> 18u) * (2.0f / 16383.0f) - 1.0f, 0.0f};
+    n[2] = 1.0f - std::fabs(n[0]) - std::fabs(n[1]);
+    const float fold = std::clamp(-n[2], 0.0f, 1.0f);
+    n[0] += n[0] >= 0.0f ? -fold : fold;
+    n[1] += n[1] >= 0.0f ? -fold : fold;
+    const float size = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    ok &= expect(std::fabs(n[0] / size) < 1e-3f && std::fabs(n[1] / size + 1.0f) < 1e-3f && std::fabs(n[2] / size) < 1e-3f,
+                 "its way comes back as the eye's -y");
+    return ok;
+}
+
+// A cone of light (rt_emitters.h rt_cone_of): a ring of 8 vertices of radius 10 at z 0 and one of radius 100 at z 400
+// is a cone from the narrow ring along +z, its radius 10, its length 400, its spread 90 / 400; taken through rows that
+// double it and move it, all of those doubled and moved. Its rings swapped it runs the other way. A cylinder (both rings
+// 100) and a short wide funnel (length under the wide radius) are none, and so is a shape fatter between its ends than
+// the cone through them: a spindle (a tip, a ring of 100 at the middle, a ring of 60 at the far end) and a Star Bit (five
+// spikes of 40 about its middle between a tip and a spread of spikes at the far end). As a lamp its spread rides in its kind word
+// (1/4096 a unit), it keeps a candela, and finish makes its colour I spread^2 / r^2 over the exposure.
+// A kept picture's camera line (core/picture_eye.h, RTQA-052): the harness camera step's form. The identity view's eye is
+// the origin looking along -z, up +y; a camera at (10, 20, 30) turned to look along +x (its rows: x (0, 0, 1), y up,
+// z (-1, 0, 0); t = -R e) gives that eye, a point 1000 along +x and its up, its fov_y in degrees. A view with no look
+// and an orthographic one (fov_y 0) give no line.
+bool a_pictures_camera_is_logged_as_the_camera_step_takes_it() {
+    bool ok = true;
+    const std::array<float, 12> identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    ok &= expect(picture_eye_line(identity, 0.7853982f) ==
+                     "[rt] picture eye: eye -0.000 -0.000 -0.000 at -0.000 -0.000 -1000.000 up 0.00000 1.00000 0.00000 fov_y 45.0000" ||
+                     picture_eye_line(identity, 0.7853982f) ==
+                         "[rt] picture eye: eye 0.000 0.000 0.000 at 0.000 0.000 -1000.000 up 0.00000 1.00000 0.00000 fov_y 45.0000",
+                 "the identity view: the origin, looking along -z");
+    const std::array<float, 12> turned = {0, 0, 1, -30, 0, 1, 0, -20, -1, 0, 0, 10};
+    ok &= expect(picture_eye_line(turned, 1.0471976f) ==
+                     "[rt] picture eye: eye 10.000 20.000 30.000 at 1010.000 20.000 30.000 up 0.00000 1.00000 0.00000 fov_y 60.0000",
+                 "a camera at (10, 20, 30) looking along +x");
+    ok &= expect(picture_eye_line(std::array<float, 12>{}, 1.0f).empty() && picture_eye_line(identity, 0.0f).empty(),
+                 "no look, or an orthographic view: no line");
+    return ok;
+}
+
+bool a_cone_of_light_is_measured_and_spreads() {
+    bool ok = true;
+    const auto rings = [](float near_r, float far_r, float far_z) {
+        std::vector<float> v;
+        for (int k = 0; k < 8; ++k) {
+            const float a = 0.785398f * static_cast<float>(k);
+            v.insert(v.end(), {near_r * std::cos(a), near_r * std::sin(a), 0.0f});
+            v.insert(v.end(), {far_r * std::cos(a), far_r * std::sin(a), far_z});
+        }
+        return v;
+    };
+    const float identity[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+    const float doubled[3][4] = {{2, 0, 0, 50}, {0, 2, 0, 0}, {0, 0, 2, 0}};
+    std::vector<float> cone_v = rings(10.0f, 100.0f, 400.0f);
+    const float lo[3] = {-100, -100, 0}, hi[3] = {100, 100, 400};
+    const auto bytes = [](const std::vector<float>& v) { return reinterpret_cast<const unsigned char*>(v.data()); };
+    RtCone cone;
+    ok &= expect(rt_cone_of(bytes(cone_v), 16u, 12u, lo, hi, identity, cone), "a cone is a cone");
+    ok &= expect(std::fabs(cone.radius - 10.0f) < 0.01f && std::fabs(cone.length - 400.0f) < 0.01f &&
+                     std::fabs(cone.spread - 90.0f / 400.0f) < 1e-4f && std::fabs(cone.way[2] - 1.0f) < 1e-5f && std::fabs(cone.apex[2]) < 1e-4f,
+                 "its radius, length, spread, way and apex");
+    RtCone big;
+    ok &= expect(rt_cone_of(bytes(cone_v), 16u, 12u, lo, hi, doubled, big) && std::fabs(big.radius - 20.0f) < 0.01f &&
+                     std::fabs(big.length - 800.0f) < 0.01f && std::fabs(big.spread - 90.0f / 400.0f) < 1e-4f && std::fabs(big.apex[0] - 50.0f) < 1e-3f,
+                 "through rows that double and move it");
+    std::vector<float> turned = rings(100.0f, 10.0f, 400.0f);
+    RtCone back;
+    ok &= expect(rt_cone_of(bytes(turned), 16u, 12u, lo, hi, identity, back) && std::fabs(back.way[2] + 1.0f) < 1e-5f &&
+                     std::fabs(back.apex[2] - 400.0f) < 1e-3f,
+                 "its rings swapped, it runs from the far end back");
+    std::vector<float> rod = rings(100.0f, 100.0f, 400.0f);
+    RtCone none;
+    ok &= expect(!rt_cone_of(bytes(rod), 16u, 12u, lo, hi, identity, none), "a cylinder is no cone");
+    std::vector<float> funnel = rings(10.0f, 100.0f, 60.0f);
+    const float lo_f[3] = {-100, -100, 0}, hi_f[3] = {100, 100, 60};
+    ok &= expect(!rt_cone_of(bytes(funnel), 16u, 12u, lo_f, hi_f, identity, none), "a short wide funnel is none");
+    {
+        std::vector<float> spindle = {0.0f, 0.0f, 0.0f};
+        for (int k = 0; k < 8; ++k) {
+            const float a = 0.785398f * static_cast<float>(k);
+            spindle.insert(spindle.end(), {100.0f * std::cos(a), 100.0f * std::sin(a), 200.0f});
+            spindle.insert(spindle.end(), {60.0f * std::cos(a), 60.0f * std::sin(a), 400.0f});
+        }
+        const float lo_s[3] = {-100, -100, 0}, hi_s[3] = {100, 100, 400};
+        ok &= expect(!rt_cone_shape_of(bytes(spindle), 17u, 12u, lo_s, hi_s).found && !rt_cone_of(bytes(spindle), 17u, 12u, lo_s, hi_s, identity, none),
+                     "a spindle, fat at its middle, is no cone");
+        std::vector<float> star = {0.0f, 0.0f, -41.0f};  // the tip
+        for (int k = 0; k < 5; ++k) {
+            const float a = 1.256637f * static_cast<float>(k);
+            star.insert(star.end(), {40.0f * std::cos(a), 40.0f * std::sin(a), 0.0f});           // a spike about the middle
+            star.insert(star.end(), {12.0f * std::cos(a + 0.6f), 12.0f * std::sin(a + 0.6f), 0.0f});  // between spikes
+            star.insert(star.end(), {30.0f * std::cos(a), 30.0f * std::sin(a), 41.0f});          // the far end's spread
+        }
+        const float lo_b[3] = {-40, -40, -41}, hi_b[3] = {40, 40, 41};
+        ok &= expect(!rt_cone_shape_of(bytes(star), 16u, 12u, lo_b, hi_b).found && !rt_cone_of(bytes(star), 16u, 12u, lo_b, hi_b, identity, none),
+                     "a Star Bit is no cone");
+    }
+    // A model's mesh (C6): its shape measured once from its positions (rt_cone_shape_of, as the registries do), then
+    // placed under each frame's matrix (rt_cone_place), is the cone measured and placed at once under that matrix.
+    const RtConeShape shape = rt_cone_shape_of(bytes(cone_v), 16u, 12u, lo, hi);
+    RtCone placed, placed_big;
+    ok &= expect(shape.found && rt_cone_place(shape, identity, placed) && rt_cone_place(shape, doubled, placed_big),
+                 "a shape measured once places under any matrix");
+    ok &= expect(std::memcmp(&placed, &cone, sizeof(RtCone)) == 0 && std::memcmp(&placed_big, &big, sizeof(RtCone)) == 0,
+                 "placed, it is the cone measured where it is placed");
+    ok &= expect(!rt_cone_place(rt_cone_shape_of(bytes(rod), 16u, 12u, lo, hi), identity, none) && !rt_cone_place(RtConeShape{}, identity, none),
+                 "a cylinder's shape places as none, and no shape at all as none");
+    // A glow chain's links share the part's length (C6): four links of radius 150 along 900 units share 1200, each 300;
+    // the same links out of order the same; links of radius 400 about a bend share their walk, not 8 x 400; one link
+    // keeps its diameter.
+    {
+        const float line_at[12] = {0, 0, 0, 300, 0, 0, 600, 0, 0, 900, 0, 0}, line_r[4] = {150, 150, 150, 150};
+        const std::vector<float> line = rt_chain_lengths(line_at, line_r, 4u);
+        const float mixed_at[12] = {600, 0, 0, 0, 0, 0, 900, 0, 0, 300, 0, 0};
+        const std::vector<float> mixed = rt_chain_lengths(mixed_at, line_r, 4u);
+        ok &= expect(line.size() == 4u && std::fabs(line[0] - 300.0f) < 0.01f && std::fabs(line[3] - 300.0f) < 0.01f &&
+                         std::fabs(mixed[0] + mixed[1] + mixed[2] + mixed[3] - 1200.0f) < 0.01f,
+                     "a straight chain's links share its length, in any order");
+        const float bend_at[12] = {0, 0, 0, 300, 0, 0, 300, 300, 0, 0, 300, 0}, bend_r[4] = {400, 400, 400, 400};
+        const std::vector<float> bend = rt_chain_lengths(bend_at, bend_r, 4u);
+        ok &= expect(std::fabs(bend[0] + bend[1] + bend[2] + bend[3] - 1700.0f) < 0.01f, "a bent chain shares its walk and its ends, not each link's diameter");
+        const float one_r[1] = {80};
+        ok &= expect(rt_chain_lengths(line_at, one_r, 1u)[0] == 160.0f && rt_chain_lengths(nullptr, nullptr, 0u).empty(), "one link keeps its diameter");
+    }
+    // As a lamp.
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    RtEmitterList list;
+    list.begin();
+    RtLamp spot;
+    spot.id = 0x5907;
+    spot.kind = kRtEmitterBeam;
+    std::copy_n(cone.way, 3u, spot.direction);
+    spot.radius = cone.radius;
+    spot.spread = cone.spread;
+    spot.reach = 800.0f;
+    spot.candela = 400.0f;
+    spot.colour[0] = spot.colour[1] = spot.colour[2] = 1.0f;
+    ok &= expect(list.add_lamp(spot, eye), "a spotlight is a light");
+    const float exposure = 100.0f;
+    list.finish(exposure);
+    const RtEmitter& e = list.emitters()[0];
+    ok &= expect((e.kind & 0xFFFFu) == kRtEmitterBeam && (e.kind >> 16u) == static_cast<std::uint32_t>(std::lround(cone.spread * 4096.0f)),
+                 "its spread in its kind word");
+    const float want = 400.0f * cone.spread * cone.spread / (exposure * 0.1f * 0.1f);
+    ok &= expect(std::fabs(e.colour[0] - want) < want * 1e-3f && e.reach == 800.0f, "its colour from its candela, its reach kept");
+    // Far along it (the shader's (r / R)^2), I / d^2 over the exposure, within the apex's own few percent.
+    const float d = 2000.0f, width = e.radius + cone.spread * d, far_share = e.colour[0] * (e.radius / width) * (e.radius / width);
+    ok &= expect(std::fabs(far_share - 400.0f / (exposure * 20.0f * 20.0f)) < 0.05f * far_share, "I / d^2 far along it");
+    // As a spot (kRtEmitterSpot, rt_glue.cpp's cones): its inner and outer half angles in its kind word, its way in its
+    // shape as a beam's, its colour and reach a lamp's from its candela; no way, no light.
+    RtEmitterList spots;
+    spots.begin();
+    RtLamp lamp;
+    lamp.id = 0x5908;
+    lamp.kind = kRtEmitterSpot;
+    std::copy_n(cone.way, 3u, lamp.direction);
+    lamp.radius = cone.radius;
+    lamp.outer_degrees = 38.0f;
+    lamp.inner_degrees = 20.0f;
+    lamp.candela = 450.0f;
+    lamp.colour[0] = lamp.colour[1] = lamp.colour[2] = 1.0f;
+    RtLamp wayless = lamp;
+    std::fill_n(wayless.direction, 3u, 0.0f);
+    ok &= expect(!spots.add_lamp(wayless, eye) && spots.emitters().empty(), "a spot with no way is none, and leaves no emitter");
+    ok &= expect(spots.add_lamp(lamp, eye), "a spot is a light");
+    spots.finish(exposure);
+    const RtEmitter& s = spots.emitters()[0];
+    const auto degrees = [](std::uint32_t step) { return static_cast<float>(step) * kRtSpotAngleStep; };
+    ok &= expect((s.kind & 0xFFFFu) == kRtEmitterSpot && (s.shape & 7u) == kRtShapeBeam, "its kind and shape");
+    ok &= expect(std::fabs(degrees(s.kind >> 16u & 255u) - 20.0f) < kRtSpotAngleStep && std::fabs(degrees(s.kind >> 24u) - 38.0f) < kRtSpotAngleStep,
+                 "its inner and outer cones in its kind word");
+    const float spot_metres = s.radius / kRtUnitsPerMetre;
+    ok &= expect(std::fabs(s.colour[0] - 450.0f / (exposure * spot_metres * spot_metres)) < 1e-3f * s.colour[0] && s.reach > s.radius,
+                 "its colour a lamp's from its candela, a reach of its own");
+    return ok;
+}
+
+// The emitter list (rt_emitters.h): a game lamp becomes one emitter in the eye's space, its colour the share of a
+// surface's colour it adds at its radius at the stage's exposure, its reach where that falls under a fiftieth; the tiles
+// list it where it reaches; the frame before's are linked by what they are.
+// A landmark's lamp (RtLamp::macro: the star core) passes a small lamp's caps on candela, radius and reach; the same
+// lamp not marked is held to them.
+bool a_landmark_lamp_reaches_past_the_small_caps() {
+    bool ok = true;
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1000};
+    RtEmitterList list;
+    list.begin();
+    RtLamp big;
+    big.id = 0x77;
+    big.colour[0] = big.colour[1] = big.colour[2] = 1.0f;
+    big.radius = 600.0f;
+    big.candela = 40000.0f;
+    RtLamp core = big;
+    core.id = 0x78;
+    core.macro = true;
+    ok &= expect(list.add_lamp(big, eye) && list.add_lamp(core, eye), "both are lights");
+    list.finish(150.0f);
+    const RtEmitter& capped = list.emitters()[0];
+    const RtEmitter& landmark = list.emitters()[1];
+    ok &= expect(capped.radius == kRtLampMostRadius && capped.reach == kRtLampMostReach, "unmarked: held to a small lamp's caps");
+    ok &= expect(landmark.radius == 600.0f && landmark.reach > 10000.0f && landmark.reach <= kRtMacroMostReach,
+                 "a landmark keeps its size and reaches past 10,000 units");
+    list.begin();
+    ok &= expect(list.add_lamp(core, eye) && list.add_lamp(big, eye), "listed again, the other way round");
+    list.finish(150.0f);
+    ok &= expect(list.emitters()[0].reach > 10000.0f && list.emitters()[1].reach == kRtLampMostReach,
+                 "the mark follows its own lamp after a new frame's begin");
+    return ok;
+}
+
+bool the_emitters_are_finished_binned_and_linked() {
+    bool ok = true;
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1000};  // the world 10 m in front of the eye
+    RtEmitterList list;
+    list.begin();
+    RtLamp lamp;
+    lamp.id = 0x1234;
+    lamp.reach = 200.0f;  // halves at 2 m: 37.5 x 4 = 150 candela
+    lamp.colour[0] = lamp.colour[1] = lamp.colour[2] = 1.0f;
+    ok &= expect(list.add_lamp(lamp, eye), "a lamp with a reach is a light");
+    RtLamp dark;
+    ok &= expect(!list.add_lamp(dark, eye), "a lamp with no reach and no candela is none");
+    RtLamp broken = lamp;
+    broken.position[1] = std::numeric_limits<float>::quiet_NaN();
+    ok &= expect(!list.add_lamp(broken, eye), "a lamp whose place is not finite is none");
+    ok &= expect(list.emitters().size() == 1u, "one emitter");
+    const RtEmitter& e = list.emitters()[0];
+    ok &= expect(e.centre[2] == -1000.0f && e.radius == 25.0f && e.slot == 0xFFFFFFFFu && e.kind == 0u, "its place, size and kind");
+    const float exposure = rt_stage_exposure(0.39f, 1.0f);
+    ok &= expect(exposure > 40.0f && exposure <= 150.0f && rt_stage_exposure(0.0f, 0.0f) == 40.0f &&
+                     rt_stage_exposure(1.0f, 1.0f) == 150.0f, "the exposure lies between space's and a bright day's");
+    const auto luma = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    float overhead[3]{}, low_sun[3]{};
+    rt_sun_through_air(1.0f, overhead);
+    rt_sun_through_air(0.32f, low_sun);  // 18.7 degrees, Dusty Dune's
+    ok &= expect(std::fabs(overhead[0] - 1.0f) < 1e-4f && std::fabs(overhead[2] - 1.0f) < 1e-4f, "an overhead sun is white");
+    ok &= expect(std::fabs(luma(low_sun) - 1.0f) < 1e-4f && low_sun[0] > 1.05f && low_sun[0] < 1.1f && low_sun[2] > 0.78f &&
+                     low_sun[2] < 0.85f, "a low sun is warmer at the same brightness");
+    {
+        // Dusty Dune's painted sun 18.7 degrees up, Buoy Base's 2 degrees, over a ground whose up is y.
+        const float up[3] = {0.0f, 1.0f, 0.0f};
+        const float s187 = std::sin(18.7f / 57.29578f), c187 = std::cos(18.7f / 57.29578f);
+        float seen[3] = {c187, s187, 0.0f}, unseen[3] = {c187, s187, 0.0f};
+        rt_sun_lift(seen, up, true);
+        rt_sun_lift(unseen, up, false);
+        // A seen sun at 15 degrees under a key at 70 takes the key's level on the ground, at most 3 times; one over the
+        // key, a rig's key (0) or a sun not finite keep the share.
+        const float s15 = std::sin(15.0f / 57.29578f), s70 = std::sin(70.0f / 57.29578f);
+        ok &= expect(std::fabs(rt_seen_sun_level(0.5f, 0.75f) - 1.5f) < 1e-5f, "a seen sun under the key takes its level");
+        ok &= expect(rt_seen_sun_level(s15, s70) == 3.0f, "a seen sun's level is capped at 3");
+        ok &= expect(rt_seen_sun_level(s70, s15) == 1.0f && rt_seen_sun_level(s15, 0.0f) == 1.0f &&
+                         rt_seen_sun_level(NAN, s70) == 1.0f,
+                     "a sun over its key, a rig's key or no sun keeps the share");
+        ok &= expect(seen[1] == s187 && seen[0] == c187 && unseen[1] == s187, "a sun over 18 degrees stays, seen or not");
+        const float s2 = std::sin(2.0f / 57.29578f), c2 = std::cos(2.0f / 57.29578f);
+        float low_seen[3] = {0.0f, s2, c2}, grazing[3] = {std::cos(0.1f), std::sin(0.1f), 0.0f};
+        rt_sun_lift(low_seen, up, true);
+        rt_sun_lift(grazing, up, false);
+        ok &= expect(std::fabs(low_seen[1] - 0.0698f) < 1e-4f && low_seen[0] == 0.0f && low_seen[2] > 0.99f &&
+                         std::fabs(low_seen[1] * low_seen[1] + low_seen[2] * low_seen[2] - 1.0f) < 1e-4f,
+                     "a sun the player sees on the horizon stays on its bearing, at 4 degrees");
+        ok &= expect(std::fabs(grazing[1] - 0.375f) < 1e-4f, "a grazing sun no one sees lifted to 22 degrees");
+        // Beach Bowl (RTAAA-016): the game's sun object 4 degrees up, its sky's sun 31 degrees up on another bearing.
+        const float s4 = std::sin(4.0f / 57.29578f), c4 = std::cos(4.0f / 57.29578f);
+        const float s31 = std::sin(31.2f / 57.29578f), c31 = std::cos(31.2f / 57.29578f);
+        const float object_low[3] = {0.0f, s4, c4}, sky_sun[3] = {c31, s31, 0.0f}, sky_far[3] = {2.0f * c31, 2.0f * s31, 0.0f};
+        const float object_on_sky[3] = {c31, s31, 0.0f}, none[3] = {0.0f, 0.0f, 0.0f};
+        ok &= expect(!rt_sun_seen(true, true, true, object_low, sky_sun), "a game sun the sky does not show there is no sun the player sees");
+        ok &= expect(rt_sun_seen(true, true, true, object_on_sky, sky_far), "a game sun along its sky's sun is the one the player sees");
+        ok &= expect(!rt_sun_seen(true, true, false, object_on_sky, sky_sun), "a game sun with no sun in its sky is none the player sees");
+        ok &= expect(!rt_sun_seen(true, true, true, object_on_sky, none), "no sky way: not seen");
+        ok &= expect(rt_sun_seen(false, true, false, object_low, none) && !rt_sun_seen(false, false, true, object_low, sky_sun),
+                     "a sun from the sky's picture is seen; a key light is not");
+        float beach[3] = {0.0f, s4, c4}, keyless[3] = {0.0f, s4, c4}, low_key[3] = {0.0f, s4, c4}, high_key[3] = {0.0f, s4, c4};
+        rt_sun_lift(beach, up, rt_sun_seen(true, true, true, beach, sky_sun), 0.577f);
+        ok &= expect(std::fabs(beach[1] - 0.577f) < 1e-4f && beach[0] == 0.0f && beach[2] > 0.81f,
+                     "Beach Bowl's low game sun lifted to its key's 35 degrees, on its own bearing, as g19 had it");
+        rt_sun_lift(keyless, up, false);
+        rt_sun_lift(low_key, up, false, 0.1f);
+        rt_sun_lift(high_key, up, false, 1.0f);
+        ok &= expect(std::fabs(keyless[1] - 0.375f) < 1e-4f && std::fabs(low_key[1] - 0.375f) < 1e-4f,
+                     "an unseen sun with no key, or a key under 22 degrees, lifted to 22");
+        ok &= expect(std::fabs(high_key[1] - 0.866f) < 1e-4f, "a key overhead lifts an unseen sun to 60 degrees at most");
+        float seen_low[3] = {0.0f, s2, c2}, unseen_mid[3] = {c187, s187, 0.0f};
+        rt_sun_lift(seen_low, up, true, 0.577f);
+        rt_sun_lift(unseen_mid, up, false, 0.577f);
+        ok &= expect(std::fabs(seen_low[1] - 0.0698f) < 1e-4f && std::fabs(unseen_mid[1] - 0.577f) < 1e-4f,
+                     "a seen sun takes no key floor; an unseen one over 18 degrees (Dusty Dune's) rises to its key");
+        float over_key[3] = {0.0f, 0.9f, std::sqrt(1.0f - 0.81f)};
+        rt_sun_lift(over_key, up, false, 0.577f);
+        ok &= expect(over_key[1] == 0.9f, "an unseen sun over its key stays");
+    }
+    const float cyan[3] = {0.095f, 0.612f, 0.934f};  // Dusty Dune's painted sky
+    float sky[3]{};
+    rt_sky_hue(cyan, 0.55f, 2.2f, sky);
+    ok &= expect(std::fabs(luma(sky) - 1.0f) < 1e-4f && sky[0] < sky[1] && sky[1] < sky[2] &&
+                     std::fabs(sky[2] / sky[0] - 2.2f) < 0.01f, "a painted cyan sky lights as a blue sky, twice as blue as red at most");
+    const float grey_dome[3] = {0.3f, 0.3f, 0.3f}, black[3] = {0.0f, 0.0f, 0.0f};
+    float grey[3]{}, none[3]{};
+    rt_sky_hue(grey_dome, 0.55f, 2.2f, grey);
+    rt_sky_hue(black, 0.55f, 2.2f, none);
+    ok &= expect(std::fabs(grey[0] - 1.0f) < 1e-4f && std::fabs(grey[2] - 1.0f) < 1e-4f && none[1] == 1.0f, "a grey or black dome lights grey");
+    list.finish(150.0f);
+    // 150 cd over (150 lux x (0.25 m)^2): 16 times a lit surface's colour at d = 0, so a quarter of it at 2 m, where the
+    // game's falloff halves (r^2 / (d^2 + r^2)); reach sqrt(150 / 3) m.
+    ok &= expect(std::fabs(list.emitters()[0].colour[1] - 16.0f) < 1e-3f, "its colour is its light at the source over the exposure");
+    ok &= expect(std::fabs(list.emitters()[0].reach - 100.0f * std::sqrt(50.0f)) < 0.1f, "its reach is where it falls under a fiftieth");
+    const float ray[4] = {2.0f / 64.0f * 0.5f, -0.5f, -2.0f / 64.0f * 0.5f, 0.5f};  // 64 x 64 pixels, 90 degrees
+    list.bin(64u, 64u, ray);
+    ok &= expect(list.across() == 4u && list.down() == 4u && list.tiles().size() == 32u, "16-pixel tiles");
+    std::uint32_t listed = 0u;
+    for (std::size_t t = 0; t < 16u; ++t) {
+        listed += list.tiles()[t * 2u + 1u];
+    }
+    ok &= expect(listed >= 1u && list.entries().size() == listed, "the lamp in front is listed in the tiles it reaches");
+    list.link(true);
+    ok &= expect(list.count_before() == 0u && list.places_before()[3] == 0.0f, "the first frame has none before");
+    list.begin();
+    lamp.position[0] = 10.0f;
+    RtLamp other = lamp;
+    other.id = 0x99;
+    ok &= expect(list.add_lamp(other, eye) && list.add_lamp(lamp, eye), "two lamps the next frame");
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    list.link(true);
+    ok &= expect(list.count_before() == 1u && list.remap()[0] == 1u, "the frame before's lamp is found at its new place in the list");
+    ok &= expect(list.places_before()[3] == 0.0f && list.places_before()[4 + 2] == -1000.0f && list.places_before()[4 + 0] == 0.0f &&
+                     list.places_before()[4 + 3] > 0.0f, "where it was before, with its reach; the new one was not there");
+    list.begin();
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    list.link(false);
+    ok &= expect(list.count_before() == 0u && list.emitters().empty(), "a cut links none");
+    // Two lamps whose ids fold to the same 32 bits (their halves crossed: 1:2 and 2:1, C6) keep their own histories.
+    RtLamp crossed_a = lamp, crossed_b = lamp;
+    crossed_a.id = std::uint64_t{1} << 32u | 2u;
+    crossed_b.id = std::uint64_t{2} << 32u | 1u;
+    crossed_b.position[0] = 500.0f;
+    list.begin();
+    ok &= expect(list.add_lamp(crossed_a, eye), "the first lamp");
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    list.link(true);
+    list.begin();
+    ok &= expect(list.add_lamp(crossed_b, eye) && list.add_lamp(crossed_a, eye), "a lamp of the same folded id before it");
+    ok &= expect(list.emitters()[0].id == list.emitters()[1].id, "the two fold to one 32-bit id");
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    list.link(true);
+    ok &= expect(list.count_before() == 1u && list.remap()[0] == 1u, "the lamp before is found as itself, not the other");
+    ok &= expect(list.places_before()[3] == 0.0f && list.places_before()[4 + 3] > 0.0f, "the new lamp was not there; the old one was");
+    return ok;
+}
+
+
+// Spec row 14: not active, nothing scheduled and nothing allocated. Three ways to be not active.
+bool inactive_schedules_nothing_and_allocates_nothing() {
+    bool ok = true;
+    World world;
+    {
+        // The setting off: the walk does not start and a frame given to it does nothing.
+        rt::fake::reset_log();
+        set_rt_caps(RtCaps{});
+        rt::set_rt_wanted(false);
+        RtWalk walk;
+        ok &= expect(!walk.start(nullptr, nullptr), "setting off: the walk does not start");
+        const RtFrameReport report = walk.frame(world.input());
+        ok &= expect(report.recorded == 0u && report.refused == 0u && !report.scene && report.why != nullptr, "setting off: a frame records no pass");
+        ok &= expect(nothing_made(rt::fake::log()), "setting off: no page, buffer, image, pass, build or structure was made");
+        ok &= expect(rt_plan(RtPlanInput{true, true, true}).count == 0u, "setting off: the plan is empty");
+    }
+    {
+        // Started, then the setting turned off while the game runs (the renderer stops the walk at its next frame start;
+        // a frame that arrives before that still does nothing).
+        rt::fake::ScopedRtOn on;
+        RtWalk walk;
+        ok &= expect(walk.start(nullptr, nullptr), "setting on: the walk starts");
+        // Meshes wait for their structures and the frame has instances: whatever a frame would do, it would do here.
+        walk.want(1u, triangle_mesh(0x10000u));
+        walk.want(2u, triangle_mesh(0x20000u));
+        rt::set_rt_wanted(false);
+        const rt::fake::Log before = snapshot();
+        const RtFrameReport report = walk.frame(world.input());
+        const rt::fake::Log& after = rt::fake::log();
+        ok &= expect(report.recorded == 0u && !report.scene, "turned off: a frame records no pass");
+        ok &= expect(after.passes == before.passes && after.images == before.images && after.buffers == before.buffers &&
+                         after.builds == before.builds && after.scenes == before.scenes && after.barriers == before.barriers &&
+                         after.pages == before.pages,
+                     "turned off: the frame called nothing and allocated nothing");
+        ok &= expect(after.structures == before.structures && after.builds == 0u, "turned off: no structure was built for the waiting meshes");
+        rt::set_rt_wanted(true);
+    }
+    {
+        // A device that cannot trace.
+        rt::fake::reset_log();
+        RtCaps caps;
+        caps.ray_queries = caps.acceleration_structures = caps.bindless = caps.enabled = true;  // no shaders in this build
+        set_rt_caps(caps);
+        rt::set_rt_wanted(true);
+        RtWalk walk;
+        ok &= expect(!walk.start(nullptr, nullptr), "no shaders: the walk does not start");
+        ok &= expect(walk.frame(world.input()).recorded == 0u && nothing_made(rt::fake::log()), "no shaders: nothing is made, no pass scheduled");
+        set_rt_caps(RtCaps{});
+        rt::set_rt_wanted(false);
+    }
+    return ok;
+}
+
+// Active: the instances placed by the GPU, the scene built over them, then the graph in its order.
+bool active_runs_the_graph() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    const rt::fake::Log& log = rt::fake::log();
+    ok &= expect(log.buffers == 2u && walk.sharc_hash() != rt::kNoBuffer && walk.sharc_data() != rt::kNoBuffer,
+                 "the cache's two buffers are made at the start");
+    ok &= expect(log.images == 0u && log.passes == 0u, "and no image or pass until a frame has something to trace");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+
+    ++world.frame_index;
+    const RtFrameReport first = walk.frame(world.input());
+    ok &= expect(first.scene && first.instances == 2u && log.scene_instances == 2u, "the first frame builds its meshes and its scene");
+    ok &= expect(walk.instance_buffer() != rt::kNoBuffer && log.buffers == 3u, "the instances are written into a buffer of the tracer's");
+    // The instances, the noise (once), and every node.
+    const std::uint32_t nodes = real_time_nodes();
+    ok &= expect(first.recorded == nodes && first.refused == 0u && first.factor, "every pass of the graph is recorded and the factor written");
+    ok &= expect(log.passes == nodes + 2u, "and the back end saw them with the instances' pass and the noise's");
+    ok &= expect(log.faults == 0u, "no buffer is both read and written");
+    ok &= expect(log.images != 0u, "the images were made by the frame that needed them");
+    const std::uint32_t images = log.images;
+
+    ++world.frame_index;
+    const std::uint32_t passes = log.passes;
+    const RtFrameReport second = walk.frame(world.input());
+    // The radiance cache is cleared on its first frame alone.
+    ok &= expect(second.recorded == nodes - 1u && log.passes == passes + nodes, "the next frame fills no noise and clears no cache again");
+    ok &= expect(log.images == images, "and makes no image at the same size");
+    ok &= expect(second.clear_texture == nullptr, "a frame with no water or glass gives the clear layer's colour to no pixel");
+
+    // A frame with water or glass records the clear layer's passes too, and the apply takes its colour.
+    ++world.frame_index;
+    RtFrameInput with_clear = world.input();
+    with_clear.clear = true;
+    const RtFrameReport clear = walk.frame(with_clear);
+    ok &= expect(clear_nodes() == 6u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
+                 "water or glass: the clear layer's visibility, surfaces, sun, T, colour and its filter over time, then the apply");
+    const void* const raw_clear = reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::Clear)} + 1u);
+    ok &= expect(walk.image(RtRes::Clear) != rt::kNoImage && walk.image(RtRes::ClearAverage) != rt::kNoImage &&
+                     clear.clear_texture != raw_clear,
+                 "the renderer draws the clear layer's colour over time (rt_clear_time.hlsl), not its single frame");
+    const unsigned transmit = static_cast<unsigned>(RtShader::Transmit), under = static_cast<unsigned>(RtShader::TransmitUnder),
+                   glass = static_cast<unsigned>(RtShader::TransmitGlass);
+    ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u && log.shader_passes[glass] == 1u,
+                 "the camera above water: T by transmit (water, falls) and transmit_glass (glass, crystals, bubbles), never "
+                 "transmit_under");
+    // The camera under water: transmit_under after transmit, with its binds, for the water seen from under its surface
+    // (rt_transmit.hlsl RT_TRANSMIT_PIXELS: one build of both was a minute's cold compile, RTQA-051).
+    ++world.frame_index;
+    RtFrameInput in_water = world.input();
+    in_water.clear = true;
+    in_water.under_water = true;
+    const std::uint32_t before_under = log.passes;
+    const RtFrameReport under_frame = walk.frame(in_water);
+    // The back end's passes: the frame's nodes, the instances' pass, transmit_under's and transmit_glass's (one node,
+    // three dispatches).
+    ok &= expect(under_frame.refused == 0u && under_frame.clear_texture != nullptr && log.passes == before_under + under_frame.recorded + 3u &&
+                     log.shader_passes[transmit] == 2u && log.shader_passes[under] == 1u && log.shader_passes[glass] == 2u,
+                 "the camera under water: transmit and transmit_under, one node, the water seen from under its surface the second's");
+
+    // What the frame lacks: it says why and records no pass of the graph.
+    ++world.frame_index;
+    RtFrameInput no_rows = world.input();
+    no_rows.mesh[rt::kPassMeshArenas] = {};
+    const RtFrameReport rowless = walk.frame(no_rows);
+    ok &= expect(rowless.recorded == 0u && rowless.why != nullptr && !rowless.factor, "no rows: no pass, and a reason");
+    ++world.frame_index;
+    RtFrameInput no_depth = world.input();
+    no_depth.depth.texture = nullptr;
+    ok &= expect(walk.frame(no_depth).recorded == 0u, "no depth: no pass");
+    ++world.frame_index;
+    RtFrameInput none = world.input();
+    none.instances = {};
+    const RtFrameReport empty = walk.frame(none);
+    ok &= expect(empty.recorded == 0u && !empty.scene && empty.why != nullptr, "no instance: no pass, and a reason");
+
+    walk.stop();
+    ok &= expect(!walk.started(), "stopping lets everything go");
+    return ok;
+}
+
+// The eye held: a view the same as the frame before's, its move made as rt_glue.cpp makes it (the view times the inverse
+// of the view before, in floats), is held at every distance from the world's origin; a real move or turn, however
+// small against the scene, is not.
+// The clear layer's checkerboard (rt_clear_checker_phase): WATER, GLASS AND CRYSTALS at Low and Medium trace half the
+// pixels a frame, the phase alternating frame by frame; High and Ultra every pixel; never the path-traced reference, nor
+// a frame whose before did not run the filter that fills the other half.
+bool the_clear_layer_is_checkered_below_high() {
+    bool ok = true;
+    // The pictures' pixels: 1440p, 4K, an ultrawide 1440p and a 4K window short of its title bar.
+    constexpr std::uint64_t kQ = 2560u * 1440u, kK = 3840u * 2160u, kWide = 3440u * 1440u, kTall = 3840u * 2130u;
+    const auto parts_at = [](std::uint32_t clear_level, bool ultra) {
+        const std::uint32_t others = 3u | 3u << 2u | 3u << 4u | 3u << 6u | 3u << 10u;  // the other parts at High
+        return others | clear_level << 8u | (ultra ? 1u << (kRtPartUltraShift + 4u) : 0u);
+    };
+    for (std::uint32_t clear_level = 0u; clear_level <= 3u; ++clear_level) {
+        for (int ultra = 0; ultra < 2; ++ultra) {
+            const std::uint32_t parts = parts_at(clear_level, ultra != 0);
+            const bool below_high = clear_level == 1u || clear_level == 2u;
+            for (std::uint64_t frame = 10u; frame < 14u; ++frame) {
+                const std::uint32_t phase = rt_clear_checker_phase(parts, kQ, false, true, frame);
+                ok &= expect(below_high ? phase == 1u + (frame & 1u) : phase == 0u,
+                             "Low and Medium alternate the checkerboard's phase each frame; off, High and Ultra trace every pixel");
+                ok &= expect(rt_clear_checker_phase(parts, kQ, true, true, frame) == 0u,
+                             "the path-traced reference traces every pixel of the clear layer");
+                ok &= expect(rt_clear_checker_phase(parts, kQ, false, false, frame) == 0u,
+                             "a frame whose before did not run the clear layer's filter traces every pixel");
+            }
+        }
+    }
+    // Only the clear layer's level decides: the others at Low leave it whole at High.
+    ok &= expect(rt_clear_checker_phase(1u | 1u << 2u | 1u << 4u | 1u << 6u | 3u << 8u | 1u << 10u, kQ, false, true, 7u) == 0u,
+                 "the other parts' levels do not checker the clear layer");
+    ok &= expect(rt_clear_checker_phase(3u | 3u << 2u | 3u << 4u | 3u << 6u | 1u << 8u | 3u << 10u, kQ, false, true, 7u) == 2u,
+                 "the clear layer at Low with the others at High is checkered");
+    // High: whole up to twice 1440p's pixels (its half there is still 1440p's whole); checkered from there (4K).
+    const std::uint32_t high = 3u | 3u << 2u | 3u << 4u | 3u << 6u | 3u << 8u | 3u << 10u;
+    ok &= expect(rt_clear_checker_phase(high, kQ, false, true, 8u) == 0u && rt_clear_checker_phase(high, kWide, false, true, 8u) == 0u,
+                 "High at 1440p and at an ultrawide 1440p traces every pixel of the clear layer");
+    ok &= expect(rt_clear_checker_phase(high, kK, false, true, 8u) == 1u && rt_clear_checker_phase(high, kK, false, true, 9u) == 2u &&
+                     rt_clear_checker_phase(high, kTall, false, true, 9u) == 2u,
+                 "High at 4K (and a 4K window short of its title bar) alternates the checkerboard's phase");
+    ok &= expect(rt_clear_checker_phase(high, 2u * kRtClearWholePixels - 1u, false, true, 8u) == 0u &&
+                     rt_clear_checker_phase(high, 2u * kRtClearWholePixels, false, true, 8u) == 1u,
+                 "High's line is twice 1440p's pixels");
+    ok &= expect(rt_clear_checker_phase(high | 1u << (kRtPartUltraShift + 4u), kK, false, true, 8u) == 0u,
+                 "Ultra at 4K traces every pixel");
+    ok &= expect(rt_clear_checker_phase(high, kK, true, true, 8u) == 0u && rt_clear_checker_phase(high, kK, false, false, 8u) == 0u,
+                 "at 4K the path-traced reference and a frame with no filter before trace every pixel");
+    return ok;
+}
+
+// The cache's update paths a frame (rt_sharc_stride): 1440p's count at 4K, the stride 4 up to twice 1440p's pixels.
+bool the_cache_traces_1440ps_paths_at_4k() {
+    bool ok = true;
+    const auto paths = [](std::uint64_t width, std::uint64_t height) {
+        const std::uint64_t stride = rt_sharc_stride(width * height);
+        return ((width + stride - 1u) / stride) * ((height + stride - 1u) / stride);
+    };
+    ok &= expect(rt_sharc_stride(2560u * 1440u) == 4u && rt_sharc_stride(3440u * 1440u) == 4u && rt_sharc_stride(1920u * 1080u) == 4u,
+                 "1080p, 1440p and an ultrawide 1440p keep the stride of 4");
+    ok &= expect(rt_sharc_stride(3840u * 2160u) == 6u && rt_sharc_stride(3840u * 2130u) == 6u && rt_sharc_stride(kRtSharcWideFrom) == 6u &&
+                     rt_sharc_stride(kRtSharcWideFrom - 1u) == 4u,
+                 "4K (and a 4K window short of its title bar) takes the stride of 6, from twice 1440p's pixels");
+    ok &= expect(paths(3840u, 2160u) == paths(2560u, 1440u) && paths(2560u, 1440u) == 230400u,
+                 "4K traces 1440p's 230,400 cache paths a frame");
+    return ok;
+}
+
+// Glass drawn opaque after the tracer's point (rt_later_glass): a silvered sheet or framed glass is the clear layer's,
+// bare glass the game's art over the picture.
+bool silvered_glass_after_the_point_is_the_clear_layers() {
+    bool ok = true;
+    // Freezeflame's lake: BackFaceMat, glass, metal 0.32 (82 of 255), drawn opaque after the point.
+    ok &= expect(rt_later_glass(true, false, false, true, 82u, false) == RtLaterGlass::Clear,
+                 "a silvered lake after the point is traced as the clear layer's, its raster draw left out (RTAAA-022)");
+    // Good Egg's capsule: IceMat_v, glass, metal 0, no frame copy.
+    ok &= expect(rt_later_glass(true, false, false, true, 0u, false) == RtLaterGlass::LeftOut,
+                 "bare glass after the point stays the game's art over the picture (RTQA-005: the capsule keeps its sun)");
+    ok &= expect(rt_later_glass(true, false, false, true, 0u, true) == RtLaterGlass::Clear,
+                 "glass over a copy of the frame after the point is the clear layer's");
+    ok &= expect(rt_later_glass(false, false, false, true, 82u, false) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, true, false, true, 82u, false) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, false, true, true, 82u, true) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, false, false, false, 255u, true) == RtLaterGlass::NotGlass,
+                 "before the point, blended, the dome and a draw not of glass are the walk's other rules");
+    return ok;
+}
+
+bool a_still_view_is_held_anywhere() {
+    bool ok = true;
+    const auto input = [](const Affine34& now, const Affine34& before) {
+        RtFrameInput in;
+        Affine34 world_from_eye{}, world_from_before{};
+        (void)affine_inverse(now, world_from_eye);
+        (void)affine_inverse(before, world_from_before);
+        const Affine34 eye_from_before = affine_multiply(now, world_from_before);
+        std::memcpy(in.world_from_eye, world_from_eye.data(), sizeof(in.world_from_eye));
+        std::memcpy(in.eye_from_before, eye_from_before.data(), sizeof(in.eye_from_before));
+        return in;
+    };
+    // A view turned about two axes (no term of it 0 or 1), its eye `away` units out along (0.6, 0.48, -0.64).
+    const auto view = [](float away, float nudge, float turn) {
+        const float a = 0.7f + turn, b = 0.4f, ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+        const float r[3][3] = {{ca, 0.0f, -sa}, {sa * sb, cb, ca * sb}, {sa * cb, -sb, ca * cb}};
+        const float eye[3] = {0.6f * away + nudge, 0.48f * away, -0.64f * away};
+        Affine34 v{};
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                v[static_cast<std::size_t>(i * 4 + j)] = r[i][j];
+            }
+            v[static_cast<std::size_t>(i * 4 + 3)] = -(r[i][0] * eye[0] + r[i][1] * eye[1] + r[i][2] * eye[2]);
+        }
+        return v;
+    };
+    for (const float away : {0.0f, 300.0f, 2000.0f, 8000.0f, 30000.0f, 120000.0f}) {
+        const Affine34 still = view(away, 0.0f, 0.0f);
+        ok &= expect(rt_view_held(input(still, still)), "a still view is held, however far from the origin");
+        ok &= expect(!rt_view_held(input(view(away, 0.05f + 2e-6f * away, 0.0f), still)), "a move of a twentieth of a unit is not");
+        ok &= expect(!rt_view_held(input(view(away, 0.0f, 3e-4f), still)), "a turn of 0.0003 radians is not");
+    }
+    // The path tracer's view (RTQA-052): held within a tenth of a pixel of where its means began, however the eye got
+    // there. A 4K pixel at 45 degrees: 3.8e-4 of a unit a unit away; a tenth of it 1.9e-3 units at kRtPathsNearest.
+    const float pixel = 2.0f * std::tan(0.3927f) / 2160.0f;
+    const auto paths_input = [&](const Affine34& now) {
+        RtFrameInput in = input(now, now);
+        in.ray[0] = -pixel;  // (its sign is the image's way: the angle is its size)
+        return in;
+    };
+    for (const float away : {0.0f, 2000.0f, 120000.0f}) {
+        float b[3][4];
+        std::memcpy(b, paths_input(view(away, 0.0f, 0.0f)).world_from_eye, sizeof(b));
+        ok &= expect(rt_view_held_since(b, paths_input(view(away, 0.0f, 0.0f))), "the view the means began at is held");
+        ok &= expect(rt_view_held_since(b, paths_input(view(away, 1e-4f, 0.0f))), "a spring's ten-thousandth of a unit is held");
+        ok &= expect(rt_view_held_since(b, paths_input(view(away, 0.0f, 0.02f * pixel))), "a turn of a fiftieth of a pixel is held");
+        ok &= expect(!rt_view_held_since(b, paths_input(view(away, 0.01f + 2e-6f * away, 0.0f))), "a move of a hundredth of a unit is not");
+        ok &= expect(!rt_view_held_since(b, paths_input(view(away, 0.0f, 0.3f * pixel))), "a turn of 0.3 pixels is not");
+        // Drift that adds up: each frame's step half the frame-to-frame rule's bound, 80 of them past a tenth of a pixel from
+        // where the means began.
+        const float step = 0.5f * (1e-4f + 1e-6f * away);
+        bool every_step_held = true;
+        for (int k = 1; k <= 80; ++k) {
+            every_step_held &= rt_view_held(input(view(away, step * float(k), 0.0f), view(away, step * float(k - 1), 0.0f)));
+        }
+        ok &= expect(every_step_held && !rt_view_held_since(b, paths_input(view(away, 80.0f * step, 0.0f))),
+                     "drift held frame to frame, past a tenth of a pixel from the start, starts the means again");
+    }
+    RtFrameInput no_pixel = paths_input(view(0.0f, 0.0f, 0.0f));
+    no_pixel.ray[0] = 0.0f;
+    float b0[3][4];
+    std::memcpy(b0, no_pixel.world_from_eye, sizeof(b0));
+    ok &= expect(!rt_view_held_since(b0, no_pixel), "no pixel's angle known: never held");
+    return ok;
+}
+
+// The reference picture (--diagnostics rt-reference): the sun pass and its mean once for each of kRtReferenceSamples
+// samples, the factor from the last mean; its two images are made only while it is asked for.
+bool the_reference_traces_every_sample() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    ++world.frame_index;
+    const RtFrameReport real_time = walk.frame(world.input());
+    const std::uint32_t images = rt::fake::log().images;
+    ok &= expect(real_time.factor && walk.image(RtRes::MeanA) == rt::kNoImage && walk.image(RtRes::MeanB) == rt::kNoImage,
+                 "a real-time frame makes no image of the reference's");
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    in.reference = true;
+    const RtFrameReport reference = walk.frame(in);
+    ok &= expect(reference.recorded == 2u + 2u * kRtReferenceSamples + 1u && reference.refused == 0u && reference.factor,
+                 "the visibility buffer, the surfaces, the sun and its mean for every sample, and the factor");
+    ok &= expect(walk.image(RtRes::MeanA) != rt::kNoImage && walk.image(RtRes::MeanB) != rt::kNoImage &&
+                     rt::fake::log().images > images,
+                 "the reference's means are made when it is asked for");
+    ok &= expect(reference.ran[static_cast<std::size_t>(std::find_if(std::begin(kRtNodes), std::end(kRtNodes), [](const RtNode& node) {
+                                    return node.shader == RtShader::SunTime;
+                                }) - std::begin(kRtNodes))] == 0u,
+                 "and the real-time filter does not run");
+    ++world.frame_index;
+    const RtFrameReport back = walk.frame(world.input());
+    ok &= expect(back.factor && walk.image(RtRes::MeanA) == rt::kNoImage, "back to real time, the means go");
+    walk.stop();
+    return ok;
+}
+
+// The path-traced reference (--diagnostics rt-paths): the surfaces, the path tracer once a frame, its means as the
+// filters' images, the air by its own volume (rt_volume_ref.hlsl) where the stage has air, then the real-time composite;
+// none of the real-time filters or the sun's reference; its eight images made only while it is asked for.
+bool the_paths_trace_once_a_frame() {
+    bool ok = true;
+    RtPlanInput plan_in{true, true, true};
+    plan_in.paths = true;
+    plan_in.reference = true;
+    plan_in.indirect = plan_in.reflect = plan_in.clear = plan_in.volume = plan_in.lamps = true;
+    {
+        rt::fake::ScopedRtOn on;
+        RtWalk started;  // active needs a started tracer
+        ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+        const RtPlan plan = rt_plan(plan_in);
+        std::vector<std::string_view> names;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            names.emplace_back(kRtNodes[plan.nodes[n]].name);
+        }
+        const std::vector<std::string_view> expected{"primary-vis",       "surface",        "sharc-clear", "sharc-update",
+                                                     "sharc-resolve",     "paths",          "paths-out",   "reflect-out",
+                                                     "volume-paths",      "scatter",
+                                                     "primary-vis-clear", "surface-clear",  "sun-clear",   "transmit-paths",
+                                                     "clear",             "apply-lit"};
+        std::string got;
+        for (const std::string_view name : names) {
+            got.append(name).append(" ");
+        }
+        ok &= expect(plan.paths && !plan.reference && !plan.indirect && plan.clear && plan.volume && names == expected,
+                     ("the paths' plan: the surfaces, the cache, the path tracer, its images, the specular picture, the air by "
+                      "the reference's own volume, the clear layer with T traced, the lit apply; got " + got).c_str());
+        RtPlanInput no_air = plan_in;
+        no_air.volume = false;
+        const RtPlan no_air_plan = rt_plan(no_air);
+        bool air_node = false;
+        for (std::uint32_t n = 0; n < no_air_plan.count; ++n) {
+            air_node = air_node || kRtNodes[no_air_plan.nodes[n]].volume;
+        }
+        ok &= expect(no_air_plan.paths && !no_air_plan.volume && !air_node && no_air_plan.count == expected.size() - 2u,
+                     "a stage without air: none of the air's");
+        RtPlanInput dry = plan_in;
+        dry.clear = false;
+        const RtPlan dry_plan = rt_plan(dry);
+        bool clear_node = false;
+        for (std::uint32_t n = 0; n < dry_plan.count; ++n) {
+            clear_node = clear_node || kRtNodes[dry_plan.nodes[n]].clear;
+        }
+        ok &= expect(dry_plan.paths && !dry_plan.clear && !clear_node && dry_plan.count == expected.size() - 5u,
+                     "without water or glass, none of the clear layer's");
+        RtPlanInput real_time{true, true, true};
+        real_time.indirect = real_time.reflect = real_time.lamps = true;
+        const RtPlan normal = rt_plan(real_time);
+        bool any = false;
+        for (std::uint32_t n = 0; n < normal.count; ++n) {
+            any = any || kRtNodes[normal.nodes[n]].paths;
+        }
+        ok &= expect(!any && !normal.paths, "a real-time plan has none of the path tracer's nodes");
+    }
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    ++world.frame_index;
+    const RtFrameReport real_time = walk.frame(world.input());
+    ok &= expect(real_time.factor && walk.image(RtRes::PathV) == rt::kNoImage && walk.image(RtRes::PathR) == rt::kNoImage,
+                 "a real-time frame makes no image of the path tracer's");
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    in.paths = true;
+    const RtFrameReport paths = walk.frame(in);
+    const auto ran_in = [&](const RtFrameReport& report, RtShader shader) {
+        std::uint32_t times = 0u;
+        for (std::size_t i = 0; i < kRtNodeCount; ++i) {
+            times += kRtNodes[i].shader == shader ? report.ran[i] : 0u;
+        }
+        return times;
+    };
+    const auto ran = [&](RtShader shader) { return ran_in(paths, shader); };
+    // The radiance cache's passes run as in real time (its clear only where it is due), the rest once each.
+    const auto cache_ran = [&](const RtFrameReport& report) {
+        return ran_in(report, RtShader::SharcClear) + ran_in(report, RtShader::SharcUpdate) + ran_in(report, RtShader::SharcResolve);
+    };
+    ok &= expect(paths.recorded == 6u + cache_ran(paths) && ran(RtShader::SharcUpdate) == 1u && ran(RtShader::SharcResolve) == 1u &&
+                     paths.refused == 0u && paths.factor,
+                 "the visibility buffer, the surfaces, the cache, the path tracer, its images, the specular picture, the factor");
+    ok &= expect(ran(RtShader::Reference) == 1u && ran(RtShader::ReferenceOut) == 1u && ran(RtShader::ReflectOut) == 1u,
+                 "the path tracer once, its images once, the specular picture once");
+    ok &= expect(ran(RtShader::Sun) == 0u && ran(RtShader::SunTime) == 0u && ran(RtShader::NearRays) == 0u && ran(RtShader::Indirect) == 0u &&
+                     ran(RtShader::Accumulate) == 0u,
+                 "no real-time estimate and none of the sun's reference");
+    ok &= expect(walk.image(RtRes::PathV) != rt::kNoImage && walk.image(RtRes::PathR) != rt::kNoImage, "its means are made when asked for");
+    // A second frame from the same view adds to the first's means: the pair's other image is this frame's.
+    const std::uint32_t first = walk.image(RtRes::PathV);
+    ++world.frame_index;
+    in = world.input();
+    in.paths = true;
+    const RtFrameReport again = walk.frame(in);
+    ok &= expect(again.recorded == 6u + cache_ran(again) && again.factor && walk.image(RtRes::PathV) != first && walk.image(RtRes::PathVBefore) == first,
+                 "the next frame's paths go into the pair's other image, over the first's means");
+    ++world.frame_index;
+    const RtFrameReport back = walk.frame(world.input());
+    ok &= expect(back.factor && walk.image(RtRes::PathV) == rt::kNoImage, "back to real time, its means go");
+    walk.stop();
+    return ok;
+}
+
+// Every field of the material record the runtime reads (rt_record.h rt_look_of_record) lands in the item words where
+// the shaders read it, each value distinct so a field read from the wrong offset or into the wrong bits fails.
+// A painted reflection's colour is measured with the values the draw gives its program (rt_program_tint.h). The
+// Good Egg's warp pipe (EarthenPipeMat_v): stage 0 lerps its sphere map (map 0) from C0 to C1, doubled and clamped;
+// stage 1 multiplies by the vertex colour. The file holds C1 orange, the game writes it green: by the file's values
+// the pipe mirrored yellow (RTAAA-054), by the draw's it mirrors green.
+bool a_painted_reflection_takes_the_draws_registers() {
+    bool ok = true;
+    std::vector<std::uint32_t> program(kRtProgramHeadWords + 2u * kRtProgramStageWords, 0u);
+    const auto half = [](int v) { return static_cast<std::uint32_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(v))); };
+    const auto pair = [&](int a, int b) { return half(a) | half(b) << 16u; };
+    program[0] = 2u | 1u << 16u;  // two stages, one colour channel
+    for (std::uint32_t s = 1u; s <= 4u; ++s) {
+        program[s] = 0x03020100u;  // each channel order as it is
+    }
+    program[5] = pair(30, 0);  // C0 30 0 5 255
+    program[6] = pair(5, 255);
+    program[7] = pair(208, 107);  // C1 208 107 0 255, the file's orange
+    program[8] = pair(0, 255);
+    program[19] = 2u | 2u << 4u;  // COLOR0 and ALPHA0 the vertex's, no light
+    std::uint32_t* stage = program.data() + kRtProgramHeadWords;
+    // Stage 0: map 0; C0 + (C1 - C0) TEXC, x2, clamped, into the output register; its alpha 0.
+    stage[0] = 0u | 0u << 8u;
+    stage[1] = 2u | 4u << 8u | 8u << 16u | 15u << 24u;
+    stage[2] = 0u | 1u << 12u | 1u << 16u;
+    stage[3] = 7u | 7u << 8u | 7u << 16u | 7u << 24u;
+    stage[4] = 1u << 16u;
+    // Stage 1: no map; 0 + (RASC - 0) CPREV + APREV, clamped.
+    stage += kRtProgramStageWords;
+    stage[0] = 255u | 0u << 8u;
+    stage[1] = 15u | 10u << 8u | 0u << 16u | 1u << 24u;
+    stage[2] = 1u << 16u;
+    stage[3] = 7u | 7u << 8u | 7u << 16u | 0u << 24u;
+    stage[4] = 1u << 16u;
+
+    float file[3]{}, live[3]{}, same[3]{};
+    ok &= expect(rt_program_env_tint(program.data(), program.size(), 0u, nullptr, file), "the file's program adds its painted reflection");
+    ok &= expect(file[1] == 1.0f && file[0] > 0.8f && file[2] < 0.05f, "by the file's C1 the reflection is orange-yellow");
+    // The draw's block (rt_glue.cpp rt_program_live): mask bit 1 (C1), block words 3 and 4.
+    std::uint32_t block[16]{};
+    block[0] = 1u << 1u;
+    block[3] = pair(0, 200);
+    block[4] = pair(40, 255);
+    ok &= expect(rt_program_env_tint(program.data(), program.size(), 0u, block, live), "the draw's program adds its painted reflection");
+    ok &= expect(live[1] == 1.0f && live[0] < 0.01f && live[2] > 0.15f && live[2] < 0.4f, "by the draw's C1 the reflection is green");
+    // A block that gives nothing leaves the file's values; another map numbered as the reflection adds none.
+    block[0] = 0u;
+    ok &= expect(rt_program_env_tint(program.data(), program.size(), 0u, block, same) && same[0] == file[0] && same[1] == file[1] &&
+                     same[2] == file[2],
+                 "a block that gives no value measures the file's colour");
+    ok &= expect(!rt_program_env_tint(program.data(), program.size(), 1u, nullptr, same), "a map no stage reads adds no reflection");
+    ok &= expect(!rt_program_env_tint(program.data(), kRtProgramHeadWords + 3u, 0u, nullptr, same), "a cut program is refused");
+    return ok;
+}
+
+bool the_record_round_trips() {
+    bool ok = true;
+    std::uint8_t r[kRtmtBytes]{};
+    const auto put = [&](std::uint32_t at, float v) { std::memcpy(r + at, &v, sizeof(v)); };
+    r[0] = kRtmtGlass;
+    r[2] = kRtmtEnvironment | kRtmtDrawnShadow;
+    r[3] = 0x45u;                                        // glow_source
+    put(4u, 0.25f);                                      // roughness
+    put(8u, 0.5f);                                       // metal
+    put(12u, 1.5f);                                      // ior
+    put(20u, 0.2f), put(24u, 0.4f), put(28u, 0.6f);      // base
+    put(32u, 1.0f), put(36u, 0.0f), put(40u, 4.0f);      // emission
+    put(44u, 0.8f);                                      // environment share
+    put(68u, 12.5f);                                     // thickness
+    put(72u, 1.0f), put(76u, 0.5f), put(80u, 0.25f), put(84u, 300.0f);  // glow
+    r[kRtmtEnvMapAt] = 3u;
+    r[kRtmtFlags2At] = kRtmtLens2;
+    r[kRtmtWaveScaleAt] = 77u;                           // a water row's alone: not glass's
+    r[kRtmtThroughAt] = 255u;
+    put(kRtmtTintKeepAt, 0.5f);
+    r[kRtmtEnvCoordAt] = 2u, r[kRtmtEnvCoordAt + 1u] = 1u, r[kRtmtBaseCoordAt] = 4u;
+    RtLook look;
+    rt_look_of_record(r, look);
+    const float emission[3] = {1.0f, 0.0f, 4.0f};
+    ok &= expect(look.look == (kRtmtGlass | std::uint32_t{0x30u} << 8u | 64u << 16u | 128u << 24u), "class, flags, roughness, metal");
+    ok &= expect(look.colour == (51u | 102u << 8u | 153u << 16u | 204u << 24u), "base and the environment's share");
+    ok &= expect(look.through == (63u << 26u | rt_emission_bytes(emission)), "the sun's share through it and the emission");
+    ok &= expect(look.index == (50u << 12u | rt_tint_keep_byte(0.5f)), "the index of refraction and the tint keep (no waves on glass)");
+    ok &= expect(look.thickness == 12.5f && look.known && look.drawn_shadow && look.lens && !look.twin && !look.hidden,
+                 "thickness and the flags");
+    ok &= expect(look.environment == 3u && look.env_coord == 2u && look.env_space == 1u && look.base_coord == 4u,
+                 "the painted reflection's map and coordinate, the colour map's coordinate");
+    ok &= expect(look.spot_outer == 0.0f && look.spot_inner == 0.0f, "no spot bits: not a spot");
+    // Captain Toad's headlamp as cooked (Agent 8 23d68362fa): byte 116 128, byte 117 104: 39 degrees, 8/15 of it inside.
+    r[kRtmtEnvCoordAt] = 2u | 8u << 4u, r[kRtmtEnvCoordAt + 1u] = 1u | 13u << 3u;
+    rt_look_of_record(r, look);
+    ok &= expect(look.spot_outer == 39.0f && std::fabs(look.spot_inner - 20.8f) < 1e-4f, "the spot's outer and inner half angles");
+    ok &= expect(look.env_coord == 2u && look.env_space == 1u, "the spot's bits leave the painted reflection's coordinate as it was");
+    r[kRtmtEnvCoordAt] = 2u, r[kRtmtEnvCoordAt + 1u] = 1u;
+    ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == 300.0f && look.glow_source == 0x45u,
+                 "the glow and its source");
+    // The optics (transmission 16, body 104, shine 108) and the painted reflection's colour (env_tint 88).
+    ok &= expect(look.optics == (255u | 1u << 8u | 1u << 16u) && look.env_tint == 0u,
+                 "glass with a transmission of 0 passes all; a body and shine of 0 are given (1), no tint");
+    put(kRtmtTransmissionAt, 0.6f);
+    put(kRtmtBodyAt, 0.5f);
+    put(kRtmtShineAt, 2.0f);
+    put(kRtmtEnvTintAt, 0.5f), put(kRtmtEnvTintAt + 4u, 1.0f), put(kRtmtEnvTintAt + 8u, 0.25f);
+    rt_look_of_record(r, look);
+    ok &= expect(look.optics == (153u | 128u << 8u | 33u << 16u), "transmission x 255, 1 + body x 254, 1 + shine / 16 x 254");
+    ok &= expect(look.env_tint == (128u | 255u << 8u | 64u << 16u | kRtEnvTintKnown), "the reflection's tint a byte a channel, known");
+    put(kRtmtBodyAt, 3.0f);
+    put(kRtmtShineAt, 100.0f);
+    put(kRtmtEnvTintAt, 2.0f), put(kRtmtEnvTintAt + 4u, 4.0f), put(kRtmtEnvTintAt + 8u, 0.0f);
+    rt_look_of_record(r, look);
+    ok &= expect((look.optics >> 8u & 255u) == 255u && (look.optics >> 16u & 255u) == 255u, "body and shine past their most: held to it");
+    ok &= expect(look.env_tint == (128u | 255u << 8u | kRtEnvTintKnown), "a tint over 1: by its largest channel");
+    put(kRtmtTransmissionAt, 0.0f);
+    put(kRtmtBodyAt, -1.0f);
+    put(kRtmtShineAt, std::numeric_limits<float>::quiet_NaN());
+    put(kRtmtEnvTintAt, std::numeric_limits<float>::infinity()), put(kRtmtEnvTintAt + 4u, 0.0f), put(kRtmtEnvTintAt + 8u, -1.0f);
+    rt_look_of_record(r, look);
+    ok &= expect(look.optics == 255u && look.env_tint == 0u, "below 0 and not finite: the class's own; glass that passes nothing passes all");
+    put(kRtmtTransmissionAt, 0.5f);
+    put(kRtmtBodyAt, 0.0f);
+    r[0] = 0u;  // a dielectric
+    rt_look_of_record(r, look);
+    ok &= expect(look.optics == (128u | 1u << 8u), "a body of 0 is its own (1), apart from none (0); half passes");
+    put(kRtmtTransmissionAt, 0.0f);
+    rt_look_of_record(r, look);
+    ok &= expect((look.optics & 255u) == 0u, "an opaque class that passes nothing keeps 0");
+    r[0] = kRtmtWater;
+    rt_look_of_record(r, look);
+    ok &= expect((look.optics & 255u) == 255u, "water that the record says passes nothing passes all");
+    ok &= expect((look.index >> 20u & 255u) == 77u && (look.index >> 12u & 255u) == 50u, "water: its waves' scale beside its index");
+    r[0] = kRtmtPainted;
+    r[kRtmtFlags2At] = 0u;
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookShowsItself) != 0u && look.index == kRtLookShowsItself, "painted, not lit: shows itself, no index");
+    r[kRtmtFlags2At] = kRtmtPaintedLit2;
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookShowsItself) == 0u, "painted and lit: lit as a surface");
+    r[kRtmtFlags2At] = kRtmtPaintedLit2 | kRtmtHotHue2;
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookHotHue) != 0u && (look.index & kRtLookShowsItself) == 0u, "rock with lava in it: lit, glowing where hot");
+    r[0] = kRtmtEmissive;
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookHotHue) == 0u, "an emissive glows whole: no hot mask");
+    r[0] = kRtmtPainted;
+    r[kRtmtFlags2At] = kRtmtPaintedLit2;
+    r[2] = kRtmtEnvironment;
+    r[kRtmtEnvCoordAt] = 0u;
+    rt_look_of_record(r, look);
+    ok &= expect(look.environment == 0xFFu && look.env_coord == 0u, "a painted reflection with no coordinate is none");
+    // The cook's added mark (byte 119 bit 6) beside the warp's coordinate and matrix in the same byte.
+    r[kRtmtEnvCoordAt] = 2u;
+    r[kRtmtWarpAt] = static_cast<std::uint8_t>(kRtmtEnvAdded | 2u << 4u | 3u);
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookEnvAdded) != 0u && look.warp_coord == 3u && look.warp_matrix == 2u,
+                 "an added painted reflection: marked, the warp's fields kept");
+    r[kRtmtWarpAt] = static_cast<std::uint8_t>(2u << 4u | 3u);
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookEnvAdded) == 0u, "a painted reflection that is not added: unmarked");
+    r[kRtmtWarpAt] = kRtmtEnvAdded;
+    r[2] = 0u;
+    rt_look_of_record(r, look);
+    ok &= expect((look.index & kRtLookEnvAdded) == 0u, "the mark with no painted reflection: unmarked");
+    r[kRtmtWarpAt] = 0u;
+    return ok;
+}
+
+// A material's draw name (ModelData.cpp setResourceName: FNV-1a over the file's stem, "/" and the material's name, lower
+// case) carried on from its model's resource hash and undone back to it, for any resource hash.
+bool the_material_names_undo() {
+    bool ok = true;
+    const std::uint32_t resource = rt_name_hash_on(rt_name_hash_on(2166136261u, "Mario"), "/");
+    const std::uint32_t face = rt_name_hash_on(resource, "Face0");
+    ok &= expect(face == rt_stage_hash("mario/face0"), "carried on as one name over the file's stem, a slash and the material's");
+    ok &= expect(rt_name_hash_before(face, "face0") == resource, "undone to the model's resource hash");
+    ok &= expect(rt_name_hash_before(face, "hand0") != resource, "another name undoes to another hash");
+    for (std::uint32_t seed = 1u; seed < 4000000000u; seed += 397000001u) {
+        ok &= expect(rt_name_hash_before(rt_name_hash_on(seed, "BodyMat_v1"), "bodymat_v1") == seed, "undone from any hash");
+    }
+    return ok;
+}
+
+// Past the emitter list's room the lamps that light the view most are kept, in their own order, never the first drawn:
+// a near bright lamp drawn last stays, a far dim one drawn first goes; ties at the bar fill the room exactly.
+bool the_strongest_lamps_are_kept() {
+    bool ok = true;
+    const float eye[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    const auto lamp = [](float x, float candela, std::uint64_t id) {
+        RtLamp l;
+        l.position[0] = x;
+        l.colour[0] = l.colour[1] = l.colour[2] = 1.0f;
+        l.candela = candela;
+        l.radius = 10.0f;
+        l.id = id;
+        return l;
+    };
+    std::vector<RtLamp> lamps;
+    for (std::uint64_t n = 0; n < 600u; ++n) {
+        lamps.push_back(lamp(5000.0f + float(n), 10.0f, n));  // far and dim, drawn first
+    }
+    lamps.push_back(lamp(50.0f, 1000.0f, 9999u));  // near and bright, drawn last
+    const auto score = [&](const RtLamp& l) { return rt_lamp_score(l, eye); };
+    ok &= expect(score(lamps.back()) > score(lamps.front()), "the near bright lamp lights the view more");
+    rt_keep_strongest(lamps, kRtMostEmitters, score);
+    ok &= expect(lamps.size() == kRtMostEmitters, "the list's room, exactly");
+    ok &= expect(lamps.back().id == 9999u, "the near bright lamp drawn last is kept, last in its own order");
+    ok &= expect(std::is_sorted(lamps.begin(), lamps.end() - 1, [](const RtLamp& a, const RtLamp& b) { return a.id < b.id; }),
+                 "the kept far lamps in their own order");
+    ok &= expect(lamps[kRtMostEmitters - 2u].id < 600u && lamps.front().id == 0u, "of the far ones the nearest kept");
+    std::vector<RtLamp> few{lamp(1.0f, 1.0f, 1u), lamp(2.0f, 1.0f, 2u)};
+    rt_keep_strongest(few, 8u, score);
+    ok &= expect(few.size() == 2u, "under the room every lamp stays");
+    std::vector<RtLamp> ties(10u, lamp(100.0f, 5.0f, 7u));
+    rt_keep_strongest(ties, 4u, score);
+    ok &= expect(ties.size() == 4u, "ties at the bar fill the room, no more");
+    RtLamp broken = lamp(0.0f, 1.0f, 3u);
+    broken.position[1] = std::numeric_limits<float>::quiet_NaN();
+    ok &= expect(score(broken) == 0.0f, "a lamp that is not a number scores nothing");
+    return ok;
+}
+
+// The histories' length factor from the real time between frames (C2): the frame rate over 60, 0.5 to 4, from a mean
+// that a pause or a hitch does not move.
+bool the_histories_hold_their_seconds_at_any_rate() {
+    bool ok = true;
+    const auto settle = [](float interval) {
+        float mean = 0.0f;
+        for (int i = 0; i < 200; ++i) {
+            mean = rt_frame_interval_mean(mean, interval);
+        }
+        return mean;
+    };
+    const auto close = [](float a, float b) { return std::fabs(a - b) <= 1e-3f * std::max(1.0f, std::fabs(b)); };
+    ok &= expect(rt_history_scale_of(0.0f) == 1.0f, "no mean known: 1");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 60.0f)), 1.0f), "60 frames a second: 1");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 120.0f)), 2.0f), "120: 2");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 240.0f)), 4.0f), "240: 4");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 30.0f)), 0.5f), "30: a half");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 500.0f)), 4.0f), "500: held at 4");
+    ok &= expect(close(rt_history_scale_of(settle(1.0f / 10.0f)), 0.5f), "10: held at a half");
+    const float at_120 = settle(1.0f / 120.0f);
+    ok &= expect(rt_frame_interval_mean(at_120, 2.0f) == at_120, "a two-second pause does not move the mean");
+    ok &= expect(rt_frame_interval_mean(at_120, 0.0f) == at_120 && rt_frame_interval_mean(at_120, -1.0f) == at_120,
+                 "nor an interval of none");
+    const float one_slow = rt_frame_interval_mean(at_120, 1.0f / 30.0f);
+    ok &= expect(std::fabs(one_slow - (at_120 + 0.1f * (1.0f / 30.0f - at_120))) < 1e-6f && rt_history_scale_of(one_slow) > 1.5f,
+                 "one slow frame moves the mean a tenth of the way, not all of it");
+    ok &= expect(close(rt_frame_interval_mean(0.0f, 1.0f / 144.0f), 1.0f / 144.0f), "the first interval is the mean");
+    return ok;
+}
+
+// The camera's move both ways (C1): eye_from_before carries a point the frame before saw into this frame's eye space,
+// before_from_eye a point of this frame back to where the frame before's eye saw it, and the frame's g_before (the
+// passes that reproject by the camera: rt_surface, rt_reflect_time, rt_lights, rt_volume, rt_rr_guides) is the latter.
+// The stencil-zero form drawn over the player's own depth passes where equal (C5): LESS to LEQUAL, GREATER to GEQUAL,
+// every other test kept, and a state with no depth test as it was.
+static_assert(rt_zero_depth_func(1u << 10u | 1u << 11u | 1u << 17u) == (1u << 10u | 3u << 11u | 1u << 17u));
+static_assert(rt_zero_depth_func(1u << 10u | 4u << 11u) == (1u << 10u | 6u << 11u));
+static_assert(rt_zero_depth_func(1u << 10u | 3u << 11u) == (1u << 10u | 3u << 11u));
+static_assert(rt_zero_depth_func(1u << 10u | 7u << 11u) == (1u << 10u | 7u << 11u));
+static_assert(rt_zero_depth_func(1u << 17u) == 1u << 17u);
+
+bool the_frame_before_is_found_from_this_frames_eye() {
+    bool ok = true;
+    // Two views turned about two axes and moved (no term 0 or 1): the eye from the world.
+    const auto view = [](float a, float b, float x, float y, float z) {
+        const float ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+        const float r[3][3] = {{ca, 0.0f, -sa}, {sa * sb, cb, ca * sb}, {sa * cb, -sb, ca * cb}};
+        const float eye[3] = {x, y, z};
+        Affine34 v{};
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                v[static_cast<std::size_t>(i * 4 + j)] = r[i][j];
+            }
+            v[static_cast<std::size_t>(i * 4 + 3)] = -(r[i][0] * eye[0] + r[i][1] * eye[1] + r[i][2] * eye[2]);
+        }
+        return v;
+    };
+    const auto apply = [](const Affine34& m, const std::array<float, 3>& p) {
+        std::array<float, 3> q{};
+        for (int i = 0; i < 3; ++i) {
+            q[static_cast<std::size_t>(i)] = m[static_cast<std::size_t>(i * 4)] * p[0] + m[static_cast<std::size_t>(i * 4 + 1)] * p[1] +
+                                             m[static_cast<std::size_t>(i * 4 + 2)] * p[2] + m[static_cast<std::size_t>(i * 4 + 3)];
+        }
+        return q;
+    };
+    const auto close_to = [](const std::array<float, 3>& a, const std::array<float, 3>& b, float most) {
+        return std::fabs(a[0] - b[0]) <= most && std::fabs(a[1] - b[1]) <= most && std::fabs(a[2] - b[2]) <= most;
+    };
+    const Affine34 before = view(0.7f, 0.4f, 120.0f, 40.0f, -300.0f);
+    const Affine34 now = view(0.78f, 0.35f, 131.0f, 38.5f, -287.0f);  // turned 0.08 and 0.05 radians, moved 17 units
+    const RtEyeMotion motion = rt_eye_motion(now, before, true);
+    const Affine34 round = affine_multiply(motion.before_from_eye, motion.eye_from_before);
+    const Affine34 id = affine_identity();
+    float most = 0.0f;
+    for (std::size_t i = 0; i < 12u; ++i) {
+        most = std::max(most, std::fabs(round[i] - id[i]));
+    }
+    ok &= expect(most <= 1e-4f, "before_from_eye times eye_from_before is the identity");
+    const std::array<float, 3> world_point = {80.0f, 55.0f, -420.0f};
+    const std::array<float, 3> seen_now = apply(now, world_point), seen_before = apply(before, world_point);
+    ok &= expect(close_to(apply(motion.before_from_eye, seen_now), seen_before, 1e-3f),
+                 "before_from_eye takes this frame's point to where the frame before's eye saw it");
+    ok &= expect(close_to(apply(motion.eye_from_before, seen_before), seen_now, 1e-3f),
+                 "eye_from_before takes the frame before's point to this frame's eye");
+    ok &= expect(!close_to(apply(motion.eye_from_before, seen_now), seen_before, 1.0f),
+                 "and the two are not the same matrix under a real move (the fault C1 was)");
+    const RtEyeMotion unknown = rt_eye_motion(now, before, false);
+    ok &= expect(unknown.before_from_eye == id && unknown.eye_from_before == id, "no frame before known: both the identity");
+
+    // The frame's g_before is before_from_eye.
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    const RtAllocate inner = in.allocate;
+    RtFrameConstants* constants = nullptr;
+    in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+        const RtUpload up = inner(bytes, alignment);
+        if (constants == nullptr && bytes == kRtFrameConstantBytes) {
+            constants = static_cast<RtFrameConstants*>(up.cpu);
+        }
+        return up;
+    };
+    std::memcpy(in.eye_from_before, motion.eye_from_before.data(), sizeof(in.eye_from_before));
+    std::memcpy(in.before_from_eye, motion.before_from_eye.data(), sizeof(in.before_from_eye));
+    const RtFrameReport report = walk.frame(in);
+    ok &= expect(report.factor && constants != nullptr, "a frame with its constants");
+    if (constants != nullptr) {
+        ok &= expect(std::memcmp(constants->before, motion.before_from_eye.data(), sizeof(constants->before)) == 0,
+                     "the frame's g_before is the frame before's eye from this frame's");
+    }
+    walk.stop();
+    return ok;
+}
+
+// The radiance cache's cells age only while the view moves (frame constants g_sharc.y bit 2, rt_sharc.hlsl
+// sharc_resolve): a paused game, a held calibration picture or a still camera keeps every cell a second on; a moving
+// view, a cut or the first frame ages them.
+bool the_cache_ages_only_while_the_view_moves() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto frame = [&](bool held, bool cut) -> std::uint32_t {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        const RtAllocate inner = in.allocate;
+        RtFrameConstants* constants = nullptr;
+        in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+            const RtUpload up = inner(bytes, alignment);
+            if (constants == nullptr && bytes == kRtFrameConstantBytes) {
+                constants = static_cast<RtFrameConstants*>(up.cpu);  // the frame's own, the walk's first of that size
+            }
+            return up;
+        };
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                in.eye_from_before[r][c] = (r == c ? 1.0f : 0.0f) + (!held && r == 0 && c == 3 ? 5.0f : 0.0f);
+            }
+        }
+        in.cut = cut;
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.factor && constants != nullptr, "a frame with its constants");
+        return constants != nullptr ? constants->sharc[1] : 0u;
+    };
+    const std::uint32_t first = frame(true, false);
+    ok &= expect((first & 1u) != 0u, "the cache is there");
+    ok &= expect((first & 4u) != 0u, "the first frame (no history) ages the cells");
+    ok &= expect((frame(true, false) & 4u) == 0u, "a held view does not age them");
+    ok &= expect((frame(true, false) & 4u) == 0u, "nor the next held frame (a paused game)");
+    ok &= expect((frame(false, false) & 4u) != 0u, "a moving view ages them");
+    ok &= expect((frame(true, true) & 4u) != 0u, "a cut ages them, the view held or not");
+    ok &= expect((frame(true, false) & 4u) == 0u, "held again: they keep");
+    walk.stop();
+    return ok;
+}
+
+// An outside denoiser's guides (DLSS Ray Reconstruction): the guides pass and its six images only while one asks, after
+// the specular picture; the report hands the four the denoiser reads.
+bool the_guides_are_made_when_asked() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    {
+        RtWalk started;
+        ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+        RtPlanInput plan_in{true, true, true};
+        plan_in.indirect = plan_in.reflect = true;
+        const RtPlan without = rt_plan(plan_in);
+        plan_in.guides = true;
+        const RtPlan with = rt_plan(plan_in);
+        std::uint32_t at_guides = ~0u, at_out = ~0u, guides_count = 0u;
+        for (std::uint32_t n = 0; n < with.count; ++n) {
+            const RtNode& node = kRtNodes[with.nodes[n]];
+            at_guides = node.guides ? n : at_guides;
+            at_out = node.shader == RtShader::ReflectOut ? n : at_out;
+            guides_count += node.guides ? 1u : 0u;
+        }
+        ok &= expect(with.guides && guides_count == 1u && with.count == without.count + 1u && at_out < at_guides,
+                     "asked: one guides pass, after the specular picture");
+        plan_in.reference = true;
+        ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
+    }
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    ++world.frame_index;
+    const RtFrameReport plain = walk.frame(world.input());
+    ok &= expect(plain.factor && !plain.guides && walk.image(RtRes::RrDiffuse) == rt::kNoImage, "not asked: no guides, no images");
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    in.guides = true;
+    const RtFrameReport asked = walk.frame(in);
+    bool all = asked.guides;
+    for (void* texture : asked.guide_textures) {
+        all = all && texture != nullptr;
+    }
+    ok &= expect(asked.factor && all && walk.image(RtRes::RrSpecularMotion) != rt::kNoImage, "asked: the six guides handed over");
+    ++world.frame_index;
+    const RtFrameReport after = walk.frame(world.input());
+    ok &= expect(!after.guides && walk.image(RtRes::RrDiffuse) == rt::kNoImage, "no longer asked: its images go");
+    walk.stop();
+    return ok;
+}
+
+// While an outside denoiser takes the signals (the guides are made), the built-in filters copy them through
+// (g_more.z kRtRawSignals); otherwise they filter. A reference frame never hands them over.
+bool the_signals_go_raw_only_with_the_guides() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto flags = [&](bool guides) -> std::uint32_t {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.guides = guides;
+        const RtAllocate inner = in.allocate;
+        RtFrameConstants* constants = nullptr;
+        in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+            const RtUpload up = inner(bytes, alignment);
+            if (constants == nullptr && bytes == kRtFrameConstantBytes) {
+                constants = static_cast<RtFrameConstants*>(up.cpu);
+            }
+            return up;
+        };
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.factor && constants != nullptr && report.guides == guides, "a frame with its constants");
+        return constants != nullptr ? constants->more[2] : 0u;
+    };
+    ok &= expect((flags(false) & kRtRawSignals) == 0u, "no outside denoiser: the built-in filters run");
+    ok &= expect((flags(true) & kRtRawSignals) != 0u, "an outside denoiser: the signals go raw");
+    ok &= expect((flags(false) & kRtRawSignals) == 0u, "no longer: filtered again");
+    walk.stop();
+    return ok;
+}
+
+// A mesh whose structure is not built yet leaves its instance out of the scene; it comes in once built.
+bool an_instance_waits_for_its_structure() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));  // key 2 is never asked for
+    ++world.frame_index;
+    const RtFrameReport report = walk.frame(world.input());
+    ok &= expect(report.instances == 1u, "the instance of a mesh nobody asked a structure for is not in the scene");
+    walk.stop();
+    return ok;
+}
+
+// A skinned draw: posed by the skin pass into the walk's buffer, its structure built from those vertices and refitted
+// from the next pose, its instance placed with the camera's view; a draw not posed this frame is not placed.
+bool a_skinned_draw_is_posed_on_the_gpu() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    RtSkinIn skin;
+    skin.key = std::uint64_t{1} << 63u | 7u;
+    skin.positions = 0x30000u;
+    skin.matrices = 0x40000u;
+    skin.indices = 0x50000u;
+    skin.vertex_count = 300u;
+    skin.index_count = 300u;
+    skin.rows_byte = 3u * 96u;
+    skin.id = 3u;
+    skin.mask = rt::kMaskOpaque;
+    const std::vector<RtSkinIn> skins{skin};
+    const rt::fake::Log& log = rt::fake::log();
+
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    in.skins = skins;
+    const std::uint32_t passes = log.passes;
+    const RtFrameReport first = walk.frame(in);
+    ok &= expect(first.skinned == 1u && walk.skin_buffer() != rt::kNoBuffer, "the skinned draw is posed into the walk's buffer");
+    ok &= expect(first.instances == 3u && first.scene, "its structure, built from this frame's pose, is in the scene");
+    const std::span<const rt::PlacedInstance> placed = walk.scene().placed();
+    ok &= expect(placed.size() == 3u && placed[2].from == rt::kPlaceFromView && placed[0].from == rt::kPlaceFromRows &&
+                     placed[1].from == rt::kPlaceFromRows,
+                 "it is placed by the camera's view, the standing meshes by their rows");
+    ok &= expect(log.passes == passes + real_time_nodes() + 3u, "one skin pass besides the instances', the noise's and the graph's");
+
+    ++world.frame_index;
+    in = world.input();
+    in.skins = skins;
+    const std::uint32_t refits = log.refits;
+    const RtFrameReport second = walk.frame(in);
+    ok &= expect(second.skinned == 1u && second.instances == 3u && log.refits == refits + 1u, "the next frame refits it from the new pose");
+
+    ++world.frame_index;
+    const RtFrameReport third = walk.frame(world.input());
+    ok &= expect(third.skinned == 0u && third.instances == 2u, "a frame that does not draw it does not place it");
+    ok &= expect(log.faults == 0u, "no fault in the back end's use");
+    walk.stop();
+    return ok;
+}
+
+}  // namespace
+
+// The pak's stage table: each row's numbers by the stage's name in any case, a cell out of its range held to it, an
+// empty cell the default, a stage without a row the defaults; the exposure between a row's limits.
+bool the_stage_rows_are_read() {
+    bool ok = true;
+    RtStageTable table;
+    const std::size_t rows = table.read(
+        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\r\n"
+        "LibraryRoom\tnone\t\t\t\t\t\t\t\t\ta closed room\r\n"
+        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\r\n"
+        "TestB\tkey\r\n"
+        "\tobject\r\n");
+    ok &= expect(rows == 3u && table.size() == 3u, "three named rows are read (a row without a name is not)");
+    const RtStage* library = table.find(rt_stage_hash("libraryroom"));
+    ok &= expect(library != nullptr && library->sun == RtStage::Sun::None && library->sun_gain == 1.0f &&
+                     library->water_clear == kRtStageDefaults.water_clear,
+                 "a row is found by its name in any case; its empty cells keep the defaults");
+    const RtStage* a = table.find(rt_stage_hash("TestA"));
+    ok &= expect(a != nullptr && a->sun == RtStage::Sun::Fixed && a->direction[1] == 1.0f && a->direction[0] == 0.0f,
+                 "a direction toward the sun is a fixed sun, unit length");
+    ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->exposure_low == 60.0f &&
+                     a->exposure_high == 60.0f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept &&
+                     a->wave_scale == 1.0f && a->air_colour[0] == 1.0f && a->air_colour[1] == 0.8f && a->air_colour[2] == 0.0f &&
+                     a->water_hue == 0.0f && a->sky_hue == 0.25f,
+                 "a cell out of range is held to it; exposure high is never under low; every column is read");
+    const RtStage* b = table.find(rt_stage_hash("TestB"));
+    ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key && b->wave_scale == kRtStageDefaults.wave_scale && b->water_hue == 1.0f && b->sky_hue == 1.0f &&
+                     b->air_colour[0] == 1.0f &&
+                     b->air_colour[1] == 1.0f && b->air_colour[2] == 1.0f,
+                 "a short row keeps its cells' defaults");
+    ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
+                 "a stage without a row, and no stage, are the defaults");
+    ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
+    ok &= expect(rt_stage_exposure(0.0f, 0.0f, 60.0f, 90.0f) == 60.0f && rt_stage_exposure(1.0f, 1.0f, 60.0f, 90.0f) == 90.0f,
+                 "a stage's exposure lies between its row's limits");
+    return ok;
+}
+
+// The effects that are lights: found by the name the game's draws carry (MotionSignal::effectName: FNV-1a over
+// "Effect", "/" and the name, lower case), a row of no light is none, a later row wins.
+bool the_effect_rows_are_read() {
+    bool ok = true;
+    const auto game_hash = [](std::string_view name) {
+        std::uint32_t h = 2166136261u;
+        for (const std::string_view part : {std::string_view("Effect"), std::string_view("/"), name}) {
+            for (const char c : part) {
+                h = (h ^ static_cast<std::uint8_t>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c)) * 16777619u;
+            }
+        }
+        return h != 0u ? h : 1u;
+    };
+    RtEffectTable table;
+    const std::size_t rows = table.read(
+        "# notes\r\neffect\tclass\tluminance\tbehaviour\r\n"
+        "2PGlowActiveLoop00\tglow or lamp\t300\tsteady\r\n"
+        "AppleHit00\tnot added to the picture\t0\tsteady\r\n"
+        "Fire00\tfire or lava\t250000\tflicker\r\n"
+        "Spark00\tstar sparkle\t40\town\r\n"
+        "spark00\tstar sparkle\t0\town\r\n");
+    ok &= expect(rows == 2u, "two effects give light (none, and one a later row puts out, do not)");
+    const RtEffect* glow = table.find(game_hash("2PGlowActiveLoop00"));
+    ok &= expect(glow != nullptr && glow->luminance == 300.0f && rt_effect_hash("2pglowactiveloop00") == game_hash("2PGlowActiveLoop00"),
+                 "a row is found by the hash the game's draw carries");
+    const RtEffect* fire = table.find(game_hash("Fire00"));
+    ok &= expect(fire != nullptr && fire->luminance == 100000.0f, "a luminance out of range is held to it");
+    ok &= expect(table.find(game_hash("AppleHit00")) == nullptr && table.find(game_hash("Spark00")) == nullptr,
+                 "an effect of no light is no row");
+    ok &= expect(rt_effect_hash("") == 0u && table.read("") == 0u, "no name, no table: none");
+    // The shape column: a bubble of no light is a row (its particles are drawn as traced spheres), a lit one keeps its
+    // light; a table without the column reads as before.
+    const std::size_t shaped = table.read(
+        "effect\tclass\tluminance\tbehaviour\tshape\r\n"
+        "AirBubbleGeneratorShoot00\twater\t0\tsteady\tbubble\r\n"
+        "Splash00\twater\t0\tsteady\t\r\n"
+        "FireBubble00\tfire or lava\t500\tflicker\tbubble\r\n"
+        "2PGlowActiveLoop00\tglow or lamp\t300\tsteady\tsprite\r\n");
+    const RtEffect* air = table.find(game_hash("AirBubbleGeneratorShoot00"));
+    const RtEffect* fire_bubble = table.find(game_hash("FireBubble00"));
+    const RtEffect* sprite = table.find(game_hash("2PGlowActiveLoop00"));
+    ok &= expect(shaped == 3u && air != nullptr && air->bubble && air->luminance == 0.0f && table.find(game_hash("Splash00")) == nullptr,
+                 "a bubble of no light is a row; water of no light and no shape is none");
+    ok &= expect(fire_bubble != nullptr && fire_bubble->bubble && fire_bubble->luminance == 500.0f && sprite != nullptr && !sprite->bubble,
+                 "a lit bubble keeps its light; another shape is the sprite's");
+    return ok;
+}
+
+// The sphere a particle bubble is traced as (rt_sphere.h): 80 faces at one cut, every corner on the unit sphere, every
+// face turned outward (a ray from without meets its front), its surface the sphere's within the facets' share.
+bool the_bubble_sphere_is_closed_and_outward() {
+    bool ok = true;
+    const std::vector<std::array<float, 3>> corners = rt_sphere_corners(kRtBubbleCuts);
+    ok &= expect(corners.size() == 240u && rt_sphere_corners(0u).size() == 60u, "one cut: 80 faces, 240 corners; none: the icosahedron's 20");
+    const auto outward = [](const std::vector<std::array<float, 3>>& all, double& area, float& farthest_off) {
+        std::size_t out = 0u;
+        area = 0.0;
+        farthest_off = 0.0f;
+        for (std::size_t k = 0; k + 2u < all.size(); k += 3u) {
+            const auto &a = all[k], &b = all[k + 1u], &c = all[k + 2u];
+            const float u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+            const float n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+            out += n[0] * (a[0] + b[0] + c[0]) + n[1] * (a[1] + b[1] + c[1]) + n[2] * (a[2] + b[2] + c[2]) > 0.0f ? 1u : 0u;
+            area += 0.5 * std::sqrt(double{n[0]} * n[0] + double{n[1]} * n[1] + double{n[2]} * n[2]);
+            for (const auto* p : {&a, &b, &c}) {
+                farthest_off = std::max(farthest_off, std::abs(std::sqrt((*p)[0] * (*p)[0] + (*p)[1] * (*p)[1] + (*p)[2] * (*p)[2]) - 1.0f));
+            }
+        }
+        return out;
+    };
+    double area = 0.0;
+    float off = 0.0f;
+    ok &= expect(outward(corners, area, off) == 80u, "every face turned outward");
+    ok &= expect(off < 1e-5f, "every corner on the unit sphere (its place its normal)");
+    ok &= expect(area > 0.9 * 4.0 * 3.14159265 && area < 4.0 * 3.14159265, "its surface within a tenth under the sphere's");
+    // Planted: one face turned inward is found.
+    std::vector<std::array<float, 3>> turned = corners;
+    std::swap(turned[1], turned[2]);
+    ok &= expect(outward(turned, area, off) == 79u, "a face turned inward is counted (planted)");
+    return ok;
+}
+
+// A record as the cook writes it (rt_measure.rs record), read back as the item's words (rt_record.h): the fields the
+// tracer had left unread (emission, glow, glow_source, tint keep) come through, and the game's change to a glow's row
+// scales its light.
+bool a_record_reads_back_whole() {
+    bool ok = true;
+    std::uint8_t record[kRtmtBytes]{};
+    const auto put = [&](std::uint32_t at, float v) { std::memcpy(record + at, &v, sizeof(v)); };
+    record[0] = kRtmtGlass;
+    record[kRtmtGlowSourceAt] = 2u | kRtmtGlowName << 5u;  // register C1, lava by its name
+    put(4u, 0.04f);                                        // roughness
+    put(12u, 1.31f);                                       // ice
+    put(20u, 0.5f), put(24u, 0.75f), put(28u, 1.0f);       // base
+    put(kRtmtEmissionAt, 2.0f), put(kRtmtEmissionAt + 4u, 0.25f), put(kRtmtEmissionAt + 8u, 9.0f);
+    put(kRtmtGlowAt, 1.0f), put(kRtmtGlowAt + 4u, 0.5f), put(kRtmtGlowAt + 8u, 0.25f), put(kRtmtGlowAt + 12u, -300.0f);
+    put(68u, 40.0f);  // thickness
+    record[kRtmtThroughAt] = 255u;
+    put(kRtmtTintKeepAt, 0.6f);
+    RtLook look;
+    rt_look_of_record(record, look);
+    ok &= expect(look.known && (look.look & 255u) == kRtmtGlass && (look.look >> 16u & 255u) == 10u, "its class and roughness");
+    ok &= expect((look.index >> 12u & 255u) == 31u && (look.index & 255u) == 153u, "its index and its tint keep (0.6 x 255)");
+    ok &= expect(look.through >> 26u == 63u, "the sun's share on its far side");
+    // Air (ior 1.0, an air bubble's row) is index 1, never 0 (the class's own: glass 1.5); a record of no index keeps 0.
+    RtLook air;
+    put(12u, 1.0f);
+    rt_look_of_record(record, air);
+    ok &= expect((air.index >> 12u & 255u) == 1u, "air's index is 1.01, not the class's own");
+    RtLook unset;
+    put(12u, 0.0f);
+    rt_look_of_record(record, unset);
+    ok &= expect((unset.index >> 12u & 255u) == 0u, "no index: the class's own");
+    // A metal's kind (metal_finish: ior 1 + kind / 100) in the same bits: gold 1, platinum 7, none (1.5) 0. Zeroed, every
+    // metal took its art's hue and never its kind's conductor F0 (shade_metal_colour).
+    record[0] = kRtmtMetal;
+    RtLook gold, platinum, art;
+    put(12u, 1.01f);
+    rt_look_of_record(record, gold);
+    put(12u, 1.07f);
+    rt_look_of_record(record, platinum);
+    put(12u, 1.5f);
+    rt_look_of_record(record, art);
+    ok &= expect((gold.index >> 12u & 255u) == 1u && (platinum.index >> 12u & 255u) == 7u, "a metal's kind: gold 1, platinum 7");
+    ok &= expect((art.index >> 12u & 255u) == 0u, "a metal of no kind (1.5): 0, its art's colour");
+    record[0] = kRtmtGlass;
+    put(12u, 1.31f);
+    const auto channel = [&](unsigned c) {
+        const float root = static_cast<float>(look.through >> (8u * c) & 255u) / 255.0f;
+        return root * root * kRtEmissionMost;
+    };
+    ok &= expect(std::fabs(channel(0) - 2.0f) < 0.02f && std::fabs(channel(1) - 0.25f) < 0.01f && channel(2) == kRtEmissionMost,
+                 "its emission: a channel's square root over the most, held to it");
+    ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == -300.0f,
+                 "its glow: colour, then a luminance");
+    ok &= expect((look.glow_source & 31u) == 2u && look.glow_source >> 5u == kRtmtGlowName, "its glow's row and rule");
+    ok &= expect(look.thickness == 40.0f, "its thickness");
+    // The cook's clear default (0) and a record of none (below 0): the class's own; a record of 1: all of it.
+    put(kRtmtTintKeepAt, 0.0f);
+    rt_look_of_record(record, look);
+    ok &= expect((look.index & 255u) == 0u, "a tint keep of 0 is the class's own");
+    put(kRtmtTintKeepAt, -1.0f);
+    rt_look_of_record(record, look);
+    ok &= expect((look.index & 255u) == 0u, "a tint keep below 0 is the class's own");
+    record[0] = 2u;  // metal: no tint keep, no index
+    put(kRtmtTintKeepAt, 1.0f);
+    rt_look_of_record(record, look);
+    ok &= expect(look.index == 0u, "a tint keep is a clear thing's alone");
+    // The row's colour in the program head's encoding (registers signed 16 bits in 1/255; constants a byte a channel).
+    std::uint32_t values[14]{};
+    values[2] = 255u | 128u << 16u;  // C1: r 1, g 128/255
+    values[3] = 0x0000FFC0u;         // C1: b -64/255 (signed)
+    values[6] = 0x00336699u;         // K0: 0x99 0x66 0x33
+    float row[3];
+    ok &= expect(rt_row_colour(values, 2u, row) && row[0] == 1.0f && std::fabs(row[1] - 128.0f / 255.0f) < 1e-6f &&
+                     std::fabs(row[2] + 64.0f / 255.0f) < 1e-6f,
+                 "a register's row");
+    ok &= expect(rt_row_colour(values, 4u, row) && std::fabs(row[0] - 0x99 / 255.0f) < 1e-6f && std::fabs(row[2] - 0x33 / 255.0f) < 1e-6f,
+                 "a constant's row");
+    ok &= expect(!rt_row_colour(values, 16u, row) && !rt_row_colour(values, 0u, row), "the vertex colour, or none: no row");
+    // The live glow: the game's row against the cooked one.
+    look.glow_cooked_known = true;
+    look.glow_cooked[0] = look.glow_cooked[1] = look.glow_cooked[2] = 0.5f;
+    float colour[3];
+    ok &= expect(rt_live_glow(look, nullptr, colour) == -300.0f && colour[1] == 0.5f, "no live row: the cooked glow");
+    const float dimmed[3] = {0.25f, 0.25f, 0.25f};
+    ok &= expect(std::fabs(rt_live_glow(look, dimmed, colour) + 150.0f) < 1e-3f && colour[0] == 1.0f && colour[1] == 0.5f,
+                 "a row the game halves halves the light, its colour kept");
+    const float tinted[3] = {0.0f, 0.5f, 0.5f};
+    ok &= expect(std::fabs(rt_live_glow(look, tinted, colour) + 150.0f) < 1e-3f && colour[0] == 0.0f && colour[1] == 1.0f,
+                 "a row the game tints, tints the light");
+    const float off[3] = {0.0f, 0.0f, 0.0f};
+    ok &= expect(rt_live_glow(look, off, colour) == 0.0f, "a row the game turns black turns the light off");
+    // Flags 2 (byte 101): a back-face twin is hidden and a twin; the review's hidden alone is no twin; a lens is a lens.
+    std::uint8_t flagged[kRtmtBytes]{};
+    flagged[0] = kRtmtWater;
+    flagged[kRtmtFlags2At] = kRtmtTwin2;
+    RtLook twin;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.twin && twin.hidden && !twin.lens, "a back-face twin: hidden as a twin");
+    flagged[kRtmtFlags2At] = kRtmtHidden2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(!twin.twin && twin.hidden, "the review's hidden: hidden, no twin");
+    flagged[kRtmtFlags2At] = 0u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(!twin.twin && !twin.hidden && !twin.lens, "no flag: neither");
+    flagged[kRtmtFlags2At] = kRtmtLens2 | kRtmtHidden2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.lens && twin.hidden && !twin.twin, "a black hole's core: a lens, hidden");
+    // Lit, its colour not rising with light (HIT2_COLOUR_UNLIT): read as such, and only by its bit.
+    ok &= expect(!twin.colour_unlit, "no colour-unlit bit: lit as its ambient says");
+    flagged[kRtmtFlags2At] = kRtmtColourUnlit2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.colour_unlit && !twin.hidden && !twin.lens, "the colour-unlit bit: colour unlit, nothing else");
+    ok &= expect(!twin.raster, "no raster bit: in the tracer's scene");
+    flagged[kRtmtFlags2At] = kRtmtRaster2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.raster && !twin.hidden && !twin.colour_unlit, "the raster bit: left to the game, not hidden");
+    // A painted material shows itself unless the cook de-baked it (HIT2_PAINTED_LIT); no other class ever does.
+    flagged[0] = kRtmtPainted;
+    flagged[kRtmtFlags2At] = 0u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect((twin.index & kRtLookShowsItself) != 0u, "painted, its light painted in: it shows itself");
+    flagged[kRtmtFlags2At] = kRtmtPaintedLit2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect((twin.index & kRtLookShowsItself) == 0u, "painted and de-baked: lit as any surface");
+    ok &= expect(twin.painted_lit && !twin.colour_unlit, "painted and de-baked: shown whole, lit again");
+    flagged[0] = 0u;  // a dielectric
+    flagged[kRtmtFlags2At] = 0u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.index == 0u, "a dielectric never shows itself");
+    flagged[kRtmtFlags2At] = kRtmtPaintedLit2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(!twin.painted_lit, "a dielectric is never a de-baked painted one, whatever its bit");
+    flagged[kRtmtFlags2At] = 0u;
+    // Water's wave scale (byte 102) in word 15 bits 20-27, a water class's alone.
+    flagged[0] = kRtmtWater;
+    flagged[kRtmtWaveScaleAt] = 115u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect((twin.index >> 20u & 255u) == 115u, "water's wave scale");
+    flagged[0] = kRtmtGlass;
+    rt_look_of_record(flagged, twin);
+    ok &= expect((twin.index >> 20u & 255u) == 0u, "glass has no waves");
+    return ok;
+}
+
+// The quality presets as the parts' levels (rt_walk.h rt_parts_of_quality): each part's two bits, Ultra's second ray.
+bool the_quality_presets_set_each_part() {
+    bool ok = true;
+    const auto level = [](std::uint32_t parts, unsigned part) { return parts >> (part * 2u) & 3u; };
+    const std::uint32_t low = rt_parts_of_quality(0u), medium = rt_parts_of_quality(1u), high = rt_parts_of_quality(2u),
+                        ultra = rt_parts_of_quality(3u);
+    ok &= expect(level(low, 0u) == 2u && level(low, 2u) == 1u && level(low, 3u) == 1u && level(low, 5u) == 0u,
+                 "Low: the sun at medium, the sky's light alone for the bounce, reflections low, no volume");
+    bool all_medium = true, all_high = true;
+    for (unsigned part = 0u; part < 6u; ++part) {
+        all_medium &= level(medium, part) == 2u;
+        all_high &= level(high, part) == 3u && level(ultra, part) == 3u;
+    }
+    ok &= expect(all_medium && all_high, "Medium every part at medium; High and Ultra every part at high");
+    ok &= expect((ultra & kRtPartsTwoRays) != 0u && (high & kRtPartsTwoRays) == 0u, "Ultra alone traces two reflection rays");
+    ok &= expect(rt_parts_of_quality(9u) == ultra && RtFrameInput{}.parts == high, "past Ultra is Ultra; a frame's own is High");
+    // The menu's levels: each preset's levels give the preset's own parts; Ultra every part's Ultra bit.
+    for (unsigned quality = 0u; quality < 4u; ++quality) {
+        unsigned levels[6]{};
+        galaxy::render::RenderConfig::ray_tracing_preset_levels(quality, levels);
+        ok &= expect(rt_parts_of_levels(levels) == rt_parts_of_quality(quality), "a preset's levels are its parts");
+        // One part off (the clear layer while its passes are made, RTQA-051): that part 0, every other as it was.
+        for (unsigned part = 0; part < kRtPartCount; ++part) {
+            const std::uint32_t without = rt_parts_without(rt_parts_of_quality(quality), part);
+            bool others = rt_part_level(without, part) == 0u && (part != 3u || (without & kRtPartsTwoRays) == 0u);
+            for (unsigned other = 0; other < kRtPartCount; ++other) {
+                others &= other == part || rt_part_level(without, other) == rt_part_level(rt_parts_of_quality(quality), other);
+            }
+            ok &= expect(others, "a part taken off is off, the rest as they were");
+        }
+    }
+    ok &= expect((ultra & kRtPartsAllUltra) == kRtPartsAllUltra && (high & kRtPartsAllUltra) == 0u, "Ultra sets every part's Ultra bit");
+    {
+        const unsigned custom[6] = {0u, 4u, 1u, 9u, 2u, 3u};
+        const std::uint32_t parts = rt_parts_of_levels(custom);
+        ok &= expect(level(parts, 0u) == 0u && level(parts, 1u) == 3u && level(parts, 2u) == 1u && level(parts, 3u) == 3u &&
+                         level(parts, 4u) == 2u && level(parts, 5u) == 3u,
+                     "custom levels: off, ultra at high, low, past ultra at high, medium, high");
+        ok &= expect((parts & (1u << (kRtPartUltraShift + 1u))) != 0u && (parts & (1u << (kRtPartUltraShift + 3u))) != 0u &&
+                         (parts & kRtPartsTwoRays) != 0u && (parts & (1u << (kRtPartUltraShift + 5u))) == 0u,
+                     "an ultra part has its bit; the reflections at ultra trace two rays");
+    }
+    // The log's names read every part's level back from the word (rt_part_level), every level of every part.
+    bool read_back = true;
+    for (unsigned part = 0u; part < kRtPartCount; ++part) {
+        for (unsigned set = 0u; set <= 4u; ++set) {
+            unsigned levels[kRtPartCount] = {2u, 0u, 4u, 1u, 3u, 2u};
+            levels[part] = set;
+            const std::uint32_t parts = rt_parts_of_levels(levels);
+            for (unsigned p = 0u; p < kRtPartCount; ++p) {
+                read_back &= rt_part_level(parts, p) == levels[p];
+            }
+        }
+    }
+    ok &= expect(read_back && rt_part_level(ultra, 3u) == 4u && rt_part_level(high, 3u) == 3u && rt_part_level(low, 5u) == 0u,
+                 "every part's level reads back from the parts word, ultra apart from high");
+    return ok;
+}
+
+// Every mix of the parts plans a graph whose passes each find their inputs written earlier in the frame (or a pair's
+// frame before, or a read the pass may go without), and ends in the apply: no part needs another to run, and none
+// reads an image no pass of its frame wrote (no black output, no unwritten read). With a part off its passes are not
+// planned; the radiance cache and the shading frame run wherever a part that shades hits does.
+bool every_mix_of_parts_plans_a_whole_graph() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (unsigned mix = 0u; mix < 64u; ++mix) {
+        RtPlanInput in{true, true, true};
+        in.sun = (mix & 1u) != 0u;
+        in.lamps = (mix & 2u) != 0u;
+        in.indirect = (mix & 4u) != 0u;
+        in.reflect = (mix & 8u) != 0u;
+        in.clear = (mix & 16u) != 0u;
+        in.volume = (mix & 32u) != 0u;
+        const RtPlan plan = rt_plan(in);
+        std::array<bool, kRtResCount> written{};
+        bool whole = plan.count > 0u && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply;
+        bool sun = false, lights = false, indirect = false, reflect = false, clear = false, volume = false, cache = false;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtNode& node = kRtNodes[plan.nodes[n]];
+            for (const RtRes res : node.reads) {
+                if (res != RtRes::None && rt_res_base(res) == res && !rt_optional_read(node, res) && !written[static_cast<std::size_t>(res)]) {
+                    std::cerr << "  mix " << mix << ": " << node.name << " reads " << rt_res_info(res).name << " no pass wrote\n";
+                    whole = false;
+                }
+            }
+            for (const RtRes res : node.writes) {
+                written[static_cast<std::size_t>(res)] = res != RtRes::None || written[static_cast<std::size_t>(res)];
+            }
+            sun = sun || (node.shader == RtShader::SunBlur && !node.clear);
+            lights = lights || (node.shader == RtShader::Lights && !node.indirect);
+            indirect = indirect || node.shader == RtShader::Indirect;
+            reflect = reflect || node.shader == RtShader::Reflect;
+            clear = clear || node.shader == RtShader::Transmit;
+            volume = volume || node.shader == RtShader::Volume;
+            cache = cache || node.shader == RtShader::SharcUpdate;
+        }
+        ok &= expect(whole, "a mix of parts plans a graph with every input written");
+        ok &= expect(sun == in.sun && lights == in.lamps && indirect == in.indirect && reflect == in.reflect && clear == in.clear &&
+                         volume == in.volume && cache == (in.indirect || in.reflect || in.clear),
+                     "each part's passes are planned with it alone; the cache with any part that reads it");
+    }
+    return ok;
+}
+
+// The real-time plan by levels (rt_schedule, RtWalk::frame): every node once; a node one level past each node it needs
+// (rt_node_needs: what it reads, what it overwrites, the cache, the visibility buffers); none of a level needs another of
+// it, so its passes share one batch of barriers; every input, optional ones too, written before it is read, as in the
+// plan's own order; fewer levels than passes. Over every mix of the six parts, with and without the guides.
+bool the_schedule_keeps_every_need_and_batches_levels() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;  // a plan needs a started tracer
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    for (unsigned mix = 0u; mix < 128u; ++mix) {
+        RtPlanInput in{true, true, true};
+        in.sun = (mix & 1u) != 0u;
+        in.lamps = (mix & 2u) != 0u;
+        in.indirect = (mix & 4u) != 0u;
+        in.reflect = (mix & 8u) != 0u;
+        in.clear = (mix & 16u) != 0u;
+        in.volume = (mix & 32u) != 0u;
+        in.guides = (mix & 64u) != 0u;
+        const RtPlan plan = rt_plan(in);
+        const RtSchedule schedule = rt_schedule(plan);
+        bool once = plan.count > 2u && schedule.count == plan.count;
+        std::array<int, kRtNodeCount> at{};
+        at.fill(-1);
+        for (std::uint32_t n = 0; n < schedule.count; ++n) {
+            once = once && at[schedule.nodes[n]] < 0 && (n == 0u || schedule.level[n] >= schedule.level[n - 1u]);
+            at[schedule.nodes[n]] = static_cast<int>(n);
+        }
+        bool needs_kept = true, level_free = true;
+        for (std::uint32_t a = 0; a < plan.count; ++a) {
+            for (std::uint32_t b = a + 1u; b < plan.count; ++b) {
+                const RtNode& first = kRtNodes[plan.nodes[a]];
+                const RtNode& second = kRtNodes[plan.nodes[b]];
+                const int pa = at[plan.nodes[a]], pb = at[plan.nodes[b]];
+                if (pa < 0 || pb < 0) {
+                    continue;
+                }
+                if (rt_node_needs(second, first) && !(schedule.level[pb] > schedule.level[pa])) {
+                    std::cerr << "  mix " << mix << ": " << second.name << " needs " << first.name << " but is not past its level\n";
+                    needs_kept = false;
+                }
+                if (schedule.level[pa] == schedule.level[pb] && (rt_node_needs(second, first) || rt_node_needs(first, second))) {
+                    level_free = false;
+                }
+            }
+        }
+        // In the scheduled order every read (optional ones too) of an image this plan writes comes after its write.
+        std::array<bool, kRtResCount> writes{}, written{};
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            for (const RtRes res : kRtNodes[plan.nodes[n]].writes) {
+                writes[static_cast<std::size_t>(res)] = res != RtRes::None || writes[static_cast<std::size_t>(res)];
+            }
+        }
+        bool reads_written = true;
+        for (std::uint32_t n = 0; n < schedule.count; ++n) {
+            const RtNode& node = kRtNodes[schedule.nodes[n]];
+            for (const RtRes res : node.reads) {
+                if (res != RtRes::None && rt_res_base(res) == res && writes[static_cast<std::size_t>(res)] &&
+                    !written[static_cast<std::size_t>(res)]) {
+                    std::cerr << "  mix " << mix << ": " << node.name << " reads " << rt_res_info(res).name << " before it is written\n";
+                    reads_written = false;
+                }
+            }
+            for (const RtRes res : node.writes) {
+                written[static_cast<std::size_t>(res)] = res != RtRes::None || written[static_cast<std::size_t>(res)];
+            }
+        }
+        // Read straight from the nodes' lists (not through rt_node_needs): two nodes of one level never touch one image
+        // with a write (this frame's images; a history read is the frame before's).
+        bool level_apart = true;
+        for (std::uint32_t a = 0; a < schedule.count; ++a) {
+            for (std::uint32_t b = a + 1u; b < schedule.count && schedule.level[b] == schedule.level[a]; ++b) {
+                const RtNode& one = kRtNodes[schedule.nodes[a]];
+                const RtNode& two = kRtNodes[schedule.nodes[b]];
+                const auto touches = [](const RtNode& node, RtRes res, bool reads) {
+                    for (const RtRes w : node.writes) {
+                        if (w == res) {
+                            return true;
+                        }
+                    }
+                    for (const RtRes r : node.reads) {
+                        if (reads && r == res && rt_res_base(r) == r) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                for (const RtRes w : one.writes) {
+                    level_apart = level_apart && (w == RtRes::None || !touches(two, w, true));
+                }
+                for (const RtRes w : two.writes) {
+                    level_apart = level_apart && (w == RtRes::None || !touches(one, w, true));
+                }
+            }
+        }
+        ok &= expect(level_apart, "no two nodes of a level write an image the other reads or writes");
+        ok &= expect(once, "the schedule lists every planned node once, by level");
+        ok &= expect(needs_kept, "a node is recorded a level past every node it needs");
+        ok &= expect(level_free, "no node of a level needs another of the same level");
+        ok &= expect(reads_written, "every image is written before a node of the schedule reads it");
+        ok &= expect(plan.count < 4u || schedule.levels < plan.count, "a plan of several parts takes fewer levels than passes");
+    }
+    // The rules alone, on nodes made for it (today's real-time graph has no edge that is a write after a read alone, so
+    // the graph cannot show that rule): a later writer of what an earlier node reads or writes waits for it; readers of
+    // one image, and a reader of an image's history, do not wait for each other.
+    {
+        const RtNode reads_sun{RtShader::SunTiles, "reads", {RtRes::SunRaw}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        const RtNode writes_sun{RtShader::Sun, "writes", {}, {RtRes::SunRaw}, RtCache::None, RtGrid::Pixels, 0u, 0u};
+        const RtNode also_reads{RtShader::SunTiles, "also", {RtRes::SunRaw}, {RtRes::SunBlur}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        const RtNode writes_tiles{RtShader::SunTiles, "tiles", {}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        ok &= expect(rt_node_needs(writes_sun, reads_sun), "a write after a read waits for the read");
+        ok &= expect(rt_node_needs(writes_tiles, reads_sun), "a write after a write waits for it");
+        ok &= expect(rt_node_needs(reads_sun, writes_sun), "a read after a write waits for the write");
+        ok &= expect(!rt_node_needs(also_reads, reads_sun) && !rt_node_needs(reads_sun, also_reads), "two readers do not wait");
+    }
+    // The whole real-time graph: the sun, the near field and the lamps start side by side after the surfaces.
+    RtPlanInput all{true, true, true};
+    all.lamps = all.indirect = all.reflect = all.clear = all.volume = true;
+    const RtPlan plan = rt_plan(all);
+    const RtSchedule schedule = rt_schedule(plan);
+    int sun_level = -1, near_level = -1, lights_level = -1;
+    for (std::uint32_t n = 0; n < schedule.count; ++n) {
+        const std::string_view name = kRtNodes[schedule.nodes[n]].name;
+        sun_level = name == "sun" ? static_cast<int>(schedule.level[n]) : sun_level;
+        near_level = name == "near" ? static_cast<int>(schedule.level[n]) : near_level;
+        lights_level = name == "lights" ? static_cast<int>(schedule.level[n]) : lights_level;
+    }
+    ok &= expect(sun_level >= 0 && sun_level == near_level && near_level == lights_level, "the sun, the near field and the lamps share a level");
+    ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");
+    std::cout << "  the whole graph: " << schedule.count << " passes in " << schedule.levels << " levels\n";
+
+    // The walk prepares each level of two passes or more in one batch, and records the same passes as before.
+    rt::fake::reset_log();
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    ++world.frame_index;
+    const RtFrameReport frame = walk.frame(world.input());
+    ok &= expect(frame.recorded == real_time_nodes() && rt::fake::log().prepares != 0u &&
+                     rt::fake::log().prepared_passes >= 2u * rt::fake::log().prepares,
+                 "a frame's levels are prepared together and every pass is recorded");
+    ok &= expect(walk.pass_times().walk_frames == 0u && rt_pass_times_line(walk.pass_times()).empty(),
+                 "without rt-pass-times nothing is timed and no line is made");
+    RtPassTimes times;
+    times.width = 2560u;
+    times.height = 1440u;
+    times.parts = kRtPartsHigh;
+    times.walk_ms = 9.0;
+    times.walk_frames = 3u;
+    times.passes = 20u;
+    times.levels = 9u;
+    times.ms[0] = 0.6;
+    times.frames[0] = 3u;
+    ok &= expect(rt_pass_times_line(times) == "2560x1440 parts 0xFFF, mean of 3 frames: walk 3.000 ms (20 passes in 9 levels); primary-vis 0.200",
+                 "the pass times' line names the size, the parts, the walk's mean and each timed pass's");
+    walk.stop();
+    return ok;
+}
+
+// A normal-less clear mesh's smooth normals (rt_smooth_corner_normals): two strips meeting at a fold, the shared edge's
+// vertices repeated in each (as a strip list keeps them), take one normal across the seam, the faces' area-weighted
+// mean; a flat corner keeps its face's; a degenerate place none.
+bool a_normal_less_clear_mesh_is_smooth_across_strips() {
+    bool ok = true;
+    const float corners[][3] = {
+        {0, 0, 0}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {0, 0, 1}, {1, 0, 1},  // strip A: flat, up
+        {1, 0, 0}, {1, 0, 1}, {2, 1, 0}, {2, 1, 0}, {1, 0, 1}, {2, 1, 1},  // strip B: tilted 45 degrees, its own copies of x = 1
+        {5, 5, 5}, {5, 5, 5}, {6, 5, 5},                                    // a degenerate face alone
+    };
+    constexpr std::uint32_t n = 15u;
+    std::uint32_t places[n * 3u];
+    std::memcpy(places, corners, sizeof(places));
+    float normals[n * 3u];
+    rt_smooth_corner_normals(places, n, normals);
+    const auto close_to = [&](std::uint32_t c, float x, float y, float z) {
+        const float* v = normals + c * 3u;
+        return std::fabs(v[0] - x) < 1e-5f && std::fabs(v[1] - y) < 1e-5f && std::fabs(v[2] - z) < 1e-5f;
+    };
+    const float s = 1.0f / std::sqrt(10.0f);  // at (1, 0, 0): (0, 1, 0) twice and (-1, 1, 0) once: (-1, 3, 0)
+    ok &= expect(close_to(2u, -s, 3.0f * s, 0.0f) && close_to(3u, -s, 3.0f * s, 0.0f) && close_to(6u, -s, 3.0f * s, 0.0f),
+                 "the shared place takes one normal in both strips, the faces' area-weighted mean");
+    const float t = 1.0f / std::sqrt(13.0f);  // at (1, 0, 1): (0, 1, 0) once, (-1, 1, 0) twice: (-2, 3, 0)
+    ok &= expect(close_to(5u, -2.0f * t, 3.0f * t, 0.0f) && close_to(7u, -2.0f * t, 3.0f * t, 0.0f) && close_to(10u, -2.0f * t, 3.0f * t, 0.0f),
+                 "the seam's far corner too");
+    ok &= expect(close_to(0u, 0.0f, 1.0f, 0.0f), "a flat corner keeps its face's normal");
+    const float h = 1.0f / std::sqrt(2.0f);
+    ok &= expect(close_to(8u, -h, h, 0.0f) && close_to(11u, -h, h, 0.0f), "the tilted strip's own corners its face's");
+    ok &= expect(close_to(12u, 0.0f, 0.0f, 0.0f) && close_to(14u, 0.0f, 0.0f, 0.0f), "a degenerate place has none");
+    return ok;
+}
+
+// Which model meshes take a spine (frame_core.h mesh_wants_spine): a long box or a thin surface whatever it is, and a
+// glowing mesh wider than one lamp holds (Good Egg's capsule lamps, RTAAA-033); a plain wide one, or a small glowing
+// one, none.
+bool a_glowing_room_takes_a_spine() {
+    bool ok = true;
+    const float room[3] = {1800.0f, 1800.0f, 3250.0f}, lamp[3] = {100.0f, 200.0f, 300.0f}, rail[3] = {20.0f, 20.0f, 900.0f};
+    const float wide_area = 0.9f * 3250.0f * 3250.0f;  // a solid surface: not thin
+    ok &= expect(mesh_wants_spine(room, wide_area, true), "a glowing room wider than one lamp takes a spine");
+    ok &= expect(!mesh_wants_spine(room, wide_area, false), "the same room unlit takes none");
+    ok &= expect(!mesh_wants_spine(lamp, 0.9f * 300.0f * 300.0f, true), "a glowing lamp one lamp holds takes none");
+    ok &= expect(mesh_wants_spine(rail, -1.0f, false), "a long box takes one, glowing or not");
+    // The RingBeamer's ring (RTAAA-049): a blended glowing ring scaled past one lamp lights as a chain along its spine;
+    // the same ring opaque keeps its area light; a long rail is a chain either way.
+    const float ring[3] = {26.0f, 89.0f, 89.0f};
+    const float ring_area = 1.313f * 89.0f * 89.0f;
+    ok &= expect(!mesh_wants_spine(ring, ring_area, true), "the ring is neither long, thin nor room-wide");
+    ok &= expect(glow_lights_as_chain(ring, ring_area, true), "a blended glowing ring lights as a chain");
+    ok &= expect(!glow_lights_as_chain(ring, ring_area, false), "an opaque one keeps its area light");
+    ok &= expect(glow_lights_as_chain(rail, -1.0f, false), "a long rail is a chain, blended or not");
+    return ok;
+}
+
+int main() {
+    bool ok = true;
+    ok &= the_schedule_keeps_every_need_and_batches_levels();
+    ok &= a_record_reads_back_whole();
+    ok &= the_bubble_sphere_is_closed_and_outward();
+    ok &= a_normal_less_clear_mesh_is_smooth_across_strips();
+    ok &= a_glowing_room_takes_a_spine();
+    ok &= the_quality_presets_set_each_part();
+    ok &= every_mix_of_parts_plans_a_whole_graph();
+    ok &= the_graph_is_in_order();
+    ok &= inactive_schedules_nothing_and_allocates_nothing();
+    ok &= active_runs_the_graph();
+    ok &= an_instance_waits_for_its_structure();
+    ok &= a_skinned_draw_is_posed_on_the_gpu();
+    ok &= the_reference_traces_every_sample();
+    ok &= a_still_view_is_held_anywhere();
+    ok &= the_frame_before_is_found_from_this_frames_eye();
+    ok &= the_histories_hold_their_seconds_at_any_rate();
+    ok &= the_clear_layer_is_checkered_below_high();
+    ok &= the_cache_traces_1440ps_paths_at_4k();
+    ok &= silvered_glass_after_the_point_is_the_clear_layers();
+    ok &= the_paths_trace_once_a_frame();
+    ok &= the_guides_are_made_when_asked();
+    ok &= the_signals_go_raw_only_with_the_guides();
+    ok &= a_landmark_lamp_reaches_past_the_small_caps();
+    ok &= the_record_round_trips();
+    ok &= a_painted_reflection_takes_the_draws_registers();
+    ok &= the_material_names_undo();
+    ok &= the_cache_ages_only_while_the_view_moves();
+    ok &= the_strongest_lamps_are_kept();
+    ok &= the_lamps_plan_their_passes();
+    ok &= the_indirect_light_plans_its_passes();
+    ok &= the_air_plans_its_passes();
+    ok &= the_light_grid_lists_each_emitter_where_it_reaches();
+    ok &= the_emitters_are_finished_binned_and_linked();
+    ok &= a_beam_keeps_its_way_share_and_reach();
+    ok &= a_cone_of_light_is_measured_and_spreads();
+    ok &= a_pictures_camera_is_logged_as_the_camera_step_takes_it();
+    ok &= the_stage_rows_are_read();
+    ok &= the_effect_rows_are_read();
+    if (!ok) {
+        std::cerr << "rt_walk_tests: FAILED\n";
+        return 1;
+    }
+    std::cout << "rt_walk_tests: ok\n";
+    return 0;
+}

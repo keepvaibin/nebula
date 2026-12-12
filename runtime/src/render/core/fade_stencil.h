@@ -30,6 +30,21 @@ inline constexpr unsigned kStatePatternShift = 30u;
 inline constexpr std::uint32_t kStatePatternErase = kStatePatternWrite | kStateFadeBelow;
 inline constexpr std::uint32_t kStateRendererBits = 0x1Fu << 27u;
 
+// The game's fill while tracing (RenderCore::rt_fill_pipeline): both fade bits together, which no fading form sets, bits
+// 30-31 naming the form. The fill (SceneFunction's SilhouetteAndFillShadow: half black where the volumes and marks
+// left the stencil set, and the stencil cleared there) is drawn at its own place with no colour: it clears the
+// game's bits there as the game does, so every later draw reads the stencil the game leaves, and parks
+// kParkStencilBit where it would have drawn. Its colour is drawn over the traced picture where that bit stands (held),
+// clearing it; the player's visible draws clear it first where they pass the depth (the game draws him after its
+// fill). Held whole, the volumes' and marks' counts stood in the game's bits past the fill: the stencil tests after
+// it (a lamp beam's colour) lit Toad's drop shadow orange on the Ocean Ring dock (RTQA-010). The bit is a step bit:
+// while it is parked the walker draws no fading form (RenderCore::rt_stencil_parked_).
+inline constexpr std::uint32_t kStateParkBoth = kStateFadeBelow | kStateFadeAbove;
+inline constexpr std::uint32_t kStateFillPark = kStateParkBoth;                             // the bit set, no colour
+inline constexpr std::uint32_t kStateFillHeld = kStateParkBoth | 1u << kStatePatternShift;   // the colour where it stands
+inline constexpr std::uint32_t kStateParkClear = kStateParkBoth | 2u << kStatePatternShift;  // the bit cleared
+inline constexpr std::uint32_t kParkStencilBit = 0x80u;  // the forms' reference
+
 inline constexpr std::uint32_t kGameStencilMask = 0x0Fu;
 inline constexpr std::uint32_t kFadeStencilMask = 0xF0u;
 inline constexpr unsigned kFadeStencilShift = 4u;
@@ -57,6 +72,25 @@ struct StencilState {
 
 [[nodiscard]] constexpr StencilState stencil_state(std::uint32_t state) noexcept {
     StencilState s{};
+    if ((state & kStatePatternWrite) == 0u && (state & kStateParkBoth) == kStateParkBoth) {
+        s.enabled = true;
+        s.draw_reference = true;  // kParkStencilBit
+        const std::uint32_t form = (state >> kStatePatternShift) & 3u;
+        if (form == 0u) {
+            // The game's own test on its bits; where it passes, its bits 0 and the bit set (the reference, REPLACE).
+            const std::uint32_t test = (state >> 20u) & 3u;
+            const StencilCompare compare = test == 2u ? StencilCompare::Equal : test == 3u ? StencilCompare::NotEqual
+                                                                                            : StencilCompare::Always;
+            s.front = s.back = {compare, StencilOp::Replace};
+            s.compare_mask = static_cast<std::uint8_t>(kGameStencilMask);
+            s.write_mask = static_cast<std::uint8_t>(kGameStencilMask | kParkStencilBit);
+        } else {
+            s.front = s.back = {form == 1u ? StencilCompare::Equal : StencilCompare::Always, StencilOp::Zero};
+            s.compare_mask = form == 1u ? static_cast<std::uint8_t>(kParkStencilBit) : std::uint8_t{0u};
+            s.write_mask = static_cast<std::uint8_t>(kParkStencilBit);
+        }
+        return s;
+    }
     if ((state & kStatePatternWrite) != 0u) {
         s.enabled = true;
         s.front = s.back = {StencilCompare::Always, StencilOp::Replace};

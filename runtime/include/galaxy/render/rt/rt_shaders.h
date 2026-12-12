@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// The tracer's compiled shaders (runtime/shaders/rt, compiled by the shader lane's rule at build): DXIL in a Direct3D 12
+// build, SPIR-V in a Vulkan build made with a dxc that writes it, MSL in a Metal build. The player's machine compiles
+// nothing. A build without the bytes holds none: rt_shader() is empty, rt_shaders_present() false, and no back end starts.
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+namespace galaxy::render {
+
+// In the order of the shader table (the table's row for a shader is its number here; the header the build includes
+// holds one entry per shader, and rt_shaders.cpp refuses a table of another length). The SHaRC passes (spec 2.1 pass 6):
+// SharcClear zeroes the hash and data on a stage change, SharcUpdate adds the sparse rays' radiance to the cells, SharcResolve
+// folds the sums into averages. Instances writes the scene's instances from the frame's rows on the GPU, PrimaryVis the
+// visibility buffer (a camera ray a pixel), Apply the factor the renderer multiplies the scene's colour by, Accumulate the
+// reference picture's running mean of the sun pass (--diagnostics rt-reference), Clear the colour of water and glass
+// the apply puts in place of the scene's (rt_clear.hlsl), ClearTime that colour over time (rt_clear_time.hlsl).
+enum class RtShader : unsigned {
+    Probe, Skin, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
+    SunBlur, Reactive,
+    Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
+    ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, NearRays, NearTime,
+    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Count
+};
+
+// Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
+inline constexpr const char* kRtShaderNames[] = {
+    "probe", "skin", "lights_time", "lights_space", "surface", "sun", "lights", "noise_fill", "sun_tiles", "sun_time",
+    "sun_blur", "reactive",
+    "reference", "reference_out", "indirect", "indirect_up", "reflect", "reflect_time",
+    "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under", "transmit_glass", "omm", "near",
+    "near_time",
+    "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
+    "clear_time"};
+static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
+              "a name for each RtShader, in its order");
+
+// A pass whose pipeline took over kRtSlowPassMs to make, named: a compile, where a load from a cache takes milliseconds. A
+// cold start waits for its slowest pass, and a test's start waits for that (RTQA-046: a cold driver cache, 57.5 s).
+inline constexpr double kRtSlowPassMs = 5000.0;
+inline void rt_note_slow_pass(unsigned index, std::chrono::steady_clock::time_point began) noexcept {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    if (ms > kRtSlowPassMs) {
+        const char* const name = index < static_cast<unsigned>(RtShader::Count) ? kRtShaderNames[index] : "?";
+        std::fprintf(stderr, "[rt] pass %u (%s): its pipeline took %.1f s to make (compiled, not loaded from a cache)\n",
+                     index, name, ms / 1000.0);
+    }
+}
+
+// The most DXIL a pass made at the start may hold (rt_caps_tests). A driver's cold compile grows faster than its size:
+// transmit at 1.05 MB (both its under-water and its other paths in one build) took 61 s on Direct3D 12 and 80 s on Vulkan,
+// at 0.73 MB 28.5 s and 35.6 s, while the passes under a third of a megabyte compile in under 5 s (RTQA-051).
+inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
+
+// The reference path tracer's passes (core/rt_walk.cpp: dispatched only under --diagnostics rt-paths): a developer's
+// ground truth, not play. The back ends make their pipelines at their first
+// dispatch, not at the start, so the player's start never waits on the driver's compile of the largest modules.
+[[nodiscard]] constexpr bool rt_shader_made_on_first_use(RtShader shader) noexcept {
+    // Accumulate: the reference picture's running mean (--diagnostics rt-reference) alone, never play (C10).
+    return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference ||
+           shader == RtShader::VolumeReference || shader == RtShader::Accumulate;
+}
+
+// The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water and falls, through glass, crystals and
+// bubbles, its under-water part, the layer's colour and its filter over time). Transmit is three builds of one file
+// (rt_transmit.hlsl RT_TRANSMIT_PIXELS), as one it compiled 19.7 s cold on Direct3D 12 at 382 kB of DXIL. A start runs
+// the tracer once the others are made, the clear layer the raster's until its passes are too (RtMaking::core_made,
+// RTQA-051).
+[[nodiscard]] constexpr bool rt_shader_clear_layer(RtShader shader) noexcept {
+    return shader == RtShader::Transmit || shader == RtShader::TransmitUnder || shader == RtShader::TransmitGlass || shader == RtShader::Clear ||
+           shader == RtShader::ClearTime;
+}
+
+// Each of `passes` made by `make(pass)` (true: made), the passes shared out over worker threads, up to the machine's
+// processors less two, the calling thread one of them; true when every one was made. A driver compiles a pipeline on
+// the thread that asks for it: made one after another on a cold driver cache (a new build, a new driver) the tracer's
+// 32 pipelines held the game thread 45 to 90 s (Vulkan 45.6 s and 87.5 s, Direct3D 12 59.2 s; 1.2 s from the cache).
+// Both APIs make pipelines from many threads at once; each `make` writes its own pass's slot alone.
+template <typename Make>
+[[nodiscard]] bool rt_make_each(const std::vector<unsigned>& passes, Make&& make) {
+    std::atomic<std::size_t> next{0u};
+    std::atomic<bool> all{true};
+    const auto work = [&] {
+        for (std::size_t at = next.fetch_add(1u); at < passes.size(); at = next.fetch_add(1u)) {
+            if (!make(passes[at])) {
+                all.store(false);
+            }
+        }
+    };
+    const unsigned processors = std::thread::hardware_concurrency();
+    const std::size_t workers = std::min<std::size_t>(passes.size(), processors > 2u ? processors - 2u : 1u);
+    std::vector<std::thread> helpers;
+    helpers.reserve(workers);
+    for (std::size_t helper = 1u; helper < workers; ++helper) {
+        helpers.emplace_back(work);
+    }
+    work();
+    for (std::thread& helper : helpers) {
+        helper.join();
+    }
+    return all.load();
+}
+
+// A start's pipelines made on a thread of their own (rt_make_each there) while the frames go on: a player's start,
+// where a cold driver cache held the game 19 to 21 s at the tracer's first frame; the raster draws until they are all
+// made. `result`: 1 every one made (or none asked), -1 one refused, 0 still making. `core_made`: every pass asked but
+// the clear layer's (rt_shader_clear_layer) made, those begun first, so the tracer runs while they are still being made.
+// `wait`: until the thread is done, before anything it writes goes (the back end's stop) or where a start waits for it
+// (a test's).
+class RtMaking {
+public:
+    RtMaking() = default;
+    RtMaking(const RtMaking&) = delete;
+    RtMaking& operator=(const RtMaking&) = delete;
+    ~RtMaking() { wait(); }
+    template <typename Make>
+    void begin(std::vector<unsigned> passes, Make make) {
+        wait();
+        result_.store(0, std::memory_order_relaxed);
+        for (unsigned p = 0; p < kPasses; ++p) {
+            asked_[p].store(false, std::memory_order_relaxed);
+            made_[p].store(false, std::memory_order_relaxed);
+        }
+        for (const unsigned p : passes) {
+            if (p < kPasses) {
+                asked_[p].store(true, std::memory_order_relaxed);
+            }
+        }
+        // The clear layer's first: the slowest begin at once, beside the rest.
+        std::stable_partition(passes.begin(), passes.end(),
+                              [](unsigned p) { return p < kPasses && rt_shader_clear_layer(static_cast<RtShader>(p)); });
+        thread_ = std::thread([this, passes = std::move(passes), make]() mutable {
+            const bool all = rt_make_each(passes, [this, &make](unsigned p) {
+                const bool made = make(p);
+                if (made && p < kPasses) {
+                    made_[p].store(true, std::memory_order_release);
+                }
+                return made;
+            });
+            result_.store(all ? 1 : -1, std::memory_order_release);
+        });
+    }
+    [[nodiscard]] int result() const noexcept { return result_.load(std::memory_order_acquire); }
+    [[nodiscard]] bool core_made() const noexcept {
+        if (result() != 0) {
+            return result() > 0;
+        }
+        for (unsigned p = 0; p < kPasses; ++p) {
+            if (asked_[p].load(std::memory_order_relaxed) && !rt_shader_clear_layer(static_cast<RtShader>(p)) &&
+                !made_[p].load(std::memory_order_acquire)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    void wait() noexcept {
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+
+private:
+    static constexpr unsigned kPasses = static_cast<unsigned>(RtShader::Count);
+    std::thread thread_;
+    std::atomic<int> result_{1};
+    std::array<std::atomic<bool>, kPasses> asked_{};
+    std::array<std::atomic<bool>, kPasses> made_{};
+};
+
+struct RtShaderBytes {
+    const void* data = nullptr;
+    std::size_t size = 0u;
+};
+
+// Empty when this build holds no shaders for its back end.
+[[nodiscard]] RtShaderBytes rt_shader(RtShader shader) noexcept;
+[[nodiscard]] bool rt_shaders_present() noexcept;
+
+}  // namespace galaxy::render
