@@ -245,7 +245,16 @@ void played_in_place() {
     check(!ds::mandatory_played_in_place(ds::Session{}, "lumakit-dev-toolkit"), "no mods in development: it is loaded");
 }
 
-int main() {
+// With one argument it is the taker LumaLink's handshake test starts (dev.rs the_games_own_reader_takes_the_session,
+// LUMALINK_SESSION_TAKER, the gate's lumalink check): the game start's own step on that file, exit 0 when taken.
+int main(int argc, char** argv) {
+    if (argc == 2) {
+        const ds::Verdict verdict = ds::take(argv[1]);
+        if (!verdict.ok) {
+            std::fprintf(stderr, "dev session not taken: %s\n", verdict.why.c_str());
+        }
+        return verdict.ok ? 0 : 1;
+    }
     form();
     times();
     place_and_age();
