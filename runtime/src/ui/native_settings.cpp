@@ -451,9 +451,49 @@ void apply_touch_draft() {
     s_touch_draft = {};
 }
 
+// The SYSTEM page's choices, a draft like every other setting: turning a row changes nothing until Apply. Each is
+// empty while the row shows what is set now (a row turned back to it empties it again): the GPU and the renderer the
+// next start takes, the update check at start, GPU timing.
+struct SystemDraft {
+    std::optional<std::string> gpu;  // a gpu_choices() identity; empty for AUTO
+    std::optional<RendererKind> renderer;
+    std::optional<bool> update_check;
+    std::optional<bool> gpu_timing;
+};
+SystemDraft s_system_draft;
+
+unsigned system_draft_changes() {
+    const SystemDraft& d = s_system_draft;
+    return (d.gpu ? 1u : 0u) + (d.renderer ? 1u : 0u) + (d.update_check ? 1u : 0u) + (d.gpu_timing ? 1u : 0u);
+}
+
+void choose_gpu_and_renderer(const std::string& identity);
+
+void apply_system_draft() {
+    const SystemDraft d = std::exchange(s_system_draft, SystemDraft{});
+    // The GPU first: it picks the renderer that card runs, which a RENDERER choice made after it then replaces.
+    if (d.gpu) choose_gpu_and_renderer(*d.gpu);
+    if (d.renderer) (void)choose_next_start_renderer(*d.renderer);
+#if defined(NEBULA_UPDATE_CHECK)
+    if (d.update_check) galaxy::update::set_check_enabled(*d.update_check);
+#endif
+    if (d.gpu_timing) set_gpu_timing(*d.gpu_timing);
+}
+
+// A row's draft of `value`, turned to `chosen`: empty again when that is what is set now.
+template <typename T>
+void draft_choice(std::optional<T>& draft, T chosen, const T& now) {
+    if (chosen == now) {
+        draft.reset();
+    } else {
+        draft = std::move(chosen);
+    }
+}
+
 void reset_runtime_draft() {
     s_runtime_draft = get_runtime_settings();
     s_runtime_base = s_runtime_draft;
+    s_system_draft = {};
 }
 std::vector<host_window::SettingsMonitor> s_settings_monitors;
 std::uint64_t s_display_confirm_deadline_ms = 0u;
@@ -738,9 +778,6 @@ std::string mod_action_follows(const galaxy::input::mod_actions::Listed& action)
     return words.empty() ? "SAME AS " + control : words;
 }
 
-// The LIGHTING row: 0 per vertex, 1 per pixel, 2 enhanced.
-using ui::lighting_mode;
-
 unsigned runtime_draft_changes(RuntimeSettings* live) {
     const RuntimeSettings& d = s_runtime_draft;
     const RuntimeSettings& b = s_runtime_base;
@@ -776,41 +813,10 @@ unsigned runtime_draft_changes(RuntimeSettings* live) {
 }
 
 unsigned pending_settings_changes() {
-    const RenderConfig live = get_render_config_chosen();
-    const RenderConfig& d = s_settings_draft;
-    unsigned changes = 0u;
-    changes += d.display_mode != live.display_mode;
-    changes += d.monitor != live.monitor;
-    changes += d.display_mode == kDisplayWindowed &&
-        (d.window_width != live.window_width || d.window_height != live.window_height);
-    changes += d.aspect_mode != live.aspect_mode;
-    changes += d.vsync_interval != live.vsync_interval;
-    changes += d.max_fps != live.max_fps;
-    changes += d.frame_generation != live.frame_generation;
-    changes += d.aa_mode != live.aa_mode;
-    changes += d.smaa_quality != live.smaa_quality;
-    changes += d.msaa_samples != live.msaa_samples;
-    changes += d.upscaler != live.upscaler;
-    changes += d.temporal_quality != live.temporal_quality;
-    changes += d.spatial_quality != live.spatial_quality;
-    changes += d.internal_height != live.internal_height;
-    changes += d.dynamic_resolution != live.dynamic_resolution;
-    changes += d.sharpness != live.sharpness;
-    changes += d.hdr != live.hdr || d.paper_white != live.paper_white;
-    changes += d.anisotropic_filtering != live.anisotropic_filtering;
-    changes += d.curved_surfaces != live.curved_surfaces;
-    changes += lighting_mode(d) != lighting_mode(live);
-    // One row (off, SSAO, GTAO): one change.
-    changes += d.ambient_occlusion != live.ambient_occlusion ||
-        (d.ambient_occlusion && d.ambient_occlusion_ssao != live.ambient_occlusion_ssao);
-    changes += d.bloom != live.bloom;
-    changes += d.hud_output_resolution != live.hud_output_resolution;
-    changes += d.hud_internal_resolution != live.hud_internal_resolution;
-    changes += d.texture_packs != live.texture_packs ||
-        (d.texture_packs && d.texture_pack_preload != live.texture_pack_preload);
-    changes += d.texture_dump != live.texture_dump;
+    unsigned changes = ui::render_draft_changes(s_settings_draft, get_render_config_chosen());
     changes += controls_changes();
     changes += runtime_draft_changes(nullptr);
+    changes += system_draft_changes();
     changes += mods_draft_changes();
     return changes;
 }
@@ -1256,40 +1262,11 @@ void apply_native_settings_draft() {
     const RenderConfig live = get_render_config_chosen();
     // Settings the menu does not edit keep their live values.
     RenderConfig applied = live;
-    applied.display_mode = next.display_mode;
-    applied.monitor = next.monitor;
-    applied.window_width = next.window_width;
-    applied.window_height = next.window_height;
-    applied.aspect_mode = next.aspect_mode;
-    applied.vsync_interval = next.vsync_interval;
-    applied.max_fps = next.max_fps;
-    applied.frame_generation = next.frame_generation;
-    applied.aa_mode = next.aa_mode;
-    applied.smaa_quality = next.smaa_quality;
-    applied.msaa_samples = next.msaa_samples;
-    applied.upscaler = next.upscaler;
+    ui::take_render_draft(applied, next);
     const bool dlss_asked = dlss_hold_back(applied, live);
-    applied.temporal_quality = next.temporal_quality;
-    applied.spatial_quality = next.spatial_quality;
-    applied.internal_height = next.internal_height;
-    applied.dynamic_resolution = next.dynamic_resolution;
-    applied.sharpness = next.sharpness;
-    applied.hdr = next.hdr;
-    applied.paper_white = next.paper_white;
-    applied.anisotropic_filtering = next.anisotropic_filtering;
-    applied.curved_surfaces = next.curved_surfaces;
-    applied.per_pixel_lighting = next.per_pixel_lighting;
-    applied.enhanced_lighting = next.enhanced_lighting;
-    applied.ambient_occlusion = next.ambient_occlusion;
-    applied.ambient_occlusion_ssao = next.ambient_occlusion_ssao;
-    applied.bloom = next.bloom;
-    applied.hud_output_resolution = next.hud_output_resolution;
-    applied.hud_internal_resolution = next.hud_internal_resolution;
-    applied.texture_packs = next.texture_packs;
-    applied.texture_pack_preload = next.texture_pack_preload;
-    applied.texture_dump = next.texture_dump;
     const bool display_changed = display_settings_differ(live, applied);
     const unsigned changes = pending_settings_changes();
+    apply_system_draft();
     commit_mods_draft();
     // The game's settings the menu changed, over the live ones (the controls applied the input mode).
     RuntimeSettings runtime = get_runtime_settings();
@@ -3005,6 +2982,7 @@ unsigned mods_draft_changes_locked() {
         }
         const galaxy::mods::ModInfo* const saved = found->second;
         bool same = mod.enabled == saved->enabled && mod.own_text == saved->own_text &&
+                    mod.install_ask_never == saved->install_ask_never &&
                     mod.options.size() == saved->options.size() && mod.code_allowed == saved->code_allowed &&
                     mod.code_declined == saved->code_declined &&
                     mod.permission_answers.size() == saved->permission_answers.size();
@@ -4384,14 +4362,19 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
         cost.names = 2u | 4u;
         rows.push_back(std::move(cost));
     }
-    // The player's DON'T ASK AGAIN to its install requests (services/mods.md 9, J-SM4), undone here at once.
-    if (mod.install_ask_never) {
+    // The player's DON'T ASK AGAIN to its install requests (services/mods.md 9, J-SM4), undone here: a draft like the
+    // page's other rows, written to mods.ini with Apply. The row stays while either the draft or mods.ini says no.
+    const auto saved = std::find_if(s_mods_saved.begin(), s_mods_saved.end(),
+                                    [&id](const galaxy::mods::ModInfo& m) { return m.id == id; });
+    if (mod.install_ask_never || (saved != s_mods_saved.end() && saved->install_ask_never)) {
         SettingsRow may{galaxy::modlog::row_words("Mods.InstallMayAsk", id, {}),
-                        galaxy::modlog::row_words("Consent.Denied", id, {}),
+                        galaxy::modlog::row_words(mod.install_ask_never ? "Consent.Denied" : "Consent.Allowed", id, {}),
                         [id](RenderConfig&, int delta) {
                             if (delta == 0) return;
                             const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
-                            set_install_ask_never_locked(id, false);
+                            if (galaxy::mods::ModInfo* const found = mod_by_id_locked(id)) {
+                                found->install_ask_never = !found->install_ask_never;
+                            }
                         },
                         {}};
         may.names = 1u | 2u;
@@ -6028,13 +6011,20 @@ ui::RendererPickerView renderer_picker_view(const RenderFeatureCaps& caps) {
     }
     const RendererCheck check = renderer_check();
     view.checked = check.done;
-    view.next = next_start_renderer();
-    // Not changed since this start: a restart runs this program again (host_main renderer_restart_program), whatever
-    // the automatic choice would pick for a new start.
-    if (static_cast<unsigned>(view.next) == get_render_config().renderer) {
-        view.next = view.running;
+    // The GPU the draft holds picks the renderer that card runs, as choose_gpu_and_renderer will at Apply.
+    const std::string next_gpu = s_system_draft.gpu.value_or(next_start_gpu());
+    if (s_system_draft.gpu) {
+        view.next = !next_gpu.empty() && check.done && !check.cards.empty()
+                        ? preferred_renderer(renderers_for(check.cards, next_gpu))
+                        : RendererKind::kAuto;
+    } else {
+        view.next = next_start_renderer();
+        // Not changed since this start: a restart runs this program again (host_main renderer_restart_program),
+        // whatever the automatic choice would pick for a new start.
+        if (static_cast<unsigned>(view.next) == get_render_config().renderer) {
+            view.next = view.running;
+        }
     }
-    const std::string next_gpu = next_start_gpu();
     view.card = renderers_for(check.cards, next_gpu);
     static const std::array<bool, kRendererPreference.size()> installed = [] {
         std::array<bool, kRendererPreference.size()> here{};
@@ -6047,7 +6037,11 @@ ui::RendererPickerView renderer_picker_view(const RenderFeatureCaps& caps) {
     if (next_gpu.empty() || next_gpu == gpu_identity(caps.adapter_vendor_id, caps.adapter_device_id, caps.adapter_subsys_id)) {
         view.card.set(view.running, RendererRefusal::kNone);
     }
-    view.choose = [](RendererKind kind) { (void)choose_next_start_renderer(kind); };
+    // Drafted, applied with Apply: the row shows the draft's renderer, and turning it back to the one shown without a
+    // draft leaves nothing to apply.
+    const RendererKind shown = ui::shown_renderer(view);
+    if (s_system_draft.renderer) view.next = *s_system_draft.renderer;
+    view.choose = [shown](RendererKind kind) { draft_choice(s_system_draft.renderer, kind, shown); };
 #else
     (void)caps;
 #endif
@@ -6076,10 +6070,13 @@ std::vector<SettingsRow> system_page(const RenderFeatureCaps& caps) {
             s_settings_draft = recommended;
             sanitize_settings_draft(s_settings_draft);
         });
+    // GPU TIMING, CHECK AT START, GRAPHICS CARD and RENDERER: drafts the rows show, applied with Apply.
     ui::GpuTimingView timing;
-    timing.on = gpu_timing_on();
-    timing.toggle = [] { set_gpu_timing(!gpu_timing_on()); };
-    if (timing.on) {
+    timing.on = s_system_draft.gpu_timing.value_or(gpu_timing_on());
+    timing.toggle = [] {
+        draft_choice(s_system_draft.gpu_timing, !s_system_draft.gpu_timing.value_or(gpu_timing_on()), gpu_timing_on());
+    };
+    if (gpu_timing_on()) {
         GpuPassTime times[32];
         const std::size_t count = gpu_pass_times(times, std::size(times));
         for (std::size_t i = 0u; i < count; ++i) {
@@ -6088,16 +6085,22 @@ std::vector<SettingsRow> system_page(const RenderFeatureCaps& caps) {
     }
     ui::GpuPickerView gpus;
     gpus.choices = gpu_choices();
-    gpus.next = next_start_gpu();
-    gpus.choose = choose_gpu_and_renderer;
+    gpus.next = s_system_draft.gpu.value_or(next_start_gpu());
+    gpus.choose = [](const std::string& identity) {
+        draft_choice(s_system_draft.gpu, identity, next_start_gpu());
+        s_system_draft.renderer.reset();  // the card's own renderer, as the choice applies it
+    };
     const ui::RendererPickerView renderers = renderer_picker_view(caps);
 #if defined(NEBULA_UPDATE_CHECK)
     namespace update = galaxy::update;
     const update::CheckState check = update::check_state();
     if (check != update::CheckState::Unavailable) {
         ui::UpdatesView updates;
-        updates.check_at_start = update::check_enabled();
-        updates.toggle = [] { update::set_check_enabled(!update::check_enabled()); };
+        updates.check_at_start = s_system_draft.update_check.value_or(update::check_enabled());
+        updates.toggle = [] {
+            draft_choice(s_system_draft.update_check, !s_system_draft.update_check.value_or(update::check_enabled()),
+                         update::check_enabled());
+        };
         updates.check = [] { (void)update::check_now(NEBULA_VERSION); };
         updates.can_install = update::can_install();
 #if defined(_WIN32)

@@ -9,9 +9,6 @@
 
 namespace galaxy::ui {
 using namespace galaxy::render;
-unsigned lighting_mode(const RenderConfig& render) {
-    return render.enhanced_lighting ? 2u : render.per_pixel_lighting ? 1u : 0u;
-}
 
 std::vector<SettingsRow> graphics_page(const RenderConfig& render, const GraphicsPageHost& host) {
     const GraphicsPageState state = host.query(render);

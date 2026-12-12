@@ -54,6 +54,5 @@ public:
 };
 
 std::vector<SettingsRow> graphics_page(const RenderConfig& render, const GraphicsPageHost& host);
-unsigned lighting_mode(const RenderConfig& render);
 
 }  // namespace galaxy::ui
