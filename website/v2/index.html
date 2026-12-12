@@ -217,50 +217,81 @@
             </li>
           </ul>
           <h3>Performance and hardware</h3>
-          <p>Frame rates from Benchmark on the home screen. Results will be added here soon.</p>
+          <p>
+            Measured with Benchmark on the home screen, on an RTX 5090 with a Ryzen 9 9950X3D,
+            Direct3D 12 and NVIDIA driver 610.88. Every run outputs 3840 x 2160: DLSS upscales to
+            it, and with Upscaling off the render resolution is scaled up with a plain filter. Frame
+            generation, dynamic resolution and HDR were off.
+          </p>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Ray tracing performance">
             <table>
               <thead>
                 <tr>
-                  <th scope="col">Resolution</th>
                   <th scope="col">Preset</th>
+                  <th scope="col">Render resolution</th>
                   <th scope="col">Upscaling</th>
-                  <th scope="col">RTX 5090 (Direct3D 12)</th>
-                  <th scope="col">Target GPU tier</th>
+                  <th scope="col">Average FPS</th>
+                  <th scope="col">1% low</th>
+                  <th scope="col">Target GPU for 60 FPS</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">1080p</th>
-                  <td>Medium</td>
+                  <th scope="row">Off</th>
+                  <td>2160p</td>
                   <td>Off</td>
-                  <td>TBD</td>
-                  <td>TBD</td>
+                  <td>1150</td>
+                  <td>468</td>
+                  <td>No ray tracing hardware needed</td>
                 </tr>
                 <tr>
-                  <th scope="row">1440p</th>
-                  <td>High</td>
+                  <th scope="row">Medium</th>
+                  <td>1080p</td>
+                  <td>Off</td>
+                  <td>220</td>
+                  <td>117</td>
+                  <td>RTX 4060 Ti, RTX 3070</td>
+                </tr>
+                <tr>
+                  <th scope="row">High</th>
+                  <td>1440p</td>
+                  <td>Off</td>
+                  <td>128</td>
+                  <td>65</td>
+                  <td>RTX 4070 Ti Super, RTX 5070 Ti</td>
+                </tr>
+                <tr>
+                  <th scope="row">High</th>
+                  <td>1440p</td>
                   <td>DLSS Quality</td>
-                  <td>TBD</td>
-                  <td>TBD</td>
+                  <td>114</td>
+                  <td>66</td>
+                  <td>RTX 4080, RTX 5070 Ti</td>
                 </tr>
                 <tr>
-                  <th scope="row">2160p</th>
-                  <td>High</td>
+                  <th scope="row">High</th>
+                  <td>1080p</td>
                   <td>DLSS Performance</td>
-                  <td>TBD</td>
-                  <td>TBD</td>
+                  <td>165</td>
+                  <td>109</td>
+                  <td>RTX 4070 Super, RTX 5070</td>
                 </tr>
                 <tr>
-                  <th scope="row">2160p</th>
-                  <td>Ultra</td>
+                  <th scope="row">Ultra</th>
+                  <td>1440p</td>
                   <td>DLSS Quality</td>
-                  <td>TBD</td>
-                  <td>TBD</td>
+                  <td>106</td>
+                  <td>67</td>
+                  <td>RTX 4080 Super, RTX 5080</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p>
+            The target GPUs are estimates scaled from these results, for about 60 FPS on average at
+            the same settings. They were not measured on those cards. The DLSS rows need an NVIDIA
+            RTX GPU.
+          </p>
           <p>
             Ray tracing is optional. With it off, Nebula v2 runs on every supported GPU: Direct3D
             11, Direct3D 12 and Vulkan on Windows, Vulkan on Linux and Android, and Metal on macOS.
