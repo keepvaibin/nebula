@@ -57,8 +57,8 @@ The home page alone loads Three.js. Everything on it is made for this site:
   palette in `main.js`.
 - The sky is a CSS gradient under two pictures in `public/sky/`, a tiling starfield and a nebula band, drawn by
   `scripts/make-sky.mjs` from fixed seeds. Run `npm run sky` after changing that script and commit the results.
-- `public/nebula-word-reference.webp` is the shape the Star Bits gather into; `npm run images:optimize` makes it
-  from its PNG in `assets/texture-sources/` and checks the two match pixel for pixel.
+- The word the Star Bits gather into is the heading itself: `main.js` draws "NEBULA" in NebulaDisplay on a canvas
+  and places a Star Bit on each sampled point of the letters.
 
 ## Font
 

@@ -155,15 +155,30 @@ try {
     render();
   }
   const palette = [0xa8e96e, 0xa985ef, 0x65bce9, 0xf5b566, 0xf2d771, 0xe58bba];
-  // Sample the supplied angular wordmark rather than substituting a typeface.
-  const wordImage = new Image();
-  wordImage.src = assetUrl('/nebula-word-reference.webp');
-  await wordImage.decode();
+  // The Star Bits gather into the heading's own letters: draw them in NebulaDisplay and sample the ink.
+  const wordSize = 120,
+    wordPad = 8,
+    wordFont = `400 ${wordSize}px NebulaDisplay, 'Trebuchet MS', sans-serif`,
+    wordText = titleText.textContent.trim();
+  await document.fonts.load(wordFont, wordText).catch(() => {});
   const wordCanvas = document.createElement('canvas');
-  wordCanvas.width = wordImage.naturalWidth;
-  wordCanvas.height = wordImage.naturalHeight;
   const ctx = wordCanvas.getContext('2d');
-  ctx.drawImage(wordImage, 0, 0);
+  const setWordFont = () => {
+    ctx.font = wordFont;
+    // Match the heading's tracking where canvas supports it.
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${-0.035 * wordSize}px`;
+  };
+  setWordFont();
+  const ink = ctx.measureText(wordText);
+  wordCanvas.width =
+    Math.ceil(ink.actualBoundingBoxLeft + ink.actualBoundingBoxRight) + 2 * wordPad;
+  wordCanvas.height =
+    Math.ceil(ink.actualBoundingBoxAscent + ink.actualBoundingBoxDescent) + 2 * wordPad;
+  // Resizing a canvas resets its drawing state.
+  setWordFont();
+  const penX = wordPad + ink.actualBoundingBoxLeft;
+  ctx.fillStyle = '#000';
+  ctx.fillText(wordText, penX, wordPad + ink.actualBoundingBoxAscent);
   const pixels = ctx.getImageData(0, 0, wordCanvas.width, wordCanvas.height).data,
     targets = [];
   const inside = (x, y) => {
@@ -186,32 +201,30 @@ try {
         continue;
       targets.push({ x: px, y: py, position: new THREE.Vector3() });
     }
-  const bounds = { left: 0, right: wordCanvas.width, top: 0, bottom: wordCanvas.height };
   let formationScale = 0.2;
   function frontDepth() {
     return Math.max(0, ...wells.map((w) => w.center.z + w.radius + 0.8));
   }
   function updateTargets() {
-    const rect = title.getBoundingClientRect(),
+    const rect = titleText.getBoundingClientRect(),
       spaceRect = host.getBoundingClientRect();
     const depth = frontDepth();
     const worldHeight = 2 * Math.tan(THREE.MathUtils.degToRad(20)) * (24 - depth);
-    // Map the silhouette into the existing heading, at the camera's z=0 plane.
-    const wordHeight = (rect.width * wordCanvas.height) / wordCanvas.width,
-      top = rect.top - spaceRect.top + (rect.height - wordHeight) / 2;
+    // Lay the sampled letters over the heading's letters at its font size. The centre of the box
+    // ignores the pop's scale; the font's line box is centred on its capitals.
+    const unit = parseFloat(getComputedStyle(titleText).fontSize) / wordSize,
+      left = rect.left - spaceRect.left + rect.width / 2 - titleText.offsetWidth / 2,
+      middle = rect.top - spaceRect.top + rect.height / 2;
     for (const target of targets) {
-      const x =
-        rect.left -
-        spaceRect.left +
-        ((target.x - bounds.left) / (bounds.right - bounds.left)) * rect.width;
-      const y = top + ((target.y - bounds.top) / (bounds.bottom - bounds.top)) * wordHeight;
+      const x = left + (target.x - penX) * unit;
+      const y = middle + (target.y - wordCanvas.height / 2) * unit;
       target.position.set(
         (x / width - 0.5) * worldHeight * camera.aspect,
         (0.5 - y / height) * worldHeight,
         depth,
       );
     }
-    formationScale = ((rect.width / (bounds.right - bounds.left)) * spacing * worldHeight) / height;
+    formationScale = (unit * spacing * worldHeight) / height;
   }
   function placeFormation() {
     for (const b of bits) {

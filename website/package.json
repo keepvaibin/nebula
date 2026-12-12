@@ -4,7 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "images:optimize": "node scripts/optimize-images.mjs",
     "sky": "node scripts/make-sky.mjs",
     "dev": "vite --host 127.0.0.1",
     "blog:drafts": "npm run content && vite --host 127.0.0.1 --mode drafts",
