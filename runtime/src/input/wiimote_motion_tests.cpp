@@ -123,6 +123,33 @@ int main() {
     buttons.add(pressed);
     expect(buttons.read(Section::None, frame).buttons.a, "and stays down while held");
 
+    // Reports that arrive in bunches (Bluetooth on Linux) leave some frames without one: those frames keep the
+    // pointer as it was, on or off; only reports change it.
+    Motion bunched;
+    for (int i = 0; i < 6; ++i) {
+        auto input = at_rest();
+        input.pointer_on = true;
+        bunched.add(input);
+        (void)bunched.read(frame);
+    }
+    bool stayed_on = true;
+    for (int i = 0; i < 3; ++i) {
+        stayed_on = bunched.read(frame).pointer_on && stayed_on;
+    }
+    expect(stayed_on, "frames without a report keep the pointer on");
+    // Reports that stop (flat batteries, out of range) take the pointer away within a quarter second.
+    bool went_off = false;
+    for (int i = 0; i < 20; ++i) {
+        went_off = !bunched.read(frame).pointer_on;
+    }
+    expect(went_off, "reports that stop turn the pointer off");
+    Motion idle;
+    bool stayed_off = true;
+    for (int i = 0; i < 10; ++i) {
+        stayed_off = !idle.read(frame).pointer_on && stayed_off;
+    }
+    expect(stayed_off, "frames without a report do not turn the pointer on");
+
     if (failures != 0) {
         return 1;
     }
