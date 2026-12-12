@@ -1167,8 +1167,8 @@ def lumalink_tests(g):
     (mod_tests.pinned_lumalink: <build root>/lumalink-pin, its nebula/ a copy of the tree paths it builds from): every crate's tests, and
     those that need clang, this tree's SDK and this build (the generated C compiled for every platform, one mod built
     for all nine and each library read as its loader will, the same floating point on every platform, the programs
-    checked and emitted against this build's names); the VS Code one needs VS Code, and the session handshake one
-    (dev.rs the_games_own_reader_takes_the_session) a LUMALINK_SESSION_TAKER program this tree does not build yet.
+    checked and emitted against this build's names, and the session handshake with the game start's own reader: this
+    build's galaxy_dev_session_tests as LUMALINK_SESSION_TAKER); the VS Code one needs VS Code.
     The mod tests use the same build unless --lumalink names another program."""
     def fn(log):
         try:
@@ -1177,10 +1177,11 @@ def lumalink_tests(g):
             pathlib.Path(log).write_text("%s\n" % stop, encoding="utf-8")
             return False, str(stop)
         env = {"LUMA_SDK": str(TREE / "native" / "include"), "LUMA_PLATFORM_CHECK": str(PLATFORM_CHECK),
-               "LUMA_ROWS": str(pathlib.Path(g.bin) / "luma"), "LUMA_TYPES": str(pathlib.Path(g.bin) / "luma_types.json")}
+               "LUMA_ROWS": str(pathlib.Path(g.bin) / "luma"), "LUMA_TYPES": str(pathlib.Path(g.bin) / "luma_types.json"),
+               "LUMALINK_SESSION_TAKER": str(pathlib.Path(g.args.build_root) / "msvc" /
+                                             ("galaxy_dev_session_tests" + (".exe" if os.name == "nt" else "")))}
         code = run(["cargo", "test", "--release", "--locked", "--no-fail-fast", "-j", g.args.jobs, "--workspace", "--",
-                    "--include-ignored", "--skip", "vscode",
-                    "--skip", "the_games_own_reader_takes_the_session"], log, env=env, cwd=checkout)
+                    "--include-ignored", "--skip", "vscode"], log, env=env, cwd=checkout)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         passed = sum(int(l.split()[3]) for l in text.splitlines() if l.startswith("test result:"))
         failed = sum(int(l.split()[5]) for l in text.splitlines() if l.startswith("test result:"))
