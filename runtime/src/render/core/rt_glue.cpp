@@ -14,6 +14,7 @@
 #include "galaxy/render/rt/rt_active.h"
 #include "render/core/compose.h"
 #include "render/core/fade_stencil.h"
+#include "render/core/rt_program_tint.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_sphere.h"
 #include "render/core/rt_walk.h"
@@ -4406,6 +4407,23 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 }
                 if (rt_program_live(list, item, light_masks, live)) {
                     words[16] = static_cast<std::uint32_t>(live.size() / kRtLiveWords);  // its block from 1
+                    // Its painted reflection's colour (word 24) as its program adds it with these values: the cook
+                    // measured it with the file's (rt_program_tint.h). The Good Egg's warp pipe lerps its sphere map
+                    // from C0 to C1 and the game writes C1 green over the file's orange: by the cooked tint it mirrored
+                    // yellow where the game paints it green (RTAAA-054).
+                    if (look.environment != 0xFFu && (words[24] & core::kRtEnvTintKnown) != 0u && look.program_at != 0u) {
+                        const core::GpuModel& program_model = registries_.model(material.model);
+                        const std::uint64_t first = look.program_at >= program_model.programs_from
+                                                        ? (std::uint64_t{look.program_at} - program_model.programs_from) / 4u
+                                                        : program_model.programs.size();
+                        float tint[3];
+                        if (first < program_model.programs.size() &&
+                            core::rt_program_env_tint(program_model.programs.data() + first, program_model.programs.size() - first,
+                                                      look.environment, live.data() + live.size() - kRtLiveWords, tint)) {
+                            const auto byte = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                            words[24] = (words[24] & ~0x00FFFFFFu) | byte(tint[0]) | byte(tint[1]) << 8u | byte(tint[2]) << 16u;
+                        }
+                    }
                 }
                 // Its maps (rt_program_maps): word 25 names its block from 1.
                 if (rt_program_maps(registries_, item, cut, walk_.mip_lines, program_maps)) {

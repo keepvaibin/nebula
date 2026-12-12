@@ -144,9 +144,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             // A bare conductor's mirror path that meets nothing sees at least the real time's floor (rt_bare_metal_floor),
             // where the art paints no reflection of its own (the real time's rule, rt_reflect.hlsl; RTAAA-037, C7).
+            // A map with no share carries that floor as the art lays it out (rt_bare_metal_floor_painted, RTAAA-054).
             float3 art_painted;
-            if (pm.metal >= kRtBareMetal && !(painted_share > 0.0f && environment_seen(here, s.smooth_, rough, eye.h.vertex, art_painted))) {
-                painted = max(painted, rt_bare_metal_floor());
+            const bool map_seen = environment_seen(here, s.smooth_, rough, eye.h.vertex, art_painted);
+            if (pm.metal >= kRtBareMetal && !(painted_share > 0.0f && map_seen)) {
+                painted = max(painted, map_seen ? rt_bare_metal_floor_painted(at, art_painted) : rt_bare_metal_floor());
             }
         }
     }

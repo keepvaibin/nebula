@@ -7,6 +7,7 @@
 #include "galaxy/render/render_config.h"
 #include "render/core/frame_core.h"
 #include "render/core/picture_eye.h"
+#include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_sphere.h"
 #include "render/core/rt_stages.h"
@@ -1302,6 +1303,59 @@ bool the_paths_trace_once_a_frame() {
 
 // Every field of the material record the runtime reads (rt_record.h rt_look_of_record) lands in the item words where
 // the shaders read it, each value distinct so a field read from the wrong offset or into the wrong bits fails.
+// A painted reflection's colour is measured with the values the draw gives its program (rt_program_tint.h). The
+// Good Egg's warp pipe (EarthenPipeMat_v): stage 0 lerps its sphere map (map 0) from C0 to C1, doubled and clamped;
+// stage 1 multiplies by the vertex colour. The file holds C1 orange, the game writes it green: by the file's values
+// the pipe mirrored yellow (RTAAA-054), by the draw's it mirrors green.
+bool a_painted_reflection_takes_the_draws_registers() {
+    bool ok = true;
+    std::vector<std::uint32_t> program(kRtProgramHeadWords + 2u * kRtProgramStageWords, 0u);
+    const auto half = [](int v) { return static_cast<std::uint32_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(v))); };
+    const auto pair = [&](int a, int b) { return half(a) | half(b) << 16u; };
+    program[0] = 2u | 1u << 16u;  // two stages, one colour channel
+    for (std::uint32_t s = 1u; s <= 4u; ++s) {
+        program[s] = 0x03020100u;  // each channel order as it is
+    }
+    program[5] = pair(30, 0);  // C0 30 0 5 255
+    program[6] = pair(5, 255);
+    program[7] = pair(208, 107);  // C1 208 107 0 255, the file's orange
+    program[8] = pair(0, 255);
+    program[19] = 2u | 2u << 4u;  // COLOR0 and ALPHA0 the vertex's, no light
+    std::uint32_t* stage = program.data() + kRtProgramHeadWords;
+    // Stage 0: map 0; C0 + (C1 - C0) TEXC, x2, clamped, into the output register; its alpha 0.
+    stage[0] = 0u | 0u << 8u;
+    stage[1] = 2u | 4u << 8u | 8u << 16u | 15u << 24u;
+    stage[2] = 0u | 1u << 12u | 1u << 16u;
+    stage[3] = 7u | 7u << 8u | 7u << 16u | 7u << 24u;
+    stage[4] = 1u << 16u;
+    // Stage 1: no map; 0 + (RASC - 0) CPREV + APREV, clamped.
+    stage += kRtProgramStageWords;
+    stage[0] = 255u | 0u << 8u;
+    stage[1] = 15u | 10u << 8u | 0u << 16u | 1u << 24u;
+    stage[2] = 1u << 16u;
+    stage[3] = 7u | 7u << 8u | 7u << 16u | 0u << 24u;
+    stage[4] = 1u << 16u;
+
+    float file[3]{}, live[3]{}, same[3]{};
+    ok &= expect(rt_program_env_tint(program.data(), program.size(), 0u, nullptr, file), "the file's program adds its painted reflection");
+    ok &= expect(file[1] == 1.0f && file[0] > 0.8f && file[2] < 0.05f, "by the file's C1 the reflection is orange-yellow");
+    // The draw's block (rt_glue.cpp rt_program_live): mask bit 1 (C1), block words 3 and 4.
+    std::uint32_t block[16]{};
+    block[0] = 1u << 1u;
+    block[3] = pair(0, 200);
+    block[4] = pair(40, 255);
+    ok &= expect(rt_program_env_tint(program.data(), program.size(), 0u, block, live), "the draw's program adds its painted reflection");
+    ok &= expect(live[1] == 1.0f && live[0] < 0.01f && live[2] > 0.15f && live[2] < 0.4f, "by the draw's C1 the reflection is green");
+    // A block that gives nothing leaves the file's values; another map numbered as the reflection adds none.
+    block[0] = 0u;
+    ok &= expect(rt_program_env_tint(program.data(), program.size(), 0u, block, same) && same[0] == file[0] && same[1] == file[1] &&
+                     same[2] == file[2],
+                 "a block that gives no value measures the file's colour");
+    ok &= expect(!rt_program_env_tint(program.data(), program.size(), 1u, nullptr, same), "a map no stage reads adds no reflection");
+    ok &= expect(!rt_program_env_tint(program.data(), kRtProgramHeadWords + 3u, 0u, nullptr, same), "a cut program is refused");
+    return ok;
+}
+
 bool the_record_round_trips() {
     bool ok = true;
     std::uint8_t r[kRtmtBytes]{};
@@ -2396,6 +2450,7 @@ int main() {
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();
     ok &= the_record_round_trips();
+    ok &= a_painted_reflection_takes_the_draws_registers();
     ok &= the_material_names_undo();
     ok &= the_cache_ages_only_while_the_view_moves();
     ok &= the_strongest_lamps_are_kept();

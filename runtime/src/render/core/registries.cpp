@@ -705,6 +705,11 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
                                          std::uint32_t{matl.light_masks[2]} << 16u | std::uint32_t{matl.light_masks[3]} << 24u;
         model.material_names[m] = lower_name_at(file, view, matl.name_at);
     }
+    if (const RtPrograms programs = rt_programs_of(file, view); programs.size >= 4u) {
+        model.programs.resize(programs.size / 4u);
+        std::memcpy(model.programs.data(), at<std::byte>(file, programs.from), model.programs.size() * 4u);
+        model.programs_from = programs.from;
+    }
 
     std::vector<RtLook> looks;
     rt_looks_of(file, view, looks);
