@@ -1614,6 +1614,10 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if live_panes.contains(&key) && (class != "gloss" || (number(3) - 0.02).abs() > 0.006 || number(4) != 0.0 || c[13] == "1" || c[24] != rt_measure::PROGRAM_KEPT) {
             faults.push(format!("{pair}: a live pane cooked {class} roughness {} metal {} hidden {} rule {}", c[3], c[4], c[13], c[24]));
         }
+        // A live pane transmits fully: no painted share over the sky it shows (RTAAA-055: 0.50 was a grey veil, 3.5x the PT).
+        if live_panes.contains(&key) && number(10) != 0.0 {
+            faults.push(format!("{pair}: a live pane with a painted share {}", c[10]));
+        }
         // A Tier B unlit tone (hit_record::unlit_tone_rule: Space Junk's MetalA_v panels) is painted as the game draws
         // it, its art's teal, never lit black in space: the coat over it is the renderer's to add (agent-board 12-09).
         let tone = tier_b.contains(&key) && class == "painted" && c[24] == hit_record::UNLIT_TONE;

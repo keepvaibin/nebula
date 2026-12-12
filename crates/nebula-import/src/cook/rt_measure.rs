@@ -913,6 +913,12 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         if m.ray.vertex_albedo() {
             r.signals.environment_share = 0.0;
         }
+        // A live pane (rt_census.rs LIVE_PANES) transmits fully: its reflection is the traced Fresnel mirror, so no share of
+        // its program's painted sphere map. At 0.50 the reflections pass laid half that map over the sky it shows, a grey
+        // veil over the stars at 3.5x the PT (RTAAA-055, lk-dome-window).
+        if super::rt_census::LIVE_PANES.iter().any(|(s, n)| s.eq_ignore_ascii_case(stem) && *n == m.name) {
+            r.signals.environment_share = 0.0;
+        }
         let colour_mean = colour_map_mean(ir, m);
         if r.signals.environment {
             audit_environment(stem, &m.name, &r, read_base, colour_mean, env_coordinate(m, r.env_map), env_added(m, r.env_map));

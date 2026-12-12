@@ -585,7 +585,8 @@ pub const LIVE_GLOWS: [(&str, &str); 1] = [("astrodomeobservatory", "Pointer_v")
 /// Live panes (m15): the Observatory's skylight over the telescope, whose colour is its vertex colour times its window
 /// map and a metal sphere map, unlit, with nothing modelled behind it. Filed as clear glass at its 0.5 grey read base
 /// it showed the black void through it (the same program as the telescope and the compass star). A backed window's
-/// crisp clear coat (BACKED_COAT: gloss 0.02, metal 0) over its own live program's colour.
+/// crisp clear coat (BACKED_COAT: gloss 0.02, metal 0) over its own live program's colour. It transmits fully, so it
+/// takes no painted share (rt_measure: the traced Fresnel mirror alone; at 0.50 a grey veil over the stars, RTAAA-055).
 pub const LIVE_PANES: [(&str, &str); 1] = [("astrodomeobservatory", "Window_v")];
 /// The cook's read base when a colour is wholly a live program (vertex colour on an unlit channel): no cooked glass of
 /// the class rule "blended with a painted reflection or a warp" may hold it, for that glass draws black over nothing
