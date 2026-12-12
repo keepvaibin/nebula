@@ -5384,7 +5384,8 @@ void hand_over(HANDLE event, const std::wstring& cooked) {
 }
 
 // The new process's half: before it touches the mods folder it waits, at most 10 s, for the old one's event or its end,
-// whichever comes first, and says how long in the log and as the harness fact host.handover_ms. Without the event (an
+// whichever comes first, and says how long in the log and as the harness fact host.handover_ms. The event is there
+// however late this process starts: the old one gave it a handle of it when it started it. Without the event (an
 // old process of before it) or past the bound, it waits for the old process to end instead, at most 60 s, said. Then a
 // thread says when the old process ended. The id is checked against its creation time, so a process that took
 // a freed id is never waited for.
@@ -5415,6 +5416,8 @@ void wait_for_hand_over() {
     if (event != nullptr && before != nullptr) {
         const HANDLE either[2] = {event, before};
         came = WaitForMultipleObjects(2, either, FALSE, 10000);
+    } else if (event != nullptr && WaitForSingleObject(event, 0) == WAIT_OBJECT_0) {
+        came = WAIT_OBJECT_0;  // the old process handed over and has ended since (its event lives by this one's handle)
     }
     if (event != nullptr) CloseHandle(event);
     std::string said;
@@ -5764,6 +5767,14 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
             log_line("host:", "handing over to a new process");
             if (CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, passed != 0u ? TRUE : FALSE,
                                passed != 0u ? EXTENDED_STARTUPINFO_PRESENT : 0u, nullptr, nullptr, &startup.StartupInfo, &process)) {
+                // The event lives while a handle of it does. This process ends soon after its hand-over, and a new one
+                // slow to start (a busy machine: 600 ms before its main) then found no event and could not tell a
+                // hand-over from an end without one. So the new process holds a handle of it from its first moment; it
+                // finds the event by name as before, and the one handle stays unused until it ends.
+                if (gHandOver != nullptr) {
+                    HANDLE theirs = nullptr;
+                    DuplicateHandle(GetCurrentProcess(), gHandOver, process.hProcess, &theirs, SYNCHRONIZE, FALSE, 0);
+                }
                 // Where crash reports go (--crash-dumps), `restarted` names the process that took over, so a tool
                 // waiting for this one follows it: its id and its creation time (FILETIME as one number), so an id the
                 // system gives again to another process later is never taken for it (crash_folder.h write_hand_over).
