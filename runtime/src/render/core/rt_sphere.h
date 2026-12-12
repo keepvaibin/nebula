@@ -24,27 +24,27 @@ inline constexpr unsigned kRtIcosahedronFaces[20][3] = {{0, 11, 5}, {0, 5, 1},  
                                                         {4, 9, 5},  {2, 4, 11}, {6, 2, 10}, {8, 6, 7},  {9, 8, 1}};
 
 inline std::vector<std::array<float, 3>> rt_sphere_corners(unsigned cuts) {
-    using P = std::array<float, 3>;
+    using Point = std::array<float, 3>;
     const float t = (1.0f + std::sqrt(5.0f)) * 0.5f;
-    const auto unit = [](P p) {
+    const auto unit = [](Point p) {
         const float l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
-        return P{p[0] / l, p[1] / l, p[2] / l};
+        return Point{p[0] / l, p[1] / l, p[2] / l};
     };
-    const P v[12] = {unit({-1, t, 0}), unit({1, t, 0}),  unit({-1, -t, 0}), unit({1, -t, 0}),
+    const Point v[12] = {unit({-1, t, 0}), unit({1, t, 0}),  unit({-1, -t, 0}), unit({1, -t, 0}),
                      unit({0, -1, t}), unit({0, 1, t}),  unit({0, -1, -t}), unit({0, 1, -t}),
                      unit({t, 0, -1}), unit({t, 0, 1}),  unit({-t, 0, -1}), unit({-t, 0, 1})};
-    std::vector<P> corners;
+    std::vector<Point> corners;
     corners.reserve(std::size_t{60} << (2u * cuts));
     for (const auto& f : kRtIcosahedronFaces) {
         corners.insert(corners.end(), {v[f[0]], v[f[1]], v[f[2]]});
     }
     for (unsigned c = 0; c < cuts; ++c) {
-        std::vector<P> finer;
+        std::vector<Point> finer;
         finer.reserve(corners.size() * 4u);
-        const auto middle = [&](const P& a, const P& b) { return unit({a[0] + b[0], a[1] + b[1], a[2] + b[2]}); };
+        const auto middle = [&](const Point& a, const Point& b) { return unit({a[0] + b[0], a[1] + b[1], a[2] + b[2]}); };
         for (std::size_t k = 0; k + 2u < corners.size(); k += 3u) {
-            const P &a = corners[k], &b = corners[k + 1u], &d = corners[k + 2u];
-            const P ab = middle(a, b), bd = middle(b, d), da = middle(d, a);
+            const Point &a = corners[k], &b = corners[k + 1u], &d = corners[k + 2u];
+            const Point ab = middle(a, b), bd = middle(b, d), da = middle(d, a);
             finer.insert(finer.end(), {a, ab, da, ab, b, bd, da, bd, d, ab, bd, da});
         }
         corners = std::move(finer);
