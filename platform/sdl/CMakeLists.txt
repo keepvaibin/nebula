@@ -162,9 +162,12 @@ add_library(galaxy_render_vk STATIC
     ${rt}/pacing_recorder.cpp
     ${rt}/render/vk/vk_context.cpp
     # The ray tracing capability record vk_context.cpp stores and the tracer's shader table it asks (this build has no
-    # tracer back end: no shaders, so nothing starts).
+    # tracer back end: no shaders, so nothing starts), the gate the renderer and the render core ask (rt_active: false,
+    # no back end ever starts) and the stage table the host hands the pak's rows to (as metal.cmake lists them).
     ${rt}/render/rt/rt_caps.cpp
     ${rt}/render/rt/rt_shaders.cpp
+    ${rt}/render/rt/rt_active.cpp
+    ${rt}/render/core/rt_stages.cpp
     ${rt}/render/vk/device_quirks_vk.cpp
     ${rt}/render/vk/vk_libraries.cpp
     ${rt}/render/vk/utility_spirv.cpp
