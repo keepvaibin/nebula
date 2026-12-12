@@ -107,7 +107,7 @@ const VERSION: u32 = 4;
 pub const HEADER: usize = 64;
 const MAX_LEVELS: u32 = 32;
 const LAYOUT_RGBA8: u8 = 0;
-const LAYOUT_L8: u8 = 1;
+pub(super) const LAYOUT_L8: u8 = 1;
 const LAYOUT_LA8: u8 = 2;
 /// The disc's CMPR blocks in the form the cooking device samples (nebula_cooked_texture.h, block_forms.rs).
 const LAYOUT_BC1: u8 = 3;
@@ -574,6 +574,11 @@ impl Drop for NamingFile {
     fn drop(&mut self) {
         NAMING_FILE.with(|f| *f.borrow_mut() = std::mem::take(&mut self.0));
     }
+}
+
+/// The file being cooked on this thread (see NamingFile; empty when none is).
+pub fn naming_file() -> String {
+    NAMING_FILE.with(|f| f.borrow().clone())
 }
 
 /// Set while a store is cooked: every named record's row.
@@ -1156,6 +1161,14 @@ pub fn verify_record(record: &[u8]) -> Result<()> {
         bail!("a texture record of {size} bytes; its levels take {}, and {} are there", HEADER + texels, record.len());
     }
     Ok(())
+}
+
+/// The number of levels a record holds (0 where it is not a record).
+pub fn record_level_count(record: &[u8]) -> u32 {
+    if !is_record(record) || record.len() < 28 {
+        return 0;
+    }
+    u32::from_le_bytes(record[24..28].try_into().unwrap_or([0; 4]))
 }
 
 /// The RGBA texels of a record's level 0 (tests and the cook check).

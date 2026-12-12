@@ -797,6 +797,10 @@ namespace ParticleMaterial {
         MaterialState& rLocal = drawerState();
         return (static_cast< u32 >(rLocal.mEnv.r) << 24) | (static_cast< u32 >(rLocal.mEnv.g) << 16) | (static_cast< u32 >(rLocal.mEnv.b) << 8) | rLocal.mEnv.a;
     }
+    u32 colourMode() {
+        MaterialState& rLocal = drawerState();
+        return static_cast< u32 >(rLocal.mParticle.constants[84]);
+    }
     void prm(const NebulaColor8& rColor) {
         MaterialState& rLocal = drawerState();
         rLocal.mPrm = rColor;

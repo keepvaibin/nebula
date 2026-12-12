@@ -136,6 +136,9 @@ galaxy_test(galaxy_speaker_law_tests SOURCES ${rt}/speaker_law_tests.cpp LIBS ga
 galaxy_test(galaxy_movie_video_tests SOURCES ${rt}/movie_video_tests.cpp ${rt}/movie_video.cpp)
 galaxy_test(galaxy_power_policy_tests SOURCES ${rt}/power_policy_tests.cpp)
 galaxy_test(galaxy_frame_phase_tests SOURCES ${rt}/frame_phase_tests.cpp ${rt}/frame_phase.cpp)
+# What the game tells the ray tracer (native/petari/include/Game/Util/RtSignals.h): the game side's record rules (RtRecord.hpp, the
+# code the game module runs) and the bridge that finds the module's export and reads it whole, against a stand-in module.
+galaxy_test(galaxy_rt_game_bridge_tests SOURCES ${rt}/rt_game_bridge_tests.cpp ${rt}/rt_game_bridge.cpp LIBS ${CMAKE_DL_LIBS})
 galaxy_test(galaxy_precise_wait_tests SOURCES ${rt}/precise_wait_tests.cpp)
 
 # Mods.

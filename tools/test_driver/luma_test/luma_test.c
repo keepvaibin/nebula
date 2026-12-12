@@ -7,6 +7,7 @@
 #include <luma.h>
 #include <luma_harness.h>
 #include <luma_time.h>
+#include <luma_draw_view.h>
 
 typedef struct Vec3 {
     float x, y, z;
@@ -15,7 +16,15 @@ typedef struct Vec3 {
 static const LumaCore* core;
 static const LumaMod* self;
 static const LumaHarness* harness;
-static const LumaTimeService* time_service; /* the world clock's rate (the plan's `rate` line) */
+static const LumaTimeService* time_service; /* the world clock's rate and hold (the plan's `rate` and `freeze` lines) */
+static const LumaDrawViewService* view_service; /* draw.view 1.1: the picture's camera (the plan's `camera` line) */
+static const LumaFunction* cam_pos;   /* const Vec3f MR::getCamPos(): the camera's place as the game reads it */
+static const LumaFunction* cam_watch; /* const Vec3f& MR::getCameraWatchPos(): the point it looks at */
+/* Frames until the camera is read back as the game sees it; 0: none owed. The hold is put on (or let go) right after
+   the game's camera moves in the next world step, so the read is a frame after the line: camera.pos and camera.watch
+   for a held camera, camera.back.pos and camera.back.watch for the game's own again (camera_back). */
+static uint32_t camera_tell;
+static int camera_back;
 
 /* The game's functions, by name and signature as the game's source writes them. */
 static const LumaFunction* change_stage;    /* void MR::requestChangeStageInGameMoving(const char *, s32) */
@@ -44,6 +53,8 @@ static const LumaFunction* seed_given;      /* u32 GameDataFunction::getStarPiec
 static const LumaFunction* seed_give;       /* void GameDataFunction::addStarPieceGivingToTicoSeed(int, int) */
 static const LumaFunction* star_count;      /* s32 GameDataFunction::calcCurrentPowerStarNum() */
 static const LumaFunction* grand_count;     /* s32 GameDataFunction::calcGrandStarNum(const GameDataHolder *) */
+static const LumaFunction* star_give;       /* void GameDataFunction::setGameFlagPowerStarSuccess(const char *, s32, bool) */
+static const LumaFunction* star_has;        /* bool GameDataFunction::hasPowerStar(const char *, s32) */
 static const LumaFunction* game_data;       /* GameDataHolder *GameDataFunction::getCurrentGameDataHolder() */
 static const LumaFunction* is_luigi;        /* bool MR::isPlayerLuigi() */
 static const LumaFunction* is_dead;         /* bool MR::isDead(const LiveActor *) */
@@ -817,6 +828,39 @@ static void file_step_tick(void) {
     finish(1, 0);
 }
 
+/* A galaxy's star given to the file as taking it does (GameDataFunction::setGameFlagPowerStarSuccess): the save's star,
+   which the stage built next reads (the Observatory's domes and its core take theirs when they are built). 0, and `why`
+   set, where the game's table has no such galaxy or star: asked for one, the game writes past its tables. */
+static int give_star(const char* galaxy, int64_t star, const char** why) {
+    void* parser = 0;
+    const void* data = 0;
+    call0(scenario_parser, &parser);
+    if (parser != 0) {
+        void* args[] = {parser, (void*)&galaxy};
+        scenario_data->invoke(args, &data);
+    }
+    if (data == 0) {
+        *why = "save.power_stars: the game has no galaxy of that name";
+        return 0;
+    }
+    int32_t most = 0;
+    void* max_args[] = {(void*)data};
+    scenario_max->invoke(max_args, &most);
+    if (star < 1 || star > most) {
+        *why = "save.power_stars: the galaxy has no star of that number";
+        return 0;
+    }
+    int32_t number = (int32_t)star;
+    unsigned char owned = 1;
+    void* give_args[] = {0, (void*)&galaxy, &number, &owned};
+    star_give->invoke(give_args, 0);
+    unsigned char has = 0;
+    void* has_args[] = {0, (void*)&galaxy, &number};
+    star_has->invoke(has_args, &has);
+    *why = has != 0 ? 0 : "save.power_stars: the star did not take";
+    return has != 0;
+}
+
 static void start_stage(const char* name, const char* scenario_text, int is_step, int loaded) {
     int good = 0;
     const int64_t scenario = to_int(scenario_text, &good);
@@ -978,19 +1022,54 @@ static void setup_save(const Words* w) {
         finish(have == (uint32_t)want, "save.tico_seeds did not take (a count above the seed's most is not stored)");
         return;
     }
-    if ((same(item, "save.stars") || same(item, "save.grand_stars")) && w->count == 3u) {
+    /* A galaxy's Power Star, by its number in the galaxy's table. */
+    if (same(item, "save.power_star") && w->count == 4u) {
+        const int64_t star = to_int(w->word[3], &good);
+        const char* why = "save.power_stars: a star is a whole number";
+        const int given = good && give_star(w->word[2], star, &why);
+        Out key;
+        out_empty(&key);
+        put(&key, "setup.save.power_stars.");
+        put(&key, w->word[2]);
+        put(&key, ".");
+        put(&key, w->word[3]);
+        fact_bool(key.text, given);
+        finish(given, why);
+        return;
+    }
+    /* Grand Star n is the first star of its galaxy (the event flags SpecialStarGrand1-7 are read from those stars, so
+       a flag is not set alone): the file is given the first `want` in the game's order, as playing to them does
+       (NebulaModCalls.cpp kGrandStarGalaxies), never fewer than it has. */
+    if (same(item, "save.grand_stars") && w->count == 3u) {
+        static const char* const grand[7] = {"HeavensDoorGalaxy",    "TriLegLv1Galaxy",      "KoopaBattleVs1Galaxy",
+                                             "KoopaJrShipLv1Galaxy", "KoopaBattleVs2Galaxy", "FloaterOtaKingGalaxy",
+                                             "KoopaBattleVs3Galaxy"};
+        const int64_t want = to_int(w->word[2], &good);
+        void* holder = 0;
+        int32_t have = -1;
+        call0(game_data, &holder);
+        call1(grand_count, &holder, &have);
+        const char* why = "save.grand_stars: a file's Grand Stars are not taken away (it has more)";
+        if (good && want > have && want <= 7) {
+            for (int64_t i = 0; i < want; ++i) {
+                if (!give_star(grand[i], 1, &why)) {
+                    break;
+                }
+            }
+            call1(grand_count, &holder, &have);
+            why = "save.grand_stars did not take";
+        }
+        fact_int("setup.save.grand_stars", have);
+        finish(good && want == have, good ? why : "a number of stars is a whole number");
+        return;
+    }
+    if (same(item, "save.stars") && w->count == 3u) {
         const int64_t want = to_int(w->word[2], &good);
         int32_t have = -1;
-        if (same(item, "save.stars")) {
-            call0(star_count, &have);
-        } else {
-            void* holder = 0;
-            call0(game_data, &holder);
-            call1(grand_count, &holder, &have);
-        }
-        fact_int(same(item, "save.stars") ? "setup.save.stars" : "setup.save.grand_stars", have);
+        call0(star_count, &have);
+        fact_int("setup.save.stars", have);
         if (good && want != have) {
-            finish(0, "not built yet: setting a number of stars other than the file's own");
+            finish(0, "save.stars reads the file's own count; save.power_stars gives stars");
             return;
         }
         finish(good, "a number of stars is a whole number");
@@ -1660,6 +1739,71 @@ static void do_line(const char* line) {
         finish(1, 0);
         return;
     }
+    if (same(w.word[0], "freeze") && w.count == 2u) {
+        /* The world held (1) from the next frame, or let go (0): the time service's hold (services/time.md). No world
+           step while held: the scene stands still and the game draws it each frame, as under the HOME Menu without its
+           menu; the frames, and the plan's steps, go on. */
+        const int on = same(w.word[1], "1");
+        if (!on && !same(w.word[1], "0")) {
+            finish(0, "freeze: 1 or 0");
+            return;
+        }
+        if (time_service == 0) {
+            finish(0, "freeze: the game has no time service 1.0");
+            return;
+        }
+        if ((on ? time_service->hold(self) : time_service->release(self)) != LUMA_OK) {
+            finish(0, "freeze: the time service did not take it");
+            return;
+        }
+        fact_int("freeze", on);
+        finish(1, 0);
+        return;
+    }
+    if (same(w.word[0], "camera") && (w.count == 2u || w.count == 11u)) {
+        /* The picture's camera held at eye, looking at at, up its up, fov_y degrees high (services/draw-view.md
+           main_eye), from the next world step on, or (`camera off`) the game's own camera again. The game's camera
+           keeps running under the held one, so letting go returns to where the game's would be. */
+        if (view_service == 0) {
+            finish(0, "camera: the game has no draw.view service 1.1");
+            return;
+        }
+        if (w.count == 2u) {
+            if (!same(w.word[1], "off")) {
+                finish(0, "camera: off, or eye, at, up and fov_y");
+                return;
+            }
+            if (view_service->main_eye(self, 0) != LUMA_OK) {
+                finish(0, "camera: draw.view did not give the camera back");
+                return;
+            }
+            camera_tell = 1u;
+            camera_back = 1;
+            fact_bool("camera.held", 0);
+            finish(1, 0);
+            return;
+        }
+        LumaDrawViewEye eye;
+        float* const numbers[10] = {&eye.eye[0], &eye.eye[1], &eye.eye[2], &eye.at[0], &eye.at[1], &eye.at[2],
+                                    &eye.up[0], &eye.up[1], &eye.up[2], &eye.fov_y};
+        for (uint32_t i = 0; i < 10u; i++) {
+            int good = 0;
+            *numbers[i] = to_float(w.word[1u + i], &good);
+            if (!good) {
+                finish(0, "camera: ten numbers, eye, at, up and fov_y");
+                return;
+            }
+        }
+        if (view_service->main_eye(self, &eye) != LUMA_OK) {
+            finish(0, "camera: draw.view refused the camera (an eye at its look, up along it, or fov_y outside 1 to 179)");
+            return;
+        }
+        fact_bool("camera.held", 1);
+        camera_tell = 1u;
+        camera_back = 0;
+        finish(1, 0);
+        return;
+    }
     finish(0, "not a line the game half knows");
 }
 
@@ -1688,6 +1832,26 @@ static int32_t on_frame(LumaCall* call, void* user) {
             finish(0, why.text);
         } else {
             return 0;
+        }
+    }
+    if (camera_tell != 0u && --camera_tell == 0u) {
+        /* The camera as the game reads it back: a test proves the picture's frame moved to the eye given, and back. */
+        Out o;
+        if (cam_pos != 0) {
+            Vec3 at;
+            call0(cam_pos, &at);
+            out_empty(&o);
+            put_vec(&o, &at);
+            fact(camera_back ? "camera.back.pos" : "camera.pos", &o);
+        }
+        if (cam_watch != 0) {
+            const Vec3* watch = 0;
+            call0(cam_watch, &watch);
+            if (watch != 0) {
+                out_empty(&o);
+                put_vec(&o, watch);
+                fact(camera_back ? "camera.back.watch" : "camera.watch", &o);
+            }
         }
     }
     for (uint32_t guard = 0; guard < 256u && pending == Pending_None; guard++) {
@@ -1754,6 +1918,8 @@ static const LumaImport imports[] = {
     LUMA_FUNCTION(seed_give, "GameDataFunction::addStarPieceGivingToTicoSeed", "void(int, int)"),
     LUMA_FUNCTION(star_count, "GameDataFunction::calcCurrentPowerStarNum", "s32()"),
     LUMA_FUNCTION(grand_count, "GameDataFunction::calcGrandStarNum", "s32(const GameDataHolder *)"),
+    LUMA_FUNCTION(star_give, "GameDataFunction::setGameFlagPowerStarSuccess", "void(const char *, s32, bool)"),
+    LUMA_FUNCTION(star_has, "GameDataFunction::hasPowerStar", "bool(const char *, s32)"),
     LUMA_FUNCTION(game_data, "GameDataFunction::getCurrentGameDataHolder", "GameDataHolder *()"),
     LUMA_FUNCTION(is_luigi, "MR::isPlayerLuigi", "bool()"),
     LUMA_FUNCTION(is_dead, "MR::isDead", "bool(const LiveActor *)"),
@@ -1799,6 +1965,10 @@ static const LumaImport imports[] = {
     LUMA_HOOK_ON("GameSystem::calcAnim", "void()", LUMA_BEFORE, on_step_end),
     /* Optional: only a test with a rate needs it; without it the line `rate` fails, naming the service. */
     {LUMA_IMPORT_SERVICE, LUMA_OPTIONAL, LUMA_TIME_NAME, "1.0", &time_service, 0, 0, 0},
+    /* Optional: only a test with a camera step needs them; without the service the line `camera` fails, naming it. */
+    {LUMA_IMPORT_SERVICE, LUMA_OPTIONAL, LUMA_DRAW_VIEW_NAME, "1.1", &view_service, 0, 0, 0},
+    {LUMA_IMPORT_FUNCTION, LUMA_OPTIONAL, "MR::getCamPos", "const Vec3f()", &cam_pos, 0, 0, 0},
+    {LUMA_IMPORT_FUNCTION, LUMA_OPTIONAL, "MR::getCameraWatchPos", "const Vec3f &()", &cam_watch, 0, 0, 0},
 };
 
 LUMA_MOD(imports, start, 0);

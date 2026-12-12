@@ -72,6 +72,102 @@ thread_local std::unique_ptr<std::array<TableMemo, kTableMemos>> t_table_memos;
 
 std::atomic<std::uint64_t> s_registries_made{0u};
 
+// A model mesh's surface: its triangles' areas summed in its own units, its list's index_count corners (index_bytes
+// wide; each three of its vertices where it has no list). -1 where a corner names no vertex or the sum is not a number.
+// A glowing part's thinness (rt_glue.cpp kRtGlowThinShare): a rail bent about a cube's corners has a square box and a
+// strip's surface.
+float mesh_area_of(const NebulaModelMesh& mesh, const std::byte* positions, const std::byte* indices) {
+    const bool listed = indices != nullptr && mesh.index_count != 0u;
+    const std::uint32_t corners = listed ? mesh.index_count : mesh.vertex_count;
+    if (positions == nullptr || corners < 3u || (listed && mesh.index_bytes != 2u && mesh.index_bytes != 4u)) {
+        return -1.0f;
+    }
+    const auto place = [&](std::uint32_t c, double p[3]) {
+        std::uint32_t v = c;
+        if (listed && mesh.index_bytes == 2u) {
+            std::uint16_t s = 0u;
+            std::memcpy(&s, indices + std::size_t{c} * 2u, 2u);
+            v = s;
+        } else if (listed) {
+            std::memcpy(&v, indices + std::size_t{c} * 4u, 4u);
+        }
+        if (v >= mesh.vertex_count) {
+            return false;
+        }
+        float f[3];
+        std::memcpy(f, positions + std::size_t{v} * 12u, sizeof(f));
+        for (unsigned r = 0; r < 3u; ++r) {
+            p[r] = f[r];
+        }
+        return true;
+    };
+    double area = 0.0;
+    for (std::uint32_t c = 0; c + 2u < corners; c += 3u) {
+        double a[3], b[3], d[3];
+        if (!place(c, a) || !place(c + 1u, b) || !place(c + 2u, d)) {
+            return -1.0f;
+        }
+        const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+        const double x = u[1] * w[2] - u[2] * w[1], y = u[2] * w[0] - u[0] * w[2], z = u[0] * w[1] - u[1] * w[0];
+        area += 0.5 * std::sqrt(x * x + y * y + z * z);
+    }
+    return std::isfinite(area) ? static_cast<float>(area) : -1.0f;
+}
+
+// A model mesh's spine (GpuMesh::spine): where its box is long (its longest side over kMeshSpineLong times the next) or its
+// surface thin (under kMeshSpineThin of its longest side squared: a rail bent about a cube's corners), its vertices
+// gathered by cubic cell, a cell a 32nd of the longest side, grown until at most kMeshSpineMost cells hold them;
+// each cell's mean. Which meshes take one: frame_core.h mesh_wants_spine (a glowing room's too: its lamp fixtures), and
+// every glowing mesh besides: the game scales some past what one lamp holds as they play (the RingBeamer's red ring,
+// "beam", 26 x 89 x 89 in its own units, grown to some 1200 across), and a blended one has no light but its chain
+// (rt_glue.cpp rt_scene_items: an area light is an opaque part's). The ring lit nothing (RTAAA-049).
+constexpr std::size_t kMeshSpineMost = 64u;
+std::vector<float> mesh_spine_of(const NebulaModelMesh& mesh, const std::byte* positions, float area, bool glows) {
+    float sides[3] = {mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]};
+    std::sort(sides, sides + 3);
+    if (positions == nullptr || mesh.vertex_count == 0u || !std::isfinite(sides[2]) || !(sides[2] > 0.0f) ||
+        !(glows || mesh_wants_spine(sides, area, glows))) {
+        return {};
+    }
+    struct Cell {
+        double sum[3];
+        std::uint32_t count;
+    };
+    std::map<std::array<std::int32_t, 3>, Cell> cells;
+    for (float cell = sides[2] / 32.0f;; cell *= 2.0f) {
+        cells.clear();
+        bool fits = true;
+        for (std::uint32_t v = 0; v < mesh.vertex_count && fits; ++v) {
+            float p[3];
+            std::memcpy(p, positions + std::size_t{v} * 12u, sizeof(p));
+            if (!std::isfinite(p[0] + p[1] + p[2])) {
+                return {};
+            }
+            std::array<std::int32_t, 3> key{};
+            for (unsigned r = 0; r < 3u; ++r) {
+                key[r] = static_cast<std::int32_t>(std::floor((p[r] - mesh.min[r]) / cell));
+            }
+            Cell& c = cells[key];
+            for (unsigned r = 0; r < 3u; ++r) {
+                c.sum[r] += p[r];
+            }
+            ++c.count;
+            fits = cells.size() <= kMeshSpineMost;
+        }
+        if (fits) {
+            break;
+        }
+    }
+    std::vector<float> spine;
+    spine.reserve(cells.size() * 3u);
+    for (const auto& [key, c] : cells) {
+        for (unsigned r = 0; r < 3u; ++r) {
+            spine.push_back(static_cast<float>(c.sum[r] / c.count));
+        }
+    }
+    return spine;
+}
+
 // A mesh's bounds under each of its draw matrices, for the occluders.
 void object_slots_of(const NebulaModelMesh& mesh, const std::byte* positions, const std::byte* matrices,
                      std::vector<ao::ObjectSlot>& out, std::uint32_t& first, std::uint32_t& count) {
@@ -366,6 +462,213 @@ void entries(const void* file, std::uint32_t offset, std::uint32_t stride, std::
     }
 }
 
+// The forms of material `material` (FORM, nebula_model.h NebulaModelFormEntry) whose first stage reads a map as its
+// colour, or that read its painted reflection's map (`environment`, the material's slot: RtLook::environment): each
+// map's place in the draw's texture table (the form's map numbers, FTEX, in order: Material.cpp builds the table so)
+// and, for an alpha-tested form, its one compare. A test the program makes by itself (NEBULA_FORM_ALPHA_PROGRAM) is
+// none here: a ray meets that draw whole.
+void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t material, std::uint8_t environment,
+                  std::vector<FormMap>& out, std::uint32_t& first, std::uint32_t& count) {
+    first = static_cast<std::uint32_t>(out.size());
+    count = 0u;
+    if (material >= view.material_count) {
+        return;
+    }
+    const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, material);
+    const auto* maps = at<std::uint8_t>(file, view.maps_at);
+    for (std::uint32_t f = matl.first_form; f < matl.first_form + matl.form_count && f < view.form_count; ++f) {
+        const auto& form = entry<NebulaModelFormEntry>(file, view.forms_at, view.form_stride, f);
+        FormMap found{form.vertex, form.pixel};
+        for (std::uint32_t k = 0; k < form.texture_count && k < 0xFFu && form.first_texture + k < view.maps_size; ++k) {
+            const std::uint8_t slot = maps[form.first_texture + k];
+            if (slot < 8u && found.entries[slot] == 0xFFu) {
+                found.entries[slot] = static_cast<std::uint8_t>(k);
+            }
+            if (slot == form.base_slot && form.base_slot != 0xFFu && found.map == 0xFFu) {  // NEBULA_NONE8: no map is its colour
+                found.map = static_cast<std::uint8_t>(k);
+            }
+            if (slot == environment && environment != 0xFFu && found.environment == 0xFFu) {
+                found.environment = static_cast<std::uint8_t>(k);
+            }
+        }
+        if (found.map == 0xFFu && found.environment == 0xFFu) {
+            continue;
+        }
+        const bool tested = found.map != 0xFFu && form.kind == NEBULA_FORM_KIND_ALPHA_TESTED &&
+                            form.alpha_mode >= NEBULA_FORM_ALPHA_GREATER && form.alpha_mode <= NEBULA_FORM_ALPHA_LEQUAL;
+        found.cutoff = tested ? form.alpha_cutoff : 0.0f;
+        found.alpha = static_cast<std::uint8_t>(tested ? form.alpha_mode : NEBULA_FORM_ALPHA_NONE);
+        out.push_back(found);
+        ++count;
+    }
+}
+
+// RTMT's record (rt_measure.rs RTMT_BYTES) as the item table's words (RtLook, rt_record.h). The section is optional: a
+// model without it, one whose records are fewer than its materials or shorter than this reader's, gives none (`out`
+// empty).
+constexpr std::uint32_t kRtProgramHeadBytes = 112u, kRtProgramStageBytes = 20u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES, RTMT_STAGE_BYTES
+constexpr std::uint32_t kRtProgramOtherShift = 20u, kRtProgramOtherOwn = 1u << 19u;  // rt_measure.rs RTMT_PROGRAM_OTHER_*
+constexpr std::uint32_t kRtProgramMark = 0x50u;                                   // rt_measure.rs RTMT_PROGRAM_MARK
+constexpr std::uint32_t kRtWarpBytes = 32u;                                       // rt_measure.rs RTMT_WARP_BYTES
+constexpr std::uint32_t kRtProgramValuesAt = 20u;  // the program head's word 5: its registers, constants, material and ambient colours
+void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
+    out.clear();
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    const NebulaModelSection* rtmt = nebula_model_section(&header, NEBULA_MODEL_SECTION('R', 'T', 'M', 'T'));
+    if (rtmt == nullptr || rtmt->stride < kRtmtBytes || rtmt->count < view.material_count ||
+        std::uint64_t{rtmt->at} + std::uint64_t{rtmt->stride} * view.material_count > header.size) {
+        return;
+    }
+    out.resize(view.material_count);
+    for (std::uint32_t m = 0; m < view.material_count; ++m) {
+        const auto* record = at<std::uint8_t>(file, rtmt->at + m * rtmt->stride);
+        RtLook& look = out[m];
+        rt_look_of_record(record, look);
+        // Its colour program (stage count, byte 1; its first byte, 48): whole, after the records and in the section.
+        std::uint32_t program_at = 0u;
+        std::memcpy(&program_at, record + 48u, sizeof(program_at));
+        const std::uint64_t programs_from = std::uint64_t{rtmt->at} + std::uint64_t{rtmt->stride} * view.material_count;
+        const std::uint64_t program_end = std::uint64_t{program_at} + kRtProgramHeadBytes + std::uint64_t{record[1]} * kRtProgramStageBytes;
+        // Its head names its stage count and carries the mark (an older pak's stage copies have neither).
+        std::uint32_t head = 0u;
+        const bool inside = record[1] != 0u && program_at >= programs_from && (program_at & 3u) == 0u &&
+                            program_end <= std::uint64_t{rtmt->at} + rtmt->size;
+        if (inside) {
+            std::memcpy(&head, at<std::uint8_t>(file, program_at), sizeof(head));
+        }
+        look.program_at = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark ? program_at : 0u;
+        // Its other coordinate (rt_measure.rs RTMT_PROGRAM_OTHER_SHIFT, bits 20-23 from 1; bit 19 the mesh's own).
+        if (look.program_at != 0u) {
+            look.other_coord = static_cast<std::uint8_t>(head >> kRtProgramOtherShift & 15u);
+            look.other_own = look.other_coord != 0u && (head & kRtProgramOtherOwn) != 0u;
+        }
+        // Its warp's block after its stages (rt_measure.rs warp), whole in the section; else no warp.
+        if (look.warp_coord != 0u &&
+            (look.program_at == 0u || look.warp_matrix == 0u || program_end + kRtWarpBytes > std::uint64_t{rtmt->at} + rtmt->size)) {
+            look.warp_coord = 0u;
+            look.warp_matrix = 0u;
+        }
+        if (look.warp_coord != 0u) {
+            std::uint32_t warp_head = 0u;
+            std::memcpy(&warp_head, at<std::uint8_t>(file, static_cast<std::uint32_t>(program_end)), sizeof(warp_head));
+            look.warp_map = static_cast<std::uint8_t>(warp_head & 7u);
+        }
+        // The row its glow's colour comes from, as cooked (the program head's values): what the game's change to that
+        // row is measured against (rt_record.h rt_live_glow).
+        if (look.program_at != 0u && look.glow[3] != 0.0f) {
+            const auto* values = at<std::uint32_t>(file, look.program_at + kRtProgramValuesAt);
+            look.glow_cooked_known = rt_row_colour(values, look.glow_source & 31u, look.glow_cooked);
+        }
+        // The ambient its lit colour channel reads (head words 17 and 19: rt_measure.rs program; bits 1 enabled, 4 lit
+        // by lights, as rt_common.hlsli rt_program_raster takes them).
+        if (look.program_at != 0u) {
+            std::uint32_t ambient = 0u, bits = 0u;
+            std::memcpy(&ambient, at<std::uint8_t>(file, look.program_at + 17u * 4u), sizeof(ambient));
+            std::memcpy(&bits, at<std::uint8_t>(file, look.program_at + 19u * 4u), sizeof(bits));
+            if ((bits & 5u) == 5u) {
+                for (unsigned c = 0; c < 3u; ++c) {
+                    look.ambient[c] = static_cast<float>(ambient >> (8u * c) & 255u) / 255.0f;
+                }
+                look.ambient_known = true;
+                look.ambient_vertex = (bits & 8u) != 0u;
+            }
+        }
+    }
+}
+
+// RTGN (model_write.rs rt_gains): a record a mesh (its first gain word, how many: 0 none), then a u32 a vertex. The
+// words go to the GPU after the model's geometry, for the tracer; a section that does not fit is read as none.
+struct RtGains {
+    const std::uint32_t* records = nullptr;
+    const std::uint32_t* words = nullptr;
+    std::uint32_t word_count = 0u;
+};
+RtGains rt_gains_of(const void* file, const NebulaModelView& view) {
+    RtGains out;
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    const NebulaModelSection* rtgn = nebula_model_section(&header, NEBULA_MODEL_SECTION('R', 'T', 'G', 'N'));
+    if (rtgn == nullptr || rtgn->stride != 8u || rtgn->count != view.mesh_count || (rtgn->at & 3u) != 0u ||
+        std::uint64_t{rtgn->at} + rtgn->size > header.size || std::uint64_t{rtgn->count} * 8u > rtgn->size) {
+        return out;
+    }
+    out.records = at<std::uint32_t>(file, rtgn->at);
+    out.words = at<std::uint32_t>(file, rtgn->at + rtgn->count * 8u);
+    out.word_count = (rtgn->size - rtgn->count * 8u) / 4u;
+    return out;
+}
+
+// Where the gains lie in a model's placed bytes: after its geometry, on 16 bytes.
+std::size_t rt_gains_offset(const NebulaModelView& view) noexcept {
+    return (std::size_t{view.geometry_size} + 15u) & ~std::size_t{15u};
+}
+
+// The colour programs (RTMT after its records, rt_measure.rs program): the bytes from `from` in the file, `size` of
+// them; none (size 0) where the section has no program or does not fit.
+struct RtPrograms {
+    std::uint32_t from = 0u, size = 0u;
+};
+RtPrograms rt_programs_of(const void* file, const NebulaModelView& view) {
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    const NebulaModelSection* rtmt = nebula_model_section(&header, NEBULA_MODEL_SECTION('R', 'T', 'M', 'T'));
+    if (rtmt == nullptr || rtmt->stride < kRtmtBytes || rtmt->count < view.material_count || (rtmt->at & 3u) != 0u ||
+        std::uint64_t{rtmt->at} + rtmt->size > header.size) {
+        return {};
+    }
+    const std::uint64_t from = std::uint64_t{rtmt->at} + std::uint64_t{rtmt->stride} * rtmt->count;
+    if (from >= std::uint64_t{rtmt->at} + rtmt->size || (from & 3u) != 0u) {
+        return {};
+    }
+    return {static_cast<std::uint32_t>(from), static_cast<std::uint32_t>(std::uint64_t{rtmt->at} + rtmt->size - from)};
+}
+
+// Where the programs lie in a model's placed bytes: after its gains (or its geometry), on 16 bytes.
+std::size_t rt_programs_offset(const void* file, const NebulaModelView& view) {
+    const RtGains gains = rt_gains_of(file, view);
+    const std::size_t before = gains.word_count != 0u ? rt_gains_offset(view) + std::size_t{gains.word_count} * 4u : std::size_t{view.geometry_size};
+    return (before + 15u) & ~std::size_t{15u};
+}
+
+// A model's placed bytes: its geometry, its gains and its colour programs where it has them.
+std::size_t model_bytes(const void* file, const NebulaModelView& view) {
+    const RtGains gains = rt_gains_of(file, view);
+    const RtPrograms programs = rt_programs_of(file, view);
+    if (programs.size != 0u) {
+        return rt_programs_offset(file, view) + programs.size;
+    }
+    return gains.word_count != 0u ? rt_gains_offset(view) + std::size_t{gains.word_count} * 4u : std::size_t{view.geometry_size};
+}
+
+// The gains and the colour programs into the placed bytes (`cpu`: their first byte).
+void fill_gains(std::byte* cpu, const void* file, const NebulaModelView& view) noexcept {
+    const RtGains gains = rt_gains_of(file, view);
+    if (gains.word_count != 0u && cpu != nullptr) {
+        std::memcpy(cpu + rt_gains_offset(view), gains.words, std::size_t{gains.word_count} * 4u);
+    }
+    const RtPrograms programs = rt_programs_of(file, view);
+    if (programs.size != 0u && cpu != nullptr) {
+        std::memcpy(cpu + rt_programs_offset(file, view), at<std::byte>(file, programs.from), programs.size);
+    }
+}
+
+// A name of the file's NAME section, lower case as the game hashes it (ModelData.cpp hashName); empty where the offset
+// is outside the section or the name runs past its end.
+std::string lower_name_at(const void* file, const NebulaModelView& view, std::uint32_t name_at) {
+    if (name_at < view.names_at || name_at - view.names_at >= view.names_size) {
+        return {};
+    }
+    const char* from = at<char>(file, name_at);
+    const std::size_t most = view.names_size - (name_at - view.names_at);
+    const std::size_t length = static_cast<std::size_t>(std::find(from, from + most, '\0') - from);
+    if (length == most) {
+        return {};
+    }
+    std::string out(from, length);
+    for (char& c : out) {
+        c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return out;
+}
+
 // What a model's file says, with no device involved.
 void read_model(const void* file, const NebulaModelView& view, GpuModel& model, std::vector<GpuMesh>& meshes) {
     const auto& header = *static_cast<const NebulaModelHeader*>(file);
@@ -392,7 +695,24 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
     model.tables.has_weighted = std::any_of(model.draw_matrices.begin(), model.draw_matrices.end(),
                                             [](const NebulaModelDrawMatrix& matrix) { return matrix.weighted != 0u; });
     model.mesh_count = view.mesh_count;
+    model.material_names.resize(view.material_count);
+    model.material_hashes.resize(view.material_count);
+    model.material_light_masks.resize(view.material_count);
+    for (std::uint32_t m = 0; m < view.material_count; ++m) {
+        const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, m);
+        model.material_hashes[m] = matl.name_hash;
+        model.material_light_masks[m] = std::uint32_t{matl.light_masks[0]} | std::uint32_t{matl.light_masks[1]} << 8u |
+                                         std::uint32_t{matl.light_masks[2]} << 16u | std::uint32_t{matl.light_masks[3]} << 24u;
+        model.material_names[m] = lower_name_at(file, view, matl.name_at);
+    }
+    if (const RtPrograms programs = rt_programs_of(file, view); programs.size >= 4u) {
+        model.programs.resize(programs.size / 4u);
+        std::memcpy(model.programs.data(), at<std::byte>(file, programs.from), model.programs.size() * 4u);
+        model.programs_from = programs.from;
+    }
 
+    std::vector<RtLook> looks;
+    rt_looks_of(file, view, looks);
     meshes.resize(view.mesh_count);
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, m);
@@ -407,9 +727,25 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         gpu_mesh.index_bytes = mesh.index_bytes;
         std::copy_n(mesh.min, 3u, gpu_mesh.min);
         std::copy_n(mesh.max, 3u, gpu_mesh.max);
+        gpu_mesh.area = mesh_area_of(mesh, at<std::byte>(file, mesh.positions_at),
+                                     mesh.indices_at != 0u ? at<std::byte>(file, mesh.indices_at) : nullptr);
+        gpu_mesh.spine = mesh_spine_of(mesh, at<std::byte>(file, mesh.positions_at), gpu_mesh.area,
+                                       mesh.material < looks.size() && looks[mesh.material].glow[3] != 0.0f);
+        // Its shape as a cone of light (a spotlight's flat cone: Kingfin's eyes, Megaleg's beam), from the file's
+        // positions (three floats a vertex, as mesh_area_of reads them); the tracer places it by its draw's matrix.
+        if (mesh.positions_at != 0u) {
+            gpu_mesh.cone = rt_cone_shape_of(reinterpret_cast<const unsigned char*>(at<std::byte>(file, mesh.positions_at)),
+                                             mesh.vertex_count, 12u, mesh.min, mesh.max);
+        }
         object_slots_of(mesh, at<std::byte>(file, mesh.positions_at),
                         mesh.matrices_at != 0u ? at<std::byte>(file, mesh.matrices_at) : nullptr, model.object_slots,
                         gpu_mesh.object_slots_first, gpu_mesh.object_slots_count);
+        form_maps_of(file, view, mesh.material, mesh.material < looks.size() ? looks[mesh.material].environment : std::uint8_t{0xFFu},
+                     model.form_maps, gpu_mesh.form_maps_first, gpu_mesh.form_maps_count);
+        if (mesh.material < looks.size()) {
+            gpu_mesh.look = looks[mesh.material];
+        }
+        gpu_mesh.material = mesh.material < view.material_count ? mesh.material : NEBULA_MODEL_NONE;
     }
 }
 
@@ -424,6 +760,8 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
     const auto stream = [&](std::uint32_t offset) -> gpu::Address {
         return offset != 0u ? placed.gpu + (offset - view.geometry_at) : gpu::Address{0u};
     };
+    const RtGains gains = rt_gains_of(live.file, view);
+    const RtPrograms programs = rt_programs_of(live.file, view);
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(live.file, view.meshes_at, view.mesh_stride, m);
         GpuMesh& gpu_mesh = meshes[m];
@@ -434,6 +772,17 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
         gpu_mesh.further = stream(mesh.further_at);
         gpu_mesh.indices = stream(mesh.indices_at);
         gpu_mesh.refined_indices = stream(mesh.refined_indices_at);
+        if (gains.word_count != 0u && placed.gpu != 0u) {
+            const std::uint32_t first = gains.records[m * 2u], count = gains.records[m * 2u + 1u];
+            if (count != 0u && std::uint64_t{first} + count <= gains.word_count) {
+                gpu_mesh.gains = placed.gpu + rt_gains_offset(view) + std::size_t{first} * 4u;
+                gpu_mesh.gain_count = count;
+            }
+        }
+        if (programs.size != 0u && placed.gpu != 0u && gpu_mesh.look.program_at >= programs.from &&
+            gpu_mesh.look.program_at < std::uint64_t{programs.from} + programs.size) {
+            gpu_mesh.program = placed.gpu + rt_programs_offset(live.file, view) + (gpu_mesh.look.program_at - programs.from);
+        }
         gpu_mesh.arena = placed.arena;
         gpu_mesh.model = id;
         incoming_.meshes.emplace_back(live.first_mesh + m, gpu_mesh);
@@ -464,7 +813,7 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
         std::uint32_t id;
         {
             const std::lock_guard guard(lock_);
-            placed = view.geometry_size != 0u ? place(view.geometry_size) : Placed{};
+            placed = view.geometry_size != 0u ? place(model_bytes(file, view)) : Placed{};
             if (!free_models_.empty()) {
                 id = free_models_.back();
                 free_models_.pop_back();
@@ -480,6 +829,7 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
         }
         if (view.geometry_size != 0u) {
             fill(placed, at<std::byte>(file, view.geometry_at), view.geometry_size);
+            fill_gains(placed.cpu, file, view);
         }
         return id;
     });
@@ -531,7 +881,9 @@ std::uint32_t Registries::mesh_register(const NebulaFrameMesh& mesh) {
 void Registries::mesh_free(std::uint32_t mesh) {
     const auto hold = gate_->hold();
     const std::lock_guard guard(lock_);
-    live_meshes_.erase(mesh);
+    if (auto node = live_meshes_.extract(mesh); !node.empty()) {
+        freed_live_meshes_.insert(std::move(node));
+    }
     incoming_.freed_meshes.push_back(mesh);
 }
 
@@ -573,6 +925,7 @@ void Registries::lose_device() noexcept {
     retired_.clear();
     held_freed_models_.clear();
     held_freed_meshes_.clear();
+    freed_live_meshes_.clear();
     slot_pages_.clear();
     slot_page_ = {};
     slot_page_used_ = 0u;
@@ -599,10 +952,11 @@ void Registries::restart(gpu::Device* device) {
         GpuModel model;
         std::vector<GpuMesh> meshes;
         read_model(live.file, view, model, meshes);
-        const Placed placed = view.geometry_size != 0u ? place(view.geometry_size) : Placed{};
+        const Placed placed = view.geometry_size != 0u ? place(model_bytes(live.file, view)) : Placed{};
         place_model(id, live, std::move(model), meshes, placed);
         if (view.geometry_size != 0u) {
             fill(placed, at<std::byte>(live.file, view.geometry_at), view.geometry_size);
+            fill_gains(placed.cpu, live.file, view);
         }
     }
     for (const auto& [id, live] : live_meshes_) {
@@ -807,6 +1161,12 @@ void Registries::apply(RegistryOps& ops, std::uint64_t submitted_fence) {
     for (const std::uint32_t id : held_freed_meshes_) {
         const GpuMesh& mesh = meshes_[id];
         retired_.push_back({submitted_fence, mesh.arena, 0u, id, 1u, mesh.arena_size != 0u, mesh.arena_offset, mesh.arena_size});
+    }
+    if (!held_freed_meshes_.empty()) {
+        const std::lock_guard guard(lock_);
+        for (const std::uint32_t id : held_freed_meshes_) {
+            freed_live_meshes_.erase(id);
+        }
     }
     held_freed_models_ = std::move(ops.freed_models);
     held_freed_meshes_ = std::move(ops.freed_meshes);

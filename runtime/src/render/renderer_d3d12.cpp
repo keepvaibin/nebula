@@ -26,6 +26,10 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/renderer_choice.h"
 #include "galaxy/render/device_memory.h"
+#if defined(NEBULA_RT_HOST)
+#include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_shaders.h"
+#endif
 #include "galaxy/render/streamline_bridge.h"
 #include "galaxy/render/xess_library.h"
 #include "galaxy/render/release_worker.h"
@@ -900,7 +904,9 @@ bool RendererD3D12::create_scene_targets(const FrameMap& map) {
 
 unsigned RendererD3D12::wanted_msaa_samples() const {
     const unsigned asked = std::min(get_render_config().msaa_samples, 8u);
-    if (asked <= 1u || !device_ || temporal_mode()) {
+    // A temporal upscaler antialiases the scene itself; under ray tracing the tracer reads the scene's single-sample
+    // depth and guides, and a multisampled scene left its pictures black (C4).
+    if (asked <= 1u || !device_ || temporal_mode() || rt::rt_will_trace()) {
         return 1u;
     }
     return std::min(std::bit_floor(asked), msaa_max_samples());
@@ -1489,9 +1495,10 @@ void RendererD3D12::apply_dynamic_resolution() {
             alt_scene_.map = alt_scene_.extent;
         }
     } else if (live_->extent == scene_extent_ && live_->map != live_->extent) {
+        // Bound by the frame's walk (RenderCore::begin_walk_frame's bind_scene) once begin_frame has opened the list:
+        // here, before its reset, the list is the last frame's, closed (a resize's 4380 debug-layer errors, id 547).
         live_->map = live_->extent;
         invalidate_draw_bindings();
-        bind_scene();
     }
 }
 
@@ -2330,6 +2337,37 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
                                   adapter_desc.SubSysId);
             record_render_driver(dxgi_driver_version(adapter.Get()));
         }
+#if defined(NEBULA_RT_HOST)
+        {
+            // What the tracer needs of the device (rt/rt_caps.h), from what the device says: inline ray queries (DXR 1.1 with
+            // the shader model its shaders are compiled for, 6.5) and every texture in one table (resource binding tier 3).
+            // Ray tracing starts later (RenderCore::rt_start) and only if the config.ini flag is on and rt_capable().
+            ComPtr<ID3D12Device5> device5;
+            D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
+            const bool dxr = SUCCEEDED(device_.As(&device5)) &&
+                             SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))) &&
+                             options5.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+            D3D12_FEATURE_DATA_SHADER_MODEL shader_model{D3D_SHADER_MODEL_6_5};
+            D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+            RtCaps rt{};
+            rt.acceleration_structures = dxr;
+            rt.ray_queries = dxr && options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 &&
+                             SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader_model, sizeof(shader_model))) &&
+                             shader_model.HighestShaderModel >= D3D_SHADER_MODEL_6_5;
+            rt.bindless = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) &&
+                          options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
+            rt.micromaps = dxr && static_cast<int>(options5.RaytracingTier) >= 12;  // D3D12_RAYTRACING_TIER_1_2
+            D3D12_FEATURE_DATA_ARCHITECTURE1 architecture{};
+            rt.unified_memory = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &architecture, sizeof(architecture))) &&
+                                architecture.UMA != FALSE;
+            rt.shaders = rt_shaders_present();
+            rt.enabled = true;  // Direct3D 12 enables nothing per device
+            rt::set_rt_wanted(get_render_config().ray_tracing_enabled);
+            set_rt_caps(rt);
+            set_ray_tracing_offered(rt_capable(rt));
+            log_rt_caps("d3d12", rt, get_render_config().ray_tracing_enabled);
+        }
+#endif
         RenderFeatureCaps caps{};
         caps.d3d12_device_created = true;
         caps.d3d_feature_level =
@@ -2997,6 +3035,11 @@ void RendererD3D12::shutdown() {
     }
     frame_pass_heap_.shutdown();
     blit_pipeline_.Reset();
+    for (auto& pipelines : rt_apply_pipelines_) {
+        for (auto& pipeline : pipelines) {
+            pipeline.Reset();
+        }
+    }
     s_conv_root_sig.Reset();
     conv_pipeline_.Reset();
     display_filter_pipeline_.Reset();
@@ -4752,6 +4795,10 @@ bool RendererD3D12::ensure_motion_target() {
     }
     rd.Format = kReactiveMaskFormat;
     cv.Format = kReactiveMaskFormat;
+    // A device that traces writes the mask from the tracer's reactive pass too (rt_reactive_begin).
+    if (rt_capable(rt_caps())) {
+        rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    }
     if (FAILED(create_texture(device_.Get(), &hp, D3D12_HEAP_FLAG_NONE, &rd, gpu::Use::ColorWrite,
             &cv, IID_PPV_ARGS(&reactive_target_)))) {
         motion_target_.Reset();
@@ -4880,11 +4927,18 @@ void RendererD3D12::prepare_temporal_upscaler() {
     const RenderConfig cfg = get_render_config();
     const unsigned kind = cfg.upscaler;
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
+    // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
+    // the tracer left no guides for).
+#if defined(NEBULA_RT_HOST)
+    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
+#else
+    const bool rr = false;
+#endif
     // A failed creation is not retried until its sizes or mode change.
     const bool wide = float_scene_;
     if (rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ &&
         oh == temporal_output_h_ && kind == temporal_kind_ && wide == temporal_wide_ &&
-        (kind < 3u || quality == temporal_quality_)) {
+        (kind < 3u || (quality == temporal_quality_ && rr == temporal_rr_))) {
         if (temporal_pending_.valid() &&
             temporal_pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             temporal_ = temporal_pending_.get();
@@ -4900,6 +4954,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
     drop_pending_upscaler();
     temporal_kind_ = kind;
     temporal_quality_ = quality;
+    temporal_rr_ = rr;
     temporal_wide_ = wide;
     temporal_history_valid_ = false;
     temporal_render_w_ = rw;
@@ -4920,7 +4975,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
         });
         return;
     }
-    temporal_ = create_dlss_upscaler(rw, rh, ow, oh, quality, wide);
+    temporal_ = create_dlss_upscaler(rw, rh, ow, oh, quality, rr, wide);
     if (temporal_) {
         std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh
                   << " -> " << ow << "x" << oh << "\n";
@@ -5055,6 +5110,15 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
         handed.texture(in.motion, gpu::Use::ColorWrite, gpu::Use::Common);
         handed.texture(in.reactive, gpu::Use::ColorWrite, gpu::Use::Common);
         handed.texture(in.output, gpu::Use::ColorWrite, gpu::Use::Common);
+        // An outside denoiser's guides (DLSS Ray Reconstruction), from the shader-read layout the tracer left them in.
+        if (const rt::Denoiser* denoiser = temporal_->denoiser()) {
+            if (const rt::DenoiseGuides guides = denoiser->pending_guides(); guides.valid) {
+                for (void* guide : {guides.diffuse_albedo, guides.specular_albedo, guides.normal_roughness, guides.hit_distance,
+                                    guides.diffuse_hit_distance, guides.specular_motion}) {
+                    handed.texture(static_cast<ID3D12Resource*>(guide), gpu::Use::ShaderRead, gpu::Use::Common);
+                }
+            }
+        }
         handed.issue();
     }
     const bool recorded = temporal_inputs_match(in) && temporal_->evaluate(in);
@@ -6050,6 +6114,160 @@ void RendererD3D12::end_layer_2d() {
 
 // The scene target's depth, single-sample (MSAA resolves it, sample 0), read by the occlusion; the product lands on the
 // scene target's own colour target, every sample of a multisampled one.
+// Ray tracing's hooks (core/rt_walk.h): the frame's commands and descriptors for the tracer's passes, and the scene's depth as
+// a pass reads it. The tracer's passes leave their own pipeline bound: the next draw binds the scene's again.
+RendererD3D12::RtCommands RendererD3D12::rt_commands_begin() { return {command_list_.Get(), &srv_ring_}; }
+
+bool RendererD3D12::rt_reactive_begin(rt::TextureView& reactive) {
+    if (!reactive_scene_ || !reactive_target_ ||
+        (reactive_target_->GetDesc().Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == D3D12_RESOURCE_FLAG_NONE) {
+        return false;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(reactive_target_.Get(), gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
+    uses.issue();
+    reactive = {reactive_target_.Get(), static_cast<std::uint32_t>(kReactiveMaskFormat)};
+    return true;
+}
+
+void RendererD3D12::rt_reactive_end() {
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(reactive_target_.Get(), gpu::Use::ComputeWrite, gpu::Use::ColorWrite);
+    uses.issue();
+}
+
+void RendererD3D12::rt_commands_end() {
+    command_list_->SetGraphicsRootSignature(root_signature_.Get());
+    invalidate_draw_bindings();
+    bound_rt_aux_ = 0xFFu;
+}
+
+bool RendererD3D12::rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height) {
+    if (!live_->depth || !live_->color || live_->msaa.samples > 1u) {
+        return false;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(live_->depth.Get(), gpu::Use::DepthWrite, gpu::Use::ShaderRead);
+    uses.issue();
+    const D3D12_RESOURCE_DESC desc = live_->depth->GetDesc();
+    depth = {live_->depth.Get(), static_cast<std::uint32_t>(kSceneDepthSrvFormat)};
+    width = std::min(live_->map.width, static_cast<unsigned>(desc.Width));
+    height = std::min(live_->map.height, desc.Height);
+    return true;
+}
+
+void RendererD3D12::rt_depth_end() {
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(live_->depth.Get(), gpu::Use::ShaderRead, gpu::Use::DepthWrite);
+    uses.issue();
+}
+
+bool RendererD3D12::rt_target_read_begin(std::uint64_t key, rt::TextureView& view) {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color || (target_pass_active_ && target_key_ == key)) {
+        return false;
+    }
+    ID3D12Resource* const color = found->second.set.color.Get();
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(color, gpu::Use::PixelRead, gpu::Use::ShaderRead);  // as end_target_pass left it
+    uses.issue();
+    view = {color, static_cast<std::uint32_t>(color->GetDesc().Format)};
+    return true;
+}
+
+void RendererD3D12::rt_target_read_end(std::uint64_t key) noexcept {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color) {
+        return;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(found->second.set.color.Get(), gpu::Use::ShaderRead, gpu::Use::PixelRead);  // as its next pass takes it
+    uses.issue();
+}
+
+bool RendererD3D12::rt_over_ready() const noexcept {
+    return live_->color && live_->msaa.samples <= 1u && s_blit_root_sig;
+}
+
+void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, RtBlit mode) {
+    if (image == nullptr || !rt_over_ready() || width == 0u || height == 0u) {
+        return;
+    }
+    auto* const texture = static_cast<ID3D12Resource*>(image);
+    const DXGI_FORMAT format = live_->color->GetDesc().Format;
+    auto& pipelines = rt_apply_pipelines_[static_cast<unsigned>(mode)];
+    auto& formats = rt_apply_formats_[static_cast<unsigned>(mode)];
+    ID3D12PipelineState* pipeline = nullptr;
+    for (std::size_t i = 0; i < std::size(pipelines) && pipeline == nullptr; ++i) {
+        if (pipelines[i] && formats[i] == format) {
+            pipeline = pipelines[i].Get();
+        } else if (!pipelines[i]) {
+            // The blit's programs (one texture, linear and clamped, over the whole target) under a multiply blend (the
+            // colour becomes colour x factor), an add (colour + the lamps' light) or the picture over the colour by its
+            // alpha (the clear layer's); the target's alpha stays.
+            const UtilityShaderBytes vs = utility_shader(UtilityShader::BlitVs);
+            const UtilityShaderBytes ps = utility_shader(UtilityShader::BlitPs);
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+            pd.pRootSignature = s_blit_root_sig.Get();
+            pd.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+            pd.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+            D3D12_RENDER_TARGET_BLEND_DESC& blend = pd.BlendState.RenderTarget[0];
+            blend.BlendEnable = TRUE;
+            blend.SrcBlend = mode == RtBlit::Multiply ? D3D12_BLEND_ZERO : mode == RtBlit::Add ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
+            blend.DestBlend = mode == RtBlit::Multiply ? D3D12_BLEND_SRC_COLOR
+                              : mode == RtBlit::Add    ? D3D12_BLEND_ONE
+                                                       : D3D12_BLEND_INV_SRC_ALPHA;
+            blend.BlendOp = D3D12_BLEND_OP_ADD;
+            blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+            blend.DestBlendAlpha = D3D12_BLEND_ONE;
+            blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            blend.LogicOp = D3D12_LOGIC_OP_NOOP;
+            blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+            pd.SampleMask = UINT_MAX;
+            pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+            pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+            pd.RasterizerState.DepthClipEnable = TRUE;
+            pd.DepthStencilState.DepthEnable = FALSE;
+            pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+            pd.NumRenderTargets = 1;
+            pd.RTVFormats[0] = format;
+            pd.SampleDesc.Count = 1;
+            if (FAILED(core::utility_pipeline(device_.Get(), pd, &pipelines[i]))) {
+                std::fprintf(stderr, "[rt] the driver refused the traced light's blend: the scene keeps its own light\n");
+                return;
+            }
+            formats[i] = format;
+            pipeline = pipelines[i].Get();
+        }
+    }
+    if (pipeline == nullptr) {
+        return;
+    }
+    const GpuPassScope pass{*this, GpuPass::SceneAo};
+    const DescriptorRing::Table table = srv_ring_.allocate(1);
+    D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+    view.Format = texture->GetDesc().Format;
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    view.Texture2D.MipLevels = 1;
+    srv_ring_.write_view(table.cpu, texture, view);
+    command_list_->OMSetRenderTargets(1, &live_->rtv, FALSE, nullptr);
+    command_list_->SetGraphicsRootSignature(s_blit_root_sig.Get());
+    command_list_->SetPipelineState(pipeline);
+    srv_ring_.bind(command_list_.Get());
+    command_list_->SetGraphicsRootDescriptorTable(0, table.gpu);
+    const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+    const D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+    command_list_->RSSetViewports(1, &viewport);
+    command_list_->RSSetScissorRects(1, &scissor);
+    command_list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    command_list_->DrawInstanced(3, 1, 0, 0);
+    // The draws' root signature again: rt_over draws in the middle of a pass, whose next draw sets only its arguments.
+    command_list_->SetGraphicsRootSignature(root_signature_.Get());
+    invalidate_draw_bindings();
+    bind_scene();
+}
+
 void RendererD3D12::record_scene_ao() {
     const GpuPassScope pass{*this, GpuPass::SceneAo};
     if (!ambient_occlusion_.ready() || !live_->depth || !live_->color) {
@@ -6109,6 +6327,7 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     // HDR output's float scene: the bloom from the real brightness (P-289). The wide scene of SDR output keeps the
     // 8-bit target's clamp.
     in.unclamped = float_scene_;
+    in.traced = rt::rt_active();
     in.scale = static_cast<float>(live_->map.height / kAuthoredLines);
     in.frame_width = std::min(live_->map.width, static_cast<unsigned>(desc.Width));
     in.frame_height = std::min(live_->map.height, static_cast<unsigned>(desc.Height));

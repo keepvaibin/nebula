@@ -15,6 +15,8 @@
 #include "render/core/gpu_encoder.h"
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
+#include "render/core/rt_cone.h"
+#include "render/core/rt_record.h"
 #include "render/core/walk_plan.h"
 
 #include <nebula_frame_list.h>
@@ -42,6 +44,13 @@ struct TextureHandle;
 
 namespace galaxy::render::core {
 
+// What the tracer's sky picture draws (RenderCore::rt_sky_capture): the sky and the air the game draws around the scene,
+// as the screen shows them; not the sun's sprite (the tracer adds the sun's own glint).
+constexpr bool item_draws_sky_picture(const NebulaFrameItem& item) noexcept {
+    const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
+    return category == NEBULA_CATEGORY_SKY || category == NEBULA_CATEGORY_AIR || category == NEBULA_CATEGORY_ASTRO_DOME_SKY;
+}
+
 // A light set in the rows: one header row (x the light count, as a float; program.hlsli light_count), then four rows a light.
 // The rows before the sets hold an empty set, the one a draw without lights reads.
 inline constexpr std::uint32_t kLightSetHeaderRows = 1u;
@@ -68,6 +77,44 @@ struct WalkTime {
     bool reset = false;       // motion history starts again
 };
 
+// A form of a model's material whose first stage reads a map as its colour: what a ray that meets its draw samples
+// (a hit's colour), and for a form that tests alpha with one compare (NEBULA_FORM_KIND_ALPHA_TESTED; FORM's
+// alpha_mode NEBULA_FORM_ALPHA_GREATER to _LEQUAL) where it is there (a leaf, a fence, a flower card). The form is known
+// by its programs' hashes (a draw's pipeline); its colour map by its place in the draw's texture table.
+struct FormMap {
+    std::uint64_t vertex = 0u, pixel = 0u;
+    float cutoff = 0.0f;
+    std::uint8_t alpha = 0u;  // NEBULA_FORM_ALPHA_*; NEBULA_FORM_ALPHA_NONE where the form is not alpha-tested
+    std::uint8_t map = 0xFFu;          // the draw's texture table entry the first stage reads as its colour; 0xFF none
+    std::uint8_t environment = 0xFFu;  // the entry of the map it reads through the normal (RtLook::environment); 0xFF none
+    // The entry of each of the material's maps 0-7 (0xFF: the form samples it not): its map numbers (FTEX) are in the
+    // order its program samples them (programs.rs: a warp map, read first, is entry 0), not the material's.
+    std::uint8_t entries[8]{0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
+};
+
+// Whether a model mesh takes a spine (registries.cpp mesh_spine_of), by its box's sides (sorted, least first), its
+// surface (-1 not known) and whether its material glows: a long box (its longest side over kMeshSpineLong times the
+// next), a thin surface (under kMeshSpineThin of its longest side squared), or a glowing mesh wider than one lamp holds
+// (its longest side over kMeshSpineRoom: twice rt_glue.cpp's kRtGlowMostRadius). A large room's lamp fixtures (Good
+// Egg's capsule, DownGLight and lambert39 in reversegravitytowerinside, 1800 x 3250 x 1800) were neither long nor
+// thin: with no spine its one lamp, too wide to place, was dropped, and the room stood unlit (RTAAA-033). The
+// thresholds are rt_glue.cpp's kRtGlowLongShape and kRtGlowThinShare.
+constexpr float kMeshSpineLong = 3.0f, kMeshSpineThin = 0.25f, kMeshSpineRoom = 800.0f;
+inline bool mesh_wants_spine(const float (&sides)[3], float area, bool glows) noexcept {
+    const bool long_box = sides[2] > kMeshSpineLong * (sides[1] > 1e-3f ? sides[1] : 1e-3f);
+    const bool thin = area >= 0.0f && area < kMeshSpineThin * sides[2] * sides[2];
+    const bool room = glows && sides[2] > kMeshSpineRoom;
+    return long_box || thin || room;
+}
+
+// Whether a glowing model part wider than one lamp (or long or thin) lights as a chain of lamps along its spine: a long, thin
+// or room-wide one always (mesh_wants_spine), and any blended one, which has no light else (an area light, met by the
+// rays, is an opaque part's): the RingBeamer's red ring, 26 x 89 x 89 in its own units, scaled past one lamp as it grows,
+// lit nothing (RTAAA-049). Every glowing mesh takes a spine for it (registries.cpp mesh_spine_of).
+inline bool glow_lights_as_chain(const float (&sides)[3], float area, bool blended) noexcept {
+    return blended || mesh_wants_spine(sides, area, true);
+}
+
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.
 struct GpuMesh {
     gpu::Address positions = 0u;
@@ -76,6 +123,13 @@ struct GpuMesh {
     gpu::Address further = 0u;
     gpu::Address indices = 0u;
     gpu::Address refined_indices = 0u;
+    // The de-baking gains (the model's RTGN section, debake.rs): a u32 a vertex, the light painted into its colour taken
+    // out, placed after the model's geometry; 0 where the mesh has none. For the tracer alone.
+    gpu::Address gains = 0u;
+    std::uint32_t gain_count = 0u;
+    // Its material's colour program (RTMT, rt_measure.rs program), placed after the gains: the stages a ray's hit runs
+    // for the colour the game draws (rt_common.hlsli rt_program_colour). 0 where it has none.
+    gpu::Address program = 0u;
     std::uint32_t vertex_count = 0u, refined_vertex_count = 0u;
     std::uint32_t index_count = 0u, refined_index_count = 0u;
     float refined_bow = 0.0f;  // NebulaModelMesh.refined_bow: 0 unknown, the refined triangles wherever curved surfaces are on
@@ -85,9 +139,22 @@ struct GpuMesh {
     std::uint8_t index_bytes = 4u;
     std::uint8_t billboard = 0u;  // NebulaModelMesh.billboard: 1 a billboard, 2 a Y billboard (it turns to the eye)
     float min[3]{}, max[3]{};
+    // A model mesh's shape as a cone of light, measured once from its file's positions (rt_cone.h rt_cone_shape_of):
+    // the tracer places it each frame by the matrix it is drawn under (rt_glue.cpp). Not found: no cone.
+    RtConeShape cone;
+    // Its triangles' surface in its own units (registries.cpp mesh_area_of): a model mesh's, summed as it is registered;
+    // -1 where it is not known (a code-drawn mesh, whose vertices change: rt_glue.cpp rt_glow_thinness reads them).
+    float area = -1.0f;
+    // A long or thin model mesh's spine, or a glowing room's (mesh_wants_spine; registries.cpp mesh_spine_of): the means of its vertices by cell, three floats
+    // each in its own units, at most kMeshSpineMost; empty for any other. A glowing one (an electric rail) is a chain of
+    // emitters along it (rt_glue.cpp rt_glow_chain), as a code-drawn one is along its vertices.
+    std::vector<float> spine;
     std::uint32_t object_slots_first = 0u, object_slots_count = 0u;
+    std::uint32_t form_maps_first = 0u, form_maps_count = 0u;  // in its model's form_maps
+    RtLook look{};
     std::uint32_t arena = 0u;
     std::uint32_t model = 0u;
+    std::uint32_t material = NEBULA_MODEL_NONE;  // its model's material (NebulaModelMesh.material); none on its own
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
     // meshes, whose place is the model's.
     std::size_t arena_offset = 0u, arena_size = 0u;
@@ -100,6 +167,19 @@ struct GpuModel {
     std::vector<float> inverse_binds;  // 12 per joint
     std::vector<NebulaModelJoint> joints;
     std::vector<ao::ObjectSlot> object_slots;
+    std::vector<FormMap> form_maps;
+    // Each material's name, lower case (NAME at NebulaModelMatl.name_at; empty where it is not whole), and its hash
+    // (name_hash): what a draw names its material by (Material.cpp mSourceHash, rt_glue.cpp rt_material_mesh).
+    std::vector<std::string> material_names;
+    std::vector<std::uint32_t> material_hashes;
+    // Each material's colour channel's lights (NebulaModelMatl.light_masks[0]: bit n light n; 0 unlit): which of its
+    // light set's lights the raster sums for it (rt_glue.cpp: a lit alpha channel's lights, rt_program_live).
+    std::vector<std::uint32_t> material_light_masks;
+    // Its colour programs (RTMT after its records, as the tracer reads them from the arena) from the file's byte
+    // `programs_from`: a draw's painted reflection colour measured with the values the game gives it (rt_glue.cpp,
+    // rt_program_tint.h). Empty where it has none.
+    std::vector<std::uint32_t> programs;
+    std::uint32_t programs_from = 0u;
     ModelTables tables{};
     std::uint32_t first_mesh = 0u, mesh_count = 0u;
     std::uint32_t arena = 0u;
@@ -316,6 +396,40 @@ public:
         assert(id < meshes_.size());
         return meshes_[id];
     }
+    [[nodiscard]] std::size_t mesh_count() const noexcept { return meshes_.size(); }
+    // A mesh registered on its own (mesh_register) as the game gave it: visit(vertices, vertex_bytes, stride, indices or
+    // null, index_count) under the registry's lock, the game being free to let it go meanwhile; false where the id names
+    // none now. A mesh the game let go stays until its GPU copy retires (apply): the list walking now may draw it, as
+    // the game's code-drawn sea does, sent anew each frame and let go once drawn. Ray tracing's code-drawn water copies
+    // its corners so (rt_glue.cpp rt_site_water).
+    template <class Visit>
+    bool with_live_mesh(std::uint32_t id, Visit&& visit) {
+        const std::lock_guard guard(lock_);
+        auto found = live_meshes_.find(id);
+        if (found == live_meshes_.end()) {
+            found = freed_live_meshes_.find(id);
+            if (found == freed_live_meshes_.end()) {
+                return false;
+            }
+        }
+        if (!found->second.bytes) {
+            return false;
+        }
+        const LiveMesh& live = found->second;
+        const std::byte* const bytes = live.bytes.get();
+        visit(bytes, live.vertex_bytes, live.stride,
+              live.index_count != 0u ? reinterpret_cast<const std::uint32_t*>(bytes + live.vertex_bytes) : nullptr, live.index_count);
+        return true;
+    }
+    // Every mesh now placed (its vertices on the GPU), by id: ray tracing's start asks for the structures of what is there.
+    template <class Visit>
+    void for_each_placed_mesh(Visit&& visit) const {
+        for (std::uint32_t id = 0; id < meshes_.size(); ++id) {
+            if (meshes_[id].positions != 0u) {
+                visit(id, meshes_[id]);
+            }
+        }
+    }
     [[nodiscard]] const GpuModel& model(std::uint32_t id) const noexcept {
         assert(id < models_.size());
         return models_[id];
@@ -425,6 +539,8 @@ private:
     std::vector<Arena> arenas_;
     std::unordered_map<std::uint32_t, LiveModel> live_models_;
     std::unordered_map<std::uint32_t, LiveMesh> live_meshes_;
+    // Meshes the game let go whose GPU copies have not retired yet (with_live_mesh).
+    std::unordered_map<std::uint32_t, LiveMesh> freed_live_meshes_;
     std::vector<Retired> retired_;
     // The frees the list walking now came with (render thread).
     std::vector<std::uint32_t> held_freed_models_, held_freed_meshes_;

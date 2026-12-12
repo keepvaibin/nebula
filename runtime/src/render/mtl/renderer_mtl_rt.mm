@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Ray tracing's hooks on Metal (renderer_mtl.h; the render core's core/rt_glue.cpp drives them), as RendererVk's: the
+// device's record, the frame's command buffer and texture table for the tracer's passes (rt_mtl_backend.mm), the scene's
+// depth as a pass reads it, and the tracer's factor drawn over the scene's colour.
+#include "renderer_mtl_internal.h"
+
+#include "galaxy/render/render_config.h"
+#include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_caps.h"
+#include "galaxy/render/rt/rt_shaders.h"
+#include "galaxy/render/texture_store.h"
+
+namespace galaxy::render {
+
+// What the tracer needs of the device (rt/rt_caps.h): inline ray tracing in compute functions and acceleration
+// structures (supportsRaytracing; the back end's MSL 3.1 needs macOS 14 or iOS 17), the texture array (argument
+// buffers of tier 2), and this build's shaders. Metal enables nothing per device.
+void RendererMtl::rt_record_caps() {
+    RtCaps rt{};
+    id<MTLDevice> const device = mtl_detail::metal_device();
+    bool traces = false;
+    if (@available(macOS 14.0, iOS 17.0, *)) {
+        traces = device != nil && device.supportsRaytracing;
+    }
+    rt.ray_queries = traces;
+    rt.acceleration_structures = traces;
+    rt.bindless = mtl::Context::get().caps().texture_arrays;
+    rt.shaders = rt_shaders_present();
+    rt.unified_memory = device != nil && device.hasUnifiedMemory;
+    rt.enabled = true;
+    rt::set_rt_wanted(get_render_config().ray_tracing_enabled);
+    set_rt_caps(rt);
+    set_ray_tracing_offered(rt_capable(rt));
+    log_rt_caps("metal", rt, get_render_config().ray_tracing_enabled);
+}
+
+// The scene pass ends for the tracer's compute work; the table is the texture array the draws read (null before the
+// first texture: the passes that read it are refused until then) and the call that names its textures to an encoder.
+RendererMtl::RtCommands RendererMtl::rt_commands_begin() {
+    end_scene_pass();
+    if (!rt_resident_) {
+        rt_resident_ = [this](void* encoder) {
+            if (mirrored_store_ != nullptr) {
+                mirrored_store_->backend().use_textures_compute(encoder);
+            }
+        };
+    }
+    rt_textures_.set = mirrored_store_ != nullptr ? mirrored_store_->backend().texture_array() : nullptr;
+    rt_textures_.layout = &rt_resident_;
+    return {commands_, &rt_textures_};
+}
+
+// The scene pass opens again (its contents loaded), and the tracer's factor, one pixel to one from the scene's corner,
+// multiplies the scene's colour.
+void RendererMtl::rt_commands_end() {
+    begin_scene_pass();
+    reset_draw_bindings();
+    if (rt_factor_ == nullptr) {
+        return;
+    }
+    const mtl::Texture& factor = *rt_factor_;
+    rt_factor_ = nullptr;
+    const SceneConversionShaderConstants constants = make_scene_conversion_constants(
+        0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(rt_factor_width_), static_cast<float>(rt_factor_height_));
+    constexpr auto kWriteRgb = static_cast<std::uint8_t>(MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue);
+    utility_draw(pass_, scene_pass_pipeline(mtl::UtilityShader::SceneConversionPs, kWriteRgb, true), DepthUse::None,
+                 pass_width_, pass_height_,
+                 gpu::rect(0, 0, static_cast<std::int32_t>(rt_factor_width_), static_cast<std::int32_t>(rt_factor_height_)),
+                 &constants, sizeof(constants), factor.texture);
+    reset_draw_bindings();
+    bind_scene();
+}
+
+bool RendererMtl::rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height) {
+    if (!live_->color || !live_->depth || live_->samples > 1u || target_pass_active_) {
+        return false;
+    }
+    // The tracer reads the depth the pass leaves: stored as the pass ends, whatever the plan says of later passes
+    // (set_scene_depth_needed; the walk sets it again at its next pass).
+    scene_depth_needed_ = true;
+    end_scene_pass();
+    depth = {live_->depth->texture, 0u};
+    const FrameMap part = scene_part();
+    width = part.width;
+    height = part.height;
+    return true;
+}
+
+void RendererMtl::rt_apply(void* factor, unsigned width, unsigned height) noexcept {
+    rt_factor_ = live_->samples > 1u || width == 0u || height == 0u ? nullptr : static_cast<const mtl::Texture*>(factor);
+    rt_factor_width_ = width;
+    rt_factor_height_ = height;
+}
+
+}  // namespace galaxy::render

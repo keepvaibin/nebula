@@ -561,6 +561,83 @@ int main() {
         passed &= expect(loaded.msaa_samples == 8 && loaded == load("msaa_samples=8\n"),
                          "a file's keys it no longer has (taa, ray tracing's) are ignored");
 
+        passed &= expect(load("ray_tracing_quality=Ultra").ray_tracing_quality == 3u &&
+                             load("ray_tracing_quality=low").ray_tracing_quality == 0u &&
+                             load("ray_tracing_quality=1").ray_tracing_quality == 1u &&
+                             load("ray_tracing_quality=best").ray_tracing_quality == 1u &&
+                             load("ray_tracing_quality=7").ray_tracing_quality == 1u &&
+                             load("ray_tracing_quality=HIGH").ray_tracing_quality == 2u,
+                         "ray tracing's quality by name or number; anything else keeps what it was");
+        using galaxy::render::RenderConfig;
+        passed &= expect(load("ray_tracing_denoiser=auto").ray_tracing_denoiser == RenderConfig::kRtDenoiserAuto &&
+                             load("ray_tracing_denoiser=DLSS").ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss &&
+                             load("ray_tracing_denoiser=dlss-rr").ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss &&
+                             load("ray_tracing_denoiser=built-in").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
+                             load("ray_tracing_denoiser=off").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
+                             load("ray_tracing_denoiser=nrd").ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd &&
+                             load("ray_tracing_denoiser=3").ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd &&
+                             load("ray_tracing_denoiser=nrd\nray_tracing_denoiser=sharpest").ray_tracing_denoiser ==
+                                 RenderConfig::kRtDenoiserNrd,
+                         "the denoiser by name or number; anything else keeps what it was");
+        passed &= expect(load("ray_tracing_reconstruction=2").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn &&
+                             load("ray_tracing_reconstruction=1").ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss &&
+                             load("ray_tracing_reconstruction=9").ray_tracing_denoiser == RenderConfig::kRtDenoiserBuiltIn,
+                         "a file from before the denoiser keeps its Ray Reconstruction choice (off: the built-in filters)");
+        passed &= expect(RenderConfig{}.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne &&
+                             load("").ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne,
+                         "the landing shadow is AIRBORNE by default and in a file without its key");
+        passed &= expect(load("ray_tracing_landing_shadow=off").ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowOff &&
+                             load("ray_tracing_landing_shadow=Airborne").ray_tracing_landing_shadow ==
+                                 RenderConfig::kRtLandingShadowAirborne &&
+                             load("ray_tracing_landing_shadow=CLASSIC").ray_tracing_landing_shadow ==
+                                 RenderConfig::kRtLandingShadowClassic &&
+                             load("ray_tracing_landing_shadow=0").ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowOff &&
+                             load("ray_tracing_landing_shadow=2").ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowClassic &&
+                             load("ray_tracing_landing_shadow=classic\nray_tracing_landing_shadow=3").ray_tracing_landing_shadow ==
+                                 RenderConfig::kRtLandingShadowClassic &&
+                             load("ray_tracing_landing_shadow=off\nray_tracing_landing_shadow=always").ray_tracing_landing_shadow ==
+                                 RenderConfig::kRtLandingShadowOff,
+                         "the landing shadow by name (any case) or number; anything else keeps what it was");
+        for (const unsigned mode : {RenderConfig::kRtLandingShadowOff, RenderConfig::kRtLandingShadowClassic,
+                                    RenderConfig::kRtLandingShadowAirborne}) {
+            static constexpr const char* kWritten[3] = {"ray_tracing_landing_shadow=off\n", "ray_tracing_landing_shadow=airborne\n",
+                                                        "ray_tracing_landing_shadow=classic\n"};
+            RenderConfig landing = galaxy::render::get_render_config();
+            landing.ray_tracing_landing_shadow = mode;
+            galaxy::render::set_render_config(landing);
+            const bool saved = galaxy::render::save_render_config_to_file();
+            std::string text;
+            {
+                std::ifstream file(root / "config.ini", std::ios::binary);
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            landing.ray_tracing_landing_shadow = mode == RenderConfig::kRtLandingShadowOff ? RenderConfig::kRtLandingShadowClassic
+                                                                                            : RenderConfig::kRtLandingShadowOff;
+            galaxy::render::set_render_config(landing);
+            galaxy::render::load_render_config_from_file();
+            passed &= expect(saved && text.find(kWritten[mode]) != std::string::npos &&
+                                 galaxy::render::get_render_config().ray_tracing_landing_shadow == mode,
+                             "each landing shadow is written by name and read back");
+        }
+        {
+            RenderConfig nrd = galaxy::render::get_render_config();
+            nrd.ray_tracing_denoiser = RenderConfig::kRtDenoiserNrd;
+            galaxy::render::set_render_config(nrd);
+            const bool saved = galaxy::render::save_render_config_to_file();
+            std::string text;
+            {
+                std::ifstream file(root / "config.ini", std::ios::binary);
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            }
+            nrd.ray_tracing_denoiser = RenderConfig::kRtDenoiserAuto;
+            galaxy::render::set_render_config(nrd);
+            galaxy::render::load_render_config_from_file();
+            passed &= expect(saved && text.find("ray_tracing_denoiser=nrd\n") != std::string::npos &&
+                                 text.find("ray_tracing_reconstruction=") == std::string::npos &&
+                                 galaxy::render::get_render_config().ray_tracing_denoiser == RenderConfig::kRtDenoiserNrd,
+                             "the denoiser is written by name under its own key, and read back");
+        }
+
         const galaxy::render::RenderConfig quality =
             load("texture_lod_bias=99\nanisotropic_filtering=99\nenhanced_mipmaps=1\n");
         passed &= expect(

@@ -161,6 +161,10 @@ add_library(galaxy_render_vk STATIC
     ${rt}/pacing.cpp
     ${rt}/pacing_recorder.cpp
     ${rt}/render/vk/vk_context.cpp
+    # The ray tracing capability record vk_context.cpp stores and the tracer's shader table it asks (this build has no
+    # tracer back end: no shaders, so nothing starts).
+    ${rt}/render/rt/rt_caps.cpp
+    ${rt}/render/rt/rt_shaders.cpp
     ${rt}/render/vk/device_quirks_vk.cpp
     ${rt}/render/vk/vk_libraries.cpp
     ${rt}/render/vk/utility_spirv.cpp
@@ -236,6 +240,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/mod_start_check.cpp
     ${rt}/mod_plugins.cpp
     ${rt}/game_module.cpp
+    ${rt}/rt_game_bridge.cpp
     ${nebula_root}/native/host/luma_guard.cpp
     ${nebula_root}/native/host/crash_watch.cpp
     ${rt}/mods.cpp

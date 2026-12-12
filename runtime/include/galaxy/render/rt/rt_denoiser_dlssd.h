@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// Tier 1 of the denoiser (rt_denoiser.h): the options Streamline's DLSS Ray Reconstruction takes, filled in one place for
+// both renderers' Streamline code (streamline_bridge.cpp on Direct3D 12, vk/streamline_vk.cpp on Vulkan) to call, so the two
+// can never differ (spec 4.1, trap 6).
+//
+// Streamline's header sets every preset to eDefault, which the plug-in may change with an update. Nebula pins the latest
+// transformer model, ePresetF, on every mode of the struct (a mode the player picks later has the same model), and says the
+// colour buffers are linear HDR: the tracer's picture is not tone-mapped before the denoiser (trap 4), the exposure goes in
+// as a tagged buffer, and the normals come packed with the roughness in w (rt_rr_guides.hlsl).
+//
+// The caller sets what changes per frame itself: the matrices (worldToCameraView, cameraViewToWorld) and, when the size
+// or the mode changes, the output size. Streamline's include directory is the includer's (sl_dlss_d.h).
+
+#include <sl.h>
+#include <sl_consts.h>
+#include <sl_dlss.h>
+#include <sl_dlss_d.h>
+
+#include <cstdint>
+
+namespace galaxy::render::rt {
+
+// `mode`: the DLSS mode the player's setting names (sl::DLSSMode::eDLAA, eMaxQuality, eBalanced, eMaxPerformance,
+// eUltraPerformance, eUltraQuality; eOff leaves the denoiser off). The output size is the display's.
+inline void fill_dlssd_options(sl::DLSSDOptions& options, sl::DLSSMode mode, std::uint32_t output_width,
+                               std::uint32_t output_height) noexcept {
+    options.mode = mode;
+    options.outputWidth = output_width;
+    options.outputHeight = output_height;
+    options.sharpness = 0.0f;
+    options.preExposure = 1.0f;  // the exposure itself goes in as a tagged buffer (kBufferTypeExposure)
+    options.exposureScale = 1.0f;
+    options.colorBuffersHDR = sl::Boolean::eTrue;
+    options.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
+    options.alphaUpscalingEnabled = sl::Boolean::eFalse;
+    options.dlaaPreset = sl::DLSSDPreset::ePresetF;
+    options.qualityPreset = sl::DLSSDPreset::ePresetF;
+    options.balancedPreset = sl::DLSSDPreset::ePresetF;
+    options.performancePreset = sl::DLSSDPreset::ePresetF;
+    options.ultraPerformancePreset = sl::DLSSDPreset::ePresetF;
+    options.ultraQualityPreset = sl::DLSSDPreset::ePresetF;
+}
+
+}  // namespace galaxy::render::rt

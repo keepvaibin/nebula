@@ -1,0 +1,58 @@
+{
+  "harness": 1,
+  "name": "camera-step",
+  "about": "The test step \"camera\": the picture's camera held at an eye above Good Egg's start, looking at a point below it, is the camera the game reads back a frame later (MR::getCamPos at the eye, MR::getCameraWatchPos at the point), and given back it is the game's own camera again, away from the eye.",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "disc": "RMGE01",
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "camera": {
+        "eye": [0, 3000, 6000],
+        "at": [0, 0, 0],
+        "fov_y": 50
+      }
+    },
+    {
+      "at": 70,
+      "picture": "held"
+    },
+    {
+      "at": 80,
+      "camera": false
+    },
+    {
+      "at": 95,
+      "picture": "given-back"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "camera.pos",
+      "near": [0, 3000, 6000],
+      "within": 1
+    },
+    {
+      "fact": "camera.watch",
+      "near": [0, 0, 0],
+      "within": 1
+    },
+    {
+      "fact": "camera.held",
+      "is": false
+    },
+    {
+      "fact": "camera.back.pos",
+      "far": [0, 3000, 6000],
+      "beyond": 100
+    }
+  ]
+}

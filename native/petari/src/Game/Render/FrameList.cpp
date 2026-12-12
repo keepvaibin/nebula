@@ -2686,6 +2686,10 @@ namespace Frame {
         }
     }
 
+    void sceneInWater() {
+        store()->mList.flags |= NEBULA_FRAME_CAMERA_IN_WATER;
+    }
+
     void sceneView() {
         if (sChunk != nullptr) {
             NEBULA_PANIC("Frame: the scene's view set inside a category run recorded on its own (G3.6 part 2c)");

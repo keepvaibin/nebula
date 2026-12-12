@@ -281,6 +281,7 @@ namespace Frame {
     void sceneBegin(const f32 (*pView)[4]);  // rows of the camera, then the player's up and 1, or zeros
     // The scene's view is the view draws take now: its projection and viewport, named by the scene's begin (FM 1.9).
     void sceneView();
+    void sceneInWater();  // the scene's camera is inside a body of water this frame (NEBULA_FRAME_CAMERA_IN_WATER)
     // Draws ordered far to near at `camera` (NebulaFrameSortRun): each entry's draws come after its sortEntry, at `point`
     // (world space) with `bias` added to its depth and `rank` before it; sortEnd ends the run. An in-between picture
     // orders the entries again at its own camera.

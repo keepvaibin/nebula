@@ -3,6 +3,7 @@
 #include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/ReferenceVolume.hpp"
 #include "Game/MapObj/Sun.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Screen/LensFlare.hpp"
 #include "Game/Util/ActorSwitchUtil.hpp"
@@ -243,6 +244,7 @@ void BrightSun::control() {
 
     mtxTR.concat(mtx);
     mtxTR.getTrans(mPosition);
+    GameLightSignal::sun(mPosition);
 
     controlSunModel();
 

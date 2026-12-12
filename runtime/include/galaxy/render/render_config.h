@@ -75,6 +75,56 @@ struct RenderConfig {
     bool     ambient_occlusion   = false;
     // Which: SSAO instead of GTAO.
     bool     ambient_occlusion_ssao = false;
+    // Ray tracing (render/rt, core/rt_walk.h): a plain config.ini flag with no settings row, off by default. Off, or on a
+    // device that cannot trace, nothing of the tracer is made (rt/rt_active.h).
+    bool     ray_tracing_enabled = false;
+    // Its quality (core/rt_walk.h rt_parts_of_quality): 0 Low, 1 Medium, 2 High, 3 Ultra; config.ini's
+    // ray_tracing_quality, a name or a number. High by default: a device that traces at all traces every part well.
+    unsigned ray_tracing_quality = 2;
+    // Each part's own level instead of the quality's (the menu's CUSTOM): the sun's shadows, the local and glowing
+    // lights, the sky and bounce light, the reflections, water and glass, the light in the air; each 0 off, 1 low,
+    // 2 medium, 3 high, 4 ultra (core/rt_walk.h rt_parts_of_levels). config.ini's ray_tracing_custom and
+    // ray_tracing_sun .. ray_tracing_volume, by name or number; a file without them keeps the quality's.
+    bool     ray_tracing_custom = false;
+    unsigned ray_tracing_levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};
+    // What cleans the traced light's noise (the menu's DENOISER; rt/rt_denoiser.h select_denoiser_tier): 0 auto (DLSS
+    // Ray Reconstruction with DLSS upscaling where it is installed and supported, else NRD where this build holds it,
+    // else the tracer's own filters), 1 DLSS Ray Reconstruction (with DLSS upscaling; the tracer's own filters where it
+    // cannot run), 2 the tracer's own filters always, 3 NRD (the tracer's own filters where this build holds none).
+    // config.ini's ray_tracing_denoiser by name (auto, dlss, built-in, nrd) or number; a file from before it keeps its
+    // ray_tracing_reconstruction (0 auto, 1 on, 2 off: the same numbers).
+    unsigned ray_tracing_denoiser = 0;
+    static constexpr unsigned kRtDenoiserAuto = 0u, kRtDenoiserDlss = 1u, kRtDenoiserBuiltIn = 2u, kRtDenoiserNrd = 3u;
+    // config.ini's ray_tracing_landing_shadow by name (off, airborne, classic) or number: the landing shadow
+    // under the player (rt_apply.hlsl landing_cue). 1 airborne by default.
+    unsigned ray_tracing_landing_shadow = 1;
+    static constexpr unsigned kRtLandingShadowOff = 0u, kRtLandingShadowAirborne = 1u, kRtLandingShadowClassic = 2u;
+    // Whether DLSS Ray Reconstruction may take the traced light this run (the renderer also asks for DLSS upscaling,
+    // the tracer running and the plug-in's support).
+    [[nodiscard]] bool ray_tracing_denoiser_allows_rr() const noexcept {
+        return ray_tracing_denoiser == kRtDenoiserAuto || ray_tracing_denoiser == kRtDenoiserDlss;
+    }
+    // The parts' levels a quality's preset sets (what the menu shows under it, RenderConfig::ray_tracing_levels'
+    // order): Low the sun at medium, the lights, the bounce, the reflections and water and glass at low, no light in the
+    // air; Medium, High and Ultra every part at that level (core/rt_walk.h rt_parts_of_levels gives each the quality's
+    // own parts).
+    static constexpr void ray_tracing_preset_levels(unsigned quality, unsigned (&levels)[6]) noexcept {
+        for (unsigned p = 0; p < 6u; ++p) {
+            levels[p] = quality == 0u ? (p == 0u ? 2u : p == 5u ? 0u : 1u) : quality == 1u ? 2u : quality == 2u ? 3u : 4u;
+        }
+    }
+    // The menu's RAY TRACING PRESET: 0 off, 1 low .. 4 ultra (the quality's), 5 custom.
+    [[nodiscard]] unsigned ray_tracing_preset() const noexcept {
+        return !ray_tracing_enabled ? 0u : ray_tracing_custom ? 5u : (ray_tracing_quality > 3u ? 3u : ray_tracing_quality) + 1u;
+    }
+    // Each part's level as it runs: the custom levels, or the quality's preset.
+    void ray_tracing_running_levels(unsigned (&levels)[6]) const noexcept {
+        if (ray_tracing_custom) {
+            for (unsigned p = 0; p < 6u; ++p) levels[p] = ray_tracing_levels[p] > 4u ? 4u : ray_tracing_levels[p];
+        } else {
+            ray_tracing_preset_levels(ray_tracing_quality, levels);
+        }
+    }
     // The game's bloom (game_bloom.h) at `bloom` percent of its strength (0 off, up to kMaxBloom).
     unsigned bloom               = 100;
 
@@ -173,9 +223,13 @@ struct RenderConfig {
     return config.per_pixel_lighting || config.enhanced_lighting;
 }
 
-// Whether the 3D scene is drawn in the wide (FP16) target with its camera: for the enhanced lighting.
+[[nodiscard]] bool ray_tracing_offered() noexcept;
+
+// Whether the 3D scene is drawn in the wide (FP16) target with its camera: for the enhanced lighting, and for HDR output
+// while ray tracing runs (the traced light's highlights, a star's, lava's, the sun's glint on water, pass the display's
+// white and reach the HDR picture as they are). The SDR picture with ray tracing is unchanged.
 [[nodiscard]] inline bool scene_wide(const RenderConfig& config) noexcept {
-    return config.enhanced_lighting && config.wide_scene;
+    return (config.enhanced_lighting || (config.hdr && config.ray_tracing_enabled && ray_tracing_offered())) && config.wide_scene;
 }
 
 // Frames per second the game picture is presented at. The game renders 60; lower rates present the newest frame on
@@ -408,6 +462,10 @@ void set_curved_surfaces_offered(bool offered) noexcept;
 // RenderConfig::dynamic_resolution takes effect.
 void set_dynamic_resolution_offered(bool offered) noexcept;
 [[nodiscard]] bool dynamic_resolution_offered() noexcept;
+// Whether the renderer's device can trace (rt/rt_caps.h rt_capable, set beside the device's record): the RAY TRACING
+// row is offered and RenderConfig::ray_tracing_enabled takes effect.
+void set_ray_tracing_offered(bool offered) noexcept;
+[[nodiscard]] bool ray_tracing_offered() noexcept;
 
 // The scene target scale config.ini keeps for the next start. The overlay sets it with the live value so config.ini and the
 // running renderer agree.

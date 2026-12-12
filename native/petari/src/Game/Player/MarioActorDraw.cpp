@@ -30,6 +30,7 @@
 #include "Game/Util/FileUtil.hpp"
 #include "Game/Util/FixedPosition.hpp"
 #include "Game/Util/FootPrint.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/JointUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
@@ -843,6 +844,14 @@ void MarioActor::drawReflectModel() const {
     }
 
     if (!(mShadowMode & 2)) {
+        return;
+    }
+
+    // On ice (mode 2) the game draws him again through the ice as an added picture, its depth a hair farther: the
+    // reflection a mirror would show. While the host traces, the ice is a traced surface whose mirror rays meet his own
+    // body, so that picture is left out (it stood as a pale second Mario under the real reflection). Draw code only:
+    // nothing a step or an actor reads depends on it.
+    if (mShadowMode == 2 && GameLightSignal::tracing()) {
         return;
     }
 

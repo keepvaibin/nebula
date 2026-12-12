@@ -1,0 +1,52 @@
+# The stages the game loads (a StageData/<name>Scenario with its scenariodata.bcsv), from a cook of the US disc by
+# rt_census.rs stage_census, with the sky objects each places (its own tables and its zones'). rt_stages.tsv has a
+# row for each; rt_census.rs refuses one missing.
+stage	sky
+AstroDome	AstroDomeSky VROrbit
+AstroGalaxy	VROrbit
+BattleShipGalaxy	RockPlanetOrbitSky
+BeltConveyerExGalaxy	CloudSky
+BreakDownPlanetGalaxy	VROrbit
+CannonFleetGalaxy	VROrbit
+CocoonExGalaxy	VRDarkSpace
+CosmosGardenGalaxy	GreenPlanetOrbitSky
+CubeBubbleExLv1Galaxy	
+CubeBubbleExLv2Galaxy	VROrbit
+DarkRoomGalaxy	
+EggStarGalaxy	VROrbit
+EpilogueDemoStage	
+FactoryGalaxy	ChildRoomSky
+FileSelect	
+FishTunnelGalaxy	
+FlipPanelExGalaxy	FamicomMarioSky
+FloaterOtaKingGalaxy	
+HeavenlyBeachGalaxy	SummerSky
+HeavensDoorGalaxy	VROrbit
+HellProminenceGalaxy	VRSandwichSun
+HoneyBeeExGalaxy	CloudSky
+HoneyBeeKingdomGalaxy	HalfGalaxySky
+IceVolcanoGalaxy	AuroraSky
+KoopaBattleVs1Galaxy	KoopaVS1Sky
+KoopaBattleVs2Galaxy	KoopaVS2Sky VRE3 VREI
+KoopaBattleVs3Galaxy	GalaxySky
+KoopaJrShipLv1Galaxy	
+LibraryRoom	
+OceanFloaterLandGalaxy	GalaxySky
+OceanPhantomCaveGalaxy	VROrbit
+OceanRingGalaxy	SummerSky
+PeachCastleFinalGalaxy	GalaxySky
+PeachCastleGardenGalaxy	GalaxySky
+PhantomGalaxy	PhantomSky
+ReverseKingdomGalaxy	HalfGalaxySky
+SandClockGalaxy	DesertSky
+SkullSharkGalaxy	PhantomSky
+SnowCapsuleGalaxy	AuroraSky
+StarDustGalaxy	MilkyWaySky
+SurfingLv1Galaxy	
+SurfingLv2Galaxy	SummerSky
+TamakoroExLv1Galaxy	CloudSky
+TamakoroExLv2Galaxy	CloudSky
+TearDropGalaxy	GalaxySky VROrbit
+TeresaMario2DGalaxy	PhantomSky
+TransformationExGalaxy	VROrbit
+TriLegLv1Galaxy	
