@@ -637,11 +637,14 @@ def built_in(program):
     return None
 
 
-# The tree's paths the pinned LumaLink builds from (its nebula/): Nebula's workspace files, the two crates, the text
+# The tree's paths the pinned LumaLink builds from (its nebula/): the CMake root (lumalink-core's build script reads
+# the release from its project line), the SDK's luma.h (lumalink-core's own-target test reads LUMA_API from it),
+# Nebula's workspace files, the two crates, the text
 # table luma-validate's build script reads, and what nebula-import compiles in (include_bytes and include_str: the
 # placeholder, the shader headers and program table, the store version). A build that reads any other tree path
 # fails (check_nebula_inputs; a file missing from the copy fails the compile, which names it).
-NEBULA_INPUTS = ("Cargo.toml", "Cargo.lock", "crates/nebula-import", "crates/luma-validate", "localization/NebulaText.tsv",
+NEBULA_INPUTS = ("CMakeLists.txt", "Cargo.toml", "Cargo.lock", "crates/nebula-import", "crates/luma-validate",
+                 "localization/NebulaText.tsv", "native/include/luma.h",
                  "data/placeholder", "runtime/include/galaxy/store_version.inc", "runtime/src/render/materials",
                  "runtime/src/render/programs/table.tsv")
 
