@@ -123,6 +123,9 @@ public:
     void rt_add(void*, unsigned, unsigned) noexcept {}
     [[nodiscard]] bool rt_reactive_begin(rt::TextureView&) noexcept { return false; }  // the mask is the raster's alone
     void rt_reactive_end() noexcept {}
+    // A target the tracer drew as a pass reads it (renderer_d3d12.h rt_target_read_begin): none, as rt_add.
+    [[nodiscard]] bool rt_target_read_begin(std::uint64_t, rt::TextureView&) noexcept { return false; }
+    void rt_target_read_end(std::uint64_t) noexcept {}
     // The clear layer (renderer_d3d12.h rt_over): none, as rt_add.
     void rt_over(void*, unsigned, unsigned) noexcept {}
     [[nodiscard]] bool rt_over_ready() const noexcept { return false; }
