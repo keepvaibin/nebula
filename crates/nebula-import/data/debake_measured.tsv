@@ -1,0 +1,210 @@
+# The audit numbers (nebula-import debake-audit on the US disc) behind each debake row of rt_materials.tsv: the group, the share given, the auto measurement of the material
+# (vertices, share lifted, median and 95th percentile gain, share at the cap, median linear luminance, edge hue change, whether the directional fit held) and, for a lowered share, the same
+# material's cap share and median gain with that share given. A test holds every row of the table to its group's rule and to these numbers.
+stem	material	group	debake	vertices	lifted	median_gain	p95_gain	at_cap	median_l	edge_hue	fit	at_cap_after	median_gain_after
+astrobasec	floorline_v	A1	0	375	0.8080	1.056	1.193	0.0000	0.6724	0.0053	no		
+astrodomeentrancewell	tileline_v	A1	0	84	0.8214	3.359	3.993	0.4643	0.2203	0.0797	held		
+astrodomekitchen	Shadow01_v_x	A1	0	30	0.8333	1.738	2.780	0.0000	0.1248	0.0000	no		
+battleshipelevator	yellowline_v	A1	0	186	0.9946	1.125	1.524	0.0000	0.6818	0.0000	held		
+battleshipelevatorcover	yellowline_v	A1	0	186	1.0000	1.137	1.695	0.0000	0.6818	0.0000	held		
+broadbeanmovestepa	isekiline_v	A1	0	184	0.9239	2.390	3.970	0.3261	0.2372	0.0144	held		
+broadbeanmovestepb	lineiseki_v	A1	0	176	0.7614	1.084	1.292	0.0000	0.4923	0.0067	no		
+choconveyorplanetc	dishline_v	A1	0	294	0.6667	1.621	3.504	0.0000	0.3185	0.0000	held		
+flagdiscplanetalow	lineflog_low_v	A1	0	350	0.5571	1.140	4.000	0.2143	1.0000	0.0000	held		
+glassbottledishplanet	dishline_v	A1	0	294	0.6667	1.727	3.738	0.0000	0.3185	0.0000	held		
+hugebattleshipplanet	partsLine_v	A1	0	334	0.9251	1.727	4.000	0.2844	0.1981	0.0000	held		
+jumpbeamerroomplanet	yellowline_v	A1	0	393	0.8550	1.131	2.225	0.0254	0.6240	0.0000	no		
+koopavs3cylinderinsideplanet	shadow_v	A1	0	14	1.0000	1.361	1.361	0.0000	0.1369	0.0000	no		
+lavajshapeplanet	JkonkHighLIghtLine_v	A1	0	2029	0.9384	1.401	2.673	0.0000	0.2159	0.0020	no		
+marbleplanetelectronshadow	BackMat_v_x	A1	0	359	0.1811	1.000	2.437	0.0000	1.0000	0.0000	no		
+nutshipfleetplanet	midoriline_v	A1	0	4165	0.9522	1.795	3.982	0.0559	0.2462	0.0000	held		
+oceanjshapeplanet	JkonkHighLIghtLine_v	A1	0	3819	0.9432	1.448	2.797	0.0000	0.2705	0.0000	no		
+oceanjshapeplanetlow	JkonkHighLIghtLine_v	A1	0	602	0.7475	1.419	2.801	0.0000	0.6038	0.0000	no		
+puffballplanetb	isekiline_v	A1	0	134	0.6493	1.294	3.985	0.2313	0.0672	0.1034	held		
+puffballplanetc	isekiline_v	A1	0	92	0.6522	1.584	3.960	0.2500	0.1140	0.1110	held		
+reversegravityroomplanet	greenlinefloor_v	A1	0	260	0.8769	1.098	1.217	0.0000	0.1365	0.0140	no		
+sandcapsuleinsideplanet	LineDummyMat_v	A1	0	220	0.9409	1.509	2.242	0.0000	0.1981	0.0000	no		
+spindrivershadow	StarShadow_v	A1	0	180	1.0000	1.388	1.388	0.0000	0.1329	0.0000	no		
+superspindrivershadow	StarShadow_v	A1	0	310	1.0000	1.388	1.388	0.0000	0.1329	0.0000	no		
+bombbird	CockscombMat_v	A2	0	41	0.4146	1.000	1.783	0.0000	0.5119	1.9437	no		
+dinopackunbattlelv2planet	Lava_v	A2	0	4398	0.5325	1.072	2.326	0.0000	0.2267	1.3425	no		
+dodoryu	DodoryuMet_Mat_v	A2	0	448	0.5312	1.013	1.105	0.0000	0.4342	1.2619	no		
+koopabattlemapplanet	MetalSideMat_v	A2	0	952	0.6975	2.138	4.000	0.1933	0.1896	1.3054	no		
+koopabattlemapplanetvs3lv3	MetalSideMat_v	A2	0	952	0.6975	2.138	4.000	0.1933	0.1896	1.3054	no		
+koopavs3rotatestepd	side00_v	A2	0	374	0.9599	2.450	3.038	0.0000	0.0686	2.5462	no		
+lavabreakbridge	Rock_m_v	A2	0	66	0.8030	1.443	2.350	0.0152	0.1335	1.0536	no		
+lavameteoplanet	wall_m_v	A2	0	1600	0.6281	1.264	4.000	0.1837	0.0685	1.1408	no		
+lavameteoplanetmiddle	wall_m_v	A2	0	1084	0.7426	2.059	4.000	0.2205	0.0805	1.2450	no		
+lavarotatestepsplanet	Pipe_v	A2	0	750	0.7667	1.293	2.620	0.0053	0.1378	1.1809	no		
+milkywaysky	StarAndGalaxy_v	A2	0	3384	0.6108	1.116	1.942	0.0000	0.4896	1.8149	no		
+minidarkroomgalaxy	StoneWall04_v	A2	0	304	0.4704	1.000	1.118	0.0000	0.5333	1.6371	no		
+minioceanphantomcavegalaxy	Grass_v	A2	0	262	0.8053	1.799	3.419	0.0305	0.0377	1.5559	no		
+tripodbossheadlight	RedLamp_v_x	A2	0	295	0.3559	1.000	1.289	0.0000	0.3532	1.9213	no		
+waterroadcaveplanetlow	WaterRoadCaveStepA:PhantomCaveStepA_00_v	A2	0	224	0.8214	1.132	2.014	0.0000	0.3856	1.6995	no		
+astrobasec	BlueMetal_v	C	0.5	3158	0.9487	1.296	4.000	0.0583	0.3698	0.1832	no	0.0168	1.221
+astrobasecenterb	WhiteMetalMat_v	C	0.5	2755	0.9405	1.873	4.000	0.1390	0.2346	0.0424	no	0.0000	1.621
+astrochildroom	purpleflower_v	C	0.5	292	0.8596	1.887	4.000	0.2226	0.2232	0.0000	no	0.0240	1.632
+astrochildroom	yellowflower_v	C	0.5	917	0.8779	1.727	4.000	0.0992	0.2582	0.0000	no	0.0120	1.512
+astrodomecomet	CometMat_v	C	0.3	333	0.5766	1.188	4.000	0.2883	1.0000	0.0000	no	0.0000	1.083
+astrodomecometbloom	CometMat_v	C	0.3	318	0.5566	1.188	4.000	0.2673	1.0000	0.0000	no	0.0000	1.083
+astrodomeobservatory	FloorMat1_v	C	0.5	1514	0.9115	1.615	4.000	0.0971	0.3849	0.0705	no	0.0000	1.458
+astrodometower	MoutainMat_v	C	0.3	1547	0.8526	1.210	4.000	0.0769	0.7454	0.0000	no	0.0000	1.092
+bluestarcupsuleplanet	RingMat_v	C	0.5	1289	0.6455	1.093	4.000	0.2172	0.5258	0.0503	no	0.0000	1.093
+breakablecage	sabi_v	C	0.3	3072	0.5524	1.097	4.000	0.1042	0.7835	0.0000	no	0.0000	1.067
+breakablecagel	gaeasu_v	C	0.5	3001	0.5595	1.341	4.000	0.1006	0.3050	0.0000	no	0.0000	1.253
+breakablefixation	sabi_v	C	0.3	3072	0.5472	1.117	4.000	0.1097	0.7835	0.0000	no	0.0000	1.068
+broadbeancrowdplanetlow	Block_low_v	C	0.3	60	0.8500	1.271	4.000	0.2000	0.5418	0.0338	no	0.0000	1.117
+cannonfortresscollapseplanet	orenjibox_v	C	0.5	12576	0.8527	1.297	3.976	0.0547	0.3005	0.0000	no	0.0277	1.209
+cannonstormgcaptureplanet	PipeA02_v	C	0.5	1438	0.8887	1.506	4.000	0.0584	0.4793	0.0000	no	0.0111	1.367
+cannonstormgcaptureplanet	taiho1_v	C	0.5	1050	0.7629	1.156	4.000	0.0867	0.3140	0.0000	no	0.0152	1.126
+childroomsky	mat00_v	C	0.5	72	0.8889	2.293	4.000	0.3333	0.2789	0.0000	no	0.0000	1.894
+childroomsky	wall_v	C	0.5	176	0.9091	2.293	4.000	0.2727	0.2789	0.0000	no	0.0000	1.894
+childroomsky	white_v	C	0.3	288	0.6111	2.103	4.000	0.1667	0.3185	0.0000	no	0.0000	1.409
+choconveyorplaneta	sponge01_v	C	0.5	1319	0.8916	1.515	4.000	0.1365	0.2542	0.0000	no	0.0000	1.399
+choconveyorplanetb	belt00_v	C	0.5	586	0.8942	1.325	4.000	0.1502	0.5089	0.0000	no	0.0000	1.262
+choconveyorplanetblow	belt00_v	C	0.5	586	0.8942	1.325	4.000	0.1502	0.5089	0.0000	no	0.0000	1.262
+cometnearorbitsky	Space_Mat_v	C	0.5	257	0.7082	1.379	4.000	0.1829	0.2975	0.3348	no	0.0000	1.281
+dandelionhillplanet	tree_v	C	0.5	1000	0.8160	1.319	4.000	0.1210	0.3916	0.0000	no	0.0050	1.239
+deathpromenade2dplanet	lambert5_v	C	0.5	7246	0.7717	1.601	4.000	0.0756	0.2159	0.0007	no	0.0003	1.436
+desertmovingland	DeathSand_v	C	0.5	756	0.7566	1.150	4.000	0.3175	0.5711	0.0000	no	0.0000	1.114
+desertmovinglandsmall	DeathSand_v	C	0.5	1768	0.8959	1.885	4.000	0.2081	0.2307	0.0000	no	0.0000	1.629
+dorayakifortressplanet	GrassMaskMat_v	C	0.5	907	0.4520	1.000	4.000	0.0540	0.7900	0.1155	no	0.0386	1.000
+dossun	Body_v(3)	C	0.5	1084	0.7380	1.088	4.000	0.0627	0.4287	0.0000	no	0.0185	1.062
+doughnutplanet	whitepla_v	C	0.3	4491	0.8303	1.238	4.000	0.1374	0.4179	0.0000	no	0.0218	1.114
+doughnutplanetlow	mamekawa_lod_v	C	0.5	1739	0.7062	1.338	4.000	0.1788	0.3095	0.0000	no	0.0023	1.251
+dragonheadflower	lambert4_v	C	0.5	2853	0.6299	1.215	4.000	0.0666	0.7011	0.0000	no	0.0459	1.170
+electricbazooka	WaterBazooka2_v	C	0.5	1806	0.7193	1.129	4.000	0.1334	0.3419	0.0000	no	0.0000	1.120
+floaterlandpartsa	meisaiwall_v	C	0.5	108	0.9074	1.753	4.000	0.0833	0.3564	0.0000	no	0.0000	1.541
+floaterlandpartsb	meisaiwall_v	C	0.5	108	0.9074	1.753	4.000	0.0833	0.3564	0.0000	no	0.0000	1.541
+ghostshipcaveplanetlow	Sand64_v	C	0.3	873	0.7297	1.548	4.000	0.2474	0.3231	0.0174	no	0.0023	1.223
+heavensdoorblackholeplanet	rock01_v	C	0.5	2807	0.8803	1.754	4.000	0.0574	0.2423	0.0000	no	0.0210	1.553
+heavensdoormysteriousplanet	Kabe00_v	C	0.3	683	0.7950	1.576	4.000	0.0761	0.3050	0.0000	no	0.0059	1.265
+holediskdeathsandplanet	M_tsunagi_B_v	C	0.5	701	0.7332	1.352	4.000	0.0656	0.2159	0.0000	no	0.0000	1.304
+holediskdeathsandplanet	M_tsunagi_v	C	0.5	663	0.8205	1.292	4.000	0.0784	0.3185	0.0004	no	0.0347	1.260
+holediskdeathsandplanet	SandDeath_v	C	0.5	1285	0.6739	1.565	4.000	0.0825	0.5210	0.0000	no	0.0000	1.411
+holediskdeathsandplanet	SandTileMat_v	C	0.3	975	0.7805	1.277	4.000	0.1610	0.6867	0.0000	no	0.0000	1.119
+honeyqueenmiddle	FurHoneyQueenBody_v	C	0.5	1234	0.5308	1.018	4.000	0.0543	0.7231	0.0000	no	0.0032	1.014
+hugebattleshipplanetentrance	floor_v	C	0.5	986	0.8499	1.449	4.000	0.0791	0.2789	0.0000	no	0.0294	1.337
+icemountainplanet	Ice01_v	C	0.5	305	0.9672	1.475	4.000	0.0689	0.4605	0.0272	no	0.0361	1.348
+icevolcanobalancestepb	StoneWall01_v	C	0.5	767	0.8149	1.515	4.000	0.0652	0.3968	0.0145	no	0.0130	1.379
+jumpbeamerroomplanet	bluepla_v	C	0.5	5993	0.4068	1.006	4.000	0.0589	0.6514	0.0000	no	0.0000	1.006
+jumpbeamerroomplanet	floorvase_v	C	0.5	7328	0.8364	1.283	4.000	0.1427	0.3005	0.0000	no	0.0315	1.245
+jumpbeamerroomplanet	metalami_v	C	0.5	94	0.9574	1.153	4.000	0.1489	0.4125	0.0000	no	0.0000	1.115
+kameckshiplv1	k_ki00_v	C	0.3	701	0.8887	1.873	4.000	0.1427	0.3278	0.0987	no	0.0000	1.336
+kameckshiplv1	lambert22_v	C	0.5	94	0.5851	1.135	4.000	0.0638	0.8228	0.0000	no	0.0213	1.102
+koopabattlemapplanet	LavaMat_v	C	0.3	3673	0.4503	1.000	4.000	0.2380	0.9734	0.0000	no	0.0000	1.000
+koopabattlemapplanetbloom	LavaMat_v	C	0.3	3693	0.4533	1.000	4.000	0.2388	0.9647	0.0000	no	0.0000	1.000
+koopabattlemapplanetvs2	LavaMat_v	C	0.3	3673	0.4503	1.000	4.000	0.2380	0.9734	0.0000	no	0.0000	1.000
+koopabattlemapplanetvs2bloom	LavaMat_v	C	0.3	3693	0.4533	1.000	4.000	0.2388	0.9647	0.0000	no	0.0000	1.000
+koopabattlemapplanetvs3lv3	LavaMat_v	C	0.3	3673	0.4503	1.000	4.000	0.2380	0.9734	0.0000	no	0.0000	1.000
+koopabattlemapplanetvs3lv3bloom	LavaMat_v	C	0.3	3693	0.4533	1.000	4.000	0.2388	0.9647	0.0000	no	0.0000	1.000
+koopajrkillershipa	KoopaShipB_0508:k_tetu01_v(3)	C	0.3	248	0.2258	1.000	4.000	0.0968	1.0000	0.0000	no	0.0000	1.000
+koopajrkillershipa	KoopaShipB_0508:k_tetu01_v(4)	C	0.3	251	0.2231	1.000	4.000	0.0956	1.0000	0.0000	no	0.0000	1.000
+koopajrkillershipa	KoopaShipB_0508:k_tetu01_v(5)	C	0.3	248	0.2258	1.000	4.000	0.0968	1.0000	0.0000	no	0.0000	1.000
+koopajrkillershipa	KoopaShipB_0508:k_tetu01_v(6)	C	0.3	251	0.2231	1.000	4.000	0.0956	1.0000	0.0000	no	0.0000	1.000
+koopashipa	KoopaShipB_0508:k_tetu01_v(3)	C	0.3	251	0.2470	1.000	4.000	0.0996	1.0000	0.0000	no	0.0000	1.000
+koopashipa	KoopaShipB_0508:k_tetu01_v(4)	C	0.3	251	0.2470	1.000	4.000	0.0996	1.0000	0.0000	no	0.0000	1.000
+koopashipa	KoopaShipB_0508:k_tetu01_v(5)	C	0.3	251	0.2470	1.000	4.000	0.0996	1.0000	0.0000	no	0.0000	1.000
+koopashipa	KoopaShipB_0508:k_tetu01_v(6)	C	0.3	251	0.2470	1.000	4.000	0.0996	1.0000	0.0000	no	0.0000	1.000
+koopashipb	k_ki03_v	C	0.3	194	0.9485	2.067	4.000	0.1289	0.2542	0.0396	no	0.0000	1.399
+koopashipmanholecover	lambert23_v	C	0.5	553	0.7143	1.252	4.000	0.1736	0.3185	0.0000	no	0.0000	1.189
+koopavs1partsreversegroad	stone06_v	C	0.5	725	0.8317	1.255	4.000	0.3283	0.2705	0.0000	no	0.0000	1.230
+koopavs1partsreversegroad	wall00_v	C	0.5	179	0.9218	1.255	4.000	0.0894	0.3763	0.0000	no	0.0000	1.199
+koopavs1partsstairroad	stone03_v	C	0.5	5329	0.8793	1.284	4.000	0.0595	0.2664	0.0072	no	0.0009	1.233
+koopavs2partsreststepg	greencarpet_v	C	0.5	129	0.8837	1.375	4.000	0.1163	0.5149	0.0000	no	0.0465	1.294
+kuribo	KuriboAll_v	C	0.5	1733	0.4766	1.000	4.000	0.0652	0.6724	0.0000	no	0.0156	1.000
+lavafalldowncolumna	Rock_m_v(4)	C	0.5	508	0.8701	1.590	4.000	0.0906	0.2599	0.6111	no	0.0000	1.432
+lavafalldowncolumnb	Rock_m_v(2)	C	0.5	302	0.8311	1.708	4.000	0.0828	0.2200	0.7442	no	0.0066	1.521
+lavafalldowncolumnb	Rock_m_v(4)	C	0.5	405	0.8617	1.900	4.000	0.0840	0.2119	0.6653	no	0.0000	1.645
+lavafloatingstepb	WebMat_v	C	0.5	162	0.7716	1.301	4.000	0.0556	0.6308	0.0000	no	0.0000	1.219
+lavahomeplanet	InRock01_v	C	0.3	1534	0.8553	2.764	4.000	0.2692	0.2051	0.0000	no	0.0000	1.599
+lavajshapeplanetlow	Ground_v	C	0.5	608	0.8964	1.597	4.000	0.1217	0.4397	0.0000	no	0.0444	1.437
+lavamazecubeplanet	LeefMat_v	C	0.5	3861	0.8972	1.994	4.000	0.3033	0.2474	0.0440	no	0.0026	1.700
+lavamazecubeplanetlow	LeefMat_v	C	0.5	1630	0.8994	1.709	3.983	0.0785	0.3249	0.0598	no	0.0012	1.513
+lavaobstaclerockhomeb	Wall04_v	C	0.5	104	0.8846	1.596	4.000	0.2788	0.2582	0.1091	no	0.0000	1.465
+lavarotateplanetstartstep	floor_m_v	C	0.5	408	0.4044	1.000	4.000	0.0613	0.5245	0.1880	no	0.0392	1.000
+lavashelltower	Rock_m_v	C	0.3	3800	0.9732	2.124	4.000	0.1903	0.2397	0.3240	no	0.0268	1.426
+lavashelltower	floor_m_v	C	0.5	3431	0.9073	1.361	4.000	0.0694	0.3180	0.1461	no	0.0452	1.279
+mariolauncherroomplanet	whiteplastic_v	C	0.5	14777	0.8108	1.349	4.000	0.0753	0.3813	0.0000	no	0.0417	1.262
+mechakoopapartsarmleft	lambert42_v	C	0.5	1561	0.9013	1.756	4.000	0.0596	0.2159	0.0000	no	0.0013	1.542
+mechakoopapartsbodylow	lambert39_v	C	0.5	1976	0.9044	1.290	4.000	0.0865	0.3813	0.0101	no	0.0466	1.218
+mechakoopapartsbodylow	lambert40_v	C	0.5	996	0.9649	1.787	4.000	0.0924	0.2159	0.0000	no	0.0000	1.565
+miniaturegalaxyunknownkoopa	UnKnownMat_v	C	0.5	3454	0.6815	1.279	4.000	0.0999	0.2086	0.0000	no	0.0006	1.209
+minibattleshipgalaxy	ground_v	C	0.5	2760	0.9091	1.630	4.000	0.0913	0.2874	0.0000	no	0.0054	1.459
+minieggstargalaxy	Low_a_v	C	0.5	883	0.7803	1.347	4.000	0.1121	0.3651	0.2189	no	0.0045	1.250
+miniheavenlybeachgalaxy	Grass02_v(2)	C	0.3	750	0.9307	1.455	4.000	0.2253	0.2346	0.0000	no	0.0000	1.256
+minihoneybeekingdomgalaxy	wood09_v	C	0.5	192	0.9375	1.704	4.000	0.1250	0.3140	0.0000	no	0.0000	1.510
+miniicevolcanogalaxy	Rock_015_C_v	C	0.5	138	0.9638	1.558	4.000	0.1594	0.3515	0.0000	no	0.0000	1.408
+minikoopajrshiplv1galaxy	KoopaShipB_0509:k_ki03_v(2)	C	0.5	44	0.8182	1.482	3.995	0.1591	0.2232	0.0000	no	0.0000	1.351
+minimechakoopaplanet	Ami_v	C	0.5	208	0.3077	1.000	4.000	0.1731	1.0000	0.0000	no	0.0288	1.000
+minimechakoopaplanet	daidai_v	C	0.3	2253	0.8415	1.414	4.000	0.0688	0.2159	0.0007	no	0.0266	1.256
+minimechakoopaplanetlow	low_v	C	0.5	4097	0.9199	1.787	4.000	0.1572	0.2462	0.0000	no	0.0469	1.569
+minioceanphantomcavegalaxy	TeresaRoomP_Low_v(2)	C	0.5	362	0.7072	1.065	4.000	0.1547	0.4508	0.0000	no	0.0000	1.049
+minitrileglv1galaxy	PipeTex_v	C	0.5	700	0.5600	1.533	4.000	0.4171	0.2918	0.0000	no	0.0000	1.389
+mirrormodelpeachcastle	aa_Gaito_v	C	0.5	691	0.5586	1.040	4.000	0.0695	0.4390	0.1584	no	0.0000	1.040
+oceanringplanetlowinwater	LawnA_v	C	0.5	1239	0.4278	1.000	4.000	0.1146	0.9332	0.0585	no	0.0000	1.000
+oceanringplanetlowinwater	SandDryA_v	C	0.5	5399	0.6736	1.195	4.000	0.0572	0.7084	0.1090	no	0.0204	1.155
+oceanringplanetlowinwater	StoneWallB_v	C	0.3	1336	0.6437	1.229	4.000	0.1744	0.7815	0.0445	no	0.0000	1.100
+oceanringruinscolumn	TempMat_v	C	0.3	1575	0.8317	1.464	4.000	0.0705	0.4179	0.1432	no	0.0432	1.160
+onimasuplanet	WoodGrass_00_v	C	0.5	208	0.7115	1.831	4.000	0.1827	0.3185	0.0216	no	0.0000	1.575
+otakingmagma	Wave_v	C	0.3	826	0.6259	1.237	4.000	0.2482	0.6771	0.1748	no	0.0000	1.100
+otakingmagmabloom	Wave_v	C	0.3	826	0.6259	1.237	4.000	0.2482	0.6771	0.1748	no	0.0000	1.100
+peachcastlegardenplanet	aa_Gaito_v	C	0.5	7401	0.6494	1.147	3.953	0.0520	0.3185	0.1303	no	0.0007	1.110
+penguingoodshat	mat_penguin_v	C	0.5	487	0.8316	1.746	4.000	0.0903	0.2705	0.0000	no	0.0000	1.474
+phantomsky	GhostMat_v	C	0.3	373	0.0590	1.000	4.000	0.0590	1.0000	0.0000	no	0.0000	1.000
+phantomtowerplanet	TeresaMansionGatePlanet0330d:lambert9_v	C	0.5	1273	0.8256	1.568	4.000	0.0534	0.2346	0.0000	no	0.0055	1.418
+piefortress	GrassMaskMat_v	C	0.5	907	0.4520	1.000	4.000	0.0540	0.7900	0.1155	no	0.0386	1.000
+piefortresslow	EdgeMat_v(2)	C	0.5	590	0.7610	1.701	4.000	0.0542	0.4413	0.0276	no	0.0475	1.535
+piefortresslow	GrassMaskMat_v	C	0.5	833	0.4406	1.000	4.000	0.0588	0.8239	0.1136	no	0.0420	1.000
+puffballplaneta	flowerleaf_v	C	0.3	2914	0.7117	1.366	4.000	0.1784	0.3961	0.0910	no	0.0178	1.155
+quarterrollgravityroomplanet	midoritekkotu_v	C	0.5	7458	0.7907	1.290	3.960	0.0501	0.5210	0.0000	no	0.0122	1.224
+raygunplanet	GS_Wood_v(2)	C	0.3	279	0.8208	1.407	4.000	0.1362	0.2705	0.0000	no	0.0430	1.224
+raygunplanet	GS_Wood_v(3)	C	0.5	475	0.8337	1.379	4.000	0.1095	0.4969	0.0009	no	0.0000	1.280
+raygunplanet	Metal_v	C	0.5	3942	0.8262	1.322	4.000	0.0518	0.3185	0.0002	no	0.0236	1.284
+reversegravitytowerinside	CollOp_MapColor00000_1_v	C	0.5	97	0.7113	1.615	4.000	0.0825	0.3445	0.2475	no	0.0000	1.448
+reversegravitytowerplanetlow	CollOp_MapColor00000_1_v	C	0.5	97	0.7113	1.615	4.000	0.0825	0.3445	0.2475	no	0.0000	1.448
+reversekingdomplanet	gras1_v	C	0.5	1733	0.9209	1.666	4.000	0.1269	0.2159	0.0000	no	0.0398	1.511
+rockbreak	Rock_v	C	0.5	95	1.0000	1.926	4.000	0.0737	0.2420	0.0095	no	0.0000	1.658
+rollingovalplanetparts	whitemetal_v	C	0.5	866	0.8614	1.173	4.000	0.0739	0.5583	0.0000	no	0.0277	1.161
+sandcapsuleinsideplanet	lambert3_v	C	0.5	888	0.8345	1.396	4.000	0.1284	0.2961	0.0000	no	0.0023	1.298
+sandcapsuleoutsideplanet	CapsuleOutMat_v	C	0.5	813	0.9213	1.061	4.000	0.1082	0.7913	0.0000	no	0.0295	1.047
+sandstreamjointplanetb	OrangeRock_v	C	0.5	161	0.9627	2.015	4.000	0.3106	0.2159	0.0000	no	0.0000	1.737
+sandstreamsmallplanet	lambert26_v	C	0.5	1373	0.8602	1.279	4.000	0.0612	0.5520	0.0000	no	0.0000	1.226
+sandstreamsmallplanet	lambert27_v	C	0.5	670	0.8463	1.329	4.000	0.1075	0.4910	0.0000	no	0.0000	1.272
+sandupdowntrirock	SandUpDownTowerTop0522b:lambert16_v(2)	C	0.3	167	0.7186	1.810	4.000	0.1737	0.2966	0.0587	no	0.0120	1.385
+sandupdowntrirock	SandUpDownTowerTop0522b:lambert16_v(3)	C	0.3	117	0.5385	1.147	4.000	0.1880	0.4268	0.0366	no	0.0342	1.147
+scaledownrelayplanet	Kabe00_v	C	0.3	683	0.7950	1.576	4.000	0.0761	0.3050	0.0000	no	0.0059	1.265
+skeletalfishboss	BoneACrack_v	C	0.5	5147	0.8403	1.457	4.000	0.0828	0.2705	0.0000	no	0.0326	1.342
+skeletalfishboss	BoneA_v	C	0.5	5147	0.8403	1.457	4.000	0.0828	0.2705	0.0000	no	0.0326	1.342
+skeletalfishbossbreak	BoneA_v	C	0.5	5147	0.8403	1.457	4.000	0.0828	0.2705	0.0000	no	0.0326	1.342
+skeletalfishbossbreak	BoneA_v(2)	C	0.5	3424	0.9048	1.567	4.000	0.1098	0.3564	0.0000	no	0.0488	1.409
+skeletalfishbossheada	BoneACrack_v	C	0.5	3432	0.9050	1.568	4.000	0.1096	0.3564	0.0000	no	0.0487	1.409
+skeletalfishbossheada	BoneA_v	C	0.5	3432	0.9050	1.568	4.000	0.1096	0.3564	0.0000	no	0.0487	1.409
+snowcapsuleplanet	ishdatami_v	C	0.5	1249	0.9223	1.773	4.000	0.0769	0.3050	0.0011	no	0.0104	1.537
+springwaterplanet	kusa00A_v	C	0.5	765	0.6967	1.225	4.000	0.0510	0.4621	0.0000	no	0.0431	1.211
+starmanfort	Brck66S4_v	C	0.5	1926	0.8681	1.748	4.000	0.0524	0.3059	0.0533	no	0.0119	1.551
+starmanfort	Brck66S6_v	C	0.5	357	0.9384	1.651	3.714	0.0504	0.2888	0.0706	no	0.0000	1.481
+starmanfort	Brck66S9_v	C	0.5	275	0.6582	1.274	2.746	0.0509	0.5271	0.1610	no	0.0000	1.251
+starmanfort	Grnd01L_v	C	0.5	556	0.9209	1.885	4.000	0.1061	0.2588	0.0988	no	0.0090	1.629
+starmanfort	Lawn6_v	C	0.5	3158	0.8936	1.588	4.000	0.1260	0.2078	0.0619	no	0.0025	1.427
+starmanfort	Shng09S2_v	C	0.3	333	0.8649	1.909	4.000	0.1952	0.2857	0.0842	no	0.0150	1.357
+submarinevolcanoplanetlow	SmallVolcano1_v	C	0.5	322	0.9099	1.488	4.000	0.0528	0.2101	0.3472	no	0.0000	1.374
+submarinevolcanoplanetlow	SoilA_v	C	0.5	530	0.8396	1.377	4.000	0.0528	0.4564	0.0019	no	0.0245	1.283
+submarinevolcanoplanetlow	StoneKonk_v	C	0.3	721	0.8280	1.313	4.000	0.1110	0.4793	0.0015	no	0.0000	1.134
+surfingracetutorialparts	Grass_00_v	C	0.3	161	0.8137	1.131	4.000	0.0621	0.5583	0.0000	no	0.0000	1.050
+surfingracetutorialparts	Sand_00_v	C	0.5	64	0.5938	1.017	4.000	0.0625	0.5271	0.0000	no	0.0000	1.013
+teresamansionlighta	LightCover_v	C	0.5	324	0.4815	1.005	4.000	0.0926	0.5089	0.0000	no	0.0370	1.001
+teresamansionlightb	LightCover_v	C	0.5	324	0.4815	1.000	4.000	0.0926	0.5089	0.0000	no	0.0370	1.000
+teresamansionplanetalow	lambert22_v	C	0.5	2670	0.9064	2.105	4.000	0.1206	0.2502	0.0001	no	0.0135	1.762
+teresaracer	Shield_mat_v	C	0.5	1099	0.3985	1.000	4.000	0.2157	0.6376	0.0000	no	0.0036	1.000
+tombspiderplanet	MainMat_v(5)	C	0.5	4593	0.8173	1.498	4.000	0.1012	0.2471	0.0422	no	0.0000	1.367
+tshapeplanet	MetalA_v	C	0.5	12703	0.7544	1.276	4.000	0.0859	0.3140	0.0000	no	0.0089	1.215
+tshapeplanet	MetalE_v	C	0.5	840	0.7738	1.059	4.000	0.0595	0.6038	0.0000	no	0.0167	1.055
+twilightair	Cloud01Mat_v_x(2)	C	0.3	205	0.5024	1.295	4.000	0.2049	0.5711	0.0000	no	0.0000	1.127
+vrorbit	Space_Mat_v	C	0.5	257	0.1245	1.000	4.000	0.1245	0.6351	0.2136	no	0.0000	1.000
+waterbazooka	WaterBazooka2_v	C	0.5	1806	0.7193	1.129	4.000	0.1334	0.3419	0.0000	no	0.0000	1.120
+waterbazookacapsule	WBCapsuleFrame_Mat_v	C	0.5	896	0.6763	1.066	4.000	0.0681	0.4678	0.0000	no	0.0000	1.053
+waterbazookacapsule	WBCapsuleFrame_Mat_v(2)	C	0.5	896	0.6763	1.066	4.000	0.0681	0.4678	0.0000	no	0.0000	1.053
+submarinevolcanoplanet	CutStoneB_v	D	0	2713	0.9362	3.263	3.988	0.4467	0.0931	0.0482	held		
+submarinevolcanoplanet	SandA_v	D	0	652	0.9433	2.788	3.983	0.3911	0.1500	0.0428	held		
+submarinevolcanoplanetlow	CutStoneB_v	D	0	444	0.9707	3.974	3.996	0.6644	0.0467	0.0830	held		

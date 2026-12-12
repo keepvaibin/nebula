@@ -2260,6 +2260,32 @@ void test_fade_stencil() {
               volume.write_mask == kGameStencilMask && if_zero.front.compare == StencilCompare::Equal &&
               if_zero.compare_mask == kGameStencilMask && !if_zero.draw_reference && !stencil_state(0u).enabled,
           "fade pattern: the game's stencil keeps its four bits and its tests");
+    // The traced frame's fill (kStateFillPark, kStateFillHeld, kStateParkClear) on a stencil's values, as the GPU
+    // applies them: the test through the compare mask against the reference, REPLACE or ZERO through the write mask.
+    const auto apply = [](const StencilState& s, unsigned value) {
+        const unsigned ref = kParkStencilBit & s.compare_mask, seen = value & s.compare_mask;
+        const bool pass = s.front.compare == StencilCompare::Always || (s.front.compare == StencilCompare::Equal && ref == seen) ||
+                          (s.front.compare == StencilCompare::NotEqual && ref != seen);
+        if (!pass) {
+            return std::pair<bool, unsigned>{false, value};
+        }
+        const unsigned written = s.front.pass == StencilOp::Replace ? kParkStencilBit : 0u;
+        return std::pair<bool, unsigned>{true, (value & ~static_cast<unsigned>(s.write_mask)) | (written & s.write_mask)};
+    };
+    const std::uint32_t fill = NEBULA_STATE_STENCIL(NEBULA_STENCIL_IF_SET, NEBULA_STENCIL_ZERO);
+    const StencilState park = stencil_state(fill | kStateFillPark), held = stencil_state(fill | kStateFillHeld),
+                       clear = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO) | kStateParkClear);
+    const auto marked = apply(park, 0x03u), unmarked = apply(park, 0x00u);
+    check(marked.first && marked.second == kParkStencilBit && !unmarked.first && unmarked.second == 0u && park.draw_reference,
+          "traced fill: at its place the game's bits clear where it draws, the bit parked there alone");
+    const auto drawn = apply(held, kParkStencilBit | 0x02u), undrawn = apply(held, 0x05u);
+    check(drawn.first && drawn.second == 0x02u && !undrawn.first && undrawn.second == 0x05u,
+          "traced fill: held, it draws where the bit stands alone and clears it, the game's later bits kept");
+    const auto cleared = apply(clear, kParkStencilBit | 0x01u);
+    check(cleared.first && cleared.second == 0x01u && clear.write_mask == kParkStencilBit,
+          "traced fill: the player's visible draws clear the bit alone");
+    check((stencil_state(kStateFadeBelow).compare_mask & kParkStencilBit) != 0u,
+          "traced fill: the bit is a step bit (the walker draws no fading form while it is parked)");
 }
 
 }  // namespace

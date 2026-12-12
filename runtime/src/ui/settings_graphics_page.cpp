@@ -126,9 +126,12 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         },
                         "HIGHER FINDS MORE EDGES"});
     }
+    // Ray tracing on (and offered): the renderers take no MSAA and no screen-space occlusion under it (the tracer reads
+    // the scene's single-sample depth, and its sky and bounce light is the occlusion), so those rows go while it runs.
+    const bool traced = state.ray_tracing_offered && render.ray_tracing_enabled;
     // MSAA up to the samples the renderer's scene target takes (P-087): the row shows the count that runs. None: no row.
     const unsigned most_samples = std::bit_floor(std::clamp(state.msaa_max_samples, 1u, 8u));
-    if (!temporal && most_samples > 1u) {
+    if (!temporal && !traced && most_samples > 1u) {
         const unsigned samples = std::bit_floor(std::clamp(render.msaa_samples, 1u, most_samples));
         const std::string value = samples <= 1u ? "OFF" : std::to_string(samples) + "X";
         rows.push_back({"MSAA", value,
@@ -279,7 +282,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             ? "HIGHLIGHTS, SOFT SKY LIGHT AND SHINIER METALS FROM THE GAME'S OWN LIGHTS"
                             : "PER PIXEL LIGHTS EVERY PIXEL INSTEAD OF EVERY CORNER"});
     }
-    {
+    if (!traced) {
         static constexpr const char* kOcclusion[] = {"OFF", "SSAO", "GTAO"};
         const auto occlusion_mode = [](const RenderConfig& config) {
             return !config.ambient_occlusion ? 0u : config.ambient_occlusion_ssao ? 1u : 2u;
@@ -291,6 +294,91 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             draft.ambient_occlusion_ssao = mode == 1u;
                         },
                         "SOFT SHADOWS IN CORNERS, CREASES AND WHERE THINGS MEET THE GROUND"});
+    }
+    if (state.ray_tracing_offered) {
+        // The preset sets every part below; a part changed on its own makes it CUSTOM, from the levels shown.
+        static constexpr const char* kPresets[] = {"OFF", "LOW", "MEDIUM", "HIGH", "ULTRA", "CUSTOM"};
+        static constexpr const char* kLevels[] = {"OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"};
+        rows.push_back({"RAY TRACING PRESET", kPresets[render.ray_tracing_preset()],
+                        [](RenderConfig& draft, int delta) {
+                            // CUSTOM is offered only where it is already set: the preset steps through the five.
+                            const unsigned now = draft.ray_tracing_preset();
+                            const unsigned next = now == 5u ? (delta < 0 ? 4u : 0u) : settings_step(now, 5u, delta);
+                            draft.ray_tracing_enabled = next != 0u;
+                            draft.ray_tracing_custom = false;
+                            if (next != 0u) draft.ray_tracing_quality = next - 1u;
+                        },
+                        "LIGHT, SHADOWS, REFLECTIONS AND WATER TRACED THROUGH THE WHOLE SCENE. HIGHER PRESETS LOWER THE FRAME RATE"});
+        if (render.ray_tracing_enabled) {
+            static constexpr const char* kParts[6] = {"  SUN SHADOWS", "  LOCAL LIGHTS", "  GLOBAL ILLUMINATION",
+                                                      "  REFLECTIONS", "  WATER, GLASS AND CRYSTALS", "  FOG AND LIGHT BEAMS"};
+            static constexpr const char* kPartHelp[6] = {
+                "SHADOWS FROM THE SUN WITH SOFT EDGES. HIGH ADDS TINTED SHADOWS THROUGH GLASS AND WATER",
+                "LAMPS, FIRE, STARS AND GLOWING OBJECTS LIGHT AND SHADOW WHAT IS AROUND THEM",
+                "LIGHT BOUNCES OFF SURFACES AND SOFTLY FILLS SHADED AREAS",
+                "TRACED REFLECTIONS ON METAL, WATER AND POLISHED FLOORS",
+                "WAVES, REFRACTION AND CLEAR DEPTHS IN WATER, GLASS, ICE AND CRYSTALS",
+                "LIGHT SHAFTS THROUGH HAZE, SPOTLIGHT BEAMS AND GLOW UNDER WATER"};
+            unsigned levels[6]{};
+            render.ray_tracing_running_levels(levels);
+            for (unsigned p = 0; p < 6u; ++p) {
+                rows.push_back({kParts[p], kLevels[levels[p]],
+                                [p](RenderConfig& draft, int delta) {
+                                    unsigned running[6]{};
+                                    draft.ray_tracing_running_levels(running);
+                                    running[p] = settings_step(running[p], 5u, delta);
+                                    for (unsigned q = 0; q < 6u; ++q) draft.ray_tracing_levels[q] = running[q];
+                                    draft.ray_tracing_custom = true;
+                                },
+                                kPartHelp[p]});
+            }
+            // What cleans the traced light's noise: AUTO, DLSS Ray Reconstruction where it is installed and supported, NRD
+            // where this build holds it, the game's own filters. A choice this device does not offer shows what runs in
+            // its place (BUILT-IN) and steps from there; Ray Reconstruction without DLSS upscaling says it needs it.
+            {
+                static constexpr const char* kDenoisers[4] = {"AUTO", "RAY RECONSTRUCTION", "BUILT-IN", "NRD"};
+                const auto denoisers_offered = [](const GraphicsPageState& now, unsigned (&options)[4]) {
+                    unsigned count = 0u;
+                    options[count++] = RenderConfig::kRtDenoiserAuto;
+                    if (now.ray_reconstruction_offered) options[count++] = RenderConfig::kRtDenoiserDlss;
+                    if (now.nrd_offered) options[count++] = RenderConfig::kRtDenoiserNrd;
+                    options[count++] = RenderConfig::kRtDenoiserBuiltIn;
+                    return count;
+                };
+                const auto denoiser_shown = [denoisers_offered](const GraphicsPageState& now, unsigned denoiser) {
+                    unsigned options[4]{};
+                    const unsigned count = denoisers_offered(now, options);
+                    return std::find(options, options + count, denoiser) != options + count ? denoiser : RenderConfig::kRtDenoiserBuiltIn;
+                };
+                const unsigned denoiser = denoiser_shown(state, std::min(render.ray_tracing_denoiser, 3u));
+                std::string value = kDenoisers[denoiser];
+                if (denoiser == RenderConfig::kRtDenoiserDlss && render.upscaler != 3u) {
+                    value += " (NEEDS DLSS)";
+                }
+                rows.push_back({"  DENOISER", value,
+                                [&host, denoisers_offered, denoiser_shown](RenderConfig& draft, int delta) {
+                                    const GraphicsPageState now = host.query(draft);
+                                    unsigned options[4]{};
+                                    const unsigned count = denoisers_offered(now, options);
+                                    const unsigned at = denoiser_shown(now, std::min(draft.ray_tracing_denoiser, 3u));
+                                    const unsigned index = static_cast<unsigned>(std::find(options, options + count, at) - options);
+                                    draft.ray_tracing_denoiser = options[settings_step(index, count, delta)];
+                                },
+                                "CLEANS UP THE NOISE OF THE TRACED LIGHT. AUTO USES DLSS RAY RECONSTRUCTION WITH DLSS UPSCALING, AND THE "
+                                "GAME'S OWN FILTERS OTHERWISE"});
+            }
+            // The mark under the player to judge a landing, in RenderConfig::ray_tracing_landing_shadow's order.
+            {
+                static constexpr const char* kLanding[3] = {"OFF", "AIRBORNE", "CLASSIC"};
+                rows.push_back({"  LANDING SHADOW", kLanding[std::min(render.ray_tracing_landing_shadow, 2u)],
+                                [](RenderConfig& draft, int delta) {
+                                    draft.ray_tracing_landing_shadow =
+                                        settings_step(std::min(draft.ray_tracing_landing_shadow, 2u), 3u, delta);
+                                },
+                                "A SOFT MARK UNDER THE PLAYER WHILE IN THE AIR, TO JUDGE A LANDING. CLASSIC SHOWS IT ALWAYS, LIKE THE "
+                                "ORIGINAL GAME"});
+            }
+        }
     }
     {
         {

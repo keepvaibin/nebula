@@ -1852,6 +1852,9 @@ UpscalerCaps upscaler_caps() noexcept {
 #else
     caps.xess = xess_library::available();
     caps.dlss = streamline::dlss_supported();
+#if defined(NEBULA_RT_HOST)
+    caps.dlss_rr = streamline::dlss_rr_supported();
+#endif
     caps.frame_generation = streamline::frame_generation_supported();
     caps.frame_generation_dynamic = streamline::frame_generation_dynamic();
     caps.frame_generation_max = streamline::frame_generation_max();

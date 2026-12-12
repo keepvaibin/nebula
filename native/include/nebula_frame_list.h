@@ -259,6 +259,7 @@ enum {
     NEBULA_CATEGORY_GAME_SHADOW = 127, /* a shadow the game draws itself: a drop shadow's volume and its fill, the
                                           player's alpha shadow, a shadow surface */
     NEBULA_CATEGORY_DRAW = 128, /* + the game's MR::DrawType (those under 128) */
+    NEBULA_CATEGORY_DRAW_PLAYER = NEBULA_CATEGORY_DRAW + 30, /* MR::DrawType_Player: the player's body */
 };
 
 /* A particle the particle material's shapes program draws (particle_shapes.hlsl, R4.4): five rows of four, in the world.
@@ -298,7 +299,8 @@ typedef struct NebulaParticleShape {
     float b[3];
     float frame;     /* NEBULA_PARTICLE_COORD_ROWS: the animation's frame */
     float c[3];
-    uint32_t reserved;
+    uint32_t colour_mode; /* the material's colour mode (particle.hlsl params.x) plus one; 0 not given. The shapes
+                             program does not read it: the tracer lights by an effect's particles in the colour they show */
 } NebulaParticleShape;
 
 /* A glyph a NEBULA_ITEM_INSTANCES draw places (glyph_instances.hlsl, Ui::CharWriter's runs): three rows of four. Its
@@ -483,6 +485,7 @@ enum {
 enum {
     NEBULA_FRAME_HAS_SCENE = 1u << 1,  /* draws a 3D scene */
     NEBULA_FRAME_HOLD = 1u << 2,       /* nothing new to show: the picture shown stays */
+    NEBULA_FRAME_CAMERA_IN_WATER = 1u << 3, /* the scene's camera is inside a body of water (the game's water areas) */
 };
 
 /* Draws the game orders far to near at a camera (FRAME-MODEL 2.15, R7.2): a run of `entry_count` entries from

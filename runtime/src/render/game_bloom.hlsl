@@ -3,8 +3,8 @@
 // operator on the scene target, with the game's own thresholds, blur radii and intensities.
 //
 // DownCS: the source's region in boxes of c_size.z x c_size.z texels into u0, each texel clamped to 1 as the 8-bit scene
-// target keeps it; with c_params.x 1 (HDR output: a float scene keeping the light past white) its real brightness, only
-// below 0 cut.
+// target keeps it; with c_params.x over 0 (HDR output: a float scene keeping the light past white) its real brightness
+// up to c_params.x (bloom::source_ceiling: the tracer's frame at most kTracedCeiling), below 0 cut.
 // BoxCS: a box of c_params.x texels along axis c_size.w (the game's 4 x 4 pixel workspace texel at the internal
 // resolution); with c_params.y >= 0 the selection after it: the colour where its intensity or channel
 // c_params.z (red, green or blue) reaches the boundary c_params.y (bloom::selection_boundary), else black.
@@ -37,10 +37,10 @@ WORK_FORMAT RWTexture2D<float4> u_second : register(u1);
 WORK_FORMAT RWTexture2D<float4> u_third : register(u2);
 SamplerState s_linear : register(s0);
 
-// A source texel as the selection reads it: clamped to 1 as the 8-bit scene target keeps it, or (c_params.x 1, HDR
-// output) its real brightness.
+// A source texel as the selection reads it: clamped to 1 as the 8-bit scene target keeps it, or (c_params.x over 0,
+// HDR output) its real brightness up to c_params.x.
 float3 texel_of(float3 c) {
-    return c_params.x != 0.0f ? max(c, 0.0f) : saturate(c);
+    return c_params.x != 0.0f ? clamp(c, 0.0f, c_params.x) : saturate(c);
 }
 
 [numthreads(8, 8, 1)]

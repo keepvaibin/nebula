@@ -6,6 +6,7 @@
 #include <nebula_module.h>
 #include "Game/Render/FrameList.hpp"
 #include "Game/System/LumaDrawLight.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/MotionSignal.hpp"
 #include "Game/System/GameDataFunction.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
@@ -610,6 +611,10 @@ void GameScene::draw3D() const {
     MotionSignal::sceneCamera(sceneCamera);
     NebulaHost::gameStage(MR::getCurrentStageName());
     Frame::sceneBegin(sceneCamera);
+    if (MR::isCameraInWater()) {
+        Frame::sceneInWater();  // ray tracing's view from inside the water (its medium, Snell's window)
+    }
+    GameLightSignal::frame();    // the ray-tracing record opens (the game's own lamps, the sun, the landing cue's input)
     luma::draw::light::frame();  // the mods' lights (draw.light); one load while no mod has one
     CategoryList::execute(MR::DrawType_AstroDomeSkyClear);
     MR::loadViewMtx();
@@ -656,6 +661,7 @@ void GameScene::draw3D() const {
     // How much of the flare's bright object the whole scene leaves seen, while its depth stands.
     MR::drawLensFlareSight();
     Frame::sceneEnd();
+    GameLightSignal::publish();  // the record is whole
     luma::draw::post::stage(LUMA_DRAW_POST_WORLD);  // the mods' post programs over the scene (one load with none)
     MR::clearZBuffer();
 }

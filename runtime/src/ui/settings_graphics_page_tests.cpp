@@ -16,6 +16,9 @@ public:
     bool clock_missing = false;
     bool missed = false;
     bool dynamic_offered = false;
+    bool ray_tracing = false;
+    bool reconstruction = false;  // DLSS Ray Reconstruction installed and supported
+    bool nrd = false;             // the build holds NRD
     unsigned msaa_max = 8;
     const char* fsr3_needs = nullptr;
     unsigned refresh_hz = 144;
@@ -33,6 +36,9 @@ public:
         state.frame_rates.display_clock_missing = clock_missing;
         state.target_missed = missed;
         state.dynamic_resolution_offered = dynamic_offered;
+        state.ray_tracing_offered = ray_tracing;
+        state.ray_reconstruction_offered = reconstruction;
+        state.nrd_offered = nrd;
         state.temporal_upscaling = temporal;
         state.folders_open = folders;
         state.anti_aliasing_text = "ANTI-ALIASING: OFF";
@@ -164,9 +170,131 @@ int main() {
 
         config.aa_mode = 1u;
         rows = galaxy::ui::graphics_page(config, host);
-        check(!has(rows, "RAY TRACING") && !has(rows, "RAY TRACING QUALITY") && has(rows, "SMAA QUALITY") && has(rows, "MSAA") &&
-                  has(rows, "LIGHTING") && has(rows, "AMBIENT OCCLUSION"),
-              "no ray tracing rows; anti-aliasing, MSAA, lighting and occlusion are always offered");
+        check(!has(rows, "RAY TRACING PRESET") && has(rows, "SMAA QUALITY") && has(rows, "MSAA") && has(rows, "LIGHTING") &&
+                  has(rows, "AMBIENT OCCLUSION"),
+              "no ray tracing row on a device that cannot trace; anti-aliasing, MSAA, lighting and occlusion are always offered");
+        host.ray_tracing = true;
+        config.ray_tracing_enabled = false;
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "RAY TRACING PRESET").value == "OFF" && at(rows, "RAY TRACING PRESET") == at(rows, "AMBIENT OCCLUSION") + 1u &&
+                  !has(rows, "  SUN SHADOWS"),
+              "a device that can trace offers the preset, off, after ambient occlusion, without its parts");
+        row(rows, "RAY TRACING PRESET").change(config, 1);
+        check(config.ray_tracing_enabled && !config.ray_tracing_custom && config.ray_tracing_quality == 0u, "the next preset is Low");
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "RAY TRACING PRESET").value == "LOW" && row(rows, "  SUN SHADOWS").value == "MEDIUM" &&
+                  row(rows, "  FOG AND LIGHT BEAMS").value == "OFF" && row(rows, "  REFLECTIONS").value == "LOW",
+              "Low shows its parts: the sun at medium, reflections low, no fog");
+        check(!has(rows, "MSAA") && !has(rows, "AMBIENT OCCLUSION") && has(rows, "SMAA QUALITY"),
+              "ray tracing on: no MSAA and no screen-space occlusion rows (the renderers take neither under it)");
+        row(rows, "RAY TRACING PRESET").change(config, -1);
+        row(rows, "RAY TRACING PRESET").change(config, -1);
+        rows = galaxy::ui::graphics_page(config, host);
+        check(!config.ray_tracing_enabled && row(rows, "RAY TRACING PRESET").value == "OFF" && !has(rows, "  SUN SHADOWS"),
+              "back past Off stays Off (the menu's steps stop at their ends)");
+        check(has(rows, "MSAA") && has(rows, "AMBIENT OCCLUSION"), "ray tracing off: MSAA and occlusion are offered again");
+        for (int s = 0; s < 6; ++s) {
+            row(rows, "RAY TRACING PRESET").change(config, 1);
+        }
+        rows = galaxy::ui::graphics_page(config, host);
+        check(config.ray_tracing_enabled && config.ray_tracing_quality == 3u && row(rows, "RAY TRACING PRESET").value == "ULTRA" &&
+                  row(rows, "  GLOBAL ILLUMINATION").value == "ULTRA",
+              "up past Ultra stays Ultra, every part at ultra");
+        // A part changed on its own: CUSTOM, the other parts as the preset had them.
+        row(rows, "  GLOBAL ILLUMINATION").change(config, -1);
+        rows = galaxy::ui::graphics_page(config, host);
+        check(config.ray_tracing_custom && config.ray_tracing_levels[2] == 3u && config.ray_tracing_levels[3] == 4u &&
+                  row(rows, "RAY TRACING PRESET").value == "CUSTOM" && row(rows, "  GLOBAL ILLUMINATION").value == "HIGH" &&
+                  row(rows, "  REFLECTIONS").value == "ULTRA",
+              "a part changed alone makes the preset custom and keeps the others' levels");
+        row(rows, "RAY TRACING PRESET").change(config, 1);
+        check(!config.ray_tracing_enabled && !config.ray_tracing_custom, "custom then forward: off");
+        config.ray_tracing_custom = true;
+        config.ray_tracing_enabled = true;
+        rows = galaxy::ui::graphics_page(config, host);
+        row(rows, "RAY TRACING PRESET").change(config, -1);
+        check(config.ray_tracing_enabled && !config.ray_tracing_custom && config.ray_tracing_quality == 3u, "custom then back: Ultra");
+        check(!has(rows, "  RAY RECONSTRUCTION"), "no reconstruction row without DLSS Ray Reconstruction");
+        // The denoiser, under the six parts: AUTO and BUILT-IN on every device that traces; Ray Reconstruction and NRD
+        // only where they run, in the order AUTO, RAY RECONSTRUCTION, NRD, BUILT-IN; a choice the device does not offer
+        // shows what runs in its place and steps from there.
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "  DENOISER").value == "AUTO" && at(rows, "  DENOISER") == at(rows, "  FOG AND LIGHT BEAMS") + 1u,
+              "the denoiser follows the six parts, AUTO by default");
+        row(rows, "  DENOISER").change(config, 1);
+        check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn,
+              "with neither Ray Reconstruction nor NRD, AUTO steps to the game's own filters");
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "  DENOISER").value == "BUILT-IN", "BUILT-IN shows");
+        row(rows, "  DENOISER").change(config, 1);
+        check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn, "the last choice stays at the end");
+        row(rows, "  DENOISER").change(config, -1);
+        check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserAuto, "and steps back to AUTO");
+        // The landing shadow, under the denoiser: OFF, AIRBORNE (by default), CLASSIC, clamped at both ends; only while
+        // ray tracing runs (with it off the game's own shadow is drawn).
+        {
+            using galaxy::ui::RenderConfig;
+            rows = galaxy::ui::graphics_page(config, host);
+            check(row(rows, "  LANDING SHADOW").value == "AIRBORNE" &&
+                      at(rows, "  LANDING SHADOW") == at(rows, "  DENOISER") + 1u &&
+                      config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne,
+                  "the landing shadow follows the denoiser, AIRBORNE by default");
+            row(rows, "  LANDING SHADOW").change(config, 1);
+            rows = galaxy::ui::graphics_page(config, host);
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowClassic &&
+                      row(rows, "  LANDING SHADOW").value == "CLASSIC",
+                  "a step forward: CLASSIC");
+            row(rows, "  LANDING SHADOW").change(config, 1);
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowClassic, "CLASSIC stays at the end");
+            row(rows, "  LANDING SHADOW").change(config, -1);
+            row(rows, "  LANDING SHADOW").change(config, -1);
+            rows = galaxy::ui::graphics_page(config, host);
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowOff && row(rows, "  LANDING SHADOW").value == "OFF",
+                  "two steps back: OFF");
+            row(rows, "  LANDING SHADOW").change(config, -1);
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowOff, "OFF stays at the start");
+            config.ray_tracing_landing_shadow = 7u;
+            rows = galaxy::ui::graphics_page(config, host);
+            row(rows, "  LANDING SHADOW").change(config, -1);
+            check(row(rows, "  LANDING SHADOW").value == "CLASSIC" &&
+                      config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne,
+                  "a number past the end shows CLASSIC and steps from there");
+            row(rows, "RAY TRACING PRESET").change(config, -9);
+            rows = galaxy::ui::graphics_page(config, host);
+            check(!config.ray_tracing_enabled && !has(rows, "  LANDING SHADOW") && has(rows, "RAY TRACING PRESET"),
+                  "ray tracing off: no landing shadow row");
+            check(config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne,
+                  "turning ray tracing off keeps the landing shadow's choice");
+            config.ray_tracing_enabled = true;
+        }
+        host.reconstruction = true;
+        host.nrd = true;
+        config.upscaler = 3u;
+        unsigned order[4]{};
+        for (unsigned& choice : order) {
+            rows = galaxy::ui::graphics_page(config, host);
+            row(rows, "  DENOISER").change(config, 1);
+            choice = config.ray_tracing_denoiser;
+        }
+        check(order[0] == galaxy::ui::RenderConfig::kRtDenoiserDlss && order[1] == galaxy::ui::RenderConfig::kRtDenoiserNrd &&
+                  order[2] == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn && order[3] == galaxy::ui::RenderConfig::kRtDenoiserBuiltIn,
+              "with both offered: AUTO, RAY RECONSTRUCTION, NRD, BUILT-IN, the end");
+        config.ray_tracing_denoiser = galaxy::ui::RenderConfig::kRtDenoiserDlss;
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "  DENOISER").value == "RAY RECONSTRUCTION", "Ray Reconstruction with DLSS upscaling shows as it is");
+        config.upscaler = 1u;
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "  DENOISER").value == "RAY RECONSTRUCTION (NEEDS DLSS)", "without DLSS upscaling it says it needs it");
+        host.reconstruction = false;
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "  DENOISER").value == "BUILT-IN", "on a device without it, what runs in its place shows");
+        row(rows, "  DENOISER").change(config, -1);
+        check(config.ray_tracing_denoiser == galaxy::ui::RenderConfig::kRtDenoiserNrd, "and steps from there");
+        host.nrd = false;
+        config.ray_tracing_denoiser = galaxy::ui::RenderConfig::kRtDenoiserAuto;
+        config.upscaler = 0u;
+        config.ray_tracing_enabled = false;
+        host.ray_tracing = false;
         // P-087: MSAA offers no more samples than the renderer's scene target takes, and shows the count that runs.
         host.msaa_max = 4;
         config.msaa_samples = 8;

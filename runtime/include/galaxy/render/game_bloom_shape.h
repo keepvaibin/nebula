@@ -10,6 +10,15 @@
 
 namespace galaxy::render::bloom {
 
+// The most a channel of the frame gives the bloom where its source is unclamped (HDR output: the float scene). The
+// tracer's frame keeps the sun's disc, the lamps and their mirrors at many times white, and the game's thresholds and
+// intensities (made for an 8-bit target) bloomed that into a white sheet over the scene; a raster frame's light past
+// white is the game's own and stays whole (half float's largest). 0: clamped to 1, as the 8-bit target keeps it.
+inline constexpr float kTracedCeiling = 4.0f;
+[[nodiscard]] constexpr float source_ceiling(bool unclamped, bool traced) noexcept {
+    return !unclamped ? 0.0f : traced ? kTracedCeiling : 65504.0f;
+}
+
 // BloomEffect's rings (sL1RadAndOfs, sL2RadAndOfs: radii in frame heights, taps per ring) and BloomEffectSimple's one
 // (ImageEffectLocalUtil::blurTexture: 8 taps, radius 0.009).
 inline constexpr float kLevel1Radii[] = {0.01f, 0.02f};

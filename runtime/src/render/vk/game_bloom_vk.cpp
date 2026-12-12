@@ -493,7 +493,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
         c.size[0] = s.w1;
         c.size[1] = s.h1;
         c.size[2] = s.f;
-        c.params[0] = in.unclamped ? 1.0f : 0.0f;
+        c.params[0] = bloom::source_ceiling(in.unclamped, in.traced);
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
         dispatch(commands, kDown, c,
@@ -556,7 +556,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
         c.size[0] = s.w2;
         c.size[1] = s.h2;
         c.size[2] = s.n;
-        c.params[0] = in.unclamped ? 1.0f : 0.0f;
+        c.params[0] = bloom::source_ceiling(in.unclamped, in.traced);
         c.uv[0] = static_cast<float>(s.w1);
         c.uv[1] = static_cast<float>(s.h1);
         dispatch(commands, kDown, c, set_of(allocate, {level1_.get(), nullptr, nullptr}, {level2_in_.get(), nullptr, nullptr}),

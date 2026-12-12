@@ -38,6 +38,7 @@
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
 #include "galaxy/windows_later.h"
+#include "galaxy/windows_paths.h"
 #else
 #include <dlfcn.h>
 #endif
@@ -174,8 +175,8 @@ void say(const std::string& text) {
 
 void* open_library(const std::filesystem::path& path) {
 #if defined(_WIN32)
-    // Beside it first, for what it brings; the game module is found already loaded.
-    void* const library = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    // Beside it first, for what it brings; the game module is found already loaded. A path of any length (library_path).
+    void* const library = LoadLibraryExW(galaxy::windows::library_path(path.wstring()).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
 #else
     void* const library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 #endif

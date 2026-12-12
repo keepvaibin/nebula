@@ -52,7 +52,14 @@
 #include <unordered_set>
 #include <vector>
 
+struct NebulaRtSignals;  // the game's ray-tracing record (native/petari/include/Game/Util/RtSignals.h)
+
 namespace galaxy::render {
+
+namespace core {
+class RtWalk;
+struct RtFrameInput;
+}
 
 // Replacement LOD adjustments are floating-point mip levels. `arbitrary`: a replacement whose levels pair with the game's
 // by index; `authored`: the game's own levels drawn by hand (TextureHandle::authored_levels). Both choose the level the
@@ -224,6 +231,150 @@ private:
     // The view of a perspective scene draw for ambient occlusion: its projection with the upscaler's jitter, depth
     // range and viewport.
     [[nodiscard]] SceneView scene_depth_view(const core::ViewProjection& projection, const ScaledViewport& viewport) const;
+    // Ray tracing (core/rt_walk.h, core/rt_glue.cpp), in the Direct3D 12 and Vulkan builds (NEBULA_RT_HOST, set by
+    // rt/rt_sources.cmake); every other build has these as no-ops. `rt_` exists only while ray tracing runs: with the
+    // config.ini flag off, on a device that cannot trace, or after the device gave it up nothing of it is made and no pass is
+    // scheduled (spec row 14).
+    core::RtWalk* rt_ = nullptr;
+    bool rt_ready_ = false;       // the tracer's start's pipelines all made: it runs (told once a start)
+    bool rt_hold_start_ = false;  // a hidden start waits for them once its walk has queued the raster's (rt_hold_for_start)
+    bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
+    bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
+    bool rt_refusal_told_ = false;
+    // The tracer's sky picture (rt_sky_capture): the sky as the screen draws it, into six faces about the eye (a cube's,
+    // side by side in one picture: three across, two down), every program and map of the sky's as drawn. What a ray that
+    // leaves the scene shows and the lighting sky's colour are read from it along the ray (rt_shade.hlsli rt_sky_picture).
+    static constexpr std::uint64_t kRtSkyPicture = 1ull << 62u | 1ull << 32u;  // its target's key (no game target's)
+    // A face's size in pixels: 1024 holds some 650 pixels a radian (the screen some 1100 at 1280 wide); at 512 (326) a
+    // space sky's stars, a pixel or two on the screen, fell under a texel and Space Junk's glass mirrored them black.
+    static constexpr std::uint32_t kRtSkyFace = 1024u;
+    // Each face's forward and up in the eye's space (its right is forward x up), in the picture's order: +x, -x, +y, -y,
+    // +z, -z; face n at column n % 3, row n / 3. rt_sky.hlsli rt_sky_picture_by reads them the same way.
+    static constexpr float kRtSkyFaces[6][2][3] = {
+        {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},  {{-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+        {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},  {{0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}},
+        {{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}},  {{0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}}};
+    bool rt_sky_drawn_ = false;  // the picture was drawn at this walk's scene begin
+    int rt_sky_face_ = -1;       // walk_view: the face being drawn, -1 none
+    bool rt_sky_walk_ = false;   // walk_draw_items draws the sky's items alone
+    std::uint32_t rt_sky_pass_ = 0u;  // while rt_sky_walk_: the list's pass whose copy is drawn
+    bool rt_overlay_walk_ = false;    // walk_draw_items draws the held overlays alone (rt_draw_held_overlays)
+    bool rt_zero_walk_ = false;       // walk_draw_items draws the player's visible draws alone, the stencil set to 0
+    bool rt_zero_lacking_ = false;    // one of those draws' pipelines is not made yet: the held fill waits
+    // The game's fill parked a bit in the stencil (core::kStateFillPark) that its held colour has not cleared yet: no
+    // fading form is drawn (that bit is one of the steps'); the fade switches whole.
+    bool rt_stencil_parked_ = false;
+#if defined(NEBULA_RT_HOST)
+    void rt_sky_capture(const NebulaFramePass& begin);  // the scene's begin, before its first draw
+    void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
+    void rt_start();
+    void rt_ready_told();       // tells the start once its pipelines are all made
+    void rt_hold_for_start();   // begin_walk_frame, the raster's pipelines queued: a hidden start waits for the tracer's
+    void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
+    void rt_meshes(const core::RegistryOps& ops);  // a list's new and freed meshes, before they are applied
+    void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
+    void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
+    std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
+    bool rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t light_masks,
+                         std::vector<std::uint32_t>& out) const;
+    bool rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t colour, std::uint32_t map, std::uint32_t wrap,
+                        const core::RtLook& look, std::vector<std::uint32_t>& out);
+    bool rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out);
+    void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
+    void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
+    void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
+                core::RtFrameInput& in);
+    void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
+    // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
+    // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
+    bool rt_takes_lamps();
+    // The game's drop shadows of this walk's record (rt_takes_lamps reads them): those the tracer draws, and the landing
+    // cue's line under the player.
+    void rt_drops(const NebulaRtSignals& signals);
+    // The blended draws the review hides while tracing (RtLook::hidden), found at the walk's start so the raster leaves
+    // them out before the tracer's point as well as after it (their depth never stands where the scene holds nothing).
+    void rt_review_hidden();
+    // The game's lamp beams (a LightCylinder's volume, VolumeModelDrawer) as the tracer's lights this walk.
+    void rt_light_volumes();
+    // A slot whose drop shadow the tracer draws this walk: its stencil volume's draws are left out (draw_walker.cpp).
+    [[nodiscard]] bool rt_hides(std::uint32_t slot) const noexcept;
+    // A slot whose lamp beam the tracer lights by this walk (rt_light_volumes): its colour draw too is left out.
+    [[nodiscard]] bool rt_hides_light(std::uint32_t slot) const noexcept;
+    // A draw (its item's place in the frame's list) of water or glass whose colour the tracer gave this walk
+    // (rt_clear.hlsl): left out after the tracer's point (draw_walker.cpp).
+    [[nodiscard]] bool rt_hides_clear(std::uint32_t draw) const noexcept;
+    // A code-drawn stand-in the traced picture replaces, in any layer (RtWalk::frame_hidden_site).
+    [[nodiscard]] bool rt_hides_site(std::uint32_t draw) const noexcept;
+    // The clear layer's colour drawn over the scene, once a walk: at the first hidden clear draw's turn (draw_walker.cpp),
+    // else at the scene's end. A pass that holds that turn is walked with its draws made at once (rt_clear_over_in).
+    void rt_clear_over();
+    // The upscaler's reactive mask raised where the traced light changed (RtWalk::reactive), at the scene's end where a
+    // temporal upscaler reads it (draw_walker.cpp walk_scene_end).
+    void rt_reactive();
+    // At a left-out draw's turn: the clear layer's colour over the scene where the draw is one of the clear layer's (a
+    // draw the review hides is not).
+    void rt_clear_over_at(std::uint32_t draw);
+    // A blended overlay the review leaves to the game (RtLook::raster) while the clear layer's colour is not yet drawn:
+    // at its turn that colour is drawn first (rt_clear_over_at), then the draw over it.
+    [[nodiscard]] bool rt_lays_clear(std::uint32_t draw) const noexcept;
+    // The census of those overlays (RtWalk frame_overlays): at a scene draw's turn.
+    void rt_count_overlay(std::uint32_t draw) noexcept;
+    void rt_count_overlay_pass(const NebulaFramePass& pass, unsigned how) noexcept;
+    // An overlay the review leaves to the game drawn before the tracer's point (rt_review_hidden): the walk holds it back
+    // and draws it once the clear layer's colour is drawn (rt_draw_held_overlays: at rt_clear_over, else the scene's end).
+    [[nodiscard]] bool rt_holds_overlay(std::uint32_t draw) const noexcept;
+    // The player's visible draws (rt_review_hidden), drawn again before the held fill with no colour and no depth
+    // written and the stencil set to 0 where they pass the depth: where the game draws him over its fill.
+    [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t draw) const noexcept;
+    [[nodiscard]] bool rt_zeroes_in(const NebulaFramePass& pass) const noexcept;
+    [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                  std::uint8_t aux);
+    std::unordered_map<std::uint32_t, std::uint32_t> rt_zero_ids_;
+    void rt_draw_held_overlays();
+    // The game's fill (its SilhouetteAndFillShadow phase), held: at its place the form that parks the stencil's bit, held
+    // its colour where that bit stands (core::kStateFillPark, kStateFillHeld); the game's own at its place, and none
+    // held, where those forms are not made yet. Null: not drawn.
+    [[nodiscard]] bool rt_fills(std::uint32_t draw) const noexcept;
+    [[nodiscard]] gpu::Pipeline* rt_fill_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                  std::uint8_t aux);
+    std::unordered_map<std::uint32_t, std::uint32_t> rt_fill_ids_;
+    // The held overlays once a walk (none, or drawn already: null); marks them drawn.
+    [[nodiscard]] const std::vector<std::uint32_t>* rt_take_held_overlays() noexcept;
+    [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass& pass) const noexcept;
+    // The tracer's say over this walk's draws, as one word for the replay key (core::ReplayKey::rt): its hide, hold, zero
+    // and fill lists and whether its clear layer is still to be drawn. 0 where it does not trace.
+    [[nodiscard]] std::uint64_t rt_replay_state() const noexcept;
+#else
+    [[nodiscard]] std::uint64_t rt_replay_state() const noexcept { return 0u; }
+    bool rt_takes_lamps() noexcept { return false; }
+    [[nodiscard]] bool rt_hides(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_hides_light(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_hides_site(std::uint32_t) const noexcept { return false; }
+    void rt_clear_over() noexcept {}
+    void rt_reactive() noexcept {}
+    void rt_clear_over_at(std::uint32_t) noexcept {}
+    [[nodiscard]] bool rt_lays_clear(std::uint32_t) const noexcept { return false; }
+    void rt_count_overlay(std::uint32_t) noexcept {}
+    void rt_count_overlay_pass(const NebulaFramePass&, unsigned) noexcept {}
+    [[nodiscard]] bool rt_holds_overlay(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
+        return nullptr;
+    }
+    [[nodiscard]] bool rt_fills(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] gpu::Pipeline* rt_fill_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
+        return nullptr;
+    }
+    void rt_draw_held_overlays() noexcept {}
+    [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
+    void rt_follow_setting() noexcept {}
+    void rt_hold_for_start() noexcept {}
+    void rt_stop() noexcept {}
+    void rt_meshes(const core::RegistryOps&) noexcept {}
+    void rt_sky_capture(const NebulaFramePass&) noexcept {}
+    void rt_scene_end(const NebulaFramePass&) noexcept {}
+#endif
     // A list and what came with it, from its arrival until nothing can read it.
     struct ListEntry {
         core::ListData data;
@@ -407,6 +558,8 @@ private:
     [[nodiscard]] gpu::Address ring_item_before(std::uint32_t index, gpu::Address own) const noexcept;
     void walk_scene_begin(const NebulaFramePass& pass);
     void walk_opaque_end(const NebulaFramePass& pass);
+    // The file an extension keeps this present's picture in (present_snapshot_path), the scene camera's line logged with it.
+    [[nodiscard]] std::string picture_snapshot_path(std::uint32_t kind) const;
     void walk_scene_end();
     void walk_target_begin(const NebulaFramePass& pass);
     void walk_target_end(std::uint32_t channels);
@@ -687,6 +840,11 @@ private:
     bool post_scene_known_ = false;
     SceneView post_scene_view_{};
     std::array<float, 12> post_scene_camera_{};
+    // The newest walked scene's perspective camera (its view rows and fov_y, radians), logged with each picture an
+    // extension keeps (picture_snapshot_path, core/picture_eye.h): a test can pin its camera at a picture's own pose.
+    bool picture_eye_known_ = false;
+    std::array<float, 12> picture_eye_view_{};
+    float picture_eye_fov_y_ = 0.0f;
     bool post_scene_ortho_ = false;
     float post_scene_target_[2]{};  // the scene target's pixels the viewport was placed in
     // draw.native's `picture`: which picture of the list this walk draws (0 the first, interpolated ones after).
