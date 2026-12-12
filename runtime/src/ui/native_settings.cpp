@@ -2982,7 +2982,7 @@ unsigned mods_draft_changes_locked() {
         }
         const galaxy::mods::ModInfo* const saved = found->second;
         bool same = mod.enabled == saved->enabled && mod.own_text == saved->own_text &&
-                    mod.install_ask_never == saved->install_ask_never &&
+                    mod.install_ask_never == saved->install_ask_never && mod.categories_off == saved->categories_off &&
                     mod.options.size() == saved->options.size() && mod.code_allowed == saved->code_allowed &&
                     mod.code_declined == saved->code_declined &&
                     mod.permission_answers.size() == saved->permission_answers.size();

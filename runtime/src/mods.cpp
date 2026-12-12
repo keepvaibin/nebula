@@ -1043,6 +1043,7 @@ std::vector<ModInfo> merge_rescan(const std::vector<ModInfo>& drafted, const std
         mod.enabled = draft.enabled;
         mod.own_text = draft.own_text;
         mod.install_ask_never = draft.install_ask_never;
+        mod.categories_off = draft.categories_off;
         for (std::size_t o = 0; o < mod.options.size() && mod.options.size() == draft.options.size(); ++o) {
             mod.options[o].selected = draft.options[o].selected;
             if (mod.options[o].key == draft.options[o].key) mod.options[o].text = draft.options[o].text;
