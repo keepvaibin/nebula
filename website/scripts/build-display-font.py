@@ -5,11 +5,13 @@ Font Name; https://github.com/fontdasu/Mochiypop). This script keeps its Latin l
 punctuation, and reshapes them:
 
 - the Latin moved up onto the baseline (the source sets it about 75 units low, for Japanese text);
-- capitals, lowercase, figures and punctuation each narrowed and shortened by their own amount;
-- stems flared a little toward the top and the foot, pinched just above the baseline;
-- each glyph tilted by a small, fixed angle, so a line reads hand-cut rather than set;
-- the whole face scaled so it sets at the size the site's CSS was laid out for;
-- tighter spacing and word spaces, line metrics that keep headings and pills the height they were;
+- capitals, lowercase, figures and the rest each widened and shortened by their own amount, the
+  whole set at a size that suits the site's CSS, with looser spacing on capitals;
+- tall straight stems bowed into a gentle curve, and every glyph a touch wider at the top;
+- round dots on i and j in place of the square ones, set over the stem and lifted a little;
+- each glyph tilted by a small angle, one way or the other, and some lifted or dropped by a few
+  units, so a line reads lively rather than set;
+- line metrics that keep headings and pills the height they were;
 - Latin only (ASCII, Latin-1 and common punctuation), no hinting, new names.
 
 Get the source once and run it from this folder (needs Python 3 with fonttools and brotli):
@@ -27,14 +29,13 @@ import unicodedata
 from pathlib import Path
 
 from fontTools.pens.boundsPen import BoundsPen
-from fontTools.pens.filterPen import FilterPen
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.subset import Options, Subsetter
 from fontTools.ttLib import TTFont
 
 FAMILY = 'NebulaDisplay'
-VERSION = '2.000'
+VERSION = '2.100'
 COPYRIGHT = (
     'Copyright 2020 The MochiyPop Project Authors (https://github.com/fontdasu/Mochiypop). '
     'NebulaDisplay modifications copyright 2026 keepvaibin.'
@@ -45,23 +46,51 @@ LICENSE = (
 )
 LICENSE_URL = 'https://openfontlicense.org'
 
-BASELINE_SHIFT = 75  # units the source's Latin sits below the baseline
-# Horizontal and vertical scale by kind of glyph.
-CAPITALS = (0.90, 0.96)
-LOWERCASE = (0.84, 0.96)
-FIGURES = (0.87, 0.96)
-PUNCTUATION = (0.86, 0.96)  # and every other glyph with an outline
-# Stem flare: horizontal scale 1 + FLARE * (yn^2 - FLARE_PINCH), yn = (y - FLARE_MID) / FLARE_SPAN.
-FLARE, FLARE_PINCH, FLARE_MID, FLARE_SPAN = 0.035, 0.35, 300.0, 350.0
-TILT_DEGREES = 1.4  # the largest tilt any glyph gets, either way
-TILT_PIVOT_Y = 290
-# The source's Latin is large for its em: this sets the reshaped face at the size of the face it
-# replaced, so the site's font sizes, wraps and pill heights stay as they were laid out.
-EM_SCALE = 0.83
-TRACKING = -4  # units per glyph, at 1000 units per em, after EM_SCALE
+BASELINE_SHIFT = 75  # source units the Latin sits below the baseline
+EM_SCALE = 0.85  # the whole face; the source's Latin is large for its em
+# Horizontal and vertical scale by kind of glyph, before EM_SCALE.
+CAPITALS = (1.06, 0.99)
+LOWERCASE = (1.02, 0.95)
+FIGURES = (1.02, 0.97)
+OTHER = (1.02, 0.95)
+# Units added to each advance (at 1000 units per em): capitals get more room than the rest.
+TRACKING_CAPITALS, TRACKING_OTHER = 6, 2
 WORD_SPACE = 0.28  # of the em
+
+# Stem bow: x moves by BOW * sin(pi * t), t running 0 at the baseline to 1 at the stem's top, so the
+# middle of the stem curves and its ends stay put. Units after EM_SCALE.
+BOW = {
+    **dict.fromkeys('ilj', -24 * EM_SCALE),
+    **dict.fromkeys('tILfhpdbk', -12 * EM_SCALE),
+    **dict.fromkeys('EFHNPRBT', -9 * EM_SCALE),
+}
+TALL = set('ltfhdbk')  # lowercase whose stems reach the capitals' height
+BOW_HEIGHT_TALL, BOW_HEIGHT_SHORT = 760, 560  # source units above the baseline, before the y scale
+# Taper: horizontal scale 1 + TAPER * yn about the glyph's centre, yn = (y - TAPER_MID) / TAPER_SPAN.
+TAPER, TAPER_MID, TAPER_SPAN = 0.025, 250 * EM_SCALE, 400 * EM_SCALE
+# Round dots on i and j: radii as fractions of the square dot's scaled width and height.
+DOT_RX, DOT_RY, DOT_LIFT = 0.54, 0.50, 16  # DOT_LIFT in source units
+DOT_FLOOR = 450  # a contour wholly above this, in source units, is the dot
+
+# Tilt in degrees, positive leaning left. Letters not listed get an angle from their name, between
+# TILT_MIN and TILT_MAX either way; every angle is held to that range.
+TILT_MIN, TILT_MAX = 1.4, 2.6
+TILT_MAP = {
+    'N': 2.0, 'E': -2.2, 'B': 1.5, 'U': -1.8, 'L': 2.2, 'A': -1.6,
+    'G': -1.8, 'P': 1.6, 'S': -2.0, 'D': 1.4, 'M': -1.5, 'R': 1.8,
+    'i': -2.6, 'l': -2.6, 'j': -2.5, 't': -2.0, 'f': -1.8,
+    'r': 2.2, 'e': -1.8, 'a': 1.4, 'p': -1.6, 'h': 1.6, 'c': -2.0,
+    's': 1.8, 'o': -1.4, 'm': 1.4, 'n': -1.4, 'g': 1.8, 'd': -1.5,
+}
+TILT_PIVOT_Y = 260 * EM_SCALE
+# Baseline bounce, in units after EM_SCALE: at most 5 either way.
+HOP_MAP = {
+    'N': -4, 'E': 5, 'B': -3, 'U': 4, 'L': -4, 'A': 3,
+    'i': 3, 'r': -3, 'e': 4, 'a': -2, 'c': 3, 's': -2, 'o': 3, 'p': -2, 'h': 2, 'n': -2, 'f': 2,
+}
+
 # Line metrics: the same line height as before (ascent + descent + gap), split so the line box is
-# centred on the capitals, as it was.
+# centred on the capitals.
 LINE_HEIGHT, LINE_GAP = 1.15, 0.033
 
 UNICODES = (
@@ -77,62 +106,103 @@ UNICODES = (
 )
 
 
+def base_letter(char):
+    """The letter an accented letter is built on (é -> e), or the character itself."""
+    if not char:
+        return ''
+    decomposed = unicodedata.normalize('NFD', char)
+    return decomposed[0] if decomposed else char
+
+
 def kind(char):
     category = unicodedata.category(char) if char else ''
     if category in ('Lu', 'Lt'):
-        return CAPITALS
+        return CAPITALS, TRACKING_CAPITALS
     if category == 'Ll':
-        return LOWERCASE
+        return LOWERCASE, TRACKING_OTHER
     if category == 'Nd':
-        return FIGURES
-    return PUNCTUATION
+        return FIGURES, TRACKING_OTHER
+    return OTHER, TRACKING_OTHER
 
 
-def tilt(name):
-    """A fixed angle from -TILT_DEGREES to TILT_DEGREES, the same on every run."""
-    value = int.from_bytes(hashlib.sha256(name.encode()).digest()[:2], 'big') / 65535
-    return math.radians((value * 2 - 1) * TILT_DEGREES)
+def tilt(letter, name):
+    """The glyph's angle in radians, the same on every run."""
+    if letter in TILT_MAP:
+        degrees = TILT_MAP[letter]
+    else:
+        digest = hashlib.sha256(name.encode()).digest()
+        size = TILT_MIN + (TILT_MAX - TILT_MIN) * int.from_bytes(digest[:2], 'big') / 65535
+        degrees = size if digest[2] & 1 else -size
+    degrees = math.copysign(min(max(abs(degrees), TILT_MIN), TILT_MAX), degrees)
+    return math.radians(degrees)
 
 
-class MapPen(FilterPen):
-    """Passes every point, on or off the curve, through a function of (x, y)."""
-
-    def __init__(self, out, point):
-        super().__init__(out)
-        self.point = point
-
-    def _map(self, points):
-        return [None if p is None else self.point(*p) for p in points]
-
-    def moveTo(self, pt):
-        self._outPen.moveTo(self.point(*pt))
-
-    def lineTo(self, pt):
-        self._outPen.lineTo(self.point(*pt))
-
-    def curveTo(self, *points):
-        self._outPen.curveTo(*self._map(points))
-
-    def qCurveTo(self, *points):
-        self._outPen.qCurveTo(*self._map(points))
+def contours(recording):
+    """A recorded outline split into its contours, each a list of (operator, points)."""
+    out, current = [], []
+    for op, args in recording.value:
+        current.append((op, args))
+        if op in ('closePath', 'endPath'):
+            out.append(current)
+            current = []
+    return out
 
 
-def reshaper(advance, scale, angle, new_advance):
-    """The point function for one glyph, in units before EM_SCALE."""
-    sx, sy = scale
+def points_of(contour):
+    return [p for _, args in contour for p in args if p is not None]
+
+
+def replay(contour, pen, point):
+    for op, args in contour:
+        if op in ('closePath', 'endPath'):
+            getattr(pen, op)()
+        else:
+            getattr(pen, op)(*[None if p is None else point(*p) for p in args])
+
+
+def round_dot(pen, cx, cy, rx, ry):
+    """An oval as eight off-curve points, clockwise: TrueType puts its on-curve points between them."""
+    t = math.tan(math.pi / 8)
+    pen.qCurveTo(
+        (cx + rx * t, cy + ry),
+        (cx + rx, cy + ry * t),
+        (cx + rx, cy - ry * t),
+        (cx + rx * t, cy - ry),
+        (cx - rx * t, cy - ry),
+        (cx - rx, cy - ry * t),
+        (cx - rx, cy + ry * t),
+        (cx - rx * t, cy + ry),
+        None,
+    )
+    pen.closePath()
+
+
+def reshaper(char, name, advance):
+    """The point function for one glyph, from source units to the font's, and its new advance."""
+    letter = base_letter(char)
+    (sx, sy), tracking = kind(char)
+    sx, sy = sx * EM_SCALE, sy * EM_SCALE
+    new_advance = max(round(advance * sx) + tracking, 0) if advance else 0
     centre = new_advance / 2
+    angle = tilt(letter, name)
     cos, sin = math.cos(angle), math.sin(angle)
+    hop = HOP_MAP.get(letter, 0)
+    bow = BOW.get(letter, 0.0)
+    bow_height = (BOW_HEIGHT_TALL if letter.isupper() or letter in TALL else BOW_HEIGHT_SHORT) * sy
 
-    def point(x, y):
-        x = (x - advance / 2) * sx + centre
+    def point(x, y, bowed=True):
         y = (y + BASELINE_SHIFT) * sy
-        yn = (y - FLARE_MID) / FLARE_SPAN
-        x = centre + (x - centre) * (1.0 + FLARE * (yn * yn - FLARE_PINCH))
+        x = (x - advance / 2) * sx + centre
+        if bow and bowed:
+            x += bow * math.sin(math.pi * min(max(y / bow_height, 0.0), 1.0))
+        x = centre + (x - centre) * (1.0 + TAPER * (y - TAPER_MID) / TAPER_SPAN)
         dx, dy = x - centre, y - TILT_PIVOT_Y
-        x, y = centre + dx * cos - dy * sin, TILT_PIVOT_Y + dx * sin + dy * cos
-        return (round(x * EM_SCALE, 2), round(y * EM_SCALE, 2))
+        return (
+            round(centre + dx * cos - dy * sin, 2),
+            round(TILT_PIVOT_Y + dx * sin + dy * cos + hop, 2),
+        )
 
-    return point
+    return point, new_advance, (sx, sy)
 
 
 def reshape(font):
@@ -152,14 +222,32 @@ def reshape(font):
 
     for name in font.getGlyphOrder():
         advance, _ = hmtx[name]
-        scale = kind(reverse.get(name))
-        new_advance = max(advance * scale[0] + (TRACKING / EM_SCALE if advance else 0), 0)
+        char = reverse.get(name)
+        point, new_advance, (sx, sy) = reshaper(char, name, advance)
         pen = TTGlyphPen(None)
-        outlines[name].replay(MapPen(pen, reshaper(advance, scale, tilt(name), new_advance)))
+        parts = contours(outlines[name])
+        if char in ('i', 'j'):
+            dots = [c for c in parts if min(p[1] for p in points_of(c)) > DOT_FLOOR]
+            stems = [c for c in parts if c not in dots]
+            # Centre the dot over the top of the stem, so the tilt carries both along one line.
+            stem = points_of(stems[0])
+            top = max(p[1] for p in stem)
+            band = [p[0] for p in stem if p[1] >= top - 40]
+            stem_x = (min(band) + max(band)) / 2
+            for contour in stems:
+                replay(contour, pen, point)
+            for contour in dots:
+                xs = [p[0] for p in points_of(contour)]
+                ys = [p[1] for p in points_of(contour)]
+                cx, cy = point(stem_x, (min(ys) + max(ys)) / 2 + DOT_LIFT, bowed=False)
+                round_dot(pen, cx, cy, (max(xs) - min(xs)) * sx * DOT_RX, (max(ys) - min(ys)) * sy * DOT_RY)
+        else:
+            for contour in parts:
+                replay(contour, pen, point)
         glyph = pen.glyph()
         glyph.recalcBounds(glyf)
         glyf[name] = glyph
-        hmtx[name] = (round(new_advance * EM_SCALE), glyph.xMin if glyph.numberOfContours else 0)
+        hmtx[name] = (new_advance, glyph.xMin if glyph.numberOfContours else 0)
 
     upm = font['head'].unitsPerEm
     for code in (0x20, 0xA0):
