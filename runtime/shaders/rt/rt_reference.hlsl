@@ -152,6 +152,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const uint paths = max(uint(g_pass_value[0].x), 1u);
     float3 v_sum = float3(0.0f, 0.0f, 0.0f), d_sum = v_sum, i_sum = v_sum, r_sum = v_sum;
+    RefEyeSum r_eyes = (RefEyeSum)0;  // the surfaces the mirror's paths show, for their floors
     for (uint p = 0u; p < paths; ++p) {
         // V: from a place within the pixel, toward a uniform point of the sun's disc.
         float3 v = float3(1.0f, 1.0f, 1.0f);
@@ -198,9 +199,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         } else if (mirrors) {
             const float3 dir0 = rough < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_reflect(mirror_n, -look_along, rough * rough, rt_random2(seed));
             const float3 dir = dot(dir0, s.normal) <= 0.0f ? reflect(dir0, s.normal) : dir0;
-            r_sum += ref_mirror(s.at + mirror_n * s.skin, dir, rough, painted, seed);
+            RefEye eye;
+            r_sum += ref_mirror_eye(s.at + mirror_n * s.skin, dir, rough, painted, seed, eye);
+            ref_eye_add(r_eyes, eye);
         }
     }
+    r_sum += ref_eye_floor(r_eyes);
     const float total = count + float(paths);
     const float before = count / total, now = 1.0f / total;
     count_paths(total);

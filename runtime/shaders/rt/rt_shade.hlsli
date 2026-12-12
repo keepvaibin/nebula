@@ -928,8 +928,12 @@ static const uint kRtShadeLightWhole = 32u; // the grid's every light, each by o
 // kGridWhole, each shadowed by one ray to its middle, in place of rt_grid_light's two drawn by chance and one shadow ray
 // to a random point of one. The clear layer has no filter after it (no history, no blur), and through a fall or a sea the
 // one pick in two drew a sparkle of lit and unlit pixels wherever a lamp's reach lay behind (Honeyhive's fall). A cell
-// with more lights takes its first kGridWhole, scaled to the whole count.
-static const uint kGridWhole = 8u;
+// with more lights takes every one of them unshadowed; the first kGridWhole that light the point are traced, and the
+// rest take the share of light those rays found (a ratio estimate: no noise, as the layer needs). The first kGridWhole
+// scaled to the whole count made a cell's first lights (it lists them by emitter, not by strength) stand for all of
+// them, in their colour and at their distance: a cell of Star Bits beside one lamp lit as twelve Star Bits. The frame's
+// count of cells past kGridWhole is logged ("the lamp grid", rt_glue.cpp): Gearmo's Buoy Base 0 to 44 of them.
+static const uint kGridWhole = 8u;  // rt_emitters.h kRtGridWholeRays
 float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     if (g_shade.grid.z == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
@@ -943,10 +947,11 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     if (run.y == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    const uint count = min(run.y, kGridWhole);
     const float3 from = rt_off(at, n);
-    float3 sum = float3(0.0f, 0.0f, 0.0f);
-    [loop] for (uint k = 0u; k < count; ++k) {
+    float3 sum = float3(0.0f, 0.0f, 0.0f), rest = sum;
+    float open_ = 0.0f, lit = 0.0f;  // the traced lights' luminance unshadowed and as their rays found it
+    uint traced = 0u;
+    [loop] for (uint k = 0u; k < run.y; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
         float4 place;
         uint slot;
@@ -954,17 +959,27 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
         if (!(rt_lum(light) > 0.0f)) {
             continue;
         }
-        if (shadowed) {
-            const float3 to = place.xyz - from;
-            const float far_ = length(to);
-            const float reach = rt_short_of_light(from, to / max(far_, 1e-3f), far_, place);
-            if (reach > 1.0f) {
-                light *= rt_through(from, to / max(far_, 1e-3f), reach, slot, place);
-            }
+        light *= rt_lamp_water(place.xyz - at);
+        if (!shadowed) {
+            sum += light;
+            continue;
         }
-        sum += light * rt_lamp_water(place.xyz - at);
+        if (traced >= kGridWhole) {
+            rest += light;
+            continue;
+        }
+        ++traced;
+        open_ += rt_lum(light);
+        const float3 to = place.xyz - from;
+        const float far_ = length(to);
+        const float reach = rt_short_of_light(from, to / max(far_, 1e-3f), far_, place);
+        if (reach > 1.0f) {
+            light *= rt_through(from, to / max(far_, 1e-3f), reach, slot, place);
+        }
+        lit += rt_lum(light);
+        sum += light;
     }
-    return sum * (float(run.y) / float(count));
+    return sum + rest * (open_ > 0.0f ? lit / open_ : 0.0f);
 }
 // The lights' highlights on a smooth clear face (water, a bubble, glass) at `at` (n toward the eye, v to it): each of
 // its grid cell's lights (at most kGridWhole) as a sphere of its own size by shade_highlight, its light square to it,
@@ -983,10 +998,11 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
     if (run.y == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    const uint count = min(run.y, kGridWhole);
     const float3 from = rt_off(at, n);
-    float3 sum = float3(0.0f, 0.0f, 0.0f);
-    [loop] for (uint k = 0u; k < count; ++k) {
+    float3 sum = float3(0.0f, 0.0f, 0.0f), rest = sum;
+    float open_ = 0.0f, lit = 0.0f;  // as rt_grid_light_whole: the traced glints unshadowed and as found
+    uint traced = 0u;
+    [loop] for (uint k = 0u; k < run.y; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
         const uint index = entry & 0xFFFFu;
         const float4 centre = asfloat(g_drops.Load4(g_glow.x + index * 48u));
@@ -1003,13 +1019,22 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
         if (!(rt_lum(light * glint) > 0.0f)) {
             continue;
         }
-        const float reach = rt_short_of_light(from, l, far_, place);
-        if (reach > 1.0f) {
-            light *= rt_through(from, l, reach, slot, place);
+        const float3 open_glint = glint * light * rt_lamp_water(to);
+        if (traced >= kGridWhole) {
+            rest += open_glint;
+            continue;
         }
-        sum += glint * light * rt_lamp_water(to);
+        ++traced;
+        open_ += rt_lum(open_glint);
+        const float reach = rt_short_of_light(from, l, far_, place);
+        float3 seen = open_glint;
+        if (reach > 1.0f) {
+            seen *= rt_through(from, l, reach, slot, place);
+        }
+        lit += rt_lum(seen);
+        sum += seen;
     }
-    return sum * (float(run.y) / float(count));
+    return sum + rest * (open_ > 0.0f ? lit / open_ : 0.0f);
 }
 float3 rt_grid_light_as(uint options, float3 at, float3 n, uint self, inout uint seed) {
     const bool shadowed = (options & kRtShadeLightRay) != 0u;

@@ -610,4 +610,20 @@ void RtEmitterList::grid(const float up_in[3]) {
     grid_entries_ = first;
 }
 
+std::uint32_t RtEmitterList::grid_cell_most() const noexcept {
+    std::uint32_t most = 0u;
+    for (std::size_t cell = 0; cell < kRtGridCells && cell * 2u + 1u < grid_words_.size(); ++cell) {
+        most = std::max(most, grid_words_[cell * 2u + 1u]);
+    }
+    return most;
+}
+
+std::uint32_t RtEmitterList::grid_cells_over(std::uint32_t most) const noexcept {
+    std::uint32_t over = 0u;
+    for (std::size_t cell = 0; cell < kRtGridCells && cell * 2u + 1u < grid_words_.size(); ++cell) {
+        over += grid_words_[cell * 2u + 1u] > most ? 1u : 0u;
+    }
+    return over;
+}
+
 }  // namespace galaxy::render::core
