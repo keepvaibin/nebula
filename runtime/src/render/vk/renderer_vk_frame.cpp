@@ -20,9 +20,7 @@
 #if defined(_WIN32)
 #include "galaxy/render/streamline_bridge.h"
 #endif
-#if defined(NEBULA_RT_HOST) && defined(_WIN32)
-#include "galaxy/render/rt/rt_active.h"
-#endif
+#include "galaxy/render/rt/rt_active.h"  // the tracer's gate on every build: constant false on Direct3D 11 and Android
 #include "galaxy/platform_time.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
