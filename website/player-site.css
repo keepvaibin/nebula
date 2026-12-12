@@ -883,3 +883,18 @@ kbd {
 .not-found-actions .button {
   text-decoration: none;
 }
+/* The ray tracing note under the requirements table, with its two links side by side. */
+.rt-note-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+}
+/* On a phone the Star Bit counter sits just under the menu bar, and the hero starts below it. */
+@media (max-width: 640px) {
+  .star-hud {
+    top: 70px;
+  }
+  .hero {
+    padding-top: 78px;
+  }
+}

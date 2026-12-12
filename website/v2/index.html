@@ -90,7 +90,8 @@
       </div>
       <nav class="page-toc" aria-label="On this page">
         <a href="#overview">OVERVIEW</a><a href="#showcase" hidden>A CLOSER LOOK</a
-        ><a href="#comforts">WHAT’S NEW</a><a href="#achievements">ACHIEVEMENTS</a>
+        ><a href="#comforts">WHAT’S NEW</a><a href="#ray-tracing">RAY TRACING</a
+        ><a href="#achievements">ACHIEVEMENTS</a>
       </nav>
       <section class="content" id="overview">
         <div class="section-label">OVERVIEW</div>
@@ -177,7 +178,93 @@
             <li>Discord status with your current galaxy and mission.</li>
             <li>Save import and export in the game, from a Wii, Dolphin or the Switch release.</li>
             <li>Menus in all 14 of the game’s languages, and error codes with a saved report.</li>
+            <li>Ray tracing (beta) on Direct3D 12 and Vulkan, off by default.</li>
           </ul>
+        </div>
+      </section>
+      <section class="content" id="ray-tracing">
+        <div class="section-label">RAY TRACING (BETA)</div>
+        <div class="section-body">
+          <h2>Ray tracing (beta)</h2>
+          <p>
+            Nebula v2 can trace light through the whole scene in real time: sun shadows, local
+            lights, global illumination, reflections, water, glass and crystals, and fog and light
+            beams. It is off by default and runs on GPUs with hardware ray tracing, on Windows with
+            Direct3D 12 and on Windows and Linux with Vulkan.
+          </p>
+          <p>
+            Turn it on with RAY TRACING PRESET on the GRAPHICS page. While it is on, MSAA and
+            ambient occlusion are turned off.
+          </p>
+          <ul class="player-list">
+            <li>
+              Presets: Off, Low, Medium, High, Ultra and Custom. Higher presets lower the frame
+              rate.
+            </li>
+            <li>
+              Custom: set Sun shadows, Local lights, Global illumination, Reflections, Water, glass
+              and crystals, and Fog and light beams each from Off to Ultra. Changing one of them
+              switches the preset to Custom.
+            </li>
+            <li>
+              Denoiser: Auto uses DLSS Ray Reconstruction with DLSS upscaling, and the game’s
+              built-in filters otherwise. Ray Reconstruction is offered on NVIDIA RTX GPUs once DLSS
+              is installed.
+            </li>
+            <li>
+              Landing shadow: a soft mark under the player to judge a landing. Off, Airborne (only
+              in the air, the default) or Classic (always, like the original game).
+            </li>
+          </ul>
+          <h3>Performance and hardware</h3>
+          <p>Frame rates from Benchmark on the home screen. Results will be added here soon.</p>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Ray tracing performance">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Resolution</th>
+                  <th scope="col">Preset</th>
+                  <th scope="col">Upscaling</th>
+                  <th scope="col">RTX 5090 (Direct3D 12)</th>
+                  <th scope="col">Target GPU tier</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">1080p</th>
+                  <td>Medium</td>
+                  <td>Off</td>
+                  <td>TBD</td>
+                  <td>TBD</td>
+                </tr>
+                <tr>
+                  <th scope="row">1440p</th>
+                  <td>High</td>
+                  <td>DLSS Quality</td>
+                  <td>TBD</td>
+                  <td>TBD</td>
+                </tr>
+                <tr>
+                  <th scope="row">2160p</th>
+                  <td>High</td>
+                  <td>DLSS Performance</td>
+                  <td>TBD</td>
+                  <td>TBD</td>
+                </tr>
+                <tr>
+                  <th scope="row">2160p</th>
+                  <td>Ultra</td>
+                  <td>DLSS Quality</td>
+                  <td>TBD</td>
+                  <td>TBD</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Ray tracing is optional. With it off, Nebula v2 runs on every supported GPU: Direct3D
+            11, Direct3D 12 and Vulkan on Windows, Vulkan on Linux and Android, and Metal on macOS.
+          </p>
         </div>
       </section>
       <section class="content" id="achievements">

@@ -33,6 +33,8 @@ const ldOf = (html) =>
   );
 const ofType = (html, type) => ldOf(html).filter((item) => item['@type'] === type);
 const RT = /ray[- ]?trac|path[- ]?trac|\bDXR\b/i;
+// The only pages that describe ray tracing (beta): what it is, its settings, and what it needs.
+const RT_PAGES = new Set(['v2/', 'play/graphics/', 'guide/']);
 
 test('the home and download pages describe the site and Nebula, crediting keepvaibin and laihco', () => {
   for (const path of ['', 'download/']) {
@@ -204,7 +206,7 @@ test('every page credits laihco for the website and artwork, and keepvaibin with
   assert.equal(credits.text.contents.link_4, 'ART & WEBSITE');
 });
 
-test('llms.txt and llms-full.txt name Nebula 2.0.0, keepvaibin, laihco and every page, with no RT', () => {
+test('llms.txt and llms-full.txt name Nebula 2.0.0, keepvaibin, laihco and every page', () => {
   const { short, full } = llmsFiles(routes, copies);
   for (const text of [short, full]) {
     assert.match(text, /^# Nebula\n/);
@@ -216,7 +218,6 @@ test('llms.txt and llms-full.txt name Nebula 2.0.0, keepvaibin, laihco and every
     assert.match(text, /LumaLink/);
     assert.match(text, /https:\/\/nebula\.keepvaibin\.com\/modding\/docs\//);
     for (const route of indexable) assert.ok(text.includes(`(${pageUrl(route.path)})`), route.path);
-    assert.doesNotMatch(text, RT);
     assert.doesNotMatch(text, /\{\{|undefined|\[object/);
   }
   assert.ok(full.length > short.length * 3, 'the full file holds the pages’ text');
@@ -249,8 +250,38 @@ test('sitemap.xml lists every page with its date, and robots.txt lets every craw
   );
 });
 
-test('no page, doc or post mentions ray tracing', () => {
-  for (const [path, html] of [...rendered, ...docs, ...blog]) assert.doesNotMatch(html, RT, path);
-  for (const route of routes)
-    assert.doesNotMatch(JSON.stringify(copies.get(route.path)), RT, route.copy);
+test('ray tracing is described on v2, graphics and setup only, with the settings the game shows', () => {
+  for (const [path, html] of [...docs, ...blog]) assert.doesNotMatch(html, RT, path);
+  for (const route of routes) {
+    const copy = JSON.stringify(copies.get(route.path));
+    if (RT_PAGES.has(route.path)) assert.match(copy, RT, route.copy);
+    else {
+      assert.doesNotMatch(rendered.get(route.path), RT, route.path);
+      assert.doesNotMatch(copy, RT, route.copy);
+    }
+  }
+  // The names and choices of the game's GRAPHICS page (runtime/src/ui/settings_graphics_page.cpp).
+  const v2 = JSON.stringify(copies.get('v2/'));
+  for (const name of [
+    'Off, Low, Medium, High, Ultra and Custom',
+    'Sun shadows',
+    'Local lights',
+    'Global illumination',
+    'Reflections',
+    'Water, glass and crystals',
+    'Fog and light beams',
+    'DLSS Ray Reconstruction',
+    'Off, Airborne',
+    'RAY TRACING PRESET',
+  ])
+    assert.ok(v2.includes(name), name);
+  const graphics = JSON.stringify(copies.get('play/graphics/'));
+  for (const name of [
+    'Ray tracing preset',
+    'Denoiser',
+    'Landing shadow',
+    'Off, Airborne or Classic',
+  ])
+    assert.ok(graphics.includes(name), name);
+  assert.match(JSON.stringify(copies.get('guide/')), /DXR 1\.1.*Vulkan 1\.2 with ray queries/);
 });

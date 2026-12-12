@@ -194,6 +194,36 @@
                   </td>
                   <td>Turn it on if your display takes 10-bit input. HDR is 10-bit already.</td>
                 </tr>
+                <tr>
+                  <th scope="row">Ray tracing preset</th>
+                  <td>
+                    Off, Low, Medium, High, Ultra or Custom. Traces shadows, light, reflections,
+                    water and fog through the whole scene. Direct3D 12 and Vulkan, on GPUs with
+                    hardware ray tracing.
+                  </td>
+                  <td>
+                    Off by default. Turning it on turns off MSAA and ambient occlusion. Higher
+                    presets lower the frame rate.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Denoiser</th>
+                  <td>
+                    Cleans up the noise of the traced light. Auto uses DLSS Ray Reconstruction with
+                    DLSS upscaling, and the built-in filters otherwise.
+                  </td>
+                  <td>Shown while ray tracing is on. Leave it on Auto.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Landing shadow</th>
+                  <td>
+                    A soft mark under the player to judge a landing: Off, Airborne or Classic.
+                  </td>
+                  <td>
+                    Shown while ray tracing is on. Airborne shows it only in the air; Classic shows
+                    it always, like the original game.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -208,6 +238,10 @@
             <li>
               Use DLSS, FSR 3 or XeSS in Quality or Balanced mode. DLSS needs an NVIDIA RTX GPU and
               a one-time download.
+            </li>
+            <li>
+              With ray tracing on, use DLSS, FSR 3 or XeSS, and lower the preset or the internal
+              resolution for 60 FPS or more.
             </li>
             <li>
               The Performance preset on the GRAPHICS page lowers resolution and turns off optional

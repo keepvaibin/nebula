@@ -58,6 +58,10 @@
       "cell_6": "Super Mario Galaxy for Wii, from a US, PAL or JP disc. Super Mario Galaxy 2 is not supported.",
       "row_7": "Accepted formats",
       "cell_7": "ISO, RVZ or an extracted game folder",
+      "emphasis_1": "Ray tracing (beta)",
+      "paragraph_3": "is optional and off by default. It needs a GPU with hardware ray tracing: Direct3D 12 with DXR 1.1 on Windows 10 or newer, or Vulkan 1.2 with ray queries on Windows or Linux.",
+      "link_1": "Ray tracing in v2",
+      "link_2": "Ray tracing settings",
       "paragraph_2": "Each disc plays in its own languages: the US disc in English, French and Spanish; the PAL disc in English, French, German, Spanish, Italian and Dutch; and the JP disc in Japanese."
     },
     "install": {
