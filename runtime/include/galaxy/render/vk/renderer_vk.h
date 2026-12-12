@@ -28,6 +28,7 @@
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/scene_view.h"
+#include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/gpu_upload_ring.h"
@@ -165,6 +166,37 @@ public:
     // The scene's models (ambient_occlusion_objects.h).
     void set_scene_ao_objects(std::vector<ao::ObjectOccluder>& objects) noexcept { scene_ao_objects_.swap(objects); }
     void record_scene_ao();
+    // Ray tracing's hooks (core/rt_walk.h): the frame's commands (and, on Direct3D 12, its descriptor ring) for the tracer's passes,
+    // and the scene's depth as a pass reads it, between rt_depth_begin and rt_depth_end, with its size in pixels. False without
+    // a single-sampled scene. The passes leave their own pipeline bound: rt_commands_end puts the scene's back.
+    struct RtCommands {
+        void* commands = nullptr;
+        void* descriptors = nullptr;
+    };
+    [[nodiscard]] RtCommands rt_commands_begin();
+    void rt_commands_end();
+    // The reactive mask as the tracer writes it, at the scene's end (RenderCore::rt_reactive): false without one this
+    // scene or where it cannot be a storage image. Until rt_reactive_end.
+    [[nodiscard]] bool rt_reactive_begin(rt::TextureView& reactive);
+    void rt_reactive_end();
+    [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
+    void rt_depth_end();
+    // The colour of the target `key` drew (the tracer's sky picture) as a pass reads it, until rt_target_read_end. False
+    // without that target.
+    [[nodiscard]] bool rt_target_read_begin(std::uint64_t key, rt::TextureView& view);
+    void rt_target_read_end(std::uint64_t key) noexcept;
+    // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its vk::Texture in shader-read
+    // layout, drawn by rt_commands_end in the scene's pass when it opens again.
+    void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
+    // The lamps' light (renderer_d3d12.h rt_add) added to the scene's colour after the factor, drawn by rt_commands_end too.
+    void rt_add(void* added, unsigned width, unsigned height) noexcept;
+    // The clear layer's colour over the scene's by its alpha (renderer_d3d12.h rt_over), drawn at once in the scene's pass.
+    void rt_over(void* picture, unsigned width, unsigned height);
+    [[nodiscard]] bool rt_over_ready() const noexcept;
+    void rt_wait_idle() { wait_for_gpu_idle(); }
+    // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
+    [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
+    [[nodiscard]] void* rt_texture_layout() const noexcept;  // the image array's set layout the tracer's passes name
     // The game's bloom (game_bloom_vk.h): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return bloom_.ready(); }
     void game_bloom(std::uint32_t kind, const bloom::Values& v);
@@ -684,13 +716,16 @@ private:
     void retire_source_set(VkDescriptorSet& set);
     bool create_utility_pipelines();
     // A pipeline of the renderer's own passes: no vertex input, `strip` four-vertex quads or full-screen triangles,
-    // blended over the target when `blend`, depth written (always passing) when `depth_write`.
+    // blended over the target when `blend`, depth written (always passing) when `depth_write`. `unwritten`: the pass's
+    // colour attachments after the first, which the pipeline leaves as they are (write mask 0): a temporal scene pass's
+    // motion vectors or reactive mask and the effects layer's targets.
     [[nodiscard]] VkPipeline create_utility_pipeline(VkRenderPass pass, VkPipelineLayout layout,
                                                      vk::UtilitySpirv vs_shader, vk::UtilitySpirv ps_shader,
                                                      VkColorComponentFlags write_mask, bool blend, bool strip,
                                                      bool depth_write,
                                                      VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
-                                                     bool color_attachment = true);
+                                                     bool color_attachment = true, bool multiply = false, bool add = false,
+                                                     unsigned unwritten = 0u);
     [[nodiscard]] VkShaderModule utility_module(vk::UtilitySpirv shader);
 
     // Frame recording.
@@ -872,6 +907,10 @@ private:
 
     // Layouts and passes.
     vk::RenderLayout draw_layout_{};
+    vk::Texture* rt_factor_ = nullptr;  // rt_apply's, until rt_commands_end draws it
+    vk::Texture* rt_added_ = nullptr;   // rt_add's, the same
+    unsigned rt_factor_width_ = 0u, rt_factor_height_ = 0u;
+    rt::Backend::TextureTable rt_textures_{};  // what rt_commands_begin hands the tracer: the image array's set and layout
     VkDescriptorSetLayout utility_set_layout_ = VK_NULL_HANDLE;  // t0, s0 (linear clamp)
     VkPipelineLayout utility_layout_ = VK_NULL_HANDLE;      // utility set + 64 bytes of push constants
     VkRenderPass color_pass_ = VK_NULL_HANDLE;    // one target at the scene's format, ends shader-readable
@@ -1052,6 +1091,7 @@ private:
     bool layer_targets_ok_ = false;  // create_layouts: the format and the attachment count are there
     bool layer_window_ = false;
     bool reactive_scene_ = false;  // this scene's blended draws write the reactive mask (begin_motion_scene)
+    bool reactive_storable_ = false;  // the reactive mask is a storage image too (a device that traces: rt_reactive_begin)
     void destroy_motion_framebuffers();
     [[nodiscard]] VkFramebuffer motion_framebuffer(unsigned aux);
     void prepare_temporal_upscaler();
@@ -1071,6 +1111,7 @@ private:
     unsigned temporal_frame_ = 0u;
     unsigned temporal_kind_ = 0u;
     bool temporal_wide_ = false;  // made for the float scene (HDR output): colour past white
+    bool temporal_rr_ = false;    // DLSS made as Ray Reconstruction (the tracer running)
     unsigned temporal_quality_ = 0u;
     bool temporal_history_valid_ = false;
     bool scene_temporal_ = false;
@@ -1126,9 +1167,17 @@ private:
     // The renderer's own draws into the scene target pass, per scene target sample count (log2), made at first use: masked clears,
     // and whole-colour and depth clears as draws (DeviceQuirks::clear_with_draw only; null otherwise), and the output scene's
     // first draw, the scene resampled as conversion_pipeline_ and display_filter_pipeline_ do (enter_output_scene).
-    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Count };
-    std::array<std::array<VkPipeline, kSceneVariantCount>, static_cast<std::size_t>(SceneUtility::Count)> scene_utility_pipelines_{};
+    // Multiply: a picture of the scene's size times the scene's colour (RGB; the alpha stays): the tracer's factor.
+    // Over: the clear layer's colour over the scene's by its alpha (rt_over).
+    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Multiply, Add, Over, Count };
+    // By the scene pass open as it is drawn (aux 0 the plain pass, 1 to 3 a temporal one: their attachments differ, and a
+    // pipeline must be made for a pass of the same attachments, VUID-vkCmdDraw-renderPass-02684), then the variant.
+    std::array<std::array<std::array<VkPipeline, kSceneVariantCount>, 4>, static_cast<std::size_t>(SceneUtility::Count)>
+        scene_utility_pipelines_{};
     [[nodiscard]] VkPipeline scene_utility_pipeline(SceneUtility kind);
+    // rt_commands_end's draw of the factor or the lamps' light, rt_over's of the clear layer: `width` by `height` from the
+    // scene's corner.
+    void rt_draw_over(vk::Texture& image, SceneUtility kind, unsigned width, unsigned height);
     unsigned msaa_max_samples_ = 1u;  // create_layouts: the most the scene target's formats render and sample
     VkPipeline depth_resolve_pipeline_ = VK_NULL_HANDLE;
     VkPipeline blit_pipeline_ = VK_NULL_HANDLE;

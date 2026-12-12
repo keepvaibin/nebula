@@ -226,6 +226,7 @@ add_library(galaxy_native_host STATIC
     runtime/src/luma_input.cpp
     runtime/src/mod_plugins.cpp
     runtime/src/game_module.cpp
+    runtime/src/rt_game_bridge.cpp
     native/host/luma_guard.cpp
     native/host/crash_watch.cpp
     runtime/src/mods.cpp
@@ -640,6 +641,15 @@ galaxy_test(galaxy_key_positions_win32_tests SOURCES ${rt}/input/key_positions_w
     ${rt}/input/key_positions_win32.cpp LIBS user32)
 galaxy_test(galaxy_windows_power_tests SOURCES ${rt}/windows_power_tests.cpp)
 galaxy_test(galaxy_windows_child_tests SOURCES ${rt}/windows_child_tests.cpp)
+# A library's path of any length (windows_paths.h library_path): one 300 and one 255 characters deep, its import beside it (the probe
+# and its dependency, windows_paths_probe.cpp), loads (RTQA-019).
+add_library(galaxy_paths_probe_dep SHARED ${rt}/windows_paths_probe.cpp)
+target_compile_definitions(galaxy_paths_probe_dep PRIVATE GALAXY_PATHS_PROBE_DEP)
+add_library(galaxy_paths_probe SHARED ${rt}/windows_paths_probe.cpp)
+target_link_libraries(galaxy_paths_probe PRIVATE galaxy_paths_probe_dep)
+galaxy_test(galaxy_windows_paths_tests SOURCES ${rt}/windows_paths_tests.cpp
+    ARGS "$<TARGET_FILE:galaxy_paths_probe>" "$<TARGET_FILE:galaxy_paths_probe_dep>")
+add_dependencies(galaxy_windows_paths_tests galaxy_paths_probe)
 # Windows Setup's file helpers (installer/native common.cpp and archive.cpp, P-121), compiled as Setup compiles them
 # (installer/build-native-setup.ps1) with a stand-in build_info.h: a tree deleted with a file held leaks no handle, an
 # archive's entry is extracted past MAX_PATH, a file's hash is streamed whole at the 1 MiB read's edges.
@@ -1059,6 +1069,53 @@ if(Python3_EXECUTABLE)
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_apple_gpu_features_test.py")
 endif()
 
+# Ray tracing lights a character as the ground under it, nothing of the game's character rig (its camera key, its
+# ambient, its fill, its lit channel multiplied again): tools/check_rt_character_light.py, a reading of the RT
+# shaders, and its own checks (planted faults refused).
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_rt_character_light_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_rt_character_light.py"
+                --root "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME galaxy_rt_character_light_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_rt_character_light_test.py")
+endif()
+
+# The ray tracer's GPU time a pass at 1440p and 4K (--rt-diagnose=rt-pass-times): tools/rt_pass_times.py reads the
+# walk's lines into a table; its own checks hold it to the line rt_walk.cpp writes.
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_rt_pass_times_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_pass_times_test.py")
+endif()
+
+# The tracer's whole-game invariants over a cook's census and a QA batch's captures: no raster row of
+# rt_materials.tsv on a material the game draws opaque (tools/rt_raster_rows.py: the mark would do nothing), no lock
+# box whose traced hue turns another colour than RT off's (more than 45 degrees: RT off read for identity alone) or
+# turns magenta, the Observatory's beacon following RT off's over 0, 1, 3 and 6 Grand Stars
+# (tools/rt_colour_invariants.py). Their own checks, planted faults refused.
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_rt_raster_rows_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_raster_rows_test.py")
+    add_test(NAME galaxy_rt_colour_invariants_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_colour_invariants_test.py")
+endif()
+
+# The tracer's structural gate (tools/rt_aaa_invariants.py, RT-AAA-DEFINITIVE-SPEC 1.7.4): no traced raster row, no
+# framed_through / framed_shell / framed_mirror path, no kept drop shadow, the rails' glow made before any skip of the
+# code-drawn draws, the big bubble, the water sphere's inside and the under-water filter each handled by name, the
+# landing shadow setting read. galaxy_rt_aaa_invariants_tests: its own checks, each planted fault refused and each
+# look-alike passed. galaxy_rt_aaa_gate: the gate on this tree; GALAXY_RT_AAA_GATE OFF leaves it out (a branch that
+# carries none of the AAA work yet).
+option(GALAXY_RT_AAA_GATE "Run tools/rt_aaa_invariants.py on this tree as a test" ON)
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_rt_aaa_invariants_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_aaa_invariants_test.py")
+    if(GALAXY_RT_AAA_GATE)
+        add_test(NAME galaxy_rt_aaa_gate
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_aaa_invariants.py" --quiet
+                    --tree "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+endif()
+
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every
 # renderer; dav1d_checkasm tests the kernels against dav1d's C functions.
 option(NEBULA_AV1 "Decode AV1 movies with dav1d" ON)
@@ -1072,3 +1129,4 @@ if(NEBULA_AV1)
         endif()
     endforeach()
 endif()
+include(runtime/src/render/rt/rt_sources.cmake)

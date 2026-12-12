@@ -302,6 +302,42 @@ pub const COORD_KIND_PROJECTION: u8 = 3;
 pub const COORD_KIND_PLANAR: u8 = 4;
 pub const COORD_KIND_COLOR: u8 = 5;
 
+/// A test of two compares (`op` GX's and, or, xor, xnor) that is one compare of alpha: alpha is 8 bits where the GPU
+/// tests it, so trying every value finds where the test holds; a run from a step up is GEQUAL that step, a run down to one
+/// LEQUAL, every value none. None: a band, an equality, a gap, a test that never draws (the program tests).
+fn one_step(comp0: u8, op: u8, comp1: u8, refs: [u8; 2]) -> Option<(u8, f32)> {
+    let compare = |comp: u8, a: u8, r: u8| match comp {
+        0 => false,
+        1 => a < r,
+        2 => a == r,
+        3 => a <= r,
+        4 => a > r,
+        5 => a != r,
+        6 => a >= r,
+        _ => true,
+    };
+    let holds = |a: u8| {
+        let (x, y) = (compare(comp0, a, refs[0]), compare(comp1, a, refs[1]));
+        match op {
+            0 => x && y,
+            1 => x || y,
+            2 => x != y,
+            _ => x == y,
+        }
+    };
+    let first = (0..=255u8).find(|&a| holds(a))?;
+    let last = (0..=255u8).rev().find(|&a| holds(a))?;
+    if !(first..=last).all(holds) {
+        return None;
+    }
+    match (first, last) {
+        (0, 255) => Some((ALPHA_NONE, 0.0)),
+        (_, 255) => Some((ALPHA_GEQUAL, f32::from(first) / 255.0)),
+        (0, _) => Some((ALPHA_LEQUAL, f32::from(last) / 255.0)),
+        _ => None,
+    }
+}
+
 pub fn describe(source: &MaterialIr, form: Form) -> Result<Description> {
     let m = &with_pass(source, form.pass);
     let (comp0, op, comp1) = (m.alpha_comp0, m.alpha_op & 3, m.alpha_comp1);
@@ -322,7 +358,11 @@ pub fn describe(source: &MaterialIr, form: Form) -> Result<Description> {
         Some((6, r)) => (ALPHA_GEQUAL, r),
         Some((1, r)) => (ALPHA_LESS, r),
         Some((3, r)) => (ALPHA_LEQUAL, r),
-        _ => (ALPHA_PROGRAM, 0.0),
+        // Two compares that are one (the same twice, one that every alpha passes or none does): that one.
+        _ => {
+            let byte_refs = if form.pass & PASS_PLAYER_OPACITY != 0 { [0, 0] } else { [m.alpha_ref0, m.alpha_ref1] };
+            one_step(comp0, op, comp1, byte_refs).unwrap_or((ALPHA_PROGRAM, 0.0))
+        }
     };
     let stages = &m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())];
     let base_slot = if form.replace != 0 {
@@ -1030,6 +1070,90 @@ fn surface_globals(p: &mut Pixel, sf: &SurfaceIr) -> String {
     out
 }
 
+
+/// A surface shader's ray-hit form (materials.md section 3.4, layer 3): the same `surface` run at a ray's hit, in a
+/// namespace of its own (`RT_MOD_SURFACE_NS`, `rt_mod` unless the includer names another), so the tracer can include
+/// every mod material's form in one program. The includer gives, before it:
+/// - `struct RtModHit { float2 uv; float4 color; float3 normal; float3 world_position; float3 view; float time; float lod; }`:
+///   the hit's first coordinate (the tracer's vertices carry no second: uv1 is uv0), its vertex colour (1 without),
+///   its smooth normal and the way back to the ray's start (world space, unit), its place (game units), the frame's
+///   time (view_scale.y) and the ray cone's map level;
+/// - `struct RtModSurface { float3 base; float alpha; float3 normal; float roughness; float metal; float3 emission; }`:
+///   in, what the hit record says (base x the vertex colour where the record says so, not x a map; display-encoded);
+///   out, what the shader made of it;
+/// - `float4 rt_mod_place(uint place)`: the material's place on this hit's item (0 to 2 registers, -4 to 4; 3 to 6
+///   constant colours, 0 to 1), as content.model set_param leaves it;
+/// - `float4 rt_mod_map(uint slot, float2 uv, float lod)`: the material's map `slot` at `uv`, level `lod`.
+/// It calls `RT_MOD_SURFACE_NS::surface_hit(RtModHit h, inout RtModSurface o)`. A texture function samples at the
+/// cone's level; `ddx`, `ddy` and `fwidth` are 0 (a hit has no neighbours); `discard` and `clip` leave alpha 0, which the
+/// tracer reads as no surface there. Class and through stay the record's (shader.json `ray`).
+pub fn ray_hit_form(sf: &SurfaceIr) -> String {
+    use super::surface_shader::{READ_NORMAL, READ_TIME, READ_VIEW, READ_WORLD};
+    let mut out = String::from("#ifndef RT_MOD_SURFACE_NS\n#define RT_MOD_SURFACE_NS rt_mod\n#endif\nnamespace RT_MOD_SURFACE_NS {\n");
+    out.push_str("struct SurfaceIn {\n    float2 uv0;\n    float2 uv1;\n    float4 color;\n");
+    for (bit, field) in [(READ_NORMAL, "float3 normal"), (READ_WORLD, "float3 world_position"), (READ_VIEW, "float3 view"), (READ_TIME, "float time")] {
+        if sf.reads & bit != 0 {
+            let _ = writeln!(out, "    {field};");
+        }
+    }
+    out.push_str("};\nstruct Surface {\n    float3 base;\n    float alpha;\n    float3 normal;\n    float roughness;\n    float metal;\n    float3 emission;\n};\n");
+    for (name, four, _) in &sf.params {
+        let _ = writeln!(out, "static {} {name};", if *four { "float4" } else { "float" });
+    }
+    out.push_str("static float rt_mod_lod_;\nstatic bool rt_mod_cut_;\n");
+    for (name, slot) in &sf.textures {
+        let _ = writeln!(out, "float4 {name}(float2 uv) {{ return rt_mod_map({slot}u, uv, rt_mod_lod_); }}");
+        let _ = writeln!(out, "float4 {name}_level(float2 uv, float lod) {{ return rt_mod_map({slot}u, uv, lod); }}");
+    }
+    // What a pixel has and a hit does not: neighbours (ddx, ddy, fwidth: 0) and an end that drops it (no surface there).
+    out.push_str(concat!(
+        "#define ddx(v) ((v) - (v))\n#define ddy(v) ((v) - (v))\n#define ddx_coarse(v) ((v) - (v))\n#define ddy_coarse(v) ((v) - (v))\n",
+        "#define ddx_fine(v) ((v) - (v))\n#define ddy_fine(v) ((v) - (v))\n#define fwidth(v) ((v) - (v))\n",
+        "#define discard rt_mod_cut_ = true\n#define clip(v) (rt_mod_cut_ = rt_mod_cut_ || any((v) < 0))\n",
+    ));
+    let file = sf.file.replace(['"', '\\'], "_");
+    let _ = writeln!(out, "#line 1 \"{file}\"");
+    out.push_str(&sf.code);
+    if !sf.code.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str("#line 1 \"program\"\n");
+    out.push_str("#undef ddx\n#undef ddy\n#undef ddx_coarse\n#undef ddy_coarse\n#undef ddx_fine\n#undef ddy_fine\n#undef fwidth\n#undef discard\n#undef clip\n");
+    out.push_str("void surface_hit(RtModHit h, inout RtModSurface o) {\n");
+    for (name, four, place) in &sf.params {
+        let _ = writeln!(out, "    {name} = rt_mod_place({place}u){};", if *four { "" } else { ".x" });
+    }
+    out.push_str("    rt_mod_lod_ = h.lod;\n    rt_mod_cut_ = false;\n");
+    out.push_str("    const float3 rt_n_ = dot(h.normal, h.normal) > 0.0 ? normalize(h.normal) : float3(0.0, 0.0, 1.0);\n");
+    out.push_str("    SurfaceIn si = (SurfaceIn)0;\n");
+    for k in 0..2 {
+        if sf.uv[k] {
+            let _ = writeln!(out, "    si.uv{k} = h.uv;");
+        }
+    }
+    out.push_str("    si.color = h.color;\n");
+    if sf.reads & READ_NORMAL != 0 {
+        out.push_str("    si.normal = rt_n_;\n");
+    }
+    if sf.reads & READ_WORLD != 0 {
+        out.push_str("    si.world_position = h.world_position;\n");
+    }
+    if sf.reads & READ_VIEW != 0 {
+        out.push_str("    si.view = dot(h.view, h.view) > 0.0 ? normalize(h.view) : rt_n_;\n");
+    }
+    if sf.reads & READ_TIME != 0 {
+        out.push_str("    si.time = h.time;\n");
+    }
+    out.push_str(concat!(
+        "    Surface s;\n    s.base = o.base;\n    s.alpha = o.alpha;\n    s.normal = rt_n_;\n    s.roughness = o.roughness;\n",
+        "    s.metal = o.metal;\n    s.emission = o.emission;\n    surface(si, s);\n",
+        "    o.base = saturate(s.base);\n    o.alpha = rt_mod_cut_ ? 0.0 : saturate(s.alpha);\n",
+        "    o.normal = dot(s.normal, s.normal) > 0.0 ? normalize(s.normal) : rt_n_;\n",
+        "    o.roughness = saturate(s.roughness);\n    o.metal = saturate(s.metal);\n    o.emission = max(s.emission, 0.0);\n",
+        "}\n}\n",
+    ));
+    out
+}
 
 /// A surface shader's call, before the material's light (it may turn the normal): its parameters from their places,
 /// the factors, SurfaceIn, Surface from the material's colour, metal, roughness and glow, `surface`, its normal.
@@ -1803,9 +1927,13 @@ pub fn written_or_unknown() -> Written {
 /// Every animation that can write a register, for the store's whole cook.
 pub fn prepare_written_files(files: &[super::PakFile], read: &mut dyn FnMut(&super::PakFile) -> Result<Vec<u8>>) -> Result<()> {
     let mut written = Written::default();
+    // Every model read once before the cook (hit_record.rs TWINS: the near and far twins, the bloom twins).
+    super::hit_record::twins_begin();
     walk_partition_files(files, read, &mut |name, bytes| {
         if name.to_ascii_lowercase().ends_with(".brk") {
             written.add(&clip::read(&bytes).with_context(|| name.to_string())?);
+        } else if super::native_data::is_model_file(&bytes) {
+            super::hit_record::twins_add(name, &bytes);
         }
         Ok(())
     })?;
@@ -2329,6 +2457,19 @@ mod tests {
         // Untested: both always, or "or" with an always.
         assert_eq!(describe(&tested(7, 0, 7, 0, 0), Form::default()).unwrap().alpha_mode, ALPHA_NONE);
         assert_eq!(describe(&tested(4, 1, 7, 10, 0), Form::default()).unwrap().alpha_mode, ALPHA_NONE);
+        // Two compares that are one: the same twice; one every alpha passes; the looser of two "or"; one of a pair
+        // under its other's bound.
+        let one = |m: &MaterialIr| {
+            let d = describe(m, Form::default()).unwrap();
+            (d.alpha_mode, d.alpha_cutoff)
+        };
+        assert_eq!(one(&tested(6, 0, 6, 128, 128)), (ALPHA_GEQUAL, 128.0 / 255.0));
+        assert_eq!(one(&tested(4, 0, 3, 0, 255)), (ALPHA_GEQUAL, 1.0 / 255.0));
+        assert_eq!(one(&tested(6, 1, 6, 128, 200)), (ALPHA_GEQUAL, 128.0 / 255.0));
+        assert_eq!(one(&tested(3, 0, 1, 100, 255)), (ALPHA_LEQUAL, 100.0 / 255.0));
+        assert_eq!(one(&tested(6, 0, 3, 0, 255)), (ALPHA_NONE, 0.0));
+        // A difference of two (xor) that is a band stays the program's.
+        assert_eq!(one(&tested(6, 2, 6, 10, 200)).0, ALPHA_PROGRAM);
     }
 
     #[test]

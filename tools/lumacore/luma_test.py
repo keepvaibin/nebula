@@ -102,7 +102,9 @@ def library_in(pattern):
 
 EXES = HOST["exes"]
 BUTTONS = {"A", "B", "Z", "C", "PLUS", "MINUS", "ONE", "TWO", "HOME", "UP", "DOWN", "LEFT", "RIGHT"}
-KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "space", "backspace"}
+# "home": a controller's HOME button as the host's menus take it (it closes the HOME menu; {"hold": ["HOME"]} is the
+# game's Wii remote, which opens it from the game but never reaches the host's menu).
+KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "space", "backspace", "home"}
 LANGUAGES = {
     "UsEnglish": "english", "EuEnglish": "english", "UsFrench": "french", "EuFrench": "french",
     "UsSpanish": "spanish", "EuSpanish": "spanish", "EuGerman": "german", "EuItalian": "italian",
@@ -266,6 +268,48 @@ def typed(obj, key, path, kinds, what):
 
 def number(obj, key, path):
     return typed(obj, key, path, (int, float), "a number")
+
+
+# A camera step's field of view: draw.view's (luma_draw_view.h LUMA_DRAW_VIEW_FOV_LEAST, _MOST), open at both ends.
+CAMERA_FOV_LEAST, CAMERA_FOV_MOST = 1.0, 179.0
+
+
+def camera_line(v, path):
+    """A "camera" step's plan line: {"eye": [x, y, z], "at": [x, y, z], "fov_y": degrees, "up": [x, y, z] (default
+    [0, 1, 0])} holds the picture's camera there from the next world step (the game half's draw.view main_eye), and
+    false gives the game its own camera back. World units and axes. Refused, naming the step: a point that is not three
+    finite numbers, an eye at the point looked at, an up along the look or zero, a field of view not above 1 and under
+    179 degrees."""
+    if v is False:
+        return "game camera off"
+    if not isinstance(v, dict):
+        raise HarnessError("%s takes {\"eye\", \"at\", \"fov_y\"} (and \"up\"), or false" % path)
+    keys_known(v, path, {"eye", "at", "up", "fov_y"})
+
+    def point(key, default=None):
+        p = v.get(key, default)
+        if p is None:
+            raise HarnessError("%s needs %s" % (path, key))
+        if not (isinstance(p, list) and len(p) == 3 and all(isinstance(n, (int, float)) and not isinstance(n, bool)
+                                                            and math.isfinite(n) for n in p)):
+            raise HarnessError("%s.%s is three finite numbers [x, y, z]" % (path, key))
+        return [float(n) for n in p]
+
+    eye, at, up = point("eye"), point("at"), point("up", [0, 1, 0])
+    if "fov_y" not in v:
+        raise HarnessError("%s needs fov_y" % path)
+    fov = number(v, "fov_y", path)
+    if isinstance(fov, bool) or not math.isfinite(fov) or not CAMERA_FOV_LEAST < fov < CAMERA_FOV_MOST:
+        raise HarnessError("%s.fov_y is degrees above %g and under %g" % (path, CAMERA_FOV_LEAST, CAMERA_FOV_MOST))
+    look = [a - e for a, e in zip(at, eye)]
+    look_len = math.sqrt(sum(c * c for c in look))
+    up_len = math.sqrt(sum(c * c for c in up))
+    if look_len < 1e-3:
+        raise HarnessError("%s: the eye is at the point it looks at" % path)
+    cross = [look[1] * up[2] - look[2] * up[1], look[2] * up[0] - look[0] * up[2], look[0] * up[1] - look[1] * up[0]]
+    if up_len < 1e-6 or math.sqrt(sum(c * c for c in cross)) < 1e-3 * look_len * up_len:
+        raise HarnessError("%s.up is zero or along the look" % path)
+    return "game camera " + " ".join("%.4f" % n for n in eye + at + up + [float(fov)])
 
 
 def whole(obj, key, path, low=None):
@@ -655,7 +699,7 @@ def read_setup(t, bare, seed, language, classes):
     lines.append("setup file 1")
     if "save" in t:
         s = t["save"]
-        keys_known(s, "save", {"character", "spin", "stars", "grand_stars", "flags", "values", "tico_seeds"})
+        keys_known(s, "save", {"character", "spin", "stars", "grand_stars", "power_stars", "flags", "values", "tico_seeds"})
         if "character" in s:
             c = text(s, "character", "save")
             if c not in ("mario", "luigi"):
@@ -670,6 +714,15 @@ def read_setup(t, bare, seed, language, classes):
             if g > 7:
                 raise HarnessError("save.grand_stars is 0 to 7")
             lines.append("setup save.grand_stars %d" % g)
+        if "power_stars" in s:
+            if not isinstance(s["power_stars"], dict):
+                raise HarnessError("save.power_stars must be an object: a galaxy's name to its stars' numbers")
+            for galaxy, stars in s["power_stars"].items():
+                plain(galaxy, "save.power_stars key")
+                if not isinstance(stars, list) or not stars or any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in stars):
+                    raise HarnessError("save.power_stars.%s is a list of star numbers from 1" % galaxy)
+                for n in stars:
+                    lines.append("setup save.power_star %s %d" % (galaxy, n))
         if "flags" in s:
             if not isinstance(s["flags"], list):
                 raise HarnessError("save.flags must be a list")
@@ -828,7 +881,7 @@ def read_steps(t, bare, classes, rate=None):
     pictures = set()
     actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "row", "picture", "call", "read", "stage", "wait", "hash",
                "end", "take_out", "reload", "forget", "copy_file", "load_file", "erase_file", "new_file", "window",
-               "lose_device"}
+               "lose_device", "freeze", "camera"}
     for i, s in enumerate(steps):
         path = "steps[%d]" % i
         if not isinstance(s, dict):
@@ -950,6 +1003,17 @@ def read_steps(t, bare, classes, rate=None):
             if not (isinstance(v, list) and len(v) == 2 and all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 65535 for n in v)):
                 raise HarnessError("%s.window is [width, height] in pixels, each 1 to 65535" % path)
             step["line"] = "window %d %d" % (v[0], v[1])
+        elif action == "freeze":
+            # The world held from the next frame (the time service's hold), or let go: no world step while held, so Mario,
+            # lava, particles and the camera stand still, and the game draws the held scene each frame as under the HOME
+            # Menu, without a menu. The frames go on, so later steps (a picture) come at their frames. Held to the run's
+            # end unless a later "freeze": false lets go. For the path-traced reference's stills (rt-paths: 1024 paths
+            # a pixel need the same scene for 64 frames or more).
+            if not isinstance(v, bool):
+                raise HarnessError("%s.freeze takes true (the world held from the next frame) or false (let go)" % path)
+            step["line"] = "game freeze %d" % (1 if v else 0)
+        elif action == "camera":
+            step["line"] = camera_line(v, path + ".camera")
         elif action == "lose_device":
             # The graphics device lost at the renderer's next frame, as a driver reset loses it.
             if v is not True:

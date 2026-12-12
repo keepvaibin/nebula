@@ -112,7 +112,8 @@ The run starts with no saves. The test creates file 1 through the game's own new
 | `character` | `mario` | `mario` or `luigi`. |
 | `spin` | `false` | `true` gives the spin and the star pointer, as the Luma at the start of the game does. |
 | `stars` | `0` | Power stars owned. |
-| `grand_stars` | `0` | Grand stars, 0 to 7. |
+| `grand_stars` | `0` | Grand stars, 0 to 7: the first that many in the game's order, each its galaxy's first star, set before the stage loads, so the Observatory shows its domes and core as they are with that many. A file is never given fewer than it has. The game opens the Observatory at a scenario set by the count: 3 or 4 give 2, 5 or 6 give 3, fewer give 1 (or 4 just after the first); a test's `stage.scenario` names that one. |
+| `power_stars` | None | Power Stars by galaxy and star number, such as `{ "EggStarGalaxy": [1, 2] }`. A galaxy or star the game does not have ends the test as `setup-failed`. |
 | `flags` | None | Game event flags to switch on, by the game's names, such as `"PowerStarGet"`. |
 | `values` | None | Game event values by name, such as `{ "LibraryOpenNewStarCount": 0 }`. |
 | `tico_seeds` | None | Star bits already given to each Hungry Luma, by its seed number (the luma's placement argument 7), such as `{ "4": 50 }`. A luma given its full count is fed when its stage loads. |
@@ -168,7 +169,7 @@ A fact condition takes any check from [Fact checks](#fact-checks) except `far`. 
 | `shake` | `{"shake": 10}` | Shakes for a number of frames, which spins. |
 | `pointer` | `{"pointer": [0.5, 0.5], "frames": 30}` | Moves the pointer, from 0 to 1 across the screen. |
 | `look` | `{"look": [2, 0], "frames": 45}` | Turns a mod's first-person look by degrees each frame: right and up, each from -90 to 90. The mod's look scale does not apply. |
-| `key` | `{"key": "enter"}` | Presses a key in Nebula's own menus: `up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space` or `backspace`. While a mod's text box is open, `enter`, `esc`, `backspace`, `left` and `right` edit it. |
+| `key` | `{"key": "enter"}` | Presses a key in Nebula's own menus: `up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space`, `backspace` or `home` (a controller's HOME button: it closes the HOME menu, as the second press of HOME does on a Wii; a `hold` of `HOME` is the game's Wii remote, which opens that menu but does not reach it). While a mod's text box is open, `enter`, `esc`, `backspace`, `left` and `right` edit it. |
 | `text` | `{"text": "Gold Mario"}` | Types into the open text box, 1 to 256 characters. |
 | `settings` | `{"settings": "mods"}` | Opens Nebula's settings on a page: `display`, `graphics`, `controls`, `audio`, `general`, `mods`, `system` or `advanced`. Then `key` steps move in it. |
 | `row` | `{"row": "RUN BENCHMARK"}` | Chooses the open settings page's row with that label, as the arrow keys would. A page's rows differ from one computer to another (a graphics card choice only where there are two), so name the row rather than counting `down` presses. A page with no such row fails the test. |
@@ -185,6 +186,8 @@ A fact condition takes any check from [Fact checks](#fact-checks) except `far`. 
 | `forget` | `{"forget": "gold-throw"}` | Presses **FORGET** on a removed mod in the **MODS** page. |
 | `wait` | `{"wait": true}` | Does nothing. Use it to hang an `after` on. |
 | `window` | `{"window": [960, 540]}` | Resizes the inside of the game's window, as a player dragging its edge does: `[width, height]` in pixels, each 1 to 65535. |
+| `freeze` | `{"freeze": true}` | Holds the world from the next frame: nothing in it moves (Mario, enemies, lava, particles, the camera), and the game draws the same scene every frame, as under the HOME Menu but with no menu. Frames go on, so later steps still come at their frames. `{"freeze": false}` lets go; otherwise it holds to the end. For pictures that need a still scene for many frames, such as the path-traced reference (`rt-paths`). |
+| `camera` | `{"camera": {"eye": [x, y, z], "at": [x, y, z], "fov_y": 60}}` | Holds the picture's camera from the next frame: at `eye`, looking at `at`, `fov_y` degrees high (above 1, under 179), with `"up": [x, y, z]` its up (default `[0, 1, 0]`). World units and axes. The game's own camera keeps running underneath, and `{"camera": false}` gives it back. A frame after it is held, the game's reading of the camera is written as `camera.pos` and `camera.watch` (the point it looks at), and a frame after it is given back as `camera.back.pos` and `camera.back.watch`, so a test can check where the picture was taken from. For views the controls cannot reach, such as a fixed-camera room. Not in a bare test. |
 | `lose_device` | `{"lose_device": true}` | Loses the graphics device at the renderer's next frame, as a driver reset does. The game must make it again and go on. |
 | `end` | `{"end": true}` | Ends the test on this frame. |
 

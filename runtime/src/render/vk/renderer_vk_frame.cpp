@@ -20,6 +20,9 @@
 #if defined(_WIN32)
 #include "galaxy/render/streamline_bridge.h"
 #endif
+#if defined(NEBULA_RT_HOST) && defined(_WIN32)
+#include "galaxy/render/rt/rt_active.h"
+#endif
 #include "galaxy/platform_time.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
@@ -261,8 +264,9 @@ bool RendererVk::create_scene_targets(const FrameMap& map, unsigned samples) {
 }
 
 unsigned RendererVk::wanted_msaa_samples() const {
-    // A temporal upscaler antialiases the scene itself.
-    if (temporal_mode()) {
+    // A temporal upscaler antialiases the scene itself; under ray tracing the tracer reads the scene's single-sample
+    // depth and guides, and a multisampled scene left its pictures black (C4).
+    if (temporal_mode() || rt::rt_will_trace()) {
         return 1u;
     }
     return std::min(std::bit_floor(std::clamp(get_render_config().msaa_samples, 1u, 8u)), msaa_max_samples_);
@@ -1136,10 +1140,18 @@ void RendererVk::prepare_temporal_upscaler() {
     const RenderConfig cfg = get_render_config();
     const unsigned kind = cfg.upscaler;
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
+    // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
+    // the tracer left no guides for).
+#if defined(NEBULA_RT_HOST) && defined(_WIN32)
+    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
+#else
+    const bool rr = false;
+#endif
     // A failed creation is not retried until its sizes or mode change.
     const bool wide = float_scene_;
     if (rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ && oh == temporal_output_h_ &&
-        kind == temporal_kind_ && wide == temporal_wide_ && (kind < 3u || quality == temporal_quality_)) {
+        kind == temporal_kind_ && wide == temporal_wide_ &&
+        (kind < 3u || (quality == temporal_quality_ && rr == temporal_rr_))) {
         if (temporal_pending_.valid() &&
             temporal_pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             temporal_ = temporal_pending_.get();
@@ -1163,10 +1175,11 @@ void RendererVk::prepare_temporal_upscaler() {
     temporal_output_h_ = oh;
     temporal_kind_ = kind;
     temporal_quality_ = quality;
+    temporal_rr_ = rr;
     temporal_wide_ = wide;
 #if defined(_WIN32)
     if (kind == 3u) {
-        temporal_ = vk::streamline_vk::create_dlss_upscaler(rw, rh, ow, oh, quality, wide);
+        temporal_ = vk::streamline_vk::create_dlss_upscaler(rw, rh, ow, oh, quality, rr, wide);
         if (temporal_) {
             std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh << "\n";
         }
@@ -1308,7 +1321,13 @@ bool RendererVk::ensure_motion_targets() {
     const VkImageUsageFlags usage =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     gpu::TextureRef motion = context.create_texture(width, height, 1u, VK_FORMAT_R16G16_SFLOAT, usage, true, "motion vectors");
-    gpu::TextureRef reactive = context.create_texture(width, height, 1u, VK_FORMAT_R8_UNORM, usage, true, "reactive mask");
+    // A device that traces writes the mask from the tracer's reactive pass too (rt_reactive_begin): a storage image where
+    // the format allows it.
+    VkFormatProperties r8{};
+    vkGetPhysicalDeviceFormatProperties(context.physical_device(), VK_FORMAT_R8_UNORM, &r8);
+    reactive_storable_ = context.rt_caps().enabled && (r8.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0u;
+    gpu::TextureRef reactive = context.create_texture(width, height, 1u, VK_FORMAT_R8_UNORM,
+                                                      usage | (reactive_storable_ ? VK_IMAGE_USAGE_STORAGE_BIT : 0u), true, "reactive mask");
     if (!motion || !reactive) {
         std::cerr << "[Renderer] motion targets " << width << 'x' << height << " allocation failed\n";
         return false;
@@ -1988,6 +2007,147 @@ void RendererVk::compose_rows(const compose::Constants& constants) {
 
 // The occlusion of the opaque scene: the scene target pass ends for its compute passes and the multiplier's pass, which
 // read the depth, and the multiply draws in it again.
+// Ray tracing's hooks (core/rt_walk.h): the frame's command buffer and the image array's set for the tracer's passes (set 1 of a
+// pass), and the scene's depth as a pass reads it, until rt_depth_end. A pass leaves its own pipeline and descriptors bound:
+// rt_commands_end has the scene's pass draw with its own again.
+RendererVk::RtCommands RendererVk::rt_commands_begin() {
+    end_scene_pass();
+    rt_textures_.set = bindless_images_;
+    rt_textures_.layout = bindless_images_ != VK_NULL_HANDLE ? draw_layout_.sets[1] : VK_NULL_HANDLE;
+    return {commands_, &rt_textures_};
+}
+
+bool RendererVk::rt_reactive_begin(rt::TextureView& reactive) {
+    if (!reactive_scene_ || !motion_.reactive || !reactive_storable_) {
+        return false;
+    }
+    image_barrier(commands_, motion_.reactive->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
+    reactive = {motion_.reactive->view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_GENERAL)};
+    return true;
+}
+
+void RendererVk::rt_reactive_end() {
+    image_barrier(commands_, motion_.reactive->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ComputeWrite, gpu::Use::ColorWrite);
+}
+
+void RendererVk::rt_commands_end() {
+    begin_scene_pass();
+    reset_draw_bindings();
+    vk::Texture* const factor = rt_factor_;
+    vk::Texture* const added = rt_added_;
+    rt_factor_ = rt_added_ = nullptr;
+    if (factor == nullptr) {
+        return;
+    }
+    // The tracer's factor (rt_apply), one pixel to one from the scene's corner, times the scene's colour; then the lamps'
+    // light (rt_add) added.
+    rt_draw_over(*factor, SceneUtility::Multiply, rt_factor_width_, rt_factor_height_);
+    if (added != nullptr) {
+        rt_draw_over(*added, SceneUtility::Add, rt_factor_width_, rt_factor_height_);
+    }
+}
+
+bool RendererVk::rt_over_ready() const noexcept {
+    return live_->color && live_->samples <= 1u;
+}
+
+void RendererVk::rt_over(void* picture, unsigned width, unsigned height) {
+    if (picture == nullptr || !rt_over_ready() || !scene_pass_open_ || width == 0u || height == 0u) {
+        return;
+    }
+    rt_draw_over(*static_cast<vk::Texture*>(picture), SceneUtility::Over, width, height);
+}
+
+void RendererVk::rt_draw_over(vk::Texture& image, SceneUtility kind, unsigned width, unsigned height) {
+    const VkPipeline pipeline = scene_utility_pipeline(kind);
+    if (pipeline == VK_NULL_HANDLE) {
+        return;
+    }
+    const GpuPassScope pass{*this, GpuPass::SceneAo};
+    const VkDescriptorSet source = allocate_frame_set(utility_set_layout_);
+    write_conversion_input(source, image.view);
+    const SceneConversionShaderConstants constants = make_scene_conversion_constants(
+        0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(width), static_cast<float>(height));
+    // The scene's part, as the clears' draws set it (the pass's dynamic state was reset with its bindings).
+    const VkExtent2D part = scene_part();
+    const VkViewport viewport{0.0f, static_cast<float>(part.height), static_cast<float>(part.width), -static_cast<float>(part.height),
+                              0.0f, 1.0f};
+    const VkRect2D rect{{0, 0}, part};
+    vkCmdSetViewport(commands_, 0, 1, &viewport);
+    vkCmdSetScissor(commands_, 0, 1, &rect);
+    vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &source, 0, nullptr);
+    vkCmdPushConstants(commands_, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
+    vkCmdDraw(commands_, 3, 1, 0, 0);
+    reset_draw_bindings();
+    bind_scene();
+}
+
+void RendererVk::rt_apply(void* factor, unsigned width, unsigned height) noexcept {
+    rt_factor_ = live_->samples > 1u || width == 0u || height == 0u ? nullptr : static_cast<vk::Texture*>(factor);
+    rt_factor_width_ = width;
+    rt_factor_height_ = height;
+}
+
+void RendererVk::rt_add(void* added, unsigned width, unsigned height) noexcept {
+    // Drawn with the factor's size (rt_apply, called first): the two images are the same picture's.
+    rt_added_ = rt_factor_ != nullptr && width == rt_factor_width_ && height == rt_factor_height_ ? static_cast<vk::Texture*>(added) : nullptr;
+}
+
+void* RendererVk::rt_texture_layout() const noexcept {
+    // The layout exists from the start with descriptor indexing; the set it names is made at the first texture.
+    return bindless_ ? static_cast<void*>(draw_layout_.sets[1]) : nullptr;
+}
+
+bool RendererVk::rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height) {
+    if (!live_->color || !live_->depth || live_->samples > 1u) {
+        return false;
+    }
+    end_scene_pass();
+    image_barrier(commands_, live_->depth->image, depth_aspects(depth_format_), VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                  kDepthSampleLayout, VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    depth = {live_->depth->view, static_cast<std::uint32_t>(kDepthSampleLayout)};
+    const VkExtent2D part = scene_part();
+    width = part.width;
+    height = part.height;
+    return true;
+}
+
+void RendererVk::rt_depth_end() {
+    image_barrier(commands_, live_->depth->image, depth_aspects(depth_format_), kDepthSampleLayout,
+                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE,
+                  VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
+                  VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+}
+
+bool RendererVk::rt_target_read_begin(std::uint64_t key, rt::TextureView& view) {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color || (target_pass_active_ && target_key_ == key)) {
+        return false;
+    }
+    end_scene_pass();
+    // end_target_pass left it read-only for the fragment stage: the compute stage reads it after its writes as well.
+    const vk::Texture& color = *found->second.set.color;
+    image_barrier(commands_, color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    view = {color.view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)};
+    return true;
+}
+
+void RendererVk::rt_target_read_end(std::uint64_t key) noexcept {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color) {
+        return;
+    }
+    // Its next pass waits for the fragment stage's reads alone (begin_target_pass): the compute reads go first.
+    end_scene_pass();
+    image_barrier(commands_, found->second.set.color->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE,
+                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE);
+}
+
 void RendererVk::record_scene_ao() {
     if (!ao_.ready() || !live_->color || !live_->depth) {
         return;
@@ -2251,6 +2411,7 @@ void RendererVk::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     // HDR output's float scene: the bloom from the real brightness (P-289). The wide scene of SDR output keeps the
     // 8-bit target's clamp.
     in.unclamped = float_scene_;
+    in.traced = rt::rt_active();
     in.frame_width = std::min(live_map_->width, live_->color->width);
     in.frame_height = std::min(live_map_->height, live_->color->height);
     in.extent_width = std::min(live_extent_->width, live_->color->width);

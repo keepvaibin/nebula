@@ -672,10 +672,10 @@ fn the_metal_smooth_sphere_is_lit_as_metal() {
     assert_eq!((lit.metal, lit.roughness), (1.0, 0.05));
 }
 
-/// A glTF material's `extras.nebula.ray` (the shelved ray tracing's rows): taken whatever it holds and not read, so the
-/// model is the same byte for byte, and the cook notes Cook.RayData once.
+/// A glTF material's `extras.nebula.ray` (the ray placeholders): checked, then cooked into its hit record (RTMT's
+/// record, rt_measure.rs); none given, `{}` or `auto`, the model is the same byte for byte.
 #[test]
-fn a_materials_ray_values_are_not_read() {
+fn a_materials_ray_values_are_checked_and_set_its_hit_record() {
     // The test takes what the cook notes (refuse::reading).
     let _reading = crate::cook::refuse::reading();
     let mut document = document_of(&triangle(1));
@@ -687,26 +687,48 @@ fn a_materials_ray_values_are_not_read() {
         d
     };
     let model_of = |d: &Value| to_files(&serde_json::to_vec(d).unwrap(), None, "raymat").unwrap().0;
-    let notes = || crate::cook::refuse::take_notes().into_iter().filter(|f| f.args.first().is_some_and(|(_, a)| matches!(a, luma_validate::Arg::Phrase("Cook.RayData")))).count();
-    crate::cook::refuse::take_notes();
     let plain = model_of(&document);
-    assert_eq!(notes(), 0);
-    for given in [
-        serde_json::json!({}),
-        serde_json::json!({"vertex_colour": "light"}),
-        serde_json::json!({"ior": 1.33, "thickness": 40.0, "body": 0.5, "shine": 2.0, "tint_keep": 0.25, "traced": "hidden",
-            "sun_through": 0.5, "metal_kind": "gold", "glow": {"color": [1.0, 0.5, 0.0], "candela": 100.0}}),
-        // Values the checks of the shelved rows refused: a key a material did not take, out of range, no object.
-        serde_json::json!({"class": "metal"}),
-        serde_json::json!({"ior": 0.5, "vertex_colour": "paint"}),
-        serde_json::json!({"glow": {"color": "own"}}),
-        serde_json::json!(3),
-    ] {
-        assert!(model_of(&with(given.clone())) == plain, "{given}");
-        assert_eq!(notes(), 1, "{given}");
+    for same in [serde_json::json!({}), Value::Null, serde_json::json!({"vertex_colour": "auto"})] {
+        assert!(model_of(&with(same.clone())) == plain, "{same}");
     }
-    assert!(model_of(&with(Value::Null)) == plain);
-    assert_eq!(notes(), 0);
+    let (ir, _, _) = cook(&with(Value::Null), None).unwrap();
+    assert_eq!(ir.materials[0].ray, crate::cook::model_ir::RayRows::default());
+    // The record of material 0 (RTMT's first): the numbers in it, the rest as without them.
+    let record = |m: &[u8]| {
+        let table = super::super::model_write::sections(m).unwrap();
+        let at = super::super::model_write::section(&table, b"RTMT").unwrap().at as usize;
+        m[at..at + super::super::rt_measure::RTMT_BYTES].to_vec()
+    };
+    let float = |r: &[u8], at: usize| f32::from_le_bytes(r[at..at + 4].try_into().unwrap());
+    let (model, plain_record) = (model_of(&with(serde_json::json!({"ior": 1.33, "thickness": 40.0, "body": 0.5, "shine": 2.0, "tint_keep": 0.25,
+        "glow": {"color": [1.0, 0.5, 0.0], "candela": 100.0}}))), record(&plain));
+    let r = record(&model);
+    assert_eq!((float(&r, 12), float(&r, 68)), (1.33, 40.0));
+    assert_eq!([104, 108, 112].map(|k| float(&r, k)), [0.5, 2.0, 0.25]);
+    assert_eq!([72, 76, 80, 84].map(|k| float(&r, k)), [1.0, 0.5, 0.0, 100.0]);
+    assert_eq!(r[..12], plain_record[..12]);
+    // A vertex colour that is albedo (glTF's own meaning): no environment share, no painted-light bit.
+    let albedo = with(serde_json::json!({"vertex_colour": "albedo"}));
+    let (ir, _, _) = cook(&albedo, None).unwrap();
+    let (plain_ir, _, _) = cook(&document, None).unwrap();
+    assert!(ir.materials[0].ray.vertex_albedo() && !super::super::debake::debakes(&ir.materials[0]));
+    assert!(super::super::debake::debakes(&plain_ir.materials[0]), "without the row, its vertex colour is painted light");
+    let r = record(&model_of(&albedo));
+    assert_eq!((r[2] & 1 << 3, r[101] & super::super::rt_measure::HIT2_PAINTED_LIT, float(&r, 44)), (1 << 3, 0, 0.0));
+    // `light` says the cook's rule.
+    assert!(model_of(&with(serde_json::json!({"vertex_colour": "light"}))) == plain);
+    // A key the material does not take (its factors are glTF's own), one out of range, or no object: refused.
+    for (ray, key) in [
+        (serde_json::json!({"class": "metal"}), "/materials/0/extras/nebula/ray/class"),
+        (serde_json::json!({"through": 0.5}), "/materials/0/extras/nebula/ray/through"),
+        (serde_json::json!({"ior": 0.5}), "/materials/0/extras/nebula/ray/ior"),
+        (serde_json::json!({"vertex_colour": "paint"}), "/materials/0/extras/nebula/ray/vertex_colour"),
+        (serde_json::json!({"glow": {"color": "own"}}), "/materials/0/extras/nebula/ray/glow"),
+        (serde_json::json!(3), "/materials/0/extras/nebula/ray"),
+    ] {
+        let error = cook(&with(ray.clone()), None).err().unwrap();
+        assert_eq!(crate::cook::refuse::said(&error), ("Cook.Material.Ray", vec![own(("material", "material")), own(("key", key))]), "{ray}");
+    }
 }
 
 #[test]

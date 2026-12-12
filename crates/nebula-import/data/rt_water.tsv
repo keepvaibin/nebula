@@ -1,0 +1,93 @@
+# Water surfaces: a model's file
+# stem and a material (a trailing * matches names that begin so). Waterfalls, splashes and foam are not water: they
+# stay translucent sheets, except that a waterfall's back-face twin is listed here for its twin_backface (a row that is
+# falling water or foam reads as foam, not deep water). Code-drawn water (OceanBowl, OceanRing, OceanSphere, WaterRoad,
+# WhirlPool) is the game's draw category, not this table.
+# twin_backface: 1 for the back-face twin of a coplanar front and back pair of water sheets Nintendo authored (the
+# front sheet stays the single air-to-water surface; the twin is left out of the tracer's scene); empty or 0 otherwise.
+# The pairs: CxSeaMat and FxSeaMatBuckFace, GxCupMat and BxCupMatBackFace, WaterFace and WaterBack, and the waterfalls'
+# FallBackFaceMat. The ice layers named BackFaceMat, IceBackFaceMat and BuckFaceMat (rt_materials.tsv) are screen-warp
+# layers over ice and glass, not water pairs: they are not here.
+# wave_scale: 0 to 1, how much of the open sea's waves the body has; empty is 1. 1 for the open sea (the sea, ocean and
+# beach materials), 0.25 to 0.45 for a calm spring, pool or fountain. Each value under 1 is said in the comment line
+# above its rows. A back-face twin has its front sheet's value.
+model	material	twin_backface	wave_scale
+# 0.25: astrobasea is the Comet Observatory's base (spec 3.7: its pools are calm); SpringMat is a spring, a still pool.
+astrobasea	SpringMat_v_x		0.25
+# 0.25: astrodomewell is the Observatory dome's well, a fountain basin; zz_SpringMat is a spring like the one above.
+astrodomewell	zz_SpringMat_v_x		0.25
+bumpappearplanet	water1_v
+cocotwinalow	water_low_v
+cocotwinblow	water_v
+floaterlandplanetlow	water_upside_v
+# 1.0: open sea, the Sea materials (CxSeaMat, GxCupMat); FxSeaMatBuckFace and BxCupMatBackFace are their coplanar twins.
+floaterlandplanetwater	CxSeaMat_v_x		1.0
+floaterlandplanetwater	FxSeaMatBuckFace_v	1	1.0
+floaterlandplanetwater	GxCupMat		1.0
+floaterlandplanetwater	BxCupMatBackFace	1	1.0
+flowerplanet	Water
+flowerroadplanet	WaterMat_v_x
+forestbossplanet	WaterMat_v_x
+foresthomeplanet	WaterMat_v_x
+# 0.30: a SpringMat is a spring, a small still pool.
+foresthomeplanet	SpringMat_v_x		0.30
+# A waterfall's back-face twin (FallBackFaceMat, the screen-warp layer behind a fall's sheet), hidden by rt_materials.tsv.
+foresthomeplanetindirect	FallBackFaceMat_v	1
+ghostshipcaveplanet	WaterBack_v	1
+ghostshipcaveplanet	WaterFace_v_x
+# 0.45: Beach Bowl's water is a lagoon inside its reef, the piers and penguins mirrored whole on it (the look-dev
+# reference): CxSeaMat and GxCupMat (the shallows along the shores), with their twins FxSeaMatBuckFace and
+# BxCupMatBackFace.
+heavenlybeachplanetwater	CxSeaMat		0.45
+heavenlybeachplanetwater	GxCupMat		0.45
+heavenlybeachplanetwater	FxSeaMatBuckFace	1	0.45
+heavenlybeachplanetwater	BxCupMatBackFace	1	0.45
+# The cup's waterfall: AxCupFallMatBackFace is the back-face twin of its sheet HxCupFallMat (the lone sheet stays).
+heavenlybeachplanetwater	AxCupFallMatBackFace_v_x	1
+heavensdoormysteriousplanet	WaterMat_v_x
+# 0.35: honeyqueenplanet is the Honeyhive Galaxy's queen planet (spec 3.7: Honeyhive pools are calm); its WaterMat is a pool.
+honeyqueenplanet	WaterMat_v_x		0.35
+icewaterupdownparts	Mizu01
+lavamazecubeplanet	TopWaterMat_v
+miniskullsharkgalaxy	Water_v_x
+# 1.0: oceanjshapeplanet is an ocean.
+oceanjshapeplanet	Water00_v		1.0
+oceanringpipematinside	WRingInnerMat
+# 0.30: Sea Slide's ring of water round its planet, a body in the open: TubuOut_v its outer wall, Tube2_v its floor
+# and inner wall (its top the code-drawn OceanRing sea), the water seen from outside (as watersphereobj's
+# OutsideMat), its flow drawn by their scrolling map; the walls of a ring, no open sea. The game shows the sky
+# through the ring, light cyan; with the walls solid, their blue art lit read royal blue.
+oceanringplanet	TubuOut_v		0.30
+oceanringplanet	Tube2_v		0.30
+poihanarelayplanet	water_v
+pukupukugambolplanet	water_up_v_x
+reversekingdomplanet	WaterMat_v_x
+# 0.30: a SpringMat is a spring, a small still pool.
+reversekingdomplanet	SpringMat_v_x		0.30
+reversekingdomplanetindirect	FallBackFaceMat_v	1
+submarinevolcanoplanetlow	Water
+teresaroomplanet	WaterFace
+twinfalllakeplanet	mizu_shita_v_x
+# 1.0: underseatunnelplanet is the undersea tunnel, under the sea: WaterFace is its water, WaterBack_v its coplanar twin.
+underseatunnelplanet	WaterBack_v	1	1.0
+underseatunnelplanet	WaterFace_v_x		1.0
+waterroadcaveplanet	stream_v_x
+watersphereobj	OutsideMat
+mirrorreflectiontwinfalllake	MirrorMat_v_x
+# m17 audit: water bodies and their twins the census left without a row: the Observatory's miniatures, far twins,
+# Bubble Blast's and the Honeyhive's waters, the pool's bottom sheet; the Gambol planet's inner sheet is its surface's
+# back-face twin. All calm (0.25).
+bumpappearplanet	mizu_soko_v_x		0.25
+honeyqueenplanetlow	water_v		0.25
+minicosmosgardengalaxy	TopWaterMat_v		0.25
+miniheavenlybeachgalaxy	Water_v		0.25
+miniheavenlybeachgalaxy	Water_v(2)		0.25
+minihoneybeekingdomgalaxy	water_v		0.25
+minioceanfloaterlandgalaxy	water1_v		0.25
+minioceanphantomcavegalaxy	WaterFace_v		0.25
+minioceanphantomcavegalaxy	WaterFace_v(2)		0.25
+minioceanphantomcavegalaxy	WaterFace_v(3)		0.25
+minioceanringgalaxy	Water_v		0.25
+onimasuplanetwater	OnimasuWaterMat_v		0.25
+pukupukugambolplanet	water_insied	1	0.25
+pukupukugambolplanetlow	water_insied	1	0.25
