@@ -363,9 +363,9 @@ float3 rt_map_gain(uint gain) {
     return rt_gain(gain);
 }
 
-void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, float cone, out RtHit h) {
-    const uint at = g_at.x + item * kItemBytes;
-    const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+// What a hit's record says (kItemBytes, words w0 w2 w3 of it at `at`), its face not yet read: its place along the ray,
+// facing the ray, its record's colour, roughness, metal, index and thickness (rt_hit_read, rt_hit_read_shape).
+void rt_hit_record(uint item, uint at, uint4 w0, uint4 w2, uint4 w3, float far_, float3 origin, float3 direction, out RtHit h) {
     h.at = origin + direction * far_;
     h.view = -direction;
     h.ng = -direction;
@@ -391,6 +391,33 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.ior = ior_bits != 0u && h.klass != kRtMetal ? 1.0f + float(ior_bits) / 100.0f : (h.klass == kRtWater ? kShadeIorWater : kShadeIorDefault);
     h.thickness = asfloat(g_items.Load(at + 68u));
     h.far = far_;
+    h.listed = false;
+    h.glow_body = false;
+    h.being = false;
+    h.glows = false;
+    h.through = 0.0f;
+}
+// What a hit's record says it is: a light of the frame's list, a glowing body, a being, a surface that shows itself, the
+// sun's share on its far side (rt_hit_read's, its colour aside).
+void rt_hit_kinds(inout RtHit h, uint4 w0, uint4 w3) {
+    // A ray sees what the screen shows: an emissive-class surface its emission (a ray that lights something
+    // shades it where it is a light of the list: word 14 bit 24), any other class its material, shaded, whatever glow
+    // row it has. One light, one way: a listed glow lights the others through the list alone; an area glow (word 1: 32,
+    // never listed) by the rays that light something and meet it (rt_hit_area_glow).
+    const bool area = (w0.y & kRtItemArea) != 0u;
+    h.listed = (w3.z >> 24u & 1u) != 0u && !area;
+    h.glow_body = (w3.z >> 25u & 1u) != 0u;
+    h.being = (h.glow_body || area) && (w0.y & kRtItemBeing) != 0u;
+    // A painted material whose light is painted into its art (kLookShowsItself) shows its colour as an emissive does.
+    h.glows = (h.klass == kRtEmissive || (w0.y & kRtItemHot) != 0u || (w3.w & kLookShowsItself) != 0u) && !h.being;
+    const float cooked_through = float(w3.z >> 26u) / 63.0f;
+    h.through = cooked_through > 0.0f ? cooked_through
+                                      : (w0.y & kItemThin) != 0u && (w0.y & kItemAlphaTested) != 0u ? kCardThrough : 0.0f;
+}
+void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, float cone, out RtHit h) {
+    const uint at = g_at.x + item * kItemBytes;
+    const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    rt_hit_record(item, at, w0, w2, w3, far_, origin, direction, h);
     float3 map = float3(1.0f, 1.0f, 1.0f);
     const uint arena = w0.z;
     bool programmed = false;  // its colour from its material's program (rt_program_colour)
@@ -516,19 +543,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     }
     // A colour that is the record's alone (kHitBaseAlone): its map and vertex give it none.
     h.base = programmed ? programmed_colour : (h.flags & kHitBaseAlone) != 0u ? h.base : h.base * map * h.vertex;
-    // A ray sees what the screen shows: an emissive-class surface its emission (a ray that lights something
-    // shades it where it is a light of the list: word 14 bit 24), any other class its material, shaded, whatever glow
-    // row it has. One light, one way: a listed glow lights the others through the list alone; an area glow (word 1: 32,
-    // never listed) by the rays that light something and meet it (rt_hit_area_glow).
+    rt_hit_kinds(h, w0, w3);
     const bool area = (w0.y & kRtItemArea) != 0u;
-    h.listed = (w3.z >> 24u & 1u) != 0u && !area;
-    h.glow_body = (w3.z >> 25u & 1u) != 0u;
-    h.being = (h.glow_body || area) && (w0.y & kRtItemBeing) != 0u;
-    // A painted material whose light is painted into its art (kLookShowsItself) shows its colour as an emissive does.
-    h.glows = (h.klass == kRtEmissive || (w0.y & kRtItemHot) != 0u || (w3.w & kLookShowsItself) != 0u) && !h.being;
-    const float cooked_through = float(w3.z >> 26u) / 63.0f;
-    h.through = cooked_through > 0.0f ? cooked_through
-                                      : (w0.y & kItemThin) != 0u && (w0.y & kItemAlphaTested) != 0u ? kCardThrough : 0.0f;
     if (h.glows || area || h.glow_body) {
         // The record's emission (item word 14 bits 0-23) is in the base's convention (hit_record.rs read(): its colour
         // map's grey undone at the cook, the vertex's grey kept): what it shows is it by the map and by the vertex's
@@ -581,6 +597,63 @@ float3 rt_dome_light(RtHit h) {
         return rt_sky_light(normalize(h.at));
     }
     return rt_lin(h.base);
+}
+
+// A hit's record and its face's shape, its colour not read (no map, no program: h.base the record's, no emission):
+// where it is, its normals by rt_hit_read's law, its vertex colour, what its record says it is. A walk that steers by
+// what it meets reads this at each leg and the one hit it shades whole there (RT_LOOK_SHAPE, rt_look_read): each
+// textual rt_hit_read is another copy of the material program's evaluator, and inside a walk's loops the copies a cold
+// driver cache compiles are what held the clear layer's start past 10 s (RTQA-051).
+void rt_hit_read_shape(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, out RtHit h) {
+    const uint at = g_at.x + item * kItemBytes;
+    const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    rt_hit_record(item, at, w0, w2, w3, far_, origin, direction, h);
+    rt_hit_kinds(h, w0, w3);
+    const uint arena = w0.z;
+    if (arena >= kMeshNone) {
+        return;
+    }
+    const uint base = mesh_at(arena);
+    const uint3 corner = triangle_corners(w0, w1, triangle_);
+    const uint gains = g_items.Load(at + 76u);
+    float3 place[3], normal[3];
+    uint colour[3], gain[3];
+    for (uint c = 0u; c < 3u; ++c) {
+        const uint row = vertex_rows(arena, base, w1.w, w2.z, corner[c]);
+        const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
+        const float3 n0 = asfloat(g_rows.Load3(row + 48u)), n1 = asfloat(g_rows.Load3(row + 64u)), n2 = asfloat(g_rows.Load3(row + 80u));
+        const float4 p = float4(asfloat(arena_words(arena, base + w1.z + corner[c] * 12u)), 1.0f);
+        place[c] = float3(dot(r0, p), dot(r1, p), dot(r2, p));
+        const float3 n = asfloat(arena_words(arena, base + w0.w + corner[c] * 24u));
+        normal[c] = float3(dot(n0, n), dot(n1, n), dot(n2, n));
+        colour[c] = arena_word(arena, base + w0.w + corner[c] * 24u + 12u);
+        gain[c] = gains != 0u ? arena_word(arena, base + (gains & 0x0FFFFFFFu) * 4u + corner[c] * ((gains >> 28u) * 4u)) : 0u;
+    }
+    const float u = 1.0f - where_.x - where_.y, v = where_.x, w = where_.y;
+    const float3 across = cross(place[1] - place[0], place[2] - place[0]);
+    const float area = length(across);
+    if (area > 1e-9f) {
+        const float3 n = across / area;
+        h.ng = dot(n, direction) < 0.0f ? n : -n;
+        h.ns = h.ng;
+        float3 smooth_ = normal[0] * u + normal[1] * v + normal[2] * w;
+        const float size = dot(smooth_, smooth_);
+        if (size > 1e-12f) {
+            smooth_ *= rsqrt(size);
+            if (abs(dot(smooth_, h.ng)) >= 0.5f) {
+                h.ns = dot(smooth_, h.ng) < 0.0f ? -smooth_ : smooth_;
+            }
+        }
+    }
+    if ((h.flags & kRtHitVertexColour) != 0u) {
+        float3 vc = float3(0.0f, 0.0f, 0.0f);
+        for (uint k = 0u; k < 3u; ++k) {
+            vc += rt_vertex_gain(float3(float(colour[k] & 255u), float(colour[k] >> 8u & 255u), float(colour[k] >> 16u & 255u)) / 255.0f,
+                                 gain[k]) *
+                  (k == 0u ? u : k == 1u ? v : w);
+        }
+        h.vertex = vc * kVertexGrey;
+    }
 }
 
 // The two skies. What a ray that looks sees where it meets nothing is the dome as the screen draws it
@@ -746,24 +819,34 @@ float3 rt_off(float3 at, float3 ng) {
     return at + ng * max(0.003f * length(at), 0.5f);
 }
 
+// A hit's sun shadow ray: where it leaves and the item it passes. h.ng faces the ray that met it: a solid sheet's ray
+// leaves from the side seen; a crown's, a cloud's, a card's from the sun's side (the far side lit through it,
+// rt_hit_facing), its ray passing its own item (`self`; none else).
+void rt_hit_sun_way(RtHit h, out float3 from, out uint self) {
+    const bool clump = h.through > 0.0f;
+    const float3 n = clump && dot(h.ng, g_sun.xyz) < 0.0f ? -h.ng : h.ng;
+    from = rt_off(h.at, n);
+    self = clump ? h.slot : 0xFFFFFFFFu;
+}
+// What the blended things let through of a sun ray from `from` that the solid ones let through by `v`, at High as the
+// sun pass (a hit under water takes the sun through it).
+float3 rt_hit_sun_blended(float3 from, float3 toward, float3 v) {
+    if (rt_part(kPartSun) >= 3u && any(v > 0.0f)) {
+        float first;
+        v *= let_through(from, toward, kRtFarAway, first);
+    }
+    return v;
+}
 // One sun shadow ray from a hit: toward the sun itself, or a point of its disc (`u`, the reference).
 float3 rt_hit_sun(RtHit h, bool disc, float2 u) {
     if (!rt_sun_traced()) {
         return float3(1.0f, 1.0f, 1.0f);  // no sun traced: the key is the authored light
     }
     const float3 toward = disc ? rt_within(g_sun.xyz, g_sun.w, u) : g_sun.xyz;
-    // h.ng faces the ray that met it: a solid sheet's ray leaves from the side seen; a crown's, a cloud's, a card's
-    // from the sun's side (the far side lit through it, rt_hit_facing), its ray passing its own item.
-    const bool clump = h.through > 0.0f;
-    const float3 n = clump && dot(h.ng, g_sun.xyz) < 0.0f ? -h.ng : h.ng;
-    const float3 from = rt_off(h.at, n);
-    float3 v = rt_through_of(from, toward, kRtFarAway, clump ? h.slot : 0xFFFFFFFFu, rt_sun_mask((h.item_flags & kItemLit) != 0u));
-    // What the blended things let through, at High as the sun pass (a hit under water takes the sun through it).
-    if (rt_part(kPartSun) >= 3u && any(v > 0.0f)) {
-        float first;
-        v *= let_through(from, toward, kRtFarAway, first);
-    }
-    return v;
+    float3 from;
+    uint self;
+    rt_hit_sun_way(h, from, self);
+    return rt_hit_sun_blended(from, toward, rt_through_of(from, toward, kRtFarAway, self, rt_sun_mask((h.item_flags & kItemLit) != 0u)));
 }
 
 float rt_hit_facing(RtHit h) {
@@ -1221,7 +1304,34 @@ struct RtLook {
     uint faces;    // clear faces passed
     float far_;    // the way to the first thing met (`reach` where none)
     RtHit h;
+#if RT_LOOK_SHAPE
+    // Where its shape alone was read (rt_hit_read_shape): the hit it ended on to be read whole (rt_look_read), as the
+    // hit it shades (`hit`) or the dome it shows (`pending_dome`: l.shown from it).
+    bool pending, pending_dome;
+    uint read_item, read_triangle;
+    float2 read_where;
+    float read_t, read_cone;
+    float3 read_origin, read_dir;
+#endif
 };
+// RT_LOOK_SHAPE 1 (a pass that defines it before this file): rt_look reads the shape of what it meets and the caller reads
+// the hit it ends on whole once, where it shades it (rt_look_read; rt_look_shaded does). 0: each leg's hit read whole.
+#ifndef RT_LOOK_SHAPE
+#define RT_LOOK_SHAPE 0
+#endif
+#if RT_LOOK_SHAPE
+void rt_look_keep(inout RtLook l, uint item, uint triangle_, float2 where_, float t, float3 origin, float3 dir, float cone, bool dome) {
+    l.pending = true;
+    l.pending_dome = dome;
+    l.read_item = item;
+    l.read_triangle = triangle_;
+    l.read_where = where_;
+    l.read_t = t;
+    l.read_origin = origin;
+    l.read_dir = dir;
+    l.read_cone = cone;
+}
+#endif
 RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_faces, bool sky) {
     RtLook l;
     l.added = float3(0.0f, 0.0f, 0.0f);
@@ -1231,6 +1341,17 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     l.met = false;
     l.faces = 0u;
     l.far_ = -1.0f;
+#if RT_LOOK_SHAPE
+    l.pending = false;
+    l.pending_dome = false;
+    l.read_item = 0u;
+    l.read_triangle = 0u;
+    l.read_where = float2(0.0f, 0.0f);
+    l.read_t = 0.0f;
+    l.read_cone = 0.0f;
+    l.read_origin = float3(0.0f, 0.0f, 0.0f);
+    l.read_dir = float3(0.0f, 0.0f, 1.0f);
+#endif
     float3 at_ = from;
     float run = 0.0f;
     bool dome = false;
@@ -1302,7 +1423,11 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
             }
         }
         RtHit h;
+#if RT_LOOK_SHAPE
+        rt_hit_read_shape(water_ ? w_item : item, water_ ? w_triangle : triangle_, water_ ? w_where : where_, water_ ? w_t : t, origin, dir, h);
+#else
         rt_hit_read(water_ ? w_item : item, water_ ? w_triangle : triangle_, water_ ? w_where : where_, water_ ? w_t : t, origin, dir, cone, h);
+#endif
         if (water_) {
             {
                 const RtHit w = h;
@@ -1350,7 +1475,11 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
             continue;
         }
         if (dome) {
+#if RT_LOOK_SHAPE
+            rt_look_keep(l, item, triangle_, where_, t, origin, dir, cone, true);
+#else
             l.shown = rt_dome_light(h);
+#endif
             break;
         }
         if (in_water) {
@@ -1360,12 +1489,19 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         l.met = true;
         l.far_ = l.far_ < 0.0f ? run + t : l.far_;
         if ((h.item_flags & kItemSky) != 0u) {
+#if RT_LOOK_SHAPE
+            rt_look_keep(l, item, triangle_, where_, t, origin, dir, cone, true);
+#else
             l.shown = rt_dome_light(h);
+#endif
             break;
         }
         if (h.klass != kRtGlass || h.glows || h.glow_body || leg == clear_faces || g_look_no_glass) {
             l.hit = true;
             l.h = h;
+#if RT_LOOK_SHAPE
+            rt_look_keep(l, item, triangle_, where_, t, origin, dir, cone, false);
+#endif
             break;
         }
         const float f = shade_fresnel_exact(abs(dot(h.ns, dir)), h.ior);
@@ -1378,8 +1514,25 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     }
     return l;
 }
+// The hit a look ended on, read whole where its shape alone was read on the way (RT_LOOK_SHAPE): the hit it shades, or
+// the dome it shows. Nothing where each leg's hit was read whole.
+void rt_look_read(inout RtLook l) {
+#if RT_LOOK_SHAPE
+    if (l.pending) {
+        RtHit h;
+        rt_hit_read(l.read_item, l.read_triangle, l.read_where, l.read_t, l.read_origin, l.read_dir, l.read_cone, h);
+        if (l.pending_dome) {
+            l.shown = rt_dome_light(h);
+        } else {
+            l.h = h;
+        }
+        l.pending = false;
+    }
+#endif
+}
 // What a looking ray shows at the end of its walk, `o` the hit's sky and bounce light.
 float3 rt_look_shaded(RtLook l, uint options, float3 o, inout uint seed) {
+    rt_look_read(l);
     float3 end = l.shown;
     if (l.hit) {
         end = rt_hit_radiance(l.h, options, o, seed);
