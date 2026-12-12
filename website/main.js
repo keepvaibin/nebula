@@ -1,13 +1,7 @@
 import { pageMessage } from './page-copy.js';
 import * as THREE from 'three';
-import {
-  keepOutside,
-  stepBit,
-  launchBit,
-  buildTerrainCollider,
-  updateTerrainCollider,
-} from './star-physics.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { keepOutside, stepBit, launchBit } from './star-physics.js';
+import { makeStarBitGeometry } from './star-bit-geometry.js';
 
 const assetUrl = (path) => import.meta.env.BASE_URL + path.replace(/^\//, '');
 const host = document.querySelector('#space');
@@ -57,7 +51,7 @@ function syncControls() {
   formationButton.textContent = pageMessage(formed ? 'releaseWord' : 'formWord');
 }
 syncControls();
-const fontReady = document.fonts.load('145px Delfino');
+const fontReady = document.fonts.load('145px NebulaDisplay');
 try {
   renderer = new THREE.WebGLRenderer({
     alpha: true,
@@ -104,98 +98,32 @@ try {
     ),
   );
   let width, height;
-  const orbitCenters = [new THREE.Vector3(), new THREE.Vector3()];
-  const worlds = [];
-  const colliders = [];
+  // Two swarms circle unseen wells near the hero's upper-left and lower-right corners.
+  const wellAnchors = [
+    { x: 0.07, y: 0.3, narrowX: 0.04, narrowY: 0.22 },
+    { x: 0.91, y: 0.75, narrowX: 0.9, narrowY: 0.72 },
+  ];
+  const wells = wellAnchors.map((_, index) => ({ center: new THREE.Vector3(), radius: 1, index }));
   const bitBatches = [];
   const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
   let previousFrame = performance.now();
-  function positionWorlds() {
-    if (!width || !height) return;
+  function updateWells() {
     const worldHeight = 2 * Math.tan(THREE.MathUtils.degToRad(20)) * 24;
-    for (const world of worlds) {
-      const rect = document.querySelector(world.selector).getBoundingClientRect();
-      world.group.position.copy(orbitCenters[world.index]);
-      world.group.scale.setScalar((rect.width / height) * worldHeight);
-      world.collider.center.copy(world.group.position);
-      world.collider.radius = world.boundRadius * world.group.scale.x;
-      updateTerrainCollider(world.collider);
+    const narrow = width <= 700;
+    for (const [i, anchor] of wellAnchors.entries()) {
+      wells[i].center.set(
+        ((narrow ? anchor.narrowX : anchor.x) - 0.5) * worldHeight * camera.aspect,
+        (0.5 - (narrow ? anchor.narrowY : anchor.y)) * worldHeight,
+        0,
+      );
+      wells[i].radius = worldHeight * (narrow ? 0.04 : 0.05);
     }
     for (const b of bits)
       if (!formed && !b.collected)
-        keepOutside(b.mesh.position, b.velocity, colliders, b.scale * 0.65 + 0.08);
-  }
-  function loadWorld(url, selector, index, rotation) {
-    const manager = new THREE.LoadingManager();
-    manager.onLoad = () => {
-      positionWorlds();
-      render();
-    };
-    new GLTFLoader(manager).load(
-      assetUrl(url),
-      (result) => {
-        const model = result.scene;
-        model.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(model),
-          size = box.getSize(new THREE.Vector3()),
-          center = box.getCenter(new THREE.Vector3());
-        const normalizer = new THREE.Group();
-        normalizer.add(model);
-        // Preserve exported geometry, UVs, and per-vertex color; normalize only its placement.
-        model.position.sub(center);
-        normalizer.scale.setScalar(1 / Math.max(size.x, size.y, size.z));
-        model.traverse((child) => {
-          if (!child.isMesh) return;
-          for (const material of [].concat(child.material)) {
-            if (material.map) {
-              material.map.colorSpace = THREE.SRGBColorSpace;
-              material.map.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-            }
-          }
-        });
-        const group = new THREE.Group();
-        group.add(normalizer);
-        group.rotation.set(...rotation);
-        scene.add(group);
-        const collider = {
-          center: new THREE.Vector3(),
-          radius: 0,
-          index,
-          terrain: buildTerrainCollider(group),
-        };
-        colliders.push(collider);
-        worlds.push({
-          group,
-          selector,
-          index,
-          initialY: rotation[1],
-          collider,
-          boundRadius: size.length() / (2 * Math.max(size.x, size.y, size.z)),
-        });
-        positionWorlds();
-        for (const b of bits)
-          if (b.orbit === index && !formed && !b.collected) launchBit(b, collider);
-        updateTargets();
-        render();
-      },
-      undefined,
-      (error) => console.warn('Environment asset could not load:', url, error),
-    );
-  }
-  function updateOrbits() {
-    const spaceRect = host.getBoundingClientRect();
-    const worldHeight = 2 * Math.tan(THREE.MathUtils.degToRad(20)) * 24;
-    document.querySelectorAll('.planet').forEach((planet, i) => {
-      const r = planet.getBoundingClientRect();
-      orbitCenters[i].set(
-        ((r.left + r.width / 2 - spaceRect.left) / width - 0.5) * worldHeight * camera.aspect,
-        (0.5 - (r.top + r.height / 2 - spaceRect.top) / height) * worldHeight,
-        0,
-      );
-    });
+        keepOutside(b.mesh.position, b.velocity, wells, b.scale * 0.65 + 0.08);
   }
   function orbitPosition(b) {
-    const center = orbitCenters[b.orbit];
+    const center = wells[b.orbit].center;
     const angle = b.phase + time * b.speed * 0.7;
     const radius = b.radius;
     return new THREE.Vector3(
@@ -221,8 +149,7 @@ try {
       camera.updateProjectionMatrix();
       renderer.setSize(width, height);
     }
-    updateOrbits();
-    positionWorlds();
+    updateWells();
     updateTargets();
     if (formed && !gathering) placeFormation();
     render();
@@ -262,7 +189,7 @@ try {
   const bounds = { left: 0, right: wordCanvas.width, top: 0, bottom: wordCanvas.height };
   let formationScale = 0.2;
   function frontDepth() {
-    return Math.max(0, ...colliders.map((c) => c.center.z + c.radius + 0.8));
+    return Math.max(0, ...wells.map((w) => w.center.z + w.radius + 0.8));
   }
   function updateTargets() {
     const rect = title.getBoundingClientRect(),
@@ -337,97 +264,64 @@ try {
     );
     status.textContent = releasing ? pageMessage('releasing') : pageMessage('gathering');
   }
-  new GLTFLoader().load(
-    assetUrl('/models/StarPiece.glb'),
-    (result) => {
-      let geometry;
-      result.scene.updateMatrixWorld(true);
-      result.scene.traverse((child) => {
-        if (child.isMesh && !geometry) {
-          geometry = child.geometry.clone();
-          geometry.applyMatrix4(child.matrixWorld);
-        }
-      });
-      if (!geometry) return;
-      geometry.center();
-      geometry.computeBoundingBox();
-      const size = geometry.boundingBox.getSize(new THREE.Vector3());
-      geometry.scale(
-        1 / Math.max(size.x, size.y, size.z),
-        1 / Math.max(size.x, size.y, size.z),
-        1 / Math.max(size.x, size.y, size.z),
-      );
-      geometry.computeVertexNormals();
-      for (const [index, color] of palette.entries()) {
-        const batch = new THREE.InstancedMesh(
-          geometry,
-          new THREE.MeshStandardMaterial({
-            color,
-            metalness: 0.28,
-            roughness: 0.26,
-            flatShading: true,
-            emissive: color,
-            emissiveIntensity: 0.13,
-          }),
-          Math.ceil((targets.length - index) / palette.length),
-        );
-        batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        batch.frustumCulled = false;
-        scene.add(batch);
-        bitBatches.push(batch);
-      }
-      for (let i = 0; i < targets.length; i++) {
-        const mesh = new THREE.Object3D();
-        const prominent = i < 20;
-        const x = (random() - 0.5) * 33,
-          y = (random() - 0.5) * 19;
-        const home = new THREE.Vector3(
-          x,
-          Math.abs(x) < 7 && Math.abs(y) < 5 ? (y < 0 ? -1 : 1) * (6 + random() * 3) : y,
-          -2 + random() * 5,
-        );
-        mesh.position.copy(home);
-        mesh.rotation.set(random() * 2, random() * 3, random() * 3);
-        const scale = prominent ? 0.35 + random() * 0.55 : 0.08 + random() * 0.12;
-        mesh.scale.setScalar(scale);
-        bits.push({
-          mesh,
-          batch: bitBatches[i % palette.length],
-          instance: Math.floor(i / palette.length),
-          home,
-          target: targets[i],
-          wordSize: 0.65 + random() * 0.65,
-          spin: new THREE.Vector3(
-            (random() - 0.5) * 1.2,
-            0.4 + random() * 1.4,
-            (random() - 0.5) * 1.4,
-          ),
-          scale,
-          phase: random() * Math.PI * 2,
-          speed: 0.12 + random() * 0.18,
-          collected: false,
-          orbit: i % 2,
-          radius: 1.8 + random() * 4.5,
-          velocity: new THREE.Vector3(),
-        });
-      }
-      updateOrbits();
-      for (const b of bits) {
-        b.home.copy(orbitPosition(b));
-        b.mesh.position.copy(b.home);
-        launchBit(
-          b,
-          colliders.find((c) => c.index === b.orbit),
-        );
-      }
-      render();
-    },
-    undefined,
-    () => {
-      document.querySelector('#hint').textContent = pageMessage('fallbackHint');
-      formationButton.disabled = true;
-    },
-  );
+  const geometry = makeStarBitGeometry();
+  for (const [index, color] of palette.entries()) {
+    const batch = new THREE.InstancedMesh(
+      geometry,
+      new THREE.MeshStandardMaterial({
+        color,
+        metalness: 0.28,
+        roughness: 0.26,
+        flatShading: true,
+        emissive: color,
+        emissiveIntensity: 0.13,
+      }),
+      Math.ceil((targets.length - index) / palette.length),
+    );
+    batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    batch.frustumCulled = false;
+    scene.add(batch);
+    bitBatches.push(batch);
+  }
+  for (let i = 0; i < targets.length; i++) {
+    const mesh = new THREE.Object3D();
+    const prominent = i < 20;
+    const x = (random() - 0.5) * 33,
+      y = (random() - 0.5) * 19;
+    const home = new THREE.Vector3(
+      x,
+      Math.abs(x) < 7 && Math.abs(y) < 5 ? (y < 0 ? -1 : 1) * (6 + random() * 3) : y,
+      -2 + random() * 5,
+    );
+    mesh.position.copy(home);
+    mesh.rotation.set(random() * 2, random() * 3, random() * 3);
+    const scale = prominent ? 0.35 + random() * 0.55 : 0.08 + random() * 0.12;
+    mesh.scale.setScalar(scale);
+    bits.push({
+      mesh,
+      batch: bitBatches[i % palette.length],
+      instance: Math.floor(i / palette.length),
+      home,
+      target: targets[i],
+      wordSize: 0.65 + random() * 0.65,
+      spin: new THREE.Vector3((random() - 0.5) * 1.2, 0.4 + random() * 1.4, (random() - 0.5) * 1.4),
+      scale,
+      phase: random() * Math.PI * 2,
+      speed: 0.12 + random() * 0.18,
+      collected: false,
+      orbit: i % 2,
+      radius: 1.8 + random() * 4.5,
+      velocity: new THREE.Vector3(),
+    });
+  }
+  // Measure the page first, so the swarms start around the wells' real positions.
+  resize();
+  for (const b of bits) {
+    b.home.copy(orbitPosition(b));
+    b.mesh.position.copy(b.home);
+    launchBit(b, wells[b.orbit]);
+  }
+  render();
   function render() {
     for (const bit of bits) {
       bit.mesh.updateMatrix();
@@ -458,10 +352,6 @@ try {
     previousFrame = now;
     lastDraw = now;
     time += dt * 0.48;
-    for (const world of worlds) {
-      world.group.rotation.y = world.initialY + time * 0.025;
-      updateTerrainCollider(world.collider);
-    }
     const elapsed = gathering ? performance.now() - gathering.start : 0;
     for (const b of bits) {
       const dest = destination.copy(b.home);
@@ -470,7 +360,7 @@ try {
         const progress = THREE.MathUtils.clamp((now - b.pickupStart) / 260, 0, 1);
         const ease = progress * progress;
         b.mesh.position.lerpVectors(b.pickupFrom, b.pickup, ease);
-        keepOutside(b.mesh.position, null, colliders, b.scale * 0.2);
+        keepOutside(b.mesh.position, null, wells, b.scale * 0.2);
         b.mesh.scale.setScalar(
           b.pickupScale * (1 + 0.22 * Math.sin(progress * Math.PI)) * (1 - Math.pow(progress, 3)),
         );
@@ -507,7 +397,7 @@ try {
             eased,
           ),
         );
-        keepOutside(b.mesh.position, null, colliders, b.mesh.scale.x * 0.65 + 0.08);
+        keepOutside(b.mesh.position, null, wells, b.mesh.scale.x * 0.65 + 0.08);
         b.mesh.rotation.x += dt * bitSpinSpeed * b.spin.x;
         b.mesh.rotation.y += dt * bitSpinSpeed * b.spin.y;
         b.mesh.rotation.z += dt * bitSpinSpeed * b.spin.z;
@@ -518,13 +408,7 @@ try {
       } else {
         const motionDt = dt * bitMotionSpeed;
         const steps = Math.max(1, Math.ceil(motionDt / (1 / 120)));
-        for (let i = 0; i < steps; i++)
-          stepBit(
-            b,
-            colliders.find((c) => c.index === b.orbit),
-            colliders,
-            motionDt / steps,
-          );
+        for (let i = 0; i < steps; i++) stepBit(b, wells[b.orbit], wells, motionDt / steps);
       }
       if (formed) b.mesh.position.lerp(dest, 1 - Math.exp(-12 * dt));
       b.mesh.rotation.x += dt * bitSpinSpeed * b.spin.x;
@@ -638,11 +522,7 @@ try {
       b.collected = false;
       b.mesh.visible = true;
       if (!preserveScale) b.mesh.scale.setScalar(formed ? formationScale * b.wordSize : b.scale);
-      if (!formed && !preserveScale)
-        launchBit(
-          b,
-          colliders.find((c) => c.index === b.orbit),
-        );
+      if (!formed && !preserveScale) launchBit(b, wells[b.orbit]);
     }
   }
   regenerateButton.addEventListener('click', () => {
@@ -657,10 +537,7 @@ try {
       if (formed) b.mesh.position.copy(b.target.position);
       else {
         b.mesh.position.copy(b.home);
-        launchBit(
-          b,
-          colliders.find((c) => c.index === b.orbit),
-        );
+        launchBit(b, wells[b.orbit]);
       }
       b.mesh.scale.setScalar(paused ? (formed ? formationScale * b.wordSize : b.scale) : 0);
     }
@@ -687,8 +564,6 @@ try {
     render();
   });
   resize();
-  loadWorld('/environment/honeyhive/ForestHomePlanet.glb', '.planet.moon', 0, [0.4, -0.65, 0.12]);
-  loadWorld('/environment/garden/DiskGardenPlanet.glb', '.planet.garden', 1, [0.4, -0.55, -0.25]);
   tick();
 } catch (error) {
   host.style.backgroundImage =

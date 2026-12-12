@@ -20,7 +20,7 @@
       "link_5": "Modding",
       "link_6": "Help",
       "link_8": "Blog",
-      "link_9": "Donate",
+      "link_9": "Support keepvaibin",
       "link_7": "Download"
     },
     "page": {
@@ -65,8 +65,8 @@
       "heading_1": "Libraries and tools",
       "paragraph_1": "Aurora, Dusklight, SMAA, AMD FidelityFX, Snapdragon Game Super Resolution, NVIDIA Streamline, SDL, dav1d, nod and others. The third-party notices list each component and its license.",
       "link_1": "Third-party notices ↗",
-      "paragraph_2": "Star Bit model from The Models Resource. Scenery models and textures from Super Mario Galaxy. Artwork belongs to Nintendo.",
-      "link_2": "Star Bit model source ↗"
+      "paragraph_2": "The site’s lettering is NebulaDisplay, made from Shantell Sans by Stephen Nixon, Anya Danilova and Shantell Martin, under the SIL Open Font License 1.1. The Star Bits and the sky on the home page are drawn in code.",
+      "link_2": "Font license"
     },
     "footer": {
       "link_1": "nebula",
@@ -87,7 +87,7 @@
       "subheading_4": "Nebula",
       "link_12": "Credits",
       "link_13": "Legal & privacy",
-      "link_16": "Donate",
+      "link_16": "Support keepvaibin",
       "link_14": "GitHub ↗",
       "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
       "credit_1": "Made by",

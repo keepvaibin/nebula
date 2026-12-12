@@ -17,7 +17,13 @@
       property="og:description"
       content="Super Mario Galaxy as a native PC port for Windows, Linux, Steam Deck, macOS and Android, in every language, with high refresh rates, mods and achievements."
     />
-    <link rel="preload" href="./fonts/Delfino.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="./fonts/NebulaDisplay.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="./style.css" />
     <link rel="stylesheet" href="./reference-ui.css" />
     <link rel="stylesheet" href="./player-site.css" />
@@ -99,11 +105,7 @@
   <body class="home-page">
     <a class="skip" href="#main-content">Skip to content</a>
     <div id="space" aria-hidden="true"></div>
-    <div class="galaxy-scenery" aria-hidden="true">
-      <div class="planet moon"></div>
-      <div class="planet garden"></div>
-      <div class="horizon"></div>
-    </div>
+    <div class="galaxy-scenery" aria-hidden="true"></div>
     <div class="star-hud" aria-hidden="true">
       <span class="hud-star">✦</span><span>× <span id="star-count">0</span></span
       ><small>STAR BITS</small>
@@ -118,7 +120,8 @@
       <nav id="main-navigation" aria-label="Main navigation">
         <a href="./v2/">v2</a><a href="./guide/">Setup</a><a href="./play/">Player guide</a
         ><a href="./modding/docs/">Modding</a><a href="./help/">Help</a><a href="./blog/">Blog</a
-        ><a href="./donate/">Donate</a><a href="./download/">Download</a>
+        ><a href="https://keepvaibin.com/donate" rel="noopener">Support keepvaibin</a
+        ><a href="./download/">Download</a>
       </nav>
     </header>
     <main id="main-content">
@@ -155,11 +158,11 @@
           <strong
             data-download-count=""
             title="Total downloads of Nebula for every system, not unique players."
-            >56,249</strong
+            >58,791</strong
           ><span>Total downloads</span>
         </div>
         <div>
-          <strong data-star-count="" title="Stars on the Nebula GitHub repository.">702</strong
+          <strong data-star-count="" title="Stars on the Nebula GitHub repository.">711</strong
           ><span>GitHub stars</span>
         </div>
       </div>
@@ -278,20 +281,6 @@
           </div>
         </div>
       </section>
-      <section class="content" id="support">
-        <div class="section-label">KO-FI</div>
-        <div class="section-body">
-          <h2>Support Nebula on Ko-fi</h2>
-          <p>Donations go straight to keepvaibin through Ko-fi. Any amount is super welcome!</p>
-          <p>
-            Donating is completely optional and does not unlock anything. But any donations help
-            build the features that you request!
-          </p>
-          <a class="button primary" href="https://ko-fi.com/keepvaibin" rel="noopener"
-            >Donate on Ko-fi ↗</a
-          >
-        </div>
-      </section>
       <section class="content" id="community">
         <div class="section-label">COMMUNITY</div>
         <div class="section-body">
@@ -407,7 +396,8 @@
           <h3>Nebula</h3>
           <a class="text-link" href="./credits/">Credits</a
           ><a class="text-link" href="./legal/">Legal &amp; privacy</a
-          ><a class="text-link" href="./donate/">Donate</a
+          ><a class="text-link" href="https://keepvaibin.com/donate" rel="noopener"
+            >Support keepvaibin</a
           ><a class="text-link" href="https://github.com/keepvaibin/nebula">GitHub ↗</a>
         </div>
       </div>
@@ -434,8 +424,7 @@
         "formed": "Nebula formed. Sweep over the letters to collect their star bits.",
         "released": "Star bits released.",
         "collected": "{count} star bits collected. Regenerate to bring them back.",
-        "regenerated": "All star bits regenerated.",
-        "fallbackHint": "A quiet corner of the galaxy"
+        "regenerated": "All star bits regenerated."
       }
     </script>
   </body>

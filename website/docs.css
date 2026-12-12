@@ -1,10 +1,10 @@
 /* Nebula modding docs: a standalone documentation site with its own top bar, a full-height
    sidebar and a wide reading area. It shares no styles with the player site. */
 @font-face {
-  font-family: Delfino;
+  font-family: NebulaDisplay;
   src:
-    url('/fonts/Delfino.woff2') format('woff2'),
-    url('/fonts/Delfino.ttf') format('truetype');
+    url('/fonts/NebulaDisplay.woff2') format('woff2'),
+    url('/fonts/NebulaDisplay.ttf') format('truetype');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -26,7 +26,7 @@
   --link-hover: #c7ebff;
   --accent: #ffe598;
   --focus: #7ffff3;
-  --display: Delfino, 'Trebuchet MS', sans-serif;
+  --display: NebulaDisplay, 'Trebuchet MS', sans-serif;
   --text: 'Trebuchet MS', 'Segoe UI', Arial, sans-serif;
   --mono: Consolas, 'SFMono-Regular', Menlo, monospace;
 }

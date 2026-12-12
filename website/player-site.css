@@ -163,7 +163,7 @@ body > .site-footer {
 .glance-strip strong {
   display: block;
   font:
-    30px Delfino,
+    30px NebulaDisplay,
     sans-serif;
   color: #d4edff;
 }
@@ -381,7 +381,7 @@ tr:last-child th {
 }
 .media-placeholder strong {
   font:
-    26px Delfino,
+    26px NebulaDisplay,
     sans-serif;
 }
 .media-placeholder p {
@@ -497,7 +497,7 @@ kbd {
 }
 .site-footer .footer-top p {
   font:
-    15px Delfino,
+    15px NebulaDisplay,
     sans-serif;
   color: #c4ddf5;
 }

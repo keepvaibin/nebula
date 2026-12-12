@@ -18,7 +18,7 @@ the preview. Other commands:
 
 | Command               | What it does                                            |
 | --------------------- | ------------------------------------------------------- |
-| `npm test`            | Checks every page, link, docs page, blog post and model |
+| `npm test`            | Checks every page, link, docs page, blog post and asset |
 | `npm run build`       | Builds the finished site into `dist/`                   |
 | `npm run preview`     | Serves `dist/` to check a build                         |
 | `npm run blog:drafts` | Previews blog posts marked `draft: true`                |
@@ -34,11 +34,11 @@ the preview. Other commands:
 | `content/pages.json`                                                       | Each page's address, template and text file                                |
 | `content/blog/`                                                            | Blog posts; see [writing a post](content/blog/README.md)                   |
 | `../docs/modding/`                                                         | The modding docs; see [writing the docs](../docs/modding/README.md)        |
-| `scripts/`                                                                 | The page, docs and blog renderers, and the model and image optimizers      |
+| `scripts/`                                                                 | The page, docs and blog renderers, and the sky, font and image builders    |
 | `style.css`, `reference-ui.css`, `player-site.css`, `blog.css`, `docs.css` | Styles                                                                     |
-| `main.js`, `star-physics.js`                                               | The home page's 3D scene: Star Bits, planets and collisions                |
+| `main.js`, `star-bit-geometry.js`, `star-physics.js`                       | The home page's 3D scene: the Star Bits, their shape and their motion      |
 | `site.js`, `docs.js`                                                       | Menus, help search and download counts; the docs sidebar and search        |
-| `public/`                                                                  | Files served as they are: icons, fonts, models and textures                |
+| `public/`                                                                  | Files served as they are: icons, the font and the sky pictures             |
 
 The `index.html` files beside the templates, and the `blog/` and `docs/` folders, are generated. Edit the text,
 template, post or Markdown instead, then run `npm run content` (the dev server and the build do this for you).
@@ -51,11 +51,20 @@ the comments at the top of that file for the one-time setup and for publishing f
 
 ## Home page assets
 
-The home page alone loads Three.js. The Star Bits and the Honeyhive and Good Egg planets are optimized GLB
-files in `public/models/` and `public/environment/`; their COLLADA and PNG originals are in `assets/`. After
-changing an original, run `npm run models:optimize` or `npm run images:optimize` and commit the results. The
-image optimizer checks that every pixel of each WebP matches its PNG.
+The home page alone loads Three.js. Everything on it is made for this site:
 
-The Delfino font, models and textures belong to their respective owners, from
-[The Models Resource](https://models.spriters-resource.com/wii/supermariogalaxy/). Nebula is not affiliated
-with Nintendo.
+- The Star Bits are built in code by `star-bit-geometry.js`, a faceted star-candy shape, and coloured from the
+  palette in `main.js`.
+- The sky is a CSS gradient under two pictures in `public/sky/`, a tiling starfield and a nebula band, drawn by
+  `scripts/make-sky.mjs` from fixed seeds. Run `npm run sky` after changing that script and commit the results.
+- `public/nebula-word-reference.webp` is the shape the Star Bits gather into; `npm run images:optimize` makes it
+  from its PNG in `assets/texture-sources/` and checks the two match pixel for pixel.
+
+## Font
+
+The lettering is NebulaDisplay, built from [Shantell Sans](https://github.com/arrowtype/shantell-sans) and released
+under the SIL Open Font License 1.1 ([`public/fonts/OFL-NebulaDisplay.txt`](public/fonts/OFL-NebulaDisplay.txt)).
+`scripts/build-display-font.py` makes `NebulaDisplay.ttf` and `.woff2` from the Shantell Sans release; its header
+says how to run it. The font's license is not the GPL; see `THIRD-PARTY-NOTICES.md` at the repository root.
+
+Nebula is not affiliated with Nintendo.

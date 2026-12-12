@@ -451,7 +451,7 @@ ${shareTags(path, { type: path === DOCS ? 'website' : 'article', title, descript
 ${jsonLdTags(...ld)}
 <meta property="og:title" content="${escapeHtml(title)}" />
 <meta property="og:description" content="${escapeHtml(description)}" />
-<link rel="preload" href="${r}fonts/Delfino.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="${r}fonts/NebulaDisplay.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="stylesheet" href="${r}docs.css" />
 </head>
 <body class="docs ${bodyClass}">
@@ -674,7 +674,7 @@ function hubPaths(body) {
   const paths = [];
   for (const part of body.split(/\r?\n(?=## )/)) {
     const m = part.match(
-      /^## (.+)\r?\n+([^\r\n*][^\r\n]*)\r?\n+((?:\* \[[^\]]+\]\([^)\s]+\.md\)\r?\n?)+)/,
+      /^## (.+)(?:\r?\n)+([^\r\n*][^\r\n]*)(?:\r?\n)+((?:\* \[[^\]]+\]\([^)\s]+\.md\)\r?\n?)+)/,
     );
     if (!m) continue;
     const links = [...m[3].matchAll(/\]\(([^)\s]+\.md)\)/g)].map((l) => posix.normalize(l[1]));

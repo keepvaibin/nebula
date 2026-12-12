@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "models:optimize": "node scripts/optimize-models.mjs",
     "images:optimize": "node scripts/optimize-images.mjs",
+    "sky": "node scripts/make-sky.mjs",
     "dev": "vite --host 127.0.0.1",
     "blog:drafts": "npm run content && vite --host 127.0.0.1 --mode drafts",
     "build": "vite build",
@@ -18,8 +18,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "three": "^0.180.0",
-    "three-mesh-bvh": "^0.9.16"
+    "three": "^0.180.0"
   },
   "devDependencies": {
     "linkedom": "^0.18.15",

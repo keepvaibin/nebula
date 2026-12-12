@@ -25,7 +25,7 @@
       "link_5": "Modding",
       "link_6": "Help",
       "link_8": "Blog",
-      "link_9": "Donate",
+      "link_9": "Support keepvaibin",
       "link_7": "Download"
     },
     "stats": {
@@ -99,13 +99,6 @@
       "link_1": "Open the setup guide",
       "link_2": "Check downloads"
     },
-    "support": {
-      "div_1": "KO-FI",
-      "heading_1": "Support Nebula on Ko-fi",
-      "paragraph_1": "Donations go straight to keepvaibin through Ko-fi. Any amount is super welcome!",
-      "paragraph_2": "Donating is completely optional and does not unlock anything. But any donations help build the features that you request!",
-      "link_1": "Donate on Ko-fi ↗"
-    },
     "community": {
       "div_1": "COMMUNITY",
       "heading_1": "Discord and bug reports",
@@ -169,7 +162,7 @@
       "subheading_4": "Nebula",
       "link_12": "Credits",
       "link_13": "Legal & privacy",
-      "link_16": "Donate",
+      "link_16": "Support keepvaibin",
       "link_14": "GitHub ↗",
       "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
       "credit_1": "Made by",
@@ -188,7 +181,6 @@
     "formed": "Nebula formed. Sweep over the letters to collect their star bits.",
     "released": "Star bits released.",
     "collected": "{count} star bits collected. Regenerate to bring them back.",
-    "regenerated": "All star bits regenerated.",
-    "fallbackHint": "A quiet corner of the galaxy"
+    "regenerated": "All star bits regenerated."
   }
 }
