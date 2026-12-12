@@ -431,6 +431,14 @@ bool the_light_grid_lists_each_emitter_where_it_reaches() {
         }
     }
     ok &= expect(total == list.grid_entries() && total >= 1u && far_listed == 0u, "the far lamp is in no cell");
+    std::uint32_t most_seen = 0u, over_seen = 0u;
+    for (std::uint32_t c = 0; c < kRtGridCells; ++c) {
+        most_seen = std::max(most_seen, words[c * 2u + 1u]);
+        over_seen += words[c * 2u + 1u] > 0u ? 1u : 0u;
+    }
+    ok &= expect(list.grid_cell_most() == most_seen && most_seen == 1u && list.grid_cells_over(0u) == over_seen &&
+                     list.grid_cells_over(1u) == 0u,
+                 "the grid's census: the most entries in one cell, and the cells over a count");
     // Held (C6): the most emitters, each a landmark's reach over every cell, list at most kRtGridMostEntries entries,
     // the strongest among them; and the particles among a full grid stand for those left out.
     RtEmitterList full;

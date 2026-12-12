@@ -207,6 +207,10 @@ public:
     [[nodiscard]] const float (&grid_axis() const noexcept)[3][4] { return grid_axis_; }
     [[nodiscard]] std::span<const std::uint32_t> grid_words() const noexcept { return grid_words_; }
     [[nodiscard]] std::uint32_t grid_entries() const noexcept { return grid_entries_; }
+    // The most entries one cell lists, and how many cells list more than `most` (the clear layer shadows the first
+    // kRtGridWholeRays of a cell, rt_shade.hlsli rt_grid_light_whole): the frame's census (--diagnostics rt-items).
+    [[nodiscard]] std::uint32_t grid_cell_most() const noexcept;
+    [[nodiscard]] std::uint32_t grid_cells_over(std::uint32_t most) const noexcept;
     [[nodiscard]] std::uint32_t across() const noexcept { return across_; }
     [[nodiscard]] std::uint32_t down() const noexcept { return down_; }
     [[nodiscard]] std::span<const std::uint32_t> tiles() const noexcept { return tiles_; }      // two words a tile
@@ -232,6 +236,9 @@ private:
 };
 
 inline constexpr unsigned kRtGridAcross = 32u, kRtGridUp = 16u, kRtGridCells = kRtGridAcross * kRtGridUp * kRtGridAcross;
+// The lights of a cell the clear layer traces a shadow ray to (rt_shade.hlsli kGridWhole); the rest of the cell's take
+// the share of light those rays found.
+inline constexpr std::uint32_t kRtGridWholeRays = 8u;
 inline constexpr float kRtGridCell = 400.0f;
 inline constexpr std::size_t kRtGridMostEntries = std::size_t{1} << 19u;
 

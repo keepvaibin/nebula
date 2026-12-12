@@ -1835,6 +1835,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          rt_->frame_effect_particles, rt_->frame_effect_sprites, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
                          rt_->frame_glow_cones, rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
                          rt_->frame_far_glow ? ", past the gathered rays' reach: they look on for it" : "");
+            std::fprintf(stderr, "[rt] frame %llu: the lamp grid: %u entries, at most %u in one cell, %u cells over the clear layer's %u shadow rays\n",
+                         static_cast<unsigned long long>(frame_index_), rt_->frame_lamps.grid_entries(), rt_->frame_lamps.grid_cell_most(),
+                         rt_->frame_lamps.grid_cells_over(core::kRtGridWholeRays), core::kRtGridWholeRays);
             std::fprintf(stderr, "[rt] frame %llu: %u draws' meshes in arenas past the %u the passes bind (their surfaces the depth's facets)\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_arena_full, rt::kPassMeshArenas);
             std::fprintf(stderr,
