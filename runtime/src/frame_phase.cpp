@@ -17,6 +17,17 @@ bool refreshes_in_step(std::int64_t earlier_vblank_ns, const DisplayRefresh& now
 
 std::int64_t FramePhase::next_start(std::int64_t last_start_ns, std::int64_t work_ns, std::int64_t period_ns,
                                     const std::optional<DisplayRefresh>& refresh, bool in_between) noexcept {
+    // A period of 0 or less is a fault of the caller's: the next start would be at or before the last, every frame due
+    // at once, and the budget below it negative for good. It is the shortest period a frame is waited for
+    // (frame_due.h FrameDue::kLeastPeriodNs), and a refresh of 0 or less is no refresh.
+    period_ns = std::max(period_ns, kLeastPeriodNs);
+    std::optional<DisplayRefresh> held = refresh;
+    if (held && held->period_ns <= 0) held.reset();
+    return start_from(last_start_ns, work_ns, period_ns, held, in_between);
+}
+
+std::int64_t FramePhase::start_from(std::int64_t last_start_ns, std::int64_t work_ns, std::int64_t period_ns,
+                                    const std::optional<DisplayRefresh>& refresh, bool in_between) noexcept {
     // A step past its budget has missed its refresh, where it presents its own picture. With in-between pictures it only
     // starts them later (the display lead takes it, render/frame_schedule.h): the phase stays, so every picture keeps its
     // moment against its step's (R-008: a plain stretch let the step's place wander, then jump at its end).
@@ -60,7 +71,7 @@ std::int64_t FramePhase::next_start(std::int64_t last_start_ns, std::int64_t wor
             if (held > budget_ns_ || held < budget_ns_ - kSettleNs) budget_ns_ = held;
         }
     }
-    budget_ns_ = std::min(budget_ns_, period_ns - kMarginNs);
+    budget_ns_ = std::clamp<std::int64_t>(budget_ns_, 0, std::max<std::int64_t>(0, period_ns - kMarginNs));
     const auto plain = [&] {
         ideal_ns_ = 0;
         return last_start_ns + period_ns;

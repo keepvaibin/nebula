@@ -109,6 +109,47 @@ int main() {
         clock.set_next(1'000'000'000 + 7 * 33'333'334);
         expect(!clock.due(1'000'000'000, 33'333'334).cut, "seven 30 Hz periods ahead is within eight periods");
     }
+    // A period of 0 or less (a caller's fault): each frame still waits the shortest period, so a stall's catch-up runs
+    // a bounded number of steps back to back, never steps without end.
+    for (const std::int64_t bad : {std::int64_t{0}, std::int64_t{-5'000'000}}) {
+        galaxy::FrameDue clock;
+        std::int64_t now = std::int64_t{3} * 1'000'000'000;
+        const auto first = clock.due(now, bad);
+        expect(first.ns == now + galaxy::FrameDue::kLeastPeriodNs && !first.cut,
+               "a period of 0 or less waits the shortest period");
+        now += 50'000'000;  // a 50 ms stall
+        int back_to_back = 0;
+        while (clock.waited(now, bad) == 0 && clock.next() <= now && back_to_back < 1'000'000) ++back_to_back;
+        expect(back_to_back == 49,
+               "a 50 ms stall at the shortest period: the 49 steps due after the one waited for run back to back, then a "
+               "wait");
+        expect(galaxy::FrameDue::catch_up_limit(true, bad) == galaxy::FrameDue::kLeastPeriodNs,
+               "covered, the limit is the shortest period, not 0 or less");
+    }
+    // The clock read back by a second (a reading on another clock, a clock stepped back): the next due moment is that
+    // second ahead, beyond any wait: cut to one period, so the game waits one period, not a second (no frozen step).
+    {
+        galaxy::FrameDue clock;
+        std::int64_t now = std::int64_t{10} * 1'000'000'000;
+        (void)clock.due(now, kPeriod);
+        (void)clock.waited(now + kPeriod, kPeriod);
+        now -= 1'000'000'000;
+        const auto due = clock.due(now, kPeriod);
+        expect(due.cut && due.ns == now + kPeriod, "a clock a second back: the wait is one period");
+        expect(clock.waited(now + kPeriod, kPeriod) == 0 && clock.next() == now + 2 * kPeriod,
+               "and the steps go on a period apart from there");
+    }
+    // Back from a sleep of an hour: the steps missed are dropped in one go (one line of the host's), no spiral of back to
+    // back steps: the next is one period from the wake.
+    {
+        galaxy::FrameDue clock;
+        std::int64_t now = std::int64_t{10} * 1'000'000'000;
+        (void)clock.due(now, kPeriod);
+        now += 3600 * std::int64_t{1'000'000'000};
+        const std::int64_t dropped = clock.waited(now, kPeriod);
+        expect(dropped > 3599 * std::int64_t{1'000'000'000}, "an hour asleep is dropped");
+        expect(clock.next() == now + kPeriod && !clock.due(now, kPeriod).cut, "the next step is one period from the wake");
+    }
     if (failures != 0) {
         std::printf("frame due tests FAILED\n");
         return 1;

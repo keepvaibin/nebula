@@ -67,7 +67,7 @@ struct Publisher::Impl {
         const std::int64_t now = galaxy::qpc_now();
         packet[6] = static_cast<std::uint64_t>(now);
         packet[20] = (std::max)(packet[20], static_cast<std::uint64_t>(
-            (now - begin) * 1000000 / packet[7]));
+            (std::max)(std::int64_t{0}, now - begin) * 1000000 / static_cast<std::int64_t>(packet[7])));
         const DWORD acquired = WaitForSingleObject(guard, 0);
         if (acquired != WAIT_OBJECT_0 && acquired != WAIT_ABANDONED) return;
         ++packet[5];

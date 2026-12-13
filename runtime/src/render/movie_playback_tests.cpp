@@ -2,8 +2,10 @@
 // HD movie replacements: the planes' layout, the JPEG YCbCr of known colours and the file lookup.
 
 #include "galaxy/render/movie_playback.h"
+#include "galaxy/crash_report.h"
 #include "galaxy/test_temp.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -339,6 +341,131 @@ void test_index() {
 #endif
 }
 
+#if defined(_WIN32)
+// One frame of `mark` from `playback`, asked until it shows (10 s at most).
+const MovieFrame* frame_shown(MoviePlayback& playback, const MovieFrameMark& mark) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (const MovieFrame* shown = playback.frame(mark)) return shown;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return nullptr;
+}
+#endif
+
+// ST9: the render thread never waits on the movie's file work. A closed movie's decoder ends on the movie thread: with
+// its decoder stuck in an upload buffer, closing the movie (and opening the next) returns at once, where the old close
+// joined the decoder's thread on the render thread. The replacement folders are read and the .nmov is read whole on
+// the movie thread too: the frames come once they are, and the render thread's calls meanwhile return at once.
+// ST10: a crash while the disc's own movie decodes names no replacement file; one while a replacement decodes names it.
+void test_movie_thread() {
+#if defined(_WIN32)
+    const std::vector<std::uint8_t> movie = cooked_movie(3);
+    std::vector<std::unique_ptr<std::vector<std::uint8_t>>> buffers;
+    std::mutex buffers_mutex;
+    std::condition_variable buffers_open;
+    bool held = false;
+    std::atomic<int> stuck{0};
+    galaxy::crash::Activity seen = galaxy::crash::Activity::None;
+    std::string seen_file;
+    const std::function<TextureBackend::UploadChunk(std::uint64_t)> stager = [&](std::uint64_t size) {
+        std::unique_lock<std::mutex> lock(buffers_mutex);
+        char file[260] = {};
+        seen = galaxy::crash::current_activity(file, sizeof(file));  // the decoder's thread: what a crash here names
+        seen_file = file;
+        if (held) {
+            ++stuck;
+            buffers_open.wait(lock, [&] { return !held; });
+        }
+        buffers.push_back(std::make_unique<std::vector<std::uint8_t>>(size));
+        TextureBackend::UploadChunk chunk{};
+        chunk.cpu_base = buffers.back()->data();
+        chunk.size = size;
+        return chunk;
+    };
+    const auto release = [&] {
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex);
+            held = false;
+        }
+        buffers_open.notify_all();
+    };
+    MovieFrameMark mark{};
+    const char name[] = "/MovieData/Test.thp";
+    std::memcpy(mark.name.data(), name, sizeof(name));
+    mark.frame_rate = 30.0f;
+    mark.data = movie.data();
+    mark.size = movie.size();
+    mark.width = 16;
+    mark.height = 16;
+    mark.frame = 0;
+    {
+        MoviePlayback playback;
+        playback.configure({}, stager);
+        expect(frame_shown(playback, mark) != nullptr, "the disc's own movie plays");
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex);
+            expect(seen == galaxy::crash::Activity::None && seen_file.empty(),
+                   "ST10: the disc's own movie decoding names no replacement for a crash");
+        }
+        // The decoder stuck in its next upload buffer (a new movie's first frame), then the movie closed under it.
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex);
+            held = true;
+        }
+        const char other[] = "/MovieData/Other.thp";
+        std::memcpy(mark.name.data(), other, sizeof(other));
+        (void)playback.frame(mark);
+        const auto stuck_by = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (stuck.load() == 0 && std::chrono::steady_clock::now() < stuck_by) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        expect(stuck.load() > 0, "the decoder is held in its upload buffer");
+        // A guard: the decoder released after 3 s, so a close that waits for it ends (and fails) rather than hangs.
+        std::thread guard([&] {
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+            release();
+        });
+        mark.frame = MovieFrameMark::kNone;
+        const auto asked = std::chrono::steady_clock::now();
+        expect(playback.frame(mark) == nullptr, "closed: no frame");
+        std::memcpy(mark.name.data(), name, sizeof(name));
+        mark.frame = 0;
+        (void)playback.frame(mark);  // the next movie opens while the closed one's decoder is still stuck
+        const auto took = std::chrono::steady_clock::now() - asked;
+        expect(took < std::chrono::milliseconds(500),
+               "ST9: closing a movie whose decoder is stuck returns at once (its thread ends on the movie thread)");
+        guard.join();
+        expect(frame_shown(playback, mark) != nullptr, "the next movie plays once the stuck decoder is let go");
+        playback.shutdown();
+    }
+    // A .nmov replacement: found and read on the movie thread; a crash while it decodes names it.
+    {
+        const std::filesystem::path root = galaxy::test_temp_path("nebula-movie-thread");
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+        std::ofstream(root / "Test.nmov", std::ios::binary).write(reinterpret_cast<const char*>(movie.data()), static_cast<std::streamsize>(movie.size()));
+        MoviePlayback playback;
+        playback.configure({root}, stager);
+        mark.frame = 0;
+        bool replaced = false;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!replaced && std::chrono::steady_clock::now() < deadline) {
+            (void)playback.frame(mark);
+            replaced = playback.stats().opened == 1u;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        expect(replaced, "ST9: the .nmov found and read on the movie thread, then opened");
+        expect(frame_shown(playback, mark) != nullptr, "the .nmov plays");
+        {
+            std::lock_guard<std::mutex> lock(buffers_mutex);
+            expect(seen == galaxy::crash::Activity::Movie && seen_file.find("Test.thp") != std::string::npos,
+                   "ST10: a replacement decoding names it for a crash");
+        }
+        playback.shutdown();
+        std::filesystem::remove_all(root);
+    }
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -346,6 +473,7 @@ int main() {
     test_nv12();
     test_find();
     test_index();
+    test_movie_thread();
     if (failures == 0) std::cout << "movie playback tests passed\n";
     return failures == 0 ? 0 : 1;
 }
