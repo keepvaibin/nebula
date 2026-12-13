@@ -328,7 +328,7 @@ void fill_inputs(const PipelineEntry& entry, bool motion, InputList& list) {
 gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, unsigned aux) {
     const NebulaPipelineDesc& desc = entry.desc;
     const unsigned samples_log2 = variant & kSceneVariantSamplesMask;
-    const unsigned program = program_variant(desc.pixel, aux,
+    const unsigned program = program_variant(desc.vertex, desc.pixel, aux,
         (desc.state & NEBULA_STATE_PIXEL_SHADING) != 0u ? 0u : samples_log2);
     const ProgramBytes vs = program_bytes(desc.vertex, program, false);
     const ProgramBytes ps = program_bytes(desc.pixel, program, true);
@@ -447,6 +447,26 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         pd.BlendState.IndependentBlendEnable = TRUE;
         pd.BlendState.RenderTarget[1] = D3D12_RENDER_TARGET_BLEND_DESC{};
         pd.BlendState.RenderTarget[1].RenderTargetWriteMask = 0u;
+    } else if (aux_vis(targets) || targets == kAuxFirstInterface) {
+        // The motion pass with the visibility buffer beside it: 5 writes the motion and the word plain (a program without
+        // a visibility form, a mod's built before it, leaves the word: vis_written), 6 leaves both as they are. 7, the
+        // clear layer's first interface: the word alone (the colour and motion bound and left as they are).
+        const bool vis_written = aux_vis_form(targets) && program == kProgramVis;
+        if (targets == kAuxFirstInterface) {
+            if (!vis_written) {
+                return nullptr;  // no visibility form: the draw names nothing in the first interface
+            }
+            pd.BlendState.RenderTarget[0].RenderTargetWriteMask = 0u;
+        }
+        pd.NumRenderTargets = 3u;
+        pd.RTVFormats[1] = kMotionVectorFormat;
+        pd.RTVFormats[2] = kVisFormatD3D12;
+        pd.BlendState.IndependentBlendEnable = TRUE;
+        pd.BlendState.RenderTarget[1] = D3D12_RENDER_TARGET_BLEND_DESC{};
+        pd.BlendState.RenderTarget[1].RenderTargetWriteMask = targets == 5u ? D3D12_COLOR_WRITE_ENABLE_ALL : 0u;
+        pd.BlendState.RenderTarget[2] = D3D12_RENDER_TARGET_BLEND_DESC{};
+        pd.BlendState.RenderTarget[2].RenderTargetWriteMask =
+            vis_written ? static_cast<UINT8>(D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN) : 0u;
     } else if (targets == 2u || targets == 3u) {
         pd.NumRenderTargets = 2u;
         pd.RTVFormats[1] = kReactiveMaskFormat;
@@ -476,6 +496,17 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         }
     }
     pd.DSVFormat = kSceneDepthFormat;
+    if (targets == kAuxFirstInterface) {
+        // The first interface's own depth: the nearest water or glass draw stands (reversed: greater is nearer), whatever
+        // the draw's own test, write or stencil (the scene's depth and stencil are not bound).
+        pd.DSVFormat = kWaterDepthFormatD3D12;
+        pd.DepthStencilState = D3D12_DEPTH_STENCIL_DESC{};
+        pd.DepthStencilState.DepthEnable = TRUE;
+        pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER;
+        pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        pd.BlendState.RenderTarget[0].BlendEnable = FALSE;
+        pd.BlendState.AlphaToCoverageEnable = FALSE;
+    }
     pd.SampleDesc.Count = 1u << samples_log2;
 
     gpu::PipelineRef pipeline;

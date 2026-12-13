@@ -1,3 +1,4 @@
+#define NATIVE_VIS_INPUT 1
 #include "program.hlsli"
 #include "program_lit.hlsli"
 cbuffer MaterialPixel : register(b2) {
@@ -15,6 +16,7 @@ struct Varyings {
     PER_SAMPLE float2 uv1 : TEXCOORD1;
     PER_SAMPLE float3 uv2 : TEXCOORD2;
     VARYINGS_MOTION
+    VARYINGS_VIS
 };
 NativeOut program_ps(Varyings i) {
     g_enh = enh_begin(i.lit_eye, i.lit_nrm);

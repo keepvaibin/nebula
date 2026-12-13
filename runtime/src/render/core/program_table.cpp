@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The compiled programs' file, linked into the program. Written by tools/dev/compile_programs.py:
-//   "NBPROG04", vertex rows u32, pixel rows u32, the interface (40 hexadecimal digits), padding to 64 bytes;
+//   "NBPROG05", vertex rows u32, pixel rows u32, the interface (40 hexadecimal digits), padding to 64 bytes;
 //   rows sorted by id within each stage: id u64, flags u32, coords u32 (a written vertex program's texture coordinate
 //   inputs, 0 for others), then per stored variant (kProgramStored: the variants, then a pixel program's bound-table
 //   forms) offset u32 and size u32.
@@ -88,7 +88,7 @@ Blob open_blob() noexcept {
     Blob blob;
     try {
         if (dev_shader_file("programs.bin", g_dev_programs)) {
-            if (g_dev_programs.size() >= 64u && std::memcmp(g_dev_programs.data(), "NBPROG04", 8u) == 0 &&
+            if (g_dev_programs.size() >= 64u && std::memcmp(g_dev_programs.data(), "NBPROG05", 8u) == 0 &&
                 fits(g_dev_programs.data(), g_dev_programs.size())) {
                 blob.bytes = g_dev_programs.data();
                 std::fprintf(stderr, "[dev-shaders] programs from dev/programs.bin (%zu bytes, interface %.40s)\n",
@@ -118,7 +118,7 @@ Blob open_blob() noexcept {
     blob.bytes = nebula_programs_begin;
 #endif
     }
-    if (blob.bytes == nullptr || std::memcmp(blob.bytes, "NBPROG04", 8u) != 0) {
+    if (blob.bytes == nullptr || std::memcmp(blob.bytes, "NBPROG05", 8u) != 0) {
         blob.bytes = nullptr;
         return blob;
     }
@@ -191,11 +191,17 @@ ProgramBytes program_bytes(std::uint64_t id, unsigned variant, bool pixel) noexc
     return {blob().bytes + row->variants[variant].offset, row->variants[variant].size};
 }
 
+unsigned program_variant(std::uint64_t vertex, std::uint64_t pixel, unsigned aux, unsigned samples_log2) noexcept {
+    // The visibility form where both stages have one (their structures carry the instance between them).
+    const bool vis = aux_vis_form(aux) && exists(vertex, kProgramVis, false) && exists(pixel, kProgramVis, true);
+    const bool sample = program_form(aux, true, vis) == kProgramSample && samples_log2 != 0u && exists(pixel, kProgramSample, true);
+    return program_form(aux, sample, vis);
+}
+
 unsigned program_variant(std::uint64_t pixel, unsigned aux, unsigned samples_log2) noexcept {
-    if (aux != 0u && aux != 4u) {
-        return aux == 1u ? kProgramMotion : aux == 2u ? kProgramReactive : kProgramLayer;
-    }
-    return samples_log2 != 0u && exists(pixel, kProgramSample, true) ? kProgramSample : kProgramBase;
+    // Without the vertex program the visibility form cannot be checked: the motion form's.
+    const bool sample = program_form(aux, true, false) == kProgramSample && samples_log2 != 0u && exists(pixel, kProgramSample, true);
+    return program_form(aux, sample, false);
 }
 
 namespace {

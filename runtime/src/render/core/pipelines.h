@@ -4,6 +4,7 @@
 // A pipeline is a registered pair of programs and a state word, for one kind of target and one set of aux targets. All of
 // them are prepared in the background ahead of play; a draw only reads a table.
 
+#include "galaxy/render/program_table.h"
 #include "render/core/frame_core.h"
 
 #include <array>
@@ -66,6 +67,11 @@ public:
     // aux a scene draw of its state can take (scene_aux; 4 for every other with `one_pass`, 3 only with `layer`), and while
     // the wide variant is listed the narrow variant's left for a load's wait (defer). The jobs are made before
     // the queue's lock is taken, and the queue takes them all at once.
+    // The visibility forms (program_table.h aux 5 and 6, the motion pass's while the tracer reads the raster's visibility
+    // buffer) are prepared with the motion forms, and the motion forms with them where the scene has no temporal upscaler
+    // (the motion pass then drawn for the tracer). Set by the walk (RenderCore::follow_vis_forms) before it queues again.
+    void set_vis_forms(bool on) noexcept { vis_forms_.store(on, std::memory_order_relaxed); }
+    [[nodiscard]] bool vis_forms() const noexcept { return vis_forms_.load(std::memory_order_relaxed); }
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                  bool one_pass);
     [[nodiscard]] std::uint32_t pending() const noexcept { return pending_.load(std::memory_order_relaxed); }
@@ -111,7 +117,8 @@ private:
     static constexpr unsigned kDirectoryBits = 12u;
     static constexpr unsigned kDirectorySize = 1u << kDirectoryBits;
     static constexpr unsigned kRootSize = 1u << (33u - kPageBits - kDirectoryBits);
-    // aux 0-4 by the variant: every key is under kKeys.
+    // aux 0-7 by the variant: every key is under kKeys.
+    static_assert(kAuxForms <= 8u, "the key holds three bits of the aux");
     [[nodiscard]] static constexpr std::uint32_t key_of(unsigned variant, unsigned aux) noexcept {
         return (variant & 15u) | (aux & 7u) << 4u;
     }
@@ -216,7 +223,8 @@ private:
     std::uint64_t file_programs_ = 0u, file_settings_ = 0u;
     bool file_complete_ = false, file_names_cache_ = false;
     bool start_drained_ = false;  // this run's start's set drained (drained): the cache written from then holds it
-    std::atomic<std::uint64_t> start_settings_{0u};  // the first list's targets and passes (prepare); 0 before it
+    std::atomic<std::uint64_t> start_settings_{0u};
+    std::atomic<bool> vis_forms_{false};  // set_vis_forms  // the first list's targets and passes (prepare); 0 before it
     std::atomic<bool> warm_{false}, warm_decided_{false};
     std::filesystem::path targets_file_;
     std::unordered_set<std::uint64_t> target_cached_;  // in the cache the driver took at the start

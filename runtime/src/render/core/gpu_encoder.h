@@ -38,11 +38,18 @@ struct DrawRoot {
     // arrays (each list entry's sampler slot holds its own bias at kTableBiasShift): the first entry of the target slots
     // in draw_tables, through which a list entry naming a target reads its picture (core::TargetSlots, kTargetMap).
     std::uint32_t maps = 0u;
+    // The draw's first frame list item from 1 (0: it names none): the visibility buffer's word (program.hlsli NATIVE_VIS,
+    // galaxy/render/rt/vis_buffer.h), each instance of the call the next item, its triangle the raster's SV_PrimitiveID.
+    // The tracer takes the list item to its own item (RtWalk::frame_vis_items).
+    std::uint32_t vis_item = 0u;
+    // Keeps the block a whole 16-byte register: Direct3D 11's channel forms follow it at sizeof(DrawRoot), where
+    // program.hlsli's draw_forms (a uint2, never split across registers) lies.
+    std::uint32_t pad = 0u;
     [[nodiscard]] bool operator==(const DrawRoot&) const noexcept = default;
 };
 
 inline constexpr unsigned kDrawRootWords = sizeof(DrawRoot) / 4u;
-static_assert(sizeof(DrawRoot) == 24u);
+static_assert(sizeof(DrawRoot) == 32u && sizeof(DrawRoot) % 16u == 0u);
 // A texture list entry's sampler slot (draw_tables .y): the slot below this bit, the map's SamplerFrameBias from it.
 inline constexpr unsigned kTableBiasShift = 30u;
 // DrawRoot::flags: the draw's bound sampler table carries its maps' own level biases at t18 (program.hlsli TABLE_BIAS,

@@ -55,7 +55,7 @@ struct DrawOp {
     };
     Kind kind = Kind::Draw;
     std::uint8_t slot = 0u;
-    std::uint32_t w[6]{};
+    std::uint32_t w[8]{};
     std::uint64_t a[4]{};
 };
 
