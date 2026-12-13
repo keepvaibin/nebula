@@ -536,6 +536,12 @@ void RtWalk::stop() noexcept {
         return;
     }
     scene_.clear();
+    micromaps_.clear();
+    pose_schedule_.reset(0u);
+    posed_buffer_ = rt::kNoBuffer;
+    pose_streams_.clear();
+    particle_indices_ = rt::kNoBuffer;
+    particles_live_ = false;
     geometry_.clear();
     retired_.clear();
     retired_buffers_.clear();
@@ -564,7 +570,25 @@ void RtWalk::want(std::uint64_t key, const rt::TriangleInput& input) {
 void RtWalk::forget(std::uint64_t key) {
     if (backend_.started()) {
         geometry_.forget(key);
+        micromaps_.forget(key);
+        // A freed mesh's pose streams go with it (its id may name another mesh next).
+        if (key <= 0xFFFFFFFFull) {
+            if (const auto found = pose_streams_.find(static_cast<std::uint32_t>(key)); found != pose_streams_.end()) {
+                retired_buffers_.emplace_back(last_frame_, found->second.buffer);  // the last frame may still read it
+                pose_streams_.erase(found);
+            }
+        }
     }
+}
+
+void RtWalk::want_micromap(std::uint64_t key, const rt::CookedMicromapChoice& choice) {
+    if (backend_.started()) {
+        micromaps_.queue(key, choice);
+    }
+}
+
+std::uint32_t RtWalk::drop_micromaps() {
+    return backend_.started() ? micromaps_.drop_all() : 0u;
 }
 
 std::uint32_t RtWalk::image(RtRes res) const noexcept {
@@ -743,71 +767,278 @@ bool RtWalk::ensure_skin_buffer(std::uint64_t bytes, std::uint64_t frame_index) 
     return true;
 }
 
-// The frame's skinned draws: each posed by the skin pass, one after another in the skin buffer, then named to the
-// geometry as a moving mesh over those vertices; the refit (or first build) of all of them follows once every pose is
-// written. `posed_` says which were, so only those are placed.
+bool RtWalk::ensure_posed_buffer(std::uint64_t bytes, std::uint64_t frame_index) {
+    if (posed_buffer_ != rt::kNoBuffer && bytes <= pose_schedule_.capacity()) {
+        return true;
+    }
+    if (posed_buffer_ != rt::kNoBuffer) {
+        // The draws posed in it this frame still build from it: in read use, released once the GPU is past the frame.
+        backend_.buffer_for(posed_buffer_, true);
+        retired_buffers_.emplace_back(frame_index, posed_buffer_);
+        posed_buffer_ = rt::kNoBuffer;
+    }
+    const std::uint64_t capacity = std::max<std::uint64_t>(std::uint64_t{1} << 20u, std::bit_ceil(bytes));
+    posed_buffer_ = backend_.make_buffer(capacity, "Nebula RT Posed Vertices");
+    pose_schedule_.reset(posed_buffer_ != rt::kNoBuffer ? capacity : 0u);
+    return posed_buffer_ != rt::kNoBuffer;
+}
+
+const RtWalk::PoseStreamBuffer* RtWalk::pose_stream_buffer(std::uint32_t mesh, std::uint64_t frame_index) {
+    (void)frame_index;
+    if (const auto found = pose_streams_.find(mesh); found != pose_streams_.end()) {
+        return &found->second;
+    }
+    PoseStreamBuffer made;
+    if (!rt::pose_streams().find(mesh, made.streams) || made.streams.weights == nullptr || made.streams.tables.draw_matrices == nullptr ||
+        made.streams.tables.inverse_binds == nullptr ||
+        !rt::pose_bind_table(*made.streams.tables.draw_matrices, *made.streams.tables.inverse_binds, made.binds) || made.binds.empty()) {
+        return nullptr;
+    }
+    const auto align = [](std::size_t at) { return (at + 255u) / 256u * 256u; };
+    std::vector<std::uint8_t> bytes(made.streams.weights->begin(), made.streams.weights->end());
+    if (made.streams.tangents != nullptr) {
+        bytes.resize(align(bytes.size()), 0u);
+        made.tangents_at = static_cast<std::uint32_t>(bytes.size());
+        bytes.insert(bytes.end(), made.streams.tangents->begin(), made.streams.tangents->end());
+    }
+    if (made.streams.normals != nullptr) {
+        bytes.resize(align(bytes.size()), 0u);
+        made.normals_at = static_cast<std::uint32_t>(bytes.size());
+        bytes.insert(bytes.end(), made.streams.normals->begin(), made.streams.normals->end());
+    }
+    made.buffer = backend_.make_filled_buffer(bytes, "Nebula RT Pose Streams");
+    if (made.buffer == rt::kNoBuffer) {
+        return nullptr;  // asked again next frame
+    }
+    backend_.buffer_for(made.buffer, true);  // only ever read (t30)
+    made.vertices = made.streams.vertex_count;
+    return &pose_streams_.emplace(mesh, std::move(made)).first->second;
+}
+
+bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport& report) {
+    const RtSkinIn& skin = in.skins[index];
+    if (skin.mesh == ~0u || skin.joint_count == 0u || skin.positions == 0u || skin.vertex_count == 0u ||
+        std::size_t{skin.joints_at} + std::size_t{skin.joint_count} * rt::kPoseEntryFloats > frame_pose_tables.size()) {
+        return false;
+    }
+    const PoseStreamBuffer* streams = pose_stream_buffer(skin.mesh, in.frame_index);
+    if (streams == nullptr || streams->vertices < skin.vertex_count || streams->streams.tables.joint_count != skin.joint_count ||
+        (!skin.one_matrix && skin.matrices == 0u)) {
+        return false;
+    }
+    // The palette in the tracer's world: each joint's eye_from_joint through its inverse bind, then into the world the
+    // tracer's vertices are in (rt_skin.hlsl's root: world_from_eye). Its bits are the pose's identity: a draw whose
+    // joints, inverse binds and anchor are as last posed is held.
+    Affine34 to_tracer{};
+    std::memcpy(to_tracer.data(), in.world_from_eye, sizeof(in.world_from_eye));
+    const std::span<const float> joints(frame_pose_tables.data() + skin.joints_at, std::size_t{skin.joint_count} * rt::kPoseEntryFloats);
+    if (!rt::pose_palette(joints, *streams->streams.tables.inverse_binds, to_tracer, pose_tracer_scratch_)) {
+        return false;
+    }
+    const std::uint64_t hash = rt::pose_hash(pose_tracer_scratch_);
+    rt::PoseStep step;
+    if (!pose_schedule_.name(skin.key, skin.vertex_count, hash, in.frame_index, step)) {
+        // No room left in a buffer of this size (its slots scattered): a larger one, every draw placed anew in it.
+        if (!ensure_posed_buffer(pose_schedule_.capacity() * 2u, in.frame_index) ||
+            !pose_schedule_.name(skin.key, skin.vertex_count, hash, in.frame_index, step)) {
+            return false;
+        }
+        backend_.buffer_for(posed_buffer_, false);
+    }
+    rt::TriangleInput input;
+    input.own_buffer = posed_buffer_;
+    input.positions = step.write_at;
+    input.position_stride = rt::kPosedVertexBytes;
+    input.vertex_count = skin.vertex_count;
+    input.indices = skin.indices;
+    input.index_count = skin.index_count;
+    input.index_bytes = skin.index_bytes;
+    if (!step.pose) {
+        // Its pose as last posed: no dispatch, no refit; a structure not built yet (its first build past the budget) is
+        // named again over the same vertices.
+        if (geometry_.name(skin.key) != 0u) {
+            geometry_.hold(skin.key);
+        } else {
+            geometry_.move(skin.key, input);
+        }
+        posed_[index] = 1u;
+        ++report.pose_skipped;
+        return true;
+    }
+    const std::size_t palette_bytes = pose_tracer_scratch_.size() * sizeof(float);
+    const std::size_t binds_bytes = streams->binds.size() * sizeof(float);
+    const RtUpload tables = in.allocate(palette_bytes + binds_bytes, 256u);
+    const RtUpload constants = in.allocate(256u, 256u);
+    if (tables.cpu == nullptr || constants.cpu == nullptr) {
+        return false;  // the upload memory is full: by its draw matrices this frame
+    }
+    std::memcpy(tables.cpu, pose_tracer_scratch_.data(), palette_bytes);
+    std::memcpy(static_cast<std::uint8_t*>(tables.cpu) + palette_bytes, streams->binds.data(), binds_bytes);
+    rt::PassBinds binds;
+    std::uint32_t positions_at = 0u, matrices_at = 0u, attributes_at = 0u, tables_at = 0u;
+    binds.buffers[0] = backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 12u, positions_at);
+    binds.buffers[1] = skin.matrices != 0u ? backend_.view_of(skin.matrices, std::uint64_t{skin.vertex_count} * 4u, matrices_at)
+                                           : backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 4u, matrices_at);
+    const bool bent = streams->normals_at != 0u;
+    // The normal from stream 1 where the cook bent none; the positions stand in where it gives neither (read by no lane).
+    binds.buffers[2] = skin.attributes != 0u ? backend_.view_of(skin.attributes, std::uint64_t{skin.vertex_count} * 24u, attributes_at)
+                                             : backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 12u, attributes_at);
+    binds.buffers[3] = backend_.view_of(tables.gpu, palette_bytes + binds_bytes, tables_at);
+    binds.sharc_hash_read = streams->buffer;  // t30: the pass's tracer buffer read whole (rt_pose.hlsl g_streams)
+    binds.write_buffer = posed_buffer_;
+    rt::PoseConstants pc{};
+    pc.at[0] = positions_at;
+    pc.at[1] = matrices_at;
+    pc.at[2] = attributes_at;
+    pc.at[3] = static_cast<std::uint32_t>(step.write_at);
+    pc.count[0] = skin.vertex_count;
+    pc.count[1] = skin.joint_count;
+    pc.count[2] = static_cast<std::uint32_t>(streams->binds.size() / rt::kPoseEntryFloats);
+    pc.count[3] = (streams->tangents_at != 0u ? rt::kPoseHasTangents : 0u) | (bent ? rt::kPoseHasBentNormals : 0u) |
+                  (skin.one_matrix ? rt::kPoseOneMatrix : 0u);
+    pc.tables_at[0] = tables_at;
+    pc.tables_at[1] = tables_at + static_cast<std::uint32_t>(palette_bytes);
+    pc.tables_at[2] = streams->tangents_at;
+    pc.tables_at[3] = streams->normals_at;
+    if (skin.attributes == 0u && !bent) {
+        return false;  // no normal to pose: by its draw matrices
+    }
+    std::memcpy(constants.cpu, &pc, sizeof(pc));
+    binds.constants = {constants.gpu, 256u};
+    if (!backend_.dispatch(RtShader::Pose, binds, ceil_div(skin.vertex_count, 64u), 1u)) {
+        return false;
+    }
+    geometry_.move(skin.key, input);
+    posed_[index] = 1u;
+    ++report.skinned;
+    ++report.pose_posed;
+    return true;
+}
+
+void RtWalk::pose_particles(const RtFrameInput& in, RtFrameReport& report) {
+    if (frame_sprites.empty() && !particles_live_) {
+        return;  // none now and none to collapse
+    }
+    // Each sprite a square facing the eye (as a mirror's ray sees it: rt_reflect.hlsl mirror_sprites), in the tracer's world.
+    std::vector<rt::ParticleQuad> quads;
+    quads.reserve(std::min<std::size_t>(frame_sprites.size(), kParticleQuadsMost));
+    Affine34 to_tracer{};
+    std::memcpy(to_tracer.data(), in.world_from_eye, sizeof(in.world_from_eye));
+    for (const MirrorSprite& sprite : frame_sprites) {
+        float at[3], r = 0.0f;
+        std::memcpy(at, &sprite.words[0], sizeof(at));
+        std::memcpy(&r, &sprite.words[3], sizeof(r));
+        rt::ParticleQuad quad;
+        const float sx[4] = {-r, r, r, -r}, sy[4] = {r, r, -r, -r};
+        for (unsigned c = 0; c < 4u; ++c) {
+            const float eye[3] = {at[0] + sx[c], at[1] + sy[c], at[2]};
+            affine_transform_point(to_tracer, eye, quad.corners[c]);
+        }
+        quads.push_back(quad);
+    }
+    particles_.update(quads);
+    particles_live_ = particles_.live() != 0u;
+    report.particles = particles_.live();
+    if (particle_indices_ == rt::kNoBuffer) {
+        const std::span<const std::uint32_t> indices = particles_.indices();
+        particle_indices_ = backend_.make_filled_buffer(
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(indices.data()), indices.size_bytes()), "Nebula RT Particle Indices");
+        if (particle_indices_ == rt::kNoBuffer) {
+            return;
+        }
+        backend_.buffer_for(particle_indices_, true);
+    }
+    const std::span<const float> positions = particles_.positions();
+    const RtUpload upload = in.allocate(positions.size_bytes(), 256u);
+    if (upload.cpu == nullptr) {
+        return;
+    }
+    std::memcpy(upload.cpu, positions.data(), positions.size_bytes());
+    geometry_.move_refitted(kParticlesKey, particles_.input(upload.gpu, backend_.buffer_address(particle_indices_)));
+}
+
+// The frame's skinned draws: those with the cook's pose streams and their joints through the pose pass (each in its two
+// slots of the posed buffer, held where its pose did not change), the rest by the skin pass from their draw matrices,
+// one after another in the skin buffer; each named to the geometry as a moving mesh over its vertices, the refit (or
+// first build) of all of them once every pose is written. `posed_` says which were, so only those are placed.
 bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
     posed_.assign(in.skins.size(), 0u);
-    const rt::BufferView rows = in.mesh[rt::kPassMeshArenas];
-    if (in.skins.empty() || rows.at == 0u || rows.bytes == 0u) {
-        return false;
-    }
-    std::uint64_t bytes = 0u;
+    std::uint64_t pose_bytes = 0u;
     for (const RtSkinIn& skin : in.skins) {
-        bytes += std::uint64_t{skin.vertex_count} * 12u;
+        if (skin.mesh != ~0u && skin.joint_count != 0u) {
+            pose_bytes += rt::PoseSchedule::slot_bytes(skin.vertex_count);
+        }
     }
-    if (bytes == 0u || !ensure_skin_buffer(bytes, in.frame_index)) {
-        return false;
+    if (pose_bytes != 0u && ensure_posed_buffer(std::max(pose_bytes * 2u, pose_schedule_.used_bytes() + pose_bytes), in.frame_index)) {
+        backend_.buffer_for(posed_buffer_, false);
+        for (std::size_t i = 0; i < in.skins.size(); ++i) {
+            if (in.skins[i].mesh != ~0u && in.skins[i].joint_count != 0u) {
+                (void)pose_draw(in, i, report);
+            }
+        }
+        backend_.buffer_for(posed_buffer_, true);
     }
-    backend_.buffer_for(skin_buffer_, false);
-    std::uint64_t out_at = 0u;
+    pose_schedule_.end_frame(in.frame_index);
+    pose_particles(in, report);
+    const rt::BufferView rows = in.mesh[rt::kPassMeshArenas];
+    std::uint64_t bytes = 0u;
     for (std::size_t i = 0; i < in.skins.size(); ++i) {
-        const RtSkinIn& skin = in.skins[i];
-        const std::uint64_t first = out_at;
-        out_at += std::uint64_t{skin.vertex_count} * 12u;
-        if (skin.vertex_count == 0u || skin.positions == 0u || (skin.matrices == 0u && !skin.one_matrix)) {
-            continue;
-        }
-        const RtUpload constants = in.allocate(256u, 256u);
-        if (constants.cpu == nullptr) {
-            break;  // the upload memory is full: the rest wait for the next frame
-        }
-        rt::PassBinds binds;
-        std::uint32_t positions_at = 0u, matrices_at = 0u;
-        binds.buffers[0] = backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 12u, positions_at);
-        // Under one matrix the stream is not read: the positions stand in its binding.
-        binds.buffers[1] = skin.matrices != 0u ? backend_.view_of(skin.matrices, std::uint64_t{skin.vertex_count} * 4u, matrices_at)
-                                               : backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 4u, matrices_at);
-        binds.buffers[2] = rows;
-        binds.write_buffer = skin_buffer_;
-        SkinConstants sc{};
-        sc.at[0] = positions_at;
-        sc.at[1] = matrices_at;
-        sc.at[2] = in.mesh_at[rt::kPassMeshArenas] + skin.rows_byte;
-        sc.at[3] = static_cast<std::uint32_t>(first);
-        sc.count[0] = skin.vertex_count;
-        sc.count[1] = skin.one_matrix ? 1u : 0u;
-        std::memcpy(sc.root, in.world_from_eye, sizeof(sc.root));
-        std::memcpy(constants.cpu, &sc, sizeof(sc));
-        binds.constants = {constants.gpu, 256u};
-        if (!backend_.dispatch(RtShader::Skin, binds, ceil_div(skin.vertex_count, 64u), 1u)) {
-            continue;
-        }
-        rt::TriangleInput input;
-        input.own_buffer = skin_buffer_;
-        input.positions = first;
-        input.position_stride = 12u;
-        input.vertex_count = skin.vertex_count;
-        input.indices = skin.indices;
-        input.index_count = skin.index_count;
-        input.index_bytes = skin.index_bytes;
-        geometry_.move(skin.key, input);
-        posed_[i] = 1u;
-        ++report.skinned;
+        bytes += posed_[i] != 0u ? 0u : std::uint64_t{in.skins[i].vertex_count} * 12u;
     }
-    backend_.buffer_for(skin_buffer_, true);
+    if (bytes != 0u && rows.at != 0u && rows.bytes != 0u && ensure_skin_buffer(bytes, in.frame_index)) {
+        backend_.buffer_for(skin_buffer_, false);
+        std::uint64_t out_at = 0u;
+        for (std::size_t i = 0; i < in.skins.size(); ++i) {
+            const RtSkinIn& skin = in.skins[i];
+            if (posed_[i] != 0u) {
+                continue;
+            }
+            const std::uint64_t first = out_at;
+            out_at += std::uint64_t{skin.vertex_count} * 12u;
+            if (skin.vertex_count == 0u || skin.positions == 0u || (skin.matrices == 0u && !skin.one_matrix)) {
+                continue;
+            }
+            const RtUpload constants = in.allocate(256u, 256u);
+            if (constants.cpu == nullptr) {
+                break;  // the upload memory is full: the rest wait for the next frame
+            }
+            rt::PassBinds binds;
+            std::uint32_t positions_at = 0u, matrices_at = 0u;
+            binds.buffers[0] = backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 12u, positions_at);
+            // Under one matrix the stream is not read: the positions stand in its binding.
+            binds.buffers[1] = skin.matrices != 0u ? backend_.view_of(skin.matrices, std::uint64_t{skin.vertex_count} * 4u, matrices_at)
+                                                   : backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 4u, matrices_at);
+            binds.buffers[2] = rows;
+            binds.write_buffer = skin_buffer_;
+            SkinConstants sc{};
+            sc.at[0] = positions_at;
+            sc.at[1] = matrices_at;
+            sc.at[2] = in.mesh_at[rt::kPassMeshArenas] + skin.rows_byte;
+            sc.at[3] = static_cast<std::uint32_t>(first);
+            sc.count[0] = skin.vertex_count;
+            sc.count[1] = skin.one_matrix ? 1u : 0u;
+            std::memcpy(sc.root, in.world_from_eye, sizeof(sc.root));
+            std::memcpy(constants.cpu, &sc, sizeof(sc));
+            binds.constants = {constants.gpu, 256u};
+            if (!backend_.dispatch(RtShader::Skin, binds, ceil_div(skin.vertex_count, 64u), 1u)) {
+                continue;
+            }
+            rt::TriangleInput input;
+            input.own_buffer = skin_buffer_;
+            input.positions = first;
+            input.position_stride = 12u;
+            input.vertex_count = skin.vertex_count;
+            input.indices = skin.indices;
+            input.index_count = skin.index_count;
+            input.index_bytes = skin.index_bytes;
+            geometry_.move(skin.key, input);
+            posed_[i] = 1u;
+            ++report.skinned;
+        }
+        backend_.buffer_for(skin_buffer_, true);
+    }
     geometry_.refit();
-    return report.skinned != 0u;
+    return report.skinned != 0u || report.pose_skipped != 0u;
 }
 
 bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds) const {
@@ -895,6 +1126,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
     backend_.begin(in.commands, slot, in.descriptors);
     const auto finish = [&]() { backend_.end(); };
+    // The cook's micromaps of meshes built by now: copied into the tracer's buffers here, built by the geometry's next
+    // frame (its builds recorded before this frame's passes read the structures they replace).
+    micromaps_.frame();
     pose_skins(in, report);
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
@@ -1010,6 +1244,30 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memset(sets.cpu, 0, set_bytes);
     if (!in.sets.empty()) {
         std::memcpy(sets.cpu, in.sets.data(), in.sets.size_bytes());
+    }
+    // The primary visibility's table (t3 of the visibility passes, rt_primary_vis.hlsl): the items the frame's table holds,
+    // the water slots given, then each slot's item.
+    const std::span<const std::uint32_t> water = frame_water_slots.items();
+    const std::size_t vis_table_bytes = (2u + water.size()) * 4u;
+    const RtUpload vis_table = in.allocate(vis_table_bytes, 256u);
+    if (vis_table.cpu == nullptr) {
+        tell("the frame's upload memory is full");
+        finish();
+        return report;
+    }
+    {
+        const std::uint32_t head[2] = {static_cast<std::uint32_t>(in.items.size() / kRtItemWords), static_cast<std::uint32_t>(water.size())};
+        std::memcpy(vis_table.cpu, head, sizeof(head));
+        if (!water.empty()) {
+            std::memcpy(static_cast<std::uint8_t*>(vis_table.cpu) + sizeof(head), water.data(), water.size_bytes());
+        }
+    }
+    std::uint32_t vis_table_at = 0u;
+    const rt::BufferView vis_table_view = backend_.view_of(vis_table.gpu, vis_table_bytes, vis_table_at);
+    if (in.vis.texture == nullptr && !vis_missing_told_) {
+        vis_missing_told_ = true;
+        std::fprintf(stderr, "[rt] frame %llu: the renderer gives no visibility buffer: no pixel is named, each keeps the frame's own light\n",
+                     static_cast<unsigned long long>(in.frame_index));
     }
     rt::PassBinds common;
     common.scene = scene_.structure();
@@ -1246,6 +1504,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         if (node.clear && node.shader != RtShader::PrimaryVis) {
             binds.textures[1] = clear_items;  // t6: the clear layer's visibility buffer
         }
+        if (node.shader == RtShader::PrimaryVis) {
+            // What the raster drew (t8) and the visibility table (t3, at g_pass.w): the lookup's inputs.
+            binds.textures[3] = node.clear ? in.water_vis : in.vis;
+            binds.buffers[2] = vis_table_view;
+        }
         ready = ready && bind_node(node, binds);
         if (ready && node.cache != RtCache::None) {
             const int want = node.cache == RtCache::Read ? 1 : 0;
@@ -1298,6 +1561,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // g_pass.z 1: the shading frame is there (t4 at g_pass.w): the near rays' hits are shaded, else V_near alone.
                 pc.pass[2] = shading_frame ? 1u : 0u;
                 pc.pass[3] = shading_frame ? shade_at : 0u;
+            } else if (node.shader == RtShader::PrimaryVis) {
+                pc.pass[3] = vis_table_at;  // g_pass.w: the visibility table's first byte in t3
             } else if (node.shader == RtShader::Clear) {
                 pc.pass[1] = checker;
                 pc.pass[2] = scatter_ran ? 2u : 0u;  // g_pass.z bit 1: the air's scatter is bound (t18)

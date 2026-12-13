@@ -2,7 +2,10 @@
 // Tests of model 14's section table as the game and the host read it (nebula_model.h: nebula_model_section,
 // nebula_model_view; FRAME-MODEL 2.8): every section found by name, a later field or an unknown optional section read
 // past, and each fault named: another version, a missing section, an unknown required one, a section past the block's
-// end or with entries shorter than the reader's, envelopes without one inverse bind a joint.
+// end or with entries shorter than the reader's, envelopes without one inverse bind a joint. The cook's opacity
+// micromaps (RTOM: nebula_model_micromaps, nebula_model_micromap) read whole, and a hostile or truncated section refused:
+// a record past the section, inside the records, off 256 bytes, of another stride or count, a micromap of another
+// triangle count, a descriptor or index that is not its triangle's.
 #include <nebula_model.h>
 
 #include <cstdint>
@@ -264,12 +267,216 @@ void test_faults() {
 
 }  // namespace
 
+// One micromap as omm_bake.rs micromap_bytes lays it out for `triangles` triangles: 64 bytes of states each, the
+// descriptors on the next multiple of 256, the indices on the next, nothing after.
+struct Micromap {
+    std::vector<std::uint8_t> bytes;
+    std::uint32_t triangles_at = 0u, indices_at = 0u;
+};
+
+void put32(std::vector<std::uint8_t>& bytes, std::size_t at, std::uint32_t value) {
+    std::memcpy(bytes.data() + at, &value, 4u);
+}
+
+std::uint32_t round256(std::uint32_t bytes) { return (bytes + 255u) / 256u * 256u; }
+
+Micromap micromap(std::uint32_t triangles) {
+    Micromap m;
+    m.triangles_at = round256(triangles * NEBULA_MODEL_RTOM_STATE_BYTES);
+    m.indices_at = round256(m.triangles_at + 8u * triangles);
+    m.bytes.assign(m.indices_at + 4u * triangles, 0u);
+    for (std::uint32_t t = 0; t < triangles; ++t) {
+        m.bytes[t * NEBULA_MODEL_RTOM_STATE_BYTES] = static_cast<std::uint8_t>(0x55u + t);  // some states
+        put32(m.bytes, m.triangles_at + t * 8u, t * NEBULA_MODEL_RTOM_STATE_BYTES);
+        put32(m.bytes, m.triangles_at + t * 8u + 4u, NEBULA_MODEL_RTOM_LEVEL | NEBULA_MODEL_RTOM_FORMAT << 16u);
+        put32(m.bytes, m.indices_at + t * 4u, t);
+    }
+    return m;
+}
+
+// A section as omm_bake.rs rtom_section writes it, for one mesh: the record (plain, then refined) padded to 256, then the
+// plain micromap of `plain` triangles and the refined one of `refined` (0: none).
+std::vector<std::uint8_t> rtom_section(std::uint32_t plain, std::uint32_t refined) {
+    std::vector<std::uint8_t> out(256u, 0u);
+    const auto place = [&out](std::uint32_t triangles, std::size_t record) {
+        if (triangles == 0u) {
+            return;
+        }
+        const Micromap m = micromap(triangles);
+        const auto at = round256(static_cast<std::uint32_t>(out.size()));
+        out.resize(at, 0u);
+        out.insert(out.end(), m.bytes.begin(), m.bytes.end());
+        put32(out, record, at);
+        put32(out, record + 4u, static_cast<std::uint32_t>(m.bytes.size()));
+        put32(out, record + 8u, m.triangles_at);
+        put32(out, record + 12u, m.indices_at);
+    };
+    place(plain, 0u);
+    place(refined, 16u);
+    return out;
+}
+
+// The test model with an RTOM section of `section`'s bytes (stride and count as given), 4-aligned as the cook places it.
+std::vector<std::uint8_t> with_rtom(const std::vector<std::uint8_t>& section, std::uint32_t count = 1u,
+                                    std::uint32_t stride = NEBULA_MODEL_RTOM_RECORD, std::uint32_t size_change = 0u) {
+    Block b = model(1u, 0u, 0u);
+    b.bytes.resize(b.bytes.size() + 4u);  // on 4 bytes, not 8 or 256: the reader copies the section
+    const auto at = static_cast<std::uint32_t>(b.bytes.size());
+    b.bytes.insert(b.bytes.end(), section.begin(), section.end());
+    b.table.push_back({name("RTOM"), 0u, at, static_cast<std::uint32_t>(section.size()) - size_change, count, stride});
+    return b.finish();
+}
+
+NebulaModelMicromapsCheck rtom_of(const std::vector<std::uint8_t>& bytes, NebulaModelMicromaps& maps) {
+    NebulaModelView view{};
+    if (view_of(bytes, view).fault != NEBULA_MODEL_FINE) {
+        return NEBULA_MODEL_RTOM_BAD;
+    }
+    return nebula_model_micromaps(reinterpret_cast<const NebulaModelHeader*>(bytes.data()), static_cast<std::uint32_t>(bytes.size()),
+                                  view.mesh_count, &maps);
+}
+
+void test_micromaps() {
+    // A whole section reads, each record's micromap at its place for its own triangle count.
+    {
+        const std::vector<std::uint8_t> bytes = with_rtom(rtom_section(3u, 7u));
+        NebulaModelMicromaps maps{};
+        check(rtom_of(bytes, maps) == NEBULA_MODEL_RTOM_FINE && maps.mesh_count == 1u && maps.bytes != nullptr,
+              "a model's RTOM section reads");
+        NebulaModelMicromap plain{}, refined{};
+        check(nebula_model_micromap(&maps, 0u, 0, 3u, &plain) == NEBULA_MODEL_RTOM_FINE && plain.at == 256u &&
+                  plain.triangles_at == 256u && plain.indices_at == 512u && plain.size == 512u + 12u,
+              "the plain triangles' micromap, laid out as the cook lays it");
+        check(nebula_model_micromap(&maps, 0u, 1, 7u, &refined) == NEBULA_MODEL_RTOM_FINE && refined.at % 256u == 0u &&
+                  refined.at >= plain.at + plain.size && maps.bytes[refined.at] == 0x55u,
+              "the refined triangles' micromap after it, its first states where the record says");
+        NebulaModelMicromap other{};
+        check(nebula_model_micromap(&maps, 0u, 0, 4u, &other) == NEBULA_MODEL_RTOM_BAD &&
+                  nebula_model_micromap(&maps, 0u, 1, 3u, &other) == NEBULA_MODEL_RTOM_BAD,
+              "a micromap is never taken for another triangle count");
+        check(nebula_model_micromap(&maps, 1u, 0, 3u, &other) == NEBULA_MODEL_RTOM_NONE, "a mesh past the section has none");
+    }
+    // No section, and a record of no micromap: none, not a fault.
+    {
+        NebulaModelMicromaps maps{};
+        check(rtom_of(model(1u, 0u, 0u).finish(), maps) == NEBULA_MODEL_RTOM_NONE && maps.bytes == nullptr, "no RTOM: none");
+        const std::vector<std::uint8_t> bytes = with_rtom(rtom_section(3u, 0u));
+        NebulaModelMicromap refined{};
+        check(rtom_of(bytes, maps) == NEBULA_MODEL_RTOM_FINE && nebula_model_micromap(&maps, 0u, 1, 3u, &refined) == NEBULA_MODEL_RTOM_NONE,
+              "a record of size 0 names none");
+    }
+    // Hostile and truncated sections are refused whole.
+    {
+        const std::vector<std::uint8_t> good = rtom_section(3u, 7u);
+        NebulaModelMicromaps maps{};
+        check(rtom_of(with_rtom(good, 1u, NEBULA_MODEL_RTOM_RECORD, 64u), maps) == NEBULA_MODEL_RTOM_BAD && maps.bytes == nullptr,
+              "a truncated section (its last micromap past its end) is refused");
+        check(rtom_of(with_rtom(good, 1u, 48u), maps) == NEBULA_MODEL_RTOM_BAD, "a record of another stride is refused");
+        check(rtom_of(with_rtom(good, 2u), maps) == NEBULA_MODEL_RTOM_BAD, "a record count other than the meshes' is refused");
+        std::vector<std::uint8_t> past = good;
+        put32(past, 16u, 0xFFFFFF00u);  // the refined micromap's place: past the section, its end past 2^32
+        check(rtom_of(with_rtom(past), maps) == NEBULA_MODEL_RTOM_BAD, "a record pointing past the section (and past 2^32) is refused");
+        std::vector<std::uint8_t> big = good;
+        put32(big, 4u, 0xFFFFFFF0u);  // the plain micromap's size
+        check(rtom_of(with_rtom(big), maps) == NEBULA_MODEL_RTOM_BAD, "a size past the section is refused");
+        std::vector<std::uint8_t> inside = good;
+        put32(inside, 0u, 0u);  // over the records themselves
+        check(rtom_of(with_rtom(inside), maps) == NEBULA_MODEL_RTOM_BAD, "a micromap over the records is refused");
+        std::vector<std::uint8_t> off = good;
+        put32(off, 0u, 260u);
+        check(rtom_of(with_rtom(off), maps) == NEBULA_MODEL_RTOM_BAD, "a micromap off 256 bytes is refused");
+        // The section's own place past the block: refused (the view itself refuses it first).
+        std::vector<std::uint8_t> bytes = with_rtom(good);
+        auto* header = reinterpret_cast<NebulaModelHeader*>(bytes.data());
+        auto* table = reinterpret_cast<NebulaModelSection*>(bytes.data() + header->sections_at);
+        table[header->section_count - 1u].size += 4096u;
+        check(nebula_model_micromaps(header, static_cast<std::uint32_t>(bytes.size()), 1u, &maps) == NEBULA_MODEL_RTOM_BAD,
+              "a section past the block is refused");
+        check(nebula_model_micromaps(header, static_cast<std::uint32_t>(bytes.size()) - 8u, 1u, &maps) == NEBULA_MODEL_RTOM_BAD,
+              "a block shorter than its header says is refused");
+    }
+    // A section that holds together with a micromap that does not: that micromap refused when used.
+    {
+        const auto bad_micromap = [](std::size_t at_in_micromap, std::uint32_t value, const char* what) {
+            std::vector<std::uint8_t> section = rtom_section(3u, 0u);
+            put32(section, 256u + at_in_micromap, value);
+            const std::vector<std::uint8_t> bytes = with_rtom(section);
+            NebulaModelMicromaps maps{};
+            NebulaModelMicromap m{};
+            check(rtom_of(bytes, maps) == NEBULA_MODEL_RTOM_FINE && nebula_model_micromap(&maps, 0u, 0, 3u, &m) == NEBULA_MODEL_RTOM_BAD, what);
+        };
+        bad_micromap(256u + 8u, 0u, "a descriptor naming another triangle's states is refused");
+        bad_micromap(256u + 12u, 3u | NEBULA_MODEL_RTOM_FORMAT << 16u, "a descriptor of another level is refused");
+        bad_micromap(256u + 4u, NEBULA_MODEL_RTOM_LEVEL | 1u << 16u, "a descriptor of two states is refused");
+        bad_micromap(512u + 8u, 1u, "an index naming another triangle is refused");
+    }
+}
+
+// A per-vertex stream section as the cook writes SKN4, TANG and BNRM (nebula-import model.rs): a record (first, count) a
+// mesh, then the items, the mesh's at the records' end plus first * item.
+std::vector<std::uint8_t> with_stream(const char (&tag)[5], std::uint32_t item, std::uint32_t first, std::uint32_t count, std::uint32_t items,
+                                      std::uint32_t stride = NEBULA_MODEL_STREAM_RECORD, std::uint32_t records = 1u) {
+    std::vector<std::uint8_t> section(std::size_t{records} * NEBULA_MODEL_STREAM_RECORD + std::size_t{items} * item, 0x5Au);
+    put32(section, 0u, first);
+    put32(section, 4u, count);
+    Block b = model(1u, 0u, 0u);
+    b.bytes.resize(b.bytes.size() + 4u);
+    const auto at = static_cast<std::uint32_t>(b.bytes.size());
+    b.bytes.insert(b.bytes.end(), section.begin(), section.end());
+    b.table.push_back({name(tag), 0u, at, static_cast<std::uint32_t>(section.size()), records, stride});
+    return b.finish();
+}
+
+NebulaModelMicromapsCheck stream_of(const std::vector<std::uint8_t>& bytes, const char (&tag)[5], std::uint32_t item, NebulaModelMeshStream& out,
+                                    std::uint32_t mesh = 0u) {
+    return nebula_model_mesh_stream(reinterpret_cast<const NebulaModelHeader*>(bytes.data()), static_cast<std::uint32_t>(bytes.size()), name(tag), 1u,
+                                    item, mesh, &out);
+}
+
+// 2.4: the pose pass's streams (SKN4 four joints and weights, TANG, BNRM) read whole for the mesh's vertices, and a
+// hostile or truncated section refused, never read past.
+void test_pose_streams() {
+    NebulaModelMeshStream out{};
+    {
+        const std::vector<std::uint8_t> bytes = with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 2u, 5u, 7u);
+        const NebulaModelSection* section = nebula_model_section(reinterpret_cast<const NebulaModelHeader*>(bytes.data()), name("SKN4"));
+        check(section != nullptr && stream_of(bytes, "SKN4", NEBULA_MODEL_SKN4_ITEM, out) == NEBULA_MODEL_RTOM_FINE && out.count == 5u &&
+                  out.bytes == bytes.data() + section->at + NEBULA_MODEL_STREAM_RECORD + 2u * 16u,
+              "a mesh's SKN4 items read at the records' end plus its first");
+        check(stream_of(bytes, "TANG", NEBULA_MODEL_TANG_ITEM, out) == NEBULA_MODEL_RTOM_NONE && out.bytes == nullptr, "no TANG section: none");
+        check(stream_of(bytes, "SKN4", NEBULA_MODEL_SKN4_ITEM, out, 1u) == NEBULA_MODEL_RTOM_BAD, "a mesh past the records is refused");
+    }
+    check(stream_of(with_stream("TANG", NEBULA_MODEL_TANG_ITEM, 0u, 0u, 0u), "TANG", NEBULA_MODEL_TANG_ITEM, out) == NEBULA_MODEL_RTOM_NONE,
+          "a record of no vertices: none, not a fault");
+    check(stream_of(with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 0u, 8u, 7u), "SKN4", NEBULA_MODEL_SKN4_ITEM, out) == NEBULA_MODEL_RTOM_BAD &&
+              out.bytes == nullptr,
+          "a truncated SKN4 (its mesh's last vertex past the section) is refused");
+    check(stream_of(with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 0xFFFFFFF0u, 4u, 7u), "SKN4", NEBULA_MODEL_SKN4_ITEM, out) == NEBULA_MODEL_RTOM_BAD,
+          "a first past 2^32 bytes is refused");
+    check(stream_of(with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 0u, 4u, 7u, 12u), "SKN4", NEBULA_MODEL_SKN4_ITEM, out) == NEBULA_MODEL_RTOM_BAD,
+          "a record of another stride is refused");
+    check(stream_of(with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 0u, 4u, 7u, NEBULA_MODEL_STREAM_RECORD, 2u), "SKN4", NEBULA_MODEL_SKN4_ITEM, out) ==
+              NEBULA_MODEL_RTOM_BAD,
+          "a record count other than the meshes' is refused");
+    {
+        std::vector<std::uint8_t> bytes = with_stream("BNRM", NEBULA_MODEL_BNRM_ITEM, 0u, 3u, 3u);
+        auto* header = reinterpret_cast<NebulaModelHeader*>(bytes.data());
+        auto* table = reinterpret_cast<NebulaModelSection*>(bytes.data() + header->sections_at);
+        table[header->section_count - 1u].size += 4096u;
+        check(nebula_model_mesh_stream(header, static_cast<std::uint32_t>(bytes.size()), name("BNRM"), 1u, NEBULA_MODEL_BNRM_ITEM, 0u, &out) ==
+                  NEBULA_MODEL_RTOM_BAD,
+              "a section past the block is refused");
+    }
+}
+
 int main() {
     static_assert(sizeof(NebulaModelHeader) == 112u, "the header keeps 12's room");
     static_assert(sizeof(NebulaModelSection) == 24u, "a section is six words");
     test_resolved();
     test_read_past();
     test_faults();
+    test_micromaps();
+    test_pose_streams();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
         return 1;

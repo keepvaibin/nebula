@@ -4,7 +4,9 @@
 runtime/shaders/rt/shaders.tsv lists them (name, file, entry, use). The rows whose use is `table` are the shader table, in
 RtShader's order (galaxy/render/rt/rt_shaders.h): the header's kRtShaders holds exactly those, and rt_shaders.cpp refuses
 a table of another length. The rows whose use is `extra` (the denoisers' and MetalFX's guide packers, which the tier
-that runs them binds on its own) go into kRtExtraShaders, by name. One HLSL source serves every back end: dxc writes DXIL
+that runs them binds on its own) go into kRtExtraShaders, by name. The rows whose use is `raster` are pixel stages the
+renderer draws with (the visibility buffer's, vis_buffer.hlsl: shader model 6.6 pixel shaders), in kRtRasterShaders by
+name. One HLSL source serves every back end: dxc writes DXIL
 (shader model 6.6) for Direct3D 12 and SPIR-V (Vulkan 1.2) for Vulkan; Metal translates the SPIR-V
 (tools/dev/translate_rt_shaders_msl.py). Every shader compiles with warnings as errors.
 
@@ -19,7 +21,16 @@ source (audit 02 section 11.6, G-14): DXIL 6.9 with opacity micromaps (-D NEBULA
 (validated by spirv-val where it is given; Metal translates that SPIR-V). Each must compile with no message; the 6.9
 DXIL must allocate its queries with the micromap flag (allocateRayQuery2) and the others must not; and no source may
 force micromaps to two states (RAY_FLAG_FORCE_OMM_2_STATE), which would let a micromap decide what the material alone
-decides elsewhere."""
+decides elsewhere.
+
+compile_rt_shaders.py gate DXC [SPIRV_VAL]: the visibility, pose, offset and height shaders' gate (w2): rt_pose,
+vis_buffer (both pixel stages), vis_resolve, rt_primary_vis, rt_omm, rt_query, rt_offset and height_pom (the last three
+through kernels that call every function they give) each compiled for DXIL 6.9 (-D NEBULA_SM69), DXIL 6.6 and SPIR-V
+(the build's own Vulkan flags, validated by spirv-val where it is given), each with no message under -WX. And the rules
+the compiler cannot see: rt_primary_vis traces nothing and reads no depth (no ray, no slack, no planet allowance: the
+visibility buffer is looked up, audit 02 2.5); rt_same_surface's facing cut is the guide normal's own packing limit (the
+largest step between neighbouring cells of rt_pack_normal's octahedral grid, recomputed here); and the shaders'
+constants are the CPU's that the tests hold them to (rt_offset.h, height_displace.h, vis_buffer.h)."""
 import os
 import subprocess
 import sys
@@ -28,6 +39,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SOURCES = os.path.join(ROOT, "runtime", "shaders", "rt")
 HOST_BINDINGS = os.path.join(ROOT, "runtime", "src", "render", "rt", "rt_bindings.hlsli")
 PROFILE = "cs_6_6"
+RASTER_PROFILE = "ps_6_6"
+USES = ("table", "extra", "raster")
 QUERY_HEADER = os.path.join(SOURCES, "rt_query.hlsli")
 
 # The query check's kernel: a nearest and an any query through rt_query.hlsli, a candidate tested by an alpha read.
@@ -128,6 +141,190 @@ def check_query(dxc, spirv_val):
     return 0
 
 
+# The gate's kernels for the two headers that have no entry of their own: every function each gives, called.
+OFFSET_KERNEL = r"""
+ByteAddressBuffer g_in : register(t0);
+RWByteAddressBuffer g_out : register(u0);
+#include "rt_offset.hlsli"
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    const uint at = id.x * 48u;
+    const float3 p = asfloat(g_in.Load3(at)), ng = normalize(asfloat(g_in.Load3(at + 12u)));
+    const float3 ns = normalize(asfloat(g_in.Load3(at + 24u))), wi = normalize(asfloat(g_in.Load3(at + 36u)));
+    float3 a[3] = {p, p + float3(1.0f, 0.0f, 0.0f), p + float3(0.0f, 1.0f, 0.0f)};
+    float3 n[3] = {ns, ng, normalize(ns + ng)};
+    const float3 start = shadow_ray_start(p, ng, ns, wi, a, n, float3(0.2f, 0.3f, 0.5f));
+    const float3 through = offset_ray_toward(p, ng, -wi);
+    g_out.Store4(id.x * 32u, uint4(asuint(start), asuint(chiang_factor(ng, ns, wi))));
+    g_out.Store4(id.x * 32u + 16u, uint4(asuint(through), rt_record_thin(g_in.Load(at)) ? 1u : 0u));
+}
+"""
+
+HEIGHT_KERNEL = r"""
+Texture2D<float> g_field : register(t0);
+ByteAddressBuffer g_in : register(t1);
+SamplerState g_linear : register(s0);
+RWByteAddressBuffer g_out : register(u0);
+#include "height_pom.hlsli"
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    const uint at = id.x * 48u;
+    const uint slot = g_in.Load(at);
+    const float2 uv = asfloat(g_in.Load2(at + 4u));
+    const float3 view = normalize(asfloat(g_in.Load3(at + 12u))), light = normalize(asfloat(g_in.Load3(at + 24u)));
+    const float4 more = asfloat(g_in.Load4(at + 32u));
+    const PomHit hit = pom_trace(g_field, g_linear, slot, uv, view, more.x, more.y, more.z, 0.0f, more.w);
+    const float lit = pom_shadow(g_field, g_linear, slot, hit, light, more.x, more.y);
+    g_out.Store4(id.x * 32u, uint4(asuint(hit.uv), asuint(hit.depth), hit.steps));
+    g_out.Store4(id.x * 32u + 16u, uint4(asuint(hit.strength), asuint(lit), 0u, 0u));
+}
+"""
+
+# What rt_primary_vis may not use: a ray, the drawn depth, or anything of the depth-slack test it replaced.
+PRIMARY_VIS_FORBIDDEN = ("RayQuery", "TraceRay", "RayDesc", "rt_query_", "rt_eye_ray", "nearest_on_ray", "rt_eye_z", "kPlanetBulge", "slack",
+                         "second_on_depth", "planet_behind", "clear_on_ray", "g_depth_map", "rt_far", "g_scene")
+# The constants a shader shares with its CPU form: (C++ header, its name, HLSL file, its name).
+SHARED_CONSTANTS = [
+    ("rt_offset.h", "kOffsetOrigin", "rt_offset.hlsli", "kOffsetOrigin"),
+    ("rt_offset.h", "kOffsetFloatScale", "rt_offset.hlsli", "kOffsetFloatScale"),
+    ("rt_offset.h", "kOffsetIntScale", "rt_offset.hlsli", "kOffsetIntScale"),
+    ("height_displace.h", "kHeightNone", "height_pom.hlsli", "kPomNoHeight"),
+    ("height_displace.h", "kPomMinSteps", "height_pom.hlsli", "kPomMinSteps"),
+    ("height_displace.h", "kPomMaxSteps", "height_pom.hlsli", "kPomMaxSteps"),
+    ("height_displace.h", "kPomMinCos", "height_pom.hlsli", "kPomMinCos"),
+    ("vis_buffer.h", "kVisNoPrimitive", "vis_buffer.hlsl", "kVisNoPrimitive"),
+    ("vis_buffer.h", "kWaterSlotBits", "vis_buffer.hlsl", "kWaterSlotBits"),
+    ("vis_buffer.h", "kWaterPrimitiveBits", "vis_buffer.hlsl", "kWaterPrimitiveBits"),
+    ("vis_buffer.h", "kWaterSlotsMost", "vis_buffer.hlsl", "kWaterSlotsMost"),
+]
+RT_INCLUDE = os.path.join(ROOT, "runtime", "include", "galaxy", "render", "rt")
+
+
+def constants_of(path):
+    """Every `kName = expression` in a source (C++ constexpr or HLSL static const), evaluated."""
+    import re
+    text = source_text(path)
+    found = {}
+    for m in re.finditer(r"\b(k[A-Za-z0-9_]+)\s*=\s*([^;{}]+?)\s*(?=[;,]\s*(?:k[A-Za-z0-9_]+\s*=|$|\n|\s))", text):
+        expr = m.group(2)
+        if "(" in expr and not re.fullmatch(r"[\s0-9a-fA-FxXuUfF.eE+\-*/<>()k_A-Za-z]*", expr):
+            continue
+        expr = re.sub(r"\b(0x[0-9A-Fa-f]+)[uU]\b", r"\1", expr)
+        expr = re.sub(r"\b(\d+\.?\d*(?:[eE][-+]?\d+)?)[fFuU]\b", r"\1", expr)
+        expr = re.sub(r"\b(k[A-Za-z0-9_]+)\b", lambda r: "(%r)" % found[r.group(1)] if r.group(1) in found else r.group(1), expr)
+        try:
+            found[m.group(1)] = eval(expr, {"__builtins__": {}}, {})
+        except Exception:
+            continue
+    return found
+
+
+def packing_step_degrees():
+    """The largest angle between neighbouring cells (edge or diagonal) of rt_pack_normal's octahedral grid, its cells
+    per axis read from the packing itself (`* N.0f + 0.5f`)."""
+    import math
+    import re
+    text = source_text(os.path.join(SOURCES, "rt_bindings.hlsli"))
+    body = text[text.find("float rt_pack_normal"):]
+    m = re.search(r"\*\s*(\d+)\.0f\s*\+\s*0\.5f", body)
+    if not m:
+        return None
+    most = int(m.group(1))
+
+    def unoct(x, y):
+        z = 1.0 - abs(x) - abs(y)
+        if z < 0.0:
+            x, y = (1.0 - abs(y)) * (1.0 if x >= 0.0 else -1.0), (1.0 - abs(x)) * (1.0 if y >= 0.0 else -1.0)
+        length = math.sqrt(x * x + y * y + z * z)
+        return (x / length, y / length, z / length)
+
+    cells = [[unoct(i / most * 2.0 - 1.0, j / most * 2.0 - 1.0) for j in range(most + 1)] for i in range(most + 1)]
+    worst = 0.0
+    for i in range(most + 1):
+        for j in range(most + 1):
+            for di, dj in ((1, 0), (0, 1), (1, 1), (1, -1)):
+                if 0 <= i + di <= most and 0 <= j + dj <= most:
+                    d = sum(a * b for a, b in zip(cells[i][j], cells[i + di][j + dj]))
+                    worst = max(worst, math.degrees(math.acos(max(-1.0, min(1.0, d)))))
+    return worst
+
+
+def check_gate_rules():
+    import math
+    failures = []
+    text = source_text(os.path.join(SOURCES, "rt_primary_vis.hlsl"))
+    for word in PRIMARY_VIS_FORBIDDEN:
+        if word.lower() in text.lower():
+            failures.append("rt_primary_vis.hlsl uses %s: primary visibility is the raster's visibility buffer looked up (no ray, no depth, no slack)" % word)
+    step = packing_step_degrees()
+    facing = constants_of(os.path.join(SOURCES, "rt_same_surface.hlsli")).get("kRtSameFacing")
+    if step is None or facing is None:
+        failures.append("rt_same_surface: the facing cut or the normal's packing could not be read")
+    else:
+        loosest, tightest = math.cos(math.radians(step + 1.0)), math.cos(math.radians(step))
+        if not loosest <= facing <= tightest:
+            failures.append("rt_same_surface.hlsli kRtSameFacing %.4f: the packed normal's largest step is %.2f degrees, so the cut is %.4f to %.4f"
+                            % (facing, step, loosest, tightest))
+    for header, name, shader, shader_name in SHARED_CONSTANTS:
+        cpu = constants_of(os.path.join(RT_INCLUDE, header)).get(name)
+        gpu = constants_of(os.path.join(SOURCES, shader)).get(shader_name)
+        if cpu is None or gpu is None or not math.isclose(float(cpu), float(gpu), rel_tol=0.0, abs_tol=0.0):
+            failures.append("%s %s (%r) and %s %s (%r) differ: the tests hold the shader to the CPU's form" % (header, name, cpu, shader, shader_name, gpu))
+    pom = source_text(os.path.join(SOURCES, "height_pom.hlsli"))
+    for function in ("PomHit pom_trace(", "float pom_shadow("):
+        body = pom[pom.find(function):]
+        body = body[:body.find("\n}\n")]
+        if function not in pom or "kPomNoHeight" not in body or (body.find("pom_depth(") >= 0 and body.find("pom_depth(") < body.find("kPomNoHeight")):
+            failures.append("height_pom.hlsli %s: a material with no height must return before any sample" % function.split("(")[0])
+    return failures
+
+
+def check_gate(dxc, spirv_val):
+    """compile_rt_shaders.py gate: the w2 shaders for DXIL 6.9, DXIL 6.6 and SPIR-V, each with no message, and the rules."""
+    import tempfile
+    failures = check_gate_rules()
+    rows = {r[0]: r for r in rows_of(os.path.join(SOURCES, "shaders.tsv"))}
+    work = tempfile.mkdtemp(prefix="rt_gate_")
+    units = []
+    for name in ("pose", "vis_opaque", "vis_water", "vis_resolve", "primary_vis", "omm"):
+        if name not in rows:
+            failures.append("shaders.tsv has no row %s" % name)
+            continue
+        _, file, entry, use = rows[name]
+        units.append((name, os.path.join(SOURCES, file), entry, "ps" if use == "raster" else "cs"))
+    for name, kernel in (("rt_query", QUERY_KERNEL), ("rt_offset", OFFSET_KERNEL), ("height_pom", HEIGHT_KERNEL)):
+        path = os.path.join(work, name + "_gate.hlsl")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(kernel)
+        units.append((name, path, "main", "cs"))
+    vulkan = ["-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
+              "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"]
+    compiled = 0
+    for name, path, entry, stage in units:
+        for label, model, extra, suffix in (("dxil-6.9", "6_9", ["-D", "NEBULA_SM69=1"], ".dxil"), ("dxil-6.6", "6_6", [], ".dxil"),
+                                            ("spirv", "6_6", vulkan, ".spv")):
+            target = os.path.join(work, "%s-%s%s" % (name, label, suffix))
+            command = [dxc, "-nologo", "-T", "%s_%s" % (stage, model), "-E", entry, "-O3", "-WX", "-HV", "2021", "-I", SOURCES] + extra + [path, "-Fo", target]
+            done = subprocess.run(command, capture_output=True, text=True)
+            said = (done.stdout + done.stderr).strip()
+            if done.returncode != 0 or not os.path.exists(target) or said:
+                failures.append("%s %s: %s" % (name, label, said or "no output"))
+                continue
+            if suffix == ".spv" and spirv_val:
+                checked = subprocess.run([spirv_val, "--target-env", "vulkan1.2", target], capture_output=True, text=True)
+                if checked.returncode != 0 or (checked.stdout + checked.stderr).strip():
+                    failures.append("%s spirv-val: %s" % (name, (checked.stdout + checked.stderr).strip()))
+                    continue
+            compiled += 1
+    if failures:
+        for line in failures:
+            sys.stderr.write(line + "\n")
+        sys.stderr.write("gate: %d of %d compiled, %d refused\n" % (compiled, len(units) * 3, len(failures)))
+        return 1
+    print("gate: %d shaders x 3 outputs (DXIL 6.9, DXIL 6.6, SPIR-V%s), 0 messages; rules hold" % (len(units), " validated" if spirv_val else ""))
+    return 0
+
+
 def rows_of(path):
     rows = []
     with open(path, encoding="utf-8") as f:
@@ -138,18 +335,18 @@ def rows_of(path):
         if not line or line.startswith("#"):
             continue
         parts = line.split("\t")
-        if len(parts) != 4 or parts[3] not in ("table", "extra"):
-            raise SystemExit("%s:%d: four columns, use table or extra" % (path, n))
+        if len(parts) != 4 or parts[3] not in USES:
+            raise SystemExit("%s:%d: four columns, use table, extra or raster" % (path, n))
         rows.append(parts)
     names = [r[0] for r in rows]
     if len(set(names)) != len(names):
         raise SystemExit("%s: a name given twice" % path)
-    seen_extra = False
+    seen_other = False
     for r in rows:
-        if r[3] == "extra":
-            seen_extra = True
-        elif seen_extra:
-            raise SystemExit("%s: the table's rows come first (%s after an extra)" % (path, r[0]))
+        if r[3] != "table":
+            seen_other = True
+        elif seen_other:
+            raise SystemExit("%s: the table's rows come first (%s after an extra or raster row)" % (path, r[0]))
     return rows
 
 
@@ -166,6 +363,8 @@ def same_bindings():
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "query":
         return check_query(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+    if len(sys.argv) >= 3 and sys.argv[1] == "gate":
+        return check_gate(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     backend, dxc, out = sys.argv[1], sys.argv[2], sys.argv[3]
     if backend not in ("dxil", "spirv"):
         sys.stderr.write("compile_rt_shaders.py dxil|spirv DXC OUT.h\n")
@@ -186,12 +385,12 @@ def main():
     if nonce and not nonce.isalnum():
         sys.stderr.write("RT_SHADER_NONCE: letters and digits only\n")
         return 2
-    for name, file, entry, _ in rows:
+    for name, file, entry, use in rows:
         target = os.path.join(work, name + (".dxil" if backend == "dxil" else ".spv"))
         if os.path.exists(target):
             os.remove(target)
         named = entry + "_cold" + nonce if nonce else entry
-        command = [dxc, "-nologo", "-T", PROFILE, "-E", named, "-O3", "-WX", "-HV", "2021", "-I", SOURCES,
+        command = [dxc, "-nologo", "-T", RASTER_PROFILE if use == "raster" else PROFILE, "-E", named, "-O3", "-WX", "-HV", "2021", "-I", SOURCES,
                    os.path.join(SOURCES, file), "-Fo", target]
         if nonce:
             command += ["-D", "%s=%s" % (entry, named)]
@@ -228,6 +427,15 @@ def main():
     for name, _, _, use in rows:
         if use == "extra":
             lines.append("    {\"%s\", g_rt_%s, sizeof(g_rt_%s)}," % (name, name, name))
+    lines.append("};")
+    lines.append("")
+    lines.append("// The renderer's pixel stages for the visibility buffer (vis_buffer.hlsl), by name.")
+    lines.append("[[maybe_unused]] static const struct { const char* name; const unsigned char* data; std::size_t size; } kRtRasterShaders[] = {")
+    raster = [r for r in rows if r[3] == "raster"]
+    for name, _, _, use in raster:
+        lines.append("    {\"%s\", g_rt_%s, sizeof(g_rt_%s)}," % (name, name, name))
+    if not raster:
+        lines.append("    {nullptr, nullptr, 0u},")
     lines.append("};")
     text = "\n".join(lines) + "\n"
     old = None

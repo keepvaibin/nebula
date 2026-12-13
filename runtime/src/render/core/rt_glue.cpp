@@ -57,6 +57,29 @@ bool rt_has_curved(const core::GpuMesh& mesh) noexcept {
 // plain form, with curved surfaces on).
 constexpr std::uint64_t kRtPlainForm = std::uint64_t{1} << 40u;
 
+// Whether a texture pack may replace one of the game's maps: on, with a pack folder. The cook's micromaps (RTOM) were
+// made from the model's own maps, and a replaced map's alpha cuts elsewhere; no cooked micromap is given then. The texture
+// store's index (which names a pack replaces) is the store's own; every map is taken as replaced while any pack is on.
+bool rt_packs_replace_maps(const TexturePackSettings& settings) noexcept {
+    return settings.enabled && !settings.packs.empty();
+}
+
+// The cook's micromap of mesh `id`'s structure under `key`, built from `form` (its refined triangles when `refined`):
+// decided by the cook's record of that triangle count, the device, and the packs (rt_omm_upload.h).
+void rt_want_micromap(core::RtWalk& rt, std::uint64_t key, std::uint32_t id, bool refined, const rt::TriangleInput& form,
+                      bool packs_replace) {
+    rt::CookedMicromapSource source;
+    const bool found = rt::cooked_micromaps().find(id, source);
+    const rt::CookedMicromapChoice choice =
+        rt::choose_cooked_micromap(found ? &source : nullptr, refined, form.triangles(), rt.backend().micromaps(),
+                                   [packs_replace](std::uint64_t) { return packs_replace; });
+    if (choice.plan == rt::CookedMicromapPlan::Bad) {
+        std::fprintf(stderr, "[rt] mesh %u: its cooked micromap does not fit its %u triangles; traced without it\n", id,
+                     form.triangles());
+    }
+    rt.want_micromap(key, choice);
+}
+
 // A developer's view of the composite (core::RtFrameInput::view): --diagnostics rt-view-* (launch_args.h).
 std::uint32_t rt_view() {
     return static_cast<std::uint32_t>((::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseView) >> ::galaxy::kRtDiagnoseViewShift);
@@ -1143,6 +1166,7 @@ void RenderCore::rt_start() {
     // mesh placed at boot was wanted plain and wanted again curved a frame later (RTAAA-044; rt_geometry.cpp keeps the last).
     curved_refine_ = get_render_config().curved_surfaces;
     rt_curved_ = curved_refine_;
+    rt_->micromaps_under_packs = rt_packs_replace_maps(texture_pack_settings_);
     registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     // Its pipelines are made on threads of their own while the raster draws (a cold driver cache held the game 19 to 21 s
     // here); a test's start waits for them, so its pictures are traced from the scene's first frame. It waits in this
@@ -1194,12 +1218,72 @@ void RenderCore::rt_stop() noexcept {
 // A mesh is traced through a structure built once from its vertices as they lie. A mesh whose vertices carry matrices of
 // their own (skinned) is posed each frame it is drawn instead (rt_scene_items, core/rt_walk.h RtSkinIn); a site's
 // vertices (one stream with its own stride) need a step of their own and are not traced yet.
+// The pose pass's inputs of a skinned draw (core::RtSkinIn mesh, attributes, joints_at): its block's joints in the eye's
+// space, as the compose pass makes its rows from them (calc mode 0: the camera's view by each joint; 1: each joint as it
+// is; 2: the camera's view by the base by each joint), each kept at float joints_at of RtWalk::frame_pose_tables. A block
+// centred on each picture's camera (a sky), one of no joints, or one whose camera the walk did not see keeps its draw
+// matrices (rt_skin.hlsl).
+namespace {
+
+// The visibility buffer's name of frame list item `list_item`: the tracer's item `id` from 1 (what its draw writes as its
+// item, vis_buffer.hlsl g_vis_item), and, for a water or glass draw of the clear layer, its slot (g_vis_water_slot). A
+// frame with more such items than the slots hold leaves the rest unnamed in the first interface (counted).
+void rt_vis_name(core::RtWalk& rt, std::uint32_t list_item, std::uint32_t id, bool clear) {
+    if (list_item < rt.frame_vis_items.size()) {
+        rt.frame_vis_items[list_item] = id + 1u;
+    }
+    std::uint32_t slot = 0u;
+    if (clear) {
+        (void)rt.frame_water_slots.add(id, slot);
+    }
+}
+
+void rt_pose_joints(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t mesh_id, const core::GpuMesh& mesh,
+                    const std::vector<Affine34>& cameras, core::RtWalk& rt, core::RtSkinIn& skin) {
+    if (item.block >= list.block_count || list.blocks == nullptr) {
+        return;
+    }
+    const NebulaFrameBlock& block = list.blocks[item.block];
+    if (block.joints == nullptr || block.joint_count == 0u || block.calc_mode > 2u || (block.flags & NEBULA_BLOCK_AT_CAMERA) != 0u) {
+        return;
+    }
+    Affine34 eye = affine_identity();
+    if (block.calc_mode != 1u && (block.flags & NEBULA_BLOCK_EYE_SPACE) == 0u && block.camera != NEBULA_NONE32) {
+        if (block.camera >= cameras.size()) {
+            return;
+        }
+        eye = cameras[block.camera];
+        if (block.calc_mode == 2u) {
+            Affine34 base{};
+            std::memcpy(base.data(), block.base, sizeof(block.base));
+            eye = affine_multiply(eye, base);
+        }
+    }
+    std::vector<float>& tables = rt.frame_pose_tables;
+    skin.joints_at = static_cast<std::uint32_t>(tables.size());
+    tables.resize(tables.size() + std::size_t{block.joint_count} * 12u);
+    for (std::uint32_t j = 0; j < block.joint_count; ++j) {
+        Affine34 joint{};
+        std::memcpy(joint.data(), block.joints[std::size_t{j} * 3u], sizeof(float) * 12u);
+        const Affine34 placed = affine_multiply(eye, joint);
+        std::copy(placed.begin(), placed.end(), tables.begin() + static_cast<std::ptrdiff_t>(skin.joints_at + std::size_t{j} * 12u));
+    }
+    skin.joint_count = block.joint_count;
+    skin.mesh = mesh_id;
+    skin.attributes = mesh.attributes;
+}
+
+}  // namespace
+
 void RenderCore::rt_want(std::uint32_t id, const core::GpuMesh& mesh) {
     if (rt_ == nullptr || mesh.site_stride != 0u || mesh.matrices != 0u || mesh.positions == 0u || mesh.indices == 0u ||
         mesh.vertex_count == 0u) {
         return;
     }
-    rt_->want(id, rt_form(mesh, rt_curved_ && rt_has_curved(mesh)));
+    const bool curved = rt_curved_ && rt_has_curved(mesh);
+    const rt::TriangleInput form = rt_form(mesh, curved);
+    rt_->want(id, form);
+    rt_want_micromap(*rt_, id, id, curved, form, rt_->micromaps_under_packs);
 }
 
 void RenderCore::rt_meshes(const core::RegistryOps& ops) {
@@ -1229,6 +1313,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         return;
     }
     const SceneView camera = scene_depth_view(walk_view_projections_[pass.scene_view], viewport);
+    if (const bool packs = rt_packs_replace_maps(texture_pack_settings_); packs != rt_->micromaps_under_packs) {
+        // Texture packs turned on or off: every cooked micromap goes (their structures built again without them), and each
+        // mesh's is decided again, none while a pack may replace the maps they were made from.
+        rt_->micromaps_under_packs = packs;
+        rt_->drop_micromaps();
+        registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
+    }
     if (rt_curved_ != curved_refine_) {
         // Curved surfaces turned on or off: each mesh's structure of the form now drawn.
         rt_curved_ = curved_refine_;
@@ -3249,6 +3340,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     instances.clear();
     rt_->frame_skins.clear();
     rt_->frame_skin_draws.clear();
+    rt_->frame_pose_tables.clear();
     rt_->frame_player_draws = 0u;
     rt_->frame_player_placed = 0u;
     rt_->frame_cutouts = 0u;
@@ -3275,6 +3367,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_looks = 0u;
     std::fill_n(rt_->frame_painted, 3u, 0u);
     rt_->frame_seen.clear();
+    rt_->frame_seen_items.clear();
+    rt_->frame_vis_items.assign(list.item_count, 0u);
+    rt_->frame_water_slots.clear();
     rt_->frame_set_uses.assign(list.light_set_count, 0u);
     rt_->frame_set_screen.assign(list.light_set_count, 0.0f);
     rt_->frame_set_ambient.assign(list.light_set_count, NEBULA_NONE32);
@@ -4031,6 +4126,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     }
                 }
                 items.insert(items.end(), std::begin(words), std::end(words));
+                rt_vis_name(*rt_, i, id, site_clear);
                 if (census) {
                     // Its sea's paint as its block holds it: kind, alpha, the tint of what shows through, the highlight,
                     // its painted environment; lit where its program sums the lights.
@@ -4234,11 +4330,16 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // object's slot, which names the object's other parts as well). Water drawn opaque keeps its draw: its depth
             // stands against the opaque draws after it, and the clear layer, drawn over later, covers its colour.
             const std::uint32_t look_class = look.look & 255u;
-            if (second && (blended || later_clear) && rt_class_clear(look_class)) {
+            const bool clear_draw = second && (blended || later_clear) && rt_class_clear(look_class);
+            if (clear_draw) {
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});
             }
             if (!rt_->frame_seen.insert(seen_key).second) {
+                // The same mesh at the same row: one item serves both draws, and both draws' pixels name it.
+                if (const auto placed = rt_->frame_seen_items.find(seen_key); placed != rt_->frame_seen_items.end()) {
+                    rt_->frame_vis_items[i] = placed->second + 1u;
+                }
                 continue;
             }
             const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);  // its row of the item table
@@ -4727,6 +4828,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 words[1] |= kRtItemHot;
             }
             items.insert(items.end(), std::begin(words), std::end(words));
+            rt_vis_name(*rt_, i, id, clear_draw);
+            rt_->frame_seen_items.emplace(seen_key, id);
             // What a ray that meets a draw after the point reads (the game draws it over the traced picture, so only
             // reflections, glass and shadows show it): its colour program and the draw's values for it (live, or
             // listed rows the tracer does not read), its program's maps, its first map and its record's colour.
@@ -4926,6 +5029,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 skin.rows_byte = row * 16u;
                 skin.one_matrix = one_matrix;
                 skin.id = id;
+                rt_pose_joints(list, item, item.mesh, mesh, walk_cameras_, *rt_, skin);
                 // A blended skinned body (a Boo, a ghost's veil) is posed as an opaque one is and joins the second layer a
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.
@@ -4943,6 +5047,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             instance.rows_at = row * 16u;
             if (plain_beside) {
                 rt_->want(mesh_key, form);  // built once, the first frame an item asks it
+                if (!rt_->micromap_decided(mesh_key)) {
+                    rt_want_micromap(*rt_, mesh_key, item.mesh, false, form, rt_->micromaps_under_packs);
+                }
             }
             instance.key = mesh_key;
             instance.id = id;

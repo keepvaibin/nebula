@@ -7,7 +7,9 @@
 #include "galaxy/render/rt/rt_shaders.h"
 #include "render/rt/rt_backend_fake.h"
 
+#include <cstdint>
 #include <iostream>
+#include <vector>
 
 namespace {
 
@@ -126,8 +128,34 @@ bool the_cache_has_the_specs_size() {
 
 }  // namespace
 
+// A buffer filled from the CPU (Backend::make_filled_buffer, the cooked micromaps' upload): made only while the frame's
+// commands are recorded, of the bytes given, a tracer buffer in write use like make_buffer's; refused empty or outside a
+// begin (a fault: a copy needs the commands); freed once, a second free a fault.
+bool a_filled_buffer_holds_its_bytes() {
+    const fake::ScopedRtOn on;
+    Backend backend;
+    bool ok = expect(backend.start(nullptr), "the stand-in starts");
+    const std::vector<std::uint8_t> bytes = {1u, 2u, 3u, 250u, 7u};
+    ok &= expect(backend.make_filled_buffer(bytes, "outside") == kNoBuffer && fake::log().faults == 1u,
+                 "outside a begin: refused, a fault");
+    backend.begin(nullptr, 0u, nullptr);
+    ok &= expect(backend.make_filled_buffer({}, "empty") == kNoBuffer && fake::log().filled_buffers == 0u, "no bytes: none");
+    const std::uint32_t buffer = backend.make_filled_buffer(bytes, "filled");
+    backend.end();
+    ok &= expect(buffer != kNoBuffer && fake::log().filled_buffers == 1u && fake::log().filled_bytes == bytes.size() &&
+                     fake::log().last_filled == bytes && fake::log().buffers == 1u,
+                 "inside one: a tracer buffer of those bytes");
+    ok &= expect(backend.buffer_address(buffer) != 0u, "with an address like any of the tracer's");
+    backend.free_buffer(buffer);
+    ok &= expect(fake::log().freed_buffers == 1u && fake::log().faults == 1u, "freed once");
+    backend.free_buffer(buffer);
+    ok &= expect(fake::log().faults == 2u, "a second free is a fault");
+    return ok;
+}
+
 int main() {
     bool ok = a_pass_binds_no_cache_by_default();
+    ok &= a_filled_buffer_holds_its_bytes();
     ok &= the_cache_is_written_then_read();
     ok &= wrong_uses_are_faults();
     ok &= no_shaders_no_crash();

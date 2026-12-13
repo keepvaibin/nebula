@@ -8,6 +8,7 @@
 #include "galaxy/render/rt/rt_shaders.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace galaxy::render::rt::fake {
 
@@ -18,6 +19,10 @@ struct Log {
     std::uint32_t scene_instances = 0u;  // of the last one
     std::uint32_t structures = 0u;  // alive now
     std::uint32_t micromaps = 0u, micromap_builds = 0u;  // alive now; built
+    // Buffers filled from the CPU (Backend::make_filled_buffer), their bytes, and the last one's contents; buffers freed.
+    std::uint32_t filled_buffers = 0u, freed_buffers = 0u;
+    std::uint64_t filled_bytes = 0u;
+    std::vector<std::uint8_t> last_filled;
     std::uint32_t pages = 0u;       // alive now
     // The SHaRC cache's binds (PassBinds t30, t31, u10, u11) over all passes, and the shader of the last pass.
     std::uint32_t sharc_reads = 0u, sharc_writes = 0u;

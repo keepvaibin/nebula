@@ -42,8 +42,12 @@
 #include "galaxy/render/affine.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
+#include "galaxy/render/rt/rt_omm_upload.h"
+#include "galaxy/render/rt/rt_pose_streams.h"
+#include "galaxy/render/rt/vis_buffer.h"
 #include "render/core/rt_emitters.h"
 #include "render/rt/rt_geometry.h"
+#include "render/rt/rt_pose_pass.h"
 #include "render/rt/rt_scene.h"
 
 #include <array>
@@ -410,58 +414,20 @@ struct RtSkinIn {
     std::uint32_t mask = 0u;         // rt::kMask*
     std::uint32_t kind = 0u;         // rt::kKind*
     rt::Faces faces = rt::Faces::Both;  // its material's (rt::faces_of_cull), as RtInstanceIn's
+    // The pose pass's (render/rt/rt_pose_pass.h; rt_pose.hlsl): the registry mesh whose cooked pose streams it reads
+    // (rt_pose_streams.h; ~0u none), its stream 1 (the normal), and its draw's joints in the eye's space (each joint's
+    // eye_from_joint, 12 floats, at float `joints_at` of RtWalk::frame_pose_tables; the walk takes each through the joint's
+    // inverse bind into the tracer's world for the palette). Without streams or joints it is posed by its draw matrices
+    // (rt_skin.hlsl).
+    std::uint32_t mesh = ~0u;
+    gpu::Address attributes = 0u;
+    std::uint32_t joints_at = 0u, joint_count = 0u;
 };
 
 // The key under which a draw that shows another model's material is told (RtWalk::material_told): its pipeline and
 // its mesh, once each pair.
 [[nodiscard]] constexpr std::uint64_t rt_material_told_key(std::uint32_t pipeline, std::uint32_t mesh) noexcept {
     return std::uint64_t{pipeline} << 32u | mesh;
-}
-
-// A mesh's opacity micromap as the cook laid it out (the model's optional RTOM section, omm_bake.rs): a 32-byte record a
-// mesh (the plain triangles' micromap, then the refined triangles': each its byte in the section, its size, its
-// triangles_at and its indices_at), the micromaps after them. Each micromap's bytes are a MicromapInput's
-// (rt_backend.h) as they are: a buffer made of them goes to Geometry::give_micromap with these offsets.
-struct RtCookedMicromap {
-    std::uint32_t at = 0u, size = 0u;
-    std::uint32_t triangles_at = 0u, indices_at = 0u;
-};
-
-inline constexpr std::uint32_t kRtCookedMicromapRecord = 32u;
-inline constexpr std::uint32_t kRtCookedMicromapLevel = 4u;
-inline constexpr std::uint32_t kRtCookedMicromapFormat = 2u;  // four states
-
-// Mesh `mesh`'s cooked micromap for its plain (`refined` false) or refined triangles, `triangles` of them: true only
-// when the record names one and it holds together as give_micromap needs it (both offsets multiples of 256 inside it,
-// room for every triangle's states, descriptor and index, each descriptor its own states at level 4 in four states,
-// each index its own triangle). A pack that replaces the map the micromap was made from must not give it.
-[[nodiscard]] inline bool rt_cooked_micromap(std::span<const std::uint8_t> section, std::uint32_t mesh, bool refined,
-                                             std::uint32_t triangles, RtCookedMicromap& out) noexcept {
-    const auto word = [&](std::size_t at) -> std::uint32_t {
-        return std::uint32_t{section[at]} | std::uint32_t{section[at + 1u]} << 8u | std::uint32_t{section[at + 2u]} << 16u |
-               std::uint32_t{section[at + 3u]} << 24u;
-    };
-    const std::size_t record = std::size_t{mesh} * kRtCookedMicromapRecord + (refined ? 16u : 0u);
-    if (triangles == 0u || record + 16u > section.size()) {
-        return false;
-    }
-    RtCookedMicromap m{word(record), word(record + 4u), word(record + 8u), word(record + 12u)};
-    const std::uint64_t states = std::uint64_t{triangles} * 64u;
-    if (m.size == 0u || m.at % 256u != 0u || std::uint64_t{m.at} + m.size > section.size() || m.triangles_at % 256u != 0u ||
-        m.indices_at % 256u != 0u || m.triangles_at < states || std::uint64_t{m.indices_at} < std::uint64_t{m.triangles_at} + 8u * triangles ||
-        std::uint64_t{m.size} < std::uint64_t{m.indices_at} + 4u * triangles) {
-        return false;
-    }
-    for (std::uint32_t t = 0u; t < triangles; ++t) {
-        const std::size_t d = std::size_t{m.at} + m.triangles_at + std::size_t{t} * 8u;
-        const std::uint32_t level_format = word(d + 4u);
-        if (word(d) != t * 64u || (level_format & 0xFFFFu) != kRtCookedMicromapLevel || level_format >> 16u != kRtCookedMicromapFormat ||
-            word(std::size_t{m.at} + m.indices_at + std::size_t{t} * 4u) != t) {
-            return false;
-        }
-    }
-    out = m;
-    return true;
 }
 
 // The item table's row (t1, rt_frame.hlsli kItemBytes): 28 words an item.
@@ -634,6 +600,12 @@ struct RtFrameInput {
     // t8: Matter Splatter's blurred edge picture (FallOutFieldDraw's, rt_glue.cpp rt_scene_items), whose alpha rt_apply
     // lays the edge glow by; texture null: none this frame
     rt::TextureView edge{};
+    // The visibility buffer the raster wrote (galaxy/render/rt/vis_buffer.h): every opaque pixel's item from 1 (its row
+    // of `items`, RtWalk::frame_vis_items by the draw) and triangle (kVisFormat), and the clear layer's first interface
+    // (kWaterVisFormat, its slot among RtWalk::frame_water_slots). The primary visibility is their lookup (t8 of
+    // rt_primary_vis.hlsl); texture null: the raster wrote none this frame, and no pixel is named.
+    rt::TextureView vis{};
+    rt::TextureView water_vis{};
     // t21 up: the mesh arenas the items name (item word 2), then the frame's rows (the matrix ring from its base), each
     // with where its first byte is in its view (mesh_at, Backend::view_of's offset).
     rt::BufferView mesh[rt::kPassMeshBuffers]{};
@@ -762,6 +734,9 @@ struct RtFrameReport {
     std::uint32_t instances = 0u;    // in the scene
     std::uint32_t waiting = 0u;      // instances whose mesh has no structure yet
     std::uint32_t skinned = 0u;      // skinned draws posed this frame (in the scene once their structure is built)
+    std::uint32_t pose_skipped = 0u; // of the skinned draws, held: the pose pass found their palette as last posed
+    std::uint32_t pose_posed = 0u;   // of them, posed by the pose pass (the rest by their draw matrices)
+    std::uint32_t particles = 0u;    // particle quads in the particles' structure this frame
     bool scene = false;              // the top-level structure was built
     bool factor = false;             // the Apply pass wrote the factor: the renderer may multiply by it
     void* factor_texture = nullptr;  // with `factor`: the factor image in the use the draws' programs sample (ID3D12Resource*)
@@ -830,6 +805,18 @@ public:
     // harmless while not started.
     void want(std::uint64_t key, const rt::TriangleInput& input);
     void forget(std::uint64_t key);
+    // The cook's opacity micromap for mesh `key`'s structure (rt_omm_upload.h choose_cooked_micromap): a Give choice is
+    // uploaded and given once the structure is built (frame()), any other leaves it none. The key stays decided until it
+    // is forgotten, wanted again in another form (want()) or every micromap is dropped. Nothing while not started.
+    void want_micromap(std::uint64_t key, const rt::CookedMicromapChoice& choice);
+    [[nodiscard]] bool micromap_decided(std::uint64_t key) const noexcept { return micromaps_.decided(key); }
+    // Every cooked micromap goes, from the queue and from the structures (rebuilt without them): what they were made from
+    // no longer holds (a texture pack now replaces maps). The number taken from built or given structures.
+    std::uint32_t drop_micromaps();
+    [[nodiscard]] const rt::MicromapUploads& micromap_uploads() const noexcept { return micromaps_; }
+    // Whether the cooked micromaps were last decided with texture packs replacing maps (RenderCore's: a change decides
+    // every mesh's again).
+    bool micromaps_under_packs = false;
 
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
     // is false. The back end's commands are ended when it returns.
@@ -844,6 +831,9 @@ public:
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
     [[nodiscard]] const rt::Scene& scene() const noexcept { return scene_; }
     [[nodiscard]] std::uint32_t skin_buffer() const noexcept { return skin_buffer_; }
+    [[nodiscard]] std::uint32_t posed_buffer() const noexcept { return posed_buffer_; }
+    [[nodiscard]] const rt::PoseSchedule& pose_schedule() const noexcept { return pose_schedule_; }
+    [[nodiscard]] const rt::ParticleQuads& particle_quads() const noexcept { return particles_; }
     [[nodiscard]] std::uint32_t sharc_hash() const noexcept { return sharc_hash_; }
     [[nodiscard]] std::uint32_t sharc_data() const noexcept { return sharc_data_; }
     [[nodiscard]] std::uint32_t instance_buffer() const noexcept { return instance_buffer_; }
@@ -880,8 +870,16 @@ public:
     std::vector<std::uint32_t> frame_sea_items;     // the items whose word 17 names one of them
     std::vector<RtInstanceIn> frame_instances;
     std::vector<RtSkinIn> frame_skins;
+    // The skinned draws' joints in the eye's space (RtSkinIn::joints_at), 12 floats a joint.
+    std::vector<float> frame_pose_tables;
+    // The visibility buffer's names (vis_buffer.h): by the frame list's item, the tracer's item it is from 1 (0: the
+    // tracer holds no item for it), what the raster writes as the draw's item (vis_buffer.hlsl g_vis_item); and the frame's
+    // water and glass items in the order their first interface names them (vis_buffer.hlsl g_vis_water_slot).
+    std::vector<std::uint32_t> frame_vis_items;
+    rt::WaterSlots frame_water_slots;
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
+    std::unordered_map<std::uint64_t, std::uint32_t> frame_seen_items;  // mesh and row: the item placed for them
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
     std::vector<float> frame_set_screen;           // the share of the view its draws' world bounds cover, summed
     std::uint32_t frame_key_set = 0xFFFFFFFFu;     // the key set taken (rt_glue.cpp), for the light's census
@@ -1088,6 +1086,9 @@ public:
     std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)
 
     static constexpr std::uint32_t kGiveUpAfter = 30u;
+    // The particles' structure: the frame's mirror sprites (at most rt_glue.cpp kRtSpritesMost), each a quad.
+    static constexpr std::uint32_t kParticleQuadsMost = 128u;
+    static constexpr std::uint64_t kParticlesKey = std::uint64_t{1} << 62u;  // no mesh's, skin's or site's key
 
 private:
     // The images the plan's nodes name, at this size: those it does not name go (freed once nothing recorded reads
@@ -1098,6 +1099,23 @@ private:
     bool ensure_cache(bool wanted, std::uint64_t frame_index);
     bool ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_index);
     bool ensure_skin_buffer(std::uint64_t bytes, std::uint64_t frame_index);
+    // The posed buffer of `capacity` bytes at least: grown (the old one retired, every draw placed and posed anew).
+    bool ensure_posed_buffer(std::uint64_t bytes, std::uint64_t frame_index);
+    // A mesh's cooked pose streams in a buffer of the tracer's (SKN4, then TANG and BNRM on 256 bytes), made once; the
+    // offsets of the tangents and the bent normals (0: none).
+    struct PoseStreamBuffer {
+        std::uint32_t buffer = rt::kNoBuffer;
+        std::uint32_t tangents_at = 0u, normals_at = 0u;
+        std::uint32_t vertices = 0u;
+        rt::PoseStreams streams;   // its model's bind tables
+        std::vector<float> binds;  // each draw matrix's bind_from_draw (rt::pose_bind_table)
+    };
+    const PoseStreamBuffer* pose_stream_buffer(std::uint32_t mesh, std::uint64_t frame_index);
+    // One skinned draw through the pose pass; false where it could not be (no streams, upload memory full): the caller
+    // poses it by its draw matrices.
+    bool pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport& report);
+    // The frame's mirror sprites as quads facing the eye, in the particles' structure (refitted, never rebuilt).
+    void pose_particles(const RtFrameInput& in, RtFrameReport& report);
     // The skinned draws posed into the skin buffer and named to the geometry as moving meshes; false when none could be.
     bool pose_skins(const RtFrameInput& in, RtFrameReport& report);
     void free_images(std::uint64_t frame_index) noexcept;
@@ -1108,6 +1126,7 @@ private:
     rt::Backend backend_;
     rt::Geometry geometry_{backend_};
     rt::Scene scene_{backend_};
+    rt::MicromapUploads micromaps_{backend_, geometry_};
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
     std::uint32_t instance_buffer_ = rt::kNoBuffer;
     std::uint32_t instance_capacity_ = 0u;
@@ -1140,6 +1159,16 @@ private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_;          // frame, image
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_buffers_;  // frame, buffer
     std::vector<std::uint8_t> posed_;  // per RtFrameInput::skins of the frame: 1 posed and named to the geometry
+    bool vis_missing_told_ = false;    // said once: the renderer gave no visibility buffer
+    // The pose pass: the posed buffer (each draw's two slots: rt::PoseSchedule) and the meshes' stream buffers.
+    rt::PoseSchedule pose_schedule_;
+    std::uint32_t posed_buffer_ = rt::kNoBuffer;
+    std::unordered_map<std::uint32_t, PoseStreamBuffer> pose_streams_;
+    std::vector<float> pose_palette_scratch_, pose_tracer_scratch_;
+    // The particles' quads (rt::ParticleQuads) and the index buffer their structure reads, made once.
+    rt::ParticleQuads particles_{kParticleQuadsMost};
+    std::uint32_t particle_indices_ = rt::kNoBuffer;
+    bool particles_live_ = false;
     const char* told_ = nullptr;  // the last `why` logged
     // The pass times (rt-pass-times): this frame times its passes; the window's sums. read_pass_times takes the frame
     // slot's last finished frame's into the window and logs a full window.

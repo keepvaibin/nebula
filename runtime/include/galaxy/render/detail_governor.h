@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // What Nebula draws past the console's picture, held to the GPU's budget (G10.15): what the camera sees past its actor's
-// distance in the level (NEBULA_ITEM_FAR: past its running distance; the console drew none of it) and the refined
-// triangles of curved surfaces (RenderCore::refine_share). Level 0 draws both whole; each level after leaves out the far
-// scenery that stands smaller on the picture and refines only where the round shape stands off further; the last level
-// draws the game's lists as the console did. The game's own lists are never cut. Pure: the renderer feeds it once a picture with the scene's GPU
+// distance in the level (NEBULA_ITEM_FAR: past its running distance; the console drew none of it). Level 0 draws it all;
+// each level after leaves out the far scenery that stands smaller on the picture; the last level draws the game's lists
+// as the console did. The game's own lists are never cut, and no level changes a surface's shape: the curved surfaces'
+// refined triangles are the mesh at every level (audit 02 2.7), in the raster and the tracer alike, so the two always
+// stand on one surface and the budget is met by the resolution and by what draws no shape. Pure: the renderer feeds it once a picture with the scene's GPU
 // time, the picture's budget and the time since the picture before (DynamicResolution, which spends this first and the
 // resolution after it).
 //
@@ -16,14 +17,25 @@
 
 namespace galaxy::render {
 
-// By level: far scenery is drawn where its bound spans this many pixels or more on the picture shown; curved surfaces are
-// refined where the plain triangles stand this many pixels off the round shape or more.
-// Level 0 draws everything (0: every far object, every curved surface refined): a budget that affords it shows the picture
-// as before the levels (G10.15's proof: the PC's approved pictures bit for bit). The first cut is the half pixel.
+// By level: far scenery is drawn where its bound spans this many pixels or more on the picture shown. Level 0 draws
+// everything (0: every far object): a budget that affords it shows the picture as before the levels (G10.15's proof: the
+// PC's approved pictures bit for bit).
 inline constexpr float kDetailFarPixels[] = {0.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, std::numeric_limits<float>::infinity()};
-inline constexpr float kDetailRefinePixels[] = {0.0f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, std::numeric_limits<float>::infinity()};
 inline constexpr unsigned kDetailLevelCount = sizeof(kDetailFarPixels) / sizeof(kDetailFarPixels[0]);
+// The curved surfaces' refinement by level: 0 at every one (detail_share's "all"), so every level refines every curved
+// mesh whole. A level that dropped refined triangles would draw plain facets where the tracer's structures and the
+// visibility buffer hold the round shape (the black diamonds, hexagons and neon grass of audit 02 1.2-1.3).
+inline constexpr float kDetailRefinePixels[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 static_assert(sizeof(kDetailRefinePixels) == sizeof(kDetailFarPixels), "one refine threshold a level");
+[[nodiscard]] constexpr bool detail_keeps_shape() noexcept {
+    for (const float t : kDetailRefinePixels) {
+        if (t != 0.0f) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(detail_keeps_shape(), "no detail level may drop a curved surface's refined triangles (audit 02 2.7)");
 
 // No pop: what a level leaves out fades over a band of sizes, from its threshold to twice it, and a level change
 // eases from the old level's fades to the new one's over kDetailFadeMs; the governor's hold after a change
@@ -70,14 +82,12 @@ inline constexpr unsigned kFadeSteps = 16u;
     const auto step = static_cast<unsigned>(share * static_cast<float>(kFadeSteps) + 0.5f);
     return step < 1u ? 1u : (step > kFadeSteps - 1u ? kFadeSteps - 1u : step);
 }
-// The deepest level the governor may reach. While the tracer runs, its structures hold the curved meshes refined
-// whole (rt_geometry.cpp), and the raster must stand on the same surface: past level 4 the raster drops the refined
-// triangles the structures keep, and every ray that leaves the raster's plain facet starts under or over the traced
-// round shape (black diamonds and neon grass on curved ground, 100329 / 100358 / 101205: 4,605 such pixels at levels 0
-// to 4, 1,246,779 at level 6). Level 4 leaves out far scenery under 32 pixels and refines where the plain triangles
-// stand 4 pixels or more off the round shape; the resolution then answers for the rest of the budget.
+// The deepest level the governor may reach. While the tracer runs, its structures keep the far scenery the raster
+// leaves out (a ray that leaves a near surface still meets a far tower the picture no longer draws): level 4 leaves out
+// far scenery under 32 pixels only, and the resolution answers for the rest of the budget. Refinement is not a level's
+// at all (kDetailRefinePixels).
 inline constexpr unsigned kDetailDeepestTraced = 4u;
-static_assert(kDetailDeepestTraced < kDetailLevelCount - 1u, "the traced limit keeps curved surfaces refined");
+static_assert(kDetailDeepestTraced < kDetailLevelCount - 1u, "the traced limit keeps the far scenery the structures hold in view");
 [[nodiscard]] constexpr unsigned detail_deepest_level(bool traced) noexcept {
     return traced ? kDetailDeepestTraced : kDetailLevelCount - 1u;
 }
