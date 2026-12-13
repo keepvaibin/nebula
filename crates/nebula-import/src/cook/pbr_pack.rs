@@ -21,9 +21,9 @@
 
 use super::art_split::{self, Cover, Split};
 use super::celestial::{self, Painted, SkyBodies, Stage, STAGE_BYTES};
-use super::census_invariants::{albedo_range, each_model_of, pulses, stage_of, stem, walk, Files, Tables};
+use super::census_invariants::{albedo_range, each_model, pulses, stage_of, stem, walk, Tables};
 use super::debake::{luma, srgb_to_linear, V3};
-use super::debake_map::{clean_model, Art, Laid};
+use super::debake_map::{clean_model, vertex_stops, Art, Laid};
 use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, SurfaceRecord, ART_MOST, NO_TEXTURE};
 use super::model_ir::{self, ModelIr};
 use super::programs::Written;
@@ -618,7 +618,8 @@ struct Made {
     fit: Fit,
 }
 
-fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<Vec<Made>> {
+/// A model's surfaces by the tables, and each shape's `vertex_stops`.
+fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<(Vec<Made>, Vec<Vec<f64>>)> {
     let ir = laid.ir;
     let splits: Vec<Option<Split>> = ir.materials.iter().map(|m| art_split::split(m).ok()).collect();
     let found: Vec<_> = ir
@@ -631,13 +632,14 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Some((signature, row, tables.substances.get(&row.substance)?))
         })
         .collect();
+    // C-01 lists it: the census's gate stops a disc that has one.
+    if let Some(i) = found.iter().position(Option::is_none) {
+        bail!("{model}/{}: no row of materials.tsv is its", ir.materials[i].name);
+    }
     let clean = clean_model(laid, &splits, &|i| albedo_range(found[i].as_ref()?.2));
     let mut out = Vec::new();
     for (i, m) in ir.materials.iter().enumerate() {
-        let (Some(split), Some((signature, row, substance))) = (&splits[i], &found[i]) else {
-            // C-01 lists it: the census's gate stops a disc that has one.
-            bail!("{model}/{}: no row of materials.tsv is its", m.name);
-        };
+        let (Some(split), Some((signature, row, substance))) = (&splits[i], &found[i]) else { continue };
         let based = substance.surface.metalness == 0.0 || row.set.f0_from_art;
         let colour = colour_of(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based);
         let mut s = materials_table::surface(row, substance, colour.art);
@@ -660,7 +662,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         let maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
         out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit });
     }
-    Ok(out)
+    Ok((out, vertex_stops(ir.shapes.len(), &clean)))
 }
 
 /// What the cook has to say of itself.
@@ -672,44 +674,100 @@ pub struct Report {
     pub skies: Vec<(String, usize, usize, usize)>,
 }
 
-type Models = Vec<(String, u64, Vec<Made>)>;
+/// What the section is made from, gathered a file at a time in the order of the disc: by the import as it cooks each
+/// file, or by a walk of the disc (`cook`).
+#[derive(Default)]
+pub struct Gathered {
+    models: Vec<(String, u64, Vec<Made>)>,
+    stages: BTreeSet<String>,
+    /// The files of the sky models the stages name.
+    skies: BTreeMap<String, Vec<u8>>,
+    /// The first model the tables do not know, and why: there is no section without it.
+    unknown: Option<String>,
+}
+
+impl std::fmt::Debug for Gathered {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} models, {} stages, {} skies", self.models.len(), self.stages.len(), self.skies.len())
+    }
+}
+
+impl Gathered {
+    /// A file of the disc, whatever it is.
+    pub fn file(&mut self, file: &str, bytes: &[u8], tables: &Tables) {
+        self.stages.extend(stage_of(file));
+        let model = stem(file);
+        let wanted = || tables.celestial.iter().flat_map(|s| &s.sky).any(|s| *s == model);
+        // A clip or a table beside the model has its name and is no model.
+        if super::native_data::is_model_file(bytes) && model_ir::Source::of(bytes) != model_ir::Source::Table && wanted() {
+            self.skies.entry(model).or_insert_with(|| bytes.to_vec());
+        }
+    }
+
+    /// A model of the disc, its own bytes' `hash` beside it. What comes back takes the light painted into its art out,
+    /// in stops a vertex of each shape (debake_map.rs `vertex_stops`); None for a model the tables do not know.
+    pub fn model(&mut self, file: &str, hash: u64, ir: &ModelIr, tables: &Tables, written: &Written) -> Option<Vec<Vec<f64>>> {
+        let model = stem(file);
+        let made = Laid::new(ir).and_then(|laid| made_of(&model, &laid, tables, written)).with_context(|| file.to_string());
+        match made {
+            Ok((made, stops)) => {
+                let key = model_key(&model, hash);
+                self.models.push((model, key, made));
+                Some(stops)
+            }
+            Err(why) => {
+                self.unknown.get_or_insert(format!("{why:#}"));
+                None
+            }
+        }
+    }
+
+    /// Adds what was gathered of the files after these.
+    pub fn merge(&mut self, after: Gathered) {
+        self.models.extend(after.models);
+        self.stages.extend(after.stages);
+        after.skies.into_iter().for_each(|(name, bytes)| {
+            self.skies.entry(name).or_insert(bytes);
+        });
+        self.unknown = self.unknown.take().or(after.unknown);
+    }
+
+    /// The section, each sky's texels to `take`.
+    pub fn cook(self, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
+        if let Some(why) = self.unknown {
+            bail!("{why}");
+        }
+        let (mut pack, mut report) = (Pack::default(), Report::default());
+        surfaces(&mut pack, &self.models, &mut report);
+        skies(&mut pack, &self.stages, &self.skies, tables, side_most, take, &mut report)?;
+        pack.check()?;
+        Ok((pack, report))
+    }
+}
 
 /// Cooks the whole disc by the tables: the section and what it did, each sky's texels to `take`. `side_most`: the largest
 /// a sky's face may be (SIDE_MOST for the game; a test takes less).
 pub fn cook(disc: &Path, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
-    cook_files(&mut |each| walk(disc, each), tables, side_most, take)
-}
-
-/// What the cook learns of a disc before it reads a surface.
-struct Disc {
-    /// The colours its clips move.
-    written: Written,
-    stages: BTreeSet<String>,
-    /// The sky models the stages name.
-    skies: BTreeMap<String, ModelIr>,
-}
-
-/// `cook` over any reader of the disc's files, which are read twice.
-pub fn cook_files(files: &mut Files, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
-    let disc = read_ahead(files, tables)?;
-    let mut report = Report::default();
-    let made = each_model_of(files, &|file, hash, ir| -> Result<(String, u64, Vec<Made>)> {
-        let model = stem(file);
-        let laid = Laid::new(ir).with_context(|| file.to_string())?;
-        let made = made_of(&model, &laid, tables, &disc.written)?;
-        let key = model_key(&model, hash);
-        Ok((model, key, made))
+    let (mut gathered, mut written) = (Gathered::default(), Written::default());
+    walk(disc, &mut |file, bytes| {
+        gathered.file(file, &bytes, tables);
+        // C-13: the file's kind, by its ending.
+        if file.to_ascii_lowercase().ends_with(".brk") {
+            written.add(&super::clip::read(&bytes).with_context(|| file.to_string())?);
+        }
+        Ok(())
     })?;
-    let made = made.into_iter().collect::<Result<Models>>()?;
-    let mut pack = Pack::default();
-    surfaces(&mut pack, &made, &mut report);
-    skies(&mut pack, &disc, tables, side_most, take, &mut report)?;
-    pack.check()?;
-    Ok((pack, report))
+    let each = each_model(disc, &|file, hash, ir| {
+        let mut one = Gathered::default();
+        one.model(file, hash, ir, tables, &written);
+        one
+    })?;
+    each.into_iter().for_each(|one| gathered.merge(one));
+    gathered.cook(tables, side_most, take)
 }
 
 /// The record table: one record for every one that is different, by signature and then by words.
-fn surfaces(pack: &mut Pack, made: &Models, report: &mut Report) {
+fn surfaces(pack: &mut Pack, made: &[(String, u64, Vec<Made>)], report: &mut Report) {
     let each = || made.iter().flat_map(|(model, key, made)| made.iter().map(move |m| (model, *key, m)));
     let maps: BTreeSet<[u64; 2]> = each().flat_map(|(_, _, m)| m.maps).flatten().collect();
     pack.maps = maps.into_iter().collect();
@@ -738,35 +796,37 @@ fn surfaces(pack: &mut Pack, made: &Models, report: &mut Report) {
     report.fits = each().map(|(model, _, m)| (model.clone(), m.material, m.fit)).collect();
 }
 
-fn read_ahead(files: &mut Files, tables: &Tables) -> Result<Disc> {
-    let wanted: BTreeSet<&str> = tables.celestial.iter().flat_map(|s| s.sky.iter().map(String::as_str)).collect();
-    let mut disc = Disc { written: Written::default(), stages: BTreeSet::new(), skies: BTreeMap::new() };
-    files(&mut |file, bytes| {
-        let model = stem(file);
-        disc.stages.extend(stage_of(file));
-        // C-13: the file's kind, by its ending.
-        if file.to_ascii_lowercase().ends_with(".brk") {
-            disc.written.add(&super::clip::read(&bytes).with_context(|| file.to_string())?);
-        } else if wanted.contains(model.as_str()) && !disc.skies.contains_key(&model) {
-            let source = model_ir::Source::of(&bytes);
-            if source != model_ir::Source::Table {
-                // A clip or a table beside the model has its name and is no model.
-                if let Ok(ir) = model_ir::read_file(&bytes, source, &mut Stats::default()) {
-                    disc.skies.insert(model, ir);
-                }
-            }
-        }
-        Ok(())
-    })?;
-    Ok(disc)
-}
-
 /// What makes two stages' skies one: the models, and the painted bodies that are drawn by the record or marked.
 type Shared = (Vec<String>, Vec<(Painted, celestial::Kind)>);
 
+/// The stages under each sky that is cooked.
+fn skies_of(stages: &[Stage]) -> BTreeMap<Shared, Vec<&Stage>> {
+    let shared = |s: &Stage| -> Shared { (s.sky.clone(), s.bodies.iter().filter_map(|b| Some((b.painted.clone()?, b.kind))).collect()) };
+    let mut groups: BTreeMap<Shared, Vec<&Stage>> = BTreeMap::new();
+    stages.iter().filter(|s| !s.sky.is_empty()).for_each(|s| groups.entry(shared(s)).or_default().push(s));
+    groups
+}
+
+/// How many skies a cook by these tables makes, for who tells how far it is.
+pub fn sky_count(tables: &Tables) -> usize {
+    skies_of(&tables.celestial).len()
+}
+
 /// Every sky's cube and every stage's record.
-fn skies(pack: &mut Pack, disc: &Disc, tables: &Tables, side_most: usize, take: &mut TakeSky, report: &mut Report) -> Result<()> {
-    let laid: BTreeMap<&str, Laid> = disc.skies.iter().map(|(n, ir)| Ok((n.as_str(), Laid::new(ir).with_context(|| n.clone())?))).collect::<Result<_>>()?;
+fn skies(
+    pack: &mut Pack,
+    stages: &BTreeSet<String>,
+    models: &BTreeMap<String, Vec<u8>>,
+    tables: &Tables,
+    side_most: usize,
+    take: &mut TakeSky,
+    report: &mut Report,
+) -> Result<()> {
+    let read = |(name, bytes): (&String, &Vec<u8>)| -> Result<(String, ModelIr)> {
+        Ok((name.clone(), model_ir::read_file(bytes, model_ir::Source::of(bytes), &mut Stats::default()).with_context(|| name.clone())?))
+    };
+    let models: BTreeMap<String, ModelIr> = models.iter().map(read).collect::<Result<_>>()?;
+    let laid: BTreeMap<&str, Laid> = models.iter().map(|(n, ir)| Ok((n.as_str(), Laid::new(ir).with_context(|| n.clone())?))).collect::<Result<_>>()?;
     let model = |name: &str| laid.get(name).with_context(|| format!("the disc has no sky {name}"));
     let mut bodies = SkyBodies::new();
     for p in tables.celestial.iter().flat_map(|s| &s.bodies).filter_map(|b| b.painted.as_ref()) {
@@ -775,12 +835,10 @@ fn skies(pack: &mut Pack, disc: &Disc, tables: &Tables, side_most: usize, take: 
             bodies.insert(p.clone(), seen);
         }
     }
-    let faults = celestial::faults(&tables.celestial, &disc.stages, &bodies);
+    let faults = celestial::faults(&tables.celestial, stages, &bodies);
     ensure!(faults.is_empty(), "{}", faults.join("\n"));
 
-    let shared = |s: &Stage| -> Shared { (s.sky.clone(), s.bodies.iter().filter_map(|b| Some((b.painted.clone()?, b.kind))).collect()) };
-    let mut groups: BTreeMap<Shared, Vec<&Stage>> = BTreeMap::new();
-    tables.celestial.iter().filter(|s| !s.sky.is_empty()).for_each(|s| groups.entry(shared(s)).or_default().push(s));
+    let groups = skies_of(&tables.celestial);
     // A sky is called by its outermost model, and numbered where two would be alike.
     let mut names: BTreeMap<String, &Shared> = BTreeMap::new();
     for key in groups.keys() {
