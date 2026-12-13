@@ -50,6 +50,8 @@ std::shared_mutex s_settings_lock;
 using namespace galaxy::settings;
 
 constexpr const char* kSpeakerNames[] = {"auto", "mono", "stereo", "encoded", "3.1", "5.1", "7.1"};
+constexpr const char* kSoundProfileNames[] = {"authored", "native"};
+constexpr const char* kSoundSpaceNames[] = {"auto", "observatory", "underwater", "cave", "open_space"};
 constexpr const char* kButtonIconNames[] = {"auto", "game", "xbox", "nintendo", "playstation", "keyboard"};
 constexpr const char* kFocusLossNames[] = {"keep", "pause", "mute"};
 constexpr const char* kShowFpsNames[] = {"off", "fps", "fps_frame_time"};
@@ -605,6 +607,10 @@ const char* name_at(const char* const (&names)[N], T value) noexcept {
 }  // namespace
 
 const char* speaker_choice_key(SpeakerChoice choice) noexcept { return name_at(kSpeakerNames, choice); }
+
+const char* sound_profile_key(SoundProfile profile) noexcept { return name_at(kSoundProfileNames, profile); }
+
+const char* sound_space_key(SoundSpace space) noexcept { return name_at(kSoundSpaceNames, space); }
 
 const char* button_icons_key(ButtonIcons icons) noexcept { return name_at(kButtonIconNames, icons); }
 

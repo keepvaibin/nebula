@@ -3,12 +3,17 @@
 // from NMOV's header) each audio frame with the player's gain (linear, ramped in a straight line per sample), its fade-in
 // after a pause and, in mono output, the mean of the two sides at -3 dB. Playback starts once two frames wait. The player
 // shows the frame at this queue's front (MoviePlayerSimple::exePlaying).
+// AU2: the queue is a ring of kQueueFrames slots, one producer (the movie player's thread: push, open, close, reset,
+// set_gain, resume, room, position, rate) and one consumer (the mixer's pull, on the device's thread). A record is copied
+// into its slot (allocating there, if the slot's room is smaller) with no lock held; a slot played keeps its room for the
+// next. The lock guards only the picture's clock and the gain, never held across an allocation or a copy of a record.
+// set_unplayed (the device's thread) takes no lock.
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <span>
 #include <vector>
@@ -55,8 +60,19 @@ private:
         std::int64_t start{};  // where its first sample went, in made_ (set when it starts playing)
     };
 
+    // The slot at a count of frames pushed or played (kQueueFrames of them, reused).
+    [[nodiscard]] Frame& slot(std::size_t count) { return slots_[count % kQueueFrames]; }
+    [[nodiscard]] std::size_t queued() const {
+        return tail_.load(std::memory_order_acquire) - head_.load(std::memory_order_acquire);
+    }
+    // Under mutex_: the frames queued dropped (the producer's head moved to its tail), the clock started again.
+    void clear_locked();
+
     mutable std::mutex mutex_;
-    std::deque<Frame> queue_;
+    std::array<Frame, kQueueFrames> slots_{};
+    // Frames played (the consumer moves it, under mutex_) and pushed (the producer moves it); slots in [head, tail) wait.
+    std::atomic<std::size_t> head_{0u};
+    std::atomic<std::size_t> tail_{0u};
     bool open_{};
     bool started_{};
     // One clock for the picture, in the movie's samples: made_ counts every sample the mixer asked pull for since open
@@ -68,12 +84,17 @@ private:
         std::int64_t start;
         std::int64_t end;
     };
-    std::deque<Span> ends_;
+    // The frames finished and not yet heard, oldest first: a ring (no allocation on the device's thread). At most every
+    // queued frame finished at once plus those already waiting: twice the queue.
+    static constexpr std::size_t kEnds = kQueueFrames * 2u;
+    std::array<Span, kEnds> ends_{};
+    std::size_t ends_first_{};
+    std::size_t ends_count_{};
     std::int64_t made_{};
-    std::size_t unplayed_{};
+    std::atomic<std::size_t> unplayed_{0u};
     std::int32_t heard_{};
     bool mono_{};
-    std::uint32_t rate_{};
+    std::atomic<std::uint32_t> rate_{0u};  // set at open and close; read by set_unplayed on the device's thread
     float gain_{1.0f};
     float target_{1.0f};
     float step_{};

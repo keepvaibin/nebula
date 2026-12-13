@@ -479,6 +479,11 @@ std::uint32_t TexturePacks::find(std::uint64_t name) const noexcept {
     return it != index_->names.end() ? it->second : kNone;
 }
 
+TexturePacks::Replacing TexturePacks::replacing() const noexcept {
+    if (!configured_ || !settings_.enabled || settings_.packs.empty()) return Replacing::Off;
+    return index_ != nullptr && index_->generation == generation_ ? Replacing::Live : Replacing::Pending;
+}
+
 const TextureReplacement* TexturePacks::resident(std::uint32_t slot) const noexcept {
     return slot < slots_.size() && slots_[slot].state == SlotState::Resident ? &slots_[slot].replacement : nullptr;
 }

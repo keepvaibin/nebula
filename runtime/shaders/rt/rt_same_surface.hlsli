@@ -3,13 +3,18 @@
 // g and b the item, a the packed normal). The same item is not enough: a panel's 45-degree silver bevel is the same item
 // as its top face, and with the item alone every filter over time and space took the top face's red rail light onto
 // the bevel (RTAAA-050). A tap is the pixel's surface where it is the same item and faces within kRtSameFacing of the
-// pixel's normal (26 degrees: past the packed normal's six-degree steps, short of any modelled bevel or crease), and,
-// over time, stood at the distance the pixel stood then; the frame before's normal is compared in the frame before's
-// eye space (g_before's turn). Needs rt_bindings.hlsli and rt_frame.hlsli before it.
+// pixel's normal, and, over time, stood at the distance the pixel stood then; the frame before's normal is compared in
+// the frame before's eye space (g_before's turn). Needs rt_bindings.hlsli and rt_frame.hlsli before it.
+// kRtSameFacing is the packed normal's own limit, not a taste: the guide's normal is 5:5 bits on the octahedral map
+// (rt_pack_normal), whose largest step between neighbouring cells (a diagonal at the map's folds) is 15.55 degrees, so
+// two pixels of one flat face can read normals one such step apart and a cut tighter than cos 15.55 = 0.9634 would split
+// them. 0.96 (16.3 degrees) is the tightest that never does; the 0.90 (26 degrees) it replaces took taps from a visibly
+// different part of a curve (audit 05 S7). compile_rt_shaders.py gate recomputes the step and refuses any other value.
+// A tighter cut needs a finer normal in the guide (outside this file: rt_pack_normal and the guide's format).
 #ifndef NEBULA_RT_SAME_SURFACE_HLSLI
 #define NEBULA_RT_SAME_SURFACE_HLSLI
 
-static const float kRtSameFacing = 0.90f;
+static const float kRtSameFacing = 0.96f;
 
 // A normal of this frame's eye space in the frame before's (g_before: the frame before's eye from this frame's).
 float3 rt_normal_before(float3 n) {

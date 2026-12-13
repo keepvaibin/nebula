@@ -13,6 +13,7 @@
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/resolution_governor.h"
+#include "galaxy/render/rt/rt_active.h"
 
 #include <cmath>
 #include <cstdint>
@@ -40,7 +41,8 @@ public:
     // arbiter (g_resolution_sixteenths, g_resolution_floor). Returns the step's rectangle: `extent` itself while off.
     // The detail Nebula adds past the console's picture (DetailGovernor, G10.15) answers to the same budget whatever the
     // setting: it is spent first, and the resolution only once it is all spent; going up, the resolution comes back whole
-    // first. Its level, eased over kDetailFadeMs, is published for the walk (g_detail_eased).
+    // first. Its level, eased over kDetailFadeMs, is published for the walk (g_detail_eased). While the tracer runs it goes
+    // no deeper than kDetailDeepestTraced, and the resolution takes over from there.
     FrameMap update(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms) noexcept {
         const FrameMap rect = choose(on, extent, floor, gpu_ms, budget_ms);
         g_resolution_sixteenths.store(sixteenths(), std::memory_order_relaxed);
@@ -116,6 +118,9 @@ private:
     }
 
     void follow_detail(double gpu_ms, double budget_ms, double picture_ms, bool may_rise) noexcept {
+        // While the tracer runs the raster keeps its curved surfaces refined (detail_deepest_level): the structures hold
+        // them whole, and the two must be one surface.
+        detail_.set_deepest(detail_deepest_level(rt::rt_active()));
         if (detail_held_) {
             detail_.set_level(0u);
             eased_ = 0.0f;
@@ -129,6 +134,9 @@ private:
             (void)detail_.update(gpu_ms, budget_ms, picture_ms, may_rise);
         }
         eased_ = ease_detail_level(eased_, detail_.level(), picture_ms);
+        // A limit that just came in is not eased into: the drawn level is past it no longer from this picture on.
+        const auto deepest = static_cast<float>(detail_.deepest());
+        eased_ = eased_ < deepest ? eased_ : deepest;
     }
 
     ResolutionGovernor governor_;

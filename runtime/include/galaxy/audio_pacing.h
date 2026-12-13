@@ -66,8 +66,9 @@ private:
 // is made inside the device's wake, so the fill must cover the slowest frame, not the average: it starts at two periods.
 // A wake later than one and a half periods, or a render longer than three quarters of one, raises it a period (up to
 // kMostPeriods). An under-run (a wake that finds the device holding nothing) shows the fill it happened at was too
-// small: the floor rises above it and stays for the session, so a level once needed is never left again. A raise past
-// the floor comes down a period after kQuietNs with no trouble.
+// small: the floor rises above it, so the level that was needed is kept. AU3: the floor comes down a period after each
+// kFloorQuietNs with no trouble (no under-run, late wake or slow render), so one hitch costs its latency for minutes, not
+// for the rest of the session. A raise past the floor comes down a period after kQuietNs with no trouble.
 //
 // The fill is always whole periods, never a part of one: a low-latency stream's buffer is often not a whole number of
 // periods (1056 frames for 480-frame periods), and a fill counted down from it in periods once reached 96 frames, a
@@ -79,6 +80,7 @@ public:
     static constexpr std::uint32_t kStartPeriods = 2u;
     static constexpr std::uint32_t kMostPeriods = 4u;
     static constexpr std::int64_t kQuietNs = 120'000'000'000;  // two minutes
+    static constexpr std::int64_t kFloorQuietNs = 600'000'000'000;  // ten minutes
 
     enum class Change : std::uint8_t { None, Raised, Lowered };
 
@@ -96,6 +98,7 @@ public:
         started_ = true;
         last_wake_ns_ = now_ns;
         last_trouble_ns_ = now_ns;
+        floor_quiet_since_ns_ = now_ns;
     }
 
     // A wake at `now_ns`, the device still holding `padding` frames.
@@ -111,6 +114,10 @@ public:
         }
         if (padding == 0u || late) {
             return raise(now_ns);
+        }
+        if (periods_floor_ > kStartPeriods && now_ns - floor_quiet_since_ns_ > kFloorQuietNs) {
+            --periods_floor_;
+            floor_quiet_since_ns_ = now_ns;
         }
         if (periods_ > std::max(periods_floor_, kStartPeriods) && now_ns - last_trouble_ns_ > kQuietNs) {
             --periods_;
@@ -144,6 +151,7 @@ public:
 private:
     Change raise(std::int64_t now_ns) noexcept {
         last_trouble_ns_ = now_ns;
+        floor_quiet_since_ns_ = now_ns;
         const std::uint32_t raised = std::min(std::max(periods_ + 1u, periods_floor_), kMostPeriods);
         if (raised == periods_) {
             return Change::None;
@@ -160,6 +168,7 @@ private:
     bool started_ = false;
     std::int64_t last_wake_ns_ = 0;
     std::int64_t last_trouble_ns_ = 0;
+    std::int64_t floor_quiet_since_ns_ = 0;  // the floor's last trouble, or its last step down
     std::uint64_t underruns_ = 0u;
 };
 

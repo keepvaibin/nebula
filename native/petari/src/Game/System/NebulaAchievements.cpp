@@ -9,6 +9,7 @@
 #include "Game/System/GameSequenceFunction.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaText.hpp"
+#include "Game/System/SaveDataHandler.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/Util/Table.hpp"
 #include "Game/Util/SceneUtil.hpp"
@@ -171,6 +172,20 @@ namespace {
 
     s32 countStars() {
         return MR::getPowerStarNum() + (sPendingGalaxy != nullptr ? 1 : 0);
+    }
+
+    // RC5: the star-count unlocks count only Power Stars a save on the drive holds, so an unlock never outlives the
+    // star (a save the player declined, a drive that refused it, a crash before it): the file's stars as it was read
+    // (its first evaluation in play, before any star of this visit), or those the latest write that ended done held
+    // (SaveDataHandler::getCommittedPowerStarNum) once one has, for this file.
+    s32 sFileStars = -1;
+    u32 sCommitAtFileStart = 0;
+    u32 sCommitSeen = 0;
+
+    s32 committedStars(s32 stars) {
+        const bool written = SaveDataHandler::getCommittedSaveNum() != sCommitAtFileStart;
+        const s32 onDrive = written ? SaveDataHandler::getCommittedPowerStarNum() : sFileStars;
+        return onDrive < stars ? onDrive : stars;
     }
 
     const Entry* findEntry(const char* pId) {
@@ -394,9 +409,17 @@ namespace NebulaAchievements {
         readPendingStar();
         const s32 stars = countStars();
         sEvaluatedStars = stars;
+        sCommitSeen = SaveDataHandler::getCommittedSaveNum();
+        if (!sFileInPlay) {
+            sFileStars = -1;  // the next file in play is read anew
+        } else if (sFileStars < 0) {
+            sFileStars = MR::getPowerStarNum();
+            sCommitAtFileStart = sCommitSeen;
+        }
         if (stars <= 0) {
             return;
         }
+        const s32 saved = committedStars(stars);
         const s32 queuedBefore = sQueued;
         const bool mario = GameDataFunction::isDataMario();
 
@@ -410,7 +433,7 @@ namespace NebulaAchievements {
         tryUnlock(hasGrandStar(5), "dark_matter");
         tryUnlock(hasGrandStar(6), "lava_reactor");
         tryUnlock(GameDataFunction::isOnGameEventFlag("SpecialStarLuigiRescued"), "luigi_found");
-        tryUnlock(stars >= 60, "halfway");
+        tryUnlock(saved >= 60, "halfway");
         tryUnlock(GameDataFunction::isOnGameEventFlag("ViewNormalEnding"), "ending");
         tryUnlock(GameDataFunction::getPictureBookChapterAlreadyRead() >= 9, "storybook");
 
@@ -427,8 +450,8 @@ namespace NebulaAchievements {
         tryUnlock(anyFed, "first_luma");
 
         // The challenges.
-        tryUnlock(stars >= 120 && mario, "stars120");
-        tryUnlock(stars >= 120 && !mario, "luigi120");
+        tryUnlock(saved >= 120 && mario, "stars120");
+        tryUnlock(saved >= 120 && !mario, "luigi120");
         tryUnlock(hasStar("PeachCastleFinalGalaxy", 1), "grandfinale");
         tryUnlock(galaxies.mComets, "comets");
         tryUnlock(galaxies.mDaredevil, "daredevil");
@@ -444,7 +467,7 @@ namespace NebulaAchievements {
         // Without a life lost: the save's own count of misses (GameDataHolder's MissNum, raised by every life lost and
         // every game over) still at zero. Bowser's Galaxy Reactor opens at 60 Power Stars.
         const bool noMiss = GameDataFunction::getCurrentGameDataHolder()->getPlayerMissNum() == 0;
-        tryUnlock(noMiss && stars >= 60 && GameDataFunction::isOnGameEventFlag("ViewNormalEnding"), "no_miss_ending");
+        tryUnlock(noMiss && saved >= 60 && GameDataFunction::isOnGameEventFlag("ViewNormalEnding"), "no_miss_ending");
         checkCounters();
         flushStats();
         sUpdateFrames = 0;
@@ -509,7 +532,8 @@ namespace NebulaAchievements {
         // A star recorded or collected since the last evaluation (a get sequence without the game scene's, the hub's
         // result sequence): everything it may complete, now.
         readPendingStar();
-        if (countStars() != sEvaluatedStars) {
+        // A save that ended done since (RC5): the star-count unlocks it now holds.
+        if (countStars() != sEvaluatedStars || SaveDataHandler::getCommittedSaveNum() != sCommitSeen) {
             evaluate();
             return;
         }

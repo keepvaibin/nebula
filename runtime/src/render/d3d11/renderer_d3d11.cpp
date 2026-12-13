@@ -306,8 +306,8 @@ bool RendererD3D11::create_swap_chain() {
     const d3d11::DeviceCaps& caps = context.caps();
     DXGI_SWAP_CHAIN_DESC1 scd{};
     scd.BufferCount = kSwapChainBuffers;
-    scd.Width = std::max(host_window::backbuffer_width, 1u);
-    scd.Height = std::max(host_window::backbuffer_height, 1u);
+    scd.Width = std::max<UINT>(host_window::backbuffer_width, 1u);
+    scd.Height = std::max<UINT>(host_window::backbuffer_height, 1u);
     scd.Format = swap_format_;
     scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     // DXGI 1.4 (Windows 10): the context takes no adapter without it.
@@ -379,8 +379,8 @@ bool RendererD3D11::take_swap_buffer(UINT width, UINT height) {
 // no tearing (DXGI 1.5): the device holds the frame latency (IDXGIDevice1), and VSync off presents without a wait.
 bool RendererD3D11::create_legacy_swap_chain() {
     d3d11::Context& context = d3d11::Context::get();
-    const UINT width = std::max(host_window::backbuffer_width, 1u);
-    const UINT height = std::max(host_window::backbuffer_height, 1u);
+    const UINT width = std::max<UINT>(host_window::backbuffer_width, 1u);
+    const UINT height = std::max<UINT>(host_window::backbuffer_height, 1u);
     tearing_ = false;
     frame_latency_waitable_ = nullptr;
     d3d11::ComPtr<IDXGISwapChain> chain;

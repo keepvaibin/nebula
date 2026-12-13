@@ -443,7 +443,10 @@ constexpr std::uint64_t kDisplayConfirmMs = 15000u;
 constexpr unsigned kControlsTab = 2u;
 constexpr unsigned kAudioTab = 3u;
 constexpr unsigned kAudioSpeakersRow = 7u;  // after the seven volumes
-constexpr unsigned kAudioResetRow = 8u;     // after the seven volumes and the speakers
+constexpr unsigned kAudioProfileRow = 8u;   // the console's sound response or Nebula's own (RuntimeAudioSettings::profile)
+constexpr unsigned kAudioSpaceRow = 9u;
+constexpr unsigned kAudioHeadphonesRow = 10u;
+constexpr unsigned kAudioResetRow = 11u;  // the last
 constexpr unsigned kGeneralTab = 4u;
 constexpr unsigned kModsTab = 5u;
 galaxy::input::ControlsConfig& s_controls_draft = s_transaction.draft().controls;
@@ -1446,6 +1449,16 @@ void adjust_native_setting_unlogged(int delta) {
             settings.audio.speakers =
                 galaxy::audio::next_offered_speakers(settings.audio.speakers, delta, galaxy::audio::device_speakers());
             return;
+        }
+        const auto turned = [delta](auto value, auto last) {
+            const int count = static_cast<int>(last) + 1;
+            return static_cast<decltype(value)>((static_cast<int>(value) + delta + count) % count);
+        };
+        switch (row) {
+        case kAudioProfileRow: settings.audio.profile = turned(settings.audio.profile, SoundProfile::Native); return;
+        case kAudioSpaceRow: settings.audio.space = turned(settings.audio.space, SoundSpace::OpenSpace); return;
+        case kAudioHeadphonesRow: settings.audio.headphones = !settings.audio.headphones; return;
+        default: break;
         }
         if (row >= std::size(gains)) return;
         *gains[row] = step_gain(*gains[row], delta);
@@ -6377,6 +6390,16 @@ std::string native_settings_row_text(
             case SpeakerChoice::Layout71: return std::string("SPEAKERS: ") + "7.1";
             default: return "SPEAKERS: AUTO";
             }
+        case kAudioProfileRow: return runtime.audio.profile == SoundProfile::Native ? "SOUND: ENHANCED" : "SOUND: ORIGINAL";
+        case kAudioSpaceRow:
+            switch (runtime.audio.space) {
+            case SoundSpace::Observatory: return "REVERB: OBSERVATORY";
+            case SoundSpace::Underwater: return "REVERB: UNDERWATER";
+            case SoundSpace::Cave: return "REVERB: CAVE";
+            case SoundSpace::OpenSpace: return "REVERB: OPEN SPACE";
+            default: return "REVERB: AUTO";
+            }
+        case kAudioHeadphonesRow: return runtime.audio.headphones ? "HEADPHONES: ON" : "HEADPHONES: OFF";
         case kAudioResetRow: return "AUDIO DEFAULTS: RESET";
         default: return {};
         }
@@ -7461,6 +7484,15 @@ NativeSettingsView build_native_settings_view() {
         }
         if (tab == kAudioTab && row == kAudioSpeakersRow && row == view.selected) {
             view.help = "WHICH SPEAKERS THE GAME PLAYS ON. AUTO USES WHAT THE DEVICE REPORTS";
+        }
+        if (tab == kAudioTab && row == view.selected) {
+            if (row == kAudioProfileRow) {
+                view.help = "ORIGINAL SOUNDS AS THE CONSOLE DOES. ENHANCED HAS FULLER REVERB AND PLACES SOUNDS ON YOUR SPEAKERS";
+            } else if (row == kAudioSpaceRow) {
+                view.help = "WITH ENHANCED SOUND: THE SPACE THE GAME SOUNDS LIKE. AUTO FOLLOWS WHERE YOU ARE";
+            } else if (row == kAudioHeadphonesRow) {
+                view.help = "WITH ENHANCED SOUND: TURN THIS ON WHEN YOU LISTEN ON HEADPHONES, SO SOUNDS COME FROM AROUND YOU";
+            }
         }
         if (tab == kAudioTab && row == kAudioResetRow) {
             shown.buttons = true;

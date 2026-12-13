@@ -36,6 +36,11 @@ struct Shared {
     std::atomic<std::uint8_t> report{0x30};
     std::atomic<bool> ir{false};
     std::atomic<bool> rumble{false};
+    std::atomic<std::uint64_t> rumble_set_us{0};  // when the motor bit was last set
+    std::atomic<bool> focused{true};
+    std::atomic<bool> paused{false};
+    std::atomic<bool> stopping{false};  // exit or crash: the motor never runs again
+    std::atomic<bool> motor_on{false};  // worker to host: the remote was last told its motor runs
     // For the settings (wii_remote_state): 1 connected, 2 Nunchuk, 4 has a MotionPlus, 8 MotionPlus on.
     std::atomic<std::uint8_t> status{0};
     std::once_flag started;
@@ -45,6 +50,11 @@ struct Shared {
 Shared& shared() {
     static Shared* instance = new Shared;
     return *instance;
+}
+
+std::uint64_t steady_us() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 bool remote_wanted() {
@@ -167,7 +177,7 @@ private:
     // read is ignored).
     bool read_memory(std::uint8_t space, std::uint32_t address, std::uint16_t size, std::uint8_t* out) {
         Bytes request_bytes{};
-        const std::size_t used = wm::build_read(space, address, size, rumble_, request_bytes);
+        const std::size_t used = wm::build_read(space, address, size, motor_.on(), request_bytes);
         const std::size_t blocks = (size + 15u) / 16u;
         std::vector<bool> got(blocks, false);
         std::size_t received = 0;
@@ -190,7 +200,7 @@ private:
 
     bool write_register(std::uint32_t address, std::span<const std::uint8_t> data) {
         Bytes out{};
-        const std::size_t used = wm::build_write(wm::kRegisters, address, data, rumble_, out);
+        const std::size_t used = wm::build_write(wm::kRegisters, address, data, motor_.on(), out);
         wm::Ack ack;
         const bool done = request(used, out, 300, [&](std::span<const std::uint8_t> report) {
             ack = wm::parse_ack(report);
@@ -330,7 +340,7 @@ private:
     void apply_report() {
         Bytes out{};
         report_ = wanted_report();
-        (void)send(wm::build_report_mode(report_, true, rumble_, out), out);
+        (void)send(wm::build_report_mode(report_, true, motor_.on(), out), out);
     }
 
     // The camera on in the mode the report carries, or off. A step that fails leaves the mode unknown, so the serve
@@ -339,8 +349,8 @@ private:
         const bool on = shared().ir.load(std::memory_order_acquire);
         const std::uint8_t mode = on ? wm::ir_mode_for_report(report_) : 0u;
         Bytes out{};
-        bool ok = send(wm::build_enable(wm::kOutIrClock, mode != 0u, rumble_, out), out);
-        ok = send(wm::build_enable(wm::kOutIrLogic, mode != 0u, rumble_, out), out) && ok;
+        bool ok = send(wm::build_enable(wm::kOutIrClock, mode != 0u, motor_.on(), out), out);
+        ok = send(wm::build_enable(wm::kOutIrLogic, mode != 0u, motor_.on(), out), out) && ok;
         if (mode != 0u) {
             for (const wm::RegisterWrite& write : wm::ir_setup(mode)) {
                 ok = ok && write_register(write.address, std::span<const std::uint8_t>(write.data.data(), write.size));
@@ -352,7 +362,7 @@ private:
     bool initialise() {
         gone_ = false;
         status_pending_ = false;
-        rumble_ = false;
+        motor_.reset();
         Bytes out{};
         wm::Status status;
         if (!request(wm::build_status_request(false, out), out, 1000, [&](std::span<const std::uint8_t> report) {
@@ -378,19 +388,34 @@ private:
         return !gone_;
     }
 
+    // The link as a sender of one output report (wm::RemoteMotor).
+    auto link_sender() {
+        return [this](std::span<const std::uint8_t> report) { return link_->send(report); };
+    }
+
+    // CT1: whatever ends the serving (the input switched away, the remote set up again, a disconnect), the remote is
+    // told its motor is off; a remote gone takes its motor with it.
     void serve() {
+        serve_reports();
+        (void)motor_.release(link_sender());
+        motor_.reset();
+        shared().motor_on.store(false, std::memory_order_release);
+    }
+
+    void serve_reports() {
         Shared& s = shared();
         while (!gone_ && remote_wanted()) {
             // The motion pointer mode turned on or off: the remote is set up again (the run loop opens it again).
             if (connection_.has_motion_plus && motion_plus_wanted() != motion_wanted_) return;
-            const int size = link_->receive(1000, true);
+            // While the motor runs, a wake at least every 20 ms: its stall and focus gates close within that.
+            const int size = link_->receive(motor_.on() ? 20 : 1000, true);
             if (size < 0) return;
             if (size > 0) take(link_->data(size));
             // The battery once a minute (the game warns when it runs low).
             if (steady_ms() - status_asked_ms_ >= 60'000u) {
                 status_asked_ms_ = steady_ms();
                 Bytes out{};
-                (void)send(wm::build_status_request(rumble_, out), out);
+                (void)send(wm::build_status_request(motor_.on(), out), out);
             }
             if (status_pending_) {
                 // Its battery; maybe an extension in or out (the remote then reports only once its mode is set again,
@@ -409,11 +434,16 @@ private:
                 }
                 apply_report();
             }
-            const bool rumble = s.rumble.load(std::memory_order_acquire);
-            if (rumble != rumble_) {
-                rumble_ = rumble;
-                Bytes out{};
-                (void)send(wm::build_rumble(rumble_, out), out);
+            wm::MotorGate gate;
+            gate.asked = s.rumble.load(std::memory_order_acquire);
+            gate.asked_us = s.rumble_set_us.load(std::memory_order_acquire);
+            gate.now_us = steady_us();
+            gate.active = s.handoff.in_use();
+            gate.focused = s.focused.load(std::memory_order_acquire);
+            gate.paused = s.paused.load(std::memory_order_acquire);
+            gate.stopping = s.stopping.load(std::memory_order_acquire);
+            if (motor_.apply(wm::motor_wanted(gate), link_sender())) {
+                s.motor_on.store(motor_.on(), std::memory_order_release);
             }
             if (passthrough_changed_) passthrough_changed();
             if (wanted_report() != report_) {
@@ -434,7 +464,7 @@ private:
     bool gone_ = false;
     bool published_ = false;
     bool extension_ = false;
-    bool rumble_ = false;
+    wm::RemoteMotor motor_;
     std::uint8_t published_battery_ = 0;
     std::uint8_t report_ = 0x30;
     std::uint8_t ir_mode_ = 0;
@@ -474,6 +504,11 @@ void ensure_real_wiimote_started() noexcept {
 
 void real_wiimote_set_active(bool active) noexcept {
     shared().handoff.set_active(active);
+    if (!active) {
+        // CT1: switched away mid-pulse: the motor bit cleared and the worker woken to send the remote its rumble-off.
+        shared().rumble.store(false, std::memory_order_release);
+        wl::wake();
+    }
 }
 
 void real_wiimote_set_report(std::uint8_t report) noexcept {
@@ -485,7 +520,30 @@ void real_wiimote_set_ir(bool on) noexcept {
 }
 
 void real_wiimote_set_rumble(bool on) noexcept {
-    if (shared().rumble.exchange(on, std::memory_order_acq_rel) != on) wl::wake();
+    Shared& s = shared();
+    s.rumble_set_us.store(steady_us(), std::memory_order_release);
+    if (s.rumble.exchange(on, std::memory_order_acq_rel) != on) wl::wake();
+}
+
+void real_wiimote_set_focused(bool focused) noexcept {
+    if (shared().focused.exchange(focused, std::memory_order_acq_rel) != focused) wl::wake();
+}
+
+void real_wiimote_set_paused(bool paused) noexcept {
+    if (shared().paused.exchange(paused, std::memory_order_acq_rel) != paused) wl::wake();
+}
+
+bool real_wiimote_stop_rumble(std::uint32_t wait_ms) noexcept {
+    Shared& s = shared();
+    s.stopping.store(true, std::memory_order_release);
+    s.rumble.store(false, std::memory_order_release);
+    wl::wake();
+    const std::uint64_t deadline = steady_us() + static_cast<std::uint64_t>(wait_ms) * 1000u;
+    while (s.motor_on.load(std::memory_order_acquire)) {
+        if (steady_us() >= deadline) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
 }
 
 WiiRemoteState wii_remote_state() noexcept {

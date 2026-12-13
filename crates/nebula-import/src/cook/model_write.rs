@@ -1,9 +1,9 @@
 //! ModelIr to the flat block native/include/nebula_model.h describes.
 
 use super::constant_rows;
-use super::curves::{self, Curves, Vertex};
 use super::mesh_order;
 use super::model_ir::*;
+use super::pn_aen;
 use super::pipeline_list;
 use super::programs::{self, Written};
 use anyhow::{bail, Context, Result};
@@ -223,7 +223,7 @@ pub struct MeshStreams {
     /// The plain mesh's vertices; those past it are refinement's.
     pub base_vertices: u32,
     pub refined_indices: Vec<u32>,
-    /// The largest bow of a plain edge the refined triangles round (curves::refine), model units; 0 with none.
+    /// The largest bow of a plain edge the refined triangles round (pn_aen), model units; 0 with none.
     pub refined_bow: f32,
 }
 
@@ -270,8 +270,10 @@ pub fn corner_normal(a: &ArraysIr, attr: u64, c: &Corner) -> [[f32; 3]; 3] {
 }
 
 /// A shape's groups as one mesh. Each corner's matrix resolves through its group's table, an entry of NEBULA_NONE32 keeping
-/// the previous group's.
-pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result<MeshStreams> {
+/// the previous group's. With `refined` (the shape's part of the model's watertight surface, pn_aen) the refined
+/// triangles follow: they name the plain mesh's vertices where they use a corner, and the refinement's own vertices,
+/// appended after the plain mesh, where they use a point it made.
+pub fn flatten(a: &ArraysIr, shape: &ShapeIr, refined: Option<&pn_aen::ShapeRefine>) -> Result<MeshStreams> {
     let mut out = MeshStreams::default();
     out.coordinates = vec![false; shape.groups.iter().map(|g| g.coordinates.len()).max().unwrap_or(0)];
     for group in &shape.groups {
@@ -285,17 +287,9 @@ pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result
     }
     let room = out.coordinates.len();
     let mut seen: HashMap<CornerKey, u32> = HashMap::new();
-    let mut table: Vec<u32> = Vec::new();
-    let mut plans: Vec<GroupRefine> = Vec::new();
-    for group in &shape.groups {
-        if table.len() < group.use_table.len() {
-            table.resize(group.use_table.len(), NONE);
-        }
-        for (k, &entry) in group.use_table.iter().enumerate() {
-            if entry != NONE {
-                table[k] = entry;
-            }
-        }
+    let tables = pn_aen::group_tables(shape);
+    let mut mesh_of: Vec<Vec<u32>> = Vec::with_capacity(shape.groups.len());
+    for (group, table) in shape.groups.iter().zip(&tables) {
         let attr = group.attributes;
         if attr & ATTR_NORMAL != 0 {
             out.attributes |= MESH_NORMAL;
@@ -308,12 +302,10 @@ pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result
                 out.attributes |= MESH_COLOR0 << k;
             }
         }
-        let curve_data = curved.filter(|_| attr & ATTR_NORMAL != 0 && attr & ATTR_NBT == 0);
-        let mut mesh_of = vec![u32::MAX; group.corners.len()];
+        let mut of = vec![u32::MAX; group.corners.len()];
         for &i in &group.indices {
             let c = &group.corners[i as usize];
-            let local = if attr & ATTR_MATRIX != 0 { c.matrix as usize } else { 0 };
-            let resolved = u32::from(*table.get(local).unwrap_or(&0));
+            let resolved = pn_aen::resolved_matrix(table, attr, c);
             let mut key = CornerKey {
                 position: c.position,
                 normal: 0,
@@ -348,113 +340,57 @@ pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result
                 }
                 out.matrices.push(resolved);
             }
-            mesh_of[i as usize] = index;
+            of[i as usize] = index;
             out.indices.push(index);
         }
-        // Refinement mixes a group's corners; its vertices follow the whole plain mesh.
-        if curved.is_some() {
-            let corners: Vec<Vertex> = group.corners.iter().map(|c| corner_vertex(a, attr, &group.coordinates, c, curve_data)).collect();
-            let (added, indices, bow) = curves::refine(&corners, &group.indices);
-            let table_now: Vec<u32> = (0..table.len()).map(|k| u32::from(table[k])).collect();
-            plans.push(GroupRefine { corners: corners.len() as u32, mesh_of, added, indices, table: table_now, bow });
+        mesh_of.push(of);
+    }
+    out.base_vertices = out.positions.len() as u32;
+    if let Some(r) = refined.filter(|r| !r.indices.is_empty()) {
+        let at = out.base_vertices;
+        for v in &r.added {
+            out.positions.push(v.position);
+            out.normals.push(v.normal);
+            out.tangents.push([[0.0; 3]; 2]);
+            out.colors.push(v.color0);
+            out.colors1.push(v.color1);
+            out.push_coords(&v.uv);
+            out.matrices.push(v.matrix);
         }
+        for x in &r.indices {
+            out.refined_indices.push(match *x {
+                pn_aen::RefIndex::Corner { group, corner } => {
+                    let i = mesh_of.get(group as usize).and_then(|of| of.get(corner as usize)).copied().unwrap_or(u32::MAX);
+                    if i == u32::MAX {
+                        bail!("a refined triangle names corner {corner} of group {group}, which no plain triangle uses");
+                    }
+                    i
+                }
+                pn_aen::RefIndex::Added(i) => at + i,
+            });
+        }
+        out.refined_bow = r.bow;
     }
     let first = out.matrices.first().copied().unwrap_or(0);
     out.single_matrix = if out.matrices.iter().all(|&m| m == first) { first } else { NONE };
-    out.base_vertices = out.positions.len() as u32;
-    if plans.iter().any(|p| !p.added.is_empty()) {
-        out.refined_bow = plans.iter().filter(|p| !p.added.is_empty()).fold(0.0f32, |m, p| m.max(p.bow));
-        for plan in plans {
-            let at = out.positions.len() as u32;
-            for v in &plan.added {
-                out.positions.push(v.position);
-                out.normals.push(v.normal);
-                out.tangents.push([v.tangent, v.binormal]);
-                out.colors.push(v.color0);
-                out.colors1.push(v.color1);
-                out.push_coords(&v.uv);
-                out.matrices.push(plan.table.get(v.matrix as usize).copied().unwrap_or(first));
-            }
-            out.refined_indices.extend(plan.indices.iter().map(|&i| if i < plan.corners { plan.mesh_of[i as usize] } else { at + i - plan.corners }));
-        }
-    }
     Ok(out)
 }
 
-struct GroupRefine {
-    corners: u32,
-    mesh_of: Vec<u32>,
-    added: Vec<Vertex>,
-    indices: Vec<u32>,
-    table: Vec<u32>,
-    bow: f32,
+/// A model's meshes as the cook writes them, and the draw tables they name: the model's own, with the envelopes,
+/// draw matrices and inverse binds its refined vertices that blend joints added after them (pn_aen).
+pub struct ModelMeshes {
+    pub meshes: Vec<MeshStreams>,
+    pub draw_matrices: Vec<(u8, u32)>,
+    pub envelopes: Vec<Vec<(u32, f32)>>,
+    pub inverse_binds: Vec<[f32; 12]>,
+    pub refine: pn_aen::ModelRefine,
 }
 
-/// A group's corner as refinement reads it: its matrix by the group's own number, its curve data where the group has any.
-pub fn corner_vertex(a: &ArraysIr, attr: u64, coordinates: &[bool], c: &Corner, curved: Option<&Curves>) -> Vertex {
-    let n = corner_normal(a, attr, c);
-    let mut v = Vertex {
-        position: a.positions.get(c.position as usize).copied().unwrap_or([0.0; 3]),
-        normal: n[0],
-        tangent: n[1],
-        binormal: n[2],
-        matrix: if attr & ATTR_MATRIX != 0 { u32::from(c.matrix) } else { 0 },
-        color0: if attr & ATTR_COLOR0 != 0 { a.colors[0].get(c.color[0] as usize).copied().unwrap_or(0) } else { 0 },
-        color1: if attr & (ATTR_COLOR0 << 1) != 0 { a.colors[1].get(c.color[1] as usize).copied().unwrap_or(0) } else { 0 },
-        ..Vertex::default()
-    };
-    v.uv = coordinates.iter().enumerate().map(|(k, &present)| if present { a.coord(k, c.coord_at(k)) } else { [0.0; 2] }).collect();
-    if let Some(cd) = curved {
-        if (c.position as usize) < cd.places.len() {
-            v.bend = cd.bend_of(c.position, c.normal);
-            v.crease = cd.crease[c.position as usize];
-            v.place = cd.places[c.position as usize];
-            v.neighbour = cd.neighbour[c.position as usize];
-            v.second = cd.second[c.position as usize];
-        } else {
-            v.place = 0xFFFF_FFFF;
-            v.second = curves::NO_PLACE;
-        }
-    }
-    v
-}
-
-/// What the curve analysis reads of a model: its shared arrays up to the last entry a plain-normal group uses, and the
-/// triangles of those groups.
-pub fn curve_input(ir: &ModelIr) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<(u32, u32)>)> {
-    let a = &ir.arrays;
-    if a.positions.is_empty() || a.normals.is_empty() || !a.nbt.is_empty() {
-        return None;
-    }
-    let mut corners = Vec::new();
-    let (mut most_position, mut most_normal) = (0u32, 0u32);
-    for shape in &ir.shapes {
-        if shape.groups.first().is_some_and(|g| g.attributes & ATTR_NBT != 0) {
-            continue;
-        }
-        for group in &shape.groups {
-            if group.attributes & ATTR_NORMAL == 0 {
-                continue;
-            }
-            for &i in &group.indices {
-                let c = &group.corners[i as usize];
-                corners.push((c.position, c.normal));
-                most_position = most_position.max(c.position);
-                most_normal = most_normal.max(c.normal);
-            }
-        }
-    }
-    if corners.is_empty() {
-        return None;
-    }
-    let positions = a.positions.get(..=most_position as usize).unwrap_or(&a.positions).to_vec();
-    let normals = a.normals.get(..=most_normal as usize).unwrap_or(&a.normals).to_vec();
-    Some((positions, normals, corners))
-}
-
-pub fn model_curves(ir: &ModelIr) -> Option<Curves> {
-    let (positions, normals, corners) = curve_input(ir)?;
-    curves::analyse(&positions, &normals, &corners)
+/// The model's watertight surface (pn_aen::refine_model), then each shape as one mesh with it.
+pub fn model_meshes(ir: &ModelIr) -> Result<ModelMeshes> {
+    let refine = pn_aen::refine_model(ir)?;
+    let meshes = ir.shapes.iter().enumerate().map(|(i, s)| flatten(&ir.arrays, s, refine.shapes.get(i).and_then(Option::as_ref))).collect::<Result<Vec<_>>>()?;
+    Ok(ModelMeshes { meshes, draw_matrices: refine.draw_matrices.clone(), envelopes: refine.envelopes.clone(), inverse_binds: refine.inverse_binds.clone(), refine })
 }
 
 struct Blob(Vec<u8>);
@@ -527,7 +463,13 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
             }
         }
     }
-    let curved = model_curves(ir);
+    let ModelMeshes { meshes: mut flat, draw_matrices, envelopes, inverse_binds, refine } = model_meshes(ir)?;
+    // What each material's alpha is (opacity_symbolic), the cutouts' coverage kept through their maps' generated levels,
+    // then each card trimmed to the texels that can pass (card_trim): all before a mesh's record is written.
+    let opacity = super::opacity_symbolic::classify_model(ir, &flat);
+    let mut records = ir.records.clone();
+    cutout_coverage(ir, &opacity, &mut records)?;
+    let (bent, _trim) = super::card_trim::trim_and_bend(ir, &mut flat, &opacity, &records);
     let mut b = Blob(vec![0u8; HEADER_WORDS * 4]);
     let mut strings: Vec<(usize, String)> = Vec::new();
     // Joints.
@@ -595,19 +537,19 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     }
     b.align(4);
     let draw_matrices_at = b.at();
-    for &(flag, index) in &ir.draw_matrices {
+    for &(flag, index) in &draw_matrices {
         b.u32(u32::from(flag));
         b.u32(index);
     }
     let envelopes_at = b.at();
     let mut first_mix = 0u32;
-    for e in &ir.envelopes {
+    for e in &envelopes {
         b.u32(first_mix);
         b.u32(e.len() as u32);
         first_mix += e.len() as u32;
     }
     let mixes_at = b.at();
-    for e in &ir.envelopes {
+    for e in &envelopes {
         for &(joint, weight) in e {
             b.u32(u32::from(joint));
             b.f32(weight);
@@ -615,7 +557,7 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     }
     b.align(16);
     let inverse_binds_at = b.at();
-    for m in &ir.inverse_binds {
+    for m in &inverse_binds {
         b.fs(m);
     }
     let important_at = b.at();
@@ -627,8 +569,7 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     let meshes_at = b.at();
     let mut mesh_slots = Vec::with_capacity(ir.shapes.len());
     let mut meshes = Vec::with_capacity(ir.shapes.len());
-    for shape in &ir.shapes {
-        let mut streams = flatten(&ir.arrays, shape, curved.as_ref())?;
+    for (shape, mut streams) in ir.shapes.iter().zip(flat.drain(..)) {
         // Opaque meshes in the vertex cache's order; what blends keeps its order, which shows.
         // Fur keeps its order too: the last corner to name a position gives that position's growth.
         if ir.materials.get(shape.material as usize).is_some_and(|m| !m.name.contains("Fur") && m.blend_type == 0 && m.depth_test != 0 && m.depth_write != 0) {
@@ -978,8 +919,8 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     let images_at = b.at();
     // Texture records.
     // Each named for the first texture of the model that shows it, `<model stem>/<texture>` (texture::name_record).
-    let mut record_at = Vec::with_capacity(ir.records.len());
-    for (i, r) in ir.records.iter().enumerate() {
+    let mut record_at = Vec::with_capacity(records.len());
+    for (i, r) in records.iter().enumerate() {
         b.align(32);
         record_at.push(b.at());
         let start = b.0.len();
@@ -1005,10 +946,10 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
         Section::records(*b"JNTS", joints_at, count(ir.joints.len()), JOINT_BYTES as u32),
         Section::records(*b"STEP", steps_at, steps, 8),
         Section::records(*b"JMSH", joint_meshes_at, first_mesh, 4),
-        Section::records(*b"DMTX", draw_matrices_at, count(ir.draw_matrices.len()), 8),
-        Section::records(*b"ENVL", envelopes_at, count(ir.envelopes.len()), 8),
+        Section::records(*b"DMTX", draw_matrices_at, count(draw_matrices.len()), 8),
+        Section::records(*b"ENVL", envelopes_at, count(envelopes.len()), 8),
         Section::records(*b"MIXS", mixes_at, first_mix, 8),
-        Section::records(*b"IBND", inverse_binds_at, count(ir.inverse_binds.len()), 48),
+        Section::records(*b"IBND", inverse_binds_at, count(inverse_binds.len()), 48),
         Section::records(*b"IMPT", important_at, count(ir.important.len()), 4),
         // A mesh's coordinate table and a material's parts lie inside their section's span.
         Section::span(*b"MESH", meshes_at, materials_at - meshes_at, count(ir.shapes.len()), MESH_BYTES as u32),
@@ -1020,9 +961,8 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     table.extend(material_sections);
     table.push(Section::records(*b"SAMP", samplers_at, samplers.len() as u32, SAMPLER_BYTES as u32));
     // RTGN, for the tracer alone and optional (a reader that does not know it skips it): each mesh's first gain and
-    // count (0: none), then a u32 a vertex (debake::encode), the light painted into its vertex colour taken out. For a
-    // map-lit material (debake_map.rs) the gain is of the light painted into its map, and the tracer multiplies the
-    // map's albedo by it all the same.
+    // count (0: none), then a u32 a vertex (debake::encode), the light painted into its art taken out: its vertex
+    // colour's, or its map's (debake_map.rs), and the tracer multiplies the albedo by it all the same.
     if let Some((records, words)) = rt_gains(ir, stem, &meshes) {
         b.align(4);
         let at = b.at();
@@ -1034,6 +974,20 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
             b.u32(*w);
         }
         table.push(Section { name: *b"RTGN", flags: 0, at, size: b.at() - at, count: records.len() as u32, stride: RTGN_BYTES as u32 });
+    }
+    // The cook's optional sections (flags 0: a reader that does not know one skips it), each 4-aligned, before RTMT.
+    for (name, bytes, count, stride) in cook_sections(ir, &meshes, &opacity, &refine, &bent, &draw_matrices, &records) {
+        b.align(4);
+        let at = b.at();
+        b.0.extend_from_slice(&bytes);
+        table.push(Section { name, flags: 0, at, size: b.at() - at, count, stride });
+    }
+    // The model's number in the surfaces' section (pbr_pack.rs model_key), optional: what finds its materials' records.
+    if ir.surfaces != 0 {
+        b.align(4);
+        let at = b.at();
+        b.0.extend_from_slice(&ir.surfaces.to_le_bytes());
+        table.push(Section { name: *b"SURF", flags: 0, at, size: 8, count: 1, stride: 8 });
     }
     // RTMT, for the tracer alone and optional (Section flags 0: a reader that does not know it skips it): what a ray
     // reads of each material, a record a material and then the stage copies they point at (rt_measure.rs). Written
@@ -1072,194 +1026,233 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
 /// RTGN: a mesh's record, its first gain word and their count.
 pub const RTGN_BYTES: usize = 8;
 
-/// The de-baking gains of a model's meshes (debake.rs) as RTGN's records and words, or None when no mesh takes one.
+/// What takes the painted light out of a model's meshes (ModelIr::light_stops) as RTGN's records and words, or None when
+/// no mesh holds any. A mesh's refined vertices take theirs from the ones they lie between.
 pub(super) fn rt_gains(ir: &ModelIr, stem: &str, meshes: &[MeshStreams]) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
-    // A far twin (`<stem>low`, `middle`, `break`) lifts the materials its main model also has to the main model's
-    // references (cook/hit_record.rs twins, read before the cook), so that the two never differ in brightness.
-    let shared = super::hit_record::twin_debake(stem).map(|main| shared_by_material(ir, &main)).unwrap_or_default();
-    rt_gains_with(ir, stem, meshes, &shared)
+    let (mut records, mut words) = (Vec::with_capacity(meshes.len()), Vec::new());
+    for ((shape, mesh), stops) in ir.shapes.iter().zip(meshes).zip(ir.light_stops()) {
+        let share = ir.materials.get(shape.material as usize).map_or(0.0, |m| super::pack_tables::debake_share(stem, &m.name));
+        let first = words.len() as u32;
+        if share > 0.0 && !stops.is_empty() {
+            let all = super::debake::spread(stops, &mesh.positions, &[&mesh.indices, &mesh.refined_indices]);
+            words.extend(all.into_iter().map(|s| super::debake::encode([2f64.powf(s * share); 3])));
+        }
+        records.push((first, words.len() as u32 - first));
+    }
+    (!words.is_empty()).then_some((records, words))
 }
 
-/// A main model's references (by lower-case material name) as the model's materials (by number) take them: the
-/// materials of the same name; a material the main model lacks has none and keeps its own.
-fn shared_by_material(ir: &ModelIr, main: &HashMap<String, super::debake::Reference>) -> HashMap<u32, super::debake::Reference> {
-    ir.materials
-        .iter()
-        .enumerate()
-        .filter_map(|(i, m)| main.get(&m.name.to_ascii_lowercase()).map(|r| (i as u32, r.clone())))
-        .collect()
+/// Whether painted light is taken out of some mesh of a material.
+pub(super) fn unpainted(ir: &ModelIr, stem: &str, material: usize) -> bool {
+    ir.materials.get(material).is_some_and(|m| super::pack_tables::debake_share(stem, &m.name) > 0.0)
+        && ir.shapes.iter().zip(ir.light_stops()).any(|(shape, stops)| shape.material as usize == material && !stops.is_empty())
 }
 
-/// The references a model used, by material number, as `debake_references` gives them: by lower-case name, the
-/// first material of a name taking it.
-fn references_by_name(ir: &ModelIr, used: HashMap<u32, super::debake::Reference>) -> HashMap<String, super::debake::Reference> {
-    let mut by_name = HashMap::new();
-    for (material, reference) in used.into_iter().collect::<std::collections::BTreeMap<_, _>>() {
-        if let Some(m) = ir.materials.get(material as usize) {
-            by_name.entry(m.name.to_ascii_lowercase()).or_insert(reference);
+/// Coverage-preserving generated levels (texture::preserve_cutout_coverage) for every record all of whose users
+/// agree: a record's users are the slots of the drawn materials that name a texture of it, and each must be a cutout
+/// decided by that slot's map alone with one and the same pass table. Returns how many records changed.
+pub fn cutout_coverage(ir: &ModelIr, opacity: &[Option<super::opacity_symbolic::MaterialOpacity>], records: &mut [Vec<u8>]) -> Result<u32> {
+    // Per record: None no user yet; Some(None) users disagree; Some(Some(test)) all agree on test.
+    let mut agreed: Vec<Option<Option<([bool; 256], bool)>>> = vec![None; records.len()];
+    for (mi, m) in ir.materials.iter().enumerate() {
+        let Some(o) = opacity.get(mi).and_then(Option::as_ref) else { continue };
+        for (slot, &tex) in m.textures.iter().enumerate() {
+            let Some(t) = ir.textures.get(tex as usize) else { continue };
+            if t.record >= records.len() {
+                continue;
+            }
+            let want = o
+                .texel
+                .as_ref()
+                .filter(|x| x.slot as usize == slot && x.threshold.is_some() && o.test == super::opacity_symbolic::AlphaTest::Cutout)
+                .map(|x| {
+                    let mut passes = [false; 256];
+                    for (a, p) in passes.iter_mut().enumerate() {
+                        *p = x.passes(a as f32 / 255.0);
+                    }
+                    (passes, x.rising)
+                });
+            agreed[t.record] = match (agreed[t.record], want) {
+                (None, w) => Some(w),
+                (Some(Some(a)), Some(w)) if a == w => Some(Some(a)),
+                _ => Some(None),
+            };
         }
     }
-    by_name
+    let mut changed = 0;
+    for (r, a) in agreed.iter().enumerate() {
+        if let Some(Some((passes, rising))) = a {
+            if super::texture::preserve_cutout_coverage(&mut records[r], passes, *rising)? {
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
 }
 
-/// What a model's materials are judged against in de-baking (debake.rs Reference), by lower-case material name: the
-/// references its far twins take. A material its meshes do not de-bake has none.
-pub fn debake_references(ir: &ModelIr, stem: &str) -> HashMap<String, super::debake::Reference> {
-    let curved = model_curves(ir);
-    let Ok(meshes) = ir.shapes.iter().map(|s| flatten(&ir.arrays, s, curved.as_ref())).collect::<Result<Vec<MeshStreams>>>() else {
-        return HashMap::new();
-    };
-    let (_, used) = debake_gains(ir, stem, &meshes, &HashMap::new());
-    references_by_name(ir, used)
+/// SKN4: a record a mesh (its first vertex's place among the section's vertices, its vertex count; 0, 0 for a mesh of
+/// one matrix), then 16 bytes a vertex: four joints u16, four weights unorm16 summing to 65535 (pn_aen::top4; a
+/// rigid vertex (j, 0, 0, 0 | 65535, 0, 0, 0)).
+pub const SKN4_RECORD_BYTES: u32 = 8;
+/// TANG: a record a refined mesh (first, count; 0, 0 for others), then 8 bytes a vertex: the MikkTSpace tangent of the
+/// final refined triangles (snorm16 x, y, z in the vertex's own space) and its sign (snorm16 w, +-32767).
+pub const TANG_RECORD_BYTES: u32 = 8;
+/// BNRM: a record a mesh (first, count; 0, 0 for a mesh with no clumped card), then 8 bytes a vertex: the shading
+/// normal Enhanced and RT read (card_trim bent normals; the authored normal elsewhere), snorm16 x, y, z, 0.
+pub const BNRM_RECORD_BYTES: u32 = 8;
+
+fn snorm16(v: f64) -> [u8; 2] {
+    ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()
 }
 
-/// rt_gains with the references of the materials in `shared` (by material number) given.
-fn rt_gains_with(
-    ir: &ModelIr,
-    stem: &str,
-    meshes: &[MeshStreams],
-    shared: &HashMap<u32, super::debake::Reference>,
-) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
-    let (gains, _) = debake_gains_in(ir, stem, meshes, shared, true);
-    if gains.iter().all(Vec::is_empty) {
+/// A section of per-mesh records (first, count) and then each mesh's per-vertex items, or None when no mesh has any.
+fn per_vertex_section(items: Vec<Option<Vec<u8>>>, item_bytes: usize) -> Option<(Vec<u8>, u32)> {
+    if items.iter().all(Option::is_none) {
         return None;
     }
-    let mut records = Vec::with_capacity(gains.len());
-    let mut words = Vec::new();
-    for g in &gains {
-        records.push((words.len() as u32, g.len() as u32));
-        words.extend(g.iter().map(|&x| super::debake::encode(x)));
+    let mut out = Vec::new();
+    let mut first = 0u32;
+    for it in &items {
+        let count = it.as_ref().map_or(0, |v| (v.len() / item_bytes) as u32);
+        out.extend_from_slice(&if count == 0 { 0 } else { first }.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        first += count;
     }
-    Some((records, words))
-}
-
-/// debake::gains_with over a model's meshes: the gains of every vertex, and the references used. A mesh is judged by
-/// its vertex colour where its material's is painted light (debake::debakes), else by its map's colour at the vertices
-/// where its material is map-lit and the map holds light (debake_map.rs): never both.
-pub(super) fn debake_gains(
-    ir: &ModelIr,
-    stem: &str,
-    meshes: &[MeshStreams],
-    shared: &HashMap<u32, super::debake::Reference>,
-) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, super::debake::Reference>) {
-    debake_gains_in(ir, stem, meshes, shared, false)
-}
-
-/// Whether a shape deforms: a corner of it is drawn through a weighted draw matrix (an envelope of joints, DRW1 flag 1),
-/// as a character's skin is. A mesh that bends and turns with its joints holds no light baked from a fixed sun: its
-/// vertex colours are the artist's own (Mario's skin, its cheeks and the shade under his nose painted in), and de-baked
-/// as light they were lifted toward white (his face chalk white under every light, 12-06).
-fn shape_deforms(ir: &ModelIr, shape: &ShapeIr) -> bool {
-    shape.groups.iter().any(|g| {
-        g.use_table.iter().any(|&m| m != 0xFFFF && ir.draw_matrices.get(m as usize).is_some_and(|d| d.0 == 1))
-    })
-}
-
-/// Whether the de-baking takes a material's light out of its map on some mesh of the model (debake_gains_in's map
-/// path: the material may hold light in its map, the override does not keep it as painted, the model is not jointed,
-/// and a mesh's map holds light, debake_map::map_colours). A material that may but whose map holds none on every mesh
-/// (Bowser's Star Reactor's fire bar cores, a fire map on a card) keeps its colour as what it shows.
-pub(super) fn map_debaked(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], material: usize) -> bool {
-    let Some(m) = ir.materials.get(material) else {
-        return false;
-    };
-    super::debake_map::debakes_map(m)
-        && super::pack_tables::debake_strength(stem, &m.name) != super::debake::Strength::Fixed(0.0)
-        && !model_deforms(ir)
-        && ir
-            .shapes
-            .iter()
-            .zip(meshes)
-            .any(|(shape, s)| shape.material as usize == material && super::debake_map::map_colours(ir, material, s).is_some())
-}
-
-/// Whether a model is jointed as a character is: a shape of it deforms (shape_deforms). Its rigid parts move and turn
-/// with its joints as its skin does (Mario's head on its one joint, his face's peach the vertex colour its lit channel
-/// takes as material and ambient), so none of them holds light baked from a fixed sun either.
-fn model_deforms(ir: &ModelIr) -> bool {
-    ir.shapes.iter().any(|shape| shape_deforms(ir, shape))
-}
-
-/// debake_gains; `written`: these are the gains a model's file gets, which a de-baking audit running
-/// (debake_audit.rs) reports (the references a far twin takes are not written). A shape that deforms
-/// (shape_deforms) keeps its colours as painted.
-fn debake_gains_in(
-    ir: &ModelIr,
-    stem: &str,
-    meshes: &[MeshStreams],
-    shared: &HashMap<u32, super::debake::Reference>,
-    written: bool,
-) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, super::debake::Reference>) {
-    let none: [[f32; 3]; 0] = [];
-    let strength = |material: u32| {
-        ir.materials.get(material as usize).map_or(super::debake::Strength::Auto, |m| super::pack_tables::debake_strength(stem, &m.name))
-    };
-    let jointed = model_deforms(ir);
-    // The map's colours at the vertices of each mesh its material lights by its map (nothing where the override keeps
-    // the colours as painted: no map is read for it).
-    let maps: Vec<Vec<[f64; 3]>> = ir
-        .shapes
-        .iter()
-        .zip(meshes)
-        .map(|(shape, s)| {
-            let material = ir.materials.get(shape.material as usize);
-            let by_map = material.is_some_and(super::debake_map::debakes_map)
-                && strength(shape.material) != super::debake::Strength::Fixed(0.0)
-                && !jointed;
-            if by_map { super::debake_map::map_colours(ir, shape.material as usize, s).unwrap_or_default() } else { Vec::new() }
-        })
-        .collect();
-    // The vertex colours judged as their material's program shows them (hit_record::vertex_shown, past 1 only): the
-    // light a vertex colour holds is the vertex colour by what its stages multiply it by. Judged bare, a dim colour a
-    // program shows four times over read as deep shade and was lifted toward the lit level and past white once shown
-    // (Dark Room's stone traced white, its grain gone, e52); the clip guard (debake.rs) holds the shown colour under 1.
-    // The map path judges the map's own colour.
-    let shown: Vec<Vec<u32>> = ir
-        .shapes
-        .iter()
-        .zip(meshes)
-        .zip(&maps)
-        .map(|((shape, s), map)| {
-            let factor = ir.materials.get(shape.material as usize).map_or(1.0, super::hit_record::vertex_shown);
-            if !map.is_empty() || factor <= 1.0 {
-                return Vec::new();
-            }
-            s.colors
-                .iter()
-                .map(|&c| {
-                    let up = |shift: u32| ((((c >> shift) & 255) as f32 * factor).round().min(255.0) as u32) << shift;
-                    up(24) | up(16) | up(8) | (c & 255)
-                })
-                .collect()
-        })
-        .collect();
-    let inputs: Vec<super::debake::Mesh> = ir
-        .shapes
-        .iter()
-        .zip(meshes)
-        .zip(&maps)
-        .zip(&shown)
-        .map(|(((shape, s), map), shown)| {
-            let taken = !map.is_empty()
-                || (s.attributes & MESH_COLOR0 != 0
-                    && ir.materials.get(shape.material as usize).is_some_and(super::debake::debakes)
-                    && !jointed);
-            super::debake::Mesh {
-                positions: if taken { &s.positions } else { &none },
-                normals: if s.attributes & MESH_NORMAL != 0 { &s.normals } else { &none },
-                colors: if shown.is_empty() { &s.colors } else { shown },
-                indices: &s.indices,
-                material: shape.material,
-                map,
-            }
-        })
-        .collect();
-    if written && super::debake_audit::active() {
-        let (gains, used, diagnostics) = super::debake::gains_inner(&inputs, &strength, shared, true);
-        super::debake_audit::note(ir, stem, &inputs, &gains, &diagnostics, &used, &strength);
-        return (gains, used);
+    for it in items.into_iter().flatten() {
+        out.extend_from_slice(&it);
     }
-    super::debake::gains_with(&inputs, &strength, shared)
+    Some((out, first))
+}
+
+struct TangentFaces<'a> {
+    indices: &'a [u32],
+    positions: &'a [[f64; 3]],
+    normals: &'a [[f64; 3]],
+    coords: &'a [[f32; 2]],
+    out: Vec<[f32; 4]>,
+}
+
+impl mikktspace::Geometry for TangentFaces<'_> {
+    fn num_faces(&self) -> usize {
+        self.indices.len() / 3
+    }
+    fn num_vertices_of_face(&self, _face: usize) -> usize {
+        3
+    }
+    fn position(&self, face: usize, vert: usize) -> [f32; 3] {
+        let p = self.positions[self.indices[face * 3 + vert] as usize];
+        [p[0] as f32, p[1] as f32, p[2] as f32]
+    }
+    fn normal(&self, face: usize, vert: usize) -> [f32; 3] {
+        let n = self.normals[self.indices[face * 3 + vert] as usize];
+        [n[0] as f32, n[1] as f32, n[2] as f32]
+    }
+    fn tex_coord(&self, face: usize, vert: usize) -> [f32; 2] {
+        self.coords[self.indices[face * 3 + vert] as usize]
+    }
+    fn set_tangent_encoded(&mut self, tangent: [f32; 4], face: usize, vert: usize) {
+        self.out[face * 3 + vert] = tangent;
+    }
+}
+
+/// A refined mesh's MikkTSpace tangents over its refined triangles, in bind space and then each vertex's own: by
+/// vertex (MikkTSpace gives a corner's; corners of one vertex agree but where it splits a vertex, and there their sum
+/// is taken, Gram-Schmidt against the normal, the sign the majority's).
+pub fn mesh_tangents(m: &MeshStreams, binds: &pn_aen::BindSpace, draw: &[(u8, u32)]) -> Option<Vec<[f32; 4]>> {
+    if m.refined_indices.is_empty() || m.attributes & MESH_NORMAL == 0 || !m.has_coord(0) {
+        return None;
+    }
+    let positions: Vec<[f64; 3]> = (0..m.positions.len()).map(|i| pn_aen::point_to_bind(binds, draw, m.matrices[i], m.positions[i])).collect();
+    let normals: Vec<[f64; 3]> = (0..m.normals.len()).map(|i| pn_aen::normal_to_bind(binds, draw, m.matrices[i], m.normals[i])).collect();
+    let coords: Vec<[f32; 2]> = (0..m.positions.len()).map(|i| m.coord(i, 0)).collect();
+    let mut faces = TangentFaces { indices: &m.refined_indices, positions: &positions, normals: &normals, coords: &coords, out: vec![[1.0, 0.0, 0.0, 1.0]; m.refined_indices.len()] };
+    if !mikktspace::generate_tangents(&mut faces) {
+        return None;
+    }
+    let mut sum = vec![[0.0f64; 4]; m.positions.len()];
+    for (k, &v) in m.refined_indices.iter().enumerate() {
+        let t = faces.out[k];
+        let s = &mut sum[v as usize];
+        s[0] += t[0] as f64;
+        s[1] += t[1] as f64;
+        s[2] += t[2] as f64;
+        s[3] += t[3] as f64;
+    }
+    Some(
+        (0..m.positions.len())
+            .map(|i| {
+                let n = normals[i];
+                let s = sum[i];
+                let along = s[0] * n[0] + s[1] * n[1] + s[2] * n[2];
+                let t = [s[0] - n[0] * along, s[1] - n[1] * along, s[2] - n[2] * along];
+                let local = pn_aen::vector_from_bind(binds, draw, m.matrices[i], t);
+                [local[0] as f32, local[1] as f32, local[2] as f32, if s[3] < 0.0 { -1.0 } else { 1.0 }]
+            })
+            .collect(),
+    )
+}
+
+/// The cook's optional sections, in order: OPAC (opacity_symbolic), THIN (thin_geom), SKN4, TANG, BNRM and RTOM
+/// (omm_bake). Each (name, bytes, record count, record stride).
+#[allow(clippy::too_many_arguments)]
+fn cook_sections(
+    ir: &ModelIr,
+    meshes: &[MeshStreams],
+    opacity: &[Option<super::opacity_symbolic::MaterialOpacity>],
+    refine: &pn_aen::ModelRefine,
+    bent: &[Option<Vec<[f32; 3]>>],
+    draw: &[(u8, u32)],
+    records: &[Vec<u8>],
+) -> Vec<([u8; 4], Vec<u8>, u32, u32)> {
+    let mut out = Vec::new();
+    if !ir.materials.is_empty() {
+        out.push((*b"OPAC", super::opacity_symbolic::opac_section(opacity), ir.materials.len() as u32, super::opacity_symbolic::OPAC_BYTES as u32));
+        let cull: Vec<u8> = ir.materials.iter().map(|m| m.cull).collect();
+        let triangles: Vec<(u32, [u32; 3])> = refine.triangle_places.iter().zip(&ir.shapes).flat_map(|(t, s)| t.iter().map(move |p| (s.material, *p))).collect();
+        let thin = super::thin_geom::classify(ir.materials.len(), &cull, &triangles);
+        out.push((*b"THIN", super::thin_geom::thin_section(&thin), ir.materials.len() as u32, 1));
+    }
+    let skin: Vec<Option<Vec<u8>>> = meshes
+        .iter()
+        .map(|m| {
+            (m.single_matrix == NONE).then(|| {
+                let mut v = Vec::with_capacity(m.matrices.len() * 16);
+                for &dm in &m.matrices {
+                    let w = pn_aen::draw_matrix_weights(draw, &refine.envelopes, dm).unwrap_or_default();
+                    let (j, q) = pn_aen::top4(&w);
+                    for x in j.iter().chain(q.iter()) {
+                        v.extend_from_slice(&x.to_le_bytes());
+                    }
+                }
+                v
+            })
+        })
+        .collect();
+    if let Some((bytes, _)) = per_vertex_section(skin, 16) {
+        out.push((*b"SKN4", bytes, meshes.len() as u32, SKN4_RECORD_BYTES));
+    }
+    let binds = pn_aen::bind_space(ir);
+    let tangents: Vec<Option<Vec<u8>>> = meshes
+        .iter()
+        .map(|m| {
+            mesh_tangents(m, &binds, draw).map(|t| {
+                t.iter().flat_map(|x| [snorm16(x[0] as f64), snorm16(x[1] as f64), snorm16(x[2] as f64), snorm16(x[3] as f64)].concat()).collect()
+            })
+        })
+        .collect();
+    if let Some((bytes, _)) = per_vertex_section(tangents, 8) {
+        out.push((*b"TANG", bytes, meshes.len() as u32, TANG_RECORD_BYTES));
+    }
+    let normals: Vec<Option<Vec<u8>>> =
+        bent.iter().map(|b| b.as_ref().map(|n| n.iter().flat_map(|x| [snorm16(x[0] as f64), snorm16(x[1] as f64), snorm16(x[2] as f64), [0, 0]].concat()).collect())).collect();
+    if let Some((bytes, _)) = per_vertex_section(normals, 8) {
+        out.push((*b"BNRM", bytes, meshes.len() as u32, BNRM_RECORD_BYTES));
+    }
+    let mut omm = super::omm_bake::OmmStats::default();
+    if let Some(bytes) = super::omm_bake::rtom_section(ir, meshes, opacity, records, &mut omm) {
+        out.push((*b"RTOM", bytes, meshes.len() as u32, super::omm_bake::RTOM_BYTES as u32));
+    }
+    out
 }
 
 /// One entry of a model's section table (nebula_model.h NebulaModelSection).
@@ -1384,214 +1377,58 @@ pub fn further_stride(s: &MeshStreams) -> u32 {
 mod tests {
     use super::*;
 
-    /// Two meshes on a sphere's halves: a vertex-painted material lit from above and an unpainted one.
+    /// Two meshes of one strip: the first's art holds light, the second's none. The first has a refined vertex, the middle
+    /// of its last edge.
     fn painted_model() -> (ModelIr, Vec<MeshStreams>) {
-        let (mut ir, meshes) = lod_model(&["Ground_v"], 12, 16);
-        ir.materials.push(MaterialIr { name: "Plain".into(), channel_count: 1, ..Default::default() });
-        let mut s = meshes[0].clone();
-        s.colors.clear();
-        ir.shapes.push(ShapeIr { groups: Vec::new(), material: 1, matrix_type: 0, radius: 0.0, min: [0.0; 3], max: [0.0; 3] });
-        let v = (255.0 * 0.35) as u32;
-        s.colors = vec![v << 24 | v << 16 | v << 8 | 255; s.positions.len()];
-        (ir, vec![meshes[0].clone(), s])
+        let mut ir = ModelIr::default();
+        for name in ["Ground_v", "Plain"] {
+            ir.materials.push(MaterialIr { name: name.into(), channel_count: 1, ..Default::default() });
+            ir.shapes.push(ShapeIr { material: ir.shapes.len() as u32, ..Default::default() });
+        }
+        ir.stops = vec![vec![0.0, 1.0, 2.0], Vec::new()].into();
+        let plain = MeshStreams { positions: vec![[0.0; 3], [8.0, 0.0, 0.0], [0.0, 8.0, 0.0]], normals: vec![[0.0, 0.0, 1.0]; 3], indices: vec![0, 1, 2], ..Default::default() };
+        let mut refined = plain.clone();
+        refined.positions.push([4.0, 4.0, 0.0]);
+        refined.normals.push([0.0, 0.0, 1.0]);
+        refined.refined_indices = vec![0, 1, 3, 0, 3, 2];
+        (ir, vec![refined, plain])
     }
 
-    /// A planet at one level of detail: a sphere a painted material (lit from above) in `rings` by `segments` quads,
-    /// one mesh for each name, lit on its top half only (the sRGB bake of debake.rs's the_lit_top_is_not_lifted).
-    fn lod_model(names: &[&str], rings: usize, segments: usize) -> (ModelIr, Vec<MeshStreams>) {
-        let mut ir = ModelIr::default();
-        let mut meshes = Vec::new();
-        for (material, name) in names.iter().enumerate() {
-            let mut painted = MaterialIr { name: (*name).into(), channel_count: 1, ..Default::default() };
-            painted.channels[0].material_source = 1;
-            ir.materials.push(painted);
-            let material = material as u32;
-            ir.shapes.push(ShapeIr { groups: Vec::new(), material, matrix_type: 0, radius: 0.0, min: [0.0; 3], max: [0.0; 3] });
-            let mut s = MeshStreams { attributes: MESH_NORMAL | MESH_COLOR0, ..Default::default() };
-            for r in 0..=rings {
-                let theta = std::f64::consts::PI * r as f64 / rings as f64;
-                for k in 0..segments {
-                    let phi = 2.0 * std::f64::consts::PI * k as f64 / segments as f64;
-                    let n = [theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()];
-                    s.positions.push(n.map(|x| (100.0 * x) as f32));
-                    s.normals.push(n.map(|x| x as f32));
-                    let v = (255.0 * (0.35 + 0.5 * n[1].max(0.0))) as u32;
-                    s.colors.push(v << 24 | v << 16 | v << 8 | 255);
-                }
-            }
-            for r in 0..rings {
-                for k in 0..segments {
-                    let a = (r * segments + k) as u32;
-                    let b = (r * segments + (k + 1) % segments) as u32;
-                    s.indices.extend_from_slice(&[a, a + segments as u32, b, b, a + segments as u32, b + segments as u32]);
-                }
-            }
-            meshes.push(s);
-        }
-        (ir, meshes)
+    /// The first mesh's gains, in stops.
+    fn stops_written(ir: &ModelIr, stem: &str, meshes: &[MeshStreams]) -> Vec<f64> {
+        rt_gains(ir, stem, meshes).map_or(Vec::new(), |(_, words)| words.iter().map(|&w| super::super::debake::decode(w)[1].log2()).collect())
     }
 
     #[test]
     fn rtgn_holds_the_painted_meshes_gains_alone() {
-        let (ir, meshes) = painted_model();
+        let (mut ir, meshes) = painted_model();
         let (records, words) = rt_gains(&ir, "testmodel", &meshes).expect("the painted mesh takes gains");
-        assert_eq!(records.len(), 2, "a record a mesh");
-        assert_eq!(records[0], (0, meshes[0].positions.len() as u32), "the painted mesh: a gain a vertex");
-        assert_eq!(records[1].1, 0, "the unpainted material takes none");
-        assert_eq!(words.len(), meshes[0].positions.len());
-        let bottom = super::super::debake::decode(words[words.len() - 1]);
-        let top = super::super::debake::decode(words[0]);
-        assert!(bottom[1] > 1.3 && (top[1] - 1.0).abs() < 0.05, "the underside is lifted, the top kept: {top:?} {bottom:?}");
-        let mut plain = ir;
-        plain.materials[0].channels[0].material_source = 0;
-        assert!(rt_gains(&plain, "testmodel", &meshes).is_none(), "no painted material, no RTGN");
+        assert_eq!((records, words.len()), (vec![(0, 4), (4, 0)], 4), "a gain a vertex, refined ones too; none for the other");
+        let got = stops_written(&ir, "testmodel", &meshes);
+        assert_eq!(got[..3], [0.0, 1.0, 2.0]);
+        assert!(got[3] > 0.5 && got[3] < 1.5, "between the corners it is joined to: {got:?}");
+        assert!(unpainted(&ir, "testmodel", 0) && !unpainted(&ir, "testmodel", 1));
+        ir.stops = vec![Vec::new(); 2].into();
+        assert!(rt_gains(&ir, "testmodel", &meshes).is_none() && !unpainted(&ir, "testmodel", 0), "no painted light, no RTGN");
     }
 
-    /// A deforming mesh (drawn through a weighted draw matrix: a character's skin) keeps its painted colours: no lift;
-    /// the same mesh drawn through a joint's own matrix is de-baked as before.
+    /// A pack's `debake` is the share of the light that comes out of a material, the game's or its own; the later layer's
+    /// stands, an empty cell says nothing.
     #[test]
-    fn a_deforming_mesh_keeps_its_painted_colours() {
-        let (mut ir, meshes) = lod_model(&["Face_v"], 12, 16);
-        ir.draw_matrices = vec![(0, 0), (1, 0)];
-        let group = |m: u32| GroupIr { attributes: 0, coordinates: Vec::new(), corners: Vec::new(), indices: Vec::new(), use_table: vec![0xFFFF, m], places: 0 };
-        ir.shapes[0].groups = vec![group(0)];
-        let rigid = debake_gains(&ir, "testmodel", &meshes, &HashMap::new()).0;
-        assert!(rigid[0].last().is_some_and(|g| g[1] > 1.3), "a rigid painted mesh is lifted underneath");
-        ir.shapes[0].groups = vec![group(0), group(1)];
-        let skin = debake_gains(&ir, "testmodel", &meshes, &HashMap::new()).0;
-        assert!(skin[0].iter().all(|g| g.iter().all(|&x| (x - 1.0).abs() < 1e-9)), "a deforming mesh takes no gain: {:?}", skin[0].last());
-    }
-
-    /// A rigid part of a jointed model (a head on its one joint beside a skinned body) keeps its painted colours too.
-    #[test]
-    fn a_rigid_part_of_a_jointed_model_keeps_its_painted_colours() {
-        let (mut ir, meshes) = lod_model(&["Face_v", "Body_v"], 12, 16);
-        ir.draw_matrices = vec![(0, 0), (1, 0)];
-        let group = |m: u32| GroupIr { attributes: 0, coordinates: Vec::new(), corners: Vec::new(), indices: Vec::new(), use_table: vec![0xFFFF, m], places: 0 };
-        ir.shapes[0].groups = vec![group(0)];
-        ir.shapes[1].groups = vec![group(0)];
-        let rigid = debake_gains(&ir, "testmodel", &meshes, &HashMap::new()).0;
-        assert!(rigid[0].last().is_some_and(|g| g[1] > 1.3), "a rigid model's painted part is lifted underneath");
-        ir.shapes[1].groups = vec![group(1)];
-        let jointed = debake_gains(&ir, "testmodel", &meshes, &HashMap::new()).0;
-        assert!(jointed[0].iter().all(|g| g.iter().all(|&x| (x - 1.0).abs() < 1e-9)), "the rigid head takes no gain: {:?}", jointed[0].last());
-    }
-
-    /// The gain the bottom of the sphere of `lod_model(&[name], 12, 16)` is written with for the model `stem` (1: it has none,
-    /// its colours stay as painted).
-    fn bottom_gain(stem: &str, name: &str) -> f64 {
-        let (ir, meshes) = lod_model(&[name], 12, 16);
-        let (gains, _) = debake_gains(&ir, stem, &meshes, &HashMap::new());
-        gains[0].last().map_or(1.0, |gain| gain[1])
-    }
-
-    /// A pack's `debake` share stands over the shipped table's for a game material (and gives its own model's material
-    /// one); a row of the pack with an empty `debake` leaves the shipped share; the later layer's share stands.
-    #[test]
-    fn a_packs_debake_row_decides_over_the_shipped_row_and_a_later_layer_over_an_earlier() {
+    fn a_packs_debake_is_the_share_that_comes_out() {
         use super::super::pack_tables::{test_scope, Kind::Materials};
-        let head = "model\tmaterial\tclass\tdebake\n";
-        // The shipped row keeps astrobasec's floorline_v as painted (debake 0); the default lifts a painted underside.
-        let (kept, lifted) = (bottom_gain("astrobasec", "floorline_v"), bottom_gain("packmodel", "Ground_v"));
-        assert!((kept - 1.0).abs() < 1e-9 && lifted > 1.3, "{kept} {lifted}");
-        {
-            let _pack = test_scope(&[(Materials, &format!("{head}astrobasec\tfloorline_v\t\t1\n"))]);
-            assert!(bottom_gain("astrobasec", "floorline_v") > lifted, "the pack's 1 lifts what the shipped 0 kept");
-            assert!((bottom_gain("astrobasec", "otherline_v") - lifted).abs() < 1e-9, "another material of the model: the default");
-        }
-        {
-            let _pack = test_scope(&[(Materials, &format!("{head}astrobasec\tfloorline_v\tgloss\t\n"))]);
-            assert!((bottom_gain("astrobasec", "floorline_v") - kept).abs() < 1e-9, "an empty debake cell leaves the shipped share");
-        }
-        {
-            // Its own model's material: the default lifts it, the pack's 0 keeps it as painted.
-            let _pack = test_scope(&[(Materials, &format!("{head}PackModel\tGround_*\t\t0\n"))]);
-            assert!((bottom_gain("packmodel", "Ground_v") - 1.0).abs() < 1e-9);
-            assert!((bottom_gain("othermodel", "Ground_v") - lifted).abs() < 1e-9, "another model: the default");
-        }
-        assert!((bottom_gain("packmodel", "Ground_v") - lifted).abs() < 1e-9, "the pack's rows go with its scope");
-        let (zero, one) = (format!("{head}packmodel\tGround_v\t\t0\n"), format!("{head}packmodel\tGround_v\t\t1\n"));
-        let low = |layers: [&str; 2]| {
-            let _pack = test_scope(&[(Materials, layers[0]), (Materials, layers[1])]);
-            bottom_gain("packmodel", "Ground_v")
+        let (ir, meshes) = painted_model();
+        let last = |layers: &[&str]| {
+            let tables: Vec<String> = layers.iter().map(|cell| format!("model\tmaterial\tclass\tdebake\nPackModel\tGround_*\t\t{cell}\n")).collect();
+            let _pack = test_scope(&tables.iter().map(|t| (Materials, t.as_str())).collect::<Vec<_>>());
+            (stops_written(&ir, "packmodel", &meshes).get(2).copied(), unpainted(&ir, "packmodel", 0))
         };
-        assert!(low([&zero, &one]) > lifted, "the later 1 stands over the earlier 0");
-        assert!((low([&one, &zero]) - 1.0).abs() < 1e-9, "the later 0 stands over the earlier 1");
-    }
-
-    /// A de-baking audit running (debake_audit.rs) reports the gains a model is written with, one row for its
-    /// painted material, and not the references a far twin's main model gives (those are no gains of a file).
-    #[test]
-    fn an_audit_reports_the_written_gains_alone() {
-        let (ir, meshes) = lod_model(&["Ground_v"], 12, 16);
-        super::super::debake_audit::start();
-        let (references, _) = debake_gains(&ir, "auditreferences", &meshes, &HashMap::new());
-        assert!(!references[0].is_empty());
-        rt_gains(&ir, "auditwritten", &meshes).expect("gains");
-        let rows = super::super::debake_audit::take();
-        let mine: Vec<_> = rows.iter().filter(|r| r.stem.starts_with("audit")).collect();
-        assert_eq!(mine.len(), 1, "{mine:?}");
-        assert_eq!((mine[0].stem.as_str(), mine[0].material.as_str(), mine[0].source, mine[0].vertices), ("auditwritten", "Ground_v", "vertex", meshes[0].positions.len()));
-        assert!(mine[0].lifted > 0.3 && mine[0].fit_held && mine[0].r2.is_some_and(|r| r > 0.5), "{:?}", mine[0]);
-        assert!(!super::super::debake_audit::active(), "taking the rows ends the collection");
-    }
-
-    /// The gain bytes (log2 steps, signed) of the vertex of ring `ring` and segment 0, for the first mesh.
-    fn ring_steps(words: &[u32], rings: usize, segments: usize, ring: usize) -> [i32; 3] {
-        assert!(ring <= rings);
-        let w = words[ring * segments];
-        [0, 1, 2].map(|k| i32::from(((w >> (8 * k)) & 255) as u8 as i8))
-    }
-
-    /// A planet's far twin takes its main model's references (debake.rs Reference) by material name: the gains at
-    /// the top, the equator and the bottom then agree within one byte step (1/63 octave), with the lit-top-only
-    /// paint of a real planet (a kink at the equator); judged by its own references the twin's equator is 7 steps
-    /// off. The twin has half the main model's rings and a quarter fewer segments; the macro average reaches a
-    /// fixed distance (debake.rs MACRO_RADIUS), so the mesh density does not move it. A twin of a third of the
-    /// rings or fewer samples the sphere's poles too coarsely to agree to a step (4 rings: 4 steps at the bottom).
-    #[test]
-    fn a_far_twin_lifts_a_material_to_its_main_models_light() {
-        let (main_ir, main_meshes) = lod_model(&["Ground_v"], 12, 16);
-        let (twin_ir, twin_meshes) = lod_model(&["Ground_v"], 8, 12);
-        let (main_words, main_refs) = {
-            let (gains, used) = debake_gains(&main_ir, "testmodel", &main_meshes, &HashMap::new());
-            let words: Vec<u32> = gains[0].iter().map(|&g| super::super::debake::encode(g)).collect();
-            (words, references_by_name(&main_ir, used))
-        };
-        assert!(main_refs["ground_v"].fit.is_some(), "the lit-from-above sphere has a directional fit");
-        let shared = shared_by_material(&twin_ir, &main_refs);
-        assert_eq!(shared.len(), 1, "the material of the same name");
-        let (_, twin_shared) = rt_gains_with(&twin_ir, "testmodellow", &twin_meshes, &shared).expect("gains");
-        let (_, twin_own) = rt_gains_with(&twin_ir, "testmodellow", &twin_meshes, &HashMap::new()).expect("gains");
-        let mut shared_worst = 0;
-        let mut own_worst = 0;
-        for (main_ring, twin_ring) in [(0, 0), (6, 4), (12, 8)] {
-            let want = ring_steps(&main_words, 12, 16, main_ring);
-            let got = ring_steps(&twin_shared, 8, 12, twin_ring);
-            let own = ring_steps(&twin_own, 8, 12, twin_ring);
-            for k in 0..3 {
-                shared_worst = shared_worst.max((want[k] - got[k]).abs());
-                own_worst = own_worst.max((want[k] - own[k]).abs());
-            }
-        }
-        assert!(shared_worst <= 1, "top, equator, bottom within a byte step with the shared references: {shared_worst}");
-        assert!(own_worst > 1, "the sharing matters: without it the twin differs by {own_worst} steps");
-    }
-
-    /// A twin's material the main model lacks keeps its own references, and the one it shares takes the main's.
-    #[test]
-    fn a_twin_material_the_main_model_lacks_keeps_its_own() {
-        let (main_ir, main_meshes) = lod_model(&["Ground_v"], 12, 16);
-        let (twin_ir, twin_meshes) = lod_model(&["Ground_v", "Rock_v"], 8, 12);
-        let main_refs = references_by_name(&main_ir, debake_gains(&main_ir, "testmodel", &main_meshes, &HashMap::new()).1);
-        let shared = shared_by_material(&twin_ir, &main_refs);
-        assert_eq!(shared.keys().copied().collect::<Vec<_>>(), vec![0], "only Ground_v is shared");
-        let (with, used) = debake_gains(&twin_ir, "testmodellow", &twin_meshes, &shared);
-        let (own, own_used) = debake_gains(&twin_ir, "testmodellow", &twin_meshes, &HashMap::new());
-        assert_eq!(with[1], own[1], "Rock_v, absent from the main model, is judged by the twin itself");
-        assert_eq!(used[&1], own_used[&1]);
-        assert_ne!(with[0], own[0], "Ground_v takes the main model's");
-        assert_eq!(used[&0], main_refs["ground_v"], "and uses its references whole");
+        assert_eq!(last(&[]), (Some(2.0), true));
+        assert_eq!(last(&["0"]), (None, false), "0 keeps the paint");
+        assert_eq!(last(&["0.5"]), (Some(1.0), true));
+        assert_eq!(last(&["0", "auto"]), (Some(2.0), true), "the later layer's");
+        assert_eq!(last(&["0.5", ""]), (Some(1.0), true), "an empty cell leaves the share under it");
+        assert_eq!(last(&["1", "0"]), (None, false));
     }
 
     /// One triangle drawn with material 0 (`material` NONE: a model with none), and the materials given.
@@ -1644,6 +1481,21 @@ mod tests {
         assert_eq!((bytes[record(1)], bytes[record(1) + 1], word(record(1) + 48)), (7, 1, rtmt.at + records as u32), "one stage, its program after the records");
         let none = write(&triangle_model(Vec::new()), "rtmt", &Written::unknown(), &mut Default::default()).unwrap();
         assert!(sections(&none).unwrap().iter().all(|s| &s.name != b"RTMT"), "no materials, no RTMT");
+    }
+
+    /// SURF holds the model's number in the surfaces' section, and only a model of the disc has one.
+    #[test]
+    fn surf_names_the_model_to_the_surfaces_section() {
+        let mut ir = triangle_model(two_materials());
+        let without = write(&ir, "surf", &Written::unknown(), &mut Default::default()).unwrap();
+        assert!(sections(&without).unwrap().iter().all(|s| &s.name != b"SURF"));
+        ir.surfaces = 0x0123_4567_89ab_cdef;
+        let with = write(&ir, "surf", &Written::unknown(), &mut Default::default()).unwrap();
+        let table = sections(&with).unwrap();
+        let s = section(&table, b"SURF").unwrap();
+        assert_eq!((s.flags, s.size, s.count, s.stride), (0, 8, 1, 8), "optional: a reader that does not know it skips it");
+        assert_eq!(with[s.at as usize..][..8], ir.surfaces.to_le_bytes());
+        assert_eq!(&table.last().unwrap().name, b"RTMT", "before the tracer's own section, which stays the last");
     }
 
     /// The model's raster sections are the bytes they were without RTMT: same places, same contents.

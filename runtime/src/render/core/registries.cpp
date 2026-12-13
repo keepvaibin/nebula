@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/render/ambient_occlusion_objects.h"
 #include "galaxy/render/program_table.h"
+#include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_omm_upload.h"
+#include "galaxy/render/rt/rt_pose_streams.h"
 #include "render/core/frame_core.h"
+#if defined(NEBULA_RT_HOST)
+#include "render/core/rt_records.h"
+#endif
+#include "nebula_cooked_texture.h"
+
+#include <nebula_cooked_texture.h>
 
 #include <algorithm>
 #include <array>
@@ -597,6 +606,43 @@ RtGains rt_gains_of(const void* file, const NebulaModelView& view) {
     return out;
 }
 
+// The cook's opacity micromaps (RTOM, nebula_model.h nebula_model_micromaps) and the name hashes of every texture record
+// of the model (what a texture pack replaces a map by: NebulaTexture name_hash), for the tracer (rt_omm_upload.h). A
+// section that does not hold together is said once a model and read as none.
+struct CookedMicromapsOfModel {
+    std::shared_ptr<const std::vector<std::uint8_t>> section;
+    std::shared_ptr<const std::vector<std::uint64_t>> maps;
+};
+CookedMicromapsOfModel cooked_micromaps_of(const void* file, const NebulaModelView& view) {
+    CookedMicromapsOfModel out;
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    bool bad = false;
+    out.section = rt::cooked_micromap_section(header, header.size, view.mesh_count, bad);
+    if (bad) {
+        std::cerr << "[models] a model's opacity micromaps (RTOM) do not hold together: the tracer takes none of them\n";
+    }
+    if (out.section == nullptr) {
+        return out;
+    }
+    auto maps = std::make_shared<std::vector<std::uint64_t>>();
+    maps->reserve(view.texture_count);
+    for (std::uint32_t t = 0; t < view.texture_count; ++t) {
+        const auto& texture = entry<NebulaModelTexture>(file, view.textures_at, view.texture_stride, t);
+        if (texture.record_at == 0u || std::uint64_t{texture.record_at} + sizeof(NebulaTexture) > header.size) {
+            continue;
+        }
+        NebulaTexture record{};
+        std::memcpy(&record, at<std::byte>(file, texture.record_at), sizeof(record));
+        if (record.name_hash != 0u) {
+            maps->push_back(record.name_hash);
+        }
+    }
+    std::sort(maps->begin(), maps->end());
+    maps->erase(std::unique(maps->begin(), maps->end()), maps->end());
+    out.maps = std::move(maps);
+    return out;
+}
+
 // Where the gains lie in a model's placed bytes: after its geometry, on 16 bytes.
 std::size_t rt_gains_offset(const NebulaModelView& view) noexcept {
     return (std::size_t{view.geometry_size} + 15u) & ~std::size_t{15u};
@@ -667,6 +713,37 @@ std::string lower_name_at(const void* file, const NebulaModelView& view, std::ui
         c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
     }
     return out;
+}
+
+// A material's cooked record (rt_records.h): found by the model's number in the surfaces' section (its SURF) and the
+// material's, its maps by the images the material's map numbers show. None: a model or a pak without them.
+RtRecordUse surface_of([[maybe_unused]] const void* file, [[maybe_unused]] const NebulaModelView& view,
+                       [[maybe_unused]] std::uint32_t material) {
+#if defined(NEBULA_RT_HOST)
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    const NebulaModelSection* const surf = nebula_model_section(&header, NEBULA_MODEL_SECTION('S', 'U', 'R', 'F'));
+    if (surf == nullptr || surf->size < sizeof(std::uint64_t) || std::uint64_t{surf->at} + surf->size > header.size ||
+        material >= view.material_count) {
+        return {};
+    }
+    std::uint64_t model = 0u;
+    std::memcpy(&model, at<std::byte>(file, surf->at), sizeof(model));
+    std::array<std::uint64_t, 8> images{};
+    const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, material);
+    for (std::uint32_t n = 0; n < images.size() && n < matl.slot_count && matl.first_slot + n < view.slot_count; ++n) {
+        const std::uint32_t texture = entry<NebulaModelSlot>(file, view.slots_at, view.slot_stride, matl.first_slot + n).texture;
+        if (texture >= view.texture_count) {
+            continue;
+        }
+        const std::uint32_t record = entry<NebulaModelTexture>(file, view.textures_at, view.texture_stride, texture).record_at;
+        if (std::uint64_t{record} + sizeof(NebulaTexture) <= header.size) {
+            images[n] = at<NebulaTexture>(file, record)->image_id;
+        }
+    }
+    return rt_surfaces().use_of(model, material, images);
+#else
+    return {};
+#endif
 }
 
 // What a model's file says, with no device involved.
@@ -746,6 +823,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
             gpu_mesh.look = looks[mesh.material];
         }
         gpu_mesh.material = mesh.material < view.material_count ? mesh.material : NEBULA_MODEL_NONE;
+        gpu_mesh.surface = surface_of(file, view, mesh.material);
     }
 }
 
@@ -762,9 +840,32 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
     };
     const RtGains gains = rt_gains_of(live.file, view);
     const RtPrograms programs = rt_programs_of(live.file, view);
+    // Only a build that can hold a tracer keeps the micromaps (Direct3D 11 and Android never read them).
+    const CookedMicromapsOfModel micromaps = rt::kRtCompiledIn ? cooked_micromaps_of(live.file, view) : CookedMicromapsOfModel{};
+    // The skinned meshes' pose inputs (SKN4, TANG, BNRM and the model's bind tables) for the tracer's pose pass.
+    const rt::PoseModelTables pose_tables = rt::kRtCompiledIn ? rt::pose_model_tables(live.file, view) : rt::PoseModelTables{};
+    bool pose_said = false;
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(live.file, view.meshes_at, view.mesh_stride, m);
         GpuMesh& gpu_mesh = meshes[m];
+        if (micromaps.section != nullptr) {
+            rt::cooked_micromaps().put(live.first_mesh + m, {micromaps.section, micromaps.maps, m, view.mesh_count});
+        }
+        if constexpr (rt::kRtCompiledIn) {
+            if (mesh.single_matrix == NEBULA_MODEL_NONE) {
+                rt::PoseStreams streams;
+                const std::uint32_t stored = std::max(mesh.vertex_count, mesh.refined_vertex_count);
+                const rt::PoseStreamsCheck check = rt::pose_streams_of(
+                    live.file, static_cast<const NebulaModelHeader*>(live.file)->size, view, pose_tables, m, stored, streams);
+                if (check == rt::PoseStreamsCheck::Fine) {
+                    rt::pose_streams().put(live.first_mesh + m, std::move(streams));
+                } else if (check == rt::PoseStreamsCheck::Bad && !pose_said) {
+                    pose_said = true;
+                    std::cerr << "[models] a model's pose streams (SKN4, TANG, BNRM) do not hold together: its skinned meshes are posed "
+                                 "by their draw matrices\n";
+                }
+            }
+        }
         gpu_mesh.positions = stream(mesh.positions_at);
         gpu_mesh.billboard = mesh.billboard;
         gpu_mesh.attributes = stream(mesh.attributes_at);
@@ -1187,6 +1288,10 @@ void Registries::reclaim(std::uint64_t completed_fence) {
         }
         for (std::uint32_t m = 0; m < retired.mesh_count; ++m) {
             meshes_[retired.first_mesh + m] = GpuMesh{};
+            if constexpr (rt::kRtCompiledIn) {
+                rt::cooked_micromaps().erase(retired.first_mesh + m);  // the id is free for another mesh
+                rt::pose_streams().erase(retired.first_mesh + m);
+            }
         }
         if (retired.mesh_count != 0u) {
             free_mesh_runs_[retired.mesh_count].push_back(retired.first_mesh);

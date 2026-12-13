@@ -55,6 +55,10 @@ public:
     StarPieceHostInfo* findHostInfo(const NameObj*);
     StarPieceReceiverInfo* findReceiverInfo(const NameObj*);
     void calcShootGoalUsingPointingDepth();
+    // F4: the next turn among the scene's pieces with no placement (the pool, bubbles' pieces), for their phases.
+    u32 takePhaseTurn() {
+        return mPhaseTurn++;
+    }
 
     s32 mColorIndex;
     s32 mNumStarPiecesLaunched;
@@ -68,6 +72,7 @@ public:
     MR::DueRing mGetSounds;
     u32 mSoundStep;  // updates since initCSSound
     bool mQueueNewGetSound;
+    u32 mPhaseTurn = 0;  // pieces with no placement made in this scene so far
 };
 
 class StarPieceShooter : public LiveActor {

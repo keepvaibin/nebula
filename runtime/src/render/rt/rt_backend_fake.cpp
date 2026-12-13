@@ -54,7 +54,9 @@ struct Backend::State {
     // A begin without descriptors leaves the passes none: Direct3D 12 records no pass then (rt_backend_d3d12.cpp
     // dispatch). True until the first begin, for a test that dispatches alone.
     bool descriptors = true;
+    bool recording = false;      // between a begin and its end
     std::vector<bool> read_use;  // a tracer buffer's use: read (buffer_for(true)) or written (the start)
+    std::vector<bool> alive_buffers;
 };
 
 Backend::Backend() = default;
@@ -131,6 +133,7 @@ void Backend::free_structure(Structure& structure) noexcept {
 void Backend::frame(unsigned) noexcept {}
 
 void Backend::begin(void*, unsigned frame_slot, void* descriptors) noexcept {
+    state_->recording = true;
     state_->frame_slot = frame_slot % kFramesInFlight;
     state_->descriptors = descriptors != nullptr;
     // A frame's commands follow the frame before's: what that built is whole.
@@ -138,7 +141,11 @@ void Backend::begin(void*, unsigned frame_slot, void* descriptors) noexcept {
     --g_log.barriers;
 }
 
-void Backend::end() noexcept {}
+void Backend::end() noexcept {
+    if (state_ != nullptr) {
+        state_->recording = false;
+    }
+}
 
 void Backend::build(const TriangleInput& input, BuildKind, const Structure& to, const Range& scratch, bool refit) {
     ++(refit ? g_log.refits : g_log.builds);
@@ -292,8 +299,24 @@ std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char*) {
         return kNoBuffer;
     }
     state_->read_use.push_back(false);  // made in write use, as the real back ends make them
+    state_->alive_buffers.push_back(true);
     ++g_log.buffers;
     return static_cast<std::uint32_t>(state_->read_use.size() - 1u);
+}
+
+std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t> bytes, const char* name) {
+    if (state_ == nullptr || bytes.empty()) {
+        return kNoBuffer;
+    }
+    if (!state_->recording) {
+        ++g_log.faults;  // a copy needs the frame's commands
+        return kNoBuffer;
+    }
+    const std::uint32_t buffer = make_buffer(bytes.size(), name);
+    ++g_log.filled_buffers;
+    g_log.filled_bytes += bytes.size();
+    g_log.last_filled.assign(bytes.begin(), bytes.end());
+    return buffer;
 }
 
 bool Backend::micromaps() const noexcept { return state_ != nullptr; }
@@ -326,7 +349,17 @@ void Backend::build_micromap(const MicromapInput& input, const Structure& to, co
     }
 }
 
-void Backend::free_buffer(std::uint32_t) noexcept {}
+void Backend::free_buffer(std::uint32_t buffer) noexcept {
+    if (state_ == nullptr || buffer >= state_->alive_buffers.size()) {
+        return;  // not one of the stand-in's (a test's made-up number)
+    }
+    if (!state_->alive_buffers[buffer]) {
+        ++g_log.faults;  // freed twice
+        return;
+    }
+    state_->alive_buffers[buffer] = false;
+    ++g_log.freed_buffers;
+}
 
 // A made-up address, distinct a buffer and never 0.
 gpu::Address Backend::buffer_address(std::uint32_t buffer) const noexcept {

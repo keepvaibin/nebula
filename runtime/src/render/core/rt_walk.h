@@ -42,8 +42,13 @@
 #include "galaxy/render/affine.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
+#include "galaxy/render/rt/rt_omm_upload.h"
+#include "galaxy/render/rt/rt_pose_streams.h"
+#include "galaxy/render/rt/vis_buffer.h"
+#include "render/core/rt_records.h"
 #include "render/core/rt_emitters.h"
 #include "render/rt/rt_geometry.h"
+#include "render/rt/rt_pose_pass.h"
 #include "render/rt/rt_scene.h"
 
 #include <array>
@@ -409,7 +414,22 @@ struct RtSkinIn {
     std::uint32_t id = 0u;
     std::uint32_t mask = 0u;         // rt::kMask*
     std::uint32_t kind = 0u;         // rt::kKind*
+    rt::Faces faces = rt::Faces::Both;  // its material's (rt::faces_of_cull), as RtInstanceIn's
+    // The pose pass's (render/rt/rt_pose_pass.h; rt_pose.hlsl): the registry mesh whose cooked pose streams it reads
+    // (rt_pose_streams.h; ~0u none), its stream 1 (the normal), and its draw's joints in the eye's space (each joint's
+    // eye_from_joint, 12 floats, at float `joints_at` of RtWalk::frame_pose_tables; the walk takes each through the joint's
+    // inverse bind into the tracer's world for the palette). Without streams or joints it is posed by its draw matrices
+    // (rt_skin.hlsl).
+    std::uint32_t mesh = ~0u;
+    gpu::Address attributes = 0u;
+    std::uint32_t joints_at = 0u, joint_count = 0u;
 };
+
+// The key under which a draw that shows another model's material is told (RtWalk::material_told): its pipeline and
+// its mesh, once each pair.
+[[nodiscard]] constexpr std::uint64_t rt_material_told_key(std::uint32_t pipeline, std::uint32_t mesh) noexcept {
+    return std::uint64_t{pipeline} << 32u | mesh;
+}
 
 // The item table's row (t1, rt_frame.hlsli kItemBytes): 28 words an item.
 inline constexpr std::size_t kRtItemWords = 28u;
@@ -581,6 +601,17 @@ struct RtFrameInput {
     // t8: Matter Splatter's blurred edge picture (FallOutFieldDraw's, rt_glue.cpp rt_scene_items), whose alpha rt_apply
     // lays the edge glow by; texture null: none this frame
     rt::TextureView edge{};
+    // The visibility buffer the raster wrote (galaxy/render/rt/vis_buffer.h): every opaque pixel's item from 1 (its row
+    // of `items`, RtWalk::frame_vis_items by the draw) and triangle (kVisFormat), and the clear layer's first interface
+    // (kWaterVisFormat, its slot among RtWalk::frame_water_slots). The primary visibility is their lookup (t8 of
+    // rt_primary_vis.hlsl); texture null: the raster wrote none this frame, and no pixel is named.
+    rt::TextureView vis{};
+    rt::TextureView water_vis{};
+    // t8 of the clear layer's passes in edge's place (rt_transmit.hlsl, rt_clear.hlsl: rt_waves.hlsli g_falls): the
+    // stage's falls from its fluid pak, three RGBA32F texels a row (galaxy/render/water/water_pak.h rt_fall_texels:
+    // the lip's ends with the drop and the aeration length, the fall's way down with its width); texture null: none
+    // (a fall's aeration then its mean, one aeration length down).
+    rt::TextureView falls{};
     // t21 up: the mesh arenas the items name (item word 2), then the frame's rows (the matrix ring from its base), each
     // with where its first byte is in its view (mesh_at, Backend::view_of's offset).
     rt::BufferView mesh[rt::kPassMeshBuffers]{};
@@ -616,6 +647,10 @@ struct RtFrameInput {
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
     float water_hue = 1.0f;                // the share of the water's own hue in its loss (the stage's row, g_water.y)
+    // The stage's water medium from its fluid pak (water_pak.h rt_water_medium: sigma_a and g, sigma_s and the index,
+    // per unit), the clear layer's passes' g_pass_value[1] and [2] (rt_transmit.hlsl water_medium; zero: the calibrated
+    // water).
+    float water_medium[2][4]{};
     float wave_origin[3]{};
     // Black holes' cores the rays bend about (rt_apply.hlsl rt_lens): centre in the eye's space, radius; radius 0 none.
     float lens[4][4]{};                // the anchor world_from_eye is taken from (g_look.xyz: the waves' world)
@@ -709,6 +744,9 @@ struct RtFrameReport {
     std::uint32_t instances = 0u;    // in the scene
     std::uint32_t waiting = 0u;      // instances whose mesh has no structure yet
     std::uint32_t skinned = 0u;      // skinned draws posed this frame (in the scene once their structure is built)
+    std::uint32_t pose_skipped = 0u; // of the skinned draws, held: the pose pass found their palette as last posed
+    std::uint32_t pose_posed = 0u;   // of them, posed by the pose pass (the rest by their draw matrices)
+    std::uint32_t particles = 0u;    // particle quads in the particles' structure this frame
     bool scene = false;              // the top-level structure was built
     bool factor = false;             // the Apply pass wrote the factor: the renderer may multiply by it
     void* factor_texture = nullptr;  // with `factor`: the factor image in the use the draws' programs sample (ID3D12Resource*)
@@ -777,6 +815,18 @@ public:
     // harmless while not started.
     void want(std::uint64_t key, const rt::TriangleInput& input);
     void forget(std::uint64_t key);
+    // The cook's opacity micromap for mesh `key`'s structure (rt_omm_upload.h choose_cooked_micromap): a Give choice is
+    // uploaded and given once the structure is built (frame()), any other leaves it none. The key stays decided until it
+    // is forgotten, wanted again in another form (want()) or every micromap is dropped. Nothing while not started.
+    void want_micromap(std::uint64_t key, const rt::CookedMicromapChoice& choice);
+    [[nodiscard]] bool micromap_decided(std::uint64_t key) const noexcept { return micromaps_.decided(key); }
+    // Every cooked micromap goes, from the queue and from the structures (rebuilt without them): what they were made from
+    // no longer holds (a texture pack now replaces maps). The number taken from built or given structures.
+    std::uint32_t drop_micromaps();
+    [[nodiscard]] const rt::MicromapUploads& micromap_uploads() const noexcept { return micromaps_; }
+    // The texture store's pack key the cooked micromaps were last decided under (TextureStore::texture_pack_replace_key,
+    // RenderCore's: a change decides every mesh's again).
+    std::uint64_t micromap_pack_key = 0u;
 
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
     // is false. The back end's commands are ended when it returns.
@@ -791,6 +841,9 @@ public:
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
     [[nodiscard]] const rt::Scene& scene() const noexcept { return scene_; }
     [[nodiscard]] std::uint32_t skin_buffer() const noexcept { return skin_buffer_; }
+    [[nodiscard]] std::uint32_t posed_buffer() const noexcept { return posed_buffer_; }
+    [[nodiscard]] const rt::PoseSchedule& pose_schedule() const noexcept { return pose_schedule_; }
+    [[nodiscard]] const rt::ParticleQuads& particle_quads() const noexcept { return particles_; }
     [[nodiscard]] std::uint32_t sharc_hash() const noexcept { return sharc_hash_; }
     [[nodiscard]] std::uint32_t sharc_data() const noexcept { return sharc_data_; }
     [[nodiscard]] std::uint32_t instance_buffer() const noexcept { return instance_buffer_; }
@@ -819,16 +872,24 @@ public:
     std::string later_reads_told;  // what a ray reads on them, last named (rt-items)
     std::string left_names_told;   // the scene's draws left out, last named (rt-items)
     std::array<std::vector<std::string>, 8u> slot_item_names;
-    std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the blocks, before they join the items
-    std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the live ones
-    std::vector<std::uint32_t> frame_program_maps;  // rt_glue.cpp rt_program_maps: the blocks, after the coordinates
-    std::vector<std::uint32_t> frame_seas;          // rt_glue.cpp rt_sea_block: code-drawn seas' paint, after the maps
+    std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the values the draws give their colours
+    RtRecordList frame_records;                     // the draws' surface records, after the items (rt_records.h)
+    std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the records
+    std::vector<std::uint32_t> frame_seas;          // rt_glue.cpp rt_sea_block: code-drawn seas' paint, after the coordinates
     std::vector<std::uint32_t> frame_fogs;          // rt_glue.cpp rt_fog: the draws' fog, after the seas
     std::vector<std::uint32_t> frame_sea_items;     // the items whose word 17 names one of them
     std::vector<RtInstanceIn> frame_instances;
     std::vector<RtSkinIn> frame_skins;
+    // The skinned draws' joints in the eye's space (RtSkinIn::joints_at), 12 floats a joint.
+    std::vector<float> frame_pose_tables;
+    // The visibility buffer's names (vis_buffer.h): by the frame list's item, the tracer's item it is from 1 (0: the
+    // tracer holds no item for it), what the raster writes as the draw's item (vis_buffer.hlsl g_vis_item); and the frame's
+    // water and glass items in the order their first interface names them (vis_buffer.hlsl g_vis_water_slot).
+    std::vector<std::uint32_t> frame_vis_items;
+    rt::WaterSlots frame_water_slots;
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
+    std::unordered_map<std::uint64_t, std::uint32_t> frame_seen_items;  // mesh and row: the item placed for them
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
     std::vector<float> frame_set_screen;           // the share of the view its draws' world bounds cover, summed
     std::uint32_t frame_key_set = 0xFFFFFFFFu;     // the key set taken (rt_glue.cpp), for the light's census
@@ -970,11 +1031,12 @@ public:
     std::uint32_t frame_glow_left = 0u;  // candidates past kRtGlowLampsMost, made area lights
     // The placed meshes by their forms' programs (core::FormMap vertex and pixel hashes, mixed: rt_glue.cpp
     // rt_material_mesh), built again when the count of meshes changes or an entry no longer holds; and each pipeline
-    // drawn with another model's material, to the mesh it was told as taking it from.
+    // drawn with another model's material, told once for each pipeline and mesh (rt_material_told_key): a pipeline many
+    // meshes share was told again at every change of mesh, 160,000 lines a benchmark.
     std::unordered_multimap<std::uint64_t, std::uint32_t> material_forms;
     std::size_t material_forms_meshes = 0u;
     bool material_forms_stale = true;
-    std::unordered_map<std::uint32_t, std::uint32_t> material_told;
+    std::unordered_set<std::uint64_t> material_told;
     // Each model's resource hash (ModelData.cpp setResourceName), by its id, from its draws of its own materials: sure
     // once two of its materials give the same; `model_check` its material count and first name hash, so an id given
     // to another model starts afresh (rt_glue.cpp rt_learn_resource).
@@ -1034,6 +1096,9 @@ public:
     std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)
 
     static constexpr std::uint32_t kGiveUpAfter = 30u;
+    // The particles' structure: the frame's mirror sprites (at most rt_glue.cpp kRtSpritesMost), each a quad.
+    static constexpr std::uint32_t kParticleQuadsMost = 128u;
+    static constexpr std::uint64_t kParticlesKey = std::uint64_t{1} << 62u;  // no mesh's, skin's or site's key
 
 private:
     // The images the plan's nodes name, at this size: those it does not name go (freed once nothing recorded reads
@@ -1044,6 +1109,23 @@ private:
     bool ensure_cache(bool wanted, std::uint64_t frame_index);
     bool ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_index);
     bool ensure_skin_buffer(std::uint64_t bytes, std::uint64_t frame_index);
+    // The posed buffer of `capacity` bytes at least: grown (the old one retired, every draw placed and posed anew).
+    bool ensure_posed_buffer(std::uint64_t bytes, std::uint64_t frame_index);
+    // A mesh's cooked pose streams in a buffer of the tracer's (SKN4, then TANG and BNRM on 256 bytes), made once; the
+    // offsets of the tangents and the bent normals (0: none).
+    struct PoseStreamBuffer {
+        std::uint32_t buffer = rt::kNoBuffer;
+        std::uint32_t tangents_at = 0u, normals_at = 0u;
+        std::uint32_t vertices = 0u;
+        rt::PoseStreams streams;   // its model's bind tables
+        std::vector<float> binds;  // each draw matrix's bind_from_draw (rt::pose_bind_table)
+    };
+    const PoseStreamBuffer* pose_stream_buffer(std::uint32_t mesh, std::uint64_t frame_index);
+    // One skinned draw through the pose pass; false where it could not be (no streams, upload memory full): the caller
+    // poses it by its draw matrices.
+    bool pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport& report);
+    // The frame's mirror sprites as quads facing the eye, in the particles' structure (refitted, never rebuilt).
+    void pose_particles(const RtFrameInput& in, RtFrameReport& report);
     // The skinned draws posed into the skin buffer and named to the geometry as moving meshes; false when none could be.
     bool pose_skins(const RtFrameInput& in, RtFrameReport& report);
     void free_images(std::uint64_t frame_index) noexcept;
@@ -1054,6 +1136,7 @@ private:
     rt::Backend backend_;
     rt::Geometry geometry_{backend_};
     rt::Scene scene_{backend_};
+    rt::MicromapUploads micromaps_{backend_, geometry_};
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
     std::uint32_t instance_buffer_ = rt::kNoBuffer;
     std::uint32_t instance_capacity_ = 0u;
@@ -1086,6 +1169,16 @@ private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_;          // frame, image
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_buffers_;  // frame, buffer
     std::vector<std::uint8_t> posed_;  // per RtFrameInput::skins of the frame: 1 posed and named to the geometry
+    bool vis_missing_told_ = false;    // said once: the renderer gave no visibility buffer
+    // The pose pass: the posed buffer (each draw's two slots: rt::PoseSchedule) and the meshes' stream buffers.
+    rt::PoseSchedule pose_schedule_;
+    std::uint32_t posed_buffer_ = rt::kNoBuffer;
+    std::unordered_map<std::uint32_t, PoseStreamBuffer> pose_streams_;
+    std::vector<float> pose_palette_scratch_, pose_tracer_scratch_;
+    // The particles' quads (rt::ParticleQuads) and the index buffer their structure reads, made once.
+    rt::ParticleQuads particles_{kParticleQuadsMost};
+    std::uint32_t particle_indices_ = rt::kNoBuffer;
+    bool particles_live_ = false;
     const char* told_ = nullptr;  // the last `why` logged
     // The pass times (rt-pass-times): this frame times its passes; the window's sums. read_pass_times takes the frame
     // slot's last finished frame's into the window and logs a full window.

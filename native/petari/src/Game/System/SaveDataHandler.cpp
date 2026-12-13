@@ -36,6 +36,11 @@ namespace {
     const u32 cKindNum = SaveFileId::Kind_Num;
     // A user file's room past which the save is not made (no file of this game comes near it).
     const u32 cMostFileRoom = 64 * 1024 * 1024;
+    // SV3: the row after the files, "slotcrc": the CRC-32 of each file's bytes (cFileNum of them, by user then kind),
+    // then the CRC-32 of those. A build that does not know the row skips it (readNative reads only the files' names),
+    // so the format's version stays 5. When the whole file's CRC fails, each file whose own CRC holds is salvaged.
+    const char cSlotCrcName[] = "slotcrc";
+    const u32 cSlotCrcSize = (SaveDataHandler::cFileNum + 1) * 4;
 
     // The user file an old file's files are read into to be made again as records; made once, on the game thread.
     UserFile* sConvertScratch = nullptr;
@@ -102,6 +107,15 @@ SaveDataHandler::SaveDataHandler(const UserFile* pUserFile)
     : mSaveRequest(new SaveRequest()), mReadIndex(0), mReadLength(0), mBuffer(nullptr), mBufferRoom(0), mFiles(nullptr),
       mMake(nullptr), mMakeRoom(0), mBaseRoom(0) {
     initCrcTable();
+    for (u32 i = 0; i < cWriteSlots - 1; i++) {
+        mWriteRequests[i] = new SaveRequest();
+        mWriteBuffers[i] = nullptr;
+        mWriteRooms[i] = 0;
+    }
+    for (u32 i = 0; i < cFileNum; i++) {
+        mSalvage[i] = {nullptr, 0, 0};
+        mSalvaged[i] = false;
+    }
 
     // What a file takes in this game with its mods, and room beside it.
     u32 probeRoom = 0x100000;
@@ -138,9 +152,16 @@ bool SaveDataHandler::requestLoadSaveData(int index) {
     if (static_cast< u32 >(index) >= ARRAY_SIZEU(cReadNames)) {
         return false;
     }
+    if (index == 0) {
+        // A new load from the save itself: nothing salvaged from an earlier load's copies is kept.
+        clearSalvage();
+    }
     mAskedNs = NebulaClock::nowNs();
     mAskedWrite = false;
     mStuck = false;
+    mLoadStuck = false;
+    // A read is only ever on the first request, whose buffer it fills; writes the host still has on the others come
+    // first in its queue (it takes requests in order), so the read sees what they write.
     if (!mSaveRequest->isDone()) {
         mQueued = Queued_Load;
         mQueuedIndex = index;
@@ -152,6 +173,7 @@ bool SaveDataHandler::requestLoadSaveData(int index) {
 }
 
 void SaveDataHandler::startLoad(int index) {
+    mLastSlot = 0;
     mReadIndex = index;
     mReadLength = 0;
     mSaveRequest->setReadSeq(cReadNames[index], mBuffer, mBufferRoom, &mReadLength);
@@ -161,7 +183,111 @@ void SaveDataHandler::startLoad(int index) {
 bool SaveDataHandler::acceptLoaded() {
     mNewerFormat = 0;
     mConverted = false;
-    return readNative(mBuffer, mReadLength, cReadNames[mReadIndex], mFiles);
+    mRestoredNum = 0;
+    if (!readNative(mBuffer, mReadLength, cReadNames[mReadIndex], mFiles)) {
+        return false;
+    }
+    // Files salvaged from a newer copy that was damaged (an earlier read of this load) are newer than this copy's.
+    for (u32 i = 0; i < cFileNum; i++) {
+        if (mSalvaged[i]) {
+            putFile(mFiles, fileOfIndex(i), mSalvage[i].mData, mSalvage[i].mSize);
+            mRestoredNum++;
+        }
+    }
+    if (mRestoredNum != 0) {
+        nebula_log("save: %u file(s) of a newer damaged copy kept over %s's\n", mRestoredNum, cReadNames[mReadIndex]);
+    }
+    return true;
+}
+
+bool SaveDataHandler::acceptSalvage() {
+    mRestoredNum = 0;
+    mNewerFormat = 0;
+    mConverted = false;
+    for (u32 i = 0; i < cFileNum; i++) {
+        if (mSalvaged[i]) {
+            putFile(mFiles, fileOfIndex(i), mSalvage[i].mData, mSalvage[i].mSize);
+            mRestoredNum++;
+        }
+    }
+    if (mRestoredNum != 0) {
+        nebula_log("save: no copy could be read whole: %u file(s) whose own checks hold were salvaged; the rest start "
+                   "empty, and the damaged copies stay on the drive\n",
+                   mRestoredNum);
+    }
+    return mRestoredNum != 0;
+}
+
+SaveFileId SaveDataHandler::fileOfIndex(u32 index) {
+    return {static_cast< SaveFileId::Kind >(index % cKindNum), static_cast< s32 >(index / cKindNum + 1)};
+}
+
+void SaveDataHandler::clearSalvage() {
+    for (u32 i = 0; i < cFileNum; i++) {
+        delete[] mSalvage[i].mData;
+        mSalvage[i] = {nullptr, 0, 0};
+        mSalvaged[i] = false;
+    }
+    mRestoredNum = 0;
+}
+
+// SV3: a version 5 file whose whole CRC failed: each file whose own CRC (the slotcrc row, itself checked) holds is
+// kept for this load, unless a newer copy's was kept already. The rows are walked only as far as they are inside the
+// file.
+void SaveDataHandler::salvage(const u8* pBytes, u32 length, const char* pName) {
+    if (length < cHeaderSize) {
+        return;
+    }
+    const u32 most = (length - cHeaderSize) / cRowSize;
+    u32 count = readU32(pBytes + 12);
+    if (count > most) {
+        count = most;
+    }
+    const u8* pCrcs = nullptr;
+    u32 place = cHeaderSize + count * cRowSize;
+    for (u32 i = 0; i < count; i++) {
+        const u8* const pRow = pBytes + cHeaderSize + i * cRowSize;
+        const u32 size = readU32(pRow + cRowNameSize);
+        if (place > length || size > length - place) {
+            count = i;  // the rows past a size that runs out of the file cannot be placed
+            break;
+        }
+        if (memcmp(pRow, cSlotCrcName, sizeof(cSlotCrcName)) == 0 && size == cSlotCrcSize &&
+            readU32(pBytes + place + cFileNum * 4) == crc32(pBytes + place, cFileNum * 4)) {
+            pCrcs = pBytes + place;
+        }
+        place += size;
+    }
+    if (pCrcs == nullptr) {
+        nebula_log("save: %s is damaged and has no file checks to salvage by\n", pName);
+        return;
+    }
+    u32 kept = 0;
+    place = cHeaderSize + count * cRowSize;
+    for (u32 i = 0; i < count; i++) {
+        const u8* const pRow = pBytes + cHeaderSize + i * cRowSize;
+        const u32 size = readU32(pRow + cRowNameSize);
+        char name[cRowNameSize + 1];
+        memcpy(name, pRow, cRowNameSize);
+        name[cRowNameSize] = '\0';
+        SaveFileId file;
+        if (parseFileName(name, &file)) {
+            const u32 index = static_cast< u32 >(file.mUser - 1) * cKindNum + file.mKind;
+            if (!mSalvaged[index] && crc32(pBytes + place, size) == readU32(pCrcs + index * 4)) {
+                File* const pSalvage = &mSalvage[index];
+                pSalvage->mData = size != 0 ? new u8[size] : nullptr;
+                if (size != 0) {
+                    memcpy(pSalvage->mData, pBytes + place, size);
+                }
+                pSalvage->mSize = size;
+                pSalvage->mRoom = size;
+                mSalvaged[index] = true;
+                kept++;
+            }
+        }
+        place += size;
+    }
+    nebula_log("save: %s is damaged: %u of its files' own checks hold, kept for this load\n", pName, kept);
 }
 
 void SaveDataHandler::setStartImport(const u8* pBytes, u32 length) {
@@ -206,6 +332,9 @@ bool SaveDataHandler::readNative(const u8* pBytes, u32 length, const char* pName
     if ((version != cVersion && version != cChunkVersion) || count > (length - cHeaderSize) / cRowSize ||
         readU32(pBytes + 8) != crc32(pBytes + cHeaderSize, length - cHeaderSize)) {
         nebula_log("save: %s is damaged\n", pName);
+        if (version == cVersion && pFiles == mFiles) {
+            salvage(pBytes, length, pName);
+        }
         return false;
     }
 
@@ -215,6 +344,9 @@ bool SaveDataHandler::readNative(const u8* pBytes, u32 length, const char* pName
         const u32 size = readU32(pBytes + cHeaderSize + i * cRowSize + cRowNameSize);
         if (size > length - place) {
             nebula_log("save: %s is damaged\n", pName);
+            if (version == cVersion && pFiles == mFiles) {
+                salvage(pBytes, length, pName);
+            }
             return false;
         }
         place += size;
@@ -593,7 +725,7 @@ u32 SaveDataHandler::makeConfigData(const UserFile* pUserFile) {
 static_assert(SaveDataHandler::cFileNum == cUserFiles * cKindNum, "a Nebula.sav row for each user's each kind");
 
 u32 SaveDataHandler::saveSize(const File* pFiles) {
-    u32 total = cHeaderSize + cFileNum * cRowSize;
+    u32 total = cHeaderSize + (cFileNum + 1) * cRowSize + cSlotCrcSize;
     for (u32 i = 0; i < cFileNum; i++) {
         total += pFiles[i].mSize;
     }
@@ -603,49 +735,84 @@ u32 SaveDataHandler::saveSize(const File* pFiles) {
 void SaveDataHandler::makeSaveInto(const File* pFiles, u8* pOut, u32 total) {
     writeU32(pOut, cMagic);
     writeU32(pOut + 4, cVersion);
-    writeU32(pOut + 12, cFileNum);
-    u32 place = cHeaderSize + cFileNum * cRowSize;
+    writeU32(pOut + 12, cFileNum + 1);
+    u32 place = cHeaderSize + (cFileNum + 1) * cRowSize;
+    u8 crcs[cSlotCrcSize];
     for (u32 i = 0; i < cFileNum; i++) {
         u8* const pRow = pOut + cHeaderSize + i * cRowSize;
         char name[cRowNameSize];  // the file's fixed-width row name (makeFileName fits it)
-        makeFileName(name, {static_cast< SaveFileId::Kind >(i % cKindNum), static_cast< s32 >(i / cKindNum + 1)});
+        makeFileName(name, fileOfIndex(i));
         memset(pRow, 0, cRowNameSize);
         memcpy(pRow, name, strlen(name));
         writeU32(pRow + cRowNameSize, pFiles[i].mSize);
         if (pFiles[i].mSize != 0) {
             memcpy(pOut + place, pFiles[i].mData, pFiles[i].mSize);
         }
+        writeU32(crcs + i * 4, crc32(pOut + place, pFiles[i].mSize));
         place += pFiles[i].mSize;
     }
+    writeU32(crcs + cFileNum * 4, crc32(crcs, cFileNum * 4));
+    u8* const pCrcRow = pOut + cHeaderSize + cFileNum * cRowSize;
+    memset(pCrcRow, 0, cRowNameSize);
+    memcpy(pCrcRow, cSlotCrcName, sizeof(cSlotCrcName));
+    writeU32(pCrcRow + cRowNameSize, cSlotCrcSize);
+    memcpy(pOut + place, crcs, cSlotCrcSize);
     writeU32(pOut + 8, crc32(pOut + cHeaderSize, total - cHeaderSize));
 }
 
+// SV7: a write asked while the host still has another goes to the host at once on a request of its own (cWriteSlots),
+// so the exit's wait for the host's saves (host_main.cpp, galaxy::saves::wait_at_exit) counts it; the host takes them
+// in order, so the latest lands last. Only with every request the host's is it held here until one ends.
 void SaveDataHandler::requestSaveSaveData() {
     mAskedNs = NebulaClock::nowNs();
     mAskedWrite = true;
     mStuck = false;
-    if (!mSaveRequest->isDone()) {
+    mLoadStuck = false;
+    mWriteRetried = false;
+    const int slot = freeWriteSlot();
+    if (slot < 0) {
         mQueued = Queued_Save;
         return;
     }
     mQueued = Queued_None;
-    startSave();
+    startSave(slot);
+}
+
+SaveRequest* SaveDataHandler::slotRequest(int slot) const {
+    return slot == 0 ? mSaveRequest : mWriteRequests[slot - 1];
+}
+
+int SaveDataHandler::freeWriteSlot() const {
+    for (u32 slot = 0; slot < cWriteSlots; slot++) {
+        if (slotRequest(static_cast< int >(slot))->isDone()) {
+            return static_cast< int >(slot);
+        }
+    }
+    return -1;
 }
 
 // The files in memory as they are now: a save queued behind another writes the latest.
-void SaveDataHandler::startSave() {
+void SaveDataHandler::startSave(int slot) {
     luma::save::applyForgets(this, nullptr);
     const u32 total = saveSize(mFiles);
-    if (total > mBufferRoom) {
-        delete[] mBuffer;
-        mBufferRoom = total;
-        mBuffer = new (Arenas::permanent(), 0) u8[mBufferRoom];
+    u8** const ppBuffer = slot == 0 ? &mBuffer : &mWriteBuffers[slot - 1];
+    u32* const pRoom = slot == 0 ? &mBufferRoom : &mWriteRooms[slot - 1];
+    if (total > *pRoom) {
+        delete[] *ppBuffer;
+        *pRoom = total;
+        *ppBuffer = new (Arenas::permanent(), 0) u8[*pRoom];
     }
-    makeSaveInto(mFiles, mBuffer, total);
+    makeSaveInto(mFiles, *ppBuffer, total);
 
-    mReadLength = 0;
-    mSaveRequest->setWriteSeq(cSaveFileName, mBuffer, total);
-    mSaveRequest->start();
+    if (slot == 0) {
+        mReadLength = 0;
+    }
+    // The current file's Power Stars as this write holds them (RC5), as the asker told (setPowerStarsOfSave).
+    mSlotPowerStars[slot] = mNextPowerStars;
+    mCommitCounted = false;
+    mLastSlot = slot;
+    slotRequest(slot)->setWriteSeq(cSaveFileName, *ppBuffer, total);
+    slotRequest(slot)->start();
 }
 
 bool SaveDataHandler::convertSave(u8* pBytes, u32 length, u8** ppSave, u32* pLength) {
@@ -729,35 +896,57 @@ bool SaveDataHandler::splitSave(const u8* pSave, u32 length, const u8* ppParts[]
 }
 
 bool SaveDataHandler::isDone() {
-    if (!mSaveRequest->isDone()) {
-        if (mAskedWrite && NebulaClock::nowNs() - mAskedNs >= cStuckNs) {
-            if (!mStuck) {
-                nebula_log("save: a write has been with the host for %d s (a drive that stopped answering): the game is "
-                           "told the save failed; later requests wait behind it\n",
+    // A request held here starts as soon as the host has room for it: a write on any free request (SV7), a read on the
+    // first. The host takes them in order, so it still comes after what the host has.
+    if (mQueued == Queued_Save && freeWriteSlot() >= 0) {
+        mQueued = Queued_None;
+        startSave(freeWriteSlot());
+        return false;
+    }
+    if (mQueued == Queued_Load && mSaveRequest->isDone()) {
+        mQueued = Queued_None;
+        startLoad(mQueuedIndex);
+        return false;
+    }
+    if (!slotRequest(mLastSlot)->isDone() || mQueued != Queued_None) {
+        if (NebulaClock::nowNs() - mAskedNs >= cStuckNs) {
+            if (mAskedWrite) {
+                if (!mStuck) {
+                    nebula_log("save: a write has been with the host for %d s (a drive that stopped answering): the game "
+                               "is told the save failed; later requests wait behind it\n",
+                               static_cast< int >(cStuckNs / 1000000000ll));
+                }
+                mStuck = true;
+                mQueued = Queued_None;  // the asker has its answer; its next ask goes behind the write anew
+                return true;
+            }
+            // SV8: a read past the same bound is never answered as no save or a damaged one: it stays waited for, and
+            // the asker is told it is stuck (isLoadStuck) to let the player choose.
+            if (!mLoadStuck) {
+                nebula_log("save: a read has been with the host for %d s (a drive that stopped answering): the player is "
+                           "asked whether to wait on\n",
                            static_cast< int >(cStuckNs / 1000000000ll));
             }
-            mStuck = true;
-            mQueued = Queued_None;  // the asker has its answer; its next ask is queued behind the write anew
-            return true;
+            mLoadStuck = true;
         }
         return false;
     }
-    if (mQueued != Queued_None) {
-        const Queued queued = mQueued;
-        mQueued = Queued_None;
-        if (queued == Queued_Load) {
-            startLoad(mQueuedIndex);
-        } else {
-            startSave();
-        }
-        return false;
-    }
+    SaveRequest* const pLast = slotRequest(mLastSlot);
     if (mStuck) {
-        return true;  // the stuck write ended since; the asker was answered then
+        return true;  // the stuck request ended since; the asker was answered then
+    }
+
+    // SV1: a write the drive refused (atomic_file.cpp has retried a held file already) is tried once more, from the
+    // files as they are now, before the game tells the player.
+    if (mAskedWrite && !mWriteRetried && pLast->getResult() == SaveRequest::Result_Failed) {
+        mWriteRetried = true;
+        nebula_log("save: the write was refused; tried once more before the player is told\n");
+        startSave(mLastSlot);
+        return false;
     }
 
     // Larger than the room (a save made with more mods): read again with room for it.
-    if (mReadLength > mBufferRoom && mSaveRequest->getResult() == SaveRequest::Result_Corrupted) {
+    if (!mAskedWrite && mReadLength > mBufferRoom && mSaveRequest->getResult() == SaveRequest::Result_Corrupted) {
         const u32 length = mReadLength;
         delete[] mBuffer;
         mBufferRoom = length;
@@ -766,9 +955,35 @@ bool SaveDataHandler::isDone() {
         return false;
     }
 
+    // RC5: a write that ended done is a committed save: the Power Stars it holds are counted for the star-count
+    // achievements (NebulaAchievements reads getCommittedPowerStarNum), once per write.
+    if (mAskedWrite && !mCommitCounted && pLast->getResult() == SaveRequest::Result_Done) {
+        mCommitCounted = true;
+        sCommittedSaveNum++;
+        sCommittedPowerStarNum = mSlotPowerStars[mLastSlot];
+    }
     return true;
 }
 
+u32 SaveDataHandler::sCommittedSaveNum = 0;
+s32 SaveDataHandler::sCommittedPowerStarNum = -1;
+
+u32 SaveDataHandler::getCommittedSaveNum() {
+    return sCommittedSaveNum;
+}
+
+s32 SaveDataHandler::getCommittedPowerStarNum() {
+    return sCommittedPowerStarNum;
+}
+
 SaveRequest::Result SaveDataHandler::getLastResult() const {
-    return mStuck ? SaveRequest::Result_Failed : mSaveRequest->getResult();
+    return mStuck ? SaveRequest::Result_Failed : slotRequest(mLastSlot)->getResult();
+}
+
+void SaveDataHandler::keepWaiting() {
+    if (mLoadStuck) {
+        nebula_log("save: the player waits on for the read\n");
+        mLoadStuck = false;
+        mAskedNs = NebulaClock::nowNs();
+    }
 }

@@ -1094,10 +1094,10 @@ void RenderCore::advance_interp_sequence(bool flush) {
         const auto start = std::chrono::steady_clock::now();
         const std::int64_t generated_start = galaxy::qpc_now();
         // The picture shows the slot's moment (a vblank where they are timed): presentation times show it there.
-        renderer_.set_present_moment(slot);
+        set_picture_moment(slot);
         galaxy::pacing::describe(slot, content_moment_qpc(step_qpc, t, slot), step_qpc, true);
         const bool presented = render_generated_frame(static_cast<float>(t));
-        renderer_.set_present_moment(0);
+        set_picture_moment(0);
         skip_slot_for_depth();
         const auto spent = static_cast<std::uint64_t>(galaxy::qpc_now() - generated_start);
         interp_cpu_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -1113,13 +1113,13 @@ void RenderCore::advance_interp_sequence(bool flush) {
     }
     if (!flush) content_moment(1.0);
     interp_presenting_real_ = true;
-    renderer_.set_present_moment(flush ? 0 : slot);
+    set_picture_moment(flush ? 0 : slot);
     {
         const std::int64_t asked = flush ? now : slot;
         galaxy::pacing::describe(asked, content_moment_qpc(step_qpc, 1.0, asked), step_qpc, false);
     }
     render_generated_frame(1.0f);
-    renderer_.set_present_moment(0);
+    set_picture_moment(0);
     note_present_vblank(slot);
     interp_presenting_real_ = false;
     ++interp_sequences_;
@@ -1229,6 +1229,7 @@ void RenderCore::report_interp_stats() {
             << " failed=" << interp_failed_
             << " history-resets=" << counts.history_resets
             << " history-carried=" << counts.history_carried
+            << " clock-steps=" << counts.clock_steps
             << " real-only=" << real_only
             << " (overlay=" << interp_real_only_[0] << " other=" << interp_real_only_[1] << ")"
             << " motion(camera-cuts/game-cuts/teleports/flips)=" << pairing_.camera_cuts << '/' << pairing_.game_cuts << '/'
@@ -1293,6 +1294,9 @@ bool RenderCore::render_generated_frame(float t) {
         plant_gpu_ramp();
     }
     ListEntry& entry = *interp_entry_;
+    // Fitted with its own list's shape (PW6): the next list taken meanwhile set its own, and during a window drag in auto
+    // aspect the sequence's last in-between pictures took that one.
+    if (entry.aspect_word != 0u) ::galaxy::g_drawn_aspect_word.store(entry.aspect_word, std::memory_order_release);
     walk_frame(entry, interp_walk_time(entry, t, true), true);
     note_interp_walked(entry, t);
     return true;
@@ -1675,11 +1679,9 @@ void RenderCore::render_loop() {
         // RendererD3D12::present_to_swap_chain): no picture of its own is presented, no generated frame is made, and nothing
         // polls. A covered window is looked at every 100 ms to see whether the OS shows it again; the device and its
         // resources stay as they are, so a return costs no rebuild.
+        // A window in sight but not in front is shown as one in front, in-between pictures and all (PW4, render_api.h).
         const bool hidden = out_of_sight();
-        // Open but not in front (set_window_background): the game's own frames at its own rate, no generated frames and no
-        // repeated pictures.
-        const bool background = window_background_.load(std::memory_order_relaxed);
-        if (hidden || background) {
+        if (hidden) {
             try {
                 end_interp_sequences();
                 const std::int64_t now = galaxy::qpc_now();
@@ -1699,11 +1701,11 @@ void RenderCore::render_loop() {
         {
             std::unique_lock<std::mutex> lock(queue_mutex_);
             // Draining for a stop, out of sight or behind another window: queued frames present without generated frames.
-            interp_stopping_ = stop_render_thread_ || hidden || background;
+            interp_stopping_ = stop_render_thread_ || hidden;
             // A native overlay over a game showing no interpolated frames (the HOME Menu's paused game draws no 3D
             // scene): the latest frame again at each display slot, so the overlay keeps the rate play had instead of the
             // game's 60 Hz frame rate.
-            overlay_idle = !hidden && !background && !stop_render_thread_ && overlay_idle_presents();
+            overlay_idle = !hidden && !stop_render_thread_ && overlay_idle_presents();
             if (!overlay_idle) {
                 overlay_idle_due_qpc_ = 0;
             } else if (overlay_idle_due_qpc_ == 0) {
@@ -2041,6 +2043,7 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
     entry->pointer_response = chunk.pointer_response;
     entry->prerecorded_movie = chunk.prerecorded_movie;
     entry->movie_frame = chunk.movie_frame;
+    entry->aspect_word = chunk.aspect_word;
     entry->registry_ops = std::move(chunk.registry_ops);
     entry->texture_ops = std::move(chunk.texture_ops);
     entry->ops_waiting = true;
@@ -2161,6 +2164,9 @@ void RenderCore::report_movie_stats() {
                      static_cast<unsigned long long>(stats.cooked_seeks),
                      static_cast<unsigned long long>(stats.cooked_failed),
                      stats.cooked_decode_ms / static_cast<double>(stats.cooked_decoded));
+    }
+    if (stats.cadence_resyncs != 0u) {
+        std::fprintf(stderr, "[movie] cadence-resyncs=%llu\n", static_cast<unsigned long long>(stats.cadence_resyncs));
     }
 }
 
@@ -2426,7 +2432,13 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     if (render_movie_frame_.frame != MovieFrameMark::kNone || texture_store_.movie_override_active()) {
         movie_drawn_since_report_ = true;
         const bool due = movie_stats_report_.due();
-        texture_store_.set_movie_override(render_movie_frame_, movie_playback_.frame(render_movie_frame_));
+        // The frame of this picture's own present moment on a display of this refresh (MV3-MV5, MovieFrameClock); with
+        // neither known, the frame the step named.
+        const double present_seconds = picture_moment_qpc_ > 0 ? static_cast<double>(picture_moment_qpc_) /
+                                                                      static_cast<double>(galaxy::qpc_frequency())
+                                                                : -1.0;
+        texture_store_.set_movie_override(render_movie_frame_, movie_playback_.frame(render_movie_frame_, present_seconds,
+                                                                                    renderer_.display_refresh_hz()));
         // Once after its first 60 frames as well: a process ends without stopping this thread, and a test's fixed
         // steps play a movie in less wall time than the first four seconds.
         if (++movie_walks_ == 60u || due) {

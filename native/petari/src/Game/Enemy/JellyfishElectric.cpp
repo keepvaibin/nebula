@@ -1,4 +1,5 @@
 #include "Game/Enemy/JellyfishElectric.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
 #include "Game/Enemy/WalkerStateBindStarPointer.hpp"
@@ -186,6 +187,7 @@ void JellyfishElectric::exeRailGoal() {
     if (MR::isStep(this, mRailGoalWaitStep)) {
         if (mIsRailTurnBack) {
             MR::moveCoordAndTransToRailPoint(this, 0);
+            MotionSignal::newLife(this);  // back to the rail's start in one step: a placement
             const Vec3f& dir = MR::getRailDirection(this);
             mFront.x = dir.x;
             mFront.y = dir.y;

@@ -69,6 +69,15 @@ constexpr float kRtEmissionMost = 4.0f;
 constexpr float kRtShineMost = 16.0f;
 constexpr std::uint32_t kRtEnvTintKnown = 1u << 24u;
 
+// A mesh's cooked record in the pak's surfaces (rt_records.h), and which of its material's maps its textures are: albedo,
+// mask, normal, emission, height.
+struct RtRecordUse {
+    static constexpr std::uint32_t kNoRecord = 0xFFFFFFFFu;
+    static constexpr std::uint8_t kNoMap = 0xFFu;
+    std::uint32_t record = kNoRecord;
+    std::uint8_t maps[5] = {kNoMap, kNoMap, kNoMap, kNoMap, kNoMap};
+};
+
 // Item words 11 to 15 and 17 of a mesh (rt_glue.cpp): word 11 its class, flags, roughness and metal, a byte each; word 12
 // its colour under full light, a byte a channel, and the share of its look a painted reflection carries; word 14 its
 // emission (bits 0-23, kRtEmissionMost) and the sun's share on its far side x 63 (bits 26-31); word 15 a clear thing's

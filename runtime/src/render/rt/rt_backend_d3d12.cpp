@@ -125,6 +125,10 @@ struct Backend::State {
         bool written = false;  // a pass wrote it as u10 or u11 since its last change of use
     };
     std::vector<OwnBuffer> buffers;
+    // The upload copies of make_filled_buffer, each held until the frame that recorded its copy has finished (the frames
+    // counted by Backend::frame).
+    std::vector<std::pair<std::uint64_t, ComPtr<ID3D12Resource>>> uploads;
+    std::uint64_t frames = 0u;
     // Opacity micromaps: the device has DXR 1.2 and takes the ray queries' opt-in (pipeline_flags).
     bool micromaps = false;
     D3D12_PIPELINE_STATE_FLAGS pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
@@ -584,6 +588,8 @@ void Backend::free_structure(Structure& structure) noexcept { structure = Struct
 
 void Backend::frame(unsigned) noexcept {
     state_->counters_bound = false;  // the frame's first pass that counts zeroes them
+    ++state_->frames;
+    std::erase_if(state_->uploads, [&](const auto& upload) { return state_->frames > upload.first + kFramesToRelease; });
 }
 
 void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noexcept {
@@ -695,6 +701,7 @@ constexpr DXGI_FORMAT format_of(ImageFormat format) noexcept {
     case ImageFormat::Rgba32ui: return DXGI_FORMAT_R32G32B32A32_UINT;
     case ImageFormat::Rgba32f: return DXGI_FORMAT_R32G32B32A32_FLOAT;
     case ImageFormat::Rg32ui: return DXGI_FORMAT_R32G32_UINT;
+    case ImageFormat::R32ui: return DXGI_FORMAT_R32_UINT;
     }
     return DXGI_FORMAT_UNKNOWN;
 }
@@ -1110,6 +1117,37 @@ std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
     }
     state_->buffers.push_back(std::move(made));
     return static_cast<std::uint32_t>(state_->buffers.size() - 1u);
+}
+
+std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t> bytes, const char* name) {
+    State& s = *state_;
+    if (bytes.empty() || s.commands == nullptr) {
+        return kNoBuffer;
+    }
+    ComPtr<ID3D12Resource> upload = s.buffer(bytes.size(), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                             D3D12_RESOURCE_FLAG_NONE, L"Nebula RT Upload");
+    if (upload == nullptr) {
+        return kNoBuffer;
+    }
+    void* mapped = nullptr;
+    const D3D12_RANGE none{0u, 0u};
+    if (FAILED(upload->Map(0u, &none, &mapped)) || mapped == nullptr) {
+        return kNoBuffer;
+    }
+    std::memcpy(mapped, bytes.data(), bytes.size());
+    upload->Unmap(0u, nullptr);
+    const std::uint32_t buffer = make_buffer(bytes.size(), name);
+    if (buffer == kNoBuffer) {
+        return kNoBuffer;
+    }
+    // Made in write use (unordered access): a copy's destination for the copy, then back, so buffer_for's next change of
+    // use (to builds) finds it where make_buffer leaves one.
+    ID3D12Resource* const own = s.buffers[buffer].buffer.Get();
+    s.transition(own, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+    s.commands->CopyBufferRegion(own, 0u, upload.Get(), 0u, bytes.size());
+    s.transition(own, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    s.uploads.emplace_back(s.frames, std::move(upload));
+    return buffer;
 }
 
 void Backend::free_buffer(std::uint32_t buffer) noexcept {

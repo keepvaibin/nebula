@@ -39,6 +39,12 @@ enum class RuntimeInputMode : std::uint32_t {
 // matrix-encoded for a receiver that decodes it) on the front pair; 3.1, 5.1 and 7.1 where the device has them.
 enum class SpeakerChoice : std::uint8_t { Auto, Mono, Stereo, Encoded, Layout31, Layout51, Layout71 };
 
+// The game's sound response (audio_dsp.h DspProfile): Authored, the console's echo lines and matrix sample for sample (the
+// default), or Native, the reverb network and the device's own render. The space Native's reverb takes (audio_dsp.h
+// SpaceChoice): Auto from the game's echo lines, or one fixed.
+enum class SoundProfile : std::uint8_t { Authored, Native };
+enum class SoundSpace : std::uint8_t { Auto, Observatory, Underwater, Cave, OpenSpace };
+
 struct RuntimeAudioSettings {
     float master = 1.0f;
     float music = 1.0f;
@@ -50,6 +56,9 @@ struct RuntimeAudioSettings {
     // What the game plays on the Wii Remote speaker, mixed into the output; off unless chosen.
     float wiimote_speaker = 0.0f;
     SpeakerChoice speakers = SpeakerChoice::Auto;
+    SoundProfile profile = SoundProfile::Authored;
+    SoundSpace space = SoundSpace::Auto;
+    bool headphones = false;  // two channels heard on headphones: Native renders them binaurally
 
     friend bool operator==(const RuntimeAudioSettings&, const RuntimeAudioSettings&) = default;
 };
@@ -197,6 +206,10 @@ struct SystemLanguage {
 [[nodiscard]] const char* button_icons_key(ButtonIcons icons) noexcept;
 // "auto", "mono", "stereo", "encoded", "3.1", "5.1" or "7.1" (runtime_settings.ini audio_speakers).
 [[nodiscard]] const char* speaker_choice_key(SpeakerChoice choice) noexcept;
+// "authored" or "native" (runtime_settings.ini audio_profile).
+[[nodiscard]] const char* sound_profile_key(SoundProfile profile) noexcept;
+// "auto", "observatory", "underwater", "cave" or "open_space" (runtime_settings.ini audio_space).
+[[nodiscard]] const char* sound_space_key(SoundSpace space) noexcept;
 // "keep", "pause" or "mute" (runtime_settings.ini).
 [[nodiscard]] const char* focus_loss_key(FocusLoss focus_loss) noexcept;
 // "off", "fps" or "fps_frame_time" (runtime_settings.ini).

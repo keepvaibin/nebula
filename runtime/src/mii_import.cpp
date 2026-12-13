@@ -210,9 +210,17 @@ void load(Library& lib) {
     }
     lib.unknown = false;
     if (there) {
-        const std::vector<std::byte> bytes = read_file(lib.file);
-        std::optional<MiiCollection> read =
-            read_mii_library(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+        // SV9: a read that fails for a moment (a sync client, a virus scanner holding the file) is tried again
+        // (io::read_file), and one that still fails is not damage: nothing is loaded or written, and the next ask tries
+        // again. Damaged is only a file that was read whole and is not a library.
+        std::string bytes;
+        const io::ReadResult result = io::read_file(lib.file, bytes);
+        if (result != io::ReadResult::Read || bytes.size() > kMiiFileLimit) {
+            lib.loaded = false;
+            lib.unknown = true;
+            return;
+        }
+        std::optional<MiiCollection> read = read_mii_library(bytes);
         if (read) {
             lib.miis = std::move(*read);
         } else {

@@ -13,7 +13,7 @@
 //! lock), so a test that holds a pack's tables never changes what another test's cook reads, and a game's cook (its own
 //! worker threads) never sees them.
 
-use super::debake::{Overrides, Strength};
+use super::debake::Overrides;
 use super::hit_record::{check_glow_table, ReviewTable, WaterTable};
 use super::rt_data::{self, Parsed};
 use anyhow::Result;
@@ -66,7 +66,7 @@ impl PackTables {
         match kind {
             Kind::Materials => {
                 let review = ReviewTable::parse(text, label)?;
-                let debake = Overrides::parse_in(text, label, false)?;
+                let debake = Overrides::parse(text, label)?;
                 self.materials.push(review);
                 self.debake.push(debake);
             }
@@ -106,13 +106,9 @@ pub fn current() -> Option<Rc<PackTables>> {
     IN_USE.with(|held| held.borrow().clone())
 }
 
-/// A material's share of de-baking: the highest layer's row that gives one (a row with an empty `debake` cell gives
-/// none), else the shipped table's, else auto; a character's held to rt_census::CHARACTER_DEBAKE_MOST whatever gives it.
-pub fn debake_strength(stem: &str, material: &str) -> Strength {
-    let given = current()
-        .and_then(|packs| packs.debake.iter().rev().find_map(|table| table.row(stem, material)))
-        .unwrap_or_else(|| Overrides::shipped().strength(stem, material));
-    super::rt_census::character_debake(stem, material, given)
+/// How much of a material's painted light comes out of it, 0 to 1: the highest layer's row that says, else all of it.
+pub fn debake_share(stem: &str, material: &str) -> f64 {
+    current().and_then(|packs| packs.debake.iter().rev().find_map(|table| table.row(stem, material))).unwrap_or(1.0)
 }
 
 /// The packs' tables of a test: each layer a table of `kind`, the plan's order, the files named `Pack<n>/NebulaData/Rt.tsv`.
@@ -194,27 +190,14 @@ mod tests {
     }
 
     /// The shipped tables are read by the same readers a pack's are.
-    /// A pack's `auto` sets a material the shipped table fixes back to the default split; a pack's row matches the
-    /// material whatever the case of its name; an empty cell leaves the shipped share.
+    /// A pack's row matches the material whatever the case of its name; an empty cell says nothing.
     #[test]
-    fn a_packs_auto_and_its_names_case_stand_over_the_shipped_share() {
-        let (stem, material) = ("astrobasec", "floorline_v");
-        assert_eq!(debake_strength(stem, material), Strength::Fixed(0.0), "the shipped table fixes it");
-        let head = "model\tmaterial\tdebake\n";
-        for (row, want) in [
-            ("astrobasec\tfloorline_v\tauto\n", Strength::Auto),
-            ("AstroBaseC\tFloorLine_V\tAUTO\n", Strength::Auto),
-            ("astrobasec\tFLOORLINE_V\t0.7\n", Strength::Fixed(0.7)),
-            ("astrobasec\tfloor*\t0.4\n", Strength::Fixed(0.4)),
-            ("astrobasec\tfloorline_v\t\n", Strength::Fixed(0.0)),
-        ] {
-            let mut tables = PackTables::default();
-            tables.add(Kind::Materials, "NebulaData/RtMaterials.tsv", &format!("{head}{row}")).unwrap();
-            let _in_use = scope(tables);
-            assert_eq!(debake_strength(stem, material), want, "{row}");
+    fn a_packs_share_is_found_by_any_case_of_its_name() {
+        for (row, want) in [("ModelC\tLine_V\tAUTO\n", 1.0), ("modelc\tLINE_V\t0.7\n", 0.7), ("modelc\tline*\t0.4\n", 0.4), ("modelc\tline_v\t\n", 1.0)] {
+            let text = format!("model\tmaterial\tdebake\n{row}");
+            let _in_use = test_scope(&[(Kind::Materials, &text)]);
+            assert_eq!((debake_share("modelc", "line_v"), debake_share("other", "line_v")), (want, 1.0), "{row}");
         }
-        let mut tables = PackTables::default();
-        assert!(tables.add(Kind::Materials, "NebulaData/RtMaterials.tsv", &format!("{head}astrobasec\tfloorline_v\tsome\n")).is_err());
     }
 
     #[test]
@@ -225,7 +208,6 @@ mod tests {
         tables.add(Kind::Water, "rt_water.tsv", include_str!("../../data/rt_water.tsv")).unwrap();
         tables.add(Kind::Stages, "rt_stages.tsv", include_str!("../../data/rt_stages.tsv")).unwrap();
         tables.add(Kind::Effects, "rt_effects.tsv", include_str!("../../data/rt_effects.tsv")).unwrap();
-        assert!(!tables.debake[0].strength("astrobasec", "floorline_v").eq(&Strength::Auto), "its debake rows are read too");
     }
 
     /// The class names a row's `class` is refused with are the ones it is read with.

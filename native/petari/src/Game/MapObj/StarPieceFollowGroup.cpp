@@ -44,8 +44,10 @@ void StarPieceFollowGroup::init(const TableIter& rIter) {
 
     mPieces = new StarPiece*[mNumPiecesTotal];
     mPieceOffsets = new Vec3f[mNumPiecesTotal];
+    const u32 phasePlacement = StarPiece::makePhasePlacement(rIter);
     for (int i = 0; i < mNumPiecesTotal; i++) {
         mPieces[i] = new StarPiece("フォロースターピース");
+        mPieces[i]->setPhaseKey(phasePlacement, static_cast< u32 >(i));  // F4: each its own phase
         mPieces[i]->initWithoutIter();
         mPieces[i]->makeActorDead();
     }

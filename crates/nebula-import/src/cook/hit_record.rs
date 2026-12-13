@@ -7,6 +7,7 @@
 //! The model writes the result as its optional RTMT section (rt_measure.rs). The combiner and the maps' marks (ramp,
 //! highlight sprite, fade) are material_marks.rs; this file reads their result.
 
+use super::rt_marks;
 use super::pack_tables;
 use super::material_marks::{evaluate, hue_saturation, luminance, normal_maps};
 use super::model_ir::{read_file, MaterialIr, ModelIr, PbrMaterial, Source, StageIr, NONE, PBR_BLEND, PBR_DOUBLE_SIDED, PBR_MASK, PBR_UNLIT};
@@ -232,8 +233,6 @@ pub struct Twins {
     /// Each near material's area (its meshes' triangles, square units), in `near`'s order.
     areas: std::collections::HashMap<String, Vec<f64>>,
     bloom: std::collections::HashMap<String, std::collections::HashSet<String>>,
-    /// Each model's de-baking references by material (lower-case name), for its far twins (debake.rs Reference).
-    debake: std::collections::HashMap<String, std::collections::HashMap<String, super::debake::Reference>>,
 }
 
 static TWINS: std::sync::RwLock<Option<Twins>> = std::sync::RwLock::new(None);
@@ -245,7 +244,6 @@ pub fn twins_begin() {
             near: std::collections::HashMap::new(),
             areas: std::collections::HashMap::new(),
             bloom: std::collections::HashMap::new(),
-            debake: std::collections::HashMap::new(),
         });
 }
 
@@ -273,31 +271,20 @@ pub fn twins_add(name: &str, bytes: &[u8]) {
         .collect();
     // Its materials' areas (a far twin's class is its near model's of the largest area).
     let areas = super::rt_measure::twin_areas(&ir);
-    // Its de-baking references (a main model's; a twin's are never read), complete before any cook starts.
-    let references = if near_stem(&stem).is_some() { Default::default() } else { super::model_write::debake_references(&ir, &stem) };
     let mut twins = TWINS.write().unwrap_or_else(|e| e.into_inner());
     let Some(twins) = twins.as_mut() else { return };
     twins.areas.entry(stem.clone()).or_insert(areas);
+    // C-13: the game's file convention: the model its bloom pass draws again.
     if let Some(base) = stem.strip_suffix("bloom") {
         twins.bloom.entry(base.to_string()).or_default().extend(materials.iter().map(|(n, _)| n.clone()));
     }
-    twins.debake.entry(stem.clone()).or_insert(references);
     twins.near.entry(stem).or_insert(materials);
 }
 
 /// The main model's stem of a far twin's (`stem` ends "low", "middle" or "break"), None for any other model.
 fn near_stem(stem: &str) -> Option<&str> {
+    // C-13: the game's file convention, and no guess about what a thing is made of.
     stem.strip_suffix("low").or_else(|| stem.strip_suffix("middle")).or_else(|| stem.strip_suffix("break"))
-}
-
-/// The de-baking references of a far twin's main model, by lower-case material name (None: not a twin, or its main
-/// model is not in the pak). Its materials the twin shares are lifted to the same light, so that switching the
-/// level of detail never pops a material's brightness.
-pub fn twin_debake(stem: &str) -> Option<std::collections::HashMap<String, super::debake::Reference>> {
-    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    let base = near_stem(&stem)?;
-    let twins = TWINS.read().unwrap_or_else(|e| e.into_inner());
-    twins.as_ref()?.debake.get(base).cloned()
 }
 
 /// For a far twin's material (`stem` ends "low", "middle" or "break" (a breaking piece) and its
@@ -328,14 +315,14 @@ pub fn twin_of(stem: &str, material: &str, by_name: bool) -> Option<(String, Str
     near.iter().find(|(_, r)| r.class == most).map(|(n, r)| (base.to_string(), n.clone(), r.clone()))
 }
 
-/// The rules that read a material's own row or name and stand over its near twin's class: a review row, a water row
-/// (still or falling) and lava or a sun by its name. A far twin's water (cocotwinalow water_low_v) stays water and its
+/// The rules that read a material's own row and stand over its near twin's class: a review row, a water row
+/// (still or falling) and lava or a sun by its row. A far twin's water (cocotwinalow water_low_v) stays water and its
 /// magma (koopavs3cylinderinsideplanetlow magma_lod_v) a hot body, where the near model's most common class would
 /// have made each an opaque dielectric.
 pub const OWN_ROW_RULES: [&str; 4] =
-    ["the review (rt_materials.tsv)", "water (rt_water.tsv)", "falling water or foam (rt_water.tsv)", "lava or a sun, by its name"];
+    ["the review (rt_materials.tsv)", "water (rt_water.tsv)", "falling water or foam (rt_water.tsv)", "lava or a sun (rt_marks.tsv)"];
 
-/// A far twin's material takes its near model's class and numbers (twin_of), unless its own row or name chose its class
+/// A far twin's material takes its near model's class and numbers (twin_of), unless its own row chose its class
 /// (OWN_ROW_RULES). Its colour, maps and emission stay its own. A material the near model has no material of its name
 /// for takes the near model's most common class only where that is not a clear one (glass, water, translucent) over an
 /// opaque reading of its own: Good Egg's far capsule model holds its tower's blocks too, and by the near model's most
@@ -413,37 +400,23 @@ fn glow_row<'a>(table: &'a str, wanted: &str) -> Option<(&'a str, &'a str)> {
 
 /// The light a material of the model `stem` gives: its colour and, last, its strength (0: none). From the table by
 /// the model's name; else a surface that is added to what is behind it and bright lights by its own colour.
-/// Whether a material is a shadow drawn by hand: a model made to be something's shadow (the player's shadow, a
-/// launch star's, a boss's: the file is named so), one of the drop shadows' volumes, or a shadow decal among a
-/// model's materials (named so, and blended or painted). `kagenasi` is "without shadow": not one.
+/// Whether a material is a shadow drawn by hand (rt_marks.tsv): every material of a model made to be something's shadow
+/// (the player's, a launch star's, a boss's, a drop shadow's volume), or a shadow decal among a model's materials,
+/// blended or painted.
 pub fn drawn_shadow(stem: &str, material: &str, class: Class) -> bool {
-    let stem = stem.to_ascii_lowercase();
-    let material = material.to_ascii_lowercase();
-    if stem.contains("withoutshadow") || material.contains("kagenasi") {
+    let (model, material) = (rt_marks::model(stem), rt_marks::material(material));
+    if model.and(material).has(rt_marks::NO_SHADOW) {
         return false;
     }
-    if stem.ends_with("shadow") || stem.starts_with("shadowvolume") {
-        return true;
-    }
-    (material.starts_with("shadow") || material.ends_with("shadow") || material.contains("shadow_") || material.contains("shadow0"))
-        && matches!(class, Class::Translucent | Class::Painted | Class::Glass)
+    model.has(rt_marks::SHADOW) || (material.has(rt_marks::SHADOW) && matches!(class, Class::Translucent | Class::Painted | Class::Glass))
 }
 
-/// Whether a material is lava or a sun's surface by its name: lava (Lava_v, LavaMat_v, Lava_m_v, Lava2_v, not
-/// LavaRock_v), magma, yougan ("lava"), sunmat, sun_mat; not on a bloom copy, an Observatory miniature or a sky.
-/// `stem` and `material` lower case.
+/// Whether a material is lava or a sun's surface (rt_marks.tsv); not on a bloom copy, an Observatory miniature or a sky.
 pub(super) fn lava_or_sun(stem: &str, material: &str) -> bool {
-    if stem.ends_with("bloom") || stem.starts_with("mini") || stem.starts_with("vr") {
-        return false;
-    }
-    let lava = material.strip_prefix("lava").is_some_and(|rest| {
-        rest.is_empty() || rest.starts_with('_') || rest.starts_with("mat") || rest.starts_with(|c: char| c.is_ascii_digit())
-    });
-    // prominencemat: the prominence stages' lava falls.
-    lava || ["magma", "yougan", "sunmat", "sun_mat", "prominencemat"].iter().any(|p| material.starts_with(p))
+    !rt_marks::model(stem).has(rt_marks::COPY) && rt_marks::material(material).has(rt_marks::LAVA)
 }
 
-/// What the sheen's name and model say its body is.
+/// What the sheen's and its model's rows (rt_marks.tsv) say its body is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SheenKind {
     Crystal,
@@ -452,37 +425,24 @@ pub enum SheenKind {
     Unknown,
 }
 
-/// What part of a face a material is, by its name: 2 an eye (eye, pupil, hitomi; not a lid), 1 another
-/// face part (a lid, mouth, lip, moustache, cheek, eyebrow, lash, tooth, a name beginning "face"), 0 none. A part of a
-/// skinned mesh (a character's, programs.rs mesh_skinned) is a face part: face_plain, never a sheen layer, and its
-/// program takes the game's light as any other. A light, a cone or a beam (NOT_A_FACE_WORDS: Kingfin's and Megaleg's
-/// eye-light cones, an eye beamer's beam) is none: a skinned eye-light is never made a matte face part.
+/// What part of a face a material is (rt_marks.tsv): 2 an eye (not a lid), 1 another face part (a lid, a mouth, a lip, a
+/// moustache, a cheek, an eyebrow, a lash, a tooth), 0 none. A part of a skinned mesh (a character's, programs.rs
+/// mesh_skinned) is a face part: face_plain, never a sheen layer, and its program takes the game's light as any other. A
+/// light, a cone or a beam (Kingfin's and Megaleg's eye-light cones, an eye beamer's beam) is none.
 pub fn face_kind(material: &str) -> u32 {
-    let name = material.to_ascii_lowercase();
-    if NOT_A_FACE_WORDS.iter().any(|w| name.contains(w)) {
-        return 0;
-    }
-    if (name.contains("eye") || name.contains("pupil") || name.contains("hitomi")) && !name.contains("lid") {
-        return 2;
-    }
-    let part = ["eye", "mouth", "kuchi", "mustache", "moustache", "hige", "cheek", "mayu", "matuge", "tooth", "teeth"]
-        .iter()
-        .any(|w| name.contains(w));
-    if part || name.starts_with("lip") || name.starts_with("face") {
-        1
+    let marks = rt_marks::material(material);
+    if marks.has(rt_marks::EYE) {
+        2
     } else {
-        0
+        u32::from(marks.has(rt_marks::FACE))
     }
 }
 
-/// An eye (face_kind's 2) that is no light by its name (an eye-light cone, a beamer's beam): it is never a
+/// An eye (face_kind's 2; an eye-light cone or a beamer's beam is none): it is never a
 /// mirror ball (finish) and never glows with its model (glow_with_rule).
 pub fn is_eye(material: &str) -> bool {
     face_kind(material) == 2
 }
-
-/// The words of a light, a cone or a beam: no face part (face_kind), never an eye (is_eye).
-pub const NOT_A_FACE_WORDS: [&str; 3] = ["light", "cone", "beam"];
 
 /// A face part is a plain surface: no light through it (the thin sheet's), and no mirror, clear or metal
 /// class (an environment map's, a painted sprite's): a dielectric at 0.45. Its painted reflection stays as drawn (a
@@ -499,14 +459,12 @@ pub fn face_plain(r: &mut Reading) {
 }
 
 pub fn sheen_kind(stem: &str, material: &str) -> SheenKind {
-    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    let name = material.to_ascii_lowercase();
-    let has = |w: &str| name.contains(w) || stem.contains(w);
-    if has("ice") {
+    let marks = rt_marks::model(stem).and(rt_marks::material(material));
+    if marks.has(rt_marks::OVER_ICE) {
         SheenKind::Ice
-    } else if has("glass") {
+    } else if marks.has(rt_marks::OVER_GLASS) {
         SheenKind::Glass
-    } else if has("crystal") || has("jewel") || name.starts_with("cry") || name.contains("hilight") {
+    } else if marks.has(rt_marks::OVER_CRYSTAL) {
         SheenKind::Crystal
     } else {
         SheenKind::Unknown
@@ -514,7 +472,7 @@ pub fn sheen_kind(stem: &str, material: &str) -> SheenKind {
 }
 
 /// A painted sheen drawn as an added layer: added to what is behind it (blend
-/// 2), half or more of its look a painted environment map, no glow by the tables nor by its name. While tracing it is
+/// 2), half or more of its look a painted environment map, no glow by the tables nor by its own row. While tracing it is
 /// not drawn: the body it covers mirrors for real (sheen_roles).
 pub fn sheen_layer(stem: &str, material: &str, r: &Reading) -> bool {
     let s = &r.signals;
@@ -523,7 +481,7 @@ pub fn sheen_layer(stem: &str, material: &str, r: &Reading) -> bool {
     }
     let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
     let name = material.to_ascii_lowercase();
-    if ["glow", "bloom", "starlight", "beam", "fire", "flash"].iter().any(|w| name.contains(w)) {
+    if rt_marks::material(material).has(rt_marks::GLOWS) {
         return false;
     }
     let one = format!("{stem}/{name}");
@@ -743,30 +701,11 @@ pub const GLOW_CLASS: u8 = 3;
 /// The game's own bloom pass: a material its `*bloom` twin draws again.
 pub const GLOW_BLOOM: u8 = 4;
 
-/// The kind of light a glowing material is, by its own name, else its model's, and its luminance
+/// The kind of light a glowing material is, by its own row of rt_marks.tsv, else its model's, and its luminance
 /// (candela a square metre of the surface as the eye sees it; CHOSEN, the emitter sweep tunes them). rt_glow.tsv rows
 /// `class:<kind>` override the value.
 pub fn glow_kind(stem: &str, material: &str) -> (&'static str, f32) {
-    fn kind_of(s: &str) -> Option<(&'static str, f32)> {
-        let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
-        if has(&["lava", "magma", "yougan", "prominence"]) {
-            Some(("lava", 300.0))
-        } else if has(&["electric", "thunder", "laser", "beam", "spark"]) {
-            Some(("electric", 600.0))
-        } else if has(&["fire", "flame", "meramera"]) || s.starts_with("sun") {
-            Some(("fire", 400.0))
-        } else if has(&["crystal", "jewel"]) {
-            Some(("crystal", 40.0))
-        } else if has(&["lamp", "lantern", "window", "neon", "light"]) {
-            Some(("lamp", 250.0))
-        } else if has(&["star"]) {
-            Some(("star", 200.0))
-        } else {
-            None
-        }
-    }
-    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    kind_of(&material.to_ascii_lowercase()).or_else(|| kind_of(&stem)).unwrap_or(("glow", 150.0))
+    rt_marks::material(material).light().or_else(|| rt_marks::model(stem).light()).unwrap_or(rt_marks::PLAIN_LIGHT)
 }
 
 /// The light a material of the model `stem` gives: its colour and, last, its strength (0: none; above 0 candela,
@@ -838,7 +777,7 @@ pub fn glow_with_rule(stem: &str, material: &str, r: &Reading) -> ([f32; 4], u8)
             return NONE;
         }
         let c = if parts.len() == 3 { [parts[0], parts[1], parts[2]] } else { own() };
-        // A row of lava or a sun (its strength set by the energy audit) keeps the name rule: still a hot body.
+        // A row of lava or a sun (its strength set by the energy audit) is still a hot body.
         return ([c[0], c[1], c[2], strength], if lava_or_sun(&stem, &name) { GLOW_NAME } else { GLOW_ROW });
     }
     // A far twin's material glows as its near model's of the same name.
@@ -847,10 +786,7 @@ pub fn glow_with_rule(stem: &str, material: &str, r: &Reading) -> ([f32; 4], u8)
     }
     // Not a light by data: the sky, a bloom pass's twin (the game's second draw of a glow), an
     // Observatory miniature, a painted sheen that is not drawn while tracing, what light passes through.
-    if stem.ends_with("sky")
-        || stem.starts_with("vr")
-        || stem.ends_with("bloom")
-        || stem.starts_with("mini")
+    if rt_marks::model(&stem).has(rt_marks::SKY.and(rt_marks::COPY))
         || matches!(r.class, Class::Translucent | Class::Glass | Class::WaterFoam)
         || sheen_layer(&stem, material, r)
     {
@@ -947,7 +883,7 @@ pub fn vertex_shown(m: &MaterialIr) -> f32 {
     let slope = (at(1.0 / 16.0) - at(1.0 / 32.0)) * 32.0;
     if slope.is_finite() { slope.clamp(1.0, VERTEX_SHOWN_MOST) } else { 1.0 }
 }
-/// The most vertex_shown gives (debake.rs GAIN_CAP's octaves).
+/// The most vertex_shown gives.
 pub const VERTEX_SHOWN_MOST: f32 = 4.0;
 
 /// raster_colour with the vertex colour at `vertex` (grey, 0 to 1) where a channel reads it.
@@ -1222,14 +1158,13 @@ fn alpha_test_always(m: &MaterialIr) -> bool {
 }
 
 /// The class and numbers the signals give (the design's 2b.3, the rules that need the material alone).
-/// Whether a material's name says it is falling water: "fallmat" or "fallback" (FallMat, DxFallMat, ExFallMatSplash,
-/// FallBackFaceMat ...: every Fall material of the census) or "taki" (waterfall) at its start; not OtaKing, Rainfall.
-/// A clear material's index and roughness by what the census names it: crystal 1.8 (as the art asks), ice
-/// 1.31 and a little rough, other glass 1.5. `stem` and `name` lower case.
+/// A clear material's index and roughness (rt_marks.tsv): crystal 1.8 (as the art asks), ice 1.31 and a little rough,
+/// other glass 1.5.
 fn clear_kind(stem: &str, name: &str) -> (f32, Option<f32>) {
-    if name.starts_with("cry") || stem.contains("crystal") {
+    let marks = rt_marks::model(stem).and(rt_marks::material(name));
+    if marks.has(rt_marks::CRYSTAL) {
         (1.8, None)
-    } else if name.starts_with("ice") || stem.starts_with("ice") || stem.ends_with("ice") {
+    } else if marks.has(rt_marks::ICE) {
         (1.31, Some(0.08))
     } else {
         (1.5, None)
@@ -1389,14 +1324,9 @@ pub fn ray_glow(r: &Reading, glow: &super::model_ir::RayGlow) -> [f32; 4] {
     [c[0], c[1], c[2], glow.strength]
 }
 
-fn falling_water(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name.contains("fallmat") || name.contains("fallback") || name.starts_with("taki")
-}
-
-/// Falling water by its name (falling_water), or foam.
-pub(super) fn foam_or_fall(name: &str) -> bool {
-    falling_water(name) || name.to_ascii_lowercase().contains("foam")
+/// Falling water (rt_marks.tsv): a waterfall's or a splash's sheet, or foam.
+pub(super) fn falling_water(name: &str) -> bool {
+    rt_marks::material(name).has(rt_marks::FALL)
 }
 
 /// WaterFoam's numbers: matte (roughness 1: no mirror of its own), a lit sheet that lets half the light through, no
@@ -1456,12 +1386,12 @@ pub fn read(m: &MaterialIr) -> Reading {
         r.class = Class::Emissive;
         r.emission = s.unlit.map(|v| (v * 2.0).min(4.0));
         r.rule = "added to what is behind it";
-    } else if s.blend != 0 && foam_or_fall(&m.name) {
+    } else if s.blend != 0 && falling_water(&m.name) {
         // A waterfall's sheet is drawn as glass is (warped or reflecting, blended), but its colour is the white water
         // (an aerated, lit, translucent sheet; not glass, whose colour gives way to what is behind it, and not
         // deep water, which absorbs by depth).
         foam_numbers(&mut r);
-        r.rule = "falling water or foam (named so), blended";
+        r.rule = "falling water or foam (rt_marks.tsv), blended";
     } else if s.blend != 0 && (s.environment || s.warp) {
         r.class = Class::Glass;
         r.roughness = 0.02;
@@ -1700,6 +1630,7 @@ impl WaterTable {
 
     /// The first row for the material `name` of the model `stem` (its file stem).
     pub fn row_for(&self, stem: &str, name: &str) -> Option<&WaterRow> {
+        // C-13: the table's own rows, by the names they are for.
         self.0.iter().find(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name))
     }
 
@@ -1716,6 +1647,7 @@ const MATERIALS_TABLE: &str = include_str!("../../data/rt_materials.tsv");
 fn name_matches(pattern: &str, name: &str) -> bool {
     let (pattern, name) = (pattern.trim().to_ascii_lowercase(), name.to_ascii_lowercase());
     match pattern.strip_suffix('*') {
+        // C-13: a table's row for the names that begin so.
         Some(head) => name.starts_with(head),
         None => pattern == name,
     }
@@ -1781,7 +1713,7 @@ fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str
         r.twin_backface = row.twin_backface;
         r.wave_scale = row.wave_scale;
     }
-    if is_water && foam_or_fall(name) {
+    if is_water && falling_water(name) {
         // A water row that is falling water or foam is no deep water: an aerated sheet (RT-ZERO-CIRCLE-SPEC trap 11).
         foam_numbers(r);
         r.rule = "falling water or foam (rt_water.tsv)";
@@ -1797,7 +1729,7 @@ fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str
     // 64: no share, no shadow, no added light) and to every ray; glow_of makes them lights. The review's rows after.
     if lava_or_sun(&stem, &name.to_ascii_lowercase()) && !matches!(r.class, Class::Water | Class::Glass | Class::Translucent) {
         r.class = Class::Emissive;
-        r.rule = "lava or a sun, by its name";
+        r.rule = "lava or a sun (rt_marks.tsv)";
     }
     // White water: a fall's or a splash's sheet scatters white, none of its art's tint, whatever its
     // class (an opaque painted sheet too). Glass and water keep theirs; the review's rows come after.
@@ -1805,7 +1737,7 @@ fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str
         r.tint_keep = 0.0;
     }
     // The clear classes: the surface untinted, the colour absorption; glass's index by
-    // its name. The review's rows come after and may say otherwise.
+    // its row (rt_marks.tsv). The review's rows come after and may say otherwise.
     if r.class == Class::Glass || r.class == Class::Water {
         r.tint_keep = 0.0;
     }
@@ -2127,22 +2059,22 @@ pub const FOLIAGE_THROUGH: f32 = 0.6;
 pub const CLOUD_THROUGH: f32 = 0.5;
 pub const FALL_THROUGH: f32 = 0.3;
 
-/// A material's through-light by its name (lower case): a fall or foam FALL_THROUGH (whatever its class:
-/// 0.3); leaves FOLIAGE_THROUGH, a cloud CLOUD_THROUGH, only on a class that takes light on its body
-/// (dielectric, gloss, painted, ramp), never a sky's.
+/// A material's through-light (rt_marks.tsv): falling water FALL_THROUGH whatever its class; leaves FOLIAGE_THROUGH, a
+/// cloud CLOUD_THROUGH, only on a class that takes light on its body (dielectric, gloss, painted, ramp), never a sky's.
 pub fn foliage_through(stem: &str, name: &str, r: &Reading) -> f32 {
-    if stem.ends_with("sky") || stem.starts_with("vr") {
+    if rt_marks::model(stem).has(rt_marks::SKY) {
         return 0.0;
     }
-    if falling_water(name) || name.contains("foam") {
+    let marks = rt_marks::material(name);
+    if marks.has(rt_marks::FALL) {
         return FALL_THROUGH;
     }
-    if !matches!(r.class, Class::Dielectric | Class::Gloss | Class::Painted | Class::Ramp) || stem.ends_with("sky") || stem.starts_with("vr") {
+    if !matches!(r.class, Class::Dielectric | Class::Gloss | Class::Painted | Class::Ramp) {
         return 0.0;
     }
-    if ["leaf", "leaves", "happa", "bush"].iter().any(|w| name.contains(w)) {
+    if marks.has(rt_marks::LEAVES) {
         FOLIAGE_THROUGH
-    } else if name.contains("cloud") {
+    } else if marks.has(rt_marks::CLOUD) {
         CLOUD_THROUGH
     } else {
         0.0
@@ -2160,26 +2092,6 @@ fn srgb_to_linear(c: f32) -> f32 {
 fn linear_to_srgb(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
     if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
-}
-
-/// A metal's kind by a name (lower case): METAL_KINDS' place + 1, 0 none. Gold and silver before iron
-/// (FixIronGold_v, FixIronSilver_v).
-pub fn metal_kind_named(name: &str) -> u8 {
-    const NAMES: [(&str, u8); 12] = [
-        ("gold", 1),
-        ("silver", 2),
-        ("platinum", 7),
-        ("copper", 3),
-        ("bronze", 3),
-        ("brass", 6),
-        ("chrome", 5),
-        ("iron", 4),
-        ("steel", 4),
-        ("bolt", 4),
-        ("screw", 4),
-        ("chain", 4),
-    ];
-    NAMES.iter().find(|(n, _)| name.contains(n)).map_or(0, |&(_, k)| k)
 }
 
 /// A metal's kind by its art colour (sRGB): saturated (0.3 and over) gold from 35 to 65 degrees, copper from 5 to
@@ -2208,13 +2120,13 @@ pub fn metal_finish(stem: &str, material: &str, r: &mut Reading) {
     if r.metal_kind == 255 {
         return;
     }
-    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    // Its review row's, its own name's row (rt_marks.tsv), its model's, its colour.
     let mut kind = r.metal_kind;
     if kind == 0 {
-        kind = metal_kind_named(&material.to_ascii_lowercase());
+        kind = rt_marks::material(material).metal();
     }
     if kind == 0 {
-        kind = metal_kind_named(&stem);
+        kind = rt_marks::model(stem).metal();
     }
     if kind == 0 {
         kind = metal_kind_of_colour(r.base);
@@ -2758,9 +2670,9 @@ lake	Body	painted				0.24 0.51 0.68
         }
         assert!(lin[0] > lin[2], "still gold");
         // Silver before iron; a generic name by its colour; a painted (green) metal keeps its colour; `art` keeps it.
-        assert_eq!(metal_kind_named("fixironsilver_v"), 2);
-        assert_eq!(metal_kind_named("fixirongold"), 1);
-        assert_eq!(metal_kind_named("boltmat_v"), 4);
+        assert_eq!(rt_marks::material("fixironsilver_v").metal(), 2);
+        assert_eq!(rt_marks::material("fixirongold").metal(), 1);
+        assert_eq!(rt_marks::material("boltmat_v").metal(), 4);
         assert_eq!(metal_kind_of_colour([0.9, 0.9, 0.88]), 2);
         assert_eq!(metal_kind_of_colour([0.3, 0.3, 0.32]), 4);
         assert_eq!(metal_kind_of_colour([0.9, 0.7, 0.2]), 1);
@@ -2973,10 +2885,7 @@ lake	Body	painted				0.24 0.51 0.68
             near: std::collections::HashMap::new(),
             areas: std::collections::HashMap::new(),
             bloom: std::collections::HashMap::new(),
-            debake: std::collections::HashMap::new(),
         };
-        let shared = super::super::debake::Reference { fit: None, shade: 0.5 };
-        twins.debake.insert("testtwin".into(), [("road_v".to_string(), shared.clone())].into_iter().collect());
         twins.near.insert("testtwin".into(), vec![("road_v".into(), gloss.clone()), ("grass_v".into(), plain.clone()),
                                                   ("rock_v".into(), plain.clone())]);
         twins.bloom.insert("testtwin".into(), ["grass_v".to_string()].into_iter().collect());
@@ -2995,7 +2904,7 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!(none.class, Class::Metal);
         // A far twin's own water row or lava name keeps its class over the near model's most common one.
         for (rule, class) in [("water (rt_water.tsv)", Class::Water), ("falling water or foam (rt_water.tsv)", Class::WaterFoam),
-                              ("lava or a sun, by its name", Class::Emissive)] {
+                              ("lava or a sun (rt_marks.tsv)", Class::Emissive)] {
             let mut own = read(&painted());
             (own.class, own.rule) = (class, rule);
             follow_twin("testtwinlow", "Water_low_v", &mut own);
@@ -3004,11 +2913,6 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!(glow_with_rule("testtwin", "Grass_v", &plain).1, GLOW_BLOOM);
         assert_eq!(glow_with_rule("testtwinlow", "Grass_v", &plain).1, GLOW_BLOOM, "the near one's glow");
         assert_eq!(glow_with_rule("testtwin", "Rock_v", &plain).1, GLOW_NONE);
-        // The main model's de-baking references reach its far twins only.
-        assert_eq!(twin_debake("testtwinlow").and_then(|m| m.get("road_v").cloned()), Some(shared));
-        assert!(twin_debake("testtwinmiddle.arc").is_some());
-        assert!(twin_debake("testtwin").is_none(), "a main model takes none");
-        assert!(twin_debake("othermodellow").is_none(), "no main model in the pak");
         // A near model mostly clear (Good Egg's capsule: its ice): a far material of another name keeps its own opaque
         // reading; one of the same name, and a clear one of its own, take the near class.
         let mut ice = read(&painted());
@@ -3064,7 +2968,7 @@ lake	Body	painted				0.24 0.51 0.68
                      "FallBackFaceMat_v", "AxCupFallMatBackFace_v_x"] {
             assert!(falling_water(name), "{name}");
         }
-        for name in ["glass_v_x", "OtaKingLow_a_v", "crystal_v", "WaterMat_v_x", "Rainfall_v", "FallenLeaf_v"] {
+        for name in ["glass_v_x", "OtaKingLow_a_v", "crystal_v", "WaterMat_v_x", "Rainfall_v", "FallenLeaf_v", "MyFallMat_v"] {
             assert!(!falling_water(name), "{name}");
         }
     }
@@ -3084,7 +2988,7 @@ lake	Body	painted				0.24 0.51 0.68
 
     #[test]
     fn blended_falling_water_and_foam_read_as_water_foam() {
-        // A blended sheet named as falling water or foam is water foam (an aerated lit sheet, number 10); the same
+        // A blended sheet whose row is falling water is water foam (an aerated lit sheet, number 10); the same
         // blend under another name stays translucent, and an opaque painted sheet keeps its class.
         let blended = |name: &str| {
             let mut m = painted();
@@ -3092,7 +2996,7 @@ lake	Body	painted				0.24 0.51 0.68
             (m.blend_type, m.blend_src, m.blend_dst) = (1, 4, 5);
             read(&m)
         };
-        for name in ["DxFallMat_v_x", "FallBackFaceMat_v", "taki_v_x", "SeaFoam_v"] {
+        for name in ["DxFallMat_v_x", "FallBackFaceMat_v", "taki_v_x"] {
             let r = blended(name);
             assert_eq!(r.class, Class::WaterFoam, "{name}");
             assert_eq!(r.class as u8, 10);
@@ -3108,7 +3012,7 @@ lake	Body	painted				0.24 0.51 0.68
 
     #[test]
     fn a_water_row_that_is_falling_water_is_foam_and_still_water_stays_water() {
-        let rows = "model\tmaterial\nsomeplanet\tFallMat_v_x\nsomeplanet\tWaterMat_v_x\nsomeplanet\tCupFoam*\n";
+        let rows = "model\tmaterial\nsomeplanet\tFallMat_v_x\nsomeplanet\tWaterMat_v_x\nsomeplanet\tDxFall*\n";
         let finished = |name: &str| {
             let mut r = read(&painted());
             finish_with_tables(&WaterTable::parse(rows).unwrap(), "", "someplanet", name, 5.0, &super::super::model_ir::RayRows::default(), &mut r);
@@ -3117,7 +3021,7 @@ lake	Body	painted				0.24 0.51 0.68
         let fall = finished("FallMat_v_x");
         assert_eq!(fall.class, Class::WaterFoam);
         assert!(fall.roughness == 1.0 && fall.transmission == 0.5 && fall.tint_keep == 0.0, "not deep water: no absorption, matte, no tint");
-        assert_eq!(finished("CupFoam_v").class, Class::WaterFoam, "a row's trailing * and a foam name");
+        assert_eq!(finished("DxFallMat_v_x").class, Class::WaterFoam, "a row's trailing * and falling water");
         let still = finished("WaterMat_v_x");
         assert_eq!(still.class, Class::Water);
         assert!((still.ior - 1.33).abs() < 1e-6 && still.transmission == 1.0 && still.roughness < 0.1, "still water keeps its clear, absorbing form");

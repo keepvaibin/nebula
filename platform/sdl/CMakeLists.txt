@@ -133,6 +133,8 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/texture_pack.cpp
     ${rt}/render/texture_pack_codecs.cpp
     ${rt}/render/movie_playback.cpp
+    ${rt}/render/movie_upscale.cpp
+    ${rt}/render/frame_snapshot.cpp
     ${rt}/movie_video.cpp
     ${rt}/render/frame_pass.cpp
     ${rt}/render/post_process_settings.cpp
@@ -224,6 +226,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/tilt.cpp
     ${rt}/audio_mixer.cpp
     ${rt}/speaker_law.cpp
+    ${rt}/audio_dsp.cpp
     ${rt}/native_audio.cpp
     ${rt}/movie_audio.cpp
     ${rt}/atomic_file.cpp

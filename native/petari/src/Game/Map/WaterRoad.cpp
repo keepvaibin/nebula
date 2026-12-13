@@ -19,6 +19,7 @@
 #include "Game/Util/PlacementUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/PlayerUtil.hpp"
@@ -55,6 +56,25 @@ namespace {
     const f32 sTexSpeedU1 = -0.0015f;
     const f32 sTexSpeedV1 = -0.005f;
     const f32 sTexSpeedV2 = -0.005f;
+    // 1024 repeats: below 2^10 a float holds a scroll to 2^-14 of a repeat (a sixteenth of a texel of a 1024 map), and a
+    // step of 0.001 keeps its rate within 3%.
+    const f32 cScrollBound = 1024.0f;
+    // T1/T2 (audit 01 2.5; audit 03 W3): a visual scroll or angle is a running sum, never wrapped, so the renderer's
+    // pictures between two game steps never sweep back across a repeat. It is kept within `bound`, a whole number of
+    // repeats chosen so the value stays exact to far under a texel (scrolls) or inside the range the shaders' sine and
+    // cosine are specified over (angles). Taking `bound` off is exact (Sterbenz: the value is within [bound, 2 bound])
+    // and shows the same texels and the same angle; `rRebased` is set on that step, so the owner can start a new motion
+    // life and the step is shown at its own value, never blended across the jump. No gameplay value reads these sums.
+    void advanceVisualSum(f32& rValue, f32 step, f32 bound, bool& rRebased) {
+        rValue += step;
+        if (rValue >= bound) {
+            rValue -= bound;
+            rRebased = true;
+        } else if (rValue <= -bound) {
+            rValue += bound;
+            rRebased = true;
+        }
+    }
     const f32 sIndirectScale = 0.2f;
     const f32 sClippingRadiusOffset = 100.0f;
     const f32 sDistanceToLow = 10000.0f;
@@ -621,12 +641,16 @@ void WaterRoad::movement() {
 
     LiveActor::movement();
 
-    mTexUV0.x = MR::repeat(mTexUV0.x + ::sTexSpeedU0, 0.0f, 1.0f);
-    mTexUV0.y = MR::repeat(mTexUV0.y + ::sTexSpeedV0, 0.0f, 1.0f);
-    mTexUV1.x = MR::repeat(mTexUV1.x + ::sTexSpeedU1, 0.0f, 1.0f);
-    mTexUV1.y = MR::repeat(mTexUV1.y + ::sTexSpeedV1, 0.0f, 1.0f);
-    mTexUV2.x = MR::repeat(mTexUV2.x + ::sTexSpeedU2, 0.0f, 1.0f);
-    mTexUV2.y = MR::repeat(mTexUV2.y + ::sTexSpeedV2, 0.0f, 1.0f);
+    bool rebased = false;
+    advanceVisualSum(mTexUV0.x, ::sTexSpeedU0, ::cScrollBound, rebased);
+    advanceVisualSum(mTexUV0.y, ::sTexSpeedV0, ::cScrollBound, rebased);
+    advanceVisualSum(mTexUV1.x, ::sTexSpeedU1, ::cScrollBound, rebased);
+    advanceVisualSum(mTexUV1.y, ::sTexSpeedV1, ::cScrollBound, rebased);
+    advanceVisualSum(mTexUV2.x, ::sTexSpeedU2, ::cScrollBound, rebased);
+    advanceVisualSum(mTexUV2.y, ::sTexSpeedV2, ::cScrollBound, rebased);
+    if (rebased) {
+        MotionSignal::newLife(this);
+    }
 
     MR::calcNearestRailPos(&mCamRailNearestPos, this, MR::getCamPos());
     MR::startSoundObjectLevel(mSoundObj, "SE_AT_LV_WATER_ROAD");

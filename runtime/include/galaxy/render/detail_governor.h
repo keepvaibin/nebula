@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // What Nebula draws past the console's picture, held to the GPU's budget (G10.15): what the camera sees past its actor's
-// distance in the level (NEBULA_ITEM_FAR: past its running distance; the console drew none of it) and the refined
-// triangles of curved surfaces (RenderCore::refine_share). Level 0 draws both whole; each level after leaves out the far
-// scenery that stands smaller on the picture and refines only where the round shape stands off further; the last level
-// draws the game's lists as the console did. The game's own lists are never cut. Pure: the renderer feeds it once a picture with the scene's GPU
+// distance in the level (NEBULA_ITEM_FAR: past its running distance; the console drew none of it). Level 0 draws it all;
+// each level after leaves out the far scenery that stands smaller on the picture; the last level draws the game's lists
+// as the console did. The game's own lists are never cut, and no level changes a surface's shape: the curved surfaces'
+// refined triangles are the mesh at every level (audit 02 2.7), in the raster and the tracer alike, so the two always
+// stand on one surface and the budget is met by the resolution and by what draws no shape. Pure: the renderer feeds it once a picture with the scene's GPU
 // time, the picture's budget and the time since the picture before (DynamicResolution, which spends this first and the
 // resolution after it).
 //
@@ -16,14 +17,25 @@
 
 namespace galaxy::render {
 
-// By level: far scenery is drawn where its bound spans this many pixels or more on the picture shown; curved surfaces are
-// refined where the plain triangles stand this many pixels off the round shape or more.
-// Level 0 draws everything (0: every far object, every curved surface refined): a budget that affords it shows the picture
-// as before the levels (G10.15's proof: the PC's approved pictures bit for bit). The first cut is the half pixel.
+// By level: far scenery is drawn where its bound spans this many pixels or more on the picture shown. Level 0 draws
+// everything (0: every far object): a budget that affords it shows the picture as before the levels (G10.15's proof: the
+// PC's approved pictures bit for bit).
 inline constexpr float kDetailFarPixels[] = {0.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, std::numeric_limits<float>::infinity()};
-inline constexpr float kDetailRefinePixels[] = {0.0f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, std::numeric_limits<float>::infinity()};
 inline constexpr unsigned kDetailLevelCount = sizeof(kDetailFarPixels) / sizeof(kDetailFarPixels[0]);
+// The curved surfaces' refinement by level: 0 at every one (detail_share's "all"), so every level refines every curved
+// mesh whole. A level that dropped refined triangles would draw plain facets where the tracer's structures and the
+// visibility buffer hold the round shape (the black diamonds, hexagons and neon grass of audit 02 1.2-1.3).
+inline constexpr float kDetailRefinePixels[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 static_assert(sizeof(kDetailRefinePixels) == sizeof(kDetailFarPixels), "one refine threshold a level");
+[[nodiscard]] constexpr bool detail_keeps_shape() noexcept {
+    for (const float t : kDetailRefinePixels) {
+        if (t != 0.0f) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(detail_keeps_shape(), "no detail level may drop a curved surface's refined triangles (audit 02 2.7)");
 
 // No pop: what a level leaves out fades over a band of sizes, from its threshold to twice it, and a level change
 // eases from the old level's fades to the new one's over kDetailFadeMs; the governor's hold after a change
@@ -70,6 +82,16 @@ inline constexpr unsigned kFadeSteps = 16u;
     const auto step = static_cast<unsigned>(share * static_cast<float>(kFadeSteps) + 0.5f);
     return step < 1u ? 1u : (step > kFadeSteps - 1u ? kFadeSteps - 1u : step);
 }
+// The deepest level the governor may reach. While the tracer runs, its structures keep the far scenery the raster
+// leaves out (a ray that leaves a near surface still meets a far tower the picture no longer draws): level 4 leaves out
+// far scenery under 32 pixels only, and the resolution answers for the rest of the budget. Refinement is not a level's
+// at all (kDetailRefinePixels).
+inline constexpr unsigned kDetailDeepestTraced = 4u;
+static_assert(kDetailDeepestTraced < kDetailLevelCount - 1u, "the traced limit keeps the far scenery the structures hold in view");
+[[nodiscard]] constexpr unsigned detail_deepest_level(bool traced) noexcept {
+    return traced ? kDetailDeepestTraced : kDetailLevelCount - 1u;
+}
+
 // The eased level after `ms` towards `level`, at one level each kDetailFadeMs.
 [[nodiscard]] inline float ease_detail_level(float eased, unsigned level, double ms) noexcept {
     const float step = static_cast<float>((ms > 0.0 ? ms : 0.0) / kDetailFadeMs);
@@ -108,7 +130,7 @@ public:
         if (gpu_ms > 0.9 * budget_ms) {
             room_ = {};
             over_.add(elapsed);
-            if (over_.pictures >= kOverPictures && over_.ms >= kOverMs && level_ + 1u < kDetailLevelCount) {
+            if (over_.pictures >= kOverPictures && over_.ms >= kOverMs && level_ < deepest_) {
                 saved_ms_ = gpu_ms;
                 measuring_ = true;
                 change(level_ + 1u);
@@ -137,16 +159,28 @@ public:
             saved = 0.0;
         }
     }
-    // A test's level (--diagnostics detail-steps, a run of fixed steps); the measurements start again.
+    // A test's level (--diagnostics detail-steps, a run of fixed steps), never past the deepest; the measurements start
+    // again.
     void set_level(unsigned level) noexcept {
-        const unsigned held = level < kDetailLevelCount ? level : kDetailLevelCount - 1u;
+        const unsigned held = level < deepest_ ? level : deepest_;
         if (held != level_) {
             measuring_ = false;
             change(held);
         }
     }
+    // The deepest level it may reach (detail_deepest_level). A level past it is left at once, without the settle wait:
+    // the picture must not stand on a surface the tracer does not hold for even one more frame.
+    void set_deepest(unsigned deepest) noexcept {
+        deepest_ = deepest < kDetailLevelCount ? deepest : kDetailLevelCount - 1u;
+        if (level_ > deepest_) {
+            measuring_ = false;
+            change(deepest_);
+        }
+    }
+    [[nodiscard]] unsigned deepest() const noexcept { return deepest_; }
     [[nodiscard]] unsigned level() const noexcept { return level_; }
-    [[nodiscard]] bool lowest() const noexcept { return level_ + 1u == kDetailLevelCount; }
+    // At the deepest level it may reach: the resolution answers for what is left over (DynamicResolution).
+    [[nodiscard]] bool lowest() const noexcept { return level_ == deepest_; }
 
 private:
     struct Run {
@@ -162,6 +196,7 @@ private:
         since_change_ = over_ = room_ = {};
     }
     unsigned level_ = 0u;
+    unsigned deepest_ = kDetailLevelCount - 1u;
     Run since_change_;
     Run over_;
     Run room_;

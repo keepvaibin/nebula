@@ -39,4 +39,8 @@ accumulate	rt_accumulate.hlsl	main	table
 clear	rt_clear.hlsl	main	table
 volume_ref	rt_volume_ref.hlsl	main	table
 clear_time	rt_clear_time.hlsl	main	table
+pose	rt_pose.hlsl	main	table
 metalfx_guides	rt_metalfx_guides.hlsl	main	extra
+vis_resolve	vis_resolve.hlsl	main	extra
+vis_opaque	vis_buffer.hlsl	vis_ps	raster
+vis_water	vis_buffer.hlsl	water_vis_ps	raster

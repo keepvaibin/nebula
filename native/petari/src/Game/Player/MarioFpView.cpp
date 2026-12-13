@@ -118,7 +118,7 @@ bool Mario::isDisableFpViewMode() const {
     return isDisableStayHere();
 }
 
-MarioFpView::MarioFpView(MarioActor* pActor) : MarioState(pActor, MarioStatus_FpView), mDelay(), mIsActive(), mBlurOffset() {
+MarioFpView::MarioFpView(MarioActor* pActor) : MarioState(pActor, MarioStatus_FpView), mDelay(), mIsActive() {
 }
 
 bool MarioFpView::start() {
@@ -129,7 +129,6 @@ bool MarioFpView::start() {
 
     mDelay = 0;
     mIsActive = true;
-    mBlurOffset = 30.0f;
 
     return true;
 }
@@ -138,11 +137,6 @@ bool MarioFpView::update() {
     if (::sIsDisabled) {
         ::sIsDisabled = false;
         return true;
-    }
-
-    mBlurOffset -= 0.5f;
-    if (mBlurOffset < 0.0f) {
-        mBlurOffset = 0.0f;
     }
 
     if (getPlayer()->isDisableStayHere()) {
@@ -195,6 +189,3 @@ void Mario::tryFpViewMode() {
     MR::startSystemSE("SE_SY_CAMERA_FP_VIEW");
 }
 
-f32 MarioFpView::getBlurOffset() const {
-    return mBlurOffset;
-}

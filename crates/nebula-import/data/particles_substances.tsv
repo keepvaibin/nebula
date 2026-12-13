@@ -1,0 +1,3339 @@
+# What every particle of the game is made of: one row an emitter (its name in ParticleNames). Read by materials_table.rs
+# (Particles::parse); the census (census_invariants.rs, C-12) holds it to the disc's own table of what starts on what.
+#
+# substance  smoke steam dust streak: they scatter the light about them and give none; drops bubbles: water; debris leaves
+#            ice-chips: solid bits; fire sparkle glow beam: they give light; dark-puff: takes light away; mark: a sign at
+#            paper white
+# light      own: what its drawn pixels give (area x radiance x alpha over its live particles), as one light for the
+#            effect; tube, ring: the same, spread along its ribbon or round its ring; empty: it lights nothing
+# emission   cd/m2 at the brightest of its sprite
+# owner      models (by name) whose own surface gives this light already: started on one of them it is seen and lights
+#            nothing
+effect	substance	light	emission	owner	note
+2PGlowActiveLoop00	glow	own	300
+AirBubbleGeneratorShoot00	drops
+AirBubbleGeneratorShoot01	bubbles
+AppleHit00	glow	own	300
+AssemblyBlockBlur00	streak
+AssemblyBlockBlur01	streak
+AssemblyBlockIceB00	sparkle	own	40
+AssemblyBlockIceB01	steam
+AssemblyBlockIceBlur00	glow	tube	40
+AssemblyBlockIceBlur01	glow	own	40
+AssemblyBlockIceC00	sparkle	own	40
+AssemblyBlockIceC01	steam
+AssemblyBlockIceD00	sparkle	own	40
+AssemblyBlockIceD01	steam
+AssemblyBlockIceE00	sparkle	own	40
+AssemblyBlockIceE01	steam
+AssemblyBlockTimer00	glow	own	150
+AssemblyBlockTimerBlur00	streak
+AssemblyBlockTimerBlur01	streak
+AstroCoreShockWave00	beam	own	800	astrocore
+AstroCoreShockWave01	beam	own	800	astrocore
+AstroCountDownPlateLight00	sparkle	own	300	astrocountdownplate
+AstroCountDownPlateLight01	glow	own	150	astrocountdownplate
+AstroDomeEntranceAppear00	debris
+AstroDomeEntranceAppear01	steam
+AstroDomeEntranceAppear02	steam
+AstroDomeEntranceOpen00	glow	own	300
+AstroRotateStepAMove00	streak
+AstroRotateStepAMove01	glow	own	300
+AstroRotateStepBMove00	streak
+AstroRotateStepBMove01	glow	own	300
+AstroRotateStepBMove02	streak
+AstroRotateStepBMove03	glow	own	300
+BallBeamerCharge00	beam	own	600	ballbeamer
+BallBeamerCharge01	beam	own	600	ballbeamer
+BalloonfishSwimBubble00	steam
+BalloonfishSwimBubble01	drops
+BalloonfishSwimBubble02	bubbles
+BasaBasaEyeLight00	glow	own	300
+BasaBasaEyeLight01	glow	own	300
+BasaBasaHovering00	steam
+BasaBasaHovering01	steam
+BasaBasaIceBodyIce00	steam
+BattleRockCapsuleCageBreak00	glow	own	300
+BattleShipExplosionRock00	dust
+BattleShipExplosionRock01	dust
+BattleShipExplosionRock02	fire	own	1500
+BattleShipExplosionRock03	fire	own	1500
+BattleShipExplosionRock04	fire	own	1500
+BazookaSpin00	beam	own	600
+BeeFlowerHoverAppear00	steam
+BeeFlowerHoverAppear01	dust
+BeeFlowerHoverVanish00	leaves
+BeeFlowerHoverVanish01	leaves
+BeeFlowerHoverVanish02	dust
+BeeFlowerHoverVanish03	steam
+BeeFlowerPollen00	glow	own	300
+BeeMarioSpinLight00	streak
+BeeMarioSpinLight01	glow	tube	400
+BeeMarioSpinLight02	drops
+BegomanAppearSpark00	beam	own	800
+BegomanAppearSpark01	beam	own	800
+BegomanAttackBlur00	streak
+BegomanAttackBlur01	streak
+BegomanAttackBlur02	glow	tube	120
+BegomanAttackBlur03	streak
+BegomanAttackBlur04	glow	tube	120
+BegomanBabyAttackBlur00	glow	own	300
+BegomanBabySpin00	streak
+BegomanHopEnd00	steam
+BegomanHopStart00	debris
+BegomanHopStart01	steam
+BegomanHopStart02	streak
+BegomanReadySpin00	streak
+BegomanReadySpin01	smoke
+BegomanReadySpin02	streak
+BegomanReadySpin03	streak
+BegomanSpark00	beam	own	800	bossbegoman
+BegomanSpark01	beam	own	800	bossbegoman
+BegomanSparkLoop00	beam	own	800
+BegomanSparkLoop01	beam	own	800
+BegomanSparkLoopLight00	beam	own	800
+BegomanSparkLoopLight01	beam	own	800
+BegomanSpikeHandBlur00	streak
+BegomanSpikeHandBlur01	streak
+BegomanSpin00	streak
+BegomanSpin01	streak
+BegomanSpin02	streak
+BegomanSuccessSpinBlur00	streak
+BegomanSuccessSpinBlur01	streak
+BegomanSuccessSpinBlur02	streak
+BellRing00	glow	own	150
+BellRing01	glow	own	100
+BellRing02	glow	own	100
+BigBubbleBreak00	bubbles
+BigBubbleBreak01	drops
+BigBubbleBreak02	bubbles
+BigBubbleMerge00	glow	own	300
+BigBubbleMerge01	drops
+BigBubbleMerge02	bubbles
+BigBubblePushWind00	streak
+BigBubblePushWind01	streak
+BigBubblePushWind02	streak
+BigFanWind00	streak
+BigFanWind01	streak
+BirdLouseL00	glow	own	300
+BirdLouseS00	glow	own	300
+BirikyuClash00	beam	own	800	birikyu
+BirikyuElectric00	beam	own	800	birikyu electricball
+BirikyuElectric01	beam	own	800	birikyu electricball
+BirikyuElectric02	beam	own	800	birikyu electricball
+BlackHoleSuction00	sparkle	own	250	blackholerange
+BlackSmoke00	smoke
+BlueChipGet00	glow	own	100
+BlueChipGet01	sparkle	own	100
+BlueChipWaitLight00	sparkle	own	100
+BombBirdFeather00	debris
+BombBirdFeatherS00	debris
+BombHeiIgnite00	dark-puff
+BombHeiIgnite01	fire	own	1500
+BombHeiIgnite02	fire	own	1500
+BombHeiIgnite03	fire	own	1500
+BombTeresaAppear00	smoke
+BombTeresaAppear01	smoke
+BombTeresaBall00	drops
+BombTeresaBall01	smoke
+BombTeresaBall02	smoke
+BombTeresaEyeLight00	fire	own	1500
+BombTeresaEyeLight01	fire	own	1500
+BombTeresaGlow00	dark-puff
+BombTeresaGlow01	dark-puff
+BombTeresaMisFire00	smoke
+BombTeresaMisFire01	smoke
+BombTeresaMove00	dark-puff
+BombTeresaMove01	dark-puff
+BombTeresaSpinBlur00	streak
+BossBegomanDamage00	glow	own	120	bossbegoman
+BossBegomanDamage01	glow	own	120	bossbegoman
+BossBegomanDamage02	glow	own	120	bossbegoman
+BossBegomanDamage03	glow	own	120	bossbegoman
+BossBegomanOpeningDemo00	streak
+BossBegomanOpeningDemo01	glow	tube	250	bossbegoman
+BossBegomanOpeningDemo02	glow	own	250	bossbegoman
+BossBegomanSpikeOn00	glow	own	150
+BossBegomanSpikeOn01	glow	own	150
+BossBegomanSpikeOn02	sparkle	own	150
+BossBegomanSuccessSpinBlur00	streak
+BossBegomanSuccessSpinBlur01	streak
+BossBegomanSuccessSpinBlur02	streak
+BossKameckAppear00	dust
+BossKameckAppear01	dust
+BossKameckAppear02	glow	own	75	bosskameck
+BossKameckAppear03	sparkle	own	250	bosskameck
+BossKameckAppear04	glow	own	75	bosskameck
+BossKameckAppear05	glow	own	250	bosskameck
+BossKameckAppearSign00	glow	own	75
+BossKameckAppearSign01	glow	own	75	bosskameck
+BossKameckAppearSign02	glow	own	250	bosskameck
+BossKameckAppearSignInd00	glow	own	250	bosskameck
+BossKameckBeamReady00	beam	own	300	bosskameck
+BossKameckBeamReady01	beam	own	600	bosskameck
+BossKameckMoveBlur00	streak
+BossKameckMoveBlur01	streak
+BossKameckMoveBlur02	streak
+BossKameckMoveBlur03	streak
+BossKameckMoveBlur04	streak
+BossKameckStickBreak00	debris
+BossKameckStickBreak01	debris
+BossKameckStickBreak02	ice-chips
+BossKameckStickBreak03	sparkle	own	120	bosskameck
+BossKameckStickBreak04	debris
+BossKameckStickBreak05	debris
+BossKameckStickBreak06	glow	own	120	bosskameck
+BossKameckStickLight00	glow	own	75	bosskameck
+BossKameckStickLight01	glow	own	300	bosskameck
+BossKameckStickLightLoop00	glow	own	300	bosskameck
+BossStinkBugExplosion00	dust
+BossStinkBugExplosion01	fire	own	750
+BossStinkBugExplosion02	fire	own	1500
+BossStinkBugExplosionWater00	drops
+BossStinkBugExplosionWater01	drops
+BossStinkBugFlap00	steam
+BossStinkBugFlap01	steam
+BossStinkBugGroundDamageSmoke00	steam
+BossStinkBugGroundDamageSmoke01	steam
+BossStinkBugGroundDamageWater00	drops
+BossStinkBugGroundDamageWater01	drops
+BossStinkBugGroundRunSmoke00	dust
+BossStinkBugGroundRunSmoke01	dust
+BossStinkBugGroundRunSmoke02	steam
+BossStinkBugGroundRunSmoke03	steam
+BossStinkBugGroundRunWater00	drops
+BossStinkBugGroundRunWater01	drops
+BossStinkBugJumpSmoke00	steam
+BossStinkBugShoot00	smoke
+BossStinkBugShoot01	fire	own	1500
+BossStinkBugShoot02	fire	own	1500
+BreakableBungBreak00	debris
+BreakableBungBreak01	debris
+BurySand00	dust
+BurySand01	dust
+ButlerLight00	glow	own	300	butler
+CapsuleCageBreak00	debris
+CapsuleCageBreak01	debris
+CapsuleCageBreak02	debris
+CapsuleCageBreak03	debris
+CapsuleCageBreak04	sparkle	own	120
+CapsuleCageBreak05	glow	own	120
+CapsuleCageBreakL00	debris
+CapsuleCageBreakL01	debris
+CapsuleCageBreakL02	glow	own	120	heavensdoorinsideplanetpartsa
+CapsuleCageBreakL03	glow	own	120	heavensdoorinsideplanetpartsa
+CapsuleCageBreakL04	glow	own	120	heavensdoorinsideplanetpartsa
+CapsuleCageBreakL05	debris
+CapsuleCageBreakL06	debris
+CaretakerAngrySmoke00	dust
+CaretakerAngrySmoke01	dust
+CaretakerBlackSmoke00	fire	own	500
+CaretakerSpark00	beam	own	800
+CaretakerSpark01	beam	own	800
+CaretakerSpinHit00	glow	own	400
+ChicoLight00	glow	own	75
+ChicoLight01	glow	tube	300
+ChicoLight02	glow	own	300
+ChicoLight03	glow	tube	300
+ChicoLight04	glow	own	300
+ChillCircle00	steam
+ChooChooTrainSmoke00	steam
+CircleShellBrownBreak00	debris
+CircleShellGreenBreak00	debris
+CircleShellPurpleBreak00	debris
+CircleStrawberryBreak00	drops
+CircleStrawberryBreak01	debris
+ClipAreaDropLaserSplash00	beam	own	600
+CocoNutBlur00	streak
+CocoNutBreak00	dust
+CocoNutBreak01	debris
+CocoNutLight00	glow	tube	300
+CocoSamboAppearSand00	dust
+CocoSamboAppearSand01	dust
+CocoSamboAttack00	debris
+CocoSamboAttack01	debris
+CocoSamboAttack02	dust
+CocoSamboAttackColumn00	debris
+CocoSamboAttackColumn01	dust
+CocoSamboAttackColumn02	debris
+CocoSamboAttackColumn03	dust
+CocoSamboNeedle00	debris
+CocoSamboPollen00	glow	own	300
+CocoSamboSmoke00	dust
+CocoSamboSmoke01	dust
+CocoSamboSmoke02	dust
+CocoSamboSwoonEnd00	smoke
+CoinBlockBreak00	dust
+CoinBlockBreak01	dust
+CoinBlockBreak02	debris
+CoinBlockBreak03	glow	own	100
+CoinBoxBreak00	debris
+CoinBoxBreak01	dust
+CoinBoxBreak02	dust
+CoinBoxBreak03	debris
+CoinBoxBreak04	glow	own	100
+CoinBoxGlow00	glow	own	100
+CoinBoxGlow01	glow	own	100
+CoinBoxGlow02	glow	own	100
+CoinBoxGlow03	glow	own	100
+CoinBoxGlow04	glow	own	100
+CoinBoxGlow05	glow	own	100
+CoinCounterLight00	mark
+CoinFlowerBud00	glow	own	100
+CoinFlowerGlow00	glow	own	100
+CoinGet00	glow	own	100
+CoinGet01	sparkle		50		a pick-up's glint: seen, and lights nothing
+CoinSpinBlur00	glow	tube	100
+CollectTicoLight00	glow	own	75
+CollectTicoLight01	glow	own	75
+CollectTicoLight02	glow	own	75
+CollectTicoLight03	glow	own	75
+CollectTicoLight04	glow	own	150
+CollectTicoLight05	glow	own	75
+CollectTicoLight06	sparkle	own	150
+CollectTicoLight07	glow	own	150
+CommonBlur00	streak
+CommonBlurL00	streak
+CommonBlurM00	streak
+CommonGlow00	glow	own	300	demopeachcastlegate
+CommonGlowL00	glow	own	300	jellyfishelectric
+CommonPhotonDust00	sparkle	own	150
+CommonPhotonDustCircle00	sparkle	own	150
+CommonPhotonDustLast00	sparkle	own	150
+CommonWaterColumn00	drops
+CrashSpark00	beam	own	800
+CrashSpark01	beam	own	800
+CrashSpark02	beam	own	800
+CrashSpark03	beam	own	800
+CrestGetFlyC00	glow	own	100
+CrystalBeam00	beam	own	300
+CrystalBeam01	beam	own	600
+CrystalBeam02	beam	tube	600
+CrystalBeam03	beam	tube	600
+CrystalBeam04	beam	own	600
+CrystalBeamLong00	beam	tube	600
+CrystalBreak00	debris
+CrystalBreak01	debris
+CrystalBreak02	ice-chips
+CrystalBreak03	ice-chips
+CrystalBreak04	sparkle	own	40
+CrystalBreak05	debris
+CrystalBreakLight00	debris
+CrystalBreakLight01	glow	own	300
+CrystalBreakLight02	debris
+CrystalBreakLight03	sparkle	own	300
+CrystalBreakLight04	ice-chips
+CrystalBreakLight05	ice-chips
+CrystalBreakLight06	sparkle	own	300
+CrystalBreakS00	ice-chips
+CrystalBreakS01	ice-chips
+CrystalBreakS02	sparkle	own	40
+DamageBombHeadFire00	dark-puff
+DamageBombHeadFire01	fire	own	1500
+DamageBombHeadFire02	fire	own	1500
+DamageBombHeadFire03	fire	own	1500
+DashRingShoot00	steam
+DashRingShoot01	glow	own	100	dashring
+DashRingShoot02	steam
+DashRingShoot03	glow	own	100	dashring
+DashRingShoot04	glow	own	100	dashring
+DashRingShoot05	glow	own	100	dashring
+DashRingWaitLight00	glow	own	100	dashring
+DashRingWaitLight01	glow	own	100	dashring
+DeadLeavesSpin00	leaves
+DeathSmoke00	steam
+DeathSmoke01	steam
+DeathSmoke02	steam
+DeathSmoke03	dust
+DeathSmoke04	dust
+DeathSmoke05	dust
+DeathSmokeBoss00	smoke
+DeathSmokeBoss01	smoke
+DeathSmokeBoss02	smoke
+DeathSmokeBoss03	steam
+DeathSmokeBoss04	dust
+DeathSmokeBoss05	steam
+DeathSmokeBoss06	dust
+DeathSmokeBossS00	smoke
+DeathSmokeBossS01	smoke
+DeathSmokeBossS02	smoke
+DeathSmokeBossS03	steam
+DeathSmokeBossS04	dust
+DeathSmokeBossS05	steam
+DeathSmokeBossS06	dust
+DeathSmokeS00	steam
+DeathSmokeS01	steam
+DeathSmokeS02	steam
+DeathSmokeS03	dust
+DeathSmokeS04	dust
+DeathSmokeS05	dust
+DeathSmokeTeresa00	steam
+DeathSmokeTeresa01	steam
+DeathSmokeUnizo00	dust
+DeathSmokeUnizoShoal00	dust
+DeathSmokeWaterS00	steam
+DeathSmokeWaterS01	drops
+DeathSmokeWaterS02	drops
+DeathSmokeWaterS03	dust
+DeathSmokeWaterS04	drops
+DeathSmokeWaterS05	dust
+DeathSmokeWaterS06	dust
+DeathSmokeWaterS07	dust
+DemoBlackSmoke00	smoke
+DemoBlackSmoke01	smoke
+DemoKoopaVs3Capture00	glow	ring	125
+DemoKoopaVs3Capture01	glow	own	300
+DemoKoopaVs3Capture02	glow	own	300
+DemoKoopaVs3Down00	fire	own	250
+DemoKoopaVs3Down01	glow	own	120
+DemoKoopaVs3Down02	glow	own	120
+DemoKoopaVs3Down03	glow	own	120
+DemoKoopaVs3End00	glow	ring	120
+DemoKoopaVs3End01	debris
+DemoKoopaVs3End02	glow	own	120
+DemoKoopaVs3End03	sparkle	own	120
+DemoKoopaVs3End04	glow	own	120
+DemoSparks00	beam	own	800
+DemoSparksL00	beam	own	800
+DemoSparksM00	beam	own	800
+DemoSparksS00	beam	own	800
+DesertMovingLandFallingRock00	dust
+DesertMovingLandFallingRock01	dust
+DharmaSamboAttackColumn00	debris
+DharmaSamboAttackColumn01	dust
+DharmaSamboAttackColumn02	debris
+DharmaSamboAttackColumn03	dust
+DharmaSamboWaitSmoke00	dust
+DharmaSamboWaitSmoke01	dust
+DinoPackun2AngryDemo00	dust
+DinoPackun2AngryDemo01	dust
+DinoPackun2AngryDemo02	glow	own	120
+DinoPackun2AngryDemoInd00	debris
+DinoPackun2BodyFire00	dust
+DinoPackun2BodyFire01	fire	own	500
+DinoPackun2BodyFire02	dust
+DinoPackun2BodyFire03	fire	own	500
+DinoPackun2Damage00	dust
+DinoPackun2Damage01	glow	own	120
+DinoPackun2DownDemoBody00	dust
+DinoPackun2DownDemoBody01	glow	own	120
+DinoPackun2DownDemoHead00	dust
+DinoPackun2DownDemoHead01	glow	own	120
+DinoPackun2DownDemoSpark00	beam	own	800
+DinoPackun2FireBall00	fire	own	250	dinopackunfireball
+DinoPackun2FireBall01	fire	own	500	dinopackunfireball
+DinoPackun2FireBall02	fire	own	500	dinopackunfireball
+DinoPackun2FireBallBreak00	dust
+DinoPackun2FireBallBreak01	fire	own	500	dinopackunfireball
+DinoPackun2SparkLoop00	beam	own	800
+DinoPackun2SparkLoopS00	beam	own	800
+DinoPackunAngryDemoSlaver00	streak
+DinoPackunAngrySmoke00	dust
+DinoPackunAngrySmoke01	dust
+DinoPackunCryDemoSlaver00	streak
+DinoPackunDamageSlaver00	streak
+DinoPackunDamageSlaver01	streak
+DinoPackunDamageSlaver02	streak
+DinoPackunDownDemoSlaver00	streak
+DinoPackunDownDemoSlaver01	drops
+DinoPackunDownDemoSmoke00	dust
+DinoPackunDownDemoSmoke01	steam
+DinoPackunDownDemoSmoke02	steam
+DinoPackunEggFire00	fire	own	250
+DinoPackunEggFire01	fire	own	500
+DinoPackunEggFireInd00	debris
+DinoPackunEggShellBreak00	steam
+DinoPackunEggShellBreak01	glow	own	300
+DinoPackunEggShellBreak02	debris
+DinoPackunEggShellBreak03	debris
+DinoPackunEggShellBreak04	steam
+DinoPackunEggShellSmoke00	steam
+DinoPackunEggShellSmoke01	steam
+DinoPackunEggShellSmoke02	steam
+DinoPackunEggShellSmoke03	steam
+DinoPackunFootSmoke00	steam
+DinoPackunFootSmoke01	dust
+DinoPackunFootSmokeS00	steam
+DinoPackunLandSmoke00	dust
+DinoPackunLandSmoke01	steam
+DinoPackunLandSmoke02	steam
+DinoPackunOpenEggFire00	fire	own	250
+DinoPackunOpenEggFire01	fire	own	500
+DinoPackunOpenEggFire02	fire	own	250
+DinoPackunOpenEggFire03	fire	own	500
+DinoPackunSlaver00	drops
+DinoPackunSlaver01	drops
+DinoPackunSlaver02	drops
+DinoPackunSlaver03	drops
+DinoPackunTailBallFire00	fire	own	250
+DinoPackunTailBallFire01	fire	own	500
+DinoPackunTailBallFire02	fire	own	500
+DinoPackunTailSmoke00	steam
+DinoPackunTailSmoke02	dust
+DodoryuAngryChaseSmoke00	dust
+DodoryuAngryChaseSmoke01	dust
+DodoryuAngryChaseSmoke02	smoke
+DodoryuAngryDemoSmoke00	dust
+DodoryuAngryDemoSmoke01	dust
+DodoryuAngryHandSmoke00	dust
+DodoryuAngryHandSmoke01	smoke
+DodoryuAngrySmoke00	dust
+DodoryuAngrySmoke01	dust
+DodoryuAngrySmoke02	dust
+DodoryuAngrySmoke03	dust
+DodoryuAppearSmoke00	dust
+DodoryuAppearSmoke01	dust
+DodoryuAppearSmoke02	dust
+DodoryuAppearSmoke03	dust
+DodoryuAppearSmoke04	dust
+DodoryuAppearSmoke05	dust
+DodoryuAppearSmoke06	dust
+DodoryuAttackSign00	debris
+DodoryuAttackSign01	debris
+DodoryuAttackSign02	dust
+DodoryuAttackSign03	debris
+DodoryuAttackSign04	smoke
+DodoryuAttackSign05	smoke
+DodoryuDigSmoke00	dust
+DodoryuDiveSmoke00	dust
+DodoryuDiveSmoke01	smoke
+DodoryuDiveSmoke02	dust
+DodoryuDiveSmoke03	dust
+DodoryuDiveSmoke04	dust
+DodoryuDiveSmoke05	dust
+DodoryuDiveSmoke06	streak
+DodoryuDiveSmoke07	smoke
+DodoryuFootSmoke00	smoke
+DodoryuHillBreak00	debris
+DodoryuHillBreak01	smoke
+DodoryuHillBreak02	dust
+DodoryuHillFade00	smoke
+DodoryuHillSmoke00	dust
+DodoryuHillSmoke01	smoke
+DodoryuJumpSmoke00	dust
+DodoryuLandRock00	dust
+DodoryuLeadHillSmoke00	smoke
+DodoryuLeadHillSmoke01	dust
+DodoryuLeadHillSmoke02	dust
+DodoryuLeadHillSmoke03	smoke
+DodoryuSweat00	drops
+DodoryuUnderGroundWalkSmoke00	dust
+DodoryuUnderGroundWalkSmoke01	dust
+DodoryuUnderGroundWalkSmoke02	smoke
+DodoryuUnderGroundWalkSmoke03	dust
+DodoryuWake00	drops
+DodoryuWalkSmoke00	dust
+DodoryuWalkSmoke01	dust
+DodoryuWalkSmoke02	dust
+DriftWoodBreak00	ice-chips
+DriftWoodBreak01	sparkle	own	120
+DriftWoodBreak02	steam
+DropWater00	drops
+Dust00	dust
+Dust01	steam
+EarthenPipeSplash00	drops
+EarthenPipeSplash01	drops
+EarthenPipeSplash02	drops
+EffPetal00	glow	own	300
+EffectTeresa00	mark
+EffectTicoL00	glow	own	150
+EffectTicoS00	glow	own	150
+ElectricBazookaAngryDemo00	beam	own	800
+ElectricBazookaAngryDemo01	beam	own	800
+ElectricBazookaAngryDemoSign00	beam	own	800
+ElectricBazookaBreak00	debris
+ElectricBazookaBreak01	debris
+ElectricBazookaShoot00	beam	own	400
+ElectricBazookaShoot01	beam	own	800
+ElectricBazookaShoot02	beam	own	800
+ElectricBazookaShoot03	beam	own	800
+ElectricBazookaShootLast00	beam	own	800
+ElectricBullet00	beam	tube	800	electricbullet
+ElectricBullet01	beam	tube	800	electricbullet
+ElectricBullet02	beam	own	400	electricbullet
+ElectricBullet03	beam	own	800	electricbullet
+ElectricBullet04	beam	own	800	electricbullet
+ElectricBulletBreak00	debris
+ElectricBulletBreak01	beam	own	800	electricbullet
+ElectricBulletBreak02	beam	own	800	electricbullet
+ElectricBulletBreak03	beam	own	800	electricbullet
+EnemyGenerator00	glow	own	300
+EnemyGenerator01	glow	own	300
+EnemyGenerator02	glow	own	300
+EnemyGeneratorInd00	debris
+EnemyLauncher00	glow	own	125
+EnemyLauncher01	dark-puff
+EnemyLauncher02	debris
+EnemyLauncher03	smoke
+EnemyLauncher04	glow	own	125
+EnemyLauncher05	sparkle	own	300
+Explosion00	dust
+Explosion01	fire	own	1500	magnumkiller
+Explosion02	fire	own	1500	magnumkiller
+Explosion03	fire	ring	1500	magnumkiller
+Explosion04	fire	own	1500	magnumkiller
+Explosion05	fire	own	1500	magnumkiller
+ExplosionHemisphere00	dust
+ExplosionHemisphere01	fire	own	1500
+ExplosionHemisphere02	fire	own	1500
+ExplosionHemisphere03	fire	ring	1500
+ExplosionHemisphere04	fire	own	1500
+ExplosionHemisphere05	fire	own	1500
+ExplosionL00	dust
+ExplosionL01	smoke
+ExplosionL02	dust
+ExplosionL03	smoke
+ExplosionL04	fire	own	1500
+ExplosionL05	fire	own	1500
+ExplosionL06	fire	ring	1500
+ExplosionL07	fire	own	1500
+ExplosionL08	fire	own	1500
+ExplosionS00	dust
+ExplosionS01	fire	own	1500
+ExplosionS02	fire	own	1500
+ExplosionS03	fire	ring	1500
+ExplosionS04	fire	own	1500
+ExplosionS05	fire	own	1500
+EyeBeamerRipple00	beam	ring	600	eyebeamer
+EyeBeamerRipple01	drops
+FallGreenLeaf00	leaves
+FallRedLeaf00	leaves
+FallingRock00	dust
+FallingRock01	debris
+FileIconComplete00	mark
+FileIconComplete01	mark
+FireBall00	fire	own	500
+FireBall01	fire	own	500
+FireBallBreak00	debris
+FireBallBreak01	fire	own	500	fireball mariofireball
+FireBallBreak02	fire	own	500	fireball mariofireball
+FireBarBall00	fire	own	500	firebarball
+FireBubble00	steam
+FireBubble01	fire	own	500	firebubble
+FireBubble02	fire	own	500	firebubble
+FireBubbleBreak00	steam
+FireBubbleBreak01	fire	own	500	firebubble
+FireBubbleBreak02	fire	own	500	firebubble
+FireBubbleS00	steam
+FireBubbleS01	fire	own	500
+FireBubbleS02	fire	own	500
+FireBullet00	fire	own	250	firebullet
+FireBullet01	fire	own	500	firebullet
+FireBullet02	fire	own	500	firebullet
+FireMarioSpinLight00	streak
+FireMarioSpinLight01	dark-puff
+FireMarioSpinLight02	fire	own	500
+FireMarioSpinLight03	fire	tube	500
+FireMarioThrow00	streak
+FireMarioThrow01	dark-puff
+FireMarioThrow02	fire	own	500
+FireMarioThrow03	fire	tube	500
+FirePressureFire00	fire	own	250
+FirePressureFire01	fire	own	500
+FirePressureFire02	fire	own	500
+FirePressureFire03	fire	own	500
+FirePressureFireInd00	debris
+FirePressureFireStart00	fire	own	500
+FirePressureFireStart01	fire	own	500
+FirePressureFireStartInd00	debris
+FireworksA00	steam
+FireworksA01	steam
+FireworksA02	steam
+FireworksA03	glow	own	300
+FlipPanelGold00	glow	own	300
+FlowerCircle00	leaves
+FlowerCircle01	leaves
+FlowerSphereLoop00	leaves
+FlowerSphereLoop01	leaves
+FlowerSpin00	leaves
+FlowerSpin01	leaves
+FluffBlur00	streak
+FluffSplash00	debris
+FluffWind00	streak
+FluffWind01	steam
+FluffWind02	steam
+FluffWindDust00	streak
+FluffWindDust01	streak
+FooMarioFlyEnd00	streak
+FooMarioGlow00	glow	own	300
+FooMarioGlow01	glow	own	300
+FooMarioGlow02	glow	own	300
+FooMarioTailLamp00	glow	own	150
+ForestObstacleWoodAFallSmoke00	steam
+ForestObstacleWoodAFallSmoke01	steam
+ForestWaterFall00	drops
+ForestWaterFall01	drops
+ForestWaterFall02	steam
+ForestWaterFall03	drops
+ForestWaterFall04	drops
+ForestWaterFallS00	drops
+ForestWaterFallS01	drops
+ForestWaterFallS02	drops
+ForestWaterFallS03	drops
+Fountain00	steam
+Fountain01	drops
+Fountain02	drops
+Fountain03	drops
+Fountain04	drops
+FountainB00	steam
+FountainB01	drops
+FountainB02	drops
+FountainB03	steam
+FountainB04	drops
+FountainB05	drops
+GCaptureRibbonBreak00	debris
+GCaptureRibbonBreak01	glow	own	300
+GCaptureRibbonSplash00	glow	own	300
+GCaptureTargetAppear00	smoke
+GCaptureTargetAppear01	sparkle	own	300	gcapturetarget
+GCaptureTargetBlueStarCupsuleLight00	glow	own	150
+GCaptureTargetBlueStarCupsuleLight01	glow	own	150
+GCaptureTargetBlueStarCupsuleLight02	glow	own	150
+GCaptureTargetLight00	glow	own	300
+GCaptureTargetTouchAble00	glow	own	300	bluestarcupsuleplanet gcapturetarget ufobluestarcupsule
+GessoAttackSepia00	dust
+GessoAttackSepia01	dust
+GessoAttackSepia02	dust
+GessoBubble00	bubbles
+GessoSepia00	dust
+GessoSepia01	dust
+GessoSepia02	dust
+GessoStarPieceHit00	glow	own	150
+GessoStarPieceHit01	drops
+GrandStarFlyLight00	glow	tube	150	grandstar
+GrandStarFlyLight01	glow	tube	150	grandstar
+GrandStarFlyLight02	glow	own	150	grandstar
+GrandStarFlyLight03	debris
+GrandStarFlyLight04	sparkle	own	150	grandstar
+GrandStarGetDemo00	glow	own	75	grandstar
+GrandStarGetDemo01	glow	own	150	grandstar
+GrandStarGetDemo02	glow	own	150	grandstar
+GrandStarGetDemo03	glow	own	150	grandstar
+GrandStarGetDemo04	sparkle	own	75	grandstar
+GrandStarGetDemo05	sparkle	own	150	grandstar
+GrandStarGetDemo06	glow	own	150	grandstar
+GrandStarGetDemo07	glow	own	150	grandstar
+GrandStarGetDemo08	sparkle	own	150	grandstar
+GrandStarGetDemo09	debris
+GrandStarGetDemo10	glow	own	75	grandstar
+GrandStarGetDemo11	glow	own	150	grandstar
+GrandStarGetDemo12	glow	own	150	grandstar
+GrandStarGetDemoResultFlyBlur00	glow	tube	150
+GrandStarGetDemoResultFlyBlur01	glow	tube	150
+GrandStarGetDemoResultFlyBlur02	sparkle	own	150
+GravityDust00	smoke
+HanachanAngryFlower00	leaves
+HanachanAngrySmoke00	dust
+HanachanAngrySmoke01	dust
+HatchWaterPlanetOpenSmoke00	steam
+HeavenlyBeachTimerStepASmoke00	steam
+HeavenlyBeachTimerStepASmoke01	steam
+HeavenlyBeachTimerStepASmoke02	steam
+HeavenlyBeachTimerStepASmoke03	steam
+HeavenlyBeachTimerStepASmoke04	steam
+HeavenlyBeachTimerStepBSmoke00	steam
+HeavenlyBeachTimerStepBSmoke01	steam
+HeavensDoorAppearStepAAppear00	glow	own	250	heavensdoorappearstepa
+HeavensDoorAppearStepAAppear01	debris
+HeavensDoorAppearStepAAppear02	sparkle	own	250	heavensdoorappearstepa
+HideCoin00	glow	own	100	treasurespot
+HipDropFlower00	leaves
+HipDropFlower01	leaves
+HipDropRockBreak00	debris
+HipDropRockBreak01	drops
+HipDropRockBreak02	steam
+HipDropRockBreak03	steam
+HipDropSand00	drops
+HipDropSand01	steam
+HipDropSand02	drops
+HipDropSand03	drops
+HipDropSmoke00	steam
+HipDropSmoke01	drops
+HipDropSmoke02	drops
+HipDropSnow00	drops
+HipDropSnow01	steam
+HipDropWater00	drops
+HipDropWater01	drops
+HipDropWater02	drops
+HipDropWater03	drops
+HitMarkClash00	mark
+HitMarkDamage00	mark
+HitMarkDamage01	mark
+HitMarkDamage02	mark
+HitMarkDamage03	mark
+HitMarkNormal00	mark
+HitMarkNormal01	mark
+HitMarkNormal02	mark
+HitMarkNormal03	mark
+HitMarkZ00	mark
+HitMarkZ01	mark
+HitMarkZ02	mark
+HitMarkZ03	mark
+HitMarkZ04	mark
+HomingFire00	fire	own	250
+HomingFire01	fire	own	250
+HomingFire02	fire	own	500
+HomingFireHit00	fire	own	250
+HomingFireHit01	fire	own	500
+HomingKillerBreak00	debris
+HomingKillerChaseStart00	glow	own	150
+HomingKillerChaseStart01	glow	own	120
+HomingKillerChaseStart02	glow	own	120
+HomingKillerChaseStart03	glow	own	120
+HomingKillerShoot00	smoke
+HomingKillerShoot01	fire	own	1500	magnumkiller
+HomingKillerShoot02	fire	own	1500	magnumkiller
+HomingKillerSmoke00	smoke
+HomingKillerSmoke01	smoke
+HomingKillerSmokeChase00	smoke
+HomingKillerSmokeChase01	dust
+HoneyBeeDrop00	drops
+HoneyCircle00	debris
+HoneyCircle01	drops
+HoneyCircle02	dust
+HoneyCircleLoop00	debris
+HoneyCircleLoop01	drops
+HoneyCircleLoop02	dust
+HoneyDrop00	drops
+HoneyDrop01	drops
+HoneyDrop02	sparkle	own	150
+HoneyDrop03	sparkle	own	150
+HoneySphere00	drops
+HoneySphere01	dust
+HoneySphereLoop00	drops
+HoneySphereLoop01	dust
+HouseBreakABreakSmoke00	dust
+HouseBreakABreakSmoke01	smoke
+HouseBreakABreakSmoke02	smoke
+HouseBreakABreakSmoke03	dust
+HouseBreakABreakSmoke04	smoke
+IceFloorBreak00	glow	own	40
+IceFloorBreak01	drops
+IceFloorBreak02	ice-chips
+IceFloorBreak03	sparkle	own	40
+IceFloorBreak04	steam
+IceLavaIslandLavaMovableStepALava00	drops
+IceLavaIslandLavaMovableStepALava01	dust
+IceLavaIslandLavaMovableStepALava02	fire	ring	500	icelavaislandlavamovablestepa
+IceLavaIslandLavaMovableStepALava03	drops
+IceLavaIslandLavaMovableStepALava04	fire	own	500	icelavaislandlavamovablestepa
+IceLayerBreak00	smoke
+IceLayerBreak01	smoke
+IceLayerBreak02	glow	own	40
+IceLayerBreak03	ice-chips
+IceLayerBreak04	dust
+IceLayerBreak05	glow	own	40
+IceManDamage00	ice-chips
+IceManDamage01	sparkle	own	40
+IceManDamage02	steam
+IceManIceBreak00	ice-chips
+IceManIceBreak01	sparkle	own	40
+IceManIceBreak02	steam
+IceManIceSmoke00	steam
+IceMario00	steam
+IceMarioIceBreak00	steam
+IceMarioIceBreak01	sparkle	own	40
+IceMarioIceBreak02	dust
+IceMarioSkateLand00	dust
+IceMarioSkateLand01	sparkle	own	40
+IceMarioSkateLand02	steam
+IceMarioSkateLight00	steam
+IceMarioSkateLight01	streak
+IceMarioSkateLight02	glow	tube	300
+IceMarioSkateLight03	glow	tube	300
+IceMarioSpinAirLight00	steam
+IceMarioSpinAirLight01	streak
+IceMarioSpinAirLight02	dust
+IceMarioSpinAirLight03	glow	tube	400
+IceMarioSpinAirLight04	dust
+IceMarioSpinLight00	steam
+IceMarioSpinLight01	streak
+IceMarioSpinLight02	dust
+IceMarioSpinLight03	glow	tube	400
+IceMarioSpinSkate00	steam
+IceMarioSpinSkate01	streak
+IceMarioSpinSkate02	dust
+IceMarioSpinSkate03	glow	tube	400
+IceMarioSpinSkate04	dust
+IceMarioTrack00	debris
+IceMarioTrack01	debris
+IceMarioTrack02	sparkle	own	40
+IceMarioTrack03	steam
+IceMerameraBurst00	smoke
+IceMerameraBurst01	debris
+IceMerameraBurst02	fire	own	500
+IceMerameraBurst03	fire	own	500
+IceMerameraEscapeRock00	ice-chips
+IceMerameraEscapeRock01	fire	own	500
+IceMerameraEscapeSmoke00	smoke
+IceMerameraExtinguish00	smoke
+IceMerameraExtinguish01	smoke
+IceMerameraExtinguish02	smoke
+IceMerameraExtinguishSin00	smoke
+IceMerameraExtinguishSin01	dust
+IceMerameraExtinguishSin02	dust
+IceMerameraExtinguishSmoke00	smoke
+IceMerameraExtinguishSmoke01	dust
+IceMerameraExtinguishSmokeLight00	smoke
+IceMerameraExtinguishSmokeLight01	dust
+IceMerameraExtinguishSmokeLight02	dust
+IceMerameraHeadBreak00	sparkle	own	40
+IceMerameraKingBodyIce00	smoke
+IceMerameraKingBodyIce01	fire	own	500
+IceMerameraKingBodyIceOff00	smoke
+IceMerameraKingBodyIceOff01	steam
+IceMerameraKingBodyIceOff02	steam
+IceMerameraKingBodyIceOn00	smoke
+IceMerameraKingBodyIceOn01	fire	own	500
+IceMerameraKingDamage00	ice-chips
+IceMerameraKingDamage01	fire	own	500
+IceMerameraKingDamage02	smoke
+IceMerameraKingDeath00	ice-chips
+IceMerameraKingDeath01	fire	own	500
+IceMerameraKingDeath02	smoke
+IceMerameraKingDeath03	fire	own	500
+IceMerameraKingThrow00	ice-chips
+IceMerameraKingThrow01	fire	own	500
+IceMerameraKingThrow02	steam
+IceMerameraKingThrow03	smoke
+IceMerameraKingTopIce00	smoke
+IceMerameraKingTopIce01	fire	own	500
+IceMerameraKingTopIce02	fire	own	500
+IceMerameraRevival00	steam
+IceMerameraRevival01	drops
+IceMerameraWait00	smoke
+IceMerameraWait01	fire	own	500
+IceMerameraWait02	fire	own	500
+IceStepStart00	sparkle	own	40
+IceStepStart01	steam
+IceVolcanoAppearStepABubble00	debris
+IceVolcanoAppearStepABubble01	fire	ring	500
+IceVolcanoAppearStepABubble02	drops
+IceVolcanoAppearStepABubble03	fire	own	500
+IceVolcanoClimbingWallSmoke00	dust
+IceVolcanoClimbingWallSmoke01	dust
+IceVolcanoClimbingWallSmoke02	dust
+IceVolcanoClimbingWallSmoke03	dust
+IceWallMelt00	ice-chips
+IceWallMelt01	steam
+IceWallMelt02	drops
+IcicleRockBreak00	debris
+IcicleRockBreak01	debris
+IcicleRockBreak02	dust
+IcicleRockLight00	sparkle	own	300
+IcicleRockLight01	glow	own	300
+IndTest00	debris
+InvalidHitMark00	mark
+InvalidHitMark01	mark
+InvincibleMario00	sparkle	own	150
+InvincibleMario01	sparkle	own	300
+InvincibleMario02	sparkle	own	150
+JellyfishElectricAttack00	beam	own	800	jellyfishelectric
+JellyfishElectricAttack01	beam	own	800	jellyfishelectric
+JellyfishElectricAttack02	beam	own	800	jellyfishelectric
+JellyfishElectricAttack03	beam	own	800	jellyfishelectric
+JellyfishElectricAttackBubble00	bubbles
+JellyfishElectricBubble00	bubbles
+JellyfishElectricDisCharge00	beam	own	800	jellyfishelectric
+JellyfishElectricDisCharge01	beam	own	800	jellyfishelectric
+JumpBeamerCharge00	beam	own	600	jumpbeamerbody
+JumpBeamerCharge01	beam	own	600	jumpbeamerbody
+JumpSpiderEyeLight00	glow	own	300
+JumpSpiderEyeLight01	glow	own	300
+JumpSpiderJumpSmoke00	steam
+KabokuriBreak00	debris
+KabokuriDropFire00	steam
+KabokuriDropFire01	fire	own	500
+KameckAppear00	steam
+KameckAppear01	glow	own	75
+KameckAppear02	sparkle	own	250
+KameckBarriereBound00	glow	own	75
+KameckBarriereBound01	glow	own	75
+KameckBarriereBound02	glow	own	120
+KameckBarriereBound03	glow	own	120
+KameckBarriereBound04	glow	own	120
+KameckBeam00	beam	own	300
+KameckBeam01	beam	own	600
+KameckBeamBreak00	debris
+KameckBeamBreak01	smoke
+KameckBeamBreak02	beam	own	600
+KameckBeamBreak03	beam	own	600
+KameckBeamBreak04	beam	own	600
+KameckBeamFire00	fire	own	250	fireball mariofireball
+KameckBeamFire01	fire	own	500	fireball mariofireball
+KameckBeamFire02	fire	own	250
+KameckBeamFire03	fire	own	500	fireball mariofireball
+KameckBeamFire04	fire	own	500
+KameckBeamFireBreak00	dust
+KameckBeamFireBreak01	fire	own	500
+KameckBeamFireInd00	debris
+KameckBeamFireReady00	fire	own	250
+KameckBeamFireReady01	fire	own	500
+KameckBeamFireReady02	fire	own	500
+KameckBeamFireReady03	fire	own	500
+KameckBeamFireSpread00	fire	own	250
+KameckBeamFireSpread01	fire	own	500
+KameckBeamFireSpreadInd00	debris
+KameckBeamTurtle00	mark
+KameckBeamTurtle01	mark
+KameckBeamTurtle02	beam	own	600
+KameckBeamTurtleBreak00	debris
+KameckBeamTurtleBreak01	smoke
+KameckBeamTurtleBreak02	beam	own	600
+KameckBeamTurtleBreak03	beam	own	600
+KameckBeamTurtleBreak04	beam	own	600
+KameckBeamTurtleInd00	debris
+KameckBeamTurtleReady00	beam	own	300
+KameckBeamTurtleReady01	beam	own	600
+KameckBeamTurtleReady02	mark
+KameckBeamTurtleReady03	mark
+KameckBeamTurtleReady04	beam	own	600
+KameckBeamVanish00	steam
+KameckBeamVanish01	beam	own	600
+KameckBeamVanish02	beam	own	600
+KameckBeamVanishFire00	fire	own	250	bosskameckfireball
+KameckBeamVanishFire01	fire	own	500	bosskameckfireball
+KameckBeamVanishTeresa00	beam	own	600
+KameckBeamVanishTurtle00	beam	own	600
+KameckBlur00	streak
+KameckBlur01	streak
+KameckBlur02	streak
+KameckBlur03	streak
+KameckFireBall00	fire	own	250	bosskameckfireball
+KameckFireBall01	fire	own	500	bosskameckfireball
+KaninaSand00	dust
+KaninaSand01	dust
+KaninaSweat00	streak
+KarikariBiteSmoke00	smoke
+KarikariCrystalBreak00	ice-chips
+KarikariCrystalBreak01	sparkle	own	150
+KarikariCrystalDeath00	glow	own	40
+KarikariCrystalLight00	sparkle	own	150
+KarikariElectricDeath00	smoke
+KarikariElectricDeath01	beam	own	800
+KarikariElectricDeath02	beam	own	800
+KarikariSmoke00	steam
+KarikariSmokeCircle00	steam
+KarikariSmokeLoop00	steam
+KarikariTouch00	streak
+KariponDeath00	glow	own	300
+KaronBreak00	debris
+KaronBreak01	smoke
+KaronRecovery00	debris
+KaronRecovery01	glow	ring	150
+KillerGunnerSingleSmoke00	dust
+KillerGunnerSingleSmoke01	dust
+KillerGunnerSingleSmoke02	fire	own	1500
+KillerGunnerSingleSmoke03	fire	own	1500
+KinipioSleepZ00	mark
+KinokoLifeUpGlow00	glow	own	100
+KinokoLifeUpGlow01	sparkle	own	50
+KinokoOneUpAppear00	dust
+KinokoOneUpAppear01	sparkle	own	100
+KinokoOneUpGet00	glow	own	100
+KinokoOneUpGet01	sparkle	own	100
+KinokoOneUpGlow00	glow	own	100
+KinokoOneUpGlow01	sparkle	own	50
+KinokoOneUpLight00	sparkle	own	150
+KinopioClistal00	glow	own	40
+KinopioClistal01	sparkle	own	40
+KinopioClistal02	sparkle	own	40
+KinopioClistal03	glow	own	20
+KinopioClistal04	sparkle	own	40
+KinopioClistal05	sparkle	own	40
+KinopioRunSmoke00	steam
+KinopioSpin00	debris
+KinopioSpin01	smoke
+KinopioSpin02	streak
+KinopioSpin03	streak
+KirairaBubble00	bubbles
+KirairaDamageBubble00	steam
+KirairaDamageBubble01	bubbles
+KirairaRevival00	steam
+KirairaRevival01	dust
+KirairaRevival02	drops
+KirairaSearchLight00	beam	own	600
+KirairaSearchLight01	beam	own	600
+KoopDamageFinalSpin00	drops
+KoopDamageFinalSpinLoop00	drops
+KoopDamageFinalSpinLoop01	drops
+KoopDamageLight00	glow	own	300
+KoopDamageSunPlanet00	fire	own	250
+KoopDamageSunPlanet01	sparkle	own	300
+KoopFlame00	fire	own	250
+KoopFlame01	fire	own	500
+KoopFlame02	fire	own	500
+KoopFlame03	fire	own	500
+KoopFlameLoop00	fire	own	250
+KoopFlameLoop01	fire	own	500
+KoopFlameLoop02	fire	own	500
+KoopFlameLoop03	fire	own	500
+KoopFlameNear00	fire	own	250
+KoopFlameNear01	fire	own	500
+KoopFlameNear02	fire	own	500
+KoopFlameNear03	fire	own	500
+KoopFlameNearLoop00	fire	own	250
+KoopFlameNearLoop01	fire	own	500
+KoopFlameNearLoop02	fire	own	500
+KoopFlameNearLoop03	fire	own	500
+KoopaAttackFire00	fire	own	500
+KoopaAttackFireFootSmoke00	steam
+KoopaAttackFireFootSmoke01	steam
+KoopaAttackFireInd00	debris
+KoopaAttackFireStart00	fire	own	500
+KoopaAttackFireStart01	fire	own	500
+KoopaAttackFireStart02	fire	own	500
+KoopaAttackFireStartInd00	debris
+KoopaBattleMapStairBreak00	dust
+KoopaBattleMapStairBreak01	debris
+KoopaBattleMapStairFirstBreak00	debris
+KoopaBattleMapStairTurnAppear00	sparkle	own	250
+KoopaBattleMapStairTurnAppear01	glow	own	125
+KoopaBlur00	streak
+KoopaDamageFire00	dark-puff
+KoopaDamageFire01	fire	own	500
+KoopaDamageFire02	fire	own	500
+KoopaDamageFireEnd00	dust
+KoopaDamageFireEnd01	fire	own	500
+KoopaFireBreak00	dust
+KoopaFireBreak01	fire	own	500	koopafire
+KoopaHipDrop00	steam
+KoopaHipDrop01	glow	own	300
+KoopaHipDrop02	sparkle	own	150
+KoopaJrAngrySmoke00	dust
+KoopaJrAngrySmoke01	dust
+KoopaJrAngryWaitSmoke00	dust
+KoopaJrFootSmoke00	steam
+KoopaJrShipBreakSmoke00	dust
+KoopaJrShipBreakSmoke01	dust
+KoopaJrShipBreakSmoke02	dust
+KoopaJrShipBreakSmoke03	dust
+KoopaJrShipBreakSmoke04	smoke
+KoopaJrShipCannonMisFire00	smoke
+KoopaJrShipCannonMisFire01	dust
+KoopaJrShipCannonMisFire02	fire	own	500
+KoopaJrShipCannonShellFire00	smoke
+KoopaJrShipCannonShellFire01	dust
+KoopaJrShipCannonShellFire02	fire	own	500
+KoopaJrShipCannonShellFire03	fire	own	500
+KoopaJrShipCannonShellSmoke00	smoke
+KoopaJrShipCannonShellSmoke01	dust
+KoopaJrShipCannonShoot00	smoke
+KoopaJrShipCannonShoot01	fire	own	1500
+KoopaJrShipCannonShoot02	fire	own	1500
+KoopaJrShipDamage00	dust
+KoopaJrShipDamage01	glow	own	120
+KoopaJrShipDamage02	glow	own	120
+KoopaJrShipDamage03	glow	ring	120
+KoopaJrShipDamage04	sparkle	own	120
+KoopaJrShipDamage05	glow	own	120
+KoopaJrShipDamage06	fire	own	250
+KoopaJrShipDamage07	glow	own	120
+KoopaJrShipEyeLight00	glow	own	300
+KoopaJrShipEyeLight01	glow	own	300
+KoopaJrShipHeadCannonBreak00	dust
+KoopaJrShipHeadCannonBreak01	dust
+KoopaJrShipHeadCannonShoot00	dust
+KoopaJrShipHeadCannonShoot01	dust
+KoopaJrShipHeadCannonShoot02	fire	own	1500
+KoopaJrShipHeadCannonShoot03	fire	own	1500
+KoopaJrShipHeadCannonShootSign00	glow	own	150
+KoopaJrShipPodLastLight00	sparkle	own	300
+KoopaJrShipPodLastSmoke00	smoke
+KoopaJrSweat00	drops
+KoopaOPDemoFire00	fire	own	500
+KoopaOPDemoFire01	fire	own	500
+KoopaOPDemoFire02	fire	own	500
+KoopaOPDemoFireInd00	debris
+KoopaOPDemoSmoke00	steam
+KoopaOPDemoSmoke01	steam
+KoopaOPDemoStart00	dust
+KoopaOPDemoStart01	debris
+KoopaOPDemoStartFootSmoke00	steam
+KoopaOPDemoStartFootSmoke01	dust
+KoopaPlateBreak00	debris
+KoopaPlateCoinBreak00	debris
+KoopaPlateCoinBreak01	smoke
+KoopaPlateCoinBreak02	smoke
+KoopaPlateDamageBreak00	debris
+KoopaPlateDamageBreak01	drops
+KoopaPlateDamageBreak02	dust
+KoopaPlateDamageBreak03	debris
+KoopaPlateDamageBreak04	glow	own	300
+KoopaPlateDamageBreak05	sparkle	own	40
+KoopaPlateDamageBreak06	sparkle	own	40
+KoopaPlateDamageLight00	glow	own	300
+KoopaPlateDamageRecover00	glow	own	120
+KoopaPlateDamageRecover01	glow	own	120
+KoopaRockGather00	debris
+KoopaRockGather01	dust
+KoopaRockGather02	smoke
+KoopaRollingSpark00	beam	own	800
+KoopaRollingSpark01	beam	own	800
+KoopaSearchSmoke00	steam
+KoopaShockWaveJump00	steam
+KoopaShockWaveLand00	steam
+KoopaShockWaveLand01	drops
+KoopaShockWaveLand02	beam	own	800
+KoopaSpark00	beam	own	800
+KoopaSpark01	beam	own	800
+KoopaSpin00	streak
+KoopaSpin01	streak
+KoopaSpin02	glow	own	300
+KoopaSpin03	dark-puff
+KoopaStatueBreak00	debris
+KoopaStatueBreak01	smoke
+KoopaStatueBreak02	smoke
+KoopaStatueBreak03	glow	own	120
+KoopaStatueBreak04	debris
+KoopaStatueBreak05	smoke
+KoopaStatueBreak06	smoke
+KoopaStatueBreak07	glow	own	120
+KoopaVanish00	dark-puff
+KoopaVanish01	glow	own	250
+KoopaVanish02	glow	own	250
+KoopaVanish03	glow	own	250
+KoopaVanish04	glow	own	150
+KoopaVanish05	glow	own	150
+KoteBugWake00	drops
+KouraAppearLight00	glow	own	300
+KouraAppearLight01	glow	own	300
+KouraBreak00	debris
+KouraBreak01	steam
+KouraBreak02	steam
+KouraBreak03	glow	own	120
+KouraBreak04	glow	own	120
+KouraBreakGold00	debris
+KouraBreakRed00	debris
+KouraSearchLight00	beam	own	50	searchlightcone
+KouraShineGlow00	glow	own	75
+KouraShineGlow01	glow	own	150
+KouraShineGlow02	glow	own	75
+KouraShineGlow03	sparkle	own	150
+KouraShineHandyGlow00	glow	own	75
+KouraShineHandyGlow01	glow	own	150
+KouraShineHandyGlow02	sparkle	own	150
+KouraTailLamp00	glow	own	150
+KouraTailLamp01	glow	own	150
+KuriboChiefWalkSmoke00	steam
+LargeChainBreak00	debris
+LargeChainBreak01	steam
+LargeChainBreak02	dust
+LargeChainBreak03	drops
+LavaBreakColumnFallingRock00	dust
+LavaBreakColumnFallingRock01	debris
+LavaBreakRockA00	fire	ring	500
+LavaBreakRockA01	debris
+LavaBreakRockA02	fire	own	500
+LavaBreakRockB00	fire	ring	500
+LavaBreakRockB01	debris
+LavaBreakRockB02	fire	own	500
+LavaBreakRockC00	fire	ring	500
+LavaBreakRockC01	debris
+LavaBreakRockC02	fire	own	500
+LavaBreakRockD00	fire	ring	500
+LavaBreakRockD01	debris
+LavaBreakRockD02	fire	own	500
+LavaColumn00	fire	own	250
+LavaColumn01	dust
+LavaColumn02	fire	own	500
+LavaColumn03	drops
+LavaColumn04	drops
+LavaColumnL00	debris
+LavaColumnL01	drops
+LavaColumnL02	dust
+LavaColumnL03	fire	own	250	meteorstrike
+LavaColumnL04	fire	own	500	meteorstrike
+LavaColumnLL00	debris
+LavaColumnLL01	drops
+LavaColumnLL02	dust
+LavaColumnLL03	fire	own	250
+LavaColumnLL04	drops
+LavaColumnLL05	fire	own	500
+LavaColumnLoopM00	drops
+LavaColumnLoopM01	fire	own	500	lavaprominence
+LavaColumnLoopM02	fire	own	250	lavaprominence
+LavaColumnS00	drops
+LavaColumnS01	fire	own	500	firebubble meramera
+LavaColumnS02	fire	own	250	firebubble meramera
+LavaColumnShortL00	drops
+LavaColumnShortL01	fire	own	500
+LavaColumnShortL02	fire	own	250
+LavaColumnShortR00	drops
+LavaColumnShortR01	fire	own	500
+LavaColumnShortR02	fire	own	250
+LavaFallDownColumnASink00	fire	own	250	lavafalldowncolumna
+LavaFallDownColumnASink01	fire	own	500	lavafalldowncolumna
+LavaFallDownColumnASink02	fire	own	250	lavafalldowncolumna
+LavaFallDownColumnASink03	fire	own	500	lavafalldowncolumna
+LavaFallDownColumnBreak00	dust
+LavaFallDownColumnBreak01	smoke
+LavaFallDownColumnRock00	dust
+LavaFallDownColumnRock01	debris
+LavaFallDownColumnRock02	dust
+LavaFallDownColumnRock03	debris
+LavaFallDownColumnRock04	dust
+LavaFallDownColumnRock05	debris
+LavaFallDownColumnRock06	dust
+LavaFallDownColumnRock07	debris
+LavaFallDownColumnRock08	dust
+LavaFallDownColumnRock09	debris
+LavaFallDownColumnRock10	dust
+LavaFallDownColumnRock11	debris
+LavaFallDownColumnRockB00	dust
+LavaFallDownColumnRockB01	debris
+LavaFallDownColumnRockB02	dust
+LavaFallDownColumnRockB03	debris
+LavaFallDownColumnRockB04	dust
+LavaFallDownColumnRockB05	debris
+LavaFallDownColumnRockB06	dust
+LavaFallDownColumnRockB07	debris
+LavaFallDownColumnRockB08	dust
+LavaFallDownColumnRockB09	debris
+LavaFallDownColumnRockB10	dust
+LavaFallDownColumnRockB11	debris
+LavaFallDownColumnRockB12	dust
+LavaFallDownColumnRockB13	debris
+LavaFallDownColumnRockB14	dust
+LavaFallDownColumnRockB15	debris
+LavaFloaterSink00	debris
+LavaFloaterSink01	fire	ring	500	lavafloatingstepa lavafloatingstepb lavafloatingstepc lavafloatingstepd
+LavaFloaterSink02	drops
+LavaFloaterSink03	fire	own	500	koopaplatedamage lavafloatingstepa lavafloatingstepb lavafloatingstepc lavafloatingstepd
+LavaGeyser00	drops
+LavaGeyser01	drops
+LavaGeyser02	fire	own	500	lavageyser
+LavaGeyser03	fire	own	500	lavageyser
+LavaGeyserDisappear00	drops
+LavaGeyserDisappear01	fire	ring	500	lavageyser
+LavaHomeFloaterBSink00	fire	ring	500
+LavaHomeFloaterBSink01	debris
+LavaHomeFloaterBSink02	drops
+LavaHomeFloaterBSink03	fire	own	500
+LavaHomeFloaterBSink04	fire	ring	500
+LavaHomeFloaterBSink05	debris
+LavaMiniSunPlanet00	fire	own	250
+LavaMiniSunPlanet01	fire	own	500
+LavaMiniSunPlanetInd00	fire	own	500
+LavaObstacleRockHomeAFallSmoke00	dust
+LavaObstacleRockHomeBFallSmoke00	dust
+LavaObstacleRockHomeBFallSmoke01	dust
+LavaObstacleRockShellFallBubble00	fire	ring	500
+LavaObstacleRockShellFallBubble01	drops
+LavaObstacleRockShellFallBubble02	fire	own	500
+LavaObstacleRockShellFallCrackSmoke00	dust
+LavaObstacleRockShellFallCrackSmoke01	dust
+LavaObstacleRockShellFallSmoke00	dust
+LavaObstacleRockShellFallSmoke01	dust
+LavaObstacleRockShellFallSmoke02	dust
+LavaObstacleRockShellFallStartSmoke00	dust
+LavaProminenceEnvironmentDrop01	fire	own	500	lavaprominenceenvironment
+LavaProminenceHeadDrop00	drops
+LavaProminenceHeadDrop01	fire	own	250	lavaprominence
+LavaProminenceHeadDrop02	debris
+LavaProminenceHeadDrop03	fire	own	500	lavaprominence
+LavaProminenceTriple1HeadDrop00	drops
+LavaProminenceTriple1HeadDrop01	fire	own	500	lavaprominencetriple
+LavaProminenceTriple2HeadDrop00	drops
+LavaProminenceTriple2HeadDrop01	fire	own	500	lavaprominencetriple
+LavaProminenceTriple3HeadDrop00	drops
+LavaProminenceTriple3HeadDrop01	fire	own	500	lavaprominencetriple
+LavaSign00	drops
+LavaSign01	debris
+LavaSign02	fire	own	500	lavageyser lavaprominence
+LavaSteam00	dust
+LavaSteam01	dust
+LavaSteamInd00	steam
+LavaSteamSign00	dust
+LavaSteamSignInd00	steam
+LavaStrangeRockBreak00	debris
+LavaStrangeRockTableBreak00	debris
+LeafHemisphere00	leaves
+LifeBubbleBreak00	drops
+LightCircle00	debris
+LightDomeLight00	glow	own	150	lightdome
+LightDomeLight01	glow	ring	300	lightdome
+LightDomeLight02	glow	own	300	lightdome
+LightDomeLightS00	glow	own	300
+LuigiNPCArrestedSmoke00	steam
+LuigiNPCArrestedSmoke01	steam
+LuigiResultWaitStart00	glow	own	120	spintico
+LuigiResultWaitStart01	glow	ring	150	spintico
+LuigiResultWaitStart02	glow	own	120	spintico
+LuigiResultWaitStart03	glow	ring	150	spintico
+MagicGravityActive00	glow	own	150	bluestarcupsuleplanet gcapturetarget ufobluestarcupsule
+MagicGravityActiveLoop00	glow	own	150	birikyu searchbeamer
+MagicGravityActiveOne00	glow	own	150
+MagicGravityTarget00	glow	own	150	bluestarcupsuleplanet gcapturetarget ufobluestarcupsule
+MagicGravityTouch00	glow	own	150	bluestarcupsuleplanet gcapturetarget ufobluestarcupsule
+MapNewGalaxy00	glow	own	300
+MapNewGalaxy01	glow	own	300
+MarblePlanet3fSmoke00	steam
+MarblePlanet6fSmoke00	steam
+MarblePlanetBreak00	debris
+MarblePlanetBreak01	glow	own	120
+MarblePlanetBreak02	ice-chips
+MarblePlanetBreak03	ice-chips
+MarblePlanetBreak04	debris
+Mario4aRunSmoke00	steam
+MarioAirRecover00	drops
+MarioAirRecover01	glow	own	300
+MarioDamageBlueFire00	dark-puff
+MarioDamageBlueFire01	fire	own	500
+MarioDamageElectric00	beam	own	800
+MarioDamageElectric01	beam	own	800
+MarioDamageElectric02	beam	own	800
+MarioDamageElectric03	beam	own	800
+MarioDamageFire00	dark-puff
+MarioDamageFire01	fire	own	500
+MarioDemoGetPower00	glow	own	100
+MarioDemoGetPower01	debris
+MarioDemoGetPower02	sparkle	own	100
+MarioDemoGetPower03	glow	own	100
+MarioDemoGetPower04	glow	own	100
+MarioDemoGetPowerHandLight00	glow	own	100
+MarioDemoGetPowerHandLight01	glow	own	100
+MarioDieBlackHole00	streak
+MarioDieBlackHoleVanish00	smoke
+MarioDieDarkMatter00	dark-puff
+MarioDieDeathMud00	drops
+MarioDieDeathMud01	dust
+MarioDieDeathMud02	drops
+MarioDieDeathMud03	drops
+MarioDieSwim00	drops
+MarioDieSwim01	steam
+MarioDieSwim02	drops
+MarioElectricWire00	beam	tube	800
+MarioFireBall00	dust
+MarioFireBall01	fire	own	500
+MarioFireBall02	fire	own	500
+MarioFluffSpin00	streak
+MarioFluffSpin01	steam
+MarioFluffWind00	streak
+MarioFluffWind01	streak
+MarioFluffWind02	streak
+MarioFlyLight00	sparkle	own	300	grandstar powerstar
+MarioFreezeIceBreak00	ice-chips
+MarioFreezeIceBreak01	sparkle	own	40
+MarioFreezeIceBreak02	steam
+MarioGCaptureLight00	glow	ring	125
+MarioGCaptureLight01	debris
+MarioGCaptureLight02	glow	own	300
+MarioGCaptureLight03	glow	own	300
+MarioGCaptureLightBreak00	debris
+MarioGCaptureLightBreak01	glow	own	300
+MarioGCaptureLightBreak02	glow	own	300
+MarioGCaptureLightGrow00	glow	ring	125
+MarioGCaptureLightGrow01	debris
+MarioGCaptureLightGrow02	glow	own	300
+MarioGCaptureLightGrow03	glow	own	300
+MarioGCaptureLightSplash00	glow	own	300
+MarioGCaptureLightSplash01	drops
+MarioGCaptureLightTouch00	glow	own	300
+MarioGravity00	glow	own	150
+MarioGravity01	glow	own	300
+MarioLauncherSmoke01	smoke
+MarioLauncherSmokeStart00	steam
+MarioMorphItemObjGetAgain00	glow	own	75
+MarioMorphItemObjGetAgain01	glow	own	75
+MarioMorphItemObjGetAgain02	glow	own	100
+MarioPodBlur00	streak
+MarioPodLight00	glow	own	300
+MarioPodLight01	sparkle	own	300
+MarioPodLight02	debris
+MarioPodLight03	glow	own	300
+MarioPunchLBlur00	streak
+MarioPunchLBlur01	glow	tube	120
+MarioPunchRBlur00	streak
+MarioPunchRBlur01	glow	tube	120
+MarioRipple00	drops
+MarioShellCatch00	streak
+MarioSleepBubble00	mark
+MarioSleepLieBubble00	mark
+MarioSleepZ00	mark
+MarioSleepZ01	mark
+MarioSpaceCocoonStick00	drops
+MarioSpaceDust00	smoke
+MarioSpaceDust01	smoke
+MarioSpinBlur00	streak
+MarioSpinBlur01	glow	tube	400
+MarioSpinDriver00	sparkle	own	300	grandstar powerstar
+MarioSpinDriver01	debris
+MarioSpinDriverBodyLine00	glow	tube	300
+MarioSpinDriverHandLine00	glow	tube	300
+MarioSpinDriverHandLine01	sparkle	own	300
+MarioSpinDriverHandLineEnd00	glow	own	300
+MarioSpinDriverHandLineEnd01	sparkle	own	300
+MarioSpinLight00	sparkle	own	200
+MarioSpinLight01	sparkle	own	400
+MarioSpinLight02	streak
+MarioSpinLight03	debris
+MarioSpinLight04	glow	tube	400
+MarioSpinLight1time00	sparkle	own	200
+MarioSpinLight1time01	sparkle	own	400
+MarioSpinLight1time02	streak
+MarioSpinLight1time03	debris
+MarioSpinLight1time04	glow	tube	400
+MarioSpinLightBurst00	sparkle	own	200
+MarioSpinLightBurst01	sparkle	own	400
+MarioSpinLightBurst02	debris
+MarioSpinLightBurst03	glow	own	400
+MarioSpinLightConcentrate00	glow	own	400
+MarioSpinLightConcentrate01	sparkle	own	400
+MarioSpinLightConcentrate02	debris
+MarioSpinLightConcentrate03	glow	own	400
+MarioSpinLowLight00	sparkle	own	200
+MarioSpinLowLight01	sparkle	own	400
+MarioSpinLowLight02	streak
+MarioSpinLowLight03	debris
+MarioSpinLowLight04	glow	tube	400
+MarioSpinRing00	sparkle	own	400
+MarioSpinRing01	debris
+MarioSuperSpinDriverEnd00	sparkle	own	300
+MarioSuperSpinDriverEnd01	glow	own	300
+MarioSweat00	drops
+MarioSweatSphere00	drops
+MarioSwimBodyBubble00	bubbles
+MarioSwimBodyBubble01	drops
+MarioSwimBodyBubble02	drops
+MarioSwimDashRingBubble00	steam
+MarioSwimDashRingBubble01	steam
+MarioSwimDashRingBubble02	bubbles
+MarioSwimDashRingBubble03	drops
+MarioSwimDashRingBubble04	glow	tube	100
+MarioSwimDiveBubble00	bubbles
+MarioSwimDiveBubble01	drops
+MarioSwimMouthBubble00	bubbles
+MarioSwimSpinAttackLight00	drops
+MarioSwimSpinAttackLight01	sparkle	own	300
+MarioSwimSpinAttackLight02	streak
+MarioSwimSpinAttackLight03	drops
+MarioSwimSpinAttackLight04	glow	tube	300
+MarioSwimSpinLight00	drops
+MarioSwimSpinLight01	sparkle	own	400
+MarioSwimSpinLight02	streak
+MarioSwimSpinLight03	drops
+MarioSwimSpinLight04	glow	tube	400
+MarioSwimSpinLightBubble00	steam
+MarioSwimSpinLightBubble01	bubbles
+MarioSwimSurfaceWave01	drops
+MarioThrow00	streak
+MarioThrow01	streak
+MechaKoopaPartsArmRightBlackSmoke00	smoke
+MechaKoopaPartsArmRightSparks00	beam	own	800
+MechaKoopaPartsArmRightSparks01	beam	own	400
+MechaKoopaPartsBodyStart00	glow	own	150
+MechaKoopaPartsBodyStart01	glow	own	150
+MechaKoopaPartsBodyStart02	glow	own	150
+MechaKoopaPartsBodyStart03	smoke
+MechaKoopaPartsBodyStart04	dust
+MechaKoopaPartsBodyStart05	smoke
+MechaKoopaPartsBodyStart06	glow	own	150
+MechaKoopaPartsBodyStart07	glow	own	150
+MechaKoopaPartsBodyStart08	glow	own	150
+MechaKoopaPartsBodyStart09	glow	ring	150
+MechaKoopaPartsBodyStart10	sparkle	own	150
+MechaKoopaPartsBodyStart11	glow	own	150
+MechaKoopaPartsBreastBreak00	debris
+MechaKoopaPartsBreastBreak01	debris
+MechaKoopaPartsRollerSpark00	beam	own	800
+MechaKoopaPartsRollerSpark01	beam	own	800
+MechanicKoopaMiniFire00	dust
+MechanicKoopaMiniFire01	fire	own	500
+MechanicKoopaMiniFire02	fire	own	500
+MechanicKoopaMiniFire03	fire	own	500
+MechanicKoopaMiniFireInd00	debris
+MechanicKoopaMiniFireStart00	fire	own	500
+MechanicKoopaMiniFireStart01	fire	own	500
+MechanicKoopaMiniFireStartInd00	debris
+MerameraBodySpin00	debris
+MerameraBurst00	fire	own	500	firebullet meramera
+MerameraBurst01	debris
+MerameraBurst02	fire	own	500	meramera
+MerameraBurst03	fire	own	500	meramera
+MerameraEscapeRock00	debris
+MerameraEscapeRock01	fire	own	500	meramera
+MerameraEscapeSmoke00	smoke
+MerameraExtinguish00	smoke
+MerameraExtinguish01	dust
+MerameraExtinguish02	dust
+MerameraExtinguishSide00	smoke
+MerameraExtinguishSide01	dust
+MerameraExtinguishSide02	dust
+MerameraExtinguishSin00	dark-puff
+MerameraExtinguishSin01	dust
+MerameraExtinguishSmoke00	dark-puff
+MerameraExtinguishSmoke01	dust
+MerameraExtinguishSmokeLight00	dark-puff
+MerameraExtinguishSmokeLight01	dust
+MerameraHeadBreak00	debris
+MerameraHeadBreak01	debris
+MerameraWait00	fire	own	500	meramera
+MerameraWait01	fire	own	500	meramera
+MerameraWait02	fire	own	500	meramera
+MerameraWait03	fire	own	500	meramera
+MetamorphosisMarioEnd00	glow	own	300
+MetamorphosisMarioStart00	glow	own	75
+MetamorphosisMarioStart01	glow	own	75
+MetamorphosisMarioStart02	glow	own	150
+MetamorphosisMarioStart03	glow	own	150
+MetamorphosisMarioStart04	glow	own	75
+MetamorphosisMarioStart05	sparkle	own	150
+MetamorphosisMarioStart06	sparkle	own	150
+MetamorphosisMarioStart07	glow	own	150
+MetamorphosisMarioStart08	sparkle	own	150
+MetamorphosisMarioStart09	glow	own	75
+MetboEyeLight00	glow	own	300
+MetboEyeLight01	glow	own	300
+Meteorite00	smoke
+Meteorite01	dust
+Meteorite02	dust
+Meteorite03	glow	own	300
+MeteoriteBreak00	dust
+MeteoriteBreak01	dust
+MeteoriteBreak02	glow	own	300
+MeteoriteBreak03	glow	own	300
+MeteoriteBreak04	glow	own	300
+MeteoriteBreak05	sparkle	own	300
+MiniPandaSpinLoopLeg00	glow	own	300
+MiniatureGalaxyNewOpen00	dark-puff
+MiniatureGalaxyNewOpen01	smoke
+MiniatureGalaxyNewOpen02	glow	own	250	ticofat
+MiniatureGalaxyNewOpen03	glow	own	250	ticofat
+MiniatureGalaxyNewOpen04	glow	own	250	ticofat
+MiniatureGalaxyNewOpen05	glow	own	125	ticofat
+MiniatureGalaxyNewOpenStart00	glow	own	250
+MiniatureGalaxyNewOpenStart01	glow	own	125
+MiniatureGalaxyNewOpenStart02	glow	own	250
+MiniatureGalaxyNewSelect00	beam	own	400
+MiniatureGalaxyNewSelect01	beam	own	800
+MiniatureGalaxyUnKnown00	smoke
+MiniatureGalaxyUnknownKoopaEyeLight00	glow	own	300
+MiniatureGalaxyUnknownKoopaEyeLight01	glow	own	300
+MiniatureGalaxyUnknownKoopaEyeLight02	glow	own	300
+MiniatureGalaxyUnknownKoopaEyeLight03	glow	own	300
+MissSmoke00	steam
+MoguHideSmoke00	dust
+MoguHideSmoke01	dust
+MoguHideSmoke02	dust
+MoguWake00	drops
+MogucchiAppearSmoke00	dust
+MogucchiAppearSmoke01	dust
+MogucchiAppearSmoke02	dust
+MogucchiDiveSmoke00	dust
+MogucchiDiveSmoke01	dust
+MogucchiDiveSmoke02	dust
+MogucchiHideSmoke00	dust
+MogucchiHideSmoke01	dust
+MogucchiHideSmoke02	dust
+MogucchiHillBreak00	debris
+MogucchiHillBreak01	dust
+MogucchiHillBreak02	dust
+MogucchiHoleSmoke00	smoke
+MogucchiHoleSmoke01	dust
+MogucchiHoleSmoke02	dust
+MogucchiHoleSmoke03	dust
+MoonRabbitChange00	smoke
+MoonRabbitChange01	smoke
+MoonRabbitChange02	sparkle	own	300
+MoonRabbitJumpSpinLecture00	debris
+MoonRabbitJumpSpinLecture01	streak
+MoonRabbitJumpSpinLecture02	glow	tube	300
+MoonRabbitJumpSpinLecture03	debris
+MoonRabbitJumpSpinLecture04	streak
+MoonRabbitJumpSpinLecture05	glow	tube	300
+MoonRabbitJumpSpinLectureLandSmoke00	steam
+MoonRabbitJumpSpinLectureLandSmoke01	steam
+MoonRabbitJumpSpinLectureLandSmoke02	steam
+MoonRabbitJumpSpinLectureLandSmoke03	steam
+MoonRabbitJumpSpinLectureLandSmoke04	steam
+MoonRabbitJumpSpinLectureLandSmoke05	steam
+MoonRabbitLight00	debris
+MoonRabbitLight01	sparkle	own	300
+MoonRabbitSpin00	debris
+MoonRabbitSpin01	streak
+MoonRabbitSpin02	glow	tube	300
+MudCircle00	debris
+MudCircle01	drops
+MudCircle02	dust
+MudCircleLoop00	debris
+MudCircleLoop01	drops
+MudCircleLoop02	dust
+MudSphere00	drops
+MudSphere01	dust
+MudSphereLoop00	drops
+MudSphereLoop01	dust
+MushOneUpGet00	sparkle	own	100
+MyHitPointBaseBreak00	mark
+MyHitPointBaseBreak01	debris
+NeedlaPlantBreak00	leaves
+NeedlaPlantBreak01	leaves
+NeedlaPlantBreak02	debris
+Noctiluca00	debris
+NoctilucaFast00	debris
+NokonokoLauncher00	glow	own	125
+NokonokoLauncher01	glow	own	300
+NokonokoLauncher02	debris
+NokonokoLauncher03	steam
+NokonokoLauncher04	glow	own	125
+NokonokoLauncher05	sparkle	own	300
+NokonokoShellIn00	glow	own	150
+NokonokoShellIn01	glow	ring	120
+NokonokoSpinBlur00	streak
+NokonokoSpinBlurGold00	streak
+NokonokoSpinBlurRed00	streak
+NormalBlockBreak00	debris
+NormalBlockBreak01	dust
+NormalBlockBreak02	dust
+NormalBlockBreak03	glow	own	120
+NormalBlockBreakWater00	debris
+NormalBlockBreakWater01	steam
+NormalBlockBreakWater02	drops
+NormalBlockBreakWater03	drops
+NoteBlur00	streak
+NoteBlur01	streak
+NoteGet00	glow	own	50
+NoteGet01	glow	own	50
+NoteGet02	glow	own	100
+NoteVanish00	dust
+OceanBigTurtleBubble00	steam
+OceanBigTurtleBubble01	bubbles
+OceanFloaterChurchBellRing00	drops
+OceanFloaterChurchBellRing01	glow	own	100
+OceanFloaterChurchBellRing02	glow	own	100
+OceanFloaterChurchRise00	drops
+OceanFloaterChurchRise01	drops
+OceanFloaterChurchRise02	steam
+OceanFloaterChurchRise03	drops
+OceanFloaterChurchRise04	steam
+OceanFloaterStepsRise00	drops
+OceanFloaterStepsRise01	drops
+OceanFloaterStepsRise02	steam
+OceanFloaterStepsRise03	drops
+OceanFloaterStepsRise04	steam
+OceanFloaterTypeURise00	drops
+OceanFloaterTypeURise01	drops
+OceanFloaterTypeURise02	steam
+OceanFloaterTypeURise03	drops
+OceanFloaterTypeURise04	steam
+OceanHomePlanetWaterFall00	steam
+OceanHomePlanetWaterFall01	drops
+OceanHomePlanetWaterFallS00	steam
+OceanHomePlanetWaterFallS01	drops
+OceanHomeUnderRockSplash00	drops
+OceanHomeUnderRockSplash01	drops
+OceanHomeUnderRockSplash02	drops
+OceanHomeUnderRockSplash03	drops
+OceanRotateBridgeSmoke00	steam
+OceanRotateBridgeSmoke01	steam
+OnimasuSmoke00	steam
+OtaKingAngrySmoke00	dust
+OtaKingAngrySmoke01	dust
+OtaKingAppearDrop00	drops
+OtaKingAppearLavaColumn00	drops
+OtaKingAppearLavaColumn01	fire	own	250
+OtaKingAppearLavaColumn02	fire	own	250
+OtaKingAppearLavaColumn03	fire	own	500
+OtaKingAppearMouthSlaver00	drops
+OtaKingAppearMouthSlaver01	fire	own	500
+OtaKingCocoAttack00	drops
+OtaKingDownLavaColumn00	drops
+OtaKingDownLavaColumn01	fire	own	250
+OtaKingDownLavaColumn02	fire	own	250
+OtaKingDownLavaColumn03	fire	own	500
+OtaKingFireAttack00	dust
+OtaKingFireAttack01	fire	own	500
+OtaKingFireAttack02	fire	own	500
+OtaKingFireAttack03	fire	own	500
+OtaKingFireAttack04	fire	own	500
+OtaKingFireAttack05	fire	own	500
+OtaKingFootAppearLavaColumn00	drops
+OtaKingFootAppearLavaColumn01	fire	own	500
+OtaKingFootAppearLavaColumn02	dust
+OtaKingHitBackBlurL00	glow	tube	120
+OtaKingHitBackBlurR00	glow	tube	120
+OtaKingStageMagma00	fire	own	500	otakingmagma
+OtaKingStageSteam00	dust
+PackunFlowerAttackBlur00	streak
+PackunFlowerAttackSandColumn00	dust
+PackunFlowerAttackSandColumn01	dust
+PackunFlowerAttackSandColumn02	dust
+PackunFlowerAttackSandColumn03	smoke
+PackunFlowerAttackSlaver00	drops
+PackunFlowerBodyVanish00	leaves
+PackunFlowerBodyVanish01	smoke
+PackunFlowerDownSmoke00	steam
+PackunFlowerPullSmoke00	dust
+PackunFlowerPullSmoke01	dust
+PackunFlowerPullSmoke02	smoke
+PackunFlowerPullSmoke03	dust
+PackunFlowerPullSmoke04	smoke
+PackunFlowerPullSmoke05	smoke
+PackunFlowerSwoonSlaver00	drops
+PackunPetitBodyVanish00	leaves
+PackunPetitBodyVanish01	smoke
+Pal50Test00	glow	own	300
+Pal50Test01	glow	own	300
+PeachCastleGroundFallDownSand00	dust
+PeachCastleGroundFallDownSand01	dust
+PeachCastleGroundHomingSmoke00	dust
+PenguinDamageBubble00	drops
+PenguinDamageBubble01	bubbles
+PenguinDiveBubble00	steam
+PenguinDiveBubble01	bubbles
+PenguinDiveBubble02	drops
+PenguinDiveBubble03	bubbles
+PenguinDiveBubble04	drops
+PenguinDiveBubble05	bubbles
+PenguinSkaterTrack00	debris
+PenguinSkaterTrack01	debris
+PenguinSkaterTrack02	sparkle	own	40
+PenguinSkaterTrack03	steam
+PenguinSlide00	dust
+PenguinSlide01	drops
+PenguinSlide02	streak
+PenguinSlide03	drops
+PenguinSlide04	dust
+PenguinSwimBodyBubble00	bubbles
+PenguinSwimBodyBubble01	drops
+PenguinSwimBubble00	steam
+PenguinSwimBubble01	drops
+PenguinSwimBubble02	bubbles
+PenguinSwimSurface00	drops
+PenguinSwimSurface01	drops
+PenguinSwimSurfaceBody00	drops
+PetariAppearSmoke00	steam
+PetariAppearSmoke01	steam
+PetariHideSmoke00	steam
+PetariHideSmoke01	steam
+PetariInnerLight00	glow	own	75
+PetariInnerLight01	glow	own	300
+PetariRunSmoke00	steam
+PetariWalkSmoke00	steam
+PetariWalkSmoke01	steam
+PhantomBonfire00	fire	own	250
+PhantomBonfire01	fire	own	500
+PhantomBonfire02	fire	own	250
+PhantomBonfireExtinguish00	smoke
+PhantomBonfireExtinguish01	smoke
+PhantomBonfireExtinguish02	smoke
+PhantomBonfireExtinguish03	dust
+PhantomCandlestand00	fire	own	250
+PhantomCandlestand01	fire	own	250
+PhantomCandlestand02	fire	own	500
+PhantomCandlestandRed00	fire	own	250
+PhantomCandlestandRed01	fire	own	500
+PhantomCandlestandRed02	fire	own	500
+PhantomCandlestandRed03	fire	own	500
+PhantomShipBridgeSmoke00	steam
+PhantomTorch00	fire	own	250
+PhantomTorch01	fire	own	250
+PhantomTorch02	fire	own	500
+PhantomTorchExtinguish00	smoke
+PhantomTorchExtinguish01	fire	own	500
+PhantomTorchExtinguish02	smoke
+PhantomTorchExtinguish03	smoke
+PoihanaWake00	drops
+PointerStarWhite60Fps00	mark
+PoltaArmSmoke00	dark-puff
+PoltaArmSmoke01	dark-puff
+PoltaAttackFront00	smoke
+PoltaAttackFront01	smoke
+PoltaAttackFront02	debris
+PoltaAttackFront03	dust
+PoltaAttackFront04	debris
+PoltaAttackFront05	smoke
+PoltaAttackFront06	smoke
+PoltaAttackFront07	debris
+PoltaAttackFrontAfter00	smoke
+PoltaAttackFrontAfter01	smoke
+PoltaAttackFrontAfter02	debris
+PoltaAttackFrontAfter03	smoke
+PoltaAttackFrontAfter04	smoke
+PoltaAttackFrontAfter05	debris
+PoltaDamage00	dark-puff
+PoltaDamage01	debris
+PoltaDamageSmokeA00	dark-puff
+PoltaDamageSmokeA01	dark-puff
+PoltaDamageSmokeB00	dark-puff
+PoltaDownDemo00	dark-puff
+PoltaDownDemo01	dark-puff
+PoltaDownDemo02	dark-puff
+PoltaDownDemo03	dark-puff
+PoltaDownDemo04	dark-puff
+PoltaDownDemo05	dark-puff
+PoltaDownDemo06	dark-puff
+PoltaDownDemo07	dark-puff
+PoltaDownDemo08	glow	own	120
+PoltaDownDemo09	glow	own	120
+PoltaDownDemoGlow00	glow	own	300
+PoltaDownDemoGlow01	glow	own	300
+PoltaEyeLight00	glow	own	300
+PoltaEyeLightL00	glow	own	300
+PoltaEyeLightOPL00	glow	own	300
+PoltaEyeLightOPR00	glow	own	300
+PoltaEyeLightR00	glow	own	300
+PoltaGroundRockAppear00	dark-puff
+PoltaGroundRockAppear01	dark-puff
+PoltaGroundRockAppear02	debris
+PoltaGroundRockSmoke00	dust
+PoltaGroundRockSmoke01	dark-puff
+PoltaOpeningDemoAppear00	dark-puff
+PoltaOpeningDemoAppear01	dark-puff
+PoltaOpeningPartsSmoke00	dark-puff
+PoltaOpeningPartsSmoke01	dark-puff
+PoltaOpeningPartsSmoke02	dark-puff
+PoltaOpeningPartsSmoke03	dust
+PoltaOpeningPartsSmokeInd00	steam
+PoltaPowerUpDemo00	dark-puff
+PoltaPowerUpDemo01	dark-puff
+PoltaPowerUpDemo02	dark-puff
+PoltaPowerUpDemo03	dark-puff
+PoltaPowerUpDemo04	dark-puff
+PoltaPowerUpDemo05	dark-puff
+PoltaPowerUpDemoGlow00	glow	own	300
+PoltaPunchBlurL00	glow	own	120
+PoltaPunchBlurR00	glow	own	120
+PoltaRockAppear00	dark-puff
+PoltaRockAppear01	dark-puff
+PoltaRockBreak00	debris
+PoltaRockBreak01	debris
+PoltaRockFallingRock00	dust
+PoltaRockFallingRock01	debris
+PoltaShadow00	dark-puff
+PoltaShadow01	dark-puff
+PoltaShadow02	dark-puff
+PoltaShadow1time00	dark-puff
+PoltaShadow1time01	dark-puff
+PoltaShadow1time02	dark-puff
+PoltaShadowHand00	dark-puff
+PoltaShadowHand01	dark-puff
+PoltaSmoke00	smoke
+PoltaSmoke01	smoke
+PoltaStaggerSmoke00	dark-puff
+PoltaStaggerSmoke01	dark-puff
+PowerStarGetDemo00	glow	own	75	powerstar
+PowerStarGetDemo01	glow	own	150	powerstar
+PowerStarGetDemo02	glow	own	150	powerstar
+PowerStarGetDemo03	glow	own	150	powerstar
+PowerStarGetDemo04	sparkle	own	75	powerstar
+PowerStarGetDemo05	sparkle	own	150	powerstar
+PowerStarGetDemo06	glow	own	150	powerstar
+PowerStarGetDemo07	glow	own	150	powerstar
+PowerStarGetDemo08	sparkle	own	150	powerstar
+PowerStarGetDemo09	debris
+PowerStarGetDemo10	glow	own	75	powerstar
+PowerStarGetDemo11	glow	tube	150	powerstar
+PowerStarGetDemo12	glow	own	150	powerstar
+PowerStarGetDemo13	glow	tube	150	powerstar
+PowerStarGetDemo14	glow	own	150	powerstar
+PowerStarGetDemoMario00	sparkle	own	100
+PowerStarGetDemoResultFlyBlur00	glow	tube	150
+PowerStarGetDemoResultFlyBlur01	glow	tube	150
+PowerStarGetDemoResultFlyBlur02	sparkle	own	150	grandstar powerstar
+PowerStarGetDemoResultFlyEndBlur00	glow	tube	150
+PowerStarGetDemoResultFlyEndBlur01	glow	tube	150
+PowerStarLight00	glow	own	75	grandstar powerstar
+PowerStarLight01	glow	own	150	grandstar powerstar
+PowerStarLight02	glow	own	150	grandstar powerstar
+PowerStarLight03	glow	own	150	grandstar powerstar
+PowerStarLight1time00	glow	own	75	bosskameck powerstar
+PowerStarLight1time01	glow	own	150	bosskameck powerstar
+PowerStarLight1time02	glow	own	150	bosskameck powerstar
+PowerStarLight1time03	glow	own	150	bosskameck powerstar
+PowerStarLightNPC00	glow	own	75	powerstar
+PowerStarLightNPC01	glow	own	150	powerstar
+PowerStarLightNPC02	glow	own	150	powerstar
+PowerStarLightNPC03	glow	own	150	powerstar
+PowerUpBeeGlow00	glow	own	300
+PowerUpBeeGlow01	sparkle	own	75
+PowerUpFireAppear00	fire	own	250
+PowerUpFireAppear01	fire	own	500
+PowerUpFireAppear02	fire	own	500
+PowerUpFireAppear03	fire	own	500
+PowerUpFireAppear04	fire	own	250
+PowerUpFireAppear05	fire	own	250
+PowerUpFireGlow00	fire	own	500
+PowerUpFireGlow01	fire	own	250
+PowerUpFooGlow00	glow	own	300
+PowerUpFooGlow01	sparkle	own	75
+PowerUpHopperAppear00	debris
+PowerUpHopperAppear01	debris
+PowerUpHopperAppear02	sparkle	own	150
+PowerUpHopperAppear03	sparkle	own	150
+PowerUpHopperGlow00	glow	own	300
+PowerUpHopperGlow01	sparkle	own	75
+PowerUpIceGlow00	glow	own	300
+PowerUpIceGlow01	sparkle	own	20
+PowerUpInvincibleGlow00	glow	own	300
+PowerUpInvincibleGlow01	sparkle	own	300
+PowerUpInvincibleGlow02	sparkle	own	75
+PowerUpLifeGlow00	glow	own	300	poweruplife
+PowerUpTeresaAppear00	smoke
+PowerUpTeresaAppear01	glow	own	250
+PowerUpTeresaAppear02	smoke
+PowerUpTeresaAppear03	glow	own	250
+PowerUpTeresaAppear04	glow	own	250
+PowerUpTeresaGlow00	glow	own	300
+PowerUpTeresaGlow01	sparkle	own	75
+PrizeRingGet00	glow	own	50	prizering
+PrizeRingGet01	glow	own	100	prizering
+PrizeRingGet02	glow	own	100	prizering
+PrizeRingGet03	sparkle	own	50	prizering
+PrizeRingGet04	sparkle	own	50	prizering
+PrizeRingWaitLight00	glow	own	100	dashring prizering
+PrizeRingWaitLight01	glow	own	50	dashring prizering
+PukupukuLandSplash00	drops
+PukupukuLandSplash01	drops
+PukupukuSpinDamageBubble00	steam
+PukupukuSpinDamageBubble01	bubbles
+PukupukuSwimBubble00	bubbles
+PunchingKinokoHitMark00	mark
+PunchingKinokoHitMark01	mark
+PurpleCoinCounterLight00	mark
+PurpleCoinGet00	glow	own	100
+PurpleCoinGet01	sparkle	own	100
+QuestionCoinAppear00	glow	own	100
+QuestionCoinGet00	glow		50		a pick-up's glint: seen, and lights nothing
+QuestionCoinGet01	glow	own	100
+QuestionCoinGet02	sparkle		50		a pick-up's glint: seen, and lights nothing
+QuestionCoinGlow00	glow	own	100
+QuestionCoinLight00	glow	own	100
+RaceGoal00	glow	own	300
+RaceStart00	steam
+RaceStart01	glow	own	300
+RaceStart02	debris
+RainCloudAppear00	steam
+RainCloudAppear01	dust
+RainCloudAppear02	dust
+RainCloudVanish00	steam
+RainCloudVanish01	steam
+RainLine00	streak
+RainLine01	streak
+RainSplash00	drops
+RainSplash01	drops
+RecoveryBubble00	drops
+RecoveryBubble01	drops
+RedCoinGet00	glow	own	100
+RedCoinGet01	sparkle	own	100
+ResultPieceCounter00	mark
+ResultPieceCounter01	mark
+ResultStarCounter00	mark
+ResultStarCounter01	mark
+ResultStarCounter02	mark
+ResultStarCounter03	mark
+ReverseGravityRoomPressGroundSmoke00	smoke
+RingBeamerCharge00	beam	own	600	ringbeamer
+RingBeamerCharge01	beam	own	600	ringbeamer
+Ripple00	drops
+Ripple01	drops
+RippleLoop00	drops
+RippleLoop01	drops
+RippleLoopL00	drops
+RippleLoopLSlow00	drops
+RockBreak00	debris
+RockBreak01	dust
+RockBreak02	smoke
+RockBreak03	smoke
+RockBreak04	sparkle	own	40
+RockCircle00	debris
+RockSphereLoop	debris
+RosettaBarriere00	glow	own	150
+RosettaBarriere01	glow	own	150
+RosettaBarriere02	glow	own	150
+SamboHeadSandDeath00	dust
+SamboHeadSandDeath01	leaves
+SamboHeadSandDeath02	dust
+SandBreezeL00	smoke
+SandBreezeL01	dust
+SandBreezeS00	smoke
+SandBreezeS01	dust
+SandCapsulePressGroundFall00	dust
+SandCapsulePressGroundFall01	dust
+SandCircle00	dust
+SandCircleLoop00	dust
+SandColumn00	dust
+SandColumn01	dust
+SandColumn02	dust
+SandColumn03	dust
+SandColumn04	dust
+SandColumn05	dust
+SandColumnL00	dust
+SandColumnL01	dust
+SandColumnL02	dust
+SandColumnL03	dust
+SandColumnL04	dust
+SandColumnS00	dust
+SandColumnS01	dust
+SandFall1F00	dust
+SandFall1F01	dust
+SandFall1F02	dust
+SandFall2F00	dust
+SandFall2F01	dust
+SandFall2F02	dust
+SandSphere00	dust
+SandSphereLoop00	dust
+SandStormSmoke00	dust
+SandStormSmoke01	dust
+SandStormSmoke02	dust
+SandUpDownColumnBurySmoke00	dust
+SandUpDownColumnBurySmoke01	dust
+SandUpDownColumnBurySmoke02	dust
+SandUpDownColumnFallingRock00	dust
+SandUpDownColumnFallingRock01	dust
+SandUpDownKillerGunnerBaseBurySmoke00	dust
+SandUpDownKillerGunnerBaseBurySmoke01	dust
+SandUpDownKillerGunnerBaseBurySmoke02	dust
+SandUpDownKillerGunnerBaseFallingRock00	dust
+SandUpDownKillerGunnerBaseFallingRock01	dust
+ScaleDownRelayPlanetWind00	streak
+ScenarioSelectEffect00	beam	own	800	ticofat
+ScenarioStarSelect00	beam	own	800
+ScenarioStarSelect01	beam	own	800
+ScenarioStarSelect02	beam	own	800
+ScrewSwitchOn00	glow	own	300
+ScrewSwitchOn01	steam
+ScrewSwitchOn02	streak
+SeaBottomBigDoorAOpenBubble00	steam
+SeaBottomBigDoorAOpenBubble01	drops
+SeaBottomBigDoorAOpenBubble02	bubbles
+SeaBottomBigDoorBOpenBubble00	steam
+SeaBottomBigDoorBOpenBubble01	drops
+SeaBottomBigDoorBOpenBubble02	bubbles
+SeaBottomTriplePropellerCurrent00	drops
+SeaBottomTriplePropellerCurrent01	drops
+SeaSmoke00	smoke
+SearchBeamerAttack00	beam	own	600	searchbeamer
+SearchBeamerAttackSign00	beam	own	600	searchbeamer
+SearchBeamerBeamEnd00	debris
+SearchBeamerBeamEnd01	smoke
+SearchBeamerBeamEnd02	beam	own	600	searchbeamer
+SearchBeamerBeamEnd03	smoke
+SearchBeamerBeamEnd04	beam	own	600	searchbeamer
+SearchBeamerBeamEnd05	beam	own	600	searchbeamer
+SearchBeamerBeamEndAir00	beam	own	300	searchbeamer
+SearchBeamerBeamEndAir01	beam	own	600	searchbeamer
+SearchBeamerBeamEndAir02	beam	own	600	searchbeamer
+SeeBottomBigDoorCOpenSmoke00	steam
+SelectMark00	debris
+SelectMark01	debris
+ShadowMario00	debris
+ShellfishCloseSmoke00	dust
+ShellfishCloseSmoke01	drops
+ShellfishOpenBubble00	drops
+ShellfishOpenBubble01	bubbles
+ShellfishOpenSign00	drops
+ShockWaveGenerator00	beam	own	800
+ShockWaveGenerator01	beam	own	800
+ShootingStarAppear00	glow	own	150
+ShootingStarAppear01	sparkle	own	75
+ShootingStarAppear02	glow	own	75
+ShootingStarArea00	streak
+ShootingStarBlur00	glow	tube	150
+ShootingStarBlur01	streak
+ShutterDoorCSmoke00	dust
+ShutterDoorCSmoke01	dust
+ShutterDoorCSmoke02	dust
+ShutterDoorDDown00	debris
+ShutterDoorDDown01	glow	ring	250
+ShutterDoorDDown02	glow	own	250
+ShutterDoorEDown00	dust
+ShutterDoorEDown01	dust
+ShutterDoorEDown02	debris
+ShutterDoorSmoke00	steam
+SkeletalFishBabyBreak00	debris
+SkeletalFishBabyBreak01	dust
+SkeletalFishBabySwimBubble00	bubbles
+SkeletalFishBabySwimBubble01	drops
+SkeletalFishBabySwimScrew00	drops
+SkeletalFishBabySwimScrew01	drops
+SkeletalFishBossDamageBorn00	debris
+SkeletalFishBossDamageBorn01	drops
+SkeletalFishBossDamageSmoke00	dust
+SkeletalFishBossHeadDamageBubble00	drops
+SkeletalFishBossHeadDamageBubble01	bubbles
+SkeletalFishBossHeadDamageBubble02	bubbles
+SkeletalFishBossHeadDamageBubble03	steam
+SkeletalFishBossHeadOpenBubble00	steam
+SkeletalFishBossHeadOpenBubble01	steam
+SkeletalFishBossHeadOpenBubble02	drops
+SkeletalFishBossHeadOpenBubble03	bubbles
+SkeletalFishBossHeadSwimBubble00	bubbles
+SkeletalFishBossHeadSwimBubble01	drops
+SkeletalFishBossSwimBubble00	bubbles
+SkeletalFishBossSwimBubble01	drops
+SkeletalFishGuardEyeLight00	glow	own	300
+SkeletalFishGuardEyeLight01	glow	own	300
+SkeletalFishGuardSwimScrew00	drops
+SkeletalFishGuardSwimScrew01	drops
+SkeltalDamageLastA00	smoke
+SkeltalDamageLastA01	glow	own	120
+SkeltalDamageLastB00	glow	own	120
+SkeltalDamageLastB01	smoke
+SkeltalDamageLastC00	smoke
+SmallStoneBreak00	debris
+SmallStoneBreak01	smoke
+SmokeCircle00	steam
+SmokeCircleFollow00	steam
+SmokeCircleL00	steam
+SmokeCircleLoop00	steam
+SmokeCircleLoopFollow00	steam
+SmokeDossun00	steam
+SmokeHovering00	steam
+SmokeHovering01	steam
+SmokeSphere00	steam
+SmokeSphereFollow00	steam
+SmokeSphereFollow1Time00	steam
+SmokeSphereLoop00	steam
+SmokeSphereLoopFollow00	steam
+SnakeFishDownBubble00	bubbles
+SnakeFishDownBubble01	drops
+SnakeheadDamageBubble00	bubbles
+SnakeheadFangLight00	sparkle	own	150
+SnakeheadFangLightS00	sparkle	own	150
+SnakeheadMouthCloseSmoke00	dust
+SnakeheadMouthOpenBubble00	drops
+SnakeheadMouthOpenBubble01	bubbles
+SnakeheadMouthOpenBubble02	bubbles
+SnakeheadMouthOpenBubble03	drops
+SnakeheadMouthOpenBubble04	bubbles
+SnakeheadMouthOpenBubble05	bubbles
+SnakeheadMouthOpenBubbleS00	drops
+SnakeheadMouthOpenBubbleS01	bubbles
+SnakeheadMouthOpenBubbleS02	bubbles
+SnakeheadSmallMouthOpenBubble00	drops
+SnakeheadSmallMouthOpenBubble01	bubbles
+SnakeheadSmallMouthOpenBubble02	bubbles
+Snow00	dust
+Snow01	dust
+SnowCircle00	steam
+SnowCircle01	dust
+SnowCircleLoop00	steam
+SnowCircleLoop01	dust
+SnowL00	dust
+SnowManMelt00	ice-chips
+SnowManMelt01	steam
+SnowManMelt02	drops
+SnowSphere00	steam
+SnowSphere01	dust
+SnowSphereLoop00	steam
+SnowSphereLoop01	dust
+SpaceCocoonBlur00	streak
+SpaceCocoonBlur01	streak
+SpaceCocoonStick00	drops
+SpaceDustL00	dust
+SpaceDustL01	steam
+SpaceDustS00	dust
+SpaceDustS01	steam
+SpaceMineLauncher00	glow	own	125
+SpaceMineLauncher01	dark-puff
+SpaceMineLauncher02	smoke
+SpaceMineLauncher03	glow	own	300
+SpaceShipStepBlackSmoke00	smoke
+SpaceShipStepBlackSmoke01	dust
+SparksL00	beam	own	800
+SparksS00	beam	own	800
+SpiderBlockBreak00	debris
+SpiderBlockBreak01	dust
+SpiderBlockBreak02	smoke
+Spin00	drops
+SpinDriverLight00	glow	own	150	spindriver superspindriver
+SpinDriverLight01	glow	own	300	spindriver superspindriver
+SpinDriverStart00	sparkle	own	300	spindriver superspindriver
+SpinHitMark00	mark
+SpinHitMark01	mark
+SpinHitMark02	mark
+SpinHitMark03	mark
+SpinTico00	glow	own	150	spintico
+SpinTicoGlow00	glow	own	150	spintico
+SpinTicoLight00	glow	own	150	spintico
+SpinTicoLight01	debris
+SpinTicoLight02	sparkle	own	150	spintico
+SpinningBoxBlur00	streak
+SpringWaterL00	steam
+SpringWaterL01	steam
+SpringWaterL02	drops
+SpringWaterL03	steam
+SpringWaterL04	drops
+SpringWaterS00	drops
+SpringWaterS01	drops
+SpringWaterS02	drops
+StarDustVanish00	dust
+StarDustVanish01	glow	own	150
+StarFanIcon00	drops
+StarFanIcon01	drops
+StarGet00	glow	own	150
+StarGet01	glow	own	75
+StarPieceBreak00	ice-chips
+StarPieceBreak01	sparkle	own	150
+StarPieceBreak02	sparkle		50		a pick-up's glint: seen, and lights nothing
+StarPieceBreakS00	ice-chips
+StarPieceBreakS01	sparkle	own	150
+StarPieceBreakS02	sparkle		50		a pick-up's glint: seen, and lights nothing
+StarPieceCounterLight00	mark
+StarPieceCounterLight01	glow		50		a pick-up's glint: seen, and lights nothing
+StarPieceFlyingBlur00	glow	tube	150	demopeachcastlegate
+StarPieceFlyingBlur01	glow	tube	150	demopeachcastlegate
+StarPieceGet00	glow		50		a pick-up's glint: seen, and lights nothing
+StarPieceGet01	sparkle		50		a pick-up's glint: seen, and lights nothing
+StarPieceGet02	sparkle	own	150
+StarPieceGetAble00	sparkle	own	50
+StarPieceGetBlur00	glow	tube	150
+StarPieceGetS00	glow		50		a pick-up's glint: seen, and lights nothing
+StarPieceGetS01	sparkle		50		a pick-up's glint: seen, and lights nothing
+StarPieceGetS02	sparkle	own	150
+StarPieceLight00	sparkle	own	150	demopeachcastlegate
+StarPieceLight01	sparkle		50		a pick-up's glint: seen, and lights nothing
+StarPieceLightS00	sparkle	own	150
+StarPieceLightS01	sparkle		50		a pick-up's glint: seen, and lights nothing
+StarPieceTouchLight00	sparkle	own	100	demopeachcastlegate
+StarPieceTouchLight01	sparkle	own	100
+StarPieceTouchLight02	glow	own	100
+Steam00	smoke
+Steam01	steam
+StinkBugParentAngrySmoke00	dust
+StinkBugParentAngrySmoke01	dust
+StinkBugSmallRushSmoke00	steam
+StoryDemoAc01KpShipCannonShoot00	smoke
+StoryDemoAc01KpShipCannonShoot01	fire	own	1500
+StoryDemoAc01KpShipCannonShoot02	fire	own	1500
+StoryDemoAc01KpShipCannonShoot03	streak
+StoryDemoAc01KpShipCannonShoot04	streak
+StoryDemoAc03BlackSmoke00	fire	own	500
+StoryDemoAc03BlackSmoke01	dust
+StoryDemoAc03BlackSmoke02	smoke
+StoryDemoAc03BlackSmokeL00	fire	own	500
+StoryDemoAc03BlackSmokeL01	dust
+StoryDemoAc03BlackSmokeL02	smoke
+StoryDemoAc17pcEyereflection00	glow	own	120
+StoryDemoAc17pcEyereflection01	glow	own	120
+StoryDemoAstroLight00	glow	own	300
+StoryDemoBc01LaserCutPoint00	debris
+StoryDemoBc01LaserCutPoint01	dark-puff
+StoryDemoBc01LaserCutPoint02	beam	tube	600
+StoryDemoBc01LaserCutPoint03	beam	own	600
+StoryDemoBc01LaserCutPoint04	beam	own	600
+StoryDemoBc01LaserCutPointZ00	beam	own	600
+StoryDemoBc01LaserCutPointZBuffer00	debris
+StoryDemoBc01LaserCutPointZZ00	beam	own	600
+StoryDemoBc01UFOLaser00	beam	own	600
+StoryDemoBc01UFOLaser01	beam	own	600
+StoryDemoBc01UFOLaser02	beam	own	600
+StoryDemoBc01UFOLaser03	beam	own	600
+StoryDemoBc01UFOLaser04	beam	own	600
+StoryDemoBc01UFOLaser05	beam	own	600
+StoryDemoBc02KinopioLDown00	smoke
+StoryDemoBc02KinopioLRun00	smoke
+StoryDemoBc02KinopioRDown00	smoke
+StoryDemoBc03BridgeBreak00	smoke
+StoryDemoBc03BridgeBreak01	smoke
+StoryDemoBc03BridgeBreak02	debris
+StoryDemoBc03BridgeBreak03	debris
+StoryDemoBc03BridgeBreak04	drops
+StoryDemoBc03BridgeBreak05	drops
+StoryDemoBc03BridgeBreak06	debris
+StoryDemoBc03BridgeBreak07	debris
+StoryDemoBc03BridgeBreak08	dust
+StoryDemoBc05SandColumn00	dust
+StoryDemoBc05SandColumn01	dust
+StoryDemoBc05SandColumn02	dust
+StoryDemoBc05SandColumn03	dust
+StoryDemoBc05SandColumn04	dust
+StoryDemoBc05SandColumn05	smoke
+StoryDemoBc05SandColumn06	drops
+StoryDemoBc07Chain00	glow	own	120
+StoryDemoBc07Chain01	debris
+StoryDemoBc08GroundBurst00	glow	own	120
+StoryDemoBc08GroundBurst01	streak
+StoryDemoBc08GroundBurst02	debris
+StoryDemoBc08GroundBurst03	dust
+StoryDemoBc08GroundBurst04	drops
+StoryDemoBc08GroundBurst05	glow	own	120
+StoryDemoBc08GroundBurst06	streak
+StoryDemoBc08GroundBurst07	debris
+StoryDemoBc08GroundBurst08	dust
+StoryDemoBc08GroundBurst09	drops
+StoryDemoBc08GroundBurst10	glow	own	120
+StoryDemoBc08GroundBurst11	streak
+StoryDemoBc08GroundBurst12	debris
+StoryDemoBc08GroundBurst13	dust
+StoryDemoBc08GroundBurst14	drops
+StoryDemoBc08GroundBurst15	glow	own	120
+StoryDemoBc08GroundBurst16	streak
+StoryDemoBc08GroundBurst17	debris
+StoryDemoBc08GroundBurst18	dust
+StoryDemoBc08GroundBurst19	drops
+StoryDemoBc09FallSand00	drops
+StoryDemoBc09FallSand01	dust
+StoryDemoBc09FallSand02	dust
+StoryDemoBc09LiftOffSmoke00	dust
+StoryDemoBc09LiftOffSmoke01	dust
+StoryDemoBc09LiftOffSmoke02	smoke
+StoryDemoBc09LiftOffSmoke03	drops
+StoryDemoBc09LiftOffSmoke04	dust
+StoryDemoBc09LiftOffSmoke05	drops
+StoryDemoBc09LiftOffSmokeB00	dust
+StoryDemoBc09LiftOffSmokeB01	dust
+StoryDemoBc10FallSand00	drops
+StoryDemoBc10FallSand01	dust
+StoryDemoBc10FallSand02	dust
+StoryDemoBc10FallSand03	dust
+StoryDemoBc10FallSand04	drops
+StoryDemoBc11FallSand00	drops
+StoryDemoBc11FallSand01	dust
+StoryDemoBc11FallSand02	dust
+StoryDemoBc11FallSand03	dust
+StoryDemoBc11FallSand04	drops
+StoryDemoBc12AtmosphereOut00	glow	own	120
+StoryDemoBc17kameckMagicBeam00	beam	own	600
+StoryDemoBc17kameckMagicBeam01	beam	own	600
+StoryDemoBc18MarioBeamHit00	beam	own	600
+StoryDemoBc18MarioBeamHit01	beam	own	600
+StoryDemoBc18MarioBeamHit02	beam	own	600
+StoryDemoBc18MarioBeamHit03	beam	own	300
+StoryDemoBc18MarioBeamHit04	beam	own	600
+StoryDemoBc18kameckMagicBeam00	beam	own	300
+StoryDemoBc18kameckMagicBeam01	beam	own	600
+StoryDemoBc18kameckMagicBeam02	beam	tube	600
+StoryDemoBc18kameckMagicBeam03	beam	tube	600
+StoryDemoBc18kameckMagicBeam04	beam	own	300
+StoryDemoBc18kameckMagicBeam05	beam	own	600
+StoryDemoBc19BridgeBreak011J00	smoke
+StoryDemoBc19BridgeBreak012J00	smoke
+StoryDemoBc19BridgeBreak013J00	smoke
+StoryDemoBc19BridgeBreak014J00	smoke
+StoryDemoBc19BridgeBreak08J00	debris
+StoryDemoBc19BridgeBreak08J01	debris
+StoryDemoBc19BridgeBreak08J02	drops
+StoryDemoBc19BridgeBreak08J03	dust
+StoryDemoBc19BridgeBreak08J04	smoke
+StoryDemoBc19BridgeBreak09J00	smoke
+StoryDemoBc19MarioDamage00	fire	own	500
+StoryDemoBc21KameckWarp00	glow	own	250
+StoryDemoBc21KameckWarp01	glow	ring	250
+StoryDemoBc21KameckWarp02	glow	own	250
+StoryDemoBc21KameckWarp03	glow	own	250
+StoryDemoBc21PeachCastleGroundwarp00	glow	ring	250
+StoryDemoBc21PeachCastleGroundwarp01	glow	own	250
+StoryDemoBc21PeachCastleGroundwarp02	glow	own	250
+StoryDemoBc21PeachCastleGroundwarp03	glow	own	250
+StoryDemoBc21PeachCastleGroundwarp04	glow	ring	250
+StoryDemoBc21PeachCastleGroundwarp05	glow	own	250
+StoryDemoBc21PeachCastleGroundwarp06	glow	own	250
+StoryDemoBc21PeachCastleGroundwarp07	glow	own	250
+StoryDemoBc21PeachCastleGroundwarp08	glow	own	250
+StoryDemoBlackSmoke00	fire	own	500
+StoryDemoBlackSmoke01	dust
+StoryDemoBlackSmoke02	smoke
+StoryDemoBlackSmokeGRA00	fire	own	500
+StoryDemoBlackSmokeGRA01	dust
+StoryDemoBlackSmokeGRA02	smoke
+StoryDemoBlackSmokeGRA03	fire	own	500
+StoryDemoBlackSmokeGRA04	dust
+StoryDemoBlackSmokeGRA05	smoke
+StoryDemoBlackSmokeGRA06	fire	own	500
+StoryDemoBlackSmokeGRA07	dust
+StoryDemoBlackSmokeGRA08	smoke
+StoryDemoBlackSmokeGRA09	fire	own	500
+StoryDemoBlackSmokeGRA10	dust
+StoryDemoBlackSmokeGRA11	smoke
+StoryDemoBlackSmokeL00	fire	own	500
+StoryDemoBlackSmokeL01	dust
+StoryDemoBlackSmokeL02	smoke
+StoryDemoCrashSpark00	beam	own	800
+StoryDemoCrashSpark01	beam	own	800
+StoryDemoCrashSpark02	beam	own	800
+StoryDemoCrashSpark03	beam	own	800
+StoryDemoCrystalBeam00	beam	own	300
+StoryDemoCrystalBeam01	beam	own	600
+StoryDemoCrystalBeam02	beam	tube	600
+StoryDemoCrystalBeam03	beam	tube	600
+StoryDemoCrystalBeam04	beam	own	600
+StoryDemoCrystalBeamCore00	beam	own	300
+StoryDemoCrystalBeamCore01	beam	own	600
+StoryDemoCrystalBeamCore02	beam	own	600
+StoryDemoCrystalBeamEDA00	beam	own	300
+StoryDemoCrystalBeamEDA01	beam	own	600
+StoryDemoCrystalBeamEDA02	beam	tube	600
+StoryDemoCrystalBeamEDA03	beam	tube	600
+StoryDemoCrystalBeamEDA04	beam	own	600
+StoryDemoCrystalBeamEDB00	beam	own	300
+StoryDemoCrystalBeamEDB01	beam	own	600
+StoryDemoCrystalBeamEDB02	beam	tube	600
+StoryDemoCrystalBeamEDB03	beam	tube	600
+StoryDemoCrystalBeamEDB04	beam	own	600
+StoryDemoCrystalBeamEDC00	beam	own	300
+StoryDemoCrystalBeamEDC01	beam	own	600
+StoryDemoCrystalBeamEDC02	beam	tube	600
+StoryDemoCrystalBeamEDC03	beam	tube	600
+StoryDemoCrystalBeamEDC04	beam	own	600
+StoryDemoCrystalBeamEDD00	beam	own	300
+StoryDemoCrystalBeamEDD01	beam	own	600
+StoryDemoCrystalBeamEDD02	beam	tube	600
+StoryDemoCrystalBeamEDD03	beam	tube	600
+StoryDemoCrystalBeamEDD04	beam	own	600
+StoryDemoCrystalBeamEDE00	beam	own	300
+StoryDemoCrystalBeamEDE01	beam	own	600
+StoryDemoCrystalBeamEDE02	beam	tube	600
+StoryDemoCrystalBeamEDE03	beam	tube	600
+StoryDemoCrystalBeamEDE04	beam	own	600
+StoryDemoCrystalBeamEDF00	beam	own	300
+StoryDemoCrystalBeamEDF01	beam	own	600
+StoryDemoCrystalBeamEDF02	beam	tube	600
+StoryDemoCrystalBeamEDF03	beam	tube	600
+StoryDemoCrystalBeamEDF04	beam	own	600
+StoryDemoCrystalBeamEDG00	beam	own	300
+StoryDemoCrystalBeamEDG01	beam	own	600
+StoryDemoCrystalBeamEDG02	beam	tube	600
+StoryDemoCrystalBeamEDG03	beam	tube	600
+StoryDemoCrystalBeamEDG04	beam	own	600
+StoryDemoCrystalBeamLong00	beam	tube	600
+StoryDemoCrystalBeamLong01	beam	own	300
+StoryDemoCrystalBeamLong02	beam	own	600
+StoryDemoCrystalBeamLong03	beam	own	600
+StoryDemoEPc00SparkA00	beam	own	800
+StoryDemoEPc00SparkA01	beam	own	400
+StoryDemoEPc00SteamLoopA00	dust
+StoryDemoEPc00SteamLoopA01	dust
+StoryDemoEPc00SteamLoopB00	dust
+StoryDemoEPc00SteamLoopB01	dust
+StoryDemoEPc00VolcanoLoop00	dust
+StoryDemoEPc00VolcanoLoop01	fire	own	500
+StoryDemoEPc00VolcanoLoop02	fire	own	500
+StoryDemoEPc00VolcanoLoop03	fire	own	500
+StoryDemoEPc00VolcanoLoop04	fire	own	500
+StoryDemoEPc00VolcanoOnetime00	dust
+StoryDemoEPc00VolcanoOnetime01	debris
+StoryDemoEPc00VolcanoOnetime02	fire	own	500
+StoryDemoEPc00VolcanoOnetime03	fire	own	500
+StoryDemoEPc00VolcanoOnetime04	fire	own	500
+StoryDemoEPc04BlackStarGlowA00	glow	ring	150
+StoryDemoEPc04BlackStarGlowA01	glow	own	150
+StoryDemoEPc09BreakBridgeThunder00	beam	own	800
+StoryDemoEdA04SyatiJump00	debris
+StoryDemoEdA04SyatiJump01	drops
+StoryDemoEdA04SyatiJump02	streak
+StoryDemoEdA04SyatiJump03	streak
+StoryDemoEndBc01WindA00	streak
+StoryDemoEndBc01WindA01	streak
+StoryDemoEndBc01WindA02	streak
+StoryDemoEndBc01WindA03	streak
+StoryDemoEndBc03WindA00	streak
+StoryDemoEndBc03WindA01	streak
+StoryDemoEndBc03WindA02	streak
+StoryDemoEndBc03WindA03	streak
+StoryDemoEndBc08AstroCoreGlow00	sparkle	own	150
+StoryDemoEndBc08AstroCoreGlow01	sparkle	own	150
+StoryDemoEndBc08AstroCoreGlow02	glow	own	300
+StoryDemoEndBc08AstroFly00	glow	own	300
+StoryDemoEndBc08AstroFly01	debris
+StoryDemoEndBc08AstroFly02	debris
+StoryDemoEndBc08AstroFly03	debris
+StoryDemoEndBc08AstroFly04	streak
+StoryDemoEndBc08AstroFly05	streak
+StoryDemoEndBc08AstroFly06	streak
+StoryDemoEndBc08AstroFly07	streak
+StoryDemoEndBc08AstroFly08	streak
+StoryDemoEndBc10AstroFly00	streak
+StoryDemoEndBc10AstroFly01	streak
+StoryDemoEndBc10AstroFly02	streak
+StoryDemoEndBc10AstroFly03	streak
+StoryDemoEndBc10AstroFly04	streak
+StoryDemoEndBc10AstroFly05	streak
+StoryDemoEndingACut13KamiFubuki00	debris
+StoryDemoEndingAFireWorks00	fire	own	500
+StoryDemoEndingAFireWorks01	fire	own	500
+StoryDemoEndingAFireWorks02	fire	own	750
+StoryDemoEndingAFireWorks03	smoke
+StoryDemoEndingAKamiFubuki00	debris
+StoryDemoEndingAc11StarBaby00	sparkle	own	150
+StoryDemoEndingAc11StarBaby01	glow	own	150
+StoryDemoEndingAc13KoopaSmoke00	steam
+StoryDemoEndingAc13KoopaSmoke01	steam
+StoryDemoEndingAc13KoopaSmoke02	steam
+StoryDemoEndingBCut12Tico00	glow	own	150
+StoryDemoEndingBCut12Tico01	debris
+StoryDemoEndingBCut12Tico02	sparkle	own	150
+StoryDemoEpA12BlackHallSystem00	glow	own	250
+StoryDemoEpA12BlackHallSystem01	debris
+StoryDemoEpA12BlackHallSystem02	debris
+StoryDemoEpA12BlackHallSystem03	debris
+StoryDemoEpA12BlackHallSystem04	glow	own	250
+StoryDemoEpA12BlackHallSystem05	drops
+StoryDemoEpA12BlackHallSystem06	glow	own	250
+StoryDemoEpA12BlackHallSystem07	beam	own	400
+StoryDemoEpA12BlackHallSystem08	smoke
+StoryDemoEpA12BlackHallSystem09	glow	tube	250
+StoryDemoEpA12BlackHallSystem10	glow	tube	250
+StoryDemoEpA12BlackHallSystem11	glow	tube	250
+StoryDemoEpA12BlackHallSystem12	glow	tube	250
+StoryDemoEpA12BlackHallSystem13	glow	tube	250
+StoryDemoEpA12BlackHallSystem14	glow	tube	250
+StoryDemoEpA12BlackHallSystem15	glow	tube	250
+StoryDemoEpA12BlackHallSystem16	glow	tube	250
+StoryDemoEpA12BlackHallSystem17	glow	own	250
+StoryDemoEpABlackHallSystem00	glow	own	250
+StoryDemoEpABlackHallSystem01	debris
+StoryDemoEpABlackHallSystem02	debris
+StoryDemoEpABlackHallSystem03	debris
+StoryDemoEpABlackHallSystem04	glow	own	250
+StoryDemoEpABlackHallSystem05	drops
+StoryDemoEpABlackHallSystem06	glow	own	250
+StoryDemoEpABlackHallSystem07	beam	own	400
+StoryDemoEpABlackHallSystem08	smoke
+StoryDemoEpABlackHallSystem09	glow	tube	250
+StoryDemoEpABlackHallSystem10	glow	tube	250
+StoryDemoEpABlackHallSystem11	glow	tube	250
+StoryDemoEpABlackHallSystem12	glow	tube	250
+StoryDemoEpABlackHallSystem13	glow	tube	250
+StoryDemoEpABlackHallSystem14	glow	tube	250
+StoryDemoEpABlackHallSystem15	glow	tube	250
+StoryDemoEpABlackHallSystem16	glow	tube	250
+StoryDemoEpABlackHallSystem17	glow	own	250
+StoryDemoEpAPoint00	debris
+StoryDemoEpASparks00	beam	own	800
+StoryDemoEpAc02PromEntranceEDA00	sparkle	own	250
+StoryDemoEpAc02PromEntranceEDA01	glow	own	250
+StoryDemoEpAc02PromEntranceEDB00	sparkle	own	250
+StoryDemoEpAc02PromEntranceEDB01	glow	own	250
+StoryDemoEpAc02PromEntranceEDC00	glow	own	250
+StoryDemoEpAc02PromEntranceEDC01	sparkle	own	250
+StoryDemoEpAc02PromEntranceEDD00	glow	own	250
+StoryDemoEpAc02PromEntranceEDD01	sparkle	own	250
+StoryDemoEpAc03PromEntranceEDG00	glow	own	250
+StoryDemoEpAc03PromEntranceEDG01	sparkle	own	250
+StoryDemoEpAc03PromEntranceEDH00	sparkle	own	250
+StoryDemoEpAc03PromEntranceEDH01	glow	own	250
+StoryDemoEpAc04SuperNova00	glow	own	300
+StoryDemoEpAc04SuperNova01	glow	own	300
+StoryDemoEpAc04SuperNova02	glow	own	300
+StoryDemoEpAc04SuperNova03	glow	own	300
+StoryDemoEpAc04SuperNova04	glow	own	300
+StoryDemoEpAc04SuperNovaLight00	glow	own	300
+StoryDemoEpAc04SuperNovaLight01	glow	own	300
+StoryDemoEpAc05KoopaWalk00	smoke
+StoryDemoEpAc05KoopaWalk01	smoke
+StoryDemoEpAc05KoopaWalk02	smoke
+StoryDemoEpAc06KoopaWalk00	smoke
+StoryDemoEpAc06KoopaWalk01	smoke
+StoryDemoEpAc06KoopaWalk02	smoke
+StoryDemoEpAc06KoopaWalk03	smoke
+StoryDemoEpAc06KoopaWalk04	smoke
+StoryDemoEpAc06KoopaWalkB00	smoke
+StoryDemoEpAc09BridgeBreak00	debris
+StoryDemoEpAc09BridgeBreak01	glow	own	120
+StoryDemoEpAc09BridgeBreak02	glow	own	120
+StoryDemoEpAc09GrandStarFlyLight00	glow	tube	150
+StoryDemoEpAc09GrandStarFlyLight01	glow	tube	150
+StoryDemoEpAc09GrandStarFlyLight02	glow	own	150
+StoryDemoEpAc09GrandStarFlyLight03	glow	own	150
+StoryDemoEpAc09GrandStarFlyLight04	sparkle	own	150
+StoryDemoEpAc09StarPieceLight00	glow	tube	150
+StoryDemoEpAc09StarPieceLight01	glow	own	150
+StoryDemoEpAc09StarPieceLight02	glow	tube	150
+StoryDemoEpAc09StarPieceLight03	glow	own	150
+StoryDemoEpAc09StarPieceLight04	sparkle	own	150
+StoryDemoEpAc09StarPieceLight05	sparkle		50		a pick-up's glint: seen, and lights nothing
+StoryDemoEpAc12KoopaShipBreak00	smoke
+StoryDemoEpAc12KoopaShipBreak01	dust
+StoryDemoEpAc12TicoLine00	streak
+StoryDemoEpAc12TicoLine01	sparkle	own	150
+StoryDemoEpAc12TicoLine02	glow	tube	150
+StoryDemoEpAc12TicoLine03	glow	own	150
+StoryDemoEpAc13TicoLineA00	glow	own	150
+StoryDemoEpAc13TicoLineA01	sparkle	own	150
+StoryDemoEpAc13TicoLineA02	glow	tube	150
+StoryDemoEpAc13TicoLineA03	glow	own	150
+StoryDemoEpAc13TicoLineB00	glow	own	150
+StoryDemoEpAc13TicoLineB01	sparkle	own	150
+StoryDemoEpAc13TicoLineB02	glow	tube	150
+StoryDemoEpAc13TicoLineB03	glow	own	150
+StoryDemoEpAc13WhiteStain00	glow	own	250
+StoryDemoEpAc13WhiteStainAuto00	glow	own	250
+StoryDemoEpAc13WhiteStainAuto01	glow	own	250
+StoryDemoEpAc14SuperNova00	glow	own	300
+StoryDemoEpAc14SuperNova01	glow	own	300
+StoryDemoEpAc14SuperNova02	glow	own	300
+StoryDemoEpAc14SuperNova03	glow	own	300
+StoryDemoEpAc14SuperNovaGlow00	glow	ring	300
+StoryDemoEpAc14SuperNovaGlow01	glow	own	300
+StoryDemoEpAc14SuperNovaRock00	debris
+StoryDemoEpAc14SuperNovaRock01	debris
+StoryDemoEpAc14WhiteStain00	glow	own	250
+StoryDemoEpAcEX02Tico00	debris
+StoryDemoEpAcEX02Tico01	sparkle	own	150
+StoryDemoEpAcEX02Tico02	glow	own	150
+StoryDemoEpAcEX02Tico03	glow	own	150
+StoryDemoEpAcEX02Tico04	glow	own	150
+StoryDemoEpBc01GrandStarFlyLight00	glow	tube	150
+StoryDemoEpBc01GrandStarFlyLight01	glow	tube	150
+StoryDemoEpBc01GrandStarFlyLight02	glow	own	150
+StoryDemoEpBc01GrandStarFlyLight03	debris
+StoryDemoEpBc01GrandStarFlyLight04	sparkle	own	150
+StoryDemoEpBc01StarPieceLight00	glow	tube	150
+StoryDemoEpBc01StarPieceLight01	glow	own	150
+StoryDemoEpBc01StarPieceLight02	glow	tube	150
+StoryDemoEpBc01StarPieceLight03	glow	own	150
+StoryDemoEpBc01StarPieceLight04	sparkle	own	150
+StoryDemoEpBc01StarPieceLight05	sparkle	own	150
+StoryDemoEpBc02GrandStarFlyLight00	glow	tube	150
+StoryDemoEpBc02GrandStarFlyLight01	glow	tube	150
+StoryDemoEpBc02GrandStarFlyLight02	glow	own	150
+StoryDemoEpBc02GrandStarFlyLight03	debris
+StoryDemoEpBc02GrandStarFlyLight04	sparkle	own	150
+StoryDemoEpBc02StarPieceLight00	glow	tube	150
+StoryDemoEpBc02StarPieceLight01	glow	own	150
+StoryDemoEpBc02StarPieceLight02	glow	tube	150
+StoryDemoEpBc02StarPieceLight03	glow	own	150
+StoryDemoEpBc02StarPieceLight04	sparkle	own	150
+StoryDemoEpBc02StarPieceLight05	sparkle	own	150
+StoryDemoEpEX03BlackHallSystem00	debris
+StoryDemoEpEX03BlackHallSystem01	debris
+StoryDemoEpEX03BlackHallSystem02	debris
+StoryDemoEpEX03BlackHallSystem03	debris
+StoryDemoEpEX03BlackHallSystem04	glow	own	250
+StoryDemoExplosionL00	dust
+StoryDemoExplosionL01	smoke
+StoryDemoExplosionL02	dust
+StoryDemoExplosionL03	smoke
+StoryDemoExplosionL04	fire	own	1500
+StoryDemoExplosionL05	fire	own	1500
+StoryDemoExplosionL06	fire	ring	1500
+StoryDemoExplosionL07	fire	own	1500
+StoryDemoExplosionL08	fire	own	1500
+StoryDemoFBBridgeBeam00	beam	tube	600
+StoryDemoFBc01AstroCoreGlow00	sparkle	own	150
+StoryDemoFBc01AstroCoreGlow01	sparkle	own	150
+StoryDemoFBc01AstroCoreGlow02	glow	own	300
+StoryDemoFBc01RosettaMagicA00	glow	own	150
+StoryDemoFBc01RosettaMagicA01	glow	own	150
+StoryDemoFBc01RosettaMagicA02	glow	own	150
+StoryDemoFBc01RosettaMagicA03	sparkle	own	150
+StoryDemoFBc01RosettaMagicA04	sparkle	own	150
+StoryDemoFBc01RosettaMagicA05	glow	own	150
+StoryDemoFBc01RosettaMagicA06	glow	own	150
+StoryDemoFBc01RosettaMagicB00	glow	own	150
+StoryDemoFBc01RosettaMagicB01	sparkle	own	150
+StoryDemoFBc01RosettaMagicC00	glow	own	150
+StoryDemoFBc01RosettaMagicD00	glow	own	150
+StoryDemoFBc01RosettaMagicD01	sparkle	own	150
+StoryDemoFBc01RosettaMagicE00	glow	own	150
+StoryDemoFBc01RosettaMagicE01	sparkle	own	150
+StoryDemoFBc02AstroCoreGlow00	sparkle	own	150
+StoryDemoFBc02AstroCoreGlow01	sparkle	own	150
+StoryDemoFBc02AstroCoreGlow02	glow	own	300
+StoryDemoFBc02AstroFly00	streak
+StoryDemoFBc02AstroFly01	streak
+StoryDemoFBc02AstroFly02	streak
+StoryDemoFBc02AstroFly03	streak
+StoryDemoFBc02AstroFly04	streak
+StoryDemoFBc02AstroFly05	streak
+StoryDemoFBc02AstroFly06	streak
+StoryDemoFBc02AstroFly07	streak
+StoryDemoFBc02AstroJet00	drops
+StoryDemoFBc03AstroCoreGlow00	sparkle	own	150
+StoryDemoFBc03AstroCoreGlow01	sparkle	own	150
+StoryDemoFBc03AstroCoreGlow02	glow	own	300
+StoryDemoFBc03AstroFly00	streak
+StoryDemoFBc03AstroFly01	streak
+StoryDemoFBc03AstroFly02	streak
+StoryDemoFBc03AstroFly03	streak
+StoryDemoFBc03AstroFly04	streak
+StoryDemoFBc03AstroFly05	streak
+StoryDemoFBc04AstroCoreGlow00	sparkle	own	150
+StoryDemoFBc04AstroCoreGlow01	sparkle	own	150
+StoryDemoFBc04AstroCoreGlow02	glow	own	300
+StoryDemoFBc04AstroFly00	streak
+StoryDemoFBc04AstroFly01	streak
+StoryDemoFBc04AstroFly02	streak
+StoryDemoFBc04AstroFly03	streak
+StoryDemoFBc04AstroFly04	streak
+StoryDemoFBc05AstroCoreGlowB00	sparkle	own	150
+StoryDemoFBc05AstroCoreGlowB01	glow	own	300
+StoryDemoFBc05RosettaMagicA00	glow	own	150
+StoryDemoFBc05RosettaMagicA01	glow	own	150
+StoryDemoFBc06AstroCoreGlowB00	sparkle	own	150
+StoryDemoFBc06AstroCoreGlowB01	glow	own	300
+StoryDemoFBc06BridgeAppA00	sparkle	own	120
+StoryDemoFBc06BridgeAppA01	glow	own	120
+StoryDemoFBc06RosettaMagicA00	glow	own	150
+StoryDemoFBc06RosettaMagicA01	glow	own	150
+StoryDemoFBc06RosettaMagicA02	glow	own	150
+StoryDemoFBc06RosettaMagicA03	sparkle	own	150
+StoryDemoFBc06RosettaMagicA04	glow	own	150
+StoryDemoFBc06RosettaMagicA05	glow	own	150
+StoryDemoFBc06RosettaMagicB00	glow	own	150
+StoryDemoFBc06RosettaMagicB01	sparkle	own	150
+StoryDemoFinalBattleAstroCoreGlowA00	glow	own	300
+StoryDemoFndBc07RosettaMagicA00	glow	own	150
+StoryDemoFndBc07RosettaMagicA01	glow	own	150
+StoryDemoFndBc07RosettaMagicA02	glow	own	150
+StoryDemoFndBc07RosettaMagicA03	sparkle	own	150
+StoryDemoFndBc07RosettaMagicA04	sparkle	own	150
+StoryDemoFndBc07RosettaMagicA05	glow	own	150
+StoryDemoFndBc07RosettaMagicA06	glow	own	150
+StoryDemoFndBc07RosettaMagicB00	glow	own	150
+StoryDemoFndBc07RosettaMagicB01	sparkle	own	150
+StoryDemoFndBc07RosettaMagicC00	glow	own	150
+StoryDemoFndBc07RosettaMagicC01	glow	own	150
+StoryDemoHouseBreakABreakSmoke00	dust
+StoryDemoHouseBreakABreakSmoke01	smoke
+StoryDemoHouseBreakABreakSmoke02	smoke
+StoryDemoHouseBreakABreakSmoke03	dust
+StoryDemoHouseBreakABreakSmoke04	smoke
+StoryDemoHouseBreakABreakSmoke05	dust
+StoryDemoKameckBeamFireSpread00	fire	own	250
+StoryDemoKameckBeamFireSpread01	fire	own	500
+StoryDemoKinopioClistal00	glow	own	40
+StoryDemoKinopioClistal01	sparkle	own	40
+StoryDemoKinopioClistal02	sparkle	own	40
+StoryDemoKinopioClistal03	glow	own	20
+StoryDemoKinopioClistal04	sparkle	own	40
+StoryDemoKinopioClistal05	sparkle	own	40
+StoryDemoKinopioClistal06	sparkle	own	40
+StoryDemoKinopioClistal07	glow	own	40
+StoryDemoKinopioRunSmoke00	steam
+StoryDemoKoopaRecallUFO00	glow	own	120
+StoryDemoKoopaRecallUFO01	glow	own	120
+StoryDemoKoopaRecallUFO02	sparkle	own	120
+StoryDemoKoopaRecallUFO03	sparkle	own	120
+StoryDemoKoopaRecallUFO04	glow	tube	120
+StoryDemoKoopaRecallUFO05	glow	tube	120
+StoryDemoKoopaRecallUFO06	glow	tube	120
+StoryDemoKoopaRecallUFO07	glow	tube	120
+StoryDemoKoopaRecallUFO08	glow	tube	120
+StoryDemoKoopaRecallUFO09	glow	tube	120
+StoryDemoKoopaRecallUFO10	glow	tube	120
+StoryDemoKoopaRecallUFO11	glow	tube	120
+StoryDemoKoopaRecallUFO12	glow	tube	120
+StoryDemoKoopaRecallUFO13	glow	tube	120
+StoryDemoKoopaRecallUFO14	glow	tube	120
+StoryDemoKoopaRecallUFO15	glow	tube	120
+StoryDemoKoopaRecallUFOWrist00	glow	own	120
+StoryDemoKoopaSnort00	steam
+StoryDemoKoopaSnort01	steam
+StoryDemoMario4aRunSmoke	steam
+StoryDemoMario4aRunSmoke00	steam
+StoryDemoMeteoFire00	fire	own	250
+StoryDemoMeteoFire01	fire	own	500
+StoryDemoMeteoFire02	smoke
+StoryDemoPeachCastleGroundFallDownSand00	dust
+StoryDemoPeachCastleGroundFallDownSand01	dust
+StoryDemoPeachCastleGroundHomingSmoke00	dust
+StoryDemoProminenceEntrance00	glow	own	250
+StoryDemoProminenceEntrance01	sparkle	own	250
+StoryDemoSandColumnL00	dust
+StoryDemoSandColumnL01	dust
+StoryDemoSandColumnL02	dust
+StoryDemoSandColumnL03	dust
+StoryDemoSandColumnL04	dust
+StoryDemoSandColumnL05	dust
+StoryDemoSparksL00	beam	own	400
+StoryDemoSparksL01	beam	own	800
+StoryDemoSparksM00	beam	own	400
+StoryDemoSparksM01	beam	own	800
+StoryDemoSparksS00	beam	own	400
+StoryDemoSparksS01	beam	own	800
+StoryDemoTest00	glow	own	120
+StoryDemoTicoLine00	glow	own	150
+StoryDemoTicoLine01	sparkle	own	150
+StoryDemoTicoLine02	glow	tube	150
+StoryDemoTicoLine03	glow	own	150
+StoryDemoUFOMove00	dark-puff
+StoryDemoUFOMove01	dark-puff
+StoryDemoUFOMove02	smoke
+StrayTicoBlur00	streak
+StrayTicoBlur01	beam	tube	600	straytico
+StrayTicoBlur02	beam	own	600	straytico
+StrayTicoBlur03	beam	tube	600	straytico
+StrayTicoBubbleBreak00	bubbles
+StrayTicoBubbleBreak01	beam	own	600	straytico
+StrayTicoBubbleBreak02	bubbles
+StringSpiderEyeLight00	glow	own	100
+StringSpiderEyeLight01	glow	own	100
+SubmarineVolcano00	dust
+SubmarineVolcano01	fire	own	500
+SubmarineVolcano02	fire	own	500
+SubmarineVolcanoInd00	debris
+SunakazekunSmoke00	dust
+SunakazekunSmoke01	dust
+SunakazekunSmoke02	dust
+SuperSpinDriverAppear00	dust
+SuperSpinDriverAppear01	dust
+SuperSpinDriverAppear02	sparkle	own	300	spindriver superspindriver
+SuperSpinDriverPathGlow00	glow	own	300	superspindriver warppod
+SuperSpinDriverShootLightInd00	debris
+SuperSpinDriverShootLightInside00	glow	own	300	superspindriver
+SuperSpinDriverShootLightInside01	sparkle	own	300	superspindriver
+SuperSpinDriverShootLightInside02	sparkle	own	300	superspindriver
+SuperSpinDriverShootLightOutside00	glow	own	150	superspindriver
+SuperSpinDriverShootLightOutside01	glow	own	300	superspindriver
+SuperSpinDriverShootSmoke00	smoke
+SuperSpinDriverShootSmoke01	smoke
+SuperSpinDriverShootSmoke02	smoke
+SurfRaySplash00	drops
+SurfRaySplash01	drops
+SurfRaySplash02	beam	own	600
+SurfRaySwimDashSplash00	beam	own	600
+SurfRaySwimDashSplash01	beam	own	600
+SurfRaySwimDashSplash02	beam	own	600
+SurfRaySwimDashSplash03	drops
+SurfRaySwimSplash00	steam
+SurfRaySwimSplash01	beam	own	600
+SurfRaySwimSplash02	beam	own	600
+SurfRaySwimSplash03	beam	own	600
+SurfRaySwimSplash04	drops
+SwimShellBubble00	drops
+SwimShellBubble01	steam
+SwimShellBubble02	bubbles
+SwimShellBubble03	drops
+SwimShellBubbleRed00	drops
+SwimShellBubbleRed01	steam
+SwimShellBubbleRed02	bubbles
+SwimShellBubbleRed03	drops
+SwimShellBubbleRedSlowDown00	steam
+SwimShellBubbleRedSlowDown01	bubbles
+SwimShellIgnition00	glow	own	300
+SwimShellIgnition01	steam
+SwimShellIgnition02	drops
+SwimShellIgnition03	drops
+SwimShellShoot00	glow	own	300
+SwimShellShoot01	steam
+SwimShellShoot02	drops
+SwimShellShoot03	drops
+SwitchBoxBreak00	debris
+SwitchBoxBreak01	dust
+SwitchBoxBreak02	dust
+SwitchBoxBreak03	debris
+SwitchBoxBreak04	glow	own	120
+SwitchBoxBreakWater00	debris
+SwoonEnemy00	glow	own	300
+SwoonEnemy01	sparkle	own	150
+SyatiSurfaceSplash00	drops
+SyatiSurfaceSplash01	drops
+SyatiSwimFinBubbleL00	bubbles
+SyatiSwimFinBubbleR00	bubbles
+SyatiSwimScrewBubble00	steam
+SyatiSwimScrewBubble01	bubbles
+SyatiSwimScrewBubble02	drops
+SyatiSwimScrewFinBubble00	steam
+SyatiSwimScrewFinBubble01	bubbles
+SyatiSwimScrewFinBubble02	drops
+SyatiSwimTailBubble00	drops
+SyatiSwimTailBubble01	bubbles
+SyatiSwimTurnBubble00	steam
+SyatiSwimTurnBubble01	drops
+SyatiSwimTurnBubble02	bubbles
+SyatiSwimTurnSplash00	drops
+SyatiSwimTurnSplash01	drops
+SyatiSwimTurnSplash02	drops
+TailBallFireTrackFire00	fire	own	250
+TailBallFireTrackFire01	fire	own	500
+TailBallFireTrackFire02	fire	own	500
+TakoHeiHeadAttack00	debris
+TakoHeiHeadLight00	glow	own	300
+TakoHeiHeadLight01	glow	own	300
+TakoHeiInkBreak00	debris
+TakoHeiInkBreak01	smoke
+TakoboHeadLight00	glow	own	300
+TakoboHeadLight01	glow	own	300
+TamakoroBigJumpBlur00	glow	own	300	tamakoro
+TamakoroBigJumpLand00	glow	own	300	tamakoro
+TamakoroBreak00	debris
+TamakoroBreak01	glow	own	120	tamakoro
+TamakoroBreak02	ice-chips
+TamakoroBreak03	ice-chips
+TamakoroBreak04	sparkle	own	120	tamakoro
+TamakoroBreak05	debris
+TeresaAppear00	glow	own	250
+TeresaAppear01	glow	own	250
+TeresaChiefSlaver00	drops
+TeresaChiefSweat00	drops
+TeresaLoveBlur00	streak
+TeresaLoveFind00	mark
+TeresaLoveFind01	sparkle	own	300
+TeresaLoveFind02	glow	own	150
+TeresaLoveGlow00	sparkle	own	300
+TeresaLoveHit00	mark
+TeresaLoveHit01	glow	own	300
+TeresaMansionCandleStand00	fire	own	250
+TeresaMansionCandleStand01	fire	own	250
+TeresaMansionCandleStand02	fire	own	500
+TeresaMansionCandleStandExtinguish00	smoke
+TeresaMansionCandleStandExtinguish01	fire	own	500
+TeresaMansionCandleStandExtinguish02	smoke
+TeresaMansionCandleStandExtinguish03	smoke
+TeresaMansionDoorOpen00	steam
+TeresaMansionDoorOpen01	glow	own	250
+TeresaMansionDoorOpen02	glow	own	250
+TeresaMarioSleepZ00	mark
+TeresaMarioSleepZ01	mark
+TeresaSlaver00	drops
+TeresaSlaverLoop00	drops
+TeresaSpinBlur00	streak
+TeresaSweat00	drops
+TestEddy00	glow	own	300
+TestMarioBaobabooPowerDown00	smoke
+TestMarioOnsenDamage00	smoke
+TestPointerStarWhite60Fps00	mark
+TestStarWandHitMark00	mark
+TestStarWandHitMark01	mark
+TestStarWandHitMark02	mark
+TestVanish00	debris
+TicoBabyWakeLight00	glow	own	150	ticobaby
+TicoBabyWakeLight01	drops
+TicoBabyWakeLight02	sparkle	own	150	ticobaby
+TicoFatBreathe00	steam
+TicoFatBreathe01	glow	own	300	ticocomet ticofat
+TicoFatChem00	sparkle	own	40	ticocomet ticofat ticoshop
+TicoFatChem01	sparkle	own	40	ticocomet ticofat ticoshop
+TicoFatEat00	glow	own	150	ticocomet ticofat ticoshop
+TicoFatGoodsLight00	debris
+TicoFatGoodsLight01	sparkle	own	150	ticofat
+TicoFatGoodsStarPieceLight00	glow	tube	150	grandstar
+TicoFatGoodsStarPieceLight01	glow	own	150	grandstar
+TicoFatGoodsStarPieceLight02	glow	tube	150	grandstar
+TicoFatGoodsStarPieceLight03	glow	own	150	grandstar
+TicoFatGoodsStarPieceLight04	sparkle	own	150	grandstar
+TicoFatGoodsStarPieceLight05	sparkle		50		a pick-up's glint: seen, and lights nothing
+TicoFatMetamorphosisGlow00	glow	own	150	ticofat
+TicoFatMetamorphosisLight00	glow	own	75	ticocomet ticofat
+TicoFatMetamorphosisLight01	glow	own	150	ticocomet ticofat
+TicoFatScreenFog00	smoke
+TicoFatSweatL00	drops
+TicoFatSweatL01	glow	own	150	ticofat
+TicoFatSweatS00	drops
+TicoFatSweatS01	glow	own	150	ticofat
+TicoFlyLight00	glow	tube	150	ticofat
+TicoFlyLight01	glow	tube	150	ticofat
+TicoFlyLight02	glow	own	150	ticofat
+TicoFlyLight03	debris
+TicoFlyLight04	sparkle	own	150	ticofat
+TicoGetPowerDemo00	glow	own	150	ticobaby
+TicoGetPowerDemo01	glow	own	150
+TicoGetPowerDemo02	glow	own	150	ticobaby
+TicoLight00	glow	own	150	tico ticobaby ticocomet ticofat ticoshop
+TicoLight01	debris
+TicoLight02	sparkle	own	150	butler straytico tico ticobaby ticocomet ticofat ticoshop
+TicoLight1Time00	glow	own	150	ticobaby
+TicoLight1Time01	debris
+TicoLight1Time02	sparkle	own	150	ticobaby
+TicoLightS00	glow	own	150	tico
+TicoLightS01	debris
+TicoLightS02	sparkle	own	150	tico
+TicoMetamorphosis00	glow	own	150	tico ticobaby
+TicoMetamorphosis01	debris
+TicoMetamorphosis02	sparkle	own	150	tico ticobaby
+TicoMetamorphosis03	steam
+TicoMetamorphosis04	steam
+TicoMetamorphosis05	sparkle	own	150	tico ticobaby
+TicoMetamorphosis06	debris
+TicoMetamorphosisRabbit00	glow	own	150	tico ticobaby
+TicoMetamorphosisRabbit01	debris
+TicoMetamorphosisRabbit02	steam
+TicoMetamorphosisRabbit03	steam
+TicoMetamorphosisRabbit04	sparkle	own	150	tico ticobaby
+TicoMetamorphosisSmoke00	steam
+TicoMetamorphosisSmoke01	steam
+TicoSpin00	glow	own	75	butler spintico tico
+TicoSpin01	glow	own	75	butler spintico tico
+TicoSpin02	glow	own	75	butler spintico tico
+TicoSpin03	sparkle	own	150	butler spintico tico
+TicoTouchGlow00	glow	own	150
+TitleLogoLightA00	sparkle	own	300
+TitleLogoLightB00	sparkle	own	300
+TitleLogoLightC00	sparkle	own	300
+TitleLogoLightD00	sparkle	own	300
+TitleLogoLightE00	sparkle	own	300
+TitleLogoLightF00	sparkle	own	300
+TitleLogoLightG00	sparkle	own	300
+TitleShootingStar00	sparkle	own	150
+TitleStarA00	glow	own	150
+TitleStarB00	glow	own	150
+TitleStarC00	glow	own	150
+TitleStarD00	glow	own	150
+TitleStarE00	glow	own	150
+TitleStarF00	glow	own	150
+TombSpiderAcid00	drops
+TombSpiderAcid01	drops
+TombSpiderAcid02	drops
+TombSpiderAcid03	drops
+TombSpiderAcidS00	drops
+TombSpiderAcidS01	drops
+TombSpiderAcidSplash00	drops
+TombSpiderAcidSplash01	drops
+TombSpiderAcidSplash02	steam
+TombSpiderAttackStart00	drops
+TombSpiderAttackStart01	drops
+TombSpiderBattle2ndStart00	drops
+TombSpiderBattle2ndStart01	drops
+TombSpiderBattle2ndStart02	drops
+TombSpiderCocoonBreak00	smoke
+TombSpiderCocoonBreak01	dust
+TombSpiderCocoonBreak02	debris
+TombSpiderDeath00	glow	own	150
+TombSpiderDeath01	smoke
+TombSpiderDeath02	glow	own	120
+TombSpiderDeath03	sparkle	own	120
+TombSpiderDeath04	sparkle	own	120
+TombSpiderDeath05	glow	own	120
+TombSpiderFlySmoke00	smoke
+TombSpiderGlandAttackStart00	drops
+TombSpiderGlandAttackStart01	fire	own	500
+TombSpiderGlandBreak00	glow	own	300
+TombSpiderGlandBreak01	dust
+TombSpiderGlandBreak02	drops
+TombSpiderGlandDamageWaitSplash00	drops
+TombSpiderGlandDamageWaitSplash01	fire	own	500
+TombSpiderLandSmoke00	smoke
+TombSpiderPlanetBattleDamageSmoke00	smoke
+TombSpiderPlanetBattleDamageSmoke01	smoke
+TombSpiderPlanetBattleEndRockSmoke00	smoke
+TombSpiderPlanetBattleEndSmoke00	smoke
+TombSpiderPlanetBattleEndSmoke01	dust
+TombSpiderPlanetBattleEndSmoke02	smoke
+TombSpiderPlanetBreakSmoke00	smoke
+TombSpiderPlanetBreakSmoke01	smoke
+TombSpiderPlanetBreakSmoke02	smoke
+TombSpiderPlanetBreakSmoke03	dust
+TombSpiderPlanetBreakSmoke04	dust
+TombSpiderPlanetBreakSmoke05	dust
+TombSpiderVitalSpotBreak00	glow	own	300
+TombSpiderVitalSpotBreak01	debris
+TombSpiderVitalSpotBreak02	drops
+TombSpiderVitalSpotRecover00	glow	own	150
+TombSpiderVitalSpotRecover01	glow	own	150
+TornadoCharge00	glow	own	150
+TornadoChargeEnd00	sparkle	own	150
+TorpeadShoot00	dust
+TorpeadShoot01	dust
+TorpeadShoot02	drops
+TorpeadShoot03	fire	own	1500
+TorpeadShoot04	fire	own	1500
+TorpedoBubbleChase00	steam
+TorpedoBubbleChase01	bubbles
+TorpedoBubbleChase02	drops
+TreasureBoxGoldGlow00	glow	own	50
+TreasureBoxGoldGlow01	glow	own	300
+TreasureBoxGoldGlow02	glow	own	50
+TreasureBoxGoldGlow03	sparkle	own	300
+TreasureBoxLight00	glow	own	50	treasureboxcracked
+TreasureBoxLight01	glow	own	300	treasureboxcracked
+TreasureBoxOpen00	glow	own	50	treasureboxcracked
+TreasureBoxOpen01	glow	own	250	treasureboxcracked
+TreasureBoxOpen02	glow	own	250	treasureboxcracked
+TriPodBossBodyBreakLight00	glow	own	300	tripodboss
+TriPodBossCoreBreak00	ice-chips
+TriPodBossCoreBreak01	dust
+TriPodBossLegSmoke00	smoke
+TriPodBossLegSmoke01	smoke
+TrickRabbitBlurLoop00	streak
+TrickRabbitSmoke00	steam
+TrickRabbitSmoke01	steam
+TsukidashikunSignSmoke00	dust
+TsukidashikunSignSmoke01	dust
+TwinFallLakeWaterFall00	steam
+TwinFallLakeWaterFall01	drops
+TwistersanSlimSmoke00	dust
+TwistersanSmoke00	dust
+TwistersanSmoke01	dust
+TwistersanSmoke02	dust
+UFOBlueStarCupsuleLight00	glow	own	150
+UFOBlueStarCupsuleLight01	glow	own	150
+UFOBlueStarCupsuleLight02	glow	own	150
+UFOKinokoLandingBlackSmoke00	fire	own	500
+UFOKinokoLandingBlackSmoke01	fire	own	500
+UFOKinokoLandingBlackSmoke02	dust
+UFOSandObstacleABurySmoke00	dust
+UFOSandObstacleABurySmoke01	dust
+UFOSandObstacleABurySmoke02	dust
+UnderSeaSteam00	dust
+UnderSeaSteam01	dust
+UnderSeaSteam02	dust
+UnderSeaSteam03	smoke
+UnderSeaSteamInd00	steam
+UnizoLandFireDeath00	dust
+UnizoLandFireDeath01	fire	own	500
+ValveSwitchOn00	streak
+VolcanoActive00	dust
+VolcanoActive01	debris
+VolcanoActive02	fire	own	500	lavahomevolcanoflow
+VolcanoActive03	fire	own	500	lavahomevolcanoflow
+VolcanoActive04	fire	own	500	lavahomevolcanoflow
+VolcanoActive05	fire	own	500	lavahomevolcanoflow
+VolcanoFallingRock00	dust
+VolcanoFallingRock01	debris
+VolcanoInnerMagma00	fire	own	500	lavahomevolcanoinnerflow
+VolcanoLoop00	dust
+VolcanoLoop01	debris
+VolcanoLoop02	fire	own	500	lavahomevolcanoflow
+VolcanoLoop03	fire	own	500	lavahomevolcanoflow
+VolcanoLoop04	fire	own	500	lavahomevolcanoflow
+VolcanoLoop05	fire	own	500	lavahomevolcanoflow
+VolcanoSign00	fire	own	250	lavahomevolcanoflow
+VolcanoSign01	fire	own	500	lavahomevolcanoflow
+WallHit00	glow	own	120	tamakoro
+WanwanRollingBreak00	dust
+WanwanRollingBreak01	debris
+WanwanRollingBreak02	smoke
+WanwanRollingGoldLight00	glow	own	300
+WaterBazookaBreak00	debris
+WaterBazookaBreak01	debris
+WaterBazookaBreakS00	debris
+WaterBazookaCapsuleBreak00	sparkle	own	40
+WaterBazookaCapsuleBreak01	glow	own	120
+WaterBazookaCapsuleCrack00	ice-chips
+WaterBazookaCapsuleCrack01	beam	own	600
+WaterBazookaDownSmoke00	steam
+WaterBazookaDownSpark00	beam	own	800
+WaterBazookaDownSpark01	beam	own	800
+WaterBazookaDownSparkSide00	beam	own	800
+WaterBazookaDownSparkSide01	beam	own	800
+WaterBazookaDownSparkTop00	beam	own	800
+WaterBazookaDownSparkTop01	beam	own	800
+WaterBazookaExplosionLight00	fire	own	1500
+WaterBazookaShoot00	drops
+WaterBazookaShoot01	beam	own	600
+WaterBazookaShoot02	drops
+WaterBazookaShoot03	beam	own	600
+WaterBazookaSmoke00	fire	own	500
+WaterBazookaSmoke01	fire	own	500
+WaterBazookaSmoke02	fire	own	500
+WaterBazookaSmoke03	steam
+WaterBazookaSmoke04	steam
+WaterBound00	drops
+WaterBubbleSphere00	drops
+WaterBubbleSphere01	bubbles
+WaterBulletBreak00	drops
+WaterBulletBreak01	drops
+WaterBulletBreak02	drops
+WaterBulletBreak03	drops
+WaterChill00	drops
+WaterChill01	drops
+WaterChill02	steam
+WaterCircle00	drops
+WaterCircle01	drops
+WaterCircle02	drops
+WaterCircleLoop00	drops
+WaterCircleLoop01	drops
+WaterColumn00	drops
+WaterColumn01	drops
+WaterColumn02	drops
+WaterColumn03	drops
+WaterColumn04	drops
+WaterColumn05	drops
+WaterColumn06	drops
+WaterColumn07	drops
+WaterColumnS00	drops
+WaterColumnS01	drops
+WaterColumnS02	drops
+WaterColumnS03	drops
+WaterColumnS04	drops
+WaterColumnS05	drops
+WaterColumnS06	drops
+WaterCover00	drops
+WaterCover01	steam
+WaterCover02	drops
+WaterCover03	drops
+WaterCoverWater00	drops
+WaterCoverWater01	steam
+WaterCoverWater02	drops
+WaterDrop00	drops
+WaterDrop01	drops
+WaterDrop02	drops
+WaterDropLine00	streak
+WaterExplosion00	steam
+WaterExplosion01	drops
+WaterExplosion02	drops
+WaterExplosion03	fire	own	1500
+WaterExplosion04	fire	own	1500
+WaterExplosion05	fire	ring	1500
+WaterExplosion06	fire	own	1500
+WaterExplosion07	fire	own	1500
+WaterExplosionLight00	steam
+WaterExplosionLight01	drops
+WaterExplosionLight02	drops
+WaterExplosionLight03	fire	own	1500
+WaterExplosionLight04	fire	own	1500
+WaterExplosionLight05	fire	ring	1500
+WaterExplosionLight06	fire	own	1500
+WaterExplosionLight07	fire	own	1500
+WaterExplosionSkeletalFishBoss00	steam
+WaterExplosionSkeletalFishBoss01	drops
+WaterExplosionSkeletalFishBoss02	drops
+WaterExplosionSkeletalFishBoss03	fire	own	1500
+WaterExplosionSkeletalFishBoss04	fire	own	1500
+WaterExplosionSkeletalFishBoss05	fire	ring	1500
+WaterExplosionSkeletalFishBoss06	fire	own	1500
+WaterExplosionSkeletalFishBoss07	fire	own	1500
+WaterHovering00	drops
+WaterHovering01	drops
+WaterLayerBreak00	drops
+WaterLayerBreak01	drops
+WaterLayerBreak02	drops
+WaterLeakPipeSplash00	drops
+WaterLeakPipeSplash01	drops
+WaterLeakPipeSplash02	drops
+WaterPowerStreamSplash00	drops
+WaterPowerStreamSplash01	drops
+WaterPowerStreamSplash02	drops
+WaterPowerStreamSplash03	steam
+WaterPowerStreamSplash04	drops
+WaterPowerStreamSplash05	drops
+WaterPowerStreamSplash06	drops
+WaterPressureShoot00	drops
+WaterPressureShoot01	drops
+WaterPressureShoot02	drops
+WaterRoadEnd00	drops
+WaterRoadEnd01	steam
+WaterRoadEnd02	drops
+WaterRoadEnd03	drops
+WaterRoadEnd04	drops
+WaterRoadTop00	steam
+WaterRoadTop01	steam
+WaterRoadTop02	steam
+WaterRoadTop03	drops
+WaterRoadTop04	drops
+WaterRoadTopS00	steam
+WaterRoadTopS01	steam
+WaterRoadTopS02	drops
+WaterRoadTopS03	drops
+WaterRoadTopS04	drops
+WaterSphere00	drops
+WaterSphereLoop00	drops
+WaterSpin00	drops
+WaterSpin01	drops
+WaterSpin02	drops
+WaterSpin03	drops
+WaterSpin04	drops
+WaterSplash00	drops
+WaterSplash01	drops
+WaterSplash02	drops
+WaterSplashS00	drops
+WaterSplashS01	drops
+WaterSplashS02	drops
+WaterfallCaveCoverBreak00	drops
+WaterfallCaveCoverBreak01	drops
+WaterfallCaveCoverBreak02	steam
+WaterfallCaveCoverBreak03	drops
+WaterfallCaveCoverBreak04	debris
+WatermelonBreak00	debris
+WatermelonBreak01	drops
+WhiteRoomParticle00	glow	own	250	whiteroom
+WhiteRoomParticle01	glow	own	250	whiteroom
+WhiteSmoke00	steam
+WoodBoxBreak00	dust
+WoodBoxBreak01	debris
+WoodBoxBreak02	steam
+WoodBoxBreak03	steam
+WoodBoxBreakWater00	debris
+WormEatenHillSplash00	drops
+WormEatenHillSplash01	drops
+WormEatenHillSplash02	debris
+WormEatenHillSplash03	drops
+YellowChipGet00	glow	own	100
+YellowChipGet01	sparkle	own	100
+YellowChipWaitLight00	sparkle	own	100
+testFooFiterSpray00	debris
+testFooFiterSpray01	drops
+testFooFiterSpray02	beam	own	600

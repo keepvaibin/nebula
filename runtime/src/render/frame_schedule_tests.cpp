@@ -185,6 +185,12 @@ struct Shown {
     double lead = 0.0;
     unsigned generated = 0;      // its sequence's generated pictures
     int frame = 0;               // its list's index
+    bool nearest = false;        // its sequence's frame shows at the slot nearest t = 1 (a clock not locked, PW3)
+    // t at or past which its sequence shows its frame (FrameSchedule::frame_edge).
+    [[nodiscard]] double edge() const { return nearest ? 1.0 - lead : 1.0 - 1e-3; }
+    // A frame of a clock not locked, shown on the slot nearest its t = 1: off the line of the generated pictures by its
+    // slot's distance from t = 1, half a slot at most.
+    [[nodiscard]] bool edge_frame() const { return nearest && picture.kind == SchedulePicture::Kind::Frame; }
     // The game time it shows: the frame's own at t = 1, else t steps on from the step before.
     [[nodiscard]] double content() const {
         const double t = picture.kind == SchedulePicture::Kind::Frame ? 1.0 : picture.t;
@@ -300,7 +306,7 @@ Run run(FrameSchedule& schedule, int frames, std::int64_t first_step, const std:
     int waiting = -1;
     const auto record = [&](const SchedulePicture& picture) {
         const ScheduleSequence& s = schedule.sequence();
-        result.shown.push_back({picture, s.step_qpc, s.frame_qpc, s.lead, s.generated, playing});
+        result.shown.push_back({picture, s.step_qpc, s.frame_qpc, s.lead, s.generated, playing, s.nearest});
         result.lead_most = std::max(result.lead_most, schedule.display_lead());
         result.leads.push_back(schedule.display_lead());
         if (picture.kind == SchedulePicture::Kind::Generated) {
@@ -378,10 +384,15 @@ Run run(FrameSchedule& schedule, int frames, std::int64_t first_step, const std:
 // After the first `skip` pictures: the spread of (content - slot), in ticks; whether the slots rise by at least `least`
 // each; the largest time from a picture's content to its slot. Counted apart: a frame later than the delay, held at
 // t = 1 until its list came; and a picture early, showing a moment after its slot's (N-1084: a slot between a frame's
-// present and its arrival showed t = 0, the frame before), or a frame shown before its moment.
+// present and its arrival showed t = 0, the frame before), or a frame shown before its moment (on a clock not locked:
+// before the slot nearest its t = 1). A frame on the slot nearest its t = 1 is off the generated pictures' line by
+// design, by its slot's distance from t = 1: it counts in the lag, not the spread, and that distance is kept apart.
 struct Evenness {
     double spread = 0.0;
     double lag_max = 0.0;
+    std::size_t edge_frames = 0;  // frames shown on the slot nearest t = 1
+    double edge_most = 0.0;       // the most such a frame's slot was from t = 1, in slots
+    std::size_t edge_wrong = 0;   // such frames more than half a slot from t = 1
     bool rising = true;
     bool on_grid = true;
     std::size_t held = 0;
@@ -406,20 +417,28 @@ Evenness evenness(const Run& r, std::size_t skip, std::int64_t least, const SimD
         if (s.generated != 0u && !s.picture.flush) {
             const bool early_generated = s.picture.kind == SchedulePicture::Kind::Generated &&
                                          (s.picture.t > s.slot_t() + 1e-9 || s.picture.t == 0.0);
-            const bool early_frame = s.picture.kind == SchedulePicture::Kind::Frame && s.slot_t() < 1.0 - 1e-3;
+            const bool early_frame = s.picture.kind == SchedulePicture::Kind::Frame && s.slot_t() < s.edge() - 1e-9;
             if (early_generated || early_frame) {
                 ++e.early;
                 continue;
             }
         }
-        if (s.picture.kind == SchedulePicture::Kind::Frame && s.picture.t > 1.0 + 1e-3) {
+        const double late_edge = s.nearest ? 1.0 + s.lead : 1.0;
+        if (s.picture.kind == SchedulePicture::Kind::Frame && s.picture.t > late_edge + 1e-3) {
             ++e.held;
             continue;
         }
         const double offset = s.content() - static_cast<double>(s.picture.slot);
+        e.lag_max = std::max(e.lag_max, -offset);
+        if (s.edge_frame() && !s.picture.flush && s.generated != 0u) {
+            ++e.edge_frames;
+            const double off = std::abs(s.slot_t() - 1.0) / (2.0 * s.lead);  // the lead: half a slot
+            e.edge_most = std::max(e.edge_most, off);
+            e.edge_wrong += off > 0.5 + 1e-6 ? 1u : 0u;
+            continue;
+        }
         low = std::min(low, offset);
         high = std::max(high, offset);
-        e.lag_max = std::max(e.lag_max, -offset);
     }
     e.spread = high - low;
     return e;
@@ -481,8 +500,64 @@ void test_locked_rate() {
     check(r.superseded == 0u, "locked 120 Hz: no sequence replaced");
 }
 
-// A tearing swap chain at 144 Hz: a free-running clock (no lead), the content's time linear in present time across
-// frames, each sequence replaced by the next as its normal end.
+// What each list of a run's settled part showed (G2.2): its frame shown on a slot at t = 1 (the real picture), how many
+// pictures it took (walks), and its sequence's lead.
+struct ListShows {
+    std::size_t lists = 0;
+    std::size_t real = 0;         // lists whose frame was shown at t = 1 on a slot
+    std::size_t walks_wrong = 0;  // lists that took other than `walks` pictures
+    std::size_t lead_wrong = 0;   // pictures whose sequence's lead is not `lead`
+    std::size_t off_spacing = 0;  // a list's slots not `spacing` apart (0: not checked)
+    bool on_grid = true;          // every slot a vblank of `grid`
+};
+
+ListShows list_shows(const Run& r, std::size_t from, std::size_t to, std::size_t walks, double lead,
+                     std::int64_t spacing, const SimDisplay* grid) {
+    ListShows l;
+    for (std::size_t list = from; list < to; ++list) {
+        ++l.lists;
+        std::size_t pictures = 0;
+        bool real = false;
+        std::int64_t last_slot = 0;
+        for (const Shown& s : r.shown) {
+            if (s.frame != static_cast<int>(list)) continue;
+            ++pictures;
+            if (std::abs(s.lead - lead) > 1e-9) ++l.lead_wrong;  // `walks` 0: the walks are not judged
+            if (grid != nullptr && (s.picture.slot - grid->vblank0) % grid->period != 0) l.on_grid = false;
+            if (spacing != 0 && last_slot != 0 && s.picture.slot - last_slot != spacing) ++l.off_spacing;
+            last_slot = s.picture.slot;
+            real |= s.picture.kind == SchedulePicture::Kind::Frame && !s.picture.flush &&
+                    (std::abs(s.picture.t - 1.0) < 1e-3 ||
+                     (s.nearest && std::abs(s.slot_t() - 1.0) <= s.lead + 1e-6));
+        }
+        l.real += real ? 1u : 0u;
+        l.walks_wrong += walks != 0u && pictures != walks ? 1u : 0u;
+    }
+    return l;
+}
+
+// The lead a sequence of a clock not locked has (PW3): half a slot's share of a step, at most half a step. `slot`: the
+// slot's length in ticks.
+double fractional_lead(std::int64_t slot) {
+    return 0.5 * std::min(1.0, static_cast<double>(slot) * kGameStepRate / static_cast<double>(kFrequency));
+}
+
+// The slot length a display's sequences run at: its vblanks (every n-th, kept above 60) when timed, else one over the
+// present rate (61 at the least), the pacer's own clock.
+std::int64_t slot_length(const SimDisplay& display, double rate) {
+    const double asked = std::max(kGameStepRate + 1.0, rate);
+    if (display.timed && !display.variable) {
+        const double refresh = static_cast<double>(kFrequency) / static_cast<double>(display.period);
+        return static_cast<std::int64_t>(vblanks_per_slot(refresh, asked)) * display.period;
+    }
+    return std::max<std::int64_t>(1, static_cast<std::int64_t>(static_cast<double>(kFrequency) / asked));
+}
+
+// PW3: a tearing swap chain at 144 Hz, a free-running clock the step is not locked to. Each sequence has a fractional
+// lead, half a slot's share of a step (30/144), and shows its frame on the slot nearest t = 1, half a slot from it at
+// most, so every list's real frame is shown once and none is replaced before it (with lead 0 every one was: the frame
+// never shown). The generated pictures' content time stays linear in present time, and each shows the game half a slot
+// later than lead 0 did: the delay less half a slot before its slot (lead 0: the whole delay).
 void test_free_running() {
     SimDisplay display = display_at(144.0, false);
     FrameSchedule schedule(display, kFrequency);
@@ -490,10 +565,37 @@ void test_free_running() {
     const Run r = run(schedule, 600, kFrequency, {kFrequency / 500});
     const Evenness e = evenness(r, r.shown.size() / 2, kFrequency / 145, nullptr);
     check(e.rising, "free-running 144 Hz: slots a slot apart");
-    char what[120];
-    std::snprintf(what, sizeof what, "free-running 144 Hz: content time linear (spread %.0f ticks)", e.spread);
+    char what[200];
+    std::snprintf(what, sizeof what, "free-running 144 Hz: the generated pictures' content time linear (spread %.0f ticks)",
+                  e.spread);
     check(e.spread <= kFrequency / 5000.0, what);
-    check(r.superseded > 500u, "free-running 144 Hz: sequences end replaced");
+    const std::int64_t slot = slot_length(display, 144.0);
+    bool leads = !r.shown.empty();
+    for (const Shown& s : r.shown) leads &= s.nearest && std::abs(s.lead - fractional_lead(slot)) < 1e-12;
+    check(leads, "free-running 144 Hz: every sequence's lead half a slot's share of a step (30/144)");
+    const ListShows l = list_shows(r, 300, 590, 0, fractional_lead(slot), 0, nullptr);
+    std::snprintf(what, sizeof what,
+                  "free-running 144 Hz: real frames %zu of %zu lists, on the slot nearest t = 1 (at most %.3f slot from "
+                  "it, %zu further), none early (%zu)",
+                  l.real, l.lists, e.edge_most, e.edge_wrong, e.early);
+    check(l.real == l.lists && e.edge_wrong == 0u && e.early == 0u && e.edge_frames > 0u, what);
+    std::snprintf(what, sizeof what, "free-running 144 Hz: no sequence replaced before its frame (%llu)",
+                  static_cast<unsigned long long>(r.superseded));
+    check(r.superseded == 0u, what);
+    // A generated picture shows the game the delay less half a slot before its slot.
+    const double delay = static_cast<double>(schedule.delay_qpc());
+    double worst = 0.0;
+    for (std::size_t i = r.shown.size() / 2; i < r.shown.size(); ++i) {
+        const Shown& s = r.shown[i];
+        if (s.picture.kind != SchedulePicture::Kind::Generated) continue;
+        const double lag = static_cast<double>(s.picture.slot) - s.content();
+        worst = std::max(worst, std::abs(lag - (delay - static_cast<double>(slot) / 2.0)));
+    }
+    std::snprintf(what, sizeof what,
+                  "free-running 144 Hz: each generated picture shows the game the delay less half a slot before its slot "
+                  "(worst %.0f ticks off)",
+                  worst);
+    check(worst <= kFrequency / 10'000.0 + 1.0, what);
 }
 
 // I-004: a sequence starts at its list's arrival, its reference its own step's moment plus the delay, so a picture
@@ -571,14 +673,15 @@ std::size_t lists_walked_twice_at_one_t(const Run& r) {
 // ones between 40 and 500 Hz from a fixed seed (most not whole numbers), each on timed vblanks and on a swap chain that
 // tears, under steady, varying and spiking load. No picture is early, none is two in a vblank, each slot of a timed
 // display is a vblank, no list's frame is shown twice; under steady and varying load each picture shows the game at
-// most the delay (under half a step) before its slot. G2.2 proof 1: a sequence has a lead only at a whole multiple of
-// 60 (1/k): on timed vblanks where the step locks to them (exact, as galaxy/step_lock.h with in-between pictures on),
-// on a swap chain that tears within 0.2 %; at every other rate the lead is 0.
-double expected_lead(double refresh, bool timed) {
+// most the delay (under half a step) before its slot. G2.2 proof 1: a sequence is locked, lead 1/k, at a whole multiple
+// of 60: on timed vblanks where the step locks to them (exact, as galaxy/step_lock.h with in-between pictures on), on a
+// swap chain that tears within 0.2 %. PW3: at every other rate its lead is half a slot's share of a step (fractional_lead)
+// and its frame shows on the slot nearest t = 1, never more than half a slot from it.
+double expected_lead(double refresh, bool timed, const SimDisplay& display) {
     const double k = std::round(refresh / kGameStepRate);
     const double off = std::abs(refresh - k * kGameStepRate);
-    if (k < 2.0) return 0.0;
-    return off * (timed ? 5000.0 : 500.0) <= k * kGameStepRate ? 1.0 / k : 0.0;
+    if (k >= 2.0 && off * (timed ? 5000.0 : 500.0) <= k * kGameStepRate) return 1.0 / k;
+    return fractional_lead(slot_length(display, refresh));
 }
 
 // The head's sample rates: the named ones and 300 random ones between 40 and 500 Hz from a fixed seed.
@@ -611,17 +714,23 @@ void test_every_rate() {
                 const Run r = run(schedule, 240, kFrequency, *loads[l]);
                 const Evenness e = evenness(r, r.shown.size() / 4, timed ? display.period : 1, timed ? &display : nullptr);
                 const bool interpolated = generated != 0u;
-                const double lead = interpolated ? expected_lead(refresh, timed) : 0.0;
+                const double lead = interpolated ? expected_lead(refresh, timed, display) : 0.0;
                 bool leads = true;
                 for (const Shown& s : r.shown) leads &= std::abs(s.lead - lead) < 1e-9;
                 const std::size_t twice = lists_walked_twice_at_one_t(r);
+                // Under steady load every list's real frame is shown (PW3: on a clock not locked too).
+                const ListShows shows = list_shows(r, 120, 230, 0, lead, 0, nullptr);
+                const bool real = !interpolated || l != 0 || shows.real == shows.lists;
                 const bool ok = e.early == 0u && e.frames_once && (!interpolated || (e.rising && e.on_grid)) &&
-                                (!interpolated || l == 2 || e.lag_max < kStep / 2.0) && leads && twice == 0u;
+                                (!interpolated || l == 2 || e.lag_max < kStep / 2.0) && leads && twice == 0u &&
+                                e.edge_wrong == 0u && real;
                 if (!ok && bad++ < 10u) {
                     std::printf("  %.2f Hz %s %s: early %zu, frames once %d, rising %d, on grid %d, lag %.0f ticks, "
-                                "lead %s, lists walked twice at one t %zu\n",
+                                "lead %s, lists walked twice at one t %zu, edge frames past half a slot %zu, real frames "
+                                "%zu of %zu\n",
                                 refresh, timed ? "timed" : "tearing", load_names[l], e.early, e.frames_once ? 1 : 0,
-                                e.rising ? 1 : 0, e.on_grid ? 1 : 0, e.lag_max, leads ? "right" : "WRONG", twice);
+                                e.rising ? 1 : 0, e.on_grid ? 1 : 0, e.lag_max, leads ? "right" : "WRONG", twice,
+                                e.edge_wrong, shows.real, shows.lists);
                 }
             }
         }
@@ -630,41 +739,6 @@ void test_every_rate() {
     std::snprintf(what, sizeof what, "every rate, timed and tearing, three loads: %u of %zu runs wrong", bad,
                   rates.size() * 6u);
     check(bad == 0u, what);
-}
-
-// What each list of a run's settled part showed (G2.2): its frame shown on a slot at t = 1 (the real picture), how many
-// pictures it took (walks), and its sequence's lead.
-struct ListShows {
-    std::size_t lists = 0;
-    std::size_t real = 0;         // lists whose frame was shown at t = 1 on a slot
-    std::size_t walks_wrong = 0;  // lists that took other than `walks` pictures
-    std::size_t lead_wrong = 0;   // pictures whose sequence's lead is not `lead`
-    std::size_t off_spacing = 0;  // a list's slots not `spacing` apart (0: not checked)
-    bool on_grid = true;          // every slot a vblank of `grid`
-};
-
-ListShows list_shows(const Run& r, std::size_t from, std::size_t to, std::size_t walks, double lead,
-                     std::int64_t spacing, const SimDisplay* grid) {
-    ListShows l;
-    for (std::size_t list = from; list < to; ++list) {
-        ++l.lists;
-        std::size_t pictures = 0;
-        bool real = false;
-        std::int64_t last_slot = 0;
-        for (const Shown& s : r.shown) {
-            if (s.frame != static_cast<int>(list)) continue;
-            ++pictures;
-            if (std::abs(s.lead - lead) > 1e-9) ++l.lead_wrong;
-            if (grid != nullptr && (s.picture.slot - grid->vblank0) % grid->period != 0) l.on_grid = false;
-            if (spacing != 0 && last_slot != 0 && s.picture.slot - last_slot != spacing) ++l.off_spacing;
-            last_slot = s.picture.slot;
-            real |= s.picture.kind == SchedulePicture::Kind::Frame && !s.picture.flush &&
-                    std::abs(s.picture.t - 1.0) < 1e-3;
-        }
-        l.real += real ? 1u : 0u;
-        l.walks_wrong += pictures != walks ? 1u : 0u;
-    }
-    return l;
 }
 
 // G2.2 proofs 1 and 2 (I-002): at 120, 180, 240, 360 and 480 Hz on timed vblanks, the step locked to them and started
@@ -739,21 +813,33 @@ void test_lead_at_multiples() {
                   what);
         }
     }
-    // The step not locked (59.94 Hz's multiple, 119.88 Hz, is 0.1 % off: in-between pictures keep the step at exactly
-    // 60): lead 0.
+    // PW3: the step not locked (59.94 Hz's multiple, 119.88 Hz, is 0.1 % off: in-between pictures keep the step at
+    // exactly 60). Each sequence's lead is half a vblank's share of a step (the measured refresh period: 1/3.996), and its
+    // frame shows on the vblank nearest t = 1: every list's real frame, none replaced before it (lead 0: none shown).
     SimDisplay display = display_at(119.88, true);
     FrameSchedule schedule(display, kFrequency);
     schedule.configure(interpolated_frames_per_game_frame(119.88), 0);
     const Run r = run(schedule, 300, kFrequency, steady);
-    bool none = true;
-    for (const Shown& s : r.shown) none &= s.lead == 0.0;
-    check(none, "119.88 Hz timed: the step is not locked, no lead");
+    const double lead = fractional_lead(display.period);
+    bool fractional = !r.shown.empty();
+    for (const Shown& s : r.shown) fractional &= s.nearest && std::abs(s.lead - lead) < 1e-12;
+    check(fractional, "119.88 Hz timed: the step is not locked, each lead half a vblank's share of a step");
+    const ListShows l = list_shows(r, 150, 290, 0, lead, 0, &display);
+    const Evenness e = evenness(r, r.shown.size() / 2, display.period, &display);
+    char what[200];
+    std::snprintf(what, sizeof what,
+                  "119.88 Hz timed: real frames %zu of %zu lists on vblanks %d, at most %.3f vblank from t = 1 (%zu "
+                  "further), none early (%zu), none replaced (%llu)",
+                  l.real, l.lists, l.on_grid ? 1 : 0, e.edge_most, e.edge_wrong, e.early,
+                  static_cast<unsigned long long>(r.superseded));
+    check(l.real == l.lists && l.on_grid && e.edge_wrong == 0u && e.early == 0u && r.superseded == 0u, what);
 }
 
 // G2.2 proof 5: a variable refresh display, whose slot clock is the pacer's own (its vblanks, here timed at 144 Hz, are
 // never the clock). At a limit of 60, 120 or 180 under a cap of 224, and 240 under a cap of 240, each sequence has
 // lead 1/k and its last slot shows its frame at t = 1, the slots 1/limit apart from the reference; at 60 every picture
-// is a real one. At 90, 100, 144 and 82.37, and at 240 above a cap of 224 (the cap's 224 then), the lead is 0.
+// is a real one. At 90, 100, 144 and 82.37, and at 240 above a cap of 224 (the cap's 224 then), the step is not locked
+// (PW3): the lead is half a slot's share of a step, and every list's frame shows on the slot nearest t = 1.
 void test_variable_clock() {
     const std::vector<std::int64_t> steady{kFrequency / 500};
     struct Case {
@@ -782,10 +868,16 @@ void test_variable_clock() {
             continue;
         }
         if (c.k == 0u) {
-            bool none = true;
-            for (const Shown& s : r.shown) none &= s.lead == 0.0;
-            std::snprintf(what, sizeof what, "variable refresh, limit %.2f under a cap of %.0f: no lead", c.limit, c.cap);
-            check(none, what);
+            const double lead = fractional_lead(slot_length(display, rate));
+            bool fractional = !r.shown.empty();
+            for (const Shown& s : r.shown) fractional &= s.nearest && std::abs(s.lead - lead) < 1e-12;
+            const ListShows l = list_shows(r, 150, 290, 0, lead, 0, nullptr);
+            const Evenness e = evenness(r, r.shown.size() / 2, 1, nullptr);
+            std::snprintf(what, sizeof what,
+                          "variable refresh, limit %.2f under a cap of %.0f: lead %.4f in every sequence %d, real frames "
+                          "%zu of %zu lists, %zu more than half a slot from t = 1, early %zu",
+                          c.limit, c.cap, lead, fractional ? 1 : 0, l.real, l.lists, e.edge_wrong, e.early);
+            check(fractional && l.real == l.lists && e.edge_wrong == 0u && e.early == 0u, what);
             continue;
         }
         const auto spacing = static_cast<std::int64_t>(static_cast<double>(kFrequency) / c.limit);
@@ -1190,21 +1282,26 @@ void test_display_queue() {
             std::size_t from = 0;
             while (from < r.shown.size() && r.displayed[from] < r.displayed.front() + 2 * kFrequency) ++from;
             std::int64_t gaps = 0;
+            std::int64_t after_hitch = 0;  // refreshes with no new picture right after a hitched one was shown
             std::size_t hitches = 0;
             std::size_t off = 0;
             for (std::size_t i = from; i < r.shown.size(); ++i) {
                 hitches += r.hitched[i] ? 1u : 0u;
                 if (i > from) gaps += (r.displayed[i] - r.displayed[i - 1]) / display.period - 1;
+                if (i > from && r.hitched[i - 1] && !r.hitched[i]) {
+                    after_hitch += (r.displayed[i] - r.displayed[i - 1]) / display.period - 1;
+                }
                 off += !r.shown[i].picture.flush && !r.hitched[i] && r.displayed[i] != r.shown[i].picture.slot ? 1u : 0u;
             }
             const std::int64_t refreshes = (r.displayed.back() - r.displayed[from]) / display.period;
             const std::int64_t lead_most = (held + 2) * display.period;
             const bool ok = refreshes > 0 && gaps <= 3 * static_cast<std::int64_t>(hitches) && off == 0u &&
-                            r.lead_most <= lead_most;
-            std::printf("  flip queue %.0f Hz held %lld: %lld refreshes, %zu pictures, %lld without a new picture, "
-                        "%zu hitches, %zu off their refresh, lead at most %.2f refreshes (bound %lld), at the end %.2f\n",
+                            r.lead_most <= lead_most && after_hitch == 0;
+            std::printf("  flip queue %.0f Hz held %lld: %lld refreshes, %zu pictures, %lld without a new picture "
+                        "(%lld right after a hitch), %zu hitches, %zu off their refresh, lead at most %.2f refreshes "
+                        "(bound %lld), at the end %.2f\n",
                         refresh, static_cast<long long>(held), static_cast<long long>(refreshes),
-                        r.shown.size() - from, static_cast<long long>(gaps), hitches, off,
+                        r.shown.size() - from, static_cast<long long>(gaps), static_cast<long long>(after_hitch), hitches, off,
                         static_cast<double>(r.lead_most) / static_cast<double>(display.period),
                         static_cast<long long>(held + 2),
                         static_cast<double>(schedule.display_lead()) / static_cast<double>(display.period));
@@ -1281,6 +1378,210 @@ void test_stall() {
     check(p.kind != SchedulePicture::Kind::None, "a stalled slot is served");
     check(schedule.slot_due() == due + 6 * display.period, "the next slot after the stall, on the grid");
     check(schedule.take_counts().late_slots == 5u, "five slots counted late");
+}
+
+// PW13: in-between pictures turned off (configure(0): no slot clock) while a sequence with generated pictures still plays.
+// Its waits and a stall's skip count in game steps, never in a slot length of 0 (a divide by zero: the render thread's
+// crash): its slots are served, a step apart, and its frame ends it.
+void test_no_slot_clock_left() {
+    SimDisplay display;
+    display.rate = 240.0;
+    display.period = kFrequency / 240;
+    FrameSchedule schedule(display, kFrequency);
+    schedule.configure(3u, 0);
+    std::int64_t now = kFrequency;
+    arrive(schedule, now, now, now - kFrequency / 500, true);
+    check(schedule.sequence().active && schedule.sequence().generated != 0u, "a sequence with generated pictures plays");
+    schedule.configure(0u, now);
+    check(schedule.slot_period() == 0, "in-between pictures off: no slot clock");
+    std::size_t served = 0;
+    bool frame = false;
+    std::int64_t last = 0;
+    bool spaced = true;
+    // At its slot, then far past it (a stall of 20 steps): neither divides by the slot length.
+    for (int i = 0; i < 16 && !frame; ++i) {
+        now = std::max(now, schedule.slot_due()) + (i == 2 ? 20 * static_cast<std::int64_t>(kStep) : 0);
+        const SchedulePicture p = schedule.next(now, false);
+        if (p.kind == SchedulePicture::Kind::Generated || p.kind == SchedulePicture::Kind::Frame) {
+            ++served;
+            spaced &= last == 0 || p.slot > last;
+            last = p.slot;
+            frame = p.kind == SchedulePicture::Kind::Frame;
+            if (p.kind == SchedulePicture::Kind::Generated) schedule.generated_drawn(0u, true);
+        }
+    }
+    char what[160];
+    std::snprintf(what, sizeof what, "no slot clock left: %zu pictures served, slots rising %d, its frame shown %d", served,
+                  spaced ? 1 : 0, frame ? 1 : 0);
+    check(served > 0u && spaced && frame, what);
+    check(schedule.slot_due() > now && schedule.slot_due() - now <= static_cast<std::int64_t>(kStep) + 1,
+          "after the stall the next slot is a game step on at most");
+}
+
+// ST: the clock goes back (a clock stepped back, a reading from another core's counter): the slot clock, now a second
+// ahead of it, starts again at the first picture from now, counted once, where waiting for it showed no picture for a
+// second while the game went on. On timed vblanks at 144 Hz and on a swap chain that tears.
+void test_clock_steps_back() {
+    for (const bool timed : {true, false}) {
+        SimDisplay display = display_at(144.0, timed);
+        FrameSchedule schedule(display, kFrequency);
+        schedule.configure(interpolated_frames_per_game_frame(144.0), 0);
+        const Run before = run(schedule, 120, kFrequency, {kFrequency / 500});
+        (void)schedule.take_counts();
+        // The next run's clock reads a second earlier than the last list's step.
+        const std::int64_t back = before.steps.back() - kFrequency;
+        const Run after = run(schedule, 60, back, {kFrequency / 500});
+        const ScheduleCounts counts = schedule.take_counts();
+        std::size_t first_second = 0;
+        for (const Shown& s : after.shown) first_second += s.picture.slot < back + kFrequency / 2 ? 1u : 0u;
+        const Evenness e = evenness(after, after.shown.size() / 4, 1, timed ? &display : nullptr);
+        char what[200];
+        std::snprintf(what, sizeof what,
+                      "%s 144 Hz, the clock a second back: %zu pictures in the half second after (of %zu), clock restarts "
+                      "%llu, rising %d, early %zu, frames once %d",
+                      timed ? "timed" : "tearing", first_second, after.shown.size(),
+                      static_cast<unsigned long long>(counts.clock_steps), e.rising ? 1 : 0, e.early, e.frames_once ? 1 : 0);
+        check(first_second > 50u && counts.clock_steps == 1u && e.rising && e.early == 0u && e.frames_once, what);
+    }
+}
+
+// ST: one list whose step moment reads 10 s ahead (a corrupt moment, a step clock read from another counter): its
+// pictures show in the half second after, where a slot clock left 10 s ahead would show nothing until the moment came.
+// start() takes no moment after the list's arrival, and begin_waiting() keeps the slot clock within a slot (a display
+// lead on vblanks) of now: with either alone the pictures still show. At 120 Hz timed (a locked rate) and 144 Hz tearing.
+void test_moment_far_ahead() {
+    for (const bool timed : {true, false}) {
+        const double refresh = timed ? 120.0 : 144.0;
+        SimDisplay display = display_at(refresh, timed);
+        FrameSchedule schedule(display, kFrequency);
+        schedule.configure(interpolated_frames_per_game_frame(refresh), 0);
+        const Run before = run(schedule, 120, kFrequency, {kFrequency / 500});
+        (void)schedule.take_counts();
+        // The next list: arrived 2 ms after its step, its moment read 10 s ahead.
+        const std::int64_t step = before.steps.back() + static_cast<std::int64_t>(std::llround(kStep));
+        std::int64_t now = std::max(step + kFrequency / 500, schedule.slot_due());
+        if (schedule.waiting()) schedule.begin_waiting(now);
+        display.now = now;
+        schedule.start(now, now, step + 10 * kFrequency, false);
+        std::size_t shown = 0;
+        for (int i = 0; i < 400 && now < step + kFrequency / 2; ++i) {
+            const std::int64_t due = schedule.busy() ? schedule.slot_due() : now + kFrequency / 1000;
+            now = std::max(now + 1, std::min(due, now + kFrequency / 100));
+            display.now = now;
+            SchedulePicture picture = schedule.next(now, false);
+            if (picture.kind == SchedulePicture::Kind::Begin) {
+                schedule.begin_waiting(now);
+                picture = schedule.next(now, false);
+            }
+            shown += picture.kind == SchedulePicture::Kind::Generated || picture.kind == SchedulePicture::Kind::Frame ? 1u : 0u;
+        }
+        const ScheduleCounts counts = schedule.take_counts();
+        char what[200];
+        std::snprintf(what, sizeof what, "%s %.0f Hz, a list's moment 10 s ahead: %zu pictures in the half second after, "
+                      "clock restarts %llu", timed ? "timed" : "tearing", refresh, shown,
+                      static_cast<unsigned long long>(counts.clock_steps));
+        check(shown >= 2u, what);
+    }
+}
+
+// ST: no NaN or infinity in a picture's t or slot from a present rate that is not a number (a corrupt setting) or
+// infinite and negative: the rate floors at 61 a second, every t finite and in [0, 1.5], every slot rising.
+void test_rate_not_a_number() {
+    for (const double rate : {std::numeric_limits<double>::quiet_NaN(), -std::numeric_limits<double>::infinity(), -5.0}) {
+        SimDisplay display = display_at(144.0, false);
+        display.rate = rate;
+        FrameSchedule schedule(display, kFrequency);
+        schedule.configure(1u, 0);
+        const Run r = run(schedule, 240, kFrequency, {kFrequency / 500});
+        bool finite = !r.shown.empty();
+        for (const Shown& s : r.shown) {
+            finite &= std::isfinite(s.picture.t) && s.picture.t >= 0.0 && s.picture.t <= 1.5 && std::isfinite(s.lead);
+        }
+        const Evenness e = evenness(r, r.shown.size() / 4, 1, nullptr);
+        char what[160];
+        std::snprintf(what, sizeof what, "present rate %g: %zu pictures, every t finite %d, slots rising %d, early %zu", rate,
+                      r.shown.size(), finite ? 1 : 0, e.rising ? 1 : 0, e.early);
+        check(finite && e.rising && e.early == 0u && schedule.slot_period() > 0, what);
+    }
+}
+
+// ST: focus lost or the machine asleep, no list and no picture for 10 s (and an hour, a laptop's lid), then play goes on:
+// no run of pictures to catch up (a spiral), the slots a slot apart from the first, no frame twice, none early; the slots
+// missed are counted late, not drawn. At 60, 120, 144, 165, 240 and 360 Hz on timed vblanks, and at 144 tearing.
+void test_resume_after_stall() {
+    struct Case {
+        double refresh;
+        bool timed;
+    };
+    const Case cases[] = {{60.0, true}, {120.0, true}, {144.0, true}, {165.0, true}, {240.0, true}, {360.0, true},
+                          {144.0, false}};
+    for (const Case& c : cases) {
+        for (const std::int64_t away : {10 * kFrequency, 3600 * kFrequency}) {
+            SimDisplay display = display_at(c.refresh, c.timed);
+            FrameSchedule schedule(display, kFrequency);
+            const unsigned generated = interpolated_frames_per_game_frame(c.refresh);
+            schedule.configure(generated, 0);
+            const Run before = run(schedule, 120, kFrequency, {kFrequency / 500});
+            const std::int64_t back = before.steps.back() + away;
+            const Run after = run(schedule, 120, back, {kFrequency / 500});
+            const std::int64_t slot = generated == 0u ? static_cast<std::int64_t>(kStep) - 1
+                                                      : std::max<std::int64_t>(1, schedule.slot_period() - 1);
+            const Evenness e = evenness(after, 0, generated == 0u ? 1 : slot, c.timed ? &display : nullptr);
+            // The first 100 ms after the return: no more pictures than its slots.
+            std::size_t burst = 0;
+            for (const Shown& s : after.shown) burst += s.picture.slot < back + kFrequency / 10 ? 1u : 0u;
+            const double most = (generated == 0u ? kGameStepRate : 1.0 / (static_cast<double>(slot) / kFrequency)) * 0.1 + 2.0;
+            char what[220];
+            std::snprintf(what, sizeof what,
+                          "%.0f Hz %s, %.0f s away: %zu pictures in the 100 ms after (at most %.0f), slots a slot apart "
+                          "%d, frames once %d, early %zu",
+                          c.refresh, c.timed ? "timed" : "tearing", static_cast<double>(away) / kFrequency, burst, most,
+                          e.rising ? 1 : 0, e.frames_once ? 1 : 0, e.early);
+            check(!after.shown.empty() && static_cast<double>(burst) <= most && e.rising && e.frames_once &&
+                      e.early == 0u,
+                  what);
+        }
+    }
+}
+
+// PW3/ST: a variable refresh display (cap 144) whose limit jitters each list (120.5 to 165 Hz, the cap's 144 above it)
+// with the lists' lateness jittering 1 to 6 ms: the slots never come closer than the cap allows (a clock started again
+// from now kept a slot after the last picture), every list's frame shows on the slot nearest t = 1, none early.
+void test_variable_jitter() {
+    std::vector<double> limits;
+    std::mt19937 random(20261213u);
+    std::uniform_real_distribution<double> any(120.5, 165.0);
+    for (int i = 0; i < 97; ++i) limits.push_back(any(random));
+    std::vector<std::int64_t> late;
+    for (int i = 0; i < 64; ++i) late.push_back(kFrequency / 1000 + (i * 29 % 64) * (kFrequency / 12'800));  // 1-6 ms
+    SimDisplay display = display_at(144.0, false);
+    display.vsync_on = true;
+    display.variable = true;
+    display.cap = 144.0;
+    FrameSchedule schedule(display, kFrequency);
+    schedule.configure(interpolated_frames_per_game_frame(144.0), 0);
+    const Run r = run(schedule, 1200, kFrequency, late, kFrequency / 2000, true, nullptr, kStep, &display, &limits);
+    const auto closest = static_cast<std::int64_t>(static_cast<double>(kFrequency) / 144.0);
+    std::size_t close = 0;
+    for (std::size_t i = 1; i < r.shown.size(); ++i) {
+        close += !r.shown[i].picture.flush && r.shown[i].picture.slot - r.shown[i - 1].picture.slot < closest ? 1u : 0u;
+    }
+    const Evenness e = evenness(r, r.shown.size() / 4, 1, nullptr);
+    std::size_t lists = 0, real = 0;
+    for (std::size_t list = 300; list < 1190; ++list) {
+        ++lists;
+        bool shown = false;
+        for (const Shown& s : r.shown) {
+            shown |= s.frame == static_cast<int>(list) && s.picture.kind == SchedulePicture::Kind::Frame && !s.picture.flush;
+        }
+        real += shown ? 1u : 0u;
+    }
+    char what[220];
+    std::snprintf(what, sizeof what,
+                  "variable refresh, limit jittering 120.5-165 under a cap of 144, 1-6 ms lateness: %zu slots closer than "
+                  "the cap, real frames %zu of %zu lists, %zu more than half a slot from t = 1, early %zu",
+                  close, real, lists, e.edge_wrong, e.early);
+    check(close == 0u && real * 100u >= lists * 97u && e.edge_wrong == 0u && e.early == 0u && e.frames_once, what);
 }
 
 // A list in before its reference while a sequence plays waits (N-1084); a second list before it began makes it begin;
@@ -1612,7 +1913,7 @@ void test_refresh_proof() {
 // Proof 1, point 1: below the range. Presents slower than the display's longest interval (a machine too slow, a limit under
 // the range) never count, so the answer held is not judged again from them; fed to the schedule with the answer variable
 // (the pacer's clock at the cap), after 10 such pictures and after 1000 no slot is planned twice, no list's frame is shown
-// twice and the lead stays 0, as inside the range.
+// twice and the lead stays the cap's slot's share of a step (PW3: 138 is off a multiple of 60), as inside the range.
 void test_below_range() {
     for (const bool variable : {false, true}) {
         RefreshQuestion question;
@@ -1642,11 +1943,13 @@ void test_below_range() {
         const Run below = run(schedule, slow, inside.steps.back() + static_cast<std::int64_t>(kStep), steady,
                               kFrequency * 3 / 100);
         const Evenness e = evenness(below, 0, 1, nullptr);
+        const double share = fractional_lead(slot_length(display, 138.0));
         bool lead = true;
-        for (const Shown& s : below.shown) lead &= s.lead == 0.0;
-        for (const Shown& s : inside.shown) lead &= s.lead == 0.0;
-        char what[160];
-        std::snprintf(what, sizeof what, "below the range, %d slow lists: slots rising %d, frames once %d, lead 0 %d", slow,
+        for (const Shown& s : below.shown) lead &= s.nearest && std::abs(s.lead - share) < 1e-12;
+        for (const Shown& s : inside.shown) lead &= s.nearest && std::abs(s.lead - share) < 1e-12;
+        char what[180];
+        std::snprintf(what, sizeof what,
+                      "below the range, %d slow lists: slots rising %d, frames once %d, lead the cap's share %d", slow,
                       e.rising ? 1 : 0, e.frames_once ? 1 : 0, lead ? 1 : 0);
         check(e.rising && e.frames_once && lead && !below.shown.empty(), what);
     }
@@ -2167,9 +2470,16 @@ void test_detail_governor() {
     constexpr float kUnmeasured = std::numeric_limits<float>::infinity();
     check(detail_share(kDetailFarPixels, 0.01f, 0u) == 1.0f && detail_share(kDetailRefinePixels, 0.0f, 0u) == 1.0f,
           "fade: level 0 draws every far object and refines every curve");
-    check(detail_share(kDetailFarPixels, 1.0e6f, kLast) == 0.0f && detail_share(kDetailFarPixels, kUnmeasured, kLast) == 0.0f &&
-              detail_share(kDetailRefinePixels, kUnmeasured, kLast) == 0.0f,
-          "fade: the last level is the console's picture");
+    check(detail_share(kDetailFarPixels, 1.0e6f, kLast) == 0.0f && detail_share(kDetailFarPixels, kUnmeasured, kLast) == 0.0f,
+          "fade: the last level leaves far scenery out");
+    // Audit 02 2.7: no level drops a curved surface's refined triangles (detail_governor.h detail_keeps_shape): the tracer
+    // and the raster read one mesh, so a coarser one at a low level would put a facet where the other sees a curve.
+    bool keeps_shape = true;
+    for (unsigned level = 0u; level < kDetailLevelCount; ++level) {
+        keeps_shape = keeps_shape && detail_share(kDetailRefinePixels, kUnmeasured, level) == 1.0f &&
+                      detail_share(kDetailRefinePixels, 0.0f, level) == 1.0f && detail_share(kDetailRefinePixels, 1.0e6f, level) == 1.0f;
+    }
+    check(keeps_shape, "fade: every level refines every curve");
     check(detail_share(kDetailFarPixels, kUnmeasured, 1u) == 1.0f && detail_share(kDetailRefinePixels, kUnmeasured, kLast - 1u) == 1.0f,
           "fade: what cannot be sized is drawn at every level but the last");
     check(detail_share(kDetailFarPixels, 4.0f, 1u) == 0.0f && detail_share(kDetailFarPixels, 6.0f, 1u) == 0.5f &&
@@ -2309,6 +2619,12 @@ int main() {
     test_arrival_clock();
     test_unlimited();
     test_stall();
+    test_no_slot_clock_left();
+    test_clock_steps_back();
+    test_rate_not_a_number();
+    test_moment_far_ahead();
+    test_resume_after_stall();
+    test_variable_jitter();
     test_waiting();
     test_gpu_governor();
     test_cadence_governor();

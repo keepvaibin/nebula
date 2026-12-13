@@ -15,7 +15,7 @@ struct PowerFacts {
     std::int64_t now_ms = 0;
     std::int64_t last_input_ms = 0;   // the latest pad, key, stick or pointer movement the game was given
     std::int64_t last_movie_ms = -1;  // the latest movie sound the game played (a cutscene); negative: none yet
-    bool background = false;          // the window is not in front
+    bool background = false;          // the window is wholly covered (in sight but not in front is not away: PW4)
     bool minimised = false;
 };
 
@@ -29,7 +29,7 @@ struct PowerWish {
     const bool movie = facts.last_movie_ms >= 0 && facts.now_ms - facts.last_movie_ms < kPowerMovieMs;
     const bool present = !facts.background && !facts.minimised;
     PowerWish wish;
-    // Only away (behind another window or minimised). A player in front with no input may be watching (an in-game demo, the
+    // Only away (covered by other windows or minimised). A player in front with no input may be watching (an in-game demo, the
     // scenery): efficiency there could cost frames on a slow machine, and the game never runs slower than it can.
     wish.efficient = !present;
     // Only in front, and only while someone plays or watches.

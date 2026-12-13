@@ -16,9 +16,9 @@
 
        void nebula_rt_set_tracing(uint32_t on);
 
-   The game only uses it to leave out draws a tracer shows itself (GameLightSignal::tracing()); no step, actor state or
-   random number reads it, and 0 (the start value, and every replay) draws as a build with no tracer does. The record echoes
-   the value the game had when the frame opened in `tracing`. */
+   No game code reads it (W3/T11): the game draws the same pictures with the tracer as without, and what a tracer shows
+   itself the renderer leaves out on its side. The record only echoes the value the game had when the frame opened, in
+   `tracing`. */
 #ifndef NEBULA_RT_SIGNALS_H
 #define NEBULA_RT_SIGNALS_H
 

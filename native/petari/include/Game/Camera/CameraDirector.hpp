@@ -165,6 +165,9 @@ public:
     bool mIsSubjectiveCamera;
     bool mIsStartSubjectiveCamera;
     s32 mSubjectiveFrame;
+    // F2: the step of the way in or out the view showed last (0 when first person drew nothing): a change of more than one
+    // is a jump, stated as a cut.
+    s32 mSubjectiveFrameShown;
     f32 mNearZ;
     Pos3f mViewMtx;
     bool mIsSubjectiveCalced;

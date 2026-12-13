@@ -10,6 +10,8 @@
 #include <span>
 #include <vector>
 
+#include "galaxy/audio_dsp.h"
+#include "galaxy/audio_limiter.h"
 #include "galaxy/runtime_settings.h"
 
 namespace galaxy::audio {
@@ -27,7 +29,8 @@ extern const float kRearGain;
 // 1 / sqrt 2: a centre with no speaker on left and right, a rear bus split over sides and backs.
 constexpr float kHalfPower = 0.70710678f;
 
-// What each of a device's channels is, named from its bit or the device's order. LowFrequency and Other stay silent.
+// What each of a device's channels is, named from its bit or the device's order. Other stays silent; LowFrequency takes
+// only the low-frequency bus (the Native profile's subwoofer feed, audio_dsp.h), silent in the Authored profile.
 enum class Speaker : std::uint8_t { Left, Right, Center, SideLeft, SideRight, BackLeft, BackRight, LowFrequency, Other };
 
 // The speakers a device has, as kinds.
@@ -78,11 +81,18 @@ struct PlayedLayout {
 [[nodiscard]] PlayedLayout played_on(SpeakerChoice choice, std::uint8_t reported, std::uint8_t opened) noexcept;
 // The game's sound mode (its outputMode): 0 mono, 1 stereo, 2 with a rear amount (Encoded stereo and every placed layout).
 [[nodiscard]] std::uint32_t game_sound_mode(const PlayedLayout& played) noexcept;
+// Under `profile`: the Native profile mixes placed with rear buses on every form but mono, so the game sends its rear
+// amounts (mode 2) on stereo and headphones too; Authored is game_sound_mode(played).
+[[nodiscard]] std::uint32_t game_sound_mode(const PlayedLayout& played, DspProfile profile) noexcept;
 
 // The device's last report (its speakers as kinds), published by the output for the settings row and the game's mode; any
 // thread. Before any device: the front pair.
 void publish_device_speakers(std::uint8_t kinds) noexcept;
 [[nodiscard]] std::uint8_t device_speakers() noexcept;
+// The sound profile, space and headphones the player chose (audio_dsp.h), published by whoever reads the settings for
+// the mixer (it takes them at its next frame) and the game's sound mode; any thread. Before any: the Authored default.
+void publish_dsp_settings(const DspSettings& settings) noexcept;
+[[nodiscard]] DspSettings dsp_settings() noexcept;
 
 // The panner's gains for pan p and rear r (0..1) on the placed output's buses: front left and right, rear left and right
 // (point 3). With no rear speaker the rear part joins the front gain of its side as a power sum at kRearGain (point 11).
@@ -94,11 +104,14 @@ struct PannerGains {
 };
 [[nodiscard]] PannerGains panner_gains(float p, float r, bool rear_speakers) noexcept;
 
-// The mixer's buses as the speaker stage takes them: left and right, then (placed) centre, rear left and rear right.
-enum MixBus : std::uint8_t { kBusLeft, kBusRight, kBusCentre, kBusRearLeft, kBusRearRight, kMixBuses };
+// The mixer's buses as the speaker stage takes them: left and right, then (placed) centre, rear left and rear right, and
+// the low-frequency feed (silent but in the Native profile).
+enum MixBus : std::uint8_t { kBusLeft, kBusRight, kBusCentre, kBusRearLeft, kBusRearRight, kBusLowFrequency, kMixBuses };
 // A speaker's gain for each bus in the placed form (point 4 and 11): front at 1; a centre with no speaker to left and
 // right at 1 / sqrt 2; a rear bus at kRearGain on its pair, kRearGain / sqrt 2 on each of two pairs, or folded to the front
-// of its side at kRearGain when no rear speaker plays. Speakers the layout does not play are 0.
+// of its side at kRearGain when no rear speaker plays; the low-frequency bus on a low-frequency speaker the device opened
+// at 1, nowhere else (a device with none drops it: the buses carry their own lows). Speakers the layout does not play
+// are 0.
 [[nodiscard]] std::array<float, kMixBuses> placed_speaker_gains(Speaker speaker, const PlayedLayout& played,
                                                                 std::uint8_t opened) noexcept;
 
@@ -106,7 +119,8 @@ enum MixBus : std::uint8_t { kBusLeft, kBusRight, kBusCentre, kBusRearLeft, kBus
 // copy left and right to the front pair as they are (bit for bit), every other channel silent. A change of the mixer's
 // output ramps (point 7): frames of the old form still waiting fade out over 10 ms (the rest of them is dropped), the new
 // form fades in over 10 ms after 2.5 ms of silence; a change of the speakers alone, the mixer's output kept, moves each
-// gain over 10 ms.
+// gain over 10 ms. Last, every channel goes through the true-peak limiter (audio_limiter.h, AD2/AU7): nothing comes out
+// above -1 dBTP and nothing is clipped; below it the frames come out as they went in, latency() frames later.
 class SpeakerStage {
 public:
     // The same mixer output: the same two-channel form, or placed with or without rear speakers in both.
@@ -117,8 +131,8 @@ public:
     // A render call of the device (its thread): the form for `choice` on a device that reports `reported` and opened
     // `opened` is settled first; when the mixer's output changes with it, `make()` mixes game frames in the old form until
     // 10 ms of them wait (to fade out), then `relayout(form)` puts the mixer in the new one. Then `frames` frames go to
-    // `out`, `make()` mixing more as needed (false: nothing came, the game is not running); the rest is silent. Returns
-    // the frames that carried sound.
+    // `out`, `make()` mixing more as needed (false: nothing came, the game is not running); the rest is silent. The whole
+    // call's frames, the silence too, go through the limiter. Returns the frames that carried sound.
     template <class Make, class Relayout>
     std::size_t render(float* out, std::span<const Speaker> opened, std::uint8_t reported, SpeakerChoice choice,
                        std::size_t frames, std::uint32_t rate, Make&& make, Relayout&& relayout) {
@@ -139,18 +153,24 @@ public:
             filled += pull(out + filled * opened.size(), opened, frames - filled);
         }
         std::fill(out + filled * opened.size(), out + frames * opened.size(), 0.0f);
+        limit(out, opened, frames, rate);
         return filled;
     }
+
+    // The frames between a frame leaving the stage and its sound reaching the device (the limiter's lookahead).
+    [[nodiscard]] std::uint32_t latency() const noexcept { return limiter_.latency(); }
+    [[nodiscard]] const TruePeakLimiter& limiter() const noexcept { return limiter_; }
 
     // The form the next frames are made in. True when the mixer's output changes with it: the frames waiting fade out.
     bool set_form(const PlayedLayout& played, std::uint32_t rate);
     [[nodiscard]] const PlayedLayout& form() const noexcept { return form_; }
     // A frame from the mixer in the current form: front (left, right) interleaved and, placed, apart (centre, rear left,
-    // rear right) interleaved.
-    void push(std::span<const float> front, std::span<const float> apart);
+    // rear right) interleaved and the low-frequency feed (one a frame; empty: silent).
+    void push(std::span<const float> front, std::span<const float> apart, std::span<const float> low_frequency = {});
     // Frames waiting.
     [[nodiscard]] std::size_t waiting() const noexcept;
-    // Up to `frames` frames onto `speakers` (interleaved), clamped to -1..1; returns the frames written.
+    // Up to `frames` frames onto `speakers` (interleaved), as mixed (render's limiter keeps them under -1 dBTP); returns
+    // the frames written.
     std::size_t pull(float* out, std::span<const Speaker> speakers, std::size_t frames);
     void clear();
 
@@ -160,6 +180,7 @@ private:
         PlayedLayout form;
         std::vector<float> front;  // (left, right) from frame 0
         std::vector<float> apart;  // placed: (centre, rear left, rear right) from frame 0
+        std::vector<float> low_frequency;  // placed: one a frame from frame 0
         std::size_t read = 0;
         std::size_t end = 0;
         std::size_t fade_in = 0;          // nonzero: the fade in's length; the block's frame 0 is its fade_in_done-th
@@ -171,6 +192,9 @@ private:
     };
     void make_gains(const PlayedLayout& form, std::span<const Speaker> speakers, std::uint8_t opened,
                     std::vector<float>& into) const;
+    // A render call's frames through the limiter: a new rate starts it silent; other speakers at the same rate carry what
+    // waits for each speaker to its new channel.
+    void limit(float* out, std::span<const Speaker> speakers, std::size_t frames, std::uint32_t rate);
 
     PlayedLayout form_{};
     bool form_set_ = false;
@@ -190,6 +214,8 @@ private:
     bool gains_valid_ = false;
     std::vector<float> gains_, gains_from_;
     std::size_t move_left_ = 0;
+    TruePeakLimiter limiter_;
+    std::vector<Speaker> limiter_speakers_;  // the channels limiter_ holds frames for, in their order
 };
 
 }  // namespace galaxy::audio

@@ -14,6 +14,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 
 std::atomic<std::uint8_t> s_device_speakers{kSpeakersFront};
+std::atomic<std::uint32_t> s_dsp_settings{0u};  // the Authored default
 
 constexpr SpeakerChoice kChoices[] = {SpeakerChoice::Auto,     SpeakerChoice::Mono,     SpeakerChoice::Stereo,
                                       SpeakerChoice::Encoded,  SpeakerChoice::Layout31, SpeakerChoice::Layout51,
@@ -138,12 +139,36 @@ std::uint32_t game_sound_mode(const PlayedLayout& played) noexcept {
     }
 }
 
+std::uint32_t game_sound_mode(const PlayedLayout& played, DspProfile profile) noexcept {
+    if (profile == DspProfile::Native && played.two != TwoChannel::Mono) {
+        return 2u;
+    }
+    return game_sound_mode(played);
+}
+
 void publish_device_speakers(std::uint8_t kinds) noexcept {
     s_device_speakers.store(kinds, std::memory_order_relaxed);
 }
 
 std::uint8_t device_speakers() noexcept {
     return s_device_speakers.load(std::memory_order_relaxed);
+}
+
+// One word: the profile in bits 0..7, the space in 8..15, headphones in bit 16 (read whole, never half old).
+void publish_dsp_settings(const DspSettings& settings) noexcept {
+    const std::uint32_t word = static_cast<std::uint32_t>(settings.profile) | (static_cast<std::uint32_t>(settings.space) << 8u) |
+                               (settings.headphones ? 1u << 16u : 0u);
+    s_dsp_settings.store(word, std::memory_order_relaxed);
+}
+
+DspSettings dsp_settings() noexcept {
+    const std::uint32_t word = s_dsp_settings.load(std::memory_order_relaxed);
+    DspSettings settings;
+    const std::uint32_t profile = word & 0xFFu, space = (word >> 8u) & 0xFFu;
+    settings.profile = profile <= static_cast<std::uint32_t>(DspProfile::Native) ? static_cast<DspProfile>(profile) : DspProfile::Authored;
+    settings.space = space <= static_cast<std::uint32_t>(SpaceChoice::OpenSpace) ? static_cast<SpaceChoice>(space) : SpaceChoice::Auto;
+    settings.headphones = (word & (1u << 16u)) != 0u;
+    return settings;
 }
 
 PannerGains panner_gains(float p, float r, bool rear_speakers) noexcept {
@@ -195,6 +220,7 @@ std::array<float, kMixBuses> placed_speaker_gains(Speaker speaker, const PlayedL
     case Speaker::SideRight: gains[kBusRearRight] = sides ? rear : 0.0f; break;
     case Speaker::BackLeft: gains[kBusRearLeft] = backs ? rear : 0.0f; break;
     case Speaker::BackRight: gains[kBusRearRight] = backs ? rear : 0.0f; break;
+    case Speaker::LowFrequency: gains[kBusLowFrequency] = has(opened, kSpeakersLowFrequency) ? 1.0f : 0.0f; break;
     default: break;
     }
     return gains;
@@ -247,7 +273,7 @@ bool SpeakerStage::set_form(const PlayedLayout& played, std::uint32_t rate) {
     return true;
 }
 
-void SpeakerStage::push(std::span<const float> front, std::span<const float> apart) {
+void SpeakerStage::push(std::span<const float> front, std::span<const float> apart, std::span<const float> low_frequency) {
     const std::size_t frames = front.size() / 2u;
     if (frames == 0u) {
         return;
@@ -268,6 +294,10 @@ void SpeakerStage::push(std::span<const float> front, std::span<const float> apa
         const std::size_t at = block.apart.size();
         block.apart.resize(at + frames * 3u, 0.0f);
         std::copy_n(apart.begin(), std::min(apart.size(), frames * 3u), block.apart.begin() + static_cast<std::ptrdiff_t>(at));
+        const std::size_t low_at = block.low_frequency.size();
+        block.low_frequency.resize(low_at + frames, 0.0f);
+        std::copy_n(low_frequency.begin(), std::min(low_frequency.size(), frames),
+                    block.low_frequency.begin() + static_cast<std::ptrdiff_t>(low_at));
     }
     block.end += frames;
 }
@@ -283,6 +313,27 @@ std::size_t SpeakerStage::waiting() const noexcept {
 void SpeakerStage::clear() {
     blocks_.clear();
     pending_fade_in_ = fade_frames_;
+    limiter_.reset();
+}
+
+void SpeakerStage::limit(float* out, std::span<const Speaker> speakers, std::size_t frames, std::uint32_t rate) {
+    const auto channels = static_cast<std::uint32_t>(speakers.size());
+    if (channels == 0u || channels > TruePeakLimiter::kMostChannels) {
+        return;  // no endpoint has more speaker positions than the limiter holds
+    }
+    if (limiter_.rate() != std::clamp(rate, TruePeakLimiter::kLeastRate, TruePeakLimiter::kMostRate)) {
+        limiter_.configure(channels, rate);
+        limiter_speakers_.assign(speakers.begin(), speakers.end());
+    } else if (!std::equal(speakers.begin(), speakers.end(), limiter_speakers_.begin(), limiter_speakers_.end())) {
+        std::array<int, TruePeakLimiter::kMostChannels> from{};
+        for (std::uint32_t j = 0; j < channels; ++j) {
+            const auto was = std::find(limiter_speakers_.begin(), limiter_speakers_.end(), speakers[j]);
+            from[j] = was != limiter_speakers_.end() ? static_cast<int>(was - limiter_speakers_.begin()) : -1;
+        }
+        limiter_.remap(from.data(), channels);
+        limiter_speakers_.assign(speakers.begin(), speakers.end());
+    }
+    limiter_.process(out, frames);
 }
 
 void SpeakerStage::make_gains(const PlayedLayout& form, std::span<const Speaker> speakers, std::uint8_t opened,
@@ -305,6 +356,7 @@ std::size_t SpeakerStage::pull(float* out, std::span<const Speaker> speakers, st
                 block.fade_in_done = std::min(block.fade_in, block.fade_in_done + block.end);
                 block.front.clear();
                 block.apart.clear();
+                block.low_frequency.clear();
                 block.read = block.end = 0u;
                 break;
             }
@@ -343,6 +395,7 @@ std::size_t SpeakerStage::pull(float* out, std::span<const Speaker> speakers, st
         const std::size_t take = std::min(block.end - block.read, frames - written);
         const float* front = block.front.data() + block.read * 2u;
         const float* apart = block.form.placed() ? block.apart.data() + block.read * 3u : nullptr;
+        const float* low = block.form.placed() ? block.low_frequency.data() + block.read : nullptr;
         float* to = out + written * channels;
         for (std::size_t i = 0; i < take; ++i, front += 2, to += channels) {
             const std::size_t at = block.read + i;
@@ -369,11 +422,11 @@ std::size_t SpeakerStage::pull(float* out, std::span<const Speaker> speakers, st
                     if (envelope != 1.0f) {
                         value *= envelope;
                     }
-                    to[channel] = std::clamp(value, -1.0f, 1.0f);
+                    to[channel] = value;
                 }
                 continue;
             }
-            const float buses[kMixBuses] = {front[0], front[1], apart[0], apart[1], apart[2]};
+            const float buses[kMixBuses] = {front[0], front[1], apart[0], apart[1], apart[2], low[i]};
             apart += 3;
             const float moved = move_left_ != 0u ? static_cast<float>(move_left_) / static_cast<float>(fade_frames_ + 1u) : 0.0f;
             if (move_left_ != 0u) {
@@ -386,7 +439,7 @@ std::size_t SpeakerStage::pull(float* out, std::span<const Speaker> speakers, st
                 for (std::size_t bus = 0; bus < kMixBuses; ++bus) {
                     value += (gain[bus] + (was[bus] - gain[bus]) * moved) * buses[bus];
                 }
-                to[channel] = std::clamp(value * envelope, -1.0f, 1.0f);
+                to[channel] = value * envelope;
             }
         }
         block.read += take;

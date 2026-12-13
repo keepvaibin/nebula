@@ -26,17 +26,36 @@ namespace NrvFlipPanel {
 };  // namespace NrvFlipPanel
 
 namespace {
-    static u32 sBloomSyncStep;
+    // T7: the bloom clock of a panel's puzzle: how many steps its observer has waited for the puzzle (its Wait nerve
+    // is entered once, at the start, and left when the puzzle is done, when its panels stop). It was one counter for
+    // every observer, so two puzzles in a scene ran it at twice the speed and it carried over between scenes. A panel
+    // with no observer in its group reads 0.
+    u32 bloomSyncStep(const LiveActor* pPanel) {
+        const LiveActorGroup* group = MR::getGroupFromArray(pPanel);
+        if (group == nullptr) {
+            return 0;
+        }
+
+        for (int i = 0; i < group->getObjNum(); i++) {
+            const LiveActor* member = group->getActor(i);
+            if (member != nullptr && lumacore::classOf(member) == lumacore::kClassId< FlipPanelObserver >) {
+                return static_cast< u32 >(member->getNerveStep());
+            }
+        }
+
+        return 0;
+    }
 
     // The frame count is 0 until the bloom animation starts: the step itself is then the frame.
-    void syncBloomFrame(ModelObj* pBloomModel) {
+    void syncBloomFrame(const LiveActor* pPanel, ModelObj* pBloomModel) {
         if (pBloomModel == nullptr) {
             return;
         }
 
+        const u32 step = bloomSyncStep(pPanel);
         u32 frameMax = MR::getBrkFrameMax(pBloomModel);
-        u32 cycles = frameMax != 0 ? sBloomSyncStep / frameMax : 0;
-        MR::setBrkFrame(pBloomModel, sBloomSyncStep - cycles * frameMax);
+        u32 cycles = frameMax != 0 ? step / frameMax : 0;
+        MR::setBrkFrame(pBloomModel, step - cycles * frameMax);
     }
 };  // namespace
 
@@ -85,7 +104,7 @@ void FlipPanel::exeFrontLand() {
 
         if (mIsReverse) {
             MapObjActorUtil::appearBloomModel(this);
-            syncBloomFrame(mBloomModel);
+            syncBloomFrame(this, mBloomModel);
         } else {
             MapObjActorUtil::killBloomModel(this);
         }
@@ -112,7 +131,7 @@ void FlipPanel::exeBackLand() {
             MapObjActorUtil::killBloomModel(this);
         } else {
             MapObjActorUtil::appearBloomModel(this);
-            syncBloomFrame(mBloomModel);
+            syncBloomFrame(this, mBloomModel);
         }
 
         MR::tryRumblePadMiddle(this, PLAYER_1);
@@ -183,7 +202,7 @@ void FlipPanel::endClipped() {
     MapObjActor::endClipped();
 
     if (mBloomModel != nullptr && MR::getBrkCtrl(mBloomModel)) {
-        syncBloomFrame(mBloomModel);
+        syncBloomFrame(this, mBloomModel);
     }
 }
 
@@ -269,7 +288,6 @@ FlipPanelObserver::FlipPanelObserver(const char* pName) : LiveActor(pName) {
     mDemoDelay = 0;
     mPowerStarId = -1;
     mIsHeavensDoor = 0;
-    ::sBloomSyncStep = 0;
 }
 
 void FlipPanelObserver::init(const TableIter& rIter) {
@@ -317,8 +335,6 @@ void FlipPanelObserver::exeWait() {
 
     if (mFlippedNum == mGroup->getObjNum() - 1 && MR::tryStartDemo(this, "FlipPanelComplete")) {
         setNerve(GET_NERVE(FlipPanelObserver, FlipPanelObserverNrvComplete));
-    } else {
-        ::sBloomSyncStep++;
     }
 }
 

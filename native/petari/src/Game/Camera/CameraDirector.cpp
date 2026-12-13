@@ -41,8 +41,7 @@
 #include "Game/System/LumaCore.hpp"
 
 namespace {
-    const s32 sSubjectivePosInterpolateFrame = 0;
-    const s32 sSubjectiveRotInterpolateFrame = 10;
+    // First person's way in and out: position and turn on one cosine ease over these steps, both from the first (F1).
     const s32 sSubjectiveInterpolateFrame = 20;
     const f32 sDefaultFovy = 45.0f;
     static const char* sTalkCameraName = "共通会話カメラ";
@@ -80,6 +79,7 @@ CameraDirector::CameraDirector(const char* pName) : NameObj(pName) {
     mIsSubjectiveCamera = false;
     mIsStartSubjectiveCamera = false;
     mSubjectiveFrame = 0;
+    mSubjectiveFrameShown = 0;
     mWasOwnInterpolationOff = false;
     mOwnInterpolationOff[0] = mOwnInterpolationOff[1] = mOwnInterpolationOff[2] = nullptr;
     mNearZ = -100.0f;
@@ -225,6 +225,15 @@ void CameraDirector::calcSubjective() {
         }
     }
 
+    // F2: the way in and out moves one step of its ease a step. A forced end (endSubjectiveCamera(0 or 1): damage, a demo,
+    // game over, a Luma's feeding) drops it to none at once, and a start right after one starts it again from the first
+    // step: the view jumps from the eye to the game camera, a cut, never blended through his head.
+    const s32 frameShown = mIsStartSubjectiveCamera ? mSubjectiveFrame : 0;
+    if (frameShown > mSubjectiveFrameShown + 1 || frameShown < mSubjectiveFrameShown - 1) {
+        MotionSignal::cameraCut();
+    }
+    mSubjectiveFrameShown = frameShown;
+
     if (!mIsStartSubjectiveCamera) {
         return;
     }
@@ -236,30 +245,17 @@ void CameraDirector::calcSubjective() {
     Pos3f viewMtx;
     calcViewMtxFromPoseParam(&viewMtx, mCameraManSubjective->mPoseParam);
 
-    s32 posFrame = mSubjectiveFrame - ::sSubjectivePosInterpolateFrame;
-    if (posFrame > ::sSubjectiveInterpolateFrame - ::sSubjectivePosInterpolateFrame) {
-        posFrame = ::sSubjectiveInterpolateFrame - ::sSubjectivePosInterpolateFrame;
-    }
-
-    f32 posRate;
-    if (mSubjectiveFrame >= ::sSubjectiveInterpolateFrame - ::sSubjectivePosInterpolateFrame) {
-        posRate = 1.0f;
-    } else {
-        posRate = MR::cos(MR::pi() + posFrame * MR::pi() / (::sSubjectiveInterpolateFrame - ::sSubjectivePosInterpolateFrame)) * 0.5f + 0.5f;
-    }
+    // F1: position and turn on one ease from the first step. The console turned only from step 10 of 20, so for half the
+    // way in the camera flew at his head still facing it and his cap filled the view (and the way out mirrored it).
+    const f32 rate = mSubjectiveFrame >= ::sSubjectiveInterpolateFrame
+                         ? 1.0f
+                         : MR::cos(MR::pi() + mSubjectiveFrame * MR::pi() / ::sSubjectiveInterpolateFrame) * 0.5f + 0.5f;
 
     const CameraPoseParam* param = mCameraManSubjective->mPoseParam;
     Vec3f localPos;
     inv.getTrans(localPos);
 
-    Vec3f newPos = localPos * (1.0f - posRate) + param->mPos * posRate;
-
-    s32 rotFrame = mSubjectiveFrame - ::sSubjectiveRotInterpolateFrame;
-    if (rotFrame < 0) {
-        rotFrame = 0;
-    }
-
-    f32 rotRate = MR::cos(MR::pi() + rotFrame * MR::pi() / (::sSubjectiveInterpolateFrame - ::sSubjectiveRotInterpolateFrame)) * 0.5f + 0.5f;
+    Vec3f newPos = localPos * (1.0f - rate) + param->mPos * rate;
 
     Quat4f invRot;
     inv.getQuat(invRot);
@@ -267,7 +263,7 @@ void CameraDirector::calcSubjective() {
     viewMtx.getQuat(viewRot);
 
     Quat4f newRot;
-    newRot.slerp(invRot, viewRot, rotRate);
+    newRot.slerp(invRot, viewRot, rate);
 
     viewMtx.makeQuat(newRot);
 
@@ -392,9 +388,11 @@ void CameraDirector::requestToResetCameraMan() {
 void CameraDirector::setInterpolation(u32 time) {
     mViewInterpolator->setInterpolation(time);
 
+    // A change without blending: the view interpolator states its cut in the step it takes the new view
+    // (CameraViewInterpolator::reduceOscillation). The console also froze the screen for three steps over it (F6, R12);
+    // with the cut that freeze has no purpose and is gone.
     if (time == 0 && !mIsStartCameraActive) {
         mViewInterpolator->mIsCollisionOff = true;
-        mCover->cover(2);
     }
 }
 
@@ -585,22 +583,17 @@ void CameraDirector::startSubjectiveCamera(s32 /*camType*/) {
         MR::setNearZ(10.0f);
         MR::turnOffDOFInSubjective();
     }
-
-    if (mSubjectiveFrame < ::sSubjectiveInterpolateFrame) {
-        MR::startCenterScreenBlur(::sSubjectiveInterpolateFrame, 15.0f, 80, 5, 10);
-    }
+    // F1: no blur on the way in (the console's CenterScreenBlur: a zoom of the last two steps' frames, stretched more
+    // vertically the wider the screen, over the moving view). The eased camera needs none.
 }
 
-// endType 0 and 1 end at once (no blur, frame count reset); other values blur out.
+// endType 0 and 1 end at once (the frame count reset; calcSubjective states the cut); other values ease out over the steps
+// the way in had reached, with no blur (F1).
 void CameraDirector::endSubjectiveCamera(s32 endType) {
     bool forceEnd = endType == 0 || endType == 1;
 
     if (mIsSubjectiveCamera) {
         mIsSubjectiveCamera = false;
-
-        if (!forceEnd) {
-            MR::startCenterScreenBlur(mSubjectiveFrame, 15.0f, 80, 5, 10);
-        }
     }
 
     if (mIsStartSubjectiveCamera && forceEnd) {
@@ -817,6 +810,9 @@ bool CameraDirector::isPlayableCameraSE(bool checkSubjective) {
 }
 
 void CameraDirector::resetCameraMan() {
+    // F2: the camera man put 800 behind the target and 300 above, at once: a cut in this step, whatever the interpolator
+    // does with the request below (it drops it in the step after an event's end, CameraViewInterpolator::setInterpolation).
+    MotionSignal::cameraCut();
     setInterpolation(0);
 
     CameraTargetObj* target1;

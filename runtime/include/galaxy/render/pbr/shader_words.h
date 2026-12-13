@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The words of the shader language the shared shading files (runtime/shaders/pbr/*.hlsli) are written in, for C++: vectors
+// of two, three and four, the arithmetic between them channel by channel, and the few functions those files call. With it
+// a C++ file includes the shader's own text, so what the tests prove is what the pictures run.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace galaxy::pbr {
+
+using uint = std::uint32_t;
+
+struct float2 {
+    float x = 0.0f, y = 0.0f;
+    constexpr float2() = default;
+    constexpr float2(float a, float b) : x(a), y(b) {}
+};
+struct uint2 {
+    uint x = 0, y = 0;
+    constexpr uint2() = default;
+    constexpr uint2(uint a, uint b) : x(a), y(b) {}
+};
+struct float3 {
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    constexpr float3() = default;
+    constexpr float3(float a, float b, float c) : x(a), y(b), z(c) {}
+};
+struct float4 {
+    float x = 0.0f, y = 0.0f, z = 0.0f, w = 0.0f;
+    constexpr float4() = default;
+    constexpr float4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}
+};
+
+constexpr float2 operator+(float2 a, float2 b) { return {a.x + b.x, a.y + b.y}; }
+constexpr float2 operator-(float2 a, float2 b) { return {a.x - b.x, a.y - b.y}; }
+constexpr float2 operator*(float2 a, float b) { return {a.x * b, a.y * b}; }
+
+constexpr float3 operator+(float3 a, float3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+constexpr float3 operator-(float3 a, float3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+constexpr float3 operator*(float3 a, float3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
+constexpr float3 operator/(float3 a, float3 b) { return {a.x / b.x, a.y / b.y, a.z / b.z}; }
+constexpr float3 operator*(float3 a, float b) { return {a.x * b, a.y * b, a.z * b}; }
+constexpr float3 operator*(float b, float3 a) { return a * b; }
+constexpr float3 operator/(float3 a, float b) { return {a.x / b, a.y / b, a.z / b}; }
+
+inline float min(float a, float b) { return std::min(a, b); }
+inline float max(float a, float b) { return std::max(a, b); }
+inline uint min(uint a, uint b) { return std::min(a, b); }
+inline float3 min(float3 a, float3 b) { return {min(a.x, b.x), min(a.y, b.y), min(a.z, b.z)}; }
+inline float3 max(float3 a, float3 b) { return {max(a.x, b.x), max(a.y, b.y), max(a.z, b.z)}; }
+inline float saturate(float v) { return std::clamp(v, 0.0f, 1.0f); }
+inline float3 saturate(float3 v) { return {saturate(v.x), saturate(v.y), saturate(v.z)}; }
+inline float abs(float v) { return std::fabs(v); }
+inline float sqrt(float v) { return std::sqrt(v); }
+inline float exp(float v) { return std::exp(v); }
+inline float cos(float v) { return std::cos(v); }
+inline float log2(float v) { return std::log2(v); }
+inline float exp2(float v) { return std::exp2(v); }
+inline float floor(float v) { return std::floor(v); }
+inline float pow(float a, float b) { return std::pow(a, b); }
+inline float3 pow(float3 a, float3 b) { return {pow(a.x, b.x), pow(a.y, b.y), pow(a.z, b.z)}; }
+inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
+inline float2 lerp(float2 a, float2 b, float t) { return a + (b - a) * t; }
+inline float3 lerp(float3 a, float3 b, float t) { return a + (b - a) * t; }
+inline float3 lerp(float3 a, float3 b, float3 t) { return a + (b - a) * t; }
+constexpr float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+constexpr float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline float3 normalize(float3 v) { return v / sqrt(dot(v, v)); }
+
+}  // namespace galaxy::pbr

@@ -1115,6 +1115,10 @@ void follow_focus_loss(bool away, bool minimised_now) {
     }
     was_away = away;
     galaxy::set_background_muted(away && focus == galaxy::FocusLoss::Mute);
+#if defined(NEBULA_REAL_WIIMOTE)
+    // CT1: a real Wii Remote's motor stops while the window is not in front, whatever ON LOSING FOCUS says.
+    galaxy::host::real_wiimote_set_focused(!away);
+#endif
 }
 #endif
 
@@ -1201,6 +1205,24 @@ void sound_clock_thread() {
 }
 #endif
 
+#if defined(NEBULA_HOST_RENDERER)
+// The player's sound profile (runtime_settings.h audio_profile, audio_space, audio_headphones) for the mixer, which takes
+// it between frames (native_audio.cpp, audio_dsp.h). The host's loop, every turn: a change in the settings applies at the
+// next frame of sound.
+static_assert(static_cast<int>(galaxy::SoundSpace::OpenSpace) == static_cast<int>(galaxy::audio::SpaceChoice::OpenSpace) &&
+                  static_cast<int>(galaxy::SoundSpace::Cave) == static_cast<int>(galaxy::audio::SpaceChoice::Cave),
+              "the settings' spaces are the mixer's, in order");
+void publish_sound_profile() {
+    const galaxy::RuntimeAudioSettings audio = galaxy::get_runtime_settings().audio;
+    galaxy::audio::DspSettings dsp;
+    dsp.profile = audio.profile == galaxy::SoundProfile::Native ? galaxy::audio::DspProfile::Native
+                                                                : galaxy::audio::DspProfile::Authored;
+    dsp.space = static_cast<galaxy::audio::SpaceChoice>(static_cast<std::uint8_t>(audio.space));
+    dsp.headphones = audio.headphones;
+    galaxy::audio::publish_dsp_settings(dsp);
+}
+#endif
+
 // The device asks for the game's next frame of sound, on its thread.
 void audio_frame_tick() {
     gSoundBlocks.fetch_add(1, std::memory_order_relaxed);
@@ -1208,27 +1230,41 @@ void audio_frame_tick() {
 }
 
 #if defined(_WIN32) && defined(NEBULA_HOST_RENDERER) && !defined(NEBULA_HOST_SDL)
-// The display's refreshes by the compositor's clock, looked at twice a second.
+// The refreshes of the display the game window is on, looked at twice a second (PW5): the window's own monitor's vblanks
+// (host_window::vblank_grid, timed on that monitor's output). DwmGetCompositionTimingInfo takes no window since
+// Windows 8.1 and reads the compositor's clock, the primary monitor's: on a desktop of mixed refresh rates with the game
+// on another monitor, the step's phase and lock followed the wrong panel. It stands in only while the window's grid is
+// not timed yet, and only for a window on the primary monitor.
 std::optional<galaxy::host::DisplayRefresh> display_refresh() {
     static std::optional<galaxy::host::DisplayRefresh> known;
     static int64_t earlier_vblank_ns = 0;
     static galaxy::ClockInterval look{500, true};
     if (!look.due()) return known;
     known.reset();
-    DWM_TIMING_INFO timing{};
-    timing.cbSize = sizeof(timing);
-    LARGE_INTEGER frequency{};
-    QueryPerformanceFrequency(&frequency);
-    if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing)) && timing.qpcRefreshPeriod != 0u) {
-        const auto to_ns = [&](uint64_t qpc) {
-            const uint64_t whole = qpc / static_cast<uint64_t>(frequency.QuadPart);
-            const uint64_t part = qpc % static_cast<uint64_t>(frequency.QuadPart);
-            return static_cast<int64_t>(whole * 1000000000ull + part * 1000000000ull / static_cast<uint64_t>(frequency.QuadPart));
-        };
-        const galaxy::host::DisplayRefresh now{to_ns(timing.qpcVBlank), to_ns(timing.qpcRefreshPeriod),
-                                               galaxy::render::g_variable_refresh.load(std::memory_order_relaxed)};
-        if (earlier_vblank_ns != 0 && galaxy::host::refreshes_in_step(earlier_vblank_ns, now)) known = now;
-        earlier_vblank_ns = now.vblank_ns;
+    const bool variable = galaxy::render::g_variable_refresh.load(std::memory_order_relaxed);
+    const HWND window = reinterpret_cast<HWND>(
+        galaxy::render::host_window::pointer_hwnd.load(std::memory_order_acquire));
+    std::optional<galaxy::host::DisplayRefresh> now;
+    int64_t vblank_qpc = 0;
+    int64_t period_qpc = 0;
+    if (window != nullptr && galaxy::render::host_window::vblank_grid(window, vblank_qpc, period_qpc) && period_qpc > 0) {
+        now = galaxy::host::DisplayRefresh{galaxy::qpc_to_ns(vblank_qpc), galaxy::qpc_to_ns(period_qpc), variable};
+    } else {
+        const POINT origin{0, 0};
+        const bool primary = window == nullptr || MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) ==
+                                                      MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+        DWM_TIMING_INFO timing{};
+        timing.cbSize = sizeof(timing);
+        if (primary && SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing)) && timing.qpcRefreshPeriod != 0u) {
+            now = galaxy::host::DisplayRefresh{galaxy::qpc_to_ns(static_cast<int64_t>(timing.qpcVBlank)),
+                                               galaxy::qpc_to_ns(static_cast<int64_t>(timing.qpcRefreshPeriod)), variable};
+        }
+    }
+    if (now) {
+        if (earlier_vblank_ns != 0 && galaxy::host::refreshes_in_step(earlier_vblank_ns, *now)) known = now;
+        earlier_vblank_ns = now->vblank_ns;
+    } else {
+        earlier_vblank_ns = 0;
     }
     return known;
 }
@@ -1248,7 +1284,7 @@ int64_t next_frame_start(int64_t start_ns, std::chrono::nanoseconds period) {
 }
 
 // Tells the OS about the player's presence (power_policy.h) when it changes: the process asks for efficiency (EcoQoS) while the
-// window is behind another, minimised, or left alone for a minute with no cutscene; the display is held on only while the window
+// window is covered, minimised, or left alone for a minute with no cutscene; the display is held on only while the window
 // is in front and someone plays or watches. Called from the host's main loop, which is also the thread that holds the display.
 void apply_power_wish(bool background, bool minimised) {
     static galaxy::host::PowerWish applied;  // the OS's state at the start: full speed, the display's own timers
@@ -3474,7 +3510,7 @@ const galaxy::assets::AssetStore& asset_table() {
 #if defined(NEBULA_HOST_RENDERER)
 // Ray tracing's table of each stage's numbers in the pak (nebula-import cook/rt_data.rs, with the mods' rows), read once
 // before the renderer starts; a pak without it leaves every stage the defaults.
-// So is its table of the particle effects that are lights.
+// So are its table of the particle effects that are lights and its section of surfaces and suns.
 void load_rt_stage_table() {
     const auto read = [](const char* path) {
         std::string text;
@@ -3489,6 +3525,7 @@ void load_rt_stage_table() {
     };
     galaxy::render::rt::set_rt_stage_table(read(galaxy::render::rt::kRtStagesPath));
     galaxy::render::rt::set_rt_effect_table(read(galaxy::render::rt::kRtEffectsPath));
+    galaxy::render::rt::set_rt_surfaces(read(galaxy::render::rt::kRtSurfacesPath));
 }
 #endif
 
@@ -4625,6 +4662,13 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
             motor_share -= 255u;
         }
         galaxy::host::real_wiimote_set_rumble(motor_on);
+        // CT1: in a menu (the pause menu, the HOME menu, any pointer mode that is not play) the motor stays off.
+        const int32_t pointer_mode = gStarPointerMode.load(std::memory_order_relaxed);
+        const bool in_menu = galaxy::render::home_menu_visible() ||
+                             (pointer_mode >= 0 && static_cast<uint32_t>(pointer_mode) < galaxy::input::kStarPointerModeCount &&
+                              galaxy::input::play_context_from_star_pointer_mode(static_cast<uint32_t>(pointer_mode)) !=
+                                  galaxy::input::PlayContext::Play);
+        galaxy::host::real_wiimote_set_paused(in_menu);
 #endif
     }
     note_input_activity(*sample);
@@ -5661,6 +5705,11 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     // The achievements' event stream: a listener that stopped reading is given up, never waited for (INST-03).
     if (!galaxy::achievement_hook::shutdown(std::chrono::milliseconds(500))) {
         log_line("host:", "the achievements' event stream did not end in 0.5 s: left to end by itself");
+    }
+    // RC9: the player's Discord status is cleared and its worker joined. The Windows exit is TerminateProcess, so the
+    // presence's own exit handler never runs there; each pipe write is bounded at 2 s.
+    if (!galaxy::discord::stop(std::chrono::milliseconds(2500))) {
+        log_line("host:", "the Discord status did not clear in 2.5 s: left to end by itself");
     }
     // The settings menu's threads: its save waited for (at most 5 s), its workers joined (P-306).
     galaxy::ui::finish_settings_threads(5000u);
@@ -8105,14 +8154,17 @@ int main(int argc, char** argv) {
         // own. The game's clock starts again from the return (svc_frame_wait: no step is owed), and the device is kept, so
         // showing the window again rebuilds nothing. A covered window is not this: the game and its sound go on, and the
         // renderer alone stops presenting (RenderCore, which looks at the window itself every 100 ms).
-        // A window that is not in front: the player's ON LOSING FOCUS (follow_focus_loss).
+        // A window that is not in front: the player's ON LOSING FOCUS (follow_focus_loss). In sight it is shown as one in
+        // front, in-between pictures and all (PW4: a game on a second monitor dropped to 60 pictures a second when the player
+        // clicked elsewhere); only minimised or covered stops the renderer's pictures, the 1 ms timer and full speed. The
+        // timer is held from this thread alone (PW11).
         {
             const bool minimised_now = galaxy::render::host_window::is_minimized();
             const bool away = galaxy::render::host_window::is_background() || minimised_now;
+            const bool covered = !minimised_now && galaxy::render::window_occluded();
             follow_focus_loss(away, minimised_now);
-            // Behind another window (not minimised, which holds the game): the renderer shows the game's own frames only.
-            galaxy::render::set_window_background(away && !minimised_now);
-            apply_power_wish(away, minimised_now);
+            galaxy::host::hold_high_resolution_timer(!minimised_now && !covered);
+            apply_power_wish(covered, minimised_now);
         }
         const bool minimised = galaxy::render::host_window::is_minimized();
         if (minimised != gSuspended) {
@@ -8130,6 +8182,7 @@ int main(int argc, char** argv) {
         if (galaxy::render::quit_requested()) {
             break;
         }
+        publish_sound_profile();
         if (!first_frame && gSubmissions.load(std::memory_order_relaxed) != 0u) {
             first_frame = true;
             boot_mark("first game frame");

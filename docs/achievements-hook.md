@@ -20,6 +20,10 @@ The game never waits for a listener. Events go through a queue to a thread of th
 
 `achievements_state.json` is written atomically, so a reader never sees half a file. If it is missing at start, Nebula writes it before the first unlock.
 
+While `achievements.ini` is there but cannot be read (another program holds it open, or access is denied), Nebula loads nothing from it and writes nothing over it or over the state file. Unlocks made meanwhile are kept, and written together with the file's own once it can be read again. A torn or damaged file is mended from `achievements.ini.bak`, the last copy that read cleanly.
+
+The achievements that count Power Stars count only the stars a save on the drive holds. A star collected and then not saved (the save declined, the drive refused the write, the game closed first) unlocks nothing until a save holds it.
+
 ```json
 {
   "schema": 1,

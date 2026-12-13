@@ -1,4 +1,5 @@
 #include "Game/Ride/SpaceCocoon.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
@@ -432,6 +433,7 @@ bool SpaceCocoon::receiveOtherMsg(u32 msg, HitSensor* pSender, HitSensor* pRecei
         mSpringVel.add(front);
         MR::emitEffect(mCocoonModel, "Stick");
         mPosition.set(mNeutralPos);
+        MotionSignal::newLife(this);  // J14: the cocoon snaps to its rest as the rider sticks
         mCameraTargetMtx->mMatrix.set(mTopMtx);
         mCameraTargetMtx->mMatrix.setTrans(mPosition);
         MR::invalidateHitSensor(this, "Bind");
@@ -765,6 +767,7 @@ void SpaceCocoon::endBind(const Vec3f& rJumpVec, bool attackSuccess) {
     endCommandStream();
     mVelocity.zero();
     mPosition.set(mNeutralPos);
+    MotionSignal::newLife(this);  // J14: the cocoon snaps back to its rest
     setNerve(GET_NERVE(SpaceCocoon, SpaceCocoonNrvFreeInvalid));
 }
 

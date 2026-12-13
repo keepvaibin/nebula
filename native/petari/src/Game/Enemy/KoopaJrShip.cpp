@@ -1,4 +1,5 @@
 #include "Game/Enemy/KoopaJrShip.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/HomingKiller.hpp"
 #include "Game/Enemy/Kameck.hpp"
@@ -35,6 +36,7 @@ namespace {
     const s32 sShellNum = 18;
     const s32 sMainShellNum = 9;
     const s32 sSpeedEaseTime = NebulaFrameClock::stepsOfSeconds(1);
+    const f32 cKoopaJrPlaceReach = 100.0f;
     const f32 sKillerBackOffset = 100.0f;  // killers start this far behind their cannon
 
     const Vec sKoopaJrPos = {135.0f, 188.0f, 0.0f};
@@ -404,6 +406,7 @@ void KoopaJrShip::emitDamageHitEffect() {
 
 // Koopa Jr. rides the escape pod once the ship breaks; before that he stands on the ship turned toward the player.
 void KoopaJrShip::updateKoopaJrPos() {
+    const Vec3f before(mJr->mPosition);
     Pos3f jointMtx;
     if (isNerve(GET_NERVE(KoopaJrShip, HostTypeBreak))) {
         jointMtx.set(MR::getJointMtx(mPodModel, ::cJointNamePodPos));
@@ -413,6 +416,13 @@ void KoopaJrShip::updateKoopaJrPos() {
     }
 
     jointMtx.mult(mJrLocalPos, mJr->mPosition);
+
+    // J5: he follows the ship's joint as it was drawn last, so the ship's placement reaches him a step later. The ship
+    // moves at most 4 units a step and he turns toward the player at most 5 degrees: a step farther than
+    // cKoopaJrPlaceReach is the ship placed anew or his move to the pod, a new life.
+    if ((mJr->mPosition - before).squared() > ::cKoopaJrPlaceReach * ::cKoopaJrPlaceReach) {
+        MotionSignal::newLife(mJr);
+    }
 }
 
 void KoopaJrShip::updateKillerPos() {
@@ -437,6 +447,7 @@ void KoopaJrShip::killAllSubModels() {
 void KoopaJrShip::setStateTurnFront() {
     mPosition.set(mInitPos);
     MR::moveCoordAndTransToNearestRailPos(this);
+    MotionSignal::newLife(this);  // J5: the turn demo places the ship anew
     mJr->setStateShipBattlePowerUp();
     mJrLocalPos.x = ::sKoopaJrPosFront.x;
     mJrLocalPos.y = ::sKoopaJrPosFront.y;

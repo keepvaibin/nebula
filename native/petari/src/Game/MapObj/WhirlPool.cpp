@@ -5,11 +5,37 @@
 #include "Game/Map/WhirlPoolAccelerator.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Util.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include "Game/System/LumaCore.hpp"
 
 NebulaColor8 sWhirlPoolStageColor1 = {0x28, 0x28, 0x28, 0x14};
 NebulaColor8 sWhirlPoolStageColor2 = {0x55, 0x96, 0xBE, 0xFF};
+
+namespace {
+    // 1024 repeats: below 2^10 a float holds a scroll to 2^-14 of a repeat (a sixteenth of a texel of a 1024 map), and a
+    // step of 0.001 keeps its rate within 3%.
+    const f32 cScrollBound = 1024.0f;
+    // 32 turns: radians(11520 + 25 per point) stays inside +-100 pi, the range Direct3D specifies sin and cos over
+    // (whirlpool.hlsl, whirlpool_accelerator.hlsl material_band_offset), for up to 259 points.
+    const f32 cAngleBound = 11520.0f;
+    // T1/T2 (audit 01 2.5; audit 03 W3): a visual scroll or angle is a running sum, never wrapped, so the renderer's
+    // pictures between two game steps never sweep back across a repeat. It is kept within `bound`, a whole number of
+    // repeats chosen so the value stays exact to far under a texel (scrolls) or inside the range the shaders' sine and
+    // cosine are specified over (angles). Taking `bound` off is exact (Sterbenz: the value is within [bound, 2 bound])
+    // and shows the same texels and the same angle; `rRebased` is set on that step, so the owner can start a new motion
+    // life and the step is shown at its own value, never blended across the jump. No gameplay value reads these sums.
+    void advanceVisualSum(f32& rValue, f32 step, f32 bound, bool& rRebased) {
+        rValue += step;
+        if (rValue >= bound) {
+            rValue -= bound;
+            rRebased = true;
+        } else if (rValue <= -bound) {
+            rValue += bound;
+            rRebased = true;
+        }
+    }
+}  // namespace
 
 WhirlPool::WhirlPool(const char* pName)
     : LiveActor(pName), mRadius(100.0f), mHeight(100.0f), mAxis(0.0f, 1.0f, 0.0f), mPointCount(), mPoints(), mRotation(), mTexOffsetU0(),
@@ -38,13 +64,19 @@ void WhirlPool::init(const TableIter& rIter) {
 }
 
 void WhirlPool::movement() {
-    mRotation = MR::repeat(2.0f + mRotation, 0.0f, 360.0f);
-    mTexOffsetU0 = MR::repeat(0.001f + mTexOffsetU0, 0.0f, 1.0f);
-    mTexOffsetV0 = MR::repeat(-0.001f + mTexOffsetV0, 0.0f, 1.0f);
-    mTexOffsetU1 = MR::repeat(mTexOffsetU1 - 0.001f, 0.0f, 1.0f);
-    mTexOffsetV1 = MR::repeat(-0.001f + mTexOffsetV1, 0.0f, 1.0f);
-    mTexOffsetU2 = MR::repeat(0.001f + mTexOffsetU2, 0.0f, 1.0f);
-    mTexOffsetV2 = MR::repeat(-0.01f + mTexOffsetV2, 0.0f, 1.0f);
+    // The turn and the scrolls reach the shader as material constants (constants[24..29]), blended linearly
+    // between steps: running sums, and a new motion life on the step one is brought back by its bound.
+    bool rebased = false;
+    advanceVisualSum(mRotation, 2.0f, cAngleBound, rebased);
+    advanceVisualSum(mTexOffsetU0, 0.001f, cScrollBound, rebased);
+    advanceVisualSum(mTexOffsetV0, -0.001f, cScrollBound, rebased);
+    advanceVisualSum(mTexOffsetU1, -0.001f, cScrollBound, rebased);
+    advanceVisualSum(mTexOffsetV1, -0.001f, cScrollBound, rebased);
+    advanceVisualSum(mTexOffsetU2, 0.001f, cScrollBound, rebased);
+    advanceVisualSum(mTexOffsetV2, -0.01f, cScrollBound, rebased);
+    if (rebased) {
+        MotionSignal::newLife(this);
+    }
     MR::startLevelSound(this, "SE_AT_LV_WHIRL_POOL");
 }
 

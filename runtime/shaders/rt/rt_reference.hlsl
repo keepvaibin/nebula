@@ -108,16 +108,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 look_along = normalize(s.at);
     const float3 mirror_n = dot(s.smooth_, look_along) < 0.0f ? s.smooth_ : s.normal;
 
-    // Its painted reflection as the reflections pass takes it (rt_reflect.hlsl), at High's traced roughness: past it,
-    // where the surface has one, its map alone; under it, where the mirror's path meets nothing before an opaque
-    // surface, the sky or its map, whichever is brighter. By the sky alone Bonefin's orange star frame, a metal whose
-    // look is its painted reflection, mirrored the dark water as dark green metal (RTQA-029). Demodulated as R is: its
-    // light over the pixel's mirror albedo, its material as a ray from the eye meets it.
-    float3 painted = float3(0.0f, 0.0f, 0.0f);
-    bool map_alone = false;
-    const float painted_share = float(g_items.Load(at + 48u) >> 24u) / 255.0f;
-    // The pixel's material as a ray from the eye meets it, for its painted reflection and for the lamps' highlights on
-    // its lobe (rt_lights.hlsl writes the real time's; rt_reflect_out.hlsl adds them to R over the mirror's albedo).
+    // The pixel's material as a ray from the eye meets it, for the lamps' highlights on its lobe
+    //  (rt_lights.hlsl writes the real time's; rt_reflect_out.hlsl adds them to R over the mirror's albedo).
     // Without them a lamp the scene holds no body of (a particle effect's, a game lamp) put no highlight on a polished
     // floor at all, and the real time's floor under the spiked Topman read 1.33x the reference by just those (RTQA-031).
     bool glinting = false;
@@ -129,27 +121,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         const RtLook eye = rt_look(float3(0.0f, 0.0f, 0.0f), eye_dir, kRefReach, abs(g_ray.x), kClearFaces, false);
         if (eye.hit && eye.h.item + 1u == item) {
             pm = rt_hit_material(eye.h, false);
-            // Over the albedo rt_reflect_out.hlsl multiplies R back by: the pixel's material as the surface images give
-            // it (mirror_material: its class, roughness, metal and art, item word 15), not the hit's, whose lobe the
-            // painted light then came back scaled by (Surfing's shaded walls 2.1x the real time's, C-RTP).
+            // Over the albedo rt_reflect_out.hlsl multiplies R back by: the pixel's material as the surface images give it
+            // (mirror_material: its class, roughness, metal and art, item word 15), not the hit's.
             const ShadeMaterial out_m = mirror_material(class_ & 15u, rough, pm.metal, eye.h.base, g_items.Load(at + 60u));
             const ShadeLobes pl = shade_lobes(out_m, max(-dot(mirror_n, look_along), kShadeNvLeast));
             mirror_albedo = pl.mirror;
             glint_lobes = shade_lobes(pm, max(-dot(s.smooth_, look_along), kShadeNvLeast));
-            glinting = !shade_matte(pm);
-            float3 painted_seen;
-            if (painted_share > 0.0f && environment_seen(here, s.smooth_, rough, eye.h.vertex, painted_seen)) {
-                painted = painted_seen * rt_painted_light(at, painted_share, saturate(pm.metal), pl.mirror);  // the real time's weight
-                map_alone = rough > kTracedRoughHigh;
-            }
-            // A bare conductor's mirror path that meets nothing sees at least the real time's floor (rt_bare_metal_floor),
-            // where the art paints no reflection of its own (the real time's rule, rt_reflect.hlsl; RTAAA-037, C7).
-            // A map with no share carries that floor as the art lays it out (rt_bare_metal_floor_painted, RTAAA-054).
-            float3 art_painted;
-            const bool map_seen = environment_seen(here, s.smooth_, rough, eye.h.vertex, art_painted);
-            if (pm.metal >= kRtBareMetal && !(painted_share > 0.0f && map_seen)) {
-                painted = max(painted, map_seen ? rt_bare_metal_floor_painted(at, art_painted) : rt_bare_metal_floor());
-            }
+            glinting = true;
         }
     }
     const uint paths = max(uint(g_pass_value[0].x), 1u);
@@ -196,13 +174,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         // I: the sky and what bounces.
         i_sum += ref_irradiance(s, s.smooth_, seed);
         // R.
-        if (mirrors && map_alone) {
-            r_sum += painted;
-        } else if (mirrors) {
+        if (mirrors) {
             const float3 dir0 = rough < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_reflect(mirror_n, -look_along, rough * rough, rt_random2(seed));
             const float3 dir = dot(dir0, s.normal) <= 0.0f ? reflect(dir0, s.normal) : dir0;
             RefEye eye;
-            r_sum += ref_mirror_eye(s.at + mirror_n * s.skin, dir, rough, painted, seed, eye);
+            r_sum += ref_mirror_eye(s.at + mirror_n * s.skin, dir, rough, seed, eye);
             ref_eye_add(r_eyes, eye);
         }
     }

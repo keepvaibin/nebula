@@ -508,9 +508,12 @@ bool decode_switch2_report(std::span<const std::uint8_t> r, Switch2ImuState& imu
                 1000ull * (timestamp - imu.first_timestamp) / (100ull * 4ull);
             if ((coeff + 100000ull) / 200000ull == 5ull) {
                 imu.gyro_full_scale = 34.8f;
+                imu.seconds_per_tick = 1e-6f;
                 imu.ready = true;
             } else if (coeff != 0u) {
                 imu.gyro_full_scale = 40.0f;
+                // Not microseconds: the 100 samples' ticks over the 400 ms they span at the controller's 250 Hz.
+                imu.seconds_per_tick = 0.4f / static_cast<float>(timestamp - imu.first_timestamp);
                 imu.ready = true;
             } else {
                 imu.first_timestamp = 0u;
@@ -529,6 +532,13 @@ bool decode_switch2_report(std::span<const std::uint8_t> r, Switch2ImuState& imu
                        static_cast<float>(s16(&r[0x3b])) * gyro - imu.gyro_bias[2],
                        -static_cast<float>(s16(&r[0x39])) * gyro + imu.gyro_bias[1]};
         out.imu_count = 1;
+        // CT2: the time since the last sample by the controller's own clock (wrapping at 32 bits), not the host's
+        // arrival gap: a burst of queued Bluetooth LE reports otherwise got about 0 after its first.
+        if (imu.last_timestamp != 0u) {
+            const float dt = static_cast<float>(timestamp - imu.last_timestamp) * imu.seconds_per_tick;
+            out.imu_dt = dt > 0.0f && dt <= 0.25f ? dt : 0.0f;
+        }
+        imu.last_timestamp = timestamp;
     }
     return true;
 }

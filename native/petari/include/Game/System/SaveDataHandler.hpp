@@ -38,10 +38,38 @@ public:
     // pSrc's game data and config into pDst, as a save and a load of them would (the backup the sequence keeps).
     void copyUserFile(UserFile* pDst, const UserFile* pSrc);
     // The request asked last is done. A write still with the host cStuckNs after it was asked (a drive that stopped
-    // answering) is done too, failed (getLastResult): the game's save flow says the save failed, and later requests
-    // wait behind it. A read is waited for as long as it takes: an unanswered read failed would be read as no save.
+    // answering) is done too, failed (getLastResult): the game's save flow says the save failed, and later requests wait
+    // behind it. A read is waited for as long as it takes (an unanswered read failed would be read as no save), but past
+    // the same bound isLoadStuck says so (SV8). A write the drive refused is tried once more by itself before it is
+    // answered failed (SV1).
     bool isDone();
     SaveRequest::Result getLastResult() const;
+    // SV8: the read asked last has been with the host cStuckNs and is still waited for (isDone false): the load asks the
+    // player whether to wait on (keepWaiting) or play without saving.
+    bool isLoadStuck() const {
+        return mLoadStuck;
+    }
+    // SV8: the player waits on for the stuck read: isLoadStuck is false again until cStuckNs more pass.
+    void keepWaiting();
+    // SV3: the last load's files salvaged from damaged copies: kept over the copy acceptLoaded read, or (acceptSalvage)
+    // all there is when no copy could be read whole.
+    u32 getRestoredNum() const {
+        return mRestoredNum;
+    }
+    // SV3: no copy could be read whole: the files of the damaged copies whose own checks hold, in memory (the rest
+    // as they were: empty). False when there were none.
+    bool acceptSalvage();
+    // Writes the host can have at once (SV7): every save goes to the host when it is asked, so the exit counts it.
+    static const u32 cWriteSlots = 3;
+    // RC5: writes that ended done since the start, and the current file's Power Stars the latest of them held (-1 before
+    // any, or when it was made with no file in play). Star-count unlocks wait for a committed save.
+    static u32 getCommittedSaveNum();
+    static s32 getCommittedPowerStarNum();
+    // RC5: the current file's Power Stars in the files the next writes hold (-1: no file in play). The save sequence
+    // sets it before it asks for a save.
+    void setPowerStarsOfSave(s32 stars) {
+        mNextPowerStars = stars;
+    }
     // Ten seconds: a slow card or network folder writes Nebula.sav well within it.
     static const s64 cStuckNs = 10000000000ll;
     // FORGET (services/save.md 5): `pId`'s values out of each game-data file in memory (written by the next save). True
@@ -121,7 +149,14 @@ private:
     u32 makeConfigData(const UserFile* pUserFile);
     // The request started now: mBuffer is the host's until it ends.
     void startLoad(int index);
-    void startSave();
+    // A write on request `slot` (0: mSaveRequest and mBuffer, the reads' too; 1 and 2: mWriteRequests).
+    void startSave(int slot);
+    SaveRequest* slotRequest(int slot) const;
+    // A request the host does not have, or -1.
+    int freeWriteSlot() const;
+    static SaveFileId fileOfIndex(u32 index);
+    void salvage(const u8* pBytes, u32 length, const char* pName);
+    void clearSalvage();
 
     SaveRequest* mSaveRequest;
     int mReadIndex;
@@ -143,4 +178,22 @@ private:
     s64 mAskedNs = 0;
     bool mAskedWrite = false;
     bool mStuck = false;
+    bool mLoadStuck = false;
+    // SV1: the write asked last has been tried again once.
+    bool mWriteRetried = false;
+    // SV7: the writes' other requests and buffers, and the request asked last.
+    SaveRequest* mWriteRequests[cWriteSlots - 1];
+    u8* mWriteBuffers[cWriteSlots - 1];
+    u32 mWriteRooms[cWriteSlots - 1];
+    int mLastSlot = 0;
+    // RC5: each write's Power Stars, and whether the asked write's end was counted.
+    s32 mSlotPowerStars[cWriteSlots] = {-1, -1, -1};
+    s32 mNextPowerStars = -1;
+    bool mCommitCounted = true;
+    static u32 sCommittedSaveNum;
+    static s32 sCommittedPowerStarNum;
+    // SV3: files salvaged from this load's damaged copies, by user then kind (the newest copy's first).
+    File mSalvage[cFileNum];
+    bool mSalvaged[cFileNum];
+    u32 mRestoredNum = 0;
 };

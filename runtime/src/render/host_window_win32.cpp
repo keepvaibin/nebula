@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <memory>
 #include <bit>
 #include <condition_variable>
 #include <functional>
@@ -76,8 +77,8 @@ namespace galaxy::render {
 
 namespace host_window {
 
-UINT backbuffer_width = 1280;
-UINT backbuffer_height = 720;
+SharedDimension backbuffer_width{1280u};
+SharedDimension backbuffer_height{720u};
 std::atomic<std::uintptr_t> settings_window{0};
 std::atomic<bool> borderless_active{false};
 std::atomic<std::uintptr_t> pointer_hwnd{0};
@@ -504,12 +505,23 @@ AppliedDisplay s_applied_display;
 // The window is windowed with a client of `width` x `height` on `monitor` now.
 bool window_already_at(HWND window, const MonitorInfo& monitor, unsigned width, unsigned height) {
     RECT client{};
+    RECT outer{};
+    RECT inside{};
     MONITORINFOEXW info{};
     info.cbSize = sizeof(info);
+    // Wholly on that monitor too: a display change that left part of the window off its monitor places it again.
     return !borderless_active.load(std::memory_order_acquire) && GetClientRect(window, &client) &&
            static_cast<unsigned>(client.right) == width && static_cast<unsigned>(client.bottom) == height &&
            GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info) &&
-           _wcsicmp(info.szDevice, monitor.device.c_str()) == 0;
+           _wcsicmp(info.szDevice, monitor.device.c_str()) == 0 && GetWindowRect(window, &outer) &&
+           IntersectRect(&inside, &outer, &info.rcWork) && EqualRect(&inside, &outer);
+}
+
+// Borderless and covering exactly that monitor's bounds as they are now.
+bool borderless_already_at(HWND window, const MonitorInfo& monitor) {
+    RECT outer{};
+    return borderless_active.load(std::memory_order_acquire) && GetWindowRect(window, &outer) &&
+           EqualRect(&outer, &monitor.bounds);
 }
 }  // namespace
 
@@ -541,10 +553,12 @@ bool reconcile_display_state(HWND window) {
         applied.window_width = cfg.window_width;
         applied.window_height = cfg.window_height;
     };
-    // The player's own drag: the window is where and as large as the settings now say. Placing it again would centre it
-    // on the monitor (P-111).
-    if (!changed && applied.valid && applied.mode == mode && mode == kDisplayWindowed &&
-        window_already_at(window, *monitor, cfg.window_width, cfg.window_height)) {
+    // The player's own drag, or a display change elsewhere (another monitor added, removed or set to another mode): the
+    // window is where and as large as the settings say, on its own monitor. Placing it again would centre it on the
+    // monitor (P-111, PW8: every WM_DISPLAYCHANGE moved the windowed game back to the middle).
+    if (applied.valid && applied.mode == mode &&
+        (mode == kDisplayWindowed ? window_already_at(window, *monitor, cfg.window_width, cfg.window_height)
+                                  : borderless_already_at(window, *monitor))) {
         record();
         return false;
     }
@@ -558,12 +572,18 @@ bool reconcile_display_state(HWND window) {
         placement.rect = monitor->bounds;
         placement.borderless = true;
     }
+    // The placement belongs to the message (PW9): the window's thread frees it as it applies it. One that did not answer
+    // in 2 s still applies it when it does, so the placement outlives this call (it lay on this thread's stack before,
+    // read after the call had returned). Not sent at all (the window gone), it is freed here.
+    auto owned = std::make_unique<WindowPlacement>(placement);
     DWORD_PTR result = 0u;
-    if (SendMessageTimeoutW(window, kPlaceWindowMessage, 0u, reinterpret_cast<LPARAM>(&placement), SMTO_NORMAL, 2000u,
+    if (SendMessageTimeoutW(window, kPlaceWindowMessage, 0u, reinterpret_cast<LPARAM>(owned.get()), SMTO_NORMAL, 2000u,
                             &result) == 0) {
+        if (GetLastError() == ERROR_TIMEOUT) (void)owned.release();  // the window's thread frees it when it gets to it
         std::cerr << "[Renderer] display change: the window did not respond\n";
         return false;
     }
+    (void)owned.release();  // applied and freed by the window's thread
     record();
     std::cout << "[Renderer] display " << (mode == kDisplayWindowed ? "windowed" : "borderless") << ' '
               << narrow_utf8(monitor->device) << '\n';
@@ -903,7 +923,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == kPlaceWindowMessage) {
-        const auto* placement = reinterpret_cast<const WindowPlacement*>(lp);
+        // The sender gave the placement to the message (reconcile_display_state): freed here.
+        const std::unique_ptr<const WindowPlacement> placement(reinterpret_cast<const WindowPlacement*>(lp));
         if (placement != nullptr) {
             // Keep the window's visibility (hidden test windows stay hidden).
             const LONG_PTR visible = GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE;
@@ -1214,8 +1235,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_ACTIVATEAPP) {
-        // The 1 ms timer only while in front: it costs a laptop's battery for every program.
-        galaxy::host::hold_high_resolution_timer(wp != FALSE || galaxy::launch_args().no_focus);
+        // The 1 ms timer is the host loop's (PW4, PW11): held while the game is in sight, in front or not.
         // What the game does without focus is the host's to decide (runtime_settings focus_loss): it is woken to look.
         s_background.store(wp == FALSE, std::memory_order_relaxed);
         // Focus lost or regained: whether the system composes the window may change (G2.3.5 point 5 (b)).

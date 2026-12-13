@@ -1,4 +1,5 @@
 #include "Game/Demo/DemoActionKeeper.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Demo/DemoExecutor.hpp"
 #include "Game/Demo/DemoFunction.hpp"
 #include "Game/Demo/DemoTalkAnimCtrl.hpp"
@@ -137,6 +138,9 @@ void DemoActionInfo::executeActionFirst() const {
 
         if (!MR::isNullOrEmptyString(mPosName)) {
             MR::findNamePos(mPosName, &actor->mPosition, &actor->mRotation);
+            // C1: the cast is put on its mark (position and turn) for the part: a new life, not a slide and a turn
+            // across the in-between pictures.
+            MotionSignal::newLife(actor);
         }
     }
 }

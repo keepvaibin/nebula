@@ -39,7 +39,7 @@ CLASSES = [
     ("screen pass", "work on the whole frame: the frame's copies (a target pass, P-155), the depth of field and the "
                     "fall-out field (P-198), the bloom (P-185, P-213), the blurs (P-213), fills, fades, the movie",
      ["P-155", "P-198", "P-185", "P-213"], [
-        "Camera/CameraCover", "MapObj/AstroDomeSky", "MapObj/ClipFieldFillDraw", "MapObj/FallOutFieldDraw",
+        "MapObj/AstroDomeSky", "MapObj/ClipFieldFillDraw", "MapObj/FallOutFieldDraw",
         "Scene/IntermissionScene", "Screen/BloomEffectSimple", "Screen/CaptureScreenDirector",
         "Screen/CenterScreenBlur", "Screen/DepthOfFieldBlur", "Screen/MoviePlayerSimple", "Screen/ScreenBlurEffect",
         "Screen/ScreenPreserver", "Screen/SystemWipeHolder", "Screen/WaterCameraFilter", "Screen/WipeFade",

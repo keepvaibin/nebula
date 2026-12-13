@@ -31,8 +31,13 @@ inline constexpr std::string_view kModFolder = "luma";
 inline constexpr std::string_view kReplacedFolder = "replaced";
 [[nodiscard]] std::string_view replaced_file_name(std::string_view request_name) noexcept;
 
-// Whether a write keeps the two files it replaced last beside it (<name>.1, <name>.2).
+// Whether a write keeps backups beside the file (<name>.1, <name>.2; see write).
 enum class Backups { kKeep, kNone };
+
+// The backups' spacing (SV4): <name>.1 is taken at a session's first write over the file and again after
+// kSessionBackupRefresh in one session; <name>.2 takes <name>.1 when that is kDayBackupSpacing newer than it.
+inline constexpr std::chrono::hours kSessionBackupRefresh{24};
+inline constexpr std::chrono::hours kDayBackupSpacing{24};
 
 // Where a game's saves are under the save root, as a path from it: the game's four-character code ("/RMGE": Nebula.sav
 // and its backups). A console save is the importer's (save_transfer.h), never read here.
@@ -44,12 +49,20 @@ struct SaveFolders {
 [[nodiscard]] Result read(const std::filesystem::path& folder, std::string_view name, void* buffer,
                           std::uint32_t capacity, std::uint32_t* length) noexcept;
 // Replaces the whole file: a reader sees the old contents or the new, never a part (galaxy/atomic_file.h). With
-// Backups::kKeep the two files it replaced last stay beside it as <name>.1 and <name>.2, and a file of another format
-// (the same 4-byte tag, another little-endian format word after it: a newer build's, or an older one the game has
-// converted) is first kept as <name>.v<format>, once (keep_other_format).
+// Backups::kKeep two backups spaced in time stay beside it, each written atomically: <name>.1, the file as it was
+// before this session's first write over it, and <name>.2, a copy a day or more older (kDayBackupSpacing). A quick
+// run of saves never leaves both minutes old, so they guard against a mistake as well as a damaged file. A file of
+// another format (the same 4-byte tag, another little-endian format word after it: a newer build's, or an older one
+// the game has converted) is first kept as <name>.v<format>, once (keep_other_format). The first read or write in a
+// folder deletes what a crashed write left there (io::remove_stale_temporaries).
 [[nodiscard]] Result write(const std::filesystem::path& folder, std::string_view name, const void* data,
                            std::uint32_t size, Backups backups = Backups::kKeep) noexcept;
 [[nodiscard]] Result remove(const std::filesystem::path& folder, std::string_view name) noexcept;
+
+namespace detail {
+// Tests: the next write is a new session's first (its backups are taken again), and folders are cleaned again.
+void forget_session_backups_for_tests() noexcept;
+}  // namespace detail
 
 // A save request's result, stored by the save worker into the game's status word with release ordering: the game's
 // acquire load of the word sees the request's buffer and length as the worker left them. The game polls the word each

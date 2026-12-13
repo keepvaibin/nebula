@@ -84,6 +84,9 @@ audio_ambience_gain	runtime	audio.ambience	float	0..2/0.0500000007	1	Audio	Audio
 audio_cutscene_gain	runtime	audio.cutscene	float	0..2/0.0500000007	1	Audio	AudioCutscene	now	-	y	y	-	Cutscenes
 audio_wiimote_speaker_gain	runtime	audio.wiimote_speaker	float	0..2/0.0500000007	0	Audio	AudioWiimoteSpeaker	now	-	y	y	-	Wiimote sounds
 audio_speakers	runtime	audio.speakers	enum	auto|mono|stereo|encoded|3.1|5.1|7.1	auto	Audio	AudioSpeakers	now	-	y	y	the layouts the device has speakers for	Speakers
+audio_profile	runtime	audio.profile	enum	authored|native	authored	Audio	AudioProfile	now	-	y	y	-	Sound
+audio_space	runtime	audio.space	enum	auto|observatory|underwater|cave|open_space	auto	Audio	AudioSpace	now	-	y	y	with audio_profile native	Reverb
+audio_headphones	runtime	audio.headphones	bool	0|1	0	Audio	AudioHeadphones	now	-	y	y	with audio_profile native, on two channels	Headphones
 audio_sound_output	runtime	audio_speakers	old	mono|stereo|surround	-	-	-	-	-	-	-	audio_speakers mono, auto, encoded; from before audio_speakers, never written	-
 text_speed	runtime	text_speed	int	1..4	1	General	TextSpeed	now	-	y	y	-	Text speed
 language	runtime	language	enum	auto|english_us|english_uk|german|french_france|french_canada|spanish_spain|spanish_latin_america|italian|dutch|portuguese|japanese|korean|simp_chinese|trad_chinese|english|french|spanish	auto	General	Language	restart	-	y	y	Nebula's 14 languages with any disc; english, french and spanish alone are the system region's	Language

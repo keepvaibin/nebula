@@ -21,6 +21,25 @@ namespace {
     const f32 sTexSpeed1U = -0.002f;
     const f32 sTexSpeed1V = 0.001f;
     const f32 sTexSpeed2V = 0.003f;
+    // 1024 repeats: below 2^10 a float holds a scroll to 2^-14 of a repeat (a sixteenth of a texel of a 1024 map), and a
+    // step of 0.001 keeps its rate within 3%.
+    const f32 cScrollBound = 1024.0f;
+    // T1/T2 (audit 01 2.5; audit 03 W3): a visual scroll or angle is a running sum, never wrapped, so the renderer's
+    // pictures between two game steps never sweep back across a repeat. It is kept within `bound`, a whole number of
+    // repeats chosen so the value stays exact to far under a texel (scrolls) or inside the range the shaders' sine and
+    // cosine are specified over (angles). Taking `bound` off is exact (Sterbenz: the value is within [bound, 2 bound])
+    // and shows the same texels and the same angle; `rRebased` is set on that step, so the owner can start a new motion
+    // life and the step is shown at its own value, never blended across the jump. No gameplay value reads these sums.
+    void advanceVisualSum(f32& rValue, f32 step, f32 bound, bool& rRebased) {
+        rValue += step;
+        if (rValue >= bound) {
+            rValue -= bound;
+            rRebased = true;
+        } else if (rValue <= -bound) {
+            rValue += bound;
+            rRebased = true;
+        }
+    }
     const f32 sIndirectScale = 0.1f;
     const f32 sBloomCameraOffsetZ = 3000.0f;
     const f32 sDistancePartDrawBloom = 4000.0f;
@@ -190,11 +209,16 @@ OceanRingDrawer::OceanRingDrawer(const OceanRing* pOceanRing) {
 }
 
 void OceanRingDrawer::update() {
-    mTex0U = MR::repeat(mTex0U + ::sTexSpeed0U, 0.0f, 1.0f);
-    mTex0V = MR::repeat(mTex0V + ::sTexSpeed0V, 0.0f, 1.0f);
-    mTex1U = MR::repeat(mTex1U + ::sTexSpeed1U, 0.0f, 1.0f);
-    mTex1V = MR::repeat(mTex1V + ::sTexSpeed1V, 0.0f, 1.0f);
-    mTex2V = MR::repeat(mTex2V + ::sTexSpeed2V, 0.0f, 1.0f);
+    // The scrolls reach the shader as texture-matrix translations (column 2, draw and loadMaterialBloom). The
+    // drawer is no actor of its own; a step a scroll is brought back by its bound (1024 repeats) is a jump of more
+    // than one repeat, which the renderer shows at the step's own value (frame_interpolation.cpp tex_matrix_at).
+    bool rebased = false;
+    advanceVisualSum(mTex0U, ::sTexSpeed0U, ::cScrollBound, rebased);
+    advanceVisualSum(mTex0V, ::sTexSpeed0V, ::cScrollBound, rebased);
+    advanceVisualSum(mTex1U, ::sTexSpeed1U, ::cScrollBound, rebased);
+    advanceVisualSum(mTex1V, ::sTexSpeed1V, ::cScrollBound, rebased);
+    advanceVisualSum(mTex2V, ::sTexSpeed2V, ::cScrollBound, rebased);
+    (void)rebased;
 }
 
 void OceanRingDrawer::draw() const {

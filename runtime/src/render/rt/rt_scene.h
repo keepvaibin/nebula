@@ -69,6 +69,15 @@ static_assert(sizeof(PlacedInstance) == 32u);
 // same faces as the draw; a ray without that flag (a shadow's) meets every face.
 enum class Faces : std::uint8_t { Both, Front, Back };
 
+// The faces a draw shows from its material's cull mode (nebula_game_api.h NEBULA_CULL_NONE 0, NEBULA_CULL_BACK 1,
+// NEBULA_CULL_FRONT 2; GX's front faces wind clockwise): culling the back shows the front, culling the front shows the
+// back. `clear_layer`: a clear surface of the second layer (water, falling water, glass) a ray meets from either side.
+// One rule for a placed mesh and a skinned one alike: a skinned leaf drawn one-sided is traced one-sided, so the two
+// faces of a card folded back on itself (fluffleaf's 80 coplanar pairs, 101410) never both stand in the ray's way.
+[[nodiscard]] constexpr Faces faces_of_cull(std::uint32_t cull, bool clear_layer) noexcept {
+    return clear_layer ? Faces::Both : cull == 1u ? Faces::Front : cull == 2u ? Faces::Back : Faces::Both;
+}
+
 // What a frame's scene held (--diagnostics rt-inputs).
 struct SceneCount {
     std::uint32_t instances = 0u, opaque = 0u, blended = 0u;
@@ -122,7 +131,7 @@ public:
                std::uint32_t kind = 0u, Micromapped micromapped = Micromapped::None);
     // A skinned draw's instance: its vertices are the world's, so the pass gives it the camera's view (kPlaceFromView),
     // and a shadow's ray meets both its faces.
-    void place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, std::uint32_t kind = 0u);
+    void place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces, std::uint32_t kind = 0u);
     [[nodiscard]] std::span<const PlacedInstance> placed() const noexcept { return placed_; }
 
     // The structure over instances() as they lie at `address` (the caller copied them there, 16-byte aligned), recorded

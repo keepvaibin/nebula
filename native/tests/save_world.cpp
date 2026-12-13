@@ -258,14 +258,40 @@ const luma::modlog::Entry* luma::modlog::add(const LumaModLogEntry&, const char*
     return nullptr;
 }
 
-// The host's save requests: one at a time with the host, until the test ends it.
+// The host's save requests: taken in order (the host's one save worker, FIFO), each with the host until the test ends
+// it. A write's bytes are kept (lastWritten); a read ends with the bytes setReadBytes gave.
 namespace {
-    const SaveRequest* sRunning = nullptr;
-    bool sRunningPending = false;
-    SaveRequest::Result sRunningResult = SaveRequest::Result_Done;
+    struct Request {
+        const SaveRequest* mRequest;
+        bool mPending;
+        bool mDeliver;  // ended since the code last looked: a read's bytes not given yet
+        SaveRequest::Result mResult;
+    };
+    const int cRequestNum = 16;
+    Request sRequests[cRequestNum];
+    int sRequestNum = 0;
+    const SaveRequest* sOrder[64];  // the started requests still pending, oldest first
+    int sOrderNum = 0;
     int sStarted = 0;
     bool sStartedWrite = false;
     s64 sClockNs = 1;
+    u8 sWritten[1 << 20];
+    u32 sWrittenSize = 0;
+    u8 sReadBytes[1 << 20];
+    u32 sReadSize = 0;
+
+    Request* requestOf(const SaveRequest* pRequest) {
+        for (int i = 0; i < sRequestNum; i++) {
+            if (sRequests[i].mRequest == pRequest) {
+                return &sRequests[i];
+            }
+        }
+        if (sRequestNum == cRequestNum) {
+            NEBULA_PANIC("the save tests' world holds more requests than it has room for");
+        }
+        sRequests[sRequestNum] = {pRequest, false, false, SaveRequest::Result_Done};
+        return &sRequests[sRequestNum++];
+    }
 
     uint64_t clockNs(void*) {
         return static_cast< uint64_t >(sClockNs);
@@ -283,13 +309,38 @@ int SaveWorld::startedRequests() {
     return sStarted;
 }
 
+int SaveWorld::pendingRequests() {
+    return sOrderNum;
+}
+
 bool SaveWorld::lastStartedWrite() {
     return sStartedWrite;
 }
 
 void SaveWorld::endRequest(int result) {
-    sRunningPending = false;
-    sRunningResult = static_cast< SaveRequest::Result >(result);
+    if (sOrderNum == 0) {
+        NEBULA_PANIC("the save tests' world ended a request when none was with the host");
+    }
+    const SaveRequest* const pRequest = sOrder[0];
+    memmove(sOrder, sOrder + 1, sizeof(sOrder[0]) * static_cast< size_t >(sOrderNum - 1));
+    sOrderNum--;
+    Request* const pState = requestOf(pRequest);
+    pState->mPending = false;
+    pState->mDeliver = true;
+    pState->mResult = static_cast< SaveRequest::Result >(result);
+}
+
+const u8* SaveWorld::lastWritten(u32* pSize) {
+    *pSize = sWrittenSize;
+    return sWritten;
+}
+
+void SaveWorld::setReadBytes(const u8* pBytes, u32 size) {
+    if (size > sizeof(sReadBytes)) {
+        NEBULA_PANIC("the save tests' read is larger than the world's room");
+    }
+    memcpy(sReadBytes, pBytes, size);
+    sReadSize = size;
 }
 
 void SaveWorld::advanceClockNs(s64 ns) {
@@ -299,32 +350,61 @@ void SaveWorld::advanceClockNs(s64 ns) {
 SaveRequest::SaveRequest() : mName(nullptr), mType(Type_None), mBuffer(nullptr), mSize(0), mReadLength(nullptr) {
 }
 
+// A read the world ended gives its bytes when the code first looks.
 bool SaveRequest::isDone() const {
-    return this != sRunning || !sRunningPending;
+    Request* const pState = requestOf(this);
+    if (pState->mDeliver) {
+        pState->mDeliver = false;
+        if (mType == Type_Read) {
+            if (mReadLength != nullptr) {
+                *mReadLength = sReadSize;
+            }
+            // As the host's: a file longer than the room is not read, and says so (NEBULA_SAVE_TOO_LARGE).
+            if (pState->mResult == Result_Done && sReadSize > mSize) {
+                pState->mResult = Result_Corrupted;
+            } else if (pState->mResult == Result_Done && mBuffer != nullptr) {
+                memcpy(mBuffer, sReadBytes, sReadSize);
+            }
+        }
+    }
+    return !pState->mPending;
 }
 
 SaveRequest::Result SaveRequest::getResult() const {
-    return this == sRunning ? sRunningResult : Result_Done;
+    (void)isDone();
+    return requestOf(this)->mResult;
 }
 
 void SaveRequest::start() {
-    if (this == sRunning && sRunningPending) {
-        NEBULA_PANIC("a save request started while the host still had the one before");
+    Request* const pState = requestOf(this);
+    if (pState->mPending) {
+        NEBULA_PANIC("a save request started while the host still had it");
     }
-    sRunning = this;
-    sRunningPending = true;
-    sRunningResult = Result_Done;
+    pState->mPending = true;
+    pState->mResult = Result_Pending;
+    sOrder[sOrderNum++] = this;
     sStarted++;
     sStartedWrite = mType == Type_Write;
+    if (mType == Type_Write) {
+        sWrittenSize = mSize <= sizeof(sWritten) ? mSize : 0;
+        memcpy(sWritten, mBuffer, sWrittenSize);
+    }
 }
 
-const char* SaveRequest::setWriteSeq(const char* pName, const void*, u32) {
+const char* SaveRequest::setWriteSeq(const char* pName, const void* pBuffer, u32 size) {
     mType = Type_Write;
+    mName = pName;
+    mBuffer = const_cast< void* >(pBuffer);
+    mSize = size;
     return pName;
 }
 
-const char* SaveRequest::setReadSeq(const char* pName, void*, u32, u32*) {
+const char* SaveRequest::setReadSeq(const char* pName, void* pBuffer, u32 capacity, u32* pLength) {
     mType = Type_Read;
+    mName = pName;
+    mBuffer = pBuffer;
+    mSize = capacity;
+    mReadLength = pLength;
     return pName;
 }
 

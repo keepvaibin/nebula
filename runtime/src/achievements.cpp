@@ -7,9 +7,10 @@
 #include <chrono>
 #include <condition_variable>
 #include <ctime>
-#include <fstream>
-#include <iterator>
+#include <cstdint>
 #include <iomanip>
+#include <iostream>
+#include <iterator>
 #include <map>
 #include <cstdio>
 #include <mutex>
@@ -72,9 +73,18 @@ struct State {
     std::condition_variable wake;
     std::filesystem::path path;
     bool loaded = false;
+    // The file is there but could not be read: nothing is written over it until a read succeeds (the writer tries
+    // again before each write); what this session unlocks meanwhile is merged with the file's then.
+    bool load_failed = false;
     bool dirty = false;
     bool writer = false;
+    // The number written in the file and in the state file with each write: a state file whose number differs was
+    // not written with the file (a crash between the two writes) and is written again.
+    std::uint64_t generation = 0u;
     std::map<std::string, std::string> unlocked;  // id -> when (UTC, ISO 8601)
+    // Lines whose id this build does not know (an achievement renamed or removed, a later build's): kept as they are
+    // under [kept] so nothing is lost, never counted, and taken back if a build knows them again.
+    std::map<std::string, std::string> kept;
 };
 
 State& state() {
@@ -103,7 +113,7 @@ void put_json_string(std::string& out, std::string_view text) {
     out += '"';
 }
 
-std::string state_json_locked(const State& s, bool one_line) {
+std::string state_json_locked(const State& s, bool one_line, std::uint64_t generation) {
     const char* const line = one_line ? "" : "\n";
     const char* const indent = one_line ? "" : "  ";
     const char* const item = one_line ? "" : "    ";
@@ -185,6 +195,16 @@ std::string state_json_locked(const State& s, bool one_line) {
     out += line;
     out += indent;
     out += "]";
+    if (!one_line) {
+        // The state file only, last (schema 1 only adds fields): the achievements file's number when both were
+        // written (RC4). The hook's one-line catalog keeps the shape docs/achievements-hook.md gives it.
+        out += ",";
+        out += line;
+        out += indent;
+        out += "\"generation\"";
+        out += colon;
+        out += std::to_string(generation);
+    }
     out += line;
     out += "}";
     out += line;
@@ -207,6 +227,79 @@ std::filesystem::path file_path_locked(const State& s) {
 // An imported unlock's id: one of the catalogue or a mod's key.
 bool importable(std::string_view id) {
     return find(id) != nullptr || (id.starts_with("mod:") && id.size() > 4u && id.size() <= 200u);
+}
+
+// An id the file may hold as unlocked: the catalogue's, or any key unlock_mod takes.
+bool known_key(std::string_view id) {
+    return find(id) != nullptr || (id.starts_with("mod:") && id.size() > 4u);
+}
+
+// Keeps the earlier time of two (ISO 8601: the earlier sorts first).
+bool put_earliest(std::map<std::string, std::string>& map, std::string_view id, std::string_view when) {
+    const auto it = map.find(std::string(id));
+    if (it == map.end()) {
+        map.emplace(std::string(id), std::string(when));
+        return true;
+    }
+    if (std::string_view(it->second) > when) {
+        it->second = std::string(when);
+        return true;
+    }
+    return false;
+}
+
+constexpr std::string_view kGenerationLine = "# generation ";
+constexpr std::string_view kKeptLine = "[kept]";
+
+// What the file holds.
+struct Parsed {
+    std::map<std::string, std::string> unlocked;
+    std::map<std::string, std::string> kept;
+    std::uint64_t generation = 0u;
+    unsigned bad_lines = 0u;  // lines that are none of: blank, a comment, [kept], id=when
+};
+
+bool parse_digits(std::string_view digits, std::uint64_t& value) {
+    if (digits.empty() || digits.size() > 19u || digits.find_first_not_of("0123456789") != std::string_view::npos) {
+        return false;
+    }
+    value = 0u;
+    for (const char c : digits) value = value * 10u + static_cast<std::uint64_t>(c - '0');
+    return true;
+}
+
+Parsed parse_store(std::string_view text) {
+    Parsed parsed;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1u);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1u);
+        if (line.empty() || line == kKeptLine) continue;
+        if (line.find('\0') != std::string_view::npos) {
+            ++parsed.bad_lines;  // a torn write's zeros
+            continue;
+        }
+        if (line.starts_with(kGenerationLine)) {
+            if (!parse_digits(line.substr(kGenerationLine.size()), parsed.generation)) ++parsed.bad_lines;
+            continue;
+        }
+        if (line.front() == '#') continue;
+        const std::size_t eq = line.find('=');
+        if (eq == std::string_view::npos || eq == 0u) {
+            ++parsed.bad_lines;
+            continue;
+        }
+        const std::string_view id = line.substr(0, eq), when = line.substr(eq + 1u);
+        if (when.empty() || when.size() > 32u) {
+            ++parsed.bad_lines;
+            continue;
+        }
+        // The catalogue check merge_locked makes (RC3): an id this build does not know is kept apart, whichever
+        // section held it, so a renamed achievement is never in the file twice as unlocked.
+        (void)put_earliest(known_key(id) ? parsed.unlocked : parsed.kept, id, when);
+    }
+    return parsed;
 }
 
 // `text`'s unlocks into `s` (merge); how many were added or made earlier.
@@ -240,28 +333,141 @@ std::string text_locked(const State& s) {
     return out.str();
 }
 
+// The file: its number, the unlocks, then what this build does not know.
+std::string file_text_locked(const State& s, std::uint64_t generation) {
+    std::string out(kGenerationLine);
+    out += std::to_string(generation);
+    out += '\n';
+    out += text_locked(s);
+    if (!s.kept.empty()) {
+        out += kKeptLine;
+        out += '\n';
+        for (const auto& [key, value] : s.kept) {
+            out += key;
+            out += '=';
+            out += value;
+            out += '\n';
+        }
+    }
+    return out;
+}
+
+std::filesystem::path backup_path_of(const std::filesystem::path& file) {
+    std::filesystem::path backup = file;
+    backup += ".bak";
+    return backup;
+}
+
+// The state file's number; false when it has none (a file from before RC4) or none can be read.
+bool state_generation(const std::filesystem::path& state_file, std::uint64_t& generation) {
+    std::string json;
+    if (io::read_file(state_file, json) != io::ReadResult::Read) return false;
+    const std::size_t at = json.rfind("\"generation\"");
+    if (at == std::string::npos) return false;
+    std::size_t i = json.find(':', at);
+    if (i == std::string::npos) return false;
+    ++i;
+    while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) ++i;
+    std::size_t end = i;
+    while (end < json.size() && json[end] >= '0' && json[end] <= '9') ++end;
+    return parse_digits(std::string_view(json).substr(i, end - i), generation);
+}
+
+void writer_main();
+
+void start_writer_locked(State& s) {
+    s.dirty = true;
+    if (!s.writer) {
+        s.writer = true;
+        std::thread(writer_main).detach();
+    }
+    s.wake.notify_all();
+}
+
+// Reads the file into `s`, merged with what `s` holds (unlocks made while the file could not be read). Missing: an
+// empty store. Unreadable: the backup's unlocks are shown, and load_failed holds every write back (RC1). Lines that
+// cannot be read: the backup's unlocks are merged in, the lines' own kept out, and a clean file written.
+void read_store_locked(State& s) {
+    const std::filesystem::path file = file_path_locked(s);
+    if (!file.empty() && !s.loaded) (void)io::remove_stale_temporaries(file.parent_path());
+    s.loaded = true;
+    std::string text;
+    const io::ReadResult result = file.empty() ? io::ReadResult::Missing : io::read_file(file, text);
+    Parsed parsed;
+    bool use_backup = false;
+    if (result == io::ReadResult::Unreadable) {
+        if (!s.load_failed) {
+            std::cerr << "[achievements] " << file.filename().string()
+                      << " is there but cannot be read: nothing is written over it until it can be\n";
+        }
+        s.load_failed = true;
+        use_backup = true;
+    } else {
+        s.load_failed = false;
+        if (result == io::ReadResult::Read) {
+            parsed = parse_store(text);
+            if (parsed.bad_lines != 0u) {
+                std::cerr << "[achievements] " << parsed.bad_lines << " line(s) of " << file.filename().string()
+                          << " cannot be read: its backup's unlocks are merged in and a clean file written\n";
+                use_backup = true;
+            }
+        }
+    }
+    Parsed backup;
+    bool backup_read = false;
+    std::string backup_text;
+    if (!file.empty() && io::read_file(backup_path_of(file), backup_text) == io::ReadResult::Read) {
+        backup = parse_store(backup_text);
+        backup_read = true;
+    }
+    if (use_backup && backup_read) {
+        for (const auto& [id, when] : backup.unlocked) (void)put_earliest(parsed.unlocked, id, when);
+        for (const auto& [id, when] : backup.kept) (void)put_earliest(parsed.kept, id, when);
+    }
+    for (const auto& [id, when] : parsed.unlocked) (void)put_earliest(s.unlocked, id, when);
+    for (const auto& [id, when] : parsed.kept) (void)put_earliest(s.kept, id, when);
+    if (result != io::ReadResult::Read) return;
+    if (parsed.generation > s.generation) s.generation = parsed.generation;
+    if (parsed.bad_lines != 0u) {
+        start_writer_locked(s);
+        return;
+    }
+    // The last good file, kept beside it: refreshed only by a clean file that holds every unlock the backup holds
+    // (the game never takes one back, so a file with fewer was cut short, and the backup is what it lost).
+    bool covers_backup = true;
+    for (const auto& [id, when] : backup.unlocked) covers_backup = covers_backup && parsed.unlocked.count(id) != 0u;
+    if (!text.empty() && (!backup_read || (covers_backup && backup_text != text))) {
+        (void)io::write_file_atomically(backup_path_of(file), text);
+    } else if (!covers_backup) {
+        std::cerr << "[achievements] " << file.filename().string()
+                  << " holds fewer unlocks than its backup: the backup is kept as it is\n";
+    }
+    // RC4: a state file written with another file (or before the number) is written again with this one.
+    std::uint64_t written = 0u;
+    if (!state_generation(state_path_of(file), written) || written != s.generation) start_writer_locked(s);
+}
+
 void load_locked(State& s) {
     if (s.loaded) return;
-    s.loaded = true;
+    read_store_locked(s);
     const std::filesystem::path file = file_path_locked(s);
-    std::ifstream in(file);
-    std::string line;
-    while (std::getline(in, line)) {
-        const std::size_t eq = line.find('=');
-        if (eq == std::string::npos || eq == 0u) continue;
-        s.unlocked[line.substr(0, eq)] = line.substr(eq + 1u);
-    }
-    in.close();
-    // An import handed over by another process: merged and written now, then its file goes.
-    if (file.empty()) return;
+    // An import handed over by another process: merged and written now, then its file goes. Not while the file
+    // cannot be read: the import waits for a session that can merge it.
+    if (file.empty() || s.load_failed) return;
     const std::filesystem::path import = file.parent_path() / std::string(kImportFileName);
     std::error_code error;
     if (!std::filesystem::is_regular_file(import, error)) return;
-    std::ifstream pending(import, std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(pending)), std::istreambuf_iterator<char>());
-    pending.close();
-    if (merge_locked(s, text) == 0u || io::write_file_atomically(file, text_locked(s))) {
+    std::string text;
+    if (io::read_file(import, text) != io::ReadResult::Read) return;
+    if (merge_locked(s, text) == 0u) {
         std::filesystem::remove(import, error);
+        return;
+    }
+    const std::uint64_t generation = s.generation + 1u;
+    if (io::write_file_atomically(file, file_text_locked(s, generation))) {
+        s.generation = generation;
+        std::filesystem::remove(import, error);
+        start_writer_locked(s);  // the state file follows
     }
 }
 
@@ -272,19 +478,28 @@ bool write_waiting() {
     std::string contents;
     std::string json;
     std::filesystem::path path;
+    std::uint64_t generation = 0u;
     {
         const std::lock_guard<std::mutex> lock(s.mutex);
         if (!s.dirty) return true;
+        // RC1: never over a file that could not be read; read it again first, and wait while it still cannot be.
+        if (!s.loaded || s.load_failed) {
+            read_store_locked(s);
+            if (s.load_failed) return false;
+        }
         s.dirty = false;
-        contents = text_locked(s);
-        json = state_json_locked(s, false);
+        generation = s.generation + 1u;
+        contents = file_text_locked(s, generation);
+        json = state_json_locked(s, false, generation);
         path = file_path_locked(s);
     }
-    // The state file follows the unlocks' own; a failed state write is tried again with the next.
-    if (path.empty() || (io::write_file_atomically(path, contents) && io::write_file_atomically(state_path_of(path), json))) {
-        return true;
-    }
+    if (path.empty()) return true;
+    // The state file follows the unlocks' own, with the same number; a failed state write is tried again with the next.
+    const bool file_written = io::write_file_atomically(path, contents);
+    const bool state_written = file_written && io::write_file_atomically(state_path_of(path), json);
     const std::lock_guard<std::mutex> lock(s.mutex);
+    if (file_written && generation > s.generation) s.generation = generation;
+    if (state_written) return true;
     s.dirty = true;
     return false;
 }
@@ -405,8 +620,9 @@ void load() {
     {
         const std::lock_guard<std::mutex> lock(s.mutex);
         load_locked(s);
+        if (s.load_failed) return;
         state_file = state_path_of(file_path_locked(s));
-        json = state_json_locked(s, false);
+        json = state_json_locked(s, false, s.generation);
     }
     // A store from before the state file (or one removed): written now, so a reader finds it from the start.
     std::error_code error;
@@ -420,7 +636,7 @@ std::string state_json(bool one_line) {
     State& s = state();
     const std::lock_guard<std::mutex> lock(s.mutex);
     load_locked(s);
-    return state_json_locked(s, one_line);
+    return state_json_locked(s, one_line, s.generation);
 }
 
 std::pair<unsigned, unsigned> counts() {
@@ -477,7 +693,10 @@ void set_path_for_tests(const std::filesystem::path& path) {
     const std::lock_guard<std::mutex> lock(s.mutex);
     s.path = path;
     s.loaded = false;
+    s.load_failed = false;
     s.dirty = false;
+    s.generation = 0u;
     s.unlocked.clear();
+    s.kept.clear();
 }
 }  // namespace galaxy::achievements

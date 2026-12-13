@@ -320,6 +320,34 @@ int main() {
             read_text(settings_path).find("audio_wiimote_speaker_gain=0.5") != std::string::npos,
         "the Wiimote sounds gain is saved with the other audio settings");
 
+    // The sound profile (audio_dsp.h): Authored, Auto and speakers by default; each choice written reads back; an unknown
+    // word leaves the default.
+    write_text(settings_path, "audio_master_gain=1\n");
+    galaxy::load_runtime_settings_from_file();
+    passed &= expect(galaxy::get_runtime_settings().audio.profile == galaxy::SoundProfile::Authored &&
+                         galaxy::get_runtime_settings().audio.space == galaxy::SoundSpace::Auto &&
+                         !galaxy::get_runtime_settings().audio.headphones,
+                     "the sound profile is Authored, its space Auto, on speakers, by default");
+    write_text(settings_path, "audio_profile=native\naudio_space=open_space\naudio_headphones=1\n");
+    galaxy::load_runtime_settings_from_file();
+    passed &= expect(galaxy::get_runtime_settings().audio.profile == galaxy::SoundProfile::Native &&
+                         galaxy::get_runtime_settings().audio.space == galaxy::SoundSpace::OpenSpace &&
+                         galaxy::get_runtime_settings().audio.headphones,
+                     "the Native profile, a fixed space and headphones read from the file");
+    {
+        const bool saved = galaxy::save_runtime_settings_to_file();
+        const std::string written = read_text(settings_path);
+        passed &= expect(saved && written.find("audio_profile=native\n") != std::string::npos &&
+                             written.find("audio_space=open_space\n") != std::string::npos &&
+                             written.find("audio_headphones=1\n") != std::string::npos,
+                         "the sound profile, space and headphones are written back");
+    }
+    write_text(settings_path, "audio_profile=loud\naudio_space=hall\n");
+    galaxy::load_runtime_settings_from_file();
+    passed &= expect(galaxy::get_runtime_settings().audio.profile == galaxy::SoundProfile::Authored &&
+                         galaxy::get_runtime_settings().audio.space == galaxy::SoundSpace::Auto,
+                     "an unknown profile or space word leaves the default");
+
     // Speakers (the surround law, test 11): the old audio_sound_output is read once into audio_speakers and never
     // written again; a stored choice reads back.
     struct OldOutput {

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -51,13 +52,28 @@ constexpr std::uint32_t kOpHandshake = 0u;
 constexpr std::uint32_t kOpFrame = 1u;
 constexpr std::uint32_t kOpClose = 2u;
 
-std::mutex s_mutex;
-std::condition_variable s_wake;
-std::string s_client_id;
-Activity s_activity;
-bool (*s_enabled_provider)() = nullptr;
-bool s_dirty = true;
-bool s_started = false;
+// RC9: never destroyed, so the worker never meets a destroyed mutex or activity while the process ends; it is joined
+// from the shutdown (stop) after it has cleared the status and closed the pipe.
+struct Shared {
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::condition_variable ended_wake;
+    std::string client_id;
+    Activity activity;
+    bool (*enabled_provider)() = nullptr;
+    bool dirty = true;
+    bool started = false;
+    bool stopping = false;
+    bool ended = false;
+    std::thread thread;
+    // Tests: where the worker looks for Discord in place of its own pipe or socket names.
+    std::string pipe_for_tests;
+};
+
+Shared& shared() {
+    static Shared* s = new Shared;
+    return *s;
+}
 }  // namespace
 
 std::string json_string(std::string_view text) {
@@ -139,8 +155,13 @@ public:
     Pipe& operator=(const Pipe&) = delete;
     bool open() {
         if (event_ == nullptr) return false;
+        std::wstring prefix = L"\\\\.\\pipe\\discord-ipc-";
+        {
+            const std::lock_guard<std::mutex> lock(shared().mutex);
+            if (!shared().pipe_for_tests.empty()) prefix.assign(shared().pipe_for_tests.begin(), shared().pipe_for_tests.end());
+        }
         for (int i = 0; i < 10; ++i) {
-            const std::wstring name = L"\\\\.\\pipe\\discord-ipc-" + std::to_wstring(i);
+            const std::wstring name = prefix + std::to_wstring(i);
             handle_ = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED,
                                   nullptr);
             if (handle_ != INVALID_HANDLE_VALUE) return true;
@@ -212,6 +233,14 @@ public:
     Pipe(const Pipe&) = delete;
     Pipe& operator=(const Pipe&) = delete;
     bool open() {
+        {
+            std::string base;
+            {
+                const std::lock_guard<std::mutex> lock(shared().mutex);
+                base = shared().pipe_for_tests;
+            }
+            if (!base.empty()) return connect_in(base) == Found::kYes;
+        }
         // Where Discord makes it: the folder in TMPDIR on a Mac, XDG_RUNTIME_DIR on Linux (TMP and TEMP where those are
         // set), and on Linux the Flatpak and Snap builds' folders under it.
         const char* const folders[] = {std::getenv("XDG_RUNTIME_DIR"), std::getenv("TMPDIR"), std::getenv("TMP"),
@@ -320,6 +349,7 @@ private:
 #endif
 
 void worker() {
+    Shared& s = shared();
     Pipe pipe;
     std::uint32_t nonce = 1u;
     const std::int64_t start = std::chrono::duration_cast<std::chrono::seconds>(
@@ -329,15 +359,28 @@ void worker() {
     for (;;) {
         std::string client_id;
         Activity activity;
-        bool enabled = false, dirty = false;
+        bool enabled = false, dirty = false, stopping = false;
         {
-            std::unique_lock<std::mutex> lock(s_mutex);
-            s_wake.wait_for(lock, std::chrono::seconds(1), [] { return s_dirty; });
-            client_id = s_client_id;
-            activity = s_activity;
-            enabled = s_enabled_provider == nullptr || s_enabled_provider();
-            dirty = s_dirty;
-            s_dirty = false;
+            std::unique_lock<std::mutex> lock(s.mutex);
+            s.wake.wait_for(lock, std::chrono::seconds(1), [&s] { return s.dirty || s.stopping; });
+            stopping = s.stopping;
+            client_id = s.client_id;
+            activity = s.activity;
+            // The provider reads the settings, which may be going away once stopping: not asked then.
+            enabled = !stopping && (s.enabled_provider == nullptr || s.enabled_provider());
+            dirty = s.dirty;
+            s.dirty = false;
+        }
+        if (stopping) {
+            // RC9: the game is ending. The status is cleared before the pipe closes (Discord would otherwise show it
+            // until it notices the pipe gone), each write bounded by the pipe's 2 s.
+            if (pipe.is_open()) {
+                if (shown) (void)pipe.write(frame(kOpFrame, set_activity_json(process_id(), {}, start, nonce++, true)));
+                (void)pipe.write(frame(kOpClose, "{}"));
+                pipe.close();
+                std::fprintf(stderr, "[discord] status cleared at exit\n");
+            }
+            break;
         }
         if (!enabled || client_id.empty()) {
             if (pipe.is_open()) {
@@ -358,8 +401,18 @@ void worker() {
             bool ok = pipe.write(frame(kOpHandshake, handshake_json(client_id)));
             // Discord answers READY (or closes on an unknown application) within a moment.
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-            while (ok && ready.size() < 8u && std::chrono::steady_clock::now() < deadline) {
+            const auto stop_asked = [&s] {
+                const std::lock_guard<std::mutex> lock(s.mutex);
+                return s.stopping;
+            };
+            while (ok && ready.size() < 8u && std::chrono::steady_clock::now() < deadline && !stop_asked()) {
                 ok = pipe.read_wait(&ready, 300);
+            }
+            if (stop_asked()) {
+                // The game is ending during the handshake: nothing was shown, so nothing to clear.
+                (void)pipe.write(frame(kOpClose, "{}"));
+                pipe.close();
+                continue;  // the next turn sees stopping and ends
             }
             if (!ok || ready.size() < 8u || static_cast<unsigned char>(ready[0]) != kOpFrame) {
                 std::fprintf(stderr, "[discord] no answer to the handshake; retrying in 15 s\n");
@@ -381,10 +434,15 @@ void worker() {
         if (!pipe.drain(nullptr)) {
             pipe.close();
             shown = false;
-            std::lock_guard<std::mutex> lock(s_mutex);
-            s_dirty = true;  // shown again once Discord is back
+            std::lock_guard<std::mutex> lock(s.mutex);
+            s.dirty = true;  // shown again once Discord is back
         }
     }
+    {
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        s.ended = true;
+    }
+    s.ended_wake.notify_all();
 }
 }  // namespace
 #endif
@@ -397,19 +455,33 @@ bool supported() noexcept {
 #endif
 }
 
+namespace {
+// RC9: a process that ends without the host's own stop (a return from main, exit()) still clears the status: the
+// worker is alive while exit() runs its handlers (threads end only after them), and this runs before the statics the
+// handlers registered earlier are destroyed.
+void stop_at_exit() {
+    (void)stop(std::chrono::milliseconds(2500));
+}
+}  // namespace
+
 void start(std::string client_id) {
-    std::lock_guard<std::mutex> lock(s_mutex);
-    if (s_started) return;
-    s_started = true;
-    s_client_id = std::move(client_id);
+    Shared& s = shared();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (s.started) return;
+    static const bool registered = std::atexit(stop_at_exit) == 0;
+    (void)registered;
+    s.started = true;
+    s.client_id = std::move(client_id);
+    s.stopping = false;
+    s.ended = false;
+    s.dirty = true;
 #if defined(_WIN32)
-    if (s_client_id.empty()) return;
-    std::thread thread(worker);
-    (void)SetThreadPriority(thread.native_handle(), THREAD_PRIORITY_BELOW_NORMAL);
-    thread.detach();  // ends with the process
+    if (s.client_id.empty()) return;
+    s.thread = std::thread(worker);
+    (void)SetThreadPriority(s.thread.native_handle(), THREAD_PRIORITY_BELOW_NORMAL);
 #elif NEBULA_DISCORD_SOCKET
-    if (s_client_id.empty()) return;
-    std::thread([] {
+    if (s.client_id.empty()) return;
+    s.thread = std::thread([] {
 #if defined(__APPLE__)
         (void)pthread_setname_np("Nebula Discord");
         (void)pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);  // below the game's threads
@@ -418,21 +490,51 @@ void start(std::string client_id) {
         (void)setpriority(PRIO_PROCESS, 0, 5);  // Linux: this thread only, below the game's threads
 #endif
         worker();
-    }).detach();  // ends with the process
+    });
 #endif
 }
 
+bool stop(std::chrono::milliseconds limit) {
+    Shared& s = shared();
+    std::unique_lock<std::mutex> lock(s.mutex);
+    if (!s.started) return true;
+    if (!s.thread.joinable()) {
+        s.started = false;  // no worker (no client id, or a system without Discord's IPC)
+        return true;
+    }
+    s.stopping = true;
+    s.wake.notify_all();
+    if (!s.ended_wake.wait_for(lock, limit, [&s] { return s.ended; })) {
+        // Still in a write or the handshake past the limit: left to end by itself (the state is never destroyed).
+        return false;
+    }
+    std::thread thread = std::move(s.thread);
+    s.started = false;
+    s.stopping = false;
+    lock.unlock();
+    thread.join();
+    return true;
+}
+
 void set_enabled_provider(bool (*provider)()) {
-    std::lock_guard<std::mutex> lock(s_mutex);
-    s_enabled_provider = provider;
+    std::lock_guard<std::mutex> lock(shared().mutex);
+    shared().enabled_provider = provider;
 }
 
 void set_activity(const Activity& activity) {
-    std::lock_guard<std::mutex> lock(s_mutex);
-    if (s_activity.details == activity.details && s_activity.state == activity.state) return;
-    s_activity = activity;
-    s_dirty = true;
-    s_wake.notify_one();
+    Shared& s = shared();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    if (s.activity.details == activity.details && s.activity.state == activity.state) return;
+    s.activity = activity;
+    s.dirty = true;
+    s.wake.notify_one();
 }
+
+namespace detail {
+void set_pipe_for_tests(std::string name) {
+    std::lock_guard<std::mutex> lock(shared().mutex);
+    shared().pipe_for_tests = std::move(name);
+}
+}  // namespace detail
 
 }  // namespace galaxy::discord

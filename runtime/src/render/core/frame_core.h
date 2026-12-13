@@ -152,6 +152,7 @@ struct GpuMesh {
     std::uint32_t object_slots_first = 0u, object_slots_count = 0u;
     std::uint32_t form_maps_first = 0u, form_maps_count = 0u;  // in its model's form_maps
     RtLook look{};
+    RtRecordUse surface{};  // what a hit on it is (registries.cpp surface_of); none: the look's own words
     std::uint32_t arena = 0u;
     std::uint32_t model = 0u;
     std::uint32_t material = NEBULA_MODEL_NONE;  // its model's material (NebulaModelMesh.material); none on its own

@@ -19,17 +19,20 @@ set(galaxy_rt_common
     "${galaxy_rt_dir}/rt_denoiser.cpp"
     "${galaxy_rt_dir}/rt_shaders.cpp"
     "${galaxy_rt_dir}/rt_geometry.cpp"
+    "${galaxy_rt_dir}/rt_omm_upload.cpp"
+    "${galaxy_rt_dir}/rt_pose_pass.cpp" "${galaxy_rt_dir}/vis_buffer.cpp"
     "${galaxy_rt_dir}/rt_scene.cpp")
 
 # RenderCore's part (core/rt_walk.h): the frame graph and its glue. NEBULA_RT_HOST, set on the two renderers' targets below, is
 # what makes render_core.h call it; every other target (Direct3D 11, Metal, the SDL builds) gets inline no-ops and none of it.
 set(galaxy_rt_walk "${galaxy_rt_render_dir}/core/rt_walk.cpp" "${galaxy_rt_render_dir}/core/rt_glue.cpp"
-    "${galaxy_rt_render_dir}/core/rt_emitters.cpp"
+    "${galaxy_rt_render_dir}/core/rt_emitters.cpp" "${galaxy_rt_render_dir}/core/rt_records.cpp"
     "${galaxy_rt_render_dir}/../rt_game_bridge.cpp")
 
 if(TARGET galaxy_render)
     target_sources(galaxy_render PRIVATE ${galaxy_rt_common} "${galaxy_rt_dir}/rt_backend_d3d12.cpp" ${galaxy_rt_walk})
     target_compile_definitions(galaxy_render PRIVATE NEBULA_RT_HOST=1)
+    target_link_libraries(galaxy_render PRIVATE galaxy_pbr)  # the surfaces and suns (pbr/pbr_sources.cmake)
     if(GALAXY_RT_SHADER_DIR_DXIL)
         target_include_directories(galaxy_render PRIVATE "${GALAXY_RT_SHADER_DIR_DXIL}")
         target_compile_definitions(galaxy_render PRIVATE GALAXY_RT_DXIL=1)
@@ -39,6 +42,7 @@ endif()
 if(TARGET galaxy_render_vk)
     target_sources(galaxy_render_vk PRIVATE ${galaxy_rt_common} "${galaxy_rt_render_dir}/vk/rt_vk_backend.cpp" ${galaxy_rt_walk})
     target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_RT_HOST=1)
+    target_link_libraries(galaxy_render_vk PRIVATE galaxy_pbr)
     target_link_libraries(galaxy_render_vk PRIVATE ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
     if(GALAXY_RT_SHADER_DIR_SPIRV)
         target_include_directories(galaxy_render_vk PRIVATE "${GALAXY_RT_SHADER_DIR_SPIRV}")
@@ -57,6 +61,7 @@ if(GALAXY_RT_SHADER_DIR_DXIL)
     target_compile_definitions(galaxy_rt_caps_tests PRIVATE GALAXY_RT_DXIL=1)
 endif()
 galaxy_test(galaxy_rt_geometry_tests SOURCES "${galaxy_rt_dir}/rt_geometry_tests.cpp" "${galaxy_rt_dir}/rt_geometry.cpp"
+    "${galaxy_rt_dir}/rt_omm_upload.cpp" "${galaxy_rt_dir}/rt_pose_pass.cpp" "${galaxy_rt_dir}/vis_buffer.cpp" "${galaxy_rt_render_dir}/affine.cpp"
     "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp" "${galaxy_rt_dir}/rt_active.cpp"
     "${galaxy_rt_dir}/rt_caps.cpp")
 galaxy_test(galaxy_rt_backend_fake_tests SOURCES "${galaxy_rt_dir}/rt_backend_fake_tests.cpp"
@@ -87,9 +92,13 @@ endif()
 galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_tests.cpp" "${galaxy_rt_render_dir}/core/rt_walk.cpp"
     "${galaxy_rt_render_dir}/affine.cpp"
     "${galaxy_rt_render_dir}/core/rt_emitters.cpp" "${galaxy_rt_render_dir}/core/rt_stages.cpp"
-    "${galaxy_rt_dir}/rt_geometry.cpp" "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp"
-    "${galaxy_rt_dir}/rt_active.cpp" "${galaxy_rt_dir}/rt_caps.cpp" "${galaxy_rt_dir}/rt_shaders.cpp")
+    "${galaxy_rt_dir}/rt_geometry.cpp" "${galaxy_rt_dir}/rt_omm_upload.cpp" "${galaxy_rt_dir}/rt_pose_pass.cpp" "${galaxy_rt_dir}/vis_buffer.cpp"
+    "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp" "${galaxy_rt_dir}/rt_active.cpp" "${galaxy_rt_dir}/rt_caps.cpp"
+    "${galaxy_rt_dir}/rt_shaders.cpp")
+# The pak's surfaces and suns on the importer's golden section.
+galaxy_test(galaxy_rt_records_tests SOURCES "${galaxy_rt_render_dir}/core/rt_records_tests.cpp" "${galaxy_rt_render_dir}/core/rt_records.cpp"
+    "${galaxy_rt_render_dir}/core/rt_stages.cpp" LIBS galaxy_pbr ARGS "${galaxy_rt_render_dir}/pbr/pbr_pak_golden.txt")
 galaxy_test(galaxy_world_lights_tests SOURCES "${galaxy_rt_render_dir}/core/world_lights_tests.cpp" "${galaxy_rt_render_dir}/core/world_lights.cpp")
-foreach(name rt_caps rt_geometry rt_backend_fake rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser rt_walk world_lights)
+foreach(name rt_caps rt_geometry rt_backend_fake rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser rt_walk rt_records world_lights)
     target_include_directories(galaxy_${name}_tests PRIVATE ${galaxy_rt_test_includes})
 endforeach()

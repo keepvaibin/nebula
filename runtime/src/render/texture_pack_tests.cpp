@@ -513,9 +513,14 @@ void test_reload(const std::filesystem::path& root) {
     TexturePackSettings settings{};
     settings.packs = {folder};
     settings.budget_bytes = 64ull << 20;
+    expect(packs.replacing() == TexturePacks::Replacing::Off, "replacing: nothing before the packs are configured");
     packs.configure(settings);
+    expect(packs.replacing() == TexturePacks::Replacing::Pending && packs.live_generation() == 0u,
+           "replacing: pending while the first index is built (any map may be replaced)");
     std::vector<std::pair<std::uint32_t, TexturePackPixels>> uploads;
     expect(pump_until(packs, uploads, [&] { return packs.stats().names == 1u; }), "reload: first index, one texture");
+    const std::uint64_t first_generation = packs.live_generation();
+    expect(packs.replacing() == TexturePacks::Replacing::Live && first_generation != 0u, "replacing: live once the index is");
     expect(packs.live_reload() == 0u, "reload: the first index answers reload 0");
     expect(write_png(folder / "IconCmpr.png", 8u, 8u, pixels.data()), "reload: second picture written");
     packs.configure(settings);
@@ -526,11 +531,17 @@ void test_reload(const std::filesystem::path& root) {
     expect(packs.stats().names == 1u, "reload: the same settings build nothing");
     settings.reload = 1u;
     packs.configure(settings);
+    expect(packs.replacing() == TexturePacks::Replacing::Pending, "replacing: pending again while the new index is built");
     bool changed = false;
     expect(pump_until(packs, uploads, [&] { return packs.live_reload() == 1u; }, &changed) && changed,
            "reload: a new number builds the index again and the cache looks its textures up again");
     expect(packs.stats().names == 2u && packs.find(name_hash("IconCmpr")) != TexturePacks::kNone,
            "reload: the picture added since is found");
+    expect(packs.replacing() == TexturePacks::Replacing::Live && packs.live_generation() != first_generation,
+           "replacing: live with another generation once the new index is");
+    settings.enabled = false;
+    packs.configure(settings);
+    expect(packs.replacing() == TexturePacks::Replacing::Off, "replacing: nothing once the packs are off");
     packs.shutdown();
 }
 

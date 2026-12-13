@@ -1,4 +1,5 @@
 #include "Game/NPC/LuigiNPC.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Demo/AstroDemoFunction.hpp"
 #include "Game/LiveActor/ModelObj.hpp"
 #include "Game/LiveActor/Nerve.hpp"
@@ -196,6 +197,7 @@ void LuigiNPC::initAfterPlacement() {
 
     if (MR::getFirstPolyOnLineToMap(&result, &poly, mPosition, front * 500.0f)) {
         mPosition.set(result - (front * ::sTreeDist));
+        MotionSignal::newLife(this);  // J12: placed against the tree
         MR::onCalcShadow(this, nullptr);
         MR::offBind(this);
     }
