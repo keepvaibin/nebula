@@ -205,8 +205,6 @@ struct PageMod {
                                     const std::vector<std::pair<std::string, std::string>>& values);
 // How many entries the log keeps (a walk, nothing copied).
 [[nodiscard]] std::uint32_t kept();
-// In a harness run, one row of the log page as the fact `modlog.page {"row", "label", "value"}`.
-void page_fact(std::uint32_t row, std::string_view label, std::string_view value);
 // In a harness run, a fact `key` with `json` as its value (the host's screens: consent 2.6); nothing otherwise.
 void fact(const std::string& key, const std::string& json);
 // Whether this run has the harness, so a screen builds its facts' JSON only then.

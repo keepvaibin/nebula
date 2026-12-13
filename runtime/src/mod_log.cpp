@@ -395,17 +395,6 @@ bool facts_wanted() {
     return harness_fact() != nullptr;
 }
 
-void page_fact(std::uint32_t row, std::string_view label, std::string_view value) {
-    const LumaModLogFact write = harness_fact();
-    if (write == nullptr) return;
-    std::string json = "{\"row\":" + std::to_string(row) + ",\"label\":";
-    append_json(json, label);
-    json += ",\"value\":";
-    append_json(json, value);
-    json += '}';
-    write("modlog.page", json.c_str());
-}
-
 void entry_fact(std::string_view mod, std::uint32_t pages, std::string_view text) {
     const LumaModLogFact write = harness_fact();
     if (write == nullptr) return;
