@@ -4,13 +4,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <fstream>
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+
+#include <psapi.h>
 #else
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -52,6 +57,103 @@ void advise_will_need(const void* data, std::size_t size) {
         (void)madvise(reinterpret_cast<void*>(at), static_cast<std::size_t>(piece), MADV_WILLNEED);
         at += piece;
     }
+}
+#endif
+
+// Tests' failing drive (AssetStore::fail_next_reads): reads left to fail.
+std::atomic<unsigned> g_reads_to_fail{0u};
+
+// One read from the drive into `dst`: false when the system gave less than all of it. `error` is the system's code.
+#if defined(_WIN32)
+bool read_from_drive(HANDLE file, std::uint64_t position, std::size_t size, void* dst, unsigned long* error) {
+    for (unsigned left = g_reads_to_fail.load(std::memory_order_relaxed); left != 0u;) {
+        if (g_reads_to_fail.compare_exchange_weak(left, left - 1u, std::memory_order_relaxed)) {
+            *error = ERROR_CRC;
+            return false;
+        }
+    }
+    // One event a thread, so reads of different threads run at once. The readers are a few long-lived threads, so
+    // the events are not closed.
+    thread_local const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    auto* out = static_cast<std::uint8_t*>(dst);
+    while (size != 0) {
+        OVERLAPPED overlapped{};
+        overlapped.Offset = static_cast<DWORD>(position);
+        overlapped.OffsetHigh = static_cast<DWORD>(position >> 32);
+        overlapped.hEvent = done;
+        const DWORD wanted = static_cast<DWORD>(std::min<std::size_t>(size, 1u << 30));
+        DWORD got = 0;
+        if (!ReadFile(file, out, wanted, nullptr, &overlapped) && GetLastError() != ERROR_IO_PENDING) {
+            *error = GetLastError();
+            return false;
+        }
+        if (!GetOverlappedResult(file, &overlapped, &got, TRUE) || got == 0) {
+            *error = got == 0 && GetLastError() == ERROR_SUCCESS ? ERROR_HANDLE_EOF : GetLastError();
+            return false;
+        }
+        out += got;
+        position += got;
+        size -= got;
+    }
+    return true;
+}
+#else
+bool read_from_drive(int file, std::uint64_t position, std::size_t size, void* dst, unsigned long* error) {
+    for (unsigned left = g_reads_to_fail.load(std::memory_order_relaxed); left != 0u;) {
+        if (g_reads_to_fail.compare_exchange_weak(left, left - 1u, std::memory_order_relaxed)) {
+            *error = EIO;
+            return false;
+        }
+    }
+    auto* out = static_cast<std::uint8_t*>(dst);
+    while (size != 0) {
+        const ssize_t got = pread(file, out, size, static_cast<off_t>(position));
+        if (got <= 0) {
+            *error = got == 0 ? 0u : static_cast<unsigned long>(errno);
+            return false;
+        }
+        out += got;
+        position += static_cast<std::uint64_t>(got);
+        size -= static_cast<std::size_t>(got);
+    }
+    return true;
+}
+#endif
+
+#if defined(_WIN32)
+// The system's names of the open stores' files (K32GetMappedFileNameW of their views: "\Device\HarddiskVolume3\...\game.pak"),
+// for in_store_view. Fixed buffers, written once each before the count that publishes them; a file opened again (a
+// mods' store cooked again, replace_overlay) is the name it had.
+constexpr std::size_t kStoreNames = 16u;
+constexpr std::size_t kStoreNameChars = 1024u;
+wchar_t g_store_names[kStoreNames][kStoreNameChars];
+std::atomic<std::size_t> g_store_name_count{0u};
+std::atomic_flag g_store_name_writing = ATOMIC_FLAG_INIT;
+
+bool same_name(const wchar_t* a, const wchar_t* b) noexcept {
+    return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
+}
+
+void note_store_view(const void* view) noexcept {
+    wchar_t name[kStoreNameChars];
+    const DWORD length = K32GetMappedFileNameW(GetCurrentProcess(), const_cast<void*>(view), name, kStoreNameChars);
+    if (length == 0u || length >= kStoreNameChars - 1u) {
+        std::fprintf(stderr, "[store] the store's file has no name the crash report can know it by (error %lu)\n", GetLastError());
+        return;
+    }
+    name[length] = L'\0';
+    while (g_store_name_writing.test_and_set(std::memory_order_acquire)) {
+    }
+    const std::size_t count = g_store_name_count.load(std::memory_order_relaxed);
+    bool known = false;
+    for (std::size_t i = 0; i < count && !known; ++i) known = same_name(g_store_names[i], name);
+    if (!known && count < kStoreNames) {
+        std::wmemcpy(g_store_names[count], name, length + 1u);
+        g_store_name_count.store(count + 1u, std::memory_order_release);
+    } else if (!known) {
+        std::fprintf(stderr, "[store] %zu stores' files are known to the crash report already: this one is not\n", kStoreNames);
+    }
+    g_store_name_writing.clear(std::memory_order_release);
 }
 #endif
 
@@ -299,6 +401,9 @@ bool AssetStore::open(const std::filesystem::path& path) {
         close();
         return false;
     }
+#if defined(_WIN32)
+    note_store_view(view_);
+#endif
     return true;
 }
 
@@ -448,41 +553,41 @@ bool AssetStore::read(std::uint64_t position, std::size_t size, void* dst) const
         std::memcpy(dst, image_ + position, size);
         return true;
     }
+    // ST7: a read the drive refused is tried once more (a drive waking, a network share's hiccup, a USB drive's reset)
+    // and said; a second refusal is the caller's failure to report.
+    unsigned long error = 0;
+    if (read_from_drive(file_, position, size, dst, &error)) return true;
+    std::fprintf(stderr, "[store] a read of %zu bytes at %llu failed (error %lu): trying it again\n", size,
+                 static_cast<unsigned long long>(position), error);
+    if (read_from_drive(file_, position, size, dst, &error)) return true;
+    std::fprintf(stderr, "[store] the read of %zu bytes at %llu failed again (error %lu): the game content could not be read\n",
+                 size, static_cast<unsigned long long>(position), error);
+    return false;
+}
+
+void AssetStore::fail_next_reads(unsigned count) noexcept {
+    g_reads_to_fail.store(count, std::memory_order_relaxed);
+}
+
+bool in_store_view(std::uintptr_t address) noexcept {
 #if defined(_WIN32)
-    // One event a thread, so reads of different threads run at once. The readers are a few long-lived threads, so
-    // the events are not closed.
-    thread_local const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    auto* out = static_cast<std::uint8_t*>(dst);
-    while (size != 0) {
-        OVERLAPPED overlapped{};
-        overlapped.Offset = static_cast<DWORD>(position);
-        overlapped.OffsetHigh = static_cast<DWORD>(position >> 32);
-        overlapped.hEvent = done;
-        const DWORD wanted = static_cast<DWORD>(std::min<std::size_t>(size, 1u << 30));
-        DWORD got = 0;
-        if (!ReadFile(file_, out, wanted, nullptr, &overlapped) && GetLastError() != ERROR_IO_PENDING) {
-            return false;
-        }
-        if (!GetOverlappedResult(file_, &overlapped, &got, TRUE) || got == 0) {
-            return false;
-        }
-        out += got;
-        position += got;
-        size -= got;
+    MEMORY_BASIC_INFORMATION region{};
+    if (VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) != sizeof(region) || region.Type != MEM_MAPPED) {
+        return false;
     }
+    wchar_t name[kStoreNameChars];
+    const DWORD length = K32GetMappedFileNameW(GetCurrentProcess(), reinterpret_cast<void*>(address), name, kStoreNameChars);
+    if (length == 0u || length >= kStoreNameChars - 1u) return false;
+    name[length] = L'\0';
+    const std::size_t count = g_store_name_count.load(std::memory_order_acquire);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (same_name(g_store_names[i], name)) return true;
+    }
+    return false;
 #else
-    auto* out = static_cast<std::uint8_t*>(dst);
-    while (size != 0) {
-        const ssize_t got = pread(file_, out, size, static_cast<off_t>(position));
-        if (got <= 0) {
-            return false;
-        }
-        out += got;
-        position += static_cast<std::uint64_t>(got);
-        size -= static_cast<std::size_t>(got);
-    }
+    (void)address;
+    return false;
 #endif
-    return true;
 }
 
 std::optional<Entry> AssetStore::entry(std::int32_t index) const {

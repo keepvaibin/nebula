@@ -73,6 +73,8 @@ public:
     // process can replace them. Views given out by map_private are the caller's to unmap. Nothing may read the store
     // after; the process ends next.
     void let_go_of_files() noexcept;
+    // Tests: the next `count` reads from the drive fail as a failing drive's would (ST7), before the drive is asked.
+    static void fail_next_reads(unsigned count) noexcept;
     // The system wants memory: the read-only view's pages leave this process (Linux, Android; they stay in the file
     // cache and come back on the next read, the same bytes at the same addresses). Windows trims a view by itself.
     void release_pages() const noexcept;
@@ -141,6 +143,13 @@ private:
     std::string game_id_;
     unsigned revision_ = 0;
 };
+
+// An address inside a view of an open store's file: the read-only view or one map_private gave, of the game's store or
+// a mods' (Windows; elsewhere false). An in-page error there is the drive failing to give the store's bytes (the
+// drive gone, asleep or failing): the game content could not be read (NEB-S08), whichever code touched it, not a fault
+// of the game's. No heap and no lock: the crash handler's. The views are known by the file they map (the system's name
+// for it, taken when the store opened), so a view made and let go later needs no list of its own.
+[[nodiscard]] bool in_store_view(std::uintptr_t address) noexcept;
 
 // The store's name for a game or mod path (cook/store.rs store_path): an archive or compressed file loses its ".arc" or
 // ".szs", and an archive in a stage's folder (StageData/<S>/<S>Scenario.arc) is in StageData. A store path maps to itself.
