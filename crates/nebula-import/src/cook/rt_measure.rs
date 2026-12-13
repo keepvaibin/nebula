@@ -11,7 +11,7 @@
 
 use super::hit_record::{self, Class, Reading};
 use super::model_ir::{MaterialIr, ModelIr, PbrMaterial, NONE, PBR_EMISSIVE, PBR_METAL_ROUGH};
-use super::model_write::{flatten, mesh_bounds, model_curves, MeshStreams};
+use super::model_write::{flatten, mesh_bounds, MeshStreams};
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -175,8 +175,8 @@ impl Measure {
 /// What a near model gives its far twins: each material's area (its meshes' triangles, square units).
 pub fn twin_areas(ir: &ModelIr) -> Vec<f64> {
     let mut area = vec![0.0f64; ir.materials.len()];
-    let curved = model_curves(ir);
-    let Ok(meshes) = ir.shapes.iter().map(|s| flatten(&ir.arrays, s, curved.as_ref())).collect::<Result<Vec<MeshStreams>>>() else {
+    // Areas are of the plain triangles alone: the refinement is not wanted.
+    let Ok(meshes) = ir.shapes.iter().map(|s| flatten(&ir.arrays, s, None)).collect::<Result<Vec<MeshStreams>>>() else {
         return area;
     };
     for (shape, s) in ir.shapes.iter().zip(&meshes) {
