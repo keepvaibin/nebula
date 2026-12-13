@@ -15,6 +15,7 @@ An error has an id. tools/gate/validate-known.tsv (renderer, id, ledger row, the
 has today: a listed one is counted and reported, any other is a fail with the message as its first line. Warnings are counted
 only. A run whose time limit passed while the game still moved is tool (the limit of this lane is too short), never fail.
 """
+import os
 import pathlib
 import re
 
@@ -194,11 +195,22 @@ def fault_due(faults, check, now):
     return not any(f.get("check") == check and str(f.get("time", "")).startswith(today) for f in faults)
 
 
-# The layers this PC is known not to have (docs/plan/native/AGENT.md section 9: the Vulkan validation layer is not installed here): their absence
-# is the check's own plain line and no line of tool-faults.tsv, so the progress page shows no fault for what is expected (T11-B).
-EXPECTED_ABSENT = ("vulkan",)
+# Where this PC keeps the Khronos validation layer (VkLayer_khronos_validation.json and its library): the Vulkan loader finds a layer
+# that is not in the registry only through VK_ADD_LAYER_PATH. NEBULA_GATE_VK_LAYERS names another folder.
+VK_LAYERS = "D:/NebulaWork/deps/vvl/bin"
+VK_LAYER_FILE = "VkLayer_khronos_validation.json"
+
+
+def layer_environment(renderer, environ=None, folder=None):
+    """What the game's environment needs for `renderer`'s layer to be found: {} for Direct3D (a Windows part), for a loader already told
+    where to look, and where the folder has no layer (the probe then says that it is missing)."""
+    environ = os.environ if environ is None else environ
+    if renderer != "vulkan" or environ.get("VK_ADD_LAYER_PATH") or environ.get("VK_LAYER_PATH"):
+        return {}
+    folder = pathlib.Path(folder or environ.get("NEBULA_GATE_VK_LAYERS") or VK_LAYERS)
+    return {"VK_ADD_LAYER_PATH": str(folder)} if (folder / VK_LAYER_FILE).is_file() else {}
 
 
 def missing_layer_line(renderer):
-    """The one plain line of a renderer whose layer is not on."""
-    return "not run: the %s is not installed on this PC" % LAYER_NAMES[renderer]
+    """The one line of a renderer whose layer is not on: nothing was checked, so the check is a tool failure, never a pass."""
+    return "nothing was checked: the %s is not installed on this PC" % LAYER_NAMES[renderer]

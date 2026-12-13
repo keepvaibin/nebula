@@ -19,8 +19,8 @@ Stress:
 Validate:
   layer_errors               an error whose id is not listed fails with the message as its first line; a listed one is counted and
                              reported; warnings are counted only; the formats of the three renderers
-  layer_not_on               a run whose game says the layer is off is tool; a layer that is not installed leaves the check out with one
-                             plain line, one line a day in tool-faults.tsv, never fail, tool or env
+  layer_not_on               a run whose game says the layer is off is tool; so is a layer that is not installed (nothing was checked),
+                             with one line a day in tool-faults.tsv; Vulkan's layer is found in the PC's own folder
   four_times_the_limit       the runner gets validation on and its limits four times; a run at its limit is tool, not run again
   known_list                 validate-known.tsv: the header alone is empty; a bad row, a bad ledger row, a twice listed id are refused
   hashes                     a tour test whose step hashes differ from its recording is a fail
@@ -352,24 +352,34 @@ def layer_not_on(s, check):
         g = run_validate(s, s.gate(), None)
         r = rk.record_of(g, "a", "validate/d3d12")
         check(r["kind"] == "tool" and "was not on in this run" in r["message"], "a run whose layer is off is tool: %s" % r)
-        # The layer is not installed (the probe says so): the check is left out with one plain line; never fail, tool or env.
+        # The layer is not installed (the probe says so): nothing was checked, so the check is tool, never a pass.
         s.plan({})
         g = run_validate(s, s.gate(), None, probe=False)
         row = rk.row(g, "validate/d3d12")
-        check(row["state"] == "pass" and row["detail"] == "not run: the Direct3D debug layer is not installed on this PC"
-              and g.verdict == "pass" and not row["records"], "not installed: one plain line, not a fail: %s %s" % (row["state"], row["detail"]))
-        check(s.faults == [("d3d12", "not run: the Direct3D debug layer is not installed on this PC")], "and a line for the progress page: %s" % s.faults)
+        check(row["state"] == "tool" and row["detail"] == "nothing was checked: the Direct3D debug layer is not installed on this PC"
+              and g.verdict != "pass", "not installed: a tool failure with its one line: %s %s %s" % (row["state"], row["detail"], g.verdict))
+        check(s.faults == [("d3d12", "nothing was checked: the Direct3D debug layer is not installed on this PC")], "and a line for the progress page: %s" % s.faults)
         check(not (g.work / "runs-validate-d3d12").exists(), "nothing was run")
-        check(validate.missing_layer_line("vulkan") == "not run: the Vulkan validation layer is not installed on this PC", "Vulkan's line")
+        check(validate.missing_layer_line("vulkan") == "nothing was checked: the Vulkan validation layer is not installed on this PC", "Vulkan's line")
+        layers = s.t / "layers"
+        check(validate.layer_environment("vulkan", {}, layers) == {}, "no layer in the folder: nothing to tell the loader")
+        layers.mkdir()
+        (layers / validate.VK_LAYER_FILE).write_text("{}", encoding="utf-8")
+        check(validate.layer_environment("vulkan", {}, layers) == {"VK_ADD_LAYER_PATH": str(layers)}
+              and validate.layer_environment("vulkan", {"NEBULA_GATE_VK_LAYERS": str(layers)}) == {"VK_ADD_LAYER_PATH": str(layers)},
+              "the PC's own folder is told to the Vulkan loader")
+        check(validate.layer_environment("vulkan", {"VK_ADD_LAYER_PATH": "x"}, layers) == {}
+              and validate.layer_environment("d3d12", {}, layers) == {}, "a loader already told, and Direct3D, are left alone")
         # tool-faults.tsv: once a day for each renderer, through the real writer.
         live = s.t / "live"
         g = s.gate(extra=["--live", str(live)])
         for _ in range(3):
-            gate.layer_fault(g, "d3d12", "not run: the Direct3D debug layer is not installed on this PC")
-        gate.layer_fault(g, "vulkan", "not run: the Vulkan validation layer is not installed on this PC")
+            gate.layer_fault(g, "d3d12", "nothing was checked: the Direct3D debug layer is not installed on this PC")
+        gate.layer_fault(g, "vulkan", "nothing was checked: the Vulkan validation layer is not installed on this PC")
         rows = [l.split("\t") for l in (live / "tool-faults.tsv").read_text(encoding="utf-8").splitlines()[1:]]
-        check([(r[4], r[6]) for r in rows] == [("validate/d3d12", "not run: the Direct3D debug layer is not installed on this PC")],
-              "tool-faults.tsv: one line a day for Direct3D's layer, none for Vulkan's (its absence is expected, AGENT.md section 9): %s" % rows)
+        check([(r[4], r[6]) for r in rows] == [("validate/d3d12", "nothing was checked: the Direct3D debug layer is not installed on this PC"),
+                                                  ("validate/vulkan", "nothing was checked: the Vulkan validation layer is not installed on this PC")],
+              "tool-faults.tsv: one line a day for each renderer's layer: %s" % rows)
         now = datetime.datetime(2026, 11, 22, 9, 0, 0)
         faults = [{"check": "validate/d3d12", "time": "2026-11-21T23:59:00"}]
         check(validate.fault_due(faults, "validate/d3d12", now) and not validate.fault_due(faults, "validate/d3d12", now.replace(day=21)),

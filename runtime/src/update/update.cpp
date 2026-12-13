@@ -861,6 +861,40 @@ void finish() {
 
 // ---- The install ----
 
+namespace detail {
+
+// The waits between an install's tries that bring nothing, one for each, in milliseconds, and the free space of a folder's disk
+// (UINT64_MAX when it does not say). The tests set both.
+namespace {
+std::mutex g_install_mutex;
+std::vector<unsigned> g_install_waits{2000u, 5000u, 15000u, 30000u, 30000u};
+std::uint64_t g_free_space_for_tests = UINT64_MAX;
+}  // namespace
+
+std::vector<unsigned> install_waits() {
+    const std::lock_guard<std::mutex> lock(g_install_mutex);
+    return g_install_waits;
+}
+void set_install_waits_for_tests(std::vector<unsigned> milliseconds) {
+    const std::lock_guard<std::mutex> lock(g_install_mutex);
+    g_install_waits = std::move(milliseconds);
+}
+void set_free_space_for_tests(std::uint64_t bytes) {
+    const std::lock_guard<std::mutex> lock(g_install_mutex);
+    g_free_space_for_tests = bytes;
+}
+std::uint64_t free_space(const std::filesystem::path& folder) {
+    {
+        const std::lock_guard<std::mutex> lock(g_install_mutex);
+        if (g_free_space_for_tests != UINT64_MAX) return g_free_space_for_tests;
+    }
+    std::error_code error;
+    const std::filesystem::space_info space = std::filesystem::space(folder, error);
+    return error ? UINT64_MAX : space.available;
+}
+
+}  // namespace detail
+
 bool can_install() noexcept { return detail::platform_can_install(); }
 
 InstallProgress install_progress() {
@@ -933,7 +967,25 @@ void install(Release release, std::string installed, std::string asset, detail::
     std::filesystem::create_directories(staging, error);
     const std::filesystem::path package = staging / ("update-" + version + ".partial");
     set_progress(InstallState::Downloading, 0, size);
-    for (int attempt = 0; attempt < 2; ++attempt) {
+    const auto length = [&package] {
+        std::error_code none;
+        const std::uint64_t bytes = std::filesystem::file_size(package, none);
+        return none ? std::uint64_t{0} : bytes;
+    };
+    // Room for the rest of the package and for its files unpacked beside it. A disk that does not say is tried.
+    const std::uint64_t room = detail::free_space(staging);
+    const std::uint64_t needed = size - std::min(length(), size) + size + size / 5u;
+    if (room < needed) {
+        set_progress(InstallState::Failed, 0, size,
+                     "not enough room: " + std::to_string(needed) + " bytes needed, " + std::to_string(room) + " free");
+        return;
+    }
+    // A connection that breaks keeps what came, and the next try goes on from there (Transport::download asks for the
+    // rest). Only a whole file that is not the signed one starts again from nothing, once.
+    unsigned silent = 0;  // tries in a row that brought nothing
+    bool mismatched = false;
+    for (;;) {
+        const std::uint64_t had = length();
         const int status = transport->download(release.package_url, package, size, s.cancel, [size](std::uint64_t bytes) {
             set_progress(InstallState::Downloading, bytes, size);
         });
@@ -941,24 +993,55 @@ void install(Release release, std::string installed, std::string asset, detail::
             set_progress(InstallState::Canceled, 0, size);
             return;
         }
-        set_progress(InstallState::Verifying, size, size);
-        std::string hex;
-        std::uint64_t got = 0;
-        if ((status == 200 || status == 206 || status == 416) && file_sha256(package, hex, got) && got == size && hex == sha) {
-            set_progress(InstallState::Installing, size, size);
-            std::string why;
-            if (!detail::platform_install(package, why)) {
-                std::filesystem::remove(package, error);
-                set_progress(InstallState::Failed, size, size, why);
+        const std::uint64_t have = length();
+        if (status == -2 || have >= size) {
+            set_progress(InstallState::Verifying, size, size);
+            std::string hex;
+            std::uint64_t got = 0;
+            if (status != -2 && file_sha256(package, hex, got) && got == size && hex == sha) {
+                set_progress(InstallState::Installing, size, size);
+                std::string why;
+                if (!detail::platform_install(package, why)) {
+                    std::filesystem::remove(package, error);
+                    set_progress(InstallState::Failed, size, size, why);
+                    return;
+                }
+                set_progress(InstallState::Restart, size, size);
                 return;
             }
-            set_progress(InstallState::Restart, size, size);
+            std::filesystem::remove(package, error);
+            if (mismatched) {
+                set_progress(InstallState::Failed, 0, size, "the download does not match the signed manifest");
+                return;
+            }
+            mismatched = true;
+            set_progress(InstallState::Downloading, 0, size);
+            continue;
+        }
+        // Short of the signed length: the line, the server or the disk.
+        if (status >= 400 && status < 500 && status != 408 && status != 416 && status != 429) {
+            set_progress(InstallState::Failed, have, size, "the server answered " + std::to_string(status));
             return;
         }
-        // Not the signed bytes (a corrupt or replaced partial file): once more from the start.
-        std::filesystem::remove(package, error);
+        if (status == 416) std::filesystem::remove(package, error);  // the server has no such rest: from the start
+        if (detail::free_space(staging) < 1024u * 1024u) {
+            set_progress(InstallState::Failed, have, size, "the disk is full");
+            return;
+        }
+        silent = have > had ? 0u : silent + 1u;
+        const std::vector<unsigned> waits = detail::install_waits();
+        if (silent >= waits.size()) {
+            set_progress(InstallState::Failed, have, size, status >= 500 ? "the server answered " + std::to_string(status) + "; what came is kept for the next try"
+                                       : std::string("the connection broke; what came is kept for the next try"));
+            return;
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(waits[silent]);
+        while (!canceled() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (canceled()) {
+            set_progress(InstallState::Canceled, 0, size);
+            return;
+        }
     }
-    set_progress(InstallState::Failed, 0, size, "the download does not match the signed manifest");
 }
 
 }  // namespace

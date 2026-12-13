@@ -85,8 +85,9 @@ int main() {
         host.empty_languages = true;
         row(rows, "LANGUAGE").change(render, 1);
         check(runtime.language.empty(), "empty language snapshot is ignored");
+        check(!runtime.discord_status && row(rows, "DISCORD STATUS").value == "OFF", "nothing is told to Discord until the player asks");
         row(rows, "DISCORD STATUS").change(render, 1);
-        check(!runtime.discord_status, "status action");
+        check(runtime.discord_status, "status action");
         host.discord_offered = false;
         rows = galaxy::ui::general_page(runtime, runtime, host);
         check(std::none_of(rows.begin(), rows.end(), [](const auto& r) { return r.label == "DISCORD STATUS"; }),

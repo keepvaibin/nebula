@@ -935,14 +935,14 @@ def repo_audit(g):
     return fn
 
 
-# The code checks (P-043): each needs only the tree and Python, and GitHub's Linux unit job runs the same three.
-CODE_CHECKS = ("console_census.py", "cast_check.py", "byte_order_check.py")
+# The code checks (P-043): each needs only the tree and Python, and GitHub's Linux unit job runs the first three.
+CODE_CHECKS = ("console_census.py", "cast_check.py", "byte_order_check.py", "tier0_rules.py")
 
 
 def code_checks(tree=TREE, scripts=CODE_CHECKS, log=None):
     """The tree's code checks (tools/verify): the console census (closed groups read zero), cast_check (no number read
-    by casting a pointer in the game) and byte_order_check (no meaning that depends on the byte order). (passed, what
-    each said), each script's output in `log`."""
+    by casting a pointer in the game), byte_order_check (no meaning that depends on the byte order) and tier0_rules (parts taken out
+    stay out; every third-party part has its notice). (passed, what each said), each script's output in `log`."""
     said, ok = [], True
     for name in scripts:
         script = pathlib.Path(TREE) / "tools" / "verify" / name
@@ -955,6 +955,7 @@ def code_checks(tree=TREE, scripts=CODE_CHECKS, log=None):
             code, text = r.returncode, r.stdout + r.stderr
         lines = [l.strip() for l in text.splitlines()[1 if log is not None else 0:] if l.strip()]
         ok = ok and code == 0
+        lines = [l for l in lines if not l.startswith("owed: ")]
         said.append("%s %s" % (name[:-3], "pass" if code == 0 else "FAILED: " + (lines[0] if lines else "(no output)")[:120]))
     return ok, "; ".join(said)
 
@@ -1212,9 +1213,9 @@ def collision_proof(g, image):
 EXES = {"d3d12": "Nebula.exe", "vulkan": "NebulaVk.exe", "d3d11": "NebulaD11.exe"}
 
 
-def start_check(g, renderer, extra=()):
+def start_check(g, renderer, extra=(), env=None):
     """The program's start without game data (host_main.cpp run_start_check): window, renderer, 300 frames shown. `extra`: more
-    options of the game (the validate lane's probe passes --gpu-validation 1)."""
+    options of the game (the validate lane's probe passes --gpu-validation 1); `env`: more of its environment."""
     def fn(log):
         out = g.work / ("start-" + renderer)
         for sub in ("data", "settings"):
@@ -1230,6 +1231,7 @@ def start_check(g, renderer, extra=()):
                 code = subprocess.run([str(pathlib.Path(g.bin) / EXES[renderer]), "--start-check", "300",
                                        "--data", str(out / "data"), "--settings", str(out / "settings"),
                                        "--crash-dumps", str(out), *extra], stdout=f, stderr=subprocess.STDOUT, timeout=300,
+                                      env={**os.environ, **(env or {})},
                                       **hidden).returncode
             except subprocess.TimeoutExpired:
                 code = 124
@@ -4519,17 +4521,22 @@ def two_mods_check(g, renderer, root=None, run_tests=None):
 VALIDATE_ENV = {"LUMA_TEST_GPU_VALIDATION": "1", "LUMA_TEST_LIMIT_SCALE": str(validate.LIMIT_SCALE)}
 
 
+def validate_env(renderer):
+    """VALIDATE_ENV and where the renderer's layer is."""
+    return {**VALIDATE_ENV, **validate.layer_environment(renderer)}
+
+
 def layer_probe(g, renderer, log):
     """Whether the renderer's debug layer is on when the game starts with --gpu-validation 1: True or False as its start says, None
     when the start said nothing (the lane then runs, and each test's own log says). The program's start check, no game data."""
-    start_check(g, renderer, ("--gpu-validation", "1"))(log)
+    start_check(g, renderer, ("--gpu-validation", "1"), env=validate.layer_environment(renderer))(log)
     return validate.layer_state(pathlib.Path(log).read_text(encoding="utf-8", errors="replace"), renderer)
 
 
 def layer_fault(g, renderer, line):
     """The line a layer that is not installed leaves in tool-faults.tsv (the progress page shows it): a day at most for each renderer."""
     folder = getattr(g.args, "live", None)
-    if not folder or renderer in validate.EXPECTED_ABSENT:
+    if not folder:
         return
     sys.path.insert(0, str(TREE / "tools" / "plan"))
     import live  # noqa: E402 - tools/plan, as fault_writer
@@ -4564,15 +4571,15 @@ def validate_judge(g, renderer, known):
 
 
 def validate_check(g, renderer, tour):
-    """validate/<renderer>: the tour with the debug layer on, one copy at a time; the check is left out, with one plain line, on a PC
-    where the layer is not installed (never fail, tool or env)."""
+    """validate/<renderer>: the tour with the debug layer on, one copy at a time; a PC where the layer is not
+    installed checked nothing, which is a tool failure (G-2): never a pass, and no fail of the change."""
     def fn(log):
         known = validate.read_known()
         if layer_probe(g, renderer, log) is False:
             line = validate.missing_layer_line(renderer)
             layer_fault(g, renderer, line)
-            return True, line
-        return harness(g, tour, renderer, "validate", env=VALIDATE_ENV, judge=validate_judge(g, renderer, known))(log)
+            return False, line, None, "tool"
+        return harness(g, tour, renderer, "validate", env=validate_env(renderer), judge=validate_judge(g, renderer, known))(log)
     return fn
 
 
@@ -5058,9 +5065,9 @@ def pc_tour_pieces(g, tours):
 
 def validate_pieces(g, tours):
     """validate/<renderer> on the whole tour, in pieces; the debug layer is probed in the first piece (a renderer whose layer is not
-    installed plays nothing and says so, as the lane always did)."""
+    installed plays nothing and its check is a tool failure)."""
     tour = validate_tour(g, tours)
-    runs = {r: PiecedRun(g, tour, r, "validate", "validate/%s" % r, env=VALIDATE_ENV) for r in RENDERERS}
+    runs = {r: PiecedRun(g, tour, r, "validate", "validate/%s" % r, env=validate_env(r)) for r in RENDERERS}
     absent = {}
     by_run = {id(pr): r for r, pr in runs.items()}
 
@@ -5079,9 +5086,9 @@ def validate_pieces(g, tours):
             def fn(log):
                 known = validate.read_known()
                 if r in absent:
-                    return True, absent[r]
+                    return False, absent[r], None, "tool"
                 runs[r].source.judge = validate_judge(g, r, known)
-                return harness(g, tour, r, "validate", env=VALIDATE_ENV, pieced=runs[r])(log)
+                return harness(g, tour, r, "validate", env=validate_env(r), pieced=runs[r])(log)
             g.check("validate/%s" % r, fn, DATA)
         return lane
     g.lanes([reading(r) for r in RENDERERS])
