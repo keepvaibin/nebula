@@ -6,6 +6,8 @@
 #   GALAXY_WATER_TEST_SOURCES  galaxy_water_tests (T1, T4, T15, T17, T18, NFLD golden parity, the compute invariants,
 #                              the TLAS snap and the ring BLAS slots, each with its planted fault refused).
 #   GALAXY_WATER_SHADER_DIR    the water's compute and raster shaders (runtime/shaders/water).
+#   GALAXY_WATER_SHADER_ROOT   the shader tree (runtime/shaders) galaxy_water_tests reads the water's and the clear layer's
+#                              shaders from, for its shader guard and constant parity (its GALAXY_WATER_SHADER_ROOT define).
 set(GALAXY_WATER_DIR "${CMAKE_CURRENT_LIST_DIR}")
 set(GALAXY_WATER_SOURCES
     "${GALAXY_WATER_DIR}/water_geometry.cpp"
@@ -15,3 +17,4 @@ set(GALAXY_WATER_SOURCES
     "${GALAXY_WATER_DIR}/water_compute.cpp")
 set(GALAXY_WATER_TEST_SOURCES "${GALAXY_WATER_DIR}/water_tests.cpp")
 get_filename_component(GALAXY_WATER_SHADER_DIR "${GALAXY_WATER_DIR}/../../../shaders/water" ABSOLUTE)
+get_filename_component(GALAXY_WATER_SHADER_ROOT "${GALAXY_WATER_DIR}/../../../shaders" ABSOLUTE)

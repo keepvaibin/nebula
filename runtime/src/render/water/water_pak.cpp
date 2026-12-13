@@ -369,20 +369,23 @@ PakError load_water_pak(std::span<const std::byte> blob, WaterStageData& out) no
         if (!finite(f.origin, 3) || !finite(f.axis_u, 3) || !finite(f.axis_v, 3) || !finite(f.up, 3)) {
             return PakError::NonFinite;
         }
+        // The field's whole extent, its two runs and the padding after them, lies inside the blob before any byte of it
+        // is read; a count larger than the blob cannot be (and would wrap the sums below).
         const std::uint64_t fine_n = std::uint64_t{f.width} * f.height;
         const std::uint64_t coarse_n = std::uint64_t{f.coarse_width} * f.coarse_height;
+        if (fine_n > blob.size() || coarse_n > blob.size()) {
+            return PakError::BadField;
+        }
         const std::uint64_t fine_end = std::uint64_t{f.fine_offset} + 2u * fine_n;
         const std::uint64_t coarse_end = std::uint64_t{f.coarse_offset} + 2u * coarse_n;
-        if (f.fine_offset != expect_at || f.coarse_offset != align16(static_cast<std::size_t>(fine_end)) || coarse_end > blob.size()) {
+        const std::uint64_t field_end = (coarse_end + (kNfldAlign - 1u)) & ~std::uint64_t{kNfldAlign - 1u};
+        if (f.fine_offset != expect_at || f.coarse_offset != align16(static_cast<std::size_t>(fine_end)) || field_end > blob.size()) {
             return PakError::BadField;
         }
         if (!zeros(p, static_cast<std::size_t>(fine_end), f.coarse_offset)) {
             return PakError::BadPadding;
         }
-        expect_at = align16(static_cast<std::size_t>(coarse_end));
-        if (expect_at > blob.size()) {
-            return PakError::BadField;
-        }
+        expect_at = field_end;
         if (!zeros(p, static_cast<std::size_t>(coarse_end), static_cast<std::size_t>(expect_at))) {
             return PakError::BadPadding;
         }
@@ -428,6 +431,41 @@ PakError load_water_pak(std::span<const std::byte> blob, WaterStageData& out) no
     out.rails_ = rails;
     out.fields_ = fields;
     return PakError::None;
+}
+
+RtWaterMedium rt_water_medium(const WaterStageData& stage) noexcept {
+    RtWaterMedium m;
+    const NfldBody* best = nullptr;
+    for (const NfldBody& b : stage.bodies()) {
+        if (b.fluid_class == static_cast<std::uint32_t>(FluidClass::Water) && (b.flags & kNfldBodyFall) == 0u &&
+            (best == nullptr || b.area > best->area)) {
+            best = &b;
+        }
+    }
+    if (best != nullptr) {
+        m.values[0][0] = best->sigma_a[0];
+        m.values[0][1] = best->sigma_a[1];
+        m.values[0][2] = best->sigma_a[2];
+        m.values[0][3] = best->g;
+        m.values[1][0] = best->sigma_s[0];
+        m.values[1][1] = best->sigma_s[1];
+        m.values[1][2] = best->sigma_s[2];
+        m.values[1][3] = best->ior;
+    }
+    return m;
+}
+
+std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage) {
+    std::vector<std::array<float, 4>> texels;
+    for (const NfldBody& b : stage.bodies()) {
+        if ((b.flags & kNfldBodyFall) == 0u || texels.size() >= kRtFallsMost * kRtFallTexels) {
+            continue;
+        }
+        texels.push_back({b.lip0[0], b.lip0[1], b.lip0[2], b.drop});
+        texels.push_back({b.lip1[0], b.lip1[1], b.lip1[2], b.aeration_length});
+        texels.push_back({b.down[0], b.down[1], b.down[2], b.width});
+    }
+    return texels;
 }
 
 }  // namespace galaxy::render::water

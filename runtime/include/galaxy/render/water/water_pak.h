@@ -13,12 +13,14 @@
 
 #include "galaxy/render/water/water_types.h"
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace galaxy::render::water {
 
@@ -222,5 +224,19 @@ private:
 // that is not finite, a body, rail point or field out of range or naming what does not name it back, a coarse texel
 // that is not its block's deepest, or depth texels past the tier's budget.
 [[nodiscard]] PakError load_water_pak(std::span<const std::byte> blob, WaterStageData& out) noexcept;
+
+// What the tracer's clear layer takes from a stage's pak (core/rt_walk.h RtFrameInput water_medium and falls; the
+// patch w2-02 binds them): the water's medium (rt_transmit.hlsl water_medium: g_pass_value[1] sigma_a and g, [2]
+// sigma_s and the index, per unit, the pak's own numbers: the pass holds them to the stage's clear way), from the
+// stage's largest body of the water class by its surface's area, zero where it has none (the pass then takes the
+// calibrated water); and the falls' texels (rt_waves.hlsli g_falls at t8: three RGBA32F texels a fall, (lip0, drop),
+// (lip1, aeration length), (down, width), at most kRtFallsMost rows).
+inline constexpr std::size_t kRtFallsMost = 32;     // rt_waves.hlsli kFallsMost
+inline constexpr std::size_t kRtFallTexels = 3;
+struct RtWaterMedium {
+    float values[2][4]{};
+};
+[[nodiscard]] RtWaterMedium rt_water_medium(const WaterStageData& stage) noexcept;
+[[nodiscard]] std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage);
 
 }  // namespace galaxy::render::water
