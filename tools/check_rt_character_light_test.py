@@ -1,8 +1,7 @@
 """check_rt_character_light.py's own checks, run by ctest (galaxy_rt_character_light_check_tests): the tree as it is
 passes, and each planted fault is refused (the camera key back as a floor in rt_apply, the lit colour multiplied for a
 character, a character's own light set in rt_item_light, the camera rig's fill back (rt_fill_light), a character boost
-in the hit shading, the key read from the set table, the fill back at 64 bytes, the set's lights read outside rt_set_light_alpha or as a
-colour, an emission decoded twice, a character's emission at its light's strength, the lamps through a hit's sky
+in the hit shading, the key read from the set table, the fill back at 64 bytes, the set's lights read or their reader back, an emission decoded twice, a character's emission at its light's strength, the lamps through a hit's sky
 share)."""
 import contextlib
 import io
@@ -84,15 +83,13 @@ class CharacterLight(unittest.TestCase):
                      "a character shaded apart from the ground")
 
     def test_an_emission_decoded_twice(self):
-        self.refused(lambda t: t.replace(SHADE, "        return h.emission;  // linear already (rt_hit_read)",
-                                         "        return rt_lin(h.emission);"), "decoded twice")
+        self.refused(lambda t: t.append(SHADE, "float3 rt_shown(RtHit h) { return rt_lin(h.emission); }"), "decoded twice")
 
     def test_a_character_glowing_at_its_lights_strength(self):
-        self.refused(lambda t: t.replace(SHADE, "* (h.being ? 1.0f : strength)", "* strength"), "no being clause")
+        self.refused(lambda t: t.replace(SHADE, ": being ? 1.0f : strength;", ": strength;"), "no being clause")
 
     def test_the_lamps_through_a_hits_sky_share(self):
-        self.refused(lambda t: t.replace(SHADE, "    float3 sky_o = rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o));  // the sky and bounce",
-                                         "    float3 sky_o = rt_item_sky(own, d, rt_sky_mean(), 1.0f);"), "sky share")
+        self.refused(lambda t: t.append(SHADE, "float3 rt_lamps_of(RtItemLight own, float3 d) { return rt_item_sky(own, d, rt_sky_mean(), 1.0f); }"), "sky share")
 
     def test_the_rig_multiply_by_its_old_name(self):
         self.refused(lambda t: t.replace(APPLY, LIT, LIT + "\n    const float over = rt_base_over(base.a);"), "rt_base_over")
@@ -106,10 +103,10 @@ class CharacterLight(unittest.TestCase):
         self.refused(plant, "rt_shade.hlsli")
 
     def test_its_own_light_set(self):
-        self.refused(lambda t: t.replace(AMBIENT,
-                                         "    const uint word = (g_items.Load(at + 4u) & kItemSetCharacter) != 0u && (stored >> 31u) != 0u ? 0u : stored;",
-                                         "    const uint word = stored;"),
-                     "rt_item_light has no character clause")
+        self.refused(lambda t: t.replace(AMBIENT, "RtItemLight rt_item_light(uint at) {\n    return rt_item_light_frame();",
+                                         "RtItemLight rt_item_light(uint at) {\n    RtItemLight own = rt_item_light_frame();\n"
+                                         "    own.ambient *= float(g_items.Load(at + 88u) & 255u) / 255.0f;\n    return own;"),
+                     "reads the draw's own light")
 
     def test_the_rig_fill_back(self):
         self.refused(lambda t: t.append(COMMON, "float3 rt_fill_light(uint at, float3 n) { return float3(0.1f, 0.1f, 0.1f); }"),
@@ -124,11 +121,10 @@ class CharacterLight(unittest.TestCase):
 
     def test_the_lights_read_as_light(self):
         self.refused(lambda t: t.append(COMMON, "float4 rt_light_of(uint set) { return asfloat(g_sets.Load4((set - 1u) * kSetBytes + kSetFillBytes + 16u)); }"),
-                     "outside rt_set_light_alpha")
+                     "they are the raster's")
 
-    def test_the_lights_colour(self):
-        self.refused(lambda t: t.replace(COMMON, "    return attn * facing * lcol.a;", "    return attn * facing * lcol.r;"),
-                     "lcol.r")
+    def test_the_lights_reader_back(self):
+        self.refused(lambda t: t.append(COMMON, "float rt_set_light_alpha(uint set) { return 1.0f; }"), "rt_set_light_alpha")
 
     def test_the_ray_skip_of_its_own_body_stays_allowed(self):
         with Tree() as tree:

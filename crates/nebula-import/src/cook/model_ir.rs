@@ -403,12 +403,23 @@ pub struct ModelIr {
     /// By record of a disc model: its source's palette hash (texture::source_palette_hash), for its name. Empty for a
     /// model never on the disc (a mod's glTF).
     pub record_palettes: Vec<u64>,
+    /// What the surfaces' section knows the model by (pbr_pack.rs model_key); 0 for a model never on the disc.
+    pub surfaces: u64,
+    /// `light_stops`, once known: set by the cook of a model the surfaces' tables know.
+    pub stops: std::sync::OnceLock<Vec<Vec<f64>>>,
     /// A glTF model's materials as glTF says them, one per material (material n's at n); none for a game model. The
     /// cook's lit form takes its part of them into each material's `pbr` (PbrShading); the block holds no table of them.
     pub pbr: Vec<PbrMaterial>,
     /// The replacing passes the content declares its materials are drawn under (programs::PASSES_*: a glTF's
     /// `extras.nebula.passes`); a disc model's come from the game's draw sites (programs::passes_of).
     pub passes: u8,
+}
+
+impl ModelIr {
+    /// What takes the light painted into each shape's art out of it, in stops a vertex (debake_map.rs `vertex_stops`).
+    pub fn light_stops(&self) -> &[Vec<f64>] {
+        self.stops.get_or_init(|| super::debake_map::own_stops(self))
+    }
 }
 
 /// A glTF material's alpha modes and flags.

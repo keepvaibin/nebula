@@ -763,6 +763,11 @@ pub fn name_rules(text: &str) -> (usize, Vec<(usize, String)>) {
 pub fn sources() -> Vec<(&'static str, &'static str)> {
     vec![
         ("art_split.rs", include_str!("art_split.rs")),
+        ("hit_record.rs", include_str!("hit_record.rs")),
+        ("rt_census.rs", include_str!("rt_census.rs")),
+        ("rt_marks.rs", include_str!("rt_marks.rs")),
+        ("rt_measure.rs", include_str!("rt_measure.rs")),
+        ("material_marks.rs", include_str!("material_marks.rs")),
         ("debake.rs", include_str!("debake.rs")),
         ("debake_map.rs", include_str!("debake_map.rs")),
         ("materials_table.rs", include_str!("materials_table.rs")),

@@ -327,7 +327,7 @@ fn falls_are_foam_and_their_back_faces_are_twins() {
     for (model, material) in family(&families, "waterfall or foam") {
         falls += 1;
         // A row's class stands over the name's: it must be foam; with none, the name must say a fall or foam.
-        let foam = review.merged(model, material).and_then(|r| r.class).map_or(hit_record::foam_or_fall(material), |c| c == Class::WaterFoam);
+        let foam = review.merged(model, material).and_then(|r| r.class).map_or(hit_record::falling_water(material), |c| c == Class::WaterFoam);
         assert!(foam, "{model} {material}: a fall that is not foam");
         if material.to_ascii_lowercase().contains("backface") {
             assert!(water.row_for(model, material).is_some_and(|r| r.twin_backface), "{model} {material}: a fall's back face not its front's twin");
@@ -698,9 +698,47 @@ fn every_glass_sphere_is_clear() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
+/// The words (in the art's names: English and the artists' romaji) of iron, steel, bolts, screws, nuts, rust, burnt and
+/// dark metal and cannon iron: weathered hull iron.
+const TIER_A_WEATHERED_WORDS: [&str; 17] = [
+    "iron", "tetu", "tethu", "tetsu", "tekkotu", "steel", "bolt", "neji", "screw", "nut", "sabi", "rust", "burn", "kusizasi", "darkmetal",
+    "cannonshell", "cannonball",
+];
+
+/// A Tier A material's finish: polished when the game paints it as a mirror (env_share at least TIER_A_MIRROR_SHARE),
+/// else weathered when its name is of hull iron (TIER_A_WEATHERED_WORDS), else polished.
+fn tier_a_finish(material: &str, env_share: f32) -> f32 {
+    if env_share >= TIER_A_MIRROR_SHARE {
+        return TIER_A_POLISHED;
+    }
+    let name = material.to_ascii_lowercase();
+    if TIER_A_WEATHERED_WORDS.iter().any(|w| name.contains(w)) { TIER_A_WEATHERED } else { TIER_A_POLISHED }
+}
+
+/// Whether a material's name names a bare metal (NAMED_METAL_WORDS, gold aside: gold is warm).
+fn names_a_metal(material: &str) -> bool {
+    let name = material.to_ascii_lowercase();
+    !name.contains("gold") && NAMED_METAL_WORDS.iter().any(|w| *w != "gold" && name.contains(w))
+}
+
+/// The paint colours a metal's name can carry (bluemetal_v, redmetal_v, yellowmetal_v, redtekkotu_v, PinkMetalMat_v):
+/// a metal named for its paint is painted whatever its hue reads (yellow paint and brass share a hue).
+const PAINT_COLOUR_WORDS: [&str; 7] = ["red", "blue", "green", "yellow", "purple", "pink", "orange"];
+
+/// Whether a named metal is named for its paint's colour (PAINT_COLOUR_WORDS).
+fn named_for_paint(material: &str) -> bool {
+    let name = material.to_ascii_lowercase();
+    names_a_metal(material) && PAINT_COLOUR_WORDS.iter().any(|w| name.contains(w))
+}
+
+/// The words of a material's name that name a bare metal: a row that sets the class of a pair the census files as
+/// metal and named so makes it a metal (class metal, or a metal cell of 0.5 or more), unless PAINTED_OVER_METAL says
+/// why not (AAA 12-10, the owner: never again a metal downgraded to match RT-off).
+const NAMED_METAL_WORDS: [&str; 9] = ["gold", "silver", "platinum", "iron", "metal", "tetu", "tekkotu", "chain", "steel"];
+
 /// 12. Three tiers of metal. Tier A: every row of class metal (and every gloss of metal 1) is metal 1 at one of Tier A's
 /// two finishes, polished or weathered (weathered only by a hull iron's name: tier_a_finish), the named
-/// ones of their kind and de-baked (TIER_A), the bare metals restored (BARE_METALS) among them. Tier B (TIER_B_MEMBERS):
+/// ones of their kind (TIER_A), the bare metals restored (BARE_METALS) among them. Tier B (TIER_B_MEMBERS):
 /// a satin coat, gloss metal 0, no metal kind (its art's colour); the clearcoats (CLEARCOAT_MEMBERS) crisp. No named
 /// metal downgraded (NAMED_METAL_WORDS). Tier C (TIER_C_MEMBERS): a bright coat of kind art, self-lit, a light; the coins
 /// and stars gleaming gold (GOLD_COLLECTIBLES, TIER_C_PROGRAM: metal GOLD_METAL), the purple coin anodized (PURPLE_METAL).
@@ -710,7 +748,6 @@ fn metals_are_bare_painted_or_collectible() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     let glows = glows();
-    let rows = material_rows();
     assert!((TIER_A_POLISHED_RANGE.0..=TIER_A_POLISHED_RANGE.1).contains(&TIER_A_POLISHED), "the polished finish {TIER_A_POLISHED}");
     assert!((TIER_A_WEATHERED_RANGE.0..=TIER_A_WEATHERED_RANGE.1).contains(&TIER_A_WEATHERED), "the weathered finish {TIER_A_WEATHERED}");
     // Painted metal, never bare: blue, red, green and purple paint is paint; grey, silver, gold, brass and copper are
@@ -727,6 +764,10 @@ fn metals_are_bare_painted_or_collectible() {
     // The purple coin: the owner's anodized violet (PURPLE_METAL) stands over the law, though its kind is art.
     assert!(painted_metal_exempt("purplecoin", "lambert3_v", 255));
     assert!((0.30..=0.35).contains(&PAINTED_METAL_ROUGHNESS) && (TIER_B_ROUGHNESS.0..=TIER_B_ROUGHNESS.1).contains(&PAINTED_METAL_ROUGHNESS));
+    // A row of rt_marks.tsv says a metal is under paint exactly where its name does.
+    for (_, material) in families.keys() {
+        assert_eq!(super::super::rt_marks::material(material).has(super::super::rt_marks::PAINT), named_for_paint(material), "{material}");
+    }
     let mut faults = Vec::new();
     for (model, material) in families.keys() {
         let Some(row) = review.merged(model, material) else { continue };
@@ -744,14 +785,10 @@ fn metals_are_bare_painted_or_collectible() {
             faults.push(format!("{model} {material}: a collectible or a being as a metal"));
         }
     }
-    for (model, material, kind, debake) in TIER_A {
+    for (model, material, kind) in TIER_A {
         let row = review.merged(model, material);
         if !row.as_ref().is_some_and(|r| r.class == Some(Class::Metal) && r.metal_kind == kind) {
             faults.push(format!("tier A {model} {material}: not a metal of kind {kind:?}"));
-        }
-        let shipped = rows.iter().find(|(_, r)| r["model"] == model && r["material"] == material).map(|(_, r)| r["debake"]);
-        if shipped.map(|d| d.parse::<f64>().ok()) != Some(debake) && !(debake.is_none() && shipped.is_some_and(str::is_empty)) {
-            faults.push(format!("tier A {model} {material}: debake {shipped:?}, the owner's {debake:?}"));
         }
     }
     let b = in_family(&families, &TIER_B_MEMBERS);
@@ -856,7 +893,7 @@ fn metals_are_bare_painted_or_collectible() {
 }
 
 /// 13. Lumas and Polari soft and matte (SOFT_BEINGS: dielectric, roughness in SOFT_ROUGHNESS); no character a metal but
-/// CHARACTER_METALS; no character's art de-baked past CHARACTER_DEBAKE_MOST.
+/// CHARACTER_METALS.
 #[test]
 fn beings_are_soft_and_never_metal() {
     let (families, _) = census();
@@ -885,31 +922,6 @@ fn beings_are_soft_and_never_metal() {
         let metal = review.merged(model, material).is_some_and(|r| r.class == Some(Class::Metal) || r.metal.is_some_and(|m| m > 0.0));
         if metal && !CHARACTER_METALS.iter().any(|(m, n, _)| family_matches(m, model) && family_matches(n, material)) {
             faults.push(format!("{model} {material}: a character as a metal"));
-        }
-    }
-    // Every pair the census files as a character: no row de-bakes it past CHARACTER_DEBAKE_MOST but the level pieces
-    // the census files with them (CHARACTER_FAMILY_LEVELS, each a pair of the family), and the cook holds it there
-    // whatever gives it (character_debake: auto too).
-    let characters: Vec<(&str, &str)> = family(&families, "character").collect();
-    assert!(characters.len() >= 1700, "the census's characters: {}", characters.len());
-    for (model, material) in CHARACTER_FAMILY_LEVELS {
-        assert!(characters.contains(&(model, material)) && is_character(model, material), "{model} {material}: a pair the census files as a character");
-    }
-    let level = |m: &str, n: &str| CHARACTER_FAMILY_LEVELS.iter().any(|(lm, ln)| lm.eq_ignore_ascii_case(m) && ln.eq_ignore_ascii_case(n));
-    for (line, row) in material_rows() {
-        let model = row["model"].to_ascii_lowercase();
-        let over = row["debake"].parse::<f64>().is_ok_and(|d| d > CHARACTER_DEBAKE_MOST);
-        let its = characters.iter().filter(|(m, n)| *m == model && name_matches(row["material"], n) && !level(m, n)).count();
-        if over && its > 0 {
-            faults.push(format!("rt_materials.tsv line {line}: {model} {} de-baked {}, a character's", row["material"], row["debake"]));
-        }
-    }
-    use super::super::debake::Strength;
-    for &(model, material) in &characters {
-        let cooked = super::super::pack_tables::debake_strength(model, material);
-        let held = matches!(cooked, Strength::Fixed(s) if s <= CHARACTER_DEBAKE_MOST);
-        if !held && !level(model, material) {
-            faults.push(format!("{model} {material}: the cook de-bakes a character by {cooked:?}"));
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));

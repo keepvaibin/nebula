@@ -16,14 +16,8 @@ fn shaders() -> PathBuf {
 /// The material interpreter's words and the painted floors of the first tracer.
 const GONE: &[&str] = &["ENV_FETCH", "AMBIENT_TERM", "rt_bare_metal_floor_painted", "CHARACTER_DEBAKE_MOST", "model_deforms"];
 
-/// The lines that still name one, in passes that are not moved to the records yet, and the one function that stands in
-/// for them: file, name, lines. The list only shortens. A line more or a line fewer fails the test, so a pass that
-/// moves takes its row with it.
-const WAITING: &[(&str, &str, usize)] = &[
-    ("rt/rt_environment.hlsli", "rt_bare_metal_floor_painted", 1),
-    ("rt/rt_reference.hlsl", "rt_bare_metal_floor_painted", 2),
-    ("rt/rt_reflect.hlsl", "rt_bare_metal_floor_painted", 2),
-];
+/// The lines that may name one: none.
+const WAITING: &[(&str, &str, usize)] = &[];
 
 fn texts() -> Vec<(String, String)> {
     let mut out = Vec::new();

@@ -45,6 +45,7 @@
 #include "galaxy/render/rt/rt_omm_upload.h"
 #include "galaxy/render/rt/rt_pose_streams.h"
 #include "galaxy/render/rt/vis_buffer.h"
+#include "render/core/rt_records.h"
 #include "render/core/rt_emitters.h"
 #include "render/rt/rt_geometry.h"
 #include "render/rt/rt_pose_pass.h"
@@ -871,10 +872,10 @@ public:
     std::string later_reads_told;  // what a ray reads on them, last named (rt-items)
     std::string left_names_told;   // the scene's draws left out, last named (rt-items)
     std::array<std::vector<std::string>, 8u> slot_item_names;
-    std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the blocks, before they join the items
-    std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the live ones
-    std::vector<std::uint32_t> frame_program_maps;  // rt_glue.cpp rt_program_maps: the blocks, after the coordinates
-    std::vector<std::uint32_t> frame_seas;          // rt_glue.cpp rt_sea_block: code-drawn seas' paint, after the maps
+    std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the values the draws give their colours
+    RtRecordList frame_records;                     // the draws' surface records, after the items (rt_records.h)
+    std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the records
+    std::vector<std::uint32_t> frame_seas;          // rt_glue.cpp rt_sea_block: code-drawn seas' paint, after the coordinates
     std::vector<std::uint32_t> frame_fogs;          // rt_glue.cpp rt_fog: the draws' fog, after the seas
     std::vector<std::uint32_t> frame_sea_items;     // the items whose word 17 names one of them
     std::vector<RtInstanceIn> frame_instances;

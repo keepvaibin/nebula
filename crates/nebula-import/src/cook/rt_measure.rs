@@ -67,7 +67,7 @@ pub const HIT_DRAWN_SHEEN: u8 = 1 << 7; // a painted sheen drawn as an added lay
 /// holds light painted by the game's artists that debake.rs takes out (debake::debakes): once de-baked it is a surface
 /// like any other, so the tracer shades it as a diffuse surface in bounce light (the sun, the sky and the lights land
 /// on it) and not as unlit emission. The same holds for a painted material whose light is painted in its map and taken
-/// out on some mesh (model_write::map_debaked). A painted material that does not de-bake keeps its colour as what it
+/// out on some mesh (model_write::unpainted). A painted material that does not de-bake keeps its colour as what it
 /// shows.
 pub const HIT2_PAINTED_LIT: u8 = 1 << 0;
 /// Bit 1 of flags 2: the material is the back-face twin of a coplanar front and back pair of water sheets (data/rt_water.tsv
@@ -253,8 +253,8 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     let means = map_means(ir, m);
     r.shown = hit_record::shown_with_maps(m, &|n| means.get(usize::from(n)).copied().flatten());
     hit_record::art_over_dark_rule(m, r);
-    // A being's body, not a part its authors named metal (the eye beamer's MetalMat_v stays a mirror).
-    let being = super::programs::mesh_skinned(ir, m) && !m.name.to_ascii_lowercase().contains("metal");
+    // A being's body, not a part that is metal (rt_marks.tsv; the eye beamer's MetalMat_v stays a mirror).
+    let being = super::programs::mesh_skinned(ir, m) && !super::rt_marks::material(&m.name).has(super::rt_marks::METAL);
     hit_record::being_coat_rule(being, r);
     let ray = &m.ray;
     let was_metal = r.class == Class::Metal;
@@ -269,7 +269,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
         }
         return;
     }
-    // A character's face part (a skinned mesh's, by its name) is a plain surface and never a sheen body.
+    // A character's face part (a skinned mesh's, rt_marks.tsv) is a plain surface and never a sheen body.
     let face = super::programs::mesh_skinned(ir, m) && hit_record::face_kind(&m.name) != 0;
     // A review row's class stands over the readings below (rt_census.rs, the universal families): the body under a
     // painted sheen and an unlit tone are the cook's guesses from the program, the row the review's choice.
@@ -291,7 +291,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     let paint = hit_record::paint_colour(m, &|n| means.get(usize::from(n)).copied().flatten(), vertex);
     let model = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
     if (r.class == Class::Metal || r.metal >= 0.5)
-        && (super::rt_census::painted_not_bare(paint) || super::rt_census::named_for_paint(&m.name))
+        && (super::rt_census::painted_not_bare(paint) || super::rt_marks::material(&m.name).has(super::rt_marks::PAINT))
         && !super::rt_census::painted_metal_exempt(&model, &m.name, r.metal_kind)
     {
         r.class = Class::Gloss;
@@ -629,11 +629,11 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT,
 /// HIT2_RASTER, HIT2_ENV_BY_VERTEX, HIT2_HOT_HUE). An unlit tone (hit_record::unlit_tone_rule) is never painted and lit: it
 /// shows itself, as does a review's painted row of kind art (its art as the game draws it, unlit: an inside lit by its
-/// paint, Good Egg's capsule). `map_debaked`: the de-baking takes its light out of its map on some mesh
-/// (model_write::map_debaked).
-pub fn flags2(m: &MaterialIr, r: &Reading, map_debaked: bool) -> u8 {
+/// paint, Good Egg's capsule). `unpainted`: painted light is taken out of its art on some mesh
+/// (model_write::unpainted).
+pub fn flags2(m: &MaterialIr, r: &Reading, unpainted: bool) -> u8 {
     let shows_art = r.rule == hit_record::UNLIT_TONE || painted_as_art(r);
-    let painted_lit = r.class == Class::Painted && !shows_art && (super::debake::debakes(m) || map_debaked);
+    let painted_lit = r.class == Class::Painted && !shows_art && (super::debake::debakes(m) || unpainted);
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
         | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
         | (if r.traced_lens { HIT2_LENS } else { 0 })
@@ -966,7 +966,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
                 coords[1] |= high;
             }
         }
-        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::map_debaked(ir, stem, meshes, i))];
+        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::unpainted(ir, stem, i))];
         census_row(stem, &m.name, &r, flags, glow, rule, &measures[i], paint);
         records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
@@ -1245,7 +1245,7 @@ mod tests {
         for (stem, name) in [("marioshadow", "MarioShadow"), ("spindrivershadow", "StarShadow_v"), ("shadowvolumesphere", "lambert1")] {
             assert_eq!(record_of(stem, name)[2] & HIT_DRAWN_SHADOW, HIT_DRAWN_SHADOW, "{stem} {name}");
         }
-        for (stem, name) in [("marioshadow", "kagenasi_v"), ("testmodel", "Rock_v"), ("jumpbeamer", "Beam")] {
+        for (stem, name) in [("marioshadow", "soil03_kagenasi_v"), ("testmodel", "Rock_v"), ("jumpbeamer", "Beam")] {
             assert_eq!(record_of(stem, name)[2] & HIT_DRAWN_SHADOW, 0, "{stem} {name}");
         }
     }

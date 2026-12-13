@@ -110,15 +110,11 @@ void ref_put(inout float3 result, inout float3 cont, bool in_cont, float3 x) {
 // weights, the real-time hit's. A clear thing (glass-class, not glowing) chooses by its exact Fresnel to mirror or to
 // let the ray through (half its body's through-colour a face), each way unweighed. A path that lights takes the water
 // on its way (rt_water_way), as the gather's rays.
-// `painted`: where the path meets nothing before its first opaque surface, the light it shows is at least this, a
-// channel at a time (a mirror's painted reflection, as the reflections pass takes it where its ray meets nothing:
-// rt_reflect.hlsl); 0 for none.
-float3 ref_path_eye(float3 from, float3 dir, float roughness, bool lighting, float3 painted, inout uint seed, out RefEye eye) {
+float3 ref_path_eye(float3 from, float3 dir, float roughness, bool lighting, inout uint seed, out RefEye eye) {
     eye = (RefEye)0;
     float3 result = float3(0.0f, 0.0f, 0.0f), weight = float3(1.0f, 1.0f, 1.0f);
     float3 cont = float3(0.0f, 0.0f, 0.0f), carried = float3(1.0f, 1.0f, 1.0f);  // past the eye's surface: its I, and its weight
     bool in_cont = false;
-    bool before_opaque = true;
     for (uint bounce = 0u; bounce < kRefBounces; ++bounce) {
         const float cone = abs(g_ray.x) + 0.35f * roughness;
         const RtLook l = rt_look(from, dir, kRefReach, cone, 0u, true);
@@ -127,7 +123,7 @@ float3 ref_path_eye(float3 from, float3 dir, float roughness, bool lighting, flo
         }
         if (!l.hit) {
             const float3 shown = lighting ? rt_sky_lighting(l.shown) : l.shown;
-            ref_put(result, cont, in_cont, weight * (before_opaque ? max(shown, painted) : shown));
+            ref_put(result, cont, in_cont, weight * shown);
             break;
         }
         const RtHit h = l.h;
@@ -148,7 +144,6 @@ float3 ref_path_eye(float3 from, float3 dir, float roughness, bool lighting, flo
             roughness = max(roughness, h.roughness);
             continue;
         }
-        before_opaque = false;
         const ShadeMaterial m = rt_hit_material(h, lighting);
         if (h.glows && !h.glow_body) {  // a glowing solid body is shaded whole, its glow added (rt_shade.hlsli)
             ref_put(result, cont, in_cont, weight * m.emit);
@@ -215,12 +210,9 @@ float3 ref_path_eye(float3 from, float3 dir, float roughness, bool lighting, flo
     }
     return result;
 }
-float3 ref_path_painted(float3 from, float3 dir, float roughness, bool lighting, float3 painted, inout uint seed) {
-    RefEye eye;
-    return ref_path_eye(from, dir, roughness, lighting, painted, seed, eye);
-}
 float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, inout uint seed) {
-    return ref_path_painted(from, dir, roughness, lighting, float3(0.0f, 0.0f, 0.0f), seed);
+    RefEye eye;
+    return ref_path_eye(from, dir, roughness, lighting, seed, eye);
 }
 
 // The eye-seen surfaces a walk's looking paths met (RefEye), summed: their floors over their mean I.
@@ -255,8 +247,8 @@ float3 ref_irradiance(RtSurface p, float3 n, inout uint seed) {
 
 // What a mirror ray sees from `from` along `dir`: the path that looks first; `eye` the surface the eye sees there
 // (its floors laid over the walk's paths: ref_eye_add, ref_eye_floor).
-float3 ref_mirror_eye(float3 from, float3 dir, float roughness, float3 painted, inout uint seed, out RefEye eye) {
-    return ref_path_eye(from, dir, roughness, false, painted, seed, eye);
+float3 ref_mirror_eye(float3 from, float3 dir, float roughness, inout uint seed, out RefEye eye) {
+    return ref_path_eye(from, dir, roughness, false, seed, eye);
 }
 
 #endif  // NEBULA_RT_REFERENCE_PATHS_HLSLI

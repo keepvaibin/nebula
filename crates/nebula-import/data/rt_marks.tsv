@@ -1,0 +1,1069 @@
+# What a name of the disc says about how the tracer takes a model or a material (rt_marks.rs). One row a name, by the
+# whole name in lower case; a name without a row says nothing. Sorted.
+#   kind   model (its file, without the ending) or material
+#   name
+#   marks, with a space between them:
+#     shadow, no-shadow   a shadow drawn by hand; never one
+#     copy                a glow's second draw, an Observatory miniature, a picture of a far place: no light of its own
+#     sky                 a sky's model
+#     lava                lava or a sun's surface: it shines of itself
+#     eye, face           an eye; another part of a face
+#     over-ice, over-glass, over-crystal   what lies under a painted sheen
+#     ice, crystal        a clear material that is ice or crystal (glass without a mark)
+#     glows               an added layer that is light, not a painted sheen
+#     fall, leaves, cloud   light comes through it
+#     metal, paint        a being's part that is metal; a metal under coloured paint
+#     light:K             the kind of light a glowing one is: lava, electric, fire, crystal, lamp, star
+#     of:K                the kind of metal a metal one is: gold, silver, copper, iron, chrome, brass, platinum
+material	_mat_eye_l	eye
+material	_mat_eye_r	eye
+material	a_fallmat_v_x	fall
+material	agravitylightmat_v_x	light:lamp
+material	aiceback01_v	over-ice
+material	appearlightmat_v	light:lamp
+material	axcupfallmatbackface_v_x	fall
+material	aymetal	metal
+material	beam	glows light:electric
+material	beam_v	glows light:electric
+material	beambackface	glows light:electric
+material	beamerbody_v	glows light:electric
+material	beamglass_v	over-glass glows light:electric
+material	beamglass_v(2)	over-glass glows light:electric
+material	bedroomflame_v	light:fire
+material	bedstarmat_v	light:star
+material	beeeye	eye
+material	biceback01_v	over-ice
+material	bicecrack01_v	over-ice
+material	bloom_allow	glows
+material	bloommat	glows
+material	bloommat_v	glows
+material	blue_lamp_v	light:lamp
+material	blue_lamp_v(10)	light:lamp
+material	blue_lamp_v(11)	light:lamp
+material	blue_lamp_v(12)	light:lamp
+material	blue_lamp_v(13)	light:lamp
+material	blue_lamp_v(14)	light:lamp
+material	blue_lamp_v(15)	light:lamp
+material	blue_lamp_v(16)	light:lamp
+material	blue_lamp_v(17)	light:lamp
+material	blue_lamp_v(2)	light:lamp
+material	blue_lamp_v(3)	light:lamp
+material	blue_lamp_v(4)	light:lamp
+material	blue_lamp_v(5)	light:lamp
+material	blue_lamp_v(6)	light:lamp
+material	blue_lamp_v(7)	light:lamp
+material	blue_lamp_v(8)	light:lamp
+material	blue_lamp_v(9)	light:lamp
+material	blue_metal_v	metal paint
+material	blue_metal_v(10)	metal paint
+material	blue_metal_v(11)	metal paint
+material	blue_metal_v(12)	metal paint
+material	blue_metal_v(13)	metal paint
+material	blue_metal_v(14)	metal paint
+material	blue_metal_v(15)	metal paint
+material	blue_metal_v(16)	metal paint
+material	blue_metal_v(17)	metal paint
+material	blue_metal_v(2)	metal paint
+material	blue_metal_v(3)	metal paint
+material	blue_metal_v(4)	metal paint
+material	blue_metal_v(5)	metal paint
+material	blue_metal_v(6)	metal paint
+material	blue_metal_v(7)	metal paint
+material	blue_metal_v(8)	metal paint
+material	blue_metal_v(9)	metal paint
+material	bluecrystal_v	over-crystal light:crystal
+material	bluemetal_v	metal paint
+material	bluemetal_v(2)	metal paint
+material	bluemetalmat_v	metal paint
+material	bluestarmat	light:star
+material	bluestarmat(2)	light:star
+material	bolt03_v	of:iron
+material	bolt03_v(2)	of:iron
+material	bolt03_v(3)	of:iron
+material	bolt03_v(4)	of:iron
+material	bolt1_v	of:iron
+material	bolt_v	of:iron
+material	bolt_v(2)	of:iron
+material	boltmat_v	of:iron
+material	bottomcloudmat_v_x	cloud
+material	break_hilightmat	over-crystal light:lamp
+material	break_hilightmat(2)	over-crystal light:lamp
+material	break_hilightmat(3)	over-crystal light:lamp
+material	break_hilightmat(4)	over-crystal light:lamp
+material	break_hilightmat(5)	over-crystal light:lamp
+material	break_hilightmat(6)	over-crystal light:lamp
+material	break_hilightmat(7)	over-crystal light:lamp
+material	break_hilightmat(8)	over-crystal light:lamp
+material	burnmetal	metal
+material	chain3_v	of:iron
+material	cicecrack01_v	over-ice
+material	ciceface01_v	over-ice
+material	citylight_mat_v	light:lamp
+material	cloud01mat_v	cloud
+material	cloud01mat_v(2)	cloud
+material	cloud01mat_v_x	cloud
+material	cloud01mat_v_x(2)	cloud
+material	cloud03mat_v	cloud
+material	cloudmat	cloud
+material	cloudmat_v	cloud
+material	cloudsmat_v	cloud
+material	cocoleaf_low_v	leaves
+material	cocoleaf_v	leaves
+material	cocoleafmat_v	leaves
+material	cocoleafmat_v(2)	leaves
+material	cocoleafmat_v(3)	leaves
+material	cocoleafmat_v(4)	leaves
+material	cocoleafmat_v(5)	leaves
+material	cocoleafmat_v(6)	leaves
+material	cocoleafmat_v(7)	leaves
+material	cocoleafmat_v(8)	leaves
+material	cocoleafmat_v(9)	leaves
+material	cocotree_leaf_hidea_mat	leaves
+material	cocotree_leaf_hideb_mat	leaves
+material	coldlavamat_v	light:lava
+material	colormetal	metal
+material	crya_v	over-crystal crystal
+material	cryb_v	over-crystal crystal
+material	crystal_v	over-crystal crystal light:crystal
+material	crystalbackface	over-crystal crystal light:crystal
+material	crystalbackface(2)	over-crystal crystal light:crystal
+material	crystalbackface(3)	over-crystal crystal light:crystal
+material	crystalfacemat	over-crystal crystal light:crystal
+material	crystalfacemat(2)	over-crystal crystal light:crystal
+material	crystalfacemat(3)	over-crystal crystal light:crystal
+material	curclemetal_v	metal
+material	curclemetal_v(2)	metal
+material	darkmetal	metal
+material	darkmetal_v	metal
+material	diceface01_v	over-ice
+material	dodoryueye_mat_v	eye
+material	downglight	light:lamp
+material	dxfallmat_v_x	fall
+material	electricpartsmat_v	light:electric
+material	electricraildroplight_v_x	light:electric
+material	enveye_mat	eye
+material	exfallmatsplash_v	fall
+material	exfallmatsplash_v_x	fall
+material	eye	eye
+material	eye(2)	eye
+material	eye(3)	eye
+material	eye1_v	eye
+material	eye2_v	eye
+material	eye_mat_v	eye
+material	eye_mat_v(2)	eye
+material	eye_mat_v(3)	eye
+material	eye_v	eye
+material	eye_v(2)	eye
+material	eyea_v	eye
+material	eyea_v(2)	eye
+material	eyebakky	eye
+material	eyeball	eye
+material	eyeball_v	eye
+material	eyeball_v(2)	eye
+material	eyeballchild_v	eye
+material	eyeballchild_v(2)	eye
+material	eyeballl_v	eye
+material	eyeballlmat_v	eye
+material	eyeballr_v	eye
+material	eyeballrmat_v	eye
+material	eyelid	face
+material	eyelid_v	face
+material	eyelid_v(2)	face
+material	eyelight_v_x	light:lamp
+material	eyelightcone_v_x	light:lamp
+material	eyelightcone_v_x(2)	light:lamp
+material	eyemat_v	eye
+material	face	face
+material	face(2)	face
+material	face01_v	face
+material	face_v	face
+material	face_v(2)	face
+material	face_v(3)	face
+material	face_v(4)	face
+material	face_v(5)	face
+material	face_v(6)	face
+material	face_v(7)	face
+material	face_v(8)	face
+material	facecolor	face
+material	facemat	face
+material	facemat_v	face
+material	facemat_v(2)	face
+material	fallbackfacemat_v	fall
+material	fallmat_v_x	fall
+material	farcloudmat_v	cloud
+material	farcloudmat_v(2)	cloud
+material	farcloudmat_v(3)	cloud
+material	fire	glows light:fire
+material	fire_v_x	glows light:fire
+material	fireball_v	glows light:fire
+material	firebarcore_mat_v	glows light:fire
+material	firebarmat_v	glows light:fire
+material	firebarmat_v(2)	glows light:fire
+material	firebullet_mat	glows light:fire
+material	firelace_v	glows light:fire
+material	firepressure1_v	glows light:fire
+material	firepressure2_v	glows light:fire
+material	firetekkotu_v	glows light:fire
+material	fixirona_v	of:iron
+material	fixironblack	of:iron
+material	fixironblack_v	of:iron
+material	fixirone_v	of:iron
+material	fixirongold	of:gold
+material	fixirongold_v	of:gold
+material	fixironsilver	of:silver
+material	fixironsilver_v	of:silver
+material	flame_00_v	light:fire
+material	flame_v	light:fire
+material	flowerleaf_v	leaves
+material	gatelight_v_x	light:lamp
+material	gessoeyel_mat_v	eye
+material	gessoeyer_mat_v	eye
+material	glass	over-glass
+material	glass00_v	over-glass
+material	glass_00_v	over-glass
+material	glass_omote_v	over-glass
+material	glass_ura_v	over-glass
+material	glass_v	over-glass
+material	glass_v_x	over-glass
+material	glassmat	over-glass
+material	glassmat_v_x	over-glass
+material	glowlightline	glows light:lamp
+material	glowmat	glows
+material	gold_v	of:gold
+material	gold_v(2)	of:gold
+material	goldami_v	of:gold
+material	goldchain_v	of:gold
+material	golddoorwalu_v	of:gold
+material	goldmat_v	of:gold
+material	goldmetal1_v	of:gold metal
+material	goldmetal_v	of:gold metal
+material	goldpowdermat	of:gold
+material	grandstarempty	light:star
+material	gravitylightmat_v_x	light:lamp
+material	graymetal_v	metal
+material	greencaterpillarbigeye_v	eye
+material	greencaterpillarbigmouth_v	face
+material	greencrystal_v	over-crystal light:crystal
+material	hammeriron	of:iron
+material	hilightmat	over-crystal light:lamp
+material	hilightmat(10)	over-crystal light:lamp
+material	hilightmat(11)	over-crystal light:lamp
+material	hilightmat(12)	over-crystal light:lamp
+material	hilightmat(13)	over-crystal light:lamp
+material	hilightmat(14)	over-crystal light:lamp
+material	hilightmat(15)	over-crystal light:lamp
+material	hilightmat(16)	over-crystal light:lamp
+material	hilightmat(17)	over-crystal light:lamp
+material	hilightmat(18)	over-crystal light:lamp
+material	hilightmat(19)	over-crystal light:lamp
+material	hilightmat(2)	over-crystal light:lamp
+material	hilightmat(3)	over-crystal light:lamp
+material	hilightmat(4)	over-crystal light:lamp
+material	hilightmat(5)	over-crystal light:lamp
+material	hilightmat(6)	over-crystal light:lamp
+material	hilightmat(7)	over-crystal light:lamp
+material	hilightmat(8)	over-crystal light:lamp
+material	hilightmat(9)	over-crystal light:lamp
+material	hilightmat_v	over-crystal light:lamp
+material	hxcupfallmat_v_x	fall
+material	ice01_v	over-ice ice
+material	ice02_v	over-ice ice
+material	ice03_v	over-ice ice
+material	ice1_v	over-ice ice
+material	ice_01_v	over-ice ice
+material	ice_02_v	over-ice ice
+material	ice_03_v	over-ice ice
+material	ice_v	over-ice ice
+material	icebackfacemat_v	over-ice ice
+material	icebasabasabody2_v	over-ice ice
+material	icebasabasabodymat_v	over-ice ice
+material	icebasabasahangbodymat_v	over-ice ice
+material	icebox00_mat_v_x	over-ice ice
+material	icebox01_mat_v	over-ice ice
+material	icefacemat_v	over-ice ice
+material	iceflame_v	over-ice ice light:fire
+material	icemanicemat_v	over-ice ice
+material	icemat	over-ice ice
+material	icemat_v	over-ice ice
+material	icestep01_mat	over-ice ice
+material	icestepnoslip_mat	over-ice ice
+material	iron01_v	of:iron
+material	iron02_v	of:iron
+material	iron03_v	of:iron
+material	iron04_v	of:iron
+material	iron_v	of:iron
+material	irona	of:iron
+material	irona_v	of:iron
+material	ironb	of:iron
+material	ironblack01_v	of:iron
+material	ironedge2	of:iron
+material	ironedge2_v	of:iron
+material	ironedge3	of:iron
+material	ironedge3_v	of:iron
+material	ironedge_v	of:iron
+material	ironf	of:iron
+material	irong	of:iron
+material	ironh	of:iron
+material	ivyleaf_v	leaves
+material	jellyfishelectric1_v	light:electric
+material	jellyfishelectric2_v	light:electric
+material	jellyfishelectric3_v	light:electric
+material	jellyfishelectric4_v	light:electric
+material	jewelry1_v	over-crystal light:crystal
+material	jewelry2_v	over-crystal light:crystal
+material	jkonkhighlightline_v	light:lamp
+material	kaninaeye_mat_v	eye
+material	karoneyemat_v	eye
+material	kirairachain_mat_v	of:iron
+material	kirairaeye_mat	eye
+material	koopashadow_v_x	shadow
+material	kuriboeye_mat_v	eye
+material	kuribominieyemat_v	eye
+material	lava00_v	lava light:lava
+material	lava1_v	lava light:lava
+material	lava2_v	lava light:lava
+material	lava_01_v	lava light:lava
+material	lava_m_v	lava light:lava
+material	lava_v	lava light:lava
+material	lavaedgemat_v	light:lava
+material	lavamat	lava light:lava
+material	lavamat_v	lava light:lava
+material	lavarock_v	light:lava
+material	lavaundergorund_v	light:lava
+material	leaf00_v	leaves
+material	leaf_v	leaves
+material	leafa_v	leaves
+material	leafb_v	leaves
+material	leafc_v	leaves
+material	leafmat_v	leaves
+material	leafmat_v(2)	leaves
+material	leafmat_v(3)	leaves
+material	light_v	light:lamp
+material	light_v_x	light:lamp
+material	lightcone_eyea_v_x	light:lamp
+material	lightcone_v_x	light:lamp
+material	lightcone_v_x(2)	light:lamp
+material	lightconebloom_v_x	glows light:lamp
+material	lightcover_v	light:lamp
+material	lightdomemat_v_x	light:lamp
+material	lightkasainside_v	light:lamp
+material	lightkasaoutside_v	light:lamp
+material	lightkasaoutside_v(2)	light:lamp
+material	lightmat	light:lamp
+material	lightmat_v	light:lamp
+material	lightmat_v_x	light:lamp
+material	lip_mat_v	face
+material	lip_v	face
+material	lotusleafmat_v	leaves
+material	madolight_v	light:lamp
+material	magma_lod_v	lava light:lava
+material	magma_side_v	lava light:lava
+material	magma_top_v	lava light:lava
+material	marioshadow	shadow
+material	mat_penguinmst_mouth_v	face
+material	materialcode:ice_v	over-ice
+material	mayu	face
+material	meltice_v	over-ice
+material	metal	metal
+material	metal1_v	metal
+material	metal_v	metal
+material	metal_v(2)	metal
+material	metal_v(3)	metal
+material	metal_v(4)	metal
+material	metal_v(5)	metal
+material	metal_v(6)	metal
+material	metala_v	metal
+material	metalami_v	metal
+material	metalamip_v	metal
+material	metalamip_v(2)	metal
+material	metalbackmat_v	metal
+material	metalbase_v	metal
+material	metalbase_v(2)	metal
+material	metalbase_v(3)	metal
+material	metalbody_v	metal
+material	metalbody_v(2)	metal
+material	metalc_v	metal
+material	metale_v	metal
+material	metalenvmapmat	metal
+material	metalenvmapmat(2)	metal
+material	metalenvmapmat(3)	metal
+material	metalenvmapmat(4)	metal
+material	metalenvmapmat_v	metal
+material	metalfloor_v	metal
+material	metalmat	metal
+material	metalmat(2)	metal
+material	metalmat(3)	metal
+material	metalmat_v	metal
+material	metalmat_v(2)	metal
+material	metalmat_v(3)	metal
+material	metalpipe_v	metal
+material	metalringmat_v	metal
+material	metalsidemat_v	metal
+material	metalwall_v	metal
+material	moguholesilvermat_v	of:silver
+material	moguholesilvermat_v(2)	of:silver
+material	moguholesilvermat_v(3)	of:silver
+material	moguholesilvermat_v(4)	of:silver
+material	moguholesilvermat_v(5)	of:silver
+material	moguholesilvermat_v(6)	of:silver
+material	moguholesilvermat_v(7)	of:silver
+material	moonbloommat_v_x	glows
+material	mouth	face
+material	mouth_mat_v	face
+material	mouth_v	face
+material	mouth_v(2)	face
+material	mouthcrack_v	face
+material	mouthmat_v	face
+material	movea_metal_v	metal
+material	nearcloud_v	cloud
+material	onimasueye_v	eye
+material	orangecrystal_v	over-crystal light:crystal
+material	orangemetal_v	metal paint
+material	orangemetal_v(2)	metal paint
+material	otakinglow_a_v	glows
+material	otakinglow_b_v	glows
+material	otakinglow_c_v	glows
+material	packunleaf_mat_v	leaves
+material	penguin_eyem_mat_v	eye
+material	penguincoeye_mat_v	eye
+material	penguineye_mat_v	eye
+material	penguinmsteye_mat_v	eye
+material	pinkmetalmat_v	metal paint
+material	platinummat_v	of:platinum
+material	powerstarkeepera_0406:metalami_v	light:star metal
+material	powerstarkeepera_0406:redplastic_v	light:star
+material	powerstarkeepera_0406:whitenut_v	light:star
+material	powerupbeeeye_mat_v	eye
+material	poweruphoppereye_mat_v	eye
+material	prominencemat_v	lava light:lava
+material	prominencemat_v_x	lava light:lava
+material	pukupukueye_m_v	eye
+material	purplecrystal_v	over-crystal light:crystal
+material	purplemetalmat_v	metal paint
+material	red_lamp_v	light:lamp
+material	red_lamp_v(10)	light:lamp
+material	red_lamp_v(11)	light:lamp
+material	red_lamp_v(12)	light:lamp
+material	red_lamp_v(13)	light:lamp
+material	red_lamp_v(14)	light:lamp
+material	red_lamp_v(15)	light:lamp
+material	red_lamp_v(16)	light:lamp
+material	red_lamp_v(17)	light:lamp
+material	red_lamp_v(2)	light:lamp
+material	red_lamp_v(3)	light:lamp
+material	red_lamp_v(4)	light:lamp
+material	red_lamp_v(5)	light:lamp
+material	red_lamp_v(6)	light:lamp
+material	red_lamp_v(7)	light:lamp
+material	red_lamp_v(8)	light:lamp
+material	red_lamp_v(9)	light:lamp
+material	red_metal_v	metal paint
+material	red_metal_v(10)	metal paint
+material	red_metal_v(11)	metal paint
+material	red_metal_v(12)	metal paint
+material	red_metal_v(13)	metal paint
+material	red_metal_v(14)	metal paint
+material	red_metal_v(15)	metal paint
+material	red_metal_v(16)	metal paint
+material	red_metal_v(17)	metal paint
+material	red_metal_v(2)	metal paint
+material	red_metal_v(3)	metal paint
+material	red_metal_v(4)	metal paint
+material	red_metal_v(5)	metal paint
+material	red_metal_v(6)	metal paint
+material	red_metal_v(7)	metal paint
+material	red_metal_v(8)	metal paint
+material	red_metal_v(9)	metal paint
+material	redcrystal_v	over-crystal light:crystal
+material	redlamp_v_x	light:lamp
+material	redmetal_v	metal paint
+material	redmetal_v(2)	metal paint
+material	redmetallod_v	metal paint
+material	redmetallod_v(2)	metal paint
+material	redtekkotu_lod_v	paint
+material	redtekkotu_v	paint
+material	refiron_v	of:iron
+material	rusticiron_v	of:iron
+material	rusticironlow_v	of:iron
+material	sambomateye_v	eye
+material	sankakulamp_v	light:lamp
+material	scarflash1_v_x	glows
+material	scarflash1_v_x(2)	glows
+material	screw1_v	of:iron
+material	screw2_v	of:iron
+material	screw3_v	of:iron
+material	searchlightcone1_v_x	light:lamp
+material	shadow	shadow
+material	shadow01_v_x	shadow
+material	shadow_v	shadow
+material	shadow_v_x	shadow
+material	shadowmat	shadow
+material	shellmetal1	metal
+material	shellmetal1(10)	metal
+material	shellmetal1(11)	metal
+material	shellmetal1(12)	metal
+material	shellmetal1(13)	metal
+material	shellmetal1(14)	metal
+material	shellmetal1(15)	metal
+material	shellmetal1(16)	metal
+material	shellmetal1(17)	metal
+material	shellmetal1(18)	metal
+material	shellmetal1(19)	metal
+material	shellmetal1(2)	metal
+material	shellmetal1(20)	metal
+material	shellmetal1(21)	metal
+material	shellmetal1(22)	metal
+material	shellmetal1(23)	metal
+material	shellmetal1(24)	metal
+material	shellmetal1(3)	metal
+material	shellmetal1(4)	metal
+material	shellmetal1(5)	metal
+material	shellmetal1(6)	metal
+material	shellmetal1(7)	metal
+material	shellmetal1(8)	metal
+material	shellmetal1(9)	metal
+material	shipwindow_v	light:lamp
+material	sibumetal_v	metal
+material	silver_v	of:silver
+material	silver_v(2)	of:silver
+material	silver_v(3)	of:silver
+material	silvermetal_v	of:silver metal
+material	silvermetal_v(2)	of:silver metal
+material	silvermetallod_v	of:silver metal
+material	soil03_kagenasi_v	no-shadow
+material	sparkmat	light:electric
+material	sparkmat_v	light:electric
+material	spotmarklightmat_v	light:lamp
+material	starandgalaxy_v	light:star
+material	starcursor	light:star
+material	starduststartplanet0530b:assemblyblockplanet:powerstarkeepera_0406:whitenut_v	light:star
+material	starduststartplanet0530b:assemblyblockplanet:powerstarkeepera_0406:whitenut_v(2)	light:star
+material	starduststartplanet0530b:assemblyblockplanet:powerstarkeepera_0406:whitenut_v(3)	light:star
+material	starduststartplanet0530b:assemblyblockplanet:powerstarkeepera_0406:whitenut_v(4)	light:star
+material	staregg_a_v	light:star
+material	staremptymat	light:star
+material	starlightmat_v	glows light:lamp
+material	starmat_v	light:star
+material	starnumber01	light:star
+material	starnumber01_v_x	light:star
+material	starnumber01_v_x(2)	light:star
+material	starnumber1	light:star
+material	starnumber10	light:star
+material	starpiece1_v	light:star
+material	starpiece1_v(10)	light:star
+material	starpiece1_v(2)	light:star
+material	starpiece1_v(3)	light:star
+material	starpiece1_v(4)	light:star
+material	starpiece1_v(5)	light:star
+material	starpiece1_v(6)	light:star
+material	starpiece1_v(7)	light:star
+material	starpiece1_v(8)	light:star
+material	starpiece1_v(9)	light:star
+material	starpiececlustermat_v	light:star
+material	starpiececlustermat_v(2)	light:star
+material	starpiececlustermat_v(3)	light:star
+material	starplanetmat	light:star
+material	starpoint_v	light:star
+material	starshadow_v	shadow light:star
+material	start01_v	light:star
+material	start3_v	light:star
+material	start_v	light:star
+material	staryellow_v	light:star
+material	steel_v	of:iron
+material	steelmat	of:iron
+material	steelmat_v	of:iron
+material	stickjewelhilightmat_v	over-crystal light:crystal
+material	stickjewelindtex_v	over-crystal light:crystal
+material	sun	light:fire
+material	sun_mat_v	lava light:fire
+material	suna03_v	light:fire
+material	suna_v	light:fire
+material	suna_v(2)	light:fire
+material	suna_v(3)	light:fire
+material	suna_v(4)	light:fire
+material	sunfacemat_v	light:fire
+material	sunfacemat_v(2)	light:fire
+material	sunmat	lava light:fire
+material	sunmat_v	lava light:fire
+material	sunmat_v(2)	lava light:fire
+material	taki_ike_v	fall
+material	taki_v	fall
+material	taki_v_x	fall
+material	takobolight_v	light:lamp
+material	takohei_eye_mat_v	eye
+material	teresaroomglaringlight01:aspot_v	light:lamp
+material	teresaroomglaringlight01:lightmat_v_x	light:lamp
+material	tooth	face
+material	tooth_v	face
+material	torchlightmat	light:lamp
+material	torchlightmat(10)	light:lamp
+material	torchlightmat(11)	light:lamp
+material	torchlightmat(12)	light:lamp
+material	torchlightmat(13)	light:lamp
+material	torchlightmat(14)	light:lamp
+material	torchlightmat(2)	light:lamp
+material	torchlightmat(3)	light:lamp
+material	torchlightmat(4)	light:lamp
+material	torchlightmat(5)	light:lamp
+material	torchlightmat(6)	light:lamp
+material	torchlightmat(7)	light:lamp
+material	torchlightmat(8)	light:lamp
+material	torchlightmat(9)	light:lamp
+material	torpedoeye_m_v	eye
+material	treasureboxgold_mat_v	of:gold
+material	treasureboxgold_mat_v(2)	of:gold
+material	treasureboxgold_mat_v(3)	of:gold
+material	treasureboxgoldin_mat_v	of:gold
+material	treasureboxgoldin_mat_v(2)	of:gold
+material	treasureboxgoldmt_mat_v	of:gold
+material	treasureboxgoldmt_mat_v(2)	of:gold
+material	treasureboxgoldmt_mat_v(3)	of:gold
+material	treasureboxgoldmt_mat_v(4)	of:gold
+material	trickrabbiteye_m_v	eye
+material	ufometalmat_v	metal
+material	unizo_eye_mat	eye
+material	unizo_eye_mat(2)	eye
+material	wanwanrollingeye	eye
+material	wanwanrollingeye(2)	eye
+material	wanwanrollingeye(3)	eye
+material	wanwanrollingeye_v	eye
+material	wanwanrollingeye_v(2)	eye
+material	wanwanrollingeye_v(3)	eye
+material	wanwanrollingeye_v(4)	eye
+material	wanwanrollingeye_v(5)	eye
+material	wanwanrollingeye_v(6)	eye
+material	wanwanrollingeye_v(7)	eye
+material	whitemetal_v	metal
+material	whitemetal_v(2)	metal
+material	whitemetal_v(3)	metal
+material	whitemetalmat_v	metal
+material	window01_v	light:lamp
+material	window_v	light:lamp
+material	windowmat	light:lamp
+material	woodlight_v	light:lamp
+material	yashileaf_v	leaves
+material	yellowmetal_v	metal paint
+material	yougan	lava light:lava
+material	z_beamering_v	glows light:electric
+material	z_spotlight_v	light:lamp
+material	zenmaibasemetal_v	metal
+material	zz_fallmat_v_x	fall
+model	assemblyblockpartsiceb	over-ice
+model	assemblyblockpartsicec	over-ice
+model	assemblyblockpartsiced	over-ice
+model	assemblyblockpartsicee	over-ice
+model	assemblyblockpartstimerabloom	copy
+model	astrodomecometbloom	copy
+model	astrostarplatebedroom	light:star
+model	astrostarplatekitchen	light:star
+model	astrostarplatemachine	light:star
+model	astrostarplateobservatory	light:star
+model	astrostarplatetower	light:star
+model	astrostarplatewell	light:star
+model	aurorasky	sky
+model	ballbeamer	light:electric
+model	basabasaice	over-ice ice
+model	basabasaicehang	over-ice
+model	beamgoroundbeam	light:electric
+model	beamgoroundbeambloom	copy light:electric
+model	beamgoroundbeamvolume	light:electric
+model	beamgoroundplanet	light:electric
+model	bluestarcupsuleplanet	light:star
+model	bosskameckfireball	light:fire
+model	candlestandicevolcano	over-ice
+model	childroomsky	sky
+model	cloudsky	sky
+model	cometnearorbitsky	sky
+model	crystalbox	over-crystal crystal light:crystal
+model	crystalboxbreak	over-crystal crystal light:crystal
+model	crystalcagel	over-crystal crystal light:crystal
+model	crystalcagelbreak	over-crystal crystal light:crystal
+model	crystalcagem	over-crystal crystal light:crystal
+model	crystalcagemoving	over-crystal crystal light:crystal
+model	crystalcages	over-crystal crystal light:crystal
+model	crystalcagesbreak	over-crystal crystal light:crystal
+model	crystalcagestick	over-crystal crystal light:crystal
+model	crystalswitch	over-crystal crystal light:crystal
+model	cubebubbleexstartstep	light:star
+model	deathsandenvironmentpyramid	of:iron
+model	deathsandenvironmentrock	of:iron
+model	deathsandenvironmentsapotena	of:iron
+model	deathsandenvironmentsapotenb	of:iron
+model	desertsky	sky
+model	dinopackunfireball	light:fire
+model	dinopackunflame	light:fire
+model	electricball	light:electric
+model	electricbazooka	light:electric
+model	electricbazookabreak	light:electric
+model	electricbazookaplanet	light:electric
+model	electricbazookaplanetindirect	light:electric
+model	electricbazookaplanetlow	light:electric
+model	electricbullet	light:electric
+model	electricrail	light:electric
+model	electricrailmoving	light:electric
+model	electricrailpoint	light:electric
+model	elementblockfire	light:fire
+model	exterminatemerameraplanet	light:fire
+model	eyebeamer	light:electric
+model	eyebeamerbeam	light:electric
+model	eyebeamerbeambloom	copy light:electric
+model	eyebeamerbeamvolume	light:electric
+model	eyebeamercubeplanet	light:electric
+model	eyebeamercubeplanetlow	light:electric
+model	famicommariosky	sky
+model	fireball	light:fire
+model	firebarball	light:fire
+model	firebarcore	light:fire
+model	firebubble	light:fire
+model	firebullet	light:fire
+model	firepressure	light:fire
+model	flamegun	light:fire
+model	flippanelbloom	copy
+model	flippanelreversebloom	copy
+model	foostar	light:star
+model	fullmoonplanetbloom	copy
+model	galaxysky	sky
+model	glassbottledishplanet	over-glass
+model	glassbottletall	over-glass
+model	glassytwinsplaneta	over-glass
+model	glassytwinsplanetalow	over-glass
+model	glassytwinsplanetb	over-glass
+model	glassytwinsplanetblow	over-glass
+model	grandstar	light:star
+model	gravitylighta	light:lamp
+model	gravitylightalightvolume	light:lamp
+model	gravitylightroad	light:lamp
+model	greenplanetorbitsky	sky
+model	groundstar	light:star
+model	halfgalaxysky	sky
+model	heavensdoorinsideplanetpartsabloom	copy
+model	iceball	over-ice ice
+model	icebarplanet	over-ice ice
+model	icebox	over-ice ice
+model	icecannonplanet	over-ice ice
+model	icecreamplanet	over-ice ice
+model	icecube	over-ice ice
+model	icelavaislandicemovablestepa	over-ice ice light:lava
+model	icelavaislandlavamovablestepa	over-ice ice light:lava
+model	icelavaislandsnowstepa	over-ice ice light:lava
+model	iceluigi	over-ice ice
+model	iceman	over-ice ice
+model	icemanice	over-ice ice
+model	icemario	over-ice ice
+model	icemariohandl	over-ice ice
+model	icemariohandr	over-ice ice
+model	icemariomat	over-ice ice
+model	icemeramera	over-ice ice light:fire
+model	icemerameraking	over-ice ice light:fire
+model	icemeramerakingbreak	over-ice ice light:fire
+model	icemeramerakingshock	over-ice ice light:fire
+model	icemountainfloatera	over-ice ice
+model	icemountainplanet	over-ice ice
+model	icemountainseesawnoslipa	over-ice ice
+model	icemountainseesawslipa	over-ice ice
+model	icemountainseesawslipb	over-ice ice
+model	icemountainseesawslipc	over-ice ice
+model	icemountainseesawslipd	over-ice ice
+model	iceringbumpypartsa	over-ice ice
+model	iceringfireplanet	over-ice ice light:fire
+model	iceringiceplanet	over-ice ice
+model	icesliproad	over-ice ice
+model	icestep	over-ice ice
+model	icestepnoslip	over-ice ice
+model	iceupdownshutterdoora	over-ice ice
+model	icevolcanoappearstepa	over-ice ice
+model	icevolcanoappearstepb	over-ice ice
+model	icevolcanobalancestepa	over-ice ice
+model	icevolcanobalancestepb	over-ice ice
+model	icevolcanoclimbingwall	over-ice ice
+model	icevolcanofloatera	over-ice ice
+model	icevolcanofloaterb	over-ice ice
+model	icevolcanomovestepa	over-ice ice
+model	icewaterupdownparts	over-ice ice
+model	icewaterupdownplanet	over-ice ice
+model	ironball	of:iron
+model	ironballbossdonketu	of:iron
+model	ironballspin	of:iron
+model	ironcannonlauncher	of:iron
+model	jellyfishelectric	light:electric
+model	jumpbeamerbeam	light:electric
+model	jumpbeamerbeambloom	copy light:electric
+model	jumpbeamerbeamshadow	shadow light:electric
+model	jumpbeamerbody	light:electric
+model	jumpbeamerhead	light:electric
+model	jumpbeamerroomplanet	light:electric
+model	karikariice	over-ice ice
+model	kinopiogoodsglasses	over-glass
+model	kinopiogoodslight	light:lamp
+model	kinopiogoodsstarpiece	light:star
+model	kirairachain	of:iron
+model	koopabattlemapplanetbloom	copy
+model	koopabattlemapplanetvs2bloom	copy
+model	koopabattlemapplanetvs3lv3bloom	copy
+model	koopabattlesunplanetbloom	copy
+model	koopafire	light:fire
+model	koopafirebloom	copy light:fire
+model	koopaplanetshadow	shadow
+model	koopashockwavebloom	copy
+model	koopashockwaveshadow	shadow
+model	koopavs1sky	sky
+model	koopavs2partsstartmovestepa	light:star
+model	koopavs2partsstartmovestepb	light:star
+model	koopavs2partsstartmovestepc	light:star
+model	koopavs2partsstartreststep	light:star
+model	koopavs2sky	sky
+model	koopavs3cylinderinsideplanetbloom	copy
+model	koopavs3dryiceplanet	over-ice
+model	koopavs3dryiceplanetbloom	copy over-ice
+model	koopavs3holesuninsideplanetbloom	copy
+model	koopavs3holesunplanetbloom	copy
+model	koopavs3sandplanetbloom	copy
+model	largechain	of:iron
+model	largechainfixpoint	of:iron
+model	lavaballrisingplanet	light:lava
+model	lavaballrisingplanetlava	light:lava
+model	lavabegomancubeplanet	light:lava
+model	lavabegomancubeplanetlow	light:lava
+model	lavabegomanplanet	light:lava
+model	lavabegomanplanetlow	light:lava
+model	lavabegomanplanetmiddle	light:lava
+model	lavabegomanufoplanet	light:lava
+model	lavabegomanufoplanetlow	light:lava
+model	lavabegomanufoplanetmiddle	light:lava
+model	lavablackufo	light:lava
+model	lavablackufolow	light:lava
+model	lavabreakbridge	light:lava
+model	lavabreakcolumn	light:lava
+model	lavabreakrocka	light:lava
+model	lavabreakrockb	light:lava
+model	lavabreakrockc	light:lava
+model	lavabreakrockd	light:lava
+model	lavacshapeplanet	light:lava
+model	lavadomedplanet	light:lava
+model	lavadomedplanetlow	light:lava
+model	lavadomedplanetmiddle	light:lava
+model	lavafalldowncolumna	light:lava
+model	lavafalldowncolumnb	light:lava
+model	lavafloatingstepa	light:lava
+model	lavafloatingstepalow	light:lava
+model	lavafloatingstepb	light:lava
+model	lavafloatingstepc	light:lava
+model	lavafloatingstepd	light:lava
+model	lavageyser	light:lava
+model	lavahomefloaterb	light:lava
+model	lavahomeplanet	light:lava
+model	lavahomeplanetlow	light:lava
+model	lavahomeseesaw	light:lava
+model	lavahomevolcanoflow	light:lava
+model	lavahomevolcanoinnerflow	light:lava
+model	lavajambosunplanet	light:lava
+model	lavajambosunplanetbloom	copy light:lava
+model	lavajambosunplanetlow	light:lava
+model	lavajshapeplanet	light:lava
+model	lavajshapeplanetlow	light:lava
+model	lavamazecubeplanet	light:lava
+model	lavamazecubeplanetlow	light:lava
+model	lavameteoplanet	light:lava
+model	lavameteoplanetlow	light:lava
+model	lavameteoplanetmiddle	light:lava
+model	lavaminisunplanet	light:lava
+model	lavaminisunplanetbloom	copy light:lava
+model	lavaminisunplanetlow	light:lava
+model	lavaobservationufoplanet	light:lava
+model	lavaobservationufoplanetlow	light:lava
+model	lavaobstaclerockhomea	light:lava
+model	lavaobstaclerockhomeb	light:lava
+model	lavaobstaclerockshell	light:lava
+model	lavaprominence	light:lava
+model	lavaprominencebloom	copy light:lava
+model	lavaprominenceenvironment	light:lava of:iron
+model	lavaprominenceenvironmentbloom	copy light:lava of:iron
+model	lavaprominencetriple	light:lava
+model	lavaprominencetriplebloom	copy light:lava
+model	lavarotateplanet	light:lava
+model	lavarotateplanetlow	light:lava
+model	lavarotateplanetmiddle	light:lava
+model	lavarotateplanetstartstep	light:lava
+model	lavarotateplanetstartsteplow	light:lava
+model	lavarotatestepsplanet	light:lava
+model	lavarotatestepsrotatepartsa	light:lava
+model	lavarotatestepsrotatepartsb	light:lava
+model	lavarotatestepsrotatepartsc	light:lava
+model	lavarotatestepsrotatepartsd	light:lava
+model	lavashelltower	light:lava
+model	lavashelltowerstep	light:lava
+model	lavaspacesticka	light:lava
+model	lavaspacestickb	light:lava
+model	lavasteam	light:lava
+model	lavastepa	light:lava
+model	lavastepalow	light:lava
+model	lavastepb	light:lava
+model	lavastepblow	light:lava
+model	lavastepc	light:lava
+model	lavastepclow	light:lava
+model	lavastrangerock	light:lava
+model	lavastrangerockl	light:lava
+model	lavastrangerockllow	light:lava
+model	lavastrangerocktable	light:lava
+model	lavaswitch	light:lava
+model	lavatransparentplanet	light:lava
+model	lavatransparentplanetlow	light:lava
+model	lavaupdownparts	light:lava
+model	lavaupdownplanet	light:lava
+model	lightdome	light:lamp
+model	luigishadow	shadow
+model	marbleplanetelectronshadow	shadow
+model	mariofireball	light:fire
+model	mariofreezeice	over-ice ice
+model	marioshadow	shadow
+model	meramera	light:fire
+model	milkywaysky	sky
+model	miniaturegalaxyselect	copy
+model	miniaturegalaxyshadow	shadow copy
+model	miniaturegalaxystarnumber	copy light:star
+model	miniaturegalaxyunknown	copy
+model	miniaturegalaxyunknownkoopa	copy
+model	minibattleshipgalaxy	copy
+model	minibreakdownplanetgalaxy	copy
+model	minicannonfleetgalaxy	copy
+model	minicosmosgardengalaxy	copy
+model	minicubebubbleexlv1galaxy	copy
+model	minidarkroomgalaxy	copy
+model	minieggstargalaxy	copy light:star
+model	minifactorygalaxy	copy
+model	miniflippanelexgalaxy	copy
+model	minifloaterotakinggalaxy	copy
+model	minihatenagalaxy	copy
+model	miniheavenlybeachgalaxy	copy
+model	minihellprominencegalaxy	copy light:lava
+model	minihoneybeeexgalaxy	copy
+model	minihoneybeekingdomgalaxy	copy
+model	miniicevolcanogalaxy	copy over-ice
+model	minikoopagalaxy	copy
+model	minikoopajrshiplv1galaxy	copy
+model	minimechakoopapartscage	copy
+model	minimechakoopapartsfan	copy
+model	minimechakoopapartsgear	copy
+model	minimechakoopapartsmovestepa	copy
+model	minimechakoopaplanet	copy
+model	minimechakoopaplanetlow	copy
+model	minioceanfloaterlandgalaxy	copy
+model	minioceanphantomcavegalaxy	copy
+model	minioceanringgalaxy	copy
+model	miniphantomgalaxy	copy
+model	minireversekingdomgalaxy	copy
+model	minisandclockgalaxy	copy
+model	miniskullsharkgalaxy	copy
+model	ministardustgalaxy	copy light:star
+model	minisurfinglv1galaxy	copy
+model	minisurprisedgalaxy	copy
+model	minitamakoroexlv1galaxy	copy
+model	minitrileglv1galaxy	copy
+model	moonplanetbloom	copy
+model	nearfire	light:fire
+model	neostarmanfort	light:star
+model	openingceremonysky	sky
+model	otakingmagma	light:lava
+model	otakingmagmabloom	copy light:lava
+model	peachcastlegardenplanetbloom	copy
+model	peachcastletownbeforeattackbloom	copy
+model	phantomfirewood	light:fire
+model	phantomsky	sky
+model	powerstar	light:star
+model	powerstarhalo	light:star
+model	powerstarkeepera	light:star
+model	powerstarkeeperb	light:star
+model	powerstarkeeperc	light:star
+model	powerupfire	light:fire
+model	powerupice	over-ice ice
+model	raygunplanetpartsscrew	of:iron
+model	ringbeamer	light:electric
+model	ringbeamerrushplanet	light:electric
+model	rockplanetorbitsky	sky
+model	sandriverglaringlighta	light:lamp
+model	sandriverlighta	light:lamp
+model	sandriverlightalightvolume	light:lamp
+model	scenarioselectsky	sky
+model	screwswitch	of:iron
+model	screwswitchreverse	of:iron
+model	searchbeamer	light:electric
+model	searchlightcone	light:lamp
+model	shadowvolumecylinder	shadow
+model	shadowvolumeoval	shadow
+model	shadowvolumesphere	shadow
+model	shootingstar	light:star
+model	skeletalfishbabyshadow	shadow
+model	skeletalfishbosslight	light:lamp
+model	skeletalfishbosslightbloom	copy light:lamp
+model	skeletalfishbossshadow	shadow
+model	skeletalfishguardshadow	shadow
+model	snakeheadshadow	shadow
+model	snakeheadsmallshadow	shadow
+model	spindrivershadow	shadow
+model	spotlightenemy	light:lamp
+model	spotmarklight	light:lamp
+model	starcursor	light:star
+model	stardusthillplanet	light:star
+model	stardusthillplanetlow	light:star
+model	stardustrollingstepa	light:star
+model	starduststar	light:star
+model	starduststartplanet	light:star
+model	starduststepa	light:star
+model	starduststepb	light:star
+model	stareggroadeggplaneta	light:star
+model	stareggroadeggplanetalow	light:star
+model	stareggroadeggplanetb	light:star
+model	stareggroadeggplanetblow	light:star
+model	stareggroadeggplanetc	light:star
+model	stareggroadeggplanetclow	light:star
+model	stareggroadeggplanetd	light:star
+model	stareggroadeggplanetdlow	light:star
+model	stareggroadplanet	light:star
+model	stareggroadplanetlow	light:star
+model	starman	light:star
+model	starmanfort	light:star
+model	starpeacespoutingplanet	light:star
+model	starpiece	light:star
+model	starpiececluster	light:star
+model	starpiecedummy	light:star
+model	starpiecemother	light:star
+model	starplanet	light:star
+model	starrysky	sky light:star
+model	starwand	light:star
+model	summersky	sky
+model	sun	light:fire
+model	sunakazekun	light:fire
+model	sunakazekuntrap	light:fire
+model	sunkenship	light:fire
+model	sunsetair	light:fire
+model	sunshinemario	light:fire
+model	superspindrivershadow	shadow
+model	teresamansionglaringlighta	light:lamp
+model	teresamansionglaringlightb	light:lamp
+model	teresamansionglaringlightbbloom	copy light:lamp
+model	teresamansionlighta	light:lamp
+model	teresamansionlightalightvolume	light:lamp
+model	teresamansionlightb	light:lamp
+model	teresamansionlightblightvolume	light:lamp
+model	teresaracestartplanet	light:star
+model	teresaroomglaringlight	light:lamp
+model	ticocometgoodsstar	light:star
+model	ticofatgoodsstarpiece	light:star
+model	torpedolight	light:lamp
+model	treasureboxgold	of:gold
+model	tripodbossbodyabloom	copy
+model	tripodbosscorebloom	copy
+model	tripodbosseyelight	light:lamp
+model	tripodbosseyelightbloom	copy light:lamp
+model	tripodbossfootbloom	copy
+model	tripodbossheadlight	light:lamp
+model	tripodbossleg2abloom	copy
+model	tripodbosslegshadow	shadow
+model	twilightair	light:lamp
+model	ufobluestarcupsule	light:star
+model	vrdarkspace	copy sky
+model	vrorbit	copy sky
+model	vrsandwichsun	copy sky
+model	wanwanrollinggold	of:gold
+model	wanwanrollinggoldbreak	of:gold
+model	whiteroombloom	copy

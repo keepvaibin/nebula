@@ -3510,7 +3510,7 @@ const galaxy::assets::AssetStore& asset_table() {
 #if defined(NEBULA_HOST_RENDERER)
 // Ray tracing's table of each stage's numbers in the pak (nebula-import cook/rt_data.rs, with the mods' rows), read once
 // before the renderer starts; a pak without it leaves every stage the defaults.
-// So is its table of the particle effects that are lights.
+// So are its table of the particle effects that are lights and its section of surfaces and suns.
 void load_rt_stage_table() {
     const auto read = [](const char* path) {
         std::string text;
@@ -3525,6 +3525,7 @@ void load_rt_stage_table() {
     };
     galaxy::render::rt::set_rt_stage_table(read(galaxy::render::rt::kRtStagesPath));
     galaxy::render::rt::set_rt_effect_table(read(galaxy::render::rt::kRtEffectsPath));
+    galaxy::render::rt::set_rt_surfaces(read(galaxy::render::rt::kRtSurfacesPath));
 }
 #endif
 

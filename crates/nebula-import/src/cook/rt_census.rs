@@ -393,8 +393,7 @@ pub const SPHERE_SHELLS: [(&str, &str); 3] =
     [("bluestarcupsuleplanet", "BackMat_v"), ("bluestarcupsuleplanet", "HaloMat_v_x"), ("ufobluestarcupsule", "BackMat")];
 
 /// Tier A, bare metal: metal 1 at its physical finish (tier_a_finish: a real traced mirror, never a chalky one). Every
-/// row of class metal is Tier A; these the owner named, each with its metal kind and the de-baking that takes the
-/// Wii's baked light out (debake_audit.rs OWNER_DEBAKE): Space Junk's start platform and assembly planet,
+/// row of class metal is Tier A; these the owner named, each with its metal kind: Space Junk's start platform and assembly planet,
 /// Loopdeeswoop's two gold spheres on its gate; and RTQA-023's metal trim, polished silver: the flip panels' rims (as a
 /// coat over their khaki art they read flat khaki) and Ghostly's Starshroom door ring (in its art's grey 0.34 of it).
 /// Tier A's two finishes (the owner's m15 order 12-11): polished or machined bare metal at TIER_A_POLISHED, weathered
@@ -407,22 +406,6 @@ pub const TIER_A_WEATHERED_RANGE: (f32, f32) = (0.20, 0.24);
 /// A metal the game paints as a mirror (a painted reflection of this share or more of its look, census column 10) is
 /// polished whatever its name.
 pub const TIER_A_MIRROR_SHARE: f32 = 0.30;
-/// The words (in the art's names: English and the artists' romaji) of iron, steel, bolts, screws, nuts, rust, burnt and
-/// dark metal and cannon iron: weathered hull iron.
-pub const TIER_A_WEATHERED_WORDS: [&str; 17] = [
-    "iron", "tetu", "tethu", "tetsu", "tekkotu", "steel", "bolt", "neji", "screw", "nut", "sabi", "rust", "burn", "kusizasi", "darkmetal",
-    "cannonshell", "cannonball",
-];
-
-/// A Tier A material's finish: polished when the game paints it as a mirror (env_share at least TIER_A_MIRROR_SHARE),
-/// else weathered when its name is of hull iron (TIER_A_WEATHERED_WORDS), else polished.
-pub fn tier_a_finish(material: &str, env_share: f32) -> f32 {
-    if env_share >= TIER_A_MIRROR_SHARE {
-        return TIER_A_POLISHED;
-    }
-    let name = material.to_ascii_lowercase();
-    if TIER_A_WEATHERED_WORDS.iter().any(|w| name.contains(w)) { TIER_A_WEATHERED } else { TIER_A_POLISHED }
-}
 /// Tier A metals whose program saturates to white where the game draws it (lerp(C0, C1, map) + ras, the ras its lit
 /// vertex colour near 1): Space Junk's rim, C0 orange-red. Read without the ras, the map's dark lines showed C0 as red
 /// stripes (L-SJP). Its row sets the white (each channel at least PROGRAM_SATURATED_LEAST, within
@@ -636,17 +619,17 @@ pub const BUBBLES_LEAST: usize = 55;
 pub const NON_LIGHT_EFFECT_WORDS: [&str; 4] = ["HitMark", "Counter", "Pointer", "FileIcon"];
 pub const PROGRAM_SATURATED_LEAST: f32 = 0.85;
 pub const PROGRAM_SATURATED_SPREAD: f32 = 0.06;
-pub const TIER_A: [(&str, &str, Option<u8>, Option<f64>); 10] = [
-    ("starduststartplanet", "MetalC_v", Some(255), Some(1.0)),
-    ("starduststartplanet", "MetalE_v", Some(255), Some(1.0)),
-    ("assemblyblockplanet", "MetalC_v", Some(255), Some(1.0)),
-    ("assemblyblockplanet", "MetalE_v", Some(255), Some(1.0)),
-    ("surfingracemaingate", "lambert19_v", Some(1), None),
-    ("flippanel", "Metal_v", Some(2), None),
-    ("flippanelplaneta", "Metal_v", Some(2), None),
-    ("flippanelreverse", "Metal_v", Some(2), None),
-    ("miniflippanelexgalaxy", "Metal_v", Some(2), None),
-    ("teresamansionplaneta", "Toge_v", Some(2), None),
+pub const TIER_A: [(&str, &str, Option<u8>); 10] = [
+    ("starduststartplanet", "MetalC_v", Some(255)),
+    ("starduststartplanet", "MetalE_v", Some(255)),
+    ("assemblyblockplanet", "MetalC_v", Some(255)),
+    ("assemblyblockplanet", "MetalE_v", Some(255)),
+    ("surfingracemaingate", "lambert19_v", Some(1)),
+    ("flippanel", "Metal_v", Some(2)),
+    ("flippanelplaneta", "Metal_v", Some(2)),
+    ("flippanelreverse", "Metal_v", Some(2)),
+    ("miniflippanelexgalaxy", "Metal_v", Some(2)),
+    ("teresamansionplaneta", "Toge_v", Some(2)),
 ];
 
 /// Tier B, painted or weathered metal: a satin coat over its art (gloss, metal 0, roughness in TIER_B_ROUGHNESS), its
@@ -717,16 +700,12 @@ pub const CLEARCOAT_MEMBERS: [(&str, &str); 11] = [
     ("koopavs1partsrotatemovestep?", "iron_v"),
     ("teardropplanet", "lambert7_v"),
 ];
-/// The words of a material's name that name a bare metal: a row that sets the class of a pair the census files as
-/// metal and named so makes it a metal (class metal, or a metal cell of 0.5 or more), unless PAINTED_OVER_METAL says
-/// why not (AAA 12-10, the owner: never again a metal downgraded to match RT-off).
-pub const NAMED_METAL_WORDS: [&str; 9] = ["gold", "silver", "platinum", "iron", "metal", "tetu", "tekkotu", "chain", "steel"];
 /// Painted metal, never bare (the owner's m16 order 12-11 and m17 brief, a law of physics, no list): real bare iron,
 /// steel and chrome are a low-chroma grey or silver; only gold, brass and copper are warm (hue within WARM_METAL_HUE,
 /// the cook's own gold and copper hues, hit_record::metal_kind_of_colour). Any metal (class metal, or a metal of 0.5
 /// or more) whose paint, what the game shows of it (hit_record::paint_colour: its maps at their means, its vertex
 /// colour at its meshes' mean), is saturated (PAINTED_METAL_SAT_LEAST, at least PAINTED_METAL_VALUE_LEAST bright) in
-/// any other hue, or a named metal named for its paint's colour (named_for_paint), is coloured paint over metal: the
+/// any other hue, or a metal named for its paint's colour (rt_marks.tsv `paint`), is coloured paint over metal: the
 /// cook makes it Tier B painted metal (PAINTED_METAL_RULE: gloss, metal 0, satin PAINTED_METAL_ROUGHNESS, its stages'
 /// colour and program), never a mirror metal 1. Bowser's blue coin ramp (koopavs1partsspiralroad iron_v) reflected
 /// the gold coin pillars like a bowling ball; the JumpBeamer room's blue, red and yellow metal, the Topman spikes and
@@ -740,12 +719,6 @@ pub const PAINTED_METAL_ROUGHNESS: f32 = 0.32;
 pub const PAINTED_METAL_RULE: &str = "painted metal: a metal whose paint is saturated and not a warm metal's hue (rt_census.rs painted_not_bare)";
 /// The least painted metals the cook finds (m16: 50).
 pub const PAINTED_METALS_LEAST: usize = 40;
-
-/// Whether a material's name names a bare metal (NAMED_METAL_WORDS, gold aside: gold is warm).
-pub fn names_a_metal(material: &str) -> bool {
-    let name = material.to_ascii_lowercase();
-    !name.contains("gold") && NAMED_METAL_WORDS.iter().any(|w| *w != "gold" && name.contains(w))
-}
 
 /// Whether a paint (0 to 1) is coloured paint, not a bare metal's own colour: saturated, not near black, and not a warm
 /// metal's hue.
@@ -763,16 +736,6 @@ pub fn painted_not_bare(paint: [f32; 3]) -> bool {
         60.0 * ((paint[0] - paint[1]) / d + 4.0)
     };
     !(WARM_METAL_HUE.0..=WARM_METAL_HUE.1).contains(&hue)
-}
-
-/// The paint colours a metal's name can carry (bluemetal_v, redmetal_v, yellowmetal_v, redtekkotu_v, PinkMetalMat_v):
-/// a metal named for its paint is painted whatever its hue reads (yellow paint and brass share a hue).
-pub const PAINT_COLOUR_WORDS: [&str; 7] = ["red", "blue", "green", "yellow", "purple", "pink", "orange"];
-
-/// Whether a named metal is named for its paint's colour (PAINT_COLOUR_WORDS).
-pub fn named_for_paint(material: &str) -> bool {
-    let name = material.to_ascii_lowercase();
-    names_a_metal(material) && PAINT_COLOUR_WORDS.iter().any(|w| name.contains(w))
 }
 
 /// Whether a metal stands whatever its paint: of a kind its review row names (METAL_KINDS: 1 to 7; the caller passes
@@ -916,56 +879,6 @@ pub const SOFT_BEINGS: [(&str, &str); 10] = [
     ("ticoshop", "Body_v*"),
     ("straytico", "FooMat"),
 ];
-/// The most a character's art is de-baked: more and its colours trace pale (the Goombas at 0.5). One rule for every pair
-/// the census files as a character (data/rt_census.tsv's family `character`: Gearmo, Mario, Luigi, Peach, Bowser,
-/// Bowser Jr., Koopas, Boos, Dry Bones, Bees, Octoombas, Goombas, penguins, Toads, Lumas, Polari and the rest): the cook
-/// holds its share to it (character_debake: a row's share, or auto, no more than this), and no row of rt_materials.tsv
-/// gives one more. A model that deforms is not de-baked at all (model_write.rs: its colours as painted).
-pub const CHARACTER_DEBAKE_MOST: f64 = 0.3;
-/// Level pieces the census files with the characters by their look (a ship's hull, a castle's garden, a road), whose
-/// de-baking is the audit's measured row (debake_measured.tsv), not a character's: the rule passes them by.
-pub const CHARACTER_FAMILY_LEVELS: [(&str, &str); 10] = [
-    ("kameckshiplv1", "lambert22_v"),
-    ("koopashipmanholecover", "lambert23_v"),
-    ("koopavs1partsreversegroad", "stone06_v"),
-    ("koopavs1partsreversegroad", "wall00_v"),
-    ("koopavs1partsstairroad", "stone03_v"),
-    ("koopavs2partsreststepg", "greencarpet_v"),
-    ("mariolauncherroomplanet", "whiteplastic_v"),
-    ("peachcastlegardenplanet", "aa_Gaito_v"),
-    ("teresamansionplanetalow", "lambert22_v"),
-    ("tombspiderplanet", "MainMat_v(5)"),
-];
-
-/// Whether the census files the pair as a character's (data/rt_census.tsv, names whatever their case).
-pub fn is_character(stem: &str, material: &str) -> bool {
-    static CHARACTERS: std::sync::OnceLock<std::collections::HashSet<(String, String)>> = std::sync::OnceLock::new();
-    let characters = CHARACTERS.get_or_init(|| {
-        include_str!("../../data/rt_census.tsv")
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .filter_map(|l| {
-                let c: Vec<&str> = l.trim_end_matches('\r').split('\t').collect();
-                (c.len() == 3 && c[2] == "character").then(|| (c[0].to_ascii_lowercase(), c[1].to_ascii_lowercase()))
-            })
-            .collect()
-    });
-    characters.contains(&(stem.to_ascii_lowercase(), material.to_ascii_lowercase()))
-}
-
-/// A material's de-baking share as the cook takes it: a character's (is_character, not one of CHARACTER_FAMILY_LEVELS)
-/// no more than CHARACTER_DEBAKE_MOST, auto included (auto's macro share is 0.65); every other's as given.
-pub fn character_debake(stem: &str, material: &str, given: super::debake::Strength) -> super::debake::Strength {
-    use super::debake::Strength;
-    let level = CHARACTER_FAMILY_LEVELS.iter().any(|(m, n)| m.eq_ignore_ascii_case(stem) && n.eq_ignore_ascii_case(material));
-    if level || !is_character(stem, material) {
-        return given;
-    }
-    match given {
-        Strength::Auto => Strength::Fixed(CHARACTER_DEBAKE_MOST),
-        Strength::Fixed(s) => Strength::Fixed(s.min(CHARACTER_DEBAKE_MOST)),
-    }
-}
 /// The census's character family's pairs that are metal (patterns as the families'), and why (the census names a family
 /// by its model's look: a planet's spikes or an airship's iron can fall in it).
 pub const CHARACTER_METALS: [(&str, &str, &str); 8] = [

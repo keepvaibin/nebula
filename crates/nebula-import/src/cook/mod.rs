@@ -14,7 +14,6 @@ pub mod beside;
 pub mod block_forms;
 pub mod debake;
 pub mod debake_map;
-pub mod debake_audit;
 pub mod distance;
 pub mod dol;
 pub mod ghost;
@@ -59,6 +58,7 @@ pub mod pn_aen;
 pub mod thin_geom;
 pub mod rt_data;
 pub mod rt_census;
+pub mod rt_marks;
 pub mod rt_measure;
 pub mod pipeline_list;
 pub mod native_data;
@@ -112,6 +112,10 @@ pub struct Stats {
     /// The disc's collision models cooked and proved (kcl::proof), and the octree leaves the proof walked.
     pub collision_models: u64,
     pub octree_leaves: u64,
+    /// What the files cooked put in the surfaces' section (place_surfaces).
+    pub gathered: pbr_pack::Gathered,
+    /// Why the store has no surfaces' section (place_surfaces); None: it has one, or nothing asked for it.
+    pub surfaces: Option<String>,
 }
 
 impl Stats {
@@ -132,6 +136,8 @@ impl Stats {
         self.pipelines.merge(other.pipelines);
         self.collision_models += other.collision_models;
         self.octree_leaves += other.octree_leaves;
+        self.gathered.merge(other.gathered);
+        self.surfaces = self.surfaces.take().or(other.surfaces);
     }
 
     pub fn summary(&self) -> String {
@@ -167,6 +173,9 @@ impl Stats {
             message::proof::FILES.load(std::sync::atomic::Ordering::Relaxed),
             message::proof::READS.load(std::sync::atomic::Ordering::Relaxed)
         ));
+        if let Some(why) = &self.surfaces {
+            summary.push_str(&format!("; no surfaces' section: {why}"));
+        }
         summary
     }
 }
@@ -326,6 +335,13 @@ fn place(pak: &mut File, at: &mut u64, path: &str, items: Vec<StoreItem>, stats:
         .collect())
 }
 
+/// The tables the surfaces' section is made by, while a disc's store is being cooked (write_cooked_pak).
+static SURFACE_TABLES: std::sync::RwLock<Option<std::sync::Arc<census_invariants::Tables>>> = std::sync::RwLock::new(None);
+
+fn surface_tables() -> Option<std::sync::Arc<census_invariants::Tables>> {
+    SURFACE_TABLES.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// One file cooked: Some(new bytes), or None when it stays as it is. An archive is not one file (cook_entry).
 pub fn cook_file(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Option<Vec<u8>>> {
     let mut changed = false;
@@ -338,13 +354,24 @@ pub fn cook_file(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Option
     if archive::is_archive(&bytes) {
         bail!("{name} is an archive");
     }
+    if let Some(tables) = surface_tables() {
+        stats.gathered.file(name, &bytes, &tables);
+    }
     // A texture's name starts with its file's stem; the names table keeps the file too (texture::name_record).
     let _naming = texture::NamingFile::set(name);
     let stem = name.rsplit('/').next().unwrap_or(name);
     let stem = stem.split('.').next().unwrap_or(stem);
     let cooked = if native_data::is_model_file(&bytes) {
         let source = model_ir::Source::of(&bytes);
-        let ir = model_ir::read_file(&bytes, source, stats).with_context(|| format!("{name}: model"))?;
+        let mut ir = model_ir::read_file(&bytes, source, stats).with_context(|| format!("{name}: model"))?;
+        let hash = texture::xxh64(&bytes);
+        ir.surfaces = pbr_pack::model_key(&census_invariants::stem(name), hash);
+        // A material table draws on others' meshes, by its draws' own words.
+        if let Some(tables) = surface_tables().filter(|_| source != model_ir::Source::Table) {
+            if let Some(stops) = stats.gathered.model(name, hash, &ir, &tables, &programs::written_or_unknown()) {
+                ir.stops = stops.into();
+            }
+        }
         Some(model_write::write(&ir, stem, &programs::written_or_unknown(), &mut stats.pipelines).with_context(|| format!("{name}: native model"))?)
     } else if native_data::is_animation_file(&bytes) {
         Some(clip::write(&clip::read(&bytes).with_context(|| format!("{name}: animation"))?))
@@ -495,6 +522,62 @@ fn place_rt_tables(pak: &mut File, at: &mut u64, stats: &mut Stats) -> Result<Ve
     Ok(placed)
 }
 
+/// The largest side of a sky's face in the store, 34 MB a sky with its levels, and a quarter of that on a phone or a
+/// tablet. The art asks for up to four times it (sky_hdr.rs SIDE_MOST, 537 MB a sky): the number goes up with the pass
+/// that draws the cubes, which nothing reads until then but the fill and the stars of their section.
+const SKY_SIDE: usize = if cfg!(target_os = "android") { sky_hdr::SIDE_MOST / 8 } else { sky_hdr::SIDE_MOST / 4 };
+
+/// The surfaces', the stages' and the skies' section (pbr_pack.rs) and each sky's texels beside it, a file a sky. Two
+/// skies of the same texels are one place with two names. A disc whose surfaces the tables do not all name (another
+/// region's) has none, and why is told: the renderer then goes by each draw's own words.
+///
+/// `tell` takes the share of the skies done by now, and says whether the player lets it go on.
+fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> bool, stats: &mut Stats) -> Result<Vec<store::Placed>> {
+    let tables = census_invariants::shipped()?;
+    let gathered = std::mem::take(&mut stats.gathered);
+    let skies = pbr_pack::sky_count(&tables);
+    let mut told = |share: f64| if tell(share) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) };
+    let item = |bytes: Vec<u8>| vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }];
+    let start = *at;
+    let mut placed: Vec<store::Placed> = Vec::new();
+    let mut seen: BTreeMap<(u64, usize), usize> = BTreeMap::new();
+    let mut take = |sky: pbr_pack::SkyStream| -> Result<()> {
+        let path = format!("{}/{}", pbr_pack::SKIES, sky.name);
+        match seen.insert((sky.sum, sky.bytes.len()), placed.len()) {
+            Some(n) => {
+                let same = store::Placed { path, position: placed[n].position, size: placed[n].size, folder: false };
+                placed.push(same);
+            }
+            None => placed.extend(place(pak, at, &path, item(sky.bytes), stats)?),
+        }
+        told(placed.len() as f64 / skies.max(1) as f64)
+    };
+    match gathered.cook(&tables, SKY_SIDE, &mut take) {
+        Ok((pack, _)) => {
+            placed.extend(place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats)?);
+            Ok(placed)
+        }
+        // A stop, or a disk that does not take it, ends the import.
+        Err(why) if why.is::<Cancelled>() || why.chain().any(|e| e.is::<std::io::Error>()) => Err(why),
+        Err(why) => {
+            // What was placed is given up: the next file goes over it.
+            *at = start;
+            stats.surfaces = Some(format!("{why:#}"));
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// The player stopped the import.
+#[derive(Debug)]
+struct Cancelled;
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("the import was cancelled")
+    }
+}
+impl std::error::Error for Cancelled {}
+
 /// Writes a cooked game.pak at `output` from a system area and a reader of the files' bytes. `progress(done, total)`
 /// reports the files' bytes read and returns false to stop.
 pub fn write_cooked_pak(
@@ -515,11 +598,16 @@ pub fn write_cooked_pak(
         fn drop(&mut self) {
             *texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()) = None;
             hit_record::twins_clear();
+            *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
     let _collecting = Collecting;
+    *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(census_invariants::shipped()?));
+    stats.gathered = pbr_pack::Gathered::default();
     *texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
-    let total: u64 = files.iter().map(|f| f.length).sum();
+    // The skies take about a third of the time.
+    let of_files: u64 = files.iter().map(|f| f.length).sum();
+    let total = of_files + of_files / 2;
     let mut pak = File::create(output).with_context(|| format!("{} cannot be created", output.display()))?;
     pak.write_all(&[0u8; store::HEADER as usize])?;
     let mut at = store::HEADER.div_ceil(ALIGN) * ALIGN;
@@ -655,6 +743,11 @@ pub fn write_cooked_pak(
     let item = StoreItem { path: String::new(), order: 0, bytes: Some(texture::names_table(&mut rows)) };
     placed.extend(place(&mut pak, &mut at, texture::NAMES_PATH, vec![item], stats)?);
     placed.extend(place_rt_tables(&mut pak, &mut at, stats)?);
+    let mut tell = |share: f64| progress(of_files + (share.clamp(0.0, 1.0) * (total - of_files) as f64) as u64, total);
+    placed.extend(place_surfaces(&mut pak, &mut at, &mut tell, stats)?);
+    if !progress(total, total) {
+        bail!("the import was cancelled");
+    }
     // Nebula's placeholder model, the object archive a mod's missing class draws (docs/modding/reference/lumascript/references.md
     // section 4).
     let item = StoreItem { path: PLACEHOLDER_MODEL.to_string(), order: 0, bytes: Some(placeholder_model()?) };
@@ -809,6 +902,20 @@ mod disc_record_tests {
         assert_eq!((word(8), word(12), word(16), word(20), word(24)), (48_000, 1, 5_760, u32::MAX, 0));
         // The same bytes each time: every import cooks the same placeholder.
         assert_eq!(nsfx, super::placeholder_sound().unwrap());
+    }
+
+    /// A disc whose stages and skies the tables do not name (another region's) is packed without the surfaces' section,
+    /// and says why; what was placed for it is given up.
+    #[test]
+    fn a_disc_the_tables_do_not_know_has_no_surfaces() {
+        let path = std::env::temp_dir().join(format!("nebula-surfaces-{}.pak", std::process::id()));
+        let mut pak = std::fs::File::create(&path).unwrap();
+        let (mut at, mut stats) = (4096, super::Stats::default());
+        let placed = super::place_surfaces(&mut pak, &mut at, &mut |_| true, &mut stats).unwrap();
+        assert!(placed.is_empty() && at == 4096, "nothing placed, nothing kept");
+        assert!(stats.surfaces.as_ref().is_some_and(|why| !why.is_empty()) && stats.summary().contains("no surfaces' section"));
+        drop(pak);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

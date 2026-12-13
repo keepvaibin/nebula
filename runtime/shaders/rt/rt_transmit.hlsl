@@ -403,7 +403,7 @@ float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed)
     RefEyeSum eyes = (RefEyeSum)0;
     for (uint p = 0u; p < paths; ++p) {
         RefEye eye;
-        sum += ref_mirror_eye(k.from, k.dir, 0.0f, float3(0.0f, 0.0f, 0.0f), seed, eye);
+        sum += ref_mirror_eye(k.from, k.dir, 0.0f, seed, eye);
         ref_eye_add(eyes, eye);
     }
     return (sum + ref_eye_floor(eyes)) / float(paths);

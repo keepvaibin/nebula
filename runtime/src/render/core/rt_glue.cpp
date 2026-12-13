@@ -15,6 +15,7 @@
 #include "render/core/compose.h"
 #include "render/core/fade_stencil.h"
 #include "render/core/rt_program_tint.h"
+#include "render/core/rt_records.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_sphere.h"
 #include "render/core/rt_walk.h"
@@ -355,8 +356,10 @@ bool rt_site_glow_of(std::uint32_t shader, const NebulaFrameConstants* constants
 }
 // rt_frame.hlsli / rt_common.hlsli: an item of the scene's surfaces; no mesh bound.
 constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
-// A program's live block (rt_program_live; rt_common.hlsli kRtLiveFlag): its words, and word 16's flag.
-constexpr std::uint32_t kRtLiveWords = 16u, kRtLiveFlag = 1u << 31u;
+// The values a draw gives its colour program (rt_program_live), a block of words.
+constexpr std::uint32_t kRtLiveWords = 16u;
+// Item word 18: its surface record's number, its first byte over 64 (rt_shade.hlsli kRtRecordFlag).
+constexpr std::uint32_t kRtRecordFlag = 1u << 31u;
 // A draw's coordinate block (rt_coordinates; rt_reflect.hlsl environment_seen, rt_common.hlsli rt_base_coordinate and
 // rt_warp_coordinate): its words, and word 3's flags: the painted reflection's rows are there, the colour map's are; its
 // colour map is warped, its warp map's coordinate's rows are there, its warp matrix's are, its program's other
@@ -1033,23 +1036,10 @@ std::string rt_environment_missing_why(core::Registries& registries, const Nebul
     return "none of " + std::to_string(mesh.form_maps_count) + " forms is the draw's programs";
 }
 
-// A colour program's maps 0-7 among the renderer's textures, as its draw binds them (a material's map n is the table's
-// entry its form gives it, DrawMap::entries: the form's maps are in the order its program samples them, a warp map
-// first; read as entry n, Reverse's and Honeyhive's falls took their Fall map for their warp map, its streaks moved
-// along themselves, and ran straight where the game scatters them into broad blotches; where the form is not
-// known, entry n), kRtNoMap where it binds none or a target: a stage
-// that reads another map through the colour map's coordinate samples it at the hit (rt_common.hlsli
-// rt_program_colour, rt_measure.rs RTMT_STAGE_SAME_COORD). A block of kRtProgramMapWords; none added where the draw
-// binds no map.
-// A map whose sampler adds a level bias is flagged with it (rt_map_bias: the material's own LOD bias, and for levels
-// drawn by hand, the list's SamplerFrameBias::lines, `lines`, the frame's lines over the game's): rt_common.hlsli
-// kRtMapLevels reads it at the hit's level. Hand-drawn maps alone took it, and Reverse's and Honeyhive's falls, whose
-// streak maps the game reads levels coarser (broad, soft bands), traced their streaks fine and sharp.
-constexpr std::uint32_t kRtProgramMapWords = 8u;
 // A draw's fog block (rt_fog; rt_common.hlsli rt_fogged): its start, end, near and far (floats), its colour a byte a
 // channel with its type in bits 24-31, three spare.
 constexpr std::uint32_t kRtFogWords = 8u;
-constexpr std::uint32_t kRtMapLevels = 1u << 31u, kRtMapIndex = (1u << 20u) - 1u;
+constexpr std::uint32_t kRtMapIndex = (1u << 20u) - 1u;
 // The bias of a map whose sampler reads its first level only (its level filter 0, or its levels' most 0: the raster's
 // sampler takes no other, texture_pack_tests "a sampler reading the first level only"): any footprint's level less
 // 15, which the tracer's reads floor at the first (rt_common.hlsli kRtFirstLevelBias). Reverse's and Honeyhive's falls
@@ -1080,28 +1070,44 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
     return 0.0f;
 }
 
-bool rt_program_maps(core::Registries& registries, const NebulaFrameItem& item, const DrawMap& draw, float lines,
-                     std::vector<std::uint32_t>& out) {
+// A draw's surface record (rt_records.h): its material's, with its maps where the draw's table has them (its form's
+// entry for each of the material's maps) and its colour as the game has it at this draw. Nothing: the pak has none for
+// it, or the draw does not bind the map of its colour or of its light (a material table's, drawn by other programs).
+std::optional<pbr::SurfaceRecord> rt_record_of(core::Registries& registries, const NebulaFrameItem& item, const core::GpuMesh& material,
+                                               const DrawMap& draw, const std::uint32_t* live) {
+    const core::RtRecordUse& use = material.surface;
+    if (use.record == core::RtRecordUse::kNoRecord) {
+        return std::nullopt;
+    }
     const core::TextureTable& table = registries.table(item.textures);
-    std::uint32_t block[kRtProgramMapWords];
-    bool any = false;
-    for (std::uint32_t n = 0; n < kRtProgramMapWords; ++n) {
-        const std::uint32_t entry = draw.entries_known ? draw.entries[n] : n;
-        const std::size_t at = std::size_t{entry} * 2u;
-        block[n] = entry == 0xFFu || entry >= table.count || at + 1u >= table.list_pairs.size() || (table.list_pairs[at] & core::kTargetMap) != 0u
-                       ? kRtNoMap
-                       : table.list_pairs[at];
-        const float bias = block[n] != kRtNoMap && block[n] <= kRtMapIndex ? rt_map_bias(registries, item, block[n], lines) : 0.0f;
-        if (std::fabs(bias) >= 1.0f / 64.0f) {
-            const auto steps = static_cast<std::uint32_t>(std::clamp(std::lround((bias + 16.0f) * 32.0f), 0l, 1023l));
-            block[n] |= kRtMapLevels | steps << 20u;
+    std::uint32_t maps[5];
+    for (int k = 0; k < 5; ++k) {
+        maps[k] = pbr::kNoTexture;
+        if (use.maps[k] == core::RtRecordUse::kNoMap) {
+            continue;
         }
-        any = any || block[n] != kRtNoMap;
+        const std::uint32_t entry = draw.entries_known && use.maps[k] < 8u ? draw.entries[use.maps[k]] : 0xFFu;
+        const std::size_t at = std::size_t{entry} * 2u;
+        if (entry != 0xFFu && entry < table.count && at + 1u < table.list_pairs.size() && (table.list_pairs[at] & core::kTargetMap) == 0u) {
+            maps[k] = table.list_pairs[at] & pbr::kNoTexture;
+        }
+        if (maps[k] == pbr::kNoTexture && (k == 0 || k == 3)) {
+            return std::nullopt;
+        }
     }
-    if (any) {
-        out.insert(out.end(), std::begin(block), std::end(block));
+    pbr::SurfaceRecord record = core::rt_surfaces().record(use.record);
+    const core::RtLook& look = material.look;
+    if (live != nullptr && look.program_at != 0u && material.material != NEBULA_MODEL_NONE) {
+        const core::GpuModel& model = registries.model(material.model);
+        const std::size_t first = look.program_at >= model.programs_from ? (look.program_at - model.programs_from) / 4u : model.programs.size();
+        float was[4], is[4];
+        if (first < model.programs.size() &&
+            core::rt_program_evaluate(model.programs.data() + first, model.programs.size() - first, look.environment, 0.0f, nullptr, was) &&
+            core::rt_program_evaluate(model.programs.data() + first, model.programs.size() - first, look.environment, 0.0f, live, is)) {
+            record = core::rt_record_live(record, was, is);
+        }
     }
-    return any;
+    return pbr::with_maps(record, maps);
 }
 
 }  // namespace
@@ -3323,7 +3329,6 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     std::vector<core::RtInstanceIn>& instances = rt_->frame_instances;
     std::vector<std::uint32_t>& live = rt_->frame_program_live;
     std::vector<std::uint32_t>& environments = rt_->frame_environments;
-    std::vector<std::uint32_t>& program_maps = rt_->frame_program_maps;
     std::vector<std::uint32_t>& seas = rt_->frame_seas;
     seas.clear();
     std::vector<std::uint32_t>& fogs = rt_->frame_fogs;
@@ -3334,7 +3339,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_item_names.clear();
     const bool census = rt_count_items();
     environments.clear();
-    program_maps.clear();
+    rt_->frame_records.clear();
     instances.clear();
     rt_->frame_skins.clear();
     rt_->frame_skin_draws.clear();
@@ -4482,22 +4487,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 (mesh.gains - arena) / 4u < (gpu::Address{1} << 28u)) {
                 words[19] = static_cast<std::uint32_t>((mesh.gains - arena) / 4u) | 1u << 28u;
             }
-            // Its material's colour program (rt_common.hlsli rt_program_colour): its first word in its arena (bits 0-23,
-            // an arena page is at most 64 MiB), that arena's slot (bits 24-27: a material drawn from another model has
-            // its program in that model's arena, Mario's face's in Mario.bdl's), bit 28 set; 0 where it has none (the
-            // record's colour by the map and the vertex). Not the sky's dome: its stages blend by maps read through
-            // coordinates a hit does not carry (the Dusty Dune sky's second, a gradient), and the lighting sky is
-            // measured from it.
-            gpu::Address program_base = arena;
-            const std::uint32_t program_slot =
-                slot == kRtMeshNone || material.program == 0u ? kRtMeshNone : material.arena == mesh.arena ? slot : slot_of(material.arena, program_base);
-            const gpu::Address colour_program = material.program;
-            if (program_slot != kRtMeshNone && program_slot < 16u && !dome && colour_program >= program_base &&
-                (colour_program - program_base) % 4u == 0u && (colour_program - program_base) / 4u < (gpu::Address{1} << 24u)) {
-                words[18] = static_cast<std::uint32_t>((colour_program - program_base) / 4u) | program_slot << 24u | 1u << 28u;
-                // The values the game gives its stages at this draw (registers C0-C2, constants, material and ambient
-                // colours: an animated or written register, a galaxy's colour of a model), as the raster's rows take
-                // them (material_block.h block_value): word 16 names them (rt_program_live, set after the items).
+            // What its surface is (rt_record_of): word 18 names its record. The values the game gives its colour program at
+            // this draw (registers C0-C2, constants, material and ambient colours: an animated or written register, a
+            // galaxy's colour of a model), as the raster's rows take them (material_block.h block_value), are the
+            // record's colour as it is now. Not the sky's dome: the lighting sky is measured from its own words.
+            std::uint32_t live_block = 0u;  // in `live`, from 1
+            const bool programmed = slot != kRtMeshNone && look.program_at != 0u && !dome;
+            if (programmed) {
                 std::uint32_t light_masks = 0u;  // its channels' lights (MATL light_masks: COLOR0 ALPHA0 COLOR1 ALPHA1)
                 if (material.material != NEBULA_MODEL_NONE) {
                     const core::GpuModel& masks_model = registries_.model(material.model);
@@ -4506,28 +4502,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     }
                 }
                 if (rt_program_live(list, item, light_masks, live)) {
-                    words[16] = static_cast<std::uint32_t>(live.size() / kRtLiveWords);  // its block from 1
-                    // Its painted reflection's colour (word 24) as its program adds it with these values: the cook
-                    // measured it with the file's (rt_program_tint.h). The Good Egg's warp pipe lerps its sphere map
-                    // from C0 to C1 and the game writes C1 green over the file's orange: by the cooked tint it mirrored
-                    // yellow where the game paints it green (RTAAA-054).
-                    if (look.environment != 0xFFu && (words[24] & core::kRtEnvTintKnown) != 0u && look.program_at != 0u) {
-                        const core::GpuModel& program_model = registries_.model(material.model);
-                        const std::uint64_t first = look.program_at >= program_model.programs_from
-                                                        ? (std::uint64_t{look.program_at} - program_model.programs_from) / 4u
-                                                        : program_model.programs.size();
-                        float tint[3];
-                        if (first < program_model.programs.size() &&
-                            core::rt_program_env_tint(program_model.programs.data() + first, program_model.programs.size() - first,
-                                                      look.environment, live.data() + live.size() - kRtLiveWords, tint)) {
-                            const auto byte = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-                            words[24] = (words[24] & ~0x00FFFFFFu) | byte(tint[0]) | byte(tint[1]) << 8u | byte(tint[2]) << 16u;
-                        }
-                    }
+                    live_block = static_cast<std::uint32_t>(live.size() / kRtLiveWords);
                 }
-                // Its maps (rt_program_maps): word 25 names its block from 1.
-                if (rt_program_maps(registries_, item, cut, walk_.mip_lines, program_maps)) {
-                    words[25] = static_cast<std::uint32_t>(program_maps.size() / kRtProgramMapWords);
+            }
+            if (slot != kRtMeshNone && !dome) {
+                const std::uint32_t* const given = live_block != 0u ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords : nullptr;
+                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given)) {
+                    words[18] = kRtRecordFlag | rt_->frame_records.add(*record);  // its place, set after the items
                 }
             }
             // A glowing part (its record's glow, rt_glow.tsv's row or the cook's rule: a lamp's bulb, a coin, a star, a
@@ -4561,8 +4542,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 float live_row[3];
                 const float* live_glow = nullptr;
                 const std::uint8_t code = look.glow_source & 31u;
-                if (words[16] != 0u && code >= 1u && code <= 9u) {
-                    const std::uint32_t* given = live.data() + std::size_t{words[16] - 1u} * kRtLiveWords;
+                if (live_block != 0u && code >= 1u && code <= 9u) {
+                    const std::uint32_t* given = live.data() + std::size_t{live_block - 1u} * kRtLiveWords;
                     if ((given[0] >> (code - 1u) & 1u) != 0u && core::rt_row_colour(given + 1u, code, live_row)) {
                         live_glow = live_row;
                     }
@@ -4829,8 +4810,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             rt_vis_name(*rt_, i, id, clear_draw);
             rt_->frame_seen_items.emplace(seen_key, id);
             // What a ray that meets a draw after the point reads (the game draws it over the traced picture, so only
-            // reflections, glass and shadows show it): its colour program and the draw's values for it (live, or
-            // listed rows the tracer does not read), its program's maps, its first map and its record's colour.
+            // reflections, glass and shadows show it): its record and the draw's values for its colour (live, or
+            // listed rows the tracer does not read), its first map and its record's colour.
             if (census && later) {
                 const core::GpuModel* const reads_model = material.material != NEBULA_MODEL_NONE ? &registries_.model(material.model) : nullptr;
                 std::string reads = reads_model != nullptr && material.material < reads_model->material_names.size()
@@ -4839,19 +4820,19 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 const bool listed = item.constants < list.constants_count && list.constants[item.constants].rows != nullptr;
                 char text[256];
                 std::snprintf(text, sizeof(text),
-                              " program %s, values %s, program maps %u, map %s, colour %06x, colour coordinate %u, other coordinate %u, "
+                              " record %s, values %s, map %s, colour %06x, colour coordinate %u, other coordinate %u, "
                               "painted reflection %s",
-                              (words[18] & 1u << 28u) != 0u ? "yes" : "no",
-                              words[16] != 0u ? "live" : listed ? "listed rows" : "cooked", words[25],
+                              words[18] != 0u ? "yes" : "no",
+                              live_block != 0u ? "live" : listed ? "listed rows" : "cooked",
                               words[8] == kRtNoMap ? "none" : "yes", words[12] & 0xFFFFFFu, unsigned{look.base_coord},
                               unsigned{look.other_coord}, words[21] != 0u ? "block" : "none");
                 reads += text;
                 // The live block's words (rt_common.hlsli rt_program_colour_over): its mask, then registers C0-C2, the
                 // constants, the material and ambient colours as the draw gives them.
-                if (words[16] != 0u && words[16] <= live.size() / kRtLiveWords) {
+                if (live_block != 0u) {
                     reads += ", live";
                     for (std::uint32_t k = 0u; k < kRtLiveWords; ++k) {
-                        std::snprintf(text, sizeof(text), " %08x", live[(words[16] - 1u) * kRtLiveWords + k]);
+                        std::snprintf(text, sizeof(text), " %08x", live[(live_block - 1u) * kRtLiveWords + k]);
                         reads += text;
                     }
                 }
@@ -4888,21 +4869,18 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // ones, or no program (the record's colour by its map and vertex).
                 // Why none: the cook gave it none, its mesh has no slot, its program's arena found no slot of the
                 // passes' eight (a material drawn from another model's arena), or the sky's dome.
-                const char* const no_program = material.program == 0u          ? " [no program: none cooked]"
-                                               : slot == kRtMeshNone           ? " [no program: its mesh has no slot]"
-                                               : program_slot == kRtMeshNone   ? " [no program: its program's arena has no slot]"
-                                               : dome                          ? " [no program: the dome]"
-                                                                               : " [no program: out of its arena's range]";
                 // Why cooked: the draw gives its whole block as rows (no form slot: its registers by the rows' places,
                 // rt_program_live), it has no slot, or nothing is over its slot (an instance, the ambient, its own).
                 const NebulaFrameConstants* given = item.constants < list.constants_count ? &list.constants[item.constants] : nullptr;
-                const char* const cooked = given == nullptr                 ? " [program, values cooked: no constants]"
-                                           : given->rows != nullptr         ? " [program, values cooked: the draw gives rows]"
-                                           : given->slot == NEBULA_NONE32   ? " [program, values cooked: no slot]"
-                                                                            : " [program, values cooked: nothing over its slot]";
-                name += (words[18] & 1u << 28u) == 0u ? no_program
-                        : words[16] != 0u            ? " [program, values live]"
-                                                     : cooked;
+                const char* const cooked = given == nullptr                 ? "values cooked: no constants]"
+                                           : given->rows != nullptr         ? "values cooked: the draw gives rows]"
+                                           : given->slot == NEBULA_NONE32   ? "values cooked: no slot]"
+                                                                            : "values cooked: nothing over its slot]";
+                name += words[18] != 0u                                           ? " [record, "
+                        : material.surface.record == core::RtRecordUse::kNoRecord ? " [no record: none cooked, "
+                        : dome                                                    ? " [no record: the dome, "
+                                                                                  : " [no record: its map is not the draw's, ";
+                name += live_block != 0u ? "values live]" : cooked;
                 // Its painted reflection as the tracer has it: its map found in the draw's table, its coordinate, its block
                 // made (rt_coordinates), or why not; and the clear layer's.
                 if (look.environment != 0xFFu) {
@@ -5138,16 +5116,12 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
         }
     }
-    if (!live.empty()) {
-        items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
-        const auto first = static_cast<std::uint32_t>(items.size() * 4u);
+    if (rt_->frame_records.size() != 0u) {
+        const std::uint32_t first = rt_->frame_records.append_to(items);
         for (std::size_t n = 0; n < item_count; ++n) {
-            std::uint32_t& word = items[n * core::kRtItemWords + 16u];
-            if (word != 0u) {
-                word = (first + (word - 1u) * kRtLiveWords * 4u) | kRtLiveFlag;
-            }
+            std::uint32_t& word = items[n * core::kRtItemWords + 18u];
+            word += word != 0u ? first : 0u;
         }
-        items.insert(items.end(), live.begin(), live.end());
     }
     if (!environments.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
@@ -5159,17 +5133,6 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
         }
         items.insert(items.end(), environments.begin(), environments.end());
-    }
-    if (!program_maps.empty()) {
-        items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
-        const auto first = static_cast<std::uint32_t>(items.size() * 4u);
-        for (std::size_t n = 0; n < item_count; ++n) {
-            std::uint32_t& word = items[n * core::kRtItemWords + 25u];
-            if (word != 0u) {
-                word = first + (word - 1u) * kRtProgramMapWords * 4u;
-            }
-        }
-        items.insert(items.end(), program_maps.begin(), program_maps.end());
     }
     if (!seas.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
@@ -5523,6 +5486,19 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         painted = true;
         source = "the sun its sky shows";
     }
+    // The stage's own sun (the pak's record of it, rt_records.h): one way in the stage's world, fixed for as long as the
+    // stage is played, the one its sky shows; none where its sky shows no disc. The choice above is for a stage the pak
+    // has no record of (a mod's).
+    const std::optional<pbr::StageLight::Sun> placed = core::rt_surfaces().sun(stage_hash);
+    if (placed) {
+        const pbr::float3 turn[3] = {{view_now[0], view_now[1], view_now[2]}, {view_now[4], view_now[5], view_now[6]}, {view_now[8], view_now[9], view_now[10]}};
+        const pbr::float3 way = pbr::StageLight::to_eye(turn, placed->toward);
+        toward[0] = way.x;
+        toward[1] = way.y;
+        toward[2] = way.z;
+        found = placed->body != pbr::kNoSun;
+        source = "the stage's own sun";
+    }
     const float length = found ? vector_length(toward) : 0.0f;
     float sun_level = 1.0f;  // core::rt_seen_sun_level, on the sun's light below
     if (!(length > 1e-6f) || !std::isfinite(length)) {
@@ -5533,9 +5509,9 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
             in.sun[c] = toward[c] / length;
         }
         // Its height over the player's ground (core::rt_sun_lift): a sun no one sees, grazing, lifted to 22 degrees;
-        // a sun the player sees (the game's, its sky's) at its own height.
+        // a sun the player sees (the game's, its sky's, the stage's own) at its own height.
         const float up_size = vector_length(in.up);
-        if (up_size > 0.5f && std::isfinite(up_size)) {
+        if (!placed && up_size > 0.5f && std::isfinite(up_size)) {
             const float up[3] = {in.up[0] / up_size, in.up[1] / up_size, in.up[2] / up_size};
             // The game's sun object is the sun the player sees only where its sky shows its sun along the same way
             // (core::rt_sun_seen; RTAAA-016, Beach Bowl): the sky's way in the eye's space.
@@ -5562,7 +5538,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
                 sun_level = core::rt_seen_sun_level(in.sun[0] * up[0] + in.sun[1] * up[1] + in.sun[2] * up[2], key_rise);
             }
         }
-        in.sun[3] = stage.sun_size;
+        in.sun[3] = placed ? std::tan(placed->angular_radius) : stage.sun_size;
     }
     // The light the raster gives the scene's lit faces (GX's channel: ambient + key x facing, program.hlsli light_term):
     // the key light's colour (0-255 in the list) and the ambient its draws read (0-1), channel by channel; the factor's

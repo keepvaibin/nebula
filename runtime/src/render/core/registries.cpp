@@ -5,6 +5,10 @@
 #include "galaxy/render/rt/rt_omm_upload.h"
 #include "galaxy/render/rt/rt_pose_streams.h"
 #include "render/core/frame_core.h"
+#if defined(NEBULA_RT_HOST)
+#include "render/core/rt_records.h"
+#endif
+#include "nebula_cooked_texture.h"
 
 #include <nebula_cooked_texture.h>
 
@@ -711,6 +715,37 @@ std::string lower_name_at(const void* file, const NebulaModelView& view, std::ui
     return out;
 }
 
+// A material's cooked record (rt_records.h): found by the model's number in the surfaces' section (its SURF) and the
+// material's, its maps by the images the material's map numbers show. None: a model or a pak without them.
+RtRecordUse surface_of([[maybe_unused]] const void* file, [[maybe_unused]] const NebulaModelView& view,
+                       [[maybe_unused]] std::uint32_t material) {
+#if defined(NEBULA_RT_HOST)
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    const NebulaModelSection* const surf = nebula_model_section(&header, NEBULA_MODEL_SECTION('S', 'U', 'R', 'F'));
+    if (surf == nullptr || surf->size < sizeof(std::uint64_t) || std::uint64_t{surf->at} + surf->size > header.size ||
+        material >= view.material_count) {
+        return {};
+    }
+    std::uint64_t model = 0u;
+    std::memcpy(&model, at<std::byte>(file, surf->at), sizeof(model));
+    std::array<std::uint64_t, 8> images{};
+    const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, material);
+    for (std::uint32_t n = 0; n < images.size() && n < matl.slot_count && matl.first_slot + n < view.slot_count; ++n) {
+        const std::uint32_t texture = entry<NebulaModelSlot>(file, view.slots_at, view.slot_stride, matl.first_slot + n).texture;
+        if (texture >= view.texture_count) {
+            continue;
+        }
+        const std::uint32_t record = entry<NebulaModelTexture>(file, view.textures_at, view.texture_stride, texture).record_at;
+        if (std::uint64_t{record} + sizeof(NebulaTexture) <= header.size) {
+            images[n] = at<NebulaTexture>(file, record)->image_id;
+        }
+    }
+    return rt_surfaces().use_of(model, material, images);
+#else
+    return {};
+#endif
+}
+
 // What a model's file says, with no device involved.
 void read_model(const void* file, const NebulaModelView& view, GpuModel& model, std::vector<GpuMesh>& meshes) {
     const auto& header = *static_cast<const NebulaModelHeader*>(file);
@@ -788,6 +823,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
             gpu_mesh.look = looks[mesh.material];
         }
         gpu_mesh.material = mesh.material < view.material_count ? mesh.material : NEBULA_MODEL_NONE;
+        gpu_mesh.surface = surface_of(file, view, mesh.material);
     }
 }
 
