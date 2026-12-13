@@ -17,6 +17,14 @@
 //
 // This header is the contract both sides keep, and the CPU's form of every rule the shaders apply (vis_buffer.hlsl,
 // vis_resolve.hlsl, rt_primary_vis.hlsl), which the tests hold them to.
+//
+// The raster's words (program.hlsli NATIVE_VIS, the walk's own draws, galaxy/render/program_table.h kProgramVis) name
+// the frame list's item from 1, not the tracer's: the walk draws a pixel before the tracer has made the frame's items
+// (rt_glue.cpp rt_scene_items runs at the scene's opaque end, after its opaque draws), so the word names what the walk
+// knows as it draws (the draw's list item, each instance of a batched call the next) and the tracer takes it to its own
+// item through the frame's list map (RtWalk::frame_vis_items, uploaded after the water slots: vis_list_lookup). The clear
+// layer's first interface is drawn the same way (the clear draws' own programs in their visibility form, into a target of
+// the opaque word's format with a D32 depth of its own: kWaterVisFormat), after the items are made.
 
 #include "galaxy/render/rt/rt_backend.h"
 
@@ -26,11 +34,11 @@
 
 namespace galaxy::render::rt {
 
-// The targets. The opaque visibility: two uints (the item from 1, the triangle). The clear layer's first interface: one
-// uint (water_vis_pack), its depth a 32-bit float of its own. The motion: two halves, the pixel's move since the frame
-// before in pixels (vis_motion).
+// The targets. The opaque visibility: two uints (the item from 1, the triangle). The clear layer's first interface: the
+// same two uints (the nearest water or glass draw's list item from 1, its triangle), its depth a 32-bit float of its own.
+// The motion: two halves, the pixel's move since the frame before in pixels (vis_motion).
 inline constexpr ImageFormat kVisFormat = ImageFormat::Rg32ui;
-inline constexpr ImageFormat kWaterVisFormat = ImageFormat::R32ui;
+inline constexpr ImageFormat kWaterVisFormat = ImageFormat::Rg32ui;
 inline constexpr ImageFormat kVisMotionFormat = ImageFormat::Rg16f;
 inline constexpr std::uint32_t kVisNoPrimitive = 0xFFFFFFFFu;  // what a pixel no surface was drawn on holds (with item 0)
 
@@ -68,6 +76,26 @@ private:
     std::vector<std::uint32_t> items_;
     std::uint64_t refused_ = 0u;
 };
+
+// The frame's list map as the visibility table holds it after the water slots (rt_walk.cpp, rt_primary_vis.hlsl
+// list_item): by the frame list's item, the tracer's item it is from 1 (0: the tracer holds none for it).
+// A raster word (the list item from 1 and the triangle) taken to the tracer's item and triangle: false for a pixel no
+// surface was drawn on, a list item past the map, or one the tracer holds no item for (never another item's).
+[[nodiscard]] constexpr bool vis_list_lookup(VisSample sample, std::span<const std::uint32_t> list_map, std::uint32_t& item,
+                                             std::uint32_t& primitive) noexcept {
+    item = 0u;
+    primitive = kVisNoPrimitive;
+    if (sample.item == 0u || sample.item > list_map.size()) {
+        return false;
+    }
+    const std::uint32_t mapped = list_map[sample.item - 1u];
+    if (mapped == 0u) {
+        return false;
+    }
+    item = mapped - 1u;
+    primitive = sample.primitive;
+    return true;
+}
 
 // What the tracer's primary visibility makes of a pixel the raster wrote (rt_primary_vis.hlsl).
 enum class VisLookup : std::uint8_t {

@@ -35,6 +35,8 @@ struct RenderLayout {
     Format motion = Format::Rg16f;          // aux 1 (and 4): the motion vectors
     Format reactive = Format::R8;           // aux 2 and 3: the reactive mask
     Format layer = Format::Rgba16f;         // aux 3: the effects layer's colour and its transmittance
+    Format vis = Format::Rg32u;             // aux 5 and 7: the visibility buffer's word (program_table.h)
+    Format water_depth = Format::Depth32f;  // aux 7: the clear layer's first interface's own depth
     bool texture_arrays = false;            // the programs' array form (else their bound-table form)
     bool layer_targets = false;             // aux 3 can be made
     unsigned max_samples = 1u;

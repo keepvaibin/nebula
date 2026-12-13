@@ -3372,6 +3372,14 @@ void RendererD3D12::set_render_targets(ID3D12GraphicsCommandList* list, unsigned
     if (aux == 3u) {
         const D3D12_CPU_DESCRIPTOR_HANDLE targets[4]{live_->rtv, reactive_rtv_, layer_color_rtv_, layer_trans_rtv_};
         list->OMSetRenderTargets(4, targets, FALSE, &live_->dsv);
+    } else if (aux == 7u) {
+        // The clear layer's first interface: the scene's colour and motion bound and left alone (the pipeline writes
+        // neither), its word at target 2, its own depth.
+        const D3D12_CPU_DESCRIPTOR_HANDLE targets[3]{live_->rtv, motion_rtv_, water_vis_rtv_};
+        list->OMSetRenderTargets(3, targets, FALSE, &water_dsv_);
+    } else if (aux_vis(aux)) {
+        const D3D12_CPU_DESCRIPTOR_HANDLE targets[3]{live_->rtv, motion_rtv_, vis_rtv_};
+        list->OMSetRenderTargets(3, targets, FALSE, &live_->dsv);
     } else if (aux != 0u) {
         const D3D12_CPU_DESCRIPTOR_HANDLE targets[2]{live_->rtv, aux == 1u ? motion_rtv_ : reactive_rtv_};
         list->OMSetRenderTargets(2, targets, FALSE, &live_->dsv);
@@ -4714,6 +4722,11 @@ void RendererD3D12::trim_idle_effect_targets() {
         retire(layer_color_);
         retire(layer_trans_);
         motion_target_map_ = FrameMap{};
+        retire_vis_targets();
+    }
+    // The tracer stopped: its visibility targets go (a scene draws none until it runs again).
+    if (vis_target_ && !rt::rt_active() && !vis_scene_) {
+        retire_vis_targets();
     }
     // The output scene target and the wide set are the live scene target while a swap holds them; between scenes they
     // are idle targets of their own.
@@ -4877,14 +4890,159 @@ void RendererD3D12::suspend_temporal_interpolation(double ms_per_frame) {
 bool RendererD3D12::begin_motion_scene() {
     reactive_scene_ = false;
     layer_window_ = false;
-    if (!scene_motion_ || !ensure_motion_target()) {
+    vis_scene_ = false;
+    water_vis_drawn_ = false;
+    // The tracer reads the raster's visibility buffer, drawn in the motion pass: while it runs the scene has one, with a
+    // temporal upscaler or without (the motion target then drawn for the tracer alone).
+    const bool vis = rt::rt_active() && rt_capable(rt_caps()) && live_->msaa.samples <= 1u;
+    if ((!scene_motion_ && !vis) || !ensure_motion_target()) {
         return false;
     }
     const float zero[4]{};
     command_list_->ClearRenderTargetView(motion_rtv_, zero, 0u, nullptr);
     command_list_->ClearRenderTargetView(reactive_rtv_, zero, 0u, nullptr);
     reactive_scene_ = true;
+    if (vis && ensure_vis_targets()) {
+        // (0, kVisNoPrimitive): an integer target clears from floats converted with saturation, so 2^32 is 0xFFFFFFFF
+        // (and a word of item 0 names nothing whatever its triangle: vis_buffer.h vis_unpack).
+        const float none[4]{0.0f, 4294967296.0f, 0.0f, 0.0f};
+        command_list_->ClearRenderTargetView(vis_rtv_, none, 0u, nullptr);
+        vis_scene_ = true;
+    }
     return true;
+}
+
+bool RendererD3D12::ensure_vis_targets() {
+    if (vis_target_ && water_vis_target_ && water_depth_ && vis_target_map_ == live_->extent) {
+        return true;
+    }
+    retire_vis_targets();
+    if (!vis_rtv_heap_) {
+        D3D12_DESCRIPTOR_HEAP_DESC dhd{};
+        dhd.NumDescriptors = 2;
+        dhd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        if (FAILED(device_->CreateDescriptorHeap(&dhd, IID_PPV_ARGS(&vis_rtv_heap_)))) {
+            return false;
+        }
+    }
+    if (!water_dsv_heap_) {
+        D3D12_DESCRIPTOR_HEAP_DESC dhd{};
+        dhd.NumDescriptors = 1;
+        dhd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+        if (FAILED(device_->CreateDescriptorHeap(&dhd, IID_PPV_ARGS(&water_dsv_heap_)))) {
+            return false;
+        }
+    }
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = live_->extent.width;
+    rd.Height = live_->extent.height;
+    rd.DepthOrArraySize = 1;
+    rd.MipLevels = 1;
+    rd.Format = kVisFormatD3D12;
+    rd.SampleDesc.Count = 1;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE cv{};
+    cv.Format = kVisFormatD3D12;
+    cv.Color[1] = 4294967296.0f;
+    if (FAILED(create_texture(device_.Get(), &hp, D3D12_HEAP_FLAG_NONE, &rd, gpu::Use::ColorWrite, &cv,
+                              IID_PPV_ARGS(&vis_target_))) ||
+        FAILED(create_texture(device_.Get(), &hp, D3D12_HEAP_FLAG_NONE, &rd, gpu::Use::ColorWrite, &cv,
+                              IID_PPV_ARGS(&water_vis_target_)))) {
+        retire_vis_targets();
+        return false;
+    }
+    rd.Format = kWaterDepthFormatD3D12;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+    D3D12_CLEAR_VALUE dcv{};
+    dcv.Format = kWaterDepthFormatD3D12;
+    dcv.DepthStencil.Depth = 0.0f;  // reversed: the farthest
+    if (FAILED(create_texture(device_.Get(), &hp, D3D12_HEAP_FLAG_NONE, &rd, gpu::Use::DepthWrite, &dcv,
+                              IID_PPV_ARGS(&water_depth_)))) {
+        retire_vis_targets();
+        return false;
+    }
+    vis_target_->SetName(L"visibility buffer");
+    water_vis_target_->SetName(L"visibility buffer: the clear layer's first interface");
+    water_depth_->SetName(L"visibility buffer: the first interface's depth");
+    const UINT rtv_step = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    vis_rtv_ = vis_rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+    water_vis_rtv_ = vis_rtv_;
+    water_vis_rtv_.ptr += rtv_step;
+    water_dsv_ = water_dsv_heap_->GetCPUDescriptorHandleForHeapStart();
+    device_->CreateRenderTargetView(vis_target_.Get(), nullptr, vis_rtv_);
+    device_->CreateRenderTargetView(water_vis_target_.Get(), nullptr, water_vis_rtv_);
+    device_->CreateDepthStencilView(water_depth_.Get(), nullptr, water_dsv_);
+    vis_target_map_ = live_->extent;
+    return true;
+}
+
+void RendererD3D12::retire_vis_targets() {
+    // This frame's command list may still name them.
+    if (vis_target_) {
+        retire_resource(std::move(vis_target_));
+    }
+    if (water_vis_target_) {
+        retire_resource(std::move(water_vis_target_));
+    }
+    if (water_depth_) {
+        retire_resource(std::move(water_depth_));
+    }
+    vis_target_.Reset();
+    water_vis_target_.Reset();
+    water_depth_.Reset();
+    vis_target_map_ = FrameMap{};
+    vis_scene_ = false;
+    water_vis_drawn_ = false;
+}
+
+bool RendererD3D12::rt_water_vis_begin() {
+    if (!vis_scene_ || !water_vis_target_ || !water_depth_) {
+        return false;
+    }
+    const float none[4]{0.0f, 4294967296.0f, 0.0f, 0.0f};
+    command_list_->ClearRenderTargetView(water_vis_rtv_, none, 0u, nullptr);
+    command_list_->ClearDepthStencilView(water_dsv_, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0u, 0u, nullptr);
+    bound_rt_aux_ = 0xFFu;  // the next draw binds its targets (aux 7: the first interface's)
+    water_vis_drawn_ = true;
+    return true;
+}
+
+void RendererD3D12::rt_water_vis_end() {
+    bound_rt_aux_ = 0xFFu;  // the scene's targets again at the next draw
+}
+
+bool RendererD3D12::rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis) {
+    vis = {};
+    water_vis = {};
+    if (!vis_scene_ || !vis_target_) {
+        return false;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(vis_target_.Get(), gpu::Use::ColorWrite, gpu::Use::ShaderRead);
+    if (water_vis_drawn_) {
+        uses.texture(water_vis_target_.Get(), gpu::Use::ColorWrite, gpu::Use::ShaderRead);
+    }
+    uses.issue();
+    vis = {vis_target_.Get(), static_cast<std::uint32_t>(kVisFormatD3D12)};
+    if (water_vis_drawn_) {
+        water_vis = {water_vis_target_.Get(), static_cast<std::uint32_t>(kVisFormatD3D12)};
+    }
+    return true;
+}
+
+void RendererD3D12::rt_vis_end() {
+    if (!vis_scene_ || !vis_target_) {
+        return;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(vis_target_.Get(), gpu::Use::ShaderRead, gpu::Use::ColorWrite);  // the opaque draws after the tracer's point
+    if (water_vis_drawn_) {
+        uses.texture(water_vis_target_.Get(), gpu::Use::ShaderRead, gpu::Use::ColorWrite);
+    }
+    uses.issue();
 }
 
 void RendererD3D12::begin_layer_window() {

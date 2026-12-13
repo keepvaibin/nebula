@@ -4,7 +4,10 @@
 // is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
 // none.
 #include "galaxy/render/affine.h"
+#include "galaxy/render/program_table.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/rt/vis_buffer.h"
+#include "render/core/gpu_encoder.h"
 #include "render/core/frame_core.h"
 #include "render/core/picture_eye.h"
 #include "render/core/rt_program_tint.h"
@@ -20,8 +23,12 @@
 #include <cstdint>
 #include <cmath>
 #include <cstring>
+#include <cstddef>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -2505,8 +2512,111 @@ bool a_glowing_room_takes_a_spine() {
     return ok;
 }
 
+// The raster's visibility word (program.hlsli NATIVE_VIS, program_table.h kProgramVis). The program set's forms: the vis
+// form is the stored set's sixth, its bound forms after it. The aux forms: 5 writes the motion and the word, 6 binds them
+// unwritten, 7 the clear layer's first interface (the word alone); each binds the colour, the motion and the word. The
+// walk's word is the draw's frame list item from 1, each instance the next; the tracer takes it to its own item through
+// the list map it uploads after the water slots, refusing a pixel with no item, one past the map or one it holds none
+// for, never another item's.
+bool the_raster_names_list_items() {
+    bool ok = true;
+    ok &= expect(kProgramVis == 5u && kProgramVariants == 6u && kProgramBoundOffset == kProgramVariants &&
+                     kProgramStored == 2u * kProgramVariants,
+                 "the vis form is the sixth of the program set, its bound forms after it (NBPROG05: 12 stored)");
+    ok &= expect(kAuxForms == 8u && kAuxFirstInterface == 7u, "eight aux forms, the first interface the last");
+    bool motion = true, vis = true, targets = true;
+    const bool motion_forms[kAuxForms] = {false, true, false, false, false, true, false, true};
+    const bool vis_binds[kAuxForms] = {false, false, false, false, false, true, true, false};
+    const bool vis_writes[kAuxForms] = {false, false, false, false, false, true, false, true};
+    const unsigned target_counts[kAuxForms] = {1u, 2u, 2u, 4u, 2u, 3u, 3u, 3u};
+    for (unsigned aux = 0; aux < kAuxForms; ++aux) {
+        motion &= aux_motion_form(aux) == motion_forms[aux];
+        vis &= aux_vis(aux) == vis_binds[aux] && aux_vis_form(aux) == vis_writes[aux];
+        targets &= aux_targets(aux) == target_counts[aux];
+    }
+    ok &= expect(motion, "the motion form is drawn for aux 1, 5 and 7 (aux_motion_form)");
+    ok &= expect(vis, "aux 5 and 6 bind the word, 5 and 7 write it");
+    ok &= expect(targets, "aux 5, 6 and 7 bind three targets: the colour, the motion and the word");
+    bool forms = true;
+    const unsigned plain[kAuxForms] = {kProgramBase, kProgramMotion, kProgramReactive, kProgramLayer,
+                                       kProgramBase, kProgramVis, kProgramBase, kProgramVis};
+    for (unsigned aux = 0; aux < kAuxForms; ++aux) {
+        forms &= program_form(aux, false, true) == plain[aux];
+        forms &= program_form(aux, false, false) == (plain[aux] == kProgramVis ? kProgramMotion : plain[aux]);
+        forms &= program_form(aux, true, true) == (plain[aux] == kProgramBase ? kProgramSample : plain[aux]);
+    }
+    ok &= expect(forms, "aux 5 and 7 draw the vis form (the motion form for programs without one); 0, 4 and 6 the base or sample");
+    ok &= expect(aux_with_vis(1u) == 5u && aux_with_vis(4u) == 6u && aux_with_vis(0u) == 0u && aux_with_vis(2u) == 2u &&
+                     aux_with_vis(3u) == 3u,
+                 "a motion draw takes the word with it; a blended one keeps its reactive or layer targets");
+    ok &= expect(vis_item_of(true, 0u) == 1u && vis_item_of(true, 41u) == 42u && vis_item_of(false, 41u) == 0u &&
+                     vis_item_of(true, kVisListItemsMost - 1u) == kVisListItemsMost && vis_item_of(true, kVisListItemsMost) == 0u,
+                 "a draw's word is its list item from 1; one that names none, or past the word's items, 0");
+    // The draw root as the programs read it (program.hlsli cbuffer Draw): the item is its seventh word, the block two
+    // whole registers, Direct3D 11's forms after it.
+    ok &= expect(offsetof(gpu::DrawRoot, vis_item) == 24u && sizeof(gpu::DrawRoot) == 32u && gpu::kDrawRootWords == 8u,
+                 "the draw's item is the root's seventh word, the root two registers");
+    {
+        const std::filesystem::path hlsli = std::filesystem::path(__FILE__).parent_path().parent_path() / "materials" / "program.hlsli";
+        std::ifstream file(hlsli);
+        std::stringstream text;
+        text << file.rdbuf();
+        const std::string source = text.str();
+        const std::size_t block = source.find("cbuffer Draw : register(b3) {");
+        const std::size_t close = source.find("#if NEBULA_VIEW_FORMS", block);
+        std::vector<std::string> members;
+        if (block != std::string::npos && close != std::string::npos) {
+            std::istringstream lines(source.substr(block, close - block));
+            std::string line;
+            while (std::getline(lines, line)) {
+                const std::size_t start = line.find_first_not_of(' ');
+                if (start == std::string::npos || line.compare(start, 2, "//") == 0) {
+                    continue;
+                }
+                if (line.compare(start, 5, "uint ") == 0 || line.compare(start, 6, "float ") == 0) {
+                    const std::size_t name = line.find(' ', start) + 1u;
+                    members.push_back(line.substr(name, line.find(';', name) - name));
+                }
+            }
+        }
+        ok &= expect(members.size() == gpu::kDrawRootWords && members.size() > 6u && members[6] == "draw_vis_item",
+                     "program.hlsli's Draw block holds the root's words, draw_vis_item where DrawRoot::vis_item is");
+        ok &= expect(source.find("uint2 vis : SV_Target2;") != std::string::npos &&
+                         source.find("uint2(draw_vis_item + i.vis_instance, i.vis_primitive)") != std::string::npos,
+                     "the vis form writes (the draw's item plus its instance, the triangle) to the third target");
+    }
+    // The tracer's lookup through the list map.
+    const std::uint32_t map[] = {0u, 5u, 1u, 9u};  // list item 0 holds no tracer item; 1 is item 4; 2 item 0; 3 item 8
+    std::uint32_t item = 77u, primitive = 0u;
+    ok &= expect(vis_list_lookup(rt::VisSample{vis_item_of(true, 1u), 12u}, map, item, primitive) && item == 4u && primitive == 12u,
+                 "a word takes its list item to the tracer's item, its triangle kept");
+    ok &= expect(!vis_list_lookup(rt::VisSample{vis_item_of(true, 0u), 3u}, map, item, primitive) && item == 0u &&
+                     primitive == rt::kVisNoPrimitive,
+                 "a list item the tracer holds none for names nothing");
+    ok &= expect(!vis_list_lookup(rt::VisSample{}, map, item, primitive), "an undrawn pixel names nothing");
+    ok &= expect(!vis_list_lookup(rt::VisSample{5u, 3u}, map, item, primitive), "a list item past the map names nothing");
+    // A batched call (a mesh's instances, consecutive list items): instance k names list item first + k.
+    bool batch = true;
+    for (std::uint32_t k = 0; k < 3u; ++k) {
+        const rt::VisSample word{vis_item_of(true, 1u) + k, 7u};
+        batch &= vis_list_lookup(word, map, item, primitive) && item == map[1u + k] - 1u;
+    }
+    ok &= expect(batch, "each instance of a batched call names its own list item");
+    // The table the shader reads: the items, the water slots and theirs, the list's count and map.
+    const std::uint32_t water[] = {3u, 4u};
+    ok &= expect(rt_vis_table_bytes(2u, 4u) == 9u * 4u, "the table: three counts, the slots' items and the map");
+    std::array<std::uint32_t, 9> words{};
+    rt_vis_table_write(7u, water, map, words.data());
+    ok &= expect(words == std::array<std::uint32_t, 9>{7u, 2u, 3u, 4u, 4u, 0u, 5u, 1u, 9u},
+                 "items, water count, water items, list count, then the list map");
+    std::vector<std::uint32_t> long_list(kVisListMost + 10u, 1u);
+    ok &= expect(rt_vis_list_map(long_list).size() == kVisListMost, "a list past the words' items is mapped to that many");
+    return ok;
+}
+
 int main() {
     bool ok = true;
+    ok &= the_raster_names_list_items();
     ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
     ok &= the_bubble_sphere_is_closed_and_outward();

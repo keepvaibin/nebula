@@ -798,6 +798,11 @@ void RendererMtl::trim_idle_effect_targets() {
         retire(std::move(motion_.layer_trans));
         reactive_scene_ = false;
         motion_.map = FrameMap{};
+        retire_vis_targets();
+    }
+    // The tracer stopped: its visibility targets go (a scene draws none until it runs again).
+    if (motion_.vis && !rt::rt_active() && !vis_scene_) {
+        retire_vis_targets();
     }
     // The output set and the wide set are the live scene target while a swap holds them; between scenes they are idle
     // sets of their own.
@@ -869,13 +874,110 @@ bool RendererMtl::begin_motion_scene() {
     const bool cleared = std::exchange(motion_cleared_, false);
     reactive_scene_ = false;
     layer_window_ = false;
-    if (!scene_motion_ || !ensure_motion_targets()) {
+    vis_scene_ = false;
+    water_vis_drawn_ = false;
+    // The tracer reads the raster's visibility buffer, drawn in the motion pass: while it runs the scene has one, with a
+    // temporal upscaler or without (the motion target then drawn for the tracer alone).
+    const bool vis = rt::rt_active() && live_->samples <= 1u;
+    if ((!scene_motion_ && !vis) || !ensure_motion_targets()) {
         return false;
     }
     if (!cleared) {
         clear_motion_targets();
     }
     reactive_scene_ = !motion_pass_only();
+    if (vis && ensure_vis_targets()) {
+        end_scene_pass("begin_motion_scene");
+        clear_vis_word(*motion_.vis);
+        vis_scene_ = true;
+    }
+    return true;
+}
+
+bool RendererMtl::ensure_vis_targets() {
+    if (motion_.vis && motion_.water_vis && motion_.water_depth && motion_.vis_map == *live_extent_) {
+        return true;
+    }
+    retire_vis_targets();
+    mtl::Context& context = mtl::Context::get();
+    const std::uint32_t width = live_->color->width;
+    const std::uint32_t height = live_->color->height;
+    const std::uint32_t use = mtl::kUseTarget | mtl::kUseSample;
+    gpu::TextureRef vis = context.create_texture(width, height, 1u, draw_layout_.vis, use, mtl::Storage::Private, "visibility buffer");
+    gpu::TextureRef water_vis = context.create_texture(width, height, 1u, draw_layout_.vis, use, mtl::Storage::Private,
+                                                       "visibility buffer: the clear layer's first interface");
+    gpu::TextureRef water_depth = context.create_texture(width, height, 1u, draw_layout_.water_depth, mtl::kUseTarget,
+                                                         mtl::Storage::Private, "visibility buffer: the first interface's depth");
+    if (!vis || !water_vis || !water_depth) {
+        std::cerr << "[Renderer] visibility targets " << width << 'x' << height << " allocation failed\n";
+        return false;
+    }
+    motion_.vis = std::move(vis);
+    motion_.water_vis = std::move(water_vis);
+    motion_.water_depth = std::move(water_depth);
+    motion_.vis_map = *live_extent_;
+    return true;
+}
+
+void RendererMtl::retire_vis_targets() {
+    retire(std::move(motion_.vis));
+    retire(std::move(motion_.water_vis));
+    retire(std::move(motion_.water_depth));
+    motion_.vis_map = FrameMap{};
+    vis_scene_ = false;
+    water_vis_drawn_ = false;
+}
+
+// (0, kVisNoPrimitive): an integer target's clear colour is its value (a double holds 2^32 - 1 exactly).
+void RendererMtl::clear_vis_word(const mtl::Texture& target) {
+    @autoreleasepool {
+        MTLRenderPassDescriptor* const descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
+        descriptor.colorAttachments[0].texture = texture_of(target);
+        descriptor.colorAttachments[0].loadAction = MTLLoadActionClear;
+        descriptor.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 4294967295.0, 0.0, 0.0);
+        descriptor.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> const pass = [commands_of(commands_) renderCommandEncoderWithDescriptor:descriptor];
+        pass.label = @"visibility clear";
+        [pass endEncoding];
+    }
+}
+
+bool RendererMtl::rt_water_vis_begin() {
+    if (!vis_scene_ || !motion_.water_vis || !motion_.water_depth) {
+        return false;
+    }
+    end_scene_pass("rt_water_vis_begin");
+    clear_vis_word(*motion_.water_vis);
+    // Reversed depth: 0 the farthest.
+    @autoreleasepool {
+        MTLRenderPassDescriptor* const descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
+        descriptor.depthAttachment.texture = texture_of(*motion_.water_depth);
+        descriptor.depthAttachment.loadAction = MTLLoadActionClear;
+        descriptor.depthAttachment.clearDepth = 0.0;
+        descriptor.depthAttachment.storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> const pass = [commands_of(commands_) renderCommandEncoderWithDescriptor:descriptor];
+        pass.label = @"visibility first interface depth clear";
+        [pass endEncoding];
+    }
+    water_vis_drawn_ = true;
+    return true;
+}
+
+void RendererMtl::rt_water_vis_end() {
+    end_scene_pass("rt_water_vis_end");  // the scene's pass begins again at the next draw
+}
+
+bool RendererMtl::rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis) {
+    vis = {};
+    water_vis = {};
+    if (!vis_scene_ || !motion_.vis) {
+        return false;
+    }
+    end_scene_pass("rt_vis_begin");
+    vis = {motion_.vis->texture, 0u};
+    if (water_vis_drawn_) {
+        water_vis = {motion_.water_vis->texture, 0u};
+    }
     return true;
 }
 

@@ -40,6 +40,7 @@
 // rows, the frame records no pass and says why once (RtFrameReport::why).
 
 #include "galaxy/render/affine.h"
+#include "galaxy/render/program_table.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
@@ -51,10 +52,12 @@
 #include "render/rt/rt_pose_pass.h"
 #include "render/rt/rt_scene.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <span>
@@ -589,6 +592,34 @@ struct RtReactiveInput {
     RtAllocate allocate;
 };
 
+// The primary visibility's table (t3 of rt_primary_vis.hlsl from g_pass.w): the items the frame's table holds, the water
+// slots given, each slot's item, the frame list's items mapped, then by list item the tracer's item from 1 (0: none). A
+// list longer than the raster's words can name (kVisListMost) is mapped to that many: a word past them names nothing.
+inline constexpr std::size_t kVisListMost = kVisListItemsMost;  // vis_buffer.hlsl kVisItemsMost: a word's x at most
+[[nodiscard]] inline std::span<const std::uint32_t> rt_vis_list_map(const std::vector<std::uint32_t>& frame_vis_items) noexcept {
+    return {frame_vis_items.data(), std::min(frame_vis_items.size(), kVisListMost)};
+}
+[[nodiscard]] constexpr std::size_t rt_vis_table_bytes(std::size_t water_slots, std::size_t list_items) noexcept {
+    return (3u + water_slots + list_items) * 4u;
+}
+inline void rt_vis_table_write(std::uint32_t items, std::span<const std::uint32_t> water, std::span<const std::uint32_t> list_map,
+                               void* at) noexcept {
+    auto* const out = static_cast<std::uint8_t*>(at);
+    const std::uint32_t head[2] = {items, static_cast<std::uint32_t>(water.size())};
+    std::memcpy(out, head, sizeof(head));
+    std::size_t put = sizeof(head);
+    if (!water.empty()) {
+        std::memcpy(out + put, water.data(), water.size_bytes());
+        put += water.size_bytes();
+    }
+    const auto list_count = static_cast<std::uint32_t>(list_map.size());
+    std::memcpy(out + put, &list_count, 4u);
+    put += 4u;
+    if (!list_map.empty()) {
+        std::memcpy(out + put, list_map.data(), list_map.size_bytes());
+    }
+}
+
 // Everything one frame hands the walk.
 struct RtFrameInput {
     void* commands = nullptr;      // ID3D12GraphicsCommandList* or VkCommandBuffer, no pass open
@@ -603,7 +634,7 @@ struct RtFrameInput {
     rt::TextureView edge{};
     // The visibility buffer the raster wrote (galaxy/render/rt/vis_buffer.h): every opaque pixel's item from 1 (its row
     // of `items`, RtWalk::frame_vis_items by the draw) and triangle (kVisFormat), and the clear layer's first interface
-    // (kWaterVisFormat, its slot among RtWalk::frame_water_slots). The primary visibility is their lookup (t8 of
+    // (kWaterVisFormat, the nearest water or glass draw's list item and triangle). The primary visibility is their lookup (t8 of
     // rt_primary_vis.hlsl); texture null: the raster wrote none this frame, and no pixel is named.
     rt::TextureView vis{};
     rt::TextureView water_vis{};

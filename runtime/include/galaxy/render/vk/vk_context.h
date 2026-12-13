@@ -36,6 +36,11 @@ inline constexpr VkFormat kSceneColorFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32
 inline constexpr VkFormat kTargetColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 // The effects layer's colour and transmittance (RendererD3D12's kLayerFormat): in the scene target's own encoding.
 inline constexpr VkFormat kLayerFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+// The visibility buffer's word, the frame list item from 1 and the triangle (galaxy/render/rt/vis_buffer.h kVisFormat,
+// kWaterVisFormat), and the clear layer's first interface's own depth (32-bit, reversed, no stencil).
+inline constexpr VkFormat kVisFormatVk = VK_FORMAT_R32G32_UINT;
+inline constexpr VkFormat kWaterDepthFormatVk = VK_FORMAT_D32_SFLOAT;
+
 // A material's constants as a draw's binding sees them: 4096 rows, what Direct3D 12's constant buffer view holds, cut to
 // the device's maxUniformBufferRange where that is less. A dynamic binding's whole range must lie in its buffer at any
 // offset, so every upload buffer has this much room past its end (create_upload_memory).

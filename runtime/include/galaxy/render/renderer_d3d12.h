@@ -112,6 +112,10 @@ inline constexpr DXGI_FORMAT kTargetColorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 inline constexpr DXGI_FORMAT kSceneHdrColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 // Motion vectors for temporal upscaling: render pixels, current -> previous.
 inline constexpr DXGI_FORMAT kMotionVectorFormat = DXGI_FORMAT_R16G16_FLOAT;
+// The visibility buffer's word, the draw's item from 1 and its triangle (galaxy/render/rt/vis_buffer.h kVisFormat).
+inline constexpr DXGI_FORMAT kVisFormatD3D12 = DXGI_FORMAT_R32G32_UINT;
+// The clear layer's first interface's own depth (vis_buffer.h): 32-bit, reversed, no stencil.
+inline constexpr DXGI_FORMAT kWaterDepthFormatD3D12 = DXGI_FORMAT_D32_FLOAT;
 // Reactive mask for temporal upscaling: blended draws' alpha, max-blended.
 inline constexpr DXGI_FORMAT kReactiveMaskFormat = DXGI_FORMAT_R8_UNORM;
 // The effects layer (kRenderStateLayerTarget): its colour (what the effects added, as they blended into the scene target) and
@@ -427,6 +431,17 @@ public:
     void rt_reactive_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
+    // The visibility buffer (galaxy/render/rt/vis_buffer.h). vis_scene: this scene's motion pass binds the visibility
+    // target beside the motion's (aux 5 and 6: core/pipelines.h), cleared to (0, kVisNoPrimitive) as it began; the walk
+    // then draws its opaque draws in the visibility form. rt_water_vis_begin clears the clear layer's first interface and
+    // its own 32-bit depth and has aux 7's draws write them (the walk's clear draws, RenderCore::rt_water_vis), until
+    // rt_water_vis_end; false without the targets. rt_vis_begin hands the tracer both words as its passes read them (the
+    // first interface's texture null where none was drawn this frame), until rt_vis_end; false without a visibility scene.
+    [[nodiscard]] bool vis_scene() const noexcept { return vis_scene_; }
+    [[nodiscard]] bool rt_water_vis_begin();
+    void rt_water_vis_end();
+    [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);
+    void rt_vis_end();
     // The colour of the target `key` drew (the tracer's sky picture) as a pass reads it, until rt_target_read_end. False
     // without that target.
     [[nodiscard]] bool rt_target_read_begin(std::uint64_t key, rt::TextureView& view);
@@ -1099,6 +1114,21 @@ private:
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> motion_rtv_heap_;
     D3D12_CPU_DESCRIPTOR_HANDLE motion_rtv_{};
     FrameMap motion_target_map_{};
+    // The visibility buffer's targets (vis_scene): the opaque word, the clear layer's first interface and its depth, at
+    // the scene's size, made while the tracer runs (ensure_vis_targets) and retired with the motion target.
+    Microsoft::WRL::ComPtr<ID3D12Resource> vis_target_;
+    Microsoft::WRL::ComPtr<ID3D12Resource> water_vis_target_;
+    Microsoft::WRL::ComPtr<ID3D12Resource> water_depth_;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> vis_rtv_heap_;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> water_dsv_heap_;
+    D3D12_CPU_DESCRIPTOR_HANDLE vis_rtv_{};
+    D3D12_CPU_DESCRIPTOR_HANDLE water_vis_rtv_{};
+    D3D12_CPU_DESCRIPTOR_HANDLE water_dsv_{};
+    FrameMap vis_target_map_{};
+    bool vis_scene_ = false;        // this scene's motion pass binds the visibility target (begin_motion_scene)
+    bool water_vis_drawn_ = false;  // the first interface was drawn this scene (rt_water_vis_begin)
+    [[nodiscard]] bool ensure_vis_targets();
+    void retire_vis_targets();
     void present_to_swap_chain();
     // An upload ring could not grow (out of upload memory): no further attempts.
     bool ring_growth_failed_ = false;

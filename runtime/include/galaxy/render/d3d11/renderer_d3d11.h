@@ -249,6 +249,8 @@ public:
         return false;
     }
     [[nodiscard]] bool begin_motion_scene() { return false; }
+    // The visibility buffer (renderer_d3d12.h): Direct3D 11 does not trace, so no scene draws one.
+    [[nodiscard]] bool vis_scene() const noexcept { return false; }
     [[nodiscard]] bool begin_cleared_motion_scene(std::uint32_t) { return false; }
     // The depth needs (frame_plan.h plan_depth_needs): an immediate-mode GPU writes no tile out as a pass ends, so
     // nothing is dropped here.

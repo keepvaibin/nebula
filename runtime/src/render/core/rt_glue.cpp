@@ -1412,6 +1412,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
         const std::uint32_t key_set = rt_scene_items(pass, in);
+        // The clear layer's first interface, now that the frame's clear draws are named (frame_clear_draws).
+        rt_water_vis();
         // Matter Splatter's blurred edge picture, as the game drew it this frame, for the glow rt_apply lays.
         if ((in.clip[2] & kRtClipEdge) != 0u) {
             rt::TextureView edge{};
@@ -1837,7 +1839,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.beams = !rt_->frame_beam_lamps.empty();
         in.wide = wide_scene_;
         in.clear = !rt_->frame_clear_draws.empty();
+        // The raster's visibility buffer and first interface, read by the tracer's passes recorded now (none: no pixel
+        // is named, RtWalk::frame tells it once).
+        const bool vis_read = renderer_.rt_vis_begin(in.vis, in.water_vis);
         report = rt_->frame(in);
+        if (vis_read) {
+            renderer_.rt_vis_end();
+        }
         // The clear layer's draws the raster leaves out from here, those whose colour the tracer gave, where the renderer
         // can draw that colour over the scene (not into a multisampled target).
         rt_->frame_hidden_clear.clear();
@@ -2005,6 +2013,22 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
     }
     renderer_.rt_commands_end();
+}
+
+// The clear layer's first interface: the frame's water and glass draws the tracer named (frame_clear_draws) drawn again
+// as the word alone (walk_water_vis). The tracer then starts the clear layer from the raster's nearest surface on each
+// pixel (rt_primary_vis.hlsl) instead of a ray of its own.
+void RenderCore::rt_water_vis() {
+    rt_water_vis_items_.clear();
+    if (rt_ == nullptr || rt_->frame_clear_draws.empty() || !renderer_.vis_scene()) {
+        return;
+    }
+    for (const auto& draw : rt_->frame_clear_draws) {
+        rt_water_vis_items_.push_back(draw.first);
+    }
+    std::sort(rt_water_vis_items_.begin(), rt_water_vis_items_.end());
+    rt_water_vis_items_.erase(std::unique(rt_water_vis_items_.begin(), rt_water_vis_items_.end()), rt_water_vis_items_.end());
+    walk_water_vis();
 }
 
 // The game's lamps this walk (rt_game_bridge.h: an actor's point light, the star core, a mod's light), read before the

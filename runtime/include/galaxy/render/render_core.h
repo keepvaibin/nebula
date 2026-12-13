@@ -34,6 +34,7 @@
 #include "render/core/pass_replay.h"
 #include "render/core/pipelines.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -266,6 +267,17 @@ private:
     // The game's fill parked a bit in the stencil (core::kStateFillPark) that its held colour has not cleared yet: no
     // fading form is drawn (that bit is one of the steps'); the fade switches whole.
     bool rt_stencil_parked_ = false;
+    // The clear layer's first interface (rt_water_vis): walk_draw_items draws the frame's clear draws alone, in their
+    // programs' visibility form over the first interface's own depth (aux 7), whatever else holds them back. Their frame
+    // list items, sorted.
+    bool rt_water_vis_walk_ = false;
+    std::vector<std::uint32_t> rt_water_vis_items_;
+    [[nodiscard]] bool rt_water_vis_item(std::uint32_t draw) const noexcept {
+        return std::binary_search(rt_water_vis_items_.begin(), rt_water_vis_items_.end(), draw);
+    }
+    // The pipelines' visibility forms (aux 5 to 7) are prepared with the scene's: from the first scene that draws the
+    // visibility buffer until the tracer stops (walk_scene_begin).
+    void follow_vis_forms();
 #if defined(NEBULA_RT_HOST)
     void rt_sky_capture(const NebulaFramePass& begin);  // the scene's begin, before its first draw
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
@@ -275,6 +287,10 @@ private:
     void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
     void rt_meshes(const core::RegistryOps& ops);  // a list's new and freed meshes, before they are applied
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
+    // The clear layer's first interface, after rt_scene_items named the frame's clear draws: those draws again, the word
+    // alone (renderer rt_water_vis_begin), so the tracer finds the nearest water or glass on each pixel by the raster.
+    void rt_water_vis();
+    void walk_water_vis();  // draw_walker.cpp: the walk of rt_water_vis_items_
     void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
     std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
     bool rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t light_masks,
@@ -455,10 +471,6 @@ private:
     // 0 none), by its bound's span on the picture shown.
     [[nodiscard]] unsigned far_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                                     const core::GpuMesh* mesh, const WalkView& view) const noexcept;
-    // A curved mesh's refined triangles' share as a fade (kFadeSteps all of them, 0 the plain ones), by how far its plain
-    // bow (the cook's) stands off the round shape on the picture shown.
-    [[nodiscard]] unsigned refine_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
-                                       const core::GpuMesh& mesh, const WalkView& view) const noexcept;
     // A game pipeline's fading form (core/fade_stencil.h: kStateFadeBelow, or kStateFadeAbove for a cross-fade's other
     // side), registered on first asking; null until made.
     [[nodiscard]] gpu::Pipeline* fade_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux,
@@ -674,7 +686,7 @@ private:
         // was not made yet (drawn whole from half their share, else left out), the dither's writes and erases, and the
         // eased detail level summed.
         std::uint64_t far_items = 0u, far_out = 0u, faded_draws = 0u, fade_unmade = 0u, fade_patterns = 0u;
-        std::uint64_t cross_fades = 0u;  // curved meshes drawn on both sides of the dither (refined and plain)
+        std::uint64_t cross_fades = 0u;  // none: every level refines a curved mesh whole (a column the log keeps)
         double detail_sum = 0.0;
         std::uint64_t copies_unmade = 0u;  // list-only copies the plans left unmade (G10.16)
         // G10.15's pops between two real pictures (note_fade_seen): an item whole in one and left out in the next or back,
