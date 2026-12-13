@@ -147,10 +147,16 @@ private:
     static constexpr std::uint32_t kMaxSourceSpan = 1280u;
     static constexpr std::uint32_t kMaxSourceSamples = kVoiceTaps + kMaxSourceSpan + kVoiceTaps;
 
+    // A voice's IIR at the output rate; `through` passes the signal as it is (the filter off, or {1, 0, 0, 0}) and still
+    // keeps x1/x2/y1/y2, so a filter switched on starts from where the sound is.
     struct Biquad {
         float b0{1.0f}, b1{}, b2{}, a1{}, a2{};
         float x1{}, x2{}, y1{}, y2{};
+        bool through{true};
     };
+    // AD3: a change of a voice's IIR (on, off, or new coefficients: the underwater filter coming in) runs the old filter
+    // and the new side by side for this many output samples, the output moving from one to the other in a straight line.
+    static constexpr std::uint32_t kIirFade = 64u;
 
     struct VoiceState {
         double phase{};                   // the position between source samples
@@ -166,10 +172,18 @@ private:
         std::array<float, 8> fir_key{};
         std::vector<float> fir;           // weights by delay in output samples (index 0: one sample back)
         std::vector<float> fir_history;   // newest at the back
-        // IIR at the output rate, rebuilt when the coefficients change.
-        std::array<float, 4> iir_key{};
+        // IIR at the output rate, rebuilt when the coefficients change. iir_valid false: the next subframe takes the
+        // filter as it is, with no fade (a voice's start, a new rate).
+        std::array<float, 4> iir_key{};   // the latest asked for (iir_next's while one waits, else iir's)
+        bool iir_key_through{true};
         bool iir_valid{};
         Biquad iir;
+        // AD3: the filter fading out (iir_fade samples left), and the change asked for during a fade, which starts as it
+        // ends.
+        Biquad iir_old;
+        std::uint32_t iir_fade{};
+        Biquad iir_next;
+        bool iir_next_set{};
         // Volume category gain.
         float category_gain{1.0f};
         float category_target{1.0f};
@@ -216,6 +230,8 @@ private:
     void render_oscillator(VoiceState& state, const NebulaVoice& voice, float* out);
     void apply_fir(VoiceState& state, const NebulaVoice& voice, float* samples);
     void apply_iir(VoiceState& state, const NebulaVoice& voice, float* samples);
+    // The coefficients for the game's IIR `key` at the output rate.
+    [[nodiscard]] Biquad make_iir(const std::array<float, 4>& key) const noexcept;
     void apply_category(VoiceState& state, const NebulaVoice& voice, float* samples);
     void mix_sends(NebulaVoice& voice, const float* samples);
     void mix_panner(NebulaVoice& voice, VoiceState& state, const float* samples);

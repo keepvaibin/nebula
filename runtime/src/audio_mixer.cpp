@@ -450,6 +450,7 @@ void AudioMixer::render_voice(std::uint32_t index, NebulaVoice& voice) {
         state.loop_pending = false;
         state.fir_history.clear();
         state.iir.x1 = state.iir.x2 = state.iir.y1 = state.iir.y2 = 0.0f;
+        state.iir_valid = false;  // the new sound's filter as asked, with no fade from the last sound's
         state.placed_set = false;
     }
     if (paused) {
@@ -739,52 +740,123 @@ void AudioMixer::apply_fir(VoiceState& state, const NebulaVoice& voice, float* s
 }
 
 // IIR: y[n] = c0 x[n] + c1 x[n-1] + c2 y[n-1] + c3 y[n-2] at 32 kHz, carried to the output rate through the analog
-// filter both rates' bilinear transforms share (exact at DC, the same shape with the top octave compressed); outputs
-// saturate as the game's filter did. {1, 0, 0, 0} passes the signal through.
+// filter both rates' bilinear transforms share (exact at DC, the same shape with the top octave compressed). AD2: the
+// output stays float (the console's filter saturated at 16 bits; the output's true-peak limiter, audio_limiter.h, keeps
+// the sum in range instead). {1, 0, 0, 0} passes the signal through.
+AudioMixer::Biquad AudioMixer::make_iir(const std::array<float, 4>& key) const noexcept {
+    Biquad f;
+    const double b0 = key[0];
+    const double b1 = key[1];
+    const double a1 = key[2];
+    const double a2 = key[3];
+    // z^-1 at 32 kHz = (A + B q) / (B + A q), q = z^-1 at the output rate.
+    const double r = static_cast<double>(rate_) / kAuthoredRate;
+    const double A = 1.0 - r;
+    const double B = 1.0 + r;
+    const double lead = b0 * B + b1 * A;
+    const double trail = b0 * A + b1 * B;
+    const double n0 = lead * B;
+    const double n1 = lead * A + trail * B;
+    const double n2 = trail * A;
+    const double d0 = B * B - a1 * A * B - a2 * A * A;
+    const double d1 = 2.0 * A * B - a1 * (A * A + B * B) - 2.0 * a2 * A * B;
+    const double d2 = A * A - a1 * A * B - a2 * B * B;
+    f.b0 = static_cast<float>(n0 / d0);
+    f.b1 = static_cast<float>(n1 / d0);
+    f.b2 = static_cast<float>(n2 / d0);
+    f.a1 = static_cast<float>(-d1 / d0);
+    f.a2 = static_cast<float>(-d2 / d0);
+    f.through = false;
+    return f;
+}
+
 void AudioMixer::apply_iir(VoiceState& state, const NebulaVoice& voice, float* samples) {
-    if (voice.iir_on == 0u) {
-        return;
+    const std::array<float, 4> key{voice.iir[0], voice.iir[1], voice.iir[2], voice.iir[3]};
+    const bool through =
+        voice.iir_on == 0u || (key[0] == kUnit && key[1] == 0.0f && key[2] == 0.0f && key[3] == 0.0f);
+    // A filter's coefficients into `into`, its history kept.
+    const auto take = [](Biquad& into, const Biquad& from) noexcept {
+        into.b0 = from.b0;
+        into.b1 = from.b1;
+        into.b2 = from.b2;
+        into.a1 = from.a1;
+        into.a2 = from.a2;
+        into.through = from.through;
+    };
+    const auto filter_for = [&]() {
+        Biquad f;
+        if (!through) {
+            f = make_iir(key);
+        }
+        return f;
+    };
+    if (!state.iir_valid) {
+        // A voice's start or a new rate: the filter as asked, no fade, its history kept (cleared at a start).
+        take(state.iir, filter_for());
+        state.iir_fade = 0u;
+        state.iir_next_set = false;
+        state.iir_key = key;
+        state.iir_key_through = through;
+        state.iir_valid = true;
+    } else if (through != state.iir_key_through || (!through && key != state.iir_key)) {
+        // A change: faded from the filter playing (AD3), or waiting for the fade under way to end.
+        state.iir_key = key;
+        state.iir_key_through = through;
+        if (state.iir_fade != 0u) {
+            state.iir_next = filter_for();
+            state.iir_next_set = true;
+        } else {
+            state.iir_old = state.iir;
+            take(state.iir, filter_for());
+            state.iir_fade = kIirFade;
+        }
     }
-    std::array<float, 4> key{voice.iir[0], voice.iir[1], voice.iir[2], voice.iir[3]};
-    if (key[0] == kUnit && key[1] == 0.0f && key[2] == 0.0f && key[3] == 0.0f) {
+    if (state.iir.through && state.iir_fade == 0u) {
+        // Passed as it is: only the history is kept, for a filter that comes in later.
+        if (samples_ >= 2u) {
+            state.iir.x2 = state.iir.y2 = samples[samples_ - 2u];
+            state.iir.x1 = state.iir.y1 = samples[samples_ - 1u];
+        } else if (samples_ == 1u) {
+            state.iir.x2 = state.iir.y2 = state.iir.x1;
+            state.iir.x1 = state.iir.y1 = samples[0];
+        }
         return;
     }
     ++stats_.iir_renders;
-    if (!state.iir_valid || state.iir_key != key) {
-        const double b0 = key[0];
-        const double b1 = key[1];
-        const double a1 = key[2];
-        const double a2 = key[3];
-        // z^-1 at 32 kHz = (A + B q) / (B + A q), q = z^-1 at the output rate.
-        const double r = static_cast<double>(rate_) / kAuthoredRate;
-        const double A = 1.0 - r;
-        const double B = 1.0 + r;
-        const double lead = b0 * B + b1 * A;
-        const double trail = b0 * A + b1 * B;
-        const double n0 = lead * B;
-        const double n1 = lead * A + trail * B;
-        const double n2 = trail * A;
-        const double d0 = B * B - a1 * A * B - a2 * A * A;
-        const double d1 = 2.0 * A * B - a1 * (A * A + B * B) - 2.0 * a2 * A * B;
-        const double d2 = A * A - a1 * A * B - a2 * B * B;
-        Biquad& f = state.iir;
-        f.b0 = static_cast<float>(n0 / d0);
-        f.b1 = static_cast<float>(n1 / d0);
-        f.b2 = static_cast<float>(n2 / d0);
-        f.a1 = static_cast<float>(-d1 / d0);
-        f.a2 = static_cast<float>(-d2 / d0);
-        state.iir_key = key;
-        state.iir_valid = true;
-    }
-    Biquad& f = state.iir;
+    // One sample through `f`. A filter that ran away (a non-finite output) starts again from silence; a tail decayed
+    // below any audible level is zero, so the feedback never runs on denormals.
+    const auto run = [](Biquad& f, float x) noexcept {
+        float y = x;
+        if (!f.through) {
+            y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 + f.a1 * f.y1 + f.a2 * f.y2;
+            if (!std::isfinite(y)) {
+                f.x1 = f.x2 = f.y1 = f.y2 = 0.0f;
+                y = 0.0f;
+            } else if (std::fabs(y) < 1e-25f) {
+                y = 0.0f;
+            }
+        }
+        f.x2 = f.x1;
+        f.x1 = x;
+        f.y2 = f.y1;
+        f.y1 = y;
+        return y;
+    };
     for (std::uint32_t i = 0; i < samples_; ++i) {
         const float x0 = samples[i];
-        const float y0 = std::clamp(f.b0 * x0 + f.b1 * f.x1 + f.b2 * f.x2 + f.a1 * f.y1 + f.a2 * f.y2, -1.0f,
-                                    32767.0f / 32768.0f);
-        f.x2 = f.x1;
-        f.x1 = x0;
-        f.y2 = f.y1;
-        f.y1 = y0;
+        float y0 = run(state.iir, x0);
+        if (state.iir_fade != 0u) {
+            const float old = run(state.iir_old, x0);
+            const float w = static_cast<float>(kIirFade - state.iir_fade + 1u) / static_cast<float>(kIirFade);
+            y0 = old + (y0 - old) * w;
+            if (--state.iir_fade == 0u && state.iir_next_set) {
+                // The change asked for during the fade: the next fade starts from the filter now playing.
+                state.iir_old = state.iir;
+                take(state.iir, state.iir_next);
+                state.iir_next_set = false;
+                state.iir_fade = kIirFade;
+            }
+        }
         samples[i] = y0;
     }
 }

@@ -360,6 +360,103 @@ void test_iir() {
     expect(high < 0.25 * 0.5, "IIR lowers the top", high);
 }
 
+// AD3: a voice's IIR switched on (the underwater filter coming in), changed and switched off moves from the old filter
+// to the new over 64 samples, both running: the output bends no more at the switch than the tone does on its own (its
+// second difference stays under 1.5 times the steady sound's). A change asked during a fade (8 kHz: a subframe is 20
+// samples) waits for it, and the filter asked last is the one that plays. AD2: the filter's output stays float past full
+// scale (the console's saturated at 16 bits; the output's limiter keeps the sum in range).
+void test_iir_switch_fades() {
+    const auto tone_game = [](Game& game) {
+        for (std::uint32_t i = 0; i < 32768u; ++i) {
+            game.put16(i * 2u, static_cast<std::int16_t>(std::lround(12000.0 * std::sin(2.0 * kPi * 1500.0 * i / 32000.0))));
+        }
+        return &game.pcm16(0u, 0u, 32768u, NEBULA_AUDIO_BUS_LEFT, 32767);
+    };
+    for (const std::uint32_t rate : {48000u, 8000u}) {
+        Game game;
+        NebulaVoice& v = *tone_game(game);
+        AudioMixer mixer(rate);
+        game.attach(mixer);
+        std::vector<float> left;
+        std::vector<std::size_t> switches;
+        // Off, the underwater filter on, a darker one, a darker one again during that fade (8 kHz), off again.
+        const auto set = [&](bool on, float c0, float c2) {
+            v.iir_on = on ? 1u : 0u;
+            v.iir[0] = c0;
+            v.iir[1] = 0.0f;
+            v.iir[2] = c2;
+            v.iir[3] = 0.0f;
+            switches.push_back(left.size());
+        };
+        for (std::uint32_t s = 0; s < 160u; ++s) {
+            if (s == 40u) set(true, 0.25f, 0.75f);
+            if (s == 80u) set(true, 0.1f, 0.9f);
+            if (s == 81u) set(true, 0.05f, 0.95f);
+            if (s == 120u) set(false, 0.0f, 0.0f);
+            mixer.mix(1.0f);
+            const std::span<const float> out = mixer.end_frame();
+            for (std::size_t i = 0; i < out.size(); i += 2u) {
+                left.push_back(out[i]);
+            }
+        }
+        const auto bend = [&](std::size_t from, std::size_t to) {
+            double most = 0.0;
+            for (std::size_t i = std::max<std::size_t>(from, 2u); i < to; ++i) {
+                most = std::max(most, std::fabs(static_cast<double>(left[i]) - 2.0 * left[i - 1u] + left[i - 2u]));
+            }
+            return most;
+        };
+        const std::size_t sub = rate / 400u;
+        // The steady sound's bend: the unfiltered tone (the most it bends) well clear of any switch.
+        const double steady = bend(10u * sub, 38u * sub);
+        double worst = 0.0;
+        for (const std::size_t at : switches) {
+            worst = std::max(worst, bend(at - 2u, at + 3u * 64u));
+        }
+        expect(worst <= 1.5 * steady, rate == 48000u ? "AD3: no step at an IIR switch (48 kHz)" : "AD3: no step at an IIR switch (8 kHz)",
+               worst / steady);
+        // The filter asked last plays: well after the switches at 80 and 81, the level of the 0.05/0.95 filter on from
+        // the start (and not the 0.1/0.9 one's, which is far louder at 1.5 kHz).
+        const auto level_of = [&](const std::vector<float>& samples) {
+            double level = 0.0;
+            for (std::size_t i = 100u * sub; i < 118u * sub; ++i) {
+                level = std::max(level, std::fabs(static_cast<double>(samples[i])));
+            }
+            return level;
+        };
+        Game alone_game;
+        NebulaVoice& alone = *tone_game(alone_game);
+        alone.iir_on = 1u;
+        alone.iir[0] = 0.05f;
+        alone.iir[2] = 0.95f;
+        AudioMixer alone_mixer(rate);
+        alone_game.attach(alone_mixer);
+        std::vector<float> reference;
+        for (std::uint32_t s = 0; s < 120u; ++s) {
+            alone_mixer.mix(1.0f);
+            const std::span<const float> out = alone_mixer.end_frame();
+            for (std::size_t i = 0; i < out.size(); i += 2u) {
+                reference.push_back(out[i]);
+            }
+        }
+        const double ratio = level_of(left) / level_of(reference);
+        expect(near(ratio, 1.0, 0.02), "AD3: the filter asked last is the one that plays", ratio);
+    }
+    // AD2: a filter with a DC gain of 1.6 on a full-scale wave: the voice's output past 1, not held at 32767/32768.
+    Game game;
+    for (std::uint32_t i = 0; i < 4096u; ++i) {
+        game.put16(i * 2u, 32767);
+    }
+    NebulaVoice& v = game.pcm16(0u, 0u, 4096u, NEBULA_AUDIO_BUS_LEFT, 32767);
+    v.iir_on = 1u;
+    v.iir[0] = 0.8f;
+    v.iir[2] = 0.5f;
+    AudioMixer mixer(48000u);
+    game.attach(mixer);
+    const std::vector<float> out = run(mixer, 7u);
+    expect(out[2u * 700u] > 0.75f, "AD2: the IIR's output stays float past full scale", out[2u * 700u]);
+}
+
 // Oscillators: `rate` is the frequency.
 void test_square() {
     Game game;
@@ -1178,6 +1275,7 @@ int main() {
     test_placed_surround();
     test_fir_delay();
     test_iir();
+    test_iir_switch_fades();
     test_square();
     test_categories();
     test_movie_record();

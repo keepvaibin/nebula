@@ -148,9 +148,9 @@ struct NativeGameAudio::State {
                 return stage.waiting() > before;
             },
             [this](const galaxy::audio::PlayedLayout& played) { mixer->set_layout(played.placed(), played.rear()); });
-        // What the mixer made and has not been played: what waits here, what just went out and what the device holds. A
-        // movie's picture follows this.
-        const std::uint64_t unplayed = stage.waiting() + frames + device->queued_frames();
+        // What the mixer made and has not been played: what waits here, what waits in the limiter's lookahead, what just
+        // went out and what the device holds. A movie's picture follows this.
+        const std::uint64_t unplayed = stage.waiting() + stage.latency() + frames + device->queued_frames();
         mixer->movie().set_unplayed(unplayed, rate);
     }
 };
@@ -287,10 +287,8 @@ void NativeGameAudio::frame() {
     if (galaxy::extensions::hears_sound()) {
         galaxy::extensions::sound(out.data(), static_cast<std::uint32_t>(frames), 2u, s.mixer->rate());
     }
-    for (float& value : out) {
-        value = std::clamp(value, -1.0f, 1.0f);
-    }
-    // Without a device nothing pulls: the frame goes no further than the extensions.
+    // AD2/AU7: no clip here. The stage's true-peak limiter, on the device's speakers as placed, keeps the sound under
+    // -1 dBTP without clipping it (audio_limiter.h). Without a device nothing pulls: the frame goes no further than the extensions.
     if (s.device != nullptr) {
         s.stage.push(out, s.apart);
     }

@@ -551,14 +551,22 @@ void test_two_channels() {
             }
             const std::vector<float> out = render(scene, layout, choice, 4u, 960u);
             const std::size_t channels = layout.speakers.size();
+            // Under the ceiling the limiter passes every frame as it is, its lookahead later (AD2/AU7).
+            const std::size_t late = galaxy::audio::TruePeakLimiter{}.latency();
             bool same_bits = true;
-            for (std::size_t f = 0; f < made.size() / 2u; ++f) {
+            bool under = true;
+            for (std::size_t f = 0; f + late < made.size() / 2u; ++f) {
                 for (std::size_t side = 0; side < 2u; ++side) {
-                    const float want = std::clamp(made[f * 2u + side], -1.0f, 1.0f);
-                    const float got = out[f * channels + side];
+                    const float want = made[f * 2u + side];
+                    const float got = out[(f + late) * channels + side];
+                    under = under && std::fabs(want) < galaxy::audio::TruePeakLimiter::kCeiling;
                     same_bits = same_bits && std::memcmp(&want, &got, 4u) == 0;
                 }
             }
+            for (std::size_t f = 0; f < late; ++f) {
+                same_bits = same_bits && out[f * channels] == 0.0f && out[f * channels + 1u] == 0.0f;
+            }
+            expect(under, std::string("the scene is under the ceiling on ") + layout.name);
             expect(same_bits, std::string("the stage copies the two channels bit for bit on ") + layout.name);
         }
     }
