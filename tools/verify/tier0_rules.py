@@ -13,6 +13,8 @@ Each rule prints its findings as `rule: file:line: what`; exit 1 when there is o
                   project. Every font file and font pak in the tree has its own section and its license beside it.
   validator-doc   The document of the validator's rules says each rule and reason as the validator does, and the kept report's
                   form is the one its description names (tools/verify/validator_doc.py; with --write it mends the document).
+  text-fonts      Every character of the text table's 14 languages has a glyph in the font that draws its language
+                  (tools/nebula_text_fonts.py --check, which needs Python alone).
 """
 import importlib.util
 import os
@@ -33,7 +35,7 @@ TEXT = {".h", ".hpp", ".inc", ".cpp", ".c", ".mm", ".m", ".hlsl", ".hlsli", ".me
         ".rs", ".kt", ".java", ".md"}
 # (file, text the line holds): the lines that may name it.
 ALLOWED = (
-    ("runtime/src/render/render_config.cpp", "const bool removed = "),
+    ("runtime/src/render/render_config.cpp", "Alias{\"nrd\", 0u}"),
     ("runtime/src/render/render_config_tests.cpp", "old_choice"),
     ("runtime/src/render/render_config_tests.cpp", "ray_tracing_denoiser=nrd"),
     ("runtime/src/ui/settings_transaction_tests.cpp", "ray_tracing_denoiser=nrd"),
@@ -196,7 +198,29 @@ def validator_doc(tree, say=print):
     return found
 
 
-RULES = {"removed-names": removed_names, "notices": notices, "validator-doc": validator_doc}
+# ---- text-fonts ----
+
+TEXT_FONTS = "assets/fonts/nebula-text"
+TEXT_FONTS_TOOL = "tools/nebula_text_fonts.py"
+
+
+def text_fonts(tree, say=print):
+    tree = pathlib.Path(tree)
+    fonts, tool = (tree / TEXT_FONTS).is_dir(), (tree / TEXT_FONTS_TOOL).is_file()
+    if not fonts and not tool:
+        say("owed: %s and %s: the fonts of the 14 languages are not in this tree yet" % (TEXT_FONTS, TEXT_FONTS_TOOL))
+        return []
+    if not (fonts and tool):
+        return ["text-fonts: %s: not there, though %s is" % ((TEXT_FONTS, TEXT_FONTS_TOOL) if tool else (TEXT_FONTS_TOOL, TEXT_FONTS))]
+    r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(tree / TEXT_FONTS_TOOL), "--check"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=120)
+    if r.returncode == 0:
+        return []
+    lines = [line for line in (r.stdout + r.stderr).splitlines() if line.strip()]
+    return ["text-fonts: %s: %s" % (TEXT_FONTS, line) for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
+
+
+RULES = {"removed-names": removed_names, "notices": notices, "validator-doc": validator_doc, "text-fonts": text_fonts}
 
 
 def main(argv):

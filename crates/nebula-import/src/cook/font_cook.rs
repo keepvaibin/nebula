@@ -951,6 +951,9 @@ fn alternate_of(codes: &[(u32, GlyphId)]) -> usize {
 #[path = "font_mtsdf.rs"]
 pub mod font_mtsdf;
 
+#[path = "text_fonts.rs"]
+pub mod text_fonts;
+
 #[cfg(test)]
 #[path = "font_cook_tests.rs"]
 pub(crate) mod tests;

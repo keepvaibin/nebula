@@ -4,7 +4,7 @@
 
 Each fault is planted alone in a scratch tree that passes without it: the removed denoiser's name in a shader, a setting and a text
 row; a license file without a section, a section without its file, a fetched source and a downloaded library nobody names, a font
-without its license. Exit 0 when every case holds.
+without its license, and a language whose font lacks a character. Exit 0 when every case holds.
 """
 import pathlib
 import subprocess
@@ -104,6 +104,20 @@ with tempfile.TemporaryDirectory() as tmp:
     rules.OWED_DOC = "x"
     check(any("empty OWED_DOC" in line for line in rules.validator_doc(tree, quiet)), "an owed document that was mended is said")
 rules.OWED_DOC = OWED_DOC
+
+# The fonts of the menu's languages: the tree's own check is run and what it names is said; one without the other is refused.
+with tempfile.TemporaryDirectory() as tmp:
+    tree = pathlib.Path(tmp)
+    said = []
+    check(not rules.text_fonts(tree, said.append) and any("owed" in line for line in said), "a tree without the fonts says they are owed: %s" % said)
+    write(tree, rules.TEXT_FONTS_TOOL, "import sys\nprint('KR lacks U+AE30')\nsys.exit(1)\n")
+    check(any("not there" in line for line in rules.text_fonts(tree, quiet)), "a check without the fonts is refused")
+    write(tree, rules.TEXT_FONTS + "/OFL.txt", "OFL")
+    check(any("KR lacks U+AE30" in line for line in rules.text_fonts(tree, quiet)), "a font that lacks a character is refused, and named")
+    write(tree, rules.TEXT_FONTS_TOOL, "raise SystemExit('--check' not in __import__('sys').argv)\n")
+    check(not rules.text_fonts(tree, quiet), "fonts that hold every character pass: %s" % rules.text_fonts(tree, quiet))
+    (tree / rules.TEXT_FONTS_TOOL).unlink()
+    check(any("not there" in line for line in rules.text_fonts(tree, quiet)), "fonts without their check are refused")
 
 real = found(TREE)
 check(not real, "this tree holds every rule: %s" % real[:5])
