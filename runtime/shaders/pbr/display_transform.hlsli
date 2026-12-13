@@ -36,10 +36,14 @@ inline float3 pbr_srgb_decode(float3 c) {
     return float3(pbr_srgb_decode1(saturate(c.x)), pbr_srgb_decode1(saturate(c.y)), pbr_srgb_decode1(saturate(c.z)));
 }
 
-// SMPTE ST 2084: cd/m2 to its code and back.
+// SMPTE ST 2084: cd/m2 to its code and back. The standard's n / d to the power 78.84375 has n / d close to 1, where 32
+// bits lose hundredths of a ten-bit code in a dark channel beside a bright one; its logarithm is taken from
+// z = (d - n) / (d + n), at most 0.09, whose four terms are whole to the last bit.
 inline float pbr_pq_encode1(float nits) {
     const float y = pow(max(nits, 0.0f) / 10000.0f, 0.1593017578125f);
-    return pow((0.8359375f + 18.8515625f * y) / (1.0f + 18.6875f * y), 78.84375f);
+    const float z = 0.1640625f * (1.0f - y) / (1.8359375f + 37.5390625f * y);
+    const float z2 = z * z;
+    return exp(-157.6875f * z * (1.0f + z2 * (0.33333333f + z2 * (0.2f + z2 * 0.14285714f))));
 }
 inline float pbr_pq_decode1(float code) {
     const float p = pow(max(code, 0.0f), 1.0f / 78.84375f);
@@ -49,12 +53,14 @@ inline float pbr_pq_decode1(float code) {
 // ---- Spaces ----
 
 inline float3 pbr_rec709_to_rec2020(float3 c) {
-    return float3(dot(c, float3(0.627404f, 0.329283f, 0.043313f)), dot(c, float3(0.069097f, 0.919540f, 0.011362f)),
-                  dot(c, float3(0.016391f, 0.088013f, 0.895595f)));
+    return float3(dot(c, float3(0.6274038959f, 0.3292830384f, 0.0433130657f)),
+                  dot(c, float3(0.0690972894f, 0.9195403951f, 0.0113623156f)),
+                  dot(c, float3(0.0163914389f, 0.0880133079f, 0.8955952532f)));
 }
 inline float3 pbr_rec2020_to_rec709(float3 c) {
-    return float3(dot(c, float3(1.660491f, -0.587641f, -0.072850f)), dot(c, float3(-0.124550f, 1.132900f, -0.008349f)),
-                  dot(c, float3(-0.018151f, -0.100579f, 1.118730f)));
+    return float3(dot(c, float3(1.6604910021f, -0.5876411388f, -0.0728498633f)),
+                  dot(c, float3(-0.1245504745f, 1.1328998971f, -0.0083494226f)),
+                  dot(c, float3(-0.0181507634f, -0.1005788980f, 1.1187296614f)));
 }
 
 // Linear Rec.709, 1 = reference white, to ICtCp and back.

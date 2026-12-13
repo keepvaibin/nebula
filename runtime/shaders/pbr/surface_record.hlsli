@@ -4,10 +4,12 @@
 #ifndef NEBULA_PBR_SURFACE_RECORD_HLSLI
 #define NEBULA_PBR_SURFACE_RECORD_HLSLI
 
+#include "display_transform.hlsli"
 #include "surface_closure.hlsli"
 
 static const uint kPbrNoTexture = 0x000FFFFFu;
 static const uint kPbrNoHeight = 0xFFFFu;
+static const uint kPbrSlotBits = (1u << 27u) - 1u;
 
 struct PbrRecord {
     uint4 a;
@@ -36,16 +38,36 @@ float3 pbr_colour10(uint w) {
     const float3 v = float3(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u)) / 1023.0f;
     return v * v;
 }
+float3 pbr_signed10(uint w) {
+    const int3 wide = int3(int(w << 22u), int(w << 12u), int(w << 2u)) >> 22;
+    return max(float3(wide), -511.0f) / 511.0f;
+}
 float3 pbr_shared_exponent(uint w) {
     return float3(float(w & 511u), float((w >> 9u) & 511u), float((w >> 18u) & 511u)) * exp2(float(w >> 27u) - 24.0f);
 }
 
-// The record's surface before its maps are read.
+bool pbr_f0_is_art(PbrRecord r) { return (r.a.y >> 30u & 1u) != 0u; }
+// A metal with a reflectance of its own: word 1 is that, and the art has no base.
+bool pbr_own_metal(PbrRecord r) { return (r.a.w >> 8u & 255u) != 0u && !pbr_f0_is_art(r); }
+
+// The art's numbers (surface_closure.hlsli PbrArt).
+PbrArt pbr_open_art(PbrRecord r) {
+    const float over = float(1u << (r.c.w >> 28u & 3u));
+    PbrArt a;
+    a.gain = pbr_signed10(r.a.x) * over;
+    a.base = pbr_own_metal(r) ? float3(0.0f, 0.0f, 0.0f) : pbr_signed10(r.a.y) * over;
+    a.vertex_on_map = float(r.c.w >> 27u & 1u);
+    a.vertex_on_base = float(r.c.w >> 30u & 1u);
+    return a;
+}
+
+// The record's surface before its maps are read: its art's where map and mesh are white.
 PbrSurface pbr_open(PbrRecord r) {
     PbrSurface s;
-    s.albedo = pbr_colour10(r.a.x);
+    const float3 white = float3(1.0f, 1.0f, 1.0f);
+    s.albedo = pbr_srgb_decode(pbr_art(pbr_open_art(r), white, white));
     s.transport = r.a.x >> 30u;
-    s.f0 = pbr_colour10(r.a.y);
+    s.f0 = pbr_own_metal(r) ? pbr_colour10(r.a.y) : float3(0.0f, 0.0f, 0.0f);
     s.edge_tint = pbr_colour10(r.a.z);
     s.roughness = pbr_u8(r.a.w, 0u);
     s.metalness = pbr_u8(r.a.w, 8u);
@@ -65,7 +87,6 @@ PbrSurface pbr_open(PbrRecord r) {
     return s;
 }
 
-bool pbr_f0_is_art(PbrRecord r) { return (r.a.y >> 30u & 1u) != 0u; }
 bool pbr_is_fibre(PbrRecord r) { return (r.a.y >> 31u) != 0u; }
 uint pbr_cover(PbrRecord r) { return r.a.z >> 30u; }
 float pbr_cavity_share(PbrRecord r) { return pbr_u8(r.a.w, 24u); }
@@ -77,7 +98,9 @@ bool pbr_wet_mask(PbrRecord r) { return (r.b.z >> 31u) != 0u; }
 uint pbr_texture_index(uint word) { return word & kPbrNoTexture; }
 uint pbr_texture_coordinate(uint word) { return (word >> 20u) & 7u; }
 uint2 pbr_texture_wraps(uint word) { return uint2((word >> 23u) & 3u, (word >> 25u) & 3u); }
-uint4 pbr_textures(PbrRecord r) { return uint4(r.c.w, r.d.x, r.d.y, r.d.z); }
+uint4 pbr_textures(PbrRecord r) { return uint4(r.c.w & kPbrSlotBits, r.d.x, r.d.y, r.d.z); }
+// The emission is times the art's colour: its map is the albedo's, or neither has one.
+bool pbr_light_is_art(PbrRecord r) { return (r.c.w & kPbrSlotBits) == r.d.z; }
 // A height map, where a pack brought one: its slot, its scale in units, the level on the mesh, its mode.
 uint pbr_height_slot(PbrRecord r) { return r.d.w & 0xFFFFu; }
 float pbr_height_scale(PbrRecord r) { const float v = pbr_u8(r.d.w, 16u); return v * v * 64.0f; }

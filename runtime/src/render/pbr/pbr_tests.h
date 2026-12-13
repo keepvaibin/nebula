@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// What the files of galaxy_pbr_tests share.
+#pragma once
+
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "galaxy/render/pbr/shader_words.h"
+
+namespace pbr_tests {
+
+using galaxy::pbr::float3;
+
+void expect(bool ok, const std::string& what);
+inline bool near(float a, float b, float off) { return std::fabs(a - b) <= off; }
+inline bool near(float3 a, float3 b, float off) { return near(a.x, b.x, off) && near(a.y, b.y, off) && near(a.z, b.z, off); }
+inline float most_of(float3 v) { return std::fmax(std::fmax(v.x, v.y), v.z); }
+inline float least_of(float3 v) { return std::fmin(std::fmin(v.x, v.y), v.z); }
+// What an HDR10 display shows for a signal, linear Rec.709 over a paper white of `paper` cd/m2 (BT.2100's and BT.2087's
+// own numbers, in doubles: the display is no part of what is tested). `curve`: a fault planted in its wire.
+float3 hdr10_display(float3 signal, float paper, double curve = 1.0);
+// A golden file's lines without its notes.
+std::vector<std::string> lines_of(const std::string& path);
+
+void the_cooked_section(const std::string& folder);  // pbr_pak_tests.cpp
+void the_last_steps();                               // hdr_post_tests.cpp
+
+}  // namespace pbr_tests

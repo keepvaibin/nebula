@@ -6,9 +6,14 @@
 
 namespace galaxy::pbr {
 
+PbrArt closure_art(const SurfaceNumbers& n) {
+    return {n.gain, n.base, n.vertex_on_map ? 1.0f : 0.0f, n.vertex_on_base ? 1.0f : 0.0f};
+}
+
 PbrSurface closure_surface(const SurfaceNumbers& n) {
     PbrSurface s;
-    s.albedo = n.albedo;
+    const float3 white(1.0f, 1.0f, 1.0f);
+    s.albedo = pbr_srgb_decode(pbr_art(closure_art(n), white, white));
     s.roughness = n.roughness;
     s.metalness = n.metalness;
     s.ior = n.ior;
@@ -38,8 +43,8 @@ SurfaceClosure::SurfaceClosure(const PbrSurface& surface, float nv, float thickn
 
 float3 SurfaceClosure::light(float3 toward) const { return pbr_light(surface_, look_, eye_, toward); }
 
-float3 SurfaceClosure::even() const {
-    const float3 one(1.0f, 1.0f, 1.0f);
+float3 SurfaceClosure::even(float room) const {
+    const float3 one(room, room, room);
     PbrSurface dark = surface_;
     dark.emission = float3();
     return pbr_gather(dark, look_, one, one, one, one, one, float3());
@@ -98,6 +103,18 @@ std::optional<std::string> furnace_fault(const PbrSurface& surface, float floor)
                 std::snprintf(text, sizeof text, "n.v %.3f, %.0f thick: %.4f as it is, %.4f to %.4f with nothing that absorbs", nv, thickness, back,
                               least(whole), most(whole));
                 return text;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> black_room_fault(const PbrSurface& surface) {
+    for (const float nv : {0.005f, 0.17f, 0.5f, 1.0f}) {
+        for (const float thickness : {0.0f, 12.0f, 800.0f}) {
+            const float3 back = SurfaceClosure(surface, nv, thickness).even(0.0f);
+            if (back.x != 0.0f || back.y != 0.0f || back.z != 0.0f) {
+                return "n.v " + std::to_string(nv) + ": " + std::to_string(back.y) + " comes back where there is no light";
             }
         }
     }

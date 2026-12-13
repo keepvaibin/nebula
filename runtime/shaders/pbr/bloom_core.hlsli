@@ -12,6 +12,16 @@
 
 static const uint kBloomLevels = 7u;
 
+// What one dispatch of karis_bloom.hlsl is given.
+struct BloomStep {
+    float2 from_texel;   // one over the size read
+    uint2 to_size;       // the size written
+    uint first;          // down: 1 for the first halving
+    float share;         // up: how much of the wider level; mix: how much bloom (0.04, times the game's own volume)
+    float radius;        // up and mix: the tent's reach in texels of the level read
+    float spare;
+};
+
 // Thirteen taps about a pixel of the level written, two texels of the level read apart:
 //   a . b . c
 //   . j . k .

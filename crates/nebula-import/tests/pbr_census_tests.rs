@@ -243,7 +243,7 @@ fn write_the_sky_cubes() {
         let stem = file.rsplit('/').next().unwrap().rsplit_once('.').unwrap().0.to_lowercase();
         let stage = stages.iter().find(|s| s.sky.contains(&stem))?;
         let laid = Laid::new(ir).unwrap();
-        let mut sky = sky_hdr::draw(stage, &[(&stem, &laid)], side * 2).unwrap().halved();
+        let mut sky = sky_hdr::Drawn::new(&[(&stem, &laid)]).draw(stage, side);
         let before = sky.whole();
         sky.take_stars();
         let after = sky.whole();
@@ -264,6 +264,64 @@ fn write_the_sky_cubes() {
     })
     .unwrap();
     made.into_iter().flatten().for_each(|l| println!("{l}"));
+}
+
+/// PBR_DISC, PBR_OUT: the whole section of the game (pbr.npbr) and its skies' texels, cooked twice to the same bytes and
+/// read back; prints what is in it and how near its records stand to the game's art. PBR_SIDE: the largest side a sky's
+/// face is cooked at (4096, the game's, where it is not given).
+#[test]
+#[ignore = "needs a disc: PBR_DISC, PBR_OUT"]
+fn the_discs_section_is_one_form() {
+    use nebula_import::cook::pbr_pack::{cook, sum, Pack};
+    let out = std::path::PathBuf::from(std::env::var("PBR_OUT").unwrap()).join("npbr");
+    std::fs::create_dir_all(&out).unwrap();
+    let side = std::env::var("PBR_SIDE").map_or(nebula_import::cook::sky_hdr::SIDE_MOST, |s| s.parse().unwrap());
+    let tables = nebula_import::cook::census_invariants::shipped().unwrap();
+    let disc = std::env::var("PBR_DISC").unwrap();
+    let mut sums = Vec::new();
+    let began = std::time::Instant::now();
+    let (pack, report) = cook(disc.as_ref(), &tables, side, &mut |s| {
+        assert_eq!(sum(&s.bytes), s.sum);
+        std::fs::write(out.join(format!("{}.sky", s.name)), &s.bytes)?;
+        sums.push((s.name, s.bytes.len() as u64, s.sum));
+        Ok(())
+    })
+    .unwrap();
+    println!("cooked in {:.0} s", began.elapsed().as_secs_f64());
+    let bytes = pack.to_bytes();
+    assert_eq!(Pack::read(&bytes).unwrap(), pack);
+    println!(
+        "{} bytes: {} signatures, {} records, {} uses, {} maps, {} stages, {} skies, {} stars",
+        bytes.len(),
+        pack.keys.len(),
+        pack.records.len(),
+        pack.uses.len(),
+        pack.maps.len(),
+        pack.stages.len(),
+        pack.skies.len(),
+        pack.stars.len()
+    );
+    for (name, wanted, own, faint) in &report.skies {
+        let s = pack.skies.iter().find(|s| s.name == *name).unwrap();
+        println!("{name}: {} a side (its art asks for {wanted}), {} bytes, {own} stars and {faint} faint ones, fill {:.4?}", s.side, s.bytes, s.fill);
+    }
+    let mut off: Vec<f64> = report.fits.iter().map(|f| f.2.off).collect();
+    off.sort_by(f64::total_cmp);
+    let at = |q: f64| off[((off.len() - 1) as f64 * q) as usize];
+    println!("{} surfaces; a record's colour is off its art by {:.4} (half), {:.4} (nine tenths), {:.4} (99 in 100), {:.4} at most", off.len(), at(0.5), at(0.9), at(0.99), at(1.0));
+    assert!(at(0.5) < 0.001 && at(0.9) < 0.12, "the records hold the art's colours");
+    println!("with a map {}, with the vertex colour {}", report.fits.iter().filter(|f| f.2.map).count(), report.fits.iter().filter(|f| f.2.vertex).count());
+    let mut lines: Vec<String> = report.fits.iter().map(|(model, material, f)| format!("{:.4}\t{model}\t{material}\t{}\t{}\n", f.off, f.map, f.vertex)).collect();
+    lines.sort_by(|a, b| b.cmp(a));
+    std::fs::write(out.join("fits.tsv"), lines.concat()).unwrap();
+    for s in &pack.stages {
+        println!("{}: {:.3?}", s.name, s.sky);
+    }
+    std::fs::write(out.join("pbr.npbr"), &bytes).unwrap();
+    assert_eq!(sums, pack.skies.iter().map(|r| (r.name.clone(), r.bytes, r.sum)).collect::<Vec<_>>());
+    // The skies' sums are in the section: one form of it is one form of them.
+    let (again, _) = cook(disc.as_ref(), &tables, side, &mut |_| Ok(())).unwrap();
+    assert!(again.to_bytes() == bytes, "cooked twice, one form");
 }
 
 /// PBR_DISC, PBR_OUT: the fifteen rules over the whole disc. Prints each rule's counts and writes what it lists

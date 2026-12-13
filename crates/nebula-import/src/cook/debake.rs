@@ -1159,6 +1159,33 @@ fn tints(paint: &[V3], weight: &[f64]) -> (Vec<usize>, usize) {
     }
 }
 
+/// The gains of a mesh's first vertices carried to the rest of it: the points a finer surface adds between them
+/// (pn_aen.rs, card_trim.rs). Each settles at the mean of what it is joined to, the nearer the more; what is joined to
+/// none of the first takes their mean.
+pub fn spread(known: &[f64], positions: &[[f32; 3]], triangles: &[&[u32]]) -> Vec<f64> {
+    let mean = known.iter().sum::<f64>() / known.len().max(1) as f64;
+    let mut out: Vec<f64> = (0..positions.len()).map(|v| known.get(v).copied().unwrap_or(mean)).collect();
+    let Some(more) = positions.len().checked_sub(known.len()).filter(|&n| n > 0) else { return out };
+    let mut joined: Vec<Vec<(usize, f64)>> = vec![Vec::new(); more];
+    for t in triangles.iter().flat_map(|t| t.chunks_exact(3)) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0]), (t[1], t[0]), (t[2], t[1]), (t[0], t[2])] {
+            let (a, b) = (a as usize, b as usize);
+            if let (Some(row), Some(p), Some(q)) = (a.checked_sub(known.len()).and_then(|k| joined.get_mut(k)), positions.get(a), positions.get(b)) {
+                let way: f64 = (0..3).map(|k| f64::from(p[k] - q[k]).powi(2)).sum::<f64>().sqrt();
+                row.push((b, 1.0 / way.max(1e-6)));
+            }
+        }
+    }
+    // Each edge of the first mesh holds a few points, so a few passes settle them.
+    for _ in 0..24 {
+        for (k, row) in joined.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
+            let whole: f64 = row.iter().map(|r| r.1).sum();
+            out[known.len() + k] = row.iter().map(|&(b, w)| out[b] * w).sum::<f64>() / whole;
+        }
+    }
+    out
+}
+
 /// Each vertex's share of the part's area.
 pub fn vertex_areas(posed: &Posed) -> Vec<f64> {
     let n = posed.positions.len();
@@ -1872,5 +1899,18 @@ a	b	some
             assert!((decode_stops(encode_stops(s)) - s).abs() <= STOPS / 127.0 / 2.0 + 1e-12);
         }
         assert_eq!((encode_stops(0.0), encode_stops(9.0), encode_stops(-9.0)), (128, 255, 1));
+    }
+
+    /// A finer surface's points take the gains of the edge they stand on, and one joined to nothing the mean.
+    #[test]
+    fn gains_spread_to_the_points_a_finer_surface_adds() {
+        let at = |x: f32, y: f32| [x, y, 0.0];
+        // An edge of 3 with its two points a third of the way from either end, and a corner above.
+        let places = [at(0.0, 0.0), at(3.0, 0.0), at(1.5, 100.0), at(1.0, 0.0), at(2.0, 0.0), at(9.0, 9.0)];
+        let got = super::spread(&[0.0, 3.0, 1.5], &places, &[&[0, 1, 2], &[0, 3, 2, 3, 4, 2, 4, 1, 2]]);
+        assert_eq!(got[..3], [0.0, 3.0, 1.5], "the first keep theirs");
+        assert!((got[3] - 1.0).abs() < 0.02 && (got[4] - 2.0).abs() < 0.02, "{got:?}");
+        assert_eq!(got[5], 1.5, "joined to none: their mean");
+        assert_eq!(super::spread(&[1.0], &places[..1], &[]), [1.0]);
     }
 }

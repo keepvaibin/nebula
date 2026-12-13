@@ -4,8 +4,8 @@
 use super::celestial::{self, Painted, SkyBodies};
 use super::debake::{self, luma, srgb_to_linear, Cleaned, V3};
 use super::debake_map::{clean_model, Art, At, How, Laid, MapState};
-use super::materials_table::{self, Family, Materials, ParticleKind, ParticleLight, Particles, Row, State, Substance, Substances, Surface, Transport};
-use super::model_ir::{self, ModelIr};
+use super::materials_table::{self, ArtColour, Family, Materials, ParticleKind, ParticleLight, Particles, Row, State, Substance, Substances, Surface, Transport};
+use super::model_ir::{self, MaterialIr, ModelIr};
 use super::programs::{Registers, Written};
 use super::table::{column_hash, Cell, TableIr};
 use super::art_split::{self, Cover, Review, Split};
@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::{mpsc, Mutex};
 
 /// Every file of the disc, under a budget of its own: the count of a walk is not the next one's.
-fn walk(disc: &Path, visit: &mut dyn FnMut(&str, Vec<u8>) -> Result<()>) -> Result<()> {
+pub(super) fn walk(disc: &Path, visit: &mut dyn FnMut(&str, Vec<u8>) -> Result<()>) -> Result<()> {
     let _own = super::budget::scope(super::budget::MOD_FILE);
     super::programs::walk_files(disc, visit)
 }
@@ -194,6 +194,22 @@ fn shines(s: &Substance) -> bool {
     matches!(s.family, Family::Lava | Family::Star | Family::Light) && s.drawn
 }
 
+/// The mean albedo a substance keeps its art in; None: its art is light, or is not drawn, and stays as it is.
+pub(super) fn albedo_range(s: &Substance) -> Option<[f64; 2]> {
+    let lit = s.drawn && !shines(s) && !matches!(s.family, Family::Mark | Family::Sky);
+    lit.then(|| s.albedo.map(f64::from))
+}
+
+/// Whether a clip of the game moves a colour the surface reads.
+pub(super) fn pulses(m: &MaterialIr, split: &Split, written: &Written) -> bool {
+    let (still, moved) = (Registers::of(m), written.registers(m));
+    split.rows().keys().any(|r| match *r {
+        art_split::Row::Register(n, 3) => still.alpha[usize::from(n)] != moved.alpha[usize::from(n)],
+        art_split::Row::Register(n, _) => still.color[usize::from(n)] != moved.color[usize::from(n)],
+        _ => false,
+    })
+}
+
 /// A triangle of a glowing surface as a light: its shape, its corners, its area and its mean radiance, the surface's
 /// emission at its art's white as 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -255,7 +271,7 @@ fn radiance(art: &Art, shape: usize, at: &At) -> V3 {
 }
 
 /// The clips of the disc: which colours move.
-fn written(disc: &Path) -> Result<Written> {
+pub(super) fn written(disc: &Path) -> Result<Written> {
     let mut out = Written::default();
     walk(disc, &mut |name, bytes| {
         // C-13: the file's kind, by its ending.
@@ -268,7 +284,7 @@ fn written(disc: &Path) -> Result<Written> {
 }
 
 /// A file's model name as the game and the tables have it.
-fn stem(file: &str) -> String {
+pub(super) fn stem(file: &str) -> String {
     let name = file.rsplit('/').next().unwrap_or(file);
     name.rsplit_once('.').map_or(name, |s| s.0).to_lowercase()
 }
@@ -282,11 +298,7 @@ fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> V
     let substance = |i: usize| -> Option<&Substance> {
         tables.materials.row(signatures[i], model, &ir.materials[i].name).and_then(|r| tables.substances.get(&r.substance))
     };
-    let range = |i: usize| -> Option<[f64; 2]> {
-        let s = substance(i)?;
-        let lit = s.drawn && !shines(s) && !matches!(s.family, Family::Mark | Family::Sky);
-        lit.then(|| s.albedo.map(f64::from))
-    };
+    let range = |i: usize| albedo_range(substance(i)?);
     let clean = clean_model(laid, &kept, &range);
     let mut out = Vec::new();
     for (i, m) in ir.materials.iter().enumerate() {
@@ -314,12 +326,7 @@ fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> V
         if let Some(split) = &kept[i] {
             fact.view = split.reachable_view();
             fact.review = split.review.clone();
-            let (still, moved) = (Registers::of(m), written.registers(m));
-            fact.pulse = split.rows().keys().any(|r| match *r {
-                art_split::Row::Register(n, 3) => still.alpha[usize::from(n)] != moved.alpha[usize::from(n)],
-                art_split::Row::Register(n, _) => still.color[usize::from(n)] != moved.color[usize::from(n)],
-                _ => false,
-            });
+            fact.pulse = pulses(m, split, written);
             let art = Art { laid, m, split };
             let lit = substance(i).is_some_and(shines);
             let (points, area) = art.points(i, if lit { 1 << 16 } else { 8192 });
@@ -337,6 +344,23 @@ fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> V
         out.push(fact);
     }
     out
+}
+
+/// The stages the game loads: each has its scenario table, StageData/<stage>/<stage>Scenario.arc.
+pub(super) fn stages(disc: &Path) -> Result<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    walk(disc, &mut |name, _| {
+        out.extend(stage_of(name));
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// The stage whose scenario table a file is.
+pub(super) fn stage_of(name: &str) -> Option<String> {
+    let mut parts = name.trim_start_matches('/').split('/');
+    let (folder, stage, archive) = (parts.next()?, parts.next()?, parts.next()?);
+    (folder.eq_ignore_ascii_case("StageData") && archive.eq_ignore_ascii_case(&format!("{stage}Scenario.arc"))).then(|| stage.to_string())
 }
 
 /// Reads the whole disc by the tables.
@@ -362,16 +386,7 @@ pub fn corpus(disc: &Path, tables: &Tables) -> Result<Corpus> {
         out.surfaces.extend(facts);
         out.skies.extend(bodies);
     }
-    walk(disc, &mut |name, _| {
-        // A stage the game loads has its scenario table: StageData/<stage>/<stage>Scenario.arc.
-        let mut parts = name.trim_start_matches('/').split('/');
-        if let (Some(folder), Some(stage), Some(archive)) = (parts.next(), parts.next(), parts.next()) {
-            if folder.eq_ignore_ascii_case("StageData") && archive.eq_ignore_ascii_case(&format!("{stage}Scenario.arc")) {
-                out.stages.insert(stage.to_string());
-            }
-        }
-        Ok(())
-    })?;
+    out.stages = stages(disc)?;
     let game = emitters(disc)?;
     out.emitters = game.names.into_keys().collect();
     out.started = game.started;
@@ -503,7 +518,7 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
     }
     let Some((row, s)) = tables.of(f) else { return };
     let excused = |rule: u8| row.excused.contains(&rule);
-    let surface = materials_table::surface(row, s, [1.0; 3], [1.0; 3]);
+    let surface = materials_table::surface(row, s, ArtColour::MAP);
 
     // C-03: a coarse copy stands beside its model under the game's own ending.
     // C-13: the ending is the game's file convention (LOD_FILES).
@@ -753,21 +768,35 @@ pub fn sources() -> Vec<(&'static str, &'static str)> {
         ("materials_table.rs", include_str!("materials_table.rs")),
         ("celestial.rs", include_str!("celestial.rs")),
         ("sky_hdr.rs", include_str!("sky_hdr.rs")),
+        ("pbr_pack.rs", include_str!("pbr_pack.rs")),
         ("census_invariants.rs", include_str!("census_invariants.rs")),
         ("bloom.h", include_str!("../../../../runtime/include/galaxy/render/pbr/bloom.h")),
         ("celestial.h", include_str!("../../../../runtime/include/galaxy/render/pbr/celestial.h")),
         ("display_transform.h", include_str!("../../../../runtime/include/galaxy/render/pbr/display_transform.h")),
+        ("hdr_post.h", include_str!("../../../../runtime/include/galaxy/render/pbr/hdr_post.h")),
+        ("pbr_pak.h", include_str!("../../../../runtime/include/galaxy/render/pbr/pbr_pak.h")),
         ("shader_words.h", include_str!("../../../../runtime/include/galaxy/render/pbr/shader_words.h")),
+        ("sky_cube.h", include_str!("../../../../runtime/include/galaxy/render/pbr/sky_cube.h")),
         ("surface_closure.h", include_str!("../../../../runtime/include/galaxy/render/pbr/surface_closure.h")),
         ("surface_record.h", include_str!("../../../../runtime/include/galaxy/render/pbr/surface_record.h")),
         ("bloom.cpp", include_str!("../../../../runtime/src/render/pbr/bloom.cpp")),
         ("celestial.cpp", include_str!("../../../../runtime/src/render/pbr/celestial.cpp")),
         ("display_transform.cpp", include_str!("../../../../runtime/src/render/pbr/display_transform.cpp")),
+        ("hdr_post.cpp", include_str!("../../../../runtime/src/render/pbr/hdr_post.cpp")),
+        ("pbr_pak.cpp", include_str!("../../../../runtime/src/render/pbr/pbr_pak.cpp")),
+        ("sky_cube.cpp", include_str!("../../../../runtime/src/render/pbr/sky_cube.cpp")),
         ("surface_closure.cpp", include_str!("../../../../runtime/src/render/pbr/surface_closure.cpp")),
         ("bloom_core.hlsli", include_str!("../../../../runtime/shaders/pbr/bloom_core.hlsli")),
         ("celestial_sky.hlsl", include_str!("../../../../runtime/shaders/pbr/celestial_sky.hlsl")),
         ("display_transform.hlsli", include_str!("../../../../runtime/shaders/pbr/display_transform.hlsli")),
+        ("hdr_core.hlsli", include_str!("../../../../runtime/shaders/pbr/hdr_core.hlsli")),
+        ("hdr_exposure.hlsl", include_str!("../../../../runtime/shaders/pbr/hdr_exposure.hlsl")),
+        ("hdr_post_composite.hlsl", include_str!("../../../../runtime/shaders/pbr/hdr_post_composite.hlsl")),
         ("karis_bloom.hlsl", include_str!("../../../../runtime/shaders/pbr/karis_bloom.hlsl")),
+        ("rcas_sharpen.hlsl", include_str!("../../../../runtime/shaders/pbr/rcas_sharpen.hlsl")),
+        ("sky_core.hlsli", include_str!("../../../../runtime/shaders/pbr/sky_core.hlsli")),
+        ("sky_frame.hlsli", include_str!("../../../../runtime/shaders/pbr/sky_frame.hlsli")),
+        ("sky_stars.hlsl", include_str!("../../../../runtime/shaders/pbr/sky_stars.hlsl")),
         ("surface_closure.hlsli", include_str!("../../../../runtime/shaders/pbr/surface_closure.hlsli")),
         ("surface_eval.hlsl", include_str!("../../../../runtime/shaders/pbr/surface_eval.hlsl")),
         ("surface_record.hlsli", include_str!("../../../../runtime/shaders/pbr/surface_record.hlsli")),
@@ -850,6 +879,7 @@ pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3]
     let dielectric = f0_of(s.ior) * (1.0 - share * 0.75);
     let edge = (nv * (1.0 - nv).powi(6) * 13.0).clamp(0.0, 1.0) * s.metalness;
     let bands = film(nv, s.ior, s.film_nm);
+    let albedo = s.art.open();
     [0, 1, 2].map(|k| {
         let mut left = 1.0 - coat;
         let sheen = left * s.sheen[k] * rise;
@@ -865,11 +895,11 @@ pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3]
         let mirror = left * mirror.clamp(0.0, 1.0);
         left = (left - mirror) * (1.0 - s.metalness);
         let body = match s.transport {
-            Transport::Opaque => left * s.albedo[k],
-            Transport::Thin => left * (1.0 - through) * s.albedo[k] + left * through,
+            Transport::Opaque => left * albedo[k],
+            Transport::Thin => left * (1.0 - through) * albedo[k] + left * through,
             Transport::Solid | Transport::Medium => {
                 let kept = through.clamp(0.0, 1.0).powf(thickness.max(0.0) / s.depth.max(1e-3));
-                left * kept + if s.transport == Transport::Medium { left * (1.0 - kept) * s.albedo[k] } else { 0.0 }
+                left * kept + if s.transport == Transport::Medium { left * (1.0 - kept) * albedo[k] } else { 0.0 }
             }
         };
         coat + sheen + mirror + body + floor
@@ -880,7 +910,7 @@ pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3]
 pub fn whitened(s: &Surface) -> Surface {
     let white = [1.0; 3];
     Surface {
-        albedo: white,
+        art: ArtColour::MAP,
         f0: if s.metalness > 0.0 { white } else { s.f0 },
         edge_tint: white,
         through: if s.transport == Transport::Opaque { s.through } else { white },
@@ -916,7 +946,7 @@ fn furnace(tables: &Tables, v: &mut Verdict) {
     let mut seen: BTreeSet<[u32; 16]> = BTreeSet::new();
     for row in tables.materials.iter() {
         let Some(s) = tables.substances.get(&row.substance).filter(|s| s.drawn) else { continue };
-        let record = materials_table::SurfaceRecord::pack(&materials_table::surface(row, s, [0.9; 3], [1.0; 3]));
+        let record = materials_table::SurfaceRecord::pack(&materials_table::surface(row, s, ArtColour::even([0.9; 3])));
         if !seen.insert(record.words) {
             continue;
         }
@@ -1306,7 +1336,7 @@ mod tests {
             "# What a substance sends back, through and behind of an even white room: its name, 0 as it is or 1 with nothing that absorbs,\n# n.v, its thickness, red, green, blue. census_invariants.rs furnace_sum and surface_closure.hlsli pbr_look both make these.\n",
         );
         for s in tables.substances.iter().filter(|s| s.drawn) {
-            let own = materials_table::SurfaceRecord::pack(&Surface { albedo: [0.9; 3], emission: [0.0; 3], ..s.surface }).unpack();
+            let own = materials_table::SurfaceRecord::pack(&Surface { art: ArtColour::even([0.9; 3]), emission: [0.0; 3], ..s.surface }).unpack();
             for (white, surface) in [(0, own), (1, whitened(&own))] {
                 for (nv, thick) in [(0.02, 0.0), (0.17, 12.0), (0.5, 80.0), (1.0, 800.0)] {
                     let [r, g, b] = furnace_sum(&surface, nv, thick, 0.0);
@@ -1336,7 +1366,7 @@ mod tests {
         // And the shares alone: every substance as it is, and with nothing to absorb.
         let tables = shipped().unwrap();
         for s in tables.substances.iter().filter(|s| s.drawn) {
-            let surface = Surface { albedo: [0.9; 3], ..s.surface };
+            let surface = Surface { art: ArtColour::even([0.9; 3]), ..s.surface };
             assert_eq!(furnace_fault(&surface, 0.0), None, "{}", s.name);
             assert!(furnace_fault(&surface, 0.05).is_some(), "{}", s.name);
         }

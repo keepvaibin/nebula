@@ -69,6 +69,7 @@ pub mod pack_tables;
 pub mod pack_texture;
 pub mod particle_json;
 pub mod particles;
+pub mod pbr_pack;
 pub mod placement_args;
 pub mod clip_events;
 pub mod font_cook;

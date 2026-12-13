@@ -590,13 +590,13 @@ impl Inputs for ArtAt<'_> {
 }
 
 impl Art<'_> {
-    fn colours(&self, mesh: &MeshStreams, v: usize) -> [[f64; 4]; 2] {
+    pub fn colours(&self, mesh: &MeshStreams, v: usize) -> [[f64; 4]; 2] {
         let open = |c: Option<&u32>| c.map_or([1.0; 4], |c| [24, 16, 8, 0].map(|s| f64::from(c >> s & 255) / 255.0));
         [open(mesh.colors.get(v)), open(mesh.colors1.get(v))]
     }
 
     /// Where a coordinate stands at a point: the mesh's own, through its matrix where that is a plain one.
-    fn coordinate(&self, shape: usize, coord: u8, at: &At) -> [f64; 2] {
+    pub fn coordinate(&self, shape: usize, coord: u8, at: &At) -> [f64; 2] {
         let (mesh, posed) = (&self.laid.meshes[shape], &self.laid.posed[shape]);
         let Some(c) = self.m.coords.get(usize::from(coord)) else { return [0.0; 2] };
         let of = |f: &dyn Fn(usize) -> [f64; 2]| -> [f64; 2] {
@@ -718,6 +718,8 @@ pub struct CleanMaterial {
     pub shapes: Vec<(usize, Vec<f64>, Vec<f64>)>,
     /// The clean texels of a map that held light, by texture number.
     pub map: Option<(u32, Vec<[u8; 4]>)>,
+    /// What those texels are over the map's own where each shape's vertices lie on it, in stops.
+    pub by_map: Vec<(usize, Vec<f64>)>,
     /// One gain for the whole material, in stops: its mean albedo brought into its substance's range.
     pub level: f64,
     /// The brightest the art goes at full light where that is past white (an overbright stage), else 1.
@@ -727,6 +729,18 @@ pub struct CleanMaterial {
     pub albedo: [f64; 3],
     /// Whether any map or vertex colour is in it: false is one constant.
     pub varies: bool,
+}
+
+/// What takes the light painted into each shape's art out of it, in stops a vertex; empty where nothing does. A mesh's
+/// vertex colour or its map held it, never both.
+pub fn vertex_stops(shapes: usize, clean: &[CleanMaterial]) -> Vec<Vec<f64>> {
+    let mut out = vec![Vec::new(); shapes];
+    for (shape, stops) in clean.iter().flat_map(|c| c.shapes.iter().map(|s| (s.0, &s.1)).chain(c.by_map.iter().map(|s| (s.0, &s.1)))) {
+        if stops.iter().any(|s| s.abs() > 1.0 / 128.0) {
+            out[shape].clone_from(stops);
+        }
+    }
+    out
 }
 
 /// Points a material's means are taken over.
@@ -768,6 +782,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
                 within: 0.0,
                 shapes: Vec::new(),
                 map: None,
+                by_map: Vec::new(),
                 level: 0.0,
                 over: 1.0,
                 painted: [0.0; 3],
@@ -854,6 +869,14 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
                                 let (was, is) = (srgb_to_linear(was[k]), srgb_to_linear(is[k]));
                                 if was > 1e-4 { c[k] * is / was } else { c[k] }
                             });
+                        }
+                        let light = |p: &Picture, uv: [f64; 2]| luma(three(p.at(uv, wrap)).map(srgb_to_linear));
+                        for (&shape, of) in shapes.iter().zip(&uses) {
+                            let stops = of.uv.iter().map(|&uv| match (light(picture, uv), light(&clean, uv)) {
+                                (was, is) if was > 1e-4 && is > 1e-4 => (is / was).log2().clamp(-debake::STOPS, debake::STOPS),
+                                _ => 0.0,
+                            });
+                            out.by_map.push((shape, stops.collect()));
                         }
                         out.map = Some((m.textures[usize::from(first.map)], clean.texels));
                     }
@@ -1216,5 +1239,17 @@ mod tests {
         let (p, uv, texels) = unwrapped_ball(64, 8.0, &|n| [0.2 + 0.6 * n[1].max(0.0); 3]);
         let out = unpaint_map(64, 64, &texels, [1, 1], &[MapUse { posed: &p, uv, open: &open }], [0.02, 0.9]);
         assert_eq!(out.state, MapState::Pattern, "{}", out.unwrapped);
+    }
+
+    /// A shape takes the stops of the one material it draws with, its vertex colour's or its map's; light too faint to
+    /// show is none.
+    #[test]
+    fn each_shape_takes_the_stops_of_what_held_its_light() {
+        let material = |shapes: Vec<(usize, Vec<f64>, Vec<f64>)>, by_map: Vec<(usize, Vec<f64>)>| CleanMaterial {
+            how: How::Plain, before: 0.0, after: 0.0, within: 0.0, shapes, map: None, by_map, level: 0.0, over: 1.0,
+            painted: [0.5; 3], albedo: [0.5; 3], varies: true,
+        };
+        let clean = [material(vec![(2, vec![0.5, -1.0], vec![1.0; 2])], Vec::new()), material(Vec::new(), vec![(0, vec![3.0]), (1, vec![0.001])])];
+        assert_eq!(vertex_stops(4, &clean), [vec![3.0], vec![], vec![0.5, -1.0], vec![]]);
     }
 }

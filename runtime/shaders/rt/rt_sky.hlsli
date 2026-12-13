@@ -1,42 +1,69 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The tracer's sky picture: the sky as the screen draws it, six faces about the eye side by side (rt_walk.cpp
-// rt_sky_capture), read where g_sky_faces.x is 1. Its own header, which rt_common.hlsli includes.
+// The stage's sky and sun as the tracer reads them, every number from the stage's one celestial record
+// (galaxy/render/pbr/celestial.h): its first body's `toward`, turned into the eye's space by the host once a frame, is
+// g_sun.xyz, and the shadow rays, the diffuse light, the highlights, the flare and the disc on the screen all take it
+// from here. Nothing in this file knows a camera, a player or an area, and nothing can give a stage a second sun.
+//
+// The picture is the sky about the eye on six faces side by side: the stage's HDR cube, its moons and planets, and its
+// stars (pbr/celestial_sky.hlsl and pbr/sky_stars.hlsl draw it), linear light, 1 = 100 cd/m2. Its own sun is not in it:
+// a ray that reaches the sun's place takes its light from the highlight (rt_shade.hlsli), once at every roughness.
 #ifndef NEBULA_RT_SKY_HLSLI
 #define NEBULA_RT_SKY_HLSLI
 
 #include "rt_frame.hlsli"
+#include "../pbr/sky_core.hlsli"
 
 Texture2D<float4> g_sky_picture : register(t7);
 
-// The sky as the screen draws it along `dir` (the eye's space), as the screen's values: the face of the sky picture the
-// direction leaves the cube through (render_core.h kRtSkyFaces: forward and up, right = forward x up; face n at column
-// n % 3, row n / 3), its point there by the face's 90-degree frustum, held half a texel inside the face so that no
-// neighbour bleeds into it.
+// ---- The stage's sun.
+// Toward it (the eye's space, unit); the radius of its disc over its distance; its light on a face square to it.
+float3 rt_sun_toward() {
+    return g_sun.xyz;
+}
+float rt_sun_spread() {
+    return g_sun.w;
+}
+float3 rt_sun_light() {
+    return max(g_sun_light.rgb, 0.0f);
+}
+// A stage with a sun whose shadows are traced this frame.
+bool rt_sun_traced() {
+    return (g_more.z & 1u) != 0u;
+}
+
+// ---- The sky's light.
+// What a white surface open to the whole sky shows: the sky's mean with its bodies left out (SkyCube::fill, by the
+// stage's sky scale).
+float3 rt_sky_mean() {
+    return max(g_sky_light.rgb, 0.0f);
+}
+// The open sky's light about a face turned to `n`, where nothing better is known of it: the sky's mean over the share of
+// its half of the world that lies above the horizon, (1 + n.up) / 2.
+float3 rt_sky_about(float3 n) {
+    const float l2 = dot(g_up.xyz, g_up.xyz);
+    const float share = l2 > 0.25f ? saturate(0.5f + 0.5f * dot(n, g_up.xyz * rsqrt(max(l2, 1e-6f)))) : 1.0f;
+    return rt_sky_mean() * share;
+}
+
+// ---- The sky's picture.
+bool rt_sky_drawn() {
+    return g_sky_faces.x > 0.0f;
+}
+// Where a direction lies in the picture (sky_core.hlsli sky_picture_place, as celestial_sky.hlsl draws it), held half a
+// texel inside its face so that no neighbour bleeds in.
+float2 rt_sky_place(float3 dir, float2 size) {
+    const SkyPlace p = sky_picture_place(dir);
+    const float side = size.y * 0.5f;
+    const float2 inside = clamp(float2(p.u, p.v) * side, 0.5f, side - 0.5f);
+    return (float2(float(p.face % 3u), float(p.face / 3u)) * side + inside) / size;
+}
+// The sky's light along `dir` (the eye's space). A picture still drawn by the game's own programs holds the display's
+// values (g_sky_faces.y 0) and is decoded here; the celestial picture holds light.
 float3 rt_sky_picture_by(SamplerState linear_, float3 dir) {
-    const float3 a = abs(dir);
-    uint face;
-    float3 forward, up;
-    if (a.x >= a.y && a.x >= a.z) {
-        face = dir.x >= 0.0f ? 0u : 1u;
-        forward = float3(dir.x >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
-        up = float3(0.0f, 1.0f, 0.0f);
-    } else if (a.y >= a.z) {
-        face = dir.y >= 0.0f ? 2u : 3u;
-        forward = float3(0.0f, dir.y >= 0.0f ? 1.0f : -1.0f, 0.0f);
-        up = float3(0.0f, 0.0f, dir.y >= 0.0f ? 1.0f : -1.0f);
-    } else {
-        face = dir.z >= 0.0f ? 4u : 5u;
-        forward = float3(0.0f, 0.0f, dir.z >= 0.0f ? 1.0f : -1.0f);
-        up = float3(0.0f, 1.0f, 0.0f);
-    }
-    const float3 right = cross(forward, up);
-    const float2 clip = float2(dot(dir, right), dot(dir, up)) / max(dot(dir, forward), 1e-6f);
     uint width, height;
     g_sky_picture.GetDimensions(width, height);
-    const float size = float(height) * 0.5f;
-    const float2 inside = clamp((float2(0.5f, 0.5f) + float2(0.5f, -0.5f) * clip) * size, 0.5f, size - 0.5f);
-    const float2 texel = float2(float(face % 3u), float(face / 3u)) * size + inside;
-    return g_sky_picture.SampleLevel(linear_, texel / float2(float(width), float(height)), 0.0f).rgb;
+    const float3 held = max(g_sky_picture.SampleLevel(linear_, rt_sky_place(dir, float2(width, height)), 0.0f).rgb, 0.0f);
+    return g_sky_faces.y > 0.0f ? held : rt_lin(held);
 }
 
 #endif

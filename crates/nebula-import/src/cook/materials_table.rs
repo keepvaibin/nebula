@@ -189,18 +189,59 @@ pub enum Transport {
     Medium = 3,
 }
 
+/// A surface's colour as its art gives it, in the art's own encoded values (sRGB): its map times a gain, and a base
+/// the map stands on, each times the mesh's vertex colour or not. The game's programs mix nearly every surface so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArtColour {
+    /// -ART_MOST to ART_MOST: a map can darken what it lies on.
+    pub gain: [f32; 3],
+    pub base: [f32; 3],
+    pub vertex_on_map: bool,
+    pub vertex_on_base: bool,
+}
+
+impl ArtColour {
+    /// The map alone.
+    pub const MAP: ArtColour = ArtColour { gain: [1.0; 3], base: [0.0; 3], vertex_on_map: false, vertex_on_base: false };
+
+    /// One colour (linear) and no map.
+    pub fn even(colour: [f32; 3]) -> ArtColour {
+        ArtColour { gain: colour.map(|v| encoded(f64::from(v)) as f32), ..ArtColour::MAP }
+    }
+
+    /// The colour where its map and its mesh are white: the albedo a furnace takes.
+    pub fn open(&self) -> [f32; 3] {
+        self.at([1.0; 3], [1.0; 3]).map(|v| v as f32)
+    }
+
+    /// The colour, linear, where the map is `texel` and the vertex colour `vertex`, both encoded.
+    pub fn at(&self, texel: [f64; 3], vertex: [f64; 3]) -> [f64; 3] {
+        let on = |flag: bool, k: usize| if flag { vertex[k] } else { 1.0 };
+        [0, 1, 2].map(|k| {
+            let v = f64::from(self.gain[k]) * texel[k] * on(self.vertex_on_map, k) + f64::from(self.base[k]) * on(self.vertex_on_base, k);
+            super::debake::srgb_to_linear(v.clamp(0.0, 1.0))
+        })
+    }
+}
+
+/// sRGB's own curve, 0 to 1.
+pub fn encoded(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+
 /// A surface's numbers, whole: what the closure takes (surface_closure.h `Surface`) before maps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
-    /// The tint the art is multiplied by, linear.
-    pub albedo: [f32; 3],
+    pub art: ArtColour,
     pub roughness: f32,
     pub metalness: f32,
     pub ior: f32,
     /// A metal's reflectance straight on and its tint near the edge.
     pub f0: [f32; 3],
     pub edge_tint: [f32; 3],
-    /// The metal's reflectance is the art's own colour and not `f0`.
+    /// The metal's reflectance is the art's own colour and not `f0`. A metal that is not holds no base of its art: a
+    /// record has one word for the two.
     pub f0_from_art: bool,
     pub anisotropy: f32,
     /// Where the brush or the fibre runs, in turns of the tangent.
@@ -257,6 +298,12 @@ pub const NO_HEIGHT: u16 = 0xFFFF;
 /// No texture in a slot.
 pub const NO_TEXTURE: u32 = 0x000F_FFFF;
 
+/// The most an art's gain or base is, either way.
+pub const ART_MOST: f32 = 8.0;
+
+/// The bits of a texture's word that name it.
+pub const SLOT_BITS: u32 = (1 << 27) - 1;
+
 /// A texture as the record names it: its place in the heap (20 bits), the mesh's coordinate (3) and its wraps (2 each).
 pub fn texture_slot(index: u32, coordinate: u8, wrap: [u8; 2]) -> u32 {
     index.min(NO_TEXTURE) | u32::from(coordinate & 7) << 20 | u32::from(wrap[0] & 3) << 23 | u32::from(wrap[1] & 3) << 25
@@ -265,7 +312,7 @@ pub fn texture_slot(index: u32, coordinate: u8, wrap: [u8; 2]) -> u32 {
 impl Default for Surface {
     fn default() -> Surface {
         Surface {
-            albedo: [1.0; 3],
+            art: ArtColour::MAP,
             roughness: 0.8,
             metalness: 0.0,
             ior: 1.5,
@@ -324,6 +371,14 @@ fn colour10(c: [f32; 3]) -> u32 {
 fn from_colour10(w: u32) -> [f32; 3] {
     [0, 10, 20].map(|s| from_unorm(w >> s, 10).powi(2))
 }
+/// Three numbers of -1 to 1 in ten bits each, evenly.
+fn signed10(c: [f32; 3]) -> u32 {
+    let part = |v: f32| ((v.clamp(-1.0, 1.0) * 511.0).round() as i32 as u32) & 1023;
+    part(c[0]) | part(c[1]) << 10 | part(c[2]) << 20
+}
+fn from_signed10(w: u32) -> [f32; 3] {
+    [0, 10, 20].map(|s| (((w >> s) << 22) as i32 >> 22).max(-511) as f32 / 511.0)
+}
 fn snorm8(v: f32) -> u32 {
     ((v.clamp(-1.0, 1.0) * 127.0).round() as i32 as u32) & 255
 }
@@ -351,8 +406,14 @@ impl SurfaceRecord {
     pub fn pack(s: &Surface) -> SurfaceRecord {
         let bit = |b: bool, at: u32| u32::from(b) << at;
         let mut w = [0u32; 16];
-        w[0] = colour10(s.albedo) | (s.transport as u32) << 30;
-        w[1] = colour10(s.f0) | bit(s.f0_from_art, 30) | bit(s.fibre, 31);
+        // The art's numbers over the least of 1, 2, 4 and 8 that holds them (bits 28 and 29 of word 11).
+        let own_metal = s.metalness > 0.0 && !s.f0_from_art;
+        let base = if own_metal { [0.0; 3] } else { s.art.base };
+        let most = s.art.gain.iter().chain(&base).fold(0.0f32, |m, v| m.max(v.abs()));
+        let step = [1.0, 2.0, 4.0].iter().take_while(|&&v| most > v).count() as u32;
+        let held = |c: [f32; 3]| signed10(c.map(|v| v / (1u32 << step) as f32));
+        w[0] = held(s.art.gain) | (s.transport as u32) << 30;
+        w[1] = if own_metal { colour10(s.f0) } else { held(base) } | bit(s.f0_from_art, 30) | bit(s.fibre, 31);
         w[2] = colour10(s.edge_tint) | u32::from(s.cover & 3) << 30;
         w[3] = unorm(s.roughness, 8) | unorm(s.metalness, 8) << 8 | unorm(s.ior - 1.0, 8) << 16 | unorm(s.cavity, 8) << 24;
         w[4] = snorm8(s.anisotropy) | unorm(s.brush, 8) << 8 | unorm(s.coat, 8) << 16 | unorm(s.coat_roughness, 8) << 24;
@@ -364,6 +425,7 @@ impl SurfaceRecord {
         w[9] = shared_exponent(s.scatter);
         w[10] = shared_exponent(s.emission);
         w[11..15].copy_from_slice(&s.texture);
+        w[11] = w[11] & SLOT_BITS | bit(s.art.vertex_on_map, 27) | step << 28 | bit(s.art.vertex_on_base, 30);
         w[15] = u32::from(s.height.slot)
             | unorm((s.height.scale.max(0.0) / 64.0).sqrt(), 8) << 16
             | unorm(s.height.mid, 6) << 24
@@ -374,10 +436,17 @@ impl SurfaceRecord {
     pub fn unpack(&self) -> Surface {
         let w = &self.words;
         let bit = |k: usize, at: u32| w[k] >> at & 1 != 0;
+        let own_metal = w[3] >> 8 & 255 != 0 && !bit(1, 30);
+        let opened = |w11: u32, w: u32| from_signed10(w).map(|v| v * (1u32 << (w11 >> 28 & 3)) as f32);
         Surface {
-            albedo: from_colour10(w[0]),
+            art: ArtColour {
+                gain: opened(w[11], w[0]),
+                base: if own_metal { [0.0; 3] } else { opened(w[11], w[1]) },
+                vertex_on_map: bit(11, 27),
+                vertex_on_base: bit(11, 30),
+            },
             transport: [Transport::Opaque, Transport::Thin, Transport::Solid, Transport::Medium][(w[0] >> 30) as usize],
-            f0: from_colour10(w[1]),
+            f0: if own_metal { from_colour10(w[1]) } else { [0.0; 3] },
             f0_from_art: bit(1, 30),
             fibre: bit(1, 31),
             edge_tint: from_colour10(w[2]),
@@ -403,7 +472,7 @@ impl SurfaceRecord {
             film_nm: (w[8] >> 16) as f32 / 16.0,
             scatter: from_shared_exponent(w[9]),
             emission: from_shared_exponent(w[10]),
-            texture: [w[11], w[12], w[13], w[14]],
+            texture: [w[11] & SLOT_BITS, w[12], w[13], w[14]],
             height: Height {
                 slot: w[15] as u16,
                 scale: from_unorm(w[15] >> 16, 8).powi(2) * 64.0,
@@ -718,12 +787,12 @@ impl Materials {
     }
 }
 
-/// A surface's numbers: its substance's with the row's changes. `tint` is the instance's own colour (linear); `light`
-/// its art's brightest emission colour, 0 to 1.
-pub fn surface(row: &Row, substance: &Substance, tint: [f32; 3], light: [f32; 3]) -> Surface {
+/// A surface's numbers: its substance's with the row's changes, and its art's colour. What gives light gives it in the
+/// art's colour: a record whose emission is read by the albedo's own map (or neither by one) says so.
+pub fn surface(row: &Row, substance: &Substance, art: ArtColour) -> Surface {
     let mut s = substance.surface;
     let set = &row.set;
-    s.albedo = set.albedo.unwrap_or(tint);
+    s.art = set.albedo.map_or(art, ArtColour::even);
     s.roughness = set.roughness.unwrap_or(s.roughness);
     s.anisotropy = set.anisotropy.unwrap_or(s.anisotropy);
     s.brush = set.brush.unwrap_or(s.brush);
@@ -737,7 +806,7 @@ pub fn surface(row: &Row, substance: &Substance, tint: [f32; 3], light: [f32; 3]
     s.wet_mask = set.wet;
     // With none given, the middle of what the substance gives, by its steps and not its sum.
     let give = set.emission.unwrap_or((substance.emission[0] * substance.emission[1]).sqrt());
-    s.emission = light.map(|l| l * give);
+    s.emission = [give; 3];
     s
 }
 
@@ -917,8 +986,10 @@ mod tests {
         assert_eq!(m.row(0xaa, "ship", "Hull").unwrap().substance, "gem");
         assert!(m.row(0xab, "ship", "Hull").is_none());
         let row = m.row(0xaa, "a", "b").unwrap();
-        let x = surface(row, s.get("rock").unwrap(), [0.2, 0.3, 0.4], [1.0; 3]);
-        assert_eq!((x.roughness, x.albedo, x.emission), (0.5, [0.2, 0.3, 0.4], [0.0; 3]));
+        let x = surface(row, s.get("rock").unwrap(), ArtColour::even([0.2, 0.3, 0.4]));
+        assert_eq!((x.roughness, x.emission), (0.5, [0.0; 3]));
+        let colour = x.art.at([1.0; 3], [0.0; 3]);
+        assert!(colour.iter().zip([0.2, 0.3, 0.4]).all(|(a, b)| (a - b).abs() < 1e-6), "{colour:?}");
     }
 
     #[test]
@@ -951,11 +1022,10 @@ mod tests {
             return Surface { emission: [x.emission[1]; 3], ..x.surface };
         }
         Surface {
-            albedo: [0.1, 0.5, 0.9],
+            art: ArtColour { gain: [0.4, -2.0, 3.6], base: [0.25, 1.5, -0.5], vertex_on_map: true, vertex_on_base: true },
             roughness: 0.3,
             metalness: 1.0,
             ior: 1.66,
-            f0: [1.0, 0.78, 0.34],
             edge_tint: [0.9, 0.8, 0.7],
             f0_from_art: true,
             anisotropy: -0.5,
@@ -981,7 +1051,24 @@ mod tests {
             pulse: true,
             texture: [texture_slot(17, 1, [1, 0]), texture_slot(18, 0, [2, 1]), NO_TEXTURE, texture_slot(0xFFFFE, 7, [1, 1])],
             height: Height { slot: 42, scale: 4.0, mid: 0.5, mode: HeightMode::Parallax },
+            ..Surface::default()
         }
+    }
+
+    /// The art's two colours are held to half a step of the range they need, and a metal's own reflectance keeps its word.
+    #[test]
+    fn an_arts_colour_is_held_to_its_steps() {
+        for (gain, base, step) in [([1.0, 0.5, -1.0], [0.0, 0.3, 1.0], 1.0f32), ([1.6, 0.2, 0.0], [-0.502, 0.1, 0.0], 2.0), ([2.0, 4.0, 1.0], [0.5; 3], 4.0), ([8.0, 1.0, 9.0], [-7.0, 0.0, 0.0], 8.0)] {
+            let s = Surface { art: ArtColour { gain, base, vertex_on_map: step == 2.0, vertex_on_base: step == 4.0 }, ..Surface::default() };
+            let back = SurfaceRecord::pack(&s).unpack();
+            for (want, got) in gain.iter().chain(&base).zip(back.art.gain.iter().chain(&back.art.base)) {
+                assert!((want.clamp(-8.0, 8.0) - got).abs() <= step * 0.5 / 511.0 + 1e-6, "{want} is held as {got}");
+            }
+            assert_eq!((back.art.vertex_on_map, back.art.vertex_on_base, back.f0), (step == 2.0, step == 4.0, [0.0; 3]));
+        }
+        let gold = Surface { metalness: 1.0, f0: [1.0, 0.78, 0.34], art: ArtColour { base: [0.5; 3], ..ArtColour::MAP }, ..Surface::default() };
+        let back = SurfaceRecord::pack(&gold).unpack();
+        assert!(back.f0.iter().zip(gold.f0).all(|(a, b)| (a - b).abs() < 0.002) && back.art == ArtColour::MAP);
     }
 
     /// Writes surface_record_golden.txt anew (`cargo test -- --ignored write_the_golden_records`) after the layout or a

@@ -31,6 +31,19 @@ static const uint kPbrThin = 1u;
 static const uint kPbrSolid = 2u;
 static const uint kPbrMedium = 3u;
 
+// A surface's colour as its art gives it, in the art's own encoded values (sRGB): its map times a gain, and a base the
+// map stands on, each times the mesh's vertex colour or not (1 or 0). pbr_srgb_decode makes it light.
+struct PbrArt {
+    float3 gain;
+    float3 base;
+    float vertex_on_map;
+    float vertex_on_base;
+};
+inline float3 pbr_art(PbrArt a, float3 texel, float3 vertex) {
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    return saturate(a.gain * texel * lerp(one, vertex, a.vertex_on_map) + a.base * lerp(one, vertex, a.vertex_on_base));
+}
+
 struct PbrSurface {
     float3 albedo;        // de-lit, 0.02 to 0.90
     float roughness;      // GGX alpha is its square
