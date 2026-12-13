@@ -5,7 +5,8 @@
 // (an actor's point light, the star core, a mod's light; rt_game_bridge.h NebulaRtLight), each a sphere in the scene
 // camera's eye space whose colour is what it adds at a surface as a share of that surface's own colour at its own
 // radius, r^2 / (d^2 + r^2) from there, until its reach. Then the screen's tiles each with the emitters that reach it
-// (16 pixels a tile; past eight, the tile's four strongest first), and for the reservoirs the frame before's emitters
+// (16 pixels a tile; past eight, the tile's four strongest first; an emitter that gives no light in none), and for the
+// reservoirs the frame before's emitters
 // by what they are. No GPU, no Windows: tested offline (rt_walk_tests.cpp).
 
 #include "render/core/rt_cone.h"
@@ -175,6 +176,13 @@ void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_flo
 // dimmest (a clear sky's light is some 10,000 to 15,000 K: about twice as blue as red). A dome with no colour: grey.
 void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept;
 
+// An emitter's strength at a screen tile's middle ray (RtEmitterList::bin ranks a busy tile's emitters by it): its
+// luminance by its falloff there, r^2 / (d^2 + r^2), as far from the eye as it is (depth, at least 1), 0 past its reach;
+// d^2 = (cx - slope_x depth)^2 + (cy - slope_y depth)^2, the tile's slopes rt_eye_ray's.
+struct RtStrengthTerms {
+    float cx, cy, depth, r2, reach2, luminance_r2;
+};
+
 class RtEmitterList {
 public:
     // Whether a lamp gives light: a reach or a candela, every value finite.
@@ -187,7 +195,20 @@ public:
     // Each emitter's colour becomes the share of a surface's colour it adds at its radius at the stage's exposure,
     // and its reach where it would add under a fiftieth.
     void finish(float exposure_lux) noexcept;
-    // The screen's tiles for a picture `width` x `height` (`ray`: rt_eye_ray's terms, pixel to eye-space slope).
+    // The screen's tiles for a picture `width` x `height` (`ray`: rt_eye_ray's terms, pixel to eye-space slope). Each
+    // emitter enters every tile of the box its reach projects to (about the eye: every tile; behind it, off the screen,
+    // not a number, or giving no light: none), in the list's order; past eight a tile's list starts with its four
+    // strongest at the tile's middle ray, strongest first (equals by the list's order), the rest in the list's order.
+    // Built a row of tiles at a time: the row's emitters reaching a tile are one run (the spanning ones always, the
+    // others swept in and out at their edges) copied into it. The four strongest: the emitters most first, each
+    // entered over its tiles by a branch-free network as wide as the CPU's vectors, until the most an emitter can be is
+    // under every tile's fourth (a bound rounding keeps); the rest of the row's emitters then enter no tile's four. The
+    // scratch is the list's own, kept from frame to frame (no allocation once the screen and the lamps stop growing). A
+    // ray or an emitter that is not a number lists nothing. A tile past eight whose list is the tile before's or the tile
+    // above's (the same emitters, the same four first in the same order) is given that list's first entry, not a copy: entries() is then
+    // shorter than the tiles' counts summed (the lights pass reads a tile's run by its first entry and count). The
+    // Observatory's 92 lamps at 2560 x 1440 took 3.7 ms of the render thread sorting with both strengths worked out at
+    // every comparison (audit 05 section 4.3); rt_emitters_tests.cpp measures both on that load.
     void bin(unsigned width, unsigned height, const float ray[4]);
     // Where the frame before's emitters are in this list (past the list: gone), and where this list's were, in the frame
     // before's eye space with their reach (0: not there). A frame with no history (a cut) links none. Then this list
@@ -213,8 +234,10 @@ public:
     [[nodiscard]] std::uint32_t grid_cells_over(std::uint32_t most) const noexcept;
     [[nodiscard]] std::uint32_t across() const noexcept { return across_; }
     [[nodiscard]] std::uint32_t down() const noexcept { return down_; }
-    [[nodiscard]] std::span<const std::uint32_t> tiles() const noexcept { return tiles_; }      // two words a tile
-    [[nodiscard]] std::span<const std::uint32_t> entries() const noexcept { return entries_; }  // emitter numbers
+    [[nodiscard]] std::span<const std::uint32_t> tiles() const noexcept { return tiles_; }      // two words a tile: first, count
+    [[nodiscard]] std::span<const std::uint32_t> entries() const noexcept {  // emitter numbers
+        return {entries_.data(), entry_count_};
+    }
     [[nodiscard]] std::span<const std::uint32_t> remap() const noexcept { return remap_; }      // a word per emitter before
     [[nodiscard]] std::span<const float> places_before() const noexcept { return places_before_; }  // four floats each
     [[nodiscard]] std::uint32_t count_before() const noexcept { return static_cast<std::uint32_t>(remap_.size()); }
@@ -229,6 +252,18 @@ private:
     std::vector<std::uint64_t> ids_, ids_before_;
     std::uint32_t across_ = 0u, down_ = 0u;
     std::vector<std::uint32_t> tiles_, entries_, remap_;
+    std::size_t entry_count_ = 0u;  // entries_ keeps its size; bin's lists are its first entry_count_
+    std::uint64_t seed_[kRtMostEmitters / 64u] = {};  // bin: the row before's four strongest, entered first
+    // bin's scratch: each emitter's tile box, strength terms, most strength in its box and least dx^2 over it, the
+    // emitters by that most, each tile column's middle ray, the rows where emitters start or end, a row's emitters not
+    // spanning it (by first and by last tile) and each tile of the row's four strongest.
+    struct TileBox {
+        std::uint32_t x0, y0, x1, y1;  // x0 > x1: no tile
+    };
+    std::vector<TileBox> boxes_;
+    std::vector<RtStrengthTerms> terms_;
+    std::vector<float> slope_x_, best_strength_, peak_, least_dx2_;
+    std::vector<std::uint32_t> partial_, partial_open_, partial_close_, partial_start_, partial_end_, order_, best_emitter_, row_changes_;
     std::vector<float> places_before_;
     float grid_axis_[3][4]{};
     std::vector<std::uint32_t> grid_words_;

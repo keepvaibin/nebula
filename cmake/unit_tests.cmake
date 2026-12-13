@@ -319,3 +319,9 @@ function(galaxy_movie_upscale_spirv_test)
     endif()
 endfunction()
 cmake_language(DEFER CALL galaxy_movie_upscale_spirv_test)
+
+# RtEmitterList::bin, the emitters' screen tiles (audit 05 section 4.3): the sort it replaced as the reference on random
+# scenes and edges, no allocation once warm, and the Observatory's load under 0.3 ms. Timed, so it runs alone.
+galaxy_test(galaxy_rt_emitters_tests SOURCES ${render_src}/core/rt_emitters_tests.cpp ${render_src}/core/rt_emitters.cpp)
+target_include_directories(galaxy_rt_emitters_tests PRIVATE "${galaxy_root}/runtime/src")
+set_tests_properties(galaxy_rt_emitters_tests PROPERTIES RUN_SERIAL TRUE)
