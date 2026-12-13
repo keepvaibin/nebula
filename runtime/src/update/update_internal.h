@@ -85,6 +85,13 @@ enum class BodyPlace {
     return BodyPlace::Nothing;
 }
 
+// The waits between an install's tries that bring nothing, one for each, in milliseconds (the tests shorten them), and the
+// free space of a folder's disk (UINT64_MAX when it does not say).
+std::vector<unsigned> install_waits();
+void set_install_waits_for_tests(std::vector<unsigned> milliseconds);
+[[nodiscard]] std::uint64_t free_space(const std::filesystem::path& folder);
+void set_free_space_for_tests(std::uint64_t bytes);  // UINT64_MAX: ask the disk again
+
 // The release asset this build installs ("" for none: the check is off), and the platform's install step.
 std::string platform_asset(bool beta);
 bool platform_can_install() noexcept;

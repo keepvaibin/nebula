@@ -8,6 +8,7 @@
 #include "update_internal.h"
 #include "galaxy/test_wait.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -123,8 +124,32 @@ public:
         }
         released.notify_all();
     }
+    // A line that breaks: each download gives at most this many bytes, then no answer; after `line_gone` bytes in all, none.
+    std::size_t breaks_after = SIZE_MAX;
+    std::size_t line_gone = SIZE_MAX;
+    std::size_t served = 0;
+    int downloads = 0;
+    int refuses = 0;  // the status every download is answered with; 0 for none
+
     int download(const std::string&, const std::filesystem::path& file, std::uint64_t max_bytes, const std::atomic_bool&,
                  const std::function<void(std::uint64_t)>& progress) override {
+        {
+            std::lock_guard lock(mutex);
+            ++downloads;
+            if (refuses != 0) return refuses;
+            if (breaks_after != SIZE_MAX) {
+                std::error_code none;
+                std::size_t have = std::filesystem::exists(file, none) ? static_cast<std::size_t>(std::filesystem::file_size(file, none)) : 0u;
+                if (have == package.size()) return 416;
+                const std::size_t give = std::min({breaks_after, package.size() - have, line_gone - std::min(line_gone, served)});
+                std::ofstream out(file, std::ios::binary | std::ios::app);
+                out << package.substr(have, give);
+                out.close();
+                served += give;
+                progress(have + give);
+                return have + give == package.size() ? 206 : -1;
+            }
+        }
         std::string bytes;
         {
             std::lock_guard lock(mutex);
@@ -258,6 +283,7 @@ int main(int argc, char** argv) {
 
     // The service.
     const std::filesystem::path data = std::filesystem::temp_directory_path() / ("nebula-update-tests-" + std::to_string(std::rand()));
+    std::filesystem::remove_all(data);  // what a run that was ended left there
     std::filesystem::create_directories(data);
     detail::set_data_directory_for_tests(data);
     detail::set_transport_for_tests(&g_transport);
@@ -422,9 +448,47 @@ int main(int argc, char** argv) {
           "a signed manifest of an older version under this release is refused (replay, downgrade)");
     g_transport.manifest = "version=9.9.9-beta.1\nsha256=" + std::string(kPackageSha) + "\nsize=" + std::to_string(kPackage.size()) + "\n" + asset_line;
     g_transport.signature = std::string(kManifestSignature);
+    // I-10: a line that breaks again and again goes on from what came; one that goes for good keeps it for the next try.
+    detail::set_install_waits_for_tests({1u, 1u, 1u});
+    g_installed_package.clear();
+    std::error_code gone;
+    std::filesystem::remove_all(data / "update-staging", gone);
+    g_transport.breaks_after = 5;
+    check(release && start_install(*release) && wait_install() == InstallState::Restart && read_file(g_installed_package) == kPackage,
+          "a line that breaks every five bytes still brings the whole package");
+    check(g_transport.served == kPackage.size(), "and no byte is read twice");
+    g_installed_package.clear();
+    std::filesystem::remove_all(data / "update-staging", gone);
+    g_transport.served = 0;
+    g_transport.line_gone = 12;
+    check(release && start_install(*release) && wait_install() == InstallState::Failed &&
+              install_progress().error.find("the connection broke") != std::string::npos,
+          "a line that goes for good is said as offline, not as a wrong file");
+    check(read_file(data / "update-staging" / "update-9.9.9-beta.1.partial") == kPackage.substr(0, 12), "what came is kept");
+    g_transport.line_gone = SIZE_MAX;
+    check(release && start_install(*release) && wait_install() == InstallState::Restart && g_transport.served == kPackage.size() &&
+              read_file(g_installed_package) == kPackage,
+          "the next try goes on from it");
+    g_transport.breaks_after = SIZE_MAX;
+    g_installed_package.clear();
+    std::filesystem::remove_all(data / "update-staging", gone);
+    g_transport.refuses = 404;
+    g_transport.downloads = 0;
+    check(release && start_install(*release) && wait_install() == InstallState::Failed &&
+              install_progress().error.find("the server answered 404") != std::string::npos && g_transport.downloads == 1,
+          "a refusal is said at once");
+    g_transport.refuses = 0;
+    g_transport.downloads = 0;
+    detail::set_free_space_for_tests(10);
+    check(release && start_install(*release) && wait_install() == InstallState::Failed &&
+              install_progress().error.find("not enough room") != std::string::npos && g_transport.downloads == 0,
+          "too little room is said before the download");
+    detail::set_free_space_for_tests(UINT64_MAX);
     g_transport.package = "nebula package 9.9.9-beta.X";
     check(release && start_install(*release) && wait_install() == InstallState::Failed && g_installed_package.empty(),
           "a package that is not the signed bytes is refused");
+    check(install_progress().error.find("does not match") != std::string::npos && g_transport.downloads == 2,
+          "as a wrong file, after one more try from the start");
     g_transport.manifest += "extra=1\n";
     check(release && start_install(*release) && wait_install() == InstallState::Failed, "a manifest changed after signing is refused");
     detail::reset_for_tests();

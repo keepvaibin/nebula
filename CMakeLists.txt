@@ -535,7 +535,7 @@ target_link_libraries(galaxy_render PRIVATE nebula_fidelityfx)
 include(cmake/vulkan_headers.cmake)
 target_link_libraries(galaxy_render PRIVATE nebula_vulkan_headers)
 target_link_libraries(galaxy_render PUBLIC galaxy_asset_store)
-# Intel XeSS headers (MIT, third_party/xess): the runtime loads the signed library from a vendor folder at run time.
+# Intel XeSS headers (Intel Simplified Software License, third_party/xess): the runtime loads the signed library from a vendor folder at run time.
 target_include_directories(galaxy_render SYSTEM PRIVATE third_party/xess/include)
 # NVIDIA Streamline 2.14.1 headers (MIT, third_party/streamline) for DLSS: the
 # runtime loads the signed binaries from the user's vendor folder at run time.
