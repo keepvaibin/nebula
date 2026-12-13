@@ -3,10 +3,17 @@
 use super::{p, t, Ctx};
 use crate::source::Backing;
 use crate::zip::{self, EntryKind, Unpacked};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const MAX_NAME_BYTES: usize = 240;
 pub const MAX_FILE: u64 = 4 << 30;
+/// The kinds of file a rule reads whole, each with the most one may be: said (L105) from the stated size, before any of
+/// it is unpacked. A library and a model, a save (the game writes 1 MiB at most), a library mod's data file.
+pub const MAX_CODE: u64 = 256 << 20;
+pub const MAX_MODEL: u64 = 256 << 20;
+pub const MAX_SAVE: u64 = 16 << 20;
+pub const MAX_KIT: u64 = 4 << 20;
 pub const MAX_TOTAL: u64 = 64 << 30;
 
 pub const TOP: [(&str, bool); 9] = [
@@ -86,12 +93,28 @@ fn is_combining(c: char) -> bool {
         | 0xa960..=0xa97f | 0xd7b0..=0xd7ff | 0xfe20..=0xfe2f)
 }
 
-/// Whether the other rules will read this entry in full (kept while it is streamed, so it is read once).
+/// The most the entry `name` may be.
+pub fn most_of(name: &str) -> u64 {
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("code/") {
+        MAX_CODE
+    } else if lower.starts_with("saves/") {
+        MAX_SAVE
+    } else if lower.starts_with("kit/") {
+        MAX_KIT
+    } else if lower.starts_with("layers/") && (lower.ends_with(".gltf") || lower.ends_with(".glb")) {
+        MAX_MODEL
+    } else {
+        MAX_FILE
+    }
+}
+
+/// Whether the other rules will read this entry in full (held while it is streamed when it is small, so it is read
+/// once). Pictures are not: each is read alone, by the rule that looks at it.
 fn wanted(name: &str) -> bool {
     name == "luma.json"
         || name == "pack.json"
         || name.starts_with("code/")
-        || name.starts_with("media/")
         || name.starts_with("saves/")
         || name.starts_with("kit/")
         || (name.starts_with("layers/") && name.split('/').nth(2) == Some("patches"))
@@ -137,9 +160,10 @@ pub(crate) fn check(ctx: &mut Ctx) {
             }
         }
         if item.kind == EntryKind::File {
-            if item.size > MAX_FILE {
+            let most = most_of(&item.name);
+            if item.size > most {
                 ctx.add(105, &file, None, None, vec![
-                    ("what", p("Limit.FileSize")), ("entry", t(item.name.clone())), ("found", t(item.size.to_string())), ("expected", t(MAX_FILE.to_string())),
+                    ("what", p("Limit.FileSize")), ("entry", t(item.name.clone())), ("found", t(item.size.to_string())), ("expected", t(most.to_string())),
                 ]);
             }
             total = total.saturating_add(item.size);
@@ -207,30 +231,43 @@ pub(crate) fn check(ctx: &mut Ctx) {
     }
     for i in 0..count {
         let item = ctx.m.items[i].clone();
-        if item.kind != EntryKind::File || item.size > MAX_FILE {
+        if item.kind != EntryKind::File || item.size > most_of(&item.name) {
             continue;
         }
-        let keep = wanted(&item.name);
+        let readable = matches!(&ctx.m.backing, Backing::Zip { entries, .. } if entries[i].method.is_some() && !entries[i].encrypted && entries[i].data_at.is_some());
+        if !readable {
+            continue;
+        }
+        // What is held is charged first; what is not is streamed past the checksum and the sum, a chunk at a time.
+        let hold = wanted(&item.name) && ctx.m.holds(i) && ctx.m.charge(i, item.size).is_ok();
+        let mut data: Vec<u8> = Vec::new();
+        let mut sum = Sha256::new();
         let Backing::Zip { bytes, entries } = &mut ctx.m.backing else { return };
-        if entries[i].method.is_none() || entries[i].encrypted || entries[i].data_at.is_none() {
-            continue;
-        }
-        match zip::unpack(bytes.as_mut(), &entries[i], keep, item.size) {
-            Unpacked::Done { bytes: data, size, crc_ok } => {
+        let hold = hold && usize::try_from(zip::room_for(&entries[i])).is_ok_and(|room| data.try_reserve_exact(room).is_ok());
+        let came_to = zip::unpack_each(bytes.as_mut(), &entries[i], item.size, &mut |chunk| {
+            sum.update(chunk);
+            if hold {
+                data.extend_from_slice(chunk);
+            }
+            true
+        });
+        ctx.m.set_sum(i, sum, &came_to);
+        match came_to {
+            Unpacked::Done { size, crc_ok, .. } => {
                 if size != item.size {
                     ctx.add(106, &file, None, None, vec![
                         ("entry", t(item.name.clone())), ("why", p("Unpack.SizeDiffers")), ("found", t(size.to_string())), ("expected", t(item.size.to_string())),
                     ]);
                 } else if !crc_ok {
                     ctx.add(106, &file, None, None, vec![("entry", t(item.name.clone())), ("why", p("Unpack.CrcDiffers"))]);
-                } else if let Some(data) = data {
-                    ctx.m.kept.insert(item.name.clone(), data);
+                } else if hold {
+                    ctx.m.hold(i, data);
                 }
             }
             Unpacked::OverLimit => ctx.add(106, &file, None, None, vec![
                 ("entry", t(item.name.clone())), ("why", p("Unpack.Larger")), ("expected", t(item.size.to_string())),
             ]),
-            Unpacked::Broken => ctx.add(106, &file, None, None, vec![("entry", t(item.name.clone())), ("why", p("Unpack.Broken"))]),
+            _ => ctx.add(106, &file, None, None, vec![("entry", t(item.name.clone())), ("why", p("Unpack.Broken"))]),
         }
     }
 }

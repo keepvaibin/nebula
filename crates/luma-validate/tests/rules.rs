@@ -728,6 +728,9 @@ fn a_start_takes_the_whole_file_findings_from_the_kept_report_and_runs_the_rest(
     // none (MODQA-049).
     let form6 = String::from_utf8(kept_form(&full, 6)).unwrap();
     assert!(Saved::parse(form6.as_bytes()).is_none());
+    // Nor a form 7 report: its fingerprint was a sum of CRC-32 values, which can be made to order (M-10).
+    let form7 = String::from_utf8(kept_form(&full, 7)).unwrap();
+    assert!(Saved::parse(form7.as_bytes()).is_none());
     assert!(Saved::parse(b"not a kept report").is_none());
     // Cut at any byte, or any byte changed: it does not read.
     let kept = Saved::from_report(&full, "game").to_bytes();
@@ -876,7 +879,8 @@ fn the_text_block_carries_each_permissions_why() {
 /// L211 naming the file, and certs/ is a folder a `.luma` may have.
 #[test]
 fn a_net_permissions_roots_are_pem_files_in_certs() {
-    let pem = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+    // A real root: the test mods' own (tests/mods/net).
+    let pem: &[u8] = include_bytes!("../../../tests/mods/net/mods/net-tls/certs/root.pem");
     let said = |roots: &str, name: &str, more: &[E]| -> Vec<(u16, String)> {
         let perm = format!(r#"[{{"name": "{name}", "why": "Talks to the test server.", "roots": {roots}}}]"#);
         check(&luma(&[("permissions", perm.as_str())], more), &NO_GAME).findings.iter().map(|f| (f.code, message(f, "UsEnglish"))).collect()
@@ -885,7 +889,7 @@ fn a_net_permissions_roots_are_pem_files_in_certs() {
     // (L218, a permission no code uses, is this test mod's having no code.)
     let good = said(r#"["certs/test-root.pem"]"#, "net.local", std::slice::from_ref(&root));
     assert!(good.iter().all(|(code, _)| *code == 218), "{good:?}");
-    let cases: [(&str, &str, Vec<E>, &str); 8] = [
+    let cases: [(&str, &str, Vec<E>, &str); 10] = [
         (r#"["certs/test-root.pem"]"#, "fs.exchange", vec![root.clone()], "only net.local and net.internet take roots"),
         ("[]", "net.local", vec![], "roots lists 1 to 8 files"),
         (r#"["test-root.pem"]"#, "net.local", vec![], "must be a file in the mod's certs/ folder"),
@@ -894,6 +898,9 @@ fn a_net_permissions_roots_are_pem_files_in_certs() {
         (r#"["certs/other.pem"]"#, "net.local", vec![root.clone()], "the mod has no file \"certs/other.pem\""),
         (r#"["certs/big.pem"]"#, "net.local", vec![file("certs/big.pem", &vec![b'a'; 65 << 10])], "larger than 64 KiB"),
         (r#"["certs/plain.pem"]"#, "net.local", vec![file("certs/plain.pem", b"not a certificate")], "holds no PEM certificate"),
+        // The mark alone is no certificate (M-25).
+        (r#"["certs/cut.pem"]"#, "net.local", vec![file("certs/cut.pem", &pem[..pem.len() / 2])], "cut short or is not base64"),
+        (r#"["certs/marks.pem"]"#, "net.local", vec![file("certs/marks.pem", b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")], "is not an X.509 certificate"),
     ];
     for (roots, name, more, words) in cases {
         let got = said(roots, name, &more);
@@ -1269,8 +1276,8 @@ fn a_check_against_the_mods_it_reads_answers_as_against_all() {
             o.needs = pick(&mut next, 3, &ids);
             o.conflicts = if next(6) == 0 { vec!["test.mod".into()] } else { pick(&mut next, 2, &["x.mod", "y.mod"]) };
             o.touches.replaces = pick(&mut next, 2, &["objectdata/kuribo.arc", "objectdata/other.arc", "objectdata/a.arc", "objectdata/b.arc", "objectdata/c.arc"]);
-            o.touches.cells = pick(&mut next, 2, &["stage/table.bcsv\u{1f}Alpha\u{1f}count", "stage/table.bcsv\u{1f}Gamma\u{1f}count", "stage/table.bcsv\u{1f}Eta\u{1f}count", "stage/table.bcsv\u{1f}Iota\u{1f}count"]);
-            o.touches.adds = pick(&mut next, 2, &["stage/table.bcsv\u{1f}Beta", "stage/table.bcsv\u{1f}Delta"]);
+            o.touches.cells = pick(&mut next, 2, &["stage/table.bcsv\u{1f}Alpha\u{1f}count", "stage/table.bcsv\u{1f}Gamma\u{1f}count", "stage/table.bcsv\u{1f}Eta\u{1f}count", "stage/table.bcsv\u{1f}Iota\u{1f}count", "stage/table.bcsv\u{1f}*\u{1f}count", "stage/table.bcsv\u{1f}*\u{1f}speed"]);
+            o.touches.adds = pick(&mut next, 2, &["stage/table.bcsv\u{1f}Beta", "stage/table.bcsv\u{1f}Delta", "stage/table.bcsv\u{1f}*", "stage/other.bcsv\u{1f}*"]);
             o.touches.removes = pick(&mut next, 2, &["stage/table.bcsv\u{1f}Beta", "stage/table.bcsv\u{1f}Delta"]);
             if next(30) == 0 {
                 o.touches.scenarios = vec!["moongalaxy\u{1f}1\u{1f}DandelionHillZone\u{1f}10\u{1f}whole".into()];

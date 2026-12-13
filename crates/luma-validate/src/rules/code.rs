@@ -7,7 +7,6 @@ use crate::names::{service_name_ok, service_version};
 use super::patches::SEP;
 use std::collections::BTreeMap;
 
-pub const MAX_LIBRARY: u64 = 1 << 30;
 const IMPORT_KINDS: u32 = 9; // LUMA_IMPORT_FUNCTION..LUMA_IMPORT_HOOK, LUMA_IMPORT_SERVICE, LUMA_IMPORT_MOD_FUNCTION, LUMA_IMPORT_GLOBAL, LUMA_IMPORT_METHOD
 const HOOK_KINDS: u32 = 4; // LUMA_BEFORE..LUMA_REPLACE
 const LUMA_OPTIONAL: u32 = 1;
@@ -196,12 +195,11 @@ pub(crate) fn check(ctx: &mut Ctx) {
 fn library(ctx: &mut Ctx, plat: &str, file: &str, is_entry: bool, format: Format, machine: Machine, extras: &[String]) {
     let name = format!("code/{plat}/{file}");
     let Some(index) = ctx.m.index_of(&name) else { return };
-    let data = match ctx.m.kept.get(&name) {
-        Some(d) => d.clone(),
-        None => match ctx.m.keep(index, MAX_LIBRARY) {
-            Ok(d) => d.to_vec(),
-            Err(_) => return, // L105 or L106 already
-        },
+    // Each library is held alone and dropped after its rules: its own budget, not the sum of nine platforms'.
+    let _library = crate::budget::scope(crate::budget::MOD_FILE);
+    let data = match ctx.m.get(index, super::container::MAX_CODE) {
+        Ok(d) => d,
+        Err(_) => return, // L105, L106 or L808
     };
     let expected = kind_phrase(format, machine);
     let lib = match binary::read(&data) {

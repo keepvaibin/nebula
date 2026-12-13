@@ -166,7 +166,9 @@ pub fn validate_pack(input: &PackInput) -> PackReport {
         }
     };
     let shown = m.shown.clone();
-    let mut ctx = Ctx { pack: true, input: &outer, m, mod_id: None, findings: Vec::new(), not_checked: BTreeMap::new(), manifest: None, facts: Facts::default(), start: false };
+    // The pack's own files have their budget; each member's check has its own (rules::run_opened).
+    let _budget = crate::budget::scope(crate::budget::MOD_FILE);
+    let mut ctx = Ctx { pack: true, input: &outer, m, mod_id: None, findings: Vec::new(), said: 0, not_checked: BTreeMap::new(), manifest: None, facts: Facts::default(), start: false };
     crate::rules::container::check(&mut ctx);
 
     // L900: pack.json, the first entry of a zip.
@@ -177,8 +179,8 @@ pub fn validate_pack(input: &PackInput) -> PackReport {
     if ctx.m.is_zip() && index != 0 {
         ctx.add(900, &shown, None, None, vec![("why", p("Pack.ManifestNotFirst"))]);
     }
-    let bytes = match ctx.m.keep(index, manifest::MAX_MANIFEST) {
-        Ok(b) => b.to_vec(),
+    let bytes = match ctx.m.get(index, manifest::MAX_MANIFEST) {
+        Ok(b) => b,
         Err(ReadError::OverLimit) => {
             ctx.add(201, FILE, Some(json::Pos { line: 1, column: 1 }), None, vec![("found", p("Json.TooLarge"))]);
             return finish(report, ctx);
@@ -187,8 +189,9 @@ pub fn validate_pack(input: &PackInput) -> PackReport {
             ctx.add(201, FILE, Some(json::Pos { line: 1, column: 1 }), None, vec![("found", p("Json.Unreadable"))]);
             return finish(report, ctx);
         }
+        Err(ReadError::Budget) => return finish(report, ctx), // L808
     };
-    let root = match json::parse(&bytes) {
+    let root = match json::parse_charged(&bytes) {
         Ok(v) => v,
         Err(e) => {
             ctx.add(201, FILE, Some(e.pos), None, vec![("found", p(e.what)), ("detail", t(e.detail))]);
@@ -725,7 +728,10 @@ fn read_head(bytes: &mut dyn Bytes) -> Option<Head> {
     }
 }
 
-fn finish(mut report: PackReport, ctx: Ctx) -> PackReport {
+fn finish(mut report: PackReport, mut ctx: Ctx) -> PackReport {
+    for (name, o) in std::mem::take(&mut ctx.m.over) {
+        ctx.over(&name, None, None, o);
+    }
     let id = ctx.mod_id.clone();
     let mut findings = ctx.findings;
     for f in &mut findings {

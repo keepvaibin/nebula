@@ -1,20 +1,21 @@
 //! The report the game keeps beside each installed mod (docs/modding/reference/validator-rules.md): written after the
 //! full check at import, read at each start. It holds what the start's check reuses (the findings of the rules that
-//! read the whole `.luma`) and what the other mods' checks need of this one (its id, version, conflicts, needs and what
-//! it changes), with the fingerprint of the `.luma` and of the game it was checked against. A different fingerprint, a
+//! read the whole mod) and what the other mods' checks need of this one (its id, version, conflicts, needs and what
+//! it changes), with the fingerprint of the mod's files and of the game it was checked against. A different fingerprint, a
 //! different game or a report that cannot be read means a full check, never a partial one on stale data.
 //!
 //! The form is UTF-8 text, one record per line, fields separated by tabs, `%`, tab, CR and LF written as `%25`,
 //! `%09`, `%0D`, `%0A`:
 //!
 //! ```text
-//! luma-saved	5
+//! luma-saved	8
 //! validator	<major>.<minor>
-//! fingerprint	<hex>|-
+//! fingerprint	<stamp>|-.<code>.<content>|-.<around>, each a SHA-256 in hex (fingerprint.rs); - when a file could not be read
 //! game	<the game's key>
 //! about	<id>	<version>
 //! conflict	<id>
 //! need	<id>
+//! takes	<id>
 //! touch	replaces|cells|adds|removes|assets|functions|links|scenarios|services|after_start|kit_schemas|exports|runtime_layouts|export_permissions	<value>
 //! finding	<code>	<file>	<line>|-	<column>|-	<pointer>|-	<mod id>|-	(<name>=T:<text> | <name>=P:<phrase id>)...
 //! not-checked	<code>	<phrase id>	<places>
@@ -44,7 +45,7 @@ pub struct About {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub validator: (u32, u32),
-    /// The `.luma`'s fingerprint (`Report::fingerprint`); None for a folder, which is always checked in full.
+    /// What the mod's files are compared by (`Report::fingerprint`); None: checked in full each time.
     pub fingerprint: Option<String>,
     /// What the game says identifies itself for the check (release, region, platform, its names, its store).
     pub game: String,
@@ -56,8 +57,9 @@ pub struct Saved {
 
 const MAGIC: &str = "luma-saved";
 // 2: `need` lines; 3: `touch kit_schemas`; 4: `touch exports`; 5: `touch runtime_layouts`; 6: `takes` lines; 7: `touch
-// export_permissions`. A report of an earlier form does not read, so a mod checked before is checked in full again.
-pub const FORM: u32 = 7;
+// export_permissions`; 8: the fingerprint is SHA-256 sums of the files' data, where it was a SHA-1 of the zip's CRC-32
+// values. A report of an earlier form does not read, so a mod checked before is checked in full again.
+pub const FORM: u32 = 8;
 const MAX_SAVED: usize = 64 << 20;
 
 fn esc(s: &str) -> String {
