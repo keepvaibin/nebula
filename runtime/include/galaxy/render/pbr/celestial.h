@@ -180,9 +180,10 @@ public:
     float exposure_low() const;
     float exposure_high() const;
     bool settled() const { return time_ >= length_; }
+    // What the record's light is times now.
+    CelestialPhase now() const;
 
 private:
-    CelestialPhase now() const;
 
     Celestial record_;
     CelestialPhase from_, to_;

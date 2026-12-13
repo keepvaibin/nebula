@@ -499,6 +499,7 @@ struct RtMaterial {
     bool wet;             // the mask map's green is wetness
     float grey;           // rt_face's
     uint height;          // the record's word of its height map (pbr/surface_height.hlsli)
+    float cavity;         // how much of its mask map's cavity counts
 };
 
 // A map times one encoded colour, times the vertices' where `vertex` is 1.
@@ -529,6 +530,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.wet = pbr_wet_mask(r);
         m.grey = 1.0f;
         m.height = r.d.w;
+        m.cavity = pbr_cavity_share(r);
     } else {
         const float3 colour = rt_bytes3(w3.x);  // encoded, as its map and its vertices' colour are
         const uint ior_bits = w3.w >> 12u & 255u;
@@ -575,6 +577,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.wet = false;
         m.grey = kVertexGrey;
         m.height = kPbrNoHeight;
+        m.cavity = 0.0f;
     }
     return m;
 }
@@ -648,6 +651,7 @@ struct RtPaint {
     float rough, metal;
     float3 emission;  // the scene's light
     float3 ns;        // the shading normal, its normal map's relief in it
+    float cavity;     // what its own creases leave of the light about it, 1 all (the enhanced raster's: a ray finds them)
 };
 // `face` at the point, `uv` and `steps` the place and the footprint on its maps (rt_moved), `taps` rt_map's.
 RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, uint taps) {
@@ -663,6 +667,7 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     p.alpha = art.a;
     p.rough = lerp(saturate(m.s.roughness * mask.r), 0.08f, wetness);  // a film of water over it
     p.metal = saturate(m.s.metalness * (m.wet ? 1.0f : mask.g));
+    p.cavity = lerp(1.0f, mask.b, m.cavity);
     const float3 albedo = min(look * (1.0f - 0.35f * wetness), kShadeBaseMost);
     const float3 f0 = m.art_f0 ? min(look, 1.0f) : m.s.f0;
     p.colour = lerp(albedo, f0, p.metal);

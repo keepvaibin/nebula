@@ -8,10 +8,12 @@ add_library(galaxy_pbr STATIC
     "${galaxy_pbr_dir}/bloom.cpp"
     "${galaxy_pbr_dir}/celestial.cpp"
     "${galaxy_pbr_dir}/display_transform.cpp"
+    "${galaxy_pbr_dir}/enhanced_pbr.cpp"
     "${galaxy_pbr_dir}/hdr_post.cpp"
     "${galaxy_pbr_dir}/irradiance_probes.cpp"
     "${galaxy_pbr_dir}/pbr_pak.cpp"
     "${galaxy_pbr_dir}/sky_cube.cpp"
+    "${galaxy_pbr_dir}/sky_post_gpu.cpp"
     "${galaxy_pbr_dir}/surface_closure.cpp")
 target_include_directories(galaxy_pbr PUBLIC "${galaxy_pbr_dir}/../../../include")
 target_compile_features(galaxy_pbr PUBLIC cxx_std_20)
@@ -25,4 +27,11 @@ if(COMMAND galaxy_test)
     # cooks (the golden files beside the test).
     galaxy_test(galaxy_pbr_tests SOURCES "${galaxy_pbr_dir}/pbr_tests.cpp" "${galaxy_pbr_dir}/pbr_pak_tests.cpp"
         "${galaxy_pbr_dir}/hdr_post_tests.cpp" "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_pbr ARGS "${galaxy_pbr_dir}")
+    # The enhanced picture: where the sun's and the lamps' shadow maps lie, what its passes do with light, their order on
+    # the GPU, the baked light against the importer's answers (the golden files beside the test), and the exact hit and
+    # the relief against the geometry tier's own text.
+    galaxy_test(galaxy_enhanced_pbr_tests SOURCES "${galaxy_pbr_dir}/enhanced_pbr_tests.cpp" "${galaxy_pbr_dir}/irradiance_probe_tests.cpp"
+        "${galaxy_pbr_dir}/surface_hit_tests.cpp" "${galaxy_pbr_dir}/pbr_test_tools.cpp" "${galaxy_pbr_dir}/../rt/vis_buffer.cpp"
+        LIBS galaxy_pbr ARGS "${galaxy_pbr_dir}")
+    target_include_directories(galaxy_enhanced_pbr_tests PRIVATE "${galaxy_pbr_dir}/../..")
 endif()
