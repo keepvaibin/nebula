@@ -148,8 +148,11 @@ void MarioActor::writeBackScreenBox() const {
     TDDraw::close();
 }
 
+// First person's fade: whole from 1000 units between the camera's eye and his head (the cap's joint, mHeadPos, this step's
+// pose), gone inside 300 (F1). The console measured to his feet, about 160 below the cap, so a camera coming down on his
+// head still saw a cap half or more opaque with 300 to 450 units to go.
 void MarioActor::calc1stPersonView() {
-    f32 length = (mCamPos - mPosition).length();
+    f32 length = (mCamPos - mHeadPos).length();
     f32 minVal = 300.0f;
     f32 maxVal = 1000.0f;
     f32 val;
