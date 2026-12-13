@@ -392,9 +392,11 @@ void CameraDirector::requestToResetCameraMan() {
 void CameraDirector::setInterpolation(u32 time) {
     mViewInterpolator->setInterpolation(time);
 
+    // A change without blending: the view interpolator states its cut in the step it takes the new view
+    // (CameraViewInterpolator::reduceOscillation). The console also froze the screen for three steps over it (F6, R12);
+    // with the cut that freeze has no purpose and is gone.
     if (time == 0 && !mIsStartCameraActive) {
         mViewInterpolator->mIsCollisionOff = true;
-        mCover->cover(2);
     }
 }
 
@@ -817,6 +819,9 @@ bool CameraDirector::isPlayableCameraSE(bool checkSubjective) {
 }
 
 void CameraDirector::resetCameraMan() {
+    // F2: the camera man put 800 behind the target and 300 above, at once: a cut in this step, whatever the interpolator
+    // does with the request below (it drops it in the step after an event's end, CameraViewInterpolator::setInterpolation).
+    MotionSignal::cameraCut();
     setInterpolation(0);
 
     CameraTargetObj* target1;
