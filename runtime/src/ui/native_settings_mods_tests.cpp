@@ -2,6 +2,7 @@
 // The MODS page with Official Dev Mode's toolkit (--mandatory-mod): its row says it is the Dev toolkit and always on,
 // the player's mod it stands in for says it is off while Dev Mode runs, and the toolkit's page offers neither REMOVE nor
 // BLOCK (both shown unavailable), as the menu's view gives them to the game.
+#include "galaxy/asset_store.h"
 #include "galaxy/luma_capture_service.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/mod_log.h"
@@ -10,6 +11,7 @@
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/test_wait.h"
+#include "galaxy/ui/device_sign.h"
 #include "galaxy/ui/settings_threads.h"
 
 #include <algorithm>
@@ -896,6 +898,11 @@ void shown_on_the_page() {
         while (!device.leave()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         return LUMA_OK;
     });
+    // The sign takes the names of the mods this run started with: here the one that listens.
+    const galaxy::assets::AssetStore no_game;
+    std::vector<galaxy::mods::ModInfo> started = galaxy::mods::scan_mods();
+    std::erase_if(started, [](const galaxy::mods::ModInfo& mod) { return mod.id != "Loser"; });
+    (void)galaxy::mods::plan_mod_changes(no_game, "RMGE01", "UsEnglish", started);
     const auto who = [](const char* id) { return reinterpret_cast<const LumaMod*>(id); };
     const auto quiet = [](void*, const LumaEvent*) {};
     const auto in_use = [](std::size_t n) {
@@ -922,14 +929,20 @@ void shown_on_the_page() {
     expect(both, "each has its line over the lists, with the mod's own name");
     if (!both) dump(v);
     expect(v.selected == static_cast<unsigned>(row + 2) && v.rows[v.selected].label.rfind("Winner", 0) == 0, "the mod that was selected still is");
+    // The sign over the picture (M-16): a line for each device, the mod's own name in it, none past the last.
+    expect(galaxy::ui::device_sign(0u) == "Mods.UsesMicrophone mod=Loser Mod" && galaxy::ui::device_sign(1u) == "Mods.UsesCamera mod=test-pack" &&
+               galaxy::ui::device_sign(2u).empty(),
+           "the sign names both");
 
     expect(microphone->close(who("Loser"), heard) == LUMA_OK && in_use(1u), "the microphone closes");
     v = view();
     expect(static_cast<int>(v.rows.size()) == lines + 1 && v.rows[0].label == "Mods.UsesCamera mod=test-pack", "its line goes and the other's stays");
+    expect(galaxy::ui::device_sign(0u) == "Mods.UsesCamera mod=test-pack" && galaxy::ui::device_sign(1u).empty(), "the sign too");
     expect(v.rows[v.selected].label.rfind("Winner", 0) == 0, "with the selection where it was");
     expect(camera->close(who("test-pack"), seen) == LUMA_OK && in_use(0u), "the camera closes");
     v = view();
     expect(static_cast<int>(v.rows.size()) == lines && v.rows[v.selected].label.rfind("Winner", 0) == 0, "and no line is left");
+    expect(galaxy::ui::device_sign(0u).empty(), "and no sign");
     capture::set_test_device(nullptr);
     galaxy::modlog::begin([](const char*) -> void* { return nullptr; }, 0u);
 }

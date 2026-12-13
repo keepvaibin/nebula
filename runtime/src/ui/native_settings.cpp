@@ -9,6 +9,7 @@
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/host_window.h"
 #include "galaxy/ui/benchmark_menu.h"
+#include "galaxy/ui/device_sign.h"
 #include "galaxy/ui/hdr_calibration.h"
 #include "galaxy/ui/rich_text.h"
 #include "galaxy/launch_args.h"
@@ -8060,6 +8061,27 @@ std::int32_t take_pointer_wheel() noexcept {
 }
 
 }  // namespace galaxy::render
+
+std::string galaxy::ui::device_sign(unsigned index) {
+    const std::vector<galaxy::luma_capture::DeviceInUse> open = galaxy::luma_capture::devices_in_use();
+    if (index >= open.size()) return {};
+    const galaxy::luma_capture::DeviceInUse& device = open[index];
+    // The names of the mods this run started with: they do not change while a mod's code runs, so each is looked up once.
+    static std::mutex lock;
+    static std::map<std::string, std::string, std::less<>> names;
+    std::string name;
+    {
+        const std::lock_guard<std::mutex> held(lock);
+        auto known = names.find(device.mod);
+        if (known == names.end()) {
+            const std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::session_mods().started_with;
+            const auto mod = std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == device.mod && m.enabled; });
+            known = names.emplace(device.mod, mod == mods.end() ? galaxy::render::mods_ui_text(device.mod, 40u) : galaxy::render::mod_title(*mod)).first;
+        }
+        name = known->second;
+    }
+    return galaxy::modlog::row_words(device.camera ? "Mods.UsesCamera" : "Mods.UsesMicrophone", device.mod, {{"mod", name}});
+}
 
 void galaxy::ui::finish_settings_threads(unsigned save_wait_ms) noexcept {
     if (!galaxy::render::finish_background_writes(save_wait_ms)) {
