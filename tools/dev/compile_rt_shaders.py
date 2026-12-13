@@ -4,7 +4,9 @@
 runtime/shaders/rt/shaders.tsv lists them (name, file, entry, use). The rows whose use is `table` are the shader table, in
 RtShader's order (galaxy/render/rt/rt_shaders.h): the header's kRtShaders holds exactly those, and rt_shaders.cpp refuses
 a table of another length. The rows whose use is `extra` (the denoisers' and MetalFX's guide packers, which the tier
-that runs them binds on its own) go into kRtExtraShaders, by name. One HLSL source serves every back end: dxc writes DXIL
+that runs them binds on its own) go into kRtExtraShaders, by name. The rows whose use is `raster` are pixel stages the
+renderer draws with (the visibility buffer's, vis_buffer.hlsl: shader model 6.6 pixel shaders), in kRtRasterShaders by
+name. One HLSL source serves every back end: dxc writes DXIL
 (shader model 6.6) for Direct3D 12 and SPIR-V (Vulkan 1.2) for Vulkan; Metal translates the SPIR-V
 (tools/dev/translate_rt_shaders_msl.py). Every shader compiles with warnings as errors.
 
@@ -28,6 +30,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SOURCES = os.path.join(ROOT, "runtime", "shaders", "rt")
 HOST_BINDINGS = os.path.join(ROOT, "runtime", "src", "render", "rt", "rt_bindings.hlsli")
 PROFILE = "cs_6_6"
+RASTER_PROFILE = "ps_6_6"
+USES = ("table", "extra", "raster")
 QUERY_HEADER = os.path.join(SOURCES, "rt_query.hlsli")
 
 # The query check's kernel: a nearest and an any query through rt_query.hlsli, a candidate tested by an alpha read.
@@ -138,18 +142,18 @@ def rows_of(path):
         if not line or line.startswith("#"):
             continue
         parts = line.split("\t")
-        if len(parts) != 4 or parts[3] not in ("table", "extra"):
-            raise SystemExit("%s:%d: four columns, use table or extra" % (path, n))
+        if len(parts) != 4 or parts[3] not in USES:
+            raise SystemExit("%s:%d: four columns, use table, extra or raster" % (path, n))
         rows.append(parts)
     names = [r[0] for r in rows]
     if len(set(names)) != len(names):
         raise SystemExit("%s: a name given twice" % path)
-    seen_extra = False
+    seen_other = False
     for r in rows:
-        if r[3] == "extra":
-            seen_extra = True
-        elif seen_extra:
-            raise SystemExit("%s: the table's rows come first (%s after an extra)" % (path, r[0]))
+        if r[3] != "table":
+            seen_other = True
+        elif seen_other:
+            raise SystemExit("%s: the table's rows come first (%s after an extra or raster row)" % (path, r[0]))
     return rows
 
 
@@ -186,12 +190,12 @@ def main():
     if nonce and not nonce.isalnum():
         sys.stderr.write("RT_SHADER_NONCE: letters and digits only\n")
         return 2
-    for name, file, entry, _ in rows:
+    for name, file, entry, use in rows:
         target = os.path.join(work, name + (".dxil" if backend == "dxil" else ".spv"))
         if os.path.exists(target):
             os.remove(target)
         named = entry + "_cold" + nonce if nonce else entry
-        command = [dxc, "-nologo", "-T", PROFILE, "-E", named, "-O3", "-WX", "-HV", "2021", "-I", SOURCES,
+        command = [dxc, "-nologo", "-T", RASTER_PROFILE if use == "raster" else PROFILE, "-E", named, "-O3", "-WX", "-HV", "2021", "-I", SOURCES,
                    os.path.join(SOURCES, file), "-Fo", target]
         if nonce:
             command += ["-D", "%s=%s" % (entry, named)]
@@ -228,6 +232,15 @@ def main():
     for name, _, _, use in rows:
         if use == "extra":
             lines.append("    {\"%s\", g_rt_%s, sizeof(g_rt_%s)}," % (name, name, name))
+    lines.append("};")
+    lines.append("")
+    lines.append("// The renderer's pixel stages for the visibility buffer (vis_buffer.hlsl), by name.")
+    lines.append("[[maybe_unused]] static const struct { const char* name; const unsigned char* data; std::size_t size; } kRtRasterShaders[] = {")
+    raster = [r for r in rows if r[3] == "raster"]
+    for name, _, _, use in raster:
+        lines.append("    {\"%s\", g_rt_%s, sizeof(g_rt_%s)}," % (name, name, name))
+    if not raster:
+        lines.append("    {nullptr, nullptr, 0u},")
     lines.append("};")
     text = "\n".join(lines) + "\n"
     old = None

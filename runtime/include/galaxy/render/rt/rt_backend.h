@@ -93,7 +93,8 @@ inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedWalk = 2u, kT
                           kTimedStretches = kTimedPassFirst + kTimedPasses;
 
 // A pass: one of the tracer's compute shaders (rt_shaders.h) and what it binds, by the registers of rt_bindings.hlsli.
-enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui, Rg32ui };
+// R32ui: one uint a pixel, the first water or glass surface's visibility (vis_buffer.h kWaterVisFormat).
+enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui, Rg32ui, R32ui };
 inline constexpr std::uint32_t kNoImage = ~0u;
 inline constexpr unsigned kPassBuffers = 4u, kPassTextures = 4u, kPassReads = 12u, kPassWrites = 8u;
 // Mesh memory a pass reads to know a surface where a ray or a pixel meets it (t21 up): the arenas the scene's meshes

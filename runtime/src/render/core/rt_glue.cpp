@@ -1225,6 +1225,19 @@ void RenderCore::rt_stop() noexcept {
 // matrices (rt_skin.hlsl).
 namespace {
 
+// The visibility buffer's name of frame list item `list_item`: the tracer's item `id` from 1 (what its draw writes as its
+// item, vis_buffer.hlsl g_vis_item), and, for a water or glass draw of the clear layer, its slot (g_vis_water_slot). A
+// frame with more such items than the slots hold leaves the rest unnamed in the first interface (counted).
+void rt_vis_name(core::RtWalk& rt, std::uint32_t list_item, std::uint32_t id, bool clear) {
+    if (list_item < rt.frame_vis_items.size()) {
+        rt.frame_vis_items[list_item] = id + 1u;
+    }
+    std::uint32_t slot = 0u;
+    if (clear) {
+        (void)rt.frame_water_slots.add(id, slot);
+    }
+}
+
 void rt_pose_joints(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t mesh_id, const core::GpuMesh& mesh,
                     const std::vector<Affine34>& cameras, core::RtWalk& rt, core::RtSkinIn& skin) {
     if (item.block >= list.block_count || list.blocks == nullptr) {
@@ -3354,6 +3367,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_looks = 0u;
     std::fill_n(rt_->frame_painted, 3u, 0u);
     rt_->frame_seen.clear();
+    rt_->frame_seen_items.clear();
+    rt_->frame_vis_items.assign(list.item_count, 0u);
+    rt_->frame_water_slots.clear();
     rt_->frame_set_uses.assign(list.light_set_count, 0u);
     rt_->frame_set_screen.assign(list.light_set_count, 0.0f);
     rt_->frame_set_ambient.assign(list.light_set_count, NEBULA_NONE32);
@@ -4110,6 +4126,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     }
                 }
                 items.insert(items.end(), std::begin(words), std::end(words));
+                rt_vis_name(*rt_, i, id, site_clear);
                 if (census) {
                     // Its sea's paint as its block holds it: kind, alpha, the tint of what shows through, the highlight,
                     // its painted environment; lit where its program sums the lights.
@@ -4313,11 +4330,16 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // object's slot, which names the object's other parts as well). Water drawn opaque keeps its draw: its depth
             // stands against the opaque draws after it, and the clear layer, drawn over later, covers its colour.
             const std::uint32_t look_class = look.look & 255u;
-            if (second && (blended || later_clear) && rt_class_clear(look_class)) {
+            const bool clear_draw = second && (blended || later_clear) && rt_class_clear(look_class);
+            if (clear_draw) {
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});
             }
             if (!rt_->frame_seen.insert(seen_key).second) {
+                // The same mesh at the same row: one item serves both draws, and both draws' pixels name it.
+                if (const auto placed = rt_->frame_seen_items.find(seen_key); placed != rt_->frame_seen_items.end()) {
+                    rt_->frame_vis_items[i] = placed->second + 1u;
+                }
                 continue;
             }
             const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);  // its row of the item table
@@ -4806,6 +4828,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 words[1] |= kRtItemHot;
             }
             items.insert(items.end(), std::begin(words), std::end(words));
+            rt_vis_name(*rt_, i, id, clear_draw);
+            rt_->frame_seen_items.emplace(seen_key, id);
             // What a ray that meets a draw after the point reads (the game draws it over the traced picture, so only
             // reflections, glass and shadows show it): its colour program and the draw's values for it (live, or
             // listed rows the tracer does not read), its program's maps, its first map and its record's colour.

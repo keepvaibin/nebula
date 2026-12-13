@@ -9,6 +9,7 @@
 #include "galaxy/render/detail_governor.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
+#include "galaxy/render/rt/vis_buffer.h"
 #include "render/core/rt_walk.h"
 #include "render/rt/rt_backend_fake.h"
 #include "render/rt/rt_geometry.h"
@@ -25,6 +26,13 @@ namespace {
 
 using namespace galaxy::render::rt;
 using galaxy::render::Affine34;
+using galaxy::render::detail_fade;
+using galaxy::render::detail_share;
+using galaxy::render::eased_detail_share;
+using galaxy::render::kDetailFarPixels;
+using galaxy::render::kDetailLevelCount;
+using galaxy::render::kDetailRefinePixels;
+using galaxy::render::kFadeSteps;
 using galaxy::render::kFramesInFlight;
 
 bool expect(bool condition, const char* message) {
@@ -737,6 +745,147 @@ bool particle_quads_collapse_and_only_refit() {
     return ok;
 }
 
+// 2.5: the visibility buffer's words. The opaque one round-trips every item and triangle; the clear layer's first
+// interface (R32UI) round-trips every slot and triangle its bits hold and refuses one past them, never wrapping onto
+// another surface's number; the lookup names exactly what the raster drew and refuses an item past the table.
+bool the_visibility_words_round_trip() {
+    bool ok = true;
+    const std::uint32_t items[] = {0u, 1u, 77u, kItemsMost - 1u};
+    const std::uint32_t primitives[] = {0u, 1u, 65535u, 0x7FFFFFFFu, 0xFFFFFFFEu};
+    bool round = true;
+    for (const std::uint32_t item : items) {
+        for (const std::uint32_t primitive : primitives) {
+            std::uint32_t i = 0u, p = 0u;
+            round &= vis_unpack(vis_pack(item, primitive), i, p) && i == item && p == primitive;
+        }
+    }
+    ok &= expect(round, "every item and triangle comes back from the opaque visibility word");
+    std::uint32_t i = 0u, p = 0u;
+    ok &= expect(!vis_unpack(VisSample{}, i, p) && p == kVisNoPrimitive, "a pixel drawn on by nothing names nothing");
+    ok &= expect(!vis_unpack(VisSample{kItemsMost + 1u, 3u}, i, p), "an item past the table is refused");
+    bool water = true;
+    const std::uint32_t slots[] = {0u, 1u, 1000u, kWaterSlotsMost - 1u};
+    const std::uint32_t triangles[] = {0u, 1u, 12345u, kWaterPrimitivesMost - 1u};
+    std::uint32_t words_seen = 0u;
+    for (const std::uint32_t slot : slots) {
+        for (const std::uint32_t triangle : triangles) {
+            std::uint32_t word = 0u, s = 0u, t = 0u;
+            water &= water_vis_pack(slot, triangle, word) && word != 0u && water_vis_unpack(word, s, t) && s == slot && t == triangle;
+            words_seen ^= word;
+        }
+    }
+    ok &= expect(water, "every water slot and triangle within its bits comes back from the R32UI word");
+    std::uint32_t word = 1u, s = 0u, t = 0u;
+    ok &= expect(!water_vis_pack(0u, kWaterPrimitivesMost, word) && word == 0u, "a triangle past its bits is refused, not wrapped");
+    ok &= expect(!water_vis_pack(kWaterSlotsMost, 0u, word) && word == 0u, "a slot past its bits is refused");
+    ok &= expect(!water_vis_unpack(0u, s, t), "an R32UI word of 0: no water there");
+    // Two surfaces never share a word: the last slot's last triangle and the first slot's first are apart.
+    std::uint32_t a = 0u, b = 0u;
+    ok &= expect(water_vis_pack(kWaterSlotsMost - 1u, kWaterPrimitivesMost - 1u, a) && water_vis_pack(0u, 0u, b) && a != b && a != 0u,
+                 "distinct surfaces, distinct words");
+    WaterSlots slots_table;
+    std::uint32_t slot = 0u;
+    ok &= expect(slots_table.add(40u, slot) && slot == 0u && slots_table.add(9u, slot) && slot == 1u && slots_table.add(40u, slot) && slot == 0u,
+                 "the frame's water items take slots in order, one each");
+    std::uint32_t item = 0u;
+    ok &= expect(slots_table.item_of(1u, item) && item == 9u && !slots_table.item_of(2u, item), "a slot names its item; past them, none");
+    // The lookup: no slack, no depth: what the raster wrote.
+    const std::vector<std::uint8_t> has_mesh = {1u, 0u, 1u};
+    ok &= expect(vis_lookup(vis_pack(2u, 99u), has_mesh, i, p) == VisLookup::Named && i == 2u && p == 99u, "the raster's surface is named");
+    ok &= expect(vis_lookup(vis_pack(1u, 5u), has_mesh, i, p) == VisLookup::NoMesh, "an item without a readable mesh keeps the frame's light");
+    ok &= expect(vis_lookup(vis_pack(3u, 5u), has_mesh, i, p) == VisLookup::PastItems && i == 0u, "an item past the frame's table is refused");
+    ok &= expect(vis_lookup(VisSample{}, has_mesh, i, p) == VisLookup::Undrawn, "an undrawn pixel names nothing");
+    return ok;
+}
+
+// 2.5: the exact hit and its gradients. On a curved mesh's refined triangle, tilted and seen in perspective, the
+// barycentrics are the hit's, and their closed-form screen derivatives match the hit of the next pixel's ray (to the
+// second order's rounding), so the texture gradients are exact; a ray parallel to the plane or a hit behind the eye has
+// none.
+bool the_visibility_resolve_is_exact() {
+    bool ok = true;
+    VisTriangle tri;
+    const float corners[3][3] = {{-3.0f, -1.0f, -10.0f}, {4.0f, -2.0f, -14.0f}, {0.5f, 5.0f, -12.0f}};
+    const float uvs[3][2] = {{0.0f, 0.0f}, {8.0f, 0.5f}, {1.0f, 6.0f}};
+    std::memcpy(tri.p, corners, sizeof(corners));
+    std::memcpy(tri.uv, uvs, sizeof(uvs));
+    // A pinhole: 1920 wide, 60 degrees across; the ray of pixel (x, y) is (x - cx) s, -(y - cy) s, -1.
+    const float s = std::tan(0.5236f) / 960.0f;
+    const auto ray_of = [&](float x, float y) {
+        VisRay r;
+        r.direction[0] = (x - 960.0f) * s;
+        r.direction[1] = -(y - 540.0f) * s;
+        r.direction[2] = -1.0f;
+        r.ddx[0] = s;
+        r.ddy[1] = -s;
+        return r;
+    };
+    VisResolved at{}, right{}, down{};
+    const float x = 1010.0f, y = 520.0f, h = 0.01f;
+    ok &= expect(vis_resolve(tri, ray_of(x, y), at) && at.inside && at.t > 0.0f, "the pixel's ray meets the triangle");
+    // The hit is the triangle's point at those barycentrics.
+    float point[3], from_bary[3];
+    const VisRay r = ray_of(x, y);
+    bool on = true;
+    for (unsigned c = 0; c < 3u; ++c) {
+        point[c] = r.direction[c] * at.t;
+        from_bary[c] = corners[0][c] * (1.0f - at.b1 - at.b2) + corners[1][c] * at.b1 + corners[2][c] * at.b2;
+        on &= std::abs(point[c] - from_bary[c]) < 1e-4f;
+    }
+    ok &= expect(on, "the hit is the triangle's point at its barycentrics");
+    ok &= expect(vis_resolve(tri, ray_of(x + h, y), right) && vis_resolve(tri, ray_of(x, y + h), down), "the next rays meet it too");
+    const auto close = [](float analytic, float differenced) { return std::abs(analytic - differenced) <= 1e-3f * std::max(1.0f, std::abs(analytic)); };
+    bool exact = true;
+    for (unsigned c = 0; c < 2u; ++c) {
+        exact &= close(at.duv_dx[c], (right.uv[c] - at.uv[c]) / h) && close(at.duv_dy[c], (down.uv[c] - at.uv[c]) / h);
+    }
+    exact &= close(at.db_dx[0], (right.b1 - at.b1) / h) && close(at.db_dy[1], (down.b2 - at.b2) / h);
+    for (unsigned c = 0; c < 3u; ++c) {
+        const float px = (right.t * ray_of(x + h, y).direction[c] - at.t * r.direction[c]) / h;
+        exact &= close(at.dpdx[c], px);
+    }
+    ok &= expect(exact, "the closed-form gradients are the next pixel's hit's");
+    ok &= expect(std::abs(at.duv_dx[0]) > 1e-4f && std::abs(at.duv_dy[1]) > 1e-4f, "and not nothing");
+    VisResolved none{};
+    VisRay parallel = ray_of(x, y);
+    // A ray in the triangle's plane: along an edge's direction.
+    for (unsigned c = 0; c < 3u; ++c) {
+        parallel.direction[c] = corners[1][c] - corners[0][c];
+    }
+    ok &= expect(!vis_resolve(tri, parallel, none), "a ray parallel to the plane has no hit");
+    VisRay behind = ray_of(x, y);
+    behind.direction[2] = 1.0f;
+    ok &= expect(!vis_resolve(tri, behind, none), "a hit behind the eye is none");
+    VisResolved outside{};
+    ok &= expect(vis_resolve(tri, ray_of(10.0f, 10.0f), outside) && !outside.inside, "a ray past the triangle's edges is not on it");
+    // Motion: a point that moved 4 pixels right and 2 up on a 1920x1080 target.
+    const float now[4] = {0.5f * 2.0f, 0.0f, 0.5f, 2.0f};
+    const float before[4] = {(0.5f - 8.0f / 1920.0f) * 2.0f, (-4.0f / 1080.0f) * 2.0f, 0.5f, 2.0f};
+    float motion[2];
+    ok &= expect(vis_motion(now, before, 1920u, 1080u, motion) && std::abs(motion[0] - 4.0f) < 1e-3f && std::abs(motion[1] + 2.0f) < 1e-3f,
+                 "the motion in pixels, y down");
+    const float behind_eye[4] = {0.0f, 0.0f, 0.5f, -1.0f};
+    ok &= expect(!vis_motion(now, behind_eye, 1920u, 1080u, motion), "no motion for a position behind the eye");
+    return ok;
+}
+
+// 2.7: no detail level drops a curved surface's refined triangles: the share every level keeps of every bow is all of
+// it, eased or not, while far scenery still goes level by level.
+bool no_detail_level_drops_curved_geometry() {
+    bool whole = true;
+    const float bows[] = {0.0f, 0.1f, 0.5f, 3.0f, 100.0f, std::numeric_limits<float>::infinity()};
+    for (unsigned level = 0; level < kDetailLevelCount; ++level) {
+        for (const float bow : bows) {
+            whole &= detail_share(kDetailRefinePixels, bow, level) == 1.0f && detail_fade(detail_share(kDetailRefinePixels, bow, level)) == kFadeSteps;
+            whole &= eased_detail_share(kDetailRefinePixels, bow, static_cast<float>(level) + 0.5f) == 1.0f;
+        }
+    }
+    bool ok = expect(whole, "every level refines every curved surface whole");
+    ok &= expect(detail_share(kDetailFarPixels, 2.0f, 2u) == 0.0f && detail_share(kDetailFarPixels, 100.0f, 2u) == 1.0f,
+                 "far scenery is still the levels' to leave out");
+    return ok;
+}
+
 // A section as omm_bake.rs rtom_section writes it for one mesh: its record padded to 256, then its plain triangles'
 // micromap (`plain` of them) and its refined triangles' (`refined`, 0: none), each laid out as micromap_bytes lays one.
 std::vector<std::uint8_t> cooked_section(std::uint32_t plain, std::uint32_t refined) {
@@ -954,6 +1103,9 @@ int main() {
     ok &= an_answer_waits_for_its_frame_slot();
     ok &= a_scene_is_built_over_its_instances();
     ok &= a_mesh_takes_a_micromap();
+    ok &= the_visibility_words_round_trip();
+    ok &= the_visibility_resolve_is_exact();
+    ok &= no_detail_level_drops_curved_geometry();
     ok &= the_pose_palette_places_vertices_as_the_joints_do();
     ok &= the_pose_schedule_skips_unchanged_palettes();
     ok &= particle_quads_collapse_and_only_refit();

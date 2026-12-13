@@ -701,6 +701,7 @@ constexpr DXGI_FORMAT format_of(ImageFormat format) noexcept {
     case ImageFormat::Rgba32ui: return DXGI_FORMAT_R32G32B32A32_UINT;
     case ImageFormat::Rgba32f: return DXGI_FORMAT_R32G32B32A32_FLOAT;
     case ImageFormat::Rg32ui: return DXGI_FORMAT_R32G32_UINT;
+    case ImageFormat::R32ui: return DXGI_FORMAT_R32_UINT;
     }
     return DXGI_FORMAT_UNKNOWN;
 }

@@ -44,6 +44,7 @@
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
 #include "galaxy/render/rt/rt_pose_streams.h"
+#include "galaxy/render/rt/vis_buffer.h"
 #include "render/core/rt_emitters.h"
 #include "render/rt/rt_geometry.h"
 #include "render/rt/rt_pose_pass.h"
@@ -599,6 +600,12 @@ struct RtFrameInput {
     // t8: Matter Splatter's blurred edge picture (FallOutFieldDraw's, rt_glue.cpp rt_scene_items), whose alpha rt_apply
     // lays the edge glow by; texture null: none this frame
     rt::TextureView edge{};
+    // The visibility buffer the raster wrote (galaxy/render/rt/vis_buffer.h): every opaque pixel's item from 1 (its row
+    // of `items`, RtWalk::frame_vis_items by the draw) and triangle (kVisFormat), and the clear layer's first interface
+    // (kWaterVisFormat, its slot among RtWalk::frame_water_slots). The primary visibility is their lookup (t8 of
+    // rt_primary_vis.hlsl); texture null: the raster wrote none this frame, and no pixel is named.
+    rt::TextureView vis{};
+    rt::TextureView water_vis{};
     // t21 up: the mesh arenas the items name (item word 2), then the frame's rows (the matrix ring from its base), each
     // with where its first byte is in its view (mesh_at, Backend::view_of's offset).
     rt::BufferView mesh[rt::kPassMeshBuffers]{};
@@ -865,8 +872,14 @@ public:
     std::vector<RtSkinIn> frame_skins;
     // The skinned draws' joints in the eye's space (RtSkinIn::joints_at), 12 floats a joint.
     std::vector<float> frame_pose_tables;
+    // The visibility buffer's names (vis_buffer.h): by the frame list's item, the tracer's item it is from 1 (0: the
+    // tracer holds no item for it), what the raster writes as the draw's item (vis_buffer.hlsl g_vis_item); and the frame's
+    // water and glass items in the order their first interface names them (vis_buffer.hlsl g_vis_water_slot).
+    std::vector<std::uint32_t> frame_vis_items;
+    rt::WaterSlots frame_water_slots;
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
+    std::unordered_map<std::uint64_t, std::uint32_t> frame_seen_items;  // mesh and row: the item placed for them
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
     std::vector<float> frame_set_screen;           // the share of the view its draws' world bounds cover, summed
     std::uint32_t frame_key_set = 0xFFFFFFFFu;     // the key set taken (rt_glue.cpp), for the light's census
@@ -1146,6 +1159,7 @@ private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_;          // frame, image
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_buffers_;  // frame, buffer
     std::vector<std::uint8_t> posed_;  // per RtFrameInput::skins of the frame: 1 posed and named to the geometry
+    bool vis_missing_told_ = false;    // said once: the renderer gave no visibility buffer
     // The pose pass: the posed buffer (each draw's two slots: rt::PoseSchedule) and the meshes' stream buffers.
     rt::PoseSchedule pose_schedule_;
     std::uint32_t posed_buffer_ = rt::kNoBuffer;

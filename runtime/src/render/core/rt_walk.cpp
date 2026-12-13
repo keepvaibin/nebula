@@ -1245,6 +1245,30 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     if (!in.sets.empty()) {
         std::memcpy(sets.cpu, in.sets.data(), in.sets.size_bytes());
     }
+    // The primary visibility's table (t3 of the visibility passes, rt_primary_vis.hlsl): the items the frame's table holds,
+    // the water slots given, then each slot's item.
+    const std::span<const std::uint32_t> water = frame_water_slots.items();
+    const std::size_t vis_table_bytes = (2u + water.size()) * 4u;
+    const RtUpload vis_table = in.allocate(vis_table_bytes, 256u);
+    if (vis_table.cpu == nullptr) {
+        tell("the frame's upload memory is full");
+        finish();
+        return report;
+    }
+    {
+        const std::uint32_t head[2] = {static_cast<std::uint32_t>(in.items.size() / kRtItemWords), static_cast<std::uint32_t>(water.size())};
+        std::memcpy(vis_table.cpu, head, sizeof(head));
+        if (!water.empty()) {
+            std::memcpy(static_cast<std::uint8_t*>(vis_table.cpu) + sizeof(head), water.data(), water.size_bytes());
+        }
+    }
+    std::uint32_t vis_table_at = 0u;
+    const rt::BufferView vis_table_view = backend_.view_of(vis_table.gpu, vis_table_bytes, vis_table_at);
+    if (in.vis.texture == nullptr && !vis_missing_told_) {
+        vis_missing_told_ = true;
+        std::fprintf(stderr, "[rt] frame %llu: the renderer gives no visibility buffer: no pixel is named, each keeps the frame's own light\n",
+                     static_cast<unsigned long long>(in.frame_index));
+    }
     rt::PassBinds common;
     common.scene = scene_.structure();
     std::uint32_t items_at = 0u, sets_at = 0u;
@@ -1480,6 +1504,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         if (node.clear && node.shader != RtShader::PrimaryVis) {
             binds.textures[1] = clear_items;  // t6: the clear layer's visibility buffer
         }
+        if (node.shader == RtShader::PrimaryVis) {
+            // What the raster drew (t8) and the visibility table (t3, at g_pass.w): the lookup's inputs.
+            binds.textures[3] = node.clear ? in.water_vis : in.vis;
+            binds.buffers[2] = vis_table_view;
+        }
         ready = ready && bind_node(node, binds);
         if (ready && node.cache != RtCache::None) {
             const int want = node.cache == RtCache::Read ? 1 : 0;
@@ -1532,6 +1561,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // g_pass.z 1: the shading frame is there (t4 at g_pass.w): the near rays' hits are shaded, else V_near alone.
                 pc.pass[2] = shading_frame ? 1u : 0u;
                 pc.pass[3] = shading_frame ? shade_at : 0u;
+            } else if (node.shader == RtShader::PrimaryVis) {
+                pc.pass[3] = vis_table_at;  // g_pass.w: the visibility table's first byte in t3
             } else if (node.shader == RtShader::Clear) {
                 pc.pass[1] = checker;
                 pc.pass[2] = scatter_ran ? 2u : 0u;  // g_pass.z bit 1: the air's scatter is bound (t18)

@@ -197,14 +197,15 @@ constexpr VkFormat format_of(ImageFormat format) noexcept {
     case ImageFormat::Rgba32ui: return VK_FORMAT_R32G32B32A32_UINT;
     case ImageFormat::Rgba32f: return VK_FORMAT_R32G32B32A32_SFLOAT;
     case ImageFormat::Rg32ui: return VK_FORMAT_R32G32_UINT;
+    case ImageFormat::R32ui: return VK_FORMAT_R32_UINT;
     }
     return VK_FORMAT_UNDEFINED;
 }
 
 constexpr ImageFormat kImageFormats[] = {ImageFormat::Rgba8, ImageFormat::Rgba16f, ImageFormat::Rg16f,   ImageFormat::R16f,
                                          ImageFormat::R8,    ImageFormat::Rgb10a2, ImageFormat::Rgba32f, ImageFormat::Rgba32ui,
-                                         ImageFormat::Rg32ui};
-static_assert(std::size(kImageFormats) == static_cast<std::size_t>(ImageFormat::Rg32ui) + 1u, "every ImageFormat once");
+                                         ImageFormat::Rg32ui, ImageFormat::R32ui};
+static_assert(std::size(kImageFormats) == static_cast<std::size_t>(ImageFormat::R32ui) + 1u, "every ImageFormat once");
 
 constexpr std::uint8_t kWritten = 1u, kRead = 2u, kCopied = 4u;
 
