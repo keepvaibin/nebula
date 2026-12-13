@@ -75,6 +75,8 @@ FAULTS = (
 )
 
 OWED_DOC, rules.OWED_DOC = rules.OWED_DOC, ""
+# A list of the test's own: the tree's grows shorter, and may be empty one day.
+OWED, rules.OWED = rules.OWED, (("tools/owed_file.py", "a test's file"), ("tools/owed_folder/", "a test's folder"))
 with tempfile.TemporaryDirectory() as tmp:
     for number, (what, name, text, says) in enumerate(((None, None, None, None), *FAULTS)):
         tree = pathlib.Path(tmp) / str(number)
@@ -85,8 +87,12 @@ with tempfile.TemporaryDirectory() as tmp:
             write(tree, place + "owed.py" if place.endswith("/") else place, "// NRD\n")
         if name is None:
             check(not found(tree), "the scratch tree passes: %s" % found(tree))
-            (tree / rules.OWED[0][0]).write_text("// clean\n", encoding="utf-8")
-            check(any("take its line out of OWED" in line for line in found(tree)), "an owed place that was mended is said: %s" % found(tree))
+            for place, _ in rules.OWED:
+                name = place + "owed.py" if place.endswith("/") else place
+                write(tree, name, "// clean\n")
+                check(any(place in line and "take its line out of OWED" in line for line in found(tree)),
+                      "an owed place that was mended is said: %s" % found(tree))
+                write(tree, name, "// NRD\n")
             continue
         write(tree, name, text)
         lines = found(tree)
@@ -103,7 +109,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("### Tables of surfaces, lamps, water and skies" in (tree / "docs/modding/reference/validator-rules.md").read_text(encoding="utf-8"), "a new family has its heading")
     rules.OWED_DOC = "x"
     check(any("empty OWED_DOC" in line for line in rules.validator_doc(tree, quiet)), "an owed document that was mended is said")
-rules.OWED_DOC = OWED_DOC
+rules.OWED, rules.OWED_DOC = OWED, OWED_DOC
 
 # The fonts of the menu's languages: the tree's own check is run and what it names is said; one without the other is refused.
 with tempfile.TemporaryDirectory() as tmp:

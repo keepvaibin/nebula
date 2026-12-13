@@ -1450,19 +1450,10 @@ HARNESS_ALONE = {
 }
 
 
-def self_workers(g=None):
-    """How many of harness/self's scripts play side by side: half the processors, at least one. In a run that also judges
-    pacing or speed (times_something) they play one at a time: those checks go on beside the self-tests."""
-    return 1 if g is not None and times_something(g) else max(1, (os.cpu_count() or 2) // 2)
-
-
-def times_something(g):
-    """Whether this run holds a check that judges time: pacing or speed, on the PC or the tablet (a run of a level that
-    measures, MEASURE_LEVELS, with every check of its level or with one of these among the selected)."""
-    if getattr(g, "level", None) not in MEASURE_LEVELS:      # a stand-in run object without a level judges nothing
-        return False
-    timed = (PACE_PC_CHECK, PACE_TABLET_CHECK, MEASURE_PC_CHECK, MEASURE_TABLET_CHECK, ANCHOR_CHECK)
-    return g.selected is None or any(name in g.selected for name in timed)
+def self_workers():
+    """How many of harness/self's scripts play side by side: half the processors, at least one. Every check that judges pacing or speed
+    waits for their end (Gate.join_first), so none is timed beside them."""
+    return max(1, (os.cpu_count() or 2) // 2)
 
 
 # The game description's tools on their fixtures, with the game build's compile commands.

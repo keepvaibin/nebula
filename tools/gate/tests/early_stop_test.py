@@ -166,7 +166,7 @@ class First(unittest.TestCase):
     def test_harness_self_runs_beside_the_build(self):
         """run_checks begins harness/self before the build, and what judges time waits for its end."""
         order, inside = [], threading.Event()
-        saved = {k: getattr(gate, k) for k in ("build_part", "unit_part", "harness_self", "machine_ready", "times_something")}
+        saved = {k: getattr(gate, k) for k in ("build_part", "unit_part", "harness_self", "machine_ready")}
 
         def build(g):
             order.append("build")
@@ -184,7 +184,7 @@ class First(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             args = gate.parser().parse_args(["--main", "--work", folder + "/w", "--build-root", folder + "/b", "--board", "", "--status", "",
                                              "--live", folder + "/live"])
-            gate.build_part, gate.harness_self, gate.times_something = build, self_check, lambda g: True
+            gate.build_part, gate.harness_self = build, self_check
             gate.unit_part = lambda g: order.append("units")
             gate.machine_ready = lambda *a, **k: True
             joined = gate.Gate.join_first
