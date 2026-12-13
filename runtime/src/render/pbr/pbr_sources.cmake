@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# The shared shading of the enhanced raster picture and the traced one: what a surface does with light, a stage's sun and
+# sky, the bloom and the display transform, for every graphics API. The shaders' half is runtime/shaders/pbr; the C++ here
+# includes the same text. Included once, at the end of the root CMakeLists.txt.
+set(galaxy_pbr_dir "${CMAKE_CURRENT_LIST_DIR}")
+
+add_library(galaxy_pbr STATIC
+    "${galaxy_pbr_dir}/bloom.cpp"
+    "${galaxy_pbr_dir}/celestial.cpp"
+    "${galaxy_pbr_dir}/display_transform.cpp"
+    "${galaxy_pbr_dir}/surface_closure.cpp")
+target_include_directories(galaxy_pbr PUBLIC "${galaxy_pbr_dir}/../../../include")
+target_compile_features(galaxy_pbr PUBLIC cxx_std_20)
+if(MSVC)
+    target_compile_options(galaxy_pbr PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
+endif()
+
+if(COMMAND galaxy_test)
+    # The white furnace over every substance (V-14, C-15), a standard and an HDR display below mid grey (V-09), the
+    # bloom's light (V-10), and the records the importer cooks (the golden files beside the test).
+    galaxy_test(galaxy_pbr_tests SOURCES "${galaxy_pbr_dir}/pbr_tests.cpp" LIBS galaxy_pbr ARGS "${galaxy_pbr_dir}")
+endif()

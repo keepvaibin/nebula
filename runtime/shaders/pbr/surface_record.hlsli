@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The 64-byte surface record in a shader: four loads of four words and no branch on what the surface is. The words are
+// galaxy/render/pbr/surface_record.h's.
+#ifndef NEBULA_PBR_SURFACE_RECORD_HLSLI
+#define NEBULA_PBR_SURFACE_RECORD_HLSLI
+
+#include "surface_closure.hlsli"
+
+static const uint kPbrNoTexture = 0x000FFFFFu;
+static const uint kPbrNoHeight = 0xFFFFu;
+
+struct PbrRecord {
+    uint4 a;
+    uint4 b;
+    uint4 c;
+    uint4 d;
+};
+
+PbrRecord pbr_load_record(ByteAddressBuffer records, uint index) {
+    PbrRecord r;
+    r.a = records.Load4(index * 64u);
+    r.b = records.Load4(index * 64u + 16u);
+    r.c = records.Load4(index * 64u + 32u);
+    r.d = records.Load4(index * 64u + 48u);
+    return r;
+}
+
+float pbr_u8(uint w, uint at) {
+    return float((w >> at) & 255u) / 255.0f;
+}
+float pbr_s8(uint w, uint at) {
+    const int wide = int((w >> at) << 24u) >> 24;
+    return max(float(wide), -127.0f) / 127.0f;
+}
+float3 pbr_colour10(uint w) {
+    const float3 v = float3(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u)) / 1023.0f;
+    return v * v;
+}
+float3 pbr_shared_exponent(uint w) {
+    return float3(float(w & 511u), float((w >> 9u) & 511u), float((w >> 18u) & 511u)) * exp2(float(w >> 27u) - 24.0f);
+}
+
+// The record's surface before its maps are read.
+PbrSurface pbr_open(PbrRecord r) {
+    PbrSurface s;
+    s.albedo = pbr_colour10(r.a.x);
+    s.transport = r.a.x >> 30u;
+    s.f0 = pbr_colour10(r.a.y);
+    s.edge_tint = pbr_colour10(r.a.z);
+    s.roughness = pbr_u8(r.a.w, 0u);
+    s.metalness = pbr_u8(r.a.w, 8u);
+    s.ior = 1.0f + pbr_u8(r.a.w, 16u);
+    s.anisotropy = pbr_s8(r.b.x, 0u);
+    s.coat = pbr_u8(r.b.x, 16u);
+    s.coat_roughness = pbr_u8(r.b.x, 24u);
+    s.coat_ior = 1.0f + pbr_u8(r.b.y, 0u);
+    s.sheen_roughness = pbr_u8(r.b.y, 8u);
+    s.thin_spread = pbr_u8(r.b.y, 16u);
+    s.sheen = pbr_colour10(r.b.z);
+    s.through = pbr_colour10(r.b.w);
+    s.depth = float(r.c.x & 0xFFFFu) / 16.0f;
+    s.film_nm = float(r.c.x >> 16u) / 16.0f;
+    s.scatter = pbr_shared_exponent(r.c.y);
+    s.emission = pbr_shared_exponent(r.c.z);
+    return s;
+}
+
+bool pbr_f0_is_art(PbrRecord r) { return (r.a.y >> 30u & 1u) != 0u; }
+bool pbr_is_fibre(PbrRecord r) { return (r.a.y >> 31u) != 0u; }
+uint pbr_cover(PbrRecord r) { return r.a.z >> 30u; }
+float pbr_cavity_share(PbrRecord r) { return pbr_u8(r.a.w, 24u); }
+float pbr_brush(PbrRecord r) { return pbr_u8(r.b.x, 8u); }
+float pbr_phase(PbrRecord r) { return pbr_s8(r.b.y, 24u); }
+bool pbr_two_sided(PbrRecord r) { return (r.b.z >> 30u & 1u) != 0u; }
+bool pbr_wet_mask(PbrRecord r) { return (r.b.z >> 31u) != 0u; }
+// A map's slot in the heap, the mesh's coordinate it is read by, and its wraps (across, down).
+uint pbr_texture_index(uint word) { return word & kPbrNoTexture; }
+uint pbr_texture_coordinate(uint word) { return (word >> 20u) & 7u; }
+uint2 pbr_texture_wraps(uint word) { return uint2((word >> 23u) & 3u, (word >> 25u) & 3u); }
+uint4 pbr_textures(PbrRecord r) { return uint4(r.c.w, r.d.x, r.d.y, r.d.z); }
+// A height map, where a pack brought one: its slot, its scale in units, the level on the mesh, its mode.
+uint pbr_height_slot(PbrRecord r) { return r.d.w & 0xFFFFu; }
+float pbr_height_scale(PbrRecord r) { const float v = pbr_u8(r.d.w, 16u); return v * v * 64.0f; }
+float pbr_height_mid(PbrRecord r) { return float((r.d.w >> 24u) & 63u) / 63.0f; }
+uint pbr_height_mode(PbrRecord r) { return r.d.w >> 30u; }
+
+#endif

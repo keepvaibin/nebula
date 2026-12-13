@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// What a surface does with light: the one closure of the enhanced raster picture and the traced one. Linear Rec.709.
+//
+// Layers from the top down, each taking its share of what the one above let through:
+//   coat       a clear layer (lacquer, wax, varnish, a wet film): a GGX lobe at its own index and roughness;
+//   sheen      the fuzz of cloth, petals and fur: light thrown back at grazing looks;
+//   mirror     the surface's own GGX lobe with its multiple scattering (Fdez-Aguera 2019), a thin film's colours
+//              (Airy) where it has one, a metal's tint near the edge;
+//   body       what enters: diffuse (wrapped by how far light wanders inside), or through a thin sheet, or into a
+//              solid or a scattering body.
+// A layer's share is its directional albedo at the look: what the parts send back sums to 1 in an even white room where
+// nothing absorbs, and never to more (the furnace test, runtime/src/render/pbr/pbr_tests.cpp, V-14). There is no floor,
+// no ambient constant and no painted term to add: a metal that faces nothing shows nothing.
+//
+// Written so C++ compiles it too (runtime/include/galaxy/render/pbr/surface_closure.h), so both renderers and the test
+// run this text and not a copy of it: `inline` on each function, no out parameters, no swizzles, no intrinsics beyond the
+// ones that header defines.
+#ifndef NEBULA_PBR_SURFACE_CLOSURE_HLSLI
+#define NEBULA_PBR_SURFACE_CLOSURE_HLSLI
+
+#include "../rt/shade_dfg.hlsli"
+
+static const float kPbrPi = 3.14159265f;
+// The table's first column: a look within 0.3 degrees of the surface.
+static const float kPbrNvLeast = 0.005f;
+// The least GGX alpha of a light's highlight: a point light on a mirror is a dot of a few pixels.
+static const float kPbrAlphaLeast = 0.002f;
+
+static const uint kPbrOpaque = 0u;
+static const uint kPbrThin = 1u;
+static const uint kPbrSolid = 2u;
+static const uint kPbrMedium = 3u;
+
+struct PbrSurface {
+    float3 albedo;        // de-lit, 0.02 to 0.90
+    float roughness;      // GGX alpha is its square
+    float metalness;
+    float ior;
+    float3 f0;            // a metal's reflectance straight on
+    float3 edge_tint;     // and its tint near 82 degrees
+    float anisotropy;     // along the tangent
+    float coat;
+    float coat_roughness;
+    float coat_ior;
+    float3 sheen;
+    float sheen_roughness;
+    uint transport;
+    float3 through;       // colour left after a thin sheet, or after `depth` units of a body
+    float thin_spread;    // thin: 0 straight on, 1 every way behind
+    float depth;
+    float3 scatter;       // how far light wanders inside, units
+    float film_nm;
+    float3 emission;      // cd/m2
+};
+
+inline float pbr_luminance(float3 c) {
+    return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
+}
+
+inline float pbr_pow5(float x) {
+    const float x2 = x * x;
+    return x2 * x2 * x;
+}
+
+// Reflectance straight on between air and a medium of index n.
+inline float pbr_f0_of(float n) {
+    const float r = (n - 1.0f) / (n + 1.0f);
+    return r * r;
+}
+
+// A and B of the lobe's split sum: of even light it reflects F0 A + B.
+inline float2 pbr_dfg(float nv, float rough) {
+    const float u = sqrt(saturate((max(nv, kPbrNvLeast) - kPbrNvLeast) / (1.0f - kPbrNvLeast))) * 31.0f;
+    const float w = saturate(rough) * 31.0f;
+    const uint x0 = min(uint(u), 30u);
+    const uint y0 = min(uint(w), 30u);
+    const float fx = u - float(x0);
+    const float fy = w - float(y0);
+    const float2 a = lerp(kShadeDfg[y0 * 32u + x0], kShadeDfg[y0 * 32u + x0 + 1u], fx);
+    const float2 b = lerp(kShadeDfg[(y0 + 1u) * 32u + x0], kShadeDfg[(y0 + 1u) * 32u + x0 + 1u], fx);
+    return lerp(a, b, fy);
+}
+
+// ---- Thin films ----
+
+// The reflectance of a film of index n and thickness d (nanometres) in air at a look, one wavelength: every reflection
+// between its faces summed (Airy). `blur` fades the bands a thick film packs closer than a channel's own width.
+inline float pbr_film1(float nv, float n, float d, float wavelength, float width) {
+    const float sin2 = (1.0f - nv * nv) / (n * n);
+    const float ct = sqrt(max(1.0f - sin2, 0.0f));
+    const float rs = (nv - n * ct) / (nv + n * ct);
+    const float rp = (n * nv - ct) / (n * nv + ct);
+    const float r = 0.5f * (rs * rs + rp * rp);
+    const float path = 2.0f * n * d * ct;
+    const float phase = 2.0f * kPbrPi * path / wavelength;
+    const float spread = kPbrPi * path * width / (wavelength * wavelength);
+    const float s2 = 0.5f - 0.5f * cos(phase) * exp(-0.5f * spread * spread);
+    const float one = 1.0f - r;
+    return 4.0f * r * s2 / max(one * one + 4.0f * r * s2, 1e-6f);
+}
+
+inline float3 pbr_film(float nv, float n, float d) {
+    return float3(pbr_film1(nv, n, d, 610.0f, 80.0f), pbr_film1(nv, n, d, 550.0f, 80.0f), pbr_film1(nv, n, d, 465.0f, 60.0f));
+}
+
+// Two faces of a thin sheet, every reflection between them summed: what it mirrors.
+inline float3 pbr_sheet_mirror(float3 r, float3 tau) {
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    const float3 rt = r * tau;
+    return r + (one - r) * (one - r) * r * tau * tau / max(one - rt * rt, float3(1e-4f, 1e-4f, 1e-4f));
+}
+
+// ---- The shares of a look ----
+
+// What each layer does with the light of one look, n.v. `coat`, `sheen` and `mirror` are what they send back of even
+// light over their lobes; `diffuse` what the body sends back over the half-sphere in front, `behind` over the one behind,
+// `straight` what goes on through the surface in one direction: a sheet's straight on, a body's refracted at `ior`. A
+// body's own colour over its length is in `straight` and `diffuse` already, for `thickness` units of it.
+struct PbrLook {
+    float nv;
+    float coat;
+    float coat_boost;
+    float3 sheen;
+    float3 mirror;
+    float3 mirror_f0;
+    float3 mirror_boost;
+    float3 diffuse;
+    float3 behind;
+    float3 straight;
+    float3 wrap;
+};
+
+// The sheen's share of a look: none straight on, its colour at the edge. Rough fuzz reaches farther in.
+inline float pbr_sheen_rise(float nv, float rough) {
+    return pow(saturate(1.0f - nv), lerp(5.0f, 1.5f, saturate(rough)));
+}
+
+// `bend`: the surface's radius of curvature in units, how far light that wanders inside may come round it (large: flat).
+inline PbrLook pbr_look(PbrSurface s, float nv_in, float thickness, float bend) {
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    PbrLook o;
+    o.nv = max(saturate(nv_in), kPbrNvLeast);
+    // The coat.
+    const float2 dc = pbr_dfg(o.nv, s.coat_roughness);
+    const float fc0 = pbr_f0_of(s.coat_ior);
+    const float coat_single = fc0 * dc.x + dc.y;
+    const float coat_e = max(dc.x + dc.y, 1e-4f);
+    const float coat_avg = fc0 + (1.0f - fc0) / 21.0f;
+    const float coat_all = coat_single + coat_single * coat_avg / (1.0f - (1.0f - coat_e) * coat_avg) * (1.0f - coat_e);
+    o.coat = saturate(s.coat) * coat_all;
+    o.coat_boost = saturate(s.coat) * coat_all / max(coat_single, 1e-4f);
+    float3 left = one * (1.0f - o.coat);
+    // The sheen.
+    o.sheen = left * s.sheen * pbr_sheen_rise(o.nv, s.sheen_roughness);
+    left = left - o.sheen;
+    // The mirror. Under a coat the surface meets the coat and not air, but a coat of 1.5 over paint of 1.5 is one body:
+    // what it loses there is the coat's to show.
+    const float dielectric = pbr_f0_of(s.ior) * (1.0f - saturate(s.coat) * 0.75f);
+    o.mirror_f0 = lerp(one * dielectric, s.f0, s.metalness);
+    const float2 d = pbr_dfg(o.nv, s.roughness);
+    const float e = max(d.x + d.y, 1e-4f);
+    const float3 single = o.mirror_f0 * d.x + one * d.y;
+    const float3 avg = o.mirror_f0 + (one - o.mirror_f0) / 21.0f;
+    float3 mirror = single + single * avg / (one - avg * (1.0f - e)) * (1.0f - e);
+    // A metal's tint toward the edge, strongest near 82 degrees and gone at 90 (Kutz 2021's curve, at the look).
+    const float edge = saturate(o.nv * pow(1.0f - o.nv, 6.0f) * 13.0f) * s.metalness;
+    mirror = mirror * lerp(one, s.edge_tint, edge);
+    const bool thin = s.transport == kPbrThin;
+    if (s.film_nm > 0.0f) {
+        mirror = lerp(pbr_film(o.nv, s.ior, s.film_nm), mirror, s.metalness);
+    } else if (thin) {
+        mirror = pbr_sheet_mirror(mirror, s.through);
+    }
+    mirror = saturate(mirror);
+    o.mirror = left * mirror;
+    o.mirror_boost = o.mirror / max(single, one * 1e-4f);
+    left = (left - o.mirror) * (1.0f - s.metalness);
+    // The body.
+    o.diffuse = float3(0.0f, 0.0f, 0.0f);
+    o.behind = float3(0.0f, 0.0f, 0.0f);
+    o.straight = float3(0.0f, 0.0f, 0.0f);
+    if (s.transport == kPbrOpaque) {
+        o.diffuse = left * s.albedo;
+    } else if (thin) {
+        // What does not pass the sheet meets its own colour.
+        o.diffuse = left * (one - s.through) * s.albedo;
+        o.behind = left * s.through * s.thin_spread;
+        o.straight = left * s.through * (1.0f - s.thin_spread);
+    } else {
+        const float3 kept = pow(saturate(s.through), one * (max(thickness, 0.0f) / max(s.depth, 1e-3f)));
+        o.straight = left * kept;
+        if (s.transport == kPbrMedium) {
+            // What the body takes out of the way through, it scatters: back out by its own colour.
+            o.diffuse = left * (one - kept) * s.albedo;
+        }
+    }
+    // Light that wanders `scatter` units comes out round a bend of `bend` units: the shade's edge softens, the sum stays.
+    const float3 reach = s.scatter / (s.scatter + one * max(bend, 1e-3f));
+    o.wrap = s.transport == kPbrThin ? float3(0.0f, 0.0f, 0.0f) : saturate(reach);
+    return o;
+}
+
+// ---- One light ----
+
+// GGX with its own width along the tangent and across it, and Smith's height-correlated visibility (Heitz 2014).
+inline float pbr_ggx(float nh, float th, float bh, float at, float ab) {
+    const float x = th / at;
+    const float y = bh / ab;
+    const float k = x * x + y * y + nh * nh;
+    return 1.0f / (kPbrPi * at * ab * k * k);
+}
+
+inline float pbr_smith(float nv, float tv, float bv, float nl, float tl, float bl, float at, float ab) {
+    const float gv = nl * sqrt(tv * tv * at * at + bv * bv * ab * ab + nv * nv);
+    const float gl = nv * sqrt(tl * tl * at * at + bl * bl * ab * ab + nl * nl);
+    return 0.5f / max(gv + gl, 1e-7f);
+}
+
+// The GGX widths along the tangent and across it; their product is alpha squared at every anisotropy.
+inline float2 pbr_alphas(float rough, float anisotropy) {
+    const float alpha = max(rough * rough, kPbrAlphaLeast);
+    const float aspect = sqrt(1.0f - 0.9f * abs(anisotropy));
+    const float wide = min(alpha / aspect, 1.0f);
+    const float narrow = max(alpha * aspect, kPbrAlphaLeast);
+    return anisotropy >= 0.0f ? float2(wide, narrow) : float2(narrow, wide);
+}
+
+// What a brushed lobe's boost is times at a look: the share in PbrLook is for a lobe as wide every way round, and along
+// the brush the lobe is wider, across it narrower. With this the lobe sums to its share from every side.
+inline float3 pbr_brushed(PbrSurface s, PbrLook o, float3 v, float2 a) {
+    const float flat_ = max(v.x * v.x + v.y * v.y, 1e-8f);
+    const float wide = sqrt((v.x * v.x * a.x * a.x + v.y * v.y * a.y * a.y) / flat_);
+    const float2 even = pbr_dfg(o.nv, s.roughness);
+    const float2 here = pbr_dfg(o.nv, sqrt(wide));
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    return (o.mirror_f0 * even.x + one * even.y) / max(o.mirror_f0 * here.x + one * here.y, one * 1e-4f);
+}
+
+// What the surface sends to the eye of a light of unit irradiance on a face square to it: reflectance times n.l, with
+// the straight and refracted ways left out (they are rays, not lobes). `v` toward the eye and `l` toward the light in
+// the surface's own frame: z the normal, x the tangent. A light behind the surface (l.z < 0) comes through it.
+inline float3 pbr_light(PbrSurface s, PbrLook o, float3 v, float3 l) {
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    // The body, its edge wrapped: (n.l + w) / (1 + w)^2 over every n.l above -w sums to 1 whatever w is.
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    const float3 facing = max(one * l.z + o.wrap, float3(0.0f, 0.0f, 0.0f));
+    sum = sum + o.diffuse * facing / ((one + o.wrap) * (one + o.wrap)) / kPbrPi;
+    if (l.z < 0.0f) {
+        return sum + o.behind * (-l.z) / kPbrPi;
+    }
+    // The sheen leans to grazing lights too: (1 - n.l)^m over the half-sphere sums to 2 / ((m + 1)(m + 2)).
+    const float m = lerp(3.0f, 1.0f, saturate(s.sheen_roughness));
+    sum = sum + o.sheen * (pow(1.0f - l.z, m) * (m + 1.0f) * (m + 2.0f) * 0.5f * l.z / kPbrPi);
+    const float3 h = normalize(v + l);
+    const float vh = saturate(dot(v, h));
+    const float rise = pbr_pow5(1.0f - vh);
+    const float nv = max(v.z, kPbrNvLeast);
+    if (s.coat > 0.0f) {
+        const float ac = max(s.coat_roughness * s.coat_roughness, kPbrAlphaLeast);
+        const float fc0 = pbr_f0_of(s.coat_ior);
+        const float fc = fc0 + (1.0f - fc0) * rise;
+        const float lobe = pbr_ggx(h.z, h.x, h.y, ac, ac) * pbr_smith(nv, v.x, v.y, l.z, l.x, l.y, ac, ac) * l.z;
+        sum = sum + one * (fc * o.coat_boost * lobe);
+    }
+    const float2 a = pbr_alphas(s.roughness, s.anisotropy);
+    const float3 f = o.mirror_f0 + (one - o.mirror_f0) * rise;
+    const float lobe = pbr_ggx(h.z, h.x, h.y, a.x, a.y) * pbr_smith(nv, v.x, v.y, l.z, l.x, l.y, a.x, a.y) * l.z;
+    if (s.anisotropy != 0.0f) {
+        return sum + f * o.mirror_boost * pbr_brushed(s, o, v, a) * lobe;
+    }
+    return sum + f * o.mirror_boost * lobe;
+}
+
+// What the surface sends to the eye in all: the light that reaches it from every side but its mirrors (irradiance / pi
+// in front and behind), the radiance its coat and its own mirror bring (each filtered over its lobe), what is seen
+// through it, the lights' part (the sum of pbr_light times each light's irradiance), and its own light.
+inline float3 pbr_gather(PbrSurface s, PbrLook o, float3 front, float3 behind, float3 coat_sees, float3 mirror_sees, float3 beyond, float3 lights) {
+    return (o.diffuse + o.sheen) * front + o.behind * behind + coat_sees * o.coat + o.mirror * mirror_sees + o.straight * beyond + lights +
+           s.emission;
+}
+
+#endif
