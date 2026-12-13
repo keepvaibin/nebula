@@ -7,6 +7,7 @@
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/System/NebulaArena.hpp"
@@ -19,6 +20,25 @@ namespace {
     const f32 sTexSpeedU = -0.004f;
     const f32 sIndirectScale = 0.15f;
     const f32 sEnvMapScale = 0.6f;
+    // 1024 repeats: below 2^10 a float holds a scroll to 2^-14 of a repeat (a sixteenth of a texel of a 1024 map), and a
+    // step of 0.001 keeps its rate within 3%.
+    const f32 cScrollBound = 1024.0f;
+    // T1/T2 (audit 01 2.5; audit 03 W3): a visual scroll or angle is a running sum, never wrapped, so the renderer's
+    // pictures between two game steps never sweep back across a repeat. It is kept within `bound`, a whole number of
+    // repeats chosen so the value stays exact to far under a texel (scrolls) or inside the range the shaders' sine and
+    // cosine are specified over (angles). Taking `bound` off is exact (Sterbenz: the value is within [bound, 2 bound])
+    // and shows the same texels and the same angle; `rRebased` is set on that step, so the owner can start a new motion
+    // life and the step is shown at its own value, never blended across the jump. No gameplay value reads these sums.
+    void advanceVisualSum(f32& rValue, f32 step, f32 bound, bool& rRebased) {
+        rValue += step;
+        if (rValue >= bound) {
+            rValue -= bound;
+            rRebased = true;
+        } else if (rValue <= -bound) {
+            rValue += bound;
+            rRebased = true;
+        }
+    }
 
     static NebulaColor8 sStageColor0 = {0x14, 0x65, 0xFF, 0xB9};
 };  // namespace
@@ -38,7 +58,11 @@ void OceanRingPipeOutside::init(const TableIter& /*rIter*/) {
 }
 
 void OceanRingPipeOutside::movement() {
-    mTexU = MR::repeat(mTexU + ::sTexSpeedU, 0.0f, 1.0f);
+    bool rebased = false;
+    advanceVisualSum(mTexU, ::sTexSpeedU, ::cScrollBound, rebased);
+    if (rebased) {
+        MotionSignal::newLife(this);
+    }
 }
 
 void OceanRingPipeOutside::initMesh() {

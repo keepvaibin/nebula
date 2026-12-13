@@ -631,6 +631,18 @@ add_test(NAME galaxy_text_check COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CM
 
 set(rt runtime/src)
 set(render_src runtime/src/render)
+# The native water engine's core (runtime/src/render/water; audit 03 §5-§6 and §11): the bodies' boundary-clipped
+# surfaces, the waves' CPU reference, and the per-frame planners. No GPU code; its shaders are runtime/shaders/water.
+add_library(galaxy_water STATIC ${render_src}/water/water_geometry.cpp ${render_src}/water/water_waves.cpp
+    ${render_src}/water/water_plan.cpp)
+target_include_directories(galaxy_water PUBLIC runtime/include)
+target_compile_features(galaxy_water PUBLIC cxx_std_20)
+if(MSVC)
+    target_compile_options(galaxy_water PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
+endif()
+# Its tests: T1 (Beach Bowl's rim), T4 (the player zone), T15 (IceStep), T17 (the stagger), T18 (R1), each with its
+# planted fault refused.
+galaxy_test(galaxy_water_tests SOURCES ${render_src}/water/water_tests.cpp LIBS galaxy_water)
 # The update core of the desktop hosts (runtime/src/update), with a stand-in transport and platform.
 galaxy_test(galaxy_update_tests SOURCES ${rt}/update/update.cpp ${rt}/update/update_crypto.cpp ${rt}/update/update_tests.cpp
     LIBS galaxy_atomic_file shell32 ARGS "${CMAKE_CURRENT_SOURCE_DIR}/installer/release-public-key.xml")

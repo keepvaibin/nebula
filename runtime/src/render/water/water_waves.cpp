@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The water's waves (water_waves.h; audit 03 §5.3, O2-O4, T4, T15, T17).
+#include "galaxy/render/water/water_waves.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace galaxy::render::water {
+namespace {
+
+constexpr float kPi = std::numbers::pi_v<float>;
+constexpr double kPiD = std::numbers::pi;
+
+// PCG32 (O'Neill 2014), the stream fixed by the seed: the same h~0 on every machine.
+struct Pcg32 {
+    std::uint64_t state = 0;
+    std::uint64_t inc = 0;
+    explicit Pcg32(std::uint64_t seed, std::uint64_t stream) {
+        inc = (stream << 1u) | 1u;
+        next();
+        state += seed;
+        next();
+    }
+    std::uint32_t next() {
+        const std::uint64_t old = state;
+        state = old * 6364136223846793005ULL + inc;
+        const auto xorshifted = static_cast<std::uint32_t>(((old >> 18u) ^ old) >> 27u);
+        const auto rot = static_cast<std::uint32_t>(old >> 59u);
+        return (xorshifted >> rot) | (xorshifted << ((32u - rot) & 31u));
+    }
+    // (0, 1]
+    double uniform() { return (static_cast<double>(next()) + 1.0) / 4294967296.0; }
+};
+
+// A standard normal pair (Box-Muller).
+std::complex<double> gaussian_pair(Pcg32& rng) {
+    const double u1 = rng.uniform();
+    const double u2 = rng.uniform();
+    const double r = std::sqrt(-2.0 * std::log(u1));
+    return {r * std::cos(2.0 * kPiD * u2), r * std::sin(2.0 * kPiD * u2)};
+}
+
+float wave_number(std::uint32_t index, float tile) {
+    return 2.0f * kPi * (static_cast<float>(index) - 128.0f) / tile;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------------------------------------------
+// W0.
+
+float bowl_height(float phase_x, float phase_z, float x, float z) noexcept {
+    // OceanBowlPoint::calcHeightStatic: sin((phaseX + 0.003 x) + 0.003 z) * 30 + sin(phaseZ + 0.003 z) * 40.
+    return std::sin((phase_x + 0.003f * x) + 0.003f * z) * 30.0f + std::sin(phase_z + 0.003f * z) * 40.0f;
+}
+
+Vec2 bowl_gradient(float phase_x, float phase_z, float x, float z) noexcept {
+    const float a = std::cos((phase_x + 0.003f * x) + 0.003f * z) * 30.0f * 0.003f;
+    const float b = std::cos(phase_z + 0.003f * z) * 40.0f * 0.003f;
+    return {a, a + b};
+}
+
+float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
+                  float rate) noexcept {
+    // WaterPoint::calcHeight: mHeight * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
+    return rate * (height1 * std::sin(theta1 + 0.003f * across + 0.0003f * along) +
+                   height2 * std::sin(theta2 + 0.0025f * along));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The spectrum.
+
+float dispersion(float k, float depth) noexcept {
+    return std::sqrt(kGravity * k * std::tanh(std::min(k * depth, 20.0f)));
+}
+
+float jonswap(const WaveSpectrum& s, float omega) noexcept {
+    if (omega <= 0.0f) {
+        return 0.0f;
+    }
+    const double g = kGravity;
+    const double u = s.wind_speed;
+    const double f = s.fetch;
+    const double alpha = 0.076 * std::pow(u * u / (f * g), 0.22);
+    const double wp = 22.0 * std::cbrt(g * g / (u * f));
+    const double w = omega;
+    const double sigma = w <= wp ? 0.07 : 0.09;
+    const double r = std::exp(-(w - wp) * (w - wp) / (2.0 * sigma * sigma * wp * wp));
+    const double pm = alpha * g * g / std::pow(w, 5.0) * std::exp(-1.25 * std::pow(wp / w, 4.0));
+    return static_cast<float>(pm * std::pow(static_cast<double>(s.peak_enhancement), r));
+}
+
+float directional_spread(const WaveSpectrum& s, float theta) noexcept {
+    double d = static_cast<double>(theta) - static_cast<double>(s.direction);
+    while (d > kPiD) {
+        d -= 2.0 * kPiD;
+    }
+    while (d < -kPiD) {
+        d += 2.0 * kPiD;
+    }
+    const double sp = s.spread;
+    // Q(s) = 2^(2s-1) Gamma(s+1)^2 / (pi Gamma(2s+1)), so the integral over [-pi, pi] is 1.
+    const double log_q = (2.0 * sp - 1.0) * std::log(2.0) + 2.0 * std::lgamma(sp + 1.0) - std::log(kPiD) -
+                         std::lgamma(2.0 * sp + 1.0);
+    return static_cast<float>(std::exp(log_q) * std::pow(std::cos(0.5 * d), 2.0 * sp));
+}
+
+std::array<CascadeBand, 3> cascade_bands() noexcept {
+    const auto& tiles = WaveSpectrum::kTiles;
+    // A finer cascade carries the wavelengths of at most a sixth of its tile (six periods a tile, so its repeat does
+    // not read); the coarser one carries everything up to there.
+    const float split01 = 2.0f * kPi * 6.0f / tiles[1];
+    const float split12 = 2.0f * kPi * 6.0f / tiles[2];
+    const float nyquist2 = 2.0f * kPi * 128.0f / tiles[2];
+    return {CascadeBand{2.0f * kPi / tiles[0], split01}, CascadeBand{split01, split12}, CascadeBand{split12, nyquist2}};
+}
+
+std::vector<std::complex<float>> initial_spectrum(const WaveSpectrum& spectrum, std::uint32_t cascade,
+                                                  std::uint32_t seed) {
+    constexpr std::uint32_t n = WaveSpectrum::kSize;
+    std::vector<std::complex<float>> h0(static_cast<std::size_t>(n) * n);
+    const float tile = WaveSpectrum::kTiles[cascade];
+    const CascadeBand band = cascade_bands()[cascade];
+    const double dk = 2.0 * kPiD / tile;
+    Pcg32 rng(seed, 0x9E3779B97F4A7C15ULL + cascade);
+    for (std::uint32_t m = 0; m < n; ++m) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const std::complex<double> xi = gaussian_pair(rng);  // drawn for every cell: the field is seed-stable
+            const float kx = wave_number(i, tile);
+            const float kz = wave_number(m, tile);
+            const float k = std::sqrt(kx * kx + kz * kz);
+            if (k <= 0.0f || k < band.k_min || k >= band.k_max) {
+                continue;
+            }
+            const float w = dispersion(k);
+            const float dwdk = kGravity / (2.0f * w);
+            // S(kx, kz) = S(w) dw/dk / k D(theta): the spectrum per unit wave-vector area.
+            const double sk = static_cast<double>(jonswap(spectrum, w)) * dwdk / k *
+                              directional_spread(spectrum, std::atan2(kz, kx));
+            const double amp = std::sqrt(sk * dk * dk / 2.0);
+            h0[static_cast<std::size_t>(m) * n + i] =
+                std::complex<float>(static_cast<float>(xi.real() * amp), static_cast<float>(xi.imag() * amp));
+        }
+    }
+    return h0;
+}
+
+CascadeConstants cascade_constants(const std::vector<std::complex<float>>& h0, std::uint32_t cascade) {
+    constexpr std::uint32_t n = WaveSpectrum::kSize;
+    CascadeConstants c;
+    c.tile = WaveSpectrum::kTiles[cascade];
+    double m0 = 0.0;
+    double mk = 0.0;
+    double slope = 0.0;
+    std::array<double, 9> filtered{};
+    for (std::uint32_t m = 0; m < n; ++m) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const double e = 2.0 * std::norm(h0[static_cast<std::size_t>(m) * n + i]);  // E|h~(k, t)|^2
+            if (e == 0.0) {
+                continue;
+            }
+            const double kx = wave_number(i, c.tile);
+            const double kz = wave_number(m, c.tile);
+            const double k2 = kx * kx + kz * kz;
+            m0 += e;
+            mk += std::sqrt(k2) * e;
+            slope += k2 * e;
+            const int ix = std::abs(static_cast<int>(i) - 128);
+            const int iz = std::abs(static_cast<int>(m) - 128);
+            for (int level = 1; level < 9; ++level) {
+                const int nyq = 128 >> level;
+                if (ix > nyq || iz > nyq) {
+                    filtered[static_cast<std::size_t>(level)] += k2 * e;
+                }
+            }
+        }
+    }
+    c.k_mean = m0 > 0.0 ? static_cast<float>(mk / m0) : 0.0f;
+    c.significant_height = static_cast<float>(4.0 * std::sqrt(m0));
+    c.slope_rms = static_cast<float>(std::sqrt(slope));
+    for (std::size_t l = 0; l < filtered.size(); ++l) {
+        c.filtered_slope_variance[l] = static_cast<float>(filtered[l]);
+    }
+    return c;
+}
+
+void stockham_radix4_inverse_256(std::array<std::complex<float>, 256>& data) noexcept {
+    std::array<std::complex<float>, 256> a = data;
+    std::array<std::complex<float>, 256> b{};
+    for (std::uint32_t ns = 1; ns < 256; ns *= 4) {
+        for (std::uint32_t j = 0; j < 64; ++j) {
+            const float angle = 2.0f * kPi * static_cast<float>(j % ns) / static_cast<float>(ns * 4);
+            std::complex<float> v[4];
+            for (std::uint32_t r = 0; r < 4; ++r) {
+                const float ar = angle * static_cast<float>(r);
+                v[r] = a[j + r * 64] * std::complex<float>(std::cos(ar), std::sin(ar));
+            }
+            // The inverse radix-4 butterfly (e^{+2 pi i r m / 4}).
+            const std::complex<float> a0 = v[0] + v[2];
+            const std::complex<float> a1 = v[0] - v[2];
+            const std::complex<float> a2 = v[1] + v[3];
+            const std::complex<float> d = v[1] - v[3];
+            const std::complex<float> a3(-d.imag(), d.real());  // i (v1 - v3)
+            const std::uint32_t idx = (j / ns) * ns * 4 + (j % ns);
+            b[idx] = a0 + a2;
+            b[idx + ns] = a1 + a3;
+            b[idx + 2 * ns] = a0 - a2;
+            b[idx + 3 * ns] = a1 - a3;
+        }
+        a = b;
+    }
+    data = a;
+}
+
+CascadeField evaluate_cascade(const std::vector<std::complex<float>>& h0, float tile, float t, float choppiness) {
+    constexpr std::uint32_t n = WaveSpectrum::kSize;
+    using C = std::complex<float>;
+    std::array<std::vector<C>, 4> fields;
+    for (auto& f : fields) {
+        f.assign(static_cast<std::size_t>(n) * n, C{});
+    }
+    for (std::uint32_t m = 0; m < n; ++m) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const float kx = wave_number(i, tile);
+            const float kz = wave_number(m, tile);
+            const float k = std::sqrt(kx * kx + kz * kz);
+            const std::size_t at = static_cast<std::size_t>(m) * n + i;
+            if (k <= 0.0f) {
+                continue;
+            }
+            const std::size_t neg = static_cast<std::size_t>((n - m) & (n - 1)) * n + ((n - i) & (n - 1));
+            const float w = dispersion(k);
+            const C e(std::cos(w * t), std::sin(w * t));
+            const C h = h0[at] * e + std::conj(h0[neg]) * std::conj(e);
+            const C i_unit(0.0f, 1.0f);
+            const C dx = -i_unit * (kx / k) * h;
+            const C dz = -i_unit * (kz / k) * h;
+            const C hx = i_unit * kx * h;
+            const C hz = i_unit * kz * h;
+            const C dxx = (kx * kx / k) * h;
+            const C dzz = (kz * kz / k) * h;
+            const C dxz = (kx * kz / k) * h;
+            fields[0][at] = dx + i_unit * h;
+            fields[1][at] = dz + i_unit * hx;
+            fields[2][at] = hz + i_unit * dxx;
+            fields[3][at] = dzz + i_unit * dxz;
+        }
+    }
+    // Rows (along x for each z), then columns, then (-1)^(x+z) for the centred spectrum.
+    std::array<C, 256> line{};
+    for (auto& f : fields) {
+        for (std::uint32_t m = 0; m < n; ++m) {
+            for (std::uint32_t i = 0; i < n; ++i) {
+                line[i] = f[static_cast<std::size_t>(m) * n + i];
+            }
+            stockham_radix4_inverse_256(line);
+            for (std::uint32_t x = 0; x < n; ++x) {
+                f[static_cast<std::size_t>(m) * n + x] = line[x];
+            }
+        }
+        for (std::uint32_t x = 0; x < n; ++x) {
+            for (std::uint32_t m = 0; m < n; ++m) {
+                line[m] = f[static_cast<std::size_t>(m) * n + x];
+            }
+            stockham_radix4_inverse_256(line);
+            for (std::uint32_t z = 0; z < n; ++z) {
+                const float sign = ((x + z) & 1u) != 0 ? -1.0f : 1.0f;
+                f[static_cast<std::size_t>(z) * n + x] = line[z] * sign;
+            }
+        }
+    }
+    CascadeField out;
+    out.displacement.resize(static_cast<std::size_t>(n) * n);
+    out.slopes.resize(static_cast<std::size_t>(n) * n);
+    const float l = choppiness;
+    for (std::size_t p = 0; p < out.displacement.size(); ++p) {
+        const float dx = fields[0][p].real();
+        const float h = fields[0][p].imag();
+        const float dz = fields[1][p].real();
+        const float hx = fields[1][p].imag();
+        const float hz = fields[2][p].real();
+        const float dxx = fields[2][p].imag();
+        const float dzz = fields[3][p].real();
+        const float dxz = fields[3][p].imag();
+        const float jac = (1.0f + l * dxx) * (1.0f + l * dzz) - (l * dxz) * (l * dxz);
+        out.displacement[p] = {l * dx, h, l * dz, jac};
+        out.slopes[p] = {hx, hz};
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// O3.
+
+float cascade_period(float tile) noexcept { return std::sqrt(2.0f * kPi * tile / kGravity); }
+
+std::array<bool, 3> CascadeStagger::plan(double t, double dt) noexcept {
+    std::array<bool, 3> run{};
+    for (std::size_t c = 0; c < 3; ++c) {
+        const double bound = static_cast<double>(cascade_period(WaveSpectrum::kTiles[c])) / divisions_;
+        const double stale = t - computed_at_[c];
+        // Recomputed when this frame would reach the bound, or skipping it would make the next update jump past it.
+        run[c] = !started_ || stale >= bound || stale + dt > bound;
+        if (run[c]) {
+            computed_at_[c] = t;
+        }
+    }
+    started_ = true;
+    return run;
+}
+
+void CascadeStagger::reset() noexcept {
+    computed_at_ = {-1.0e9, -1.0e9, -1.0e9};
+    started_ = false;
+}
+
+float stagger_phase_error_degrees(float tile, double t, double computed) noexcept {
+    return static_cast<float>(360.0 * (t - computed) / static_cast<double>(cascade_period(tile)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// T4.
+
+float detail_cap(float anchor_distance, float depth, float open_cap) noexcept {
+    const float near_cap = std::min(kDetailCapMax, kDetailCapDepth * std::max(depth, 0.0f));
+    if (anchor_distance <= kPlayerZone) {
+        return near_cap;
+    }
+    const float f = std::clamp((anchor_distance - kPlayerZone) / kPlayerZoneFade, 0.0f, 1.0f);
+    if (open_cap > 0.0f) {
+        return near_cap + (std::max(open_cap, near_cap) - near_cap) * f;
+    }
+    if (f >= 1.0f) {
+        return -1.0f;  // the full spectrum
+    }
+    return near_cap / (1.0f - f);
+}
+
+Vec3 capped_detail(Vec3 displacement, float ripple, float cap, float h0_slope) noexcept {
+    Vec3 d{displacement.x, displacement.y + ripple, displacement.z};
+    if (cap < 0.0f) {
+        return d;
+    }
+    const float side = std::sqrt(d.x * d.x + d.z * d.z);
+    const float error = std::fabs(d.y) + std::max(h0_slope, 0.0f) * side;
+    const float target = kWaterlineReserve * cap;
+    float scale = 1.0f;
+    if (error > target) {
+        scale = target / error;
+    }
+    if (side * scale > cap) {
+        scale = cap / side;
+    }
+    return d * scale;
+}
+
+float bowl_slope_bound(float phase_x, float phase_z, float x, float z, float cap) noexcept {
+    return length(bowl_gradient(phase_x, phase_z, x, z)) + 0.5f * kBowlCurvature * std::max(cap, 0.0f);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// O4, T15.
+
+float ripple_courant(float texel, float dt) noexcept { return kRippleSpeed * dt / texel; }
+
+RippleGrid::RippleGrid(std::uint32_t n, float texel_units, Vec2 origin_world)
+    : size(n), texel(texel_units), origin(origin_world), now(static_cast<std::size_t>(n) * n, 0.0f),
+      before(static_cast<std::size_t>(n) * n, 0.0f), mask(static_cast<std::size_t>(n) * n, 0) {}
+
+namespace {
+
+bool under_tile(const IceStepMask& tiles, Vec2 p) {
+    for (std::uint32_t i = 0; i < std::min(tiles.count, IceStepMask::kMaxTiles); ++i) {
+        const IceStepTile& t = tiles.tiles[i];
+        const float dx = p.x - t.position.x;
+        const float dz = p.y - t.position.z;
+        if (dx * dx + dz * dz <= t.radius * t.radius) {
+            return true;
+        }
+    }
+    return false;
+}
+
+Vec2 texel_centre(const RippleGrid& g, std::uint32_t x, std::uint32_t y) {
+    return {g.origin.x + static_cast<float>(x) * g.texel, g.origin.y + static_cast<float>(y) * g.texel};
+}
+
+}  // namespace
+
+float RippleGrid::energy_under(const IceStepMask& tiles) const noexcept {
+    double e = 0.0;
+    for (std::uint32_t y = 0; y < size; ++y) {
+        for (std::uint32_t x = 0; x < size; ++x) {
+            if (under_tile(tiles, texel_centre(*this, x, y))) {
+                const std::size_t i = static_cast<std::size_t>(y) * size + x;
+                e += static_cast<double>(now[i]) * now[i] + static_cast<double>(now[i] - before[i]) * (now[i] - before[i]);
+            }
+        }
+    }
+    return static_cast<float>(e);
+}
+
+float RippleGrid::total_energy() const noexcept {
+    double e = 0.0;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        e += static_cast<double>(now[i]) * now[i] + static_cast<double>(now[i] - before[i]) * (now[i] - before[i]);
+    }
+    return static_cast<float>(e);
+}
+
+void rasterize_ice_mask(RippleGrid& grid, const IceStepMask& tiles) noexcept {
+    for (std::uint32_t y = 0; y < grid.size; ++y) {
+        for (std::uint32_t x = 0; x < grid.size; ++x) {
+            grid.mask[static_cast<std::size_t>(y) * grid.size + x] = under_tile(tiles, texel_centre(grid, x, y)) ? 1 : 0;
+        }
+    }
+}
+
+void inject_ripples(RippleGrid& grid, const std::vector<RippleInjector>& injectors) noexcept {
+    for (const RippleInjector& j : injectors) {
+        const float r = std::max(j.radius, grid.texel);
+        const int cx = static_cast<int>(std::lround((j.position.x - grid.origin.x) / grid.texel));
+        const int cy = static_cast<int>(std::lround((j.position.z - grid.origin.y) / grid.texel));
+        const int reach = static_cast<int>(std::ceil(r / grid.texel));
+        for (int y = cy - reach; y <= cy + reach; ++y) {
+            for (int x = cx - reach; x <= cx + reach; ++x) {
+                if (x < 0 || y < 0 || x >= static_cast<int>(grid.size) || y >= static_cast<int>(grid.size)) {
+                    continue;
+                }
+                const Vec2 p = texel_centre(grid, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
+                const float d = std::sqrt((p.x - j.position.x) * (p.x - j.position.x) +
+                                          (p.y - j.position.z) * (p.y - j.position.z));
+                if (d >= r) {
+                    continue;
+                }
+                const float c = std::cos(0.5f * kPi * d / r);
+                grid.now[static_cast<std::size_t>(y) * grid.size + static_cast<std::size_t>(x)] += j.strength * c * c;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < grid.now.size(); ++i) {
+        if (grid.mask[i] != 0) {
+            grid.now[i] = 0.0f;
+            grid.before[i] = 0.0f;
+        }
+    }
+}
+
+void ripple_substep(RippleGrid& grid, float dt, bool use_mask) noexcept {
+    const float courant = ripple_courant(grid.texel, dt);
+    const float c2 = courant * courant;
+    const std::uint32_t n = grid.size;
+    std::vector<float> next(grid.now.size(), 0.0f);
+    const auto at = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= static_cast<int>(n) || y >= static_cast<int>(n)) {
+            return 0.0f;  // the grid's edge: a fixed zero
+        }
+        return grid.now[static_cast<std::size_t>(y) * n + static_cast<std::size_t>(x)];
+    };
+    for (std::uint32_t y = 0; y < n; ++y) {
+        for (std::uint32_t x = 0; x < n; ++x) {
+            const std::size_t i = static_cast<std::size_t>(y) * n + x;
+            if (use_mask && grid.mask[i] != 0) {
+                next[i] = 0.0f;
+                continue;
+            }
+            const int ix = static_cast<int>(x);
+            const int iy = static_cast<int>(y);
+            const float lap = at(ix - 1, iy) + at(ix + 1, iy) + at(ix, iy - 1) + at(ix, iy + 1) - 4.0f * grid.now[i];
+            next[i] = grid.now[i] + (grid.now[i] - grid.before[i]) * (1.0f - kRippleDamping) + c2 * lap;
+        }
+    }
+    grid.before = grid.now;
+    grid.now = std::move(next);
+}
+
+}  // namespace galaxy::render::water
