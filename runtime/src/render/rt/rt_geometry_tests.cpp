@@ -9,6 +9,8 @@
 #include "galaxy/render/detail_governor.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
+#include "galaxy/render/rt/height_displace.h"
+#include "galaxy/render/rt/rt_offset.h"
 #include "galaxy/render/rt/vis_buffer.h"
 #include "render/core/rt_walk.h"
 #include "render/rt/rt_backend_fake.h"
@@ -17,6 +19,7 @@
 #include "render/rt/rt_scene.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -886,6 +889,231 @@ bool no_detail_level_drops_curved_geometry() {
     return ok;
 }
 
+// 4.3: Wachter-Binder offsets. A ray that leaves a triangle's hit (computed in floats, so off the plane by its rounding)
+// from offset_ray along the geometric normal turned to the ray's side never meets its own triangle again, for
+// reflection and transmission alike, at every magnitude from the eye's neighbourhood to far scenery.
+float own_triangle_t(const OffsetVec p[3], OffsetVec o, OffsetVec d) {
+    // Moller-Trumbore in floats, as the hardware's test: the t of a hit with t > 0 inside, else -1.
+    const OffsetVec e1{p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z}, e2{p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z};
+    const OffsetVec q{d.y * e2.z - d.z * e2.y, d.z * e2.x - d.x * e2.z, d.x * e2.y - d.y * e2.x};
+    const float det = e1.x * q.x + e1.y * q.y + e1.z * q.z;
+    if (det == 0.0f) {
+        return -1.0f;
+    }
+    const OffsetVec s{o.x - p[0].x, o.y - p[0].y, o.z - p[0].z};
+    const float u = (s.x * q.x + s.y * q.y + s.z * q.z) / det;
+    const OffsetVec r{s.y * e1.z - s.z * e1.y, s.z * e1.x - s.x * e1.z, s.x * e1.y - s.y * e1.x};
+    const float v = (d.x * r.x + d.y * r.y + d.z * r.z) / det;
+    const float t = (e2.x * r.x + e2.y * r.y + e2.z * r.z) / det;
+    return u >= 0.0f && v >= 0.0f && u + v <= 1.0f && t > 0.0f ? t : -1.0f;
+}
+
+bool offset_rays_never_meet_their_own_triangle() {
+    std::uint32_t own_hits = 0u, rays = 0u;
+    std::uint32_t seed = 12345u;
+    const auto next = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8u) / 16777216.0f;
+    };
+    const float magnitudes[] = {0.01f, 1.0f, 100.0f, 10000.0f, 200000.0f};
+    for (const float magnitude : magnitudes) {
+        for (unsigned trial = 0; trial < 400u; ++trial) {
+            OffsetVec p[3];
+            for (auto& corner : p) {
+                corner = {magnitude * (next() * 2.0f - 1.0f), magnitude * (next() * 2.0f - 1.0f), magnitude * (next() * 2.0f - 1.0f)};
+            }
+            const OffsetVec e1{p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z}, e2{p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z};
+            OffsetVec ng{e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x};
+            const float len = std::sqrt(ng.x * ng.x + ng.y * ng.y + ng.z * ng.z);
+            if (!(len > 1e-6f * magnitude * magnitude)) {
+                continue;
+            }
+            ng = {ng.x / len, ng.y / len, ng.z / len};
+            // The hit: a point inside, in floats.
+            float b1 = next(), b2 = next();
+            if (b1 + b2 > 1.0f) {
+                b1 = 1.0f - b1;
+                b2 = 1.0f - b2;
+            }
+            const OffsetVec hit{p[0].x + b1 * e1.x + b2 * e2.x, p[0].y + b1 * e1.y + b2 * e2.y, p[0].z + b1 * e1.z + b2 * e2.z};
+            // A new ray each way: a reflection (ng's side) and a transmission (the other side), at a grazing angle too.
+            for (unsigned k = 0; k < 4u; ++k) {
+                OffsetVec dir{next() * 2.0f - 1.0f, next() * 2.0f - 1.0f, next() * 2.0f - 1.0f};
+                const float along = dir.x * ng.x + dir.y * ng.y + dir.z * ng.z;
+                const float want = (k & 1u) != 0u ? -1.0f : 1.0f;     // reflection, transmission
+                const float lean = (k & 2u) != 0u ? 0.02f : 0.5f;     // grazing, steep
+                const float shift = want * lean - along;
+                dir = {dir.x + shift * ng.x, dir.y + shift * ng.y, dir.z + shift * ng.z};
+                const OffsetVec origin = offset_ray(hit, offset_side(ng, dir));
+                own_hits += own_triangle_t(p, origin, dir) > 0.0f ? 1u : 0u;
+                ++rays;
+            }
+        }
+    }
+    bool ok = expect(rays > 6000u && own_hits == 0u, "a ray offset to its own side never meets its own triangle (reflection and transmission)");
+    // Near the origin the move is a fixed small one; far away it is a number of float steps.
+    const OffsetVec up{0.0f, 0.0f, 1.0f};
+    const OffsetVec near_origin = offset_ray({0.001f, 0.0f, 0.0f}, up), far_off = offset_ray({0.0f, 0.0f, 100000.0f}, up);
+    ok &= expect(near_origin.z == kOffsetFloatScale && far_off.z == std::bit_cast<float>(std::bit_cast<std::int32_t>(100000.0f) + 256),
+                 "the move scales with the coordinate: a fixed move at the origin, 256 float steps away from it");
+    return ok;
+}
+
+// 4.3: Hanika's lift only lifts outward and is nothing where the vertex normals are the facet's (a crease: no leak);
+// Chiang's factor is 1 where the normals agree and fades smoothly to 0 at the geometric terminator; THIN comes from
+// the cooked record's transport, never from the cull state.
+bool the_terminator_lift_and_factor_hold() {
+    const OffsetVec a[3] = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+    const OffsetVec flat[3] = {{0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}};
+    const float b[3] = {0.3f, 0.3f, 0.4f};
+    const OffsetVec p{0.3f, 0.4f, 0.0f};
+    const OffsetVec same = terminator_lift(p, a, flat, b);
+    bool ok = expect(same.x == p.x && same.y == p.y && same.z == p.z, "a flat face (or a crease's own normals) is not lifted");
+    // A rounded patch: the corners' normals lean outward as a sphere's do.
+    const float k = 0.3f;
+    const auto unit = [](float x, float y, float z) {
+        const float l = std::sqrt(x * x + y * y + z * z);
+        return OffsetVec{x / l, y / l, z / l};
+    };
+    const OffsetVec round[3] = {unit(-k, -k, 1.0f), unit(1.0f * k, -k, 1.0f), unit(-k, 1.0f * k, 1.0f)};
+    const OffsetVec lifted = terminator_lift(p, a, round, b);
+    ok &= expect(lifted.z > 0.0f && lifted.z < 0.5f && std::abs(lifted.x - p.x) < 0.2f && std::abs(lifted.y - p.y) < 0.2f,
+                 "a rounded patch's start is lifted outward, within the patch's own bow");
+    const OffsetVec in_round[3] = {unit(k, k, 1.0f), unit(-k, k, 1.0f), unit(k, -k, 1.0f)};
+    const OffsetVec dish = terminator_lift(p, a, in_round, b);
+    ok &= expect(dish.z >= 0.0f, "never lifted inward");
+    const OffsetVec ng{0.0f, 0.0f, 1.0f};
+    ok &= expect(chiang_factor(ng, ng, unit(0.3f, 0.0f, 1.0f)) == 1.0f, "the factor is 1 where the normals agree");
+    const OffsetVec ns = unit(0.4f, 0.0f, 1.0f);
+    float last = 2.0f;
+    bool falls = true;
+    for (int i = 0; i <= 20; ++i) {
+        const float angle = 1.2f + 0.02f * static_cast<float>(i);  // toward the geometric terminator at pi / 2
+        const float f = chiang_factor(ng, ns, unit(std::sin(angle), 0.0f, std::cos(angle)));
+        falls &= f <= last + 1e-6f && f >= 0.0f && f <= 1.0f;
+        last = f;
+    }
+    ok &= expect(falls && chiang_factor(ng, ns, unit(1.0f, 0.0f, -0.01f)) == 0.0f, "it falls smoothly to 0 behind the geometric surface");
+    ok &= expect(record_is_thin(1u << 30u) && !record_is_thin(0u) && !record_is_thin(2u << 30u), "THIN is the record's transport");
+    return ok;
+}
+
+// 11.4 tier 2: parallax occlusion. Without a height nothing is sampled (the zero-cost rule); over a flat field at depth
+// D the hit is exact at any angle, grazing too (the secant is exact on a plane): the coordinates shift away from the eye
+// by D over the view's cosine, never toward it, and never by the inverted depth; the self-shadow sees a wall.
+bool parallax_occlusion_is_exact_and_free_without_height() {
+    HeightParams none;
+    PomInput in;
+    in.uv[0] = 0.25f;
+    in.uv[1] = 0.5f;
+    in.uv_per_depth = 0.1f;
+    in.fade_near = 100.0f;
+    in.fade_far = 200.0f;
+    std::uint32_t samples = 0u;
+    const auto count = [&samples](float, float) {
+        ++samples;
+        return 0.5f;
+    };
+    const PomResult free = pom_trace(in, none, count);
+    bool ok = expect(free.steps == 0u && samples == 0u && free.uv[0] == 0.25f && free.uv[1] == 0.5f, "no height: no step, no sample, no shift");
+    std::uint32_t shadow_steps = 0u;
+    const float light[3] = {0.0f, 0.0f, 1.0f};
+    ok &= expect(pom_shadow(free, light, 0.1f, none, count, &shadow_steps) == 1.0f && shadow_steps == 0u, "and no shadow march");
+    HeightParams height;
+    height.slot = 3u;
+    height.scale = 1.0f;
+    const float depth = 0.3f;
+    const auto flat = [depth](float, float) { return 1.0f - depth; };
+    bool exact = true;
+    for (const float cos_view : {1.0f, 0.7f, 0.3f, 0.1f, 0.06f}) {
+        const float sin_view = std::sqrt(1.0f - cos_view * cos_view);
+        in.view[0] = sin_view;
+        in.view[1] = 0.0f;
+        in.view[2] = cos_view;
+        const PomResult hit = pom_trace(in, height, flat);
+        const float expected = 0.25f - sin_view * in.uv_per_depth / cos_view * depth;
+        exact &= std::abs(hit.depth - depth) < 1e-4f && std::abs(hit.uv[0] - expected) < 1e-4f && hit.uv[0] <= 0.25f &&
+                 hit.steps >= kPomMinSteps / 4u && hit.steps <= kPomMaxSteps + 1u;
+    }
+    ok &= expect(exact, "a flat field's hit is exact at every angle, grazing too, shifted away from the eye");
+    in.distance = 300.0f;
+    const PomResult faded = pom_trace(in, height, flat);
+    ok &= expect(faded.steps == 0u && faded.uv[0] == 0.25f, "past the fade: no step");
+    in.distance = 150.0f;
+    const PomResult half = pom_trace(in, height, flat);
+    ok &= expect(half.strength > 0.0f && half.strength < 1.0f, "within the fade: part strength");
+    in.distance = 0.0f;
+    // A wall: the field rises to the top past u = 0.3 (toward the light at +u); a hit in the pit at u < 0.3 is shadowed.
+    const auto wall = [](float u, float) { return u > 0.3f ? 1.0f : 0.2f; };
+    in.view[0] = 0.0f;
+    in.view[2] = 1.0f;
+    in.uv[0] = 0.28f;
+    const PomResult pit = pom_trace(in, height, wall);
+    const float toward[3] = {0.8f, 0.0f, 0.6f};
+    const float away[3] = {-0.8f, 0.0f, 0.6f};
+    ok &= expect(std::abs(pit.depth - 0.8f) < 1e-3f && pom_shadow(pit, toward, 0.1f, height, wall) < 0.5f &&
+                     pom_shadow(pit, away, 0.1f, height, wall) == 1.0f,
+                 "the wall shadows the pit toward it, not away from it");
+    return ok;
+}
+
+// 11.4 tier 1: the tiers by mode and range; an edge's level a function of the edge alone; the displaced vertices on the
+// field and the normal turned by its slope along the tangent frame; nothing made without a height.
+bool height_geometry_tier_holds() {
+    HeightParams p;
+    bool ok = expect(height_tier(p, 1.0f, 100.0f, 1.0f, 0.1f) == HeightTier::None, "no height: no tier");
+    p.slot = 1u;
+    p.scale = 2.0f;
+    ok &= expect(height_tier(p, 1.0f, 100.0f, 1.0f, 0.1f) == HeightTier::Geometry && height_tier(p, 500.0f, 100.0f, 1.0f, 0.1f) == HeightTier::Parallax,
+                 "auto: geometry near, parallax far");
+    p.mode = HeightModeRt::Parallax;
+    ok &= expect(height_tier(p, 1.0f, 100.0f, 1.0f, 0.1f) == HeightTier::Parallax, "parallax mode: parallax");
+    p.mode = HeightModeRt::Auto;
+    p.scale = 0.01f;
+    ok &= expect(height_tier(p, 1.0f, 100.0f, 1.0f, 0.1f) == HeightTier::Parallax, "too small an amplitude for geometry: parallax");
+    const std::uint32_t word = 7u | 255u << 16u | 63u << 24u | 1u << 30u;
+    const HeightParams read = height_params(word);
+    ok &= expect(read.slot == 7u && std::abs(read.scale - 64.0f) < 1e-3f && read.mid == 1.0f && read.mode == HeightModeRt::Geometry, "word 15 read");
+    // An edge over a straight ramp needs no level; over a bump it needs some; the same edge read from either face agrees.
+    const auto ramp = [](float s) { return s; };
+    const auto bump = [](float s) { return std::sin(3.14159265f * s); };
+    const auto bump_back = [](float s) { return std::sin(3.14159265f * (1.0f - s)); };
+    ok &= expect(edge_level(ramp, 1.0f, 0.01f) == 0u && edge_level(bump, 1.0f, 0.01f) > 1u && edge_level(bump, 1.0f, 0.01f) == edge_level(bump_back, 1.0f, 0.01f),
+                 "an edge's level is the edge's alone");
+    // A triangle in z = 0 over a ramp h = u: every vertex lies at scale (u - mid), its normal tilted by the slope.
+    HeightVertex corners[3];
+    const float cp[3][2] = {{0.0f, 0.0f}, {4.0f, 0.0f}, {0.0f, 4.0f}};
+    for (unsigned c = 0; c < 3u; ++c) {
+        corners[c].p[0] = cp[c][0];
+        corners[c].p[1] = cp[c][1];
+        corners[c].n[2] = 1.0f;
+        corners[c].uv[0] = cp[c][0] / 4.0f;
+        corners[c].uv[1] = cp[c][1] / 4.0f;
+    }
+    HeightParams g;
+    g.slot = 2u;
+    g.scale = 1.0f;
+    g.mid = 0.0f;
+    const float t[3] = {1.0f, 0.0f, 0.0f};
+    std::vector<HeightVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    subdivide_displace(corners, t, 1.0f, 2u, g, [](float u, float) { return u; }, 1.0f / 256.0f, vertices, indices);
+    bool on = vertices.size() == 15u && indices.size() == 16u * 3u;
+    // Slope: one unit of u spans 4 model units, so dz/dx = 1/4; the normal is (-1/4, 0, 1) normalised.
+    const float nx = -0.25f / std::sqrt(1.0f + 0.0625f), nz = 1.0f / std::sqrt(1.0f + 0.0625f);
+    for (const HeightVertex& v : vertices) {
+        on &= std::abs(v.p[2] - v.uv[0]) < 1e-5f && std::abs(v.n[0] - nx) < 1e-3f && std::abs(v.n[2] - nz) < 1e-3f;
+    }
+    std::uint32_t most = 0u;
+    for (const std::uint32_t i : indices) {
+        most = std::max(most, i);
+    }
+    ok &= expect(on && most == 14u, "the subdivided vertices lie on the field, their normals turned by its slope");
+    subdivide_displace(corners, t, 1.0f, 2u, HeightParams{}, [](float u, float) { return u; }, 1.0f / 256.0f, vertices, indices);
+    ok &= expect(vertices.empty() && indices.empty(), "no height: nothing made");
+    return ok;
+}
+
 // A section as omm_bake.rs rtom_section writes it for one mesh: its record padded to 256, then its plain triangles'
 // micromap (`plain` of them) and its refined triangles' (`refined`, 0: none), each laid out as micromap_bytes lays one.
 std::vector<std::uint8_t> cooked_section(std::uint32_t plain, std::uint32_t refined) {
@@ -1103,6 +1331,10 @@ int main() {
     ok &= an_answer_waits_for_its_frame_slot();
     ok &= a_scene_is_built_over_its_instances();
     ok &= a_mesh_takes_a_micromap();
+    ok &= offset_rays_never_meet_their_own_triangle();
+    ok &= the_terminator_lift_and_factor_hold();
+    ok &= parallax_occlusion_is_exact_and_free_without_height();
+    ok &= height_geometry_tier_holds();
     ok &= the_visibility_words_round_trip();
     ok &= the_visibility_resolve_is_exact();
     ok &= no_detail_level_drops_curved_geometry();
