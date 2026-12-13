@@ -1109,16 +1109,12 @@ bool RendererVk::create_swapchain() {
     const auto supported = [&](VkPresentModeKHR mode) {
         return std::find(modes.begin(), modes.end(), mode) != modes.end();
     };
-    // VSYNC on: FIFO, which a late frame may leave as FIFO_RELAXED (below). Off: mailbox (the newest frame replaces a waiting
-    // one, no tearing), else immediate (tearing, as D3D12's ALLOW_TEARING). A surface with neither presents only at its
-    // refresh: VSync is on there whatever was chosen (set before wants_vsync reads the settings).
+    // VSYNC on: FIFO, which a late frame may leave as FIFO_RELAXED (below). Off: immediate (as D3D12's ALLOW_TEARING),
+    // else mailbox (vk::choose_present_mode). A surface with neither presents only at its refresh: VSync is on there
+    // whatever was chosen (set before wants_vsync reads the settings).
     set_present_waits_for_refresh(!supported(VK_PRESENT_MODE_MAILBOX_KHR) && !supported(VK_PRESENT_MODE_IMMEDIATE_KHR));
     const bool vsync = wants_vsync();
-    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
-    if (!vsync) {
-        mode = supported(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR
-            : supported(VK_PRESENT_MODE_IMMEDIATE_KHR) ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
-    }
+    const VkPresentModeKHR mode = vk::choose_present_mode(modes, vsync);
 
     // The image count, one rule on every platform from the surface's own limits: MAILBOX and IMMEDIATE take 3 (clamped to the
     // surface's minimum and maximum); FIFO the minimum plus one, so a picture can wait behind the one showing without the

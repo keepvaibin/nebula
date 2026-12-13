@@ -4197,8 +4197,10 @@ void RendererD3D12::present_to_swap_chain() {
     }
     const RenderConfig cfg = get_render_config();
     const bool generating = frame_generation_running();
-    // The presents' proof: presents held at the probe rate, with VSync on, on the game's own chain.
-    refresh_probe_hz_ = refresh_answer_.probe(tearing_allowed_, cfg.vsync_interval != 0u && !generating && !fsr_swap_chain_);
+    // The presents' proof: presents held at the probe rate, with VSync on, on the game's own chain; not where its probe
+    // rate would hold the game's steps back (variable_refresh.h probe_keeps_steps, as on Vulkan).
+    refresh_probe_hz_ = refresh_answer_.probe(tearing_allowed_, cfg.vsync_interval != 0u && !generating && !fsr_swap_chain_,
+                                              probe_keeps_steps(display_refresh_hz_, static_cast<double>(kGameStepsPerSecond)));
     // With frame generation the sync interval is 0 or 1 (Streamline paces the generated frames).
     const UINT vsync = generating ? std::min(1u, cfg.vsync_interval)
                                   : present_sync_interval(std::min(2u, cfg.vsync_interval), cfg.max_fps);

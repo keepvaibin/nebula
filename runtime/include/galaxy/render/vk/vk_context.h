@@ -41,6 +41,20 @@ inline constexpr VkFormat kLayerFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 inline constexpr VkFormat kVisFormatVk = VK_FORMAT_R32G32_UINT;
 inline constexpr VkFormat kWaterDepthFormatVk = VK_FORMAT_D32_SFLOAT;
 
+// The swap chain's present mode from those the surface offers. VSync on: FIFO. Off: IMMEDIATE, which presents at once and
+// may tear, as Direct3D 12's ALLOW_TEARING does (the lowest latency, and a variable refresh display shows it whole);
+// else MAILBOX (the newest picture replaces a waiting one: no tearing, but the picture waits for the next refresh and the
+// GPU draws pictures that are never shown); else FIFO (the surface presents only at its refresh).
+[[nodiscard]] inline VkPresentModeKHR choose_present_mode(std::span<const VkPresentModeKHR> offered, bool vsync) noexcept {
+    const auto has = [&](VkPresentModeKHR mode) { return std::find(offered.begin(), offered.end(), mode) != offered.end(); };
+    if (vsync) {
+        return VK_PRESENT_MODE_FIFO_KHR;
+    }
+    return has(VK_PRESENT_MODE_IMMEDIATE_KHR) ? VK_PRESENT_MODE_IMMEDIATE_KHR
+           : has(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR
+                                              : VK_PRESENT_MODE_FIFO_KHR;
+}
+
 // A material's constants as a draw's binding sees them: 4096 rows, what Direct3D 12's constant buffer view holds, cut to
 // the device's maxUniformBufferRange where that is less. A dynamic binding's whole range must lie in its buffer at any
 // offset, so every upload buffer has this much room past its end (create_upload_memory).

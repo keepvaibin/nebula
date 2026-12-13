@@ -659,9 +659,10 @@ public:
     [[nodiscard]] double display_refresh_hz() const noexcept { return display_refresh_hz_; }
     // The display's vblanks (host_window::vblank_grid): the latest and the interval, on galaxy::qpc_now()'s clock.
     [[nodiscard]] bool vblank_grid(std::int64_t& vblank, std::int64_t& period) const noexcept;
-    // What the swap chain keeps of the pictures presented (present_slots.h): every one with VSync; VSync off tears here.
+    // What the swap chain keeps of the pictures presented (present_slots.h dxgi_swap_queue): every one with VSync; VSync
+    // off tears where the chain allows it, else keeps the newest.
     [[nodiscard]] SwapQueue swap_queue() const noexcept {
-        return get_render_config().vsync_interval != 0u ? SwapQueue::EveryPicture : SwapQueue::Tearing;
+        return dxgi_swap_queue(get_render_config().vsync_interval != 0u, tearing_allowed_);
     }
     // The refresh the next present is drawn for (RenderCore's interpolation slot); 0 when it has none. This API asks no
     // time: the display model (display_time) tells when a present shows, and the frame latency object holds a present
