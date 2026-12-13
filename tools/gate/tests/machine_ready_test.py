@@ -28,9 +28,9 @@ what a test made.
   sampling_error_does_not_fail_a_run    an error in the reading is one warning line; a failed update of machine.json is one line
   documents_only_run_does_not_call_machine_ready   a run whose checks start no game never calls it; one that does, calls it once
   disk_under_its_floor_is_env_not_fail  a whole run started with D: under its floor ends not judged (exit 2), as env, with the reason
-  lanes_ask_what_the_lanes_ask          lanes_asked equals what the lanes of every level ask in a dry run; every check is a game
+  a_run_asks_for_what_the_pc_can_play   copies_asked is the processors' share at every level, one with --serial; every check is a game
                                         check or not
-  slots_limit_the_copies                no more game copies run at once than the places
+  a_game_of_the_gates_own_takes_a_place g.game_slot holds one of the run's places; a stand-in run has no limit
   real_tablet_reading                   the tablet's state and test data read as adb gives them (a stand-in for adb)
   tablet_check_waits_for_the_lock       another run holds the tablet's lock with its own test app (another store version) on it: the
                                         tablet is not read or pushed to until the lock is had, then judged and the lock given back
@@ -46,6 +46,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -58,6 +59,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import gate  # noqa: E402
 import kinds  # noqa: E402
+import places  # noqa: E402
 import machine  # noqa: E402
 
 GB = machine.GB
@@ -116,6 +118,9 @@ class FakeProbes(machine.Probes):
         self.store, self.pak = store, pak
         self.calls, self.ended = [], []
         self.the_sampler = FakeSampler()
+
+    def held(self, pids):
+        return {}
 
     def clock(self):
         return self.now
@@ -210,6 +215,12 @@ class Base(unittest.TestCase):
             ok = gate.machine_ready(g, asked, tablet, soak, probes, self.learned)
         self.said = out.getvalue()
         return ok
+
+    def room(self, g):
+        """The copies machine_ready found room for, as its note says it; the places are open and closed again here."""
+        self.assertIsNotNone(g.pool)
+        g.places.close()
+        return int(next(re.match(r"room for (\d+) game cop", n).group(1) for n in g.machine_notes if n.startswith("room for ")))
 
     @staticmethod
     def record(g, *row):
@@ -374,7 +385,7 @@ class Tablet(Base):
             self.assertTrue(any("its part is owed" in n and words in n for n in g.machine_notes), g.machine_notes)
             self.assertIn("card", probes.calls, "the run goes on to the card")
             self.assertEqual(tablet.pushed, [], "nothing is pushed to a tablet that does not answer")
-            self.assertIsNotNone(g.slots, "and its copies are set as usual")
+            self.assertIsNotNone(g.places, "and its places are opened as usual")
         # An answering tablet with the right data passes; the adb server is made sure of first; a run with no tablet part asks nothing.
         g = self.make_gate("main")
         probes = FakeProbes(tablet=FakeTablet())
@@ -609,12 +620,15 @@ class Card(Base):
         # A reading that is not there sets no limit; what a renderer was seen to need changes the count.
         self.assertEqual(cap(None, 64 * GB, need, 5)[0], 5)
         self.assertEqual(cap(20 * GB, None, 6 * GB, 9)[0], 2)
-        # The same through machine_ready: it sets the places the lanes may take.
+        # What a run has measured a copy to hold of the PC's memory takes the place of the 2 GB.
+        self.assertEqual(cap(28.8 * GB, 10 * GB, need, 6, 1 * GB), (6, 6, 7))
+        self.assertEqual(cap(28.8 * GB, 10 * GB, need, 6, 4 * GB), (1, 6, 1))
+        # The same through machine_ready, which says it; the places themselves look again at every start (places_test.py).
         for cards, memory, asked, want in (([card(32, 22)], 64, 6, 2), ([card(32, 2)], 10, 6, 3), ([card(32, 2)], 64, 2, 2),
                                            ([card(32, 27.5)], 64, 6, 1)):
             g = self.make_gate("main")
             self.assertTrue(self.ready(g, FakeProbes(cards=cards, memory=[memory * GB]), asked=asked), (cards, memory, asked))
-            self.assertEqual(g.slots.total, want, (cards[0].used / GB, memory, asked))
+            self.assertEqual(self.room(g), want, (cards[0].used / GB, memory, asked))
 
     def test_no_copy_fits_then_one_does(self):
         full = card(32, 31)
@@ -622,7 +636,7 @@ class Card(Base):
         g = self.make_gate("main")
         self.assertTrue(self.ready(g, probes, asked=4))
         self.assertEqual(probes.slept, [60.0, 60.0, 60.0], "looked once a minute until a copy fitted")
-        self.assertEqual(g.slots.total, 4)
+        self.assertEqual(self.room(g), 4)
         self.assertEqual(self.said.count("not even one copy"), 1, "one line at the start of the wait: %s" % self.said)
         self.assertTrue(probes.the_sampler.started, "the run starts, and its sampler with it")
         self.assertEqual(g.results, [])
@@ -652,7 +666,7 @@ class Card(Base):
     def test_a_card_that_cannot_be_read_sets_no_limit(self):
         g = self.make_gate("main")
         self.assertTrue(self.ready(g, FakeProbes(cards=[OSError("no counter names the card")]), asked=5))
-        self.assertEqual(g.slots.total, 5)
+        self.assertEqual(self.room(g), 5)
         self.assertTrue(any("could not be read" in n for n in g.machine_notes))
 
     def test_card_shared_in_summary(self):
@@ -662,7 +676,7 @@ class Card(Base):
         shared = next(n for n in g.machine_notes if n.startswith("card shared"))
         self.assertIn("20.0 GB", shared)
         self.assertIn("judged as usual", shared)
-        self.assertEqual(g.slots.total, 2, "it starts at once with the copies that fit")
+        self.assertEqual(self.room(g), 2, "it starts at once with the copies that fit")
         # Half exactly is not shared; over half is.
         g2 = self.make_gate("main")
         self.assertTrue(self.ready(g2, FakeProbes(cards=[card(32, 16)])))
@@ -804,44 +818,23 @@ class Learning(Base):
             gate.machine_learn(g, blocked)
         self.assertIn("was not updated", out.getvalue())
 
-    def test_slots_limit_the_copies(self):
-        slots = machine.Slots(2)
-        lock = threading.Lock()
-        state = {"running": 0, "most": 0, "arrived": 0}
-        arrived = threading.Condition()
-        release = threading.Event()
-
-        def worker():
-            with arrived:
-                state["arrived"] += 1
-                arrived.notify_all()
-            with slots.holding():
-                with lock:
-                    state["running"] += 1
-                    state["most"] = max(state["most"], state["running"])
-                release.wait(30)
-                with lock:
-                    state["running"] -= 1
-        threads = [threading.Thread(target=worker) for _ in range(6)]
-        for t in threads:
-            t.start()
-        with arrived:
-            arrived.wait_for(lambda: state["arrived"] == 6, 30)
-        for _ in range(3000):
-            if slots.free == 0:
-                break
-            threading.Event().wait(0.01)
-        self.assertEqual(slots.free, 0)
-        release.set()
-        for t in threads:
-            t.join(30)
-        self.assertEqual(state["most"], 2, "never more than the places at once")
-        self.assertEqual(slots.free, 2, "every place is given back")
-        # A weight above the whole is the whole; a stand-in run object (no limit set yet) takes none.
-        self.assertEqual(machine.Slots(2).take(5), 2)
-        with gate.game_slot(types.SimpleNamespace()):
-            pass
-        with self.make_gate("main").game_slot():
+    def test_a_game_of_the_gates_own_takes_a_place(self):
+        g = self.make_gate("main")
+        self.assertTrue(self.ready(g, FakeProbes(), asked=2))
+        self.assertEqual(g.places.most, 2)
+        with g.game_slot("d3d12"), g.game_slot("vulkan"):
+            self.assertEqual(sorted(p.renderer for p in g.places.running), ["d3d12", "vulkan"])
+        self.assertEqual(g.places.running, [])
+        # The soak has a copy of its own beside them; --serial leaves one, and one runner.
+        soak = self.make_gate("main")
+        self.assertTrue(self.ready(soak, FakeProbes(), asked=4, soak=1))
+        self.assertEqual(soak.places.most, 3)
+        for one in (g, soak):
+            with contextlib.redirect_stdout(io.StringIO()):
+                gate.machine_learn(one, self.learned)
+        self.assertTrue(any(n.startswith("at most 2 game copies ran at once") for n in g.machine_notes), g.machine_notes)
+        # A stand-in run object, and one whose places were never opened, take none.
+        with gate.game_slot(types.SimpleNamespace(), "d3d12"), self.make_gate("main").game_slot():
             pass
 
 
@@ -876,7 +869,7 @@ class Runs(Base):
             self.run_with({"repo/settings", "tour/d3d12"}, "land")
         finally:
             gate.machine_ready, gate.settings_table = saved
-        self.assertEqual(calls, [(gate.lanes_asked(self.gates[-1]), False, 0)], calls)
+        self.assertEqual(calls, [(gate.copies_asked(self.gates[-1]), False, 0)], calls)
 
     def test_disk_under_its_floor_is_env_not_fail(self):
         for day in range(1, 3):
@@ -893,7 +886,7 @@ class Runs(Base):
         self.assertIn("machine/disk", (g.work / "result.txt").read_text(encoding="utf-8"))
         self.assertFalse((g.work / "build-windows.log").exists(), "nothing else ran")
 
-    def test_lanes_ask_what_the_lanes_ask(self):
+    def test_a_run_asks_for_what_the_pc_can_play(self):
         known, planned, _ = gate.read_lists()
         for level, extra in (("quick", ()), ("main", ()), ("land", ()), ("long", ()), ("final", ()), ("main", ("--mods", "short")),
                              ("final", ("--mods", "full", "--mod-parallel", "3")), ("main", ("--serial",))):
@@ -903,10 +896,7 @@ class Runs(Base):
                 args.mode = gate.LAND_LEVEL
             dry = gate.run_checks(args, known, planned, dry=True)
             try:
-                if "--serial" in extra:
-                    self.assertEqual(gate.lanes_asked(dry), 1)
-                    continue
-                self.assertEqual(gate.lanes_asked(dry), dry.lanes_seen, "%s %s: what the lanes ask" % (level, extra))
+                self.assertEqual(gate.copies_asked(dry), 1 if "--serial" in extra else places.most_copies(), (level, extra))
                 for name in dry.needs:
                     if name in planned:
                         continue      # not built yet: it is classified when it is

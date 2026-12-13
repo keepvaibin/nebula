@@ -312,6 +312,8 @@ class Gates:
 
     # --- a landing's run ----------------------------------------------------------------------------------------------
 
+    more = ()        # more of the command line
+
     def argv(self, tablet="T", also=(), extra=()):
         argv = ["--main", "--move", "--scope", "x", "--work", str(self.work), "--live", str(self.live), "--board", "", "--status", "",
                 "--build-root", str(self.build), "--paks", "", "--pak", "X", "--discs", str(self.t / "discs"), "--wait", "0",
@@ -320,7 +322,7 @@ class Gates:
             argv += ["--tablet", tablet]
         if also:
             argv += ["--also", ",".join(also)]
-        return argv + list(extra)
+        return argv + list(extra) + list(self.more)
 
     def plan(self, *paths):
         return scope.plan_for(list(paths), TABLE)
@@ -920,10 +922,19 @@ class Where(unittest.TestCase):
         self.assertLess(order.index(PC), order.index("description/self"), "their rows come after the PC's lanes and the tail")
         self.assertEqual(w.row(g, "harness/self")["state"], "pass")
         self.assertEqual(w.row(g, "description/self")["state"], "pass")
-        # M-033: harness/self never beside a pace or speed measure: it starts after every other check of the run has ended.
+        # harness/self is the run's first check to begin, beside the build.
         own = w.span("harness/self")
-        self.assertGreaterEqual(own[0], max(e for n, b, e in w.times if n != "harness/self"), w.times)
-        self.assertGreaterEqual(own[0], w.span(gate.PACE_PC_CHECK)[1])
+        self.assertLess(own[0], min(b for n, b, e in w.times if n.startswith(("engine/", "tour/", "unit/"))), w.times)
+
+    def test_no_measure_begins_beside_harness_self(self):
+        # M-033 (the owner's order of 11-29): never beside a pace or speed measure, on the PC or the tablet, however long it takes.
+        g, w, _ = self.run_plan(WITH_TABLET + ("tools/gate/x.py",), slow={"harness/self": 4.0, "tour/d3d12": 0.1, "tablet/prepare": 0.1})
+        over = w.span("harness/self")[1]
+        self.assertLess(w.span("tour/d3d12")[0], over, "the lanes go on beside it")
+        for c in w.runs():
+            self.assertGreaterEqual(c["start"], over, c["run"])
+        self.assertGreaterEqual(w.span(gate.PACE_PC_CHECK)[0], over)
+        self.assertEqual([r["check"] for r in g.results].count("harness/self"), 1)
 
     def test_the_self_tests_are_a_lane_of_their_own_and_rust_stays_in_the_cpu_lane(self):
         with Gates(self) as w:
@@ -936,11 +947,12 @@ class Where(unittest.TestCase):
             self.assertEqual([n for n in seen if n in ("rust", "harness/self", "description/self")], ["rust"], seen)
             seen.clear()
             gate.cpu_lane(g, ("RMGE01",))()
-            self.assertEqual([n for n in seen if n in ("rust", "harness/self", "description/self")], ["rust", "harness/self", "description/self"])
+            self.assertEqual([n for n in seen if n in ("rust", "harness/self", "description/self")], ["rust", "description/self"],
+                             "harness/self is the run's first lane (harness_first), in no other")
             seen.clear()
             lane = gate.self_lane(g)
             lane()
-            self.assertEqual((seen, lane.part, lane.copies), (["harness/self", "description/self"], "self", 0))
+            self.assertEqual((seen, lane.part), (["description/self"], "self"))
             self.assertTrue(gate.PAIR_WAITS_FOR_SELF is False)
 
     def test_the_pair_waits_for_the_android_build(self):
@@ -964,7 +976,10 @@ class Where(unittest.TestCase):
         self.assertEqual(w.row(g, PC)["state"], "pass")
 
     def test_pc_measure_is_skipped_when_a_check_failed(self):
-        g, w, _ = self.run_plan(NATIVE, setup=lambda w: w.fail.add("tour/d3d12"))
+        def fails(w):
+            w.fail.add("tour/d3d12")
+            w.more = ("--all-failures",)
+        g, w, _ = self.run_plan(NATIVE, setup=fails)
         self.assertIsNone(w.row(g, PC), "no row")
         self.assertEqual([c["run"] for c in w.runs()], ["tablet"], "the PC's measure was not started; the tablet's ran in its lane before")
         self.assertEqual(g.verdict, "fail")
@@ -1253,8 +1268,16 @@ class Also(unittest.TestCase):
         self.assertEqual(w.row(g, "tour-asan/d3d12")["state"], "pass")
 
     def test_the_sanitizer_build_runs_the_games_unit_tests_as_a_check_of_its_own(self):
-        # A unit test that fails on the sanitizer build is a fail of unit/game-asan alone; the tour is still played.
+        # A unit test that fails on the sanitizer build is a fail of unit/game-asan alone; the tour is still played when every failure is
+        # asked for, and else says that it was not run.
         g, w = self.run_also(["sanitizer/tour"], setup=lambda w: w.fail.add("unit/game-asan"))
+        self.assertEqual((w.row(g, "unit/game-asan")["state"], w.row(g, "tour-asan/d3d12")["state"], g.verdict), ("fail", "env", "fail"))
+        self.assertIn("not run: the run stops: unit/game-asan failed", w.row(g, "tour-asan/d3d12")["detail"])
+
+        def fails(w):
+            w.fail.add("unit/game-asan")
+            w.more = ("--all-failures",)
+        g, w = self.run_also(["sanitizer/tour"], setup=fails)
         self.assertEqual(w.row(g, "unit/game-asan")["state"], "fail")
         self.assertEqual(w.row(g, "build/windows-asan")["state"], "pass")
         self.assertEqual(w.row(g, "tour-asan/d3d12")["state"], "pass")

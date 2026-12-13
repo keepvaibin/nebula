@@ -248,7 +248,7 @@ def main():
         def first_work(self):
             return work / "fixed"
 
-        def start(self, *args):
+        def start(self, *args, **more):
             return self.code
 
         def read(self, folder, names):

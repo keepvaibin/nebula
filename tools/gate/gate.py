@@ -125,6 +125,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 HERE = pathlib.Path(__file__).resolve().parent
 TREE = HERE.parent.parent
@@ -143,6 +144,7 @@ import machine  # noqa: E402
 import measure_wait  # noqa: E402
 import noprompt  # noqa: E402
 import pace as pace_tool  # noqa: E402
+import places  # noqa: E402
 import quarantine  # noqa: E402
 import pictures as picture_tool  # noqa: E402
 import replays_rates  # noqa: E402
@@ -154,6 +156,7 @@ import strictness  # noqa: E402
 import step_hash  # noqa: E402
 import judged  # noqa: E402
 import sanitizer  # noqa: E402
+import starts  # noqa: E402
 import stress  # noqa: E402
 import validate  # noqa: E402
 import both_paths  # noqa: E402
@@ -202,9 +205,13 @@ WATCH_SECONDS = 60.0
 CANDIDATE_PREFIX = "gate/"
 # The two lists (section 4) and the ledger their lines name.
 KNOWN = HERE / "known-failures.tsv"
+# The levels that stop at the first certain new failure (starts.EarlyStop). The long and the final run are read whole.
+EARLY_LEVELS = ("quick", "main", "land")
+SPARE_RUNNERS = 4        # runners beyond the places: their tests are prepared and wait, so a place given back is taken at once
 PLANNED = HERE / "planned.tsv"
 LEDGER = TREE / "docs" / "plan" / "ledger.tsv"
-KNOWN_COLUMNS = ("check", "test", "ledger row", "first seen", "what")
+KNOWN_COLUMNS = ("check", "test", "ledger row", "first seen", "ends", "owner", "what")
+KNOWN_DAYS = 30        # a known failure ends at most this many days after the day it went in
 PLANNED_COLUMNS = ("check", "level", "plan step or ledger row", "owner")
 CLOSED = ("fixed", "not-a-fault", "decided", "out-of-scope")
 # The runner, and where a run keeps what lies outside the repository, so that a test run never changes the tree: the
@@ -253,10 +260,31 @@ def ledger_states(path=LEDGER):
 LEDGER_ID = re.compile(r"^[A-Z]+-\d+$")
 
 
-def read_lists(known_path=KNOWN, planned_path=PLANNED, ledger_path=LEDGER):
+def known_day_problem(row, today):
+    """What is wrong with the days of a known-failures line ("" when nothing is): `first seen` starts with a day, `ends` is a day at
+    most KNOWN_DAYS after it, and it is not over."""
+    days = []
+    for column, text in (("first seen", row["first seen"].split(" ")[0]), ("ends", row["ends"])):
+        try:
+            days.append(datetime.datetime.strptime(text, "%Y-%m-%d").date())
+        except ValueError:
+            return "%s %r is not a day (yyyy-mm-dd)" % (column, text)
+    seen, ends = days
+    if seen > today:
+        return "first seen %s is in the future" % seen
+    if (ends - seen).days > KNOWN_DAYS:
+        return "it ends %s, more than %d days after it was first seen (%s)" % (ends, KNOWN_DAYS, seen)
+    if ends < today:
+        return "it ended on %s and %s has not mended it: mend the test, or take the line out and let it fail" % (ends, row["owner"])
+    return ""
+
+
+def read_lists(known_path=KNOWN, planned_path=PLANNED, ledger_path=LEDGER, today=None):
     """(known {check: {test: row}}, planned {check: row}, problems). Every line names an open ledger row (a planned
-    line may name a plan step instead, e.g. M6); a check or test is listed once; a level is one of LEVELS."""
+    line may name a plan step instead, e.g. M6); a check or test is listed once; a level is one of LEVELS; a known failure has an
+    owner and a day it ends, and is a problem from the day after (known_day_problem)."""
     states = ledger_states(ledger_path)
+    today = today or datetime.date.today()
     known_rows, problems = read_tsv(known_path, KNOWN_COLUMNS)
     planned_rows, more = read_tsv(planned_path, PLANNED_COLUMNS)
     problems += more
@@ -275,6 +303,9 @@ def read_lists(known_path=KNOWN, planned_path=PLANNED, ledger_path=LEDGER):
     for r in known_rows:
         what = "known-failures.tsv %s %s" % (r["check"], r["test"])
         open_row(what, r["ledger row"], False)
+        late = known_day_problem(r, today)
+        if late:
+            problems.append("%s: %s" % (what, late))
         if r["test"] in known.setdefault(r["check"], {}):
             problems.append(what + ": listed twice")
         known[r["check"]][r["test"]] = r
@@ -292,15 +323,20 @@ def read_lists(known_path=KNOWN, planned_path=PLANNED, ledger_path=LEDGER):
     return known, planned, problems
 
 
-def kind_of_verdict(verdict):
-    """The kind of a runner verdict (luma_test.py kind_of, the one place it is decided), for a result that names none."""
+def runner_module():
+    """The runner (tools/lumacore/luma_test.py) as a module, for what it alone decides."""
     global _RUNNER_MODULE
     if _RUNNER_MODULE is None:
         import importlib.util
         spec = importlib.util.spec_from_file_location("luma_test_kinds", TREE / "tools" / "lumacore" / "luma_test.py")
         _RUNNER_MODULE = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(_RUNNER_MODULE)
-    return _RUNNER_MODULE.kind_of(verdict)
+    return _RUNNER_MODULE
+
+
+def kind_of_verdict(verdict):
+    """The kind of a runner verdict (luma_test.py kind_of, the one place it is decided), for a result that names none."""
+    return runner_module().kind_of(verdict)
 
 
 _RUNNER_MODULE = None
@@ -421,9 +457,19 @@ class Gate:
         self.tablet_tail_ok = False   # the tablet's part reached its end (its PC half is to be played or compared)
         self.speed_ratios = {}        # speed/anchor's judged ratios {renderer: {figure: ratio}}, kept with the move
         self.card_shared = False
-        self.slots = None
+        # One queue of single game starts (starts.py, places.py; machine_ready opens it): who may start a game now, the units of every
+        # suite that wait, what is known of each test, and the early stop. None or inert until then, and in a stand-in run.
+        self.places = None
+        self.pool = None
+        kept = pathlib.Path(args.work)
+        self.history = starts.History(None if dry else kept / "test-history.json")
+        self.main_results = starts.MainResults(kept / "main-results")
+        self.main_sources = {}        # {check: f(test) -> (kind, message) or None}: how a test ends on main's kept build
+        self.ended = {}               # {check: {test: (kind, message)}} as this run leaves them, kept for main when it moves
+        self.early = starts.EarlyStop(False, self.stop_early, self.main_says)      # run_checks arms it
+        self.first = None             # (thread, rows) of the lane that runs beside the build (start_first)
+        self.first_lock = threading.Lock()
         self.sampler = None
-        self.lanes_seen = 0
         self.part_log = []            # the long run: [{"part", "waited", "held"}] for each piece that took the machine (locked_part)
         self.carried = {}             # a check whose tests ran in pieces: the seconds the pieces took, added to its row
         self.pieces = {}              # the long run: {(label, renderer): PiecedRun} of the checks whose tests run in pieces
@@ -434,10 +480,60 @@ class Gate:
             self.results.append(row)
             print("%-34s %-7s %7.1f s  %s" % (row["check"], "reused", 0.0, row["detail"]), flush=True)
 
-    def game_slot(self, weight=1):
-        """A game copy's place among the copies that may run at once (machine_ready): `with g.game_slot(): ...` around a program
-        that starts the game on this computer. No limit before machine_ready has set one."""
-        return contextlib.nullcontext() if self.slots is None else self.slots.holding(weight)
+    def game_slot(self, renderer=""):
+        """A place for a game copy that this process starts itself: `with g.game_slot("d3d12"): ...`. No limit before machine_ready has
+        opened the places. The runner (luma_test.py) takes its own, one for each start (places_env)."""
+        return contextlib.nullcontext() if self.places is None else self.places.holding(renderer, check=getattr(self.local, "check", ""))
+
+    def places_env(self, check, build="", origin=""):
+        """The environment by which a runner asks for the places of its games (luma_test.py take_place)."""
+        if self.places is None:
+            return {}
+        return {places.ENV: self.places.address(), "LUMA_TEST_CHECK": check, "LUMA_TEST_BUILD": build, "LUMA_TEST_ORIGIN": origin}
+
+    def stop_early(self, why):
+        """The early stop: no game starts any more, and what runs ends."""
+        if self.places is not None:
+            self.places.stop(why)
+        stop_runs(why)
+
+    def main_commit(self):
+        return git_in(self.tree, "rev-parse", self.main_ref)
+
+    def main_says(self, check, test):
+        """How `test` of `check` ended on main: what is kept of main's commit, else what main's kept build does with it now; None when
+        neither can say."""
+        known = self.main_results.of(self.main_commit(), check, test)
+        if known is not None:
+            return known
+        ask = self.main_sources.get(check)
+        return ask(test) if ask is not None and test != "-" else None
+
+    def start_first(self, lane):
+        """`lane` beside everything that follows, from now on (harness/self beside the build); join_first waits for it."""
+        if self.dry or self.args.serial:
+            lane()
+            return
+        rows = []
+
+        def go():
+            self.local.sink = rows
+            try:
+                lane()
+            except Exception as e:  # noqa: BLE001 - a lane that breaks is the gate's own fault: tool, said plainly
+                self.record("lane/first", "tool", 0.0, "%s: %s" % (type(e).__name__, e))
+        thread = threading.Thread(target=go, name="lane-first")
+        self.first = (thread, rows)
+        thread.start()
+
+    def join_first(self):
+        """Waits for the lane start_first began; its rows join the results here. Any thread may ask, and each waits."""
+        with self.first_lock:
+            if self.first is not None:
+                thread, rows = self.first
+                thread.join()
+                self.results.extend(rows)
+                self.first = None
 
     @property
     def pak(self):
@@ -459,8 +555,7 @@ class Gate:
         """Runs each lane (a function that runs its checks in order) side by side, each in a thread of its own; the
         checks are programs, so they run at once. Their rows join the results in the lanes' order, so a result reads the
         same however the lanes interleaved. --serial runs them one after another (for the proof that both give the same
-        pictures and step hashes, section 7). lanes_seen is the most game copies the lanes of one call ask for at once."""
-        self.lanes_seen = max(self.lanes_seen, sum(getattr(lane, "copies", 1) for lane in lanes))
+        pictures and step hashes, section 7)."""
         if self.dry or self.args.serial or len(lanes) < 2:
             for lane in lanes:
                 lane()
@@ -486,7 +581,6 @@ class Gate:
         tablet's lane goes on; the call ends when everything has. Rows: the PC's lanes' first, then the tail's, then the tablet lanes'.
         `wait_for_cpu_lane` False: the lane of the tools' self-tests (part "self") is not waited for."""
         every = list(lanes) + list(tablet_lanes)
-        self.lanes_seen = max(self.lanes_seen, sum(getattr(lane, "copies", 1) for lane in every))
         if self.dry or self.args.serial or len(every) < 2:
             for lane in every:
                 lane()
@@ -558,7 +652,11 @@ class Gate:
             return None
         if self.dry:
             return True
+        if self.early.stopped:
+            self.record(name, "env", 0.0, "not run: " + self.early.why)
+            return False
         t0 = time.time() - self.carried.pop(name, 0.0)
+        self.local.check = name       # what the runner's places and history name it by
         log = self.work / ("%s.log" % name.replace("/", "-").replace(" ", "-"))
         cases = None
         try:
@@ -588,6 +686,10 @@ class Gate:
         if name in self.planned:
             state, detail = "fail", "it runs, so its line in planned.tsv must go; " + detail
             records = [kinds.record("-", "fail", detail)]
+        if cases is None and self.early.stopped and state != "pass":
+            # Its program was ended by the stop: it said nothing of the change.
+            state, detail = "env", "ended: " + self.early.why
+            records = [kinds.record("-", state, detail)]
         pending = (cases is not None and cases.source is not None and any(kinds.needs_second_run(r) for r in records))
         # A new check is report only: a failure of the change's (kind fail) is said and refuses nothing until it has passed on main
         # quarantine.NEEDED times. A fault of the tool, the machine's or a check that was owed is judged as before.
@@ -600,7 +702,13 @@ class Gate:
                 state, records, pending, cases = "pass", [], False, None
         if pending:
             self.cases[name] = cases
+        self.ended[name] = dict(cases.results) if cases is not None else {"-": (state, "" if state == "pass" else detail)}
         self.record(name, state, round(time.time() - t0, 1), detail, log, records, pending=pending, quarantine=held)
+        for rec in records if state == "fail" else ():
+            # A fail that is not played again alone cannot be taken back: the run ends here. (One that is was asked about while its
+            # suite ran, after its second play: HarnessSource.confirm.)
+            if rec["kind"] == "fail" and rec["counts"] and not (pending and kinds.needs_second_run(rec)):
+                self.early.certain(name, rec["test"], rec["message"])
         return state not in NOT_PASSED
 
     def missing(self, name, why, needs=()):
@@ -639,11 +747,21 @@ class Gate:
         for row in pending:
             cases = self.cases[row["check"]]
             if STOPPED.is_set():
-                self.open_rows.append("the second runs of %s were not made: the run was stopped" % row["check"])
+                if not self.early.stopped:
+                    self.open_rows.append("the second runs of %s were not made: the run was stopped" % row["check"])
                 records = row["records"]
+                played = getattr(cases.source, "confirmed", {})
+                for r in records:
+                    if r["test"] in played and played[r["test"]][0] != "pass":
+                        r["note"] = "failed again at once on the same build"
+                    elif r["test"] in played:
+                        r.update(kind="flake", counts=False, note="failed once, passed when played again at once")
             else:
                 records = settler.settle(row["check"], cases, row["records"])
             row["records"] = records
+            for r in records:
+                if r["kind"] == "flake" and r["test"] in self.ended.get(row["check"], {}):
+                    self.ended[row["check"]][r["test"]] = ("pass", "")
             row["state"] = kinds.state_of(records)
             row["passed"] = row["state"] not in NOT_PASSED
             row["detail"] = kinds.describe(cases, records)
@@ -1226,7 +1344,7 @@ def start_check(g, renderer, extra=(), env=None):
             info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             info.wShowWindow = 0  # SW_HIDE: a test's start
             hidden = {"startupinfo": info}
-        with open(log, "wb") as f, game_slot(g):
+        with open(log, "wb") as f, game_slot(g, renderer):
             try:
                 code = subprocess.run([str(pathlib.Path(g.bin) / EXES[renderer]), "--start-check", "300",
                                        "--data", str(out / "data"), "--settings", str(out / "settings"),
@@ -1314,9 +1432,9 @@ def scripts(g, paths, extra=(), workers=1, alone=()):
     return fn
 
 
-def game_slot(g, weight=1):
-    """g.game_slot(weight): a game copy's place among those machine_ready allowed (no limit for a stand-in run object)."""
-    return g.game_slot(weight) if hasattr(g, "game_slot") else contextlib.nullcontext()
+def game_slot(g, renderer=""):
+    """g.game_slot(renderer): a game copy's place among those that have room now (no limit for a stand-in run object)."""
+    return g.game_slot(renderer) if hasattr(g, "game_slot") else contextlib.nullcontext()
 
 
 # The harness's own tests (the runner and the host half, without the game).
@@ -1384,8 +1502,9 @@ class HarnessSource:
     """One harness suite on one renderer that can run its tests again (kinds.Settler's source): alone with the same
     build, and on main's kept build. The first run is harness()'s; this class makes the command for all three."""
 
-    def __init__(self, g, suite, renderer, label, device=None, bin_dir=None, env=None, judge=None):
+    def __init__(self, g, suite, renderer, label, device=None, bin_dir=None, env=None, judge=None, check=""):
         self.g, self.suite, self.renderer, self.label = g, suite, renderer, label
+        self.check = check or getattr(getattr(g, "local", None), "check", "") or "%s/%s" % (label, renderer)
         self.device, self.bin_dir, self.env = device, bin_dir, env
         self.suite_dir, self.listed = suite_layout(suite)
         self.tag = "%s-%s" % (label, renderer)
@@ -1397,6 +1516,15 @@ class HarnessSource:
         self.counted = ""
         # The judge made a test that the runner ended with a non-zero code a pass (the sanitizer's listed report): that code is no fault.
         self.ended_listed = False
+        self.confirmed = {}         # {test: (kind, message)} of the second plays made at once (confirm)
+        self.second_of = {}         # {test: the work folder of its second play}
+        self.asking = threading.Lock()
+        if hasattr(g, "main_sources") and not device:
+            g.main_sources[self.check] = self.main_one
+
+    def main_one(self, name):
+        """How one test ends on main's kept build, None when it cannot be told (the early stop asks)."""
+        return self.on_main([name])[0].get(name)
 
     def first_work(self):
         return self.g.work / ("runs-%s" % self.tag)
@@ -1410,20 +1538,90 @@ class HarnessSource:
             cmd += [a for n in names for a in ("--test", n)]
         return cmd
 
-    def start(self, work, bin_dir, names, log, lock):
-        """Runs the runner on the tests (None: all) into `work`; its exit code. The run's copies of the programs are not
-        evidence: removed so the drive does not fill."""
+    def start(self, work, bin_dir, names, log, lock, confirm=False):
+        """Runs the runner on the tests (None: all) into `work`; its exit code. Where the run has places (machine_ready), each unit of
+        tests is a runner of its own in the one queue of every suite (starts.py), and each game takes its own place; else, and on a
+        device, one runner plays them in turn. `confirm`: a test that fails is played again at once (self.confirm)."""
+        g = self.g
+        pool = None if self.device else getattr(g, "pool", None)
+        if pool is None or self.listed is None:
+            return self.play(work, bin_dir, names, log, lock, confirm)
+        units = starts.chains(starts.suite_tests(self.suite, names))
+        lock, logs, jobs = pathlib.Path(lock), [], []
+        for i, unit in enumerate(units):
+            part = pathlib.Path(log).with_suffix(".parts") / ("%03d-%s.log" % (i, unit[0]))
+            part.parent.mkdir(parents=True, exist_ok=True)
+            logs.append(part)
+            own = lock.with_name("%s-%03d%s" % (lock.stem, i, lock.suffix))
+            jobs.append((g.history.key(self.check, [self.key(t) for t in unit]),
+                         lambda unit=unit, part=part, own=own: self.play(work, bin_dir, unit, part, own, confirm)))
+        codes = pool.run(jobs)
+        pathlib.Path(log).parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "ab") as whole:
+            for part in logs:
+                whole.write(part.read_bytes() if part.is_file() else b"")
+        # One runner that could not start beside others that did is a test without a result (harness() says which); all of them: its code.
+        bad = [c for c in codes if c != 0]
+        return 0 if not bad else bad[0] if len(set(codes)) == 1 else 1
+
+    def key(self, name):
+        """A test's name in the history and in the places' queue."""
+        return "%s/%s" % (self.suite_dir, name)
+
+    def build(self):
+        """What the build is called where it is not the plain one: its copies need more (places.Place.kind)."""
+        return build_of(self.label)
+
+    def play(self, work, bin_dir, names, log, lock, confirm=False):
+        """One runner on these tests; its exit code. The run's copies of the programs are not evidence: removed so the drive does not
+        fill."""
         g = self.g
         pathlib.Path(log).parent.mkdir(parents=True, exist_ok=True)
-        # A game on this computer takes one of the places machine_ready allowed (a tablet's runs take none: they do not use this card).
-        with contextlib.nullcontext() if self.device else game_slot(g):
-            code = run(self.command(work, bin_dir, names, lock), log,
-                       env=watch_env(self.renderer, dict(self.env or {}, LUMA_TEST_PAKS=g.paks_text())),
-                       cwd=g.args.build_root)
-        for d in pathlib.Path(work).rglob("bin"):
+        env = dict(self.env or {}, LUMA_TEST_PAKS=g.paks_text())
+        if not self.device and hasattr(g, "places_env"):
+            # A second play goes by another name: it comes first, and has the test's whole limit, not one from its usual time.
+            first = pathlib.Path(work) == self.first_work()
+            env.update(g.places_env(self.check if first else self.check + " again", self.build()))
+        code = run(self.command(work, bin_dir, names, lock), log, env=watch_env(self.renderer, env), cwd=g.args.build_root)
+        tests = names if names is not None else (self.listed or [])
+        runs = pathlib.Path(work) / "runs" / self.suite_dir
+        for d in [b for t in tests for b in (runs / t).glob("*/bin")] if tests else list(pathlib.Path(work).rglob("bin")):
             if d.is_dir():
                 shutil.rmtree(d, ignore_errors=True)
+        if confirm and code not in (0, ENV_EXIT) and tests:
+            self.confirm(work, bin_dir, tests, log, lock)
         return code
+
+    def confirm(self, work, bin_dir, tests, log, lock):
+        """Each of these tests that failed is played again now on the same build. One that fails again, and not for its time (a busy
+        machine does that), is asked about on main and may end the run (starts.EarlyStop); a second play is also what settles it at the
+        run's end (alone)."""
+        g = self.g
+        early = getattr(g, "early", None)
+        if early is None or not early.on or STOPPED.is_set():
+            return
+        with self.asking:
+            results = self.read(work, tests)[0]
+        known = g.known.get(self.check, {})
+        failed = [t for t, (kind, message) in results.items() if kind == "fail" and t not in known and (t, self.renderer) not in g.aside
+                  and t not in self.final and message.split(":")[0] not in starts.TIMED]
+        if not failed:
+            return
+        second = g.work / "rerun" / "now" / self.tag
+        self.play(second, bin_dir, tests, pathlib.Path(log).with_suffix(".again.log"), pathlib.Path(lock).with_suffix(".again.lock"))
+        if STOPPED.is_set():
+            return
+        with self.asking:
+            again = self.read(second, tests)[0]
+        for t in failed:
+            kind, message = again.get(t, ("tool", "the second play reported nothing"))
+            if kind not in ("pass", "fail"):
+                continue            # the tool's or the machine's fault: settled alone at the end
+            self.confirmed[t], self.second_of[t] = (kind, message), second
+            print("gate.py: %s: %s failed, played again at once: %s" % (self.check, t, "it passed" if kind == "pass" else "it failed again"),
+                  flush=True)
+            if kind == "fail" and message.split(":")[0] not in starts.TIMED:
+                early.certain(self.check, t, message)
 
     def read(self, work, names):
         results, declared, problem = kinds.read_cases(work, self.suite_dir, names, self.renderer, kind_of_verdict)
@@ -1436,20 +1634,25 @@ class HarnessSource:
         return str(self.g.work / "rerun" / "first" / self.tag / name)
 
     def alone(self, names):
-        """The tests run again by themselves, nothing else running: the same build, a fresh folder rerun/ in the run's."""
+        """The tests run again by themselves, nothing else running: the same build, a fresh folder rerun/ in the run's. One that was
+        already played again while its suite ran (confirm) keeps that play's result."""
         g = self.g
+        done = {n: self.confirmed[n] for n in names if n in self.confirmed}
+        names = [n for n in names if n not in done]
+        if not names:
+            return done
         self.second = g.work / "rerun" / self.tag
         shutil.rmtree(self.second, ignore_errors=True)
         self.start(self.second, self.bin_dir or g.bin, names, g.work / "rerun" / ("%s.log" % self.tag),
                    g.work / ("rerun-%s.lock" % self.tag))
         results, _, _ = self.read(self.second, names if self.listed is not None else None)
-        return results
+        return dict(results, **done)
 
     def adopt(self, name):
         """A test that failed once and passed alone: its second run takes the first's place in the run's folder (the first
         goes to rerun/first/), so the pictures and replays that read the runs read the run that passed."""
         first = self.first_work() / "runs" / self.suite_dir / name
-        second = self.second / "runs" / self.suite_dir / name
+        second = self.second_of.get(name, self.second) / "runs" / self.suite_dir / name
         if not second.is_dir():
             return
         keep = self.g.work / "rerun" / "first" / self.tag
@@ -1475,9 +1678,19 @@ class HarnessSource:
         it was not run})."""
         g = self.g
         commit = git_in(g.tree, "rev-parse", g.main_ref)
+        stored = {}
+        if hasattr(g, "main_results"):
+            # What main's own run left of the test, where the test is the same there: a look-up and no play.
+            for n in names:
+                known = g.main_results.of(commit, self.check, n)
+                if known is not None and known[0] in ("pass", "fail") and kinds.definition_same(GIT, g.tree, g.main_ref, self.definition(n)):
+                    stored[n] = known
+            names = [n for n in names if n not in stored]
+            if not names:
+                return stored, {}
         base = kinds.base_of(BASE_BINS, commit)
         if base is None:
-            return {}, {n: "no kept build of main %s in %s" % (commit[:9] or g.main_ref, BASE_BINS) for n in names}
+            return stored, {n: "no kept build of main %s in %s" % (commit[:9] or g.main_ref, BASE_BINS) for n in names}
         if g.pak and not (pathlib.Path(base) / "pak.path").is_file():
             # A kept build made by a run that did not look for game data (a documents or tools landing) has no pak.path: the runner
             # would stop with a harness error, and no test could ever be told to fail on main too (T11-B).
@@ -1489,12 +1702,12 @@ class HarnessSource:
             else:
                 skipped[n] = "its definition differs from %s" % g.main_ref
         if not run_names:
-            return {}, skipped
-        work = g.work / "main" / self.tag
+            return stored, skipped
+        work = g.work / "main" / ("%s-%s" % (self.tag, run_names[0]) if len(run_names) == 1 else self.tag)
         shutil.rmtree(work, ignore_errors=True)
-        self.start(work, str(base), run_names, g.work / "main" / ("%s.log" % self.tag), g.work / ("main-%s.lock" % self.tag))
+        self.play(work, str(base), run_names, g.work / "main" / ("%s.log" % work.name), g.work / ("main-%s.lock" % work.name))
         results, _, _ = self.read(work, run_names if self.listed is not None else None)
-        return results, skipped
+        return dict(stored, **results), skipped
 
 
 def git_in(tree, *args):
@@ -1509,7 +1722,7 @@ class PiecedRun:
 
     def __init__(self, g, suite, renderer, label, check, device=None, bin_dir=None, env=None, judge=None):
         self.g, self.bin_dir, self.device, self.check = g, bin_dir, device, check
-        self.source = HarnessSource(g, suite, renderer, label, device, bin_dir, env, judge)
+        self.source = HarnessSource(g, suite, renderer, label, device, bin_dir, env, judge, check)
         self.names = list(self.source.listed or [])
         self.codes, self.logs, self.seconds = [], [], 0.0
 
@@ -1553,26 +1766,42 @@ def harness(g, suite, renderer, label, device=None, bin_dir=None, env=None, judg
             source, code = pieced.source, pieced.finish(log)
         else:
             source = HarnessSource(g, suite, renderer, label, device, bin_dir, env, judge)
-            code = source.start(source.first_work(), bin_dir or g.bin, None, log, g.work / ("harness-%s-%s.lock" % (label, renderer)))
+            code = source.start(source.first_work(), bin_dir or g.bin, None, log, g.work / ("harness-%s-%s.lock" % (label, renderer)),
+                                confirm=not stress_lane)
         work = source.first_work()
         results, declared, problem = source.read(work, source.listed)
+        left, early = "", getattr(g, "early", None)
+        if early is not None and early.stopped:
+            # The run stopped early: what was not played, or was ended in the middle, says nothing (kind env, once for the check).
+            there = kinds.result_files(work, source.suite_dir, renderer)
+            unplayed = [n for n, (k, m) in results.items() if (n not in there and k == "tool") or (k == "env" and "the run stops" in m)]
+            results = {n: v for n, v in results.items() if n not in unplayed}
+            if unplayed:
+                left, problem = "%d of %d tests not run: %s" % (len(unplayed), declared, early.why), None
+        if hasattr(g, "history") and not device:
+            took = kinds.played_seconds(work, source.suite_dir, renderer)
+            g.history.add(source.check, {source.key(n): (took.get(n, 0), k == "pass") for n, (k, _) in results.items() if k in ("pass", "fail")})
         said = last_line(pathlib.Path(log).read_text(encoding="utf-8", errors="replace"))
         missing = [n for n, (k, m) in results.items() if k == "tool" and m.startswith("no result.json")]
-        if code == ENV_EXIT and len(missing) == len(results) and results:
+        if left:
+            pass            # ended by the early stop: the runners' codes say nothing
+        elif code == ENV_EXIT and len(missing) == len(results) and results:
             # The runner would not start: the machine was not fit (the device away, a lock held), not the tests.
             results = {n: ("env", said) for n in results}
             problem = None
         elif missing:
             results.update({n: ("tool", "%s (the runner said: %s)" % (results[n][1], said)) for n in missing})
         passes = all(k == "pass" for k, _ in results.values())
-        if problem is None and passes and code != 0 and not source.ended_listed:
+        if left:
+            pass
+        elif problem is None and passes and code != 0 and not source.ended_listed:
             problem = "the runner exited %d though every test passed" % code
         elif problem is None and not passes and code == 0 and not judged_only(source, work, renderer):
             problem = "the runner exited 0 though a test did not pass"
         cases = kinds.Cases(results, declared, problem, renderer, None if device else source, final=source.final,
                             extra=source.counted, stress=stress_lane, stress_fails=stress_fails,
-                            again=kinds.played_again(work, source.suite_dir, renderer))
-        return passes and problem is None, "", cases
+                            again=kinds.played_again(work, source.suite_dir, renderer), left=left)
+        return passes and problem is None and not left, "", cases
     return fn
 
 
@@ -1602,8 +1831,11 @@ def measure_busy(args):
 def measure_phase(g):
     """Holds measure-phase.lock beside the gate lock while a run's measures of this PC run, one after the other, so that no build
     or test started by hand begins in the pause between two of them (tools/gate/measure_wait.py waits for it as for
-    measure.lock; what the gate itself starts never waits). Taken only when a measure of this PC will run; a lock a living
+    measure.lock; what the gate itself starts never waits). harness/self, which runs beside the lanes, has ended before the first
+    measure begins (M-033). Taken only when a measure of this PC will run; a lock a living
     process holds is left alone, and only the lock taken here is freed. A lock that cannot be taken stops nothing."""
+    if hasattr(g, "join_first"):
+        g.join_first()
     lock = holder = None
     if (not g.dry and g.level in MEASURE_LEVELS and getattr(g.args, "gate_lock", "") and not landing_failed(g)
             and (g.wanted(PACE_PC_CHECK, DATA) or g.wanted(MEASURE_PC_CHECK, DATA))):
@@ -1842,6 +2074,7 @@ def measure_tablet(g, device=None):
     if not device.answers():
         g.owe(MEASURE_TABLET_CHECK, "%s does not answer adb: the measure on the tablet is owed" % g.args.tablet)
         return
+    g.join_first()
     g.check(MEASURE_TABLET_CHECK, measure_step(g), needs)
 
 
@@ -2413,6 +2646,7 @@ def pace_tablet_part(g):
         code = run(cmd, log, timeout=int(60 * (PACE_TABLET_MINUTES + PACE_LOCK_WAIT + g.args.tablet_wait)))
         g.pace_work.append((PACE_TABLET_CHECK, work))
         return pace_tablet_reading(work, code, stored)
+    g.join_first()
     g.check(PACE_TABLET_CHECK, fn, needs)
 
 
@@ -3066,9 +3300,18 @@ def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), d
                 pathlib.Path(log).write_text("%s\n" % stop, encoding="utf-8")
                 return False, str(stop)
             env["LUMALINK"], env["LUMALINK_TREE"] = str(program), str(checkout)
+        check = getattr(getattr(g, "local", None), "check", "") or "%s/%s" % (label, renderer)
+        early = getattr(g, "early", None)
         cmd = [sys.executable, "-X", "utf8", "-I", MOD_TESTS, "--bin", g.android_bin if device else (bin_dir or g.bin), "--work",
                work, "--renderer", renderer, "--lock", g.work / ("harness-%s-%s.lock" % (label, renderer)), "--commit", g.commit,
-               "--jobs", g.args.jobs, "--parallel", "1" if device else str(g.args.mod_parallel)]
+               "--jobs", g.args.jobs, "--parallel", "1" if device else str(mods_side_by_side(g))]
+        if not device and hasattr(g, "places_env"):
+            env.update(g.places_env(check, build_of(label)))
+            if getattr(g, "history", None) is not None and g.history.path:
+                cmd += ["--history", g.history.path]
+            if early is not None and early.on:
+                cmd.append("--play-again")
+                g.main_sources[check] = lambda test: mod_on_main(g, renderer, label, test)
         if device:
             cmd += ["--device", device]
         if only:
@@ -3076,19 +3319,85 @@ def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), d
                 cmd += ["--only", name]
         elif (g.level in SHORT_LEVELS or g.mods == "short") if quick is None else quick:
             cmd += ["--set", "quick"]
-        with contextlib.nullcontext() if device else game_slot(g, g.args.mod_parallel):
-            code = run(cmd, log, env=env, cwd=g.args.build_root)
+        # The suite holds no place while it builds its mods and waits: each of its games takes its own (the run of 12-11 held two for a
+        # whole lane, and the Vulkan lane's first game started at minute 96).
+        code = run(cmd, log, env=env, cwd=g.args.build_root)
         for d in work.rglob("bin"):
             if d.is_dir():
                 shutil.rmtree(d, ignore_errors=True)
         seen = verdicts(log, renderer)
         cases = kinds.cases_of_verdicts(seen, kind_of_verdict, renderer)
+        cases.results.update({t: (kind_of_verdict(v), said) for t, (v, said) in mod_reasons(log, renderer).items() if v != "pass"})
+        cases.again = mod_flakes(log)
+        if early is not None and early.stopped and early.found[0] == check and not seen:
+            cases.results = {early.found[1]: ("fail", early.found[2])}
+        if early is not None and early.stopped and not seen:
+            cases.left = "its other tests not judged: " + early.why
+            return False, "", cases
+        if getattr(g, "history", None) is not None and not device:
+            g.history.add(check, {t: (s, seen[t] == "pass") for t, s in mod_seconds(log).items() if t in seen})
         if not seen:
             cases.problem = "ran no case"
         elif code != 0 and all(v == "pass" for v in seen.values()):
             cases.problem = "the mod tests exited %d though every test passed" % code
         return code == 0 and not cases.problem, summarize(log, renderer), cases
     return fn
+
+
+def build_of(label):
+    """What the build behind a run's label is called where it is not the plain one: its copies need more (places.Place.kind)."""
+    return next((name for word, name in (("asan", "sanitizer"), ("coverage", "coverage"), ("validate", "validate")) if word in label), "")
+
+
+def mods_side_by_side(g):
+    """How many runners one mods lane keeps going: --mod-parallel, else enough in all the lanes to keep every place filled and the next
+    start ready. Each waits for its own place, so this is no number of games."""
+    if getattr(g.args, "mod_parallel", 0):
+        return g.args.mod_parallel
+    if getattr(g.args, "serial", False):
+        return 1
+    most = g.places.most if getattr(g, "places", None) is not None else 2
+    return max(2, -(-most // len(renderers_of(g.level))) + 1)
+
+
+def mod_on_main(g, renderer, label, test):
+    """How one mod test ends on main's kept build (the early stop asks): (kind, message), None when it cannot be told: main has no kept
+    build, or the test is not main's."""
+    base = kinds.base_of(BASE_BINS, g.main_commit())
+    folder = "tests/mods/%s" % test
+    if base is None or not (pathlib.Path(g.tree) / folder).is_dir() or not kinds.definition_same(GIT, g.tree, g.main_ref, [folder]):
+        return None
+    if g.pak and not (pathlib.Path(base) / "pak.path").is_file():
+        write_pak_path(base, g.pak)
+    name = "%s-main-%s" % (label, test.replace("/", "-"))
+    log = g.work / "main" / ("%s-%s.log" % (name, renderer))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    # A run object of its own: this play is no check of the run, and it neither adds to the history nor stops anything.
+    alone = types.SimpleNamespace(**{k: getattr(g, k) for k in ("work", "args", "commit", "android_bin", "bin", "level", "mods", "tree",
+                                                                 "places", "places_env", "paks_text")})
+    _, _, cases = mod_tests(alone, renderer, bin_dir=str(base), label=name, only=(test,))(log)
+    result = cases.results.get(test)
+    return result if result is not None and result[0] in ("pass", "fail") else None
+
+
+def mod_reasons(log, renderer):
+    """{test: (verdict, its first line)} of the result rows: what a failure is told by, here, by --play-again and on main's build."""
+    rows = [l.split(None, 3) for l in pathlib.Path(log).read_text(encoding="utf-8", errors="replace").splitlines()]
+    return {c[0]: (c[2], kinds.first_line("%s: %s" % (c[2], c[3]) if len(c) > 3 else c[2])) for c in rows if len(c) >= 3 and c[1] == renderer}
+
+
+def mod_flakes(log):
+    """{test: how its first play ended} of the mod tests that failed once and passed when played again at once (mod_tests.py --play-again)."""
+    lines = [l.split(" ", 3) for l in pathlib.Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
+             if l.startswith("mod_tests: flake ")]
+    return {words[2]: words[3] for words in lines if len(words) == 4}
+
+
+def mod_seconds(log):
+    """{test: the seconds its game ran} (mod_tests.py's lines `mod_tests: seconds <suite/test> <s>`)."""
+    lines = [l.split() for l in pathlib.Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
+             if l.startswith("mod_tests: seconds ")]
+    return {words[2]: float(words[3]) for words in lines if len(words) == 4}
 
 
 def verdicts(log, renderer):
@@ -3972,26 +4281,10 @@ def run_has_tablet_part(args, level, selected):
     return level != "quick"
 
 
-def lanes_asked(g):
-    """The game copies the lanes of this run ask to run at once, at most (run_checks builds the lanes; a test keeps the two
-    equal): a lane of each renderer's engine and tour tests, a lane of each other disc, each mods lane's --mod-parallel games, the
-    Android lane (its PC run beside the tablet's) and, at the final check, the sanitizer and coverage lanes. The long run plays
-    its parts one after another: the biggest part. --serial runs them in turn."""
-    level = g.level
-    if g.args.serial:
-        return 1
-    renderers = 1 if level == "quick" else len(RENDERERS)
-    regions = 0 if level == LAND_LEVEL else len(REGION_DISCS)
-    tablet = 0 if level == "quick" else 1
-    if level == "long":
-        # The long run's parts play one after another: the biggest is the stress part (twelve copies, stress_part).
-        return max(renderers + regions, tablet, stress.COPIES)
-    mods = renderers * g.args.mod_parallel if mods_on(g) else 0
-    # The validate lane: one copy for each renderer (asking for it costs nothing where the layer is not installed).
-    validate_copies = 0 if level == "quick" else len(RENDERERS)
-    asked = renderers + regions + mods + tablet + validate_copies + (2 if level == "final" else 0)
-    stress_after = level == "final" or (level in MEASURE_LEVELS and "stress" in landing.also_names(getattr(g.args, "also", "")))
-    return max(asked, stress.COPIES) if stress_after else asked     # the stress part follows the lanes (the final check's; a landing's --also)
+def copies_asked(g):
+    """The most game copies a run starts at once: the processors' share (places.most_copies), one with --serial. How many of them have
+    room is worked out at every start (places.py); the stress part has places of its own (stress_part)."""
+    return 1 if g.args.serial else places.most_copies()
 
 
 def renderers_of(level):
@@ -4114,8 +4407,8 @@ def machine_ready(g, asked, tablet, soak=0, probes=None, learned=None):
     it cannot be met (the run then ends not judged; nothing else runs): leftover game processes ended; drive D: has the room the
     level needs, old run folders thinned first; the tablet, when it answers, holds this tree's test data (read and pushed again under
     its lock, waited for up to --tablet-wait minutes; a tablet that does not answer is not a stop, its part is owed); the graphics card and the PC's memory have room for at least one copy of the game (waited for up to four
-    hours). Sets how many copies run at once (g.slots: what fits, at most `asked`, a place kept for the soak), and starts the
-    thread that reads the game processes' use of the card. What it did is in g.machine_notes, for the run's summary. True when the
+    hours). Opens the places of the game copies (g.places: at most `asked` at once, one less while the soak plays, and only where there
+    is room, looked at again at every start and every 5 s) and starts the thread that reads the game processes' use of the card. What it did is in g.machine_notes, for the run's summary. True when the
     run goes on. A tablet that does not answer or is not authorised is no point of these: its part is owed (tablet_part)."""
     import prune_runs
     probes = probes or GateProbes()
@@ -4189,20 +4482,26 @@ def machine_ready(g, asked, tablet, soak=0, probes=None, learned=None):
     learned = learned or machine.Learned(MACHINE_JSON)
     shown = learned.read()
     one_copy = learned.need(renderers_of(g.level))
-    room = machine.wait_for_room(probes, one_copy, asked + soak, say)
+    one_memory = max(learned.needs(r, r)[1] for r in renderers_of(g.level))
+    room = machine.wait_for_room(probes, one_copy, asked + soak, say, one_memory)
     if room.card_error:
         notes.append("the graphics card could not be read (%s): the card sets no limit" % room.card_error)
     if room.env:
         return fail("machine/graphics-card" if room.by_card < 1 and room.card is not None else "machine/memory", room.env)
     copies = max(1, room.copies - soak) if room.copies > 1 else room.copies
-    g.slots = machine.Slots(copies)
+    g.places = places.Places(places.MachineProbes() if isinstance(probes, GateProbes) else probes, learned, most=max(1, asked - soak),
+                             order=lambda p: g.history.key(p.check, [p.test]), usual=lambda p: g.history.usual(p.check, p.test),
+                             failed=lambda check, test, message: g.early.certain(check, test, kinds.first_line(message)), say=say)
+    g.places.open()
+    g.pool = starts.Pool(1 if g.args.serial else g.places.most + SPARE_RUNNERS)
     g.card_shared = room.shared
     card = room.card
-    notes.append("%d game cop%s at once (the lanes ask for %d%s): %s; the PC has %s free; a copy takes %s of the card%s" % (
-        copies, "y" if copies == 1 else "ies", asked, ", the soak keeps one" if soak else "",
+    notes.append("room for %d game cop%s now, at most %d at once%s, looked at again at every start: %s; the PC has %s free; a copy takes %s of "
+                 "the card and %s of memory%s" % (
+        copies, "y" if copies == 1 else "ies", g.places.most, " beside the soak" if soak else "",
         "no reading of the card" if card is None else "%s has %s free of %s, other programs hold %s" % (
             card.name, machine.gb(card.free), machine.gb(card.total), machine.gb(card.used)),
-        "no reading" if room.memory is None else machine.gb(room.memory), machine.gb(one_copy),
+        "no reading" if room.memory is None else machine.gb(room.memory), machine.gb(one_copy), machine.gb(one_memory),
         "" if any(shown.get(r) for r in renderers_of(g.level)) else " (assumed: no run has shown it yet)"))
     if room.shared:
         notes.append("card shared: other programs hold %s, more than half of the card's %s; every result is judged as usual" % (
@@ -4213,8 +4512,13 @@ def machine_ready(g, asked, tablet, soak=0, probes=None, learned=None):
 
 
 def machine_learn(g, learned=None):
-    """At the end of a run: stops the thread that read the game processes' use of the card and adds what it saw (the largest for each
-    renderer) to machine.json. Never fails the run."""
+    """At the end of a run: closes the places (what a copy needed is kept), stops the thread that read the game processes' use of the
+    card, and adds what it saw (the largest for each renderer) to machine.json. Never fails the run."""
+    if g.places is not None:
+        g.places.close()
+        wall = time.time() - g.started
+        g.machine_notes.append("at most %d game copies ran at once, %.1f on average over the run" % (
+            g.places.seen_most, g.places.busy_seconds / wall if wall > 0 else 0.0))
     sampler, g.sampler = g.sampler, None
     if sampler is None:
         return
@@ -4268,7 +4572,7 @@ def unit_part(g):
         g.check("start/%s" % r, start_check(g, r), ("build/windows",))
 
 
-def cpu_lane(g, discs_proved, with_self=True, harness=True):
+def cpu_lane(g, discs_proved, with_self=True):
     """The checks that start no game (Rust, LumaLink, the collision proof, the harness's and the descriptions' own
     tests): a lane beside the game lanes at below-normal priority (N-1070). One after another they held the quick gate
     for 500 s before any game ran. `with_self` False: the tools' self-tests are left to self_lane (a landing, B14 part 3: the
@@ -4287,10 +4591,9 @@ def cpu_lane(g, discs_proved, with_self=True, harness=True):
                 else:
                     g.missing("import/collision/%s" % disc, "no %s image in %s (--discs)" % (disc, g.args.discs))
             if with_self:
-                self_checks(g, harness)
+                self_checks(g)
         finally:
             LANE.below_normal = False
-    lane.copies = 0      # it starts no game
     return lane
 
 
@@ -4367,8 +4670,8 @@ def measure_still_held(g):
 def harness_self(g, here):
     """harness/self's check (mend M-033, the owner's order of 11-29): the verdict Icarus gave the identical clean tree, a pass or a
     fail; when none is filed, the one the lane beside this run gets there. `here` (the scripts on this PC) runs only when Icarus
-    gives none, and never beside a speed or pace measure: a run that judges time registers this check after them
-    (harness_waits), and a measure of another process is waited for (one that does not end: env, not judged)."""
+    gives none, and never beside a speed or pace measure: the run's own measures begin once it has ended
+    (harness_first), and a measure of another process is waited for (one that does not end: env, not judged)."""
     def check(log):
         tree = git("rev-parse", "HEAD^{tree}")
         state, text, why = None, "", ""
@@ -4399,35 +4702,33 @@ def harness_self(g, here):
     return check
 
 
-def harness_waits(g):
-    """Whether harness/self comes after everything of this run that judges time, not in a lane beside it."""
-    return times_something(g)
-
-
-def self_checks(g, harness=True):
-    if harness:
-        g.check("harness/self", harness_self(g, scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(g), alone=HARNESS_ALONE)))
+def self_checks(g):
     commands = pathlib.Path(g.args.build_root) / "game" / "compile_commands.json"
     g.check("description/self", scripts(g, DESCRIPTION_SELF, ("--commands", str(commands), "--out", "{out}")),
             ("build/windows",))
 
 
-def harness_self_last(g):
-    """harness/self of a run that judges time: after its pace and speed checks, with nothing else of the run going on, so as many
-    scripts side by side as in a run that judges none (self_workers)."""
-    if harness_waits(g):
-        g.check("harness/self", harness_self(g, scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(), alone=HARNESS_ALONE)))
+def harness_first(g):
+    """harness/self as the run's first lane, beside the build (the run of 12-11 had it last: it failed at minute 160 on two tests that
+    needed no build, no game and no picture). No measure of time begins before it has ended (measure_phase, and the
+    tablet's two measures; the owner's order of 11-29, mend M-033)."""
+    def lane():
+        LANE.below_normal = True
+        try:
+            g.check("harness/self", harness_self(g, scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(), alone=HARNESS_ALONE)))
+        finally:
+            LANE.below_normal = False
+    g.start_first(lane)
 
 
-def self_lane(g, harness=True):
+def self_lane(g):
     """The tools' and the descriptions' own tests as a lane of their own at below-normal priority (it starts no game; no build runs in it)."""
     def lane():
         LANE.below_normal = True
         try:
-            self_checks(g, harness)
+            self_checks(g)
         finally:
             LANE.below_normal = False
-    lane.copies = 0
     lane.part = "self"
     return lane
 
@@ -4468,7 +4769,52 @@ def mods_lane(g, r):
         g.check("mods/%s" % r, mod_tests(g, r), DATA)
         if r == TWO_MODS_RENDERER and g.level in TWO_MODS_LEVELS:
             g.check("two-mods", two_mods_check(g, r), DATA + ("mods/%s" % r,))
-    lane.copies = g.args.mod_parallel     # each mods lane plays --mod-parallel games at once
+    return lane
+
+
+# mods/pages (M-178): the tests that work Nebula's menu. The menu of 12-10 moved the rows they counted, no landing played them, and 63
+# failures stood for two days under one known row. A change of the menu plays them all (scope.py, the group `modui`), a change of a mod
+# test that test too, on one renderer: what they judge is the menu, not its picture. A run that
+# plays every mod suite on that renderer plays these with them.
+PAGES_CHECK = "mods/pages"
+PAGES_RENDERER = "d3d12"
+MOD_TEST_FILE = re.compile(r"^tests/mods/([^/]+/[^/]+)/")
+
+
+def page_tests(root=None, changed=()):
+    """suite/test of every test of tests/mods that has a menu step or opens on the Mods page, and of every one whose own folder holds a
+    changed file, in order of name."""
+    is_menu_step = runner_module().is_menu_step
+    root = pathlib.Path(root) if root is not None else TREE / "tests" / "mods"
+    touched = {m.group(1) for m in map(MOD_TEST_FILE.match, changed or ()) if m}
+    out = []
+    for path in sorted(root.glob("*/*/test.json")):
+        name = "%s/%s" % (path.parent.parent.name, path.parent.name)
+        try:
+            test = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            test = {}
+        steps = test.get("steps") or []
+        if name in touched or test.get("settings") == "mods" or any(is_menu_step(s) for s in steps):
+            out.append(name)
+    return out
+
+
+def pages_check(g):
+    """mods/pages: page_tests on PAGES_RENDERER. None to play is a fault of the list, never a pass."""
+    def fn(log):
+        names = page_tests(changed=getattr(g.args, "changed", None))
+        if not names:
+            return False, "no test of tests/mods works the menu", None, "tool"
+        return mod_tests(g, PAGES_RENDERER, label="mods-pages", only=names)(log)
+    return fn
+
+
+def pages_lane(g):
+    def lane():
+        if not g.dry and g.mods == "full" and mods_on(g) and g.wanted("mods/%s" % PAGES_RENDERER):
+            return
+        g.check(PAGES_CHECK, pages_check(g), DATA)
     return lane
 
 
@@ -4586,7 +4932,6 @@ def validate_check(g, renderer, tour):
 def validate_lane(g, r, tour):
     def lane():
         g.check("validate/%s" % r, validate_check(g, r, tour), DATA)
-    lane.copies = 1
     lane.part = "validate"
     return lane
 
@@ -4607,6 +4952,7 @@ def scope_plan(args, changed_paths=None):
         paths, why = changed_paths()
         if why:
             paths = None
+    args.changed = paths
     args.paths_new = paths_asked(plan.groups, paths)
     return plan, None
 
@@ -4684,7 +5030,6 @@ def stress_lane_of(g, plan, tour, fails):
             suite = TREE / "tests" / "engine" / "suite.json" if kind == "engine" else tour
             label = "stress-engine" if kind == "engine" else "stress-tour-%d" % n
             g.check(name, harness(g, suite, r, label, judge=stress_judge(g, r), stress_lane=True, stress_fails=fails), DATA)
-    lane.copies = 1
     return lane
 
 
@@ -4695,23 +5040,26 @@ def stress_part(g):
     tour = gate_tour.write(g.work / "tour-stress", QUICK_STOPS)
     step_hash.with_hash(tour.parent)
     fails = "stress" in landing.also_names(getattr(g.args, "also", ""))
-    previous = g.slots
+    previous = g.places, g.pool
     if not g.dry:
         copies, _, note = stress.copies_for(machine.memory_free())
         g.machine_notes.append(note)
         print("gate.py: " + note, flush=True)
-        g.slots = machine.Slots(copies)
+        # Its own places: twelve, whatever the card has free. No pool: each of the twelve lanes plays its tests in turn.
+        g.places, g.pool = places.Places(places.MachineProbes(), machine.Learned(MACHINE_JSON), fixed=copies), None
+        g.places.open()
     try:
         g.lanes([stress_lane_of(g, plan, tour, fails) for plan in stress.lanes()])
     finally:
-        g.slots = previous
+        if not g.dry:
+            g.places.close()
+        g.places, g.pool = previous
 
 
 def stress_lane(g):
     def lane():
         stress_part(g)
     lane.part = "stress"
-    lane.copies = stress.COPIES
     return lane
 
 
@@ -5537,12 +5885,16 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
     Gate (its names and needs) without running any."""
     g = Gate(args, dry=dry, known=known, planned=planned, selected=selected, quarantined=quarantine_of(args, dry))
     level = args.mode
+    g.early.on = level in EARLY_LEVELS and not dry and not getattr(args, "all_failures", False)
     if not dry and run_starts_game(selected):
         soak = 1 if level in ("long", "final") and (selected is None or "soak" in selected) else 0
-        if not machine_ready(g, lanes_asked(g), run_has_tablet_part(args, level, selected), soak):
+        if not machine_ready(g, copies_asked(g), run_has_tablet_part(args, level, selected), soak):
             g.write()
             return g
+    if level != "long":
+        harness_first(g)
     if not locked_part(g, "build", lambda: build_part(g)):
+        g.join_first()
         g.write()
         return g
     quick = level == "quick"
@@ -5571,9 +5923,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
         # own: the speed pair does not wait for them (the proof of B14 part 3).
         discs_proved = ("RMGE01",) if short else ("RMGE01",) + REGION_DISCS
         split_self = level in MEASURE_LEVELS and not PAIR_WAITS_FOR_SELF
-        harness = not (level in MEASURE_LEVELS and harness_waits(g))     # else after the checks that judge time (harness_self_last)
-        lanes = [cpu_lane(g, discs_proved, with_self=not split_self, harness=harness)] + (
-            [self_lane(g, harness)] if split_self else [])
+        lanes = [cpu_lane(g, discs_proved, with_self=not split_self)] + ([self_lane(g)] if split_self else [])
         for r in renderers:
             def renderer_lane(r=r):
                 try:
@@ -5592,6 +5942,9 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
             lanes.append(region_lane)
         if mods_on(g):
             lanes += [mods_lane(g, r) for r in renderers]
+        # The switch `mods = off` leaves every mod check out of a whole run; a landing (--scope) that changes the menu plays the menu's tests all the same.
+        if level in ("main", "final", LAND_LEVEL) and MOD_TESTS.exists() and (g.mods != "off" or getattr(args, "scope", "")):
+            lanes.append(pages_lane(g))
         tablet_stops = None
         if not quick:
             # The main level's tablet part is the twelve quick stops; the long run's (and the final check's) all of them. In a landing the PC's
@@ -5639,6 +5992,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
     # the checks that read the runs' files (pictures, replays) read the runs as they now stand.
     if any(r.get("pending") for r in g.results):
         locked_part(g, "again", g.settle)
+    g.join_first()
     picture_part(g)
     replay_part(g, renderers)
     if level == "final":
@@ -5646,7 +6000,6 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
         measure_full(g)      # and then the full measures (N-1043), with the machine alone
     if level in MEASURE_LEVELS:
         pc_measures(g)
-        harness_self_last(g)
     if every and not getattr(g.args, "move", False):
         # With --move the gate waits for GitHub after its own checks, outside gate.lock (main()).
         github_part(g)
@@ -5747,6 +6100,9 @@ def landing_selection(args, plan, also, known, planned):
     selected = scope.select(dry.needs, plan.groups)
     if getattr(args, "paths_new", False):
         selected |= select(dry.needs, ["paths/*"])
+    changed = getattr(args, "changed", None)
+    if changed and "modui" in scope.plan_for(changed, scope.read_table()).groups:
+        selected |= select(dry.needs, [PAGES_CHECK])      # whatever the scope's text names: a change of the menu plays the menu's tests
     if getattr(args, "leave_regions", False):
         theirs = [p % d for d in REGION_DISCS for p in ("tour-%s/*", "pictures/tour-%s/*")]
         selected = {n for n in selected if not any(fnmatch.fnmatchcase(n, p) for p in theirs)}
@@ -5843,9 +6199,10 @@ def parser(land=False):
                    help="a configured MSVC build folder whose compiled shader stages seed a new build (content-keyed)")
     p.add_argument("--lumalink", default=os.environ.get("LUMALINK", ""),
                    help="a lumalink program for the mod tests in place of the pinned one the gate builds")
-    p.add_argument("--mod-parallel", type=int, default=2,
-                   help="mod tests run at once in each mods lane, each game in its own folder (the lanes run side by "
-                        "side too)")
+    p.add_argument("--mod-parallel", type=int, default=0,
+                   help="runners each mods lane keeps going (0: worked out); each game takes its own place, so it is no number of games")
+    p.add_argument("--all-failures", action="store_true",
+                   help="do not stop at the first certain new failure: play everything and list every failure")
     p.add_argument("--tablet", default=os.environ.get("NEBULA_GATE_TABLET", ""),
                    help="the main, long and final levels: the tablet's serial (its part is owed when it does not answer)")
     p.add_argument("--tablet-lock", default=os.environ.get("NEBULA_GATE_TABLET_LOCK", "D:/NebulaWork/plan/tablet.lock"))
@@ -6263,6 +6620,7 @@ def run_main(argv, left):
                     ("GitHub green (%s)" % detail) if rule is not None else "no GitHub part in the plan", landed[:9]) + (
                                                                   "; card shared" if g.card_shared else "")
                 # The build that moved main is kept (the two newest): a test that fails in a later change is run on it.
+                g.main_results.keep(git("rev-parse", "HEAD"), g.ended)     # how each test ended on what is now main
                 kept = kinds.keep_base(git("rev-parse", "HEAD"), g.bin, BASE_BINS)
                 if kept is not None:
                     print("gate.py: " + kept)

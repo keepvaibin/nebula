@@ -763,11 +763,11 @@ def memory_free():
         return None
 
 
-def copies_at_once(card_free, memory_free_bytes, need, asked):
+def copies_at_once(card_free, memory_free_bytes, need, asked, memory_need=MEMORY_PER_COPY):
     """(copies, by the card, by the memory): the largest number of game copies that fit in 70% of the card's free memory
-    (`need` bytes each) and in 70% of the PC's free memory (2 GB each), at most `asked`. A reading that is None sets no limit."""
+    (`need` bytes each) and in 70% of the PC's free memory (`memory_need` each, 2 GB until a run has shown it), at most `asked`. A reading that is None sets no limit."""
     by_card = asked if card_free is None else (card_free * CARD_SHARE // 100) // max(1, need)
-    by_memory = asked if memory_free_bytes is None else (memory_free_bytes * CARD_SHARE // 100) // MEMORY_PER_COPY
+    by_memory = asked if memory_free_bytes is None else (memory_free_bytes * CARD_SHARE // 100) // max(1, memory_need)
     return int(min(by_card, by_memory, asked)), int(by_card), int(by_memory)
 
 
@@ -798,6 +798,48 @@ class Learned:
         peaks = self.read()
         return max([max(peaks[r]) if peaks.get(r) else DEFAULT_NEED for r in renderers] or [DEFAULT_NEED])
 
+    def needs(self, kind, renderer=""):
+        """(card, memory) one copy of `kind` takes ("d3d12", or "d3d12+sanitizer" for another build): the largest its last runs held;
+        MEMORY_PER_COPY of the PC's memory, three times that for another build than the plain one, and DEFAULT_NEED of the card until a
+        run has shown it."""
+        body = self.body()
+        memory = [int(v) for v in (body.get("memory") or {}).get(kind, []) if int(v) > 0]
+        card = [int(v) for v in (body.get("card") or {}).get(kind, []) if int(v) > 0]
+        if not card and kind == renderer:
+            card = self.read().get(renderer, [])
+        return (max(card) if card else DEFAULT_NEED,
+                max(memory) if memory else MEMORY_PER_COPY * (1 if kind == renderer else 3))
+
+    def add_needs(self, peaks):
+        """Adds what one run's copies held at most ({kind: (card, memory)}, a 0 is no reading), the last LEARN_RUNS kept."""
+        body, seen = self.body(), False
+        for kind, pair in peaks.items():
+            for name, value in zip(("card", "memory"), pair):
+                if value > 0:
+                    kept = body.setdefault(name, {})
+                    kept[kind] = (kept.get(kind, []) + [int(value)])[-LEARN_RUNS:]
+                    seen = True
+        if seen:
+            self.write(body)
+
+    def body(self):
+        """The file whole; {} when there is none or it cannot be read."""
+        try:
+            body = json.loads(self.path.read_text(encoding="utf-8"))
+            return body if isinstance(body, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def write(self, body, now=None):
+        """Written whole and moved into place."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        body = dict(body, about="what one game copy holds, the largest of each of the last %d runs: `peaks` of the card per renderer, `card` and "
+                                "`memory` (the PC's) per renderer and build; written by tools/gate/machine.py" % LEARN_RUNS,
+                    updated=(now or datetime.datetime.now()).isoformat(timespec="seconds"))
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, self.path)
+
     def add(self, run_peaks, now=None):
         """Adds one run's largest use per renderer ({renderer: bytes}, a renderer that was not seen left out) and keeps the last
         20 of each. Written whole and moved into place."""
@@ -807,13 +849,7 @@ class Learned:
         peaks = self.read()
         for r, v in run_peaks.items():
             peaks[r] = (peaks.get(r, []) + [v])[-LEARN_RUNS:]
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        body = {"about": "the card memory the largest game process of each run held, per renderer, the last %d runs; written by "
-                         "tools/gate/machine.py" % LEARN_RUNS, "peaks": peaks,
-                "updated": (now or datetime.datetime.now()).isoformat(timespec="seconds")}
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
+        self.write(dict(self.body(), peaks=peaks), now)
 
 
 # Copies at once, and the wait ----------------------------------------------------------------------------------------------------
@@ -823,12 +859,12 @@ class Room:
     """The answer of the wait: copies that fit, whether the card is shared, the reading it came from, and (when no copy fitted
     for four hours) the line that says why."""
 
-    def __init__(self, copies, shared, card, by_card, by_memory, memory, need, env=None, card_error=""):
+    def __init__(self, copies, shared, card, by_card, by_memory, memory, need, env=None, card_error="", memory_need=MEMORY_PER_COPY):
         self.copies, self.shared, self.card, self.by_card, self.by_memory = copies, shared, card, by_card, by_memory
-        self.memory, self.need, self.env, self.card_error = memory, need, env, card_error
+        self.memory, self.need, self.env, self.card_error, self.memory_need = memory, need, env, card_error, memory_need
 
 
-def look(probes, need, asked):
+def look(probes, need, asked, memory_need=MEMORY_PER_COPY):
     """One look at the card and the memory: a Room (env None)."""
     card_error = ""
     try:
@@ -836,17 +872,17 @@ def look(probes, need, asked):
     except OSError as error:        # the card cannot be read: it sets no limit (the PC's memory still does)
         card, card_error = None, str(error)
     memory = probes.memory_free()
-    copies, by_card, by_memory = copies_at_once(None if card is None else card.free, memory, need, asked)
-    return Room(copies, card is not None and card.shared(), card, by_card, by_memory, memory, need, card_error=card_error)
+    copies, by_card, by_memory = copies_at_once(None if card is None else card.free, memory, need, asked, memory_need)
+    return Room(copies, card is not None and card.shared(), card, by_card, by_memory, memory, need, card_error=card_error, memory_need=memory_need)
 
 
-def wait_for_room(probes, need, asked, say=print):
+def wait_for_room(probes, need, asked, say=print, memory_need=MEMORY_PER_COPY):
     """Looks at the card and the memory; when not even one copy fits waits, looking every minute and saying so every ten, up to
     four hours. Returns a Room; env is the line when no copy fitted in time."""
     began = probes.clock()
     next_say = began + WAIT_SAY_SECONDS
     said_first = False
-    room = look(probes, need, asked)
+    room = look(probes, need, asked, memory_need)
     while room.copies < 1:
         now = probes.clock()
         if now - began >= WAIT_LIMIT_SECONDS:
@@ -861,7 +897,7 @@ def wait_for_room(probes, need, asked, say=print):
                 no_room_line(room, short=True), (now - began) / 60, WAIT_LIMIT_SECONDS / 60))
             next_say += WAIT_SAY_SECONDS
         probes.sleep(WAIT_LOOK_SECONDS)
-        room = look(probes, need, asked)
+        room = look(probes, need, asked, memory_need)
     return room
 
 
@@ -874,43 +910,8 @@ def no_room_line(room, short=False):
         return "the graphics card has no room for one copy of the game: other programs hold %s" % held
     memory = gb(room.memory) if room.memory is not None else "no reading"
     if short:
-        return "the PC has %s of memory free, a copy needs %s" % (memory, gb(MEMORY_PER_COPY))
-    return "the PC's memory has no room for one copy of the game: %s free, a copy needs %s" % (memory, gb(MEMORY_PER_COPY))
-
-
-class Slots:
-    """How many game copies run at once: a lane takes `weight` slots before it starts the game and gives them back after. A weight
-    above the whole is the whole."""
-
-    def __init__(self, total):
-        self.total = max(1, int(total))
-        self.free = self.total
-        self.cond = threading.Condition()
-
-    def take(self, weight=1):
-        weight = min(max(1, weight), self.total)
-        with self.cond:
-            while self.free < weight:
-                self.cond.wait()
-            self.free -= weight
-        return weight
-
-    def give(self, weight):
-        with self.cond:
-            self.free += weight
-            self.cond.notify_all()
-
-    def holding(self, weight=1):
-        slots = self
-
-        class Hold:
-            def __enter__(self):
-                self.weight = slots.take(weight)
-                return self
-
-            def __exit__(self, *exc):
-                slots.give(self.weight)
-        return Hold()
+        return "the PC has %s of memory free, a copy needs %s" % (memory, gb(room.memory_need))
+    return "the PC's memory has no room for one copy of the game: %s free, a copy needs %s" % (memory, gb(room.memory_need))
 
 
 # The machine's probes (tests put fakes in these) ------------------------------------------------------------------------------
@@ -941,6 +942,54 @@ class Probes:
     def sampler(self, work, luids, say=print):
         """The thread that reads the game processes' use of the card during the run (not started)."""
         return Sampler(work, luids, say)
+
+
+# What a process holds ------------------------------------------------------------------------------------------------------------
+
+
+if NT:
+    class _MemoryCounters(ctypes.Structure):
+        _fields_ = [("cb", wt.DWORD), ("PageFaultCount", wt.DWORD)] + [(n, ctypes.c_size_t) for n in (
+            "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+            "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+
+    kernel32.K32GetProcessMemoryInfo.argtypes = [wt.HANDLE, ctypes.POINTER(_MemoryCounters), wt.DWORD]
+    kernel32.K32GetProcessMemoryInfo.restype = wt.BOOL
+
+
+def process_memory(pid):
+    """The PC's memory the process holds now (its working set), 0 when it is gone or cannot be read."""
+    if not NT:
+        try:
+            return int(pathlib.Path("/proc/%d/statm" % pid).read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError, AttributeError):
+            return 0
+    handle = kernel32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return 0
+    try:
+        counters = _MemoryCounters(cb=ctypes.sizeof(_MemoryCounters))
+        return counters.WorkingSetSize if kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb) else 0
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def held_by(pids, counters=Counters):
+    """{pid: (card, memory)} that each process holds now; the card's is 0 where it cannot be read."""
+    card = {}
+    if pids:
+        try:
+            reader = counters([PROCESS_DEDICATED])
+            try:
+                for instance, value in reader.read().get(PROCESS_DEDICATED, {}).items():
+                    m = _PID_PART.match(instance)
+                    if m is not None and int(m.group(1)) in pids:
+                        card[int(m.group(1))] = max(card.get(int(m.group(1)), 0), value)
+            finally:
+                reader.close()
+        except OSError:
+            pass
+    return {pid: (card.get(pid, 0), process_memory(pid)) for pid in pids}
 
 
 # The sampler: what the game processes of a run hold of the card -----------------------------------------------------------------

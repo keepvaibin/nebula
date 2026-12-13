@@ -158,6 +158,19 @@ def played_again(work, suite_dir, renderer):
     return out
 
 
+def played_seconds(work, suite_dir, renderer):
+    """{folder name: the seconds its game ran} of every test the work folder holds a result for."""
+    out = {}
+    for name, path in result_files(work, suite_dir, renderer).items():
+        try:
+            seconds = json.loads(path.read_text(encoding="utf-8")).get("seconds")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(seconds, (int, float)):
+            out[name] = seconds
+    return out
+
+
 def result_path(work, suite_dir, test, renderer):
     """Where the runner writes a test's result (luma_test.py run_tests): runs/<suite>/<test>/<renderer>/result.json, or
     runs/<suite>/<test>/-/result.json for a test it could not read."""
@@ -216,10 +229,11 @@ class Cases:
     some of its tests again (see Settler); `final` the tests that are not run again (a fault of the lane's own rule, the same
     on every run: a validation layer's error); `extra` a sentence for the check's detail (what the lane counted);
     `stress` the check is a stress lane's (twelve copies at once): a test that fails there and passes alone is `stress`, not
-    flake, and `stress_fails` (asked for by --also) makes it a fail."""
+    flake, and `stress_fails` (asked for by --also) makes it a fail; `left` says that some of its tests were not run because the run
+    stopped early (one result of kind env for all of them)."""
 
     def __init__(self, results, declared=None, problem=None, renderer="", source=None, final=(), extra="", stress=False,
-                 stress_fails=False, again=None):
+                 stress_fails=False, again=None, left=""):
         self.results = dict(results)
         self.again = dict(again or {})      # played_again: {test: its first play's fault}
         self.declared = declared
@@ -228,6 +242,7 @@ class Cases:
         self.source = source
         self.final = set(final)
         self.extra = extra
+        self.left = left
         self.stress = stress
         self.stress_fails = stress_fails
 
@@ -240,8 +255,9 @@ def cases_of_verdicts(verdicts, kind_of_verdict, renderer=""):
 # --- A check's kind -----------------------------------------------------------------------------------------------------
 
 
-# The note of a test the runner played once more after a fault of the tool's and that then passed (read_result's flake).
-PLAYED_AGAIN = "a fault of the tool's, then passed when played once more"
+# The note of a test that was played once more at once and then passed: after a fault of the tool's (read_result's flake), or a mod
+# test's first failure (mod_tests.py --play-again).
+PLAYED_AGAIN = "failed, then passed when played once more at once"
 
 
 def judge_cases(cases, known=None, aside=(), passed=True):
@@ -266,6 +282,8 @@ def judge_cases(cases, known=None, aside=(), passed=True):
             records.append(record(test, kind, message, final=test in cases.final))
     if cases.problem:
         records.append(record("-", "tool", cases.problem))
+    if getattr(cases, "left", ""):
+        records.append(record("-", "env", cases.left))
     if not passed and not records:
         records.append(record("-", "fail", "the check did not pass"))
     return records, state_of(records)
