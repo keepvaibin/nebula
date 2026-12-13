@@ -383,10 +383,26 @@ bool build_key(Key& key) { return key_from_hex(kPublicKey, key); }
 
 constexpr char kContentType[] = "application/x-nebula-report";
 
-SendResult answered(long status, std::size_t bytes) {
-    if (status >= 200 && status < 300) return {kOk, "sent: " + std::to_string(bytes) + " bytes", status};
+}  // namespace
+
+// The report server takes a report with 204 and no body (tools/telemetry/worker/worker.mjs answer(204)). A proxy may
+// make that a 200 with no body. A 200 with a body is someone else's answer: a hotel's or an airport's sign-in page (a
+// captive portal) answers every request with its own HTML, so the report never left the network.
+SendResult answered(long status, std::size_t bytes, long long answer_bytes) {
+    if (status == 204 || (status == 200 && answer_bytes == 0)) {
+        return {kOk, "sent: " + std::to_string(bytes) + " bytes", status};
+    }
+    if (status >= 200 && status < 300) {
+        return {kNetwork,
+                "not sent: the network answered in the server's place (HTTP " + std::to_string(status) +
+                    (answer_bytes > 0 ? ", a page of " + std::to_string(answer_bytes) + " bytes" : std::string()) +
+                    "), perhaps a sign-in page: sign in to the network, then send again",
+                status};
+    }
     return {kRefused, "the server refused the report (HTTP " + std::to_string(status) + ")", status};
 }
+
+namespace {
 
 [[maybe_unused]] bool loopback_http(std::string_view url) { return url.rfind("http://127.0.0.1:", 0) == 0 || url.rfind("http://127.0.0.1/", 0) == 0; }
 
@@ -453,7 +469,13 @@ SendResult post(std::string_view url, const Bytes& body, bool allow_http) {
                              &status, &size, WINHTTP_NO_HEADER_INDEX)) {
         return {kNetwork, "no status in the answer"};
     }
-    return answered(static_cast<long>(status), body.size());
+    // The answer's body, counted (64 KiB at most read): the server's has none (answered).
+    long long answer_bytes = 0;
+    char sink[4096];
+    for (DWORD got = 0; answer_bytes < 65536; answer_bytes += got) {
+        if (!WinHttpReadData(request.h, sink, sizeof(sink), &got) || got == 0u) break;
+    }
+    return answered(static_cast<long>(status), body.size(), answer_bytes);
 }
 #elif defined(__ANDROID__)
 // The platform's own HTTPS stack (java.net.HttpURLConnection) through JNI: its TLS and trust store.
@@ -554,14 +576,19 @@ SendResult post(std::string_view url, const Bytes& body, bool allow_http) {
         const bool written = call(stream, stream_class, "write", "([B)V", bytes);
         const bool closed = call(stream, stream_class, "close", "()V");
         jint status = 0;
+        jlong answer_bytes = -1;  // the answer's Content-Length: -1 when it gave none
         if (written && closed) {
             if (const jmethodID code = method(http_class, "getResponseCode", "()I"); code != nullptr) {
                 status = env->CallIntMethod(connection, code);
                 if (failed()) status = 0;
             }
+            if (const jmethodID length = status > 0 ? method(http_class, "getContentLengthLong", "()J") : nullptr; length != nullptr) {
+                answer_bytes = env->CallLongMethod(connection, length);
+                if (failed()) answer_bytes = -1;
+            }
         }
         call(connection, http_class, "disconnect", "()V");
-        if (status > 0) result = answered(status, body.size());
+        if (status > 0) result = answered(status, body.size(), static_cast<long long>(answer_bytes));
     } while (false);
     // Ended without an answer at some other call: why, when Java said.
     if (result.exit == kNetwork && result.line == "no answer" && !problem.empty()) result.line += " (" + problem + ")";
@@ -576,7 +603,7 @@ SendResult post(std::string_view url, const Bytes& body, bool allow_http) {
     std::string problem;
     const int status = update::detail::platform_transport().post(std::string(url), kContentType, body, 10000, problem);
     if (status <= 0) return {kNetwork, problem.empty() ? std::string("no answer") : "no answer (" + problem + ")"};
-    return answered(status, body.size());
+    return answered(status, body.size(), -1);  // the transport gives no body: only the server's 204 counts
 }
 #else
 SendResult post(std::string_view, const Bytes&, bool) { return {kNetwork, "no HTTPS client in this build"}; }
@@ -656,10 +683,66 @@ std::string make_report(std::string_view benchmark_json, const std::vector<std::
     return out;
 }
 
+namespace {
+
+bool hex_digit(char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }
+
+// An IPv6 address: groups of one to four hex digits split by ':', with "::" for a run of zero groups or all eight
+// groups; its last 32 bits may be dotted (::ffff:192.0.2.1), and a zone may follow '%' (fe80::1%eth0). A time
+// (12:34:56) has neither "::" nor eight groups.
+bool ipv6_address(std::string_view token) {
+    if (const std::size_t zone = token.find('%'); zone != std::string_view::npos) token = token.substr(0, zone);
+    if (std::count(token.begin(), token.end(), ':') < 2) return false;
+    std::size_t groups = 0u;
+    // The dotted last 32 bits count as two groups.
+    if (const std::size_t last = token.rfind(':'); std::count(token.begin() + static_cast<std::ptrdiff_t>(last), token.end(), '.') == 3) {
+        const std::string_view dotted = token.substr(last + 1u);
+        if (dotted.size() < 7u ||
+            !std::all_of(dotted.begin(), dotted.end(), [](char c) { return c == '.' || std::isdigit(static_cast<unsigned char>(c)) != 0; })) {
+            return false;
+        }
+        groups = 2u;
+        token = token.substr(0, last + 1u);
+        if (token.size() >= 2u && token.substr(token.size() - 2u) == "::") {
+            // "::ffff:" kept whole below; a single ':' before the dotted part is a separator.
+        } else {
+            token.remove_suffix(1u);
+        }
+    }
+    const std::size_t gap = token.find("::");
+    if (gap != std::string_view::npos && token.find("::", gap + 1u) != std::string_view::npos) return false;
+    // Each side of the gap (or the whole): groups of one to four hex digits split by single colons.
+    const auto side = [&groups](std::string_view part) {
+        if (part.empty()) return true;
+        for (std::size_t at = 0u;;) {
+            const std::size_t end = std::min(part.find(':', at), part.size());
+            const std::string_view group = part.substr(at, end - at);
+            if (group.empty() || group.size() > 4u || !std::all_of(group.begin(), group.end(), hex_digit)) return false;
+            ++groups;
+            if (end == part.size()) return true;
+            at = end + 1u;
+        }
+    };
+    if (gap == std::string_view::npos) return side(token) && groups == 8u;
+    return side(token.substr(0, gap)) && side(token.substr(gap + 2u)) && groups < 8u;
+}
+
+// A hardware (MAC) address: six pairs of hex digits split by one kind of separator, ':' or '-'.
+bool hardware_address(std::string_view token) {
+    if (token.size() != 17u || (token[2] != ':' && token[2] != '-')) return false;
+    for (std::size_t i = 0; i < token.size(); ++i) {
+        if (i % 3u == 2u ? token[i] != token[2] : !hex_digit(token[i])) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
 // User and computer names are replaced first, anywhere, in any case, by <user> (so a name with a space inside a path
 // leaves the path one token). Then a token (a run between spaces, quotes, brackets, commas, semicolons, '=' and '|')
 // becomes <path> when it holds a backslash, or a slash and any letter, or starts with '~' or a drive letter and
-// colon; <email> when it holds '@' with a dot after it; <address> when it is four dot-separated numbers. Characters
+// colon; <email> when it holds '@' with a dot after it; <address> when it is four dot-separated numbers, an IPv6
+// address or a hardware (MAC) address. Characters
 // outside printable ASCII become '?' first; the line is cut at 200 bytes last.
 std::string strip_log_line(std::string_view line, const std::vector<std::string>& names) {
     // A name outside ASCII (UTF-8) is matched byte for byte after the same mapping to '?'.
@@ -700,11 +783,12 @@ std::string strip_log_line(std::string_view line, const std::vector<std::string>
         const bool email = at != std::string_view::npos && token.find('.', at) != std::string_view::npos;
         const bool address = std::count(token.begin(), token.end(), '.') == 3 &&
                              std::all_of(token.begin(), token.end(), [](char c) { return c == '.' || std::isdigit(static_cast<unsigned char>(c)); });
+        const bool network_address = address || ipv6_address(token) || hardware_address(token);
         if (path) {
             out += "<path>";
         } else if (email) {
             out += "<email>";
-        } else if (address) {
+        } else if (network_address) {
             out += "<address>";
         } else {
             out.append(token);
