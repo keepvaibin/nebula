@@ -3902,8 +3902,18 @@ std::vector<SettingsRow> log_page(const std::vector<galaxy::mods::ModInfo>& mods
     }
     if (!s_mod_log_facts) {
         s_mod_log_facts = true;
-        for (std::size_t r = 0; r < rows.size(); ++r) {
-            galaxy::modlog::page_fact(static_cast<std::uint32_t>(r), rows[r].label, rows[r].value);
+        // Each row as shown, and an entry's place and count, which the page shows under it once it is selected.
+        for (std::size_t r = 0; galaxy::modlog::facts_wanted() && r < rows.size(); ++r) {
+            std::string json = "{\"row\":" + std::to_string(r) + ",\"label\":";
+            galaxy::modlog::append_json_text(json, rows[r].label);
+            json += ",\"value\":";
+            galaxy::modlog::append_json_text(json, rows[r].value);
+            if (rows[r].key.starts_with("log:")) {
+                json += ",\"place\":";
+                galaxy::modlog::append_json_text(json, log_place(entries[std::stoul(rows[r].key.substr(4u))]));
+            }
+            json += '}';
+            galaxy::modlog::fact("modlog.page", json);
         }
     }
     return rows;

@@ -14,6 +14,27 @@
   ],
   "steps": [
     {
+      "wait": {
+        "screen": "import_result"
+      }
+    },
+    {
+      "press": "S.DONE"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
       "at": 60,
       "end": true
     }

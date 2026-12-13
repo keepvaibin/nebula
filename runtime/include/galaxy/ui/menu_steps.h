@@ -28,6 +28,7 @@ struct MenuStepAnswer {
 //   select mod <id>        the mod's line in the lists (or on a screen that lists mods) selected
 //   select row <text>      the row selected whose label has the text id, or reads <text>
 //   press <text>           the button with that text id pressed: the selected row's, another row's, or the footer's
+//   choose <row> <value>   the row with that label turned, a step at a time, until it shows the value
 //   answer yes|no|other    the question over the page answered: its Enter, its Escape, its Backspace
 //   wait screen <name>     that screen, window or page shows (menu_place)
 //   wait row <text>        a row with that label shows

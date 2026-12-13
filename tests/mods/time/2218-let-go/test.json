@@ -32,74 +32,23 @@
       ]
     },
     {
-      "at": 20,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 80,
-      "key": "up"
+      "select": {
+        "mod": "tm-hold"
+      }
     },
     {
-      "at": 140,
-      "key": "up"
+      "press": "S.DETAILS"
     },
     {
-      "at": 200,
-      "key": "up"
+      "wait": {
+        "screen": "mod_page"
+      }
     },
     {
-      "at": 260,
-      "key": "down"
-    },
-    {
-      "at": 320,
-      "key": "down"
-    },
-    {
-      "at": 380,
-      "key": "down"
-    },
-    {
-      "at": 440,
-      "key": "left"
-    },
-    {
-      "at": 500,
-      "key": "left"
-    },
-    {
-      "at": 560,
-      "key": "left"
-    },
-    {
-      "at": 620,
-      "key": "left"
-    },
-    {
-      "at": 680,
-      "key": "right"
-    },
-    {
-      "at": 740,
-      "key": "right",
-      "systems": [
-        "windows",
-        "linux",
-        "macos",
-        "ios"
-      ]
-    },
-    {
-      "at": 800,
-      "key": "space"
-    },
-    {
-      "at": 860,
-      "key": "down"
-    },
-    {
-      "at": 920,
-      "key": "space"
+      "press": "S.LET_GO"
     },
     {
       "at": 1000,

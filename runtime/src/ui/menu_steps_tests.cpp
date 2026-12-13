@@ -132,7 +132,9 @@ void places() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    // The menu asks which renderers start by starting this program again: no answer here, and no second test.
+    if (argc > 1 && std::strcmp(argv[1], "--check-renderers") == 0) return 1;
     const std::filesystem::path root = galaxy::test_temp_path("nebula_menu_steps");
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
@@ -143,6 +145,10 @@ int main() {
     }
     write(root / "mods.ini", "[jc-none]\nenabled=1\norder=1\n[jv-good]\nenabled=1\norder=2\n");
     galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    // The last run's crash, in jv-good: its question comes with the MODS page.
+    write(root / "mods" / ".crash", "nebula crash 1\nphase play\ncode 1\nmod jv-good\n");
+    (void)galaxy::mods::take_safe_start(false);
+    galaxy::modlog::begin(&log_symbol, 1u);
 
     ids();
     places();
@@ -160,6 +166,11 @@ int main() {
     expect(!galaxy::ui::menu_state().drawn, "asking has not taken the drawing from the game");
     (void)galaxy::render::native_settings_view();  // the game's first view of it
     does("menu|5", "drawn, it is open at MODS");
+    // tests/mods/aftercrash: a text of the game's words by its id, in whatever language it is, and the footer's word.
+    does("wait|screen|mod_crash", "the crash's question");
+    does("wait|row|Mods.CrashedAskOnce", "a row of the game's words");
+    not_yet("wait|row|Mods.CrashedAskTwice", "Mods.CrashedAskOnce", "and not another");
+    does("press|S.NOT_NOW", "closed with nothing changed");
     does("wait|screen|mods", "the lists");
 
     // tests/mods/blocklist: a mod's page by the mod, BLOCK and UNBLOCK by their words.
@@ -191,7 +202,6 @@ int main() {
     not_yet("press|S.DELETE_PROFILE", "-DELETE PROFILE", "unavailable");
 
     // tests/mods/modlog: the log by its word, whatever it counts.
-    galaxy::modlog::begin(&log_symbol, 1u);
     does("press|S.LOG", "LOG (1)");
     does("wait|screen|mod_log", "the log");
     does("press|SettingsBack", "back");
@@ -214,17 +224,27 @@ int main() {
         for (const char* file : {"mod.dll", "mod.so", "mod.dylib"}) write(root / "mods" / "asks" / "code" / platform / file, platform);
     }
     write(root / "mods" / "asks" / "luma.json",
-          R"({"format":"1.0","id":"asks","name":"Asks","version":"1.0.0","game":{"id":"RMG"},"code":{"platforms":[)" + platforms + R"(]},"layers":[{"name":"base"}]})");
+          R"({"format":"1.0","id":"asks","name":"Asks","version":"1.0.0","game":{"id":"RMG"},"code":{"platforms":[)" + platforms +
+              R"(]},"permissions":[{"name":"system.clipboard","why":"Copies a time to share."}],"layers":[{"name":"base"}]})");
     std::filesystem::create_directories(root / "mods" / "asks" / "layers" / "base");
     does("press|SettingsHintUndo", "the block's change undone: a change waiting holds the question back");
     does("press|S.RESCAN", "read again");
     does("wait|screen|consent", "its question");
-    not_yet("menu|5", "consent", "menu does not open past a question");
-    does("press|S.ALLOW", "allowed");
+    does("menu|5", "the page is open, its question on it");
+    not_yet("menu|6", "consent", "menu does not open another page past a question");
+    // CHOOSE: a permission turned by its row's and its value's ids, until it shows it.
+    does("press|S.CHOOSE", "its permissions one by one");
+    does("wait|row|Permission.system.clipboard", "the clipboard's row");
+    does("choose|Permission.system.clipboard|Consent.Denied", "turned to no");
+    does("choose|Permission.system.clipboard|Consent.Denied", "it shows it already: not turned again");
+    does("choose|Permission.system.clipboard|Consent.Allowed", "and back");
+    for (int tries = 0; tries < 8; ++tries) not_yet("choose|Permission.system.clipboard|S.ALLOW", "consent", "a value the row does not have");
+    does("choose|Permission.system.clipboard|Consent.Allowed", "as the player would find it");
+    not_yet("choose|Permission.net.internet|Consent.Denied", "consent", "a permission it did not ask for has no row");
+    does("press|S.DONE", "answered by choice");
     not_yet("wait|screen|consent", "", "answered");
     if (galaxy::ui::menu_state().flow.window != galaxy::ui::SettingsWindow::None) does("answer|no", "restart later");
 
-    // A text of the game's words, found by its id in whatever language it is.
     does("wait|screen|mods", "the lists");
     galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);
     galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);

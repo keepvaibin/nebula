@@ -20,16 +20,24 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
+    },
+    {
+      "wait": {
+        "screen": "mod_crash"
+      }
     },
     {
       "at": 180,
       "picture": "question-fr"
     },
     {
-      "at": 200,
-      "key": "esc"
+      "press": "S.NOT_NOW"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
     },
     {
       "at": 260,

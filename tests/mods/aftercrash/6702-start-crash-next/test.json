@@ -24,8 +24,17 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
+    },
+    {
+      "wait": {
+        "screen": "mod_crash"
+      }
+    },
+    {
+      "wait": {
+        "row": "Mods.CrashedAskOnce"
+      }
     },
     {
       "at": 200,

@@ -10,44 +10,15 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 140,
-      "key": "down"
+      "press": "S.LOG"
     },
     {
-      "at": 160,
-      "key": "down"
-    },
-    {
-      "at": 180,
-      "key": "right"
-    },
-    {
-      "at": 210,
-      "key": "right"
-    },
-    {
-      "at": 240,
-      "key": "right"
-    },
-    {
-      "at": 270,
-      "key": "right"
-    },
-    {
-      "at": 300,
-      "key": "right"
-    },
-    {
-      "at": 330,
-      "key": "right"
-    },
-    {
-      "at": 380,
-      "key": "space"
+      "wait": {
+        "screen": "mod_log"
+      }
     },
     {
       "at": 440,

@@ -326,6 +326,11 @@ def run_unit(args, unit, work):
     cmd = [sys.executable, str(RUNNER), "run", str(unit["suite"] / "suite.json"), "--bin", args.bin,
            "--work", str(unit["run_root"]), "--renderer", args.renderer, "--who", "mod_tests", "--commit", args.commit,
            "--lock", str(lock)]
+    # The name this file's rows give a test is the origin's prefix, the suite and the test. A second play goes by another check's name: it
+    # comes first, and has the test's whole limit, not one from its usual time.
+    env = dict(os.environ, LUMA_TEST_ORIGIN=unit.get("prefix", ""))
+    if unit["tag"] == "-again":
+        env["LUMA_TEST_CHECK"] = env.get("LUMA_TEST_CHECK", "") + " again"
     for name in unit["tests"]:
         cmd += ["--test", name]
     if getattr(args, "device", None):
@@ -335,7 +340,7 @@ def run_unit(args, unit, work):
     while args.wait_while and pathlib.Path(args.wait_while).exists():
         time.sleep(30)
     with open(log, "w", encoding="utf-8") as out:
-        r = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT)
+        r = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, env=env)
     if device:  # one unit at a time on a device (--parallel 1): the count is the device's runs in their order
         for name in unit["tests"]:
             result, _ = read_result(unit["run_root"], unit["suite"], name, args.renderer)
@@ -347,21 +352,94 @@ def run_unit(args, unit, work):
     return r.returncode, log
 
 
+def failed_of(args, unit, log):
+    """[(label/test, "verdict: reason", verdict)] of the unit's tests that failed: the game's or the change's fault, not the tool's or the
+    machine's."""
+    import luma_test
+    rows = judge(args, unit.get("judged", []), unit["run_root"], {unit["suite"]: log})
+    return [("%s/%s" % (label, name), "%s: %s" % (verdict, reason), verdict) for label, name, verdict, reason in rows
+            if luma_test.kind_of(verdict) == "fail" or verdict in TIMED]
+
+
+def play_unit(args, unit, work):
+    """One unit, and with --play-again a unit with a failed test a second time at once (its first folders kept in runs-first/): a test
+    that then passes is a flake, said in a line of its own; one that fails again is told to the gate, which knows how main does and may
+    end the run. A verdict a busy machine can cause (TIMED) is played again and never told."""
+    code, log = run_unit(args, unit, work)
+    if not getattr(args, "play_again", False) or code == 0 or unit["tag"] or not unit.get("judged"):
+        return code, log
+    first = failed_of(args, unit, log)
+    if not first:
+        return code, log
+    for name in unit["tests"]:
+        kept = unit["run_root"] / "runs-first" / unit["suite"].name / name
+        shutil.rmtree(kept, ignore_errors=True)
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.move(str(unit["run_root"] / "runs" / unit["suite"].name / name), str(kept))
+        except OSError as error:
+            print("mod_tests: %s was not played again: its first run could not be moved: %s" % (name, error), flush=True)
+            return code, log
+    code, log = run_unit(args, dict(unit, tag="-again"), work)
+    second = {test: (said, verdict) for test, said, verdict in failed_of(args, unit, log)}
+    for test, said, _ in first:
+        if test not in second:
+            print("mod_tests: flake %s %s" % (test, " ".join(said.split())), flush=True)
+        elif second[test][1] not in TIMED:
+            tell_gate(test, second[test][0])
+    return code, log
+
+
+TIMED = ("timeout", "not-reached", "too-slow", "hung")      # tools/gate/starts.py's
+
+
+def tell_gate(test, message):
+    """Tells the gate that a test failed twice, over the line the runners ask for their places on (tools/gate/places.py). Returns once the
+    gate knows whether the run goes on (it then ends this program). Nothing without a gate."""
+    import luma_test
+    where = os.environ.get(luma_test.PLACES)
+    if not where:
+        return
+    try:
+        link, key = luma_test.places_line(where)
+        with link, link.makefile("rwb") as f:
+            f.write(json.dumps({"key": key, "failed": {"check": os.environ.get("LUMA_TEST_CHECK", ""), "test": test,
+                                                       "message": message[:2000]}}).encode() + b"\n")
+            f.flush()
+            f.readline()
+    except OSError as error:
+        print("mod_tests: the gate was not told of %s: %s" % (test, error), flush=True)
+
+
+def known_times(args, work):
+    """({label/test: its usual seconds}, {those that failed the last time}): from the gate's history (--history, under this run's check:
+    tools/gate/starts.py History), else from this work folder's last run (times.json)."""
+    def read(path):
+        try:
+            data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    times = {t: s for t, s in read(work / "times.json").items() if isinstance(s, (int, float))}
+    rows = read(args.history).get(os.environ.get("LUMA_TEST_CHECK", ""), {}) if getattr(args, "history", None) else {}
+    rows = {t: row for t, row in rows.items() if isinstance(row, dict)} if isinstance(rows, dict) else {}
+    times.update({t: sorted(row["seconds"])[len(row["seconds"]) // 2] for t, row in rows.items() if row.get("seconds")})
+    return times, {t for t, row in rows.items() if row.get("failed") is True}
+
+
 def run_units(args, units, work):
-    """Every unit, `args.parallel` at a time, the longest first (by the seconds the last run of its tests took,
-    <work>/times.json; a test never timed counts 10 s). Returns {id(unit): log}."""
+    """Every unit, `args.parallel` at a time: those with a test that failed the last time first, then the longest (known_times; a test
+    never timed counts 10 s). Returns {id(unit): log}."""
     if not units:
         return {}
-    times_file = work / "times.json"
-    try:
-        times = json.loads(times_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        times = {}
-    for unit in units:
-        unit["cost"] = sum(times.get("%s%s/%s" % (unit["origin"], unit["suite"].name, t), 10.0) for t in unit["tests"])
+    times, failed = known_times(args, work)
+
+    def order(unit):
+        tests = ["%s%s/%s" % (unit.get("prefix", ""), unit["suite"].name, t) for t in unit["tests"]]
+        return (0 if any(t in failed for t in tests) else 1, -sum(times.get(t, 10.0) for t in tests))
     logs = {}
     with concurrent.futures.ThreadPoolExecutor(max(1, args.parallel)) as pool:
-        running = {pool.submit(run_unit, args, u, work): u for u in sorted(units, key=lambda u: -u["cost"])}
+        running = {pool.submit(play_unit, args, u, work): u for u in sorted(units, key=order)}
         for done in concurrent.futures.as_completed(running):
             logs[id(running[done])] = done.result()[1]
     for unit in units:
@@ -370,8 +448,10 @@ def run_units(args, units, work):
         for name in unit["tests"]:
             result, _ = read_result(unit["run_root"], unit["suite"], name, args.renderer)
             if result is not None and isinstance(result.get("seconds"), (int, float)):
-                times["%s%s/%s" % (unit["origin"], unit["suite"].name, name)] = result["seconds"]
-    times_file.write_text(json.dumps(times, indent=1, sort_keys=True), encoding="utf-8")
+                test = "%s%s/%s" % (unit.get("prefix", ""), unit["suite"].name, name)
+                times[test] = result["seconds"]
+                print("mod_tests: seconds %s %.1f" % (test, result["seconds"]), flush=True)
+    (work / "times.json").write_text(json.dumps(times, indent=1, sort_keys=True), encoding="utf-8")
     return logs
 
 
@@ -542,10 +622,12 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
         for name in twice:
             shutil.rmtree(second / "runs" / suite.name / name, ignore_errors=True)
         for index, chain in enumerate(chains(to_run, tests)):
-            units.append({"origin": prefix.replace("/", "-"), "suite": suite, "tests": chain, "run_root": run_root,
-                          "index": index, "tag": ""})
+            # What is judged of it after its first play (--play-again); a test played twice side by side is judged once both have ended.
+            own = [(label, suite, name, once[name], False) for name in chain if name not in twice]
+            units.append({"origin": prefix.replace("/", "-"), "prefix": prefix, "suite": suite, "tests": chain, "run_root": run_root,
+                          "index": index, "tag": "", "judged": own if not any(name in twice for name in chain) else []})
             if any(name in twice for name in chain):
-                units.append({"origin": prefix.replace("/", "-"), "suite": suite, "tests": chain, "run_root": second,
+                units.append({"origin": prefix.replace("/", "-"), "prefix": prefix, "suite": suite, "tests": chain, "run_root": second,
                               "index": index, "tag": "-second"})
         judged += [(label, suite, name, once[name], name in twice) for name in to_run]
     return rows, units, judged
@@ -778,6 +860,9 @@ def main():
                         help="tests run at once, each game in its own folder (plan 04, section 7)")
     parser.add_argument("--set", choices=("quick",),
                         help="quick: tests/mods/quick.json, one or more tests of every suite (the quick gate's)")
+    parser.add_argument("--history", help="the gate's record of each test's time and last result: those that failed go first")
+    parser.add_argument("--play-again", action="store_true",
+                        help="a test that fails is played again at once; one that fails twice is told to the gate (LUMA_TEST_PLACES)")
     parser.add_argument("--build-only", action="store_true", help="copy and build the test mods, run nothing")
     parser.add_argument("--wait-while", default=os.environ.get("LUMA_TEST_WAIT_WHILE"),
                         help="a path (or LUMA_TEST_WAIT_WHILE): no suite starts while it exists (another's measuring lock)")

@@ -14,66 +14,20 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 180,
-      "key": "up"
+      "select": {
+        "mod": "jc-none"
+      }
     },
     {
-      "at": 240,
-      "key": "up"
+      "press": "S.DETAILS"
     },
     {
-      "at": 300,
-      "key": "up"
-    },
-    {
-      "at": 360,
-      "key": "down"
-    },
-    {
-      "at": 420,
-      "key": "down"
-    },
-    {
-      "at": 480,
-      "key": "down"
-    },
-    {
-      "at": 540,
-      "key": "left"
-    },
-    {
-      "at": 600,
-      "key": "left"
-    },
-    {
-      "at": 660,
-      "key": "left"
-    },
-    {
-      "at": 720,
-      "key": "left"
-    },
-    {
-      "at": 780,
-      "key": "right"
-    },
-    {
-      "at": 840,
-      "key": "right",
-      "systems": [
-        "windows",
-        "linux",
-        "macos",
-        "ios"
-      ]
-    },
-    {
-      "at": 900,
-      "key": "space"
+      "wait": {
+        "screen": "mod_page"
+      }
     },
     {
       "at": 1140,

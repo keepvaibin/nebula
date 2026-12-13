@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "6401b-allow",
-  "about": "A mod on with code and net.internet (two hosts): the MODS page asks; the facts as shown, the focus on NOT NOW; ALLOW (two lefts) records both answers and the mod stays on",
+  "about": "A mod on with code and net.internet (two hosts): the MODS page asks; the facts as shown, the focus on NOT NOW; ALLOW records both answers and the mod stays on",
   "proves": [
     "consent.screen",
     "consent.allow"
@@ -15,20 +15,20 @@
   ],
   "steps": [
     {
-      "at": 120,
-      "settings": "mods"
+      "menu": "mods"
     },
     {
-      "at": 180,
-      "key": "left"
+      "wait": {
+        "screen": "consent"
+      }
     },
     {
-      "at": 240,
-      "key": "left"
+      "press": "S.ALLOW"
     },
     {
-      "at": 300,
-      "key": "space"
+      "wait": {
+        "screen": "mods"
+      }
     },
     {
       "at": 420,

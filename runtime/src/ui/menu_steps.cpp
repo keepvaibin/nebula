@@ -171,15 +171,17 @@ MenuStepAnswer menu_step(std::string_view step) {
         }
         const bool open = render::native_settings_overlay_visible();
         const MenuState state = menu_state();
-        if (open && state.drawn && state.tab == page && !settings_locked(state.flow)) return {MenuStepResult::Done, {}};
-        // A question already up is never opened past: it waits for its own step.
+        // A question that comes with the page (a crashed mod's, a mod's code) is what the test's next step is for.
+        if (open && state.drawn && state.tab == page) return {MenuStepResult::Done, {}};
+        // A question on another page is never opened past: it waits for its own step.
         if (!settings_locked(state.flow) && !(open && state.tab == page)) render::host_window::open_native_settings(page);
         return {MenuStepResult::NotYet, state.drawn ? shown_now(render::native_settings_view(), menu_state()) : std::string(kNotDrawn)};
     }
     const bool waits = verb == "wait";
     const bool two = words.size() == 2u && !words[1].empty();
     const bool three = words.size() == 3u && !words[2].empty();
-    const bool known = (verb == "select" && three && (words[1] == "mod" || words[1] == "row")) || (verb == "press" && two) ||
+    const bool known = (verb == "choose" && three && !words[1].empty()) ||
+                       (verb == "select" && three && (words[1] == "mod" || words[1] == "row")) || (verb == "press" && two) ||
                        (verb == "answer" && two && (words[1] == "yes" || words[1] == "no" || words[1] == "other")) ||
                        (waits && ((three && (words[1] == "screen" || words[1] == "row" || words[1] == "button")) || (two && words[1] == "closed"))) ||
                        (verb == "shown" && words.size() == 1u);
@@ -219,6 +221,17 @@ MenuStepAnswer menu_step(std::string_view step) {
             if (view.rows[i].heading) continue;
             done = words[1] == "mod" ? i < state.row_keys.size() && state.row_keys[i] == key : same(words[2], view.rows[i].label);
             if (done) render::native_settings_input(NativeSettingsInput::SelectRow, static_cast<int>(i));
+        }
+    } else if (verb == "choose" && state.flow.window == SettingsWindow::None) {
+        for (std::size_t i = 0u; i < view.rows.size(); ++i) {
+            const auto& row = view.rows[i];
+            if (row.heading || row.buttons || !same(words[1], row.label)) continue;
+            done = same(words[2], row.value);
+            if (done) break;
+            // One value a frame, looked at again before the next: a row that has no such value never is done, and says what it shows.
+            render::native_settings_input(NativeSettingsInput::SelectRow, static_cast<int>(i));
+            render::native_settings_input(NativeSettingsInput::Change, 1);
+            break;
         }
     } else if (verb == "press" && state.flow.window == SettingsWindow::None) {
         done = press(view, words[1]);
