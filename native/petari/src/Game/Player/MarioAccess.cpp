@@ -17,6 +17,12 @@
 #include "Game/Player/MarioSwim.hpp"
 #include "Game/Player/RushEndInfo.hpp"
 #include "Game/Util.hpp"
+#include <cmath>
+
+namespace {
+    // C2: cos 30 degrees, the turn in one step past which a forced base matrix places the player.
+    const f32 cPlacedTurnCos = 0.8660254f;
+}  // namespace
 
 namespace MarioAccess {
     void getTakePos(Vec3f* pOut) {
@@ -550,6 +556,18 @@ namespace MarioAccess {
 
     void setBaseMtx(MtxPtr mtx) {
         MotionSignal::playerPlaced(getPlayerActor(), Vec3f(mtx[0][3], mtx[1][3], mtx[2][3]));
+        // C2: a matrix that turns him by more than 30 degrees in one step (his front or his up) places him too, however
+        // short the move; a ride's per-step matrix turns far less. NaN reads as no turn.
+        const MtxPtr was = getBaseMtx();
+        for (s32 axis = 1; axis <= 2; axis++) {
+            const Vec3f from(was[0][axis], was[1][axis], was[2][axis]);
+            const Vec3f to(mtx[0][axis], mtx[1][axis], mtx[2][axis]);
+            const f32 lengths = std::sqrt(from.squared() * to.squared());
+            if (lengths > 0.0f && from.dot(to) < ::cPlacedTurnCos * lengths) {
+                MotionSignal::newLife(getPlayerActor());
+                break;
+            }
+        }
         getPlayerActor()->forceSetBaseMtx(mtx);
     }
 

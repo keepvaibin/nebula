@@ -1,4 +1,5 @@
 #include "Game/NPC/CollectTico.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/NPC/StrayTico.hpp"
@@ -73,6 +74,7 @@ void CollectTico::exeCompleteDemo() {
 
         mStarPos.scaleAdd(300.0f, -mGravity, mPosition);
         mPosition.set(mStarPos);
+        MotionSignal::newLife(this);  // J10: placed above the player for the demo
 
         for (s32 i = 0; i < mTicoNum; i++) {
             MR::requestMovementOn(mStrayTicos[i]);

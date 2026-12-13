@@ -1,4 +1,5 @@
 #include "Game/NPC/DemoRabbit.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Util.hpp"
@@ -121,6 +122,7 @@ void DemoRabbit::fadeIn() {
 
     MR::getFirstPolyOnLineToMap(&railEndPos, nullptr, railEndPos - gravityVector * 100.0f, gravityVector * 1000.0f);
     mPosition.set(railEndPos);
+    MotionSignal::newLife(this);  // J11: moved to the rail's end under the fade
 
     MR::timeKeepDemoFadeIn();
 }

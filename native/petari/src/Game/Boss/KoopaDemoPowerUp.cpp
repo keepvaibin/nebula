@@ -1,4 +1,5 @@
 #include "Game/Boss/KoopaDemoPowerUp.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Boss/Koopa.hpp"
 #include "Game/Boss/KoopaFunction.hpp"
 #include "Game/Boss/KoopaPowerUpSwitch.hpp"
@@ -56,6 +57,7 @@ void KoopaDemoPowerUp::exeWaitDemo() {
     if (KoopaFunction::isKoopaVs1(getHost()) || KoopaFunction::isKoopaVs2(getHost())) {
         KoopaFunction::setKoopaPos(getHost(), "パワーアップデモ（クッパ）");
         MR::setPlayerPosAndWait("パワーアップデモ（マリオ）");
+        MotionSignal::newLife(MR::getPlayerDemoActor());  // C2: a scripted placement always starts a new life
 
         if (KoopaFunction::isKoopaLv3(getHost())) {
             MR::startAction(getHost(), "DemoKoopaPowerUpFinal");
@@ -75,6 +77,7 @@ void KoopaDemoPowerUp::exeWaitDemo() {
     } else {
         KoopaFunction::setKoopaPos(getHost(), "パワーアップデモＬｖ３（クッパ）");
         MR::setPlayerPosAndWait("パワーアップデモＬｖ３（マリオ）");
+        MotionSignal::newLife(MR::getPlayerDemoActor());  // C2: a scripted placement always starts a new life
 
         MR::startAction(getHost(), "DemoKoopaPowerUpFinal");
         KoopaFunction::startKoopaTargetCamera(getHost(), "最終パワーアップデモ");

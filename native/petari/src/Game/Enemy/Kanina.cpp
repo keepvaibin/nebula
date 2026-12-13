@@ -1,4 +1,5 @@
 #include "Game/Enemy/Kanina.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/LiveActor/AnimationRandomPlayer.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
@@ -924,6 +925,7 @@ void Kanina::exeWaitUnderGround() {
         MR::zeroVelocity(this);
         MR::invalidateShadow(this, nullptr);
         mPosition.set(mInitPos);
+        MotionSignal::newLife(this);  // J7: back under its start, not walked there
     }
 
     if (MR::isGreaterStep(this, ::sWaitUnderGroundTime) && ::sKeepUnderGroundDistance < MR::calcDistanceToPlayer(this)) {

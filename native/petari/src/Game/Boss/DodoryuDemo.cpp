@@ -1,4 +1,5 @@
 #include "Game/Boss/DodoryuDemo.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Boss/Dodoryu.hpp"
 #include "Game/Camera/CameraTargetArg.hpp"
@@ -48,6 +49,7 @@ namespace {
 
         MR::findNamePos("マリオ再セット", mtx.toMtxPtr());
         MR::setPlayerBaseMtx(mtx.toMtxPtr());
+        MotionSignal::newLife(MR::getPlayerDemoActor());  // C2: a scripted placement always starts a new life
         MR::setPlayerStateWait();
     }
 };  // namespace
@@ -83,6 +85,7 @@ void DodoryuDemoOpening::end() {
     mHost->mIsRumbling = false;
 
     MR::setPlayerBaseMtx(playerResetMtx.toMtxPtr());
+    MotionSignal::newLife(MR::getPlayerDemoActor());  // C2: a scripted placement always starts a new life
     MR::setPlayerStateWait();
     MR::showPlayer();
 }

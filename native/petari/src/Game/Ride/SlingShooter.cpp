@@ -1,4 +1,5 @@
 #include "Game/Ride/SlingShooter.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Camera/CameraTargetArg.hpp"
 #include "Game/Camera/CameraTargetMtx.hpp"
@@ -307,6 +308,8 @@ void SlingShooter::attackSensor(HitSensor* pSender, HitSensor* pReceiver) {
         mIsKinopioAttached = true;
 
         startBind(pReceiver->mHost);
+        // C3: this step's calcAnim sets the Toad on the sling: a placement, not a slide onto it.
+        MotionSignal::newLife(mRider);
         getSensor("npc")->invalidate();
         mRider->mVelocity.zero();
         return;
@@ -775,6 +778,7 @@ void SlingShooter::endBind() {
     mRider = nullptr;
     MR::offBind(this);
     mPosition.set(*mBasePos);
+    MotionSignal::newLife(this);  // J13: the sling snaps back to its base
     MR::validateClipping(this);
     setNerve(GET_NERVE(SlingShooter, SlingShooterNrvFreeInvalid));
 }

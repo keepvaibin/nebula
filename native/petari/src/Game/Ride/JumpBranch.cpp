@@ -1,4 +1,5 @@
 #include "Game/Ride/JumpBranch.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
@@ -75,6 +76,7 @@ void JumpBranch::exeWait() {
     if (MR::isFirstStep(this)) {
         mPosition.set(mCenter);
         mVelocity.zero();
+        MotionSignal::newLife(this);  // J15: the branch snaps back to its centre
         MR::validateClipping(this);
     }
 }
@@ -83,6 +85,7 @@ void JumpBranch::exeWaitInvalid() {
     if (MR::isFirstStep(this)) {
         mPosition.set(mCenter);
         mVelocity.zero();
+        MotionSignal::newLife(this);  // J15: the branch snaps back to its centre
     }
 
     if (MR::isGreaterStep(this, ::sStepInvalidBind)) {

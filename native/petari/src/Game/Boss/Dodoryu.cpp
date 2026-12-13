@@ -1,4 +1,5 @@
 #include "Game/Boss/Dodoryu.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Boss/DodoryuDemo.hpp"
@@ -1024,6 +1025,7 @@ void DodoryuRabbit::reset(bool isPlace) {
 
     if (isPlace) {
         updatePos(0.0f);
+        MotionSignal::newLife(this);  // J2: placed ahead of the host, not run there
     }
 }
 

@@ -1,4 +1,5 @@
 #include "Game/Boss/DodoryuMove.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Boss/Dodoryu.hpp"
 #include "Game/Boss/DodoryuUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
@@ -7,6 +8,8 @@
 
 namespace {
     const f32 sRailAccel = 0.05f;
+    // What snapping to the ground may add to a step on the rail.
+    const f32 sRailPlaceSlack = 10.0f;
     const f32 sEscapeAccel = 0.05f;
 };  // namespace
 
@@ -105,6 +108,10 @@ namespace DodoryuSub {
     }
 
     void MoveStateRail::execute() {
+        // J1: the rail state's first step takes the host to its rail coord, which a demo or a state may have set while
+        // the host was elsewhere (the opening demo's start, the return to the rail after the spin-out). A move of more
+        // than two steps' travel is a placement: it starts a new life rather than sliding across the in-between pictures.
+        const Vec3f before(mHost->mPosition);
         mSpeed += ::sRailAccel;
 
         if (mSpeed > mMaxSpeed) {
@@ -123,6 +130,11 @@ namespace DodoryuSub {
         mHost->setMtx(baseMtx);
 
         mHost->snapToGround();
+
+        const f32 reach = 2.0f * mSpeed + ::sRailPlaceSlack;
+        if (mStep == 0 && (mHost->mPosition - before).squared() > reach * reach) {
+            MotionSignal::newLife(mHost);
+        }
     }
 
     void MoveStateChase::execute() {

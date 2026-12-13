@@ -1,4 +1,5 @@
 #include "Game/Boss/PoltaDemo.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Boss/Polta.hpp"
 #include "Game/Boss/PoltaActionBase.hpp"
@@ -95,6 +96,7 @@ void PoltaDemo::exeOpeningDemo() {
         MR::startBckPlayer("BattleWait");
         PoltaFunction::onMovement(getHost());
         MR::setPlayerPos("ポルタ開始デモプレイヤー位置");
+        MotionSignal::newLife(MR::getPlayerDemoActor());  // C2: a scripted placement always starts a new life
         getHost()->mFormationModel->appear();
         MR::startAction(getHost()->mFormationModel, "OpeningDemo");
     }
@@ -130,6 +132,7 @@ void PoltaDemo::exePowerUpDemo() {
         MR::startAction(PoltaFunction::getRightArmActor(getHost()), "PowerUpDemo");
         MR::startBckPlayer("BattleWait");
         MR::setPlayerPos("ポルタデモプレイヤー位置");
+        MotionSignal::newLife(MR::getPlayerDemoActor());  // C2: a scripted placement always starts a new life
         getHost()->mFormationModel->appear();
         getHost()->mLeftArm->mFormationModel->appear();
         getHost()->mRightArm->mFormationModel->appear();
@@ -164,6 +167,7 @@ void PoltaDemo::exeDownDemo() {
         MR::startBckPlayer("BattleWait");
         PoltaFunction::onMovement(getHost());
         MR::setPlayerPos("ポルタデモプレイヤー位置");
+        MotionSignal::newLife(MR::getPlayerDemoActor());  // C2: a scripted placement always starts a new life
     }
     if (MR::isActionEnd(getHost())) {
         MR::endDemo(getHost(), "ポルタダウンデモ");
