@@ -10,6 +10,7 @@
 #include "galaxy/render/vk/vk_context.h"
 #include "../streamline_common.h"
 #include "../streamline_frame_generation.h"
+#include "../streamline_plugins.h"
 
 #include <dxgi1_4.h>
 
@@ -190,23 +191,35 @@ bool start() noexcept {
         preferences.logMessageCallback = &log_message;
         preferences.flags = sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eUseManualHooking |
                             sl::PreferenceFlags::eUseFrameBasedResourceTagging;
-        // Frame generation needs Reflex (PCL loads with the core). Loaded whenever it is installed, whatever the setting.
         const auto installed = [&](const wchar_t* name) {
             return GetFileAttributesW((g_directory + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES;
         };
-        const bool generation = installed(L"sl.dlss_g.dll") && installed(L"nvngx_dlssg.dll") && installed(L"sl.reflex.dll") &&
-                                installed(L"sl.pcl.dll");
-        // DLSS Ray Reconstruction (the tracer's outside denoiser, 22.20): loaded whenever it is installed.
-        const bool rr = installed(L"sl.dlss_d.dll") && installed(L"nvngx_dlssd.dll");
+        // The plugins this start loads (streamline_plugins.h): Frame Generation, with the Reflex and PCL it requires,
+        // only when the game starts with it chosen (its device extensions, queues and markers cost whether it generates
+        // or not); DLSS Ray Reconstruction (the tracer's outside denoiser, 22.20) whenever it is installed.
+        streamline_plugins::Installed found;
+        found.dlss = true;
+        found.dlss_g = installed(L"sl.dlss_g.dll") && installed(L"nvngx_dlssg.dll");
+        found.reflex = installed(L"sl.reflex.dll");
+        found.pcl = installed(L"sl.pcl.dll");
+        found.dlss_rr = installed(L"sl.dlss_d.dll") && installed(L"nvngx_dlssd.dll");
+        const streamline_plugins::Load load = streamline_plugins::plugins_to_load(streamline_plugins::Api::Vulkan,
+                                                                                         get_render_config().frame_generation, found);
+        const bool generation = load.dlss_g;
+        const bool rr = load.dlss_rr;
         static sl::Feature features[5]{};
         std::uint32_t feature_count = 0u;
         features[feature_count++] = sl::kFeatureDLSS;
-        if (generation) {
+        if (load.dlss_g) {
             features[feature_count++] = sl::kFeatureDLSS_G;
+        }
+        if (load.reflex) {
             features[feature_count++] = sl::kFeatureReflex;
+        }
+        if (load.pcl) {
             features[feature_count++] = sl::kFeaturePCL;
         }
-        if (rr) {
+        if (load.dlss_rr) {
             features[feature_count++] = sl::kFeatureDLSS_RR;
         }
         preferences.featuresToLoad = features;
@@ -429,10 +442,15 @@ bool attach(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std
         }
     }
     if (frame_generation) {
+        // Reflex and the markers first: Frame Generation requires them (on Vulkan they load with it alone).
+        g_generation.attach_latency(adapter);
         g_generation.attach(adapter);
     }
-    // Every present passes through it from here on: its guide asks that of manual hooking, whichever features run.
-    const auto proxy = reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(g_interposer, "vkGetDeviceProcAddr"));
+    // A device made for Frame Generation: every present passes through Streamline from here on (manual hooking), as its
+    // surface does (vk_context.cpp). Without it (Frame Generation not chosen at the start, streamline_plugins.h) the
+    // swap chain is the game's own: DLSS and Ray Reconstruction read only the frame's tags.
+    const auto proxy = frame_generation ? reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(g_interposer, "vkGetDeviceProcAddr"))
+                                        : nullptr;
     if (proxy != nullptr) {
         const auto hook = [&](auto& function, const char* name) {
             if (const PFN_vkVoidFunction found = proxy(device, name); found != nullptr) {

@@ -1281,6 +1281,11 @@ void RendererVk::trim_idle_effect_targets() {
         retire(std::move(motion_.layer_trans));
         reactive_scene_ = false;
         motion_.map = FrameMap{};
+        retire_vis_targets();
+    }
+    // The tracer stopped: its visibility targets go (a scene draws none until it runs again).
+    if (motion_.vis && !rt::rt_active() && !vis_scene_) {
+        retire_vis_targets();
     }
     // The output set and the wide set are the live scene target while a swap holds them; between scenes they are idle
     // sets of their own.
@@ -1391,15 +1396,22 @@ VkFramebuffer RendererVk::motion_framebuffer(unsigned aux) {
         motion_.framebuffer_color = color;
         motion_.framebuffer_depth = depth;
     }
-    VkFramebuffer& framebuffer = motion_.framebuffers[aux - 1u];
+    VkFramebuffer& framebuffer = motion_.framebuffers[vk::RenderLayout::aux_pass_index(aux)];
     if (framebuffer == VK_NULL_HANDLE) {
-        // Aux 3: the reactive mask, then the effects layer's colour and transmittance (attachments 2, 3 and 4).
-        const VkImageView views[5] = {color, depth, aux == 1u ? motion_.motion->target_view : motion_.reactive->target_view,
-                                      aux == 3u ? motion_.layer_color->target_view : VK_NULL_HANDLE,
+        // Aux 3: the reactive mask, then the effects layer's colour and transmittance (attachments 2, 3 and 4). Aux 5 and
+        // 6: the motion, then the visibility word (attachment 3); aux 7: the first interface's depth in the scene depth's
+        // place and its word at attachment 3.
+        const bool vis = aux_vis(aux) || aux == kAuxFirstInterface;
+        const bool water = aux == kAuxFirstInterface;
+        const VkImageView views[5] = {color, water ? motion_.water_depth->target_view : depth,
+                                      aux == 1u || vis ? motion_.motion->target_view : motion_.reactive->target_view,
+                                      aux == 3u ? motion_.layer_color->target_view
+                                      : vis     ? (water ? motion_.water_vis->target_view : motion_.vis->target_view)
+                                                : VK_NULL_HANDLE,
                                       aux == 3u ? motion_.layer_trans->target_view : VK_NULL_HANDLE};
         VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         info.renderPass = draw_layout_.aux_pass_for(scene_variant(), aux);
-        info.attachmentCount = aux == 3u ? 5u : 3u;
+        info.attachmentCount = aux == 3u ? 5u : vis ? 4u : 3u;
         info.pAttachments = views;
         info.width = live_->color->width;
         info.height = live_->color->height;
@@ -1413,14 +1425,159 @@ bool RendererVk::begin_motion_scene() {
     const bool cleared = std::exchange(motion_cleared_, false);
     reactive_scene_ = false;
     layer_window_ = false;
-    if (!scene_motion_ || !ensure_motion_targets()) {
+    vis_scene_ = false;
+    water_vis_drawn_ = false;
+    // The tracer reads the raster's visibility buffer, drawn in the motion pass: while it runs on a device that draws it
+    // the scene has one, with a temporal upscaler or without (the motion target then drawn for the tracer alone).
+    const bool vis = rt::rt_active() && draw_layout_.vis_passes && live_->samples <= 1u;
+    if ((!scene_motion_ && !vis) || !ensure_motion_targets()) {
         return false;
     }
     if (!cleared) {
         clear_motion_targets();
     }
     reactive_scene_ = !motion_pass_only();
+    if (vis && ensure_vis_targets()) {
+        end_scene_pass("begin_motion_scene");
+        clear_vis_target(*motion_.vis, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        vis_scene_ = true;
+    }
     return true;
+}
+
+bool RendererVk::ensure_vis_targets() {
+    if (motion_.vis && motion_.water_vis && motion_.water_depth && motion_.vis_map == *live_extent_) {
+        return true;
+    }
+    retire_vis_targets();
+    vk::Context& context = vk::Context::get();
+    const std::uint32_t width = live_->color->width;
+    const std::uint32_t height = live_->color->height;
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    gpu::TextureRef vis = context.create_texture(width, height, 1u, vk::kVisFormatVk, usage, true, "visibility buffer");
+    gpu::TextureRef water_vis =
+        context.create_texture(width, height, 1u, vk::kVisFormatVk, usage, true, "visibility buffer: the clear layer's first interface");
+    gpu::TextureRef water_depth =
+        context.create_texture(width, height, 1u, vk::kWaterDepthFormatVk,
+                               VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, true,
+                               "visibility buffer: the first interface's depth");
+    if (!vis || !water_vis || !water_depth) {
+        std::cerr << "[Renderer] visibility targets " << width << 'x' << height << " allocation failed\n";
+        return false;
+    }
+    const std::array<VkImage, 2> words{vis->image, water_vis->image};
+    const VkImage depth = water_depth->image;
+    record_ahead([words, depth](VkCommandBuffer commands) {
+        for (const VkImage image : words) {
+            image_barrier(commands, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        }
+        image_barrier(commands, depth, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+                      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    });
+    // The framebuffers of aux 5 and 7 name the new views.
+    destroy_motion_framebuffers();
+    motion_.vis = std::move(vis);
+    motion_.water_vis = std::move(water_vis);
+    motion_.water_depth = std::move(water_depth);
+    motion_.vis_map = *live_extent_;
+    return true;
+}
+
+void RendererVk::retire_vis_targets() {
+    if (motion_.vis || motion_.water_vis || motion_.water_depth) {
+        destroy_motion_framebuffers();
+    }
+    retire(std::move(motion_.vis));
+    retire(std::move(motion_.water_vis));
+    retire(std::move(motion_.water_depth));
+    motion_.vis_map = FrameMap{};
+    vis_scene_ = false;
+    water_vis_drawn_ = false;
+}
+
+// (0, kVisNoPrimitive) outside a pass, the target left as a colour attachment.
+void RendererVk::clear_vis_target(const vk::Texture& target, VkImageLayout from) {
+    VkClearColorValue none{};
+    none.uint32[1] = 0xFFFFFFFFu;
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    image_barrier(commands_, target.image, VK_IMAGE_ASPECT_COLOR_BIT, from, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                  VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdClearColorImage(commands_, target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &none, 1u, &range);
+    image_barrier(commands_, target.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
+bool RendererVk::rt_water_vis_begin() {
+    if (!vis_scene_ || !motion_.water_vis || !motion_.water_depth) {
+        return false;
+    }
+    end_scene_pass("rt_water_vis_begin");
+    clear_vis_target(*motion_.water_vis, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    // Reversed depth: 0 the farthest.
+    const VkClearDepthStencilValue farthest{0.0f, 0u};
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 1u, 0u, 1u};
+    image_barrier(commands_, motion_.water_depth->image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                  VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdClearDepthStencilImage(commands_, motion_.water_depth->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &farthest, 1u, &range);
+    image_barrier(commands_, motion_.water_depth->image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                  VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    water_vis_drawn_ = true;
+    return true;
+}
+
+void RendererVk::rt_water_vis_end() {
+    end_scene_pass("rt_water_vis_end");  // the scene's pass begins again at the next draw
+}
+
+bool RendererVk::rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis) {
+    vis = {};
+    water_vis = {};
+    if (!vis_scene_ || !motion_.vis) {
+        return false;
+    }
+    end_scene_pass("rt_vis_begin");
+    for (const vk::Texture* target : {motion_.vis.get(), water_vis_drawn_ ? motion_.water_vis.get() : nullptr}) {
+        if (target == nullptr) {
+            continue;
+        }
+        image_barrier(commands_, target->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
+    vis = {motion_.vis->view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)};
+    if (water_vis_drawn_) {
+        water_vis = {motion_.water_vis->view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)};
+    }
+    return true;
+}
+
+void RendererVk::rt_vis_end() {
+    if (!vis_scene_ || !motion_.vis) {
+        return;
+    }
+    for (const vk::Texture* target : {motion_.vis.get(), water_vis_drawn_ ? motion_.water_vis.get() : nullptr}) {
+        if (target == nullptr) {
+            continue;
+        }
+        image_barrier(commands_, target->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    }
 }
 
 // The layer opens when a scene writes the reactive mask and both targets exist: it is cleared (nothing added, everything

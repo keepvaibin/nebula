@@ -1171,6 +1171,8 @@ void RenderCore::rt_start() {
     curved_refine_ = get_render_config().curved_surfaces;
     rt_curved_ = curved_refine_;
     rt_->micromap_pack_key = texture_store_.texture_pack_replace_key();
+    // A tracer started anew holds no history: its first picture is a shot's first to it (F5, core/temporal_continuity.h).
+    continuity_.forget_rt();
     registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     // Its pipelines are made on threads of their own while the raster draws (a cold driver cache held the game 19 to 21 s
     // here); a test's start waits for them, so its pictures are traced from the scene's first frame. It waits in this
@@ -1382,14 +1384,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_->view_before = view_now;
         rt_->view_before_known = invertible;
         // A cut list is drawn once a picture: in real time many pictures of one game frame, all the new shot. The history
-        // drops at its first picture only, as the shot starts.
-        const bool shot_starts = walk_.now->cut && (!rt_->cut_seen || rt_->cut_game_frame != list.game_frame);
-        if (walk_.now->cut) {
-            rt_->cut_game_frame = list.game_frame;
-            rt_->cut_seen = true;
-        }
-        in.cut = shot_starts || walk_.time.reset || !invertible;
-        if (shot_starts) {
+        // drops at its first picture only, as the shot starts (F5: core/temporal_continuity.h, walk_scene_begin).
+        const bool shot_starts = walk_resets_.rt;
+        in.cut = shot_starts || !invertible;
+        if (shot_starts && walk_.now->cut) {
             // Where the game's camera cut (the cut stops' frames, tools/rt_verify/capture.py).
             std::fprintf(stderr, "[rt] camera cut at game frame %u\n", static_cast<unsigned>(list.game_frame));
         }
@@ -1412,6 +1410,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
         const std::uint32_t key_set = rt_scene_items(pass, in);
+        // The clear layer's first interface, now that the frame's clear draws are named (frame_clear_draws).
+        rt_water_vis();
         // Matter Splatter's blurred edge picture, as the game drew it this frame, for the glow rt_apply lays.
         if ((in.clip[2] & kRtClipEdge) != 0u) {
             rt::TextureView edge{};
@@ -1837,7 +1837,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.beams = !rt_->frame_beam_lamps.empty();
         in.wide = wide_scene_;
         in.clear = !rt_->frame_clear_draws.empty();
+        // The raster's visibility buffer and first interface, read by the tracer's passes recorded now (none: no pixel
+        // is named, RtWalk::frame tells it once).
+        const bool vis_read = renderer_.rt_vis_begin(in.vis, in.water_vis);
         report = rt_->frame(in);
+        if (vis_read) {
+            renderer_.rt_vis_end();
+        }
         // The clear layer's draws the raster leaves out from here, those whose colour the tracer gave, where the renderer
         // can draw that colour over the scene (not into a multisampled target).
         rt_->frame_hidden_clear.clear();
@@ -2005,6 +2011,22 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
     }
     renderer_.rt_commands_end();
+}
+
+// The clear layer's first interface: the frame's water and glass draws the tracer named (frame_clear_draws) drawn again
+// as the word alone (walk_water_vis). The tracer then starts the clear layer from the raster's nearest surface on each
+// pixel (rt_primary_vis.hlsl) instead of a ray of its own.
+void RenderCore::rt_water_vis() {
+    rt_water_vis_items_.clear();
+    if (rt_ == nullptr || rt_->frame_clear_draws.empty() || !renderer_.vis_scene()) {
+        return;
+    }
+    for (const auto& draw : rt_->frame_clear_draws) {
+        rt_water_vis_items_.push_back(draw.first);
+    }
+    std::sort(rt_water_vis_items_.begin(), rt_water_vis_items_.end());
+    rt_water_vis_items_.erase(std::unique(rt_water_vis_items_.begin(), rt_water_vis_items_.end()), rt_water_vis_items_.end());
+    walk_water_vis();
 }
 
 // The game's lamps this walk (rt_game_bridge.h: an actor's point light, the star core, a mod's light), read before the
@@ -3583,6 +3605,23 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     }
     rt_effect_lamps(list, pass, begin);
     rt_mirror_sprites(list, pass, begin);
+    // The particles' structure (RtWalk::pose_particles: the mirror sprites as quads facing the eye) in the scene as one
+    // item of its own: no mesh the tracer reads, no map, untinted; its instance takes kMaskParticles alone.
+    rt_->frame_particles_item = core::RtWalk::kNoParticlesItem;
+    if (!rt_->frame_sprites.empty() && items.size() / core::kRtItemWords < rt::kItemsMost) {
+        rt_->frame_particles_item = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
+        std::uint32_t words[core::kRtItemWords]{};
+        words[1] = kRtItemSurface | kRtItemDynamic;
+        words[2] = kRtMeshNone;
+        words[8] = kRtNoMap;
+        words[12] = 0x00FFFFFFu;
+        words[20] = kRtNoMap;
+        words[23] = 255u;
+        items.insert(items.end(), std::begin(words), std::end(words));
+        if (census) {
+            rt_->frame_item_names.emplace_back("particle quads (" + std::to_string(rt_->frame_sprites.size()) + " mirror sprites)");
+        }
+    }
     const std::uint32_t base = walk_.rows_base;
     // The scene's draws to its end: the opaque ones (up to the tracer's point what the depth holds; after it solids the
     // rays meet), and the blended ones (glass, water, a translucent sheet) wherever they are drawn, the second layer a ray
@@ -4169,7 +4208,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 skin.rows_byte = row * 16u;
                 skin.one_matrix = true;
                 skin.id = id;
-                skin.mask = site_clear ? rt::kMaskBlended : site_prop ? rt::kMaskSolid : rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskSolid;
+                skin.mask = site_clear ? rt::kMaskBlended : site_prop ? rt::kMaskSolid : rt::kMaskOpaque | rt::kMaskSolid;
                 skin.kind = site_prop && (words[1] & kRtItemAlphaTested) != 0u ? rt::kKindCutout : 0u;
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
@@ -5009,7 +5048,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // A blended skinned body (a Boo, a ghost's veil) is posed as an opaque one is and joins the second layer a
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.
-                skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | rt::kMaskEarly | (glow_body ? rt::kMaskGlow : rt::kMaskSolid);
+                skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | (glow_body ? rt::kMaskGlow : rt::kMaskSolid);
                 // Its faces as its material culls them, as a placed draw's below: a one-sided skinned leaf or cloth is
                 // met from its drawn side alone (101410: fluffleaf's cards folded back on themselves, both faces met).
                 skin.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
@@ -5036,8 +5075,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
-                            : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskGlow
-                                     : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
+                            : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskGlow
+                                     : rt::kMaskOpaque | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
             instance.kind = (cut.cutout || clipped) && !dome && !second ? rt::kKindCutout | (clipped ? rt::kKindClipped : 0u) : 0u;
             rt_->frame_cutouts += cut.cutout && !dome && !second ? 1u : 0u;
             rt_->frame_blended += second ? 1u : 0u;

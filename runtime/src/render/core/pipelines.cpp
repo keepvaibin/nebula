@@ -429,6 +429,8 @@ std::uint8_t scene_aux(std::uint32_t state, bool layer_window) noexcept {
 
 void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                         bool one_pass) {
+    const bool vis = vis_forms();
+    motion = motion || vis;
     // The start's settings, which the targets file keeps (decide_warm): the first list's targets and passes. Set before its
     // jobs are queued, so the worker that takes one sees it.
     if (start_settings_.load(std::memory_order_relaxed) == 0u) {
@@ -441,7 +443,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
         for (const unsigned variant : variants) {
             add_word(variant);
         }
-        add_word((motion ? 1u : 0u) | (layer ? 2u : 0u) | (one_pass ? 4u : 0u));
+        add_word((motion ? 1u : 0u) | (layer ? 2u : 0u) | (one_pass ? 4u : 0u) | (vis ? 8u : 0u));
         std::uint64_t none = 0u;
         (void)start_settings_.compare_exchange_strong(none, settings != 0u ? settings : 1u, std::memory_order_release);
     }
@@ -461,7 +463,8 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
             // turns into 4 unless it is the motion), out of a layer window and, with `layer`, in one; aux 0 is above.
             const auto scene_form = [&](bool layer_window) -> unsigned {
                 const unsigned aux = scene_aux(entry.desc.state, layer_window);
-                return one_pass && aux != 1u ? 4u : aux;
+                const unsigned form = one_pass && aux != 1u ? 4u : aux;
+                return vis ? aux_with_vis(form) : form;  // draw_walker: the visibility forms of 1 and 4
             };
             const unsigned out_of_window = scene_form(false);
             const unsigned in_window = layer ? scene_form(true) : out_of_window;

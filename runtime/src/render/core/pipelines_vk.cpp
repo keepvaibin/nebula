@@ -374,7 +374,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
     const auto* layout = static_cast<const vk::RenderLayout*>(root_);
     const VkDevice device = device_;
     const unsigned samples_log2 = variant & kSceneVariantSamplesMask;
-    const unsigned program = program_variant(desc.pixel, aux,
+    const unsigned program = program_variant(desc.vertex, desc.pixel, aux,
         (desc.state & NEBULA_STATE_PIXEL_SHADING) != 0u ? 0u : samples_log2);
     const ProgramBytes vs = program_bytes(desc.vertex, program, false);
     const ProgramBytes ps = program_bytes(desc.pixel, program, true);
@@ -383,7 +383,12 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
                      static_cast<unsigned long long>(desc.pixel), program);
         return nullptr;
     }
-    const unsigned bound = aux;  // the targets beside the colour: 0-4
+    const unsigned bound = aux;  // the targets beside the colour: 0-7 (program_table.h)
+    // 7, the clear layer's first interface: the visibility form alone writes its word (none: the draw names nothing).
+    const bool vis_written = aux_vis_form(bound) && program == kProgramVis;
+    if (bound == kAuxFirstInterface && !vis_written) {
+        return nullptr;
+    }
     const VkShaderModule vs_module = module_of(device, vs);
     const VkShaderModule ps_module = module_of(device, ps);
     if (vs_module == VK_NULL_HANDLE || ps_module == VK_NULL_HANDLE) {
@@ -511,6 +516,17 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         depth.front = face(stencil.front);
         depth.back = face(stencil.back);
     }
+    if (bound == kAuxFirstInterface) {
+        // The first interface's own depth: the nearest water or glass draw stands (reversed: greater is nearer), whatever
+        // the draw's own test, write or stencil (the scene's depth and stencil are not attached).
+        const VkStencilOpState front = depth.front, back = depth.back;
+        depth = VkPipelineDepthStencilStateCreateInfo{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        depth.front = front;  // the dynamic reference's faces kept, the test off
+        depth.back = back;
+        depth.depthTestEnable = VK_TRUE;
+        depth.depthCompareOp = VK_COMPARE_OP_GREATER;
+        depth.depthWriteEnable = VK_TRUE;
+    }
 
     const bool target = (variant & kSceneVariantTarget) != 0u;
     VkPipelineColorBlendAttachmentState color{};
@@ -539,10 +555,18 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         color.alphaBlendOp = color.colorBlendOp;
     }
     VkPipelineColorBlendAttachmentState targets[4]{color, {}, {}, {}};
-    // Aux 4: the motion pass's second target is there and left as it is.
-    if (bound == 1u) {
+    // Aux 4: the motion pass's second target is there and left as it is; 6 its visibility target too. 5 writes the motion
+    // and the word (a program without a visibility form leaves the word), 7 the word alone.
+    if (bound == 1u || bound == 5u) {
         targets[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
-    } else if (bound == 2u || bound == 3u) {
+    }
+    if (vis_written) {
+        targets[2].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+    }
+    if (bound == kAuxFirstInterface) {
+        targets[0] = VkPipelineColorBlendAttachmentState{};
+    }
+    if (bound == 2u || bound == 3u) {
         targets[1].blendEnable = VK_TRUE;
         targets[1].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         targets[1].dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -567,7 +591,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         targets[3].alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    blend.attachmentCount = bound == 3u ? 4u : bound != 0u ? 2u : 1u;
+    blend.attachmentCount = aux_targets(bound);
     blend.pAttachments = targets;
 
     // The dynamic states of the whole pipeline and of each library part (core/pipeline_part_state.h): the stencil reference
@@ -601,8 +625,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
     info.layout = layout->layout;
-    info.renderPass = bound != 0u ? layout->aux_pass_for(variant, bound == 4u ? 1u : std::min(bound, 3u))
-                                  : layout->pass_for(variant, false);
+    info.renderPass = bound != 0u ? layout->aux_pass_for(variant, bound) : layout->pass_for(variant, false);
     if (info.renderPass == VK_NULL_HANDLE) {
         // The device cannot draw this variant (the effects layer's pass is absent): the walker misses this draw.
         return nullptr;

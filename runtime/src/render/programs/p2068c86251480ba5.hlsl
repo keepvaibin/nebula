@@ -1,3 +1,4 @@
+#define NATIVE_VIS_INPUT 1
 #include "program.hlsli"
 #define NEBULA_MOTION_CURRENT_INDEX 1
 #define NEBULA_MOTION_PREVIOUS_INDEX 2
@@ -6,6 +7,7 @@ struct Varyings {
     PER_SAMPLE float4 color : COLOR0;
     PER_SAMPLE float2 uv0 : TEXCOORD0;
     VARYINGS_MOTION
+    VARYINGS_VIS
 };
 NativeOut program_ps(Varyings i) {
     const float4 tap0 = TEX(0).Sample(SAMP(0), i.uv0);

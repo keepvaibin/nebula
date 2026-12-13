@@ -147,9 +147,31 @@ bool start_with_the_setting_on(vk::Context& context) {
     return ok;
 }
 
+// The swap chain's present mode (vk::choose_present_mode): with VSync off IMMEDIATE before MAILBOX, as Direct3D 12's
+// tearing present, MAILBOX where the surface has no IMMEDIATE, FIFO where it has neither; with VSync on FIFO. Needs no
+// device: run on every machine.
+bool vsync_off_presents_at_once() {
+    bool ok = true;
+    const VkPresentModeKHR all[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR,
+                                    VK_PRESENT_MODE_FIFO_RELAXED_KHR};
+    const VkPresentModeKHR mailbox_first[] = {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_FIFO_KHR};
+    const VkPresentModeKHR no_immediate[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR};
+    const VkPresentModeKHR fifo_only[] = {VK_PRESENT_MODE_FIFO_KHR};
+    ok &= expect(vk::choose_present_mode(all, false) == VK_PRESENT_MODE_IMMEDIATE_KHR &&
+                     vk::choose_present_mode(mailbox_first, false) == VK_PRESENT_MODE_IMMEDIATE_KHR,
+                 "VSync off presents at once (IMMEDIATE) wherever the surface offers it, before MAILBOX, in any order listed");
+    ok &= expect(vk::choose_present_mode(no_immediate, false) == VK_PRESENT_MODE_MAILBOX_KHR, "MAILBOX where there is no IMMEDIATE");
+    ok &= expect(vk::choose_present_mode(fifo_only, false) == VK_PRESENT_MODE_FIFO_KHR, "FIFO where the surface has neither");
+    ok &= expect(vk::choose_present_mode(all, true) == VK_PRESENT_MODE_FIFO_KHR, "VSync on: FIFO");
+    return ok;
+}
+
 }  // namespace
 
 int main() {
+    if (!vsync_off_presents_at_once()) {
+        return 1;
+    }
     vk::Context& context = vk::Context::get();
     if (!context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME})) {
         std::cout << "SKIPPED: no Vulkan device here (" << context.failure() << ")\n";

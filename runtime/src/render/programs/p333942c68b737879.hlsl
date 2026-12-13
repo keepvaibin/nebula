@@ -1,3 +1,4 @@
+#define NATIVE_VIS_INPUT 1
 #include "program.hlsli"
 cbuffer MaterialPixel : register(b2) {
     float4 m[6];
@@ -10,6 +11,7 @@ struct Varyings {
     PER_SAMPLE float2 uv0 : TEXCOORD0;
     PER_SAMPLE float2 uv1 : TEXCOORD1;
     VARYINGS_MOTION
+    VARYINGS_VIS
 };
 NativeOut program_ps(Varyings i) {
     const float4 tap0 = TEX(1).Sample(SAMP(1), (i.uv1 * m[2].xy) / m[2].zw);

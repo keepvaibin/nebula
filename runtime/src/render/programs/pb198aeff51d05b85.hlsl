@@ -1,9 +1,11 @@
+#define NATIVE_VIS_INPUT 1
 #include "program.hlsli"
 #define NEBULA_MOTION_CURRENT_INDEX 0
 #define NEBULA_MOTION_PREVIOUS_INDEX 1
 struct Varyings {
     float4 pos : SV_Position;
     VARYINGS_MOTION
+    VARYINGS_VIS
 };
 NativeOut program_ps(Varyings i) {
     float4 prev = float4(1.0, 1.0, 1.0, 1.0);

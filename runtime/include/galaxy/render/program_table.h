@@ -21,26 +21,71 @@ enum ProgramVariant : unsigned {
     kProgramLayer = 2u,     // + the reactive mask and the effects layer's targets
     kProgramMotion = 3u,    // + the motion vector
     kProgramSample = 4u,    // an alpha-tested program under MSAA, per sample
-    kProgramVariants = 5u,
+    // + the motion vector and the visibility buffer's word (program.hlsli NATIVE_VIS: the draw's item from 1 and its
+    // triangle, galaxy/render/rt/vis_buffer.h), the tracer's primary visibility. Its vertex stage is the motion form's
+    // with the draw's instance handed on (program.hlsli Place::vis_instance).
+    kProgramVis = 5u,
+    kProgramVariants = 6u,
     // A Vulkan device without descriptor indexing runs each pixel program in a second form, reading its draw's bound table
     // (program.hlsli NEBULA_BOUND_TABLES): stored beside the others at this offset.
-    kProgramBoundOffset = 5u,
-    kProgramStored = 10u,
+    kProgramBoundOffset = 6u,
+    kProgramStored = 12u,
 };
 
 // A scene draw's "aux": the targets it writes beside the colour (0 none, 1 the motion, 2 the reactive mask, 3 that and
-// the effects layer, 4 the motion target bound and left alone).
-// The vertex stage's motion form (and its stream of last frame's positions).
-[[nodiscard]] constexpr bool aux_motion_form(unsigned aux) noexcept { return aux == 1u; }
+// the effects layer, 4 the motion target bound and left alone, 5 the motion and the visibility word, 6 the motion and
+// visibility targets bound and both left alone, 7 the clear layer's first interface alone: the colour and motion bound
+// and left alone, the word into its own target with a depth of its own). 5 and 6 are 1's and 4's forms while the tracer
+// reads the raster's visibility buffer (aux_with_vis); 7 is the walk of the clear draws the tracer draws instead
+// (RenderCore::rt_water_vis). Every aux is below kAuxForms (the pipeline table's key holds three bits of it).
+inline constexpr unsigned kAuxForms = 8u;
+inline constexpr unsigned kAuxFirstInterface = 7u;
+// The vertex stage's motion form (and its stream of last frame's positions): the visibility form's is one too.
+[[nodiscard]] constexpr bool aux_motion_form(unsigned aux) noexcept { return aux == 1u || aux == 5u || aux == kAuxFirstInterface; }
+// The visibility target is bound (the motion pass while the tracer reads the raster's visibility buffer).
+[[nodiscard]] constexpr bool aux_vis(unsigned aux) noexcept { return aux == 5u || aux == 6u; }
+// The programs' visibility form writes the word (aux 5 and 7).
+[[nodiscard]] constexpr bool aux_vis_form(unsigned aux) noexcept { return aux == 5u || aux == kAuxFirstInterface; }
+// A motion-pass draw's form with the visibility target bound beside the motion's: 1 writes the word too, 4 leaves it.
+[[nodiscard]] constexpr unsigned aux_with_vis(unsigned aux) noexcept { return aux == 1u ? 5u : aux == 4u ? 6u : aux; }
+// gpu::DrawRoot::vis_item of a draw whose first frame list item is `item`: item + 1 where the draw names its items (the
+// visibility form, a call's instances the next items), else 0; 0 too past what the word's item holds (vis_buffer.hlsl
+// kVisItemsMost: such a pixel names nothing, never another item).
+inline constexpr std::uint32_t kVisListItemsMost = 1u << 21u;
+[[nodiscard]] constexpr std::uint32_t vis_item_of(bool names_items, std::uint32_t item) noexcept {
+    return names_items && item < kVisListItemsMost ? item + 1u : 0u;
+}
+// The colour targets a draw of `aux` binds: the colour, then the motion or the reactive mask, then the layer's two or
+// the visibility word.
+[[nodiscard]] constexpr unsigned aux_targets(unsigned aux) noexcept {
+    return aux == 0u ? 1u : aux == 3u ? 4u : aux_vis(aux) || aux == kAuxFirstInterface ? 3u : 2u;
+}
 
 // The form program_bytes returns for pixel programs: true, the bound-table form (a Vulkan device without descriptor
 // indexing, set once the device is chosen); false, the bindless form (Direct3D 12, and Vulkan with descriptor indexing).
 void program_use_bound_tables(bool bound) noexcept;
 [[nodiscard]] bool program_bound_tables() noexcept;
 
-// The pixel program's form for a draw of `aux`.
+// The programs' form for a draw of `aux` (both stages take it), given whether the pixel program has a sample form and
+// both programs a visibility form: aux 5 and 7 the visibility form (the motion form where the programs have none: a mod's
+// built before it, the word then not written), 1 the motion form, 2 the reactive, 3 the layer; 0, 4 and 6 (the colour
+// alone written) the sample form where the scene is multisampled and the program has one, else the base.
+[[nodiscard]] constexpr unsigned program_form(unsigned aux, bool sample_form, bool vis_forms) noexcept {
+    if (aux_vis_form(aux)) {
+        return vis_forms ? kProgramVis : kProgramMotion;
+    }
+    switch (aux) {
+    case 1u: return kProgramMotion;
+    case 2u: return kProgramReactive;
+    case 3u: return kProgramLayer;
+    default: return sample_form ? kProgramSample : kProgramBase;
+    }
+}
+// program_form by the programs' own forms (the build's table, or a mod's).
+[[nodiscard]] unsigned program_variant(std::uint64_t vertex, std::uint64_t pixel, unsigned aux, unsigned samples_log2) noexcept;
+// The same without the vertex program (a renderer that draws no visibility buffer: 5 is the motion form).
 [[nodiscard]] unsigned program_variant(std::uint64_t pixel, unsigned aux, unsigned samples_log2) noexcept;
-// Empty when the build has none. A vertex program has only the base and motion forms: others read those.
+// Empty when the build has none. A vertex program has only the base, motion and visibility forms: others read those.
 [[nodiscard]] ProgramBytes program_bytes(std::uint64_t id, unsigned variant, bool pixel) noexcept;
 // Its text reads the block's world rows.
 [[nodiscard]] bool program_reads_world(std::uint64_t vertex) noexcept;

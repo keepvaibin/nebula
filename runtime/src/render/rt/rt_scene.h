@@ -25,12 +25,19 @@ static_assert(sizeof(Instance) == 64u);
 // Which rays see an instance.
 inline constexpr std::uint32_t kMaskOpaque = 1u;   // writes depth unblended: stops light
 inline constexpr std::uint32_t kMaskBlended = 2u;  // drawn blended or without depth: seen, casts no hard shadow
-inline constexpr std::uint32_t kMaskEarly = 4u;    // opaque and drawn before the scene's opaque end: what the depth holds there
+// The particles' quads (core::RtWalk's kParticlesKey: the frame's mirror sprites, each a quad facing the eye): met only by a
+// ray that asks for them. Bit 4 was the depth's own opaque draws (drawn before the scene's opaque end), which no ray asked
+// for once the primary visibility became the raster's visibility buffer.
+inline constexpr std::uint32_t kMaskParticles = 4u;
 inline constexpr std::uint32_t kMaskSolid = 8u;    // opaque and no cutout: every triangle of it stops light (a shadow ray's)
 inline constexpr std::uint32_t kMaskGlow = 16u;    // opaque, a glowing body (a Luma, a Li'l Cinder, a star): seen, the sun's shadow, no lamp's
 inline constexpr std::uint32_t kMaskSky = 64u;     // the sky's dome: stops no light, is what a mirror shows where nothing else stands
 inline constexpr std::uint32_t kMaskCutout = 32u;  // opaque where its texture's alpha says so (an alpha test): a ray asks at each hit
 inline constexpr std::uint32_t kMaskShadowOnly = 128u;  // drawn for the tracer alone (a traced draw): only shadow rays meet it
+// Every bit a draw's instance may take (all but the particles'), and what an instance mask is made of: one bit each.
+inline constexpr std::uint32_t kMaskDraws = kMaskOpaque | kMaskBlended | kMaskSolid | kMaskGlow | kMaskCutout | kMaskSky | kMaskShadowOnly;
+inline constexpr std::uint32_t kMaskAll = kMaskDraws | kMaskParticles;
+static_assert((kMaskDraws & kMaskParticles) == 0u && kMaskAll == 0xFFu, "the particles' bit is their own; eight bits in all");
 // What an instance is, read back at a hit: bits kItemBits-23 of its id, the one field of an instance a ray query reads
 // on Direct3D 12 (InstanceID), Vulkan (instanceCustomIndex) and Metal (userID) alike (rt_bindings.hlsli rt_hit_kind).
 inline constexpr std::uint32_t kItemBits = 21u;

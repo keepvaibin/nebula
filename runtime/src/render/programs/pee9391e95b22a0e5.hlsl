@@ -1,3 +1,4 @@
+#define NATIVE_VIS_INPUT 1
 #include "program.hlsli"
 cbuffer MaterialPixel : register(b2) {
     float4 m[2];
@@ -8,6 +9,7 @@ struct Varyings {
     float4 pos : SV_Position;
     PER_SAMPLE float4 color : COLOR0;
     VARYINGS_MOTION
+    VARYINGS_VIS
 };
 NativeOut program_ps(Varyings i) {
     float4 prev = float4(1.0, 1.0, 1.0, 1.0);

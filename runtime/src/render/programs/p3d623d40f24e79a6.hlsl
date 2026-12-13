@@ -1,3 +1,4 @@
+#define NATIVE_VIS_INPUT 1
 #include "program.hlsli"
 #include "program_lit.hlsli"
 #define NEBULA_MOTION_CURRENT_INDEX 5
@@ -10,6 +11,7 @@ struct Varyings {
     PER_SAMPLE float2 uv0 : TEXCOORD0;
     PER_SAMPLE float2 uv1 : TEXCOORD1;
     VARYINGS_MOTION
+    VARYINGS_VIS
 };
 NativeOut program_ps(Varyings i) {
     g_enh = enh_begin(i.lit_eye, i.lit_nrm);

@@ -26,6 +26,7 @@
 #include "galaxy/render/present_in_flight.h"
 #include "galaxy/render/present_reports.h"
 #include "galaxy/render/present_slots.h"
+#include "galaxy/render/program_table.h"
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/scene_view.h"
 #include "galaxy/render/rt/rt_backend.h"
@@ -108,14 +109,26 @@ struct RenderLayout {
     // A temporal scene's passes: the scene target and depth with one more target, single-sample (aux 1 the
     // motion vectors, 2 the reactive mask, 3 the reactive mask and the effects layer's colour and transmittance, which are
     // attachments 3 and 4), over the 8-bit or the wide scene's colour. Aux 3 is null where the device cannot make it.
-    std::array<std::array<VkRenderPass, 3>, 2> aux_passes{};
-    // The same, every attachment cleared as the pass begins (the scene's first clear; the layer's two load): compatible with
-    // aux_passes.
-    std::array<std::array<VkRenderPass, 3>, 2> aux_passes_clear{};
+    // Index 3 (aux 5 and 6): the motion vectors and the visibility buffer's word (attachments 2 and 3); index 4 (aux 7): the
+    // clear layer's first interface, its word at attachment 3 over a 32-bit depth of its own (attachment 1). Both null
+    // where the device cannot draw the visibility buffer (vis_passes).
+    static constexpr unsigned kAuxPasses = 5u;
+    std::array<std::array<VkRenderPass, kAuxPasses>, 2> aux_passes{};
+    // The same, every attachment cleared as the pass begins (the scene's first clear; the layer's two and the visibility
+    // word load: cleared on their own): compatible with aux_passes.
+    std::array<std::array<VkRenderPass, kAuxPasses>, 2> aux_passes_clear{};
+    // The pass index of a draw's aux (program_table.h): 4 draws in 1's pass, 6 in 5's.
+    [[nodiscard]] static constexpr unsigned aux_pass_index(unsigned aux) noexcept {
+        return aux == 1u || aux == 4u ? 0u : aux == 2u ? 1u : aux == 3u ? 2u : aux == 5u || aux == 6u ? 3u : 4u;
+    }
     [[nodiscard]] VkRenderPass aux_pass_for(unsigned samples_log2, unsigned aux, bool clear = false) const noexcept {
         const unsigned wide = (samples_log2 & kSceneVariantHdr) != 0u ? 1u : 0u;
-        return clear ? aux_passes_clear[wide][aux - 1u] : aux_passes[wide][aux - 1u];
+        if (aux == 0u || aux >= kAuxForms) {
+            return VK_NULL_HANDLE;
+        }
+        return clear ? aux_passes_clear[wide][aux_pass_index(aux)] : aux_passes[wide][aux_pass_index(aux)];
     }
+    bool vis_passes = false;  // the visibility buffer's passes were made (aux_passes index 3 and 4)
     [[nodiscard]] VkRenderPass pass_for(unsigned samples_log2, bool clear) const noexcept {
         if ((samples_log2 & kSceneVariantTarget) != 0u) {
             return clear ? target_pass_clear : target_pass;
@@ -181,6 +194,14 @@ public:
     void rt_reactive_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
+    // The visibility buffer (RendererD3D12's): vis_scene, this scene's motion pass draws the word (aux 5 and 6);
+    // rt_water_vis_begin and _end around the clear draws' first interface (aux 7); rt_vis_begin and _end around the
+    // tracer's reading of both.
+    [[nodiscard]] bool vis_scene() const noexcept { return vis_scene_; }
+    [[nodiscard]] bool rt_water_vis_begin();
+    void rt_water_vis_end();
+    [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);
+    void rt_vis_end();
     // The colour of the target `key` drew (the tracer's sky picture) as a pass reads it, until rt_target_read_end. False
     // without that target.
     [[nodiscard]] bool rt_target_read_begin(std::uint64_t key, rt::TextureView& view);
@@ -757,7 +778,7 @@ private:
     // The draw targets a walker's aux names (set_draw_aux): aux 4 draws in the motion pass, aux 3 in the effects layer's only
     // while its window is open.
     [[nodiscard]] unsigned effective_draw_aux(unsigned aux) const noexcept {
-        return aux == 4u ? 1u : aux == 3u ? (layer_window_ ? 3u : 2u) : aux;
+        return aux == 4u ? 1u : aux == 6u ? 5u : aux == 3u ? (layer_window_ ? 3u : 2u) : aux;
     }
     void end_scene_pass(const char* caller = __builtin_FUNCTION());
     const char* scene_pass_closed_by_ = "frame start";
@@ -1054,7 +1075,13 @@ private:
         gpu::TextureRef reactive;
         gpu::TextureRef layer_color;  // the effects layer: what its draws added, R16G16B16A16F
         gpu::TextureRef layer_trans;  // and the product of their destination factors
-        std::array<VkFramebuffer, 3> framebuffers{};
+        std::array<VkFramebuffer, vk::RenderLayout::kAuxPasses> framebuffers{};  // by vk::RenderLayout::aux_pass_index
+        // The visibility buffer's targets (vis_scene): the opaque word, the clear layer's first interface and its depth,
+        // at the scene's size, made while the tracer runs on a device that draws them (ensure_vis_targets).
+        gpu::TextureRef vis;
+        gpu::TextureRef water_vis;
+        gpu::TextureRef water_depth;
+        FrameMap vis_map{};
         VkImageView framebuffer_color = VK_NULL_HANDLE;
         VkImageView framebuffer_depth = VK_NULL_HANDLE;
         FrameMap map{};
@@ -1091,6 +1118,12 @@ private:
     bool layer_targets_ok_ = false;  // create_layouts: the format and the attachment count are there
     bool layer_window_ = false;
     bool reactive_scene_ = false;  // this scene's blended draws write the reactive mask (begin_motion_scene)
+    bool vis_scene_ = false;        // this scene's motion pass draws the visibility word (begin_motion_scene)
+    bool water_vis_drawn_ = false;  // the first interface was drawn this scene (rt_water_vis_begin)
+    void make_vis_passes(VkDevice device);
+    [[nodiscard]] bool ensure_vis_targets();
+    void retire_vis_targets();
+    void clear_vis_target(const vk::Texture& target, VkImageLayout from);
     bool reactive_storable_ = false;  // the reactive mask is a storage image too (a device that traces: rt_reactive_begin)
     void destroy_motion_framebuffers();
     [[nodiscard]] VkFramebuffer motion_framebuffer(unsigned aux);
@@ -1170,9 +1203,11 @@ private:
     // Multiply: a picture of the scene's size times the scene's colour (RGB; the alpha stays): the tracer's factor.
     // Over: the clear layer's colour over the scene's by its alpha (rt_over).
     enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Multiply, Add, Over, Count };
-    // By the scene pass open as it is drawn (aux 0 the plain pass, 1 to 3 a temporal one: their attachments differ, and a
-    // pipeline must be made for a pass of the same attachments, VUID-vkCmdDraw-renderPass-02684), then the variant.
-    std::array<std::array<std::array<VkPipeline, kSceneVariantCount>, 4>, static_cast<std::size_t>(SceneUtility::Count)>
+    // By the scene pass open as it is drawn (aux 0 the plain pass, then a temporal one by its pass index plus one,
+    // vk::RenderLayout::aux_pass_index: their attachments differ, and a pipeline must be made for a pass of the same
+    // attachments, VUID-vkCmdDraw-renderPass-02684), then the variant.
+    std::array<std::array<std::array<VkPipeline, kSceneVariantCount>, 1u + vk::RenderLayout::kAuxPasses>,
+               static_cast<std::size_t>(SceneUtility::Count)>
         scene_utility_pipelines_{};
     [[nodiscard]] VkPipeline scene_utility_pipeline(SceneUtility kind);
     // rt_commands_end's draw of the factor or the lamps' light, rt_over's of the clear layer: `width` by `height` from the
