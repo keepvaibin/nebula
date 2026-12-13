@@ -64,6 +64,51 @@ inline constexpr std::uint8_t kMotionPlusReport = 0x35;
 // Output reports, report id first; each returns the bytes used (0 when `out` is too small). The rest of `out` is
 // zeroed, so the whole buffer can be sent at the device's output report length.
 std::size_t build_rumble(bool rumble, std::span<std::uint8_t> out) noexcept;
+
+// CT1: whether the remote's motor runs. Only while the game's (or a mod's) motor bit is on and was set within
+// kMotorStallUs (a stalled game never leaves the remote buzzing), the game plays with the remote (switched away: off),
+// the window has focus, no pause or HOME menu is open and the process is not exiting or crashing.
+inline constexpr std::uint64_t kMotorStallUs = 100'000;
+struct MotorGate {
+    bool asked = false;
+    std::uint64_t asked_us = 0;  // when the motor bit was last set (a steady clock)
+    std::uint64_t now_us = 0;
+    bool active = false;
+    bool focused = true;
+    bool paused = false;
+    bool stopping = false;
+};
+[[nodiscard]] constexpr bool motor_wanted(const MotorGate& gate) noexcept {
+    return gate.asked && gate.active && gate.focused && !gate.paused && !gate.stopping && gate.now_us >= gate.asked_us &&
+           gate.now_us - gate.asked_us <= kMotorStallUs;
+}
+
+// CT1: the remote's motor as the worker drives it: the state the remote was last told (its motor bit rides on every
+// report sent to it), a change sent at once as a rumble report. A report that does not go is sent again at the next call.
+class RemoteMotor {
+public:
+    [[nodiscard]] bool on() const noexcept { return on_; }
+    // `wanted` against what the remote has; returns whether a report went. `send(span)` sends one output report.
+    template <class Send>
+    bool apply(bool wanted, Send&& send) {
+        if (wanted == on_) return false;
+        std::array<std::uint8_t, kOutputBytes> out{};
+        const std::size_t used = build_rumble(wanted, out);
+        if (used == 0u || !send(std::span<const std::uint8_t>(out.data(), used))) return false;
+        on_ = wanted;
+        return true;
+    }
+    // The remote let go (the input switched away, the remote set up again, the worker leaving it): its motor off.
+    template <class Send>
+    bool release(Send&& send) {
+        return apply(false, send);
+    }
+    // A new connection: a remote starts with its motor off.
+    void reset() noexcept { on_ = false; }
+
+private:
+    bool on_ = false;
+};
 std::size_t build_leds(std::uint8_t leds, bool rumble, std::span<std::uint8_t> out) noexcept;  // bit 0: LED 1
 std::size_t build_report_mode(std::uint8_t report, bool continuous, bool rumble, std::span<std::uint8_t> out) noexcept;
 // kOutIrClock or kOutIrLogic.
@@ -208,7 +253,14 @@ void real_wiimote_set_active(bool active) noexcept;
 // What the game asks of the remote: its data report (0x30, 0x31, 0x33, 0x37), the IR camera and the motor.
 void real_wiimote_set_report(std::uint8_t report) noexcept;
 void real_wiimote_set_ir(bool on) noexcept;
+// The motor bit, set every game read (its time is the stall gate's: a game that stops setting it stops the motor).
 void real_wiimote_set_rumble(bool on) noexcept;
+// CT1: the window's focus and an open pause or HOME menu gate the motor as they do a pad's (wm::motor_wanted).
+void real_wiimote_set_focused(bool focused) noexcept;
+void real_wiimote_set_paused(bool paused) noexcept;
+// CT1: exit or crash: the motor off for good, and the worker's rumble-off waited for up to `wait_ms` (never blocks
+// longer: the worker may be the thread that crashed). True when the remote's motor is known off.
+bool real_wiimote_stop_rumble(std::uint32_t wait_ms) noexcept;
 // The next event, waiting up to `timeout_ms`: the remote's state when it changed since the last call (connected, with
 // `connection` filled; disconnected; or its battery level in `connection`), else its next data report from its id (at
 // most `report`'s size, `size` its length), in the order the remote sent them, only while it is connected.

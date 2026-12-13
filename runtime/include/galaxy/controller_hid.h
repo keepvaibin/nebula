@@ -37,6 +37,10 @@ struct HidPadState {
     input::switch_hid::StickCal right{};
     // Every button down in a report since the last consuming read (P-075); read_hid_pads adds them to decoded.buttons.
     std::uint32_t pressed = 0;
+    // CT7: the triggers (left, right) since the last consuming read: pulled at all (digital triggers) and their deepest
+    // pull (normalised pads, 0..1); apply_trigger_latch adds them to decoded.
+    std::array<bool, 2> trigger_pulled{};
+    std::array<float, 2> trigger_peak{};
     // Motion shake held until this steady-clock microsecond (0: none).
     std::uint64_t shake_until_us = 0;
     // Pointer movement from the gyro since the previous consuming read
@@ -63,6 +67,19 @@ struct HidPadState {
     // Worker slot of this controller.
     std::uint32_t slot = 0;
 };
+
+// CT7: a pad's latched triggers into its decoded state: a digital trigger pulled since the last read is pulled, a
+// normalised trigger reads at least its deepest pull since then (a tap shorter than a step is not lost).
+inline void apply_trigger_latch(HidPadState& state) noexcept {
+    state.decoded.left_trigger = state.decoded.left_trigger || state.trigger_pulled[0];
+    state.decoded.right_trigger = state.decoded.right_trigger || state.trigger_pulled[1];
+    if (state.decoded.normalized) {
+        float& left = state.decoded.axes[static_cast<std::size_t>(input::PadAxis::LeftTrigger)];
+        float& right = state.decoded.axes[static_cast<std::size_t>(input::PadAxis::RightTrigger)];
+        left = left > state.trigger_peak[0] ? left : state.trigger_peak[0];
+        right = right > state.trigger_peak[1] ? right : state.trigger_peak[1];
+    }
+}
 
 // Vibration: the game's rumble strength (rumble.h) at the controller in use.
 // The game thread publishes the game's state with every

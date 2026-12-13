@@ -205,10 +205,15 @@ struct Switch2ImuState {
     int sample_count = 0;
     bool ready = false;
     float gyro_full_scale = 34.8f;  // rad/s at int16 max; 40.0 on some units (SDL)
+    // CT2: the controller's clock: seconds a timestamp tick (microseconds on most units; on the others, from the 100
+    // samples the full scale was found over), and the last sample's timestamp (0: none yet).
+    float seconds_per_tick = 1e-6f;
+    std::uint32_t last_timestamp = 0;
 };
 
 // Decodes a report-id-5 packet. IMU fills `out.imu[0]` once the timestamp
-// rate has been identified (100 samples).
+// rate has been identified (100 samples), and `out.imu_dt` from the controller's timestamps (CT2: reports that arrive
+// in a burst over Bluetooth LE keep their own spacing; 0 for the first, or past a quarter second's gap).
 // The GameCube pad's analog triggers past half way read as its triggers. `zero`: its resting values.
 void apply_gamecube_triggers(std::span<const std::uint8_t> report, std::array<std::uint8_t, 2> zero,
                              DecodedState& state) noexcept;
