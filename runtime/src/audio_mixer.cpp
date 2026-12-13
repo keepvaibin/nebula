@@ -26,16 +26,6 @@ constexpr float kRearEchoSend = 1.0f / kFold;
     return gain < 1.0f / 32768.0f ? 0.0f : gain * 0.5f;
 }
 
-[[nodiscard]] double bessel_i0(double x) noexcept {
-    double sum = 1.0;
-    double term = 1.0;
-    for (int k = 1; k < 40; ++k) {
-        term *= (x / (2.0 * k)) * (x / (2.0 * k));
-        sum += term;
-    }
-    return sum;
-}
-
 // The 64-step waveform tables of the table oscillators, one cycle each.
 [[nodiscard]] float table_wave(bool triangle, std::uint32_t step) noexcept {
     if (triangle) {
@@ -126,45 +116,6 @@ void SampleDelay::process(const float* in, float* out, std::size_t count) {
         write = write + 1u == size ? 0u : write + 1u;
     }
     read_ = read;
-}
-
-InterpolationKernel::InterpolationKernel(std::uint32_t taps, double cutoff, double beta, std::uint32_t phases)
-    : taps_(taps), phases_(phases), table_(static_cast<std::size_t>(taps) * phases) {
-    const double half = taps / 2.0;
-    const double i0_beta = bessel_i0(beta);
-    for (std::uint32_t row = 0; row < phases; ++row) {
-        const double fraction = (row + 0.5) / phases;
-        double sum = 0.0;
-        std::vector<double> weights(taps);
-        for (std::uint32_t k = 0; k < taps; ++k) {
-            const double t = static_cast<double>(k) - (half - 1.0) - fraction;
-            const double x = kPi * cutoff * t;
-            const double sinc = std::abs(x) < 1e-12 ? 1.0 : std::sin(x) / x;
-            const double edge = t / half;
-            const double window = std::abs(edge) < 1.0 ? bessel_i0(beta * std::sqrt(1.0 - edge * edge)) / i0_beta : 0.0;
-            weights[k] = sinc * window;
-            sum += weights[k];
-        }
-        for (std::uint32_t k = 0; k < taps; ++k) {
-            table_[static_cast<std::size_t>(row) * taps + k] = static_cast<float>(weights[k] / sum);
-        }
-    }
-}
-
-const float* InterpolationKernel::weights(double fraction) const noexcept {
-    const auto row = std::min<std::uint32_t>(static_cast<std::uint32_t>(fraction * phases_), phases_ - 1u);
-    return table_.data() + static_cast<std::size_t>(row) * taps_;
-}
-
-const InterpolationKernel& voice_kernel(double step) {
-    static const std::array<InterpolationKernel, 4> kernels = {
-        InterpolationKernel(kVoiceKernelTaps, 0.96, 8.0, 1024u), InterpolationKernel(kVoiceKernelTaps, 0.72, 8.0, 1024u),
-        InterpolationKernel(kVoiceKernelTaps, 0.48, 8.0, 1024u), InterpolationKernel(kVoiceKernelTaps, 0.24, 8.0, 1024u)};
-    return kernels[step <= 1.04 ? 0u : step <= 1.39 ? 1u : step <= 2.08 ? 2u : 3u];
-}
-
-void make_voice_kernels() {
-    (void)voice_kernel(1.0);
 }
 
 AudioMixer::AudioMixer(std::uint32_t rate)

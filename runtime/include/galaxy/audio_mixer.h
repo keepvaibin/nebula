@@ -21,6 +21,7 @@
 #include <span>
 #include <vector>
 
+#include "galaxy/audio_kernels.h"
 #include "galaxy/movie_audio.h"
 #include "galaxy/native_audio_bus.h"
 
@@ -60,41 +61,7 @@ private:
     std::size_t read_{};
 };
 
-// Polyphase windowed-sinc interpolation: `taps` weights per phase, each phase normalised to unity gain.
-class InterpolationKernel {
-public:
-    InterpolationKernel(std::uint32_t taps, double cutoff, double beta, std::uint32_t phases);
-    // The weights for an output at fraction `fraction` (0..1) past tap taps/2 - 1.
-    [[nodiscard]] const float* weights(double fraction) const noexcept;
-    [[nodiscard]] std::uint32_t taps() const noexcept { return taps_; }
-
-private:
-    std::uint32_t taps_;
-    std::uint32_t phases_;
-    std::vector<float> table_;
-};
-
-// The voices' 16-tap kernels, one set for the whole host (AU6: the game's voices and the mods' sounds and streams read
-// through the same): the one for a step of `step` source samples an output. Above one source sample an output the cutoff
-// comes down with the step, so a raised pitch does not fold back. Made at the first call: make_voice_kernels() makes
-// them on a thread that is not the device's.
-inline constexpr std::uint32_t kVoiceKernelTaps = 16u;
-[[nodiscard]] const InterpolationKernel& voice_kernel(double step);
-void make_voice_kernels();
-
-// One output read through `kernel` at source place `place` (in frames): `sample(j)` gives source frame j for any j the
-// taps reach, from floor(place) - (taps/2 - 1) on (the caller says what lies outside the sound: silence or its loop).
-template <class Sample>
-[[nodiscard]] float kernel_read(const InterpolationKernel& kernel, double place, Sample&& sample) {
-    const double floor_place = std::floor(place);
-    const float* w = kernel.weights(place - floor_place);
-    const std::int64_t first = static_cast<std::int64_t>(floor_place) - static_cast<std::int64_t>(kernel.taps() / 2u - 1u);
-    float sum = 0.0f;
-    for (std::uint32_t k = 0; k < kernel.taps(); ++k) {
-        sum += w[k] * sample(first + static_cast<std::int64_t>(k));
-    }
-    return sum;
-}
+// InterpolationKernel, voice_kernel, make_voice_kernels and kernel_read: audio_kernels.h.
 
 class AudioMixer {
 public:

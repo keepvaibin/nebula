@@ -9,7 +9,7 @@
 // audio thread never allocates and never frees: it reads, mixes, marks a voice ended or silent and posts its event
 // node (the kernel's queue links nodes and allocates nothing). Items are made and freed on the game thread only.
 #include "galaxy/luma_audio_service.h"
-#include "galaxy/audio_mixer.h"
+#include "galaxy/audio_kernels.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/luma_mod_memory.h"
 
