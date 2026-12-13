@@ -6,6 +6,10 @@
 pub mod archive;
 pub mod audio_data;
 pub mod budget;
+pub mod celestial;
+pub mod census_invariants;
+pub mod materials_table;
+pub mod tev_split;
 pub mod beside;
 pub mod block_forms;
 pub mod debake;
@@ -69,6 +73,7 @@ pub mod clip_events;
 pub mod font_cook;
 pub mod ui_layout;
 pub mod shader_loops;
+pub mod sky_hdr;
 pub mod sound;
 pub mod movie_cook;
 pub mod sound_effect;

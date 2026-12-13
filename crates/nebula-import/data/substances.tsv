@@ -1,0 +1,99 @@
+# What the game's surfaces are made of: the physical numbers every row of materials.tsv and particles_substances.tsv
+# names one of. Read by materials_table.rs (Substances::parse) and by the closure's furnace test
+# (runtime/src/render/pbr/pbr_tests.cpp), which puts every row here into a white room.
+#
+# family       what kind of thing it is: the census's rules (C-06, C-11) go by it
+# albedo       the darkest and the brightest mean linear albedo the surface keeps (0.02 to 0.90); the art gives the colour
+# f0           a metal's reflectance looking straight on (linear r g b); empty: not a metal
+# edge         a metal's tint near 82 degrees (Kutz 2021), r g b; empty: 1 1 1
+# ior          index of refraction; a dielectric's reflectance is ((n-1)/(n+1))^2
+# rough        perceptual roughness (GGX alpha is its square)
+# aniso        -1 to 1: the highlight drawn out along the brush (+) or the fibre
+# coat         share, roughness, index of a clear layer on top
+# sheen        colour r g b and roughness of the fuzz's grazing light
+# transport    opaque; thin (light goes straight through a sheet); solid (a body that bends light); medium (a body that
+#              scatters); none (not drawn by the enhanced and traced pictures)
+# through      colour left after a thin sheet, or after `depth` units of a solid or a medium, r g b
+# spread       thin: 0 a clear film, 1 light goes every way behind it
+# depth        units of the body that leave `through` (1 unit is 1 cm)
+# scatter      how far light wanders inside, units, r g b; g is its forward share
+# film         thin-film interference, nanometres (0: none)
+# emission     the least and the most it gives, cd/m2 at the brightest of its art (white paper in the game's light is 100)
+substance	family	albedo	f0	edge	ior	rough	aniso	coat	sheen	transport	through	spread	depth	scatter	g	film	emission	note
+grass	leaf	0.04 0.30			1.45	0.75				thin	0.35 0.5 0.2	1						lawns and tufts; blades let half their own colour through
+leaf	leaf	0.04 0.45			1.45	0.5				thin	0.35 0.5 0.2	0.9						tree leaves, fronds, stems of flowers
+leaf-waxy	leaf	0.04 0.45			1.45	0.5		0.2 0.25 1.45		thin	0.2 0.35 0.1	0.9						lotus leaves, Piranha Plants, palms
+petal	leaf	0.10 0.80			1.45	0.5			0.06 0.06 0.06 0.5	thin	0.6 0.6 0.6	0.9						flower petals
+earth	earth	0.06 0.45			1.5	0.9				opaque								dry soil, dirt, asteroid ground
+sand	earth	0.15 0.55			1.5	0.95				opaque								desert and beach sand
+mud-wet	earth	0.04 0.30			1.5	0.35		1.0 0.08 1.333		opaque								mud and soil under a film of water; with a wet mask only where it is wet
+rock	stone	0.05 0.50			1.5	0.85				opaque								cliffs, asteroids, boulders
+rock-wet	stone	0.03 0.35			1.5	0.35		1.0 0.08 1.333		opaque								cave walls and shores under a film of water
+brick	stone	0.06 0.55			1.5	0.88				opaque								brick, cut stone, plaster, concrete, paving
+tile	stone	0.06 0.80			1.52	0.3		0.6 0.12 1.5		opaque								glazed tile and painted ceramic
+marble	stone	0.10 0.80			1.49	0.2				opaque				0.4 0.3 0.2				polished stone floors: light wanders a few millimetres in it
+wood	wood	0.05 0.50			1.5	0.7				opaque								bare planks, crates, trunks
+wood-varnished	wood	0.05 0.50			1.5	0.6		0.8 0.2 1.5		opaque								furniture, ship rails, instruments
+chrome	metal	0.02 0.90	0.55 0.556 0.554	0.97 0.97 0.98	2.0	0.08				opaque								plated trim
+steel	metal	0.02 0.90	0.56 0.57 0.58	0.93 0.94 0.95	2.0	0.14				opaque								polished steel plates, saucers
+steel-brushed	metal	0.02 0.90	0.56 0.57 0.58	0.93 0.94 0.95	2.0	0.3	0.6			opaque								brushed plates and rails
+iron	metal	0.02 0.90	0.53 0.51 0.49	0.85 0.83 0.80	2.0	0.45				opaque								cast and worn iron: cannons, hulls, screws, spikes
+gold	metal	0.02 0.90	1.00 0.78 0.34	1.00 0.95 0.80	2.0	0.15				opaque								coins, crowns, trim
+silver	metal	0.02 0.90	0.97 0.96 0.91	0.99 0.99 0.98	2.0	0.15				opaque								silver trim, stars' mounts
+brass	metal	0.02 0.90	0.91 0.78 0.42	0.98 0.95 0.78	2.0	0.25				opaque								bells, airship fittings
+copper	metal	0.02 0.90	0.95 0.64 0.54	0.99 0.90 0.82	2.0	0.25				opaque								pipes, kettles
+painted-metal	paint	0.02 0.85			1.5	0.5		1.0 0.15 1.5		opaque								warp pipes, machines, hulls: paint under a clear coat
+lacquer	paint	0.02 0.85			1.5	0.5		1.0 0.08 1.5		opaque								flip panels, polished toys
+paint-matte	paint	0.03 0.85			1.5	0.65				opaque								flat paint on a wall or a board
+plastic	plastic	0.03 0.85			1.46	0.35				opaque								toys, buttons
+rubber	rubber	0.02 0.60			1.5	0.7				opaque								tyres, boots, belts, balloons
+cotton	cloth	0.03 0.85			1.46	0.9			0.05 0.05 0.05 0.5	opaque								clothes, sails, flags, beds, rope
+felt	cloth	0.03 0.80			1.46	0.95			0.12 0.12 0.12 0.6	opaque								carpet, caps, toys' cloth
+satin	cloth	0.04 0.85			1.5	0.4	0.6		0.08 0.08 0.08 0.35	opaque								dresses, capes, ribbons
+leather	cloth	0.03 0.60			1.5	0.5		0.3 0.35 1.5		opaque								gloves, shoes, straps
+paper	cloth	0.10 0.90			1.5	0.85				thin	0.15 0.15 0.15	1						pages, lanterns, signs
+skin	skin	0.15 0.80			1.4	0.45				opaque				0.8 0.3 0.15				faces and hands; red wanders farthest
+skin-smooth	skin	0.04 0.85			1.4	0.38		0.15 0.2 1.4		opaque				0.5 0.35 0.25				rays, penguins, fish, octopuses: a tight damp skin
+hair	hair	0.03 0.75			1.55	0.35	0.8		0.04 0.04 0.04 0.4	opaque				0.1 0.06 0.04				hair and moustaches: two highlights along the strand
+fur	fur	0.04 0.85			1.55	0.8	0.4		0.15 0.15 0.15 0.5	opaque								bees, bears, Goombas, plush
+feather	fur	0.05 0.85			1.55	0.6			0.08 0.08 0.08 0.4	thin	0.25 0.25 0.25	0.8						wings and tails of birds
+chitin	shell	0.03 0.60			1.56	0.35		0.6 0.15 1.5		opaque								beetles, crabs, shells, scales
+bone	shell	0.20 0.85			1.55	0.55				opaque				0.4 0.35 0.3				bones, teeth, horns, claws, eggs
+eye	eye	0.02 0.90			1.376	0.3		1.0 0.02 1.376		opaque								an eyeball under its clear cornea
+membrane	membrane	0.05 0.90			1.56	0.25				thin	0.85 0.87 0.83	0.1				320		insect wings: a clear film that bends nothing, with veins
+wing-scales	membrane	0.05 0.85			1.56	0.35				thin	0.35 0.35 0.35	0.8				250		butterfly wings: coloured scales on a film
+ghost	ghost	0.60 0.90			1.33	0.5				medium	0.75 0.78 0.85		60	25 25 28	0.2		0 6	Boos and spirits: one soft scattering body with its own faint light
+fruit-skin	food	0.04 0.75			1.45	0.4		0.6 0.15 1.45		opaque				0.5 0.3 0.2				apples, melons, coconuts: wax over flesh
+fruit-flesh	food	0.10 0.80			1.36	0.45		0.5 0.12 1.333		opaque				1.5 1.0 0.6				cut fruit: wet and scattering
+cake	food	0.08 0.80			1.45	0.9				opaque								sponge, biscuit, bread, chocolate crumb
+cream	food	0.40 0.90			1.45	0.4				opaque				1.2 1.0 0.8				cream, icing, chocolate, sweets
+glass	glass	0.02 0.90			1.5	0.015				solid	0.96 0.98 0.97		100					a body of clear glass
+glass-pane	glass	0.02 0.90			1.5	0.015				thin	0.95 0.97 0.96							windows, domes and capsules: one wall, bends nothing
+glass-frosted	glass	0.02 0.90			1.5	0.4				thin	0.8 0.8 0.8	0.6						milk glass, lamp shades not lit
+gem	gem	0.02 0.90			1.55	0.05				solid	0.5 0.5 0.5		40				0 80	crystals of every colour: the colour is what is left after the depth
+topaz	gem	0.02 0.90			1.62	0.04				solid	0.5 0.5 0.5		40				0 80	cut stones that throw more light back
+jade	gem	0.02 0.90			1.66	0.2				medium	0.4 0.6 0.4		12	3 5 3	0.1			jade and opal: cloudy stone
+ice	ice	0.02 0.90			1.31	0.05				solid	0.75 0.90 0.95		150					clear ice with bubbles
+ice-frosted	ice	0.30 0.90			1.31	0.4		0.3 0.1 1.31		opaque				4 7 9				white ice: light goes in and comes out blue
+snow	snow	0.50 0.90			1.31	0.9			0.05 0.05 0.06 0.7	opaque				2 3 4				snow fields
+honey	liquid	0.05 0.80			1.49	0.05				medium	0.85 0.45 0.05		20	8 5 2	0.6		0 10	honey: thick, gold, clear at the edge
+slime	liquid	0.03 0.80			1.4	0.08				medium	0.4 0.5 0.3		25	6 6 6	0.5		0 30	swamp, poison, goo
+bubble	film	0.02 0.90			1.333	0.012				thin	1 1 1					400		soap films: a colour that flows with the film's depth
+water	water	0.02 0.90			1.333	0.02				solid	0.35 0.75 0.80		700					the water's own system takes it (audit 03); here for its index and its colour
+foam	water	0.40 0.90			1.333	0.9				opaque				1 1 1				white water
+cloud	cloud	0.70 0.90			1.33	0.95				medium	0.9 0.9 0.9		40	60 60 60	0.5			clouds one can stand on
+lava	lava	0.02 0.30			1.5	0.4				opaque							300 3000	melt and crust in one: its light by temperature, read from the art's own brightness
+lava-crust	lava	0.02 0.15			1.5	0.9				opaque							0 300	cooled rock over lava, glowing in its cracks
+ember	lava	0.02 0.60			1.5	0.8				opaque							50 1500	fire cards, burning coal, flames on a torch
+star	star	0.10 0.90			1.5	0.25		0.8 0.06 1.5		opaque				6 5 3			80 400	Power Stars, Grand Stars, Launch Stars
+luma	star	0.10 0.90			1.45	0.35		0.3 0.15 1.45		opaque				4 4 4			5 40	Lumas and soft glowing creatures
+lamp	light	0.05 0.90			1.5	0.3				thin	0.7 0.7 0.7	1					200 5000	lit lamp glass, beacons, windows with a light behind them
+panel	light	0.02 0.80			1.5	0.3		1.0 0.08 1.5		opaque							5 400	screens, lit buttons and switches, signs
+energy	light	0.02 0.90			1.5	1.0				opaque							50 3000	rails, arcs, beams, barriers, warp light: a thin core that only gives light
+glow-card	light	0.02 0.90			1.5	1.0				opaque							5 400	a soft added light drawn on a card: a halo the game paints about a lamp
+mark	mark	0.02 0.90			1.5	1.0				opaque							100 100	counters, arrows, emotes, a picture in the world: drawn at paper white, gives no light
+sky	sky	0.02 0.90			1.5	1.0				opaque							0 50000	a sky model: goes into the stage's sky cube, with its painted sun and stars taken out
+jelly	liquid	0.10 0.85			1.35	0.15				medium	0.8 0.8 0.9		40	8 8 10	0.4		0 30	jellyfish and other bodies of water in a skin
+air	cloud	0.20 0.90			1.33	1				medium	0.95 0.95 0.95		400	100 100 100	0.5		0 50	a sky's haze and the air about a small planet
+dark-matter	ghost	0.02 0.09			1.33	1				opaque							0 30	black and shapeless: it gives nothing back
+not-drawn	none	0.02 0.90			1.5	1.0				none								painted highlights, painted shadows, frame copies and other stand-ins: the traced and enhanced light does their work
