@@ -48,7 +48,6 @@ ALLOWED_FILES = ("tools/verify/tier0_rules.py", "tools/gate/tests/tier0_rules_te
 # (file or folder/, whose it is): still to be taken out by its owner.
 OWED = (
     ("tools/rt_verify/", "goes whole once its measures are in the gate's judges"),
-    ("native/petari/src/Game/System/NebulaTextTable.inc", "written by tools/nebula_text.py from localization/NebulaText.tsv"),
 )
 
 
