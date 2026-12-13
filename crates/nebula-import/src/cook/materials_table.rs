@@ -2,7 +2,7 @@
 //! (data/materials.tsv), the particles' (data/particles_substances.tsv), and the 64-byte record a renderer reads
 //! (runtime/include/galaxy/render/pbr/surface_record.h, the same words).
 //!
-//! A surface is known by its signature and by nothing else: the split program (tev_split.rs), the contents of the maps
+//! A surface is known by its signature and by nothing else: the split program (art_split.rs), the contents of the maps
 //! it keeps and the constants that are not a tint. A model's coarse copy, its twins and its colours share a signature,
 //! so they share a row. A row may be narrowed to one model, or one material of it, by that model's own key, with a
 //! reason; the key is compared whole, never searched for words.

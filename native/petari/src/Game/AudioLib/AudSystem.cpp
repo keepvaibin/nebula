@@ -364,8 +364,11 @@ void AudSystem::preProcessToReset() {
     mIsResetReady = true;
 }
 
+// `time` in game steps (60 a second): the reset's fade in sound ticks (400 a second), rounded to the nearest (AU4).
+// 7 ticks a step (the old count) made every fade 5% longer than the picture's of the same steps: the sound ended a
+// few steps after the screen at a scene change. 30 steps are 200 ticks, as the picture's half second.
 void AudSystem::resetAudio(u32 time, bool stopClock) {
-    mReseter.start(time * SoundEngine::cTicksPerStep, stopClock);
+    mReseter.start((time * SoundEngine::cTicksPerSecond + 30u) / 60u, stopClock);
     mStopClock = stopClock;
     mIsReset = true;
 }

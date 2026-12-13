@@ -6,7 +6,7 @@
 use super::debake::{cross, dot, luma, unit, V3};
 use super::debake_map::{Art, At, Laid};
 use super::materials_table::{Table, TableError};
-use super::tev_split;
+use super::art_split;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a body is. The numbers are the record's.
@@ -235,7 +235,7 @@ const SEEN_POINTS: usize = 16384;
 /// there to see.
 pub fn seen(laid: &Laid, material: usize) -> Option<Seen> {
     let m = laid.ir.materials.get(material)?;
-    let split = tev_split::split(m).ok()?;
+    let split = art_split::split(m).ok()?;
     let art = Art { laid, m, split: &split };
     let (points, area) = art.points(material, SEEN_POINTS);
     let each = area / points.len().max(1) as f64;

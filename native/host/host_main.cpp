@@ -1115,6 +1115,10 @@ void follow_focus_loss(bool away, bool minimised_now) {
     }
     was_away = away;
     galaxy::set_background_muted(away && focus == galaxy::FocusLoss::Mute);
+#if defined(NEBULA_REAL_WIIMOTE)
+    // CT1: a real Wii Remote's motor stops while the window is not in front, whatever ON LOSING FOCUS says.
+    galaxy::host::real_wiimote_set_focused(!away);
+#endif
 }
 #endif
 
@@ -4625,6 +4629,13 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
             motor_share -= 255u;
         }
         galaxy::host::real_wiimote_set_rumble(motor_on);
+        // CT1: in a menu (the pause menu, the HOME menu, any pointer mode that is not play) the motor stays off.
+        const int32_t pointer_mode = gStarPointerMode.load(std::memory_order_relaxed);
+        const bool in_menu = galaxy::render::home_menu_visible() ||
+                             (pointer_mode >= 0 && static_cast<uint32_t>(pointer_mode) < galaxy::input::kStarPointerModeCount &&
+                              galaxy::input::play_context_from_star_pointer_mode(static_cast<uint32_t>(pointer_mode)) !=
+                                  galaxy::input::PlayContext::Play);
+        galaxy::host::real_wiimote_set_paused(in_menu);
 #endif
     }
     note_input_activity(*sample);
@@ -5661,6 +5672,11 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     // The achievements' event stream: a listener that stopped reading is given up, never waited for (INST-03).
     if (!galaxy::achievement_hook::shutdown(std::chrono::milliseconds(500))) {
         log_line("host:", "the achievements' event stream did not end in 0.5 s: left to end by itself");
+    }
+    // RC9: the player's Discord status is cleared and its worker joined. The Windows exit is TerminateProcess, so the
+    // presence's own exit handler never runs there; each pipe write is bounded at 2 s.
+    if (!galaxy::discord::stop(std::chrono::milliseconds(2500))) {
+        log_line("host:", "the Discord status did not clear in 2.5 s: left to end by itself");
     }
     // The settings menu's threads: its save waited for (at most 5 s), its workers joined (P-306).
     galaxy::ui::finish_settings_threads(5000u);

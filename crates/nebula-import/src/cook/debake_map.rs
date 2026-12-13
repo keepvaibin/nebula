@@ -21,7 +21,7 @@ use super::hit_record;
 use super::limits::NONE;
 use super::model_ir::{MaterialIr, ModelIr};
 use super::model_write::MeshStreams;
-use super::tev_split::{self, Atom, Fetch, Inputs, Row, Split};
+use super::art_split::{self, Atom, Fetch, Inputs, Row, Split};
 use super::texture;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -445,7 +445,7 @@ pub fn unpaint_map(width: usize, height: usize, texels: &[[u8; 4]], wrap: [u8; 2
 
 // ---- A model, cleaned whole ----
 //
-// Every model goes the same way, jointed or not: its stages are split (tev_split.rs), its meshes posed at rest, its
+// Every model goes the same way, jointed or not: its stages are split (art_split.rs), its meshes posed at rest, its
 // vertex paint or its unwrapped map cleaned, and each material measured as it is drawn. Nothing here asks what the
 // model is called or whether it moves: the light was painted for the rest pose and is taken out in the rest pose.
 
@@ -539,7 +539,7 @@ impl Laid<'_> {
         let program = texture::xxh64(split.canonical().as_bytes());
         let maps: Vec<u64> = split.maps_in_order().into_iter().map(|n| self.picture(m, n).map_or(0, |p| p.0.hash)).collect();
         let constants: Vec<u8> =
-            split.rows_in_order().into_iter().filter(|r| !r.1).map(|(row, _)| (tev_split::row_value(m, row) * 255.0).round().clamp(0.0, 255.0) as u8).collect();
+            split.rows_in_order().into_iter().filter(|r| !r.1).map(|(row, _)| (art_split::row_value(m, row) * 255.0).round().clamp(0.0, 255.0) as u8).collect();
         (super::materials_table::signature(program, &maps, &constants, &texture::xxh64), program)
     }
 
@@ -578,7 +578,7 @@ impl Inputs for ArtAt<'_> {
         (self.ramp)(map)[channel as usize]
     }
     fn row(&self, row: Row) -> f64 {
-        tev_split::row_value(self.m, row)
+        art_split::row_value(self.m, row)
     }
     fn atom(&self, atom: Atom) -> f64 {
         match atom {
@@ -749,7 +749,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
         .iter()
         .zip(&laid.posed)
         .filter(|(s, _)| {
-            splits.get(s.material as usize).and_then(Option::as_ref).is_some_and(|x| matches!(x.cover, tev_split::Cover::Opaque | tev_split::Cover::Cutout))
+            splits.get(s.material as usize).and_then(Option::as_ref).is_some_and(|x| matches!(x.cover, art_split::Cover::Opaque | art_split::Cover::Cutout))
         })
         .map(|(_, p)| p)
         .collect();
@@ -784,7 +784,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
             let (mut has_paint, mut fetches) = (false, BTreeSet::new());
             for id in three(split.art) {
                 split.full.maps(id, &mut fetches);
-                split.full.walk(id, &mut |n| has_paint |= matches!(n, tev_split::Node::Vertex(..)));
+                split.full.walk(id, &mut |n| has_paint |= matches!(n, art_split::Node::Vertex(..)));
             }
             out.varies = has_paint || !fetches.is_empty();
             let mean = |list: &[[f64; 3]]| -> [f64; 3] {
@@ -825,7 +825,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
                         *c = c.map(|v| v * g);
                     }
                 }
-            } else if let (Some(first), tev_split::Cover::Opaque) = (fetches.iter().next().copied(), split.cover) {
+            } else if let (Some(first), art_split::Cover::Opaque) = (fetches.iter().next().copied(), split.cover) {
                 let one = fetches.iter().all(|f| (f.map, f.coord, f.warped) == (first.map, first.coord, false));
                 if let (true, Some(k), Some((picture, wrap))) = (one, plain_coordinate(m, first.coord), laid.picture(m, first.map)) {
                     let shapes: Vec<usize> = laid.shapes_of(i).filter(|&s| laid.meshes[s].has_coord(k)).collect();

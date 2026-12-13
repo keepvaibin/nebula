@@ -29,11 +29,16 @@ namespace SaveWorld {
     // The module's log since the last call, its lines kept (nebula_log).
     const char* takeLog();
 
-    // The host's save requests, stood in for: a started request stays with the host until endRequest ends it with
-    // `result` (a SaveRequest::Result). The requests started so far, and whether the last was a write.
+    // The host's save requests, stood in for: taken in order (the host's one worker), a started request stays with the
+    // host until endRequest ends the oldest with `result` (a SaveRequest::Result). The requests started so far, those
+    // still with the host, and whether the last started was a write.
     int startedRequests();
+    int pendingRequests();
     bool lastStartedWrite();
     void endRequest(int result);
+    // The bytes of the last write started, and those the reads the world ends from now on give.
+    const u8* lastWritten(u32* pSize);
+    void setReadBytes(const u8* pBytes, u32 size);
     // The host's steady clock (NebulaClock), moved on.
     void advanceClockNs(s64 ns);
 }  // namespace SaveWorld

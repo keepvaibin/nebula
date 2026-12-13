@@ -168,14 +168,19 @@ int main() {
     passed &= expect(snapshot(old_folder) == old_saves, "the old save and banner are left as they were");
     passed &= expect(!fs::exists(new_folder / "Nebula.sav.1"), "a first save has no backup");
 
-    // Later saves keep the last two beside it.
+    // Later saves keep backups spaced in time (SV4): Nebula.sav.1 is the file as it was before this run's first save, and
+    // the next run moves it to Nebula.sav.2.
     passed &= expect(saves::write(new_folder, "Nebula.sav", second.data(), static_cast<std::uint32_t>(second.size())) == saves::kDone &&
                          is_file(new_folder / "Nebula.sav", second) && is_file(new_folder / "Nebula.sav.1", first),
                      "the next save keeps the one it replaced");
+    passed &= expect(saves::write(new_folder, "Nebula.sav", second.data(), static_cast<std::uint32_t>(second.size())) == saves::kDone &&
+                         is_file(new_folder / "Nebula.sav.1", first) && !fs::exists(new_folder / "Nebula.sav.2"),
+                     "a later save in the same run keeps the run's backup");
+    saves::detail::forget_session_backups_for_tests();  // the next run
     passed &= expect(saves::write(new_folder, "Nebula.sav", third.data(), static_cast<std::uint32_t>(third.size())) == saves::kDone &&
                          is_file(new_folder / "Nebula.sav", third) && is_file(new_folder / "Nebula.sav.1", second) &&
                          is_file(new_folder / "Nebula.sav.2", first),
-                     "and the last two stay");
+                     "the next run's first save keeps the one it replaced, and the run before's backup as .2");
     passed &= expect(snapshot(old_folder) == old_saves, "the old save is still as it was");
 
     // A second run that only reads (the store opened, Nebula.sav read) changes no file.

@@ -1,4 +1,4 @@
-# What every surface of the game is made of: one row a signature (tev_split.rs: the split program, the maps it keeps and
+# What every surface of the game is made of: one row a signature (art_split.rs: the split program, the maps it keeps and
 # its constants that are no tint), so a model's copies and colours share a row, and the names below are for the reader.
 # Read by materials_table.rs (Materials::parse); the census's rules (census_invariants.rs) hold it to the disc.
 #

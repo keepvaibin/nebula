@@ -9,7 +9,7 @@ pub mod budget;
 pub mod celestial;
 pub mod census_invariants;
 pub mod materials_table;
-pub mod tev_split;
+pub mod art_split;
 pub mod beside;
 pub mod block_forms;
 pub mod debake;

@@ -9,7 +9,7 @@ use super::celestial::{Kind, Stage};
 use super::debake::{cross, dot, luma, srgb_to_linear, unit, V3};
 use super::debake_map::{Art, At, Laid};
 use super::materials_table::shared_exponent;
-use super::tev_split::{self, Cover};
+use super::art_split::{self, Cover};
 
 /// The cells a side of a cube's face the stars are listed by (celestial_sky.hlsl kStarCells).
 pub const STAR_CELLS: usize = 64;
@@ -127,7 +127,7 @@ pub fn draw(stage: &Stage, models: &[(&str, &Laid)], side: usize) -> anyhow::Res
             _ => 1,
         };
         let mut shapes: Vec<(u8, usize)> = Vec::new();
-        let splits: Vec<Option<tev_split::Split>> = laid.ir.materials.iter().map(|m| tev_split::split(m).ok()).collect();
+        let splits: Vec<Option<art_split::Split>> = laid.ir.materials.iter().map(|m| art_split::split(m).ok()).collect();
         for (k, s) in laid.ir.shapes.iter().enumerate() {
             if let Some(split) = splits.get(s.material as usize).and_then(Option::as_ref) {
                 shapes.push((order(split.cover), k));

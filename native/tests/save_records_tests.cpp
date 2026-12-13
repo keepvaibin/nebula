@@ -337,23 +337,38 @@ namespace {
         expect(!sHandler->acceptStartImport(), "load: no console save is converted unless the importer gave one");
     }
 
-    // The game's save requests never wait (G8.2, P-235): one asked while the host has another is queued and started when
-    // that one ends. A write the host keeps past cStuckNs (a drive that stopped answering) is answered failed (P-272: the
-    // game's save-failed message), and the next request waits behind it; a read is waited for however long it takes.
+    // The game's save requests never wait (G8.2, P-235). SV7: one asked while the host has another goes to the host at
+    // once on a request of its own (SaveDataHandler::cWriteSlots), so the exit's wait for the host's saves counts it;
+    // the host takes them in order, so the latest lands last. Only with every request with the host is one held, and
+    // started when one ends. A write the host keeps past cStuckNs (a drive that stopped answering) is answered failed
+    // (P-272: the game's save-failed message); the next request goes to the host behind it. A read is waited for however
+    // long it takes; past the same bound the load is told it is stuck (SV8).
     void testRequestQueue() {
         SaveDataHandler* const pHandler = sHandler;
+        while (SaveWorld::pendingRequests() != 0) {
+            SaveWorld::endRequest(SaveRequest::Result_Done);
+        }
+        (void)pHandler->isDone();
         const int first = SaveWorld::startedRequests();
         pHandler->requestSaveSaveData();
         expect(SaveWorld::startedRequests() == first + 1 && SaveWorld::lastStartedWrite() && !pHandler->isDone(),
                "queue: a save starts at once and is with the host");
         pHandler->requestSaveSaveData();
-        expect(SaveWorld::startedRequests() == first + 1 && !pHandler->isDone(),
-               "queue: a save asked meanwhile is queued, not started, and the step goes on");
+        expect(SaveWorld::startedRequests() == first + 2 && SaveWorld::pendingRequests() == 2 && !pHandler->isDone(),
+               "SV7: a save asked meanwhile goes to the host at once (the exit's wait counts it), and the step goes on");
+        pHandler->requestSaveSaveData();
+        expect(SaveWorld::startedRequests() == first + 3 && SaveWorld::pendingRequests() == 3, "SV7: a third, too");
+        pHandler->requestSaveSaveData();
+        expect(SaveWorld::startedRequests() == first + 3 && !pHandler->isDone(),
+               "SV7: with every request with the host, the next is held");
         SaveWorld::endRequest(SaveRequest::Result_Done);
-        expect(!pHandler->isDone() && SaveWorld::startedRequests() == first + 2,
-               "queue: the first save's end starts the queued one");
+        expect(!pHandler->isDone() && SaveWorld::startedRequests() == first + 4 && SaveWorld::pendingRequests() == 3,
+               "SV7: the first save's end starts the held one");
         SaveWorld::endRequest(SaveRequest::Result_Done);
-        expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Done, "queue: the queued save is done");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(!pHandler->isDone(), "SV7: the latest is still with the host");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Done, "queue: the latest save is done");
 
         (void)SaveWorld::takeLog();
         pHandler->requestSaveSaveData();
@@ -365,17 +380,170 @@ namespace {
         expect(strstr(SaveWorld::takeLog(), "the game is told the save failed") != nullptr, "stuck: the log says so");
         const int started = SaveWorld::startedRequests();
         pHandler->requestSaveSaveData();
-        expect(SaveWorld::startedRequests() == started && !pHandler->isDone(), "stuck: the next save waits behind the write");
+        expect(SaveWorld::startedRequests() == started + 1 && !pHandler->isDone(),
+               "stuck: the next save goes to the host behind the write");
         SaveWorld::endRequest(SaveRequest::Result_Done);
-        expect(!pHandler->isDone() && SaveWorld::startedRequests() == started + 1, "stuck: the write's end starts the next");
+        expect(!pHandler->isDone(), "stuck: the stuck write's end leaves the next with the host");
         SaveWorld::endRequest(SaveRequest::Result_Done);
         expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Done, "stuck: the next save is written");
 
         expect(pHandler->requestLoadSaveData(0) && !SaveWorld::lastStartedWrite() && !pHandler->isDone(), "read: started");
+        SaveWorld::advanceClockNs(SaveDataHandler::cStuckNs - 1);
+        expect(!pHandler->isDone() && !pHandler->isLoadStuck(), "SV8: a read within the bound is waited for");
+        (void)SaveWorld::takeLog();
+        SaveWorld::advanceClockNs(1);
+        expect(!pHandler->isDone() && pHandler->isLoadStuck(), "SV8: past the bound the read is still waited for, and stuck");
+        expect(strstr(SaveWorld::takeLog(), "the player is asked whether to wait on") != nullptr, "SV8: the log says so");
+        pHandler->keepWaiting();
+        expect(!pHandler->isDone() && !pHandler->isLoadStuck(), "SV8: the player waits on");
         SaveWorld::advanceClockNs(SaveDataHandler::cStuckNs * 6);
-        expect(!pHandler->isDone(), "read: a minute on, still waited for");
+        expect(!pHandler->isDone() && pHandler->isLoadStuck(), "read: a minute on, still waited for (and stuck again)");
         SaveWorld::endRequest(SaveRequest::Result_NoFile);
         expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_NoFile, "read: its own result");
+    }
+
+    // SV1: a write the drive refused is tried once more by itself before the game is told; a second refusal is told.
+    void testWriteRetry() {
+        SaveDataHandler* const pHandler = sHandler;
+        const int first = SaveWorld::startedRequests();
+        (void)SaveWorld::takeLog();
+        pHandler->requestSaveSaveData();
+        SaveWorld::endRequest(SaveRequest::Result_Failed);
+        expect(!pHandler->isDone() && SaveWorld::startedRequests() == first + 2 && SaveWorld::lastStartedWrite(),
+               "SV1: a refused write is started again");
+        expect(strstr(SaveWorld::takeLog(), "tried once more") != nullptr, "SV1: the log says so");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Done, "SV1: the second try is the answer");
+
+        pHandler->requestSaveSaveData();
+        SaveWorld::endRequest(SaveRequest::Result_Failed);
+        expect(!pHandler->isDone(), "SV1: refused again: tried once more");
+        SaveWorld::endRequest(SaveRequest::Result_Failed);
+        expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Failed &&
+                   SaveWorld::startedRequests() == first + 4,
+               "SV1: a second refusal is told, and not tried a third time");
+    }
+
+    // RC5: a write that ended done counts as committed, with the Power Stars its asker said it holds; a refused or stuck
+    // one does not.
+    void testCommitted() {
+        SaveDataHandler* const pHandler = sHandler;
+        const u32 before = SaveDataHandler::getCommittedSaveNum();
+        pHandler->setPowerStarsOfSave(42);
+        pHandler->requestSaveSaveData();
+        expect(SaveDataHandler::getCommittedSaveNum() == before, "RC5: not committed while with the host");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(pHandler->isDone() && pHandler->isDone(), "RC5: done");
+        expect(SaveDataHandler::getCommittedSaveNum() == before + 1 && SaveDataHandler::getCommittedPowerStarNum() == 42,
+               "RC5: a done write is committed once, with its stars");
+        pHandler->setPowerStarsOfSave(43);
+        pHandler->requestSaveSaveData();
+        SaveWorld::endRequest(SaveRequest::Result_Failed);
+        (void)pHandler->isDone();
+        SaveWorld::endRequest(SaveRequest::Result_Failed);
+        expect(pHandler->isDone() && SaveDataHandler::getCommittedSaveNum() == before + 1 &&
+                   SaveDataHandler::getCommittedPowerStarNum() == 42,
+               "RC5: a refused write is not committed");
+        pHandler->requestSaveSaveData();
+        SaveWorld::advanceClockNs(SaveDataHandler::cStuckNs);
+        expect(pHandler->isDone() && SaveDataHandler::getCommittedPowerStarNum() == 42, "RC5: a stuck write is not committed");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(pHandler->isDone() && SaveDataHandler::getCommittedSaveNum() == before + 1,
+               "RC5: nor once it ends after its asker was told it failed");
+        pHandler->setPowerStarsOfSave(-1);
+    }
+
+    // The read of copy `index` ends with `bytes` (read again with room when they are longer than the handler's room).
+    bool readCopy(SaveDataHandler* pHandler, int index, const std::vector< u8 >& bytes) {
+        SaveWorld::setReadBytes(bytes.data(), static_cast< u32 >(bytes.size()));
+        if (!pHandler->requestLoadSaveData(index)) {
+            return false;
+        }
+        for (int i = 0; i < 4 && !pHandler->isDone(); i++) {
+            if (SaveWorld::pendingRequests() != 0) {
+                SaveWorld::endRequest(SaveRequest::Result_Done);
+            }
+        }
+        return pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Done;
+    }
+
+    // SV3: each file of a version 5 save carries its own CRC (the "slotcrc" row). A save whose whole CRC fails keeps
+    // the files whose own CRC holds: over the older copy that loads next, or alone when no copy loads.
+    void testSalvage() {
+        const std::vector< u8 > fixture = readFixture();
+        std::vector< u8 > copy = fixture;
+        u8* pConverted = nullptr;
+        u32 convertedLength = 0;
+        if (!sHandler->convertSave(copy.data(), static_cast< u32 >(copy.size()), &pConverted, &convertedLength) ||
+            pConverted == nullptr) {
+            expect(false, "SV3: a filled version 5 save to damage");
+            return;
+        }
+        const std::vector< u8 > save(pConverted, pConverted + convertedLength);
+        delete[] pConverted;
+        const u8* parts[SaveDataHandler::cFileNum] = {};
+        u32 sizes[SaveDataHandler::cFileNum] = {};
+        expect(SaveDataHandler::splitSave(save.data(), static_cast< u32 >(save.size()), parts, sizes), "SV3: the save splits");
+        const u32 marioOne = SaveFileId::Kind_Mario;  // user 1's Mario file
+        const u32 configOne = SaveFileId::Kind_Config;
+        expect(sizes[marioOne] > 8 && sizes[configOne] > 0, "SV3: user 1's files hold the set");
+        bool rowThere = false;
+        for (u32 i = 0; i < readU32(save.data() + 12); i++) {
+            rowThere = rowThere || memcmp(save.data() + 16 + i * 20, "slotcrc", 8) == 0;
+        }
+        expect(rowThere && readU32(save.data() + 12) == SaveDataHandler::cFileNum + 1 && readU32(save.data() + 4) == 5,
+               "SV3: the save holds the slotcrc row after its 18 files, still version 5");
+
+        // User 1's Mario file damaged in the middle: the whole CRC fails.
+        std::vector< u8 > damaged = save;
+        damaged[static_cast< size_t >(parts[marioOne] - save.data()) + sizes[marioOne] / 2] ^= 0x5A;
+
+        // An older copy: the blank save of a new handler.
+        SaveDataHandler* const pBlank = new SaveDataHandler(sBlank);
+        u8* pOlder = nullptr;
+        u32 olderLength = 0;
+        expect(pBlank->makeSave(&pOlder, &olderLength), "SV3: a blank older copy");
+        const std::vector< u8 > older(pOlder, pOlder + olderLength);
+        delete[] pOlder;
+
+        SaveDataHandler* const pHandler = new SaveDataHandler(sBlank);
+        (void)SaveWorld::takeLog();
+        expect(readCopy(pHandler, 0, damaged) && !pHandler->acceptLoaded(), "SV3: the damaged save does not load whole");
+        expect(strstr(SaveWorld::takeLog(), "17 of its files' own checks hold") != nullptr,
+               "SV3: 17 of its 18 files are salvaged (the log says so)");
+        expect(readCopy(pHandler, 1, older) && pHandler->acceptLoaded(), "SV3: the older copy loads");
+        expect(pHandler->getRestoredNum() == 17, "SV3: the salvaged files are kept over the older copy's");
+        u32 size = 0;
+        const u8* pConfig = pHandler->getFile({SaveFileId::Kind_Config, 1}, &size);
+        expect(size == sizes[configOne] && pConfig != nullptr && memcmp(pConfig, parts[configOne], size) == 0,
+               "SV3: user 1's config is the damaged save's, which held its check");
+        const u8* pMario = pHandler->getFile({SaveFileId::Kind_Mario, 1}, &size);
+        u32 blankSize = 0;
+        const u8* pBlankMario = pBlank->getFile({SaveFileId::Kind_Mario, 1}, &blankSize);
+        expect(size == blankSize && (size == 0 || memcmp(pMario, pBlankMario, size) == 0),
+               "SV3: user 1's Mario file, whose check failed, is the older copy's");
+
+        // No copy loads: the salvaged files alone.
+        SaveDataHandler* const pAlone = new SaveDataHandler(sBlank);
+        std::vector< u8 > notSave(64, 0xEE);
+        expect(readCopy(pAlone, 0, damaged) && !pAlone->acceptLoaded(), "SV3: alone: the damaged save does not load");
+        expect(readCopy(pAlone, 1, notSave) && !pAlone->acceptLoaded(), "SV3: alone: nor does the first copy");
+        expect(pAlone->acceptSalvage() && pAlone->getRestoredNum() == 17, "SV3: alone: the 17 salvaged files are the save");
+        pConfig = pAlone->getFile({SaveFileId::Kind_Config, 1}, &size);
+        expect(size == sizes[configOne] && pConfig != nullptr && memcmp(pConfig, parts[configOne], size) == 0,
+               "SV3: alone: user 1's config is kept");
+
+        // Planted: the slotcrc row itself damaged too: nothing is salvaged by it.
+        std::vector< u8 > noChecks = damaged;
+        noChecks[noChecks.size() - 2] ^= 0x33;  // the row's last bytes: the CRC of its CRCs
+        SaveDataHandler* const pNone = new SaveDataHandler(sBlank);
+        (void)SaveWorld::takeLog();
+        expect(readCopy(pNone, 0, noChecks) && !pNone->acceptLoaded() && !pNone->acceptSalvage(),
+               "SV3: a damaged slotcrc row salvages nothing");
+        expect(strstr(SaveWorld::takeLog(), "has no file checks to salvage by") != nullptr, "SV3: the log says so");
+        // A new load from the save forgets what an earlier load salvaged.
+        expect(readCopy(pAlone, 0, older) && pAlone->acceptLoaded() && pAlone->getRestoredNum() == 0,
+               "SV3: a load whose save reads whole keeps nothing salvaged before");
     }
 }  // namespace
 
@@ -386,6 +554,9 @@ int main() {
     testConsole(NEBULA_CONSOLE_SWITCH_FIXTURE, NebulaSaveFormat::Format::Switch2, "Switch");
     testLoadNames();
     testRequestQueue();
+    testWriteRetry();
+    testCommitted();
+    testSalvage();
 
     if (sFailures == 0) {
         printf("save records: all passed\n");

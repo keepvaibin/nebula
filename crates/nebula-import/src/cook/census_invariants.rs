@@ -8,7 +8,7 @@ use super::materials_table::{self, Family, Materials, ParticleKind, ParticleLigh
 use super::model_ir::{self, ModelIr};
 use super::programs::{Registers, Written};
 use super::table::{column_hash, Cell, TableIr};
-use super::tev_split::{self, Cover, Review, Split};
+use super::art_split::{self, Cover, Review, Split};
 use super::Stats;
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -276,7 +276,7 @@ fn stem(file: &str) -> String {
 /// Every surface of a model, read by the tables.
 fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Vec<Fact> {
     let ir = laid.ir;
-    let splits: Vec<Result<Split, String>> = ir.materials.iter().map(tev_split::split).collect();
+    let splits: Vec<Result<Split, String>> = ir.materials.iter().map(art_split::split).collect();
     let kept: Vec<Option<Split>> = splits.iter().map(|s| s.as_ref().ok().cloned()).collect();
     let signatures: Vec<u64> = ir.materials.iter().zip(&kept).map(|(m, s)| s.as_ref().map_or(0, |s| laid.signature(m, s).0)).collect();
     let substance = |i: usize| -> Option<&Substance> {
@@ -316,8 +316,8 @@ fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> V
             fact.review = split.review.clone();
             let (still, moved) = (Registers::of(m), written.registers(m));
             fact.pulse = split.rows().keys().any(|r| match *r {
-                tev_split::Row::Register(n, 3) => still.alpha[usize::from(n)] != moved.alpha[usize::from(n)],
-                tev_split::Row::Register(n, _) => still.color[usize::from(n)] != moved.color[usize::from(n)],
+                art_split::Row::Register(n, 3) => still.alpha[usize::from(n)] != moved.alpha[usize::from(n)],
+                art_split::Row::Register(n, _) => still.color[usize::from(n)] != moved.color[usize::from(n)],
                 _ => false,
             });
             let art = Art { laid, m, split };
@@ -747,7 +747,7 @@ pub fn name_rules(text: &str) -> (usize, Vec<(usize, String)>) {
 /// What C-13 reads: every file that says what a surface is made of, in the importer and in the renderer.
 pub fn sources() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("tev_split.rs", include_str!("tev_split.rs")),
+        ("art_split.rs", include_str!("art_split.rs")),
         ("debake.rs", include_str!("debake.rs")),
         ("debake_map.rs", include_str!("debake_map.rs")),
         ("materials_table.rs", include_str!("materials_table.rs")),
@@ -933,7 +933,7 @@ mod tests {
     use super::super::debake_map::Picture;
     use super::super::model_ir::{ChannelIr, CoordIr, CoordMatrixIr, MaterialIr, ModelIr, ShapeIr, StageIr};
     use super::super::model_write::{MeshStreams, MESH_COLOR0, MESH_NORMAL};
-    use super::super::tev_split::{Fetch, Node};
+    use super::super::art_split::{Fetch, Node};
     use super::*;
 
     const NONE: u32 = 0xFFFF_FFFF;
@@ -1053,7 +1053,7 @@ mod tests {
         let mut rows = Vec::new();
         for (n, (a, l)) in assets.iter().zip(&laid).enumerate() {
             let m = &l.ir.materials[0];
-            let signature = l.signature(m, &tev_split::split(m).unwrap()).0;
+            let signature = l.signature(m, &art_split::split(m).unwrap()).0;
             let (substance, set, reason) = a.row;
             if !substance.is_empty() {
                 // A row for one model must say why (Materials::parse); one made here may leave it out.
@@ -1164,7 +1164,7 @@ mod tests {
         assert!(corpus.surfaces.iter().all(|f| f.view == 0));
         // The pipe with a reflection painted on: the split takes it out. One put back into its art is found.
         let (ir, ..) = ball(&Asset { seen: true, ..game()[4].clone() });
-        let mut split = tev_split::split(&ir.materials[0]).unwrap();
+        let mut split = art_split::split(&ir.materials[0]).unwrap();
         assert_eq!((split.reachable_view(), split.seen.len()), (0, 4));
         let fetch: Fetch = *split.seen.iter().next().unwrap();
         split.art[0] = split.full.put(Node::Map(fetch));

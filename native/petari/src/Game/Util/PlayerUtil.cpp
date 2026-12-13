@@ -8,6 +8,7 @@
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Player/PlayerEvent.hpp"
 #include "Game/Player/RushEndInfo.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Util/ActorSensorUtil.hpp"
@@ -337,12 +338,16 @@ namespace MR {
 
     void setPlayerPosAndWait(const Vec3f& rPos) {
         setPlayerPos(rPos);
+        // C2: a scripted placement always starts a new life (MarioAccess judges only by distance and turn).
+        MotionSignal::newLife(MarioAccess::getPlayerActor());
         MarioAccess::getPlayerActor()->resetCondition();
         MarioAccess::setStateWait();
     }
 
     void setPlayerPosAndWait(const char* pPosName) {
         setPlayerPos(pPosName);
+        // C2: a scripted placement always starts a new life (MarioAccess judges only by distance and turn).
+        MotionSignal::newLife(MarioAccess::getPlayerActor());
         MarioAccess::getPlayerActor()->resetCondition();
         MarioAccess::setStateWait();
     }
@@ -353,6 +358,8 @@ namespace MR {
 
         MR::findLinkNamePos(pLinkObj, pPosName, mtx.toMtxPtr());
         MarioAccess::setBaseMtx(mtx.toMtxPtr());
+        // C2: a scripted placement always starts a new life (MarioAccess judges only by distance and turn).
+        MotionSignal::newLife(MarioAccess::getPlayerActor());
         MarioAccess::getPlayerActor()->resetCondition();
         MarioAccess::setStateWait();
     }
@@ -377,6 +384,8 @@ namespace MR {
 
         MR::findNamePosOnGround(pPosName, mtx.toMtxPtr());
         MarioAccess::setBaseMtx(mtx.toMtxPtr());
+        // C2: a scripted placement always starts a new life (MarioAccess judges only by distance and turn).
+        MotionSignal::newLife(MarioAccess::getPlayerActor());
         MarioAccess::getPlayerActor()->resetCondition();
         MarioAccess::setStateWait();
     }

@@ -2,7 +2,7 @@
 
 use nebula_import::cook::census_invariants::each_model;
 use nebula_import::cook::debake_map::{clean_model, Art, At, Laid};
-use nebula_import::cook::tev_split::{self, Split};
+use nebula_import::cook::art_split::{self, Split};
 use std::io::Write;
 
 const SIDE: usize = 80;
@@ -79,7 +79,7 @@ fn write_the_review_cells() {
     std::fs::create_dir_all(&out).unwrap();
     let made = each_model(disc.as_ref(), &|file, hash, ir| {
         let laid = Laid::new(ir).unwrap();
-        let splits: Vec<Option<Split>> = ir.materials.iter().map(|m| tev_split::split(m).ok()).collect();
+        let splits: Vec<Option<Split>> = ir.materials.iter().map(|m| art_split::split(m).ok()).collect();
         let clean = clean_model(&laid, &splits, &|_| Some([0.02, 0.9]));
         let drawn: Vec<usize> = (0..ir.shapes.len()).filter(|&s| !laid.posed[s].indices.is_empty() && splits.get(ir.shapes[s].material as usize).is_some()).collect();
         let whole = look(&laid, &drawn, &drawn);
@@ -126,7 +126,7 @@ fn write_the_review_cells() {
                 (0..4).for_each(|k| mean[k] += v[k] / points.len() as f64);
             }
             let names = |maps: Vec<u8>| maps.iter().map(|&n| m.textures.get(n as usize).and_then(|&t| ir.textures.get(t as usize)).map_or("?".into(), |t| t.name.clone())).collect::<Vec<_>>().join(",");
-            let rows_of = split.rows_in_order().iter().map(|(r, tint)| format!("{}{:.0}", if *tint { "t" } else { "" }, tev_split::row_value(m, *r) * 255.0)).collect::<Vec<_>>().join(" ");
+            let rows_of = split.rows_in_order().iter().map(|(r, tint)| format!("{}{:.0}", if *tint { "t" } else { "" }, art_split::row_value(m, *r) * 255.0)).collect::<Vec<_>>().join(" ");
             rows.push((
                 format!(
                     "{file}\t{stem}\t{}\t{signature:016x}\t{program:016x}\t{}\t{}\t{}\t{:?}\t{:?}\t{:.3}\t{:.3}\t{:.3}\t{:.2}\t{}\t{}\t{:.0}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{hash:016x}\t{i}",
@@ -144,7 +144,7 @@ fn write_the_review_cells() {
                     c.albedo.map(|v| format!("{v:.4}")).join(" "),
                     area,
                     mean.map(|v| format!("{v:.3}")).join(" "),
-                    tev_split::check_art(m, split, 64, 7).map_or("-".to_string(), |w| format!("{w:.4}")),
+                    art_split::check_art(m, split, 64, 7).map_or("-".to_string(), |w| format!("{w:.4}")),
                     names(split.maps_in_order()),
                     names(split.view_maps.iter().copied().collect()),
                     c.varies,
