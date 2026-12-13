@@ -50,6 +50,8 @@ struct GeometryStats {
     std::uint32_t builds = 0u, compactions = 0u;  // this frame
     std::uint64_t refit_triangles = 0u;    // under the moving meshes of the last refit()
     std::uint32_t refits = 0u, rebuilds = 0u;  // of the last refit(): refitted, and built anew
+    std::uint32_t rebuilds_held = 0u;          // of the last refit(): due a rebuild past kMostRebuildsPerFrame, refitted
+    std::uint32_t held = 0u;                   // of the last refit(): named unchanged (hold), neither refitted nor rebuilt
     std::uint32_t moving_waiting = 0u;         // of the last refit(): moving meshes named, not built yet (the budget)
     std::uint64_t most_built_triangles = 0u;  // the most one budgeted frame built, since the start
     std::uint64_t timed_triangles = 0u;       // the builds of the frame slot's last frame, timed: their triangles
@@ -81,6 +83,13 @@ public:
     // traced; one not named for kFramesToForget frames is forgotten.
     // `rebuild`: its triangles are not last frame's moved (a mesh made anew each frame): built, never refitted.
     void move(std::uint64_t key, const TriangleInput& input, bool rebuild = false);
+    // A moving mesh of a fixed vertex and index count (the particles' quads, rt_pose_pass.h ParticleQuads): as move(),
+    // but only ever refitted after its first build, never rebuilt by the cycle (its triangles keep their count; collapsed
+    // ones are points).
+    void move_refitted(std::uint64_t key, const TriangleInput& input);
+    // A moving mesh named this frame with its vertices as they were (its pose unchanged: rt_pose_pass.h PoseSchedule):
+    // kept, neither refitted nor rebuilt, its place in the rebuild cycle held. Nothing for a key that is not moving.
+    void hold(std::uint64_t key) noexcept;
     // The moving meshes named since the last call are built or refitted from their vertices as they lie now, ending
     // with a barrier: after frame(), once the frame's vertices are written, before anything names them.
     void refit();
@@ -115,6 +124,9 @@ public:
     static constexpr std::uint64_t kStructurePage = 16ull << 20u;
     static constexpr std::uint64_t kScratchPage = 4ull << 20u;
     static constexpr std::uint32_t kRefitsToRebuild = 30u;
+    // 2.4: at most this many moving meshes are built anew in one frame (their refit quality restored); one whose rebuild
+    // falls due past it is refitted and rebuilt in a coming frame. A first build is not counted (it has no structure).
+    static constexpr std::uint32_t kMostRebuildsPerFrame = 3u;
     static constexpr std::uint64_t kFramesToForget = 4u;
     // 5.3 G-4: past the ceiling the least recently named static structures go; one named in the last kFramesToForget
     // frames stays, so a stage that needs more keeps it while the device gives pages. The ceiling is 1/kBudgetShare of
@@ -137,6 +149,7 @@ private:
         std::uint32_t refits = 0u;
         std::uint64_t named_frame = 0u;        // Moving: the last frame move() named it
         bool moved = false;                    // Moving: named this frame, to refit
+        bool refit_only = false;               // Moving: never rebuilt after its first build (move_refitted)
         bool queued = false;
         mutable std::uint64_t used_frame = 0u;  // Static: the last frame it was built or named in (the ceiling's order)
         MicromapInput omm{};                    // Static: a micromap's input, waiting or under its structure
@@ -178,6 +191,7 @@ private:
     std::deque<std::uint64_t> micromap_queue_;  // static meshes whose micromap input waits, oldest first
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_buffers_;  // frame, a micromap input's buffer
     std::uint64_t frame_index_ = 0u;
+    std::uint32_t held_ = 0u;  // hold() calls since the last refit()
     std::uint64_t budget_ = 0u, budget_used_ = 0u;  // the frame's build budget (0: none) and the triangles built in it
     bool built_since_barrier_ = false;
     std::uint64_t ceiling_ = kStructureCeiling;

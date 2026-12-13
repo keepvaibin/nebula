@@ -12,13 +12,19 @@
 #include "render/core/rt_walk.h"
 #include "render/rt/rt_backend_fake.h"
 #include "render/rt/rt_geometry.h"
+#include "render/rt/rt_pose_pass.h"
 #include "render/rt/rt_scene.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
 #include <iostream>
 
 namespace {
 
 using namespace galaxy::render::rt;
+using galaxy::render::Affine34;
 using galaxy::render::kFramesInFlight;
 
 bool expect(bool condition, const char* message) {
@@ -236,6 +242,91 @@ bool moving_meshes_that_arrive_together_are_rebuilt_apart() {
     }
     bool ok = expect(most == 1u, "after their first builds, no two are rebuilt in one frame");
     ok &= expect(fake::log().builds == 4u + 8u && fake::log().faults == 0u, "each rebuilt every cycle, and nothing a back end refuses was recorded");
+    return ok;
+}
+
+// 2.4 / 11.7: the rebuilds of moving meshes that arrive in one frame are spread by key over the cycle (60 meshes: two a
+// frame, none held back), and a frame rebuilds at most kMostRebuildsPerFrame however many fall due in it (120 told to
+// rebuild at once: three a frame, the rest refitted until their turn).
+bool moving_rebuilds_are_staggered_and_capped() {
+    Run run;
+    const auto name_all = [&](std::uint64_t keys, unsigned i, bool rebuild) {
+        for (std::uint64_t key = 1u; key <= keys; ++key) {
+            TriangleInput moved = mesh(10u, key * 0x100000u + i * 0x100u);
+            moved.own_buffer = 0u;
+            moved.indices = key * 0x1000000u;
+            run.geometry.move(key, moved, rebuild);
+        }
+    };
+    std::uint32_t most = 0u, held = 0u, total = 0u;
+    for (unsigned i = 0; i < 3u * Geometry::kRefitsToRebuild; ++i) {
+        ++run.frame;
+        run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
+        name_all(60u, i, false);
+        run.geometry.refit();
+        if (i != 0u) {
+            most = std::max(most, run.geometry.stats().rebuilds);
+            held += run.geometry.stats().rebuilds_held;
+            total += run.geometry.stats().rebuilds;
+        }
+    }
+    bool ok = expect(most == 2u && held == 0u, "60 meshes that arrived together: at most two rebuilt a frame, none held back");
+    ok &= expect(total >= 2u * 60u, "each rebuilt every cycle");
+    for (std::uint64_t key = 1u; key <= 60u; ++key) {
+        run.geometry.forget(key);
+    }
+    // 120 told to rebuild in one frame.
+    ++run.frame;
+    run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
+    name_all(120u, 0u, false);
+    run.geometry.refit();  // their first builds
+    ++run.frame;
+    run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
+    name_all(120u, 1u, true);
+    run.geometry.refit();
+    ok &= expect(run.geometry.stats().rebuilds == Geometry::kMostRebuildsPerFrame &&
+                     run.geometry.stats().rebuilds_held == 120u - Geometry::kMostRebuildsPerFrame &&
+                     run.geometry.stats().refits == 120u - Geometry::kMostRebuildsPerFrame,
+                 "120 due at once: three rebuilt, the rest refitted and held");
+    std::uint32_t frames = 1u, rebuilt = run.geometry.stats().rebuilds;
+    std::uint32_t worst = rebuilt;
+    while (rebuilt < 120u && frames < 100u) {
+        ++run.frame;
+        ++frames;
+        run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
+        name_all(120u, frames, false);
+        run.geometry.refit();
+        rebuilt += run.geometry.stats().rebuilds;
+        worst = std::max(worst, run.geometry.stats().rebuilds);
+    }
+    ok &= expect(rebuilt >= 120u && worst <= Geometry::kMostRebuildsPerFrame && frames == 40u,
+                 "and the rest three a frame until each was rebuilt (40 frames)");
+    ok &= expect(fake::log().faults == 0u, "nothing a back end refuses was recorded");
+    return ok;
+}
+
+// A moving mesh whose pose did not change is held: named, kept past kFramesToForget, neither refitted nor rebuilt.
+bool a_held_moving_mesh_stays_without_refits() {
+    Run run;
+    const fake::Log& log = fake::log();
+    TriangleInput moved = mesh(50u, 0x100u);
+    moved.own_buffer = 0u;
+    ++run.frame;
+    run.geometry.frame(nullptr, 0u, run.frame, 0u);
+    run.geometry.move(9u, moved);
+    run.geometry.refit();
+    const std::uint64_t name = run.geometry.name(9u);
+    const std::uint32_t builds = log.builds, refits = log.refits;
+    for (std::uint64_t i = 0; i < 3u * Geometry::kFramesToForget; ++i) {
+        ++run.frame;
+        run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
+        run.geometry.hold(9u);
+        run.geometry.refit();
+    }
+    bool ok = expect(name != 0u && run.geometry.name(9u) == name, "held, it stays named past the frames that forget a moving mesh");
+    ok &= expect(log.builds == builds && log.refits == refits && run.geometry.stats().held == 1u, "and is neither refitted nor rebuilt");
+    run.geometry.hold(12345u);  // not a key it knows
+    ok &= expect(run.geometry.name(12345u) == 0u, "a key it does not know stays unknown");
     return ok;
 }
 
@@ -498,6 +589,154 @@ bool the_ceiling_is_a_share_of_the_budget() {
 
 // A cooked micromap (the model's RTOM section, omm_bake.rs) read for one mesh is a micromap input give_micromap takes
 // as it is; a record that does not hold together is refused before any buffer is made of it.
+// 2.4: the pose pass's palette and draw table as rt_pose.hlsl takes them. A rigid vertex (stored in its joint's own space)
+// lands where its joint's matrix puts it, as the raster's row (camera by joint) does; an envelope's (stored in bind space)
+// where the weighted joints' world_from_bind put it; its normal turned by the same matrix's inverse transpose.
+bool the_pose_palette_places_vertices_as_the_joints_do() {
+    // Two joints: a turn of 90 degrees about z and a move of (10, 0, 0); a stretch of 2 in x and a move of (0, 5, 0).
+    const float joint0[12] = {0, -1, 0, 10, 1, 0, 0, 0, 0, 0, 1, 0};
+    const float joint1[12] = {2, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1, 0};
+    // Their inverse binds: joint 0 bound at (1, 2, 3), joint 1 at the origin.
+    const float bind0[12] = {1, 0, 0, -1, 0, 1, 0, -2, 0, 0, 1, -3};
+    const float bind1[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    std::vector<float> joints(joint0, joint0 + 12), inverse(bind0, bind0 + 12);
+    joints.insert(joints.end(), joint1, joint1 + 12);
+    inverse.insert(inverse.end(), bind1, bind1 + 12);
+    const Affine34 tracer = {1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, 0};  // the tracer's world 100 along x from the eye's
+    std::vector<float> palette, binds;
+    bool ok = expect(pose_palette(joints, inverse, tracer, palette) && palette.size() == 24u, "a palette entry a joint");
+    const NebulaModelDrawMatrix draws[2] = {{0u, 0u}, {1u, 0u}};  // joint 0's draw matrix, an envelope's
+    ok &= expect(pose_bind_table(draws, inverse, binds) && binds.size() == 24u, "a draw-table entry a draw matrix");
+    const auto close_to = [](const float a[3], float x, float y, float z) {
+        return std::abs(a[0] - x) < 1e-4f && std::abs(a[1] - y) < 1e-4f && std::abs(a[2] - z) < 1e-4f;
+    };
+    // Rigid: (1, 0, 0) in joint 0's space; the joint turns it to (0, 1, 0) and moves it to (10, 1, 0); the tracer's +100.
+    std::uint8_t rigid[16]{};
+    rigid[8] = rigid[9] = 0xFF;  // joint 0 at 65535
+    const float p[3] = {1, 0, 0}, n[3] = {1, 0, 0};
+    float placed[3], normal[3];
+    ok &= expect(pose_vertex(p, n, 0u, rigid, palette, binds, placed, normal) && close_to(placed, 110.0f, 1.0f, 0.0f) && close_to(normal, 0.0f, 1.0f, 0.0f),
+                 "a rigid vertex lands where its joint's matrix puts it, its normal turned with it");
+    // An envelope's vertex in bind space at (2, 0, 0), half joint 0 and half joint 1.
+    std::uint8_t half[16]{};
+    half[2] = 1u;  // joint 1 in the second place
+    const std::uint16_t w[2] = {32768u, 32767u};
+    std::memcpy(half + 8, w, 4u);
+    const float q[3] = {2, 0, 0}, up[3] = {0, 0, 1};
+    // joint 0: world_from_bind (2,0,0) = J0 * (1,-2,-3) = (12, 1, -3); joint 1: (4, 5, 0). Blended by 32768/65535 and 32767/65535.
+    const float a = 32768.0f / 65535.0f, b = 32767.0f / 65535.0f;
+    ok &= expect(pose_vertex(q, up, 1u, half, palette, binds, placed, normal) &&
+                     close_to(placed, 100.0f + 12.0f * a + 4.0f * b, 1.0f * a + 5.0f * b, -3.0f * a) && close_to(normal, 0.0f, 0.0f, 1.0f),
+                 "an envelope's vertex: the weighted joints' world_from_bind");
+    // What the shader places at the origin: a joint or draw matrix past its table, a value that is not a number.
+    std::uint8_t past[16]{};
+    past[0] = 7u;
+    past[8] = past[9] = 0xFF;
+    ok &= expect(!pose_vertex(p, n, 0u, past, palette, binds, placed, normal) && close_to(placed, 0.0f, 0.0f, 0.0f), "a joint past the palette");
+    ok &= expect(!pose_vertex(p, n, 2u, rigid, palette, binds, placed, normal), "a draw matrix past the table");
+    const float nan[3] = {std::numeric_limits<float>::quiet_NaN(), 0, 0};
+    ok &= expect(!pose_vertex(nan, n, 0u, rigid, palette, binds, placed, normal), "a position that is not a number");
+    const NebulaModelDrawMatrix bad[1] = {{0u, 5u}};
+    ok &= expect(!pose_bind_table(bad, inverse, binds) && binds.empty(), "a draw matrix naming a joint past the table is refused");
+    ok &= expect(!pose_palette(std::span<const float>(joints.data(), 12u), inverse, tracer, palette), "joints and binds of other counts are refused");
+    return ok;
+}
+
+// 11.7: a draw whose palette (and the transform into the tracer's world, inside it) hashes as last posed is held: no
+// dispatch, no refit, its vertices where they were, no motion; a changed one is posed into its other slot, the last
+// slot its previous position. Its slots go once no frame names it.
+bool the_pose_schedule_skips_unchanged_palettes() {
+    PoseSchedule schedule(1u << 20u);
+    std::vector<float> palette(24u, 0.0f);
+    palette[3] = 1.0f;
+    const std::uint64_t still = pose_hash(palette);
+    palette[3] = 2.0f;
+    const std::uint64_t moved = pose_hash(palette);
+    bool ok = expect(still != moved && still != 0u, "a changed palette hashes otherwise");
+    PoseStep step;
+    ok &= expect(schedule.name(5u, 100u, still, 1u, step) && step.pose && step.first && step.prev_at == step.write_at,
+                 "a draw first named is posed, with no earlier pose");
+    const std::uint64_t first = step.write_at;
+    ok &= expect(schedule.name(5u, 100u, still, 2u, step) && !step.pose && step.write_at == first && step.prev_at == first &&
+                     schedule.skipped() == 1u && schedule.posed() == 0u,
+                 "an unchanged palette is skipped: its vertices stay, and did not move");
+    ok &= expect(schedule.name(5u, 100u, moved, 3u, step) && step.pose && !step.first && step.prev_at == first && step.write_at != first &&
+                     step.write_at - first == PoseSchedule::slot_bytes(100u) / 2u,
+                 "a changed palette is posed into its other slot; the last slot is its previous position");
+    const std::uint64_t second = step.write_at;
+    ok &= expect(schedule.name(5u, 100u, still, 4u, step) && step.pose && step.write_at == first && step.prev_at == second,
+                 "and back: the slots alternate");
+    ok &= expect(schedule.name(6u, 100u, still, 4u, step) && step.pose && step.write_at >= first + PoseSchedule::slot_bytes(100u),
+                 "another draw takes slots of its own");
+    ok &= expect(schedule.name(6u, 50u, still, 5u, step) && step.pose && step.first, "a draw of another vertex count is placed anew");
+    for (std::uint64_t frame = 5u; frame < 5u + Geometry::kFramesToForget + kFramesToRelease + 2u; ++frame) {
+        schedule.name(6u, 50u, still, frame, step);
+        schedule.end_frame(frame);
+    }
+    ok &= expect(schedule.draws() == 1u, "a draw no frame names goes");
+    // Paused: every frame the same palette; nothing posed after the first.
+    PoseSchedule paused(1u << 20u);
+    std::uint32_t posed = 0u;
+    for (std::uint64_t frame = 1u; frame <= 60u; ++frame) {
+        for (std::uint64_t key = 1u; key <= 8u; ++key) {
+            paused.name(key, 64u, still ^ key, frame, step);
+        }
+        paused.end_frame(frame);
+        posed += paused.posed();
+    }
+    ok &= expect(posed == 8u, "a paused game poses each draw once, then none");
+    PoseSchedule tiny(PoseSchedule::slot_bytes(100u));
+    ok &= expect(tiny.name(1u, 100u, still, 1u, step) && !tiny.name(2u, 100u, still, 1u, step), "a full buffer says so (the walk grows it)");
+    return ok;
+}
+
+// 2.4 / 11.7: the particles' quads in a buffer of fixed capacity: the live ones in place, every other slot collapsed onto
+// its own first corner (two degenerate triangles, v0 == v1 == v2), so the structure keeps its count and is only refitted.
+bool particle_quads_collapse_and_only_refit() {
+    ParticleQuads quads(16u);
+    const auto quad = [](float x) {
+        ParticleQuad q;
+        const float c[4][3] = {{x, 1, 0}, {x + 1, 1, 0}, {x + 1, 0, 0}, {x, 0, 0}};
+        std::memcpy(q.corners, c, sizeof(c));
+        return q;
+    };
+    std::vector<ParticleQuad> live;
+    for (unsigned i = 0; i < 10u; ++i) {
+        live.push_back(quad(static_cast<float>(i) * 3.0f));
+    }
+    quads.update(live);
+    bool ok = expect(quads.live() == 10u && quads.positions().size() == 16u * 12u && quads.indices().size() == 16u * 6u, "ten live of sixteen");
+    bool live_whole = true, rest_collapsed = true;
+    for (std::uint32_t q = 0; q < 16u; ++q) {
+        (q < 10u ? live_whole : rest_collapsed) &= q < 10u ? !quads.collapsed(q) : quads.collapsed(q);
+    }
+    ok &= expect(live_whole && rest_collapsed, "the live quads whole, every unused one a point");
+    ok &= expect(quads.indices()[6] == 4u && quads.indices()[7] == 5u && quads.indices()[8] == 6u && quads.indices()[11] == 7u,
+                 "two triangles a quad, 0 1 2 and 0 2 3");
+    live.resize(3u);
+    quads.update(live);
+    const float* fourth = quads.positions().data() + 3u * 12u;
+    ok &= expect(quads.live() == 3u && quads.collapsed(3u) && fourth[0] == 9.0f && fourth[1] == 1.0f,
+                 "a quad that goes is collapsed in place, onto its own first corner (its bound does not grow)");
+    live.assign(20u, quad(0.0f));
+    quads.update(live);
+    ok &= expect(quads.live() == 16u && quads.dropped() == 4u, "past the capacity, dropped and counted");
+    // Over the geometry: 60 frames of a changing number of particles: one build, then refits only, never a rebuild.
+    Run run;
+    const fake::Log& log = fake::log();
+    for (unsigned frame = 0; frame < 60u; ++frame) {
+        live.assign(frame % 17u, quad(static_cast<float>(frame)));
+        quads.update(live);
+        ++run.frame;
+        run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
+        run.geometry.move_refitted(77u, quads.input(0x100000u + frame * 0x1000u, 0x900000u));
+        run.geometry.refit();
+    }
+    ok &= expect(log.builds == 1u && log.refits == 59u, "the particles' structure: built once, refitted every frame after, never rebuilt");
+    ok &= expect(run.geometry.name(77u) != 0u && log.faults == 0u, "named, and nothing a back end refuses was recorded");
+    return ok;
+}
+
 // A section as omm_bake.rs rtom_section writes it for one mesh: its record padded to 256, then its plain triangles'
 // micromap (`plain` of them) and its refined triangles' (`refined`, 0: none), each laid out as micromap_bytes lays one.
 std::vector<std::uint8_t> cooked_section(std::uint32_t plain, std::uint32_t refined) {
@@ -715,6 +954,11 @@ int main() {
     ok &= an_answer_waits_for_its_frame_slot();
     ok &= a_scene_is_built_over_its_instances();
     ok &= a_mesh_takes_a_micromap();
+    ok &= the_pose_palette_places_vertices_as_the_joints_do();
+    ok &= the_pose_schedule_skips_unchanged_palettes();
+    ok &= particle_quads_collapse_and_only_refit();
+    ok &= moving_rebuilds_are_staggered_and_capped();
+    ok &= a_held_moving_mesh_stays_without_refits();
     ok &= a_cooked_micromap_is_chosen_by_its_triangles();
     ok &= cooked_micromaps_reach_the_structures();
     ok &= a_skinned_draw_keeps_its_material_faces();

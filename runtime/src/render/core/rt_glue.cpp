@@ -1218,6 +1218,50 @@ void RenderCore::rt_stop() noexcept {
 // A mesh is traced through a structure built once from its vertices as they lie. A mesh whose vertices carry matrices of
 // their own (skinned) is posed each frame it is drawn instead (rt_scene_items, core/rt_walk.h RtSkinIn); a site's
 // vertices (one stream with its own stride) need a step of their own and are not traced yet.
+// The pose pass's inputs of a skinned draw (core::RtSkinIn mesh, attributes, joints_at): its block's joints in the eye's
+// space, as the compose pass makes its rows from them (calc mode 0: the camera's view by each joint; 1: each joint as it
+// is; 2: the camera's view by the base by each joint), each kept at float joints_at of RtWalk::frame_pose_tables. A block
+// centred on each picture's camera (a sky), one of no joints, or one whose camera the walk did not see keeps its draw
+// matrices (rt_skin.hlsl).
+namespace {
+
+void rt_pose_joints(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t mesh_id, const core::GpuMesh& mesh,
+                    const std::vector<Affine34>& cameras, core::RtWalk& rt, core::RtSkinIn& skin) {
+    if (item.block >= list.block_count || list.blocks == nullptr) {
+        return;
+    }
+    const NebulaFrameBlock& block = list.blocks[item.block];
+    if (block.joints == nullptr || block.joint_count == 0u || block.calc_mode > 2u || (block.flags & NEBULA_BLOCK_AT_CAMERA) != 0u) {
+        return;
+    }
+    Affine34 eye = affine_identity();
+    if (block.calc_mode != 1u && (block.flags & NEBULA_BLOCK_EYE_SPACE) == 0u && block.camera != NEBULA_NONE32) {
+        if (block.camera >= cameras.size()) {
+            return;
+        }
+        eye = cameras[block.camera];
+        if (block.calc_mode == 2u) {
+            Affine34 base{};
+            std::memcpy(base.data(), block.base, sizeof(block.base));
+            eye = affine_multiply(eye, base);
+        }
+    }
+    std::vector<float>& tables = rt.frame_pose_tables;
+    skin.joints_at = static_cast<std::uint32_t>(tables.size());
+    tables.resize(tables.size() + std::size_t{block.joint_count} * 12u);
+    for (std::uint32_t j = 0; j < block.joint_count; ++j) {
+        Affine34 joint{};
+        std::memcpy(joint.data(), block.joints[std::size_t{j} * 3u], sizeof(float) * 12u);
+        const Affine34 placed = affine_multiply(eye, joint);
+        std::copy(placed.begin(), placed.end(), tables.begin() + static_cast<std::ptrdiff_t>(skin.joints_at + std::size_t{j} * 12u));
+    }
+    skin.joint_count = block.joint_count;
+    skin.mesh = mesh_id;
+    skin.attributes = mesh.attributes;
+}
+
+}  // namespace
+
 void RenderCore::rt_want(std::uint32_t id, const core::GpuMesh& mesh) {
     if (rt_ == nullptr || mesh.site_stride != 0u || mesh.matrices != 0u || mesh.positions == 0u || mesh.indices == 0u ||
         mesh.vertex_count == 0u) {
@@ -3283,6 +3327,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     instances.clear();
     rt_->frame_skins.clear();
     rt_->frame_skin_draws.clear();
+    rt_->frame_pose_tables.clear();
     rt_->frame_player_draws = 0u;
     rt_->frame_player_placed = 0u;
     rt_->frame_cutouts = 0u;
@@ -4960,6 +5005,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 skin.rows_byte = row * 16u;
                 skin.one_matrix = one_matrix;
                 skin.id = id;
+                rt_pose_joints(list, item, item.mesh, mesh, walk_cameras_, *rt_, skin);
                 // A blended skinned body (a Boo, a ghost's veil) is posed as an opaque one is and joins the second layer a
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.

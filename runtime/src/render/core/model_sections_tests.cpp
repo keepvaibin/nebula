@@ -412,6 +412,63 @@ void test_micromaps() {
     }
 }
 
+// A per-vertex stream section as the cook writes SKN4, TANG and BNRM (nebula-import model.rs): a record (first, count) a
+// mesh, then the items, the mesh's at the records' end plus first * item.
+std::vector<std::uint8_t> with_stream(const char (&tag)[5], std::uint32_t item, std::uint32_t first, std::uint32_t count, std::uint32_t items,
+                                      std::uint32_t stride = NEBULA_MODEL_STREAM_RECORD, std::uint32_t records = 1u) {
+    std::vector<std::uint8_t> section(std::size_t{records} * NEBULA_MODEL_STREAM_RECORD + std::size_t{items} * item, 0x5Au);
+    put32(section, 0u, first);
+    put32(section, 4u, count);
+    Block b = model(1u, 0u, 0u);
+    b.bytes.resize(b.bytes.size() + 4u);
+    const auto at = static_cast<std::uint32_t>(b.bytes.size());
+    b.bytes.insert(b.bytes.end(), section.begin(), section.end());
+    b.table.push_back({name(tag), 0u, at, static_cast<std::uint32_t>(section.size()), records, stride});
+    return b.finish();
+}
+
+NebulaModelMicromapsCheck stream_of(const std::vector<std::uint8_t>& bytes, const char (&tag)[5], std::uint32_t item, NebulaModelMeshStream& out,
+                                    std::uint32_t mesh = 0u) {
+    return nebula_model_mesh_stream(reinterpret_cast<const NebulaModelHeader*>(bytes.data()), static_cast<std::uint32_t>(bytes.size()), name(tag), 1u,
+                                    item, mesh, &out);
+}
+
+// 2.4: the pose pass's streams (SKN4 four joints and weights, TANG, BNRM) read whole for the mesh's vertices, and a
+// hostile or truncated section refused, never read past.
+void test_pose_streams() {
+    NebulaModelMeshStream out{};
+    {
+        const std::vector<std::uint8_t> bytes = with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 2u, 5u, 7u);
+        const NebulaModelSection* section = nebula_model_section(reinterpret_cast<const NebulaModelHeader*>(bytes.data()), name("SKN4"));
+        check(section != nullptr && stream_of(bytes, "SKN4", NEBULA_MODEL_SKN4_ITEM, out) == NEBULA_MODEL_RTOM_FINE && out.count == 5u &&
+                  out.bytes == bytes.data() + section->at + NEBULA_MODEL_STREAM_RECORD + 2u * 16u,
+              "a mesh's SKN4 items read at the records' end plus its first");
+        check(stream_of(bytes, "TANG", NEBULA_MODEL_TANG_ITEM, out) == NEBULA_MODEL_RTOM_NONE && out.bytes == nullptr, "no TANG section: none");
+        check(stream_of(bytes, "SKN4", NEBULA_MODEL_SKN4_ITEM, out, 1u) == NEBULA_MODEL_RTOM_BAD, "a mesh past the records is refused");
+    }
+    check(stream_of(with_stream("TANG", NEBULA_MODEL_TANG_ITEM, 0u, 0u, 0u), "TANG", NEBULA_MODEL_TANG_ITEM, out) == NEBULA_MODEL_RTOM_NONE,
+          "a record of no vertices: none, not a fault");
+    check(stream_of(with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 0u, 8u, 7u), "SKN4", NEBULA_MODEL_SKN4_ITEM, out) == NEBULA_MODEL_RTOM_BAD &&
+              out.bytes == nullptr,
+          "a truncated SKN4 (its mesh's last vertex past the section) is refused");
+    check(stream_of(with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 0xFFFFFFF0u, 4u, 7u), "SKN4", NEBULA_MODEL_SKN4_ITEM, out) == NEBULA_MODEL_RTOM_BAD,
+          "a first past 2^32 bytes is refused");
+    check(stream_of(with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 0u, 4u, 7u, 12u), "SKN4", NEBULA_MODEL_SKN4_ITEM, out) == NEBULA_MODEL_RTOM_BAD,
+          "a record of another stride is refused");
+    check(stream_of(with_stream("SKN4", NEBULA_MODEL_SKN4_ITEM, 0u, 4u, 7u, NEBULA_MODEL_STREAM_RECORD, 2u), "SKN4", NEBULA_MODEL_SKN4_ITEM, out) ==
+              NEBULA_MODEL_RTOM_BAD,
+          "a record count other than the meshes' is refused");
+    {
+        std::vector<std::uint8_t> bytes = with_stream("BNRM", NEBULA_MODEL_BNRM_ITEM, 0u, 3u, 3u);
+        auto* header = reinterpret_cast<NebulaModelHeader*>(bytes.data());
+        auto* table = reinterpret_cast<NebulaModelSection*>(bytes.data() + header->sections_at);
+        table[header->section_count - 1u].size += 4096u;
+        check(nebula_model_mesh_stream(header, static_cast<std::uint32_t>(bytes.size()), name("BNRM"), 1u, NEBULA_MODEL_BNRM_ITEM, 0u, &out) ==
+                  NEBULA_MODEL_RTOM_BAD,
+              "a section past the block is refused");
+    }
+}
+
 int main() {
     static_assert(sizeof(NebulaModelHeader) == 112u, "the header keeps 12's room");
     static_assert(sizeof(NebulaModelSection) == 24u, "a section is six words");
@@ -419,6 +476,7 @@ int main() {
     test_read_past();
     test_faults();
     test_micromaps();
+    test_pose_streams();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
         return 1;

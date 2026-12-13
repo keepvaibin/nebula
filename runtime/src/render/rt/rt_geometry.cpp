@@ -327,10 +327,28 @@ void Geometry::move(std::uint64_t key, const TriangleInput& input, bool rebuild)
     }
     entry.input = input;
     entry.moved = true;
+    entry.refit_only = false;  // move_refitted sets it again
     entry.named_frame = frame_index_;
     if (rebuild) {
         entry.refits = kRefitsToRebuild;
     }
+}
+
+void Geometry::move_refitted(std::uint64_t key, const TriangleInput& input) {
+    move(key, input);
+    const auto found = entries_.find(key);
+    if (found != entries_.end() && found->second.kind == BuildKind::Moving) {
+        found->second.refit_only = true;
+    }
+}
+
+void Geometry::hold(std::uint64_t key) noexcept {
+    const auto found = entries_.find(key);
+    if (found == entries_.end() || found->second.kind != BuildKind::Moving) {
+        return;
+    }
+    found->second.named_frame = frame_index_;
+    ++held_;
 }
 
 void Geometry::forget(std::uint64_t key) {
@@ -608,9 +626,12 @@ void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_in
 }
 
 void Geometry::refit() {
-    stats_.refits = stats_.rebuilds = 0u;
+    stats_.refits = stats_.rebuilds = stats_.rebuilds_held = 0u;
+    stats_.held = held_;
+    held_ = 0u;
     stats_.refit_triangles = 0u;
     stats_.moving_waiting = 0u;
+    std::uint32_t rebuilt = 0u;  // this frame's rebuilds of structures that were there
     // A mesh met for the first time (a zone's actors) is built within what the frame's budget left, the oldest named
     // first and one a frame at least, so none waits longer than the meshes named before it; until then it casts nothing
     // (name() is 0). One past the budget is named again next frame with that frame's vertices.
@@ -626,8 +647,19 @@ void Geometry::refit() {
             ++stats_.moving_waiting;
             continue;
         }
-        const bool refit = !first && entry.refits + 1u < kRefitsToRebuild;
+        bool refit = !first && (entry.refit_only || entry.refits + 1u < kRefitsToRebuild);
+        const bool held_back = !first && !refit && rebuilt >= kMostRebuildsPerFrame;
+        if (held_back) {
+            refit = true;  // due, past the frame's rebuilds: refitted now, rebuilt in a coming frame
+        }
         if (build(entry, refit)) {
+            if (held_back) {
+                ++stats_.rebuilds_held;
+                ++stats_.refits;
+                stats_.refit_triangles += entry.input.triangles();
+                continue;  // its refits stay where they were: still due
+            }
+            rebuilt += !first && !refit ? 1u : 0u;
             if (first) {
                 first_built = true;
                 budget_used_ += entry.input.triangles();

@@ -811,6 +811,59 @@ static inline NebulaModelMicromapsCheck nebula_model_micromaps(const NebulaModel
     return NEBULA_MODEL_RTOM_FINE;
 }
 
+/* SKN4, TANG and BNRM (model_write.rs cook_sections): optional sections of a vertex stream a mesh. A record a mesh (count:
+   the model's mesh count, stride NEBULA_MODEL_STREAM_RECORD): its first vertex among the section's vertices and its vertex
+   count (0, 0: none for that mesh), then every mesh's vertices in mesh order, `item` bytes each:
+   - SKN4, 16 bytes: four joints (u16, the model's joints) and four weights (unorm16, summing to 65535), for a mesh of
+     more than one matrix; its vertices are the mesh's (refined_vertex_count where it has a refined form, else
+     vertex_count), in its positions' order.
+   - TANG, 8 bytes: the MikkTSpace tangent of the refined triangles, snorm16 x, y, z in the vertex's own space, and its
+     sign (snorm16 w, +-32767).
+   - BNRM, 8 bytes: the shading normal (card_trim's bent normals), snorm16 x, y, z, 0, in the vertex's own space. */
+#define NEBULA_MODEL_STREAM_RECORD 8u
+#define NEBULA_MODEL_SKN4_ITEM 16u
+#define NEBULA_MODEL_TANG_ITEM 8u
+#define NEBULA_MODEL_BNRM_ITEM 8u
+
+typedef struct NebulaModelMeshStream {
+    const unsigned char* bytes; /* the mesh's first vertex's item */
+    uint32_t count;             /* its vertices */
+} NebulaModelMeshStream;
+
+/* Mesh `mesh`'s vertices of section `name` (`item` bytes each) in a model block of `block_size` bytes with `mesh_count`
+   meshes: NEBULA_MODEL_RTOM_FINE with `out` set when the section and the record hold together (the records inside the
+   section, of its stride and the meshes' count; the mesh's vertices inside it); NEBULA_MODEL_RTOM_NONE without the
+   section or with a record of no vertices; NEBULA_MODEL_RTOM_BAD for a section or record that does not hold together. */
+static inline NebulaModelMicromapsCheck nebula_model_mesh_stream(const NebulaModelHeader* header, uint32_t block_size, uint32_t name,
+                                                                 uint32_t mesh_count, uint32_t item, uint32_t mesh,
+                                                                 NebulaModelMeshStream* out) {
+    out->bytes = 0;
+    out->count = 0u;
+    const NebulaModelSection* section = nebula_model_section(header, name);
+    if (section == 0) {
+        return NEBULA_MODEL_RTOM_NONE;
+    }
+    const uint64_t records = (uint64_t)mesh_count * NEBULA_MODEL_STREAM_RECORD;
+    if (section->stride != NEBULA_MODEL_STREAM_RECORD || section->count != mesh_count || section->at % 4u != 0u ||
+        (uint64_t)section->at + section->size > header->size || header->size > block_size || records > section->size ||
+        mesh >= mesh_count || item == 0u) {
+        return NEBULA_MODEL_RTOM_BAD;
+    }
+    const unsigned char* bytes = (const unsigned char*)header + section->at;
+    const uint32_t first = nebula_model_rtom_word(bytes + (uint64_t)mesh * NEBULA_MODEL_STREAM_RECORD);
+    const uint32_t count = nebula_model_rtom_word(bytes + (uint64_t)mesh * NEBULA_MODEL_STREAM_RECORD + 4u);
+    if (count == 0u) {
+        return NEBULA_MODEL_RTOM_NONE;
+    }
+    const uint64_t at = records + (uint64_t)first * item;
+    if (at + (uint64_t)count * item > section->size) {
+        return NEBULA_MODEL_RTOM_BAD;
+    }
+    out->bytes = bytes + at;
+    out->count = count;
+    return NEBULA_MODEL_RTOM_FINE;
+}
+
 #ifdef __cplusplus
 }
 static_assert(sizeof(NebulaModelMicromap) == 16);

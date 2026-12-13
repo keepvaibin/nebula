@@ -3,6 +3,7 @@
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
+#include "galaxy/render/rt/rt_pose_streams.h"
 #include "render/core/frame_core.h"
 
 #include <nebula_cooked_texture.h>
@@ -805,11 +806,29 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
     const RtPrograms programs = rt_programs_of(live.file, view);
     // Only a build that can hold a tracer keeps the micromaps (Direct3D 11 and Android never read them).
     const CookedMicromapsOfModel micromaps = rt::kRtCompiledIn ? cooked_micromaps_of(live.file, view) : CookedMicromapsOfModel{};
+    // The skinned meshes' pose inputs (SKN4, TANG, BNRM and the model's bind tables) for the tracer's pose pass.
+    const rt::PoseModelTables pose_tables = rt::kRtCompiledIn ? rt::pose_model_tables(live.file, view) : rt::PoseModelTables{};
+    bool pose_said = false;
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(live.file, view.meshes_at, view.mesh_stride, m);
         GpuMesh& gpu_mesh = meshes[m];
         if (micromaps.section != nullptr) {
             rt::cooked_micromaps().put(live.first_mesh + m, {micromaps.section, micromaps.maps, m, view.mesh_count});
+        }
+        if constexpr (rt::kRtCompiledIn) {
+            if (mesh.single_matrix == NEBULA_MODEL_NONE) {
+                rt::PoseStreams streams;
+                const std::uint32_t stored = std::max(mesh.vertex_count, mesh.refined_vertex_count);
+                const rt::PoseStreamsCheck check = rt::pose_streams_of(
+                    live.file, static_cast<const NebulaModelHeader*>(live.file)->size, view, pose_tables, m, stored, streams);
+                if (check == rt::PoseStreamsCheck::Fine) {
+                    rt::pose_streams().put(live.first_mesh + m, std::move(streams));
+                } else if (check == rt::PoseStreamsCheck::Bad && !pose_said) {
+                    pose_said = true;
+                    std::cerr << "[models] a model's pose streams (SKN4, TANG, BNRM) do not hold together: its skinned meshes are posed "
+                                 "by their draw matrices\n";
+                }
+            }
         }
         gpu_mesh.positions = stream(mesh.positions_at);
         gpu_mesh.billboard = mesh.billboard;
@@ -1235,6 +1254,7 @@ void Registries::reclaim(std::uint64_t completed_fence) {
             meshes_[retired.first_mesh + m] = GpuMesh{};
             if constexpr (rt::kRtCompiledIn) {
                 rt::cooked_micromaps().erase(retired.first_mesh + m);  // the id is free for another mesh
+                rt::pose_streams().erase(retired.first_mesh + m);
             }
         }
         if (retired.mesh_count != 0u) {
