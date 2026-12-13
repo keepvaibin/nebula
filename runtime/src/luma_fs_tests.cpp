@@ -309,10 +309,14 @@ void link_swapped(const fs::path& root, const fs::path& data) {
         }
     });
     unsigned written = 0, other = 0;
+    // At least 4 s, and on until both sides have had enough turns: a busy computer needs longer for them.
     const auto began = std::chrono::steady_clock::now();
-    for (unsigned i = 0; std::chrono::steady_clock::now() - began < std::chrono::seconds(4); ++i) {
+    const auto past = [&](std::chrono::seconds time) { return std::chrono::steady_clock::now() - began >= time; };
+    for (unsigned i = 0; !past(std::chrono::seconds(4)) || ((swaps.load() <= 20u || written <= 20u) && !past(std::chrono::seconds(90))); ++i) {
         const std::string name = "swap/" + std::to_string(i) + ".bin";
         (write(g_two, name.c_str(), "x") == LUMA_OK ? written : other) += 1u;
+        // A folder moves only while the service holds nothing open in it: every second write leaves the swaps that moment.
+        if (i % 2u == 1u) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     end = true;
     changing.join();
