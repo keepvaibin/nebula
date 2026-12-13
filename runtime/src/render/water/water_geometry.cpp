@@ -428,6 +428,9 @@ struct RingBuilder {
     std::vector<std::uint32_t> indices;
     std::unordered_map<std::uint64_t, std::uint32_t> welded;
     std::vector<std::uint8_t> touched;  // per vertex: in a clipped triangle
+    // The arc's sagitta for this ring's (or apron square's) triangles: the boundary's (ring 0's) times the quad over
+    // ring 0's, so the error is a like share of each ring's distance from the eye, a like fraction of a pixel on screen.
+    double arc_tolerance = 0.0;
 
     std::uint32_t vertex(P2 local_d, bool made, std::uint32_t flags_in) {
         const Vec2 local{static_cast<float>(local_d.x), static_cast<float>(local_d.y)};
@@ -508,7 +511,7 @@ struct RingBuilder {
                 all_in = all_in && dot2(k.p - dc, k.p - dc) <= r * r;
             }
             if (!all_in) {
-                poly = clip_disc(poly, dc, r, boundary.arc_tolerance);
+                poly = clip_disc(poly, dc, r, arc_tolerance);
                 clipped = true;
             }
         }
@@ -631,6 +634,7 @@ bool build_far_apron(RingBuilder& b, float s, Vec2 c, P2 lo, P2 hi, bool fans) {
     while (!covered(size)) {
         const float inner = size;
         size *= 2.0f;
+        b.arc_tolerance = static_cast<double>(b.boundary.arc_tolerance) * size / kClipmapInnerQuad;
         const auto at = [&](int i) { return static_cast<double>(static_cast<float>(i) * size); };
         const auto mid = [&](int i) { return static_cast<double>(static_cast<float>(2 * i + 1) * inner); };
         for (int iy = -half; iy < half; ++iy) {
@@ -688,6 +692,19 @@ bool build_far_apron(RingBuilder& b, float s, Vec2 c, P2 lo, P2 hi, bool fans) {
 
 }  // namespace
 
+bool region_bounds(const Boundary& boundary, Vec2& lo, Vec2& hi) noexcept {
+    P2 l{};
+    P2 h{};
+    if (!boundary_bounds(boundary, l, h)) {
+        lo = {};
+        hi = {};
+        return false;
+    }
+    lo = {static_cast<float>(l.x), static_cast<float>(l.y)};
+    hi = {static_cast<float>(h.x), static_cast<float>(h.y)};
+    return true;
+}
+
 std::array<ClipmapRing, kClipmapRings> build_clipmap(const Boundary& boundary, Vec2 eye, const ClipmapOptions& options) {
     std::array<ClipmapRing, kClipmapRings> rings;
     P2 lo{};
@@ -697,6 +714,7 @@ std::array<ClipmapRing, kClipmapRings> build_clipmap(const Boundary& boundary, V
         const float s = ring_quad(r);
         const Vec2 c = ring_centre(r, eye);
         RingBuilder b{boundary, options.clip, r, s, c, {}, {}, {}, {}};
+        b.arc_tolerance = static_cast<double>(boundary.arc_tolerance) * s / kClipmapInnerQuad;
         const int half = static_cast<int>(kClipmapQuads / 2);
         const int x0 = -half;
         const int x1 = half;

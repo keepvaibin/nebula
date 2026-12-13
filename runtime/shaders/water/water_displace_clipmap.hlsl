@@ -5,6 +5,7 @@
 //   displace_clipmap  a planar body's clipmap ring (Beach Bowl, the WaterArea boxes and cylinders, the pools): the
 //                     ring-local vertex, morphed toward its coarser neighbour, raised by the gameplay height h0(x, t)
 //                     (Beach Bowl's OceanBowlPoint::calcHeightStatic, from the game's constants: W0), plus the detail.
+//   gather_blas       the ring BLAS's fixed slots from a ring's displaced vertices (O8: refit, never rebuild).
 //   displace_surface  a mesh body (OceanRing's channel, OceanSphere's cube-sphere): the cooked vertex moved along its
 //                     normal by h0 (OceanRing's WaterPoint::calcHeight) plus the detail.
 //
@@ -228,4 +229,64 @@ void displace_surface(uint3 id : SV_DispatchThreadID) {
     o.jacobian = 1.0f + scale * (jac - 1.0f);
     o.foam = jacobian_foam(o.jacobian);
     g_out[id.x] = o;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// gather_blas: the ring BLAS's slot corners (O8; water_compute.h ring_blas_slots, kBlasSlotsPerCell), one thread a slot.
+// The ring BLAS is a non-indexed triangle list of a fixed slot count, built once at stage load and only ever refitted:
+// each slot takes its three displaced vertices, made relative to the ring's TLAS instance (the body's origin plus the
+// snap: water_compute.cpp ring_instance), or, unused, a degenerate triangle at its cell's centre on the rest plane.
+// Bindings: b1 the gather's constants; t5 the slot map (3 vertex indices a slot, kBlasNoVertex: degenerate); t6 the
+// displaced vertices displace_clipmap wrote; u1 the BLAS's vertex stream (float3 a corner, 12 bytes).
+struct GatherConstants {
+    float3 instance;      // the ring's TLAS translation, world
+    uint slots;           // RingBlasLayout::triangles()
+    float3 side;          // the body's frame (the rest plane's axes)
+    float quad;           // the ring's quad, units
+    float3 front;
+    uint pad0;
+};
+ConstantBuffer<GatherConstants> g_gather : register(b1);
+StructuredBuffer<uint> g_slot_corners : register(t5);
+StructuredBuffer<DisplacedVertex> g_displaced : register(t6);
+RWByteAddressBuffer g_blas_vertices : register(u1);
+static const uint kBlasSlotsPerCell = 8u;
+static const uint kBlasCellsAcross = 64u;
+static const uint kBlasNoVertex = 0xFFFFFFFFu;
+
+// water_compute.cpp blas_slot_rest: the slot's cell centre, ring-local.
+float2 blas_slot_rest(uint slot) {
+    const uint cell = slot / kBlasSlotsPerCell;
+    const uint per_level = kBlasCellsAcross * kBlasCellsAcross;
+    const uint level = cell / per_level;
+    const uint at = cell % per_level;
+    const float q = g_gather.quad * float(1u << level);
+    const float half_ = float(kBlasCellsAcross / 2u);
+    return float2((float(at % kBlasCellsAcross) - half_ + 0.5f) * q, (float(at / kBlasCellsAcross) - half_ + 0.5f) * q);
+}
+
+[numthreads(64, 1, 1)]
+void gather_blas(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= g_gather.slots) {
+        return;
+    }
+    const uint a = g_slot_corners[id.x * 3u];
+    const uint b = g_slot_corners[id.x * 3u + 1u];
+    const uint c = g_slot_corners[id.x * 3u + 2u];
+    float3 corner[3];
+    if (a == kBlasNoVertex || b == kBlasNoVertex || c == kBlasNoVertex) {
+        const float2 rest = blas_slot_rest(id.x);
+        const float3 p = g_gather.side * rest.x + g_gather.front * rest.y;
+        corner[0] = p;
+        corner[1] = p;
+        corner[2] = p;
+    } else {
+        corner[0] = g_displaced[a].position - g_gather.instance;
+        corner[1] = g_displaced[b].position - g_gather.instance;
+        corner[2] = g_displaced[c].position - g_gather.instance;
+    }
+    [unroll]
+    for (uint k = 0u; k < 3u; ++k) {
+        g_blas_vertices.Store3((id.x * 3u + k) * 12u, asuint(corner[k]));
+    }
 }

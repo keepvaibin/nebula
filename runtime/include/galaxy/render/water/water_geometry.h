@@ -31,7 +31,9 @@ struct Boundary {
     float shore_level = 0.0f;            // the surface height above the frame plane used for the shoreline (rest)
     float shore_slope = 0.0f;            // the shore field's steepest slope (prepare(); 0: measured per call)
 
-    // The arc tolerance: a boundary edge on the disc is split until its sagitta is below this (units).
+    // The arc tolerance: a boundary edge on the disc is split until its sagitta is below this (units) in ring 0; each
+    // ring and far-apron square scales it by its quad over ring 0's (a constant error on screen, and a bounded number
+    // of triangles a cell for the ring BLAS's fixed slots: water_compute.h kBlasSlotsPerCell).
     float arc_tolerance = 0.02f;
 
     [[nodiscard]] static Boundary of_body(const FluidBodyDesc& body);
@@ -110,6 +112,9 @@ struct ClipmapOptions {
 // is split at it, the disc's arc followed within its tolerance.
 [[nodiscard]] std::array<ClipmapRing, kClipmapRings> build_clipmap(const Boundary& boundary, Vec2 eye,
                                                                    const ClipmapOptions& options = {});
+
+// The region's bounds in the frame plane (the far apron's reach); false for an unbounded region (an open sea).
+[[nodiscard]] bool region_bounds(const Boundary& boundary, Vec2& lo, Vec2& hi) noexcept;
 
 // The morph factor of a vertex for an eye (the shader's: water_displace_clipmap.hlsl morph_factor).
 [[nodiscard]] float morph_factor(const ClipmapRing& ring, const ClipVertex& v, Vec2 eye) noexcept;
