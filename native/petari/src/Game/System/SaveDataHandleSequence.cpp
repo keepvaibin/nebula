@@ -1,5 +1,6 @@
 #include "Game/System/SaveDataHandleSequence.hpp"
 #include "Game/System/LumaSave.hpp"
+#include <nebula_format.h>
 #include <nebula_module.h>
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Screen/SaveIcon.hpp"
@@ -15,6 +16,8 @@
 #include "Game/Util/StarPointerUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/NebulaCalendar.hpp"
+#include "Game/System/NebulaText.hpp"
 
 namespace {
     NEW_NERVE(SaveDataHandleSequenceNoOperation, SaveDataHandleSequence, NoOperation);
@@ -30,6 +33,23 @@ namespace {
     NEW_NERVE(SaveDataHandleSequencePreLoadDone, SaveDataHandleSequence, PreLoadDone);
     NEW_NERVE(SaveDataHandleSequenceNoSaveConfirmRemind, SaveDataHandleSequence, NoSaveConfirmRemind);
     NEW_NERVE(SaveDataHandleSequenceErrorHandling, SaveDataHandleSequence, ErrorHandling);
+    NEW_NERVE(SaveDataHandleSequencePreLoadStuck, SaveDataHandleSequence, PreLoadStuck);
+    NEW_NERVE(SaveDataHandleSequencePreLoadRestored, SaveDataHandleSequence, PreLoadRestored);
+
+    // The windows' own text: the restored notice with its time, the stuck read's question.
+    char16_t sNoticeText[512];
+
+    // A scratch file each user file's config is read into for its time (the restored notice).
+    UserFile* sTimeScratch = nullptr;
+
+    // Appends `pText` (ASCII) to sNoticeText at *pLength.
+    void appendAscii(s32* pLength, const char* pText) {
+        const s32 capacity = static_cast< s32 >(sizeof(sNoticeText) / sizeof(sNoticeText[0]));
+        while (*pText != '\0' && *pLength < capacity - 1) {
+            sNoticeText[(*pLength)++] = static_cast< char16_t >(*pText++);
+        }
+        sNoticeText[*pLength] = u'\0';
+    }
 };  // namespace
 
 SaveDataHandleSequence::SaveDataHandleSequence()
@@ -98,6 +118,8 @@ void SaveDataHandleSequence::startReload() {
     mSaveCopyLoading = 0;
     mSaveDamaged = false;
     mSaveIsNewer = false;
+    mSaveUnread = false;
+    mPreLoadResume = false;
     mPreLoadState = 0;
     startPreLoad();
 }
@@ -142,7 +164,7 @@ void SaveDataHandleSequence::startSaveAll() {
 }
 
 bool SaveDataHandleSequence::startQuietSave() {
-    if (isActive() || mPreLoadState != 1 || mIsNoSaveMode || mIsCorrupted || mSaveIsNewer) {
+    if (isActive() || mPreLoadState != 1 || mIsNoSaveMode || mIsCorrupted || mSaveIsNewer || mSaveUnread) {
         return false;
     }
     setNerve(GET_NERVE_ANON(SaveDataHandleSequenceQuietSave));
@@ -153,7 +175,12 @@ bool SaveDataHandleSequence::startQuietSave() {
 // writes the same files (the forgotten ids are applied at every save) and shows its own error window if it fails too.
 // A sequence the game starts meanwhile takes over; its request is queued behind this one (SaveDataHandler::isDone).
 void SaveDataHandleSequence::exeQuietSave() {
+    if (mSaveUnread) {
+        setNerve(GET_NERVE_ANON(SaveDataHandleSequenceNoOperation));
+        return;
+    }
     if (MR::isFirstStep(this)) {
+        tellPowerStarsOfSave();
         mSaveDataHandler->requestSaveSaveData();
     }
     if (!mSaveDataHandler->isDone()) {
@@ -399,9 +426,23 @@ void SaveDataHandleSequence::exeSaveAllWithoutWindow() {
 // (the importer's, given at the start) is converted once and written at once as Nebula.sav. Nothing there starts new;
 // only damaged files, and the player is asked.
 void SaveDataHandleSequence::exePreLoad() {
-    if (MR::isFirstStep(this)) {
+    if (MR::isFirstStep(this) && mPreLoadResume) {
+        // Back from the stuck read's question: the same read is waited for, not asked again.
+        mPreLoadResume = false;
+    } else if (MR::isFirstStep(this)) {
         if (!mSaveDataHandler->requestLoadSaveData(mSaveCopyLoading)) {
             mSaveCopyLoading = 0;
+            // SV3: no copy could be read whole, but files of the damaged ones pass their own checks: those are the
+            // save, the player is told, and the rest of the files start empty. The damaged copies stay on the drive (the
+            // host keeps the file as Nebula.sav.1 at the next write).
+            if (mSaveDamaged && mSaveDataHandler->acceptSalvage()) {
+                mSaveDamaged = false;
+                mSucceeded = true;
+                mPreLoadState = 1;
+                mNerveAfterNotice = GET_NERVE_ANON(SaveDataHandleSequenceNoOperation);
+                setNerve(GET_NERVE_ANON(SaveDataHandleSequencePreLoadRestored));
+                return;
+            }
             // Dev Mode's preset first: its folder is its own, never the player's, so no import is meant for it.
             if (!mSaveDamaged && (NebulaPresetSave::start(mSaveDataHandler) || mSaveDataHandler->acceptStartImport())) {
                 mSucceeded = true;
@@ -428,6 +469,11 @@ void SaveDataHandleSequence::exePreLoad() {
     }
 
     if (!mSaveDataHandler->isDone()) {
+        // SV8: the drive has not answered the read for SaveDataHandler::cStuckNs. Not damage, and not no save: the
+        // player chooses to wait on or to play without saving (nothing is written over a save that could not be read).
+        if (mSaveDataHandler->isLoadStuck()) {
+            setNerve(GET_NERVE_ANON(SaveDataHandleSequencePreLoadStuck));
+        }
         return;
     }
 
@@ -465,6 +511,9 @@ void SaveDataHandleSequence::exePreLoadDone() {
         mSaveDamaged = true;
         tryNextSaveCopy();
     } else {
+        // SV2: read from a copy (Nebula.sav damaged or gone), or with files salvaged from a damaged newer copy: the
+        // player is told before playing, with when the restored save was made.
+        const bool restored = mSaveCopyLoading > 0 || mSaveDataHandler->getRestoredNum() != 0;
         mSaveCopyLoading = 0;
         mSaveDamaged = false;
         mSucceeded = true;
@@ -472,12 +521,94 @@ void SaveDataHandleSequence::exePreLoadDone() {
 
         // An older form's save (a version 4 Nebula.sav): its files, converted, written at once as Nebula.sav, so the
         // next start reads them as they are.
+        const Nerve* pNext = GET_NERVE_ANON(SaveDataHandleSequenceNoOperation);
         if (mSaveDataHandler->wasConverted() && !mIsNoSaveMode && !mIsCorrupted) {
-            setNerve(GET_NERVE_ANON(SaveDataHandleSequenceQuietSave));
+            pNext = GET_NERVE_ANON(SaveDataHandleSequenceQuietSave);
+        }
+        if (restored) {
+            mNerveAfterNotice = pNext;
+            setNerve(GET_NERVE_ANON(SaveDataHandleSequencePreLoadRestored));
             return;
         }
-        setNerve(GET_NERVE_ANON(SaveDataHandleSequenceNoOperation));
+        setNerve(pNext);
     }
+}
+
+// RC5: the current file's Power Stars, as the save about to be asked holds them (a file not made yet: none).
+void SaveDataHandleSequence::tellPowerStarsOfSave() {
+    const bool inPlay = mCurrentUserFile != nullptr && mCurrentUserFile->isCreated();
+    mSaveDataHandler->setPowerStarsOfSave(inPlay ? mCurrentUserFile->getPowerStarNum() : -1);
+}
+
+// SV8: the read is still with the host. Yes waits on (another SaveDataHandler::cStuckNs before asking again); No plays
+// on without saving: every save says it could not be made, and nothing is written over the save on the drive. A read
+// that ends while the question is up is taken whichever the answer.
+void SaveDataHandleSequence::exePreLoadStuck() {
+    if (MR::isFirstStep(this)) {
+        NebulaText::get(sNoticeText, static_cast< s32 >(sizeof(sNoticeText) / sizeof(sNoticeText[0])), "SaveLoadStuck");
+        mSysInfoWindowConfirm->appearYesNoWithText(sNoticeText);
+        MR::startSystemSE("SE_SY_SAVE_CONFIRM_INFO");
+    }
+
+    if (!MR::isDead(mSysInfoWindowConfirm)) {
+        return;
+    }
+
+    // A read that ended while the question was up is taken whichever the answer.
+    if (mSysInfoWindowConfirm->isSelectedYes() || mSaveDataHandler->isDone()) {
+        mSaveDataHandler->keepWaiting();
+        mPreLoadResume = true;
+        setNerve(GET_NERVE_ANON(SaveDataHandleSequencePreLoad));
+        return;
+    }
+
+    nebula_log("save: the player plays on without saving while the drive does not answer the read\n");
+    mSaveCopyLoading = 0;
+    mSaveDamaged = false;
+    mSaveUnread = true;
+    mSucceeded = true;
+    mPreLoadState = 2;
+    setNerve(GET_NERVE_ANON(SaveDataHandleSequenceNoOperation));
+}
+
+// SV2: "restored from a backup", and when the newest of its files was last saved (each user file's config keeps it).
+void SaveDataHandleSequence::exePreLoadRestored() {
+    if (MR::isFirstStep(this)) {
+        if (sTimeScratch == nullptr) {
+            sTimeScratch = new UserFile();
+        }
+        NebulaCalendar::SaveTime newest = 0;
+        for (s32 user = 1; user <= 6; user++) {
+            restoreUserFileConfigData(sTimeScratch, user);
+            if (sTimeScratch->isCreated()) {
+                const NebulaCalendar::SaveTime time = sTimeScratch->getLastModified();
+                newest = time > newest ? time : newest;
+            }
+        }
+        s32 length = NebulaText::get(sNoticeText, static_cast< s32 >(sizeof(sNoticeText) / sizeof(sNoticeText[0])), "SaveRestored");
+        if (newest > 0) {
+            const NebulaCalendar::Date date = NebulaCalendar::toDate(newest);
+            char when[48];
+            nebula_snprintf(when, sizeof(when), "\n%04d-%02d-%02d %02d:%02d", static_cast< int >(date.mYear),
+                            static_cast< int >(date.mMonth), static_cast< int >(date.mDay), static_cast< int >(date.mHour),
+                            static_cast< int >(date.mMinute));
+            appendAscii(&length, when);
+        }
+        nebula_log("save: restored from a backup (%u file(s) salvaged); the player is told\n", mSaveDataHandler->getRestoredNum());
+        mSysInfoWindowConfirm->appearKeyWithText(sNoticeText);
+        MR::startSystemSE("SE_SY_SAVE_CONFIRM_INFO");
+    }
+
+    if (!MR::isDead(mSysInfoWindowConfirm)) {
+        return;
+    }
+
+    const Nerve* pNext = mNerveAfterNotice;
+    if (pNext == nullptr) {
+        pNext = GET_NERVE_ANON(SaveDataHandleSequenceNoOperation);
+    }
+    mNerveAfterNotice = nullptr;
+    setNerve(pNext);
 }
 
 void SaveDataHandleSequence::exeNoSaveConfirmRemind() {
@@ -543,7 +674,11 @@ void SaveDataHandleSequence::restoreUserFileGameData(UserFile* pUserFile, int in
 
 bool SaveDataHandleSequence::trySave() {
     if (MR::isFirstStep(this)) {
-        mSaveDataHandler->requestSaveSaveData();
+        // A save that could not be read (SV8, the player chose to play on): nothing is written over it.
+        if (!mSaveUnread) {
+            tellPowerStarsOfSave();
+            mSaveDataHandler->requestSaveSaveData();
+        }
         mSysInfoWindowSave->appear("System_Save01", SysInfoWindow::Type_Blocking, SysInfoWindow::TextPos_Center, SysInfoWindow::MessageType_System);
     }
 
@@ -556,7 +691,7 @@ bool SaveDataHandleSequence::trySave() {
     }
 
     // The window has come up, so it does not flash.
-    if (mSysInfoWindowSave->isWait() && mSaveDataHandler->isDone()) {
+    if (mSysInfoWindowSave->isWait() && (mSaveUnread || mSaveDataHandler->isDone())) {
         return true;
     }
 
@@ -577,11 +712,12 @@ bool SaveDataHandleSequence::trySaveWindowDisappear(bool* pIsErr, const Nerve* p
 }
 
 bool SaveDataHandleSequence::trySaveWithoutWindow(bool* pIsErr, const Nerve* pNerveForError) {
-    if (MR::isFirstStep(this)) {
+    if (MR::isFirstStep(this) && !mSaveUnread) {
+        tellPowerStarsOfSave();
         mSaveDataHandler->requestSaveSaveData();
     }
 
-    if (mSaveDataHandler->isDone()) {
+    if (mSaveUnread || mSaveDataHandler->isDone()) {
         return executeSaveFinish(pIsErr, pNerveForError);
     }
 
@@ -639,7 +775,7 @@ bool SaveDataHandleSequence::isEnablePointer() const {
 }
 
 bool SaveDataHandleSequence::executeSaveFinish(bool* pIsErr, const Nerve* pNerveForError) {
-    SaveRequest::Result result = mSaveDataHandler->getLastResult();
+    SaveRequest::Result result = mSaveUnread ? SaveRequest::Result_Failed : mSaveDataHandler->getLastResult();
 
     if (mIsCorrupted) {
         result = SaveRequest::Result_Corrupted;

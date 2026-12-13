@@ -30,7 +30,7 @@ public:
     bool startQuietSave();
     // True when startQuietSave never writes: the start read nothing usable, saves are off, or the save is damaged.
     bool isQuietSaveOff() const {
-        return mPreLoadState == 2 || mIsNoSaveMode || mIsCorrupted || mSaveIsNewer;
+        return mPreLoadState == 2 || mIsNoSaveMode || mIsCorrupted || mSaveIsNewer || mSaveUnread;
     }
     void exeQuietSave();
     // A save was read at the start or written since (1), or the start read none (2: no file, damaged, or saves off);
@@ -64,6 +64,9 @@ public:
     void exeSaveAllWithoutWindow();
     void exePreLoad();
     void exePreLoadDone();
+    void exePreLoadStuck();
+    void tellPowerStarsOfSave();
+    void exePreLoadRestored();
     void tryNextSaveCopy();
     void exeNoSaveConfirmRemind();
     void exeErrorHandling();
@@ -103,4 +106,11 @@ public:
     int mPreLoadState = 0;
     // The start found a save a newer Nebula wrote: nothing is written until the next start (each save says so instead).
     bool mSaveIsNewer = false;
+    // SV8: the drive did not answer the start's read and the player plays on: nothing is written until the next start
+    // (each save says it could not be made).
+    bool mSaveUnread = false;
+    // SV8: the stuck read's question answered "wait on": exePreLoad waits for the same read.
+    bool mPreLoadResume = false;
+    // SV2: where the restored notice goes once the player has read it.
+    const Nerve* mNerveAfterNotice = nullptr;
 };
