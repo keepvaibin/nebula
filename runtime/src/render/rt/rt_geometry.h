@@ -92,6 +92,11 @@ public:
     // is named. False (the buffer stays the caller's) when the mesh is not a built static one or has or awaits one.
     bool give_micromap(std::uint64_t key, const MicromapInput& input, std::uint32_t tag);
     [[nodiscard]] bool takes_micromap(std::uint64_t key) const noexcept;
+    // The mesh's micromap goes, given or built (what it was made from no longer holds: a texture pack replaced a map it
+    // was made from): a built one's structure is built again without it, as a mesh wanted anew. False where it had none.
+    bool drop_micromap(std::uint64_t key);
+    // The triangles the mesh's structure is (or will be) built from; 0 for a key it does not know.
+    [[nodiscard]] std::uint32_t triangles(std::uint64_t key) const noexcept;
     // What the micromap under the mesh's structure was made from; 0 when it has none.
     [[nodiscard]] std::uint32_t micromap_tag(std::uint64_t key) const noexcept;
     // Everything goes now, before the back end stops (the device is lost, or ray tracing is turned off and the GPU has

@@ -536,6 +536,7 @@ void RtWalk::stop() noexcept {
         return;
     }
     scene_.clear();
+    micromaps_.clear();
     geometry_.clear();
     retired_.clear();
     retired_buffers_.clear();
@@ -564,7 +565,18 @@ void RtWalk::want(std::uint64_t key, const rt::TriangleInput& input) {
 void RtWalk::forget(std::uint64_t key) {
     if (backend_.started()) {
         geometry_.forget(key);
+        micromaps_.forget(key);
     }
+}
+
+void RtWalk::want_micromap(std::uint64_t key, const rt::CookedMicromapChoice& choice) {
+    if (backend_.started()) {
+        micromaps_.queue(key, choice);
+    }
+}
+
+std::uint32_t RtWalk::drop_micromaps() {
+    return backend_.started() ? micromaps_.drop_all() : 0u;
 }
 
 std::uint32_t RtWalk::image(RtRes res) const noexcept {
@@ -895,6 +907,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
     backend_.begin(in.commands, slot, in.descriptors);
     const auto finish = [&]() { backend_.end(); };
+    // The cook's micromaps of meshes built by now: copied into the tracer's buffers here, built by the geometry's next
+    // frame (its builds recorded before this frame's passes read the structures they replace).
+    micromaps_.frame();
     pose_skins(in, report);
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh

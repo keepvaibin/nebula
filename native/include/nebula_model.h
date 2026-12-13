@@ -702,8 +702,118 @@ static inline NebulaModelCheck nebula_model_ranges(const void* block, const Nebu
     return check;
 }
 
+/* RTOM (omm_bake.rs rtom_section): the cook's opacity micromaps for the tracer, an optional section (flags 0). A record
+   of NEBULA_MODEL_RTOM_RECORD bytes a mesh (count: the model's mesh count; stride the record), then the micromaps. A
+   record holds two NebulaModelMicromap: the mesh's plain triangles' micromap, then its refined triangles' (size 0:
+   none). `at` is the micromap's byte in the section, a multiple of 256; its bytes are a tracer MicromapInput's as they
+   are (rt_backend.h): 64 bytes of states a triangle (level 4, four states of two bits), at `triangles_at` an 8-byte
+   descriptor a triangle (its states' byte, the level as 16 bits, the format as 16 bits), at `indices_at` a uint a
+   triangle (its own number); both offsets the first multiple of 256 past what comes before, and nothing after the
+   indices, so a micromap's layout names its triangle count exactly. The micromaps were made from the model's own maps: a
+   replaced map makes them wrong, and the tracer gives none then. */
+#define NEBULA_MODEL_RTOM_RECORD 32u
+#define NEBULA_MODEL_RTOM_LEVEL 4u
+#define NEBULA_MODEL_RTOM_FORMAT 2u
+#define NEBULA_MODEL_RTOM_STATE_BYTES 64u
+
+typedef struct NebulaModelMicromap {
+    uint32_t at, size, triangles_at, indices_at;
+} NebulaModelMicromap;
+
+/* A model's RTOM section, found and checked whole (nebula_model_micromaps): its bytes and how many meshes it covers. */
+typedef struct NebulaModelMicromaps {
+    const unsigned char* bytes;
+    uint32_t size, mesh_count;
+} NebulaModelMicromaps;
+
+typedef enum NebulaModelMicromapsCheck {
+    NEBULA_MODEL_RTOM_NONE = 0, /* the file has no RTOM section */
+    NEBULA_MODEL_RTOM_FINE = 1,
+    NEBULA_MODEL_RTOM_BAD = 2   /* a section that does not hold together: read as none, and said */
+} NebulaModelMicromapsCheck;
+
+static inline uint32_t nebula_model_rtom_word(const unsigned char* p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* One micromap of a found section, `refined` 0 for the plain triangles: NEBULA_MODEL_RTOM_FINE only when its record names
+   one laid out for exactly `triangles` triangles (its descriptors on the first multiple of 256 past their states, its
+   indices on the first past the descriptors, its size ending at the last index: a micromap of another count is never
+   taken for this one) that holds together as a micromap input (each descriptor its own states at level 4 in four states,
+   each index its own triangle); NEBULA_MODEL_RTOM_NONE where the record names none; NEBULA_MODEL_RTOM_BAD otherwise
+   (another count, or bytes that do not hold together). */
+static inline uint64_t nebula_model_rtom_round(uint64_t bytes) { return (bytes + 255u) / 256u * 256u; }
+
+static inline NebulaModelMicromapsCheck nebula_model_micromap(const NebulaModelMicromaps* maps, uint32_t mesh, int refined,
+                                                              uint32_t triangles, NebulaModelMicromap* out) {
+    if (maps == 0 || maps->bytes == 0 || mesh >= maps->mesh_count) {
+        return NEBULA_MODEL_RTOM_NONE;
+    }
+    const unsigned char* record = maps->bytes + (uint64_t)mesh * NEBULA_MODEL_RTOM_RECORD + (refined ? 16u : 0u);
+    NebulaModelMicromap m;
+    m.at = nebula_model_rtom_word(record);
+    m.size = nebula_model_rtom_word(record + 4);
+    m.triangles_at = nebula_model_rtom_word(record + 8);
+    m.indices_at = nebula_model_rtom_word(record + 12);
+    if (m.size == 0u) {
+        return NEBULA_MODEL_RTOM_NONE;
+    }
+    const uint64_t states = (uint64_t)triangles * NEBULA_MODEL_RTOM_STATE_BYTES;
+    if (triangles == 0u || m.at % 256u != 0u || (uint64_t)m.at + m.size > maps->size ||
+        m.at < (uint64_t)maps->mesh_count * NEBULA_MODEL_RTOM_RECORD || m.triangles_at != nebula_model_rtom_round(states) ||
+        m.indices_at != nebula_model_rtom_round((uint64_t)m.triangles_at + 8u * (uint64_t)triangles) ||
+        (uint64_t)m.size != (uint64_t)m.indices_at + 4u * (uint64_t)triangles) {
+        return NEBULA_MODEL_RTOM_BAD;
+    }
+    const unsigned char* base = maps->bytes + m.at;
+    for (uint32_t t = 0; t < triangles; t++) {
+        const unsigned char* d = base + m.triangles_at + (uint64_t)t * 8u;
+        const uint32_t level_format = nebula_model_rtom_word(d + 4);
+        if (nebula_model_rtom_word(d) != t * NEBULA_MODEL_RTOM_STATE_BYTES || (level_format & 0xFFFFu) != NEBULA_MODEL_RTOM_LEVEL ||
+            level_format >> 16 != NEBULA_MODEL_RTOM_FORMAT || nebula_model_rtom_word(base + m.indices_at + (uint64_t)t * 4u) != t) {
+            return NEBULA_MODEL_RTOM_BAD;
+        }
+    }
+    *out = m;
+    return NEBULA_MODEL_RTOM_FINE;
+}
+
+/* A model block's RTOM section (`block_size` bytes, `mesh_count` its meshes, nebula_model_view's): NEBULA_MODEL_RTOM_FINE
+   with `out` filled when it is whole (inside the block, a record a mesh of the record's stride, every record's two
+   micromaps either none or inside the section past the records, on 256 bytes); NEBULA_MODEL_RTOM_NONE without one;
+   NEBULA_MODEL_RTOM_BAD for one that does not hold together (truncated, a record pointing past it), which the reader
+   takes as none. Each micromap is checked against its triangles when it is used (nebula_model_micromap). */
+static inline NebulaModelMicromapsCheck nebula_model_micromaps(const NebulaModelHeader* header, uint32_t block_size,
+                                                               uint32_t mesh_count, NebulaModelMicromaps* out) {
+    out->bytes = 0;
+    out->size = 0u;
+    out->mesh_count = 0u;
+    const NebulaModelSection* rtom = nebula_model_section(header, NEBULA_MODEL_SECTION('R', 'T', 'O', 'M'));
+    if (rtom == 0) {
+        return NEBULA_MODEL_RTOM_NONE;
+    }
+    const uint64_t records = (uint64_t)mesh_count * NEBULA_MODEL_RTOM_RECORD;
+    if (rtom->stride != NEBULA_MODEL_RTOM_RECORD || rtom->count != mesh_count || rtom->at % 4u != 0u ||
+        (uint64_t)rtom->at + rtom->size > header->size || header->size > block_size || records > rtom->size) {
+        return NEBULA_MODEL_RTOM_BAD;
+    }
+    const unsigned char* bytes = (const unsigned char*)header + rtom->at;
+    for (uint32_t r = 0; r < 2u * mesh_count; r++) {
+        const unsigned char* form = bytes + (uint64_t)r * 16u;
+        const uint32_t at = nebula_model_rtom_word(form), size = nebula_model_rtom_word(form + 4);
+        if (size != 0u && (at % 256u != 0u || at < records || (uint64_t)at + size > rtom->size)) {
+            return NEBULA_MODEL_RTOM_BAD;
+        }
+    }
+    out->bytes = bytes;
+    out->size = rtom->size;
+    out->mesh_count = mesh_count;
+    return NEBULA_MODEL_RTOM_FINE;
+}
+
 #ifdef __cplusplus
 }
+static_assert(sizeof(NebulaModelMicromap) == 16);
 static_assert(sizeof(NebulaModelCoordinate) == 8);
 static_assert(sizeof(NebulaModelMeshCoord) == 4);
 static_assert(sizeof(NebulaModelSlot) == 8);

@@ -42,6 +42,7 @@
 #include "galaxy/render/affine.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
+#include "galaxy/render/rt/rt_omm_upload.h"
 #include "render/core/rt_emitters.h"
 #include "render/rt/rt_geometry.h"
 #include "render/rt/rt_scene.h"
@@ -418,52 +419,6 @@ struct RtSkinIn {
     return std::uint64_t{pipeline} << 32u | mesh;
 }
 
-// A mesh's opacity micromap as the cook laid it out (the model's optional RTOM section, omm_bake.rs): a 32-byte record a
-// mesh (the plain triangles' micromap, then the refined triangles': each its byte in the section, its size, its
-// triangles_at and its indices_at), the micromaps after them. Each micromap's bytes are a MicromapInput's
-// (rt_backend.h) as they are: a buffer made of them goes to Geometry::give_micromap with these offsets.
-struct RtCookedMicromap {
-    std::uint32_t at = 0u, size = 0u;
-    std::uint32_t triangles_at = 0u, indices_at = 0u;
-};
-
-inline constexpr std::uint32_t kRtCookedMicromapRecord = 32u;
-inline constexpr std::uint32_t kRtCookedMicromapLevel = 4u;
-inline constexpr std::uint32_t kRtCookedMicromapFormat = 2u;  // four states
-
-// Mesh `mesh`'s cooked micromap for its plain (`refined` false) or refined triangles, `triangles` of them: true only
-// when the record names one and it holds together as give_micromap needs it (both offsets multiples of 256 inside it,
-// room for every triangle's states, descriptor and index, each descriptor its own states at level 4 in four states,
-// each index its own triangle). A pack that replaces the map the micromap was made from must not give it.
-[[nodiscard]] inline bool rt_cooked_micromap(std::span<const std::uint8_t> section, std::uint32_t mesh, bool refined,
-                                             std::uint32_t triangles, RtCookedMicromap& out) noexcept {
-    const auto word = [&](std::size_t at) -> std::uint32_t {
-        return std::uint32_t{section[at]} | std::uint32_t{section[at + 1u]} << 8u | std::uint32_t{section[at + 2u]} << 16u |
-               std::uint32_t{section[at + 3u]} << 24u;
-    };
-    const std::size_t record = std::size_t{mesh} * kRtCookedMicromapRecord + (refined ? 16u : 0u);
-    if (triangles == 0u || record + 16u > section.size()) {
-        return false;
-    }
-    RtCookedMicromap m{word(record), word(record + 4u), word(record + 8u), word(record + 12u)};
-    const std::uint64_t states = std::uint64_t{triangles} * 64u;
-    if (m.size == 0u || m.at % 256u != 0u || std::uint64_t{m.at} + m.size > section.size() || m.triangles_at % 256u != 0u ||
-        m.indices_at % 256u != 0u || m.triangles_at < states || std::uint64_t{m.indices_at} < std::uint64_t{m.triangles_at} + 8u * triangles ||
-        std::uint64_t{m.size} < std::uint64_t{m.indices_at} + 4u * triangles) {
-        return false;
-    }
-    for (std::uint32_t t = 0u; t < triangles; ++t) {
-        const std::size_t d = std::size_t{m.at} + m.triangles_at + std::size_t{t} * 8u;
-        const std::uint32_t level_format = word(d + 4u);
-        if (word(d) != t * 64u || (level_format & 0xFFFFu) != kRtCookedMicromapLevel || level_format >> 16u != kRtCookedMicromapFormat ||
-            word(std::size_t{m.at} + m.indices_at + std::size_t{t} * 4u) != t) {
-            return false;
-        }
-    }
-    out = m;
-    return true;
-}
-
 // The item table's row (t1, rt_frame.hlsli kItemBytes): 28 words an item.
 inline constexpr std::size_t kRtItemWords = 28u;
 
@@ -830,6 +785,18 @@ public:
     // harmless while not started.
     void want(std::uint64_t key, const rt::TriangleInput& input);
     void forget(std::uint64_t key);
+    // The cook's opacity micromap for mesh `key`'s structure (rt_omm_upload.h choose_cooked_micromap): a Give choice is
+    // uploaded and given once the structure is built (frame()), any other leaves it none. The key stays decided until it
+    // is forgotten, wanted again in another form (want()) or every micromap is dropped. Nothing while not started.
+    void want_micromap(std::uint64_t key, const rt::CookedMicromapChoice& choice);
+    [[nodiscard]] bool micromap_decided(std::uint64_t key) const noexcept { return micromaps_.decided(key); }
+    // Every cooked micromap goes, from the queue and from the structures (rebuilt without them): what they were made from
+    // no longer holds (a texture pack now replaces maps). The number taken from built or given structures.
+    std::uint32_t drop_micromaps();
+    [[nodiscard]] const rt::MicromapUploads& micromap_uploads() const noexcept { return micromaps_; }
+    // Whether the cooked micromaps were last decided with texture packs replacing maps (RenderCore's: a change decides
+    // every mesh's again).
+    bool micromaps_under_packs = false;
 
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
     // is false. The back end's commands are ended when it returns.
@@ -1108,6 +1075,7 @@ private:
     rt::Backend backend_;
     rt::Geometry geometry_{backend_};
     rt::Scene scene_{backend_};
+    rt::MicromapUploads micromaps_{backend_, geometry_};
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
     std::uint32_t instance_buffer_ = rt::kNoBuffer;
     std::uint32_t instance_capacity_ = 0u;

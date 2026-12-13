@@ -146,6 +146,10 @@ struct Backend::State {
         bool for_builds = false;
     };
     std::vector<OwnBuffer> buffers;
+    // The upload copies of make_filled_buffer, each held until the frame that recorded its copy has finished (the frames
+    // counted by Backend::frame).
+    std::vector<std::pair<std::uint64_t, std::shared_ptr<vk::Buffer>>> uploads;
+    std::uint64_t frames = 0u;
     // Opacity micromaps: the device builds them (the extension's feature and synchronization2).
     bool micromaps = false;
     // What passes wrote and read since the last barrier between passes (or the frame's join), from their PassBinds: a
@@ -861,6 +865,8 @@ void Backend::frame(unsigned frame_slot) noexcept {
     state_->pool_at[state_->frame_slot] = 0u;
     state_->counters_bound = false;  // the frame's first pass that counts zeroes them
     state_->joined = false;          // the frame's first begin waits for the last frame's tracer work
+    ++state_->frames;
+    std::erase_if(state_->uploads, [&](const auto& upload) { return state_->frames > upload.first + kFramesToRelease; });
 }
 
 void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noexcept {
@@ -1473,7 +1479,8 @@ std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
     VkBufferCreateInfo buffer_info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     buffer_info.size = bytes + kRangeAlign;
     buffer_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+                        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                        VK_BUFFER_USAGE_TRANSFER_DST_BIT;  // make_filled_buffer's copy
     if (state_->micromaps) {
         buffer_info.usage |= VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT;  // a micromap's input
     }
@@ -1502,6 +1509,56 @@ std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
     }
     state_->buffers.push_back(made);
     return static_cast<std::uint32_t>(state_->buffers.size() - 1u);
+}
+
+std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t> bytes, const char* name) {
+    State& s = *state_;
+    if (bytes.empty() || s.commands == VK_NULL_HANDLE) {
+        return kNoBuffer;
+    }
+    std::shared_ptr<vk::Buffer> upload =
+        vk::Context::get().create_buffer(bytes.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "Nebula RT Upload", vk::BufferPlace::Host);
+    if (upload == nullptr || upload->mapped == nullptr) {
+        return kNoBuffer;
+    }
+    std::memcpy(upload->mapped, bytes.data(), bytes.size());
+    const std::uint32_t buffer = make_buffer(bytes.size(), name);
+    if (buffer == kNoBuffer) {
+        return kNoBuffer;
+    }
+    const State::OwnBuffer& own = s.buffers[buffer];
+    // Host memory written before this submission is seen by its transfers (vkQueueSubmit's host-write guarantee).
+    VkBufferCopy copy{};
+    copy.srcOffset = 0u;
+    copy.dstOffset = own.offset;  // the aligned start everything reads it from (make_buffer)
+    copy.size = bytes.size();
+    vkCmdCopyBuffer(s.commands, upload->buffer, own.buffer, 1u, &copy);
+    // The copy before any pass, build or micromap build that reads or writes the buffer after it (a micromap build's
+    // stage is synchronization2's: the device builds micromaps only with it, State::micromaps).
+    if (const PFN_vkCmdPipelineBarrier2 barrier2 = vk::Context::get().pipeline_barrier2(); barrier2 != nullptr) {
+        VkMemoryBarrier2 copied{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        copied.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        copied.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        copied.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        copied.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+        if (s.micromaps) {
+            copied.dstStageMask |= VK_PIPELINE_STAGE_2_MICROMAP_BUILD_BIT_EXT;
+            copied.dstAccessMask |= VK_ACCESS_2_MICROMAP_READ_BIT_EXT;
+        }
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        dependency.memoryBarrierCount = 1u;
+        dependency.pMemoryBarriers = &copied;
+        barrier2(s.commands, &dependency);
+    } else {
+        VkMemoryBarrier copied{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        copied.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        copied.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0u, 1u, &copied,
+                             0u, nullptr, 0u, nullptr);
+    }
+    s.uploads.emplace_back(s.frames, std::move(upload));
+    return buffer;
 }
 
 void Backend::free_buffer(std::uint32_t buffer) noexcept {

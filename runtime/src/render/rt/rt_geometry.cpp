@@ -737,6 +737,42 @@ bool Geometry::give_micromap(std::uint64_t key, const MicromapInput& input, std:
     return true;
 }
 
+bool Geometry::drop_micromap(std::uint64_t key) {
+    const auto found = entries_.find(key);
+    if (found == entries_.end() || found->second.kind != BuildKind::Static ||
+        (!found->second.micromap && found->second.omm.buffer == kNoBuffer)) {
+        return false;
+    }
+    Entry& entry = found->second;
+    std::erase(micromap_queue_, key);
+    if (!entry.micromap) {
+        // Given, not built yet: the structure without it stays.
+        retired_buffers_.emplace_back(frame_index_, entry.omm.buffer);
+        entry.omm = MicromapInput{};
+        entry.omm_tag = 0u;
+        return true;
+    }
+    // Built over it: built again from the same triangles, without it.
+    const TriangleInput input = entry.input;
+    retire(entry);
+    entry.input = input;
+    entry.input.micromap = 0u;
+    entry.input.micromap_buffer = kNoBuffer;
+    entry.input.micromap_indices = 0u;
+    entry.input.micromap_level = TriangleInput{}.micromap_level;
+    if (!entry.queued) {
+        entry.queued = true;
+        queue_.push_back(key);
+        ++stats_.waiting;
+    }
+    return true;
+}
+
+std::uint32_t Geometry::triangles(std::uint64_t key) const noexcept {
+    const auto found = entries_.find(key);
+    return found != entries_.end() ? found->second.input.triangles() : 0u;
+}
+
 std::uint32_t Geometry::micromap_tag(std::uint64_t key) const noexcept {
     const auto found = entries_.find(key);
     return found != entries_.end() && found->second.micromap ? found->second.omm_tag : 0u;

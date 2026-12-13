@@ -8,6 +8,7 @@
 // never drops the curved surfaces the structures hold.
 #include "galaxy/render/detail_governor.h"
 #include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_omm_upload.h"
 #include "render/core/rt_walk.h"
 #include "render/rt/rt_backend_fake.h"
 #include "render/rt/rt_geometry.h"
@@ -497,52 +498,165 @@ bool the_ceiling_is_a_share_of_the_budget() {
 
 // A cooked micromap (the model's RTOM section, omm_bake.rs) read for one mesh is a micromap input give_micromap takes
 // as it is; a record that does not hold together is refused before any buffer is made of it.
-bool a_cooked_micromap_is_a_micromap_input() {
-    // One mesh of 100 triangles, its plain form only: the section's records (padded to 256), then the micromap laid out
-    // as the cook lays it: states, descriptors at 6400, indices at 7424.
-    const std::uint32_t triangles = 100u, triangles_at = 6400u, indices_at = 7424u;
-    const std::uint32_t at = 256u, size = indices_at + triangles * 4u;
-    std::vector<std::uint8_t> section(at + size, 0u);
-    const auto put = [&](std::size_t where, std::uint32_t v) {
+// A section as omm_bake.rs rtom_section writes it for one mesh: its record padded to 256, then its plain triangles'
+// micromap (`plain` of them) and its refined triangles' (`refined`, 0: none), each laid out as micromap_bytes lays one.
+std::vector<std::uint8_t> cooked_section(std::uint32_t plain, std::uint32_t refined) {
+    std::vector<std::uint8_t> out(256u, 0u);
+    const auto put = [&out](std::size_t where, std::uint32_t v) {
         for (unsigned k = 0; k < 4u; ++k) {
-            section[where + k] = static_cast<std::uint8_t>(v >> (8u * k));
+            out[where + k] = static_cast<std::uint8_t>(v >> (8u * k));
         }
     };
-    put(0u, at);
-    put(4u, size);
-    put(8u, triangles_at);
-    put(12u, indices_at);
-    for (std::uint32_t t = 0; t < triangles; ++t) {
-        put(at + triangles_at + t * 8u, t * 64u);
-        put(at + triangles_at + t * 8u + 4u, 4u | 2u << 16u);
-        put(at + indices_at + t * 4u, t);
-    }
-    galaxy::render::core::RtCookedMicromap cooked;
-    bool ok = expect(galaxy::render::core::rt_cooked_micromap(section, 0u, false, triangles, cooked) && cooked.at == at && cooked.size == size &&
-                         cooked.triangles_at == triangles_at && cooked.indices_at == indices_at,
-                     "a mesh's cooked micromap is read");
-    ok &= expect(!galaxy::render::core::rt_cooked_micromap(section, 0u, true, triangles, cooked), "a form the cook gave none has none");
-    ok &= expect(!galaxy::render::core::rt_cooked_micromap(section, 0u, false, triangles + 1u, cooked), "nor one made for other triangles");
+    const auto place = [&](std::uint32_t triangles, std::size_t record) {
+        if (triangles == 0u) {
+            return;
+        }
+        const std::uint32_t triangles_at = (triangles * 64u + 255u) / 256u * 256u;
+        const std::uint32_t indices_at = (triangles_at + triangles * 8u + 255u) / 256u * 256u;
+        const auto at = static_cast<std::uint32_t>((out.size() + 255u) / 256u * 256u);
+        out.resize(std::size_t{at} + indices_at + triangles * 4u, 0u);
+        for (std::uint32_t t = 0; t < triangles; ++t) {
+            out[at + t * 64u] = static_cast<std::uint8_t>(t * 7u + record);  // states told apart by form
+            put(at + triangles_at + t * 8u, t * 64u);
+            put(at + triangles_at + t * 8u + 4u, NEBULA_MODEL_RTOM_LEVEL | NEBULA_MODEL_RTOM_FORMAT << 16u);
+            put(at + indices_at + t * 4u, t);
+        }
+        put(record, at);
+        put(record + 4u, indices_at + triangles * 4u);
+        put(record + 8u, triangles_at);
+        put(record + 12u, indices_at);
+    };
+    place(plain, 0u);
+    place(refined, 16u);
+    return out;
+}
+
+CookedMicromapSource cooked_source(std::uint32_t plain, std::uint32_t refined, std::vector<std::uint64_t> maps) {
+    CookedMicromapSource source;
+    source.section = std::make_shared<const std::vector<std::uint8_t>>(cooked_section(plain, refined));
+    source.maps = std::make_shared<const std::vector<std::uint64_t>>(std::move(maps));
+    source.mesh = 0u;
+    source.mesh_count = 1u;
+    return source;
+}
+
+// A frame of the micromap uploads after the geometry's: within the frame's commands, as RtWalk::frame records them.
+void upload_step(Run& run, MicromapUploads& uploads) {
+    run.step();
+    run.backend.begin(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), nullptr);
+    uploads.frame();
+    run.backend.end();
+}
+
+// The cook's micromap of a mesh chosen by its structure's triangle count: the record of that count (the form's asked
+// first), refused for any other count, for a device without micromaps, and whenever a texture pack replaces any of the
+// model's maps.
+bool a_cooked_micromap_is_chosen_by_its_triangles() {
+    const std::uint64_t kBase = 0xA1u, kCutout = 0xB2u;
+    const CookedMicromapSource source = cooked_source(100u, 400u, {kBase, kCutout});
+    const auto none = [](std::uint64_t) { return false; };
+    const CookedMicromapChoice plain = choose_cooked_micromap(&source, false, 100u, true, none);
+    bool ok = expect(plain.plan == CookedMicromapPlan::Give && plain.input.triangles == 100u && plain.input.level == 4u &&
+                         plain.input.triangles_at == 6400u && plain.input.indices_at == 7424u &&
+                         plain.bytes.size() == 7424u + 400u && plain.bytes.data() == source.section->data() + 256u,
+                     "the plain form's micromap: its bytes and offsets as the cook laid them");
+    const CookedMicromapChoice refined = choose_cooked_micromap(&source, true, 400u, true, none);
+    ok &= expect(refined.plan == CookedMicromapPlan::Give && refined.input.triangles == 400u && refined.bytes.data() > plain.bytes.data() &&
+                     refined.bytes[64u] == static_cast<std::uint8_t>(7u + 16u) && refined.tag != plain.tag,
+                 "the refined form's, after it, of another tag");
+    const CookedMicromapChoice by_count = choose_cooked_micromap(&source, true, 100u, true, none);
+    ok &= expect(by_count.plan == CookedMicromapPlan::Give && by_count.bytes.data() == plain.bytes.data() && by_count.tag == plain.tag,
+                 "a curved form of the plain form's count takes the record of that count");
+    ok &= expect(choose_cooked_micromap(&source, false, 101u, true, none).plan == CookedMicromapPlan::Bad &&
+                     choose_cooked_micromap(&source, true, 399u, true, none).plan == CookedMicromapPlan::Bad,
+                 "a structure of another triangle count takes none (said)");
+    ok &= expect(choose_cooked_micromap(&source, false, 100u, false, none).plan == CookedMicromapPlan::NoDevice,
+                 "a device without micromaps takes none");
+    ok &= expect(choose_cooked_micromap(nullptr, false, 100u, true, none).plan == CookedMicromapPlan::None &&
+                     choose_cooked_micromap(&source, false, 0u, true, none).plan == CookedMicromapPlan::None,
+                 "a mesh without a section, or without triangles, has none");
+    const CookedMicromapSource plain_only = cooked_source(100u, 0u, {kBase});
+    ok &= expect(choose_cooked_micromap(&plain_only, true, 400u, true, none).plan == CookedMicromapPlan::None,
+                 "a curved form the cook gave none has none");
+    // A pack replacing the cutout map (or any map of the model: a texture-pattern clip may show any on the mesh).
+    const auto cutout_replaced = [kCutout](std::uint64_t name) { return name == kCutout; };
+    const auto other_replaced = [](std::uint64_t name) { return name == 0xC3u; };
+    ok &= expect(choose_cooked_micromap(&source, false, 100u, true, cutout_replaced).plan == CookedMicromapPlan::MapReplaced &&
+                     choose_cooked_micromap(&source, true, 400u, true, cutout_replaced).plan == CookedMicromapPlan::MapReplaced,
+                 "a pack that replaces the model's cutout map: no cooked micromap, either form");
+    ok &= expect(choose_cooked_micromap(&source, false, 100u, true, other_replaced).plan == CookedMicromapPlan::Give,
+                 "a pack that replaces another model's map leaves it");
+    const CookedMicromapSource other_maps = cooked_source(100u, 400u, {kBase, 0xD4u});
+    ok &= expect(choose_cooked_micromap(&other_maps, false, 100u, true, none).tag != plain.tag, "the tag follows the maps it was made from");
+    return ok;
+}
+
+// The chosen micromap uploaded into a buffer of the tracer's and given once the mesh's structure is built; never one a
+// pack refused, nor one of another form; every one taken back when packs turn on.
+bool cooked_micromaps_reach_the_structures() {
+    const fake::Log& log = fake::log();
+    const CookedMicromapSource source = cooked_source(100u, 400u, {0xA1u, 0xB2u});
+    const auto none = [](std::uint64_t) { return false; };
+    const auto pack = [](std::uint64_t name) { return name == 0xB2u; };
     Run run;
-    run.geometry.want(1u, mesh(triangles));
-    run.step();
-    MicromapInput omm;
-    omm.buffer = 3u;  // the buffer made of section[at, at + size)
-    omm.triangles = triangles;
-    omm.level = galaxy::render::core::kRtCookedMicromapLevel;
-    omm.triangles_at = cooked.triangles_at;
-    omm.indices_at = cooked.indices_at;
-    ok &= expect(run.geometry.give_micromap(1u, omm, 77u), "and given to the mesh's structure as it is");
-    run.step();
-    ok &= expect(run.geometry.micromap_tag(1u) == 77u, "which builds over it");
-    // Planted: a descriptor at level 5, and offsets off 256.
-    std::vector<std::uint8_t> bad = section;
-    bad[at + triangles_at + 7u * 8u + 4u] = 5u;
-    ok &= expect(!galaxy::render::core::rt_cooked_micromap(bad, 0u, false, triangles, cooked), "a descriptor not at level 4 is refused");
-    bad = section;
-    bad[8u] = static_cast<std::uint8_t>((triangles_at + 4u) & 0xFFu);
-    bad[9u] = static_cast<std::uint8_t>((triangles_at + 4u) >> 8u);
-    ok &= expect(!galaxy::render::core::rt_cooked_micromap(bad, 0u, false, triangles, cooked), "descriptors off a multiple of 256 are refused");
+    MicromapUploads uploads(run.backend, run.geometry);
+    // Queued before its mesh is built: it waits.
+    run.geometry.want(1u, mesh(100u));
+    const CookedMicromapChoice plain = choose_cooked_micromap(&source, false, 100u, run.backend.micromaps(), none);
+    uploads.queue(1u, plain);
+    bool ok = expect(uploads.decided(1u) && uploads.queued(1u), "a chosen micromap is queued");
+    run.backend.begin(nullptr, 0u, nullptr);
+    uploads.frame();
+    run.backend.end();
+    ok &= expect(log.filled_buffers == 0u && uploads.queued(1u), "and waits while its mesh is not built");
+    upload_step(run, uploads);
+    ok &= expect(log.filled_buffers == 1u && log.filled_bytes == plain.bytes.size() &&
+                     log.last_filled == std::vector<std::uint8_t>(plain.bytes.begin(), plain.bytes.end()) && !uploads.queued(1u) &&
+                     uploads.stats().given == 1u,
+                 "once built, its bytes are copied into a buffer of the tracer's and given");
+    upload_step(run, uploads);
+    ok &= expect(log.micromap_builds == 1u && run.geometry.micromap_tag(1u) == plain.tag, "the micromap is built under the structure");
+    // A pack replacing its cutout map: decided as none, nothing uploaded, the structure stays without.
+    run.geometry.want(2u, mesh(100u, 0x9000000u));
+    uploads.queue(2u, choose_cooked_micromap(&source, false, 100u, run.backend.micromaps(), pack));
+    upload_step(run, uploads);
+    upload_step(run, uploads);
+    ok &= expect(uploads.decided(2u) && !uploads.queued(2u) && log.filled_buffers == 1u && run.geometry.micromap_tag(2u) == 0u &&
+                     uploads.stats().declined == 1u,
+                 "a pack that replaces the cutout map: give_micromap is never reached");
+    // Its structure wanted in another form since it was chosen: dropped, no buffer made.
+    run.geometry.want(3u, mesh(100u, 0xA000000u));
+    upload_step(run, uploads);
+    uploads.queue(3u, plain);
+    run.geometry.want(3u, mesh(400u, 0xA000000u));
+    upload_step(run, uploads);
+    upload_step(run, uploads);
+    ok &= expect(log.filled_buffers == 1u && run.geometry.micromap_tag(3u) == 0u && uploads.stats().refused == 1u,
+                 "a micromap of another form's triangles is dropped before a buffer is made");
+    // Packs turn on: the given micromap is taken back and its structure built again without it.
+    const std::uint64_t before = run.geometry.name(1u);
+    ok &= expect(uploads.drop_all() == 1u && !uploads.decided(1u) && !uploads.decided(2u), "every micromap and decision goes");
+    upload_step(run, uploads);
+    ok &= expect(run.geometry.micromap_tag(1u) == 0u && run.geometry.name(1u) != 0u && run.geometry.name(1u) != before,
+                 "the structure is built again, without it");
+    for (std::uint64_t i = 0; i < kFramesToRelease + kFramesInFlight + 2u; ++i) {
+        upload_step(run, uploads);
+    }
+    ok &= expect(log.micromaps == 0u && log.faults == 0u && run.geometry.takes_micromap(1u), "the micromap is freed; it can take one again");
+    // A device budget: at most one past the frame's bytes, the rest in the next frames.
+    run.geometry.want(4u, mesh(100u, 0xB000000u));
+    run.geometry.want(5u, mesh(100u, 0xC000000u));
+    upload_step(run, uploads);
+    const std::uint32_t filled = log.filled_buffers;
+    uploads.queue(4u, plain);
+    uploads.queue(5u, plain);
+    run.backend.begin(nullptr, 0u, nullptr);
+    uploads.frame(1u);
+    run.backend.end();
+    ok &= expect(log.filled_buffers == filled + 1u && uploads.stats().waiting == 1u, "a frame's byte budget uploads one, at least");
+    upload_step(run, uploads);
+    ok &= expect(log.filled_buffers == filled + 2u && uploads.stats().waiting == 0u, "the next the other");
+    uploads.clear();
     return ok;
 }
 
@@ -601,7 +715,8 @@ int main() {
     ok &= an_answer_waits_for_its_frame_slot();
     ok &= a_scene_is_built_over_its_instances();
     ok &= a_mesh_takes_a_micromap();
-    ok &= a_cooked_micromap_is_a_micromap_input();
+    ok &= a_cooked_micromap_is_chosen_by_its_triangles();
+    ok &= cooked_micromaps_reach_the_structures();
     ok &= a_skinned_draw_keeps_its_material_faces();
     ok &= traced_detail_stops_at_level_four();
     if (ok) {

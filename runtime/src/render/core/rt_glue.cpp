@@ -57,6 +57,29 @@ bool rt_has_curved(const core::GpuMesh& mesh) noexcept {
 // plain form, with curved surfaces on).
 constexpr std::uint64_t kRtPlainForm = std::uint64_t{1} << 40u;
 
+// Whether a texture pack may replace one of the game's maps: on, with a pack folder. The cook's micromaps (RTOM) were
+// made from the model's own maps, and a replaced map's alpha cuts elsewhere; no cooked micromap is given then. The texture
+// store's index (which names a pack replaces) is the store's own; every map is taken as replaced while any pack is on.
+bool rt_packs_replace_maps(const TexturePackSettings& settings) noexcept {
+    return settings.enabled && !settings.packs.empty();
+}
+
+// The cook's micromap of mesh `id`'s structure under `key`, built from `form` (its refined triangles when `refined`):
+// decided by the cook's record of that triangle count, the device, and the packs (rt_omm_upload.h).
+void rt_want_micromap(core::RtWalk& rt, std::uint64_t key, std::uint32_t id, bool refined, const rt::TriangleInput& form,
+                      bool packs_replace) {
+    rt::CookedMicromapSource source;
+    const bool found = rt::cooked_micromaps().find(id, source);
+    const rt::CookedMicromapChoice choice =
+        rt::choose_cooked_micromap(found ? &source : nullptr, refined, form.triangles(), rt.backend().micromaps(),
+                                   [packs_replace](std::uint64_t) { return packs_replace; });
+    if (choice.plan == rt::CookedMicromapPlan::Bad) {
+        std::fprintf(stderr, "[rt] mesh %u: its cooked micromap does not fit its %u triangles; traced without it\n", id,
+                     form.triangles());
+    }
+    rt.want_micromap(key, choice);
+}
+
 // A developer's view of the composite (core::RtFrameInput::view): --diagnostics rt-view-* (launch_args.h).
 std::uint32_t rt_view() {
     return static_cast<std::uint32_t>((::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseView) >> ::galaxy::kRtDiagnoseViewShift);
@@ -1143,6 +1166,7 @@ void RenderCore::rt_start() {
     // mesh placed at boot was wanted plain and wanted again curved a frame later (RTAAA-044; rt_geometry.cpp keeps the last).
     curved_refine_ = get_render_config().curved_surfaces;
     rt_curved_ = curved_refine_;
+    rt_->micromaps_under_packs = rt_packs_replace_maps(texture_pack_settings_);
     registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     // Its pipelines are made on threads of their own while the raster draws (a cold driver cache held the game 19 to 21 s
     // here); a test's start waits for them, so its pictures are traced from the scene's first frame. It waits in this
@@ -1199,7 +1223,10 @@ void RenderCore::rt_want(std::uint32_t id, const core::GpuMesh& mesh) {
         mesh.vertex_count == 0u) {
         return;
     }
-    rt_->want(id, rt_form(mesh, rt_curved_ && rt_has_curved(mesh)));
+    const bool curved = rt_curved_ && rt_has_curved(mesh);
+    const rt::TriangleInput form = rt_form(mesh, curved);
+    rt_->want(id, form);
+    rt_want_micromap(*rt_, id, id, curved, form, rt_->micromaps_under_packs);
 }
 
 void RenderCore::rt_meshes(const core::RegistryOps& ops) {
@@ -1229,6 +1256,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         return;
     }
     const SceneView camera = scene_depth_view(walk_view_projections_[pass.scene_view], viewport);
+    if (const bool packs = rt_packs_replace_maps(texture_pack_settings_); packs != rt_->micromaps_under_packs) {
+        // Texture packs turned on or off: every cooked micromap goes (their structures built again without them), and each
+        // mesh's is decided again, none while a pack may replace the maps they were made from.
+        rt_->micromaps_under_packs = packs;
+        rt_->drop_micromaps();
+        registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
+    }
     if (rt_curved_ != curved_refine_) {
         // Curved surfaces turned on or off: each mesh's structure of the form now drawn.
         rt_curved_ = curved_refine_;
@@ -4943,6 +4977,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             instance.rows_at = row * 16u;
             if (plain_beside) {
                 rt_->want(mesh_key, form);  // built once, the first frame an item asks it
+                if (!rt_->micromap_decided(mesh_key)) {
+                    rt_want_micromap(*rt_, mesh_key, item.mesh, false, form, rt_->micromaps_under_packs);
+                }
             }
             instance.key = mesh_key;
             instance.id = id;

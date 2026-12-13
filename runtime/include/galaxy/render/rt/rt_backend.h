@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace galaxy::render::rt {
@@ -248,6 +249,12 @@ public:
     // when the device has no memory. `buffer_for` puts it in the use its next commands have for it: written by passes
     // (`builds` false), or read by builds or by passes' t30/t31 (`builds` true).
     [[nodiscard]] std::uint32_t make_buffer(std::uint64_t bytes, const char* name);
+    // A buffer of the tracer's holding `bytes` from the CPU (a cooked micromap: rt_omm_upload.h), made as make_buffer
+    // makes one (write use, its address a multiple of kRangeAlign) and filled by a copy recorded into the frame's
+    // commands now (between begin and end), ordered before every build and pass recorded after it. The CPU's copy of the
+    // bytes is held by the back end until no frame in flight can read it. kNoBuffer with no bytes, outside a begin, or when
+    // the device has no memory.
+    [[nodiscard]] std::uint32_t make_filled_buffer(std::span<const std::uint8_t> bytes, const char* name);
     void free_buffer(std::uint32_t buffer) noexcept;
     // Where a buffer of the tracer's starts on the GPU, as a build reads it (build_scene's instances a pass wrote, in
     // build use: buffer_for(buffer, true)). 0 where there is none, or where the back end builds its scene from the CPU's
