@@ -150,6 +150,9 @@ struct ModInfo {
     bool install_ask_never = false;  // install.ask=no: the player's DON'T ASK AGAIN to its install requests (J-SM4)
     // The player's answers by permission name, as stored (mod_consent.h reads them against the manifest's declarations).
     std::map<std::string, PermissionAnswer> permission_answers;
+    // The certificate files its permissions name (net.roots), each with its content's SHA-256 when the list was read; empty
+    // for one that could not be read. The player's answer covers them (mod_consent.h permission_digest).
+    std::map<std::string, std::string> root_hashes;
     // The permissions whose services the mod's entry library imports without LUMA_OPTIONAL, from the validator's kept
     // report (consent 1.3 `required`); empty until a check has read them. `native` is required without being listed.
     std::vector<std::string> required_permissions;

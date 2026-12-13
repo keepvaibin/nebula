@@ -12,6 +12,7 @@
 #include <TargetConditionals.h>
 #endif
 #include "galaxy/path_text.h"
+#include "galaxy/sha256.h"
 
 #include "galaxy/atomic_file.h"
 #include "galaxy/asset_store.h"
@@ -644,15 +645,32 @@ std::string own_saves_tag(const ModInfo& mod) {
     return mod.luma->save_tag;
 }
 
+// The length of a digest stored before v2 (64-bit FNV-1a in hex). SHA-256's is 64.
+constexpr std::size_t kOldDigest = 16u;
+
 // A mod's libraries for this device as they are, each with the files beside it (code_hash): changed files ask the
 // player again.
 std::string plugin_token(const fs::path& mod, const luma::Manifest& manifest) {
-    std::uint64_t hash = 14695981039346656037ull;
+    Sha256 hash;
     bool any = false;
     for (const luma::Plugin& plugin : manifest.plugins) {
         const auto binary = plugin.binaries.find(std::string(luma::plugin_target()));
         if (binary == plugin.binaries.end()) continue;
         const std::string code = code_hash(mod / fs::path(from_utf8(binary->second)));
+        hash.part(code.empty() ? std::string_view("unreadable") : std::string_view(code));
+        any = true;
+    }
+    return any ? hash.hex() : std::string();
+}
+
+// The token as it was stored before v2 (old_code_hash).
+std::string old_plugin_token(const fs::path& mod, const luma::Manifest& manifest) {
+    std::uint64_t hash = 14695981039346656037ull;
+    bool any = false;
+    for (const luma::Plugin& plugin : manifest.plugins) {
+        const auto binary = plugin.binaries.find(std::string(luma::plugin_target()));
+        if (binary == plugin.binaries.end()) continue;
+        const std::string code = old_code_hash(mod / fs::path(from_utf8(binary->second)));
         for (const char c : code.empty() ? std::string("unreadable") : code) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
         any = true;
     }
@@ -1093,15 +1111,49 @@ std::string change_kinds(const ModInfo& mod) {
     return kinds;
 }
 
-std::string code_hash(const fs::path& library) {
+namespace {
+
+// The files of a library's folder, in order; empty when it cannot be read.
+std::vector<fs::path> code_files(const fs::path& library) {
     std::error_code error;
     std::vector<fs::path> files;
     for (auto it = fs::directory_iterator(library.parent_path(), error); !error && it != fs::directory_iterator(); it.increment(error)) {
         std::error_code status_error;
         if (it->is_regular_file(status_error)) files.push_back(it->path());
     }
-    if (error || files.empty()) return {};
+    if (error) return {};
     std::sort(files.begin(), files.end());
+    return files;
+}
+
+}  // namespace
+
+std::string file_hash(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    Sha256 hash;
+    char buffer[65536];
+    while (in.read(buffer, sizeof(buffer)) || in.gcount() > 0) hash.update(buffer, static_cast<std::size_t>(in.gcount()));
+    return in.bad() ? std::string() : hash.hex();
+}
+
+std::string code_hash(const fs::path& library) {
+    const std::vector<fs::path> files = code_files(library);
+    if (files.empty()) return {};
+    Sha256 hash;
+    for (const fs::path& file : files) {
+        const std::u8string name = file.filename().u8string();
+        hash.part({reinterpret_cast<const char*>(name.data()), name.size()});
+        const std::string content = file_hash(file);
+        if (content.empty()) return {};
+        hash.part(content);
+    }
+    return hash.hex();
+}
+
+std::string old_code_hash(const fs::path& library) {
+    const std::vector<fs::path> files = code_files(library);
+    if (files.empty()) return {};
     std::uint64_t hash = 14695981039346656037ull;
     const auto add = [&hash](const char* bytes, std::size_t size) {
         for (std::size_t i = 0; i < size; ++i) hash = (hash ^ static_cast<unsigned char>(bytes[i])) * 1099511628211ull;
@@ -1394,6 +1446,45 @@ std::string stack_fingerprint(const std::vector<ModInfo>& list) {
     return text;
 }
 
+namespace {
+
+// An answer of a Nebula before v2, found to stand for what the mod still is: its digest then and now.
+struct RenewedAnswer {
+    std::string mod;
+    std::string before;
+    std::string now;
+};
+
+// Puts the new digests into mods.ini in place of the old ones, nothing else of it changed, so the old form is asked about
+// once. A file that cannot be written keeps the old form, and the next start tries again.
+void store_renewed(const fs::path& file, const std::vector<RenewedAnswer>& renewed) {
+    std::istringstream in(read_text(file));
+    std::string out;
+    std::string line;
+    std::string mod;
+    while (std::getline(in, line)) {
+        const bool returned = !line.empty() && line.back() == '\r';
+        if (returned) line.pop_back();
+        if (line.size() >= 2u && line.front() == '[' && line.back() == ']') {
+            mod = unescape_key(std::string_view(line).substr(1, line.size() - 2u));
+        } else if (line.starts_with("code_ok=") || line.starts_with("code_no=") || line.starts_with("permission.")) {
+            const std::size_t at = line.find_last_of("= ") + 1u;
+            for (const RenewedAnswer& one : renewed) {
+                if (one.mod != mod || std::string_view(line).substr(at) != one.before) continue;
+                line.replace(at, std::string::npos, one.now);
+                break;
+            }
+        }
+        out += line;
+        out += returned ? "\r\n" : "\n";
+    }
+    if (!io::write_file_atomically(file, out)) {
+        std::fprintf(stderr, "[mods] the answers could not be stored in their new form: %s\n", galaxy::path_text(file).c_str());
+    }
+}
+
+}  // namespace
+
 std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
     // (The packs' categories wait for start_texture_sorting's index and are counted again when it is ready.)
     fs::path folder;
@@ -1410,6 +1501,7 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
     std::error_code error;
     if (folder.empty() || !fs::is_directory(folder, error)) return mods;
     const std::map<std::string, SavedMod> saved = read_saved(file);
+    std::vector<RenewedAnswer> renewed;
     std::vector<fs::path> dirs;
     bool folder_unreadable = false;
     for (const auto& entry : entries_of(folder, &folder_unreadable)) {
@@ -1616,8 +1708,27 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
                                  mod.problem.c_str());
                 }
                 mod.code_token = plugin_token(dir, *manifest);
-                mod.code_allowed = !mod.code_token.empty() && s != nullptr && s->code_ok == mod.code_token;
-                mod.code_declined = !mod.code_token.empty() && !mod.code_allowed && s != nullptr && s->code_no == mod.code_token;
+                // An answer stored before v2 stands for the same files, and is stored again for the files' SHA-256 (M-6).
+                const auto given_for_it = [&](const std::string& stored) {
+                    if (mod.code_token.empty() || stored.empty()) return false;
+                    if (stored == mod.code_token) return true;
+                    if (stored.size() != kOldDigest || stored != old_plugin_token(dir, *manifest)) return false;
+                    renewed.push_back({mod.id, stored, mod.code_token});
+                    return true;
+                };
+                mod.code_allowed = s != nullptr && given_for_it(s->code_ok);
+                mod.code_declined = !mod.code_allowed && s != nullptr && given_for_it(s->code_no);
+                for (const luma::Permission& permission : manifest->permissions) {
+                    for (const std::string& root : permission.roots) mod.root_hashes[root] = file_hash(dir / fs::path(from_utf8(root)));
+                    const auto answer = mod.permission_answers.find(permission.name);
+                    if (answer == mod.permission_answers.end() || answer->second.digest.size() != kOldDigest ||
+                        answer->second.digest != old_permission_digest(permission)) {
+                        continue;
+                    }
+                    std::string now = permission_digest(permission, mod.root_hashes);
+                    renewed.push_back({mod.id, std::move(answer->second.digest), now});
+                    answer->second.digest = std::move(now);
+                }
                 mod.code_changed = !mod.code_token.empty() && !mod.code_allowed && !mod.code_declined && s != nullptr &&
                                    (!s->code_ok.empty() || !s->code_no.empty());
                 // Every mod's code is off after a crash that named none, but a dev mod's and the harness's own.
@@ -1896,6 +2007,7 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         mod.changes = std::move(changes);
     }
     settle_mods(mods);
+    if (!renewed.empty()) store_renewed(file, renewed);
     return mods;
 }
 

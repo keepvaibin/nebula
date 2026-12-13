@@ -634,6 +634,9 @@ set(render_src runtime/src/render)
 # The update core of the desktop hosts (runtime/src/update), with a stand-in transport and platform.
 galaxy_test(galaxy_update_tests SOURCES ${rt}/update/update.cpp ${rt}/update/update_crypto.cpp ${rt}/update/update_tests.cpp
     LIBS galaxy_atomic_file shell32 ARGS "${CMAKE_CURRENT_SOURCE_DIR}/installer/release-public-key.xml")
+# The net services through a kernel of the test's own: redirects between two servers, a pipe's rights, the address rules.
+galaxy_test(galaxy_luma_net_tests SOURCES ${rt}/luma_net_tests.cpp LIBS galaxy_native_host)
+target_compile_definitions(galaxy_luma_net_tests PRIVATE NET_CERTIFICATES="${CMAKE_CURRENT_SOURCE_DIR}/tests/mods/net/mods/net-http/certs")
 galaxy_test(galaxy_live_controls_engine_tests SOURCES ${rt}/input/live_controls_engine_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_input_hotplug_tests SOURCES ${rt}/input/input_hotplug_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_raw_mouse_win32_tests SOURCES ${rt}/input/raw_mouse_win32_tests.cpp LIBS galaxy_native_host)

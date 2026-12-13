@@ -33,9 +33,14 @@ struct PluginFile {
     std::vector<std::string> code_layers;
 };
 
-// A hex hash of every file in a plugin library's folder (names and contents), so the files it ships with count too.
-// Empty when the folder can't be read. The player's permission is tied to this hash.
+// The SHA-256 (64 hex digits) of every file in a plugin library's folder (names and contents), so the files it ships with
+// count too. Empty when the folder can't be read. The player's permission is tied to this hash.
 [[nodiscard]] std::string code_hash(const std::filesystem::path& library);
+// The SHA-256 of one file's content; empty when it cannot be read.
+[[nodiscard]] std::string file_hash(const std::filesystem::path& file);
+// The same files' hash as Nebula took it before v2 (64-bit FNV-1a, 16 hex digits): only to find that an answer stored with
+// it was given for these files, which then keep it under code_hash.
+[[nodiscard]] std::string old_code_hash(const std::filesystem::path& library);
 
 // A galaxy from a .luma's luma.json.
 struct GalaxyToAdd {
