@@ -40,7 +40,7 @@ pub const NO_TEXTURE_MATRIX: u8 = 0xFF;
 
 /// One corner of a source group, by what it holds. `coord` and `texture_matrix` by coordinate number, as many as its
 /// group's `coordinates`; NO_TEXTURE_MATRIX where the group has no texture matrix number.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct Corner {
     pub position: u32,
     pub normal: u32,
@@ -58,7 +58,7 @@ impl Corner {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct GroupIr {
     pub attributes: u64,
     /// Which coordinate numbers its corners carry.
@@ -70,7 +70,7 @@ pub struct GroupIr {
     pub use_table: Vec<u32>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct ShapeIr {
     pub matrix_type: u8,
     pub radius: f32,

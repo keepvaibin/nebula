@@ -70,6 +70,18 @@ inline constexpr unsigned kFadeSteps = 16u;
     const auto step = static_cast<unsigned>(share * static_cast<float>(kFadeSteps) + 0.5f);
     return step < 1u ? 1u : (step > kFadeSteps - 1u ? kFadeSteps - 1u : step);
 }
+// The deepest level the governor may reach. While the tracer runs, its structures hold the curved meshes refined
+// whole (rt_geometry.cpp), and the raster must stand on the same surface: past level 4 the raster drops the refined
+// triangles the structures keep, and every ray that leaves the raster's plain facet starts under or over the traced
+// round shape (black diamonds and neon grass on curved ground, 100329 / 100358 / 101205: 4,605 such pixels at levels 0
+// to 4, 1,246,779 at level 6). Level 4 leaves out far scenery under 32 pixels and refines where the plain triangles
+// stand 4 pixels or more off the round shape; the resolution then answers for the rest of the budget.
+inline constexpr unsigned kDetailDeepestTraced = 4u;
+static_assert(kDetailDeepestTraced < kDetailLevelCount - 1u, "the traced limit keeps curved surfaces refined");
+[[nodiscard]] constexpr unsigned detail_deepest_level(bool traced) noexcept {
+    return traced ? kDetailDeepestTraced : kDetailLevelCount - 1u;
+}
+
 // The eased level after `ms` towards `level`, at one level each kDetailFadeMs.
 [[nodiscard]] inline float ease_detail_level(float eased, unsigned level, double ms) noexcept {
     const float step = static_cast<float>((ms > 0.0 ? ms : 0.0) / kDetailFadeMs);
@@ -108,7 +120,7 @@ public:
         if (gpu_ms > 0.9 * budget_ms) {
             room_ = {};
             over_.add(elapsed);
-            if (over_.pictures >= kOverPictures && over_.ms >= kOverMs && level_ + 1u < kDetailLevelCount) {
+            if (over_.pictures >= kOverPictures && over_.ms >= kOverMs && level_ < deepest_) {
                 saved_ms_ = gpu_ms;
                 measuring_ = true;
                 change(level_ + 1u);
@@ -137,16 +149,28 @@ public:
             saved = 0.0;
         }
     }
-    // A test's level (--diagnostics detail-steps, a run of fixed steps); the measurements start again.
+    // A test's level (--diagnostics detail-steps, a run of fixed steps), never past the deepest; the measurements start
+    // again.
     void set_level(unsigned level) noexcept {
-        const unsigned held = level < kDetailLevelCount ? level : kDetailLevelCount - 1u;
+        const unsigned held = level < deepest_ ? level : deepest_;
         if (held != level_) {
             measuring_ = false;
             change(held);
         }
     }
+    // The deepest level it may reach (detail_deepest_level). A level past it is left at once, without the settle wait:
+    // the picture must not stand on a surface the tracer does not hold for even one more frame.
+    void set_deepest(unsigned deepest) noexcept {
+        deepest_ = deepest < kDetailLevelCount ? deepest : kDetailLevelCount - 1u;
+        if (level_ > deepest_) {
+            measuring_ = false;
+            change(deepest_);
+        }
+    }
+    [[nodiscard]] unsigned deepest() const noexcept { return deepest_; }
     [[nodiscard]] unsigned level() const noexcept { return level_; }
-    [[nodiscard]] bool lowest() const noexcept { return level_ + 1u == kDetailLevelCount; }
+    // At the deepest level it may reach: the resolution answers for what is left over (DynamicResolution).
+    [[nodiscard]] bool lowest() const noexcept { return level_ == deepest_; }
 
 private:
     struct Run {
@@ -162,6 +186,7 @@ private:
         since_change_ = over_ = room_ = {};
     }
     unsigned level_ = 0u;
+    unsigned deepest_ = kDetailLevelCount - 1u;
     Run since_change_;
     Run over_;
     Run room_;

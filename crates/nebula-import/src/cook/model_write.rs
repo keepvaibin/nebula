@@ -1,9 +1,9 @@
 //! ModelIr to the flat block native/include/nebula_model.h describes.
 
 use super::constant_rows;
-use super::curves::{self, Curves, Vertex};
 use super::mesh_order;
 use super::model_ir::*;
+use super::pn_aen;
 use super::pipeline_list;
 use super::programs::{self, Written};
 use anyhow::{bail, Context, Result};
@@ -223,7 +223,7 @@ pub struct MeshStreams {
     /// The plain mesh's vertices; those past it are refinement's.
     pub base_vertices: u32,
     pub refined_indices: Vec<u32>,
-    /// The largest bow of a plain edge the refined triangles round (curves::refine), model units; 0 with none.
+    /// The largest bow of a plain edge the refined triangles round (pn_aen), model units; 0 with none.
     pub refined_bow: f32,
 }
 
@@ -270,8 +270,10 @@ pub fn corner_normal(a: &ArraysIr, attr: u64, c: &Corner) -> [[f32; 3]; 3] {
 }
 
 /// A shape's groups as one mesh. Each corner's matrix resolves through its group's table, an entry of NEBULA_NONE32 keeping
-/// the previous group's.
-pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result<MeshStreams> {
+/// the previous group's. With `refined` (the shape's part of the model's watertight surface, pn_aen) the refined
+/// triangles follow: they name the plain mesh's vertices where they use a corner, and the refinement's own vertices,
+/// appended after the plain mesh, where they use a point it made.
+pub fn flatten(a: &ArraysIr, shape: &ShapeIr, refined: Option<&pn_aen::ShapeRefine>) -> Result<MeshStreams> {
     let mut out = MeshStreams::default();
     out.coordinates = vec![false; shape.groups.iter().map(|g| g.coordinates.len()).max().unwrap_or(0)];
     for group in &shape.groups {
@@ -285,17 +287,9 @@ pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result
     }
     let room = out.coordinates.len();
     let mut seen: HashMap<CornerKey, u32> = HashMap::new();
-    let mut table: Vec<u32> = Vec::new();
-    let mut plans: Vec<GroupRefine> = Vec::new();
-    for group in &shape.groups {
-        if table.len() < group.use_table.len() {
-            table.resize(group.use_table.len(), NONE);
-        }
-        for (k, &entry) in group.use_table.iter().enumerate() {
-            if entry != NONE {
-                table[k] = entry;
-            }
-        }
+    let tables = pn_aen::group_tables(shape);
+    let mut mesh_of: Vec<Vec<u32>> = Vec::with_capacity(shape.groups.len());
+    for (group, table) in shape.groups.iter().zip(&tables) {
         let attr = group.attributes;
         if attr & ATTR_NORMAL != 0 {
             out.attributes |= MESH_NORMAL;
@@ -308,12 +302,10 @@ pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result
                 out.attributes |= MESH_COLOR0 << k;
             }
         }
-        let curve_data = curved.filter(|_| attr & ATTR_NORMAL != 0 && attr & ATTR_NBT == 0);
-        let mut mesh_of = vec![u32::MAX; group.corners.len()];
+        let mut of = vec![u32::MAX; group.corners.len()];
         for &i in &group.indices {
             let c = &group.corners[i as usize];
-            let local = if attr & ATTR_MATRIX != 0 { c.matrix as usize } else { 0 };
-            let resolved = u32::from(*table.get(local).unwrap_or(&0));
+            let resolved = pn_aen::resolved_matrix(table, attr, c);
             let mut key = CornerKey {
                 position: c.position,
                 normal: 0,
@@ -348,113 +340,57 @@ pub fn flatten(a: &ArraysIr, shape: &ShapeIr, curved: Option<&Curves>) -> Result
                 }
                 out.matrices.push(resolved);
             }
-            mesh_of[i as usize] = index;
+            of[i as usize] = index;
             out.indices.push(index);
         }
-        // Refinement mixes a group's corners; its vertices follow the whole plain mesh.
-        if curved.is_some() {
-            let corners: Vec<Vertex> = group.corners.iter().map(|c| corner_vertex(a, attr, &group.coordinates, c, curve_data)).collect();
-            let (added, indices, bow) = curves::refine(&corners, &group.indices);
-            let table_now: Vec<u32> = (0..table.len()).map(|k| u32::from(table[k])).collect();
-            plans.push(GroupRefine { corners: corners.len() as u32, mesh_of, added, indices, table: table_now, bow });
+        mesh_of.push(of);
+    }
+    out.base_vertices = out.positions.len() as u32;
+    if let Some(r) = refined.filter(|r| !r.indices.is_empty()) {
+        let at = out.base_vertices;
+        for v in &r.added {
+            out.positions.push(v.position);
+            out.normals.push(v.normal);
+            out.tangents.push([[0.0; 3]; 2]);
+            out.colors.push(v.color0);
+            out.colors1.push(v.color1);
+            out.push_coords(&v.uv);
+            out.matrices.push(v.matrix);
         }
+        for x in &r.indices {
+            out.refined_indices.push(match *x {
+                pn_aen::RefIndex::Corner { group, corner } => {
+                    let i = mesh_of.get(group as usize).and_then(|of| of.get(corner as usize)).copied().unwrap_or(u32::MAX);
+                    if i == u32::MAX {
+                        bail!("a refined triangle names corner {corner} of group {group}, which no plain triangle uses");
+                    }
+                    i
+                }
+                pn_aen::RefIndex::Added(i) => at + i,
+            });
+        }
+        out.refined_bow = r.bow;
     }
     let first = out.matrices.first().copied().unwrap_or(0);
     out.single_matrix = if out.matrices.iter().all(|&m| m == first) { first } else { NONE };
-    out.base_vertices = out.positions.len() as u32;
-    if plans.iter().any(|p| !p.added.is_empty()) {
-        out.refined_bow = plans.iter().filter(|p| !p.added.is_empty()).fold(0.0f32, |m, p| m.max(p.bow));
-        for plan in plans {
-            let at = out.positions.len() as u32;
-            for v in &plan.added {
-                out.positions.push(v.position);
-                out.normals.push(v.normal);
-                out.tangents.push([v.tangent, v.binormal]);
-                out.colors.push(v.color0);
-                out.colors1.push(v.color1);
-                out.push_coords(&v.uv);
-                out.matrices.push(plan.table.get(v.matrix as usize).copied().unwrap_or(first));
-            }
-            out.refined_indices.extend(plan.indices.iter().map(|&i| if i < plan.corners { plan.mesh_of[i as usize] } else { at + i - plan.corners }));
-        }
-    }
     Ok(out)
 }
 
-struct GroupRefine {
-    corners: u32,
-    mesh_of: Vec<u32>,
-    added: Vec<Vertex>,
-    indices: Vec<u32>,
-    table: Vec<u32>,
-    bow: f32,
+/// A model's meshes as the cook writes them, and the draw tables they name: the model's own, with the envelopes,
+/// draw matrices and inverse binds its refined vertices that blend joints added after them (pn_aen).
+pub struct ModelMeshes {
+    pub meshes: Vec<MeshStreams>,
+    pub draw_matrices: Vec<(u8, u32)>,
+    pub envelopes: Vec<Vec<(u32, f32)>>,
+    pub inverse_binds: Vec<[f32; 12]>,
+    pub refine: pn_aen::ModelRefine,
 }
 
-/// A group's corner as refinement reads it: its matrix by the group's own number, its curve data where the group has any.
-pub fn corner_vertex(a: &ArraysIr, attr: u64, coordinates: &[bool], c: &Corner, curved: Option<&Curves>) -> Vertex {
-    let n = corner_normal(a, attr, c);
-    let mut v = Vertex {
-        position: a.positions.get(c.position as usize).copied().unwrap_or([0.0; 3]),
-        normal: n[0],
-        tangent: n[1],
-        binormal: n[2],
-        matrix: if attr & ATTR_MATRIX != 0 { u32::from(c.matrix) } else { 0 },
-        color0: if attr & ATTR_COLOR0 != 0 { a.colors[0].get(c.color[0] as usize).copied().unwrap_or(0) } else { 0 },
-        color1: if attr & (ATTR_COLOR0 << 1) != 0 { a.colors[1].get(c.color[1] as usize).copied().unwrap_or(0) } else { 0 },
-        ..Vertex::default()
-    };
-    v.uv = coordinates.iter().enumerate().map(|(k, &present)| if present { a.coord(k, c.coord_at(k)) } else { [0.0; 2] }).collect();
-    if let Some(cd) = curved {
-        if (c.position as usize) < cd.places.len() {
-            v.bend = cd.bend_of(c.position, c.normal);
-            v.crease = cd.crease[c.position as usize];
-            v.place = cd.places[c.position as usize];
-            v.neighbour = cd.neighbour[c.position as usize];
-            v.second = cd.second[c.position as usize];
-        } else {
-            v.place = 0xFFFF_FFFF;
-            v.second = curves::NO_PLACE;
-        }
-    }
-    v
-}
-
-/// What the curve analysis reads of a model: its shared arrays up to the last entry a plain-normal group uses, and the
-/// triangles of those groups.
-pub fn curve_input(ir: &ModelIr) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<(u32, u32)>)> {
-    let a = &ir.arrays;
-    if a.positions.is_empty() || a.normals.is_empty() || !a.nbt.is_empty() {
-        return None;
-    }
-    let mut corners = Vec::new();
-    let (mut most_position, mut most_normal) = (0u32, 0u32);
-    for shape in &ir.shapes {
-        if shape.groups.first().is_some_and(|g| g.attributes & ATTR_NBT != 0) {
-            continue;
-        }
-        for group in &shape.groups {
-            if group.attributes & ATTR_NORMAL == 0 {
-                continue;
-            }
-            for &i in &group.indices {
-                let c = &group.corners[i as usize];
-                corners.push((c.position, c.normal));
-                most_position = most_position.max(c.position);
-                most_normal = most_normal.max(c.normal);
-            }
-        }
-    }
-    if corners.is_empty() {
-        return None;
-    }
-    let positions = a.positions.get(..=most_position as usize).unwrap_or(&a.positions).to_vec();
-    let normals = a.normals.get(..=most_normal as usize).unwrap_or(&a.normals).to_vec();
-    Some((positions, normals, corners))
-}
-
-pub fn model_curves(ir: &ModelIr) -> Option<Curves> {
-    let (positions, normals, corners) = curve_input(ir)?;
-    curves::analyse(&positions, &normals, &corners)
+/// The model's watertight surface (pn_aen::refine_model), then each shape as one mesh with it.
+pub fn model_meshes(ir: &ModelIr) -> Result<ModelMeshes> {
+    let refine = pn_aen::refine_model(ir)?;
+    let meshes = ir.shapes.iter().enumerate().map(|(i, s)| flatten(&ir.arrays, s, refine.shapes.get(i).and_then(Option::as_ref))).collect::<Result<Vec<_>>>()?;
+    Ok(ModelMeshes { meshes, draw_matrices: refine.draw_matrices.clone(), envelopes: refine.envelopes.clone(), inverse_binds: refine.inverse_binds.clone(), refine })
 }
 
 struct Blob(Vec<u8>);
@@ -527,7 +463,13 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
             }
         }
     }
-    let curved = model_curves(ir);
+    let ModelMeshes { meshes: mut flat, draw_matrices, envelopes, inverse_binds, refine } = model_meshes(ir)?;
+    // What each material's alpha is (opacity_symbolic), the cutouts' coverage kept through their maps' generated levels,
+    // then each card trimmed to the texels that can pass (card_trim): all before a mesh's record is written.
+    let opacity = super::opacity_symbolic::classify_model(ir, &flat);
+    let mut records = ir.records.clone();
+    cutout_coverage(ir, &opacity, &mut records)?;
+    let (bent, _trim) = super::card_trim::trim_and_bend(ir, &mut flat, &opacity, &records);
     let mut b = Blob(vec![0u8; HEADER_WORDS * 4]);
     let mut strings: Vec<(usize, String)> = Vec::new();
     // Joints.
@@ -595,19 +537,19 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     }
     b.align(4);
     let draw_matrices_at = b.at();
-    for &(flag, index) in &ir.draw_matrices {
+    for &(flag, index) in &draw_matrices {
         b.u32(u32::from(flag));
         b.u32(index);
     }
     let envelopes_at = b.at();
     let mut first_mix = 0u32;
-    for e in &ir.envelopes {
+    for e in &envelopes {
         b.u32(first_mix);
         b.u32(e.len() as u32);
         first_mix += e.len() as u32;
     }
     let mixes_at = b.at();
-    for e in &ir.envelopes {
+    for e in &envelopes {
         for &(joint, weight) in e {
             b.u32(u32::from(joint));
             b.f32(weight);
@@ -615,7 +557,7 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     }
     b.align(16);
     let inverse_binds_at = b.at();
-    for m in &ir.inverse_binds {
+    for m in &inverse_binds {
         b.fs(m);
     }
     let important_at = b.at();
@@ -627,8 +569,7 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     let meshes_at = b.at();
     let mut mesh_slots = Vec::with_capacity(ir.shapes.len());
     let mut meshes = Vec::with_capacity(ir.shapes.len());
-    for shape in &ir.shapes {
-        let mut streams = flatten(&ir.arrays, shape, curved.as_ref())?;
+    for (shape, mut streams) in ir.shapes.iter().zip(flat.drain(..)) {
         // Opaque meshes in the vertex cache's order; what blends keeps its order, which shows.
         // Fur keeps its order too: the last corner to name a position gives that position's growth.
         if ir.materials.get(shape.material as usize).is_some_and(|m| !m.name.contains("Fur") && m.blend_type == 0 && m.depth_test != 0 && m.depth_write != 0) {
@@ -978,8 +919,8 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     let images_at = b.at();
     // Texture records.
     // Each named for the first texture of the model that shows it, `<model stem>/<texture>` (texture::name_record).
-    let mut record_at = Vec::with_capacity(ir.records.len());
-    for (i, r) in ir.records.iter().enumerate() {
+    let mut record_at = Vec::with_capacity(records.len());
+    for (i, r) in records.iter().enumerate() {
         b.align(32);
         record_at.push(b.at());
         let start = b.0.len();
@@ -1005,10 +946,10 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
         Section::records(*b"JNTS", joints_at, count(ir.joints.len()), JOINT_BYTES as u32),
         Section::records(*b"STEP", steps_at, steps, 8),
         Section::records(*b"JMSH", joint_meshes_at, first_mesh, 4),
-        Section::records(*b"DMTX", draw_matrices_at, count(ir.draw_matrices.len()), 8),
-        Section::records(*b"ENVL", envelopes_at, count(ir.envelopes.len()), 8),
+        Section::records(*b"DMTX", draw_matrices_at, count(draw_matrices.len()), 8),
+        Section::records(*b"ENVL", envelopes_at, count(envelopes.len()), 8),
         Section::records(*b"MIXS", mixes_at, first_mix, 8),
-        Section::records(*b"IBND", inverse_binds_at, count(ir.inverse_binds.len()), 48),
+        Section::records(*b"IBND", inverse_binds_at, count(inverse_binds.len()), 48),
         Section::records(*b"IMPT", important_at, count(ir.important.len()), 4),
         // A mesh's coordinate table and a material's parts lie inside their section's span.
         Section::span(*b"MESH", meshes_at, materials_at - meshes_at, count(ir.shapes.len()), MESH_BYTES as u32),
@@ -1034,6 +975,13 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
             b.u32(*w);
         }
         table.push(Section { name: *b"RTGN", flags: 0, at, size: b.at() - at, count: records.len() as u32, stride: RTGN_BYTES as u32 });
+    }
+    // The cook's optional sections (flags 0: a reader that does not know one skips it), each 4-aligned, before RTMT.
+    for (name, bytes, count, stride) in cook_sections(ir, &meshes, &opacity, &refine, &bent, &draw_matrices, &records) {
+        b.align(4);
+        let at = b.at();
+        b.0.extend_from_slice(&bytes);
+        table.push(Section { name, flags: 0, at, size: b.at() - at, count, stride });
     }
     // RTMT, for the tracer alone and optional (Section flags 0: a reader that does not know it skips it): what a ray
     // reads of each material, a record a material and then the stage copies they point at (rt_measure.rs). Written
@@ -1105,8 +1053,7 @@ fn references_by_name(ir: &ModelIr, used: HashMap<u32, super::debake::Reference>
 /// What a model's materials are judged against in de-baking (debake.rs Reference), by lower-case material name: the
 /// references its far twins take. A material its meshes do not de-bake has none.
 pub fn debake_references(ir: &ModelIr, stem: &str) -> HashMap<String, super::debake::Reference> {
-    let curved = model_curves(ir);
-    let Ok(meshes) = ir.shapes.iter().map(|s| flatten(&ir.arrays, s, curved.as_ref())).collect::<Result<Vec<MeshStreams>>>() else {
+    let Ok(ModelMeshes { meshes, .. }) = model_meshes(ir) else {
         return HashMap::new();
     };
     let (_, used) = debake_gains(ir, stem, &meshes, &HashMap::new());
@@ -1260,6 +1207,213 @@ fn debake_gains_in(
         return (gains, used);
     }
     super::debake::gains_with(&inputs, &strength, shared)
+}
+
+/// Coverage-preserving generated levels (texture::preserve_cutout_coverage) for every record all of whose users
+/// agree: a record's users are the slots of the drawn materials that name a texture of it, and each must be a cutout
+/// decided by that slot's map alone with one and the same pass table. Returns how many records changed.
+pub fn cutout_coverage(ir: &ModelIr, opacity: &[Option<super::opacity_symbolic::MaterialOpacity>], records: &mut [Vec<u8>]) -> Result<u32> {
+    // Per record: None no user yet; Some(None) users disagree; Some(Some(test)) all agree on test.
+    let mut agreed: Vec<Option<Option<([bool; 256], bool)>>> = vec![None; records.len()];
+    for (mi, m) in ir.materials.iter().enumerate() {
+        let Some(o) = opacity.get(mi).and_then(Option::as_ref) else { continue };
+        for (slot, &tex) in m.textures.iter().enumerate() {
+            let Some(t) = ir.textures.get(tex as usize) else { continue };
+            if t.record >= records.len() {
+                continue;
+            }
+            let want = o
+                .texel
+                .as_ref()
+                .filter(|x| x.slot as usize == slot && x.threshold.is_some() && o.test == super::opacity_symbolic::AlphaTest::Cutout)
+                .map(|x| {
+                    let mut passes = [false; 256];
+                    for (a, p) in passes.iter_mut().enumerate() {
+                        *p = x.passes(a as f32 / 255.0);
+                    }
+                    (passes, x.rising)
+                });
+            agreed[t.record] = match (agreed[t.record], want) {
+                (None, w) => Some(w),
+                (Some(Some(a)), Some(w)) if a == w => Some(Some(a)),
+                _ => Some(None),
+            };
+        }
+    }
+    let mut changed = 0;
+    for (r, a) in agreed.iter().enumerate() {
+        if let Some(Some((passes, rising))) = a {
+            if super::texture::preserve_cutout_coverage(&mut records[r], passes, *rising)? {
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// SKN4: a record a mesh (its first vertex's place among the section's vertices, its vertex count; 0, 0 for a mesh of
+/// one matrix), then 16 bytes a vertex: four joints u16, four weights unorm16 summing to 65535 (pn_aen::top4; a
+/// rigid vertex (j, 0, 0, 0 | 65535, 0, 0, 0)).
+pub const SKN4_RECORD_BYTES: u32 = 8;
+/// TANG: a record a refined mesh (first, count; 0, 0 for others), then 8 bytes a vertex: the MikkTSpace tangent of the
+/// final refined triangles (snorm16 x, y, z in the vertex's own space) and its sign (snorm16 w, +-32767).
+pub const TANG_RECORD_BYTES: u32 = 8;
+/// BNRM: a record a mesh (first, count; 0, 0 for a mesh with no clumped card), then 8 bytes a vertex: the shading
+/// normal Enhanced and RT read (card_trim bent normals; the authored normal elsewhere), snorm16 x, y, z, 0.
+pub const BNRM_RECORD_BYTES: u32 = 8;
+
+fn snorm16(v: f64) -> [u8; 2] {
+    ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()
+}
+
+/// A section of per-mesh records (first, count) and then each mesh's per-vertex items, or None when no mesh has any.
+fn per_vertex_section(items: Vec<Option<Vec<u8>>>, item_bytes: usize) -> Option<(Vec<u8>, u32)> {
+    if items.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut first = 0u32;
+    for it in &items {
+        let count = it.as_ref().map_or(0, |v| (v.len() / item_bytes) as u32);
+        out.extend_from_slice(&if count == 0 { 0 } else { first }.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        first += count;
+    }
+    for it in items.into_iter().flatten() {
+        out.extend_from_slice(&it);
+    }
+    Some((out, first))
+}
+
+struct TangentFaces<'a> {
+    indices: &'a [u32],
+    positions: &'a [[f64; 3]],
+    normals: &'a [[f64; 3]],
+    coords: &'a [[f32; 2]],
+    out: Vec<[f32; 4]>,
+}
+
+impl mikktspace::Geometry for TangentFaces<'_> {
+    fn num_faces(&self) -> usize {
+        self.indices.len() / 3
+    }
+    fn num_vertices_of_face(&self, _face: usize) -> usize {
+        3
+    }
+    fn position(&self, face: usize, vert: usize) -> [f32; 3] {
+        let p = self.positions[self.indices[face * 3 + vert] as usize];
+        [p[0] as f32, p[1] as f32, p[2] as f32]
+    }
+    fn normal(&self, face: usize, vert: usize) -> [f32; 3] {
+        let n = self.normals[self.indices[face * 3 + vert] as usize];
+        [n[0] as f32, n[1] as f32, n[2] as f32]
+    }
+    fn tex_coord(&self, face: usize, vert: usize) -> [f32; 2] {
+        self.coords[self.indices[face * 3 + vert] as usize]
+    }
+    fn set_tangent_encoded(&mut self, tangent: [f32; 4], face: usize, vert: usize) {
+        self.out[face * 3 + vert] = tangent;
+    }
+}
+
+/// A refined mesh's MikkTSpace tangents over its refined triangles, in bind space and then each vertex's own: by
+/// vertex (MikkTSpace gives a corner's; corners of one vertex agree but where it splits a vertex, and there their sum
+/// is taken, Gram-Schmidt against the normal, the sign the majority's).
+pub fn mesh_tangents(m: &MeshStreams, binds: &pn_aen::BindSpace, draw: &[(u8, u32)]) -> Option<Vec<[f32; 4]>> {
+    if m.refined_indices.is_empty() || m.attributes & MESH_NORMAL == 0 || !m.has_coord(0) {
+        return None;
+    }
+    let positions: Vec<[f64; 3]> = (0..m.positions.len()).map(|i| pn_aen::point_to_bind(binds, draw, m.matrices[i], m.positions[i])).collect();
+    let normals: Vec<[f64; 3]> = (0..m.normals.len()).map(|i| pn_aen::normal_to_bind(binds, draw, m.matrices[i], m.normals[i])).collect();
+    let coords: Vec<[f32; 2]> = (0..m.positions.len()).map(|i| m.coord(i, 0)).collect();
+    let mut faces = TangentFaces { indices: &m.refined_indices, positions: &positions, normals: &normals, coords: &coords, out: vec![[1.0, 0.0, 0.0, 1.0]; m.refined_indices.len()] };
+    if !mikktspace::generate_tangents(&mut faces) {
+        return None;
+    }
+    let mut sum = vec![[0.0f64; 4]; m.positions.len()];
+    for (k, &v) in m.refined_indices.iter().enumerate() {
+        let t = faces.out[k];
+        let s = &mut sum[v as usize];
+        s[0] += t[0] as f64;
+        s[1] += t[1] as f64;
+        s[2] += t[2] as f64;
+        s[3] += t[3] as f64;
+    }
+    Some(
+        (0..m.positions.len())
+            .map(|i| {
+                let n = normals[i];
+                let s = sum[i];
+                let along = s[0] * n[0] + s[1] * n[1] + s[2] * n[2];
+                let t = [s[0] - n[0] * along, s[1] - n[1] * along, s[2] - n[2] * along];
+                let local = pn_aen::vector_from_bind(binds, draw, m.matrices[i], t);
+                [local[0] as f32, local[1] as f32, local[2] as f32, if s[3] < 0.0 { -1.0 } else { 1.0 }]
+            })
+            .collect(),
+    )
+}
+
+/// The cook's optional sections, in order: OPAC (opacity_symbolic), THIN (thin_geom), SKN4, TANG, BNRM and RTOM
+/// (omm_bake). Each (name, bytes, record count, record stride).
+#[allow(clippy::too_many_arguments)]
+fn cook_sections(
+    ir: &ModelIr,
+    meshes: &[MeshStreams],
+    opacity: &[Option<super::opacity_symbolic::MaterialOpacity>],
+    refine: &pn_aen::ModelRefine,
+    bent: &[Option<Vec<[f32; 3]>>],
+    draw: &[(u8, u32)],
+    records: &[Vec<u8>],
+) -> Vec<([u8; 4], Vec<u8>, u32, u32)> {
+    let mut out = Vec::new();
+    if !ir.materials.is_empty() {
+        out.push((*b"OPAC", super::opacity_symbolic::opac_section(opacity), ir.materials.len() as u32, super::opacity_symbolic::OPAC_BYTES as u32));
+        let cull: Vec<u8> = ir.materials.iter().map(|m| m.cull).collect();
+        let triangles: Vec<(u32, [u32; 3])> = refine.triangle_places.iter().zip(&ir.shapes).flat_map(|(t, s)| t.iter().map(move |p| (s.material, *p))).collect();
+        let thin = super::thin_geom::classify(ir.materials.len(), &cull, &triangles);
+        out.push((*b"THIN", super::thin_geom::thin_section(&thin), ir.materials.len() as u32, 1));
+    }
+    let skin: Vec<Option<Vec<u8>>> = meshes
+        .iter()
+        .map(|m| {
+            (m.single_matrix == NONE).then(|| {
+                let mut v = Vec::with_capacity(m.matrices.len() * 16);
+                for &dm in &m.matrices {
+                    let w = pn_aen::draw_matrix_weights(draw, &refine.envelopes, dm).unwrap_or_default();
+                    let (j, q) = pn_aen::top4(&w);
+                    for x in j.iter().chain(q.iter()) {
+                        v.extend_from_slice(&x.to_le_bytes());
+                    }
+                }
+                v
+            })
+        })
+        .collect();
+    if let Some((bytes, _)) = per_vertex_section(skin, 16) {
+        out.push((*b"SKN4", bytes, meshes.len() as u32, SKN4_RECORD_BYTES));
+    }
+    let binds = pn_aen::bind_space(ir);
+    let tangents: Vec<Option<Vec<u8>>> = meshes
+        .iter()
+        .map(|m| {
+            mesh_tangents(m, &binds, draw).map(|t| {
+                t.iter().flat_map(|x| [snorm16(x[0] as f64), snorm16(x[1] as f64), snorm16(x[2] as f64), snorm16(x[3] as f64)].concat()).collect()
+            })
+        })
+        .collect();
+    if let Some((bytes, _)) = per_vertex_section(tangents, 8) {
+        out.push((*b"TANG", bytes, meshes.len() as u32, TANG_RECORD_BYTES));
+    }
+    let normals: Vec<Option<Vec<u8>>> =
+        bent.iter().map(|b| b.as_ref().map(|n| n.iter().flat_map(|x| [snorm16(x[0] as f64), snorm16(x[1] as f64), snorm16(x[2] as f64), [0, 0]].concat()).collect())).collect();
+    if let Some((bytes, _)) = per_vertex_section(normals, 8) {
+        out.push((*b"BNRM", bytes, meshes.len() as u32, BNRM_RECORD_BYTES));
+    }
+    let mut omm = super::omm_bake::OmmStats::default();
+    if let Some(bytes) = super::omm_bake::rtom_section(ir, meshes, opacity, records, &mut omm) {
+        out.push((*b"RTOM", bytes, meshes.len() as u32, super::omm_bake::RTOM_BYTES as u32));
+    }
+    out
 }
 
 /// One entry of a model's section table (nebula_model.h NebulaModelSection).

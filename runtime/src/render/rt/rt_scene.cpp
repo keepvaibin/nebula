@@ -163,8 +163,11 @@ void Scene::place(std::uint32_t rows_at, std::uint32_t id, std::uint32_t mask, s
     placed.spare = 0u;
 }
 
-void Scene::place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, std::uint32_t kind) {
-    place(0u, id, mask, structure, Faces::Both, kind);
+// A skinned draw: its vertices posed in the world's space, its faces its material's as a placed draw's (faces_of_cull).
+// The pass turns them by the view's determinant (positive: a camera does not mirror), so a posed triangle's turn is the
+// one the raster culls by.
+void Scene::place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces, std::uint32_t kind) {
+    place(0u, id, mask, structure, faces, kind);
     placed_.back().from = kPlaceFromView;
 }
 

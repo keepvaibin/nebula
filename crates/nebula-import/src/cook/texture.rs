@@ -1190,11 +1190,229 @@ pub fn record_level0(record: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     Some((w, h, out))
 }
 
+/// Every level of a record as RGBA8 texels, as the runtime samples them (expand_record_level): (width, height, texels)
+/// a level. None for a record that is not one (too short, a bad layout).
+pub fn record_levels(record: &[u8]) -> Option<Vec<(u32, u32, Vec<[u8; 4]>)>> {
+    if record.len() < HEADER || &record[..8] != MAGIC {
+        return None;
+    }
+    let word = |at: usize| u32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]]);
+    let (width, height, levels, layout) = (word(16), word(20), word(24), record[28]);
+    if width == 0 || height == 0 || levels == 0 || levels > MAX_LEVELS || layout > LAYOUT_ASTC4 {
+        return None;
+    }
+    let mut at = HEADER;
+    let mut out = Vec::with_capacity(levels as usize);
+    for l in 0..levels {
+        let (w, h) = ((width >> l).max(1), (height >> l).max(1));
+        let bytes = record_level_bytes(w, h, layout);
+        let src = record.get(at..at + bytes)?;
+        out.push((w, h, expand_record_level(layout, src, w, h)));
+        at += bytes;
+    }
+    Some(out)
+}
+
+/// A cutout's levels made to keep its coverage (Castaño 2010, "Computing alpha mipmaps"): each level below the first
+/// has its alpha scaled so that the share of its texels the alpha test keeps is the first level's share, and every
+/// texel the test drops takes the colour of the nearest texel it keeps (so filtering at the cut's edge mixes in no
+/// colour from the dropped side). `passes[a]`: whether the test keeps texel alpha a; `rising`: whether more alpha keeps
+/// more (alpha at or above a threshold) rather than less.
+///
+/// A record whose levels were drawn by hand (NEBULA_TEXTURE_AUTHORED_LEVELS) keeps its levels' alpha as drawn and
+/// takes the colour pass alone; an L8 record (alpha is its luminance) is widened to LA8 first, so its colour stays its
+/// own. The record is rebuilt through record_of, so the hand-drawn judgement is made again on the bytes it now holds,
+/// the same one the runtime would make. Returns whether anything changed.
+pub fn preserve_cutout_coverage(record: &mut Vec<u8>, passes: &[bool; 256], rising: bool) -> Result<bool> {
+    let Some(mut levels) = record_levels(record) else { return Ok(false) };
+    let layout = record[28];
+    if is_block_layout(layout) {
+        // Blocks are opaque (cook_with keeps only opaque CMPR blocks): no texel to cut.
+        return Ok(false);
+    }
+    let (format, flags) = (record[29], record[30]);
+    let authored = flags & AUTHORED_LEVELS != 0;
+    let hashes = [u64::from_le_bytes(record[32..40].try_into().unwrap()), u64::from_le_bytes(record[40..48].try_into().unwrap())];
+    let keep = |a: u8| passes[a as usize];
+    let first_share = {
+        let level = &levels[0].2;
+        level.iter().filter(|t| keep(t[3])).count() as f64 / level.len() as f64
+    };
+    let mut changed = false;
+    if !authored && first_share > 0.0 && first_share < 1.0 {
+        for (_, _, level) in levels.iter_mut().skip(1) {
+            let share_at = |scale: f64| -> f64 {
+                level.iter().filter(|t| keep(scaled_alpha(t[3], scale, rising))).count() as f64 / level.len() as f64
+            };
+            // Coverage grows with the scale (rising) or with its inverse (falling, in scaled_alpha): bisect for the
+            // scale whose share is nearest the first level's, then take the nearer of the two bracketing scales.
+            let (mut lo, mut hi) = (0.0f64, 64.0f64);
+            for _ in 0..40 {
+                let mid = 0.5 * (lo + hi);
+                if share_at(mid) < first_share {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let scale = if (share_at(lo) - first_share).abs() <= (share_at(hi) - first_share).abs() { lo } else { hi };
+            let before = level.iter().filter(|t| keep(t[3])).count() as f64 / level.len() as f64;
+            if (share_at(scale) - first_share).abs() < (before - first_share).abs() {
+                for t in level.iter_mut() {
+                    let a = scaled_alpha(t[3], scale, rising);
+                    if a != t[3] {
+                        t[3] = a;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    for (w, h, level) in levels.iter_mut() {
+        changed |= bleed_kept_colour(level, *w as usize, *h as usize, &keep);
+    }
+    if !changed {
+        return Ok(false);
+    }
+    // L8 holds alpha as its luminance: a level whose alpha now differs from its colour needs LA8 (or RGBA8, where its
+    // colour channels differ).
+    let texels: Vec<Vec<[u8; 4]>> = levels.into_iter().map(|(_, _, t)| t).collect();
+    let fits = fitting_layout(&texels);
+    let layout = if rank(fits) > rank(layout) { fits } else { layout };
+    let width = u32::from_le_bytes(record[16..20].try_into().unwrap());
+    let height = u32::from_le_bytes(record[20..24].try_into().unwrap());
+    *record = record_of(width, height, format, flags & GENERATED_LEVELS, layout, hashes, &[], &texels)?;
+    Ok(true)
+}
+
+/// Alpha `a` scaled for coverage: up by `scale` where the test keeps high alpha, and its distance from 255 scaled
+/// where it keeps low alpha (scale above 1 keeps more texels either way).
+fn scaled_alpha(a: u8, scale: f64, rising: bool) -> u8 {
+    if rising {
+        (a as f64 * scale).round().clamp(0.0, 255.0) as u8
+    } else {
+        (255.0 - ((255 - a) as f64 / scale.max(1e-9)).round()).clamp(0.0, 255.0) as u8
+    }
+}
+
+/// Every texel the test drops takes the colour of the nearest kept texel (by steps across the level, breadth first,
+/// ties to the first found in row order): its alpha stays. Whether any colour changed.
+fn bleed_kept_colour(level: &mut [[u8; 4]], w: usize, h: usize, keep: &dyn Fn(u8) -> bool) -> bool {
+    let mut from: Vec<u32> = vec![u32::MAX; level.len()];
+    let mut queue = std::collections::VecDeque::new();
+    for (i, t) in level.iter().enumerate() {
+        if keep(t[3]) {
+            from[i] = i as u32;
+            queue.push_back(i);
+        }
+    }
+    if queue.is_empty() || queue.len() == level.len() {
+        return false;
+    }
+    while let Some(i) = queue.pop_front() {
+        let (x, y) = (i % w, i / w);
+        let source = from[i];
+        for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+            let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+            if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
+                continue;
+            }
+            let n = ny as usize * w + nx as usize;
+            if from[n] == u32::MAX {
+                from[n] = source;
+                queue.push_back(n);
+            }
+        }
+    }
+    let mut changed = false;
+    for i in 0..level.len() {
+        let s = from[i] as usize;
+        if s != i && s < level.len() {
+            let c = level[s];
+            let t = &mut level[i];
+            if t[0] != c[0] || t[1] != c[1] || t[2] != c[2] {
+                t[0] = c[0];
+                t[1] = c[1];
+                t[2] = c[2];
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     /// M-166 (withdrawn, closed by this test): record_level0 multiplies a record's sides in 32 bits, and that is safe because
     /// every record a mod gives meets verify_record first (the cook's bti path, M-168), whose sides are at most 16384: 2^28
     /// texels. A record of 65536 by 65536, whose texels would wrap to 0 in 32 bits, is refused before any level is read.
+    /// A cutout's levels keep the first level's coverage (Castaño 2010), and dropped texels take kept colour.
+    #[test]
+    fn cutout_levels_keep_the_first_levels_coverage() {
+        // A 16x16 level 0: an off-centre ellipse of alpha 255 on alpha 0, red inside, black outside; its generated
+        // levels box-filtered, so the edge goes soft (at many different alphas: the shape has no symmetry) and a
+        // GEQUAL 200 test loses coverage in the levels below.
+        let mut first = vec![[0u8, 0, 0, 0]; 256];
+        for y in 0..16 {
+            for x in 0..16 {
+                let (dx, dy) = (x as f32 - 6.3, (y as f32 - 8.7) * 1.3);
+                if dx * dx + dy * dy < 30.0 {
+                    first[y * 16 + x] = [255, 0, 0, 255];
+                }
+            }
+        }
+        let mut texels = vec![first];
+        super::add_generated_levels(&mut texels, 16, 16);
+        let mut record = super::record_of(16, 16, super::Format::Rgba8 as u8, super::GENERATED_LEVELS, super::LAYOUT_RGBA8, [0, 0], &[], &texels).unwrap();
+        let passes: [bool; 256] = std::array::from_fn(|a| a >= 200);
+        let share = |level: &[[u8; 4]]| level.iter().filter(|t| t[3] >= 200).count() as f64 / level.len() as f64;
+        let before = super::record_levels(&record).unwrap();
+        let first_share = share(&before[0].2);
+        assert!(super::preserve_cutout_coverage(&mut record, &passes, true).unwrap());
+        let after = super::record_levels(&record).unwrap();
+        assert_eq!(after[0].2.iter().map(|t| t[3]).collect::<Vec<_>>(), before[0].2.iter().map(|t| t[3]).collect::<Vec<_>>(), "the first level's alpha is untouched");
+        let (mut error_before, mut error_after) = (0.0, 0.0);
+        for l in 1..after.len() {
+            let kept = (share(&after[l].2) - first_share).abs();
+            let was = (share(&before[l].2) - first_share).abs();
+            assert!(kept <= was, "level {l}: {kept} vs {was}");
+            error_before += was;
+            error_after += kept;
+        }
+        assert!(error_after < error_before, "coverage restored: {error_after} against {error_before}");
+        // Every dropped texel of every level is the kept red now.
+        for (_, _, level) in &after {
+            for t in level {
+                if t[3] < 200 {
+                    assert_eq!(&t[..3], &[255, 0, 0]);
+                }
+            }
+        }
+        assert_eq!(record[30] & super::GENERATED_LEVELS, super::GENERATED_LEVELS);
+    }
+
+    /// A record whose levels were drawn by hand keeps their alpha; an L8 record widens before its alpha may move.
+    #[test]
+    fn hand_drawn_levels_keep_their_alpha_and_l8_widens() {
+        let fills = [[200, 200, 200, 255], [10, 10, 10, 0], [10, 10, 10, 0]];
+        let mut texels: Vec<Vec<[u8; 4]>> = (0..3).map(|l| vec![fills[l]; (16usize >> l) * (16usize >> l)]).collect();
+        texels[0][0] = [0, 0, 0, 0];
+        let mut record = super::record_of(16, 16, super::Format::Rgba8 as u8, 0, super::LAYOUT_RGBA8, [1, 2], &[], &texels).unwrap();
+        assert_ne!(record[30] & super::AUTHORED_LEVELS, 0, "levels unlike the first: drawn by hand");
+        let passes: [bool; 256] = std::array::from_fn(|a| a >= 128);
+        super::preserve_cutout_coverage(&mut record, &passes, true).unwrap();
+        let after = super::record_levels(&record).unwrap();
+        assert!(after[1].2.iter().all(|t| t[3] == 0), "hand-drawn alpha kept");
+        assert_eq!(u64::from_le_bytes(record[32..40].try_into().unwrap()), 1, "the image id stays");
+        // L8: alpha is the luminance; a dropped texel's colour moves, so the record widens to LA8.
+        let l8: Vec<Vec<[u8; 4]>> = vec![(0..64).map(|i| if i < 32 { [255, 255, 255, 255] } else { [40, 40, 40, 40] }).collect()];
+        let mut record = super::record_of(8, 8, super::Format::I8 as u8, 0, super::LAYOUT_L8, [0, 0], &[], &l8).unwrap();
+        assert!(super::preserve_cutout_coverage(&mut record, &passes, true).unwrap());
+        assert_eq!(record[28], super::LAYOUT_LA8);
+        let after = super::record_levels(&record).unwrap();
+        assert_eq!(after[0].2[40], [255, 255, 255, 40]);
+    }
+
     #[test]
     fn a_records_sides_are_bounded_before_any_level_is_read() {
         let mut record = super::record_of(1, 1, 1, 0, super::LAYOUT_L8, [0, 0], &[], &[vec![[7, 7, 7, 255]]]).unwrap();

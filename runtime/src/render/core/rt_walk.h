@@ -409,7 +409,60 @@ struct RtSkinIn {
     std::uint32_t id = 0u;
     std::uint32_t mask = 0u;         // rt::kMask*
     std::uint32_t kind = 0u;         // rt::kKind*
+    rt::Faces faces = rt::Faces::Both;  // its material's (rt::faces_of_cull), as RtInstanceIn's
 };
+
+// The key under which a draw that shows another model's material is told (RtWalk::material_told): its pipeline and
+// its mesh, once each pair.
+[[nodiscard]] constexpr std::uint64_t rt_material_told_key(std::uint32_t pipeline, std::uint32_t mesh) noexcept {
+    return std::uint64_t{pipeline} << 32u | mesh;
+}
+
+// A mesh's opacity micromap as the cook laid it out (the model's optional RTOM section, omm_bake.rs): a 32-byte record a
+// mesh (the plain triangles' micromap, then the refined triangles': each its byte in the section, its size, its
+// triangles_at and its indices_at), the micromaps after them. Each micromap's bytes are a MicromapInput's
+// (rt_backend.h) as they are: a buffer made of them goes to Geometry::give_micromap with these offsets.
+struct RtCookedMicromap {
+    std::uint32_t at = 0u, size = 0u;
+    std::uint32_t triangles_at = 0u, indices_at = 0u;
+};
+
+inline constexpr std::uint32_t kRtCookedMicromapRecord = 32u;
+inline constexpr std::uint32_t kRtCookedMicromapLevel = 4u;
+inline constexpr std::uint32_t kRtCookedMicromapFormat = 2u;  // four states
+
+// Mesh `mesh`'s cooked micromap for its plain (`refined` false) or refined triangles, `triangles` of them: true only
+// when the record names one and it holds together as give_micromap needs it (both offsets multiples of 256 inside it,
+// room for every triangle's states, descriptor and index, each descriptor its own states at level 4 in four states,
+// each index its own triangle). A pack that replaces the map the micromap was made from must not give it.
+[[nodiscard]] inline bool rt_cooked_micromap(std::span<const std::uint8_t> section, std::uint32_t mesh, bool refined,
+                                             std::uint32_t triangles, RtCookedMicromap& out) noexcept {
+    const auto word = [&](std::size_t at) -> std::uint32_t {
+        return std::uint32_t{section[at]} | std::uint32_t{section[at + 1u]} << 8u | std::uint32_t{section[at + 2u]} << 16u |
+               std::uint32_t{section[at + 3u]} << 24u;
+    };
+    const std::size_t record = std::size_t{mesh} * kRtCookedMicromapRecord + (refined ? 16u : 0u);
+    if (triangles == 0u || record + 16u > section.size()) {
+        return false;
+    }
+    RtCookedMicromap m{word(record), word(record + 4u), word(record + 8u), word(record + 12u)};
+    const std::uint64_t states = std::uint64_t{triangles} * 64u;
+    if (m.size == 0u || m.at % 256u != 0u || std::uint64_t{m.at} + m.size > section.size() || m.triangles_at % 256u != 0u ||
+        m.indices_at % 256u != 0u || m.triangles_at < states || std::uint64_t{m.indices_at} < std::uint64_t{m.triangles_at} + 8u * triangles ||
+        std::uint64_t{m.size} < std::uint64_t{m.indices_at} + 4u * triangles) {
+        return false;
+    }
+    for (std::uint32_t t = 0u; t < triangles; ++t) {
+        const std::size_t d = std::size_t{m.at} + m.triangles_at + std::size_t{t} * 8u;
+        const std::uint32_t level_format = word(d + 4u);
+        if (word(d) != t * 64u || (level_format & 0xFFFFu) != kRtCookedMicromapLevel || level_format >> 16u != kRtCookedMicromapFormat ||
+            word(std::size_t{m.at} + m.indices_at + std::size_t{t} * 4u) != t) {
+            return false;
+        }
+    }
+    out = m;
+    return true;
+}
 
 // The item table's row (t1, rt_frame.hlsli kItemBytes): 28 words an item.
 inline constexpr std::size_t kRtItemWords = 28u;
@@ -970,11 +1023,12 @@ public:
     std::uint32_t frame_glow_left = 0u;  // candidates past kRtGlowLampsMost, made area lights
     // The placed meshes by their forms' programs (core::FormMap vertex and pixel hashes, mixed: rt_glue.cpp
     // rt_material_mesh), built again when the count of meshes changes or an entry no longer holds; and each pipeline
-    // drawn with another model's material, to the mesh it was told as taking it from.
+    // drawn with another model's material, told once for each pipeline and mesh (rt_material_told_key): a pipeline many
+    // meshes share was told again at every change of mesh, 160,000 lines a benchmark.
     std::unordered_multimap<std::uint64_t, std::uint32_t> material_forms;
     std::size_t material_forms_meshes = 0u;
     bool material_forms_stale = true;
-    std::unordered_map<std::uint32_t, std::uint32_t> material_told;
+    std::unordered_set<std::uint64_t> material_told;
     // Each model's resource hash (ModelData.cpp setResourceName), by its id, from its draws of its own materials: sure
     // once two of its materials give the same; `model_check` its material count and first name hash, so an id given
     // to another model starts afresh (rt_glue.cpp rt_learn_resource).
