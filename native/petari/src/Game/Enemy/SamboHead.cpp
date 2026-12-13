@@ -1,4 +1,5 @@
 #include "Game/Enemy/SamboHead.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
 #include "Game/Enemy/SpinHitController.hpp"
@@ -151,6 +152,7 @@ void SamboHead::exeWaitUnderGround() {
     if (MR::isFirstStep(this)) {
         MR::startAction(this, "AppearMini");
         mPosition.set(mInitPos);
+        MotionSignal::newLife(this);  // J8: back under its start, not moved there
         MR::invalidateShadow(this, nullptr);
         getSensor("body")->invalidate();
     }

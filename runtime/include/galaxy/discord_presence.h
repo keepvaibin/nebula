@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -24,6 +25,16 @@ void start(std::string client_id);
 void set_enabled_provider(bool (*provider)());
 // What the player is doing now; sent when it changes.
 void set_activity(const Activity& activity);
+// RC9: from the shutdown, before static destructors run. The worker clears the status and closes the pipe, then ends;
+// it is joined if it ends within `limit` (each pipe write is bounded at 2 s: pass at least that). False when it had not
+// ended by then: it is left to end by itself, and its state is never destroyed. start may run again after a true.
+bool stop(std::chrono::milliseconds limit);
+
+namespace detail {
+// Tests: the worker connects to `name` + 0..9 (Windows: a pipe name such as \\.\pipe\x-; elsewhere a folder holding
+// discord-ipc-0..9) in place of Discord's own. Empty: Discord's.
+void set_pipe_for_tests(std::string name);
+}  // namespace detail
 
 // The protocol's pieces, for tests: a frame (opcode, length, both little-endian, then the JSON), the handshake and
 // the SET_ACTIVITY command (an empty activity clears the status).

@@ -1,4 +1,5 @@
 #include "Game/Enemy/CocoNutBall.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/MapObj/CocoNut.hpp"
@@ -125,6 +126,7 @@ void CocoNutBall::demoBreak(const Vec3f& rPos) {
     mPosition.set(rPos);
     mRotation.zero();
     mVelocity.zero();
+    MotionSignal::newLife(this);  // J9: placed where the demo breaks it
 
     Pos3f TRMtx;
     MR::makeMtxTR(TRMtx.toMtxPtr(), this);

@@ -258,6 +258,7 @@ struct Device {
     std::array<USAGE, gh::kMaxButtons> generic_usages{};
     // Vibration last sent to this controller.
     bool rumble_on = false;
+    bool rumble_waiting = false;  // CT5: a motor change held for the write gap
     std::uint8_t rumble_level = 0;
     std::uint8_t rumble_strength = 0;
     std::uint16_t rumble_value = 0;  // PlayStation and Steam motor speed
@@ -342,6 +343,10 @@ struct Hub {
     std::array<std::atomic<HANDLE>, kMaxHidPads> hid_rumble_handles{};
     std::array<std::atomic<std::uint16_t>, kMaxHidPads> hid_rumble_lengths{};
     std::array<std::atomic<std::uint8_t>, kMaxHidPads> hid_rumble_off{};
+    // CT4: a Switch 2 controller over Bluetooth LE while its motor may run (its link, owned by the device; cleared under
+    // rumble_device_lock, exclusive, before the device lets it go), and the motor packet's sequence it last sent.
+    std::array<std::atomic<ble::Link*>, kMaxHidPads> ble_rumble_links{};
+    std::array<std::atomic<std::uint8_t>, kMaxHidPads> ble_rumble_sequence{};
     // Joy-Con halves and pairs (under `lock`) and the Pair Joy-Con screen.
     JoyConStatus joycon{};
     std::atomic<bool> joycon_pairing{false};
@@ -1292,7 +1297,11 @@ void queue_feature_read(Device& device, std::uint8_t id, std::size_t size) {
 
 // The motor-off report queued like any write (P-083): after the writes waiting, in place of their motor reports.
 void queue_rumble_off(Device& device) {
-    if (device.ble) return;
+    if (device.ble) {
+        // CT4: Bluetooth LE takes no queued write: an explicit zero motor packet now (a write without response).
+        device.ble->send_motor(ble::motor_value(device.rumble_sequence++, 0u, 0u));
+        return;
+    }
     std::array<std::uint8_t, kLargestOutputReport> report{};
     bool feature = false;
     const std::size_t built = build_rumble_off(off_kind_of(device), device.output_length, report, feature);
@@ -1892,6 +1901,7 @@ private:
         if (device.slot < kMaxHidPads) {
             AcquireSRWLockExclusive(&hub().rumble_device_lock);
             hub().hid_rumble_handles[device.slot].store(nullptr);
+            hub().ble_rumble_links[device.slot].store(nullptr);
             ReleaseSRWLockExclusive(&hub().rumble_device_lock);
         }
         if (device.rumble_on) {
@@ -2241,6 +2251,16 @@ private:
         state.scheme = target->scheme;
         state.decoded = decoded;
         state.pressed |= decoded.buttons;
+        // CT7: a trigger pulled and let go between two reads is pulled for the next: its digital bit and its deepest
+        // pull since the last consuming read are kept (the reader's own threshold then sees it).
+        state.trigger_pulled[0] = state.trigger_pulled[0] || decoded.left_trigger;
+        state.trigger_pulled[1] = state.trigger_pulled[1] || decoded.right_trigger;
+        if (decoded.normalized) {
+            const auto lt = static_cast<std::size_t>(input::PadAxis::LeftTrigger);
+            const auto rt = static_cast<std::size_t>(input::PadAxis::RightTrigger);
+            state.trigger_peak[0] = std::max(state.trigger_peak[0], decoded.axes[lt]);
+            state.trigger_peak[1] = std::max(state.trigger_peak[1], decoded.axes[rt]);
+        }
         state.left = target->partner != nullptr ? target->partner->left : target->left;
         state.right = target->right;
         if (shake_started) state.shake_until_us = now + sw::SwitchMotion::kShakeHoldUs;
@@ -2325,7 +2345,10 @@ private:
                                          : device->slot;
             const bool target = rumble_targets_hid_device(request.target,{device->scheme,static_cast<std::uint32_t>(slot)});
             if (service_hid_rumble(*device, target ? level : std::uint8_t{0}, request.strength, now)) {
-                const DWORD period = device->scheme == ControlScheme::SwitchPro2 ? 10u : 25u;
+                // CT5: a change waiting for its gap is looked at again in 5 ms, not at the next 25 ms refresh.
+                const DWORD period = device->rumble_waiting                            ? 5u
+                                     : device->scheme == ControlScheme::SwitchPro2 ? 10u
+                                                                                   : 25u;
                 timer_ms = timer_ms == 0u ? period : std::min(timer_ms, period);
             }
         }
@@ -2391,10 +2414,30 @@ private:
                              (want && (level != device.rumble_level || strength != device.rumble_strength));
         const std::uint64_t since = now - device.rumble_sent_us;
         if (!changed && since < (pro2 ? kSwitch2RumbleRefreshUs : kSwitchRumbleRefreshUs)) return true;
-        if (!pro2 && device.rumble_sent_us != 0u && since < kSwitchRumbleGapUs) return true;
+        // CT5: a stop or a rise (the motor starting, or stronger) goes at once, one Pro Controller report interval
+        // after the last write at the least; any other change (weaker, another strength) and the repeats keep the 30 ms
+        // gap. The gap held stops too: short pulses were stretched or merged and a stop lagged 30 to 55 ms.
+        const bool urgent = !want || !device.rumble_on || level > device.rumble_level;
+        const std::uint64_t gap = urgent ? kSwitchRumbleUrgentGapUs : kSwitchRumbleGapUs;
+        device.rumble_waiting = !pro2 && device.rumble_sent_us != 0u && since < gap;
+        if (device.rumble_waiting) return true;
         if (device.ble) {
-            const auto value = ble::motor_value(device.rumble_sequence++, level, strength);
+            const std::uint8_t sequence = device.rumble_sequence++;
+            const auto value = ble::motor_value(sequence, level, strength);
+            if (device.slot < kMaxHidPads) {
+                // CT4: the crash-time stop knows this link while its motor may run.
+                Hub& h = hub();
+                h.ble_rumble_sequence[device.slot].store(sequence, std::memory_order_release);
+                if (want) {
+                    h.ble_rumble_links[device.slot].store(device.ble.get(), std::memory_order_release);
+                }
+            }
             device.ble->send_motor(value);
+            if (!want && device.slot < kMaxHidPads) {
+                AcquireSRWLockExclusive(&hub().rumble_device_lock);
+                hub().ble_rumble_links[device.slot].store(nullptr);
+                ReleaseSRWLockExclusive(&hub().rumble_device_lock);
+            }
             device.rumble_sent_us = now;
             device.rumble_on = want;
             device.rumble_level = level;
@@ -2572,6 +2615,9 @@ private:
     // held rumble so it does not fade; the Pro Controller 2 takes a fresh motor
     // packet every 12 ms.
     static constexpr std::uint64_t kSwitchRumbleGapUs = 30'000;
+    // CT5: a stop or a rise waits only for the Pro Controller's own report interval (15 ms, its full-mode rate): the
+    // link takes one write a report.
+    static constexpr std::uint64_t kSwitchRumbleUrgentGapUs = 15'000;
     static constexpr std::uint64_t kSwitchRumbleRefreshUs = 40'000;
     static constexpr std::uint64_t kSwitch2RumbleRefreshUs = 12'000;
     // PlayStation: Bluetooth reports take one write per 4 ms interval at most;
@@ -2654,11 +2700,14 @@ std::size_t read_hid_pads(std::vector<HidPadState>& out, bool consume_gyro) noex
     for (Published& published : h.pads) {
         if (!published.connected) continue;
         out.push_back(published.state);
-        // A press that came and went between two reads is down for this one (P-075).
+        // A press that came and went between two reads is down for this one (P-075); a trigger pulled meanwhile too (CT7).
         out.back().decoded.buttons |= published.state.pressed;
+        apply_trigger_latch(out.back());
         ++count;
         if (consume_gyro) {
             published.state.pressed = 0u;
+            published.state.trigger_pulled = {};
+            published.state.trigger_peak = {};
             published.state.gyro_x = 0.0f;
             published.state.gyro_y = 0.0f;
             published.state.touch_dx = 0.0f;
@@ -2743,6 +2792,22 @@ void stop_all_rumble() noexcept {
         ReleaseSRWLockShared(&h.rumble_device_lock);
     }
     if (event != nullptr) CloseHandle(event);
+    // CT4: Switch 2 controllers over Bluetooth LE: an explicit zero motor packet (a write without response, never waited
+    // on), else the motor runs on until the firmware times it out.
+    for (std::size_t slot = 0; slot < kMaxHidPads; ++slot) {
+        if (h.ble_rumble_links[slot].load(std::memory_order_acquire) == nullptr) continue;
+        if (!TryAcquireSRWLockShared(&h.rumble_device_lock)) continue;
+        ble::Link* const link = h.ble_rumble_links[slot].load(std::memory_order_acquire);
+        if (link != nullptr) {
+            const std::uint8_t sequence =
+                static_cast<std::uint8_t>(h.ble_rumble_sequence[slot].load(std::memory_order_acquire) + 1u);
+            link->send_motor(ble::motor_value(sequence, 0u, 0u));
+        }
+        ReleaseSRWLockShared(&h.rumble_device_lock);
+    }
+    // CT1: the real Wii Remote: its worker sends the rumble-off, waited for at most 30 ms (the worker may be the thread
+    // that crashed).
+    (void)real_wiimote_stop_rumble(30u);
 }
 
 namespace {

@@ -1,37 +1,29 @@
 #include "Game/Camera/CameraCover.hpp"
 #include "Game/Scene/SceneFunction.hpp"
-#include "Game/Screen/ImageEffectLocalUtil.hpp"
 #include "Game/Util.hpp"
-#include "Game/Render/GameTexture.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/LumaCore.hpp"
 
-CameraCover::CameraCover(const char* pName) : NameObj(pName), mActor(), mCoverFramesLeft(0), mIsCoverRequested(false), mCoverFrames(1) {
+CameraCover::CameraCover(const char* pName) : NameObj(pName), mCutStepsLeft(0), mIsCoverRequested(false), mCoverFrames(1) {
     lumacore::setClass(this, lumacore::kClassId< CameraCover >);
-    mActor = new CaptureScreenActor(MR::DrawType_CaptureScreenCamera, "Camera");
-    MR::connectToScene(this, MR::MovementType_CameraCover, MR::CalcAnimType_None, MR::DrawBufferType_None, MR::DrawType_CameraCover);
+    MR::connectToScene(this, MR::MovementType_CameraCover, MR::CalcAnimType_None, MR::DrawBufferType_None, MR::DrawType_None);
     MR::joinToNameObjGroup(this, "IgnorePauseNameObj");
-    mActor->initWithoutIter();
 }
 
+// The last movement of the step (SceneExecutor), so a request made anywhere in the step states its cut in that step's
+// list. A request while cuts are still owed starts the count again (the console dropped it, its capture already over the
+// screen): the later request's steps are cuts too.
 void CameraCover::movement() {
-    if (mIsCoverRequested && mCoverFramesLeft == 0) {
-        MR::startToCaptureScreen("Camera");
-        CategoryList::execute(MR::DrawType_CaptureScreenCamera);
-        mCoverFramesLeft = mCoverFrames + 1;
+    if (mIsCoverRequested) {
+        mCutStepsLeft = mCoverFrames + 1;
     }
 
-    if (mCoverFramesLeft != 0 && --mCoverFramesLeft == 0) {
-        MR::endToCaptureScreen("Camera");
+    if (mCutStepsLeft != 0) {
+        MotionSignal::cameraCut();
+        mCutStepsLeft--;
     }
 
     mIsCoverRequested = false;
-}
-
-void CameraCover::draw() const {
-    if (mCoverFramesLeft != 0) {
-        ImageEffectLocalUtil::setupDrawTexture();
-        ImageEffectLocalUtil::drawTexture(&MR::getScreenTexture(), 255, (ImageEffectLocalUtil::ETexDrawType)0);
-    }
 }
 
 void CameraCover::cover(u32 frames) {

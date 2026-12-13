@@ -198,6 +198,9 @@ void BigBubble::draw() const {
     if (isDraw()) {
         BigBubbleDrawer::setWarningColor(mWarningColor);
         TypedDraw site(BigBubbleDrawer::material(), nullptr, TypedDraw::cGameCamera);
+        // D3: the eight faces' strips have the divide level's vertices: each level's draws have numbers of their own
+        // (level x 8 + face), never paired from frame to frame with another level's.
+        site.setPart(static_cast< u32 >(mSurface->mSurfaces[0]->mDivideLevel) * 8u);
         mSurface->draw(site);
     }
 }

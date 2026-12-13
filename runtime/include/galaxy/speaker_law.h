@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "galaxy/audio_limiter.h"
 #include "galaxy/runtime_settings.h"
 
 namespace galaxy::audio {
@@ -106,7 +107,8 @@ enum MixBus : std::uint8_t { kBusLeft, kBusRight, kBusCentre, kBusRearLeft, kBus
 // copy left and right to the front pair as they are (bit for bit), every other channel silent. A change of the mixer's
 // output ramps (point 7): frames of the old form still waiting fade out over 10 ms (the rest of them is dropped), the new
 // form fades in over 10 ms after 2.5 ms of silence; a change of the speakers alone, the mixer's output kept, moves each
-// gain over 10 ms.
+// gain over 10 ms. Last, every channel goes through the true-peak limiter (audio_limiter.h, AD2/AU7): nothing comes out
+// above -1 dBTP and nothing is clipped; below it the frames come out as they went in, latency() frames later.
 class SpeakerStage {
 public:
     // The same mixer output: the same two-channel form, or placed with or without rear speakers in both.
@@ -117,8 +119,8 @@ public:
     // A render call of the device (its thread): the form for `choice` on a device that reports `reported` and opened
     // `opened` is settled first; when the mixer's output changes with it, `make()` mixes game frames in the old form until
     // 10 ms of them wait (to fade out), then `relayout(form)` puts the mixer in the new one. Then `frames` frames go to
-    // `out`, `make()` mixing more as needed (false: nothing came, the game is not running); the rest is silent. Returns
-    // the frames that carried sound.
+    // `out`, `make()` mixing more as needed (false: nothing came, the game is not running); the rest is silent. The whole
+    // call's frames, the silence too, go through the limiter. Returns the frames that carried sound.
     template <class Make, class Relayout>
     std::size_t render(float* out, std::span<const Speaker> opened, std::uint8_t reported, SpeakerChoice choice,
                        std::size_t frames, std::uint32_t rate, Make&& make, Relayout&& relayout) {
@@ -139,8 +141,13 @@ public:
             filled += pull(out + filled * opened.size(), opened, frames - filled);
         }
         std::fill(out + filled * opened.size(), out + frames * opened.size(), 0.0f);
+        limit(out, opened, frames, rate);
         return filled;
     }
+
+    // The frames between a frame leaving the stage and its sound reaching the device (the limiter's lookahead).
+    [[nodiscard]] std::uint32_t latency() const noexcept { return limiter_.latency(); }
+    [[nodiscard]] const TruePeakLimiter& limiter() const noexcept { return limiter_; }
 
     // The form the next frames are made in. True when the mixer's output changes with it: the frames waiting fade out.
     bool set_form(const PlayedLayout& played, std::uint32_t rate);
@@ -150,7 +157,8 @@ public:
     void push(std::span<const float> front, std::span<const float> apart);
     // Frames waiting.
     [[nodiscard]] std::size_t waiting() const noexcept;
-    // Up to `frames` frames onto `speakers` (interleaved), clamped to -1..1; returns the frames written.
+    // Up to `frames` frames onto `speakers` (interleaved), as mixed (render's limiter keeps them under -1 dBTP); returns
+    // the frames written.
     std::size_t pull(float* out, std::span<const Speaker> speakers, std::size_t frames);
     void clear();
 
@@ -171,6 +179,9 @@ private:
     };
     void make_gains(const PlayedLayout& form, std::span<const Speaker> speakers, std::uint8_t opened,
                     std::vector<float>& into) const;
+    // A render call's frames through the limiter: a new rate starts it silent; other speakers at the same rate carry what
+    // waits for each speaker to its new channel.
+    void limit(float* out, std::span<const Speaker> speakers, std::size_t frames, std::uint32_t rate);
 
     PlayedLayout form_{};
     bool form_set_ = false;
@@ -190,6 +201,8 @@ private:
     bool gains_valid_ = false;
     std::vector<float> gains_, gains_from_;
     std::size_t move_left_ = 0;
+    TruePeakLimiter limiter_;
+    std::vector<Speaker> limiter_speakers_;  // the channels limiter_ holds frames for, in their order
 };
 
 }  // namespace galaxy::audio

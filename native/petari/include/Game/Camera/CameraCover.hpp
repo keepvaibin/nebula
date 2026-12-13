@@ -1,20 +1,21 @@
 #pragma once
 
 #include "Game/NameObj/NameObj.hpp"
-#include "Game/Screen/CaptureScreenDirector.hpp"
 
-// Holds a captured frame over the screen while the camera jumps.
+// A camera jump's steps (F6): MR::overlayWithPreviousScreen and the director's forced interpolation-free changes. The
+// console hid them under a captured frame held over the screen for the request's step and `frames` more, the world frozen
+// under the HUD. Each of those steps is a camera cut instead (MotionSignal::cameraCut): the renderer blends nothing across
+// a snap made in any of them, and the world keeps moving.
 class CameraCover : public NameObj {
 public:
     CameraCover(const char*);
 
     virtual void movement() override;
-    virtual void draw() const override;
 
     void cover(u32 frames);
 
-    CaptureScreenActor* mActor;
-    s32 mCoverFramesLeft;
+    // The cut steps still to state, this one included.
+    u32 mCutStepsLeft;
     bool mIsCoverRequested;
     u32 mCoverFrames;
 };

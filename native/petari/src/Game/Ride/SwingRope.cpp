@@ -129,12 +129,19 @@ void SwingRope::draw() const {
         return;
     }
 
-    // A held rope draws through its points like a free one.
+    // A held rope draws through its points like a free one. The stopped rope's straight strips and the free rope's strips
+    // through its points are different shapes: each path's draw has a number of its own (D1, as Trapeze's ropes), so the
+    // draw is never paired from frame to frame with the other path's. (The two never have as many corners either: a free
+    // rope has at least two points, 18 corners or more, the stopped one 12, so the renderer takes no motion across the
+    // change, draw_walker's vertex count rule.)
+    enum { Path_Free, Path_Stop };
     TypedDraw site(MR::getSceneObj< SwingRopeGroup >(SceneObj_SwingRopeGroup)->mMaterial, nullptr, TypedDraw::cGameCamera);
     BandStrips bands(site, mBand);
     if (isNerve(GET_NERVE(SwingRope, SwingRopeNrvStop))) {
+        site.setPart(Path_Stop);
         drawStop(bands);
     } else {
+        site.setPart(Path_Free);
         drawFree(bands);
     }
     bands.finish();

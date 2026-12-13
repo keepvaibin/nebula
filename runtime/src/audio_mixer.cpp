@@ -26,16 +26,6 @@ constexpr float kRearEchoSend = 1.0f / kFold;
     return gain < 1.0f / 32768.0f ? 0.0f : gain * 0.5f;
 }
 
-[[nodiscard]] double bessel_i0(double x) noexcept {
-    double sum = 1.0;
-    double term = 1.0;
-    for (int k = 1; k < 40; ++k) {
-        term *= (x / (2.0 * k)) * (x / (2.0 * k));
-        sum += term;
-    }
-    return sum;
-}
-
 // The 64-step waveform tables of the table oscillators, one cycle each.
 [[nodiscard]] float table_wave(bool triangle, std::uint32_t step) noexcept {
     if (triangle) {
@@ -128,43 +118,15 @@ void SampleDelay::process(const float* in, float* out, std::size_t count) {
     read_ = read;
 }
 
-InterpolationKernel::InterpolationKernel(std::uint32_t taps, double cutoff, double beta, std::uint32_t phases)
-    : taps_(taps), phases_(phases), table_(static_cast<std::size_t>(taps) * phases) {
-    const double half = taps / 2.0;
-    const double i0_beta = bessel_i0(beta);
-    for (std::uint32_t row = 0; row < phases; ++row) {
-        const double fraction = (row + 0.5) / phases;
-        double sum = 0.0;
-        std::vector<double> weights(taps);
-        for (std::uint32_t k = 0; k < taps; ++k) {
-            const double t = static_cast<double>(k) - (half - 1.0) - fraction;
-            const double x = kPi * cutoff * t;
-            const double sinc = std::abs(x) < 1e-12 ? 1.0 : std::sin(x) / x;
-            const double edge = t / half;
-            const double window = std::abs(edge) < 1.0 ? bessel_i0(beta * std::sqrt(1.0 - edge * edge)) / i0_beta : 0.0;
-            weights[k] = sinc * window;
-            sum += weights[k];
-        }
-        for (std::uint32_t k = 0; k < taps; ++k) {
-            table_[static_cast<std::size_t>(row) * taps + k] = static_cast<float>(weights[k] / sum);
-        }
-    }
-}
-
-const float* InterpolationKernel::weights(double fraction) const noexcept {
-    const auto row = std::min<std::uint32_t>(static_cast<std::uint32_t>(fraction * phases_), phases_ - 1u);
-    return table_.data() + static_cast<std::size_t>(row) * taps_;
-}
-
 AudioMixer::AudioMixer(std::uint32_t rate)
     : rate_(std::clamp<std::uint32_t>(rate, 8000u, 192000u)),
       authored_ratio_(static_cast<double>(rate_) / kAuthoredRate),
-      voice_kernels_{InterpolationKernel(kVoiceTaps, 0.96, 8.0, 1024u), InterpolationKernel(kVoiceTaps, 0.72, 8.0, 1024u),
-                     InterpolationKernel(kVoiceTaps, 0.48, 8.0, 1024u), InterpolationKernel(kVoiceTaps, 0.24, 8.0, 1024u)},
-      // The movie's sound: 128 taps, at a cutoff of 1 its top third-octave band within 0.3 dB of a brick wall. Made
-      // again for a movie above the output's rate (end_frame).
+      // The movie's sound: 128 taps, at a cutoff of 1 its top third-octave band within 0.3 dB of a brick wall. A movie
+      // above the output's rate takes one of stream_kernels_above_ (make_stream_kernels).
       stream_kernel_(kStreamTaps, 1.0, kStreamBeta, kStreamPhases),
       source_(kMaxSourceSamples, 0.0f) {
+    make_voice_kernels();
+    make_stream_kernels();
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
     fold_left_.reset(subframe);
     fold_right_.reset(subframe);
@@ -181,9 +143,42 @@ void AudioMixer::size_fir_scratch() {
     fir_scratch_.assign(reach + subframe, 0.0f);
 }
 
+// AU5: a kernel for each standard movie rate above the output's, cut at the output's Nyquist; those already made for
+// this rate are kept.
+void AudioMixer::make_stream_kernels() {
+    std::vector<RateKernel> made;
+    for (const std::uint32_t movie_rate : kStreamRates) {
+        if (movie_rate <= rate_) {
+            continue;
+        }
+        const double cutoff = static_cast<double>(rate_) / movie_rate;
+        made.push_back(RateKernel{movie_rate, InterpolationKernel(kStreamTaps, cutoff, kStreamBeta, kStreamPhases)});
+        ++stats_.stream_kernels_made;
+    }
+    stream_kernels_above_ = std::move(made);
+    stream_kernel_in_use_ = -1;
+}
+
+int AudioMixer::stream_kernel_for(std::uint32_t movie_rate) const noexcept {
+    if (movie_rate <= rate_) {
+        return -1;
+    }
+    for (std::size_t i = 0; i < stream_kernels_above_.size(); ++i) {
+        if (stream_kernels_above_[i].rate >= movie_rate) {
+            return static_cast<int>(i);
+        }
+    }
+    // Past the highest standard rate (MovieAudio takes none above it): the highest's, the lowest cutoff.
+    return static_cast<int>(stream_kernels_above_.size()) - 1;
+}
+
 void AudioMixer::set_rate(std::uint32_t rate) {
+    const std::uint32_t was = rate_;
     rate_ = std::clamp<std::uint32_t>(rate, 8000u, 192000u);
     authored_ratio_ = static_cast<double>(rate_) / kAuthoredRate;
+    if (rate_ != was) {
+        make_stream_kernels();
+    }
     size_fir_scratch();
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
     fold_left_.reset(subframe);
@@ -343,22 +338,20 @@ std::span<const float> AudioMixer::end_frame() {
     }
     ++stats_.stream_frames;
     // History: taps - 1 earlier samples' room, then the new ones; outputs from position taps/2 - 1.
-    const std::size_t taps = stream_kernel_.taps();
+    const std::size_t taps = kStreamTaps;
     const std::size_t keep = taps + 1u;
     // A movie's start, or a movie at another rate: the history and the place start over. Above the output's rate the
-    // kernel is cut at the output's Nyquist; it is made again only when that changes (a movie above the output's rate).
+    // kernel is the one made at the output's open for the movie's rate (AU5): nothing is made here.
     if (!stream_running_ || movie_rate != stream_rate_ || stream_history_.size() != keep * 2u) {
         stream_history_.assign(keep * 2u, 0.0f);
         stream_running_ = true;
         stream_place_ = 0.0;
         stream_carry_ = 0u;
         stream_rate_ = movie_rate;
-        const double cutoff = std::min(1.0, static_cast<double>(rate_) / movie_rate);
-        if (cutoff != stream_cutoff_) {
-            stream_kernel_ = InterpolationKernel(kStreamTaps, cutoff, kStreamBeta, kStreamPhases);
-            stream_cutoff_ = cutoff;
-        }
+        stream_kernel_in_use_ = stream_kernel_for(movie_rate);
     }
+    const InterpolationKernel& stream_kernel =
+        stream_kernel_in_use_ < 0 ? stream_kernel_ : stream_kernels_above_[static_cast<std::size_t>(stream_kernel_in_use_)].kernel;
     // The movie's samples for these subframes at its rate; where a subframe is no whole number of them, the part over
     // carries to the next frame.
     const std::uint64_t made = static_cast<std::uint64_t>(subframes) * movie_rate + stream_carry_;
@@ -375,7 +368,7 @@ std::span<const float> AudioMixer::end_frame() {
     for (std::size_t j = 0; j < outputs; ++j) {
         const double at = origin + static_cast<double>(j) * step;
         const auto whole = static_cast<std::size_t>(at);
-        const float* w = stream_kernel_.weights(at - static_cast<double>(whole));
+        const float* w = stream_kernel.weights(at - static_cast<double>(whole));
         // Under the movie's rate the carried remainder can be below -1 (a step over one sample), putting the first tap
         // before the history: the taps then start at its first sample.
         const std::size_t lead = taps / 2u - 1u;
@@ -408,6 +401,7 @@ void AudioMixer::render_voice(std::uint32_t index, NebulaVoice& voice) {
         state.loop_pending = false;
         state.fir_history.clear();
         state.iir.x1 = state.iir.x2 = state.iir.y1 = state.iir.y2 = 0.0f;
+        state.iir_valid = false;  // the new sound's filter as asked, with no fade from the last sound's
         state.placed_set = false;
     }
     if (paused) {
@@ -491,7 +485,7 @@ void AudioMixer::render_source(VoiceState& state, NebulaVoice& voice, float* out
     // more than one source sample an output takes a lower cutoff, so a raised pitch does not fold back.
     const double start = state.phase;
     const double step = span / n;
-    const InterpolationKernel& kernel = voice_kernels_[step <= 1.04 ? 0u : step <= 1.39 ? 1u : step <= 2.08 ? 2u : 3u];
+    const InterpolationKernel& kernel = voice_kernel(step);
     for (std::uint32_t i = 0; i < n; ++i) {
         const double at = start + i * step;
         const auto whole = static_cast<std::uint32_t>(at);
@@ -697,52 +691,123 @@ void AudioMixer::apply_fir(VoiceState& state, const NebulaVoice& voice, float* s
 }
 
 // IIR: y[n] = c0 x[n] + c1 x[n-1] + c2 y[n-1] + c3 y[n-2] at 32 kHz, carried to the output rate through the analog
-// filter both rates' bilinear transforms share (exact at DC, the same shape with the top octave compressed); outputs
-// saturate as the game's filter did. {1, 0, 0, 0} passes the signal through.
+// filter both rates' bilinear transforms share (exact at DC, the same shape with the top octave compressed). AD2: the
+// output stays float (the console's filter saturated at 16 bits; the output's true-peak limiter, audio_limiter.h, keeps
+// the sum in range instead). {1, 0, 0, 0} passes the signal through.
+AudioMixer::Biquad AudioMixer::make_iir(const std::array<float, 4>& key) const noexcept {
+    Biquad f;
+    const double b0 = key[0];
+    const double b1 = key[1];
+    const double a1 = key[2];
+    const double a2 = key[3];
+    // z^-1 at 32 kHz = (A + B q) / (B + A q), q = z^-1 at the output rate.
+    const double r = static_cast<double>(rate_) / kAuthoredRate;
+    const double A = 1.0 - r;
+    const double B = 1.0 + r;
+    const double lead = b0 * B + b1 * A;
+    const double trail = b0 * A + b1 * B;
+    const double n0 = lead * B;
+    const double n1 = lead * A + trail * B;
+    const double n2 = trail * A;
+    const double d0 = B * B - a1 * A * B - a2 * A * A;
+    const double d1 = 2.0 * A * B - a1 * (A * A + B * B) - 2.0 * a2 * A * B;
+    const double d2 = A * A - a1 * A * B - a2 * B * B;
+    f.b0 = static_cast<float>(n0 / d0);
+    f.b1 = static_cast<float>(n1 / d0);
+    f.b2 = static_cast<float>(n2 / d0);
+    f.a1 = static_cast<float>(-d1 / d0);
+    f.a2 = static_cast<float>(-d2 / d0);
+    f.through = false;
+    return f;
+}
+
 void AudioMixer::apply_iir(VoiceState& state, const NebulaVoice& voice, float* samples) {
-    if (voice.iir_on == 0u) {
-        return;
+    const std::array<float, 4> key{voice.iir[0], voice.iir[1], voice.iir[2], voice.iir[3]};
+    const bool through =
+        voice.iir_on == 0u || (key[0] == kUnit && key[1] == 0.0f && key[2] == 0.0f && key[3] == 0.0f);
+    // A filter's coefficients into `into`, its history kept.
+    const auto take = [](Biquad& into, const Biquad& from) noexcept {
+        into.b0 = from.b0;
+        into.b1 = from.b1;
+        into.b2 = from.b2;
+        into.a1 = from.a1;
+        into.a2 = from.a2;
+        into.through = from.through;
+    };
+    const auto filter_for = [&]() {
+        Biquad f;
+        if (!through) {
+            f = make_iir(key);
+        }
+        return f;
+    };
+    if (!state.iir_valid) {
+        // A voice's start or a new rate: the filter as asked, no fade, its history kept (cleared at a start).
+        take(state.iir, filter_for());
+        state.iir_fade = 0u;
+        state.iir_next_set = false;
+        state.iir_key = key;
+        state.iir_key_through = through;
+        state.iir_valid = true;
+    } else if (through != state.iir_key_through || (!through && key != state.iir_key)) {
+        // A change: faded from the filter playing (AD3), or waiting for the fade under way to end.
+        state.iir_key = key;
+        state.iir_key_through = through;
+        if (state.iir_fade != 0u) {
+            state.iir_next = filter_for();
+            state.iir_next_set = true;
+        } else {
+            state.iir_old = state.iir;
+            take(state.iir, filter_for());
+            state.iir_fade = kIirFade;
+        }
     }
-    std::array<float, 4> key{voice.iir[0], voice.iir[1], voice.iir[2], voice.iir[3]};
-    if (key[0] == kUnit && key[1] == 0.0f && key[2] == 0.0f && key[3] == 0.0f) {
+    if (state.iir.through && state.iir_fade == 0u) {
+        // Passed as it is: only the history is kept, for a filter that comes in later.
+        if (samples_ >= 2u) {
+            state.iir.x2 = state.iir.y2 = samples[samples_ - 2u];
+            state.iir.x1 = state.iir.y1 = samples[samples_ - 1u];
+        } else if (samples_ == 1u) {
+            state.iir.x2 = state.iir.y2 = state.iir.x1;
+            state.iir.x1 = state.iir.y1 = samples[0];
+        }
         return;
     }
     ++stats_.iir_renders;
-    if (!state.iir_valid || state.iir_key != key) {
-        const double b0 = key[0];
-        const double b1 = key[1];
-        const double a1 = key[2];
-        const double a2 = key[3];
-        // z^-1 at 32 kHz = (A + B q) / (B + A q), q = z^-1 at the output rate.
-        const double r = static_cast<double>(rate_) / kAuthoredRate;
-        const double A = 1.0 - r;
-        const double B = 1.0 + r;
-        const double lead = b0 * B + b1 * A;
-        const double trail = b0 * A + b1 * B;
-        const double n0 = lead * B;
-        const double n1 = lead * A + trail * B;
-        const double n2 = trail * A;
-        const double d0 = B * B - a1 * A * B - a2 * A * A;
-        const double d1 = 2.0 * A * B - a1 * (A * A + B * B) - 2.0 * a2 * A * B;
-        const double d2 = A * A - a1 * A * B - a2 * B * B;
-        Biquad& f = state.iir;
-        f.b0 = static_cast<float>(n0 / d0);
-        f.b1 = static_cast<float>(n1 / d0);
-        f.b2 = static_cast<float>(n2 / d0);
-        f.a1 = static_cast<float>(-d1 / d0);
-        f.a2 = static_cast<float>(-d2 / d0);
-        state.iir_key = key;
-        state.iir_valid = true;
-    }
-    Biquad& f = state.iir;
+    // One sample through `f`. A filter that ran away (a non-finite output) starts again from silence; a tail decayed
+    // below any audible level is zero, so the feedback never runs on denormals.
+    const auto run = [](Biquad& f, float x) noexcept {
+        float y = x;
+        if (!f.through) {
+            y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 + f.a1 * f.y1 + f.a2 * f.y2;
+            if (!std::isfinite(y)) {
+                f.x1 = f.x2 = f.y1 = f.y2 = 0.0f;
+                y = 0.0f;
+            } else if (std::fabs(y) < 1e-25f) {
+                y = 0.0f;
+            }
+        }
+        f.x2 = f.x1;
+        f.x1 = x;
+        f.y2 = f.y1;
+        f.y1 = y;
+        return y;
+    };
     for (std::uint32_t i = 0; i < samples_; ++i) {
         const float x0 = samples[i];
-        const float y0 = std::clamp(f.b0 * x0 + f.b1 * f.x1 + f.b2 * f.x2 + f.a1 * f.y1 + f.a2 * f.y2, -1.0f,
-                                    32767.0f / 32768.0f);
-        f.x2 = f.x1;
-        f.x1 = x0;
-        f.y2 = f.y1;
-        f.y1 = y0;
+        float y0 = run(state.iir, x0);
+        if (state.iir_fade != 0u) {
+            const float old = run(state.iir_old, x0);
+            const float w = static_cast<float>(kIirFade - state.iir_fade + 1u) / static_cast<float>(kIirFade);
+            y0 = old + (y0 - old) * w;
+            if (--state.iir_fade == 0u && state.iir_next_set) {
+                // The change asked for during the fade: the next fade starts from the filter now playing.
+                state.iir_old = state.iir;
+                take(state.iir, state.iir_next);
+                state.iir_next_set = false;
+                state.iir_fade = kIirFade;
+            }
+        }
         samples[i] = y0;
     }
 }

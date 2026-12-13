@@ -15,11 +15,13 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
 
+#include "galaxy/audio_kernels.h"
 #include "galaxy/movie_audio.h"
 #include "galaxy/native_audio_bus.h"
 
@@ -42,6 +44,8 @@ struct AudioMixerStats {
     std::uint64_t stream_frames{};
     std::uint64_t unresolved_reads{};
     std::uint64_t mix_ns{};
+    // AU5: the movie's kernels made, at the output's open and at each change of its rate (never at a movie's start).
+    std::uint64_t stream_kernels_made{};
 };
 
 // A first-in first-out delay of whole samples (the surround fold and the panner's effect sends).
@@ -57,19 +61,7 @@ private:
     std::size_t read_{};
 };
 
-// Polyphase windowed-sinc interpolation: `taps` weights per phase, each phase normalised to unity gain.
-class InterpolationKernel {
-public:
-    InterpolationKernel(std::uint32_t taps, double cutoff, double beta, std::uint32_t phases);
-    // The weights for an output at fraction `fraction` (0..1) past tap taps/2 - 1.
-    [[nodiscard]] const float* weights(double fraction) const noexcept;
-    [[nodiscard]] std::uint32_t taps() const noexcept { return taps_; }
-
-private:
-    std::uint32_t taps_;
-    std::uint32_t phases_;
-    std::vector<float> table_;
-};
+// InterpolationKernel, voice_kernel, make_voice_kernels and kernel_read: audio_kernels.h.
 
 class AudioMixer {
 public:
@@ -111,10 +103,10 @@ public:
 
 private:
     static constexpr std::size_t kMaxSubframe = 512u;  // output samples of one subframe at 192 kHz, rounded up
-    static constexpr std::uint32_t kVoiceTaps = 16u;
+    static constexpr std::uint32_t kVoiceTaps = kVoiceKernelTaps;
     // A voice's FIR reaches at most this many 32 kHz samples back (the filter's five bits; fir_taps above it is cut).
     static constexpr std::uint32_t kMostFirTaps = 31u;
-    // The movie's interpolation (stream_kernel_).
+    // The movie's interpolation (stream_kernel_ and stream_kernels_above_).
     static constexpr std::uint32_t kStreamTaps = 128u;
     static constexpr double kStreamBeta = 7.0;
     static constexpr std::uint32_t kStreamPhases = 512u;
@@ -122,10 +114,16 @@ private:
     static constexpr std::uint32_t kMaxSourceSpan = 1280u;
     static constexpr std::uint32_t kMaxSourceSamples = kVoiceTaps + kMaxSourceSpan + kVoiceTaps;
 
+    // A voice's IIR at the output rate; `through` passes the signal as it is (the filter off, or {1, 0, 0, 0}) and still
+    // keeps x1/x2/y1/y2, so a filter switched on starts from where the sound is.
     struct Biquad {
         float b0{1.0f}, b1{}, b2{}, a1{}, a2{};
         float x1{}, x2{}, y1{}, y2{};
+        bool through{true};
     };
+    // AD3: a change of a voice's IIR (on, off, or new coefficients: the underwater filter coming in) runs the old filter
+    // and the new side by side for this many output samples, the output moving from one to the other in a straight line.
+    static constexpr std::uint32_t kIirFade = 64u;
 
     struct VoiceState {
         double phase{};                   // the position between source samples
@@ -141,10 +139,18 @@ private:
         std::array<float, 8> fir_key{};
         std::vector<float> fir;           // weights by delay in output samples (index 0: one sample back)
         std::vector<float> fir_history;   // newest at the back
-        // IIR at the output rate, rebuilt when the coefficients change.
-        std::array<float, 4> iir_key{};
+        // IIR at the output rate, rebuilt when the coefficients change. iir_valid false: the next subframe takes the
+        // filter as it is, with no fade (a voice's start, a new rate).
+        std::array<float, 4> iir_key{};   // the latest asked for (iir_next's while one waits, else iir's)
+        bool iir_key_through{true};
         bool iir_valid{};
         Biquad iir;
+        // AD3: the filter fading out (iir_fade samples left), and the change asked for during a fade, which starts as it
+        // ends.
+        Biquad iir_old;
+        std::uint32_t iir_fade{};
+        Biquad iir_next;
+        bool iir_next_set{};
         // Volume category gain.
         float category_gain{1.0f};
         float category_target{1.0f};
@@ -191,6 +197,8 @@ private:
     void render_oscillator(VoiceState& state, const NebulaVoice& voice, float* out);
     void apply_fir(VoiceState& state, const NebulaVoice& voice, float* samples);
     void apply_iir(VoiceState& state, const NebulaVoice& voice, float* samples);
+    // The coefficients for the game's IIR `key` at the output rate.
+    [[nodiscard]] Biquad make_iir(const std::array<float, 4>& key) const noexcept;
     void apply_category(VoiceState& state, const NebulaVoice& voice, float* samples);
     void mix_sends(NebulaVoice& voice, const float* samples);
     void mix_panner(NebulaVoice& voice, VoiceState& state, const float* samples);
@@ -209,10 +217,22 @@ private:
 
     std::uint32_t rate_;
     double authored_ratio_;  // output samples per 32 kHz sample
-    std::array<InterpolationKernel, 4> voice_kernels_;
-    // The movie's: cut off at the lower of its Nyquist and the output's (stream_cutoff_ of the input's).
+    // The movie's: cut off at the lower of its Nyquist and the output's. A movie at or under the output's rate takes the
+    // whole band (stream_kernel_). AU5: for a movie above it, one kernel per standard rate above the output's
+    // (kStreamRates), made with the output's rate on the thread that sets it, never the device's at a movie's start; a
+    // movie between two standard rates takes the higher one's (a lower cutoff: nothing folds back).
+    static constexpr std::array<std::uint32_t, 14> kStreamRates = {8000u,  11025u, 16000u,  22050u,  24000u,  32000u,  44100u,
+                                                                   48000u, 64000u, 88200u, 96000u, 128000u, 176400u, 192000u};
+    void make_stream_kernels();
+    // The kernel for a movie's rate: -1 for stream_kernel_, else its index in stream_kernels_above_.
+    [[nodiscard]] int stream_kernel_for(std::uint32_t movie_rate) const noexcept;
     InterpolationKernel stream_kernel_;
-    double stream_cutoff_ = 1.0;
+    struct RateKernel {
+        std::uint32_t rate;
+        InterpolationKernel kernel;
+    };
+    std::vector<RateKernel> stream_kernels_above_;   // kStreamRates above the output's, in order
+    int stream_kernel_in_use_{-1};  // stream_kernel_for of the movie playing
 
     NebulaVoice* voices_{};
     std::uint32_t voice_count_{};

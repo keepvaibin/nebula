@@ -78,6 +78,9 @@ void PlantStalk::init(const TableIter& rIter) {
 void PlantStalk::draw() const {
     if (MR::isValidDraw(this)) {
         TypedDraw site(MR::getSceneObj< PlantStalkDrawInit >(SceneObj_PlantStalkDrawInit)->mMaterial, nullptr, TypedDraw::cGameCamera);
+        // D2: while it grows the stalk's points are renumbered (point i follows rail point grown - 1 - i), so a step that
+        // grows a point draws a different shape: the draw's number is its point count, never paired with another count's.
+        site.setPart(static_cast< u32 >(mGrownPlantPoints));
         drawGrowUp(site);
     }
 }

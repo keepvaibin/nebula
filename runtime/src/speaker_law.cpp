@@ -283,6 +283,27 @@ std::size_t SpeakerStage::waiting() const noexcept {
 void SpeakerStage::clear() {
     blocks_.clear();
     pending_fade_in_ = fade_frames_;
+    limiter_.reset();
+}
+
+void SpeakerStage::limit(float* out, std::span<const Speaker> speakers, std::size_t frames, std::uint32_t rate) {
+    const auto channels = static_cast<std::uint32_t>(speakers.size());
+    if (channels == 0u || channels > TruePeakLimiter::kMostChannels) {
+        return;  // no endpoint has more speaker positions than the limiter holds
+    }
+    if (limiter_.rate() != std::clamp(rate, TruePeakLimiter::kLeastRate, TruePeakLimiter::kMostRate)) {
+        limiter_.configure(channels, rate);
+        limiter_speakers_.assign(speakers.begin(), speakers.end());
+    } else if (!std::equal(speakers.begin(), speakers.end(), limiter_speakers_.begin(), limiter_speakers_.end())) {
+        std::array<int, TruePeakLimiter::kMostChannels> from{};
+        for (std::uint32_t j = 0; j < channels; ++j) {
+            const auto was = std::find(limiter_speakers_.begin(), limiter_speakers_.end(), speakers[j]);
+            from[j] = was != limiter_speakers_.end() ? static_cast<int>(was - limiter_speakers_.begin()) : -1;
+        }
+        limiter_.remap(from.data(), channels);
+        limiter_speakers_.assign(speakers.begin(), speakers.end());
+    }
+    limiter_.process(out, frames);
 }
 
 void SpeakerStage::make_gains(const PlayedLayout& form, std::span<const Speaker> speakers, std::uint8_t opened,
@@ -369,7 +390,7 @@ std::size_t SpeakerStage::pull(float* out, std::span<const Speaker> speakers, st
                     if (envelope != 1.0f) {
                         value *= envelope;
                     }
-                    to[channel] = std::clamp(value, -1.0f, 1.0f);
+                    to[channel] = value;
                 }
                 continue;
             }
@@ -386,7 +407,7 @@ std::size_t SpeakerStage::pull(float* out, std::span<const Speaker> speakers, st
                 for (std::size_t bus = 0; bus < kMixBuses; ++bus) {
                     value += (gain[bus] + (was[bus] - gain[bus]) * moved) * buses[bus];
                 }
-                to[channel] = std::clamp(value * envelope, -1.0f, 1.0f);
+                to[channel] = value * envelope;
             }
         }
         block.read += take;

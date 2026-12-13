@@ -127,12 +127,24 @@ galaxy_test(galaxy_pad_controller_tests SOURCES ${rt}/pad_controller_tests.cpp
 galaxy_test(galaxy_native_input_tests SOURCES ${rt}/native_input_tests.cpp LIBS galaxy_native_input)
 galaxy_test(galaxy_wiimote_speaker_tests SOURCES ${rt}/wiimote_speaker_tests.cpp LIBS galaxy_native_input)
 galaxy_test(galaxy_wiimote_setup_tests SOURCES ${rt}/wiimote_setup_tests.cpp LIBS galaxy_native_input)
+galaxy_test(galaxy_wiimote_hid_tests SOURCES ${rt}/wiimote_hid_tests.cpp LIBS galaxy_native_input)
+galaxy_test(galaxy_switch_controller_tests SOURCES ${rt}/switch_controller_tests.cpp LIBS galaxy_native_input)
+galaxy_test(galaxy_controller_hid_tests SOURCES ${rt}/controller_hid_tests.cpp LIBS galaxy_native_input)
+galaxy_test(galaxy_co_star_tests SOURCES ${rt}/input/co_star_tests.cpp ${rt}/input/co_star.cpp
+    LIBS galaxy_runtime_settings galaxy_native_input)
 galaxy_test(galaxy_host_pointer_events_tests SOURCES ${rt}/host_pointer_events_tests.cpp
     LIBS galaxy_host_pointer_events)
 
 # Sound, movies and timing.
 galaxy_test(galaxy_audio_mixer_tests SOURCES ${rt}/audio_mixer_tests.cpp LIBS galaxy_audio_mixer)
 galaxy_test(galaxy_speaker_law_tests SOURCES ${rt}/speaker_law_tests.cpp LIBS galaxy_audio_mixer)
+# AD2/AU7: the output's true-peak limiter (audio_limiter.h): under -1 dBTP, never clipped.
+galaxy_test(galaxy_audio_limiter_tests SOURCES ${rt}/audio_limiter_tests.cpp)
+if(WIN32)
+    # AU1: a stuck driver's open of the sound endpoint is bounded; the clock pulls meanwhile (audio_device_wasapi.cpp).
+    galaxy_test(galaxy_audio_device_tests SOURCES ${rt}/audio_device_tests.cpp ${rt}/audio_device_wasapi.cpp
+        LIBS galaxy_audio_mixer ole32)
+endif()
 galaxy_test(galaxy_movie_video_tests SOURCES ${rt}/movie_video_tests.cpp ${rt}/movie_video.cpp)
 galaxy_test(galaxy_power_policy_tests SOURCES ${rt}/power_policy_tests.cpp)
 galaxy_test(galaxy_frame_phase_tests SOURCES ${rt}/frame_phase_tests.cpp ${rt}/frame_phase.cpp)

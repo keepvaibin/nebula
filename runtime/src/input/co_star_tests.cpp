@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Co-star mode's player 2 (co_star.h, IN2): its pointer moves as player 1's (the same response curve at its controller's
+// pointer speed), starts at the middle whenever player 2 begins, and player 2 stays the controller it was while that one
+// is connected.
+#include "galaxy/input/co_star.h"
+
+#include "galaxy/input/controls_engine.h"
+#include "galaxy/input/host_input.h"
+#include "galaxy/input_bindings.h"
+#include "galaxy/native_input.h"
+#include "galaxy/pointer_control.h"
+#include "galaxy/runtime_settings.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+void expect(bool condition, const char* what, double actual = 0.0) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s (%.6g)\n", what, actual);
+        ++g_failures;
+    }
+}
+
+namespace in = galaxy::input;
+using galaxy::host::controls::LivePad;
+
+LivePad pad(in::ControlScheme scheme, std::uint32_t slot, float right_x) {
+    LivePad p;
+    p.sample.connected = true;
+    p.sample.scheme = scheme;
+    p.sample.axes[static_cast<std::size_t>(in::PadAxis::RightX)] = right_x;
+    p.device_slot = slot;
+    return p;
+}
+
+// Player 2's pointer x after one update over `pads`.
+float pointer_after(std::vector<LivePad> pads, std::size_t newest, const in::ControlsConfig& config) {
+    galaxy::host::controls::update_co_star(pads, newest, config);
+    in::PlayerInput player;
+    if (!galaxy::host::native_game_co_star(&player)) return -9.0f;
+    return player.pointer_x;
+}
+
+}  // namespace
+
+int main() {
+    galaxy::RuntimeSettings settings = galaxy::get_runtime_settings();
+    settings.co_star = true;
+    galaxy::set_runtime_settings(settings);
+    const in::ControlsConfig config = in::default_controls_config();
+    const in::ControlScheme scheme = in::ControlScheme::Xbox;
+
+    // Half the stick for about half a second, in steps: the pointer moves as player 1's curve says at the controller's
+    // speed (0.3 s + 0.7 s^3: 0.2375 of the speed at half), not the old straight 1.5 units a second (0.75 at half).
+    std::vector<LivePad> pads = {pad(scheme, 0u, 0.0f), pad(scheme, 1u, 0.5f)};
+    (void)pointer_after(pads, 1u, config);  // player 2 begins (the clock's first step)
+    float x = 0.0f;
+    double seconds = 0.0;
+    for (int i = 0; i < 10; ++i) {
+        const auto begin = std::chrono::steady_clock::now();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+        x = pointer_after(pads, 1u, config);
+    }
+    const in::LogicalInput logic = in::evaluate_pad_bindings(config.table(scheme), pads[1].sample,
+                                                             static_cast<float>(galaxy::host::controls::kXInputTriggerThreshold) / 255.0f);
+    const in::StickVector velocity = in::stick_pointer_velocity({logic.pointer_x, logic.pointer_y},
+                                                                config.tune(scheme).pointer_speed);
+    // The pointer as the game reads it is the picture's -1..1 mapped by set_pointer; read it against the same mapping.
+    in::PlayerInput expected_input;
+    in::set_pointer(expected_input, static_cast<float>(velocity.x * seconds), 0.0f, true);
+    in::PlayerInput old_input;
+    in::set_pointer(old_input, static_cast<float>(logic.pointer_x * 1.5 * seconds), 0.0f, true);
+    expect(std::fabs(x - expected_input.pointer_x) <= std::fabs(expected_input.pointer_x) * 0.2 + 1e-3,
+           "IN2: player 2's pointer moves on player 1's curve at the controller's speed", x);
+    expect(std::fabs(x - old_input.pointer_x) > std::fabs(old_input.pointer_x - expected_input.pointer_x) * 0.5,
+           "IN2: (not the old straight 1.5 a second)", x);
+
+    // A controller attached later never takes player 2's place while player 2 stays connected.
+    std::vector<LivePad> three = {pad(scheme, 0u, 0.0f), pad(scheme, 1u, 0.0f), pad(in::ControlScheme::PlayStation, 7u, 0.0f)};
+    const float kept = pointer_after(three, 2u, config);
+    expect(std::fabs(kept - x) < 1e-6f, "IN2: player 2 stays the controller it was (its pointer kept)", kept);
+
+    // Co-star off, then on: player 2 begins again, its pointer at the middle.
+    settings.co_star = false;
+    galaxy::set_runtime_settings(settings);
+    expect(pointer_after(three, 2u, config) == -9.0f, "co-star off: no player 2");
+    settings.co_star = true;
+    galaxy::set_runtime_settings(settings);
+    in::PlayerInput middle;
+    in::set_pointer(middle, 0.0f, 0.0f, true);
+    const float again = pointer_after(three, 2u, config);
+    expect(std::fabs(again - middle.pointer_x) < 1e-3f, "IN2: a new player 2's pointer starts at the middle", again);
+
+    // Player 2 gone: the controller attached last is player 2 now, again from the middle.
+    std::vector<LivePad> after = {pad(scheme, 0u, 0.0f), pad(in::ControlScheme::PlayStation, 7u, 0.0f)};
+    const float other = pointer_after(after, 1u, config);
+    expect(std::fabs(other - middle.pointer_x) < 1e-3f, "IN2: the next player 2 begins at the middle", other);
+
+    if (g_failures != 0) {
+        std::fprintf(stderr, "co-star: %d failed\n", g_failures);
+        return 1;
+    }
+    std::printf("co-star: all passed\n");
+    return 0;
+}

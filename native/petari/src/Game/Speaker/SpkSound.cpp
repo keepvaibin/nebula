@@ -182,6 +182,18 @@ void SpkSoundHolder::freeDeadSound(s32 padChannel) {
     }
 }
 
+void SpkSoundHolder::killSounds(s32 padChannel) {
+    if (padChannel < 0 || padChannel >= static_cast< s32 >(NebulaInputPlayers::count())) {
+        return;
+    }
+    for (NebulaListLink< SpkSound >* sound = mSoundList[padChannel].getFirst(); sound != mSoundList[padChannel].getEnd();
+         sound = sound->getNext()) {
+        if (sound->getObject()->getState() != SpkSound::State_DEAD) {
+            sound->getObject()->kill();
+        }
+    }
+}
+
 // Each frame: last frame's sounds are heard from now, and the ended ones go.
 void SpkSoundHolder::framework() {
     for (s32 i = 0; i < static_cast< s32 >(NebulaInputPlayers::count()); i++) {

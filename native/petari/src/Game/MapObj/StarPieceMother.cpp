@@ -61,8 +61,10 @@ void StarPieceMother::init(const TableIter& rIter) {
     mStarPieceArray = new StarPiece*[mNumPieces];
     mRailCoords = new f32[mNumPieces];
 
+    const u32 phasePlacement = StarPiece::makePhasePlacement(rIter);
     for (u32 idx = 0; idx < mNumPieces; idx++) {
         mStarPieceArray[idx] = new StarPiece("スターピースマザーピース");
+        mStarPieceArray[idx]->setPhaseKey(phasePlacement, idx);  // F4: each its own phase
         mStarPieceArray[idx]->initAndSetFloatingFromGroup(rIter);
         mStarPieceArray[idx]->makeActorDead();
 

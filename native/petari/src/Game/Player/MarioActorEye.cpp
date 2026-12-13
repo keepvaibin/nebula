@@ -8,6 +8,12 @@
 
 static u8 sBlinkStates[] = {0, 1, 2, 2, 2, 2, 1, 1, 0, 0};
 
+// T8: an eye pattern (a BTP clip) is the resource holder's, shared by every model made from the same archive, and its
+// frame was kept in the clip: each model's update stepped it, so a second player blinked the first at twice the rate
+// (and a pattern started on one restarted the other's). The frame is now this model's: while a pattern gives the eyelid
+// (mEyeLidReset set), mBlinkTimer holds the pattern's frame, as the blink timer is not running then and restarts when
+// the pattern stops giving it (updateBlink). The clip's frame is set to this model's only for the read just after.
+
 void MarioActor::initBlink() {
     mBlinkFrame = 0;
     mBlinkTimer = 0;
@@ -25,7 +31,11 @@ void MarioActor::setBlink(const char* pName) {
     if (MR::getResourceHolder(this)->mBtpResTable->isExistRes(pName)) {
         Clip* pPattern = static_cast< Clip* >(MR::getResourceHolder(this)->mBtpResTable->getRes(pName));
         mEyeRes = pPattern;
-        mEyeRes->mFrame = 0.0f;
+        // The pattern starts from its first frame for this model alone. Its frame is mBlinkTimer only while a pattern
+        // gives the eyelid; otherwise updateBlink starts it at 0 itself.
+        if (mEyeLidReset) {
+            mBlinkTimer = 0;
+        }
 
         return;
     }
@@ -43,9 +53,8 @@ void MarioActor::updateBlink() {
         f32 frame;
 
         if (pPattern->mAttribute == 2) {
-            const f32 currentFrame = pPattern->mFrame;
-            frame = currentFrame;
-            frame += 1.0f;
+            // This model's frame (0 when the pattern was not giving the eyelid), one on.
+            frame = (mEyeLidReset ? static_cast< f32 >(mBlinkTimer) : 0.0f) + 1.0f;
 
             if (frame >= pPattern->mFrameMax - 1.0f) {
                 frame = 0.0f;
@@ -66,6 +75,7 @@ void MarioActor::updateBlink() {
             if (materialID == eyeLidMaterial) {
                 mEyeLidFrame = texNo - mEyeLidTexBase;
                 mEyeLidReset = 1;
+                mBlinkTimer = static_cast< u16 >(frame);
                 return;
             }
         }

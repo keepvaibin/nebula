@@ -1,12 +1,19 @@
-// Stats: counting, names, keeping them across sessions, the background write (galaxy/stats.h).
+// Stats: counting, names, keeping them across sessions, the background write (galaxy/stats.h). Planted faults: a file
+// locked at start is never written over and the session's counts are added to it later (RC1); a line that cannot be
+// read keeps its text and its backup's count (RC2).
 #include "galaxy/stats.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/test_wait.h"
+
+#if defined(_WIN32)
+#include "galaxy/windows_api.h"
+#endif
 
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 
@@ -23,12 +30,68 @@ std::string read(const std::filesystem::path& path) {
     std::ifstream in(path);
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
+
+void write_text(const std::filesystem::path& path, const char* text) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
+std::filesystem::path backup_of(const std::filesystem::path& path) {
+    std::filesystem::path backup = path;
+    backup += ".bak";
+    return backup;
+}
+
+void planted_faults(const std::filesystem::path& path) {
+    namespace st = galaxy::stats;
+    std::filesystem::remove(path);
+    std::filesystem::remove(backup_of(path));
+#if defined(_WIN32)
+    // RC1, planted: lifetime counts in the file, held open with no sharing at start. The session's counts are never
+    // written over it; once it can be read they are added to the file's.
+    write_text(path, "coins=500\njumps=900\n");
+    {
+        HANDLE held = CreateFileW(path.c_str(), GENERIC_READ, 0u, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        expect(held != INVALID_HANDLE_VALUE, "RC1: the file is held with no sharing");
+        st::set_path_for_tests(path);
+        st::add("jumps", 5);
+        st::add("spins", 2);
+        st::flush();
+        if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+        expect(read(path) == "coins=500\njumps=900\n", "RC1: a file that could not be read is never written over");
+        st::flush();
+        expect(read(path) == "coins=500\njumps=905\nspins=2\n", "RC1: once it can be read, the session's counts are added to it");
+        expect(st::get("jumps") == 905u && st::get("coins") == 500u, "RC1: and the counts in memory are the sums");
+    }
+#endif
+    // RC2, planted: one line cut short. Its text is kept under [kept], its name takes the backup's count (not 0), and
+    // the other lines are read as they are.
+    write_text(path, "coins=500\njumps=905\nspins=2\n");
+    std::filesystem::remove(backup_of(path));
+    st::set_path_for_tests(path);
+    expect(st::get("jumps") == 905u, "the clean file is read");
+    expect(read(backup_of(path)) == "coins=500\njumps=905\nspins=2\n", "the clean file read becomes the backup");
+    write_text(path, "coins=600\njumps=9x5\nspins=3\n");
+    st::set_path_for_tests(path);
+    expect(st::get("jumps") == 905u, "RC2: a line that cannot be read takes its backup's count, never 0");
+    expect(st::get("coins") == 600u && st::get("spins") == 3u, "RC2: the good lines are read as they are");
+    st::flush();
+    expect(read(path) == "coins=600\njumps=905\nspins=3\n[kept]\njumps=9x5\n",
+           "RC2: a clean file is written and the unreadable line kept as it was");
+    expect(read(backup_of(path)) == "coins=500\njumps=905\nspins=2\n", "RC2: the damaged file never became the backup");
+    st::set_path_for_tests(path);
+    expect(st::get("jumps") == 905u && st::get("coins") == 600u, "RC2: the kept line is read back as kept, not as damage");
+    st::set_path_for_tests(path);
+    std::filesystem::remove(path);
+    std::filesystem::remove(backup_of(path));
+}
 }  // namespace
 
 int main() {
     namespace st = galaxy::stats;
     const std::filesystem::path path = galaxy::test_temp_path("nebula_stats_test.ini");
     std::filesystem::remove(path);
+    std::filesystem::remove(backup_of(path));
     st::set_path_for_tests(path);
 
     expect(st::valid_name("jumps") && st::valid_name("play_seconds") && st::valid_name("a1"), "plain names");
@@ -93,8 +156,10 @@ int main() {
     }
     expect(st::get("coins") == 41u && st::get("loaded_late") == 0u, "after load the counters are read from memory");
 
+    planted_faults(path);
     st::set_path_for_tests(path);
     std::filesystem::remove(path);
+    std::filesystem::remove(backup_of(path));
     if (s_failures == 0) std::printf("stats: all passed\n");
     return s_failures == 0 ? 0 : 1;
 }

@@ -71,6 +71,8 @@ public:
 
     bool startSound(s32, s32, SpkSoundHandle*);
     void freeDeadSound(s32);
+    // RC10: every sound of the controller ends now (its controller went away).
+    void killSounds(s32);
     void framework();
 
     NebulaArena* mArena;

@@ -6,6 +6,9 @@
 #include "galaxy/test_wait.h"
 #include "galaxy/mii_import.h"
 
+#if defined(_WIN32)
+#include "galaxy/windows_api.h"
+#endif
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
@@ -414,6 +417,26 @@ bool library() {
                  "a library that cannot be checked: nothing loaded or written, and the import says so");
     ok &= expect(galaxy::host::mii_library_count() != 0u && std::filesystem::exists(file),
                  "once it can be checked, the library seeds itself as before");
+
+#if defined(_WIN32)
+    // SV9, planted: the library file is held open with no sharing (a sync client) when it is first read. Not damage:
+    // nothing is loaded or written, the import says it cannot read, and once the file is let go the library is read.
+    {
+        const unsigned held_count = galaxy::host::mii_library_file_count(file).value_or(0u);
+        HANDLE held = CreateFileW(file.c_str(), GENERIC_READ, 0u, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        ok &= expect(held != INVALID_HANDLE_VALUE && held_count != 0u, "SV9: the library file is held with no sharing");
+        galaxy::host::set_mii_library(file, console, root / "miis", {});
+        const unsigned during = galaxy::host::mii_library_count();
+        message.clear();
+        (void)galaxy::host::import_mii_files(std::span<const std::filesystem::path>(&b, 1u), &message);
+        if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+        ok &= expect(during == 0u && message == "CANNOT READ", "SV9: a held library is not read as damaged");
+        ok &= expect(galaxy::host::mii_library_count() == held_count,
+                     "SV9: once it is let go, the same session reads the library");
+        ok &= expect(galaxy::host::mii_library_file_count(file).value_or(0u) == held_count,
+                     "SV9: and nothing was written over it");
+    }
+#endif
     std::filesystem::remove_all(root, error);
     return ok;
 }
