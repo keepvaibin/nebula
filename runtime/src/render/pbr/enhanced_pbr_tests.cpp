@@ -686,6 +686,11 @@ void the_gpus_list(const std::string& folder) {
     at.id = 1;
     at.light = stage.enhanced();
     at.sky = &sky.cube;
+    const Bytes baked = bytes_of(folder + "/probes_golden.npro");
+    std::string why_not;
+    const std::optional<IrradianceProbes> probes = IrradianceProbes::open(baked.span(), why_not);
+    expect(probes.has_value(), "the stage's baked light: " + why_not);
+    at.light.probes = &*probes;
     const double eye[3] = {0.0, 300.0, 0.0};
     const Display display;
     const std::vector<Lamp> lamps = lamps_about(30, 4);
@@ -761,6 +766,7 @@ void the_gpus_list(const std::string& folder) {
     bare.light = stage.enhanced();
     const GpuPlan empty = SkyPostGpu().plan(PictureMode::Enhanced, gpu_view(eye, 0.0f, 0, 1), bare, {}, display, {});
     sound(empty, "a stage with nothing");
+    expect(passes_of(empty, "probe_gather.hlsl") == 0 && passes_of(next, "probe_gather.hlsl") == 1, "a stage with no baked light gathers none");
     expect(passes_of(empty, "sky_stars.hlsl") == 0 && passes_of(empty, "local_shadows.hlsl") == 0 && empty.light == GpuImage::Lit, "no stars and no lamps cost no pass");
 
     // Planted, each refused by its own words.

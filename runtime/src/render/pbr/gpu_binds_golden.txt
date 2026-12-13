@@ -7,9 +7,9 @@ celestial_sky.hlsl main b0 t0 t1 u0 s0
 celestial_sky.hlsl picture b0 t0 u0 s0
 csm_shadows.hlsl even b0 t0 t2 u1
 csm_shadows.hlsl main b0 t0 t1 u0 s0 s1
-enhanced_shade.hlsl main t4 t5 t6 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18 u0 s1 scene
+enhanced_shade.hlsl main t4 t5 t6 t7 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18 u0 s1 scene
 enhanced_shade.hlsl surface t4 t6 u1 u2 u3 u4 scene
-enhanced_shade.hlsl whole t4 t6 t10 t16 t17 t18 t19 t30 u0 s1 s2 scene
+enhanced_shade.hlsl whole t4 t6 t7 t10 t16 t17 t18 t19 t30 u0 s1 s2 scene
 hdr_exposure.hlsl histogram b0 t0 u0
 hdr_exposure.hlsl settle b0 t1 u0 u1
 hdr_post_composite.hlsl finish b0 t0 t2 t3 u1
@@ -18,6 +18,7 @@ karis_bloom.hlsl down b0 t0 u0 s0
 karis_bloom.hlsl mix b0 t0 t1 u0 s0
 karis_bloom.hlsl up b0 t0 t1 u0 s0
 local_shadows.hlsl main b1 t4 t5 t6 t12 t13 t14 t30 u0 s1 s2 scene
+probe_gather.hlsl main b0 t0 t1 u0
 rcas_sharpen.hlsl main b0 t0 u0
 sky_stars.hlsl main b0 t0 t1 t2 t3 u0
 sky_stars.hlsl picture b0 t0 t1 t3 u0

@@ -86,6 +86,14 @@ constexpr float3 cross(float3 a, float3 b) { return {a.y * b.z - a.z * b.y, a.z 
 inline float clamp(float v, float least, float most) { return min(max(v, least), most); }
 inline float asfloat(uint v) { return std::bit_cast<float>(v); }
 inline uint asuint(float v) { return std::bit_cast<uint>(v); }
+// A number in sixteen bits, for those from 2^-14 to 65504; less is none.
+inline uint f32tof16(float v) {
+    const uint w = asuint(v), e = w >> 23 & 255u;
+    return (w >> 16 & 0x8000u) | (e < 113u ? 0u : (w >> 13 & 0x3FFFFu) - (112u << 10));
+}
+inline float f16tof32(uint h) {
+    return asfloat((h & 0x8000u) << 16 | ((h & 0x7C00u) == 0u ? 0u : ((h & 0x7FFFu) + (112u << 10)) << 13));
+}
 constexpr float3 operator-(float3 a) { return {-a.x, -a.y, -a.z}; }
 inline float3 normalize(float3 v) { return v / sqrt(dot(v, v)); }
 

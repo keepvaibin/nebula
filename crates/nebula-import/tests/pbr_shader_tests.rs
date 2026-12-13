@@ -198,6 +198,7 @@ fn the_shaders_compile_both_ways_and_the_main_pass_is_small() {
         (&pbr, "local_shadows.hlsl", "main"),
         (&pbr, "bent_gtao.hlsl", "main"),
         (&pbr, "bent_gtao.hlsl", "settle"),
+        (&pbr, "probe_gather.hlsl", "main"),
         (&pbr, "ssr_trace.hlsl", "pyramid_first"),
         (&pbr, "ssr_trace.hlsl", "pyramid"),
         (&pbr, "ssr_trace.hlsl", "main"),

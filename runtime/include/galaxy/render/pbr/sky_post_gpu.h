@@ -62,6 +62,7 @@ enum class GpuImage : std::uint8_t {
     Numbers,
     OwnLight,
     Mirrors,
+    Gathered,       // the baked light about every other pixel of every other row
     Lit,            // the surfaces' light, with the sky where there is none
     Light,          // and the stars; without any this is Lit itself
     LightBefore,    // by level, for the next frame's mirrors
@@ -71,9 +72,8 @@ enum class GpuImage : std::uint8_t {
     Eye,
     Bloom,
     BloomWide,
-    Bloomed,
+    Bloomed,        // and the sharpened picture after it: nothing reads the bloom by then
     Signal,
-    Sharpened,
     Noise,
     Count
 };

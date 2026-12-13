@@ -12,11 +12,13 @@
 // `surface` reads the maps once and writes sixteen bytes a pixel; `main` lights them. `whole` does both at once and the
 // lamps too, for a device whose memory is slower than its arithmetic: it writes the light alone and needs no mirror pass.
 //
-// Beside enhanced_surface.hlsli's: t9 the sun's shadow, t10 the occlusion, t11 the mirrors, t12-t15 the surface's images,
+// Beside enhanced_surface.hlsli's: t7 the baked light about every other pixel
+// (probe_gather.hlsl), t9 the sun's shadow, t10 the occlusion, t11 the mirrors, t12-t15 the surface's images,
 // t16 the depths' levels, t17 the sky's cube, t18 the baked light, t19 the sun's maps, t30 the lamps' atlas, u0 the light,
 // u1-u4 the surface's images.
 #include "enhanced_surface.hlsli"
 
+StructuredBuffer<uint4> kept_ : register(t7);
 Texture2D<float> sun_seen_ : register(t9);
 Texture2D<float4> occlusion_ : register(t10);
 Texture2D<float4> mirrored_ : register(t11);
@@ -47,14 +49,14 @@ float3 sky_at(PbrFrame f, float3 way, float rough) {
     return sky_.SampleLevel(near_, in_sky, pbr_sky_level(rough, f.sky.y)).rgb * f.sky.x;
 }
 
-// The baked light of a pixel's place, gathered once, and the open's beside it.
+// The baked light of a pixel's place, and the open's beside it.
 struct Baked {
     bool there;
     PbrProbeHeld held, open_;
     float3 face(PbrFrame f, float3 way) {
         float3 light = float3(0.0f, 0.0f, 0.0f);
         [branch] if (there) {
-            light = pbr_baked(held, pbr_turn(f.stage[0], f.stage[1], f.stage[2], way), f.sky.z, f.bodies.xyz);
+            light = pbr_probe_face(held, pbr_turn(f.stage[0], f.stage[1], f.stage[2], way));
         } else if ((f.flags & kPbrHasSky) != 0u) {
             light = sky_at(f, way, 1.0f);
         }
@@ -74,13 +76,12 @@ struct Baked {
         return light;
     }
 };
-Baked baked_at(PbrFrame f, PbrPixel p) {
+Baked baked_at(PbrFrame f, uint place) {
     Baked b = (Baked)0;
     b.there = (f.flags & kPbrHasProbes) != 0u;
     [branch] if (b.there) {
         Probes store;
-        b.held = pbr_probe_gather(store, pbr_probe_field(store), pbr_turn(f.stage[0], f.stage[1], f.stage[2], p.at) + f.probes.xyz,
-                                  pbr_turn(f.stage[0], f.stage[1], f.stage[2], p.n), pbr_turn(f.stage[0], f.stage[1], f.stage[2], p.view));
+        b.held = pbr_probe_kept(kept_[place * 2u], kept_[place * 2u + 1u]);
         b.open_ = pbr_probe_open(store);
     }
     return b;
@@ -91,11 +92,13 @@ struct Halves {
     float seen;
     float3 bent;
     float4 mirrored;
+    uint place;         // the one that is most its own, in rows
 };
 Halves halves(PbrFrame f, int2 pixel, float away, float3 n, bool mirrors) {
     Halves h;
     float3 bent = float3(0.0f, 0.0f, 0.0f);
-    float seen = 0.0f, whole = 0.0f;
+    float seen = 0.0f, whole = 0.0f, most = 0.0f;
+    h.place = 0u;
     float4 mirrored = float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float2 at = (float2(pixel) + 0.5f) * 0.5f - 0.5f;
     const int2 first = int2(floor(at));
@@ -113,6 +116,8 @@ Halves halves(PbrFrame f, int2 pixel, float away, float3 n, bool mirrors) {
             mirrored += mirrored_.Load(int3(p, 0)) * w;
         }
         whole += w;
+        h.place = w > most ? uint(p.y) * f.size.z + uint(p.x) : h.place;
+        most = max(most, w);
     }
     h.seen = saturate(seen / whole);
     h.bent = normalize(bent / whole + n * 1e-3f);
@@ -125,7 +130,7 @@ float3 lit(PbrFrame f, int2 pixel, PbrPixel p, PbrLook look, PbrAxes a, float su
     const float seen = min(h.seen, p.cavity);
     const float4 mirrored = h.mirrored;
     const float3 bent = h.bent;
-    const Baked baked = baked_at(f, p);
+    const Baked baked = baked_at(f, h.place);
 
     PbrAround o;
     // The light about it, from the way the place sees the most of: its own normal in the open.

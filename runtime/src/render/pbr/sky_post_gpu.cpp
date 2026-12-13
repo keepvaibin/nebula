@@ -50,7 +50,7 @@ I image_of(PostImage image, I light) {
         case PostImage::BloomWide: return I::BloomWide;
         case PostImage::Bloomed: return I::Bloomed;
         case PostImage::Signal: return I::Signal;
-        case PostImage::Sharpened: return I::Sharpened;
+        case PostImage::Sharpened: return I::Bloomed;
         case PostImage::Interface: return I::Interface;
         case PostImage::Noise: return I::Noise;
         case PostImage::Output: return I::Output;
@@ -95,6 +95,8 @@ std::vector<GpuTarget> targets_of(PictureMode mode, const GpuView& v, const GpuS
         // A level's texels are the level's above halved and rounded up: the first is made wide enough for every one.
         const std::uint32_t levels = std::min(kDepthLevels, levels_of(std::max(hw, hh))), whole = 1u << (levels - 1);
         plane(I::Depths, GpuFormat::Rg32f, over(hw, whole) * whole, over(hh, whole) * whole, levels);
+        // A stage with none baked has one place, which nothing reads.
+        buffer(I::Gathered, (stage.light.probes != nullptr ? std::size_t{hw} * hh : 1) * sizeof(PbrProbeKept), sizeof(uint4), false);
         plane(I::OcclusionRaw, GpuFormat::Rgba8, hw, hh);
         plane(I::OcclusionA, GpuFormat::Rgba16f, hw, hh, 1, true);
         plane(I::OcclusionB, GpuFormat::Rgba16f, hw, hh, 1, true);
@@ -119,7 +121,6 @@ std::vector<GpuTarget> targets_of(PictureMode mode, const GpuView& v, const GpuS
     plane(I::BloomWide, GpuFormat::Rgba16f, at_level(pw, 1), at_level(ph, 1), kBloomLevels - 1);
     plane(I::Bloomed, GpuFormat::Rgba16f, pw, ph);
     plane(I::Signal, GpuFormat::Rgba16f, pw, ph);
-    plane(I::Sharpened, GpuFormat::Rgba16f, pw, ph);
     plane(I::Noise, GpuFormat::R32f, kNoiseSide, kNoiseSide, 1, true);
     return out;
 }
@@ -275,8 +276,8 @@ const char* gpu_image_name(GpuImage image) {
     static constexpr std::array<const char*, static_cast<std::size_t>(I::Count)> kNames{
         "none",       "depth",      "visibility",    "motion",      "interface",   "upscaled", "output",  "sky cube",   "star cells", "stars",
         "probes",     "frame data", "sun maps",      "lamp atlas",  "depths",      "sun raw",  "sun seen", "occlusion raw", "occlusion a", "occlusion b",
-        "colour",     "face",       "numbers",       "own light",   "mirrors",     "lit",      "light",   "light before", "sky base",  "sky picture",
-        "bins",       "eye",        "bloom",         "bloom wide",  "bloomed",     "signal",   "sharpened", "noise"};
+        "colour",     "face",       "numbers",       "own light",   "mirrors",     "gathered",    "lit",      "light",   "light before", "sky base",  "sky picture",
+        "bins",       "eye",        "bloom",         "bloom wide",  "bloomed",     "signal",   "noise"};
     return image < I::Count ? kNames[static_cast<std::size_t>(image)] : "?";
 }
 
@@ -309,9 +310,9 @@ std::span<const GpuProgram> gpu_programs() {
         {"celestial_sky.hlsl", "picture", "b0 t0 u0 s0", false},
         {"csm_shadows.hlsl", "even", "b0 t0 t2 u1", false},
         {"csm_shadows.hlsl", "main", "b0 t0 t1 u0 s0 s1", false},
-        {"enhanced_shade.hlsl", "main", "t4* t5 t6 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18* u0 s1", true},
+        {"enhanced_shade.hlsl", "main", "t4* t5 t6 t7* t9 t10 t11 t12 t13 t14 t15 t16 t17 t18* u0 s1", true},
         {"enhanced_shade.hlsl", "surface", "t4* t6 u1 u2 u3 u4", true},
-        {"enhanced_shade.hlsl", "whole", "t4* t6 t10 t16 t17 t18* t19 t30 u0 s1 s2", true},
+        {"enhanced_shade.hlsl", "whole", "t4* t6 t7* t10 t16 t17 t18* t19 t30 u0 s1 s2", true},
         {"hdr_exposure.hlsl", "histogram", "b0 t0 u0*", false},
         {"hdr_exposure.hlsl", "settle", "b0 t1 u0* u1*", false},
         {"hdr_post_composite.hlsl", "finish", "b0 t0 t2 t3 u1", false},
@@ -320,6 +321,7 @@ std::span<const GpuProgram> gpu_programs() {
         {"karis_bloom.hlsl", "mix", "b0 t0 t1 u0 s0", false},
         {"karis_bloom.hlsl", "up", "b0 t0 t1 u0 s0", false},
         {"local_shadows.hlsl", "main", "b1 t4* t5 t6 t12 t13 t14 t30 u0 s1 s2", true},
+        {"probe_gather.hlsl", "main", "b0 t0 t1* u0*", false},
         {"rcas_sharpen.hlsl", "main", "b0 t0 u0", false},
         {"sky_stars.hlsl", "main", "b0 t0* t1* t2 t3 u0", false},
         {"sky_stars.hlsl", "picture", "b0 t0* t1* t3 u0", false},
@@ -457,10 +459,16 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
         b.compute(GpuPart::Occlusion, "bent_gtao.hlsl", "settle",
                   {frame, b.read(0, I::Depths), b.read(1, I::OcclusionRaw), b.read(2, I::Motion), b.read(3, before), b.write(1, kept)}, half_across, half_down);
 
+        if (stage.light.probes != nullptr) {
+            b.compute(GpuPart::Light, "probe_gather.hlsl", "main", {frame, b.read(0, I::Depths), b.read(1, I::Probes), b.write(0, I::Gathered)}, half_across, half_down);
+        } else {
+            b.work(GpuWork::Clear, GpuPart::Light, I::Gathered, GpuState::Copy);
+        }
+        const GpuBind gathered = b.read(7, I::Gathered);
         const GpuBind linear = Builder::sampler(1, GpuSampler::LinearClamp), data = b.read(4, I::FrameData), ids = b.read(6, I::Visibility);
         if (c.whole) {
             b.compute(GpuPart::Light, "enhanced_shade.hlsl", "whole",
-                      {data, ids, b.read(10, kept), b.read(16, I::Depths), b.read(17, I::SkyCube), b.read(18, I::Probes), b.read(19, I::SunMaps), b.read(30, I::LampAtlas),
+                      {data, ids, gathered, b.read(10, kept), b.read(16, I::Depths), b.read(17, I::SkyCube), b.read(18, I::Probes), b.read(19, I::SunMaps), b.read(30, I::LampAtlas),
                        linear, nearer, b.write(0, I::Lit)},
                       across, down, true);
         } else {
@@ -471,7 +479,7 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
                       half_across, half_down);
             const GpuBind depth = b.read(5, I::Depth), colour = b.read(12, I::Colour), face = b.read(13, I::Face), numbers = b.read(14, I::Numbers);
             b.compute(GpuPart::Light, "enhanced_shade.hlsl", "main",
-                      {data, depth, ids, b.read(9, I::SunSeen), b.read(10, kept), b.read(11, I::Mirrors), colour, face, numbers, b.read(15, I::OwnLight),
+                      {data, depth, ids, gathered, b.read(9, I::SunSeen), b.read(10, kept), b.read(11, I::Mirrors), colour, face, numbers, b.read(15, I::OwnLight),
                        b.read(16, I::Depths), b.read(17, I::SkyCube), b.read(18, I::Probes), linear, b.write(0, I::Lit)},
                       across, down, true);
             if (e.lamp_pixels.x > 0) {

@@ -33,8 +33,11 @@ inline float3 pbr_enhanced_sum(PbrSurface s, PbrLook look, PbrAround a) {
 }
 
 // The baked light of a place as the stage's phase has it: the sky's share and the bodies' each by its own.
+inline float3 pbr_phase(PbrProbeHeld p, float sky, float3 bodies) {
+    return lerp(float3(sky, sky, sky), bodies, saturate(p.bodies));
+}
 inline float3 pbr_baked(PbrProbeHeld p, float3 n, float sky, float3 bodies) {
-    return pbr_probe_face(p, n) * lerp(float3(sky, sky, sky), bodies, saturate(p.bodies));
+    return pbr_probe_face(p, n) * pbr_phase(p, sky, bodies);
 }
 
 // The sky cube's level for a lobe of a roughness: a texel as wide as the lobe, and never a whole side for one texel.

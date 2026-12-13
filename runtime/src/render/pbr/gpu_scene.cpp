@@ -8,6 +8,7 @@
 #include <fstream>
 #include <string_view>
 
+#include "galaxy/render/pbr/irradiance_probes.h"
 #include "galaxy/render/pbr/surface_record.h"
 #include "pbr_tests.h"
 
@@ -89,13 +90,17 @@ GpuScene::GpuScene() {
     quad(triangles, kBox, {a.x, a.y, a.z}, {a.x, a.y, b.z}, {a.x, b.y, b.z}, {a.x, b.y, a.z});
     quad(triangles, kBox, {a.x, b.y, b.z}, {b.x, b.y, b.z}, {b.x, b.y, a.z}, {a.x, b.y, a.z});
     quad(triangles, kWall, {-900.0f, 0.0f, -1400.0f}, {900.0f, 0.0f, -1400.0f}, {900.0f, 420.0f, -1400.0f}, {-900.0f, 420.0f, -1400.0f});
+
+    static const Bytes file = bytes_of(folder + "/probes_golden.npro");
+    probes = IrradianceProbes::open(file.span(), why);
+    expect(probes.has_value(), "the scene's baked light: " + why);
 }
 
-GpuStage GpuScene::stage() const {
+GpuStage GpuScene::stage(bool baked, bool open) const {
     GpuStage s;
-    s.id = 1;
-    s.light = {&*light, &now, nullptr, 0};
-    s.sky = &sky;
+    s.id = (baked ? 2u : 1u) + (open ? 0u : 2u);
+    s.light = {&*light, &now, baked ? &*probes : nullptr, 0};
+    s.sky = open ? &sky : nullptr;
     return s;
 }
 
@@ -272,7 +277,7 @@ float lum(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
 // A run of frames of one shot: the camera goes a little to the right and stands for the last.
 struct Run {
     EnhancedChoices choices;
-    bool sun = true, torch = true;
+    bool sun = true, torch = true, baked = false;
     PictureMode mode = PictureMode::Enhanced;
     int cut = -1;                    // the frame of a cut
     std::uint32_t first = 0;         // its first frame's number
@@ -303,7 +308,7 @@ Ran run(const Run& r, const WalkGpu& walk, const std::function<void()>& forget, 
         const bool cut_away = k < r.cut;
         const float along = cut_away ? 700.0f : 6.0f * static_cast<float>(std::min(std::max(k - std::max(r.cut, 0), 0), 3));
         const GpuView v = scene.view(along, r.first + static_cast<std::uint32_t>(k), cut_away ? 1 : 2);
-        out.plan = gpu.plan(r.mode, v, scene.stage(), lamps, {}, {});
+        out.plan = gpu.plan(r.mode, v, scene.stage(r.baked, !r.baked), lamps, {}, {});
         const std::string why = gpu_plan_fault(out.plan);
         expect(why.empty(), "the small scene's list: " + why);
         if (spoil) {
@@ -374,6 +379,60 @@ Reached reached(const GpuScene& scene, const Ran& with, const Ran& without, bool
                 out.dark = std::fmax(out.dark, added);
                 out.wrong_shut += added > 0.03f ? 1 : 0;
             }
+        }
+    }
+    return out;
+}
+
+// The floor by the baked light alone, against the same words on the CPU with the file's reader: the most a place is off, as a
+// share of what it should show. The light is gathered for every other pixel, so a place may have a neighbour's, which at
+// this small size lies up to thirty units off. `moved`: the places are looked up so far along the floor (a planted fault).
+struct Floor {
+    int places = 0, off = 0;
+    float most = 0.0f;
+};
+Floor baked_floor(const GpuScene& scene, const Ran& r, float moved) {
+    Floor out;
+    const PbrFrame& f = r.plan.enhanced.frame;
+    PbrSurface s{};
+    s.albedo = pbr_srgb_decode(float3(kFloorGain, kFloorGain, kFloorGain));
+    s.f0 = s.albedo;
+    s.roughness = 1.0f;
+    s.ior = 1.5f;
+    s.edge_tint = {1.0f, 1.0f, 1.0f};
+    s.coat_ior = 1.5f;
+    const ProbeWords words{scene.probes->bytes().data()};
+    const float3 n{0.0f, 1.0f, 0.0f}, bodies{f.bodies.x, f.bodies.y, f.bodies.z};
+    const auto view_of = [&](const GpuScene::Met& m) {
+        return normalize(float3(static_cast<float>(r.view.eye[0] - m.at[0]), static_cast<float>(r.view.eye[1] - m.at[1]), static_cast<float>(r.view.eye[2] - m.at[2])));
+    };
+    for (std::uint32_t y = 2; y + 2 < GpuScene::height; y += 2) {
+        for (std::uint32_t x = 2; x + 2 < GpuScene::width; x += 2) {
+            const float cx = static_cast<float>(x) + 0.5f, cy = static_cast<float>(y) + 0.5f;
+            const GpuScene::Met met = scene.pixel(r.view, cx, cy);
+            // Away from the box and the wall, where the floor sees the whole sky.
+            if (met.triangle == nullptr || met.triangle->item != GpuScene::kFloor || met.at[2] < -1100.0 || (std::fabs(met.at[0]) < 360.0 && met.at[2] < -340.0)) {
+                continue;
+            }
+            const float3 view = view_of(met), way = n * (2.0f * dot(n, view)) - view, shown = r.shown.light.at(x, y);
+            float apart = 1e9f;
+            for (int k = 0; k < 9 && apart > 0.06f; ++k) {
+                const int o = (k + 4) % 9;  // its own place first
+                const GpuScene::Met beside = scene.pixel(r.view, cx + 1.5f * static_cast<float>(o % 3 - 1), cy + 1.5f * static_cast<float>(o / 3 - 1));
+                if (beside.triangle == nullptr) {
+                    continue;
+                }
+                const PbrProbeHeld held = pbr_probe_gather(words, scene.probes->field(), float3(static_cast<float>(beside.at[0]) + moved, 0.0f, static_cast<float>(beside.at[2])), n, view_of(beside));
+                PbrAround a{};
+                a.front = pbr_baked(held, n, f.sky.z, bodies);
+                a.seen = a.mirror_open = a.coat_open = 1.0f;
+                a.mirror_sees = pbr_baked(held, way, f.sky.z, bodies);
+                const float3 should = pbr_enhanced_sum(s, pbr_look(s, dot(n, view), 0.0f, 1.0e6f), a);
+                apart = std::fmin(apart, std::max({std::fabs(shown.x - should.x), std::fabs(shown.y - should.y), std::fabs(shown.z - should.z)}) / most_of(should));
+            }
+            ++out.places;
+            out.off += apart > 0.06f ? 1 : 0;
+            out.most = std::fmax(out.most, apart);
         }
     }
     return out;
@@ -453,6 +512,17 @@ void the_picture(const std::string& api, const WalkGpu& walk, const std::functio
         expect(sun.open > 1000 && sun.shut > 60 && sun.wrong_open * 100 <= sun.open && sun.wrong_shut * 50 <= sun.shut, api + ", " + name + ", the sun: " + sun.said());
         expect(torch.open > 1000 && torch.shut > 60 && torch.wrong_open * 100 <= torch.open && torch.wrong_shut * 50 <= torch.shut, api + ", " + name + ", the torch: " + torch.said());
         std::printf("%s, %s: the sun: %s; the torch: %s\n", api.c_str(), name.c_str(), sun.said().c_str(), torch.said().c_str());
+
+        // The baked light is the file's.
+        r.baked = true;
+        const Ran baked = run(r, walk, forget);
+        expect(baked.faults == 0, api + ", " + name + ", the baked light: the API has nothing to say: " + baked.fault);
+        const Floor floor = baked_floor(scene, baked, 0.0f), planted = baked_floor(scene, baked, 140.0f);
+        expect(floor.places > 2000 && floor.off * 100 <= floor.places, api + ", " + name + ": the baked light on the floor is the file's: " + std::to_string(floor.off) + " of " +
+                                                                           std::to_string(floor.places) + " off, " + std::to_string(floor.most) + " at most");
+        expect(planted.off * 4 > planted.places, api + ", " + name + ": planted: the light of half a spacing beside it is seen: " + std::to_string(planted.off));
+        std::printf("%s, %s: the baked light: %d places, %d off, %.4f at most; planted, half a spacing beside: %d off\n", api.c_str(), name.c_str(), floor.places, floor.off, floor.most,
+                    planted.off);
 
         // The sky is the cube's, and the mirror shows the floor the look meets.
         const float3 in_sky = scene.sky.at({0.0f, 0.0f, -1.0f}, 0) * all.plan.enhanced.frame.sky.x;

@@ -38,6 +38,7 @@ struct Shown {
 
 struct GpuScene {
     static inline std::uint32_t width = 320, height = 180;  // of every picture; the checks are written for these
+    static inline std::string folder;                       // of the importer's baked light (probes_golden.npro)
     static constexpr std::uint32_t kFloor = 0, kBox = 1, kWall = 2, kItems = 3;
     struct Triangle {
         std::uint32_t item, number;      // of its item
@@ -57,8 +58,10 @@ struct GpuScene {
     std::vector<galaxy::pbr::PakStar> stars;
     galaxy::pbr::SkyCube sky;
     std::vector<Triangle> triangles;
+    std::optional<galaxy::pbr::IrradianceProbes> probes;
 
-    galaxy::pbr::GpuStage stage() const;
+    // With `baked`, the light the importer's golden file has over the scene's places; `open` false: under no sky.
+    galaxy::pbr::GpuStage stage(bool baked = false, bool open = true) const;
     // A frame's view: the camera `along` units to the right of its place.
     galaxy::pbr::GpuView view(float along, std::uint32_t number, std::uint64_t shot) const;
     // A torch behind the box.

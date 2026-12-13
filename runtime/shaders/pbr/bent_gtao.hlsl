@@ -17,41 +17,15 @@ Texture2D<float4> before_ : register(t3);
 PBR_IMAGE(rgba8) RWTexture2D<float4> raw_out_ : register(u0);
 PBR_IMAGE(rgba16f) RWTexture2D<float4> settled_ : register(u1);
 
-// A half-size pixel's look.
-float3 half_ray(float2 pixel) {
-    return pbr_ray(float4(frame_.ray.x * 2.0f, frame_.ray.y, frame_.ray.z * 2.0f, frame_.ray.w), pixel);
-}
-struct Depths {
-    float3 place(float2 pixel, float level) {
-        const uint l = uint(level + 0.5f);
-        const float size = float(1u << l);
-        const int2 most = int2((frame_.size.zw + (1u << l) - 1u) >> l) - 1;
-        const int2 texel = clamp(int2(floor(pixel / size)), int2(0, 0), most);
-        return half_ray((float2(texel) + 0.5f) * size) * near_mean_.Load(int3(texel, l)).y;
-    }
-};
-float3 face_at(int2 p, float3 at) {
-    Depths d;
-    const float2 c = float2(p) + 0.5f;
-    const float3 l = at - d.place(c + float2(-1.0f, 0.0f), 0.0f), r = d.place(c + float2(1.0f, 0.0f), 0.0f) - at;
-    const float3 u = at - d.place(c + float2(0.0f, -1.0f), 0.0f), w = d.place(c + float2(0.0f, 1.0f), 0.0f) - at;
-    const bool2 last = p == int2(frame_.size.zw) - 1;
-    const float3 n = cross(pbr_step_of(u, w, p.y == 0, last.y), pbr_step_of(l, r, p.x == 0, last.x));
-    const float3 toward = -normalize(at);
-    const float size = dot(n, n);
-    const float3 unit_ = size > 1e-20f ? n * rsqrt(max(size, 1e-20f)) : toward;
-    return dot(unit_, toward) < 0.0f ? -unit_ : unit_;
-}
-
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     if (all(id.xy < frame_.size.zw)) {
-        Depths d;
+        const PbrHalfDepths d = pbr_half_depths(near_mean_, frame_);
         const float2 pixel = float2(id.xy) + 0.5f;
         const float3 at = d.place(pixel, 0.0f);
         float4 o = float4(0.5f, 0.5f, 1.0f, 1.0f);
         [branch] if (-at.z < kPbrFarAway * 0.5f) {
-            const float3 n = face_at(int2(id.xy), at);
+            const float3 n = d.face(int2(id.xy), at);
             // The turns of six frames fill each slice's wedge between them.
             const float later = float(frame_.number % 6u) / 6.0f;
             const PbrOcclusion seen = pbr_occlusion(d, pixel, at, n, frame_.occlusion.x, frame_.occlusion.y, 0.5f / abs(frame_.ray.x),
@@ -66,13 +40,13 @@ void main(uint3 id : SV_DispatchThreadID) {
 [numthreads(8, 8, 1)]
 void settle(uint3 id : SV_DispatchThreadID) {
     if (all(id.xy < frame_.size.zw)) {
-        Depths d;
+        const PbrHalfDepths d = pbr_half_depths(near_mean_, frame_);
         const int2 last = int2(frame_.size.zw) - 1;
         const float3 at = d.place(float2(id.xy) + 0.5f, 0.0f);
         const float away = -at.z;
         float4 o = float4(0.0f, 0.0f, 1.0f, 0.0f);
         [branch] if (away < kPbrFarAway * 0.5f) {
-            const float3 n = face_at(int2(id.xy), at);
+            const float3 n = d.face(int2(id.xy), at);
             const float slack = 0.02f * away;
             float3 bent = float3(0.0f, 0.0f, 0.0f);
             float sum = 0.0f, whole = 0.0f, least = 1.0f, most = 0.0f;

@@ -69,4 +69,36 @@ float2 pbr_turn_at(uint2 pixel) {
     return float2(c, s);
 }
 
+// The depths at half the size (ssr_trace.hlsl pyramid): the mean distance of a texel's farthest surface, by level, as places.
+struct PbrHalfDepths {
+    Texture2D<float2> near_mean;
+    float4 ray;
+    uint2 size;
+    float3 place(float2 pixel, float level) {
+        const uint l = uint(level + 0.5f);
+        const float across = float(1u << l);
+        const int2 most = int2((size + (1u << l) - 1u) >> l) - 1;
+        const int2 texel = clamp(int2(floor(pixel / across)), int2(0, 0), most);
+        return pbr_ray(ray, (float2(texel) + 0.5f) * across) * near_mean.Load(int3(texel, l)).y;
+    }
+    float3 face(int2 p, float3 at) {
+        const float2 c = float2(p) + 0.5f;
+        const float3 l = at - place(c + float2(-1.0f, 0.0f), 0.0f), r = place(c + float2(1.0f, 0.0f), 0.0f) - at;
+        const float3 u = at - place(c + float2(0.0f, -1.0f), 0.0f), w = place(c + float2(0.0f, 1.0f), 0.0f) - at;
+        const bool2 last = p == int2(size) - 1;
+        const float3 n = cross(pbr_step_of(u, w, p.y == 0, last.y), pbr_step_of(l, r, p.x == 0, last.x));
+        const float3 toward = -normalize(at);
+        const float area = dot(n, n);
+        const float3 unit_ = area > 1e-20f ? n * rsqrt(max(area, 1e-20f)) : toward;
+        return dot(unit_, toward) < 0.0f ? -unit_ : unit_;
+    }
+};
+PbrHalfDepths pbr_half_depths(Texture2D<float2> near_mean, PbrFrame f) {
+    PbrHalfDepths d;
+    d.near_mean = near_mean;
+    d.ray = float4(f.ray.x * 2.0f, f.ray.y, f.ray.z * 2.0f, f.ray.w);
+    d.size = f.size.zw;
+    return d;
+}
+
 #endif

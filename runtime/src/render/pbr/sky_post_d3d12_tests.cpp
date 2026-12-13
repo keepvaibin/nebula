@@ -384,7 +384,9 @@ private:
 
 }  // namespace
 
+// The folder of the importer's golden files, and another for the pictures.
 int main(int argc, char** argv) {
+    GpuScene::folder = argc > 1 ? argv[1] : ".";
     TestHost host;
     if (!host.start()) {
         std::printf("NOT RUN: this Windows' software device has no shader model 6.6\n");
@@ -392,7 +394,7 @@ int main(int argc, char** argv) {
     }
     std::printf("Direct3D 12 on the software device, the API's own checks %s\n", host.checks() ? "on" : "not installed");
     const WalkGpu walk = [&](const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) { return host.walk(p, s, pic, v); };
-    the_picture("d3d12", walk, [&] { host.forget(); }, argc > 1 ? argv[1] : "");
+    the_picture("d3d12", walk, [&] { host.forget(); }, argc > 2 ? argv[2] : "");
     the_planted_list("d3d12", walk, [&] { host.forget(); }, host.checks());
     return result();
 }

@@ -79,6 +79,23 @@ void the_baked_light(const std::string& folder) {
     const std::vector<Asked> all = asked(folder);
     expect(all.size() == 200, "two hundred places were asked");
     expect(differ(*probes, all, 0.0f, 0.0f) == 0, "the light is the importer's: " + std::to_string(differ(*probes, all, 0.0f, 0.0f)) + " places differ");
+    // What a pass keeps of a place for the pixels about it (probe_gather.hlsl) gives the same light by any bearing, to
+    // what a signed byte holds of nine harmonics; without the second order's four it would not.
+    float kept_off = 0.0f, planted_off = 0.0f;
+    for (const Asked& a : all) {
+        const ProbeWords words{probes->bytes().data()};
+        const PbrProbeHeld whole = pbr_probe_gather(words, probes->field(), a.at, a.n, a.view);
+        const PbrProbeKept k = pbr_probe_keep(whole, {1.0f, 1.0f, 1.0f}, 0.5f);
+        for (const float3 n : {a.n, a.view, -a.n}) {
+            const float3 want = pbr_probe_face(whole, n), got = pbr_probe_face(pbr_probe_kept(k.a, k.b), n);
+            kept_off = std::fmax(kept_off, most_of(float3(std::fabs(want.x - got.x) / whole.mean.x, std::fabs(want.y - got.y) / whole.mean.y, std::fabs(want.z - got.z) / whole.mean.z)));
+            const uint4 less{k.b.x, 0u, k.b.z, 0u};
+            planted_off = std::fmax(planted_off, std::fabs(want.y - pbr_probe_face(pbr_probe_kept(k.a, less), n).y) / whole.mean.y);
+        }
+    }
+    expect(kept_off < 0.025f, "what is kept of a place's light is the light: " + std::to_string(kept_off));
+    expect(planted_off > 0.05f, "planted: half the harmonics left out are seen: " + std::to_string(planted_off));
+    std::printf("the kept light: %.4f of its mean off at most; planted, without half the harmonics: %.3f\n", kept_off, planted_off);
     // Out in the open neighbouring probes are alike; near the ground every place tells.
     const int moved = differ(*probes, all, 3.0f, 0.0f);
     expect(moved > 100, "planted: a point looked up three units off is seen: at " + std::to_string(moved) + " of 200 places");

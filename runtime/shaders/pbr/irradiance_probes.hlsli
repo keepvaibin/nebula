@@ -281,6 +281,42 @@ PbrProbeHeld pbr_probe_open(Store store) {
     return pbr_probe_add(pbr_probe_none(), store.four(kProbeOpen), store.four(kProbeOpen + 4u), 1.0f);
 }
 
+// What a pass keeps of a place's light for the pixels about it: eight words, the three means in sixteen bits each and the
+// harmonics as a record has them. `phase` is what the stage's phase makes of it, taken in; `up`, 0 to 1, is where a byte is
+// rounded up, another for each place, so that slow light has no steps in it.
+struct PbrProbeKept {
+    uint4 a;
+    uint4 b;
+};
+inline uint pbr_probe_signs(float4 v, float up) {
+    const uint x = uint(int(floor(clamp(v.x, -1.0f, 1.0f) * 127.0f + up))) & 255u;
+    const uint y = uint(int(floor(clamp(v.y, -1.0f, 1.0f) * 127.0f + up))) & 255u;
+    const uint z = uint(int(floor(clamp(v.z, -1.0f, 1.0f) * 127.0f + up))) & 255u;
+    const uint w = uint(int(floor(clamp(v.w, -1.0f, 1.0f) * 127.0f + up))) & 255u;
+    return x | (y << 8) | (z << 16) | (w << 24);
+}
+inline PbrProbeKept pbr_probe_keep(PbrProbeHeld h, float3 phase, float up) {
+    const float3 over = float3(1.0f / max(h.mean.x, 1e-20f), 1.0f / max(h.mean.y, 1e-20f), 1.0f / max(h.mean.z, 1e-20f));
+    const float3 mean = min(h.mean * phase, float3(65000.0f, 65000.0f, 65000.0f));
+    PbrProbeKept k;
+    k.a = uint4(f32tof16(mean.x) | (f32tof16(mean.y) << 16), f32tof16(mean.z), pbr_probe_signs(h.red_a * over.x, up), pbr_probe_signs(h.red_b * over.x, up));
+    k.b = uint4(pbr_probe_signs(h.green_a * over.y, up), pbr_probe_signs(h.green_b * over.y, up), pbr_probe_signs(h.blue_a * over.z, up),
+                pbr_probe_signs(h.blue_b * over.z, up));
+    return k;
+}
+inline PbrProbeHeld pbr_probe_kept(uint4 a, uint4 b) {
+    PbrProbeHeld h = pbr_probe_none();
+    h.mean = float3(f16tof32(a.x & 0xFFFFu), f16tof32(a.x >> 16), f16tof32(a.y & 0xFFFFu));
+    h.red_a = pbr_probe_four(a.z, h.mean.x);
+    h.red_b = pbr_probe_four(a.w, h.mean.x);
+    h.green_a = pbr_probe_four(b.x, h.mean.y);
+    h.green_b = pbr_probe_four(b.y, h.mean.y);
+    h.blue_a = pbr_probe_four(b.z, h.mean.z);
+    h.blue_b = pbr_probe_four(b.w, h.mean.z);
+    h.held = 1.0f;
+    return h;
+}
+
 // The light of one face.
 template <typename Store>
 PbrProbeLight pbr_probe_light(Store store, PbrProbeField f, float3 at, float3 n, float3 view) {

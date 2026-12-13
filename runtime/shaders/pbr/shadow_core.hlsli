@@ -211,7 +211,10 @@ inline float pbr_lamp_shadow(Atlas atlas, PbrFrame f, PbrLamp l, float3 from, fl
             sum += z.x * in_way.x + z.y * in_way.y + z.z * in_way.z + z.w * in_way.w;
             count += in_way.x + in_way.y + in_way.z + in_way.w;
         }
-        if (count > 0.0f) {
+        // Nothing nearer the lamp: all of it is seen. Every look nearer: none of it, for the reads stay within the looks.
+        if (count == float(looks) * 4.0f) {
+            seen = 1.0f - saturate(l.shade);
+        } else if (count > 0.0f) {
             const float blocker = pbr_lamp_along(l, sum / count);
             const float wide = clamp(l.radius * max(p.along - blocker, 0.0f) / max(blocker, 1.0f) / p.along * half_, least, widest);
             const uint reads = f.taps.w;

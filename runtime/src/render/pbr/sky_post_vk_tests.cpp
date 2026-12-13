@@ -140,13 +140,15 @@ public:
         Shown out;
         plan_ = &p, picture_ = &pic;
         used_ = 0, marks_ = 0;
-        parts_.clear();
         must(vkResetDescriptorPool(device_, sets_, 0), "the frame's sets");
         must(vkResetCommandPool(device_, pool_, 0), "the frame's commands");
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         must(vkBeginCommandBuffer(commands_, &bi), "a command buffer");
         vkCmdResetQueryPool(commands_, queries_, 0, kMarks);
+        if (timed) {
+            keep_awake();
+        }
         if (fresh_) {
             for (auto& [image, mine] : images_) {
                 move(mine.image, VK_IMAGE_LAYOUT_UNDEFINED, ready(image));
@@ -297,12 +299,9 @@ public:
     }
     void draw_sun(VkCommandBuffer, const SunDraw& d) override { draw(d.clip, plan_->targets, GpuImage::SunMaps); }
     void draw_lamp(VkCommandBuffer, const LampDraw& d) override { draw(d.clip, plan_->targets, GpuImage::LampAtlas); }
-    void mark(VkCommandBuffer, GpuPart part, bool end) override {
+    void mark(VkCommandBuffer, GpuPart, bool) override {
         if (timed && marks_ < kMarks) {
             vkCmdWriteTimestamp(commands_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, marks_++);
-            if (end) {
-                parts_.push_back(part);
-            }
         }
     }
 
@@ -310,7 +309,7 @@ public:
     const std::string& name() const { return name_; }
     bool timed = false;   // every mark is a timestamp
     bool quiet = false;   // nothing is read back, and the scene's images are filled once
-    std::array<double, static_cast<std::size_t>(GpuPart::Count)> took{};  // of the last list, ms
+    std::vector<double> took;  // each pass of the last list, ms
 
 private:
     static constexpr std::size_t kRoom = std::size_t{512} << 20;
@@ -505,6 +504,20 @@ private:
         std::memcpy(r.cpu, from, bytes);
         return {r.buffer, r.offset, bytes};
     }
+    // Work before the first mark: a card with a millisecond a frame to do turns its clock down, and the times go up.
+    void keep_awake() {
+        if (load_ == VK_NULL_HANDLE) {
+            VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            b.size = VkDeviceSize{256} << 20;
+            b.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            void* memory = nullptr;
+            expect(make(b, "", load_, memory), "room for the load");
+        }
+        for (std::uint32_t n = 0; n < 40; ++n) {
+            vkCmdFillBuffer(commands_, load_, 0, VK_WHOLE_SIZE, n);
+            all_before();
+        }
+    }
     void all_before() {
         const VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
         vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &m, 0, nullptr, 0, nullptr);
@@ -555,13 +568,13 @@ private:
         vkCmdDraw(commands_, caster_count_, 1, 0, 0);
     }
     void times() {
-        took = {};
+        took.assign(marks_ / 2, 0.0);
         std::vector<std::uint64_t> at(marks_);
         if (marks_ == 0 || vkGetQueryPoolResults(device_, queries_, 0, marks_, at.size() * 8, at.data(), 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
             return;
         }
-        for (std::size_t n = 0; n < parts_.size() && n * 2 + 1 < at.size(); ++n) {
-            took[static_cast<std::size_t>(parts_[n])] += static_cast<double>(at[n * 2 + 1] - at[n * 2]) * tick_ * 1e-6;
+        for (std::size_t n = 0; n < took.size(); ++n) {
+            took[n] = static_cast<double>(at[n * 2 + 1] - at[n * 2]) * tick_ * 1e-6;
         }
     }
 
@@ -580,10 +593,10 @@ private:
     VkFence fence_ = VK_NULL_HANDLE;
     VkQueryPool queries_ = VK_NULL_HANDLE;
     std::uint32_t marks_ = 0;
-    std::vector<GpuPart> parts_;
     VkDescriptorPool sets_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout textures_ = VK_NULL_HANDLE;
     Mapped room_;
+    VkBuffer load_ = VK_NULL_HANDLE;
     std::size_t used_ = 0;
     std::map<std::size_t, Mapped> backs_;
     std::map<GpuImage, Mine> images_;
@@ -601,10 +614,11 @@ private:
     Back light_, about_;
 };
 
-// The passes' times on the chosen device: "times DEVICE WIDTH HEIGHT desktop|handheld|phone". No test: a measurement.
-int the_times(char** argv) {
+// The passes' times on the chosen device: "times DEVICE WIDTH HEIGHT desktop|handheld|phone FOLDER [LAMPS]". No test: a measurement.
+int the_times(int argc, char** argv) {
     GpuScene::width = static_cast<std::uint32_t>(std::atoi(argv[3])), GpuScene::height = static_cast<std::uint32_t>(std::atoi(argv[4]));
     const std::string_view kind = argv[5];
+    GpuScene::folder = argv[6];
     TestHost host;
     if (!host.start(argv[2])) {
         std::printf("no such device\n");
@@ -614,41 +628,53 @@ int the_times(char** argv) {
     const GpuScene scene;
     const EnhancedChoices choices = kind == "phone" ? EnhancedChoices::phone() : kind == "handheld" ? EnhancedChoices::handheld() : EnhancedChoices::desktop();
     SkyPostGpu gpu(choices);
-    const std::vector<Lamp> lamps = GpuScene::torches();
+    std::vector<Lamp> lamps = GpuScene::torches();
+    lamps.resize(std::min<std::size_t>(lamps.size(), argc > 7 ? static_cast<std::size_t>(std::atoi(argv[7])) : lamps.size()));
     const GpuView first = scene.view(0.0f, 0, 1);
     const GpuScene::Picture picture = scene.picture(first.eye, first.eye);
-    std::vector<std::array<double, static_cast<std::size_t>(GpuPart::Count)>> frames;
+    // By the program, the middle of forty frames each.
+    std::map<std::string, std::vector<double>> programs;
+    std::vector<double> whole;
     for (std::uint32_t n = 0; n < 60; ++n) {
         GpuView v = scene.view(0.0f, n, 1);
-        host.walk(gpu.plan(PictureMode::Enhanced, v, scene.stage(), lamps, {}, {}), scene, picture, v.eye);
+        const GpuPlan plan = gpu.plan(PictureMode::Enhanced, v, scene.stage(true), lamps, {}, {});
+        host.walk(plan, scene, picture, v.eye);
+        std::map<std::string, double> one;
+        double all = 0.0;
+        for (std::size_t k = 0; n >= 20 && k < plan.passes.size() && k < host.took.size(); ++k) {
+            const GpuPass& p = plan.passes[k];
+            if (p.work != GpuWork::Renderer) {
+                one[p.work == GpuWork::SunMap ? "sun maps" : p.work == GpuWork::LampFace ? "lamp maps" : p.work != GpuWork::Compute ? "copies" : std::string(p.file) + " " + p.entry] += host.took[k];
+                all += host.took[k];
+            }
+        }
+        for (const auto& [name, ms] : one) {
+            programs[name].push_back(ms);
+        }
         if (n >= 20) {
-            frames.push_back(host.took);
+            whole.push_back(all);
         }
     }
-    const char* const names[] = {"renderer", "surface", "sun maps", "lamp maps", "sun shadow", "lamps", "light", "occlusion", "mirrors", "sky", "eye", "bloom", "last"};
-    static_assert(std::size(names) == static_cast<std::size_t>(GpuPart::Count));
-    std::printf("%s, %u x %u, %s:", host.name().c_str(), GpuScene::width, GpuScene::height, argv[5]);
-    double all = 0.0;
-    for (std::size_t part = 1; part < std::size(names); ++part) {
-        std::vector<double> one;
-        for (const auto& f : frames) {
-            one.push_back(f[part]);
-        }
-        std::sort(one.begin(), one.end());
-        all += one[one.size() / 2];
-        std::printf(" %s %.3f", names[part], one[one.size() / 2]);
+    const auto middle = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    std::printf("%s, %u x %u, %s, %zu lamps: %.3f ms\n", host.name().c_str(), GpuScene::width, GpuScene::height, argv[5], lamps.size(), middle(whole));
+    for (const auto& [name, each] : programs) {
+        std::printf("  %-34s %.3f\n", name.c_str(), middle(each));
     }
-    std::printf("; together %.3f ms\n", all);
     host.stop();
     return 0;
 }
 
 }  // namespace
 
+// The folder of the importer's golden files, and another for the pictures.
 int main(int argc, char** argv) {
-    if (argc == 6 && std::string_view(argv[1]) == "times") {
-        return the_times(argv);
+    if (argc >= 7 && std::string_view(argv[1]) == "times") {
+        return the_times(argc, argv);
     }
+    GpuScene::folder = argc > 1 ? argv[1] : ".";
     TestHost host;
     if (!host.start("")) {
         std::printf("NOT RUN: no Vulkan 1.2 device here has what the passes need\n");
@@ -656,7 +682,7 @@ int main(int argc, char** argv) {
     }
     std::printf("Vulkan on %s, the validation layer %s\n", host.name().c_str(), host.checks() ? "on" : "not found");
     const WalkGpu walk = [&](const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) { return host.walk(p, s, pic, v); };
-    the_picture("vulkan", walk, [&] { host.forget(); }, argc > 1 ? argv[1] : "");
+    the_picture("vulkan", walk, [&] { host.forget(); }, argc > 2 ? argv[2] : "");
     the_planted_list("vulkan", walk, [&] { host.forget(); }, host.checks());
     host.stop();
     return result();
