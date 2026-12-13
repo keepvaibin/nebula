@@ -289,3 +289,9 @@ target_include_directories(galaxy_pipeline_cache_file_tests PRIVATE "${galaxy_ro
 # galaxy/render/frame_snapshot.h).
 galaxy_test(galaxy_frame_snapshot_tests SOURCES ${render_src}/frame_snapshot_tests.cpp ${render_src}/frame_snapshot.cpp
     ${render_src}/frame_interpolation.cpp ${render_src}/affine.cpp)
+# AD1/AD4/AD5/AD6/AD7: the native sound path's signal processing (galaxy/audio_dsp.h), through the output's limiter.
+galaxy_test(galaxy_audio_dsp_tests SOURCES ${rt}/audio_dsp_tests.cpp ${rt}/audio_dsp.cpp)
+# The mixer's Native profile runs the DSP (audio_dsp.cpp): its tests take the source until galaxy_audio_mixer lists it
+# (cmake/runtime_libs.cmake, the integration patch W2-AD-build-lists); a library member already defined is never pulled.
+target_sources(galaxy_audio_mixer_tests PRIVATE ${rt}/audio_dsp.cpp)
+target_sources(galaxy_speaker_law_tests PRIVATE ${rt}/audio_dsp.cpp)

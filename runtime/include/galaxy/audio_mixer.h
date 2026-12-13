@@ -12,6 +12,13 @@
 // with a rear amount is placed by the panner's law, the surround buses are the rear with no delay, and the panner's rear
 // effect sends feed two rear echo lines unmatrixed. Volume categories (music, voices, effects, ambience, cutscenes) scale each voice. The
 // movie player's sound (movie_audio.h) joins each frame from its own rate through a 128-tap windowed sinc.
+//
+// set_dsp (audio_dsp.h): the Authored profile (the default) is all of the above, sample for sample. The Native profile
+// mixes placed with rear buses whatever the device: the voices' and the panner's sends to the echo lines go, each at its
+// line's return level, into an 8-line feedback delay network in the space the lines describe (or one chosen), whose lines
+// are placed round the listener by VBAP on the five buses; the five buses are then made into the device's form, still in
+// float before the output's limiter: speakers of their own take them as they are and a subwoofer feed, headphones a
+// binaural render of five virtual speakers, two speakers the ITU-R BS.775 fold-down.
 #pragma once
 
 #include <array>
@@ -21,6 +28,7 @@
 #include <span>
 #include <vector>
 
+#include "galaxy/audio_dsp.h"
 #include "galaxy/audio_kernels.h"
 #include "galaxy/movie_audio.h"
 #include "galaxy/native_audio_bus.h"
@@ -87,10 +95,16 @@ public:
     // `rear` with rear speakers among them (else the panner folds the rear into the front). A change starts the frame
     // being built over.
     void set_layout(bool placed, bool rear) noexcept;
-    [[nodiscard]] bool placed() const noexcept { return placed_; }
-    [[nodiscard]] bool rear() const noexcept { return rear_; }
+    [[nodiscard]] bool placed() const noexcept { return device_placed_; }
+    [[nodiscard]] bool rear() const noexcept { return device_rear_; }
     // Placed: the frame end_frame returned, its center, rear left and rear right, interleaved.
     [[nodiscard]] std::span<const float> surround() const noexcept { return surround_out_; }
+    // Placed in the Native profile: the frame's subwoofer feed, one sample a frame (empty otherwise).
+    [[nodiscard]] std::span<const float> low_frequency() const noexcept { return lfe_out_; }
+    // The profile, space and headphones (audio_dsp.h). A change of profile starts the echo lines and the network silent
+    // and the frame being built over; a change of space ramps.
+    void set_dsp(const DspSettings& settings);
+    [[nodiscard]] const DspSettings& dsp() const noexcept { return dsp_; }
     [[nodiscard]] MovieAudio& movie() noexcept { return movie_; }
 
     // Volume categories: `master` unused (the output applies it). A voice's category follows the sound the game names
@@ -208,6 +222,17 @@ private:
     void make_ramp();
     void effects_begin();
     void effects_end();
+    // The mix's form from the device's and the profile: the Native profile always mixes placed with rear buses.
+    void apply_form() noexcept;
+    [[nodiscard]] bool native() const noexcept { return dsp_.profile == DspProfile::Native; }
+    // The Native profile's space: the one chosen, or the one the game's echo lines make (space_from_echoes).
+    [[nodiscard]] SpaceParams native_space() const noexcept;
+    // An echo line's return level (both its returns' volumes), 0 when it does not run.
+    [[nodiscard]] static float line_level(const NebulaEffectLine& config) noexcept;
+    // The Native profile's parts made at the output's rate, silent.
+    void configure_native();
+    // The Native profile's end of a subframe: the sends through the network onto the buses, the buses into the device's form.
+    void render_native(float gain);
     // The lines running: the game's four, and placed with rear speakers the two rear echo lines.
     [[nodiscard]] std::size_t effect_lines() const noexcept { return placed_ && rear_ ? 6u : 4u; }
     [[nodiscard]] const std::byte* wave_bytes(const NebulaVoice& voice, std::uint32_t offset,
@@ -255,9 +280,24 @@ private:
     SampleDelay panner_send_left_, panner_send_right_;  // the panner's rear sends: one subframe, half a subframe
     std::vector<float> frame_;                     // the frame's output so far, interleaved (left, right)
     std::vector<float> frame_surround_, surround_out_;
+    std::vector<float> frame_lfe_, lfe_out_;       // the Native profile's subwoofer feed (placed)
     double stream_place_ = 0.0;
-    bool placed_ = false;
+    bool placed_ = false;   // the mix's form (apply_form)
     bool rear_ = false;
+    bool device_placed_ = false;  // the device's form (set_layout)
+    bool device_rear_ = false;
+
+    // The Native profile (audio_dsp.h).
+    DspSettings dsp_{};
+    FeedbackDelayNetwork network_;
+    // The network's lines placed round the listener (VBAP on the five buses, kNetworkAzimuths).
+    std::array<std::array<float, 5>, FeedbackDelayNetwork::kLines> network_gains_{};
+    HeadphoneRenderer headphones_;
+    FoldDown fold_down_;
+    LowFrequencyFeed low_frequency_;
+    // The echo lines' generations and delays the Auto space was last made from.
+    std::array<std::uint32_t, 4> space_generation_{};
+    std::array<std::uint16_t, 4> space_subframes_{};
 
     // The movie player's sound, the rate it plays at, and its last samples, interleaved (left, right).
     MovieAudio movie_;

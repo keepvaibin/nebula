@@ -20,6 +20,10 @@ constexpr double kPi = 3.14159265358979323846;
 // on two channels (kUnit^2 + kMatrix^2 of a line's), the echo returning through the rear buses (kRearGain at the
 // speaker): sqrt(kUnit^2 + kMatrix^2) / kRearGain = 1 / kFold.
 constexpr float kRearEchoSend = 1.0f / kFold;
+// Where the Native profile's eight network lines sound from (degrees, 0 ahead, positive right): a ring round the
+// listener, each pair mirrored, none on a speaker of its own, so every line reaches two buses.
+constexpr std::array<float, galaxy::audio::FeedbackDelayNetwork::kLines> kNetworkAzimuths = {-20.0f, 20.0f,  -60.0f,  60.0f,
+                                                                                            -95.0f, 95.0f, -150.0f, 150.0f};
 
 // A forced stop's next gain: half, down to nothing below the 16-bit output's step.
 [[nodiscard]] float halved(float gain) noexcept {
@@ -133,7 +137,20 @@ AudioMixer::AudioMixer(std::uint32_t rate)
     panner_send_left_.reset(subframe);
     panner_send_right_.reset(subframe / 2u);
     frame_.reserve(subframe * 2u * 16u);
+    frame_surround_.reserve(subframe * 3u * 16u);
+    frame_lfe_.reserve(subframe * 16u);
     size_fir_scratch();
+    for (std::size_t k = 0; k < FeedbackDelayNetwork::kLines; ++k) {
+        vbap_gains(SpeakerSet::Surround51, kNetworkAzimuths[k], network_gains_[k].data());
+    }
+    configure_native();
+}
+
+void AudioMixer::configure_native() {
+    network_.configure(rate_, native_space());
+    headphones_.configure(rate_);
+    fold_down_.configure(rate_);
+    low_frequency_.configure(rate_);
 }
 
 // The longest FIR's reach at this rate (kMostFirTaps samples back at 32 kHz, delays_to_weights' size) and a subframe.
@@ -188,6 +205,8 @@ void AudioMixer::set_rate(std::uint32_t rate) {
     subframe_counter_ = 0u;
     frame_.clear();
     frame_surround_.clear();
+    frame_lfe_.clear();
+    configure_native();
     stream_history_.clear();
     stream_running_ = false;
     for (VoiceState& state : voice_states_) {
@@ -235,13 +254,20 @@ float* AudioMixer::bus(std::uint32_t index) noexcept {
 
 void AudioMixer::set_layout(bool placed, bool rear) noexcept {
     rear = placed && rear;
-    if (placed == placed_ && rear == rear_) {
+    if (placed == device_placed_ && rear == device_rear_) {
         return;
     }
-    placed_ = placed;
-    rear_ = rear;
+    device_placed_ = placed;
+    device_rear_ = rear;
+    apply_form();
+}
+
+void AudioMixer::apply_form() noexcept {
+    placed_ = native() || device_placed_;
+    rear_ = native() || device_rear_;
     frame_.clear();
     frame_surround_.clear();
+    frame_lfe_.clear();
     // The matrix's delays start silent when the two channels come back; the rear echo lines start silent.
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
     fold_left_.reset(subframe);
@@ -281,6 +307,12 @@ void AudioMixer::mix(float gain, std::uint32_t used) {
         if (voice.active != 0u && voice.finished == 0u) {
             render_voice(index, voice);
         }
+    }
+    if (native()) {
+        render_native(gain);
+        stats_.mix_ns += static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count());
+        return;
     }
 
     float* left = buses_[kLeft].data();
@@ -328,6 +360,8 @@ std::span<const float> AudioMixer::end_frame() {
     frame_.clear();
     surround_out_.swap(frame_surround_);
     frame_surround_.clear();
+    lfe_out_.swap(frame_lfe_);
+    frame_lfe_.clear();
     const std::size_t outputs = out.size() / 2u;
     const std::uint32_t subframes = frame_subframes_;
     frame_subframes_ = 0u;
@@ -909,6 +943,26 @@ void AudioMixer::mix_panner(NebulaVoice& voice, VoiceState& state, const float* 
 // An effect line: the delayed signal (FIR'd before or after the sends) back into the delay with the line's input.
 void AudioMixer::effects_begin() {
     const std::size_t n = samples_;
+    if (native()) {
+        // No echo line runs: the voices' sends gather in the lines' inputs for the network (render_native). The Auto
+        // space follows the lines the game sets.
+        for (std::size_t line = 0; line < effect_lines(); ++line) {
+            std::fill_n(effect_states_[line].input.begin(), n, 0.0f);
+        }
+        if (dsp_.space == SpaceChoice::Auto && effects_ != nullptr) {
+            bool changed = false;
+            for (std::size_t line = 0; line < 4u; ++line) {
+                changed = changed || effects_[line].generation != space_generation_[line] ||
+                          effects_[line].subframes != space_subframes_[line];
+                space_generation_[line] = effects_[line].generation;
+                space_subframes_[line] = effects_[line].subframes;
+            }
+            if (changed) {
+                network_.set_params(native_space());
+            }
+        }
+        return;
+    }
     // A line's row is written for [0, n) before its sends read it: no fill.
     std::array<std::array<float, kMaxSubframe>, 6> sends;
     const std::size_t lines = effect_lines();
@@ -985,6 +1039,9 @@ void AudioMixer::effects_begin() {
 }
 
 void AudioMixer::effects_end() {
+    if (native()) {
+        return;
+    }
     const std::size_t n = samples_;
     if (!placed_) {
         // Two channels: the panner's rear effect sends, the left one subframe late, the right half a subframe late,
@@ -1024,6 +1081,153 @@ void AudioMixer::effects_end() {
             at = at + 1u == size ? 0u : at + 1u;
         }
         e.position = (e.position + n) % e.delay.size();
+    }
+}
+
+void AudioMixer::set_dsp(const DspSettings& settings) {
+    if (settings == dsp_) {
+        return;
+    }
+    const DspSettings was = dsp_;
+    dsp_ = settings;
+    if (was.profile != dsp_.profile) {
+        // Either way the echo lines and the network start silent: nothing one profile left sounds in the other.
+        for (EffectState& state : effect_states_) {
+            state.subframes = 0xFFFFu;
+            state.fir.clear();
+        }
+        network_.clear();
+        headphones_.clear();
+        fold_down_.clear();
+        low_frequency_.clear();
+        space_generation_.fill(0xFFFFFFFFu);
+        apply_form();
+    }
+    if (was.headphones != dsp_.headphones) {
+        headphones_.clear();
+    }
+    network_.set_params(native_space());
+}
+
+float AudioMixer::line_level(const NebulaEffectLine& config) noexcept {
+    if (config.filter == 0u || config.subframes == 0u) {
+        return 0.0f;
+    }
+    float level = 0.0f;
+    if (config.bus_a != NEBULA_AUDIO_BUS_NONE && std::isfinite(config.volume_a)) level += std::fabs(config.volume_a);
+    if (config.bus_b != NEBULA_AUDIO_BUS_NONE && std::isfinite(config.volume_b)) level += std::fabs(config.volume_b);
+    return level;
+}
+
+SpaceParams AudioMixer::native_space() const noexcept {
+    if (dsp_.space != SpaceChoice::Auto) {
+        return space_preset(dsp_.space);
+    }
+    // Each running line as the network reads it: once round its loop the sound passes the FIR once or twice
+    // (filter bits 1 and 2), so its gain is the FIR's DC gain to that power and its brightness the FIR's gain at
+    // Nyquist over its DC gain to the same power.
+    std::array<AuthoredEcho, 4> echoes{};
+    std::size_t count = 0;
+    for (std::size_t line = 0; line < 4u && effects_ != nullptr; ++line) {
+        const NebulaEffectLine& config = effects_[line];
+        const float level = line_level(config);
+        if (level <= 0.0f) {
+            continue;
+        }
+        double dc = 0.0, nyquist = 0.0;
+        for (std::size_t k = 0; k < 8u; ++k) {
+            dc += config.fir[k];
+            nyquist += (k % 2u == 0u ? 1.0 : -1.0) * config.fir[k];
+        }
+        const double passes = ((config.filter & 1u) != 0u ? 1.0 : 0.0) + ((config.filter & 2u) != 0u ? 1.0 : 0.0);
+        AuthoredEcho& echo = echoes[count++];
+        echo.delay_seconds = static_cast<float>(config.subframes) / static_cast<float>(kSubframesPerSecond);
+        echo.loop_gain = static_cast<float>(std::pow(std::fabs(dc), passes));
+        echo.brightness = std::fabs(dc) > 1e-6 ? static_cast<float>(std::pow(std::min(std::fabs(nyquist) / std::fabs(dc), 1.0), passes)) : 0.0f;
+        echo.level = level;
+    }
+    return space_from_echoes(std::span<const AuthoredEcho>(echoes.data(), count));
+}
+
+void AudioMixer::render_native(float gain) {
+    const std::size_t n = samples_;
+    // The sends: each echo line's input this subframe (the voices' sends; no line's feedback runs in this profile) at
+    // the line's return level, and the panner's rear sends at the level of the lines the rear echo lines take theirs from.
+    std::array<float, kMaxSubframe> send;
+    std::fill_n(send.begin(), n, 0.0f);
+    float rear_level = 0.0f;
+    for (std::size_t line = 0; line < 4u && effects_ != nullptr; ++line) {
+        const float level = line_level(effects_[line]);
+        if (line == 2u || line == 3u) {
+            rear_level += 0.5f * level;
+        }
+        if (level == 0.0f) {
+            continue;
+        }
+        const float* input = effect_states_[line].input.data();
+        for (std::size_t i = 0; i < n; ++i) {
+            send[i] += level * input[i];
+        }
+    }
+    if (rear_level != 0.0f) {
+        const float* send_left = buses_[kPannerSendLeft].data();
+        const float* send_right = buses_[kPannerSendRight].data();
+        for (std::size_t i = 0; i < n; ++i) {
+            send[i] += rear_level * kRearEchoSend * (send_left[i] + send_right[i]);
+        }
+    }
+    std::array<std::array<float, kMaxSubframe>, FeedbackDelayNetwork::kLines> wet;
+    std::array<float*, FeedbackDelayNetwork::kLines> lines{};
+    for (std::size_t k = 0; k < lines.size(); ++k) {
+        lines[k] = wet[k].data();
+    }
+    network_.process(send.data(), lines.data(), n);
+    // The five buses: the inverted right joins the right as it is (as placed), each network line onto its two buses.
+    std::array<float, kMaxSubframe> right;
+    const float* plain_right = buses_[kRight].data();
+    const float* inverted = buses_[kRightInverted].data();
+    for (std::size_t i = 0; i < n; ++i) {
+        right[i] = plain_right[i] + inverted[i];
+    }
+    const std::array<float*, 5> five{buses_[kLeft].data(), right.data(), buses_[kCenter].data(), buses_[kSurroundLeft].data(),
+                                     buses_[kSurroundRight].data()};
+    for (std::size_t k = 0; k < lines.size(); ++k) {
+        for (std::size_t b = 0; b < five.size(); ++b) {
+            const float g = network_gains_[k][b];
+            if (g == 0.0f) {
+                continue;
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                five[b][i] += g * wet[k][i];
+            }
+        }
+    }
+    const std::array<const float*, 5> made{five[0], five[1], five[2], five[3], five[4]};
+    if (device_placed_) {
+        // Speakers of their own: the buses as they are (the stage folds what the device lacks), and the subwoofer feed.
+        std::array<float, kMaxSubframe> lfe;
+        low_frequency_.process(made.data(), lfe.data(), n);
+        for (std::size_t i = 0; i < n; ++i) {
+            frame_.push_back(made[0][i] * gain);
+            frame_.push_back(made[1][i] * gain);
+            frame_surround_.push_back(made[2][i] * gain);
+            frame_surround_.push_back(made[3][i] * gain);
+            frame_surround_.push_back(made[4][i] * gain);
+            frame_lfe_.push_back(lfe[i] * gain);
+        }
+        return;
+    }
+    std::array<float, kMaxSubframe> out_left;
+    std::array<float, kMaxSubframe> out_right;
+    if (dsp_.headphones) {
+        headphones_.process(made.data(), out_left.data(), out_right.data(), n);
+    } else {
+        const std::array<const float*, 8> channels{made[0], made[1], made[2], nullptr, made[3], made[4], nullptr, nullptr};
+        fold_down_.process(channels.data(), out_left.data(), out_right.data(), n);
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        frame_.push_back(out_left[i] * gain);
+        frame_.push_back(out_right[i] * gain);
     }
 }
 
