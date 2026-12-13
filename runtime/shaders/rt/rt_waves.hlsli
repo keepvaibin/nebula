@@ -6,6 +6,9 @@
 #define NEBULA_RT_WAVES_HLSLI
 
 #include "rt_frame.hlsli"
+// The water's shared optics (Fresnel, Beer-Lambert, Henyey-Greenstein, R1, the falls' flow and aeration): one model
+// for the tracer and the raster's water (runtime/shaders/water).
+#include "../water/water_optics.hlsli"
 
 // The sea's waves under ray tracing, every body of water alike: a height field of kSeaWaves directional waves, a
 // wind sea's equilibrium range (elevation spectrum k^-3: each wave the same slope variance, its length a geometric step
@@ -207,57 +210,114 @@ float3 sea_curvature(float3 at, float3 n, float pixel, float calm) {
 }
 
 // Falling water's surface (a fall's sheet, WaterFoam): a falling sheet is never flat. Its face breaks into ribs along
-// the flow that run down it at the water's speed, so what is seen through it wavers and its mirror is broken into
-// streaks of sky. A height field of kFallWaves waves on the sheet, their crests along the flow (each wave's way within
-// kFallSpread of the way across it: long ribs, not rings), their lengths a geometric step from kFallLongest down,
-// each running down at about kFallSpeed units a second (a fall some metres high: 4 to 5 m/s at its foot), their
-// steepness each wave alike (the slopes sum to kFallSlope root mean square: rough, a fall's face is no calm sea's),
-// in patches that fall with the water (kFallPatch units across the flow and along it: thick ropes and thin sheets).
+// the flow, so what is seen through it wavers and its mirror is broken into streaks of sky. A height field of
+// kFallWaves waves on the sheet, their crests along the flow (each wave's way within kFallSpread of the way across it:
+// long ribs, not rings), their lengths a geometric step from kFallLongest down, their steepness each wave alike (the
+// slopes sum to kFallSlope root mean square: rough, a fall's face is no calm sea's), in patches (kFallPatch units
+// across the flow and along it: thick ropes and thin sheets), meandering across the flow by kFallMeander units over
+// kFallMeanderLength of it, so no rib runs ruler-straight down the sheet.
+// The field is carried by the flow (Vlachos 2010, water_optics.hlsli flow_phases): two copies of it at rest, each
+// pulled down the sheet at the water's speed (kFallFlowSpeed) for a period (kFallFlowPeriod) and started again when its
+// weight is zero, half a period apart, blended so the slopes' variance stays the field's own. The ribs, the mirror's
+// streaks and the view through the sheet (rt_transmit.hlsl fall_refract bends by this normal) all move down with the
+// water, never drift by a clock that grows without bound, and never visibly restart.
 // The footprint's filter as the sea's (at kFallFootprints): a wave shorter than its pixels fades and its slope goes to
-// `variance` (the roughness), so a far fall shows no grain, its mirror blurred as aerated water's is. `at`, `n`,
-// `down`: the point, the sheet's normal and the flow's way along it, in the world's space; the gradient in the
-// world's space.
-// Broad curtains (RT-AAA spec, Subsystem 4.3): the longest rib kFallLongest, the slopes kFallSlope root mean square (a
-// glossy sheet's, its clear stretches 0.04 to 0.12 rough), and the ribs meander across the flow by kFallMeander units
-// over kFallMeanderLength of it, falling with the water, so no rib runs ruler-straight down the sheet.
+// `variance` (the roughness), so a far fall shows no grain, its mirror blurred as aerated water's is. `at`, `n`, `down`:
+// the point, the sheet's normal and the flow's way along it, in the world's space; the gradient in the world's space.
 static const uint kFallWaves = 6u;
 static const float kFallLongest = 240.0f, kFallStep = 0.7f, kFallSpread = 0.15f;
 static const float kFallMeander = 24.0f, kFallMeanderLength = 420.0f;
 // A rib is kept to kFallFootprints pixels' footprints, twice the sea's: the view through a fall and its mirror are
 // one ray a pixel each, and at ten ribs to 8 units Beach Bowl's fall showed a fine grain of sparks over its rock.
 static const float kFallFootprints = 8.0f;
-static const float kFallSpeed = 450.0f, kFallSlope = 0.32f;
+static const float kFallSlope = 0.32f;
 static const float2 kFallPatch = float2(90.0f, 300.0f);
-float3 fall_field(float3 at, float3 n, float3 down, float pixel, out float variance) {
+// The second phase's copy of the field is another stretch of it (its restart never shows the first's ribs again).
+static const float2 kFallPhaseSeed = float2(173.13f, 911.71f);
+
+// The field at rest at `q` (across, down the sheet): its slope, the filter's lost variance in `variance`.
+float2 fall_rest_slope(float2 q, float pixel, out float variance) {
     variance = 0.0f;
-    const float3 across = cross(n, down);
-    const float seconds = g_stage.z;
-    float2 q = float2(dot(at, across), dot(at, down));
-    q.x += kFallMeander * (2.0f * sea_noise(float2(q.x / kFallPatch.x * 0.5f, (q.y - kFallSpeed * seconds) / kFallMeanderLength) + 23.7f) - 1.0f);
-    const float patch_ = 0.4f + 1.2f * sea_noise(float2(q.x, q.y - kFallSpeed * seconds) / kFallPatch);
+    q.x += kFallMeander * (2.0f * sea_noise(float2(q.x / kFallPatch.x * 0.5f, q.y / kFallMeanderLength) + 23.7f) - 1.0f);
+    const float patch_ = 0.4f + 1.2f * sea_noise(q / kFallPatch);
     const float steep = kFallSlope * sqrt(2.0f / float(kFallWaves)) * patch_;
     float2 slope = float2(0.0f, 0.0f);
     float length_ = kFallLongest;
     [unroll] for (uint i = 0u; i < kFallWaves; ++i) {
         // In mirrored pairs about the flow (each pair's angle by the golden ratio's sequence, one wave to each side), so
-        // the ribs run down the fall on balance. Each wave its own angle (by the sequence over i, signs alternating) put
-        // three of the six to one side at 0.23 to 0.44 and three to the other at 0.05 to 0.27: the ribs leaned, and
-        // Beach Bowl's and Honeyhive's falls showed diagonal lines across their flow. Within kFallSpread of the flow
-        // (0.15 rad): two crests at +-0.45 rad cross in a diamond lattice (Honeyhive's fall cross-hatched, o11 probe);
-        // at 0.15 a lattice cell is some eight times longer than it is wide and reads as ribs down the fall.
+        // the ribs run down the fall on balance; within kFallSpread of the flow (0.15 rad) a lattice cell is some eight
+        // times longer than it is wide and reads as ribs down the fall.
         const float angle = ((i & 1u) != 0u ? 1.0f : -1.0f) * kFallSpread * frac(0.5f + 0.618034f * float(i >> 1u));
         const float2 way = float2(cos(angle), sin(angle));
         const float k = 6.2831853f / length_;
-        const float speed = kFallSpeed * (0.85f + 0.3f * frac(0.17f + 0.569840f * float(i)));
         const float kept = saturate(length_ / (kFallFootprints * max(pixel, 1e-3f)) - 1.0f);
         if (kept > 0.0f) {
-            const float phase = k * dot(way, float2(q.x, q.y - speed * seconds)) + 6.2831853f * frac(0.31f + 0.754878f * float(i));
+            const float phase = k * dot(way, q) + 6.2831853f * frac(0.31f + 0.754878f * float(i));
             slope += kept * steep * cos(phase) * way;
         }
         variance += (1.0f - kept * kept) * 0.5f * steep * steep;
         length_ *= kFallStep;
     }
+    return slope;
+}
+
+float3 fall_field(float3 at, float3 n, float3 down, float pixel, out float variance) {
+    const float3 across = cross(n, down);
+    const float2 q = float2(dot(at, across), dot(at, down));
+    const FlowPhases f = flow_phases(float2(0.0f, kFallFlowSpeed), g_stage.z, kFallFlowPeriod);
+    float lost0, lost1;
+    const float2 s0 = fall_rest_slope(q - f.offset0, pixel, lost0);
+    const float2 s1 = fall_rest_slope(q - f.offset1 + kFallPhaseSeed, pixel, lost1);
+    const float w0 = f.weight0, w1 = 1.0f - f.weight0;
+    // Two uncorrelated copies blended keep their variance by the weights' root sum of squares.
+    const float2 slope = (s0 * w0 + s1 * w1) * rsqrt(max(w0 * w0 + w1 * w1, 0.5f));
+    variance = lost0 * w0 + lost1 * w1;
     return slope.x * across + slope.y * down;
 }
+
+// The falls' aeration, in the passes that shade a fall's sheet (rt_transmit.hlsl, rt_clear.hlsl: NEBULA_RT_FALLS).
+#if defined(NEBULA_RT_FALLS)
+// The stage's falls (NFLD v1 bodies with a ribbon: fluid_pack.rs PackFall), for a fall's aeration at a point `p` of
+// the world (rt_wave_world): a(s) = 1 - exp(-s / L_a), s the point's way down from its lip, on the nearest fall's sheet
+// (Vlachos 2010; audit 03 §6.3). core/rt_walk.cpp binds them at t8 of the clear layer's passes (RtFrameInput falls,
+// galaxy/render/water/water_pak.h rt_fall_texels): three texels a row, one row a fall: (lip0, drop), (lip1, aeration
+// length), (down, width). With none bound (a null view: its height 0), the aeration a fall has one aeration length
+// down (1 - 1/e).
+Texture2D<float4> g_falls : register(t8);
+static const uint kFallsMost = 32u;   // water_pak.h kRtFallsMost
+float fall_aeration_at(float3 p) {
+    uint width, count;
+    g_falls.GetDimensions(width, count);
+    if (count == 0u || width < 3u) {
+        return fall_aeration(kFallAerationLength, kFallAerationLength);
+    }
+    float best = 3.0e38f, s_best = kFallAerationLength, length_best = kFallAerationLength;
+    [loop] for (uint i = 0u; i < min(count, kFallsMost); ++i) {
+        const float4 a = g_falls.Load(int3(0, int(i), 0));
+        const float4 b = g_falls.Load(int3(1, int(i), 0));
+        const float4 c = g_falls.Load(int3(2, int(i), 0));
+        const float3 lip0 = a.xyz, lip1 = b.xyz, down = c.xyz;
+        const float drop = a.w, aeration_length = b.w;
+        const float3 lip = 0.5f * (lip0 + lip1);
+        const float3 rel = p - lip;
+        const float s = dot(rel, down);
+        const float3 across_dir = lip1 - lip0;
+        const float half_width = 0.5f * length(across_dir);
+        const float3 across_unit = across_dir / max(2.0f * half_width, 1e-3f);
+        const float across = abs(dot(rel, across_unit));
+        // How far the point stands off the fall's sheet: past its lip's ends, above its lip or below its foot, and off
+        // its plane (what is left of the way from the lip once along and across are taken out).
+        const float off = max(across - half_width, 0.0f) + max(-s, 0.0f) + max(s - drop, 0.0f);
+        const float3 sheet = rel - down * s;
+        const float dist = off + length(sheet - across_unit * dot(sheet, across_unit));
+        if (dist < best) {
+            best = dist;
+            s_best = clamp(s, 0.0f, drop);
+            length_best = aeration_length;
+        }
+    }
+    return fall_aeration(s_best, length_best);
+}
+#endif
 
 #endif
