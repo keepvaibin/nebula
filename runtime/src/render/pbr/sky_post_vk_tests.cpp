@@ -166,7 +166,12 @@ public:
         tables_.textures = set(textures_);
 
         std::string why;
-        expect(walker_.run(commands_, p, *this, why), "the list is walked: " + why);
+        bool walked = walker_.begin(p, *this, why);
+        const GpuPass* now = nullptr;
+        while (walked && (walked = walker_.next(commands_, *this, now, why)) && now != nullptr) {
+            step(*now);
+        }
+        expect(walked, "the list is walked: " + why);
         const Back shown = quiet ? Back{} : read_back(images_[GpuImage::Output].image, VK_IMAGE_LAYOUT_GENERAL, GpuScene::width, GpuScene::height, 4);
         const VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
         vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr, 0, nullptr);
@@ -254,7 +259,7 @@ public:
     void release(Gone gone) override { gone_.push_back(std::move(gone)); }
     Image image(GpuImage image) override { return {images_.at(image).view, ready(image)}; }
     Scene scene() override { return tables_; }
-    void step(VkCommandBuffer, const GpuPass& pass) override {
+    void step(const GpuPass& pass) {
         switch (pass.step) {
             case RendererStep::Visibility:
                 if (quiet && filled_) {
@@ -641,11 +646,11 @@ int the_times(int argc, char** argv) {
         host.walk(plan, scene, picture, v.eye);
         std::map<std::string, double> one;
         double all = 0.0;
-        for (std::size_t k = 0; n >= 20 && k < plan.passes.size() && k < host.took.size(); ++k) {
-            const GpuPass& p = plan.passes[k];
-            if (p.work != GpuWork::Renderer) {
+        std::size_t k = 0;
+        for (const GpuPass& p : plan.passes) {
+            if (n >= 20 && p.work != GpuWork::Renderer && k < host.took.size()) {
                 one[p.work == GpuWork::SunMap ? "sun maps" : p.work == GpuWork::LampFace ? "lamp maps" : p.work != GpuWork::Compute ? "copies" : std::string(p.file) + " " + p.entry] += host.took[k];
-                all += host.took[k];
+                all += host.took[k++];
             }
         }
         for (const auto& [name, ms] : one) {

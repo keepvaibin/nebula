@@ -328,7 +328,8 @@ bool SkyPostD3D12::fill(ID3D12GraphicsCommandList* list, const GpuFill& f, D3D12
     return true;
 }
 
-bool SkyPostD3D12::run(ID3D12GraphicsCommandList* list, const GpuPlan& plan, D3D12Host& host, std::string& why) {
+bool SkyPostD3D12::begin(const GpuPlan& plan, D3D12Host& host, std::string& why) {
+    plan_ = nullptr;
     // Its images: those that stay stay, and what changed goes once the GPU is past it.
     for (auto at = made_.begin(); at != made_.end();) {
         const bool stays = std::find(plan.targets.begin(), plan.targets.end(), at->second.target) != plan.targets.end() &&
@@ -345,15 +346,31 @@ bool SkyPostD3D12::run(ID3D12GraphicsCommandList* list, const GpuPlan& plan, D3D
             return false;
         }
     }
-    const D3D12Host::Room constants = host.upload(plan.constants.size(), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
-    if (constants.cpu == nullptr) {
+    constants_ = host.upload(plan.constants.size(), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
+    if (constants_.cpu == nullptr) {
         why = "no memory for the passes' constants";
         return false;
     }
-    std::memcpy(constants.cpu, plan.constants.data(), plan.constants.size());
+    std::memcpy(constants_.cpu, plan.constants.data(), plan.constants.size());
+    plan_ = &plan;
+    at_ = 0;
+    return true;
+}
 
-    for (const GpuPass& p : plan.passes) {
+bool SkyPostD3D12::next(ID3D12GraphicsCommandList* list, D3D12Host& host, const GpuPass*& step, std::string& why) {
+    step = nullptr;
+    if (plan_ == nullptr) {
+        why = "no list was begun";
+        return false;
+    }
+    const GpuPlan& plan = *plan_;
+    while (at_ < plan.passes.size()) {
+        const GpuPass& p = plan.passes[at_++];
         change(list, p);
+        if (p.work == GpuWork::Renderer) {
+            step = &p;
+            return true;
+        }
         host.mark(list, p.part, false);
         switch (p.work) {
             case GpuWork::Fill:
@@ -389,7 +406,7 @@ bool SkyPostD3D12::run(ID3D12GraphicsCommandList* list, const GpuPlan& plan, D3D
                 sun ? host.draw_sun(list, plan.enhanced.sun[p.index]) : host.draw_lamp(list, plan.enhanced.faces[p.index]);
                 break;
             }
-            case GpuWork::Renderer: host.step(list, p); break;
+            case GpuWork::Renderer: break;
             case GpuWork::Compute: {
                 const std::uint32_t count = p.scene ? kSceneViews : kPlainViews;
                 const D3D12Host::Views views = host.views(count);
@@ -409,7 +426,7 @@ bool SkyPostD3D12::run(ID3D12GraphicsCommandList* list, const GpuPlan& plan, D3D
                 }
                 for (const GpuBind& b : p.binds) {
                     if (b.use == GpuUse::Constants) {
-                        list->SetComputeRootConstantBufferView(b.number == 0 ? UINT{kFrameWords} : UINT{kPassWords}, constants.gpu + b.at);
+                        list->SetComputeRootConstantBufferView(b.number == 0 ? UINT{kFrameWords} : UINT{kPassWords}, constants_.gpu + b.at);
                     } else if (b.use != GpuUse::Sampler) {
                         view({views.cpu.ptr + SIZE_T{slot_of(b, p.scene)} * step_}, b, host);
                     }
@@ -432,6 +449,7 @@ bool SkyPostD3D12::run(ID3D12GraphicsCommandList* list, const GpuPlan& plan, D3D
         }
         host.mark(list, p.part, true);
     }
+    plan_ = nullptr;
     return true;
 }
 

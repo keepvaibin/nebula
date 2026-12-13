@@ -147,7 +147,16 @@ public:
         tables.textures = heap->GetGPUDescriptorHandleForHeapStart();
 
         std::string why;
-        expect(walker.run(list.Get(), p, *this, why), "the list is walked: " + why);
+        // The renderer's own steps come between the list's stretches.
+        bool walked = walker.begin(p, *this, why);
+        const GpuPass* now = nullptr;
+        std::size_t steps = 0;
+        while (walked && (walked = walker.next(list.Get(), *this, now, why)) && now != nullptr) {
+            step(*now);
+            ++steps;
+        }
+        expect(walked && steps == static_cast<std::size_t>(std::count_if(p.passes.begin(), p.passes.end(), [](const GpuPass& n) { return n.work == GpuWork::Renderer; })), "the list is walked: " + why);
+        expect(!walker.next(list.Get(), *this, now, why), "and is then over");
         const Back picture_back = read_back(images[GpuImage::Output].Get(), kWrite);
         must(list->Close(), "the list is sound");
         ID3D12CommandList* lists[] = {list.Get()};
@@ -192,7 +201,7 @@ public:
         return {r, r->GetDesc().Format};
     }
     Scene scene() override { return tables; }
-    void step(ID3D12GraphicsCommandList*, const GpuPass& pass) override {
+    void step(const GpuPass& pass) {
         switch (pass.step) {
             case RendererStep::Visibility:
                 fill(GpuImage::Depth, picture->depth.data(), 4);

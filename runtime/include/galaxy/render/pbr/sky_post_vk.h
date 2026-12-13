@@ -66,7 +66,6 @@ public:
         VkDescriptorSet textures = VK_NULL_HANDLE;       // set 1
     };
     virtual Scene scene() = 0;
-    virtual void step(VkCommandBuffer commands, const GpuPass& pass) = 0;
     // The casters of a map, inside its render pass (SkyPostVk::maps_pass): the viewport and the scissor are set and the
     // square is cleared.
     virtual void draw_sun(VkCommandBuffer commands, const SunDraw& draw) = 0;
@@ -86,8 +85,14 @@ public:
     void forget(VkHost& host);       // as SkyPostD3D12::forget
     bool started() const { return device_ != VK_NULL_HANDLE; }
 
-    // Records the list. False, with why: as SkyPostD3D12::run.
-    bool run(VkCommandBuffer commands, const GpuPlan& plan, VkHost& host, std::string& why);
+    // A frame's list, in stretches, for the renderer draws its glass between some of these passes and its interface between
+    // others. `begin` makes the list's images; `plan` then stays as it is until the frame's last stretch. `next` records on
+    // to the renderer's next step and gives it in `step`, its images in the use the step has for them: the renderer records
+    // that step and calls `next` again. A null step: the list is done. False, with why: the device has no memory for an
+    // image or the host none for an upload. What was recorded of the frame is then thrown away, and the next list comes
+    // after SkyPostGpu::forget and forget here.
+    bool begin(const GpuPlan& plan, VkHost& host, std::string& why);
+    bool next(VkCommandBuffer commands, VkHost& host, const GpuPass*& step, std::string& why);
 
     // An image of the list's, for the renderer's own steps; null: it is not made.
     VkImage image(GpuImage image) const;
@@ -115,13 +120,16 @@ private:
     VkImageView view_of(Made& made, std::uint32_t level, std::uint32_t levels, bool write);
     void change(VkCommandBuffer commands, const GpuPass& pass);
     bool fill(VkCommandBuffer commands, const GpuFill& fill, VkHost& host);
-    bool compute(VkCommandBuffer commands, const GpuPass& pass, const VkHost::Room& constants, VkHost& host, std::string& why);
+    bool compute(VkCommandBuffer commands, const GpuPass& pass, VkHost& host, std::string& why);
 
     VkDevice device_ = VK_NULL_HANDLE;
     VkSampler samplers_[3] = {};                             // by GpuSampler
     VkRenderPass maps_[2] = {};
     std::map<std::pair<std::string, std::string>, Program> programs_;
     std::map<GpuImage, Made> made_;
+    const GpuPlan* plan_ = nullptr;                          // the frame's, and how far it is recorded
+    std::size_t at_ = 0;
+    VkHost::Room constants_{};
 };
 
 }  // namespace galaxy::pbr

@@ -58,8 +58,6 @@ public:
         D3D12_GPU_DESCRIPTOR_HANDLE textures{};    // t0 up in space 1
     };
     virtual Scene scene() = 0;
-    // Its own step, recorded into `list`; `out` holds what it reads or writes of this list's images, by GpuImage.
-    virtual void step(ID3D12GraphicsCommandList* list, const GpuPass& pass) = 0;
     // The casters of a map: the depth target, the viewport and the scissor are set and the square is cleared.
     virtual void draw_sun(ID3D12GraphicsCommandList* list, const SunDraw& draw) = 0;
     virtual void draw_lamp(ID3D12GraphicsCommandList* list, const LampDraw& draw) = 0;
@@ -79,9 +77,14 @@ public:
     void forget(D3D12Host& host);
     bool started() const { return device_ != nullptr; }
 
-    // Records the list. False, with why: the device has no memory for an image or the host none for an upload. What was
-    // recorded of the frame is then thrown away, and the next list comes after SkyPostGpu::forget and forget here.
-    bool run(ID3D12GraphicsCommandList* list, const GpuPlan& plan, D3D12Host& host, std::string& why);
+    // A frame's list, in stretches, for the renderer draws its glass between some of these passes and its interface between
+    // others. `begin` makes the list's images; `plan` then stays as it is until the frame's last stretch. `next` records on
+    // to the renderer's next step and gives it in `step`, its images in the use the step has for them: the renderer records
+    // that step and calls `next` again. A null step: the list is done. False, with why: the device has no memory for an
+    // image or the host none for an upload. What was recorded of the frame is then thrown away, and the next list comes
+    // after SkyPostGpu::forget and forget here.
+    bool begin(const GpuPlan& plan, D3D12Host& host, std::string& why);
+    bool next(ID3D12GraphicsCommandList* list, D3D12Host& host, const GpuPass*& step, std::string& why);
 
     // An image of the list's, for the renderer's own steps; null: it is not made.
     ID3D12Resource* image(GpuImage image) const;
@@ -103,6 +106,9 @@ private:
     std::uint32_t depth_step_ = 0;
     std::map<std::pair<std::string, std::string>, Microsoft::WRL::ComPtr<ID3D12PipelineState>, std::less<>> programs_;
     std::map<GpuImage, Made> made_;
+    const GpuPlan* plan_ = nullptr;                          // the frame's, and how far it is recorded
+    std::size_t at_ = 0;
+    D3D12Host::Room constants_{};
 };
 
 }  // namespace galaxy::pbr

@@ -320,7 +320,7 @@ bool SkyPostVk::fill(VkCommandBuffer commands, const GpuFill& f, VkHost& host) {
     return true;
 }
 
-bool SkyPostVk::compute(VkCommandBuffer commands, const GpuPass& p, const VkHost::Room& constants, VkHost& host, std::string& why) {
+bool SkyPostVk::compute(VkCommandBuffer commands, const GpuPass& p, VkHost& host, std::string& why) {
     const Program& program = programs_.at({p.file, p.entry});
     const VkDescriptorSet set = host.set(program.layout);
     if (set == VK_NULL_HANDLE) {
@@ -348,7 +348,7 @@ bool SkyPostVk::compute(VkCommandBuffer commands, const GpuPass& p, const VkHost
             continue;  // the layout's own
         }
         if (b.use == GpuUse::Constants) {
-            put_buffer(kConstants + b.number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, {constants.buffer, constants.offset + b.at, b.bytes});
+            put_buffer(kConstants + b.number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, {constants_.buffer, constants_.offset + b.at, b.bytes});
         } else if (own != made_.end() && own->second.buffer != VK_NULL_HANDLE) {
             put_buffer(at, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, {own->second.buffer, 0, VK_WHOLE_SIZE});
         } else {
@@ -374,7 +374,8 @@ bool SkyPostVk::compute(VkCommandBuffer commands, const GpuPass& p, const VkHost
     return true;
 }
 
-bool SkyPostVk::run(VkCommandBuffer commands, const GpuPlan& plan, VkHost& host, std::string& why) {
+bool SkyPostVk::begin(const GpuPlan& plan, VkHost& host, std::string& why) {
+    plan_ = nullptr;
     for (auto at = made_.begin(); at != made_.end();) {
         const bool stays = std::find(plan.targets.begin(), plan.targets.end(), at->second.target) != plan.targets.end() &&
                            std::find(plan.fresh.begin(), plan.fresh.end(), at->first) == plan.fresh.end();
@@ -391,15 +392,31 @@ bool SkyPostVk::run(VkCommandBuffer commands, const GpuPlan& plan, VkHost& host,
             return false;
         }
     }
-    const VkHost::Room constants = host.upload(plan.constants.size(), 256);
-    if (constants.cpu == nullptr) {
+    constants_ = host.upload(plan.constants.size(), 256);
+    if (constants_.cpu == nullptr) {
         why = "no memory for the passes' constants";
         return false;
     }
-    std::memcpy(constants.cpu, plan.constants.data(), plan.constants.size());
+    std::memcpy(constants_.cpu, plan.constants.data(), plan.constants.size());
+    plan_ = &plan;
+    at_ = 0;
+    return true;
+}
 
-    for (const GpuPass& p : plan.passes) {
+bool SkyPostVk::next(VkCommandBuffer commands, VkHost& host, const GpuPass*& step, std::string& why) {
+    step = nullptr;
+    if (plan_ == nullptr) {
+        why = "no list was begun";
+        return false;
+    }
+    const GpuPlan& plan = *plan_;
+    while (at_ < plan.passes.size()) {
+        const GpuPass& p = plan.passes[at_++];
         change(commands, p);
+        if (p.work == GpuWork::Renderer) {
+            step = &p;
+            return true;
+        }
         host.mark(commands, p.part, false);
         switch (p.work) {
             case GpuWork::Fill:
@@ -435,15 +452,16 @@ bool SkyPostVk::run(VkCommandBuffer commands, const GpuPlan& plan, VkHost& host,
                 vkCmdEndRenderPass(commands);
                 break;
             }
-            case GpuWork::Renderer: host.step(commands, p); break;
+            case GpuWork::Renderer: break;
             case GpuWork::Compute:
-                if (!compute(commands, p, constants, host, why)) {
+                if (!compute(commands, p, host, why)) {
                     return false;
                 }
                 break;
         }
         host.mark(commands, p.part, true);
     }
+    plan_ = nullptr;
     return true;
 }
 
