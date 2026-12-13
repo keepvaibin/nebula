@@ -57,6 +57,11 @@ public:
 
     void initAndSetFloatingFromGroup(const TableIter&);
     void initAndSetRailMoveFromGroup(const TableIter&);
+    // F4: before init, where the piece comes from for its phase (StarPiecePhase.hpp): its owner's placement
+    // (makePhasePlacement) and its index there. A piece given none takes its placement's (index 0), or with no placement
+    // the scene's next turn.
+    void setPhaseKey(u32 placement, u32 index);
+    static u32 makePhasePlacement(const TableIter& rIter);
 
     void setColor(s32 colorIndex);
     static s32 getNumColor();
@@ -123,6 +128,13 @@ public:
     HitSensor* mTargetSensor;
     s32 mGettableEffectStep;
     s32 mGettableDelayCounter;
+    // F4: this piece's phase, and from it its sparkle's period and first count (StarPiecePhase.hpp).
+    u32 mPhase;
+    s32 mSparklePeriod;
+    s32 mSparkleStart;
+    u32 mPhasePlacement;
+    u32 mPhaseIndex;
+    bool mPhaseKeySet;
     s32 mFallKillTimer;
 
     Color8 mColor;

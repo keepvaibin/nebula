@@ -6,6 +6,8 @@
 #include "Game/Map/HitInfo.hpp"
 #include "Game/MapObj/PowerStar.hpp"
 #include "Game/MapObj/StarPieceDirector.hpp"
+#include "Game/MapObj/StarPiecePhase.hpp"
+#include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Util.hpp"
 #include "Game/Util/ActorMovementUtil.hpp"
 #include "Game/Util/ActorSensorUtil.hpp"
@@ -27,6 +29,7 @@
 #include <nebula_geometry.hpp>
 
 #include <NebulaGpuTypes.h>
+#include <cstring>
 #include <nebula_math.h>
 #include "Game/System/LumaCore.hpp"
 
@@ -106,6 +109,71 @@ namespace {
     u8 lighten(u8 channel) {
         return MR::clamp(static_cast< s32 >(channel) + cGettableLighten, 0x00, 0xFF);
     }
+
+    u32 floatBits(f32 value) {
+        u32 bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        return bits;
+    }
+
+    // F4, checked as the game builds: a group of 32 pieces from one placement no longer moves as one. Over 600 steps no
+    // more than 8 of them sparkle on the same step (all 32 did), their first counts and periods spread, and their spins
+    // start apart; another placement or another scene gives other phases.
+    constexpr s32 cSpreadPieces = 32;
+    constexpr s32 cSpreadSteps = 600;
+    constexpr s32 cSpreadMostTogether = 8;
+
+    constexpr bool phasesSpread(u32 scene, u32 placement) {
+        s32 starts[cSpreadPieces] = {};
+        s32 periods[cSpreadPieces] = {};
+        u32 spins[cSpreadPieces] = {};
+        for (s32 i = 0; i < cSpreadPieces; i++) {
+            const u32 phase = StarPiecePhase::of(scene, placement, static_cast< u32 >(i));
+            periods[i] = StarPiecePhase::sparklePeriod(phase);
+            starts[i] = StarPiecePhase::sparkleStart(phase) % periods[i];
+            spins[i] = StarPiecePhase::spinTurn(phase);
+            if (periods[i] < StarPiecePhase::cSparklePeriod - StarPiecePhase::cSparkleSpread ||
+                periods[i] > StarPiecePhase::cSparklePeriod + StarPiecePhase::cSparkleSpread || StarPiecePhase::sparkleStart(phase) > 89) {
+                return false;
+            }
+        }
+        s32 distinctStarts = 0;
+        s32 distinctPeriods = 0;
+        s32 distinctSpins = 0;
+        for (s32 i = 0; i < cSpreadPieces; i++) {
+            bool newStart = true;
+            bool newPeriod = true;
+            bool newSpin = true;
+            for (s32 j = 0; j < i; j++) {
+                newStart = newStart && starts[j] != starts[i];
+                newPeriod = newPeriod && periods[j] != periods[i];
+                newSpin = newSpin && spins[j] != spins[i];
+            }
+            distinctStarts += newStart ? 1 : 0;
+            distinctPeriods += newPeriod ? 1 : 0;
+            distinctSpins += newSpin ? 1 : 0;
+        }
+        if (distinctStarts < cSpreadPieces / 2 || distinctPeriods < cSpreadPieces / 4 || distinctSpins < cSpreadPieces - 2) {
+            return false;
+        }
+        for (s32 step = 0; step < cSpreadSteps; step++) {
+            s32 together = 0;
+            for (s32 i = 0; i < cSpreadPieces; i++) {
+                together += (starts[i] + step) % periods[i] == cGettableEffectStep ? 1 : 0;
+            }
+            if (together > cSpreadMostTogether) {
+                return false;
+            }
+        }
+        return StarPiecePhase::of(scene, placement, 0) != StarPiecePhase::of(scene, placement + 1, 0) &&
+               StarPiecePhase::of(scene, placement, 0) != StarPiecePhase::of(scene + 1, placement, 0) &&
+               StarPiecePhase::of(scene, placement, 1) != StarPiecePhase::of(scene, placement, 0);
+    }
+
+    static_assert(phasesSpread(StarPiecePhase::ofText("RedBlueExGalaxy"), 0x00000001u), "F4: a group's Star Bits move as one");
+    static_assert(phasesSpread(StarPiecePhase::ofText("HeavensDoorGalaxy"), StarPiecePhase::cNoPlacement),
+                  "F4: the pool's Star Bits move as one");
+    static_assert(phasesSpread(0u, 0u), "F4: Star Bits with no scene or placement move as one");
 }  // namespace
 
 namespace NrvStarPiece {
@@ -125,7 +193,8 @@ namespace NrvStarPiece {
 
 StarPiece::StarPiece(const char* pName)
     : LiveActor(pName), mFront(0, 0, 1), mTurnRate(cTurnRateStart), mChaseRate(), mThrowStart(0, 0, 0), mThrowEnd(0, 0, 0), mDelegator(nullptr), mTargetSensor(),
-      mGettableEffectStep(-1), mGettableDelayCounter(-1), mFallKillTimer(), mColor(NebulaColor8{0, 0, 0, 255}), mGroupType(groupType_noGroup), mHostInfo(nullptr),
+      mGettableEffectStep(-1), mGettableDelayCounter(-1), mPhase(0), mSparklePeriod(cGettableEffectPeriod), mSparkleStart(0), mPhasePlacement(0),
+      mPhaseIndex(0), mPhaseKeySet(false), mFallKillTimer(), mColor(NebulaColor8{0, 0, 0, 255}), mGroupType(groupType_noGroup), mHostInfo(nullptr),
       mReceiverInfo(nullptr), mNumGift(1) {
     lumacore::setClass(this, lumacore::kClassId< StarPiece >);
     mFlags.isGoToPlayer = false;
@@ -152,6 +221,27 @@ void StarPiece::initAndSetRailMoveFromGroup(const TableIter& rIter) {
     mFlags.isGroup = true;
 }
 
+void StarPiece::setPhaseKey(u32 placement, u32 index) {
+    mPhasePlacement = placement;
+    mPhaseIndex = index;
+    mPhaseKeySet = true;
+}
+
+// Its zone, its link id and where it is placed: what tells one placement from another in a scene.
+u32 StarPiece::makePhasePlacement(const TableIter& rIter) {
+    if (!MR::isValidInfo(rIter)) {
+        return StarPiecePhase::cNoPlacement;
+    }
+    s32 linkId = -1;
+    MR::getPlacementLinkID(rIter, &linkId);
+    Vec3f trans(0.0f, 0.0f, 0.0f);
+    MR::getPlacementTrans(rIter, &trans);
+    u32 placement = StarPiecePhase::combine(static_cast< u32 >(MR::getPlacedZoneId(rIter)), static_cast< u32 >(linkId));
+    placement = StarPiecePhase::combine(placement, floatBits(trans.x));
+    placement = StarPiecePhase::combine(placement, floatBits(trans.y));
+    return StarPiecePhase::combine(placement, floatBits(trans.z));
+}
+
 void StarPiece::init(const TableIter& rIter) {
     s32 colorIndex = -1;
 
@@ -159,6 +249,19 @@ void StarPiece::init(const TableIter& rIter) {
         MR::initDefaultPos(this, rIter);
         MR::getPlacementArg3NoInit(rIter, &colorIndex);
     }
+
+    // F4: the phase, from the scene, the placement and the index there (no placement: the scene's next turn).
+    if (!mPhaseKeySet) {
+        mPhasePlacement = makePhasePlacement(rIter);
+        mPhaseIndex = 0;
+        if (mPhasePlacement == StarPiecePhase::cNoPlacement && MR::isExistSceneObj(SceneObj_StarPieceDirector)) {
+            mPhaseIndex = MR::getStarPieceDirector()->takePhaseTurn();
+        }
+    }
+    mPhase = StarPiecePhase::of(StarPiecePhase::ofText(MR::getCurrentStageName()), mPhasePlacement, mPhaseIndex);
+    mSparklePeriod = StarPiecePhase::sparklePeriod(mPhase);
+    mSparkleStart = StarPiecePhase::sparkleStart(mPhase) % mSparklePeriod;
+    mRotation.y = MR::repeat(mRotation.y + static_cast< f32 >(StarPiecePhase::spinTurn(mPhase)) * (360.0f / 65536.0f), 0.0f, 360.0f);
 
     if (colorIndex >= 0 && colorIndex < getNumColor()) {
         mColor = cPieceColors[colorIndex];
@@ -956,7 +1059,8 @@ void StarPiece::tryGotJudge() {
         return;
     }
 
-    mGettableEffectStep = (mGettableEffectStep + 1) % cGettableEffectPeriod;
+    // F4: the count starts at this piece's own place and runs at its own period.
+    mGettableEffectStep = mGettableEffectStep < 0 ? mSparkleStart : (mGettableEffectStep + 1) % mSparklePeriod;
 
     if (mGettableEffectStep == cGettableEffectStep) {
         emitGettableEffect(cGettableEffectSize);

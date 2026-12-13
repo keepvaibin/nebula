@@ -134,8 +134,10 @@ void StarPieceGroup::init(const TableIter& rIter) {
 
     MR::declareStarPiece(this, mNumPieces);
 
+    const u32 phasePlacement = StarPiece::makePhasePlacement(rIter);
     for (u32 i = 0; i < mNumPieces; i++) {
         mPieces[i] = new StarPiece("グループスターピース");
+        mPieces[i]->setPhaseKey(phasePlacement, i);  // F4: each its own phase
         if (isFlow) {
             mPieces[i]->initAndSetRailMoveFromGroup(rIter);
         } else {
