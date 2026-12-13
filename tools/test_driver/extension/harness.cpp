@@ -21,6 +21,12 @@
 //   cond fact <key> <op> <within|-> <JSON>   the step above waits for this fact (its newest value) to hold
 //   cond log <regular expression>            ... or for a log line that matches (the rest of the line)
 //   timeout <frames>                         an `after` step's wait, from the frame the steps before it have all run
+//   step menu <ms> do <hex>        a step in the settings menu (runtime/include/galaxy/ui/menu_steps.h; hex of its UTF-8),
+//                                  asked once a game frame until it is done, after every step before it, for at most <ms>
+//                                  (1 to 10000) of wall time. It needs no frame 0: a menu that holds the game's start is
+//                                  answered by these (but the step that opens the menu, which the start would close).
+//                                  A timed step written after one waits until it is done
+//   step menu <ms> fact            the same wait for the cond fact lines below it
 // Actions: hold <BUTTON+BUTTON> <frames> | stick <x> <y> <frames> | shake <frames> | pointer <x> <y> <frames> |
 // key <name> | picture <name> | wait | end | game <line for the game half: call, read, stage>.
 //
@@ -28,7 +34,7 @@
 // game half's and the mods' (a log line "[mod <id>] fact <key> <JSON>" is the fact "mod.<id>.<key>", the key
 // [a-z0-9_]+ and not `loaded`; another is harness.bad_fact): mod.<id>.loaded from
 // the host's mods lines; picture.<name> when a picture is kept; harness.clock {"game_frame"} when frame 0 is fixed;
-// harness.end {"frame"} at the end step; harness.stop {"verdict", "reason"} when setup or a step failed. The runner
+// menu.step {"step", "did", "ms"} as each menu step is done; harness.end {"frame"} at the end step; harness.stop {"verdict", "reason"} when setup or a step failed. The runner
 // decides every verdict from these files.
 #include "harness.h"
 #include "heap_callers.h"
@@ -380,7 +386,7 @@ std::string json_string(std::string_view text) {
 // --- The plan ------------------------------------------------------------------------------------------------------
 
 enum class Action { Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, SettingsRow, Picture, Wait, End, Game, TakeOut,
-                    Reload, Forget, Window, LoseDevice };
+                    Reload, Forget, Window, LoseDevice, Menu, MenuFact };
 
 struct Cond {
     bool log = false;
@@ -413,6 +419,10 @@ struct Step {
     std::uint64_t writes_before = 0u;  // take_out: takeout.<id>'s writes when the step ran
     std::int64_t wait_from = 0;        // take_out: the frame the step ran
     std::optional<std::int64_t> armed;  // an after step: the frame its wait began
+    // A menu step: its longest wait, and when the steps before it were done.
+    std::chrono::milliseconds limit{0};
+    std::optional<std::chrono::steady_clock::time_point> menu_from;
+    [[nodiscard]] bool in_menu() const { return action == Action::Menu || action == Action::MenuFact; }
 };
 
 struct Input {
@@ -445,6 +455,8 @@ struct State {
     std::uint32_t paths_new = 0u;                     // the groups it puts on the new path (RenderPath::Group bits)
     bool title_seen = false;
     bool setup_finished = false;  // "setup done" answered
+    // Since when the menu has been up before frame 0 with no step left to answer it.
+    std::optional<std::chrono::steady_clock::time_point> held_from;
     std::string out;
     std::ofstream facts;
     std::vector<std::string> setup;
@@ -591,6 +603,25 @@ std::uint32_t menu_key(const std::string& name) {
     return 0u;
 }
 
+// A step in the settings menu: the longest a plan may let one wait, and how long an open menu may hold the game's start
+// with no step to answer it.
+constexpr std::int64_t kMenuLimitMs = 10000;
+
+// The hex of non-empty UTF-8 without a NUL, as the runner writes text (a line splits at spaces).
+bool from_hex(const std::string& hex, std::string& text) {
+    const auto nibble = [](char c) -> int {
+        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+    };
+    text.clear();
+    bool good = !hex.empty() && hex.size() % 2u == 0u;
+    for (std::size_t i = 0; good && i < hex.size(); i += 2u) {
+        const int hi = nibble(hex[i]), lo = nibble(hex[i + 1u]);
+        good = hi >= 0 && lo >= 0 && (hi != 0 || lo != 0);
+        text.push_back(static_cast<char>(hi * 16 + lo));
+    }
+    return good;
+}
+
 // One line of the plan into the state; false and why when it is not a line this host half reads.
 bool read_line(const std::string& line, std::string& why) {
     const std::vector<std::string> w = words(line);
@@ -683,6 +714,25 @@ bool read_line(const std::string& line, std::string& why) {
         g.setup.push_back(line);
         return true;
     }
+    if (w[0] == "step" && w.size() >= 4u && w[1] == "menu") {
+        Step s;
+        s.number = g.steps.size() + 1u;
+        if (!number(w[2], value) || value < 1.0 || value > static_cast<double>(kMenuLimitMs) || value != std::floor(value)) {
+            why = "step " + std::to_string(s.number) + ": a menu step waits 1 to " + std::to_string(kMenuLimitMs) + " ms";
+            return false;
+        }
+        s.limit = std::chrono::milliseconds(static_cast<std::int64_t>(value));
+        if (w[3] == "do" && w.size() == 5u && from_hex(w[4], s.text)) {
+            s.action = Action::Menu;
+        } else if (w[3] == "fact" && w.size() == 4u) {
+            s.action = Action::MenuFact;
+        } else {
+            why = "step " + std::to_string(s.number) + ": a menu step is `menu <ms> do <hex>` or `menu <ms> fact`";
+            return false;
+        }
+        g.steps.push_back(std::move(s));
+        return true;
+    }
     if (w[0] == "step" && w.size() >= 3u) {
         Step s;
         s.number = g.steps.size() + 1u;
@@ -736,17 +786,7 @@ bool read_line(const std::string& line, std::string& why) {
         } else if ((a == "text" || a == "settings_row") && args.size() == 1u) {
             // The runner writes the text (a settings row's label) as hex of its UTF-8 (a line splits at spaces).
             s.action = a == "text" ? Action::Text : Action::SettingsRow;
-            s.text.clear();
-            const std::string& hex = args[0];
-            const auto nibble = [](char c) -> int {
-                return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-            };
-            bool good = !hex.empty() && hex.size() % 2u == 0u;
-            for (std::size_t i = 0; good && i < hex.size(); i += 2u) {
-                const int hi = nibble(hex[i]), lo = nibble(hex[i + 1u]);
-                good = hi >= 0 && lo >= 0 && (hi != 0 || lo != 0);
-                s.text.push_back(static_cast<char>(hi * 16 + lo));
-            }
+            const bool good = from_hex(args[0], s.text);
             if (!good) {
                 why = "step " + std::to_string(s.number) + ": " + a + " takes the hex of non-empty UTF-8";
                 return false;
@@ -809,8 +849,12 @@ bool read_line(const std::string& line, std::string& why) {
         g.steps.push_back(std::move(s));
         return true;
     }
-    if ((w[0] == "cond" || w[0] == "timeout") && !g.steps.empty() && !g.steps.back().at) {
+    if ((w[0] == "cond" || w[0] == "timeout") && !g.steps.empty() && !g.steps.back().at && g.steps.back().action != Action::Menu) {
         Step& s = g.steps.back();
+        if (s.action == Action::MenuFact && (w[0] == "timeout" || w.size() < 2u || w[1] != "fact")) {
+            why = "step " + std::to_string(s.number) + ": a menu step waits for facts, for its own time";
+            return false;
+        }
         if (w[0] == "timeout") {
             if (w.size() != 2u || !number(w[1], value) || value < 1.0 || value != std::floor(value)) {
                 why = "step " + std::to_string(s.number) + ": timeout is a whole number of frames";
@@ -1013,6 +1057,8 @@ void run_step(Step& s, std::int64_t now) {
         }
         break;
     case Action::Picture: g.pictures.push_back({g.game_frame, s.text}); break;
+    case Action::Menu:
+    case Action::MenuFact: return;  // run_menu_step's
     case Action::Wait: break;
     case Action::End:
         // A picture asked before the end and not yet taken (the render thread draws behind the game) is the run's
@@ -1245,8 +1291,8 @@ bool start(const NebulaHostForExtension* host, const std::string& plan, void (*l
         if (g.bare && s.action == Action::Game) {
             why = "a bare plan has a game step";
         }
-        if (!s.at && s.conds.empty()) {
-            why = "step " + std::to_string(s.number) + " is an after step with no cond";
+        if (!s.at && s.conds.empty() && s.action != Action::Menu) {
+            why = "step " + std::to_string(s.number) + (s.in_menu() ? " waits for no fact" : " is an after step with no cond");
         }
     }
     if (why.empty() && ends != 1u) {
@@ -1329,6 +1375,67 @@ static void sample_memory() {
     }
 }
 
+// What the menu shows, for a reason; asks the host for nothing else.
+static std::string menu_shown(const char* step = "shown", std::uint32_t* result = nullptr) {
+    if (g.host == nullptr || g.host->size < offsetof(NebulaHostForExtension, menu_step) + sizeof(g.host->menu_step) ||
+        g.host->menu_step == nullptr) {
+        if (result != nullptr) *result = 2u;
+        return "this host takes no steps in its settings menu";
+    }
+    std::vector<char> shown(8192u, '\0');
+    const std::uint32_t done = g.host->menu_step(g.host->host, step, shown.data(), static_cast<std::uint32_t>(shown.size()));
+    if (result != nullptr) *result = done;
+    return shown.data();
+}
+
+// A menu step asked for this frame: done, or its time is up and the run ends there with what the menu shows.
+static void run_menu_step(Step& s) {
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    if (!s.menu_from) s.menu_from = now;
+    const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(now - *s.menu_from);
+    std::string did, shown;
+    bool done = false;
+    if (s.action == Action::Menu) {
+        did = s.text;
+        std::replace(did.begin(), did.end(), '\t', ' ');
+        std::uint32_t result = 0u;
+        shown = menu_shown(s.text.c_str(), &result);
+        if (result == 2u) {
+            finish("harness-error", "step " + std::to_string(s.number) + ": " + shown);
+            return;
+        }
+        done = result == 1u;
+    } else {
+        for (const Cond& c : s.conds) did += (did.empty() ? "" : "; ") + c.source;
+        done = std::all_of(s.conds.begin(), s.conds.end(), [](const Cond& c) { return holds(c); });
+        if (!done) shown = menu_shown();
+    }
+    if (done) {
+        s.done = true;
+        g.since_step.clear();
+        write_fact("menu.step", "{\"step\":" + std::to_string(s.number) + ",\"did\":" + json_string(did) + ",\"ms\":" +
+                                    std::to_string(waited.count()) + "}");
+    } else if (waited >= s.limit) {
+        finish("fail", "step " + std::to_string(s.number) + " (" + did + ") was not done in " + std::to_string(s.limit.count()) +
+                           " ms: " + shown);
+    }
+}
+
+// Frame 0 waits for the title screen, and the start waits under an open menu for the player's answer. With no step left
+// to give it, the run would stand there until its limit: it ends after 10 s and says what the menu shows.
+static void watch_held_start() {
+    const bool open = g.host != nullptr && g.host->menu_open != nullptr && g.host->menu_open(g.host->host) != NEBULA_EXT_MENU_NONE;
+    if (!open || g.title_seen) {
+        g.held_from.reset();
+        return;
+    }
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    if (!g.held_from) g.held_from = now;
+    if (now - *g.held_from >= std::chrono::milliseconds(kMenuLimitMs)) {
+        finish("fail", "the settings menu has held the game's start for 10 s and no menu step answers it: " + menu_shown());
+    }
+}
+
 void frame(std::uint64_t game_frames) {
     std::lock_guard<std::recursive_mutex> hold(g_lock);
     if (!g.on || g.finished) {
@@ -1339,15 +1446,34 @@ void frame(std::uint64_t game_frames) {
         set_base(game_frames);
     }
     if (!g.base) {
+        // Only the menu's steps run here, those the plan begins with. One that opens the menu waits for frame 0: the game
+        // closes a menu asked for while it starts.
+        const auto next = std::find_if(g.steps.begin(), g.steps.end(), [](const Step& s) { return !s.done; });
+        if (next != g.steps.end() && next->in_menu() && next->text.rfind("menu\t", 0u) != 0u) {
+            g.held_from.reset();
+            run_menu_step(*next);
+        } else {
+            watch_held_start();
+        }
         return;
     }
     const std::int64_t now = test_frame();
     sample_memory();
     bool before_done = true;      // every step written before this one has run
     bool game_waiting = false;    // a game step written before this one is not answered yet
+    bool menu_waiting = false;    // a menu step written before this one is not done yet
     for (Step& s : g.steps) {
         if (g.finished) {
             return;
+        }
+        if (s.in_menu()) {
+            // One a frame: the game draws what a step changed before the next one looks at it.
+            if (!s.done) {
+                if (before_done) run_menu_step(s);
+                menu_waiting = true;
+            }
+            before_done = before_done && s.done && !menu_waiting;
+            continue;
         }
         if (s.waiting && (s.action == Action::TakeOut || s.action == Action::Reload)) {
             // G-RL4: the next step runs once the mod's library is closed (takeout.<id> written), or its reload ended
@@ -1368,7 +1494,7 @@ void frame(std::uint64_t game_frames) {
             if (s.at) {
                 // A take-out waits for the game steps written before it: the mod does what they ask before it goes,
                 // and is out before the next frame's events (reload.md 2; 2114, 2234 at one frame).
-                if (*s.at <= now && ((s.action != Action::TakeOut && s.action != Action::Reload) || !game_waiting)) {
+                if (*s.at <= now && !menu_waiting && ((s.action != Action::TakeOut && s.action != Action::Reload) || !game_waiting)) {
                     run_step(s, now);
                 }
             } else if (before_done) {

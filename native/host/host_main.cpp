@@ -81,6 +81,7 @@
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/ui/benchmark_menu.h"
+#include "galaxy/ui/menu_steps.h"
 #include "galaxy/ui/hdr_calibration.h"
 #include "galaxy/ui/settings_benchmark_page.h"
 #include "galaxy/ui/settings_threads.h"
@@ -5172,6 +5173,17 @@ void extension_open_settings(void*, uint32_t page) {
 uint32_t extension_choose_settings_row(void*, const char* label) {
     return label != nullptr && galaxy::render::host_window::choose_native_settings_row(label) ? 1u : 0u;
 }
+uint32_t extension_menu_step(void*, const char* step, char* shown, uint32_t size) {
+    const galaxy::ui::MenuStepAnswer answer = galaxy::ui::menu_step(step != nullptr ? step : "");
+    if (shown != nullptr && size != 0u) {
+        // Cut between characters: what is cut is one line of a test's reason.
+        std::size_t length = std::min<std::size_t>(answer.shown.size(), size - 1u);
+        while (length > 0u && length < answer.shown.size() && (static_cast<unsigned char>(answer.shown[length]) & 0xC0u) == 0x80u) --length;
+        std::memcpy(shown, answer.shown.data(), length);
+        shown[length] = '\0';
+    }
+    return static_cast<uint32_t>(answer.result);
+}
 void extension_resize_window(void*, uint32_t width, uint32_t height) {
     galaxy::render::host_window::resize_window_client(width, height);
     if (!deterministic_mode()) {
@@ -5251,6 +5263,7 @@ void attach_extensions() {
     host.menu_open = extension_menu_open;
     host.open_settings = extension_open_settings;
     host.choose_settings_row = extension_choose_settings_row;
+    host.menu_step = extension_menu_step;
     host.resize_window = extension_resize_window;
     host.lose_gpu_device = extension_lose_gpu_device;
     host.type_text = extension_type_text;

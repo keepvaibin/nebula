@@ -144,6 +144,11 @@ typedef struct NebulaHostForExtension {
        its place. Nonzero when chosen; 0, and nothing changes, when the open page has no such row or none is open. Null
        in a host without Nebula Settings. */
     uint32_t (*choose_settings_row)(void* host, const char* label);
+    /* One step of a test in the settings menu (runtime/include/galaxy/ui/menu_steps.h: its words split by tabs), which
+       names a mod, a row or a button by its text id. 1: done. 0: the menu does not show what it needs; nothing changed.
+       2: no such step. What the menu shows (or why, for 2) is written to `shown`, NUL-terminated and cut to `size`. Null
+       in a host without Nebula Settings. */
+    uint32_t (*menu_step)(void* host, const char* step, char* shown, uint32_t size);
 } NebulaHostForExtension;
 
 /* What the extension offers. Each function may be null. */

@@ -114,6 +114,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/render_config.cpp
     ${rt}/render/device_memory.cpp
     ${rt}/render/renderer_choice.cpp
+    ${rt}/ui/menu_steps.cpp
     ${rt}/ui/native_settings.cpp
     ${rt}/ui/launcher.cpp
     ${rt}/ui/settings_model.cpp
@@ -126,6 +127,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/ui/settings_general_page.cpp
     ${rt}/ui/settings_graphics_page.cpp
     ${rt}/ui/settings_save_model.cpp
+    ${rt}/ui/settings_transaction.cpp
     ${rt}/render/renderer_common.cpp
     ${rt}/render/gpu_upload_ring.cpp
     ${rt}/render/release_worker.cpp
