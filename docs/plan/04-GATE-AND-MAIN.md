@@ -66,6 +66,7 @@ Everything that is deterministic and proves a change is right:
 | Mod tests | Every suite on three renderers, with pictures |
 | Bad files, two mods | The stored corpus of bad files, and the two-mod tests, when Agent 2's packages bring them |
 | Android | The APK build and the launcher's tests |
+| The menu's mod tests | `mods/pages`: every test of `tests/mods` that works Nebula's menus, on Direct3D 12. It plays in every landing that changes the menu, its texts, the runner or one of those tests, also when no other mod test does |
 | Tablet, short | Install the test package, start, the 12 quick stops, their step hashes against the PC at the tablet's screen size, the quick set of mod tests |
 | Speed | A landing whose plan holds an engine or a tour group runs the play route once on Direct3D 12 (`measure/step/pc`, last, with the machine alone) and, with the Android build in the plan, once on the tablet (`measure/step/tablet`): section 10 |
 | GitHub | Every `must` job of the push workflow (tools/gate/github_jobs.tsv: Mac, Linux, Linux unit tests, both sanitizer jobs, Rust on both systems) is green for the commit: before the move when the landing's plan has the group `github-first`, after it when the plan has `github` alone (section 8) |
@@ -97,7 +98,7 @@ section 4 are empty and no check is "planned".
 
 ### 4.1 Known failures: `tools/gate/known-failures.tsv`
 
-Columns: check, test, ledger row, commit where first seen, one line of what is wrong.
+Columns: check, test, ledger row, first seen (`<day> <commit>`), the day it ends (yyyy-mm-dd), who mends it, one line of what is wrong.
 
 - A test on this list is expected to fail. The gate reports it as "known", and the gate still passes.
 - **A listed test that passes fails the gate** ("passes but is listed: remove the line"). So the list cannot hide a fixed fault, and it cannot grow stale.
@@ -106,6 +107,7 @@ Columns: check, test, ledger row, commit where first seen, one line of what is w
   2. it is a new test for a fault that is in the ledger and not fixed yet. A test may go in before its fix.
 - A line is never added for something the candidate's own change broke. That change is fixed or it does not go in.
 - Every line names an open ledger row. The commit that closes the row removes the line.
+- Every line names who mends it and the day it ends, at most 30 days after the day it went in. From the day after, the gate refuses to start until the test is mended or a person writes a new day with its reason.
 - First content: the stage that never starts (P-122, `030-FactoryGalaxy-4`) on each tour, and nothing else unless case 1 shows it.
 
 ### 4.2 Planned checks: `tools/gate/planned.tsv`
@@ -174,6 +176,22 @@ What every test must be for that:
 | No wall-clock expectations | Limits are counted in game steps. A wall-clock limit is only a guard against a hang, at least five times the unloaded time. A gate under load never fails for being slow |
 | No timed tests in levels 1 and 2 | Anything that measures time (pacing, the benchmark's figures) belongs to the measurement job, under `measure.lock` |
 | The same result alone or together | Proof, once and after any change to how the gate runs things: the same commit run one after another and side by side gives the same pictures and the same step hashes at every stop |
+
+**One queue of single starts.** A game copy takes a place just before it starts and gives it back when it has ended
+(`tools/gate/places.py`). The room is worked out at each request and every 5 seconds from what the graphics card and the PC have free
+now, less what the running copies will still take. What a copy needs is measured: the largest use of the last 20 runs' copies of its
+renderer and build. At most one copy runs for every four processor threads. The units of every suite (a test, or a chain of tests
+that continue from each other) wait in one queue (`tools/gate/starts.py`): first a test that failed the last time, then the checks
+that cost least, then the longest test. A test's usual time is kept in `test-history.json` in the gate's work folder, and three times
+that time is its limit on the first play.
+
+**The run ends at the first new failure.** `harness/self` runs first, beside the build: a gate that is at fault itself judges nothing.
+A test that fails is played again at once on the same build. When it fails again and main's result for it (`main-results/<commit>.json`
+in the work folder) says it passes there, the failure is new and nothing left to run can change the verdict: no further game starts and the running
+programs end. A verdict that a busy machine can cause (`timeout`, `not-reached`, `too-slow`, `hung`) never ends a run; such a test
+is settled alone at the end. A known failure ends no run and is not played again. The checks that were not run are named as such in the summary.
+The long run and the final run, and any run with `--all-failures`, go on to the end. Self-tests: `places_test.py`, `starts_test.py`, `early_stop_test.py`, `runner_place_test.py` and
+`pages_test.py` in `tools/gate/tests`.
 
 While `gate.lock` is held, other builds on the machine use at most 8 jobs.
 
@@ -793,7 +811,7 @@ A landing's output is line-buffered (`gate.unbuffer_output`) and its children ru
 
 **A self-test does not judge by how fast the machine ran (mend M-041, the owner's order of 11-30: rely less on sensitive tests).** Two cases that a loaded machine failed no longer read the clock for their verdict: the order of the lanes and the tail (`tools/gate/tests/gate_line_test.py`) is judged by a count of what happened, the lanes the tail must not wait for ending only after it began; the stand-in game of `tools/lumacore/tests/harness_clock_test.py` writes a frame count that is its own time stamp times its speed, so the speed the runner reads is the stand-in's however late its lines come.
 
-**The self-tests side by side (mend M-017).** `harness/self` starts its scripts several at a time, half the logical processors (16 on this PC; `self_workers`), the largest files first. Each script has a work folder, a guard log, a temporary folder of its own (`TEMP`, `TMP`, `TMPDIR`, removed when it ends) and an output file (`self-<name>.log`), which is appended whole to the check's log with its exit code and seconds when it ends; the detail names the failed scripts in the list's order. A script is ended after 900 seconds. A script that shares a fixed path with another, or depends on the machine's temporary folder, is named in `HARNESS_ALONE` in `tools/gate/gate.py` with its reason and plays after the others, one at a time, in the machine's temporary folder (today `cmake_copy_guard_test` alone: CMake wraps its message by the folder's length). In a run that also holds a pacing or speed check (`pace/pc`, `pace/tablet`, `measure/step/pc`, `measure/step/tablet`, `speed/anchor`) the check is not in a lane beside them: it comes after every one of them has ended (mend M-033, section 19), with as many scripts side by side as elsewhere. `description/self` plays one at a time. Self-test: `tools/gate/tests/selftest_parallel_test.py`.
+**The self-tests side by side (mend M-017).** `harness/self` starts its scripts several at a time, half the logical processors (16 on this PC; `self_workers`), the largest files first. Each script has a work folder, a guard log, a temporary folder of its own (`TEMP`, `TMP`, `TMPDIR`, removed when it ends) and an output file (`self-<name>.log`), which is appended whole to the check's log with its exit code and seconds when it ends; the detail names the failed scripts in the list's order. A script is ended after 900 seconds. A script that shares a fixed path with another, or depends on the machine's temporary folder, is named in `HARNESS_ALONE` in `tools/gate/gate.py` with its reason and plays after the others, one at a time, in the machine's temporary folder (today `cmake_copy_guard_test` alone: CMake wraps its message by the folder's length). In a run that also holds a pacing or speed check (`pace/pc`, `pace/tablet`, `measure/step/pc`, `measure/step/tablet`, `speed/anchor`) the check is first in the run as always, and each of those waits for its end (`Gate.join_first`), so no script runs beside a timed check. `description/self` plays one at a time. Self-test: `tools/gate/tests/selftest_parallel_test.py`.
 
 **The machine (package T5).** A run that starts the game first asks the machine whether it can carry the run (`machine_ready` in
 `gate.py`, the readings in `tools/gate/machine.py`); a run of documents, builds and tools only never asks. The points come in
@@ -832,8 +850,8 @@ this order, and the first of points 1, 2 and 4 that cannot be met, or a lock not
    itself takes; `LUMA_TEST_GPU` names another); its total is DXGI's dedicated memory and what every program holds of it is Windows'
    counter `GPU Adapter Memory`, read by its English name through PDH (any maker's card, any language). One game copy takes what the
    gate has seen: the largest use of any game process on the card in each of the last 20 runs, per renderer, kept in
-   `<plan>/native/machine.json` (3 GB until a run has shown it). The run plays as many copies at once as fit in 70% of the card's
-   free memory and in 70% of the PC's free memory at 2 GB a copy, at most what its lanes ask for. When other programs hold more than
+   `<plan>/native/machine.json` (3 GB until a run has shown it). A copy starts when its
+   need fits in 70% of the card's free memory and leaves 2 GB of the PC's memory free (section 7, one queue of single starts). When other programs hold more than
    half the card the summary says "card shared"; every result is judged as usual. When not even one copy fits the gate looks once a
    minute, says so every ten, and after four hours ends the run as ENV.
 
