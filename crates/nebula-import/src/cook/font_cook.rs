@@ -12,10 +12,11 @@
 
 use super::particle_json::{as_int, at_index, at_key, choice, list, missing, object, only, text};
 use super::distance;
+use font_mtsdf::{Field, Shape};
 use super::native_data::{self, FontModel, GlyphWidths};
 use super::refuse::{note, refuse};
 use super::texture::{Format, Image};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
@@ -41,6 +42,8 @@ const KERN_BELOW: u32 = 0x3000;
 const LISTED: usize = 20;
 /// The most kerning pairs the run time reads (docs/modding/reference/services/ui.md).
 pub const MOST_KERNS: usize = 65_536;
+/// texture's RGBA8 layout, as a record names it.
+const LAYOUT_RGBA8: u8 = 0;
 const PARTS: [&str; 4] = ["file", "size", "glyphs", "fallback"];
 const GLYPH_PARTS: [&str; 3] = ["chars", "ranges", "all"];
 
@@ -505,7 +508,7 @@ fn font_model(face: &Face, codes: &[(u32, GlyphId)], m: &Metrics, l: &SheetLayou
     let cells = distance::Cells { width: cw as u32, height: ch as u32, across: l.across as u32, down: l.down as u32 };
     let (sheets, stride) = super::formats::font_sheets(&images, cells, "", &mut super::Stats::default())?;
 
-    let alternate = ['\u{FFFD}', '?', ' '].iter().find_map(|&c| codes.iter().position(|&(code, _)| code == c as u32)).unwrap_or(0);
+    let alternate = alternate_of(codes);
     let mut glyphs = m.widths.clone();
     glyphs.resize(l.sheets * l.across * l.down, m.widths[alternate]);
     let height = m.ascent + m.descent;
@@ -619,6 +622,334 @@ fn kern_table(pairs: &[(u16, u16, i32)]) -> Result<Vec<u8>> {
     let json = serde_json::json!({ "columns": { "left": "int", "right": "int", "x": "int" }, "rows": rows });
     Ok(super::table::TableIr::from_json(json.to_string().as_bytes())?.to_ntbl())
 }
+
+// ---- Version 4: glyphs from their outlines ------------------------------------------------------------------------------
+
+/// The font layout whose glyphs are three-channel fields made from outlines (font_mtsdf). What differs from version 3
+/// (native_data::font_write, which the disc's fonts and the mods' fonts keep, and which still reads):
+/// - the sheets are RGBA8 records of SHEET_FIELDS kind, one level, never block compressed: the median of red, green and blue
+///   is the fill's distance, alpha the whole outline's; the edge at one half, `distance range` texels from 0 to 1;
+/// - the header's height and width are the em in source pixels (font_mtsdf::EM), the same for every font of the kind, so a
+///   text's scale is its font size over 48;
+/// - a glyph is a record of 40 bytes: f32 advance, bearing x, bearing y (the ink's left right of the pen and its top above
+///   the baseline), f32 plane left, top, right, bottom (the quad to draw, from the pen on the baseline, y up); u16 sheet,
+///   atlas left, top, right, bottom (the same quad's texels), u16 of 0. All in source pixels. The quad holds the ink and the
+///   field's spread on all four sides, so an outline or a glow is cut on none. A glyph without ink has an empty quad.
+pub const OUTLINE_VERSION: u32 = 4;
+pub const SHEET_FIELDS: u16 = 3;
+const OUTLINE_GLYPH: usize = 40;
+/// A cell holds a whole em and the field's spread around it; its gap pixels hold 0, which is where a field ends.
+const CELL: usize = (font_mtsdf::EM + font_mtsdf::RANGE) as usize;
+const PITCH: usize = CELL + 2;
+/// Cells across and down a sheet.
+const GRID: usize = (SHEET_MOST - 1) / PITCH;
+
+/// A glyph of a font, of either version, in its source pixels from the pen on the baseline, y up.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GlyphRecord {
+    pub advance: f32,
+    /// The ink's left edge and top; a version 3 font names only its cell's.
+    pub bearing: [f32; 2],
+    /// The quad to draw: left, top, right, bottom.
+    pub plane: [f32; 4],
+    pub sheet: u16,
+    /// The quad's texels on its sheet: left, top, right, bottom.
+    pub atlas: [u16; 4],
+}
+
+/// A font as a program reads it: either version.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontFile {
+    pub version: u32,
+    pub sheet_kind: u16,
+    /// A text's scale is its font size over this.
+    pub height: u16,
+    pub ascent: u16,
+    pub linefeed: i16,
+    pub field_range: u8,
+    pub sheet_count: usize,
+    pub sheet_size: (u16, u16),
+    pub glyphs: Vec<GlyphRecord>,
+    /// Each code the font draws and its glyph, by code.
+    pub codes: BTreeMap<u32, u32>,
+    pub alternate: u32,
+    /// The sheets' records and the bytes from one to the next.
+    pub sheets: Vec<u8>,
+    pub sheet_stride: usize,
+}
+
+/// Takes cells of sheets for glyphs, first the lowest free one: a glyph past a cell takes as many as it needs.
+#[derive(Default)]
+struct Packer {
+    sheets: Vec<[[bool; GRID]; GRID]>,
+}
+
+impl Packer {
+    fn place(&mut self, width: usize, height: usize) -> Option<(usize, usize, usize)> {
+        let cells = |texels: usize| (texels + 2).div_ceil(PITCH);
+        let (across, down) = (cells(width), cells(height));
+        if across > GRID || down > GRID {
+            return None;
+        }
+        for sheet in 0.. {
+            if sheet == self.sheets.len() {
+                self.sheets.push([[false; GRID]; GRID]);
+            }
+            let taken = &mut self.sheets[sheet];
+            for y in 0..=GRID - down {
+                for x in 0..=GRID - across {
+                    if taken[y..y + down].iter().all(|row| !row[x..x + across].contains(&true)) {
+                        taken[y..y + down].iter_mut().for_each(|row| row[x..x + across].fill(true));
+                        return Some((sheet, x * PITCH + 1, y * PITCH + 1));
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The version 4 font of `codes` (by code, each with its glyph): the fields are made side by side on every processor, and
+/// the file is the same whatever their number.
+pub fn outline_font(face: &Face, codes: &[(u32, GlyphId)]) -> Result<Vec<u8>> {
+    let scale = f64::from(font_mtsdf::EM) / f64::from(face.units_per_em().max(1));
+    let shapes: Vec<Option<(Field, [f64; 4])>> = side_by_side(codes, |&(_, glyph)| {
+        let shape = Shape::of(face, glyph)?;
+        let ink = shape.bounds();
+        Some((Field::of(shape), ink))
+    });
+    let mut packer = Packer::default();
+    let mut sheets: Vec<Vec<[u8; 4]>> = Vec::new();
+    let mut glyphs = Vec::with_capacity(codes.len());
+    for (&(code, glyph), drawn) in codes.iter().zip(&shapes) {
+        let mut record = GlyphRecord { advance: (f64::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * scale) as f32, ..GlyphRecord::default() };
+        if let Some((field, ink)) = drawn {
+            let Some((sheet, x, y)) = packer.place(field.width, field.height) else {
+                bail!("U+{code:04X} is {} x {} texels, larger than a sheet", field.width, field.height);
+            };
+            sheets.resize(packer.sheets.len().max(sheets.len()), vec![[0u8; 4]; SHEET_MOST * SHEET_MOST]);
+            for (row, texels) in field.texels.chunks_exact(field.width).enumerate() {
+                let at = (y + row) * SHEET_MOST + x;
+                sheets[sheet][at..at + field.width].copy_from_slice(texels);
+            }
+            record.bearing = [ink[0] as f32, -ink[1] as f32];
+            record.plane = [field.left as f32, -field.top as f32, (field.left + field.width as f64) as f32, -(field.top + field.height as f64) as f32];
+            record.sheet = sheet as u16;
+            record.atlas = [x, y, x + field.width, y + field.height].map(|v| v as u16);
+        }
+        glyphs.push(record);
+    }
+    if sheets.is_empty() {
+        sheets.push(vec![[0u8; 4]; SHEET_MOST * SHEET_MOST]);
+    }
+    let mut records = Vec::new();
+    let count = sheets.len();
+    for texels in sheets {
+        records.extend_from_slice(&fields_record(texels)?);
+    }
+    outline_write(face, codes, &glyphs, records, count, scale)
+}
+
+/// The texture record of a sheet of fields: cook::distance's record of one channel, with all four.
+fn fields_record(texels: Vec<[u8; 4]>) -> Result<Vec<u8>> {
+    let rgba: Vec<u8> = texels.iter().flatten().copied().collect();
+    let one = texels.len();
+    let mut record = super::texture::field_record(SHEET_MOST as u32, SHEET_MOST as u32, false, texels)?;
+    record.truncate(record.len() - one);
+    record[28] = LAYOUT_RGBA8;
+    record.extend_from_slice(&rgba);
+    let size = record.len() as u32;
+    record[12..16].copy_from_slice(&size.to_le_bytes());
+    super::texture::verify_record(&record)?;
+    // The next record starts on a 32-byte boundary.
+    record.resize(record.len().next_multiple_of(32), 0);
+    Ok(record)
+}
+
+/// `work` of every item, in their order, on every processor.
+fn side_by_side<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(items.len().max(1));
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { return mine };
+                        mine.push((i, work(item)));
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+    });
+    done.sort_unstable_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
+}
+
+fn outline_write(face: &Face, codes: &[(u32, GlyphId)], glyphs: &[GlyphRecord], sheets: Vec<u8>, sheet_count: usize, scale: f64) -> Result<Vec<u8>> {
+    if codes.len() > usize::from(u16::MAX) {
+        bail!("a font of {} glyphs", codes.len());
+    }
+    let alternate = alternate_of(codes);
+    let whole = |units: f64| (units * scale).round();
+    let (ascent, descent) = (whole(f64::from(face.ascender())), whole(-f64::from(face.descender())).max(0.0));
+    let linefeed = ascent + descent + whole(f64::from(face.line_gap())).max(0.0);
+    let widest = glyphs.iter().map(|g| g.advance.ceil()).fold(0.0, f32::max);
+    if !(0.0..=32767.0).contains(&ascent) || !(0.0..=32767.0).contains(&linefeed) || widest > 32767.0 {
+        bail!("a font whose line is {linefeed} pixels high and widest glyph {widest}");
+    }
+    // Version 3's header and code ranges, from its own writer: a model whose glyphs are the codes', with no sheets.
+    let widths = |g: &GlyphRecord| GlyphWidths { left: g.plane[0].floor() as i16, glyph: (g.plane[2] - g.plane[0]).ceil() as u16, advance: g.advance.round() as i16 };
+    let model = FontModel {
+        font_type: 1,
+        encoding: 1,
+        field_range: font_mtsdf::RANGE as u8,
+        linefeed: linefeed as i16,
+        height: font_mtsdf::EM as u16,
+        width: font_mtsdf::EM as u16,
+        ascent: ascent as u16,
+        cell_width: 0,
+        cell_height: 0,
+        baseline: ascent as i16,
+        widest: widest as u16,
+        default_widths: widths(&glyphs[alternate]),
+        alternate: alternate as u32,
+        sheet_kind: SHEET_FIELDS,
+        sheet_width: SHEET_MOST as u16,
+        sheet_height: SHEET_MOST as u16,
+        across: glyphs.len() as u16,
+        down: 1,
+        sheet_count: 1,
+        sheet_stride: 0,
+        sheets: Vec::new(),
+        glyphs: vec![GlyphWidths::default(); glyphs.len()],
+        codes: codes.iter().enumerate().map(|(index, &(code, _))| (code, index as u32)).collect(),
+    };
+    let mut out = native_data::font_write(&model)?;
+    let word = |out: &[u8], at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap()) as usize;
+    let glyphs_at = word(&out, 0x4C);
+    out.truncate(glyphs_at);
+    for g in glyphs {
+        for v in [g.advance, g.bearing[0], g.bearing[1], g.plane[0], g.plane[1], g.plane[2], g.plane[3]] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [g.sheet, g.atlas[0], g.atlas[1], g.atlas[2], g.atlas[3], 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    out.resize(out.len().next_multiple_of(32), 0);
+    let sheets_at = out.len() as u32;
+    let stride = (sheets.len() / sheet_count) as u32;
+    out.extend_from_slice(&sheets);
+    let size = u32::try_from(out.len()).map_err(|_| anyhow::anyhow!("a font of {} bytes", out.len()))?;
+    for (at, v) in [(4, OUTLINE_VERSION), (8, size), (0x38, stride), (0x50, sheets_at)] {
+        out[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    for (at, v) in [(0x18, CELL as u16), (0x1A, CELL as u16), (0x2C, sheet_count as u16), (0x32, GRID as u16), (0x34, GRID as u16)] {
+        out[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// A font file of version 3 or 4. Every place and number it names is checked against the file.
+pub fn read_font(bytes: &[u8]) -> Result<FontFile> {
+    let part = |at: usize, len: usize| bytes.get(at..at.saturating_add(len)).ok_or_else(|| anyhow::anyhow!("a font file cut at {at:#x}"));
+    let u16_at = |at: usize| part(at, 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |at: usize| part(at, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let f32_at = |at: usize| u32_at(at).map(f32::from_bits);
+    if part(0, 4)? != b"NFNT" {
+        bail!("not a font file");
+    }
+    let version = u32_at(4)?;
+    if version != native_data::FONT_VERSION && version != OUTLINE_VERSION {
+        bail!("a font of version {version}; this reads {} and {OUTLINE_VERSION}", native_data::FONT_VERSION);
+    }
+    if u32_at(8)? as usize > bytes.len() {
+        bail!("a font of {} bytes, {} are there", u32_at(8)?, bytes.len());
+    }
+    let outlines = version == OUTLINE_VERSION;
+    let sheet_kind = u16_at(0x26)?;
+    if outlines != (sheet_kind == SHEET_FIELDS) || sheet_kind > SHEET_FIELDS {
+        bail!("a font of version {version} with sheets of kind {sheet_kind}");
+    }
+    let (sheet_count, sheet_size) = (u16_at(0x2C)? as usize, (u16_at(0x2E)?, u16_at(0x30)?));
+    let (stride, glyph_count, range_count) = (u32_at(0x38)? as usize, u32_at(0x3C)? as usize, u32_at(0x40)? as usize);
+    let (ranges, entries, glyphs_at, sheets_at) = (u32_at(0x44)? as usize, u32_at(0x48)? as usize, u32_at(0x4C)? as usize, u32_at(0x50)? as usize);
+    let (cell_width, cell_height, baseline) = (u16_at(0x18)?, u16_at(0x1A)?, u16_at(0x1C)? as i16);
+    let size = if outlines { OUTLINE_GLYPH } else { 12 };
+    part(glyphs_at, glyph_count.saturating_mul(size))?;
+    let mut glyphs = Vec::with_capacity(glyph_count);
+    for index in 0..glyph_count {
+        let at = glyphs_at + index * size;
+        let glyph = if outlines {
+            let f = |k: usize| f32_at(at + 4 * k);
+            let h = |k: usize| u16_at(at + 28 + 2 * k);
+            GlyphRecord { advance: f(0)?, bearing: [f(1)?, f(2)?], plane: [f(3)?, f(4)?, f(5)?, f(6)?], sheet: h(0)?, atlas: [h(1)?, h(2)?, h(3)?, h(4)?] }
+        } else {
+            let (sheet, x, y) = (u16_at(at)?, u16_at(at + 2)?, u16_at(at + 4)?);
+            let (left, width, advance) = (f32::from(u16_at(at + 6)? as i16), u16_at(at + 8)?, u16_at(at + 10)? as i16);
+            let top = f32::from(baseline);
+            GlyphRecord {
+                advance: f32::from(advance),
+                bearing: [left, top],
+                plane: [left, top, left + f32::from(width), top - f32::from(cell_height)],
+                sheet,
+                atlas: [x, y, x.saturating_add(width.min(cell_width)), y.saturating_add(cell_height)],
+            }
+        };
+        let numbers = [glyph.advance, glyph.bearing[0], glyph.bearing[1]].into_iter().chain(glyph.plane);
+        if glyph.sheet as usize >= sheet_count || glyph.atlas[2] > sheet_size.0 || glyph.atlas[3] > sheet_size.1 || !numbers.into_iter().all(f32::is_finite) {
+            bail!("glyph {index} lies outside the font's sheets");
+        }
+        glyphs.push(glyph);
+    }
+    let mut codes = BTreeMap::new();
+    let mut before = None;
+    for range in 0..range_count {
+        let at = ranges + 12 * range;
+        let (first, last, entry) = (u32_at(at)?, u32_at(at + 4)?, u32_at(at + 8)? as usize);
+        if last < first || last > 0x10FFFF || before.is_some_and(|b| first <= b) {
+            bail!("the font's code ranges are not in order at U+{first:04X}");
+        }
+        before = Some(last);
+        for code in first..=last {
+            let glyph = u32_at(entries + 4 * (entry + (code - first) as usize))?;
+            if glyph != native_data::NO_GLYPH {
+                if glyph as usize >= glyph_count {
+                    bail!("U+{code:04X}: glyph {glyph} of {glyph_count}");
+                }
+                codes.insert(code, glyph);
+            }
+        }
+    }
+    let sheets = part(sheets_at, sheet_count.saturating_mul(stride))?.to_vec();
+    Ok(FontFile {
+        version,
+        sheet_kind,
+        height: u16_at(0x12)?,
+        ascent: u16_at(0x16)?,
+        linefeed: u16_at(0x10)? as i16,
+        field_range: part(0xE, 1)?[0],
+        sheet_count,
+        sheet_size,
+        glyphs,
+        codes,
+        alternate: u32_at(0x28)?,
+        sheets,
+        sheet_stride: stride,
+    })
+}
+
+/// The glyph a code without one draws: of the replacement character, a question mark or a space the first there is.
+fn alternate_of(codes: &[(u32, GlyphId)]) -> usize {
+    ['\u{FFFD}', '?', ' '].iter().find_map(|&c| codes.iter().position(|&(code, _)| code == c as u32)).unwrap_or(0)
+}
+
+#[path = "font_mtsdf.rs"]
+pub mod font_mtsdf;
 
 #[cfg(test)]
 #[path = "font_cook_tests.rs"]

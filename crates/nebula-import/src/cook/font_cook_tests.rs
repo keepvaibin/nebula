@@ -334,3 +334,112 @@ fn coverage_is_exact_on_pixel_edges_and_halves_a_split_pixel() {
     let c = coverage(&lines, 4, 2);
     assert_eq!(&c[0..4], &[0.0, 1.0, 0.5, 0.0]);
 }
+
+/// The outline font of some codes of a test font.
+fn outlines_of(font: &[u8], codes: &str) -> Result<FontFile> {
+    let face = Face::parse(font, 0).unwrap();
+    let mut codes: Vec<(u32, GlyphId)> = codes.chars().map(|c| (c as u32, face.glyph_index(c).unwrap())).collect();
+    codes.sort_unstable();
+    let bytes = outline_font(&face, &codes)?;
+    assert_eq!(bytes, outline_font(&face, &codes)?, "two cooks of one font differ");
+    let font = read_font(&bytes)?;
+    assert_eq!((font.version, font.sheet_kind, u32::from(font.field_range)), (OUTLINE_VERSION, SHEET_FIELDS, font_mtsdf::RANGE));
+    Ok(font)
+}
+
+#[test]
+fn an_outline_fonts_glyphs_say_where_they_are_drawn_from_and_to() {
+    let font = outlines_of(&plain_font(), " AV").unwrap();
+    assert_eq!((font.height, font.ascent, font.linefeed, font.sheet_count, font.sheet_size), (48, 38, 48, 1, (1024, 1024)));
+    let glyph = |c: char| font.glyphs[font.codes[&(c as u32)] as usize];
+    // "A": ink 100 to 500 and 0 to 700 units of 1000, at 48 texels an em.
+    let a = glyph('A');
+    let near = |found: &[f32], wanted: &[f32]| found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-3);
+    assert!(near(&[a.advance], &[28.8]) && near(&a.bearing, &[4.8, 33.6]), "{a:?}");
+    // The quad is the ink and at least the spread on every side, its texels as many as it is large.
+    let ink = [4.8, 33.6, 24.0, 0.0];
+    let spread = [ink[0] - a.plane[0], a.plane[1] - ink[1], a.plane[2] - ink[2], ink[3] - a.plane[3]];
+    assert!(spread.iter().all(|s| (3.0 - 1e-3..3.6).contains(s)), "{spread:?}");
+    let (across, down) = (a.atlas[2] - a.atlas[0], a.atlas[3] - a.atlas[1]);
+    assert!(near(&[a.plane[2] - a.plane[0], a.plane[1] - a.plane[3]], &[f32::from(across), f32::from(down)]), "{a:?}");
+    // A space moves the pen and draws nothing.
+    assert_eq!(glyph(' '), GlyphRecord { advance: 12.0, ..GlyphRecord::default() });
+    // No two glyphs, with a gap texel around each, share a texel of a sheet.
+    let v = glyph('V');
+    assert!(a.atlas[2] + 2 <= v.atlas[0] || v.atlas[2] + 2 <= a.atlas[0] || a.atlas[3] + 2 <= v.atlas[1], "{a:?} {v:?}");
+
+    // The sheet is a record of four channels with one level, and the letter's texels are its field's.
+    crate::cook::texture::verify_record(&font.sheets).unwrap();
+    let (width, height, texels) = crate::cook::texture::record_level0(&font.sheets).unwrap();
+    assert_eq!((width, height, crate::cook::texture::record_level_count(&font.sheets)), (1024, 1024, 1));
+    let source = plain_font();
+    let face = Face::parse(&source, 0).unwrap();
+    let field = Field::of(Shape::of(&face, face.glyph_index('A').unwrap()).unwrap());
+    for y in 0..field.height {
+        let at = (a.atlas[1] as usize + y) * 1024 + a.atlas[0] as usize;
+        assert_eq!(texels[at..at + field.width], field.texels[y * field.width..(y + 1) * field.width]);
+        assert_eq!((texels[at - 1], texels[at + field.width]), ([0; 4], [0; 4]), "the gap beside row {y}");
+    }
+}
+
+#[test]
+fn a_glyph_past_a_cell_takes_as_many_as_it_needs() {
+    let glyphs = [
+        TestGlyph { advance: 500, contours: vec![] },
+        TestGlyph { advance: 1000, contours: vec![vec![(0, 0), (0, 900), (900, 900), (900, 0)]] },
+        TestGlyph { advance: 3000, contours: vec![vec![(0, 0), (0, 200), (2900, 200), (2900, 0)]] },
+    ];
+    let map: Vec<(u32, u16)> = (0x41..0x41 + 330).map(|code| (code, if code == 0x42 { 2 } else { 1 })).collect();
+    let font = test_font(&glyphs, &map, &[]);
+    let text: String = map.iter().map(|&(code, _)| char::from_u32(code).unwrap()).collect();
+    let read = outlines_of(&font, &text).unwrap();
+    // 18 x 18 cells a sheet; the wide one (139 texels and its spread) takes three.
+    assert_eq!((read.glyphs.len(), read.sheet_count), (330, 2));
+    let mut taken = std::collections::BTreeSet::new();
+    for g in &read.glyphs {
+        for y in g.atlas[1] - 1..=g.atlas[3] {
+            assert!(taken.insert((g.sheet, g.atlas[0], y)) && taken.insert((g.sheet, g.atlas[2] - 1, y)), "{g:?} lies on another");
+        }
+    }
+    // One wider than a sheet is refused.
+    let glyphs = [TestGlyph { advance: 500, contours: vec![] }, TestGlyph { advance: 500, contours: vec![vec![(0, 0), (0, 200), (25000, 200), (25000, 0)]] }];
+    let error = outlines_of(&test_font(&glyphs, &[(0x41, 1)], &[]), "A").unwrap_err();
+    assert!(error.to_string().contains("larger than a sheet"), "{error}");
+}
+
+#[test]
+fn a_font_of_version_3_still_reads_and_a_broken_one_does_not() {
+    let (files, _) = cook_with(r#"{"file":"Title.ttf","size":40}"#, plain_font()).unwrap();
+    let old = read_font(&files[0].1).unwrap();
+    assert_eq!((old.version, old.sheet_kind, old.height, old.ascent, old.codes.len()), (3, crate::cook::native_data::SHEET_INTENSITY, 40, 32, 3));
+    // "A" of the version 3 test above: its cell 2 right of the pen, 20 wide and 32 high, its baseline row 30.
+    let a = old.glyphs[old.codes[&0x41] as usize];
+    assert_eq!((a.advance, a.plane, a.atlas), (24.0, [2.0, 30.0, 22.0, -2.0], [26, 1, 46, 33]));
+
+    let source = plain_font();
+    let face = Face::parse(&source, 0).unwrap();
+    let codes = [(0x41, face.glyph_index('A').unwrap()), (0x56, face.glyph_index('V').unwrap())];
+    let good = outline_font(&face, &codes).unwrap();
+    read_font(&good).unwrap();
+    let changed = |at: usize, v: &[u8]| {
+        let mut bytes = good.clone();
+        bytes[at..at + v.len()].copy_from_slice(v);
+        read_font(&bytes)
+    };
+    let glyphs = u32::from_le_bytes(good[0x4C..0x50].try_into().unwrap()) as usize;
+    let entries = u32::from_le_bytes(good[0x48..0x4C].try_into().unwrap()) as usize;
+    for (what, broken) in [
+        ("a version to come", changed(4, &5u32.to_le_bytes())),
+        ("version 3 with sheets of fields", changed(4, &3u32.to_le_bytes())),
+        ("more glyphs than the file", changed(0x3C, &u32::MAX.to_le_bytes())),
+        ("sheets past the end", changed(0x50, &0xFFFF_FF00u32.to_le_bytes())),
+        ("a quad past its sheet", changed(glyphs + 34, &1025u16.to_le_bytes())),
+        ("a glyph on no sheet", changed(glyphs + 28, &1u16.to_le_bytes())),
+        ("an advance that is no number", changed(glyphs, &f32::NAN.to_le_bytes())),
+        ("a code whose glyph is none of the font's", changed(entries, &7u32.to_le_bytes())),
+        ("a file cut short", read_font(&good[..good.len() - 64])),
+        ("no font", read_font(b"RFNT")),
+    ] {
+        assert!(broken.is_err(), "{what} was read");
+    }
+}
