@@ -2,11 +2,23 @@
 #include "galaxy/render/window_owner.h"
 #include "galaxy/windows_power.h"
 #include <dwmapi.h>
-#include <future>
+#include <condition_variable>
+#include <cstdio>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 
 namespace galaxy::render {
+
+// Shared by start and the window's thread: the window and its thread once made, and whether start stopped waiting.
+struct WindowOwner::Opening {
+    std::mutex lock;
+    std::condition_variable made;
+    bool done = false;
+    bool abandoned = false;
+    HWND window = nullptr;
+    DWORD thread = 0;
+};
 
 WindowOwner::~WindowOwner() { stop(); }
 
@@ -14,11 +26,10 @@ HWND WindowOwner::start(WindowOwnerConfig config) {
     if (thread_.joinable()) {
         throw std::logic_error("Win32 window owner already started");
     }
-    struct Started { HWND window; DWORD thread; };
-    std::promise<Started> ready;
-    auto startup = ready.get_future();
-    thread_ = std::thread([config = std::move(config), ready = std::move(ready)]() mutable {
-        galaxy::host::name_current_thread(L"Nebula Window");
+    const auto opening = std::make_shared<Opening>();
+    const std::chrono::milliseconds limit = config.open_limit;
+    thread_ = std::thread([config = std::move(config), opening]() mutable {
+        galaxy::host::name_current_thread(L"Nebula Window");  // also its stack guarantee (ST4)
         HWND window = CreateWindowExW(
             config.extended_style, config.class_name.c_str(), config.title.c_str(),
             config.style, config.x, config.y, config.width, config.height,
@@ -39,7 +50,18 @@ HWND WindowOwner::start(WindowOwnerConfig config) {
                 SetFocus(window);
             }
         }
-        ready.set_value({window, GetCurrentThreadId()});
+        {
+            std::lock_guard<std::mutex> guard(opening->lock);
+            if (opening->abandoned) {
+                // start stopped waiting (WindowNotOpened): nobody owns this window. Destroyed here, on its thread.
+                if (window != nullptr) DestroyWindow(window);
+                return;
+            }
+            opening->window = window;
+            opening->thread = GetCurrentThreadId();
+            opening->done = true;
+        }
+        opening->made.notify_all();
         if (window == nullptr) return;
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -49,17 +71,23 @@ HWND WindowOwner::start(WindowOwnerConfig config) {
         // DestroyWindow must run on the creating thread, also when stop() ends a modal loop.
         if (IsWindow(window)) DestroyWindow(window);
     });
-    Started started{};
-    try {
-        started = startup.get();
-    } catch (...) {
-        thread_.join();
-        throw;
+    std::unique_lock<std::mutex> guard(opening->lock);
+    if (!opening->made.wait_for(guard, limit, [&] { return opening->done; })) {
+        opening->abandoned = true;
+        guard.unlock();
+        thread_.detach();  // it ends by itself: its window, if it comes, is destroyed there
+        char text[160];
+        std::snprintf(text, sizeof(text),
+                      "the window did not open in %lld ms: the system's window creation did not return (an overlay or a "
+                      "driver may hold it)",
+                      static_cast<long long>(limit.count()));
+        throw WindowNotOpened(text);
     }
-    thread_id_ = started.thread;
-    window_ = started.window;
-    if (started.window == nullptr) stop();
-    return started.window;
+    thread_id_ = opening->thread;
+    window_ = opening->window;
+    guard.unlock();
+    if (window_ == nullptr) stop();
+    return opening->window;
 }
 
 void WindowOwner::stop() {

@@ -78,12 +78,26 @@ enum class SamplerFrameBias : std::uint32_t { none = 0u, scene = 1u, lines = 2u 
 void note_layer_2d_lines(unsigned lines) noexcept;
 
 
+// ST1: the longest the producer waits for queue space at once (queue_wait_ns): it then looks again, so a stop or the
+// render thread's failure is seen even when nothing woke it.
+inline constexpr std::uint64_t kQueueWaitSliceNs = 250'000'000u;
+// How long the producer waits for queue space before it looks again: until `until_ns` (render_queue.h queue_place;
+// 0: until woken), never longer than `slice_ns`, and not at all once that moment has passed.
+[[nodiscard]] constexpr std::uint64_t queue_wait_ns(std::uint64_t until_ns, std::uint64_t now_ns, std::uint64_t slice_ns) noexcept {
+    if (until_ns == 0u) return slice_ns;
+    if (until_ns <= now_ns) return 0u;
+    return until_ns - now_ns < slice_ns ? until_ns - now_ns : slice_ns;
+}
+
 class RenderCore final {
 public:
     RenderCore() = default;
 
     bool initialize(int width, int height);
-    [[nodiscard]] std::string startup_failure() const { return renderer_.startup_failure(); }
+    // Why initialize failed: the window's failure (ST2: it did not open in time), else the renderer's own.
+    [[nodiscard]] std::string startup_failure() const {
+        return window_failure_.empty() ? renderer_.startup_failure() : window_failure_;
+    }
     void render_frame(bool present_swap_chain = true, bool black = false, bool list_shows = false);
     void present_cached_display(
         bool black,
@@ -916,6 +930,7 @@ private:
     TextureStore texture_store_;
     DisplayPictures display_pictures_;
     WindowOwner window_owner_;
+    std::string window_failure_;  // initialize: the window did not open (WindowNotOpened's text); empty otherwise
     Renderer renderer_;
 
     // Frame queue: the simulation thread is the producer, the render thread the consumer. The producer may

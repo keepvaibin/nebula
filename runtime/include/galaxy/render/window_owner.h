@@ -15,6 +15,9 @@ public:
 #else
 
 #include "galaxy/windows_api.h"
+#include <chrono>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -36,6 +39,17 @@ struct WindowOwnerConfig {
     // A test's visible run (--no-focus 1): the window is shown without activating it and none of the foreground, active or focus
     // calls is made. The caller adds WS_EX_NOACTIVATE to extended_style.
     bool no_focus{};
+    // ST2: how long start waits for the window. A CreateWindowExW that has not returned by then (an overlay's hook or
+    // a driver holding the creation) is no window: start throws WindowNotOpened, and the thread, left to itself,
+    // destroys the window if it ever comes.
+    std::chrono::milliseconds open_limit{10000};
+};
+
+// The window did not open within WindowOwnerConfig::open_limit. Its text begins "the window did not open", which the
+// crash report reads as NEB-S07.
+class WindowNotOpened : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
 };
 
 // Creates the window on its own thread and runs its message loop there (native modal loops included), independent of
@@ -48,6 +62,7 @@ public:
     WindowOwner& operator=(const WindowOwner&) = delete;
     [[nodiscard]] HWND start(WindowOwnerConfig config);
     void stop();
+    struct Opening;  // what start and the window's thread share while the window opens (window_owner.cpp)
 private:
     std::thread thread_;
     DWORD thread_id_{};

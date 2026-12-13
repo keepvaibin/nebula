@@ -2,6 +2,7 @@
 // up as the game wants it and hands its reports to the host's input thread.
 #include "galaxy/wiimote_hid.h"
 #include "galaxy/windows_later.h"
+#include "galaxy/windows_power.h"
 #include "galaxy/launch_args.h"
 
 #include "galaxy/input/host_input.h"
@@ -477,7 +478,7 @@ private:
 
 void name_this_thread() {
 #if defined(_WIN32)
-    ::galaxy::win::set_thread_description(GetCurrentThread(), L"Nebula Wii Remote");
+    ::galaxy::host::name_current_thread(L"Nebula Wii Remote");  // its name and its stack guarantee (ST4)
 #elif defined(__APPLE__)
     pthread_setname_np("Nebula Wii Remote");
 #elif defined(__linux__) || defined(__ANDROID__)

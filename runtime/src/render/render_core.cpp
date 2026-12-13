@@ -211,6 +211,13 @@ void RenderCore::reset_session_state() {
     last_presented_slot_.store(0u, std::memory_order_relaxed);
 }
 
+// queue_wait_ns: a wait until woken is one slice; a moment ahead is waited for, at most a slice; one past is none.
+static_assert(queue_wait_ns(0u, 1'000u, kQueueWaitSliceNs) == kQueueWaitSliceNs);
+static_assert(queue_wait_ns(1'000u + 20'000'000u, 1'000u, kQueueWaitSliceNs) == 20'000'000u);
+static_assert(queue_wait_ns(1'000u + 900'000'000u, 1'000u, kQueueWaitSliceNs) == kQueueWaitSliceNs);
+static_assert(queue_wait_ns(500u, 1'000u, kQueueWaitSliceNs) == 0u);
+static_assert(kQueueWaitSliceNs == 250'000'000u);
+
 bool RenderCore::initialize(int w, int h) {
     if (initialized_) {
         return true;
@@ -227,7 +234,19 @@ bool RenderCore::initialize(int w, int h) {
                                      ? FrameMap(static_cast<unsigned>(start_content.width), static_cast<unsigned>(start_content.height))
                                      : FrameMap{};
     renderer_.set_window_owner(window_owner_);
-    if (!renderer_.initialize(w, h, start_frame)) {
+    bool started = false;
+#if defined(_WIN32)
+    try {
+        started = renderer_.initialize(w, h, start_frame);
+    } catch (const WindowNotOpened& error) {
+        // ST2: the window's thread did not hand back a window in time. The start fails with its text (NEB-S07).
+        window_failure_ = error.what();
+        std::cerr << "[RenderCore] " << window_failure_ << '\n';
+    }
+#else
+    started = renderer_.initialize(w, h, start_frame);
+#endif
+    if (!started) {
 #if defined(NEBULA_GPU_VULKAN)
         std::cerr << "[RenderCore] the Vulkan renderer did not start\n";
 #elif defined(NEBULA_GPU_METAL)
@@ -695,11 +714,9 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
             if (place.take) {
                 break;
             }
-            if (place.until_ns == 0u) {
-                queue_space_cv_.wait(lock);
-            } else {
-                queue_space_cv_.wait_for(lock, std::chrono::nanoseconds(place.until_ns - now));
-            }
+            // ST1: never an unbounded wait: a render thread that stopped without a word is seen at the next slice
+            // (the loop's first check), and a moment already past (a slow wake) is no huge unsigned wait.
+            queue_space_cv_.wait_for(lock, std::chrono::nanoseconds(queue_wait_ns(place.until_ns, now, kQueueWaitSliceNs)));
         }
         if (render_thread_error_ != nullptr) {
             // Rethrow the render thread's failure here rather than leave a frozen display.
