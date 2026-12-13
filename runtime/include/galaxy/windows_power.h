@@ -6,6 +6,7 @@
 #include "galaxy/windows_api.h"
 #include "galaxy/windows_later.h"
 #include <atomic>
+#include <mutex>
 #include <thread>
 
 #include <cstddef>
@@ -110,14 +111,18 @@ inline bool raise_thread_for_wait(unsigned long id) noexcept {
     return raised;
 }
 
-// timeBeginPeriod(1) while held; repeated calls with the same value do nothing.
+// timeBeginPeriod(1) while held; repeated calls with the same value do nothing. Any thread (PW11): the state and its
+// call change together under one lock, so a begin and an end from two threads never cross (an end first was a release
+// of a period never begun, then a begin never ended).
 inline void hold_high_resolution_timer(bool hold) noexcept {
-    static std::atomic<bool> held{false};
-    if (held.exchange(hold, std::memory_order_acq_rel) == hold) return;
+    static std::mutex lock;
+    static bool held = false;
+    const std::lock_guard<std::mutex> guard(lock);
+    if (held == hold) return;
     if (HMODULE winmm = LoadLibraryW(L"winmm.dll")) {
         using PeriodFn = UINT(WINAPI*)(UINT);
         if (auto call = reinterpret_cast<PeriodFn>(GetProcAddress(winmm, hold ? "timeBeginPeriod" : "timeEndPeriod"))) {
-            (void)call(1);
+            if (call(1) == 0u) held = hold;  // TIMERR_NOERROR
         }
     }
 }

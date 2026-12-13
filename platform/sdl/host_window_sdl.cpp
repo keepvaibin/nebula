@@ -2539,8 +2539,8 @@ extern "C" JNIEXPORT jfloat JNICALL Java_dev_nebula_galaxy_GameActivity_nativeWa
 
 namespace galaxy::render::host_window {
 
-unsigned backbuffer_width = 0;
-unsigned backbuffer_height = 0;
+SharedDimension backbuffer_width{0u};
+SharedDimension backbuffer_height{0u};
 // Whether the window is borderless full screen: Android's and iOS's is from the start, a desktop window says so as it is
 // (follow_display_settings).
 #if defined(NEBULA_SDL_DESKTOP)

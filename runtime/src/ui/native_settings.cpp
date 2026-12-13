@@ -783,7 +783,8 @@ unsigned runtime_draft_changes(RuntimeSettings* live) {
     const RuntimeSettings& b = s_runtime_base;
     // A setting added to RuntimeSettings is drafted here too: these bindings stop compiling until it is.
     [[maybe_unused]] const auto& [mode, audio, text_speed, language, discord_status, button_icons, co_star, menu_text_size, focus_loss, show_fps] = d;
-    [[maybe_unused]] const auto& [master, music, sfx, voice, ambience, cutscene, wiimote_speaker, speakers] = d.audio;
+    [[maybe_unused]] const auto& [master, music, sfx, voice, ambience, cutscene, wiimote_speaker, speakers, profile, space,
+                                  headphones] = d.audio;
     RuntimeSettings scratch{};
     RuntimeSettings& out = live != nullptr ? *live : scratch;
     unsigned changes = 0u;
@@ -801,6 +802,9 @@ unsigned runtime_draft_changes(RuntimeSettings* live) {
     take(d.audio.cutscene, b.audio.cutscene, out.audio.cutscene);
     take(d.audio.wiimote_speaker, b.audio.wiimote_speaker, out.audio.wiimote_speaker);
     take(d.audio.speakers, b.audio.speakers, out.audio.speakers);
+    take(d.audio.profile, b.audio.profile, out.audio.profile);
+    take(d.audio.space, b.audio.space, out.audio.space);
+    take(d.audio.headphones, b.audio.headphones, out.audio.headphones);
     take(d.text_speed, b.text_speed, out.text_speed);
     take(d.language, b.language, out.language);
     take(d.discord_status, b.discord_status, out.discord_status);

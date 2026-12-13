@@ -134,6 +134,10 @@ public:
         }
         mark.frame = frame;
         mark.frame_rate = frame_rate;
+        // The step's moment on the presentation clock (MV3): each picture then shows the movie frame of its own present
+        // moment, not the step's (MovieFrameClock).
+        const std::int64_t step_qpc = producer_step_moment_qpc_.load(std::memory_order_relaxed);
+        mark.step_seconds = step_qpc > 0 ? static_cast<double>(step_qpc) / static_cast<double>(galaxy::qpc_frequency()) : -1.0;
         if (data != nullptr) {
             mark.data = static_cast<const std::uint8_t*>(data);
             mark.size = size;
@@ -145,8 +149,6 @@ public:
     [[nodiscard]] bool quit_requested() const noexcept;
     // Out of sight (render_api.h set_window_hidden): no presents of its own, longer waits. Any thread.
     void set_window_hidden(bool hidden) noexcept { window_hidden_.store(hidden, std::memory_order_relaxed); }
-    // Open but not in front (render_api.h set_window_background): the game's own frames only, at the game's rate. Any thread.
-    void set_window_background(bool background) noexcept { window_background_.store(background, std::memory_order_relaxed); }
     [[nodiscard]] bool window_occluded() const noexcept { return initialized_ && renderer_.occluded(); }
     // Minimised (the host's word) or covered (the OS's): nothing of its own is presented and no generated frame is made.
     [[nodiscard]] bool out_of_sight() const noexcept { return window_hidden_.load(std::memory_order_relaxed) || window_occluded(); }
@@ -383,6 +385,9 @@ private:
         bool prerecorded_movie = false;
         MovieFrameMark movie_frame{};
         std::uint64_t still_run = 0u;  // its picture's run (list_still.h); 0 a moving one
+        // The output's shape the game built it for (FrameChunk::aspect_word): every picture of it, the in-between ones
+        // presented after the next list was taken included, is fitted with this one (PW6).
+        std::uint64_t aspect_word = 0u;
         // What the services queued before this list, applied at its first walk.
         core::RegistryOps registry_ops;
         std::shared_ptr<TextureStore::Ops> texture_ops;
@@ -583,7 +588,6 @@ private:
     std::uint64_t vram_logged_budget_mb_ = 0u;
     std::uint64_t vram_logged_left_out_mb_ = 0u;
     std::atomic<bool> window_hidden_{false};
-    std::atomic<bool> window_background_{false};
     std::int64_t occlusion_probe_due_qpc_ = 0;  // render thread: the next look at whether a covered window shows again
     // The frame boundary's read of the adapter's video memory: past its budget the texture store gives textures back.
     void enforce_video_memory();
@@ -857,6 +861,12 @@ private:
     std::int64_t cached_present_step_qpc_ = 0;
     bool producer_movie_content_{},render_movie_content_{};
     MovieFrameMark producer_movie_frame_{}, render_movie_frame_{};
+    // Render thread: the moment the picture being drawn is presented for (its slot), 0 when not known (set_picture_moment).
+    std::int64_t picture_moment_qpc_ = 0;
+    void set_picture_moment(std::int64_t qpc) noexcept {
+        picture_moment_qpc_ = qpc;
+        renderer_.set_present_moment(qpc);
+    }
     // The step clock's moment for the step now running (set_step_moment); 0 none.
     std::atomic<std::int64_t> producer_step_moment_qpc_{0};
     // That moment for a present asked at `asked`, 0 when there is none or it has not come.

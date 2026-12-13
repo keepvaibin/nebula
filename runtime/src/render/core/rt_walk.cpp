@@ -1508,6 +1508,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             // What the raster drew (t8) and the visibility table (t3, at g_pass.w): the lookup's inputs.
             binds.textures[3] = node.clear ? in.water_vis : in.vis;
             binds.buffers[2] = vis_table_view;
+        } else if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
+                   node.shader == RtShader::TransmitReference) {
+            binds.textures[3] = in.falls;  // t8: the stage's falls (rt_waves.hlsli g_falls); none: a null view, its height 0
         }
         ready = ready && bind_node(node, binds);
         if (ready && node.cache != RtCache::None) {
@@ -1621,6 +1624,10 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // g_pass.w bit 0 R is the path tracer's mean, 1 the lamps' highlights, 2 I, 3 R.
                 pc.pass[3] = (plan.paths ? 1u : 0u) | (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
                              (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u) | (sun_ran ? 16u : 0u);
+            }
+            if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.shader == RtShader::TransmitReference) {
+                // g_pass_value[1], [2]: the stage's water medium (rt_transmit.hlsl water_medium; zero the calibrated water's).
+                std::memcpy(pc.value[1], in.water_medium, sizeof(in.water_medium));
             }
             if (node.shader == RtShader::Transmit) {
                 pc.pass[1] = checker;  // g_pass.y: the checkerboard's phase (rt_checker.hlsli)

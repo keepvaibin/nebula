@@ -606,6 +606,11 @@ struct RtFrameInput {
     // rt_primary_vis.hlsl); texture null: the raster wrote none this frame, and no pixel is named.
     rt::TextureView vis{};
     rt::TextureView water_vis{};
+    // t8 of the clear layer's passes in edge's place (rt_transmit.hlsl, rt_clear.hlsl: rt_waves.hlsli g_falls): the
+    // stage's falls from its fluid pak, three RGBA32F texels a row (galaxy/render/water/water_pak.h rt_fall_texels:
+    // the lip's ends with the drop and the aeration length, the fall's way down with its width); texture null: none
+    // (a fall's aeration then its mean, one aeration length down).
+    rt::TextureView falls{};
     // t21 up: the mesh arenas the items name (item word 2), then the frame's rows (the matrix ring from its base), each
     // with where its first byte is in its view (mesh_at, Backend::view_of's offset).
     rt::BufferView mesh[rt::kPassMeshBuffers]{};
@@ -641,6 +646,10 @@ struct RtFrameInput {
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
     float water_hue = 1.0f;                // the share of the water's own hue in its loss (the stage's row, g_water.y)
+    // The stage's water medium from its fluid pak (water_pak.h rt_water_medium: sigma_a and g, sigma_s and the index,
+    // per unit), the clear layer's passes' g_pass_value[1] and [2] (rt_transmit.hlsl water_medium; zero: the calibrated
+    // water).
+    float water_medium[2][4]{};
     float wave_origin[3]{};
     // Black holes' cores the rays bend about (rt_apply.hlsl rt_lens): centre in the eye's space, radius; radius 0 none.
     float lens[4][4]{};                // the anchor world_from_eye is taken from (g_look.xyz: the waves' world)
@@ -814,9 +823,9 @@ public:
     // no longer holds (a texture pack now replaces maps). The number taken from built or given structures.
     std::uint32_t drop_micromaps();
     [[nodiscard]] const rt::MicromapUploads& micromap_uploads() const noexcept { return micromaps_; }
-    // Whether the cooked micromaps were last decided with texture packs replacing maps (RenderCore's: a change decides
-    // every mesh's again).
-    bool micromaps_under_packs = false;
+    // The texture store's pack key the cooked micromaps were last decided under (TextureStore::texture_pack_replace_key,
+    // RenderCore's: a change decides every mesh's again).
+    std::uint64_t micromap_pack_key = 0u;
 
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
     // is false. The back end's commands are ended when it returns.

@@ -184,6 +184,20 @@ public:
     void set_replacements_hurried(bool hurried) noexcept { replacements_hurried_.store(hurried, std::memory_order_relaxed); }
     [[nodiscard]] TexturePacks::Stats texture_pack_stats() const noexcept { return packs_.stats(); }
     [[nodiscard]] std::uint64_t texture_pack_live_reload() const noexcept { return packs_.live_reload(); }
+    // What the packs replace, for the tracer's cooked micromaps (core/rt_glue.cpp): 0 with no pack on, kPackPending while
+    // the index for the newest settings is built (every map may be replaced), else the live index's generation (then
+    // texture_pack_replaces answers exactly). A change of key decides every cooked micromap again.
+    static constexpr std::uint64_t kPackPending = ~std::uint64_t{0};
+    [[nodiscard]] std::uint64_t texture_pack_replace_key() const noexcept {
+        switch (packs_.replacing()) {
+        case TexturePacks::Replacing::Off: return 0u;
+        case TexturePacks::Replacing::Pending: return kPackPending;
+        case TexturePacks::Replacing::Live: break;
+        }
+        return packs_.live_generation();
+    }
+    // Whether the live packs replace the game's map of this name hash (a record's name_hash).
+    [[nodiscard]] bool texture_pack_replaces(std::uint64_t name_hash) const noexcept { return packs_.find(name_hash) != TexturePacks::kNone; }
 
     // The movie: `frame`'s planes as textures NEBULA_TEXTURE_MOVIE_Y, _U and _V until the next call; null: none.
     void set_movie_override(const MovieFrameMark& mark, const MovieFrame* frame);

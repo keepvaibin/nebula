@@ -173,6 +173,7 @@ MTLPixelFormat format_of(ImageFormat format) {
     case ImageFormat::Rgba32f: return MTLPixelFormatRGBA32Float;
     case ImageFormat::Rgba32ui: return MTLPixelFormatRGBA32Uint;
     case ImageFormat::Rg32ui: return MTLPixelFormatRG32Uint;
+    case ImageFormat::R32ui: return MTLPixelFormatR32Uint;
     }
     return MTLPixelFormatInvalid;
 }
@@ -793,6 +794,33 @@ std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
     return static_cast<std::uint32_t>(s.buffers.size() - 1u);
 }
 
+// A private buffer as make_buffer makes one, filled by a blit from a shared copy of the bytes recorded on the frame's
+// command buffer now (the open encoder closed first: one encoder at a time, and Metal orders the blit's write before
+// every later encoder's read of the tracked buffer). The shared copy is let go once the GPU has passed this frame.
+std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t> bytes, const char* name) {
+    if (state_ == nullptr || bytes.empty() || state_->commands == nil) {
+        return kNoBuffer;
+    }
+    State& s = *state_;
+    id<MTLBuffer> upload = [s.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
+    if (upload == nil) {
+        return kNoBuffer;
+    }
+    const std::uint32_t buffer = make_buffer(bytes.size(), name);
+    if (buffer == kNoBuffer) {
+        release_later(upload);
+        return kNoBuffer;
+    }
+    s.close();
+    @autoreleasepool {
+        id<MTLBlitCommandEncoder> blit = [s.commands blitCommandEncoder];
+        [blit copyFromBuffer:upload sourceOffset:0 toBuffer:s.buffers[buffer] destinationOffset:0 size:bytes.size()];
+        [blit endEncoding];
+    }
+    release_later(upload);
+    return buffer;
+}
+
 void Backend::free_buffer(std::uint32_t buffer) noexcept {
     if (state_ == nullptr || buffer >= state_->buffers.size() || state_->buffers[buffer] == nil) {
         return;
@@ -1092,6 +1120,7 @@ void Backend::end_size_asks() {}
 std::uint64_t Backend::compacted_size(std::uint32_t, unsigned) const { return 0u; }
 void Backend::compact(const Structure&, const Structure&) {}
 std::uint32_t Backend::make_buffer(std::uint64_t, const char*) { return kNoBuffer; }
+std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t>, const char*) { return kNoBuffer; }
 void Backend::free_buffer(std::uint32_t) noexcept {}
 void Backend::buffer_for(std::uint32_t, bool) {}
 gpu::Address Backend::buffer_address(std::uint32_t) const noexcept { return 0u; }

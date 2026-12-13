@@ -476,6 +476,8 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/texture_pack.cpp
     runtime/src/render/texture_pack_codecs.cpp
     runtime/src/render/movie_playback.cpp
+    runtime/src/render/movie_upscale.cpp
+    runtime/src/render/frame_snapshot.cpp
     runtime/src/movie_video.cpp
     runtime/src/render/gpu_texture_backend_d3d12.cpp
     runtime/src/render/gpu_placed_textures.cpp
@@ -631,18 +633,22 @@ add_test(NAME galaxy_text_check COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CM
 
 set(rt runtime/src)
 set(render_src runtime/src/render)
-# The native water engine's core (runtime/src/render/water; audit 03 §5-§6 and §11): the bodies' boundary-clipped
-# surfaces, the waves' CPU reference, and the per-frame planners. No GPU code; its shaders are runtime/shaders/water.
-add_library(galaxy_water STATIC ${render_src}/water/water_geometry.cpp ${render_src}/water/water_waves.cpp
-    ${render_src}/water/water_plan.cpp)
+# The native water engine's core (runtime/src/render/water; audit 03 §4-§6 and §11): the bodies' boundary-clipped
+# surfaces, the waves' CPU reference, the per-frame planners, the NFLD v1 stage pak's loader and the async compute
+# plan. No GPU code; its shaders are runtime/shaders/water. The sources are listed by water_sources.cmake.
+include(${render_src}/water/water_sources.cmake)
+add_library(galaxy_water STATIC ${GALAXY_WATER_SOURCES})
 target_include_directories(galaxy_water PUBLIC runtime/include)
 target_compile_features(galaxy_water PUBLIC cxx_std_20)
 if(MSVC)
     target_compile_options(galaxy_water PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
 endif()
-# Its tests: T1 (Beach Bowl's rim), T4 (the player zone), T15 (IceStep), T17 (the stagger), T18 (R1), each with its
-# planted fault refused.
-galaxy_test(galaxy_water_tests SOURCES ${render_src}/water/water_tests.cpp LIBS galaxy_water)
+# Its tests: T1 (Beach Bowl's rim), T4 (the player zone), T15 (IceStep), T17 (the stagger), T18 (R1), NFLD golden
+# parity with the cook, the compute plan's invariants, the TLAS snap and the ring BLAS slots, each with its planted
+# fault refused.
+galaxy_test(galaxy_water_tests SOURCES ${GALAXY_WATER_TEST_SOURCES} LIBS galaxy_water)
+# The shader guard reads the water's and the clear layer's shaders from the source tree.
+target_compile_definitions(galaxy_water_tests PRIVATE GALAXY_WATER_SHADER_ROOT="${GALAXY_WATER_SHADER_ROOT}")
 # The update core of the desktop hosts (runtime/src/update), with a stand-in transport and platform.
 galaxy_test(galaxy_update_tests SOURCES ${rt}/update/update.cpp ${rt}/update/update_crypto.cpp ${rt}/update/update_tests.cpp
     LIBS galaxy_atomic_file shell32 ARGS "${CMAKE_CURRENT_SOURCE_DIR}/installer/release-public-key.xml")
@@ -817,6 +823,8 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/texture_pack.cpp
         runtime/src/render/texture_pack_codecs.cpp
         runtime/src/render/movie_playback.cpp
+        runtime/src/render/movie_upscale.cpp
+        runtime/src/render/frame_snapshot.cpp
         runtime/src/movie_video.cpp
         runtime/src/render/frame_pass.cpp
         runtime/src/render/post_process_settings.cpp
@@ -965,6 +973,8 @@ if(NEBULA_D3D11)
         runtime/src/render/texture_pack.cpp
         runtime/src/render/texture_pack_codecs.cpp
         runtime/src/render/movie_playback.cpp
+        runtime/src/render/movie_upscale.cpp
+        runtime/src/render/frame_snapshot.cpp
         runtime/src/movie_video.cpp
         runtime/src/render/frame_pass.cpp
         runtime/src/render/post_process_settings.cpp

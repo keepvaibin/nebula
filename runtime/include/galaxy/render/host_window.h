@@ -32,9 +32,25 @@ using NativeWindow = HWND;
 using NativeWindow = void*;  // SDL_Window*
 #endif
 
-// The swap chain's size (the client area), set by the renderer at start and on resize.
-extern unsigned backbuffer_width;
-extern unsigned backbuffer_height;
+// One side of the swap chain's size, written by the render thread and read by the game and host threads (PW10): an atomic
+// read as the plain number it was. Not copied: every reader takes the value as it is now.
+class SharedDimension {
+public:
+    constexpr explicit SharedDimension(unsigned value) noexcept : value_(value) {}
+    SharedDimension(const SharedDimension&) = delete;
+    SharedDimension& operator=(const SharedDimension&) = delete;
+    operator unsigned() const noexcept { return value_.load(std::memory_order_acquire); }
+    SharedDimension& operator=(unsigned value) noexcept {
+        value_.store(value, std::memory_order_release);
+        return *this;
+    }
+
+private:
+    std::atomic<unsigned> value_;
+};
+// The swap chain's size (the client area), set by the renderer at start and on resize; any thread reads it.
+extern SharedDimension backbuffer_width;
+extern SharedDimension backbuffer_height;
 // Swap-chain presents per second (any source), for the FRAME RATE row.
 extern std::atomic<double> measured_present_hz;
 // The mouse wheel's turn the game has not taken yet (pointer_wheel in nebula_game_api.h), in 120ths of a notch,

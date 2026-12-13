@@ -138,6 +138,13 @@ public:
     [[nodiscard]] std::uint64_t live_reload() const noexcept { return index_ != nullptr ? index_->reload : 0u; }
     // The replacement slot for a texture by its name hash (a record's name_hash), or kNone.
     [[nodiscard]] std::uint32_t find(std::uint64_t name) const noexcept;
+    // Which of the game's maps the packs replace, as of the newest settings (configure): Off with no pack on; Pending
+    // while the index for them is still being built (any map may be replaced then: find answers for the settings
+    // before); Live once the live index is theirs (find answers exactly).
+    enum class Replacing : std::uint8_t { Off, Pending, Live };
+    [[nodiscard]] Replacing replacing() const noexcept;
+    // The live index's generation (0: none): another with every index made live.
+    [[nodiscard]] std::uint64_t live_generation() const noexcept { return index_ != nullptr ? index_->generation : 0u; }
     // Null until the slot's texture is on the GPU.
     [[nodiscard]] const TextureReplacement* resident(std::uint32_t slot) const noexcept;
     // The file a slot loads from (traces).

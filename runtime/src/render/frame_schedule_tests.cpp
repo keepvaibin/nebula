@@ -2470,9 +2470,16 @@ void test_detail_governor() {
     constexpr float kUnmeasured = std::numeric_limits<float>::infinity();
     check(detail_share(kDetailFarPixels, 0.01f, 0u) == 1.0f && detail_share(kDetailRefinePixels, 0.0f, 0u) == 1.0f,
           "fade: level 0 draws every far object and refines every curve");
-    check(detail_share(kDetailFarPixels, 1.0e6f, kLast) == 0.0f && detail_share(kDetailFarPixels, kUnmeasured, kLast) == 0.0f &&
-              detail_share(kDetailRefinePixels, kUnmeasured, kLast) == 0.0f,
-          "fade: the last level is the console's picture");
+    check(detail_share(kDetailFarPixels, 1.0e6f, kLast) == 0.0f && detail_share(kDetailFarPixels, kUnmeasured, kLast) == 0.0f,
+          "fade: the last level leaves far scenery out");
+    // Audit 02 2.7: no level drops a curved surface's refined triangles (detail_governor.h detail_keeps_shape): the tracer
+    // and the raster read one mesh, so a coarser one at a low level would put a facet where the other sees a curve.
+    bool keeps_shape = true;
+    for (unsigned level = 0u; level < kDetailLevelCount; ++level) {
+        keeps_shape = keeps_shape && detail_share(kDetailRefinePixels, kUnmeasured, level) == 1.0f &&
+                      detail_share(kDetailRefinePixels, 0.0f, level) == 1.0f && detail_share(kDetailRefinePixels, 1.0e6f, level) == 1.0f;
+    }
+    check(keeps_shape, "fade: every level refines every curve");
     check(detail_share(kDetailFarPixels, kUnmeasured, 1u) == 1.0f && detail_share(kDetailRefinePixels, kUnmeasured, kLast - 1u) == 1.0f,
           "fade: what cannot be sized is drawn at every level but the last");
     check(detail_share(kDetailFarPixels, 4.0f, 1u) == 0.0f && detail_share(kDetailFarPixels, 6.0f, 1u) == 0.5f &&

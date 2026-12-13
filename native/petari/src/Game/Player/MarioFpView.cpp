@@ -118,7 +118,7 @@ bool Mario::isDisableFpViewMode() const {
     return isDisableStayHere();
 }
 
-MarioFpView::MarioFpView(MarioActor* pActor) : MarioState(pActor, MarioStatus_FpView), mDelay(), mIsActive(), mBlurOffset() {
+MarioFpView::MarioFpView(MarioActor* pActor) : MarioState(pActor, MarioStatus_FpView), mDelay(), mIsActive() {
 }
 
 bool MarioFpView::start() {
@@ -189,10 +189,3 @@ void Mario::tryFpViewMode() {
     MR::startSystemSE("SE_SY_CAMERA_FP_VIEW");
 }
 
-// F1: no screen blur on the way in. The console armed mBlurOffset at 30 in start, falling 0.5 a step: MarioActor's
-// drawScreenBlend then drew a FullScreenBlur at 1/255 alpha for one step and 0 after, yet two screen layers and a shrink
-// pass every step for 60 steps. First person draws none now; mBlurOffset stays 0 (the header's member and this override
-// can go with MarioFpView.hpp, outside this change).
-f32 MarioFpView::getBlurOffset() const {
-    return 0.0f;
-}

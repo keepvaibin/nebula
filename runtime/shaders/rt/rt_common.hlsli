@@ -306,14 +306,6 @@ float3 rt_enc(float3 c) {
     return lerp(1.055f * pow(c, 1.0f / 2.4f) - 0.055f, c * 12.92f, step(c, 0.0031308f));
 }
 
-// What the game's alpha blend makes of a colour `over` laid at `a` on `under` (both in linear light): the GPU blends
-// the values the frame holds, which are the display's encoding, so under's encoded value is kept by `keep` (1 - a; a
-// sea's tint of it besides) and over's encoded value added by `a`. Mixed in linear light a sheet at 0.435 showed 0.69
-// of its own colour over a dark bed: SkullShark's water globe hid the planet inside it, where the game shows it.
-float3 rt_blend_shown(float3 under, float3 keep, float3 over, float a) {
-    return rt_lin(rt_enc(under) * keep + a * rt_enc(over));
-}
-
 // A de-baking gain word (RTGN, debake.rs encode): a signed log2 byte a channel, red low, kRtGainSteps an octave;
 // a gain of linear light. 0: 1.
 static const float kRtGainSteps = 63.0f;  // debake.rs GAIN_STEPS
@@ -1548,40 +1540,6 @@ static const uint kRtOpticsDrawnOpaque = 1u << 30u;
 // through itself (an ocean ring's pipe), so not seen through that sea (rt_transmit.hlsl transmit_look).
 static const uint kRtOpticsPastCopy = 1u << 29u;
 static const uint kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u, kRtSeaEnvironment = 2u, kRtSeaMask = 4u;
-// What of the light that shows through a body of water its draw keeps, by the game's blend at its paint's alpha `a`:
-// 1 - a of it, and where a code-drawn sea adds the frame behind it tinted (its block's row 2), that tint's share of a.
-float3 rt_paint_keeps(uint at, float a) {
-    const bool sea = (g_items.Load(at + 92u) & kRtOpticsSea) != 0u;
-    const float3 tint = sea ? saturate(asfloat(g_items.Load3(g_items.Load(at + 68u) + 32u))) : float3(0.0f, 0.0f, 0.0f);
-    return (1.0f - a) + a * tint;
-}
-// What of what lies behind a water sheet its paint covers, as the game draws it (`alpha` its program's at the place,
-// `at` the item's first byte): blended, by that alpha; drawn opaque (kRtOpticsDrawnOpaque), whole, or where its program
-// alpha-tests (kItemAlphaTested) whole where the alpha passes the material's threshold (item word 9) and nothing where it
-// fails. Blended by its alpha, Beach Bowl's lagoon sheets (cxseamat, drawn opaque and faded into the sand by their test)
-// laid a teal veil over the shallows where the game shows the sand through clear water.
-// The share of what a water sheet's paint covers (rt_paint_cover) that it keeps under ray tracing where a bed lies near
-// under it: the traced way (its loss and colour, rt_transmit.hlsl kPaintedWay) and the traced mirror carry the rest.
-// Over shallows the game's paint stands for the water's depth and its sky together, which the tracer gives; whole, it
-// laid a flat turquoise the bed hardly showed through (Beach Bowl's shallows teal over the sand). Over deep water the
-// paint is the sea's body as the game shows it: its share rises to whole as the way under it loses its bed (the square
-// of rt_water_cover: a lagoon's few metres stay clear; rt_transmit.hlsl). At half over every sea Buoy Base's read half
-// the game's brightness, near navy, and Beach Bowl's lagoon still a flat teal over its sand; at 0.2 its shallows a
-// milky mint where the owner asks for clear water (12-08).
-static const float kWaterPaintShare = 0.08f;
-float rt_water_paint_share(float way, float bottomless) {
-    const float deep = rt_water_cover(way);
-    return lerp(kWaterPaintShare, 1.0f, max(saturate(bottomless), deep * deep));
-}
-float rt_paint_cover(uint at, float alpha) {
-    if ((g_items.Load(at + 92u) & kRtOpticsDrawnOpaque) == 0u) {
-        return saturate(alpha);
-    }
-    if ((g_items.Load(at + 4u) & kItemAlphaTested) == 0u) {
-        return 1.0f;
-    }
-    return alpha >= asfloat(g_items.Load(at + 36u)) ? 1.0f : 0.0f;
-}
 float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
@@ -1702,23 +1660,6 @@ static const float kFallGloss = 0.08f, kFoamRough = 0.45f;
 static const float kFoamClear = 0.55f, kFoamWhite = 0.9f;
 float rt_fall_white(float3 art_shown) {
     return smoothstep(kFoamClear, kFoamWhite, min(art_shown.r, min(art_shown.g, art_shown.b)));
-}
-// A fall's paint (the owner, 12-08: its water "more clear", "reflective and natural", in the colour of the darker
-// sea it falls into): laid at kFallTintCover of the game's cover where the art is not white, whole where it is. Its
-// clear stretches take the colour deep water shows on the stage (rt_water_scattered: kWaterBody under the stage's sky
-// and the sun by its visibility, every body of water's one colour), the art's grey over kFallArtGrey giving their
-// streaks; its white water its art, lit. Behind the rest, the view through the sheet, bent by its face
-// (rt_transmit.hlsl), and over all but the white water the Fresnel mirror (rt_clear.hlsl). By the art's own cyan the
-// fall stood apart from the sea's turquoise; by its grey tinted toward the water's hue at 0.4 of the cover it read a
-// pane over its rock, paler than the lagoon beside it. `cover` the game's, `white` rt_fall_white's; linear `art`, `lit`
-// the light its program takes, `sun_v` the sun's visibility at the sheet.
-static const float kFallTintCover = 0.5f, kFallArtGrey = 0.55f;
-float rt_fall_cover(float cover, float white) {
-    return cover * lerp(kFallTintCover, 1.0f, white);
-}
-float3 rt_fall_paint(float3 art, float white, float3 lit, float3 sun_v) {
-    const float streak = clamp(dot(art, float3(0.2126f, 0.7152f, 0.0722f)) / kFallArtGrey, 0.6f, 1.4f);
-    return lerp(rt_water_scattered(1e30f, sun_v) * streak, art * lit, white);
 }
 static const float kFoamVeil = 18.0f;  // units at normal incidence (10 to 25: a fall's clear gaps)
 static const float kFoamReactive = 0.85f;

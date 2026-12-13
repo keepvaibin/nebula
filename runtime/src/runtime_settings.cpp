@@ -187,6 +187,20 @@ void apply_kv(RuntimeSettings& settings, const char* key, const char* value) {
                 settings.audio.speakers = static_cast<SpeakerChoice>(i);
             }
         }
+    } else if (std::strcmp(key, "audio_profile") == 0) {
+        for (unsigned i = 0; i <= static_cast<unsigned>(SoundProfile::Native); ++i) {
+            if (::galaxy::text_iequal(value, sound_profile_key(static_cast<SoundProfile>(i)))) {
+                settings.audio.profile = static_cast<SoundProfile>(i);
+            }
+        }
+    } else if (std::strcmp(key, "audio_space") == 0) {
+        for (unsigned i = 0; i <= static_cast<unsigned>(SoundSpace::OpenSpace); ++i) {
+            if (::galaxy::text_iequal(value, sound_space_key(static_cast<SoundSpace>(i)))) {
+                settings.audio.space = static_cast<SoundSpace>(i);
+            }
+        }
+    } else if (std::strcmp(key, "audio_headphones") == 0) {
+        settings.audio.headphones = std::strcmp(value, "1") == 0;
     } else if (std::strcmp(key, "audio_sound_output") == 0) {
         // The setting before Speakers, read and never written: mono stays Mono, surround (matrix-encoded on two channels)
         // is Encoded stereo; stereo, every file's default, carries no choice and is Auto.
@@ -595,6 +609,15 @@ const char* speaker_choice_key(SpeakerChoice choice) noexcept {
     }
 }
 
+const char* sound_profile_key(SoundProfile profile) noexcept {
+    return profile == SoundProfile::Native ? "native" : "authored";
+}
+
+const char* sound_space_key(SoundSpace space) noexcept {
+    static constexpr const char* kKeys[] = {"auto", "observatory", "underwater", "cave", "open_space"};
+    return kKeys[std::min<std::size_t>(static_cast<std::size_t>(space), std::size(kKeys) - 1u)];
+}
+
 const char* button_icons_key(ButtonIcons icons) noexcept {
     static constexpr const char* kKeys[] = {"auto", "game", "xbox", "nintendo", "playstation", "keyboard"};
     return kKeys[std::min<std::size_t>(static_cast<std::size_t>(icons), std::size(kKeys) - 1u)];
@@ -712,6 +735,9 @@ bool save_runtime_settings_to_file() {
                  << "audio_cutscene_gain=" << settings.audio.cutscene << '\n'
                  << "audio_wiimote_speaker_gain=" << settings.audio.wiimote_speaker << '\n'
                  << "audio_speakers=" << speaker_choice_key(settings.audio.speakers) << '\n'
+                 << "audio_profile=" << sound_profile_key(settings.audio.profile) << '\n'
+                 << "audio_space=" << sound_space_key(settings.audio.space) << '\n'
+                 << "audio_headphones=" << (settings.audio.headphones ? 1 : 0) << '\n'
                  << "text_speed=" << settings.text_speed << '\n'
                  << "language=" << game_language_key(settings.language) << '\n'
                  << "discord_status=" << (settings.discord_status ? 1 : 0) << '\n'

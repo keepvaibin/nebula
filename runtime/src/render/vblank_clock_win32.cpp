@@ -83,6 +83,7 @@ std::int64_t fit_add(std::int64_t periods, std::int64_t qpc) noexcept {
 }
 std::atomic<HMONITOR> g_monitor{nullptr};
 std::once_flag g_started;
+bool g_stop = false;  // under g_mutex: the program ends (VblankThread)
 
 ComPtr<IDXGIOutput> find_output(HMONITOR monitor) {
     ComPtr<IDXGIFactory1> factory;
@@ -113,7 +114,8 @@ void vblank_thread() {
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(g_mutex);
-            g_asked.wait(lock, [frequency] { return galaxy::qpc_now() - g_last_asked < frequency * 2; });
+            g_asked.wait(lock, [frequency] { return g_stop || galaxy::qpc_now() - g_last_asked < frequency * 2; });
+            if (g_stop) return;
         }
         if (const HMONITOR wanted = g_monitor.load(std::memory_order_relaxed); wanted != monitor || !output) {
             monitor = wanted;
@@ -126,11 +128,13 @@ void vblank_thread() {
         }
         if (!output || FAILED(output->WaitForVBlank())) {
             output.Reset();
-            Sleep(250);
+            std::unique_lock<std::mutex> lock(g_mutex);
+            if (g_asked.wait_for(lock, std::chrono::milliseconds(250), [] { return g_stop; })) return;
             continue;
         }
         const std::int64_t now = galaxy::qpc_now();
         const std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_stop) return;
         const std::int64_t delta = last != 0 ? now - last : 0;
         last = now;
         if (delta < frequency / 1000 || delta > frequency / 20) {
@@ -168,12 +172,28 @@ void vblank_thread() {
     }
 }
 
+// The thread's owner (PW12): it ended and joined as the program's statics go, before the mutex, the condition and the
+// grid it reads (made before it, so they go after it). A detached thread could still run on them as they were destroyed.
+struct VblankThread {
+    std::thread thread;
+    ~VblankThread() {
+        if (!thread.joinable()) return;
+        {
+            const std::lock_guard<std::mutex> lock(g_mutex);
+            g_stop = true;
+        }
+        g_asked.notify_all();
+        thread.join();  // at most a vblank's wait (WaitForVBlank) or a condition's wake
+    }
+};
+VblankThread g_vblank_thread;
+
 }  // namespace
 
 bool vblank_grid(NativeWindow window, std::int64_t& vblank, std::int64_t& period) noexcept {
     g_monitor.store(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), std::memory_order_relaxed);
     try {
-        std::call_once(g_started, [] { std::thread(vblank_thread).detach(); });
+        std::call_once(g_started, [] { g_vblank_thread.thread = std::thread(vblank_thread); });
     } catch (...) {
         return false;
     }

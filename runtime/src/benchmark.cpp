@@ -1343,8 +1343,8 @@ void write_result(bool complete) {
     j.whole("ram_mb", ram_bytes() >> 20u);
     j.text("os", os_version());
     j.begin_array("output");
-    j.whole({}, render::host_window::backbuffer_width);
-    j.whole({}, render::host_window::backbuffer_height);
+    j.whole({}, static_cast<unsigned>(render::host_window::backbuffer_width));
+    j.whole({}, static_cast<unsigned>(render::host_window::backbuffer_height));
     j.end_array();
     if (refresh > 0.0) {
         j.number("refresh_hz", refresh);
