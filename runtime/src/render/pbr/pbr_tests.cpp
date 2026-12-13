@@ -7,7 +7,8 @@
 //   V-09     a standard display and an HDR one show the same below mid grey, to 4 hundredths of a ten-bit code; a 2.2
 //            power left in one chain is refused.
 //   V-10     the bloom keeps the frame's light and grows with its lamp; a hard threshold is refused.
-// The section the importer cooks, a stage's one sun and its sky are pbr_pak_tests.cpp's.
+// The section the importer cooks, a stage's one sun and its sky are pbr_pak_tests.cpp's, the picture's last steps
+// hdr_post_tests.cpp's.
 // Run with the folder of the golden files.
 #include "pbr_tests.h"
 
@@ -376,6 +377,7 @@ int main(int argc, char** argv) {
     the_displays_agree();
     the_bloom_keeps_the_light();
     the_cooked_section(folder);
+    the_last_steps();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

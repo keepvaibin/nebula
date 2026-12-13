@@ -13,15 +13,6 @@
 #define PBR_RGBA16F
 #endif
 
-struct BloomStep {
-    float2 from_texel;   // one over the size read
-    uint2 to_size;       // the size written
-    uint first;          // down: 1 for the first halving
-    float share;         // up: how much of the wider level; mix: how much bloom (0.04, times the game's own volume)
-    float radius;        // up: the tent's reach in texels of the level read
-    float spare;
-};
-
 #ifdef __spirv__
 [[vk::push_constant]] ConstantBuffer<BloomStep> step_;
 #else

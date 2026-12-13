@@ -24,5 +24,6 @@ float3 hdr10_display(float3 signal, float paper, double curve = 1.0);
 std::vector<std::string> lines_of(const std::string& path);
 
 void the_cooked_section(const std::string& folder);  // pbr_pak_tests.cpp
+void the_last_steps();                               // hdr_post_tests.cpp
 
 }  // namespace pbr_tests
