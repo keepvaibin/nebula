@@ -3607,6 +3607,23 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     }
     rt_effect_lamps(list, pass, begin);
     rt_mirror_sprites(list, pass, begin);
+    // The particles' structure (RtWalk::pose_particles: the mirror sprites as quads facing the eye) in the scene as one
+    // item of its own: no mesh the tracer reads, no map, untinted; its instance takes kMaskParticles alone.
+    rt_->frame_particles_item = core::RtWalk::kNoParticlesItem;
+    if (!rt_->frame_sprites.empty() && items.size() / core::kRtItemWords < rt::kItemsMost) {
+        rt_->frame_particles_item = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
+        std::uint32_t words[core::kRtItemWords]{};
+        words[1] = kRtItemSurface | kRtItemDynamic;
+        words[2] = kRtMeshNone;
+        words[8] = kRtNoMap;
+        words[12] = 0x00FFFFFFu;
+        words[20] = kRtNoMap;
+        words[23] = 255u;
+        items.insert(items.end(), std::begin(words), std::end(words));
+        if (census) {
+            rt_->frame_item_names.emplace_back("particle quads (" + std::to_string(rt_->frame_sprites.size()) + " mirror sprites)");
+        }
+    }
     const std::uint32_t base = walk_.rows_base;
     // The scene's draws to its end: the opaque ones (up to the tracer's point what the depth holds; after it solids the
     // rays meet), and the blended ones (glass, water, a translucent sheet) wherever they are drawn, the second layer a ray
@@ -4193,7 +4210,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 skin.rows_byte = row * 16u;
                 skin.one_matrix = true;
                 skin.id = id;
-                skin.mask = site_clear ? rt::kMaskBlended : site_prop ? rt::kMaskSolid : rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskSolid;
+                skin.mask = site_clear ? rt::kMaskBlended : site_prop ? rt::kMaskSolid : rt::kMaskOpaque | rt::kMaskSolid;
                 skin.kind = site_prop && (words[1] & kRtItemAlphaTested) != 0u ? rt::kKindCutout : 0u;
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
@@ -5033,7 +5050,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // A blended skinned body (a Boo, a ghost's veil) is posed as an opaque one is and joins the second layer a
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.
-                skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | rt::kMaskEarly | (glow_body ? rt::kMaskGlow : rt::kMaskSolid);
+                skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | (glow_body ? rt::kMaskGlow : rt::kMaskSolid);
                 // Its faces as its material culls them, as a placed draw's below: a one-sided skinned leaf or cloth is
                 // met from its drawn side alone (101410: fluffleaf's cards folded back on themselves, both faces met).
                 skin.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
@@ -5060,8 +5077,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
-                            : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskGlow
-                                     : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
+                            : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskGlow
+                                     : rt::kMaskOpaque | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
             instance.kind = (cut.cutout || clipped) && !dome && !second ? rt::kKindCutout | (clipped ? rt::kKindClipped : 0u) : 0u;
             rt_->frame_cutouts += cut.cutout && !dome && !second ? 1u : 0u;
             rt_->frame_blended += second ? 1u : 0u;

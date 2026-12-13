@@ -1151,6 +1151,16 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         scene_.place_in_view(in.skins[i].id, in.skins[i].mask, name, in.skins[i].faces, in.skins[i].kind);
     }
+    // The particles' quads (pose_particles), in the tracer's world as a posed skin's vertices are: placed by the camera's
+    // view, under their own mask bit (met by no ray that does not ask for them), a card a ray can pass.
+    if (frame_particles_item != kNoParticlesItem && frame_particles_item < in.items.size() / kRtItemWords && particles_.live() != 0u) {
+        const std::uint64_t name = geometry_.name(kParticlesKey);
+        if (name != 0u) {
+            scene_.place_in_view(frame_particles_item, rt::kMaskParticles, name, rt::Faces::Both, rt::kKindCard);
+        } else {
+            ++report.waiting;  // the quads' first build still to come
+        }
+    }
     const std::span<const rt::PlacedInstance> placed = scene_.placed();
     report.instances = static_cast<std::uint32_t>(placed.size());
     const bool rows = in.mesh[rt::kPassMeshArenas].at != 0u && in.mesh[rt::kPassMeshArenas].bytes != 0u;

@@ -1051,6 +1051,10 @@ public:
         std::uint32_t words[8];
     };
     std::vector<MirrorSprite> frame_sprites;
+    // The item the particles' structure is placed as (rt_glue.cpp rt_scene_items: one of its own, no mesh the tracer
+    // reads), kNoParticlesItem where the frame has no sprites.
+    static constexpr std::uint32_t kNoParticlesItem = 0xFFFFFFFFu;
+    std::uint32_t frame_particles_item = kNoParticlesItem;
     // The glowing parts that may be lamps, before the frame keeps the kRtGlowLampsMost that light the view most
     // (rt_glue.cpp rt_keep_glow_lamps): each with its item and its light at the eye.
     struct GlowCandidate {

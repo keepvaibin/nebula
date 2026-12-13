@@ -1846,6 +1846,69 @@ bool a_skinned_draw_is_posed_on_the_gpu() {
     return ok;
 }
 
+// The particles' quads (kParticlesKey) are placed in the scene by the camera's view under their own mask bit, which no
+// draw's instance takes and no other bit shares; a frame without sprites places none.
+bool the_particles_are_placed_under_their_own_bit() {
+    bool ok = true;
+    const std::uint32_t bits[] = {rt::kMaskOpaque, rt::kMaskBlended, rt::kMaskParticles, rt::kMaskSolid,
+                                  rt::kMaskGlow,   rt::kMaskCutout,  rt::kMaskSky,       rt::kMaskShadowOnly};
+    std::uint32_t seen = 0u;
+    bool single = true;
+    for (const std::uint32_t bit : bits) {
+        single &= bit != 0u && (bit & (bit - 1u)) == 0u && (seen & bit) == 0u;
+        seen |= bit;
+    }
+    ok &= expect(single && seen == 0xFFu, "eight mask bits, one each, none shared");
+    ok &= expect((rt::kMaskParticles & (rt::kMaskOpaque | rt::kMaskBlended | rt::kMaskSolid | rt::kMaskCutout | rt::kMaskGlow |
+                                         rt::kMaskSky | rt::kMaskShadowOnly)) == 0u &&
+                     (rt::kMaskDraws & rt::kMaskParticles) == 0u,
+                 "the particles' bit is none of the opaque, clear, shadow or sky bits");
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto particle_instances = [&]() {
+        std::size_t count = 0u;
+        bool right = true;
+        for (const rt::PlacedInstance& placed : walk.scene().placed()) {
+            if ((placed.id_mask >> 24u) & rt::kMaskParticles) {
+                ++count;
+                right &= (placed.id_mask >> 24u) == rt::kMaskParticles && placed.from == rt::kPlaceFromView &&
+                         (placed.id_mask & (rt::kItemsMost - 1u)) == 1u;
+            }
+        }
+        return right ? count : std::size_t{99};
+    };
+    const std::vector<std::uint32_t> items(3u * kRtItemWords, 0u);  // the two meshes' and the quads' own (item 1 here)
+    std::size_t placed_with = 0u;
+    for (int frame = 0; frame < 2; ++frame) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.items = items;
+        walk.frame_sprites.clear();
+        RtWalk::MirrorSprite sprite{};
+        const float at[4] = {0.0f, 0.0f, -5.0f, 1.0f};
+        std::memcpy(sprite.words, at, sizeof(at));
+        walk.frame_sprites.push_back(sprite);
+        walk.frame_particles_item = 1u;
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.particles == 1u, "the sprite is a live quad of the particles' structure");
+        placed_with = particle_instances();
+    }
+    ok &= expect(placed_with == 1u, "the quads are one instance, under kMaskParticles alone, by the camera's view, as their item");
+    ++world.frame_index;
+    walk.frame_sprites.clear();
+    walk.frame_particles_item = RtWalk::kNoParticlesItem;
+    (void)walk.frame(world.input());
+    ok &= expect(particle_instances() == 0u, "a frame without sprites places no particles' instance");
+    ok &= expect(rt::fake::log().faults == 0u, "no fault in the back end's use");
+    walk.stop();
+    return ok;
+}
+
 // 2.4 / 11.7: a skinned draw with the cook's pose streams and its joints goes through the pose pass: posed into its slot of
 // the posed buffer and its structure built; the next frame with the same joints held (no pose pass, no refit, still
 // placed); joints that move posed into the other slot and refitted. Without streams it keeps the skin pass.
@@ -2617,6 +2680,7 @@ bool the_raster_names_list_items() {
 int main() {
     bool ok = true;
     ok &= the_raster_names_list_items();
+    ok &= the_particles_are_placed_under_their_own_bit();
     ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
     ok &= the_bubble_sphere_is_closed_and_outward();
