@@ -155,6 +155,7 @@ bool importing() {
         evil = evil || name.find("evil") != std::string::npos || name.starts_with("NUL");
     }
     ok &= expect(!evil && !fs::exists(root / "evil.dll"), "drive, stream, dot and device paths are refused");
+    ok &= expect(zip.skipped == 8u && zip.skipped_names.size() == 8u && zip.skipped_names[0] == "../evil.txt", "and each is named");
     for (const char* unsafe : {"", ".", "..", "...", ".. ", "C:..", "a:b", "a/b", "a\\b", "con", "CON.txt", "Aux.arc", "nul .x",
                                "com1", "LPT9.arc", "lpt\xC2\xB9", "conin$"}) {
         ok &= expect(!galaxy::mods::safe_path_part(unsafe), unsafe);
@@ -692,6 +693,144 @@ bool luma_import() {
     now.close();
     ok &= expect(text == "1.0.0" && !fs::exists(root / "mods" / ".update-kaizo-2"), "at the next start the update takes its place");
 #endif
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+// What an import places is what was checked and what was written: a .luma is checked as the player gave it before anything of
+// it is unpacked (M-7), a package holding an entry no mod may have is refused whole, another archive's is left out and
+// named, and a file the disk took short refuses the import (M-18).
+void cut_short(const fs::path& file) {
+    if (file.filename() != "big.bin") return;
+    std::error_code error;
+    fs::resize_file(file, fs::file_size(file, error) - 1u, error);
+}
+
+bool import_is_what_was_checked() {
+    using galaxy::mods::ImportResult;
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_import_checked");
+    const fs::path mods = root / "mods";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(mods);
+    galaxy::mods::set_mods_folder(mods, root / "mods.ini", "RMGE01");
+    struct Entry {
+        std::string name;
+        std::string data;
+        bool link = false;
+    };
+    const auto make = [&](const fs::path& file, const std::vector<Entry>& entries) {
+        archive* w = archive_write_new();
+        archive_write_set_format(w, ARCHIVE_FORMAT_ZIP);
+        archive_write_open_filename(w, file.string().c_str());
+        for (const Entry& entry : entries) {
+            archive_entry* e = archive_entry_new();
+            archive_entry_set_pathname(e, entry.name.c_str());
+            archive_entry_set_filetype(e, entry.link ? AE_IFLNK : AE_IFREG);
+            if (entry.link) archive_entry_set_symlink(e, entry.data.c_str());
+            archive_entry_set_size(e, entry.link ? 0 : static_cast<la_int64_t>(entry.data.size()));
+            archive_entry_set_perm(e, 0644);
+            archive_write_header(w, e);
+            if (!entry.link) archive_write_data(w, entry.data.data(), entry.data.size());
+            archive_entry_free(e);
+        }
+        archive_write_close(w);
+        archive_write_free(w);
+    };
+    const auto left = [&] {
+        std::string names;
+        for (const auto& entry : fs::directory_iterator(mods, ec)) names += entry.path().filename().string() + " ";
+        return names;
+    };
+    const std::string manifest = R"({"format":"1.0","id":"whole","name":"Whole","version":"1.0.0","game":{"id":"RMG"},"layers":[{"name":"layer"}]})";
+    const std::vector<Entry> good = {{"luma.json", manifest}, {"layers/layer/files/big.bin", std::string(70000, 'b')}};
+
+    // The order: the file first, with nothing unpacked; then the folder that is placed.
+    make(root / "Whole.luma", good);
+    std::vector<std::string> asked;
+    bool nothing_unpacked = false;
+    bool refuse_file = true;
+    const galaxy::mods::ImportCheck check = [&](const fs::path& at, const std::string& id, ImportResult& r) {
+        const bool file = fs::is_regular_file(at, ec);
+        asked.push_back((file ? "file " : "folder ") + id);
+        if (file) nothing_unpacked = left().find(".importing-") == std::string::npos;
+        r.checked = true;
+        r.findings.push_back({file && refuse_file, file ? 108u : 317u, "Whole.luma", file ? "of the file" : "of the folder", 0u, 0u});
+        r.refused = file && refuse_file;
+        return !r.refused;
+    };
+    ImportResult r = galaxy::mods::import_mod(root / "Whole.luma", mods, {}, nullptr, check);
+    ok &= expect(!r.ok && r.refused && r.title == "Whole" && r.findings.size() == 1u && r.findings[0].text == "of the file" && left().empty(),
+                 "a .luma its check refuses is not imported");
+    ok &= expect(asked == std::vector<std::string>{"file whole"} && nothing_unpacked, "it was checked as given, before anything was unpacked");
+    refuse_file = false;
+    asked.clear();
+    r = galaxy::mods::import_mod(root / "Whole.luma", mods, {}, nullptr, check);
+    ok &= expect(r.ok && r.id == "whole" && asked == std::vector<std::string>{"file whole", "folder whole"}, "one that passes is checked again as it is placed");
+    ok &= expect(r.findings.size() == 2u && r.findings[0].text == "of the file" && r.findings[1].text == "of the folder",
+                 "the notes on the file's own form stay beside the folder's");
+    fs::rename(mods / "whole", mods / "Other Name", ec);
+    asked.clear();
+    make(root / "Whole 2.luma", {{"luma.json", manifest}, {"layers/layer/files/big.bin", "new"}});
+    r = galaxy::mods::import_mod(root / "Whole 2.luma", mods, {}, nullptr, check);
+    ok &= expect(r.ok && r.replaced && asked == std::vector<std::string>{"file Other Name", "folder Other Name"},
+                 "an update's check is given the folder it replaces");
+    ok &= expect(galaxy::mods::remove_mod(mods, "Other Name", nullptr), "the mod removed");
+
+    // Entries no mod may have.
+    const std::vector<Entry> hostile = {{"../up.txt", "x"}, {"C:/drive.txt", "x"}, {"layers/layer/files/NUL.txt", "x"}, {"layers/link", "../../..", true}};
+    for (const Entry& one : hostile) {
+        std::vector<Entry> entries = good;
+        entries.push_back(one);
+        make(root / "Bad.luma", entries);
+        r = galaxy::mods::import_mod(root / "Bad.luma", mods);
+        ok &= expect(!r.ok && r.refused && r.skipped == 1u && r.findings.size() == 1u && r.findings[0].error && left().empty(),
+                     ("a .luma holding " + one.name + " is refused whole").c_str());
+        make(root / "Bad.zip", entries);
+        r = galaxy::mods::import_mod(root / "Bad.zip", mods);
+        ok &= expect(!r.ok && r.refused && left().empty(), ("so is a package in a .zip holding " + one.name).c_str());
+    }
+    make(root / "Plain.zip", {{"riivolution/plain.xml", "<wiidisc version=\"1\"><id game=\"RMG\"/></wiidisc>"}, {"a/big.bin", std::string(70000, 'b')},
+                              {"../up\x01.txt", "x"}, {"a/link", "../../..", true}, {"a/Thumbs.db", "x"}});
+    r = galaxy::mods::import_mod(root / "Plain.zip", mods);
+    ok &= expect(r.ok && r.skipped == 2u && r.skipped_names == std::vector<std::string>{"../up?.txt", "a/link"},
+                 "another archive's are left out and named; what a system leaves behind is not");
+    ok &= expect(galaxy::mods::remove_mod(mods, "Plain", nullptr) && left().empty(), "the plain mod removed");
+
+    // A disk that ran full: the last bytes are missing after the close, of an archive's file, a folder's, a pack's member's.
+    galaxy::mods::detail::g_import_file_closed = cut_short;
+    r = galaxy::mods::import_mod(root / "Plain.zip", mods);
+    ok &= expect(!r.ok && r.message == "CANNOT WRITE: big.bin. IS THE DISK FULL?" && left().empty(), "a file cut short in an archive's import refuses it");
+    write(root / "Folder" / "a" / "big.bin", std::string(70000, 'b'));
+    r = galaxy::mods::import_mod(root / "Folder", mods);
+    ok &= expect(!r.ok && r.message == "CANNOT WRITE: big.bin. IS THE DISK FULL?" && left().empty(), "and in a folder's");
+    const galaxy::mods::PackCheck passes = [](const fs::path&, galaxy::mods::PackFacts& facts, ImportResult& result) {
+        facts.id = "a-pack";
+        facts.version = "1.0.0";
+        facts.members = {{"whole", "1.0.0", "mods/whole.luma", true, true, "", ""}};
+        result.checked = true;
+        return true;
+    };
+    const auto read = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    make(root / "Pack.lumas", {{"pack.json", "{}"}, {"mods/whole.luma", read(root / "Whole.luma")}});
+    r = galaxy::mods::import_pack(root / "Pack.lumas", mods, passes);
+    const fs::path pack = galaxy::mods::packs_folder(mods) / "a-pack";
+    ok &= expect(!r.ok && r.message == "CANNOT WRITE: big.bin. IS THE DISK FULL?" && !fs::exists(pack), "and in a pack's member");
+    galaxy::mods::detail::g_import_file_closed = nullptr;
+    r = galaxy::mods::import_pack(root / "Pack.lumas", mods, passes);
+    ok &= expect(r.ok && fs::file_size(pack / "members" / "whole" / "layers" / "layer" / "files" / "big.bin", ec) == 70000u, "whole, the pack is placed");
+    fs::remove_all(pack, ec);
+    std::vector<Entry> bad = good;
+    bad.push_back(hostile.back());
+    make(root / "Bad.luma", bad);
+    make(root / "Pack.lumas", {{"pack.json", "{}"}, {"mods/whole.luma", read(root / "Bad.luma")}});
+    r = galaxy::mods::import_pack(root / "Pack.lumas", mods, passes);
+    ok &= expect(!r.ok && r.refused && r.findings.size() == 1u && r.findings[0].file == "mods/whole.luma" && !fs::exists(pack),
+                 "a member holding an entry no mod may have refuses its pack");
     fs::remove_all(root, ec);
     return ok;
 }
@@ -1600,6 +1739,24 @@ bool hostile_archives(const fs::path& corpus) {
         ok &= expect(galaxy::mods::remove_mod(root / "mods", r.id, nullptr), "the two-case mod removed");
     }
     refused("m143-zip-cut/Cut.zip", "CANNOT READ: big.arc");
+    // The same archives named .luma are refused whole, the one that holds good files too (M-7): those that do not unpack with
+    // the same words (in the game the check names what is wrong first), the one with entries no mod may have by its findings.
+    struct Named {
+        const char* file;
+        const char* words;
+        bool by_finding;
+    };
+    for (const Named& c : {Named{"m143-zip-ratio/Ratio", "THE ARCHIVE UNPACKS TO TOO MUCH DATA", false},
+                           Named{"m143-zip-twice/Twice", "TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM", false},
+                           Named{"m143-zip-cut/Cut", "CANNOT READ: big.arc", false}, Named{"m143-zip-case/Case", "", false},
+                           Named{"m143-zip-escape/Escape", "NOT IMPORTED", true}}) {
+        const fs::path named = root / (fs::path(c.file).filename().string() + ".luma");
+        ok &= expect(fs::copy_file(corpus / (std::string(c.file) + ".zip"), named, fs::copy_options::overwrite_existing, ec), "an archive named .luma");
+        const galaxy::mods::ImportResult r = galaxy::mods::import_mod(named, root / "mods");
+        const bool said = r.message.rfind(c.words, 0) == 0 && !r.message.empty() && r.refused == c.by_finding && r.findings.empty() != c.by_finding;
+        ok &= expect(!r.ok && (said || *c.words == '\0'), (std::string(c.file) + " named .luma is refused (said \"" + r.message + "\")").c_str());
+        fs::remove(named, ec);
+    }
     std::vector<std::string> left;
     for (const auto& entry : fs::directory_iterator(root / "mods", ec)) left.push_back(entry.path().filename().string());
     ok &= expect(left.empty(), "nothing of a refused archive is left in the mods folder");
@@ -2104,7 +2261,7 @@ int main(int argc, char** argv) {
     test_texture_categories();
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
-                            luma_rules(), luma_import(), text_options(), crash_record_text(),
+                            luma_rules(), luma_import(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),
                             profile_with_a_shipped_library()};

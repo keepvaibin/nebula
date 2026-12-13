@@ -5,11 +5,40 @@
 
 #include <luma_service_provider.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <span>
+#include <string>
+#include <vector>
 
 namespace galaxy::luma_capture {
 
 // The providers, in catalog order, for luma_services::provide_all (game thread, once, before the first mod).
 [[nodiscard]] std::span<const LumaServiceProvider* const> providers(void (*log)(const char*)) noexcept;
+
+// A device a mod has open now, for the sign on the picture and the Mods page: the player always sees who listens or watches.
+struct DeviceInUse {
+    std::string mod;  // its id
+    bool camera = false;
+    bool operator==(const DeviceInUse&) const = default;
+};
+// Those whose device is open, in the order they were opened; one let go while the window is hidden is not. Any thread.
+[[nodiscard]] std::vector<DeviceInUse> devices_in_use();
+
+// The game's window is minimised (or the app behind another on a phone), or is back. While it is hidden every device is let
+// go, and opened again as the window comes back, unless the player allowed them to go on (RuntimeSettings::
+// capture_while_hidden, which the caller passes). Any thread.
+void set_window_hidden(bool hidden, bool player_allows) noexcept;
+
+// What a device's run sees of its item, for a test's stand-in: whether to let the device go, and the frames it heard.
+struct TestDevice {
+    void* item;
+    [[nodiscard]] bool leave() const noexcept;
+    void opened() const noexcept;
+    void heard(const float* samples, std::size_t frames, std::uint32_t channels, std::uint32_t rate) const;
+};
+// A test's device in the place of this computer's: run on the item's thread until `leave`, its answer a run's (LUMA_OK let
+// go as asked, LUMA_E_ABSENT, LUMA_E_IO). Null: this computer's own. Set with nothing open.
+void set_test_device(std::int32_t (*run)(const TestDevice& device)) noexcept;
 
 }  // namespace galaxy::luma_capture

@@ -39,7 +39,20 @@ namespace galaxy::luma_fs {
 [[nodiscard]] bool has_data_folder(std::string_view id);
 void data_ids(std::vector<std::string>& out);
 
-// Any thread: the player's FORGET. id's data folder is removed on the fs worker, after every request queued before.
+// What one mod's files may take of the Exchange folder, so one mod cannot fill it for every other (M-27).
+inline constexpr std::uint64_t kExchangeShare = 256ull << 20u;
+
+struct ExchangeUse {
+    std::string id;
+    std::uint64_t bytes = 0;
+};
+// Any thread, off the game thread (it walks the folder). Each mod that has files in the Exchange folder, the most first; the
+// files the player put there are no mod's.
+void exchange_use(std::vector<ExchangeUse>& out);
+
+// Any thread: the player's FORGET. id's data folder is removed on the fs worker, after every request queued before. When the
+// folder is a link, the folder it leads to is emptied only if Nebula made it; any other stays whole, the link alone goes,
+// and the Mods page's log says which folder was left.
 void forget_data(std::string_view id);
 
 // Any thread, before the process ends (the host's finish), when no mod runs: waits until the worker has done every

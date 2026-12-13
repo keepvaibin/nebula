@@ -2,7 +2,8 @@
 // LumaCore's capture services (docs/modding/reference/services/audio.md): `audio.microphone` and
 // `capture.camera`. Each open starts a thread of its own that opens the device, reads it, converts what it gives
 // (the microphone to float at the mod's rate and channels; the camera to RGBA rows top first) and posts the item's
-// node; the game thread delivers at a frame's start. No call waits for a device: closing marks the item and lets the
+// node; the game thread delivers at a frame's start. A device is let go while the game's window is hidden and opened again
+// as it comes back (set_window_hidden). No call waits for a device: closing marks the item and lets the
 // thread end by itself (it holds the item through a shared_ptr, so nothing it touches is freed under it).
 //
 // Devices: Windows, WASAPI (shared mode, the default capture endpoint) and Media Foundation (the first video
@@ -19,9 +20,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
 #include <utility>
@@ -94,11 +97,13 @@ struct Node {
 struct Item {
     Node node{};
     const LumaMod* mod = nullptr;
+    std::string mod_id;
     LumaHandle handle = 0;
     LumaEventFn fn = nullptr;
     void* user = nullptr;
     bool camera = false;
     std::atomic<bool> stop{false};  // closed, or its mod gone: the thread ends at its next look
+    bool open = false;              // g_lock: its thread has the device
     bool closed = false;            // g_lock: no event from now on
     bool posted = false;            // g_lock
     std::int32_t ended = LUMA_OK;   // g_lock: ENDED to give (its status), not LUMA_OK
@@ -131,6 +136,30 @@ std::mutex& g_lock = *new std::mutex;
 std::vector<std::shared_ptr<Item>>& g_items = *new std::vector<std::shared_ptr<Item>>;  // g_lock; an item leaves once
                                                                                         // closed and not queued
 const Item* g_delivering = nullptr;          // g_lock
+// The window is hidden and the player did not allow a device to go on: each is let go. Changed under g_lock and told by
+// g_shown, read by the devices' threads at each look; made once and never destroyed, as g_lock.
+std::atomic<bool> g_hold_devices{false};
+std::condition_variable& g_shown = *new std::condition_variable;
+std::int32_t (*g_test_device)(const TestDevice&) = nullptr;
+
+// A device's thread, at each look: it lets its device go.
+bool leave(const Item& item) noexcept {
+    return item.stop.load(std::memory_order_acquire) || g_hold_devices.load(std::memory_order_acquire);
+}
+
+// A device's thread, once its device gives: the player is told from now until the run ends.
+[[maybe_unused]] void device_open(Item& item) noexcept {
+    const std::lock_guard<std::mutex> lock(g_lock);
+    item.open = true;
+}
+
+// A camera's thread, with its device's picture size known: its three pictures, so that no frame allocates.
+[[maybe_unused]] void size_pictures(Item& item, std::vector<std::uint8_t>& making, std::size_t bytes) {
+    making.resize(bytes);
+    std::vector<std::uint8_t> ready(bytes);
+    const std::lock_guard<std::mutex> lock(g_lock);
+    if (!item.fresh) item.ready.swap(ready);
+}
 std::atomic<const LumaServiceKernel*> g_kernel{nullptr};
 
 // The kernel a call reads and writes the mod's memory through (M-029). Set while a call runs: enter checks it.
@@ -209,6 +238,38 @@ void reap_locked() {
         post_locked(item);
     }
 }
+
+// A camera's thread, with a whole picture in `making`: it is the newest one, and `making` the one it takes the place of.
+[[maybe_unused]] void give_picture(Item& item, std::vector<std::uint8_t>& making, std::uint32_t width, std::uint32_t height) {
+    const auto now = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    const std::size_t bytes = making.size();
+    {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        if (item.closed) return;
+        item.skipped |= item.fresh;
+        item.ready.swap(making);
+        item.fresh = true;
+        item.ready_width = width;
+        item.ready_height = height;
+        item.ready_time = now;
+        post_locked(&item);
+    }
+    making.resize(bytes);  // the delivery's first swap gives back an empty one
+}
+
+// What a device's run leaves behind it, done however the run ends (it may end by an exception: std::vector allocates).
+template <typename F>
+class AtEnd {
+public:
+    explicit AtEnd(F f) : f_(std::move(f)) {}
+    ~AtEnd() { f_(); }
+    AtEnd(const AtEnd&) = delete;
+    AtEnd& operator=(const AtEnd&) = delete;
+
+private:
+    F f_;
+};
 
 // ---- The microphone's conversion (its thread) ----------------------------------------------------------------------
 
@@ -289,7 +350,7 @@ void let_go(T*& p) noexcept {
 }
 
 // The default capture endpoint until stop: ABSENT when there is none (or it is refused), IO when it goes.
-void microphone_thread(std::shared_ptr<Item> item) {
+std::int32_t run_microphone(Item& item) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IMMDeviceEnumerator* devices = nullptr;
     IMMDevice* device = nullptr;
@@ -300,6 +361,21 @@ void microphone_thread(std::shared_ptr<Item> item) {
     std::int32_t status = LUMA_E_ABSENT;
     Converter converter;
     std::vector<float> floats;
+    const AtEnd close([&] {
+        let_go(capture);
+        let_go(client);
+        let_go(device);
+        let_go(devices);
+        if (format != nullptr) {
+            CoTaskMemFree(format);
+        }
+        if (ready != nullptr) {
+            CloseHandle(ready);
+        }
+        if (SUCCEEDED(com)) {
+            CoUninitialize();
+        }
+    });
     do {
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
                                     reinterpret_cast<void**>(&devices))) ||
@@ -328,9 +404,16 @@ void microphone_thread(std::shared_ptr<Item> item) {
             FAILED(client->Start())) {
             break;
         }
+        // The most one packet holds is the device's whole buffer: no packet allocates.
+        UINT32 most_frames = 0;
+        if (FAILED(client->GetBufferSize(&most_frames))) {
+            break;
+        }
+        floats.resize(static_cast<std::size_t>(most_frames) * in_channels);
         status = LUMA_OK;
+        device_open(item);
         const std::uint32_t bytes = bits / 8u;
-        while (!item->stop.load(std::memory_order_acquire)) {
+        while (!leave(item)) {
             (void)WaitForSingleObject(ready, 100);
             UINT32 packet = 0;
             HRESULT result = S_OK;
@@ -366,7 +449,7 @@ void microphone_thread(std::shared_ptr<Item> item) {
                     floats[i] = value;
                 }
                 (void)capture->ReleaseBuffer(frames);
-                converter.push(*item, floats.data(), frames, in_channels, in_rate);
+                converter.push(item, floats.data(), frames, in_channels, in_rate);
             }
             if (FAILED(result)) {
                 status = LUMA_E_IO;  // AUDCLNT_E_DEVICE_INVALIDATED and the like: unplugged or taken
@@ -375,27 +458,11 @@ void microphone_thread(std::shared_ptr<Item> item) {
         }
         (void)client->Stop();
     } while (false);
-    if (status != LUMA_OK) {
-        const std::lock_guard<std::mutex> lock(g_lock);
-        end_locked(item.get(), status);
-    }
-    let_go(capture);
-    let_go(client);
-    let_go(device);
-    let_go(devices);
-    if (format != nullptr) {
-        CoTaskMemFree(format);
-    }
-    if (ready != nullptr) {
-        CloseHandle(ready);
-    }
-    if (SUCCEEDED(com)) {
-        CoUninitialize();
-    }
+    return status;
 }
 
 // The first video capture source until stop, converted to RGBA rows top first.
-void camera_thread(std::shared_ptr<Item> item) {
+std::int32_t run_camera(Item& item) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool started = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
     IMFAttributes* find = nullptr;
@@ -408,6 +475,29 @@ void camera_thread(std::shared_ptr<Item> item) {
     IMFMediaType* given = nullptr;
     std::int32_t status = LUMA_E_ABSENT;
     std::vector<std::uint8_t> picture;
+    const AtEnd close([&] {
+        let_go(given);
+        let_go(wanted);
+        let_go(reader);
+        let_go(settings);
+        if (source != nullptr) {
+            (void)source->Shutdown();
+            let_go(source);
+        }
+        for (UINT32 i = 0; i < source_count; ++i) {
+            let_go(sources[i]);
+        }
+        if (sources != nullptr) {
+            CoTaskMemFree(sources);
+        }
+        let_go(find);
+        if (started) {
+            (void)MFShutdown();
+        }
+        if (SUCCEEDED(com)) {
+            CoUninitialize();
+        }
+    });
     do {
         if (!started || FAILED(MFCreateAttributes(&find, 1)) ||
             FAILED(find->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)) ||
@@ -419,11 +509,11 @@ void camera_thread(std::shared_ptr<Item> item) {
             FAILED(wanted->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32))) {
             break;
         }
-        if (item->width != 0u) {
-            (void)MFSetAttributeSize(wanted, MF_MT_FRAME_SIZE, item->width, item->height);
+        if (item.width != 0u) {
+            (void)MFSetAttributeSize(wanted, MF_MT_FRAME_SIZE, item.width, item.height);
         }
-        if (item->fps != 0u) {
-            (void)MFSetAttributeRatio(wanted, MF_MT_FRAME_RATE, item->fps, 1u);
+        if (item.fps != 0u) {
+            (void)MFSetAttributeRatio(wanted, MF_MT_FRAME_RATE, item.fps, 1u);
         }
         const DWORD stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
         if (FAILED(reader->SetCurrentMediaType(stream, nullptr, wanted))) {
@@ -442,9 +532,10 @@ void camera_thread(std::shared_ptr<Item> item) {
         }
         // RGB32's default stride is negative for rows bottom first.
         const auto stride = static_cast<std::int32_t>(MFGetAttributeUINT32(given, MF_MT_DEFAULT_STRIDE, width * 4u));
+        size_pictures(item, picture, static_cast<std::size_t>(width) * height * 4u);
         status = LUMA_OK;
-        picture.resize(static_cast<std::size_t>(width) * height * 4u);
-        while (!item->stop.load(std::memory_order_acquire)) {
+        device_open(item);
+        while (!leave(item)) {
             DWORD index = 0;
             DWORD flags = 0;
             LONGLONG when = 0;
@@ -479,19 +570,7 @@ void camera_thread(std::shared_ptr<Item> item) {
                             to[x * 4u + 3u] = 255u;
                         }
                     }
-                    const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch()).count());
-                    const std::lock_guard<std::mutex> lock(g_lock);
-                    if (!item->closed) {
-                        item->skipped |= item->fresh;
-                        item->ready.swap(picture);
-                        item->fresh = true;
-                        item->ready_width = width;
-                        item->ready_height = height;
-                        item->ready_time = now;
-                        post_locked(item.get());
-                    }
-                    picture.resize(static_cast<std::size_t>(width) * height * 4u);
+                    give_picture(item, picture, width, height);
                 }
                 (void)buffer->Unlock();
             }
@@ -499,31 +578,7 @@ void camera_thread(std::shared_ptr<Item> item) {
             let_go(sample);
         }
     } while (false);
-    if (status != LUMA_OK) {
-        const std::lock_guard<std::mutex> lock(g_lock);
-        end_locked(item.get(), status);
-    }
-    let_go(given);
-    let_go(wanted);
-    let_go(reader);
-    let_go(settings);
-    if (source != nullptr) {
-        (void)source->Shutdown();
-        let_go(source);
-    }
-    for (UINT32 i = 0; i < source_count; ++i) {
-        let_go(sources[i]);
-    }
-    if (sources != nullptr) {
-        CoTaskMemFree(sources);
-    }
-    let_go(find);
-    if (started) {
-        (void)MFShutdown();
-    }
-    if (SUCCEEDED(com)) {
-        CoUninitialize();
-    }
+    return status;
 }
 
 constexpr bool kHasDevices = true;
@@ -554,7 +609,7 @@ bool may_use(const Item& item, const char* permission) {
         return false;
     }
     while (asked->answer.load(std::memory_order_acquire) < 0) {
-        if (item.stop.load(std::memory_order_acquire)) {
+        if (leave(item)) {
             return false;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -564,13 +619,21 @@ bool may_use(const Item& item, const char* permission) {
 
 // The default input until stop: ABSENT when there is none or the app may not record (the player refused
 // RECORD_AUDIO), IO when it goes (unplugged, taken by a call).
-void microphone_thread(std::shared_ptr<Item> item) {
+std::int32_t run_microphone(Item& item) {
     AAudioStreamBuilder* builder = nullptr;
     AAudioStream* stream = nullptr;
     std::int32_t status = LUMA_E_ABSENT;
     Converter converter;
+    const AtEnd close([&] {
+        if (stream != nullptr) {
+            (void)AAudioStream_close(stream);
+        }
+        if (builder != nullptr) {
+            (void)AAudioStreamBuilder_delete(builder);
+        }
+    });
     do {
-        if (!may_use(*item, "android.permission.RECORD_AUDIO")) {
+        if (!may_use(item, "android.permission.RECORD_AUDIO")) {
             break;
         }
         if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) {
@@ -578,7 +641,7 @@ void microphone_thread(std::shared_ptr<Item> item) {
         }
         AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
         AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
-        AAudioStreamBuilder_setChannelCount(builder, static_cast<std::int32_t>(item->channels));
+        AAudioStreamBuilder_setChannelCount(builder, static_cast<std::int32_t>(item.channels));
         AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
         AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
         if (AAudioStreamBuilder_openStream(builder, &stream) != AAUDIO_OK || stream == nullptr) {
@@ -590,33 +653,25 @@ void microphone_thread(std::shared_ptr<Item> item) {
             AAudioStream_requestStart(stream) != AAUDIO_OK) {
             break;
         }
-        status = LUMA_OK;
         // A fiftieth of a second a read; a read waits at most a tenth, so stop is seen soon.
         const std::int32_t frames_a_read = std::max(in_rate / 50, 64);
         std::vector<float> floats(static_cast<std::size_t>(frames_a_read) * static_cast<std::size_t>(in_channels));
-        while (!item->stop.load(std::memory_order_acquire)) {
+        status = LUMA_OK;
+        device_open(item);
+        while (!leave(item)) {
             const aaudio_result_t got = AAudioStream_read(stream, floats.data(), frames_a_read, 100000000);
             if (got < 0) {
                 status = LUMA_E_IO;  // AAUDIO_ERROR_DISCONNECTED and the like
                 break;
             }
             if (got > 0) {
-                converter.push(*item, floats.data(), static_cast<std::size_t>(got), static_cast<std::uint32_t>(in_channels),
+                converter.push(item, floats.data(), static_cast<std::size_t>(got), static_cast<std::uint32_t>(in_channels),
                                static_cast<std::uint32_t>(in_rate));
             }
         }
         (void)AAudioStream_requestStop(stream);
     } while (false);
-    if (status != LUMA_OK) {
-        const std::lock_guard<std::mutex> lock(g_lock);
-        end_locked(item.get(), status);
-    }
-    if (stream != nullptr) {
-        (void)AAudioStream_close(stream);
-    }
-    if (builder != nullptr) {
-        (void)AAudioStreamBuilder_delete(builder);
-    }
+    return status;
 }
 
 // What the camera's own callbacks tell its thread.
@@ -641,7 +696,7 @@ inline std::uint8_t to_byte(int v) noexcept {
 
 // The first camera until stop, its YUV 4:2:0 pictures converted to RGBA rows top first: ABSENT when there is none or
 // the app may not use it (CAMERA not granted), IO when it goes.
-void camera_thread(std::shared_ptr<Item> item) {
+std::int32_t run_camera(Item& item) {
     ACameraManager* manager = ACameraManager_create();
     ACameraIdList* ids = nullptr;
     ACameraMetadata* about = nullptr;
@@ -655,8 +710,40 @@ void camera_thread(std::shared_ptr<Item> item) {
     CameraState state;
     std::int32_t status = LUMA_E_ABSENT;
     std::vector<std::uint8_t> picture;
+    const AtEnd close([&] {
+        if (session != nullptr) {
+            ACameraCaptureSession_close(session);
+        }
+        if (output != nullptr) {
+            ACaptureSessionOutput_free(output);
+        }
+        if (outputs != nullptr) {
+            ACaptureSessionOutputContainer_free(outputs);
+        }
+        if (target != nullptr) {
+            ACameraOutputTarget_free(target);
+        }
+        if (request != nullptr) {
+            ACaptureRequest_free(request);
+        }
+        if (device != nullptr) {
+            (void)ACameraDevice_close(device);
+        }
+        if (reader != nullptr) {
+            AImageReader_delete(reader);
+        }
+        if (about != nullptr) {
+            ACameraMetadata_free(about);
+        }
+        if (ids != nullptr) {
+            ACameraManager_deleteCameraIdList(ids);
+        }
+        if (manager != nullptr) {
+            ACameraManager_delete(manager);
+        }
+    });
     do {
-        if (!may_use(*item, "android.permission.CAMERA")) {
+        if (!may_use(item, "android.permission.CAMERA")) {
             break;
         }
         if (manager == nullptr || ACameraManager_getCameraIdList(manager, &ids) != ACAMERA_OK || ids == nullptr ||
@@ -680,7 +767,7 @@ void camera_thread(std::shared_ptr<Item> item) {
                         width = w;
                         height = h;
                     }
-                    if (static_cast<std::uint32_t>(w) == item->width && static_cast<std::uint32_t>(h) == item->height) {
+                    if (static_cast<std::uint32_t>(w) == item.width && static_cast<std::uint32_t>(h) == item.height) {
                         width = w;
                         height = h;
                         break;
@@ -720,11 +807,12 @@ void camera_thread(std::shared_ptr<Item> item) {
             ACameraCaptureSession_setRepeatingRequest(session, nullptr, 1, &request, nullptr) != ACAMERA_OK) {
             break;
         }
-        status = LUMA_OK;
         const auto w = static_cast<std::size_t>(width);
         const auto h = static_cast<std::size_t>(height);
-        picture.resize(w * h * 4u);
-        while (!item->stop.load(std::memory_order_acquire)) {
+        size_pictures(item, picture, w * h * 4u);
+        status = LUMA_OK;
+        device_open(item);
+        while (!leave(item)) {
             if (state.gone.load(std::memory_order_acquire)) {
                 status = LUMA_E_IO;
                 break;
@@ -772,58 +860,13 @@ void camera_thread(std::shared_ptr<Item> item) {
                         to[x * 4u + 3u] = 255u;
                     }
                 }
-                const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count());
-                const std::lock_guard<std::mutex> lock(g_lock);
-                if (!item->closed) {
-                    item->skipped |= item->fresh;
-                    item->ready.swap(picture);
-                    item->fresh = true;
-                    item->ready_width = static_cast<std::uint32_t>(width);
-                    item->ready_height = static_cast<std::uint32_t>(height);
-                    item->ready_time = now;
-                    post_locked(item.get());
-                }
-                picture.resize(w * h * 4u);
+                give_picture(item, picture, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
             }
             AImage_delete(image);
         }
         (void)ACameraCaptureSession_stopRepeating(session);
     } while (false);
-    if (status != LUMA_OK) {
-        const std::lock_guard<std::mutex> lock(g_lock);
-        end_locked(item.get(), status);
-    }
-    if (session != nullptr) {
-        ACameraCaptureSession_close(session);
-    }
-    if (output != nullptr) {
-        ACaptureSessionOutput_free(output);
-    }
-    if (outputs != nullptr) {
-        ACaptureSessionOutputContainer_free(outputs);
-    }
-    if (target != nullptr) {
-        ACameraOutputTarget_free(target);
-    }
-    if (request != nullptr) {
-        ACaptureRequest_free(request);
-    }
-    if (device != nullptr) {
-        (void)ACameraDevice_close(device);
-    }
-    if (reader != nullptr) {
-        AImageReader_delete(reader);
-    }
-    if (about != nullptr) {
-        ACameraMetadata_free(about);
-    }
-    if (ids != nullptr) {
-        ACameraManager_deleteCameraIdList(ids);
-    }
-    if (manager != nullptr) {
-        ACameraManager_delete(manager);
-    }
+    return status;
 }
 
 constexpr bool kHasDevices = true;
@@ -836,54 +879,55 @@ constexpr auto kPollWait = std::chrono::milliseconds(4);
 
 // The default recording device until stop, as float at the mod's rate and channels (SDL converts). One opened as the
 // default follows the system's default; one unplugged with nothing to follow gives silence until closed.
-void microphone_thread(std::shared_ptr<Item> item) {
+std::int32_t run_microphone(Item& item) {
     std::int32_t status = LUMA_E_ABSENT;
     SDL_AudioStream* stream = nullptr;
     Converter converter;
     std::vector<float> floats;
+    const AtEnd close([&] {
+        if (stream != nullptr) {
+            SDL_DestroyAudioStream(stream);
+        }
+    });
     do {
         if (SDL_WasInit(SDL_INIT_AUDIO) == 0u) {
             break;
         }
         SDL_AudioSpec spec{};
         spec.format = SDL_AUDIO_F32;
-        spec.channels = static_cast<int>(item->channels);
-        spec.freq = static_cast<int>(item->rate);
+        spec.channels = static_cast<int>(item.channels);
+        spec.freq = static_cast<int>(item.rate);
         stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, nullptr, nullptr);
         if (stream == nullptr || !SDL_ResumeAudioStreamDevice(stream)) {
             break;  // none, or the system refuses it: ABSENT
         }
+        const std::size_t frame_bytes = sizeof(float) * item.channels;
+        const std::size_t frames_a_read = std::max<std::size_t>(item.rate / 10u, 64u);  // a tenth of a second at most
+        floats.resize(frames_a_read * item.channels);
         status = LUMA_OK;
-        const std::size_t frame_bytes = sizeof(float) * item->channels;
-        while (!item->stop.load(std::memory_order_acquire)) {
+        device_open(item);
+        while (!leave(item)) {
             const int have = SDL_GetAudioStreamAvailable(stream);
             if (have < 0) {
                 status = LUMA_E_IO;
                 break;
             }
-            const std::size_t frames = static_cast<std::size_t>(have) / frame_bytes;
+            const std::size_t frames = std::min(static_cast<std::size_t>(have) / frame_bytes, frames_a_read);
             if (frames == 0u) {
                 std::this_thread::sleep_for(kPollWait);
                 continue;
             }
-            floats.resize(frames * item->channels);
             const int got = SDL_GetAudioStreamData(stream, floats.data(), static_cast<int>(frames * frame_bytes));
             if (got < 0) {
                 status = LUMA_E_IO;
                 break;
             }
             // Already at the mod's rate and channels: the converter only cuts blocks.
-            converter.push(*item, floats.data(), static_cast<std::size_t>(got) / frame_bytes, item->channels,
-                           item->rate);
+            converter.push(item, floats.data(), static_cast<std::size_t>(got) / frame_bytes, item.channels,
+                           item.rate);
         }
     } while (false);
-    if (status != LUMA_OK) {
-        const std::lock_guard<std::mutex> lock(g_lock);
-        end_locked(item.get(), status);
-    }
-    if (stream != nullptr) {
-        SDL_DestroyAudioStream(stream);
-    }
+    return status;
 }
 
 // SDL's camera part, started on the main thread (SDL_InitSubSystem is the main thread's) during its event pumping.
@@ -917,7 +961,7 @@ bool camera_part(const Item& item) {
         if (part >= 2) {
             return part == 2;
         }
-        if (item.stop.load(std::memory_order_acquire)) {
+        if (leave(item)) {
             return false;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -969,13 +1013,21 @@ bool camera_present(SDL_CameraID id) {
 }
 
 // The first camera until stop, at its own format nearest the one asked, converted by SDL to RGBA rows top first.
-void camera_thread(std::shared_ptr<Item> item) {
+std::int32_t run_camera(Item& item) {
     std::int32_t status = LUMA_E_ABSENT;
     SDL_Camera* camera = nullptr;
     bool holds = false;  // in g_camera_handover, from the claim (or the open after its bound) to the let-go
     std::vector<std::uint8_t> picture;
+    const AtEnd close([&] {
+        if (camera != nullptr) {
+            SDL_CloseCamera(camera);
+        }
+        if (holds) {
+            g_camera_handover.let_go(&item);  // after the device is closed (or its open failed): the next open may have it
+        }
+    });
     do {
-        if (!camera_part(*item)) {
+        if (!camera_part(item)) {
             break;
         }
         int count = 0;
@@ -987,32 +1039,36 @@ void camera_thread(std::shared_ptr<Item> item) {
         }
         // A camera closed just before (the same mod's, opening it again at another size) lets the device go first; the claim
         // is made before the open, so a close during the open makes this thread the one the next open waits for.
-        holds = g_camera_handover.claim(item.get(), item->stop, std::chrono::steady_clock::now() + kHandoverWait);
-        if (!holds && item->stop.load(std::memory_order_acquire)) {
+        holds = g_camera_handover.claim(&item, item.stop, std::chrono::steady_clock::now() + kHandoverWait);
+        if (!holds && leave(item)) {
             break;  // closed before or while it waited: no event follows a close
         }
-        SDL_CameraSpec spec = nearest_format(id, item->width, item->height, item->fps);
+        SDL_CameraSpec spec = nearest_format(id, item.width, item.height, item.fps);
         spec.format = SDL_PIXELFORMAT_RGBA32;  // bytes R, G, B, A in memory
         camera = SDL_OpenCamera(id, spec.width > 0 ? &spec : nullptr);
         if (camera == nullptr) {
             break;
         }
         if (!holds) {  // the bound passed with a closed holder still there, and the open worked all the same
-            g_camera_handover.hold(item.get(), &item->stop);
+            g_camera_handover.hold(&item, &item.stop);
             holds = true;
         }
         // The system may ask the player (PipeWire's camera portal): until then no frame comes.
         SDL_CameraPermissionState permission = SDL_CAMERA_PERMISSION_STATE_PENDING;
-        while (!item->stop.load(std::memory_order_acquire) &&
+        while (!leave(item) &&
                (permission = SDL_GetCameraPermissionState(camera)) == SDL_CAMERA_PERMISSION_STATE_PENDING) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         if (permission != SDL_CAMERA_PERMISSION_STATE_APPROVED) {
             break;  // refused, or closed while asked: ABSENT (no event follows a close)
         }
+        if (SDL_CameraSpec given{}; SDL_GetCameraFormat(camera, &given) && given.width > 0 && given.height > 0) {
+            size_pictures(item, picture, static_cast<std::size_t>(given.width) * static_cast<std::size_t>(given.height) * 4u);
+        }
         status = LUMA_OK;
+        device_open(item);
         auto looked = std::chrono::steady_clock::now();
-        while (!item->stop.load(std::memory_order_acquire)) {
+        while (!leave(item)) {
             // An unplugged camera gives blank frames until closed (SDL's zombie, still in its list while open): its removal
             // event is the end, looked for before each frame; its leaving the list too, once a second.
             if (g_removed_cameras.removed(id)) {
@@ -1037,109 +1093,134 @@ void camera_thread(std::shared_ptr<Item> item) {
             const std::size_t row = static_cast<std::size_t>(width) * 4u;
             if (frame->format == SDL_PIXELFORMAT_RGBA32 && width != 0u && height != 0u && frame->pixels != nullptr &&
                 static_cast<std::size_t>(frame->pitch) >= row) {
-                picture.resize(row * height);
-                for (std::uint32_t y = 0; y < height; ++y) {
-                    std::memcpy(picture.data() + y * row,
-                                static_cast<const std::uint8_t*>(frame->pixels) + static_cast<std::size_t>(y) * frame->pitch,
-                                row);
+                {
+                    const AtEnd release([&] { SDL_ReleaseCameraFrame(camera, frame); });
+                    picture.resize(row * height);  // another size only where the camera changed its own
+                    for (std::uint32_t y = 0; y < height; ++y) {
+                        std::memcpy(picture.data() + y * row,
+                                    static_cast<const std::uint8_t*>(frame->pixels) + static_cast<std::size_t>(y) * frame->pitch,
+                                    row);
+                    }
                 }
-                SDL_ReleaseCameraFrame(camera, frame);
                 for (std::size_t i = 3u; i < picture.size(); i += 4u) {
                     picture[i] = 255u;  // alpha opaque
                 }
-                const auto stamp = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count());
-                const std::lock_guard<std::mutex> lock(g_lock);
-                if (!item->closed) {
-                    item->skipped |= item->fresh;
-                    item->ready.swap(picture);
-                    item->fresh = true;
-                    item->ready_width = width;
-                    item->ready_height = height;
-                    item->ready_time = stamp;
-                    post_locked(item.get());
-                }
+                give_picture(item, picture, width, height);
             } else {
                 SDL_ReleaseCameraFrame(camera, frame);
             }
         }
     } while (false);
-    if (status != LUMA_OK) {
-        const std::lock_guard<std::mutex> lock(g_lock);
-        end_locked(item.get(), status);
-    }
-    if (camera != nullptr) {
-        SDL_CloseCamera(camera);
-    }
-    if (holds) {
-        g_camera_handover.let_go(item.get());  // after the device is closed (or its open failed): the next open may have it
-    }
+    return status;
 }
 
 constexpr bool kHasDevices = true;
 #elif defined(NEBULA_CAPTURE_APPLE)
 
-// Apple: AVFoundation (luma_capture_apple.mm) runs the device on this thread and calls back with what it heard or saw.
+// Apple: AVFoundation (luma_capture_apple.mm) runs the device on this thread and calls back with what it heard or saw, on
+// threads of the system's, which nothing thrown may reach: no memory there ends the run.
 struct AppleRun {
     Item* item;
     Converter converter;
     std::vector<std::uint8_t> picture;
+    bool opened = false;
+    std::atomic<std::int32_t> failed{LUMA_OK};
+
+    template <typename F>
+    void given(F&& take) noexcept {
+        if (failed.load(std::memory_order_acquire) != LUMA_OK) return;
+        try {
+            if (!opened) {
+                opened = true;
+                device_open(*item);
+            }
+            take();
+        } catch (const std::bad_alloc&) {
+            failed.store(LUMA_E_MEMORY, std::memory_order_release);
+        } catch (...) {
+            failed.store(LUMA_E_IO, std::memory_order_release);
+        }
+    }
+    std::int32_t ended(std::int32_t status) const noexcept {
+        const std::int32_t own = failed.load(std::memory_order_acquire);
+        return own != LUMA_OK ? own : status;
+    }
 };
 
 bool apple_stopped(void* user) {
-    return static_cast<AppleRun*>(user)->item->stop.load(std::memory_order_acquire);
+    const auto* run = static_cast<const AppleRun*>(user);
+    return leave(*run->item) || run->failed.load(std::memory_order_acquire) != LUMA_OK;
 }
 
-void microphone_thread(std::shared_ptr<Item> item) {
-    AppleRun run{item.get(), {}, {}};
-    const std::int32_t status = apple::run_microphone(
-        item->rate, item->channels, apple_stopped,
+std::int32_t run_microphone(Item& item) {
+    AppleRun run{&item};
+    return run.ended(apple::run_microphone(
+        item.rate, item.channels, apple_stopped,
         [](void* user, const float* samples, std::size_t frames) {
             auto* run = static_cast<AppleRun*>(user);
             // Already at the mod's rate and channels: the converter only cuts blocks.
-            run->converter.push(*run->item, samples, frames, run->item->channels, run->item->rate);
+            run->given([&] { run->converter.push(*run->item, samples, frames, run->item->channels, run->item->rate); });
         },
-        &run);
-    if (status != LUMA_OK) {
-        const std::lock_guard<std::mutex> lock(g_lock);
-        end_locked(item.get(), status);
-    }
+        &run));
 }
 
-void camera_thread(std::shared_ptr<Item> item) {
-    AppleRun run{item.get(), {}, {}};
-    const std::int32_t status = apple::run_camera(
-        item->width, item->height, item->fps, apple_stopped,
+std::int32_t run_camera(Item& item) {
+    AppleRun run{&item};
+    return run.ended(apple::run_camera(
+        item.width, item.height, item.fps, apple_stopped,
         [](void* user, const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height) {
             auto* run = static_cast<AppleRun*>(user);
-            Item& item = *run->item;
-            run->picture.assign(rgba, rgba + static_cast<std::size_t>(width) * height * 4u);
-            const auto stamp = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count());
-            const std::lock_guard<std::mutex> lock(g_lock);
-            if (!item.closed) {
-                item.skipped |= item.fresh;
-                item.ready.swap(run->picture);
-                item.fresh = true;
-                item.ready_width = width;
-                item.ready_height = height;
-                item.ready_time = stamp;
-                post_locked(&item);
-            }
+            run->given([&] {
+                const std::size_t bytes = static_cast<std::size_t>(width) * height * 4u;
+                if (run->picture.size() != bytes) size_pictures(*run->item, run->picture, bytes);
+                std::memcpy(run->picture.data(), rgba, bytes);
+                give_picture(*run->item, run->picture, width, height);
+            });
         },
-        &run);
-    if (status != LUMA_OK) {
-        const std::lock_guard<std::mutex> lock(g_lock);
-        end_locked(item.get(), status);
-    }
+        &run));
 }
 
 constexpr bool kHasDevices = true;
 #else
 constexpr bool kHasDevices = false;
-void microphone_thread(std::shared_ptr<Item>) {}
-void camera_thread(std::shared_ptr<Item>) {}
+std::int32_t run_microphone(Item&) { return LUMA_E_ABSENT; }
+std::int32_t run_camera(Item&) { return LUMA_E_ABSENT; }
 #endif
+
+// One run of an item's device: its answer, the device let go. Nothing thrown leaves it (that would end the game): no memory
+// is LUMA_E_MEMORY, the mod's ENDED event (M-17).
+std::int32_t run_device(Item& item) noexcept {
+    std::int32_t status = LUMA_E_IO;
+    try {
+        status = g_test_device != nullptr ? g_test_device(TestDevice{&item}) : item.camera ? run_camera(item) : run_microphone(item);
+    } catch (const std::bad_alloc&) {
+        status = LUMA_E_MEMORY;
+    } catch (...) {
+        status = LUMA_E_IO;
+    }
+    const std::lock_guard<std::mutex> lock(g_lock);
+    item.open = false;
+    return status;
+}
+
+// An item's thread: its device, run again each time the window comes back, until the mod closes it or it ends by itself.
+void device_thread(std::shared_ptr<Item> item) noexcept {
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lock(g_lock);
+            g_shown.wait(lock, [&] { return item->stop.load(std::memory_order_acquire) || !g_hold_devices.load(std::memory_order_acquire); });
+            if (item->stop.load(std::memory_order_acquire)) return;
+        }
+        const std::int32_t status = run_device(*item);
+        // Let go before it was had (the system's question to the player puts the app behind it on a phone): asked again.
+        if (status == LUMA_E_ABSENT && g_hold_devices.load(std::memory_order_acquire)) continue;
+        if (status != LUMA_OK) {
+            const std::lock_guard<std::mutex> lock(g_lock);
+            end_locked(item.get(), status);
+            return;
+        }
+    }
+}
 
 // ---- Deliveries (game thread) --------------------------------------------------------------------------------------
 
@@ -1239,13 +1320,14 @@ std::int32_t open_item(const LumaMod* mod, const char* where, bool camera, LumaE
     item->node.event.drop = drop;
     item->node.item = item.get();
     item->mod = mod;
+    if (const char* id = mod_kernel()->mod_id(mod)) item->mod_id = id;
     item->fn = fn;
     item->user = user;
     item->camera = camera;
     try {
         const std::lock_guard<std::mutex> lock(g_lock);
         g_items.reserve(g_items.size() + 1u);
-        std::thread(camera ? camera_thread : microphone_thread, item).detach();
+        std::thread(device_thread, item).detach();
         item->handle = g_next_handle.fetch_add(1, std::memory_order_relaxed);
         (void)luma_value_out(mod_kernel(), mod, out, item->handle);
         g_items.push_back(item);
@@ -1265,6 +1347,7 @@ std::int32_t close_item(const LumaMod* mod, const char* where, bool camera, Luma
         if (item->mod == mod && item->handle == handle && item->camera == camera && !item->closed) {
             item->closed = true;
             item->stop.store(true, std::memory_order_release);
+            g_shown.notify_all();
             reap_locked();
             return LUMA_OK;
         }
@@ -1379,6 +1462,7 @@ void mod_gone(void*, const LumaMod* mod) {
             item->stop.store(true, std::memory_order_release);
         }
     }
+    g_shown.notify_all();
     reap_locked();
 }
 
@@ -1418,5 +1502,29 @@ const LumaServiceProvider* const kProviders[] = {&kMicrophoneProvider, &kCameraP
 std::span<const LumaServiceProvider* const> providers(void (*)(const char*)) noexcept {
     return kProviders;
 }
+
+std::vector<DeviceInUse> devices_in_use() {
+    std::vector<DeviceInUse> out;
+    const std::lock_guard<std::mutex> lock(g_lock);
+    for (const std::shared_ptr<Item>& item : g_items) {
+        if (item->open && !item->closed) out.push_back({item->mod_id, item->camera});
+    }
+    return out;
+}
+
+void set_window_hidden(bool hidden, bool player_allows) noexcept {
+    const std::lock_guard<std::mutex> lock(g_lock);
+    g_hold_devices.store(hidden && !player_allows, std::memory_order_release);
+    g_shown.notify_all();
+}
+
+bool TestDevice::leave() const noexcept { return luma_capture::leave(*static_cast<const Item*>(item)); }
+void TestDevice::opened() const noexcept { device_open(*static_cast<Item*>(item)); }
+void TestDevice::heard(const float* samples, std::size_t frames, std::uint32_t channels, std::uint32_t rate) const {
+    Converter converter;
+    converter.push(*static_cast<Item*>(item), samples, frames, channels, rate);
+}
+
+void set_test_device(std::int32_t (*run)(const TestDevice& device)) noexcept { g_test_device = run; }
 
 }  // namespace galaxy::luma_capture

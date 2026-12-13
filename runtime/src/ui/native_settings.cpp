@@ -2802,6 +2802,8 @@ std::string s_mod_forget_ask;
 // and again after a rescan or a FORGET, never each frame. Under s_mods_mutex.
 std::vector<galaxy::luma_mods::KeptMod> s_mods_kept;
 bool s_mods_kept_read = false;
+// What each mod's files take of the Exchange folder (services/fs.md 1), read as the log's page opens. Under s_mods_mutex.
+std::vector<galaxy::luma_fs::ExchangeUse> s_exchange_use;
 
 // A mod as the MODS page names it: its own name (a .luma's, a resource pack's), else its folder's.
 std::string mod_title(const galaxy::mods::ModInfo& mod) {
@@ -3718,6 +3720,19 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
             one.checked = result.checked;
             one.refused = result.refused;
             one.findings = std::move(result.findings);
+            // What another archive held that no mod may have is said, with the first few names (M-7). A package that holds
+            // any is refused, its findings naming each.
+            if (result.ok && result.skipped != 0u) {
+                std::string names;
+                for (const std::string& name : result.skipped_names) names += (names.empty() ? "" : ", ") + name;
+                if (result.skipped > result.skipped_names.size()) names += ", ...";
+                const std::string count = std::to_string(result.skipped);
+                std::string text = galaxy::modlog::row_words("Mods.EntriesLeftOut", one.title, {{"n", count}, {"names", names}});
+                if (text.empty()) {  // a game library of another release has no such row
+                    text = count + " entries were left out, because a mod may not have links or names that lead out of its folder: " + names;
+                }
+                one.findings.push_back({false, 0u, one.source, std::move(text), 0u, 0u});
+            }
             if (result.older) one.older = sources[i];
             if (result.ok && !result.already && !result.id.empty()) {
                 if (const std::optional<galaxy::luma::Manifest> manifest = galaxy::luma::read_manifest(folder / result.id)) {
@@ -3851,6 +3866,7 @@ std::string mod_details(const galaxy::mods::ModInfo& mod) {
 
 void close_mod_options(const RenderConfig& render);
 void add_kept_rows_locked(std::vector<SettingsRow>& rows);
+void add_exchange_rows_locked(std::vector<SettingsRow>& rows);
 void close_import_page(const RenderConfig& render);
 
 void open_mod_about();
@@ -3945,6 +3961,7 @@ std::vector<SettingsRow> log_page(const std::vector<galaxy::mods::ModInfo>& mods
         modscreen_facts_locked("nebula", "log", rows.data(), rows.size());
     }
     add_kept_rows_locked(rows);
+    add_exchange_rows_locked(rows);
     const std::vector<galaxy::modlog::PageEntry> entries = galaxy::modlog::entries();
     std::vector<galaxy::modlog::PageMod> said = galaxy::modlog::mods();
     const auto place_of = [&mods](const std::string& id) {
@@ -4042,6 +4059,7 @@ std::string mod_log_word_locked() {
 void open_mod_log_locked() {
     s_mod_log_open = true;
     s_mod_log_facts = false;
+    galaxy::luma_fs::exchange_use(s_exchange_use);
     s_mod_options.clear();
     s_mod_held.clear();
     const bool safe = galaxy::mods::safe_start() != galaxy::mods::SafeStart::kNo;
@@ -5006,6 +5024,22 @@ void add_kept_rows_locked(std::vector<SettingsRow>& rows) {
                                        {"size", kept_size_text(kept.save_bytes + kept.data_bytes, id)}}));
         row.key = "kept:" + id;
         row.names = 1u | 4u;  // both already in the played language
+        rows.push_back(std::move(row));
+    }
+}
+
+// What each mod takes of the Exchange folder, which the player and every allowed mod share, on the log's page: "{mod}:
+// {size} of {most} in the Exchange folder" (services/fs.md 1). Nothing when no mod has a file there. With s_mods_mutex held.
+void add_exchange_rows_locked(std::vector<SettingsRow>& rows) {
+    if (s_exchange_use.empty()) return;
+    rows.push_back(SettingsRow{"EXCHANGE FOLDER", {}, nullptr, {}, true});
+    for (const galaxy::luma_fs::ExchangeUse& use : s_exchange_use) {
+        SettingsRow row{galaxy::modlog::row_words("Mods.ExchangeUse", use.id,
+                                                  {{"size", kept_size_text(use.bytes, use.id)},
+                                                   {"most", kept_size_text(galaxy::luma_fs::kExchangeShare, use.id)}}),
+                        {}, nullptr, {}};
+        row.key = "exchange:" + use.id;
+        row.names = 1u;  // already in the played language
         rows.push_back(std::move(row));
     }
 }
