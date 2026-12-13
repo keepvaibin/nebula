@@ -637,6 +637,14 @@ galaxy_test(galaxy_update_tests SOURCES ${rt}/update/update.cpp ${rt}/update/upd
 # The net services through a kernel of the test's own: redirects between two servers, a pipe's rights, the address rules.
 galaxy_test(galaxy_luma_net_tests SOURCES ${rt}/luma_net_tests.cpp LIBS galaxy_native_host)
 target_compile_definitions(galaxy_luma_net_tests PRIVATE NET_CERTIFICATES="${CMAKE_CURRENT_SOURCE_DIR}/tests/mods/net/mods/net-http/certs")
+# What the validator is given by the game.
+galaxy_test(galaxy_mod_check_tests SOURCES ${rt}/mod_check_tests.cpp LIBS galaxy_native_host)
+target_include_directories(galaxy_mod_check_tests PRIVATE ${rt})
+# A mod's reload through the host's loader, with a real library and a stand-in for the game module.
+add_library(galaxy_mod_reload_test_mod MODULE ${rt}/mod_reload_test_mod.cpp)
+galaxy_test(galaxy_mod_reload_tests SOURCES ${rt}/mod_reload_tests.cpp LIBS galaxy_native_host)
+target_compile_definitions(galaxy_mod_reload_tests PRIVATE TEST_MOD_LIBRARY="$<TARGET_FILE:galaxy_mod_reload_test_mod>")
+add_dependencies(galaxy_mod_reload_tests galaxy_mod_reload_test_mod)
 galaxy_test(galaxy_live_controls_engine_tests SOURCES ${rt}/input/live_controls_engine_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_input_hotplug_tests SOURCES ${rt}/input/input_hotplug_tests.cpp LIBS galaxy_native_host)
 galaxy_test(galaxy_raw_mouse_win32_tests SOURCES ${rt}/input/raw_mouse_win32_tests.cpp LIBS galaxy_native_host)

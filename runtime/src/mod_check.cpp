@@ -9,6 +9,7 @@
 #include "galaxy/luma_game_store.h"
 #include "galaxy/mods.h"
 #include "galaxy/platform_paths.h"
+#include "galaxy/sha256.h"
 
 #include <luma.h>
 
@@ -33,12 +34,10 @@
 
 namespace galaxy::modlog::check {
 
-const Validator* validator() {
-    static Validator found;
-    static bool looked = false;
-    static bool ok = false;
-    if (looked) return ok ? &found : nullptr;
-    looked = true;
+namespace {
+
+std::optional<Validator> load_validator() {
+    Validator found;
 #if defined(__APPLE__)
     found = {&luma_validate, &luma_report_state, &luma_report_invalid, &luma_report_count, &luma_report_at,
              &luma_report_kept, &luma_report_free, &luma_report_read_kept, &luma_report_id, &luma_report_after_start,
@@ -58,7 +57,7 @@ const Validator* validator() {
 #endif
     if (library == nullptr) {
         std::fprintf(stderr, "[modlog] the check did not run: the importer's library did not load\n");
-        return nullptr;
+        return std::nullopt;
     }
     found.validate = reinterpret_cast<decltype(found.validate)>(symbol("luma_validate"));
     found.state = reinterpret_cast<decltype(found.state)>(symbol("luma_report_state"));
@@ -83,10 +82,18 @@ const Validator* validator() {
     found.export_pack = reinterpret_cast<decltype(found.export_pack)>(symbol("luma_export_pack"));
     found.export_error = reinterpret_cast<decltype(found.export_error)>(symbol("luma_export_error"));
 #endif
-    ok = found.validate != nullptr && found.state != nullptr && found.invalid != nullptr && found.count != nullptr &&
+    const bool ok = found.validate != nullptr && found.state != nullptr && found.invalid != nullptr && found.count != nullptr &&
          found.at != nullptr && found.kept != nullptr && found.release != nullptr;
     if (!ok) std::fprintf(stderr, "[modlog] the check did not run: the importer's library lacks luma_validate\n");
-    return ok ? &found : nullptr;
+    return ok ? std::optional<Validator>(found) : std::nullopt;
+}
+
+}  // namespace
+
+const Validator* validator() {
+    // Once, whichever thread asks first; one that asks meanwhile waits for the library to load (M-19).
+    static const std::optional<Validator> found = load_validator();
+    return found ? &*found : nullptr;
 }
 
 std::string store_key(const galaxy::assets::AssetStore& store) {
@@ -202,34 +209,50 @@ bool check_post_text(std::string_view text, std::string& why) {
     return false;
 }
 
+Description read_tables(const std::filesystem::path& package) {
+    Description d;
+    const std::filesystem::path folder = package.empty() ? std::filesystem::path{} : package / "luma";
+    std::error_code error;
+    // A package's luma folder holds the tables beside the mods it ships; LumaLink's target.json is written from them. An
+    // installed game runs from versions/<version>.
+    bool holds_tables = false;
+    if (!folder.empty() && std::filesystem::is_directory(folder, error)) {
+        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+            holds_tables = holds_tables || it->path().filename() != "mods";
+        }
+    }
+    const bool installed = !package.empty() && (std::filesystem::is_regular_file(folder / "target.json", error) ||
+                                                package.parent_path().filename() == "versions");
+    std::string why;
+    if (holds_tables) {
+        if (!read_description(folder, d, why)) {
+            if (why.empty()) why = galaxy::path_text(folder) + " cannot be read";
+        } else if (d.names.empty()) {
+            why = "no function rows under " + galaxy::path_text(folder);
+        } else if (installed && (d.types.empty() || d.services.empty() || d.placement.empty())) {
+            why = std::string(d.types.empty() ? "luma_types.json" : d.services.empty() ? "luma_services.json" : "smg_game.luma-placement.json") +
+                  " is missing under " + galaxy::path_text(folder);
+        }
+    } else if (installed) {
+        why = "the game's tables are missing under " + galaxy::path_text(folder);
+    }
+    // Neither: a development build's folder or a device whose package is no folder. Those rules then go unchecked, said once.
+    if (!why.empty()) {
+        std::fprintf(stderr, "[modlog] no mod can be checked: the game's self-description is not whole: %s\n", why.c_str());
+        d = Description{};
+        d.problem = std::move(why);
+    } else if (d.names.empty()) {
+        std::fprintf(stderr, "[modlog] this build has no self-description: the rules on names and types are not checked\n");
+    }
+    // Over each part and its length: a game of other rows, types, services or facts checks every rule again.
+    Sha256 hash;
+    for (const std::string* part : {&d.names, &d.types, &d.services, &d.placement}) hash.part(*part);
+    d.key = d.names.empty() ? std::string("-") : hash.hex();
+    return d;
+}
+
 const Description& description() {
-    static const Description found = [] {
-        Description d;
-        const std::filesystem::path package = galaxy::package_directory();
-        const std::filesystem::path folder = package.empty() ? std::filesystem::path{} : package / "luma";
-        std::error_code error;
-        std::string why;
-        if (folder.empty() || !std::filesystem::is_directory(folder, error)) {
-            // A development build or a device with no self-description: as before, those rules go unchecked.
-        } else if (!read_description(folder, d, why) || d.names.empty()) {
-            if (why.empty()) why = "no function rows under " + galaxy::path_text(folder);
-            std::fprintf(stderr, "[modlog] the game's self-description is not used: %s\n", why.c_str());
-            d = Description{};
-        }
-        // FNV-1a over each part and its length: a game of other rows, types, services or facts checks every rule again.
-        std::uint64_t h = 0xcbf29ce484222325ull;
-        const auto mix = [&h](std::string_view bytes) {
-            for (const char c : bytes) h = (h ^ static_cast<unsigned char>(c)) * 0x100000001b3ull;
-        };
-        for (const std::string* part : {&d.names, &d.types, &d.services, &d.placement}) {
-            mix(std::to_string(part->size()) + ":");
-            mix(*part);
-        }
-        char hex[17];
-        std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(h));
-        d.key = d.names.empty() ? std::string("-") : std::string(hex);
-        return d;
-    }();
+    static const Description found = read_tables(galaxy::package_directory());
     return found;
 }
 
@@ -257,8 +280,13 @@ void fill_input(CallInput& call, const std::filesystem::path& file, const Game& 
     input.position = UINT32_MAX;
     // The code's names and types, the services catalog, and the factory's classes, so only a placement of a class no
     // list names waits for the check after the mods' start. The validator takes the others only with the names.
-    const Description& self = description();
-    if (!self.names.empty()) {
+    const Description& self = game.self != nullptr ? *game.self : description();
+    if (!self.problem.empty()) {
+        // Tables that should be here and are not (M-19): given as a line that is no row, which the validator answers with
+        // L807 in the player's words, as for tables it cannot read. Never checked without them.
+        input.names = self.problem.data();
+        input.names_size = self.problem.size();
+    } else if (!self.names.empty()) {
         input.names = self.names.data();
         input.names_size = self.names.size();
         if (!self.types.empty()) {

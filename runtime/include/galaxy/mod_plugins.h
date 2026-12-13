@@ -232,7 +232,7 @@ void dev_frame();
 [[nodiscard]] std::uint64_t texture_reload_asked() noexcept;
 void texture_reload_served(std::uint64_t asked, bool packs_on) noexcept;
 // Dev Mode's tables and messages reloads (CONTRACT-M1-M2 8.3). The host's cook of the session's mods again, run on a
-// thread of the reload's own: the mods planned again on the game's own files and cooked to a new store, which then
+// thread of the reloads' own: the mods planned again on the game's own files and cooked to a new store, which then
 // stands for the attached one (AssetStore::replace_overlay). Without it (a host that cooks no mods) both kinds are
 // answered not ok.
 struct OverlayRecook {
@@ -244,10 +244,14 @@ struct OverlayRecook {
     std::size_t programs = 0; // shaders: the mods' programs built and loaded (those whose text changed)
     std::string why;          // not ok, or restart: why (a shader's compile error: the compiler's words)
 };
-// The host's cook of the session's mods again (Dev Mode's tables, messages and shaders reloads), on a thread of its own.
+// The host's cook of the session's mods again (Dev Mode's tables, messages and shaders reloads), on the reloads' worker, so
+// one cook at a time and in the order asked.
 // `shaders`: the mods' programs whose text changed are built and loaded before the cooked files are put in place; a
 // compile error leaves the last cook and its programs as they were.
 void set_overlay_recook(OverlayRecook (*recook)(bool shaders)) noexcept;
+// The cook (on its thread) right before it puts its files in place: true when it still may. False: the game stopped waiting
+// and has said the reload failed, so nothing may change any more.
+[[nodiscard]] bool overlay_recook_turn() noexcept;
 // When a recook changed messages, the game reads them again (game thread): whenever text_reload_asked() is not the number
 // it last took, it reads its messages from the store as it is now and says text_reload_served with that number.
 [[nodiscard]] std::uint64_t text_reload_asked() noexcept;

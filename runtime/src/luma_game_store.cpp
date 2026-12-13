@@ -5,7 +5,9 @@
 
 #include <cstring>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace galaxy {
 
@@ -62,7 +64,7 @@ std::uint32_t LumaGameStoreView::path(void* context, const char* lower, char* ou
 
 std::uint32_t LumaGameStoreView::table(void* context, const char* path, const std::uint8_t** bytes,
                                        std::uint64_t* bytes_size, const char** store_path) {
-    auto* const self = static_cast<LumaGameStoreView*>(context);
+    const auto* const self = static_cast<const LumaGameStoreView*>(context);
     if (bytes == nullptr || bytes_size == nullptr) return 0;
     *bytes = nullptr;
     *bytes_size = 0;
@@ -77,10 +79,12 @@ std::uint32_t LumaGameStoreView::table(void* context, const char* path, const st
     const std::uint8_t* const mapped = self->assets_.map(entry->position, static_cast<std::size_t>(entry->length));
     // A file the store cannot give is no table here, as PakStore's read error is.
     if (mapped == nullptr || std::memcmp(mapped, kTableMagic, sizeof(kTableMagic)) != 0) return 0;
-    self->table_path_ = std::move(found);
+    // Each thread's own: the validator copies it before it asks again, and another check's thread never writes it (M-26).
+    thread_local std::string last;
+    last = std::move(found);
     *bytes = mapped;
     *bytes_size = entry->length;
-    if (store_path != nullptr) *store_path = self->table_path_.c_str();
+    if (store_path != nullptr) *store_path = last.c_str();
     return 1;
 }
 

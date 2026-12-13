@@ -74,6 +74,8 @@ struct Game {
     // A row of the game's text table in the played language, "" where it has none (modlog::row_words): the game's
     // checks give it; the Android launcher has no game text, and its host sentences stay as written.
     std::string (*words)(const char* row) = nullptr;
+    // The game's self-description to check against (a test's); null: this install's, description().
+    const struct Description* self = nullptr;
 };
 
 // What identifies a store's content for a kept report (LumaValidateInput.store_key): its version and the game it came
@@ -84,14 +86,19 @@ std::string store_key(const galaxy::assets::AssetStore& store);
 // placements as the tool does: every `.rows` file's lines (in path order), the types file (luma_types.json), the
 // services catalog (luma_services.json) and the placement facts (smg_game.luma-placement.json, at the folder's top).
 // Read once, from the `luma` folder beside the running program (an installed game's versions/<v>/luma); all empty when
-// there is none or it does not read as one (said once on stderr): those rules then go unchecked, as before.
+// there is none in a development build or on a device whose package is no folder: those rules then go unchecked, said once on
+// stderr. A package that should hold them and does not, or tables that do not read: `problem` says which, and every mod is
+// refused (L807) until Nebula is installed again (M-19).
 struct Description {
     std::string names;
     std::string types;
     std::string services;
     std::string placement;
     std::string key;  // what identifies them for a kept report: "-" when there is none
+    std::string problem;
 };
+// The tables of the package in `package` (platform_paths.h package_directory).
+[[nodiscard]] Description read_tables(const std::filesystem::path& package);
 const Description& description();
 
 // One finding as kept: code, level (0 an error), line, column, file, played text, English text.
