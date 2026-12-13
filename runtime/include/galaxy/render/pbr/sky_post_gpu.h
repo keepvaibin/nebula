@@ -121,8 +121,8 @@ enum class GpuWork : std::uint8_t {
     Compute,     // `file` and `entry` with `binds`
     Clear,       // zeros into `image`, a buffer, by a copy
     Fill,        // GpuPlan::fills[index]
-    SunMap,      // GpuPlan::enhanced.sun[index] into a slice of SunMaps, cleared to 1 first; the casters by the renderer
-    LampFace,    // GpuPlan::enhanced.faces[index] into its square of LampAtlas, that square cleared to 1 first
+    SunMap,      // the casters into GpuPlan::enhanced.sun[index], a slice of SunMaps, cleared to 1 first
+    LampFace,    // and into GpuPlan::enhanced.faces[index], a square of LampAtlas, that square cleared to 1 first
     Renderer     // a step of the renderer's own
 };
 enum class RendererStep : std::uint8_t {
@@ -166,6 +166,23 @@ struct GpuRegister {
     bool buffer;
 };
 std::vector<GpuRegister> gpu_registers(const GpuProgram& program);
+
+// Something that throws a shadow, drawn into the maps by casters.hlsl out of the tracer's own tables (GpuPass::scene).
+struct GpuCaster {
+    std::uint32_t item = 0, triangles = 0;   // an item of t1 that names a mesh
+    bool holes = false;                      // a cut-out or a clipped part: its texels are asked
+    float3 middle;                           // a ball about it, in the eye's space
+    float radius = 0.0f;
+};
+// Its constants: the map's rows and the item, b2 for Direct3D 12 and the push constants for Vulkan.
+struct GpuCasterDraw {
+    float4 clip[4];
+    std::uint32_t item;
+};
+// Whether any of it can lie between a map's light and what the map covers.
+bool gpu_caster_in(const float4 (&clip)[4], const GpuCaster& caster);
+// The vertex program, and the one a caster with holes has beside it.
+std::span<const GpuProgram, 2> gpu_caster_programs();
 
 // Bytes from the CPU into an image.
 struct GpuFill {

@@ -15,6 +15,7 @@ constexpr std::uint32_t kPlainReads = 6, kPlainWrites = 2, kSceneFirst = 4, kSce
 constexpr std::uint32_t kPlainViews = kPlainReads + kPlainWrites, kSceneViews = kSceneReads + 1 + kSceneWrites;
 enum PlainParameter : UINT { kFrameWords, kPassWords, kPlainTable, kPlainParameters };
 enum SceneParameter : UINT { kSceneFrame, kScenePass, kSceneItems, kSceneMeshes, kSceneTable = kSceneMeshes + 9, kSceneTextures, kSceneParameters };
+enum CasterParameter : UINT { kCasterFrame, kCasterDraw, kCasterItems, kCasterMeshes, kCasterTextures = kCasterMeshes + 9, kCasterParameters };
 
 struct Formats {
     DXGI_FORMAT resource, read, write;
@@ -125,10 +126,21 @@ bool SkyPostD3D12::start(ID3D12Device* device, const ShaderBytes& shaders, std::
     const D3D12_STATIC_SAMPLER_DESC two[]{sampler(0, GpuSampler::LinearWrap), sampler(1, GpuSampler::LinearClamp), sampler(2, GpuSampler::NoNearer)};
     scene_ = signature(device, b, two, why);
 
+    D3D12_ROOT_PARAMETER c[kCasterParameters]{};
+    c[kCasterFrame] = words(D3D12_ROOT_PARAMETER_TYPE_CBV, 0);
+    c[kCasterDraw].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    c[kCasterDraw].Constants = {2, 0, sizeof(GpuCasterDraw) / 4};
+    c[kCasterItems] = words(D3D12_ROOT_PARAMETER_TYPE_SRV, 1);
+    for (UINT n = 0; n < 9; ++n) {
+        c[kCasterMeshes + n] = words(D3D12_ROOT_PARAMETER_TYPE_SRV, 21 + n);
+    }
+    c[kCasterTextures] = table(textures);
+    casts_ = signature(device, c, two, why);
+
     D3D12_DESCRIPTOR_HEAP_DESC heap{};
     heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
     heap.NumDescriptors = kPbrSunMaps + 1;
-    if (plain_ == nullptr || scene_ == nullptr) {
+    if (plain_ == nullptr || scene_ == nullptr || casts_ == nullptr) {
         return false;
     }
     if (FAILED(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&depths_)))) {
@@ -146,6 +158,30 @@ bool SkyPostD3D12::start(ID3D12Device* device, const ShaderBytes& shaders, std::
             return false;
         }
         programs_[{p.file, p.entry}] = std::move(made);
+    }
+    const auto [corner, holes] = std::array{gpu_caster_programs()[0], gpu_caster_programs()[1]};
+    const std::span<const std::byte> vs = shaders(corner.file, corner.entry), ps = shaders(holes.file, holes.entry);
+    for (int n = 0; n < 4; ++n) {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+        d.pRootSignature = casts_.Get();
+        d.VS = {vs.data(), vs.size()};
+        if (n % 2 == 1) {
+            d.PS = {ps.data(), ps.size()};
+        }
+        d.SampleMask = 0xFFFFFFFFu;
+        d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.RasterizerState.DepthClipEnable = FALSE;   // what stands nearer the light than the map is held at its edge
+        d.DepthStencilState.DepthEnable = TRUE;
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        d.DSVFormat = n / 2 == 1 ? DXGI_FORMAT_D16_UNORM : DXGI_FORMAT_D32_FLOAT;
+        d.SampleDesc.Count = 1;
+        if (vs.empty() || ps.empty() || FAILED(device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&casters_[n / 2][n % 2])))) {
+            why = std::string(corner.file) + (vs.empty() || ps.empty() ? " is not in this build" : " was refused");
+            return false;
+        }
     }
     step_ = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     depth_step_ = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
@@ -166,8 +202,14 @@ void SkyPostD3D12::stop(D3D12Host& host) {
         host.release(program);
     }
     programs_.clear();
+    for (auto& kind : casters_) {
+        for (auto& pipeline : kind) {
+            host.release(std::exchange(pipeline, nullptr));
+        }
+    }
     plain_.Reset();
     scene_.Reset();
+    casts_.Reset();
     depths_.Reset();
     device_ = nullptr;
 }
@@ -328,6 +370,34 @@ bool SkyPostD3D12::fill(ID3D12GraphicsCommandList* list, const GpuFill& f, D3D12
     return true;
 }
 
+void SkyPostD3D12::shadows(ID3D12GraphicsCommandList* list, const float4 (&clip)[4], GpuFormat format, D3D12Host& host) const {
+    const D3D12Host::Scene scene = host.scene();
+    list->SetGraphicsRootSignature(casts_.Get());
+    list->SetGraphicsRootConstantBufferView(kCasterFrame, scene.frame);
+    list->SetGraphicsRootShaderResourceView(kCasterItems, scene.items);
+    for (UINT n = 0; n < scene.meshes.size(); ++n) {
+        if (scene.meshes[n] != 0) {
+            list->SetGraphicsRootShaderResourceView(kCasterMeshes + n, scene.meshes[n]);
+        }
+    }
+    list->SetGraphicsRootDescriptorTable(kCasterTextures, scene.textures);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    GpuCasterDraw draw{{clip[0], clip[1], clip[2], clip[3]}, 0};
+    ID3D12PipelineState* bound = nullptr;
+    for (const GpuCaster& c : host.casters()) {
+        if (c.triangles == 0 || !gpu_caster_in(clip, c)) {
+            continue;
+        }
+        ID3D12PipelineState* pipeline = casters_[format == GpuFormat::D16 ? 1 : 0][c.holes ? 1 : 0].Get();
+        if (pipeline != bound) {
+            list->SetPipelineState(bound = pipeline);
+        }
+        draw.item = c.item;
+        list->SetGraphicsRoot32BitConstants(kCasterDraw, sizeof draw / 4, &draw, 0);
+        list->DrawInstanced(c.triangles * 3, 1, 0, 0);
+    }
+}
+
 bool SkyPostD3D12::begin(const GpuPlan& plan, D3D12Host& host, std::string& why) {
     plan_ = nullptr;
     // Its images: those that stay stay, and what changed goes once the GPU is past it.
@@ -403,7 +473,7 @@ bool SkyPostD3D12::next(ID3D12GraphicsCommandList* list, D3D12Host& host, const 
                 list->ClearDepthStencilView(to, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 1, &square);
                 list->RSSetViewports(1, &port);
                 list->RSSetScissorRects(1, &square);
-                sun ? host.draw_sun(list, plan.enhanced.sun[p.index]) : host.draw_lamp(list, plan.enhanced.faces[p.index]);
+                shadows(list, sun ? plan.enhanced.sun[p.index].clip : plan.enhanced.faces[p.index].clip, made_.at(p.image).target.format, host);
                 break;
             }
             case GpuWork::Renderer: break;

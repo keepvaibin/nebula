@@ -19,6 +19,10 @@ SPIRV = ["-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "
          "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"]
 
 
+# The casters of the shadow maps are drawn; everything else is computed.
+KINDS = {"corner": "vs_6_6", "holes": "ps_6_6"}
+
+
 def programs():
     with open(PROGRAMS, encoding="utf-8") as f:
         return [tuple(line.split()[:2]) for line in f if line.strip() and not line.startswith("#")]
@@ -37,7 +41,7 @@ def main():
         target = os.path.join(work, "%s.%s.%s" % (file, entry, "dxil" if form == "dxil" else "spv"))
         if os.path.exists(target):
             os.remove(target)
-        command = [dxc, "-nologo", "-T", "cs_6_6", "-E", entry, "-O3", "-WX", "-HV", "2021", os.path.join(SOURCES, file), "-Fo", target]
+        command = [dxc, "-nologo", "-T", KINDS.get(entry, "cs_6_6"), "-E", entry, "-O3", "-WX", "-HV", "2021", os.path.join(SOURCES, file), "-Fo", target]
         done = subprocess.run(command + (SPIRV if form == "spirv" else []), capture_output=True, text=True)
         said = (done.stdout + done.stderr).strip()
         if done.returncode != 0 or said or not os.path.exists(target):

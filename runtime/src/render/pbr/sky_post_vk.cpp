@@ -11,6 +11,7 @@ namespace {
 
 // The registers' bindings (runtime/shaders/pbr/compile_pbr_shaders.py): t at 0, s at 100, u at 200, b at 300.
 constexpr std::uint32_t kSamplers = 100, kWrites = 200, kConstants = 300;
+constexpr VkShaderStageFlags kCasterStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 VkFormat format_of(GpuFormat format) {
     switch (format) {
@@ -58,9 +59,9 @@ std::uint32_t sampler_of(bool scene, std::uint32_t number) {
     return static_cast<std::uint32_t>(scene ? kScene[number] : kPlain[number]);
 }
 
-std::vector<VkDescriptorSetLayoutBinding> bindings_of(const GpuProgram& p, const VkSampler (&samplers)[3]) {
+std::vector<VkDescriptorSetLayoutBinding> bindings_of(const GpuProgram& p, const VkSampler (&samplers)[3], VkShaderStageFlags stages) {
     std::vector<VkDescriptorSetLayoutBinding> out;
-    const auto add = [&](std::uint32_t at, VkDescriptorType type, const VkSampler* sampler = nullptr) { out.push_back({at, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, sampler}); };
+    const auto add = [&](std::uint32_t at, VkDescriptorType type, const VkSampler* sampler = nullptr) { out.push_back({at, type, 1, stages, sampler}); };
     for (const GpuRegister& r : gpu_registers(p)) {
         switch (r.use) {
             case GpuUse::Constants: add(kConstants + r.number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER); break;
@@ -130,7 +131,7 @@ bool SkyPostVk::start(VkDevice device, const ShaderWords& shaders, VkDescriptorS
             return refused(name + " is not in this build");
         }
         Program& made = programs_[{p.file, p.entry}];
-        const std::vector<VkDescriptorSetLayoutBinding> slots = bindings_of(p, samplers_);
+        const std::vector<VkDescriptorSetLayoutBinding> slots = bindings_of(p, samplers_, VK_SHADER_STAGE_COMPUTE_BIT);
         VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         set.bindingCount = static_cast<std::uint32_t>(slots.size());
         set.pBindings = slots.data();
@@ -158,6 +159,119 @@ bool SkyPostVk::start(VkDevice device, const ShaderWords& shaders, VkDescriptorS
         if (!whole) {
             return refused(name + " was refused");
         }
+    }
+    return start_casters(shaders, textures, cache, why);
+}
+
+bool SkyPostVk::start_casters(const ShaderWords& shaders, VkDescriptorSetLayout textures, VkPipelineCache cache, std::string& why) {
+    const std::span<const GpuProgram, 2> programs = gpu_caster_programs();
+    const std::vector<VkDescriptorSetLayoutBinding> slots = bindings_of(programs[0], samplers_, kCasterStages);
+    VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    set.bindingCount = static_cast<std::uint32_t>(slots.size());
+    set.pBindings = slots.data();
+    bool whole = vkCreateDescriptorSetLayout(device_, &set, nullptr, &casts_.layout) == VK_SUCCESS;
+    const VkDescriptorSetLayout sets[2] = {casts_.layout, textures};
+    const VkPushConstantRange words{kCasterStages, 0, sizeof(GpuCasterDraw)};
+    VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layout.setLayoutCount = 2;
+    layout.pSetLayouts = sets;
+    layout.pushConstantRangeCount = 1;
+    layout.pPushConstantRanges = &words;
+    whole = whole && vkCreatePipelineLayout(device_, &layout, nullptr, &casts_.pipeline_layout) == VK_SUCCESS;
+
+    VkShaderModule modules[2] = {};
+    VkPipelineShaderStageCreateInfo stages[2] = {};
+    for (std::uint32_t n = 0; n < 2 && whole; ++n) {
+        const std::span<const std::byte> bytes = shaders(programs[n].file, programs[n].entry);
+        if (bytes.empty()) {
+            why = std::string(programs[n].file) + " " + programs[n].entry + " is not in this build";
+            vkDestroyShaderModule(device_, modules[0], nullptr);
+            return false;
+        }
+        VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        m.codeSize = bytes.size();
+        m.pCode = reinterpret_cast<const std::uint32_t*>(bytes.data());
+        whole = vkCreateShaderModule(device_, &m, nullptr, &modules[n]) == VK_SUCCESS;
+        stages[n].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[n].stage = n == 0 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[n].module = modules[n];
+        stages[n].pName = "main";
+    }
+    const VkPipelineVertexInputStateCreateInfo none{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vs{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vs.viewportCount = vs.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.depthClampEnable = VK_TRUE;   // what stands nearer the light than the map is held at its edge
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    ds.depthTestEnable = ds.depthWriteEnable = VK_TRUE;
+    ds.depthCompareOp = VK_COMPARE_OP_LESS;
+    const VkDynamicState moving[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dy.dynamicStateCount = static_cast<std::uint32_t>(std::size(moving));
+    dy.pDynamicStates = moving;
+    for (std::uint32_t n = 0; n < 4 && whole; ++n) {
+        VkGraphicsPipelineCreateInfo g{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        g.stageCount = 1 + n % 2;
+        g.pStages = stages;
+        g.pVertexInputState = &none;
+        g.pInputAssemblyState = &ia;
+        g.pViewportState = &vs;
+        g.pRasterizationState = &rs;
+        g.pMultisampleState = &ms;
+        g.pDepthStencilState = &ds;
+        g.pDynamicState = &dy;
+        g.layout = casts_.pipeline_layout;
+        g.renderPass = maps_[n / 2];
+        whole = vkCreateGraphicsPipelines(device_, cache, 1, &g, nullptr, &casters_[n / 2][n % 2]) == VK_SUCCESS;
+    }
+    for (const VkShaderModule m : modules) {
+        vkDestroyShaderModule(device_, m, nullptr);
+    }
+    if (!whole) {
+        why = std::string(programs[0].file) + " was refused";
+    }
+    return whole;
+}
+
+bool SkyPostVk::shadows(VkCommandBuffer commands, const float4 (&clip)[4], GpuFormat format, VkHost& host) {
+    if (cast_[0] == VK_NULL_HANDLE) {
+        cast_[0] = host.set(casts_.layout);
+        if (cast_[0] == VK_NULL_HANDLE) {
+            return false;
+        }
+        const VkHost::Scene scene = host.scene();
+        cast_[1] = scene.textures;
+        std::array<VkDescriptorBufferInfo, 11> buffers{scene.frame, scene.items};
+        std::array<VkWriteDescriptorSet, 11> writes{};
+        for (std::uint32_t n = 0; n < buffers.size(); ++n) {
+            if (n > 1) {
+                buffers[n] = scene.meshes[n - 2].buffer != VK_NULL_HANDLE ? scene.meshes[n - 2] : scene.items;
+            }
+            writes[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, cast_[0], n == 0 ? kConstants : n == 1 ? 1 : 19 + n, 0, 1,
+                         n == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &buffers[n], nullptr};
+        }
+        vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, casts_.pipeline_layout, 0, 2, cast_, 0, nullptr);
+    GpuCasterDraw draw{{clip[0], clip[1], clip[2], clip[3]}, 0};
+    VkPipeline bound = VK_NULL_HANDLE;
+    for (const GpuCaster& c : host.casters()) {
+        if (c.triangles == 0 || !gpu_caster_in(clip, c)) {
+            continue;
+        }
+        const VkPipeline pipeline = casters_[format == GpuFormat::D16 ? 1 : 0][c.holes ? 1 : 0];
+        if (pipeline != bound) {
+            vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, bound = pipeline);
+        }
+        draw.item = c.item;
+        vkCmdPushConstants(commands, casts_.pipeline_layout, kCasterStages, 0, sizeof draw, &draw);
+        vkCmdDraw(commands, c.triangles * 3, 1, 0, 0);
     }
     return true;
 }
@@ -193,6 +307,14 @@ void SkyPostVk::stop(VkHost& host) {
         vkDestroyDescriptorSetLayout(device_, p.layout, nullptr);
     }
     programs_.clear();
+    for (auto& kind : casters_) {
+        for (VkPipeline& p : kind) {
+            vkDestroyPipeline(device_, std::exchange(p, VK_NULL_HANDLE), nullptr);
+        }
+    }
+    vkDestroyPipelineLayout(device_, casts_.pipeline_layout, nullptr);
+    vkDestroyDescriptorSetLayout(device_, casts_.layout, nullptr);
+    casts_ = {};
     for (VkRenderPass& p : maps_) {
         vkDestroyRenderPass(device_, std::exchange(p, VK_NULL_HANDLE), nullptr);
     }
@@ -248,7 +370,7 @@ bool SkyPostVk::make(const GpuTarget& t, VkHost& host, Made& out) {
             return false;
         }
         VkFramebufferCreateInfo f{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-        f.renderPass = maps_pass(i.format);
+        f.renderPass = maps_[t.format == GpuFormat::D16 ? 1 : 0];
         f.attachmentCount = 1;
         f.pAttachments = &out.slices.back();
         f.width = t.width, f.height = t.height, f.layers = 1;
@@ -400,6 +522,7 @@ bool SkyPostVk::begin(const GpuPlan& plan, VkHost& host, std::string& why) {
     std::memcpy(constants_.cpu, plan.constants.data(), plan.constants.size());
     plan_ = &plan;
     at_ = 0;
+    cast_[0] = cast_[1] = VK_NULL_HANDLE;
     return true;
 }
 
@@ -436,7 +559,7 @@ bool SkyPostVk::next(VkCommandBuffer commands, VkHost& host, const GpuPass*& ste
                     x = d.x, y = d.y, side = d.side;
                 }
                 VkRenderPassBeginInfo b{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-                b.renderPass = maps_pass(format_of(m.target.format));
+                b.renderPass = maps_[m.target.format == GpuFormat::D16 ? 1 : 0];
                 b.framebuffer = m.framebuffers[sun ? plan.enhanced.sun[p.index].map : 0];
                 b.renderArea = {{static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)}, {side, side}};
                 vkCmdBeginRenderPass(commands, &b, VK_SUBPASS_CONTENTS_INLINE);
@@ -448,8 +571,12 @@ bool SkyPostVk::next(VkCommandBuffer commands, VkHost& host, const GpuPass*& ste
                 const VkViewport port{static_cast<float>(x), static_cast<float>(y + side), static_cast<float>(side), -static_cast<float>(side), 0.0f, 1.0f};
                 vkCmdSetViewport(commands, 0, 1, &port);
                 vkCmdSetScissor(commands, 0, 1, &b.renderArea);
-                sun ? host.draw_sun(commands, plan.enhanced.sun[p.index]) : host.draw_lamp(commands, plan.enhanced.faces[p.index]);
+                const bool drawn = shadows(commands, sun ? plan.enhanced.sun[p.index].clip : plan.enhanced.faces[p.index].clip, m.target.format, host);
                 vkCmdEndRenderPass(commands);
+                if (!drawn) {
+                    why = "no descriptor set for the casters";
+                    return false;
+                }
                 break;
             }
             case GpuWork::Renderer: break;

@@ -59,7 +59,7 @@ if(COMMAND galaxy_test)
     # from its pixels.
     if(WIN32 AND GALAXY_PBR_SHADER_DIR_DXIL)
         galaxy_test(galaxy_sky_post_d3d12_tests SOURCES "${galaxy_pbr_dir}/sky_post_d3d12_tests.cpp" "${galaxy_pbr_dir}/gpu_scene.cpp"
-            "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_pbr d3d12 dxgi dxguid d3dcompiler ARGS "${galaxy_pbr_dir}")
+            "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_pbr d3d12 dxgi dxguid ARGS "${galaxy_pbr_dir}")
     endif()
     if(TARGET nebula_vulkan_deps AND GALAXY_PBR_SHADER_DIR_SPIRV AND NOT ANDROID)
         galaxy_test(galaxy_sky_post_vk_tests SOURCES "${galaxy_pbr_dir}/sky_post_vk_tests.cpp" "${galaxy_pbr_dir}/sky_post_vk.cpp"

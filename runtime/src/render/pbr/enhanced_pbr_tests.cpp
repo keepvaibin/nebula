@@ -833,12 +833,55 @@ void the_gpus_list(const std::string& folder) {
     }
     expect(lines == want, "every program's registers are the golden file's: " + std::to_string(lines.size()) + " and " + std::to_string(want.size()));
 
+    // A caster is left out of a map only where no point of its ball can throw a shadow into it.
+    std::size_t left_out = 0, taken = 0, wrongly = 0, planted_wrongly = 0;
+    const auto throws_in = [](const float4 (&clip)[4], float3 p) {
+        const float4 e{p.x, p.y, p.z, 1.0f};
+        const float x = dot(clip[0], e), y = dot(clip[1], e), z = dot(clip[2], e), w = dot(clip[3], e);
+        return w > 0.0f && std::fabs(x) <= w && std::fabs(y) <= w && z <= w;
+    };
+    std::uint32_t seed = 7;
+    const auto roll = [&seed] { return static_cast<float>((seed = seed * 1664525u + 1013904223u) >> 8) / 16777216.0f * 2.0f - 1.0f; };
+    for (const GpuPlan& p : all) {
+        std::vector<const float4*> maps;
+        for (const SunDraw& d : p.enhanced.sun) {
+            maps.push_back(d.clip);
+        }
+        for (const LampDraw& d : p.enhanced.faces) {
+            maps.push_back(d.clip);
+        }
+        for (const float4* rows : maps) {
+            const auto& clip = *reinterpret_cast<const float4(*)[4]>(rows);
+            for (int n = 0; n < 40; ++n) {
+                GpuCaster c;
+                const float far_ = n % 2 == 0 ? 1500.0f : 12000.0f;
+                c.middle = {roll() * far_, roll() * far_, roll() * far_};
+                c.radius = 40.0f + 400.0f * std::fabs(roll());
+                GpuCaster thin = c;
+                thin.radius *= 0.3f;
+                const bool in = gpu_caster_in(clip, c), thin_in = gpu_caster_in(clip, thin);
+                ++(in ? taken : left_out);
+                for (int k = 0; k < 24 && (!in || !thin_in); ++k) {
+                    const float3 way = normalize(float3(roll(), roll(), roll() + 1e-3f));
+                    const bool reaches = throws_in(clip, c.middle + way * c.radius);
+                    wrongly += reaches && !in ? 1u : 0u;
+                    planted_wrongly += reaches && !thin_in ? 1u : 0u;
+                }
+            }
+        }
+    }
+    expect(taken > 100 && left_out > taken && wrongly == 0, "a caster left out of a map throws no shadow there: " + std::to_string(wrongly) + " do, of " + std::to_string(left_out) + " left out; " +
+                                                                std::to_string(taken) + " are drawn");
+    expect(planted_wrongly > 20, "planted: a ball of a third of its size leaves out casters that do: " + std::to_string(planted_wrongly));
+
     const std::span<const GpuProgram> programs = gpu_programs();
-    bool each = programs.size() == lines.size();
-    for (std::size_t n = 0; n < programs.size() && each; ++n) {
-        std::string registers = programs[n].registers;
+    std::vector<GpuProgram> every(programs.begin(), programs.end());
+    every.insert(std::find_if(every.begin(), every.end(), [](const GpuProgram& p) { return std::string_view(p.file) > "casters.hlsl"; }), gpu_caster_programs().begin(), gpu_caster_programs().end());
+    bool each = every.size() == lines.size();
+    for (std::size_t n = 0; n < every.size() && each; ++n) {
+        std::string registers = every[n].registers;
         std::erase(registers, '*');
-        each = lines[n] == std::string(programs[n].file) + " " + programs[n].entry + " " + registers + (programs[n].scene ? " scene" : "");
+        each = lines[n] == std::string(every[n].file) + " " + every[n].entry + (registers.empty() ? "" : " ") + registers + (every[n].scene ? " scene" : "");
     }
     expect(each, "every program of the lists is made before the first frame, with its registers");
     // And each register is a buffer's or an image's as the lists have it.

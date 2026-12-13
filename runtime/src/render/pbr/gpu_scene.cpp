@@ -2,6 +2,7 @@
 #include "gpu_scene.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -167,11 +168,12 @@ std::vector<std::byte> GpuScene::items() const {
         const auto first = static_cast<std::uint32_t>(std::find_if(triangles.begin(), triangles.end(), [item](const Triangle& t) { return t.item == item; }) - triangles.begin()) * 3;
         std::uint32_t w[kItemWords] = {};
         w[0] = item;
-        w[1] = 1u | 4u;                                          // lit, a surface of the scene
+        w[1] = 1u | 4u | (cut_out && item == kBox ? 128u : 0u);  // lit, a surface of the scene; cut out by its map
         w[3] = corners * kCornersBytes;                          // the heads
         w[4] = corners * (kCornersBytes + kHeadBytes) + first * 4;
         w[5] = 4;
-        w[8] = 0xFFFFFFFFu;
+        w[8] = cut_out && item == kBox ? 0u : 0xFFFFFFFFu;      // its map, and the alpha from which it is there
+        w[9] = std::bit_cast<std::uint32_t>(0.5f);
         w[18] = 1u << 31 | item;                                 // its record
         put(out, std::size_t{kItems} * kRecordBytes + std::size_t{item} * sizeof w, w);
     }
@@ -202,12 +204,33 @@ std::vector<std::byte> GpuScene::meshes(const EnhancedView& v) const {
     return out;
 }
 
-std::vector<float> GpuScene::casters(const EnhancedView& v) const {
-    std::vector<float> out;
-    for (const Triangle& t : triangles) {
-        for (const float3 p : {to_eye(v, t.a), to_eye(v, t.b), to_eye(v, t.c)}) {
-            out.insert(out.end(), {p.x, p.y, p.z, 1.0f});
+std::vector<std::uint32_t> GpuScene::art() const {
+    std::vector<std::uint32_t> out(std::size_t{width} * height);
+    for (std::size_t n = 0; n < out.size(); ++n) {
+        out[n] = n % width < width / 2 ? 0xFFFFFFFFu : 0x00FFFFFFu;
+    }
+    return out;
+}
+
+std::vector<GpuCaster> GpuScene::casters(const EnhancedView& v) const {
+    std::vector<GpuCaster> out;
+    for (std::uint32_t item = 0; item < kItems; ++item) {
+        GpuCaster c;
+        c.item = item;
+        c.holes = cut_out && item == kBox;
+        float3 least{1e9f, 1e9f, 1e9f}, most{-1e9f, -1e9f, -1e9f};
+        for (const Triangle& t : triangles) {
+            for (const float3 p : {t.a, t.b, t.c}) {
+                if (t.item == item) {
+                    least = {std::fmin(least.x, p.x), std::fmin(least.y, p.y), std::fmin(least.z, p.z)};
+                    most = {std::fmax(most.x, p.x), std::fmax(most.y, p.y), std::fmax(most.z, p.z)};
+                }
+            }
+            c.triangles += t.item == item ? 1u : 0u;
         }
+        c.middle = to_eye(v, (least + most) * 0.5f);
+        c.radius = 0.5f * std::sqrt(dot(most - least, most - least));
+        out.push_back(c);
     }
     return out;
 }
@@ -231,7 +254,7 @@ GpuScene::Met GpuScene::look(const double (&from)[3], const double (&way)[3], co
         const double u = dot_of(s, p) / det;
         cross_of(s, e1, q);
         const double w = dot_of(way, q) / det, far_ = dot_of(e2, q) / det;
-        if (u >= 0.0 && w >= 0.0 && u + w <= 1.0 && far_ > 1e-3 && (met.triangle == nullptr || far_ < met.t)) {
+        if (u >= 0.0 && w >= 0.0 && u + w <= 1.0 && (!cut_out || t.item != kBox || u <= 0.5) && far_ > 1e-3 && (met.triangle == nullptr || far_ < met.t)) {
             met = {&t, far_, {from[0] + way[0] * far_, from[1] + way[1] * far_, from[2] + way[2] * far_}};
         }
     }
@@ -277,7 +300,7 @@ float lum(float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; }
 // A run of frames of one shot: the camera goes a little to the right and stands for the last.
 struct Run {
     EnhancedChoices choices;
-    bool sun = true, torch = true, baked = false;
+    bool sun = true, torch = true, baked = false, cut_out = false;
     PictureMode mode = PictureMode::Enhanced;
     int cut = -1;                    // the frame of a cut
     std::uint32_t first = 0;         // its first frame's number
@@ -292,6 +315,7 @@ struct Ran {
 };
 Ran run(const Run& r, const WalkGpu& walk, const std::function<void()>& forget, const std::function<void(GpuPlan&)>& spoil = {}) {
     GpuScene scene;
+    scene.cut_out = r.cut_out;
     if (!r.sun) {
         scene.record.body[0].illuminance = scene.record.body[0].illuminance * 1e-5f;
         std::string why;
@@ -512,6 +536,27 @@ void the_picture(const std::string& api, const WalkGpu& walk, const std::functio
         expect(sun.open > 1000 && sun.shut > 60 && sun.wrong_open * 100 <= sun.open && sun.wrong_shut * 50 <= sun.shut, api + ", " + name + ", the sun: " + sun.said());
         expect(torch.open > 1000 && torch.shut > 60 && torch.wrong_open * 100 <= torch.open && torch.wrong_shut * 50 <= torch.shut, api + ", " + name + ", the torch: " + torch.said());
         std::printf("%s, %s: the sun: %s; the torch: %s\n", api.c_str(), name.c_str(), sun.said().c_str(), torch.said().c_str());
+
+        // A box cut out by its map lets the light through where the map is clear.
+        r.cut_out = r.torch = r.sun = true;
+        GpuScene open_box;
+        open_box.cut_out = true;
+        const Ran lit = run(r, walk, forget);
+        sound(name + "-cut-out", lit);
+        r.torch = false;
+        const Ran by_sun = run(r, walk, forget);
+        r.sun = false;
+        const Ran dark = run(r, walk, forget);
+        for (const bool of_sun : {true, false}) {
+            const Reached right = of_sun ? reached(open_box, by_sun, dark, true) : reached(open_box, lit, by_sun, false);
+            const Reached planted = of_sun ? reached(scene, by_sun, dark, true) : reached(scene, lit, by_sun, false);
+            const std::string by = api + ", " + name + (of_sun ? ", the sun" : ", the torch") + " past a box cut out by its map: ";
+            expect(right.open > 1000 && right.shut > 20 && right.wrong_open * 100 <= right.open && right.wrong_shut * 50 <= right.shut, by + right.said());
+            expect(planted.wrong_shut * 50 > planted.shut, by + "planted: a whole box's shadow is not what is there: " + planted.said());
+            std::printf("%s%d lit, %d off, %d in its shadow, %d off; planted, against a whole box: %d of %d off\n", by.c_str(), right.open, right.wrong_open, right.shut, right.wrong_shut,
+                        planted.wrong_shut, planted.shut);
+        }
+        r.cut_out = r.sun = false;
 
         // The baked light is the file's.
         r.baked = true;

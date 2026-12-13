@@ -3,6 +3,8 @@
 # enhanced_pbr_tests.cpp holds the list to this file and crates/nebula-import/tests/pbr_shader_tests.rs the shaders.
 bent_gtao.hlsl main b0 t0 u0
 bent_gtao.hlsl settle b0 t0 t1 t2 t3 u1
+casters.hlsl corner scene
+casters.hlsl holes scene
 celestial_sky.hlsl main b0 t0 t1 u0 s0
 celestial_sky.hlsl picture b0 t0 u0 s0
 csm_shadows.hlsl even b0 t0 t2 u1

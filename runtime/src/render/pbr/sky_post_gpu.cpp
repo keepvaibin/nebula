@@ -333,6 +333,21 @@ std::span<const GpuProgram> gpu_programs() {
     return kPrograms;
 }
 
+std::span<const GpuProgram, 2> gpu_caster_programs() {
+    static constexpr GpuProgram kPrograms[]{{"casters.hlsl", "corner", "", true}, {"casters.hlsl", "holes", "", true}};
+    return kPrograms;
+}
+
+bool gpu_caster_in(const float4 (&clip)[4], const GpuCaster& c) {
+    // The sides and the far end. What stands before the near end throws its shadow all the same: the depth is held there.
+    const float4 m{c.middle.x, c.middle.y, c.middle.z, 1.0f};
+    const auto within = [&](const float4& row, float sign) {
+        const float4 p = clip[3] + row * sign;
+        return dot(p, m) >= -c.radius * std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+    };
+    return within(clip[0], 1.0f) && within(clip[0], -1.0f) && within(clip[1], 1.0f) && within(clip[1], -1.0f) && within(clip[2], -1.0f);
+}
+
 std::vector<GpuRegister> gpu_registers(const GpuProgram& program) {
     std::vector<GpuRegister> out;
     for (const char* c = program.registers; *c != 0; ++c) {
@@ -727,6 +742,11 @@ std::vector<std::string> gpu_bind_lines(std::span<const GpuPlan> plans) {
     std::set<std::string> out;
     for (const GpuPlan& plan : plans) {
         for (const GpuPass& p : plan.passes) {
+            if (p.work == GpuWork::SunMap || p.work == GpuWork::LampFace) {
+                for (const GpuProgram& drawn : gpu_caster_programs()) {
+                    out.insert(std::string(drawn.file) + " " + drawn.entry + " scene");
+                }
+            }
             if (p.work != GpuWork::Compute) {
                 continue;
             }

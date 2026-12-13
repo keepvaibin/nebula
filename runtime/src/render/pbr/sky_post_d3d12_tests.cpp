@@ -9,7 +9,6 @@
 #include "galaxy/render/pbr/sky_post_d3d12.h"
 
 #include <d3d12sdklayers.h>
-#include <d3dcompiler.h>
 #include <dxgi1_6.h>
 
 #include <cstdio>
@@ -23,7 +22,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+constexpr D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, kArt = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
 void must(HRESULT r, const char* what) {
     if (FAILED(r)) {
@@ -31,11 +30,6 @@ void must(HRESULT r, const char* what) {
         std::exit(1);
     }
 }
-
-const char kCasters[] = R"(
-cbuffer Rows : register(b0) { float4 rows[4]; };
-float4 main(float4 p : POSITION) : SV_Position { return float4(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p), dot(rows[3], p)); }
-)";
 
 class TestHost final : public D3D12Host {
 public:
@@ -92,31 +86,8 @@ public:
         mine(GpuImage::Interface, DXGI_FORMAT_R8G8B8A8_UNORM, kRead);
         mine(GpuImage::Upscaled, DXGI_FORMAT_R16G16B16A16_FLOAT, kRead);
         mine(GpuImage::Output, DXGI_FORMAT_R8G8B8A8_UNORM, kWrite);
+        mine(GpuImage::None, DXGI_FORMAT_R8G8B8A8_UNORM, kArt);   // the scene's texture
 
-        D3D12_ROOT_PARAMETER rows{};
-        rows.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        rows.Constants = {0, 0, 16};
-        const D3D12_ROOT_SIGNATURE_DESC sd{1, &rows, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
-        ComPtr<ID3DBlob> blob, vs, errors;
-        must(D3D12SerializeRootSignature(&sd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors), "the casters' signature");
-        must(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&casters_signature)), "the casters' signature");
-        must(D3DCompile(kCasters, sizeof kCasters - 1, "casters", nullptr, nullptr, "main", "vs_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, &errors), "the casters' program");
-        const D3D12_INPUT_ELEMENT_DESC place{"POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0};
-        for (const DXGI_FORMAT format : {DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D16_UNORM}) {
-            D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
-            d.pRootSignature = casters_signature.Get();
-            d.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
-            d.SampleMask = 0xFFFFFFFFu;
-            d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-            d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-            d.RasterizerState.DepthClipEnable = FALSE;   // what stands nearer the light than the map is held at its edge
-            d.DepthStencilState = {TRUE, D3D12_DEPTH_WRITE_MASK_ALL, D3D12_COMPARISON_FUNC_LESS, FALSE, 0, 0, {}, {}};
-            d.InputLayout = {&place, 1};
-            d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-            d.DSVFormat = format;
-            d.SampleDesc.Count = 1;
-            must(device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&casters[format])), "the casters' pipeline");
-        }
         step_ = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         std::string why;
         if (!walker.start(device.Get(), pbr_shader_dxil, why)) {
@@ -130,16 +101,16 @@ public:
     Shown walk(const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) {
         Shown out;
         plan = &p, scene_ = &s, picture = &pic, view = &v, shown = &out;
-        used = 0, next = 1;   // the first view is the textures': none is bound
+        used = 0, next = 1;   // the first view is the scene's one texture's
         must(memory->Reset(), "a list's memory");
         must(list->Reset(memory.Get(), nullptr), "a list");
         ID3D12DescriptorHeap* heaps[] = {heap.Get()};
         list->SetDescriptorHeaps(1, heaps);
-        const D3D12_SHADER_RESOURCE_VIEW_DESC none{DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, {}};
-        device->CreateShaderResourceView(nullptr, &none, heap->GetCPUDescriptorHandleForHeapStart());
-        std::vector<float> corners = s.casters(v);
-        caster_count = static_cast<UINT>(corners.size() / 4);
-        caster_room = put(corners.data(), corners.size() * 4);
+        device->CreateShaderResourceView(images[GpuImage::None].Get(), nullptr, heap->GetCPUDescriptorHandleForHeapStart());
+        if (s.cut_out) {
+            fill(GpuImage::None, s.art().data(), 4);
+        }
+        casters_ = s.casters(v);
         const auto frame = s.frame_words(), items = s.items(), meshes = s.meshes(v);
         tables.frame = put(frame.data(), frame.size()).gpu;
         tables.items = put(items.data(), items.size()).gpu;
@@ -236,8 +207,7 @@ public:
             case RendererStep::Show: break;
         }
     }
-    void draw_sun(ID3D12GraphicsCommandList*, const SunDraw& d) override { draw(d.clip, plan->enhanced.sun.empty() ? GpuImage::None : GpuImage::SunMaps); }
-    void draw_lamp(ID3D12GraphicsCommandList*, const LampDraw& d) override { draw(d.clip, GpuImage::LampAtlas); }
+    std::span<const GpuCaster> casters() override { return casters_; }
 
     bool checks() const { return said != nullptr; }
 
@@ -284,9 +254,10 @@ private:
         foot.Offset = r.offset;
         D3D12_TEXTURE_COPY_LOCATION a{r.resource, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}}, b{to, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
         a.PlacedFootprint = foot;
-        move(to, kRead, D3D12_RESOURCE_STATE_COPY_DEST);
+        const D3D12_RESOURCE_STATES use = image == GpuImage::None ? kArt : kRead;
+        move(to, use, D3D12_RESOURCE_STATE_COPY_DEST);
         list->CopyTextureRegion(&b, 0, 0, 0, &a, nullptr);
-        move(to, D3D12_RESOURCE_STATE_COPY_DEST, kRead);
+        move(to, D3D12_RESOURCE_STATE_COPY_DEST, use);
     }
     Back read_back(ID3D12Resource* from, D3D12_RESOURCE_STATES state) {
         Back o;
@@ -321,15 +292,6 @@ private:
             }
         });
         return out;
-    }
-    void draw(const float4 (&clip)[4], GpuImage into) {
-        list->SetGraphicsRootSignature(casters_signature.Get());
-        list->SetPipelineState(casters.at(walker.image(into)->GetDesc().Format == DXGI_FORMAT_R16_TYPELESS ? DXGI_FORMAT_D16_UNORM : DXGI_FORMAT_D32_FLOAT).Get());
-        list->SetGraphicsRoot32BitConstants(0, 16, clip, 0);
-        const D3D12_VERTEX_BUFFER_VIEW vb{caster_room.gpu, caster_count * 16, 16};
-        list->IASetVertexBuffers(0, 1, &vb);
-        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        list->DrawInstanced(caster_count, 1, 0, 0);
     }
     void wait() {
         must(queue->Signal(fence.Get(), ++value), "a signal");
@@ -375,8 +337,6 @@ private:
     std::size_t used = 0;
     UINT next = 1, step_ = 0;
     std::map<GpuImage, ComPtr<ID3D12Resource>> images;
-    ComPtr<ID3D12RootSignature> casters_signature;
-    std::map<DXGI_FORMAT, ComPtr<ID3D12PipelineState>> casters;
     std::vector<ComPtr<IUnknown>> kept;
     SkyPostD3D12 walker;
 
@@ -386,8 +346,7 @@ private:
     const EnhancedView* view = nullptr;
     Shown* shown = nullptr;
     Scene tables{};
-    Room caster_room{};
-    UINT caster_count = 0;
+    std::vector<GpuCaster> casters_;
     Back light_back, about_back;
 };
 

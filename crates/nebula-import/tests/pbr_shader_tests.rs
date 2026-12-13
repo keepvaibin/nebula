@@ -99,13 +99,22 @@ struct Made {
     binds: String,
 }
 
+/// The casters of the shadow maps are drawn; everything else is computed (compile_pbr_shaders.py KINDS).
+fn kind(entry: &str) -> &'static str {
+    match entry {
+        "corner" => "vs_6_6",
+        "holes" => "ps_6_6",
+        _ => "cs_6_6",
+    }
+}
+
 fn compile(dxc: &Path, folder: &Path, file: &Path, entry: &str) -> Result<Made, String> {
     let out = tempfile::tempdir().unwrap();
     let run = |name: &str, more: &[&str]| -> Result<Vec<u8>, String> {
         let to = out.path().join(name);
         let said = Command::new(dxc)
             .current_dir(folder)
-            .args(["-nologo", "-T", "cs_6_6", "-E", entry, "-O3", "-WX", "-HV", "2021", "-Qstrip_debug", "-I"])
+            .args(["-nologo", "-T", kind(entry), "-E", entry, "-O3", "-WX", "-HV", "2021", "-Qstrip_debug", "-I"])
             .arg(folder)
             .args(more)
             .arg(file)
@@ -145,7 +154,7 @@ fn compile(dxc: &Path, folder: &Path, file: &Path, entry: &str) -> Result<Made, 
 /// The registers a program binds, as sky_post_gpu.h gpu_bind_lines has them: those of the scene's own (b0, t1, t21 to t29, s0
 /// beside any texture of space 1) are one word.
 fn registers(all: &std::collections::BTreeSet<(u32, u32)>) -> String {
-    let scene = all.iter().any(|&(set, _)| set == 1) || [1, 4, 6].iter().all(|&n| all.contains(&(0, n)));
+    let scene = all.iter().any(|&(set, _)| set == 1) || [1, 4, 6].iter().all(|&n| all.contains(&(0, n))) || all.contains(&(0, 21));
     let own = |number: u32| scene && matches!(number, 1 | 21..=29 | 100 | 300);
     let mut binds = Vec::new();
     for (kind, first, order) in [("b", 300, 0), ("t", 0, 1), ("u", 200, 2), ("s", 100, 3)] {
@@ -193,6 +202,8 @@ fn the_shaders_compile_both_ways_and_the_main_pass_is_small() {
         (&pbr, "hdr_post_composite.hlsl", "tone"),
         (&pbr, "hdr_post_composite.hlsl", "finish"),
         (&pbr, "rcas_sharpen.hlsl", "main"),
+        (&pbr, "casters.hlsl", "corner"),
+        (&pbr, "casters.hlsl", "holes"),
         (&pbr, "csm_shadows.hlsl", "main"),
         (&pbr, "csm_shadows.hlsl", "even"),
         (&pbr, "local_shadows.hlsl", "main"),
@@ -209,7 +220,7 @@ fn the_shaders_compile_both_ways_and_the_main_pass_is_small() {
     ];
     // Every entry the folder's files declare is in the list above.
     for (file, text) in texts().iter().filter(|(f, _)| f.starts_with("pbr/") && f.ends_with(".hlsl")) {
-        let listed = entries.iter().filter(|e| e.0 == pbr && format!("pbr/{}", e.1) == *file).count();
+        let listed = entries.iter().filter(|e| e.0 == pbr && format!("pbr/{}", e.1) == *file && kind(e.2) == "cs_6_6").count();
         assert_eq!(text.matches("[numthreads(").count(), listed, "{file}: each of its entries is compiled");
     }
     let mut bound = std::collections::BTreeMap::new();

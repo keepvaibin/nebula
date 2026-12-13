@@ -4,7 +4,8 @@
 // the caller's command buffer and asks the caller for memory and for the frame's descriptor sets.
 //
 // What it needs of the device is Vulkan 1.1's (the viewport of negative height), shaderStorageImageExtendedFormats (r8, rg8,
-// r16, rg32f and r11f_g11f_b10f images written), shaderStorageImageWriteWithoutFormat (the display's image) and what the tracer's tables need of set 1 (runtimeDescriptorArray and
+// r16, rg32f and r11f_g11f_b10f images written), shaderStorageImageWriteWithoutFormat (the display's image), depthClamp (a
+// caster nearer the sun than its map) and what the tracer's tables need of set 1 (runtimeDescriptorArray and
 // shaderSampledImageArrayNonUniformIndexing). It uses no extension, no dynamic rendering and no synchronization2.
 #pragma once
 
@@ -66,10 +67,9 @@ public:
         VkDescriptorSet textures = VK_NULL_HANDLE;       // set 1
     };
     virtual Scene scene() = 0;
-    // The casters of a map, inside its render pass (SkyPostVk::maps_pass): the viewport and the scissor are set and the
-    // square is cleared.
-    virtual void draw_sun(VkCommandBuffer commands, const SunDraw& draw) = 0;
-    virtual void draw_lamp(VkCommandBuffer commands, const LampDraw& draw) = 0;
+    // What throws a shadow, all of the scene about the eye and beyond the picture's edges too: no map is drawn of what is
+    // not here. An item without a mesh is not a caster. As `scene`, good from the renderer's first step on.
+    virtual std::span<const GpuCaster> casters() = 0;
     virtual void mark(VkCommandBuffer, GpuPart, bool) {}
 };
 
@@ -78,7 +78,7 @@ using ShaderWords = std::function<std::span<const std::byte>(std::string_view fi
 
 class SkyPostVk {
 public:
-    // Every program's pipeline. `textures`: the layout of the scene's set 1. False, with why: the device refused something.
+    // Every program's pipeline. `textures`: the layout of the scene's set 1, for compute and fragment programs. False, with why: the device refused something.
     bool start(VkDevice device, const ShaderWords& shaders, VkDescriptorSetLayout textures, VkPipelineCache cache, std::string& why);
     // The GPU is past every frame when this is called.
     void stop(VkHost& host);
@@ -97,8 +97,6 @@ public:
     // An image of the list's, for the renderer's own steps; null: it is not made.
     VkImage image(GpuImage image) const;
     VkImageView view(GpuImage image);
-    // The render pass the maps' casters are drawn in, by the maps' depth: VK_FORMAT_D32_SFLOAT or VK_FORMAT_D16_UNORM.
-    VkRenderPass maps_pass(VkFormat format) const { return maps_[format == VK_FORMAT_D16_UNORM ? 1 : 0]; }
 
 private:
     struct Program {
@@ -121,10 +119,15 @@ private:
     void change(VkCommandBuffer commands, const GpuPass& pass);
     bool fill(VkCommandBuffer commands, const GpuFill& fill, VkHost& host);
     bool compute(VkCommandBuffer commands, const GpuPass& pass, VkHost& host, std::string& why);
+    bool start_casters(const ShaderWords& shaders, VkDescriptorSetLayout textures, VkPipelineCache cache, std::string& why);
+    bool shadows(VkCommandBuffer commands, const float4 (&clip)[4], GpuFormat format, VkHost& host);
 
     VkDevice device_ = VK_NULL_HANDLE;
     VkSampler samplers_[3] = {};                             // by GpuSampler
-    VkRenderPass maps_[2] = {};
+    VkRenderPass maps_[2] = {};                              // of 32 bits, of 16
+    Program casts_;                                          // the casters' layouts
+    VkPipeline casters_[2][2] = {};                          // of 16 bits; with holes
+    VkDescriptorSet cast_[2] = {};                           // this frame's, once a map is drawn
     std::map<std::pair<std::string, std::string>, Program> programs_;
     std::map<GpuImage, Made> made_;
     const GpuPlan* plan_ = nullptr;                          // the frame's, and how far it is recorded

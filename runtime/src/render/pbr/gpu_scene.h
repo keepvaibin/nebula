@@ -73,8 +73,11 @@ struct GpuScene {
     std::vector<std::byte> frame_words() const;
     std::vector<std::byte> items() const;
     std::vector<std::byte> meshes(const galaxy::pbr::EnhancedView& view) const;
-    // The casters, three corners each in the eye's space, four floats apart.
-    std::vector<float> casters(const galaxy::pbr::EnhancedView& view) const;
+    std::vector<galaxy::pbr::GpuCaster> casters(const galaxy::pbr::EnhancedView& view) const;
+    // The one texture (rgba8, of the picture's size), there on its left half alone; `cut_out`: the box is drawn by it, so
+    // that half of each of its triangles is not there.
+    std::vector<std::uint32_t> art() const;
+    bool cut_out = false;
 
     struct Picture {
         std::vector<float> depth;

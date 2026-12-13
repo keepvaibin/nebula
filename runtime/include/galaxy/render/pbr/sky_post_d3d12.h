@@ -58,9 +58,9 @@ public:
         D3D12_GPU_DESCRIPTOR_HANDLE textures{};    // t0 up in space 1
     };
     virtual Scene scene() = 0;
-    // The casters of a map: the depth target, the viewport and the scissor are set and the square is cleared.
-    virtual void draw_sun(ID3D12GraphicsCommandList* list, const SunDraw& draw) = 0;
-    virtual void draw_lamp(ID3D12GraphicsCommandList* list, const LampDraw& draw) = 0;
+    // What throws a shadow, all of the scene about the eye and beyond the picture's edges too: no map is drawn of what is
+    // not here. An item without a mesh is not a caster. As `scene`, good from the renderer's first step on.
+    virtual std::span<const GpuCaster> casters() = 0;
     // Before and after each pass, for its time.
     virtual void mark(ID3D12GraphicsCommandList*, GpuPart, bool) {}
 };
@@ -98,10 +98,12 @@ private:
     void view(D3D12_CPU_DESCRIPTOR_HANDLE at, const GpuBind& bind, D3D12Host& host) const;
     void change(ID3D12GraphicsCommandList* list, const GpuPass& pass) const;
     bool fill(ID3D12GraphicsCommandList* list, const GpuFill& fill, D3D12Host& host) const;
+    void shadows(ID3D12GraphicsCommandList* list, const float4 (&clip)[4], GpuFormat format, D3D12Host& host) const;
 
     ID3D12Device* device_ = nullptr;
     std::uint32_t step_ = 0;                                 // from one view to the next
-    Microsoft::WRL::ComPtr<ID3D12RootSignature> plain_, scene_;
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> plain_, scene_, casts_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> casters_[2][2];  // of 16 bits; with holes
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> depths_;    // the sun's maps, then the lamps' atlas
     std::uint32_t depth_step_ = 0;
     std::map<std::pair<std::string, std::string>, Microsoft::WRL::ComPtr<ID3D12PipelineState>, std::less<>> programs_;
