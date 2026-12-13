@@ -5,8 +5,12 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+
+// A loop the shader compiler keeps as one; C++'s says nothing.
+#define PBR_LOOP
 
 namespace galaxy::pbr {
 
@@ -32,10 +36,18 @@ struct float4 {
     constexpr float4() = default;
     constexpr float4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}
 };
+struct uint4 {
+    uint x = 0, y = 0, z = 0, w = 0;
+    constexpr uint4() = default;
+    constexpr uint4(uint a, uint b, uint c, uint d) : x(a), y(b), z(c), w(d) {}
+};
 
 constexpr float2 operator+(float2 a, float2 b) { return {a.x + b.x, a.y + b.y}; }
 constexpr float2 operator-(float2 a, float2 b) { return {a.x - b.x, a.y - b.y}; }
 constexpr float2 operator*(float2 a, float b) { return {a.x * b, a.y * b}; }
+
+constexpr float4 operator+(float4 a, float4 b) { return {a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w}; }
+constexpr float4 operator*(float4 a, float b) { return {a.x * b, a.y * b, a.z * b, a.w * b}; }
 
 constexpr float3 operator+(float3 a, float3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 constexpr float3 operator-(float3 a, float3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -56,6 +68,8 @@ inline float abs(float v) { return std::fabs(v); }
 inline float sqrt(float v) { return std::sqrt(v); }
 inline float exp(float v) { return std::exp(v); }
 inline float cos(float v) { return std::cos(v); }
+inline float sin(float v) { return std::sin(v); }
+inline float acos(float v) { return std::acos(v); }
 inline float log2(float v) { return std::log2(v); }
 inline float exp2(float v) { return std::exp2(v); }
 inline float floor(float v) { return std::floor(v); }
@@ -67,8 +81,12 @@ inline float3 lerp(float3 a, float3 b, float t) { return a + (b - a) * t; }
 inline float3 lerp(float3 a, float3 b, float3 t) { return a + (b - a) * t; }
 constexpr float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
 constexpr float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+constexpr float dot(float4 a, float4 b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
 constexpr float3 cross(float3 a, float3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 inline float clamp(float v, float least, float most) { return min(max(v, least), most); }
+inline float asfloat(uint v) { return std::bit_cast<float>(v); }
+inline uint asuint(float v) { return std::bit_cast<uint>(v); }
+constexpr float3 operator-(float3 a) { return {-a.x, -a.y, -a.z}; }
 inline float3 normalize(float3 v) { return v / sqrt(dot(v, v)); }
 
 }  // namespace galaxy::pbr

@@ -24,7 +24,7 @@ use super::celestial::{self, Painted, SkyBodies, Stage, STAGE_BYTES};
 use super::census_invariants::{albedo_range, each_model, pulses, stage_of, stem, walk, Tables};
 use super::debake::{luma, srgb_to_linear, V3};
 use super::debake_map::{clean_model, vertex_stops, Art, Laid};
-use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, SurfaceRecord, ART_MOST, NO_TEXTURE};
+use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, Family, SurfaceRecord, Transport, ART_MOST, NO_TEXTURE};
 use super::model_ir::{self, ModelIr};
 use super::programs::Written;
 use super::sky_hdr::{Drawn, Sky, SIDE_MOST, STAR_CELLS};
@@ -33,6 +33,10 @@ use super::Stats;
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+#[path = "probe_bake.rs"]
+pub mod probe_bake;
+use probe_bake::{Matter, Outside, Probes, Shining, SmallSky};
 
 pub const MAGIC: [u8; 4] = *b"NPBR";
 pub const VERSION: u32 = 1;
@@ -159,6 +163,8 @@ pub struct SkyStream {
 
 /// Takes each sky's texels as they are cooked, half a gigabyte of them at the most: no two skies are held at once.
 pub type TakeSky<'a> = dyn FnMut(SkyStream) -> Result<()> + 'a;
+/// Takes each stage's probes as they are baked.
+pub type TakeProbes<'a> = dyn FnMut(Probes) -> Result<()> + 'a;
 
 fn put_name(out: &mut Vec<u8>, name: &str) {
     let mut cell = [0u8; NAME];
@@ -511,6 +517,8 @@ struct Colour {
     /// The albedo's slot, its index the material's own map.
     slot: u32,
     art: ArtColour,
+    /// Its mean, linear.
+    mean: V3,
     fit: Fit,
 }
 
@@ -559,6 +567,7 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool) -> 
         })
         .collect();
     let whole = target.iter().map(|t| luma(*t)).sum::<f64>().max(1e-9);
+    let mean = [0, 1, 2].map(|k: usize| target.iter().map(|t| t[k]).sum::<f64>() / (target.len() as f64).max(1.0));
     let mut best: Option<(f64, Colour)> = None;
     for map in std::iter::once(None).chain(maps.into_iter().map(Some)) {
         let picture = map.and_then(|(map, _)| art.laid.picture(art.m, map));
@@ -601,7 +610,7 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool) -> 
                     let source = art.m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
                     texture_slot(u32::from(map), source.saturating_sub(4).min(7), picture.map_or([1, 1], |p| p.1))
                 });
-                best = Some((cost, Colour { slot, art: own, fit: Fit { off, map: map.is_some(), vertex: on_map || on_base } }));
+                best = Some((cost, Colour { slot, art: own, mean, fit: Fit { off, map: map.is_some(), vertex: on_map || on_base } }));
             }
         }
     }
@@ -616,6 +625,8 @@ struct Made {
     /// What each map of `surface` is: the two hashes of its record.
     maps: [Option<[u64; 2]>; 4],
     fit: Fit,
+    /// What it does with light as a part of the ground; None: light goes by it.
+    matter: Option<Matter>,
 }
 
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
@@ -660,7 +671,16 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Some([long(record, 32), long(record, 40)])
         };
         let maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
-        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit });
+        let mean = if row.set.albedo.is_some() { s.art.open().map(f64::from) } else { colour.mean };
+        let solid = s.cover <= 1 && matches!(s.transport, Transport::Opaque | Transport::Thin);
+        let stands = substance.drawn && solid && !matches!(substance.family, Family::Mark | Family::Sky);
+        let matter = stands.then(|| Matter {
+            // A metal throws light on by its own colour.
+            albedo: if s.metalness > 0.5 && !s.f0_from_art { s.f0 } else { mean.map(|v| v as f32) }.map(|v| v.clamp(0.0, 0.95)),
+            emission: [0, 1, 2].map(|k: usize| s.emission[k] * mean[k] as f32),
+            sheet: s.two_sided || s.transport == Transport::Thin,
+        });
+        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, matter });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
 }
@@ -682,6 +702,8 @@ pub struct Gathered {
     stages: BTreeSet<String>,
     /// The files of the sky models the stages name.
     skies: BTreeMap<String, Vec<u8>>,
+    /// Where the stages' objects stand, and the ones that are ground.
+    grounds: probe_bake::Grounds,
     /// The first model the tables do not know, and why: there is no section without it.
     unknown: Option<String>,
 }
@@ -696,6 +718,7 @@ impl Gathered {
     /// A file of the disc, whatever it is.
     pub fn file(&mut self, file: &str, bytes: &[u8], tables: &Tables) {
         self.stages.extend(stage_of(file));
+        self.grounds.file(file, bytes);
         let model = stem(file);
         let wanted = || tables.celestial.iter().flat_map(|s| &s.sky).any(|s| *s == model);
         // A clip or a table beside the model has its name and is no model.
@@ -711,6 +734,11 @@ impl Gathered {
         let made = Laid::new(ir).and_then(|laid| made_of(&model, &laid, tables, written)).with_context(|| file.to_string());
         match made {
             Ok((made, stops)) => {
+                if let Some(object) = probe_bake::own_model(file) {
+                    if let Ok(laid) = Laid::new(ir) {
+                        self.grounds.solid(object, &laid, &|material| made.iter().find(|m| m.material == material)?.matter);
+                    }
+                }
                 let key = model_key(&model, hash);
                 self.models.push((model, key, made));
                 Some(stops)
@@ -726,6 +754,7 @@ impl Gathered {
     pub fn merge(&mut self, after: Gathered) {
         self.models.extend(after.models);
         self.stages.extend(after.stages);
+        self.grounds.merge(after.grounds);
         after.skies.into_iter().for_each(|(name, bytes)| {
             self.skies.entry(name).or_insert(bytes);
         });
@@ -734,13 +763,25 @@ impl Gathered {
 
     /// The section, each sky's texels to `take`.
     pub fn cook(self, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
+        self.cook_lit(tables, side_most, take, None)
+    }
+
+    /// The same, and each stage's probes: in how many bytes at the most, and who takes them.
+    pub fn cook_lit(self, tables: &Tables, side_most: usize, take: &mut TakeSky, probes: Option<(usize, &mut TakeProbes)>) -> Result<(Pack, Report)> {
         if let Some(why) = self.unknown {
             bail!("{why}");
         }
         let (mut pack, mut report) = (Pack::default(), Report::default());
         surfaces(&mut pack, &self.models, &mut report);
-        skies(&mut pack, &self.stages, &self.skies, tables, side_most, take, &mut report)?;
+        let lights = skies(&mut pack, &self.stages, &self.skies, tables, side_most, take, &mut report)?;
         pack.check()?;
+        if let Some((bytes, take)) = probes {
+            for (stage, outside) in &lights {
+                if let Some(baked) = probe_bake::bake(stage, &self.grounds.of(stage), outside, bytes) {
+                    take(baked)?;
+                }
+            }
+        }
         Ok((pack, report))
     }
 }
@@ -748,6 +789,11 @@ impl Gathered {
 /// Cooks the whole disc by the tables: the section and what it did, each sky's texels to `take`. `side_most`: the largest
 /// a sky's face may be (SIDE_MOST for the game; a test takes less).
 pub fn cook(disc: &Path, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
+    gather(disc, tables)?.cook(tables, side_most, take)
+}
+
+/// What a walk of the whole disc gathers.
+pub fn gather(disc: &Path, tables: &Tables) -> Result<Gathered> {
     let (mut gathered, mut written) = (Gathered::default(), Written::default());
     walk(disc, &mut |file, bytes| {
         gathered.file(file, &bytes, tables);
@@ -763,7 +809,7 @@ pub fn cook(disc: &Path, tables: &Tables, side_most: usize, take: &mut TakeSky) 
         one
     })?;
     each.into_iter().for_each(|one| gathered.merge(one));
-    gathered.cook(tables, side_most, take)
+    Ok(gathered)
 }
 
 /// The record table: one record for every one that is different, by signature and then by words.
@@ -812,7 +858,7 @@ pub fn sky_count(tables: &Tables) -> usize {
     skies_of(&tables.celestial).len()
 }
 
-/// Every sky's cube and every stage's record.
+/// Every sky's cube and every stage's record; what comes back is what lights each stage from outside it.
 fn skies(
     pack: &mut Pack,
     stages: &BTreeSet<String>,
@@ -821,7 +867,7 @@ fn skies(
     side_most: usize,
     take: &mut TakeSky,
     report: &mut Report,
-) -> Result<()> {
+) -> Result<BTreeMap<String, Outside>> {
     let read = |(name, bytes): (&String, &Vec<u8>)| -> Result<(String, ModelIr)> {
         Ok((name.clone(), model_ir::read_file(bytes, model_ir::Source::of(bytes), &mut Stats::default()).with_context(|| name.clone())?))
     };
@@ -846,6 +892,16 @@ fn skies(
         ensure!(called.len() < NAME, "{called}: a name of more than 31 letters");
         names.insert(called, key);
     }
+    let mut lights: BTreeMap<String, Outside> = BTreeMap::new();
+    let mut light = |s: &Stage, sky: Option<&SmallSky>| -> Result<()> {
+        let shining = |b: &celestial::Body| -> Result<Shining> {
+            let (toward, _, _) = celestial::place_of(s, b, &bodies).map_err(anyhow::Error::msg)?;
+            Ok(Shining { toward, radius: b.radius, light: b.light, sharp: b.kind.is_sun() })
+        };
+        let bodies = s.bodies.iter().map(shining).collect::<Result<Vec<_>>>()?;
+        lights.insert(s.name.clone(), Outside::of(s, sky, &bodies));
+        Ok(())
+    };
     let mut rows: BTreeMap<&str, StageRow> = BTreeMap::new();
     for (called, key) in names {
         let parts: Vec<(&str, &Laid)> = key.0.iter().map(|m| Ok((m.as_str(), model(m)?))).collect::<Result<_>>()?;
@@ -857,18 +913,21 @@ fn skies(
         report.skies.push((called.clone(), side, own, faint));
         let number = pack.skies.len() as u32;
         let levels = sky.levels();
+        let small = SmallSky::of(&levels);
         for s in under {
+            light(s, Some(&small))?;
             let record = celestial::record(s, Some(number), &bodies).map_err(anyhow::Error::msg)?;
             rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, Some(&levels), &record), celestial: Box::new(record) });
         }
         take(pack.add_sky(&called, &levels))?;
     }
     for s in tables.celestial.iter().filter(|s| s.sky.is_empty()) {
+        light(s, None)?;
         let record = celestial::record(s, None, &bodies).map_err(anyhow::Error::msg)?;
         rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, None, &record), celestial: Box::new(record) });
     }
     pack.stages = rows.into_values().collect();
-    Ok(())
+    Ok(lights)
 }
 
 #[cfg(test)]

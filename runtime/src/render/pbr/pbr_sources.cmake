@@ -9,6 +9,7 @@ add_library(galaxy_pbr STATIC
     "${galaxy_pbr_dir}/celestial.cpp"
     "${galaxy_pbr_dir}/display_transform.cpp"
     "${galaxy_pbr_dir}/hdr_post.cpp"
+    "${galaxy_pbr_dir}/irradiance_probes.cpp"
     "${galaxy_pbr_dir}/pbr_pak.cpp"
     "${galaxy_pbr_dir}/sky_cube.cpp"
     "${galaxy_pbr_dir}/surface_closure.cpp")
@@ -23,5 +24,5 @@ if(COMMAND galaxy_test)
     # bloom's light (V-10), one fixed sun a stage (C-14), the last steps of the picture, and the section the importer
     # cooks (the golden files beside the test).
     galaxy_test(galaxy_pbr_tests SOURCES "${galaxy_pbr_dir}/pbr_tests.cpp" "${galaxy_pbr_dir}/pbr_pak_tests.cpp"
-        "${galaxy_pbr_dir}/hdr_post_tests.cpp" LIBS galaxy_pbr ARGS "${galaxy_pbr_dir}")
+        "${galaxy_pbr_dir}/hdr_post_tests.cpp" "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_pbr ARGS "${galaxy_pbr_dir}")
 endif()
