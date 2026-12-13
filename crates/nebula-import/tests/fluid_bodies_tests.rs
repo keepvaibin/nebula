@@ -4,6 +4,7 @@
 //! with NEBULA_FLUID_DISC=<image or extraction> and --ignored.
 
 use nebula_import::cook::fluid_bodies::*;
+use nebula_import::cook::fluid_pack;
 use nebula_import::cook::table::TableIr;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -444,9 +445,21 @@ fn a_box_field_measures_its_bed_and_marks_dry_land() {
     assert_eq!(at(30, 5), DEPTH_DEEP);
     assert_eq!(d.coarse[0], 6400);
     assert_eq!(d.coarse[4], DEPTH_DEEP, "a coarse texel keeps its block's deepest");
-    let file = depth_file(&s.depth_desktop);
+    // The stage's pak (fluid_pack.rs, NFLD v1): the box body names its field, the field its body, and the texels come
+    // back whole through the file.
+    let pack = fluid_pack::from_stage(&s, fluid_pack::Tier::Desktop).unwrap();
+    assert_eq!(pack.bodies.len(), 1);
+    assert_eq!(pack.bodies[0].kind, BodyKind::AreaBox);
+    assert_eq!(pack.bodies[0].field, 0);
+    assert_eq!(pack.fields[0].body, 0);
+    assert_eq!(pack.fields[0].fine, d.fine);
+    assert_eq!(pack.fields[0].coarse, d.coarse);
+    let file = fluid_pack::write(&pack).unwrap();
     assert_eq!(&file[..4], b"NFLD");
-    assert_eq!(file.len(), 16 + 80 + d.bytes());
+    let data_at = fluid_pack::HEADER_BYTES + fluid_pack::BODY_BYTES + fluid_pack::FIELD_BYTES;
+    assert_eq!(file.len(), data_at + (2 * d.fine.len()).div_ceil(16) * 16 + (2 * d.coarse.len()).div_ceil(16) * 16);
+    assert_eq!(fluid_pack::read(&file).unwrap(), pack);
+    assert_eq!(fluid_pack::write(&fluid_pack::from_stage(&s, fluid_pack::Tier::Desktop).unwrap()).unwrap(), file, "deterministic");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -462,6 +475,18 @@ fn disc_census_counts_every_stage() {
     println!("{table}");
     assert_eq!(census.stages.len(), 48, "every stage the game loads");
     assert!(census.unreached.is_empty(), "registry rows no placed object reaches: {:?}", census.unreached);
+    // Every stage's paks (NFLD v1): the files cook_disc wrote read back to the stage's own pack, a second pack of the
+    // stage is the same bytes, and each tier's depth texels are inside its budget.
+    for s in &census.stages {
+        for (tier, file) in [(fluid_pack::Tier::Desktop, "Fluid.nfld"), (fluid_pack::Tier::Mobile, "FluidMobile.nfld")] {
+            let written = std::fs::read(out.join(&s.stage).join(file)).unwrap();
+            let pack = fluid_pack::from_stage(s, tier).unwrap();
+            assert_eq!(fluid_pack::read(&written).unwrap(), pack, "{} {file}", s.stage);
+            assert_eq!(fluid_pack::write(&pack).unwrap(), written, "{} {file}: the same bytes every time", s.stage);
+            assert!(pack.fields.iter().map(|f| f.bytes()).sum::<usize>() <= tier.budget(), "{} {file}", s.stage);
+            assert_eq!(pack.bodies.len(), s.bodies.len());
+        }
+    }
 
     let stage = |n: &str| census.stage(n).unwrap();
     // Bigmouth (§11.3): one tunnel volume, eight OceanSpheres, three WaterCubes.

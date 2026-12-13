@@ -22,6 +22,7 @@
 //! texel doubles until the stage fits. Depths are u16 in quarter units: 0 is no water there (outside the body, or the
 //! bed at or above the surface), 0xFFFF no bed within reach.
 
+use super::fluid_pack::{self, Tier};
 use super::{archive, clip, kcl, model_ir, table};
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1133,6 +1134,8 @@ pub struct FallDesc {
     pub v0: f32,
     /// The scroll per game step in texture units (du, dv).
     pub scroll: [f32; 2],
+    /// The fall's way down: its placement's -up (the stage's gravity there), unit.
+    pub down: V3,
 }
 
 #[derive(Clone, Debug)]
@@ -1322,7 +1325,7 @@ fn fall_of(mesh: &[[V3; 3]], uvs: &[[[f32; 2]; 3]], up: V3, scroll: [f32; 2]) ->
     }
     let per_unit = uv_scale(mesh, uvs);
     let v0 = ((scroll[0] * per_unit[0]).powi(2) + (scroll[1] * per_unit[1]).powi(2)).sqrt() * STEPS_PER_SECOND;
-    Some(FallDesc { lip: [a, b], drop, width: far, v0, scroll })
+    Some(FallDesc { lip: [a, b], drop, width: far, v0, scroll, down: scale(up, -1.0) })
 }
 
 /// Whether a physics body holds a point (with OWNER_MARGIN slack).
@@ -1811,35 +1814,6 @@ fn depth_fields(bodies: &[Body], collision: &[[V3; 3]]) -> Result<(Vec<DepthFiel
     Ok((make(&desktop), make(&mobile)))
 }
 
-/// A stage's depth fields as a file (little-endian): "NFLD", version 1, count, 0; then each field's 80-byte header
-/// (body, texel, width, height, coarse factor, coarse width, coarse height, data offset from the file's start, origin,
-/// u, v, up); then each field's fine texels and its coarse texels, u16 each.
-pub fn depth_file(fields: &[DepthField]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"NFLD");
-    for w in [1u32, fields.len() as u32, 0] {
-        out.extend_from_slice(&w.to_le_bytes());
-    }
-    let mut data_at = 16 + 80 * fields.len();
-    for f in fields {
-        for w in [f.body as u32, f.texel.to_bits(), f.width, f.height, COARSE_FACTOR, f.coarse_width, f.coarse_height, data_at as u32] {
-            out.extend_from_slice(&w.to_le_bytes());
-        }
-        for v in [f.origin, f.axis_u, f.axis_v, f.up] {
-            for c in v {
-                out.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-        data_at += f.bytes();
-    }
-    for f in fields {
-        for d in f.fine.iter().chain(&f.coarse) {
-            out.extend_from_slice(&d.to_le_bytes());
-        }
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Writing.
 
@@ -2022,8 +1996,8 @@ pub fn cook_all(source: &mut dyn FluidSource, registry: &Registry, stages: &[&st
     Ok(census)
 }
 
-/// Cooks a disc (an image or an extraction): each stage's FluidBodies.tsv, FluidDepth.bin and FluidDepthMobile.bin
-/// under OUT/<stage>/, and OUT/census.tsv.
+/// Cooks a disc (an image or an extraction): each stage's FluidBodies.tsv and its fluid paks (fluid_pack.rs, NFLD v1:
+/// the bodies and the depth fields) Fluid.nfld (desktop) and FluidMobile.nfld under OUT/<stage>/, and OUT/census.tsv.
 pub fn cook_disc(input: &Path, output: &Path) -> Result<Census> {
     let registry = Registry::shipped()?;
     let stages = stage_names();
@@ -2038,8 +2012,10 @@ pub fn cook_disc(input: &Path, output: &Path) -> Result<Census> {
         let dir = output.join(&f.stage);
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("FluidBodies.tsv"), bodies_tsv(f))?;
-        std::fs::write(dir.join("FluidDepth.bin"), depth_file(&f.depth_desktop))?;
-        std::fs::write(dir.join("FluidDepthMobile.bin"), depth_file(&f.depth_mobile))?;
+        for (tier, file) in [(Tier::Desktop, "Fluid.nfld"), (Tier::Mobile, "FluidMobile.nfld")] {
+            let bytes = fluid_pack::from_stage(f, tier).and_then(|p| fluid_pack::write(&p)).with_context(|| format!("{}: {file}", f.stage))?;
+            std::fs::write(dir.join(file), bytes)?;
+        }
     }
     std::fs::write(output.join("census.tsv"), census.table())?;
     Ok(census)
