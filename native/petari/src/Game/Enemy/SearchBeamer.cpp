@@ -6,6 +6,7 @@
 #include "Game/Util.hpp"
 #include "Game/Util/PlacementUtil.hpp"
 #include "Game/Util/JointController.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/Util/PlayerUtil.hpp"
 #include "Game/System/LumaCore.hpp"
@@ -38,6 +39,19 @@ namespace {
     const f32 cBeamOverTerritory = 300.0f;
     const f32 cBeamWidth = 15.0f;
     const f32 cPropellerAccel = 0.30f;
+    // D4: the end's travel in one step beyond its own chase speed (or the start's extension) that is a jump to another
+    // hit, not a slide along one surface.
+    const f32 cBeamEndJumpSlack = 10.0f;
+
+    // The beam's end (the BeamEnd joint) jumped to another surface this step: in-between pictures would draw it on the line
+    // between the two hits, through whatever lies between them. The beamer starts a new life for the step instead.
+    void snapOnBeamEndJump(SearchBeamer* pBeamer, const Vec3f& rBefore, const Vec3f& rAfter, f32 reach) {
+        Vec3f moved;
+        moved.sub(rAfter, rBefore);
+        if (moved.squared() > reach * reach) {
+            MotionSignal::newLife(pBeamer);
+        }
+    }
     const f32 cPropellerMinSpeed = 10.0f;
     const f32 cPropellerMaxSpeed = 40.0f;
     const f32 cAimBelowCenter = 20.0f;
@@ -194,7 +208,12 @@ void SearchBeamer::exeBeamStart() {
     checkBeamDestination(&beamHit, mFront);
     Vec3f corePos;
     MR::copyJointPos(this, "Core", &corePos);
+    const Vec3f endBefore(mBeamEnd);
     MR::vecBlend(corePos, beamHit, &mBeamEnd, MR::calcNerveRate(this, 15));
+    // The end extends along its ray at most a fifteenth of the beam's length a step.
+    if (!MR::isFirstStep(this)) {
+        snapOnBeamEndJump(this, endBefore, mBeamEnd, 2.0f * (mBeamLength / 15.0f + mBeamAimSpeed) + ::cBeamEndJumpSlack);
+    }
     updateBeamEffect(MR::isGreaterStep(this, 15));
     updateBeamShadow();
 
@@ -226,7 +245,10 @@ void SearchBeamer::exeBeamAim() {
     Vec3f planeFront;
     MR::turnVecToPlane(&planeFront, mFront, mUp);
     MR::clampVecAngleDeg(&mFront, planeFront, cPitchLimitDegree);
+    const Vec3f endBefore(mBeamEnd);
     updateBeamEffect(checkBeamDestination(&mBeamEnd, mFront));
+    // Along one surface the end chases the aim at mBeamAimSpeed a step.
+    snapOnBeamEndJump(this, endBefore, mBeamEnd, 2.0f * mBeamAimSpeed + ::cBeamEndJumpSlack);
     updateBeamShadow();
 
     if (!isPlayerInTerritory()) {

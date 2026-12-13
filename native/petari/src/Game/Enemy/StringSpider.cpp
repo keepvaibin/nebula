@@ -8,6 +8,7 @@
 #include "Game/Map/HitInfo.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Util/ActorMovementUtil.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/ActorSensorUtil.hpp"
 #include "Game/Util/ActorShadowUtil.hpp"
 #include "Game/Util/ActorSwitchUtil.hpp"
@@ -30,6 +31,9 @@
 #include "Game/System/LumaCore.hpp"
 
 namespace {
+    // D5: cos 60 degrees. The string's side turning further than that in one step is its turn flipping (below), not a swing.
+    const f32 cStringSideFlipCos = 0.5f;
+
     // Swing sounds: volume 0 to 100 over these speeds.
     const f32 cSwing1MinSpeed = 2.0f;
     const f32 cSwing1MaxSpeed = 12.0f;
@@ -898,6 +902,11 @@ void StringSpiderString::calcAndSetBaseMtx() {
     MR::separateScalarAndDirection(&scale.y, &toSpider, toSpider);
     scale.y *= 0.063f;
 
+    Pos3f before;
+    before.makeQuat(mRotateQuat);
+    Vec3f sideBefore;
+    before.getXDir(sideBefore);
+
     if (MR::isOppositeDirection(Vec3f(0, 1, 0), toSpider)) {
         mRotateQuat.setRotate(Vec3f(1, 0, 0), MR::pi());
     } else {
@@ -907,6 +916,15 @@ void StringSpiderString::calcAndSetBaseMtx() {
     Pos3f baseMtx;
     baseMtx.makeQuat(mRotateQuat);
     baseMtx.setTrans(mPosition);
+
+    // D5: the turn from up to the string is the shortest one, and near straight down its axis swings round in a step (at
+    // straight down, a half turn about x): the string's side flips. In-between pictures would blend the two turns and
+    // squash the string, so a flip starts a new life for the step.
+    Vec3f side;
+    baseMtx.getXDir(side);
+    if (side.dot(sideBefore) < ::cStringSideFlipCos) {
+        MotionSignal::newLife(this);
+    }
     MR::setBaseTRMtx(this, baseMtx);
     MR::setBaseScale(this, scale);
 }
