@@ -2,8 +2,8 @@
 // A mirrored look followed over the picture's own depths, one text for ssr_trace.hlsl, enhanced_shade.hlsl and C++
 // (galaxy/render/pbr/enhanced_pbr.h). It takes the widest steps the levels of depth allow (each level holds the nearest
 // distance of the four below it: Uludag 2014), settles where it meets a surface by halving, and says how far what it
-// found may be believed: less toward the picture's edge, toward its reach, for a look that comes back at the eye and for a
-// rough surface. The rest of the mirror's light is the surroundings' (pbr_mirror_light): the two shares are one.
+// found may be believed: less toward the picture's edge, toward its reach and for a rough surface, and not at all where it
+// met the side of a thing that the picture does not show (pbr_ssr_shown). The rest of the mirror's light is the surroundings' (pbr_mirror_light): the two shares are one.
 //
 // `Field` is the picture's depths: `float near_(int x, int y, uint level)`, the nearest distance from the eye along its
 // look in a texel; a level's texels are 2^level of the first's.
@@ -30,6 +30,12 @@ struct PbrFound {
 inline float pbr_ssr_rough(float rough, float from, float gone) {
     const float x = saturate((gone - rough) / max(gone - from, 1e-4f));
     return x * x * (3.0f - 2.0f * x);
+}
+
+// The picture shows what faces the eye: a look meets that side where it goes against the face there, and otherwise the far
+// side of a thing, whose light is not in the picture.
+inline float pbr_ssr_shown(float3 face, float3 way) {
+    return saturate(-dot(face, way) * 12.0f);
 }
 
 // From `at` along `way` (unit, the eye's space), over `across` by `down` texels of the first level, `levels` of them;
@@ -120,8 +126,7 @@ inline PbrFound pbr_ssr_march(Field field, float4 ray, uint across, uint down, u
             const float ey = min(r.pixel.y, tall - r.pixel.y) / (tall * kPbrSsrEdge);
             const float edge = saturate(ex) * saturate(ey);
             const float spent = saturate((1.0f - t_out) * 5.0f);
-            const float back = saturate((0.9f - way.z) * 2.5f);  // a look back at the eye meets the far side of things
-            r.share = edge * spent * back;
+            r.share = edge * spent;
         }
     }
     return r;

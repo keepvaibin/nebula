@@ -36,6 +36,11 @@ struct PbrPlace {
     float3 at;
     float3 face;
 };
+// The surface's step a pixel across or down, from the steps before and after it: the one that stays nearer to its depth.
+// The picture's first pixel has none before it and its last none after it.
+float3 pbr_step_of(float3 before, float3 after, bool first, bool last) {
+    return last || (!first && abs(before.z) < abs(after.z)) ? before : after;
+}
 float3 pbr_place_of(Texture2D<float> depths, PbrFrame f, int2 p) {
     const int2 held = clamp(p, int2(0, 0), int2(f.size.xy) - 1);
     const float d = depths.Load(int3(held, 0));
@@ -48,9 +53,8 @@ PbrPlace pbr_place(Texture2D<float> depths, PbrFrame f, int2 p) {
     const float3 r = pbr_place_of(depths, f, p + int2(1, 0)) - o.at;
     const float3 u = o.at - pbr_place_of(depths, f, p + int2(0, -1));
     const float3 d = pbr_place_of(depths, f, p + int2(0, 1)) - o.at;
-    const float3 x = abs(l.z) < abs(r.z) ? l : r;
-    const float3 y = abs(u.z) < abs(d.z) ? u : d;
-    const float3 n = cross(y, x);
+    const bool2 last = p == int2(f.size.xy) - 1;
+    const float3 n = cross(pbr_step_of(u, d, p.y == 0, last.y), pbr_step_of(l, r, p.x == 0, last.x));
     const float size = dot(n, n);
     const float3 toward = -normalize(o.at);
     const float3 unit_ = size > 1e-20f ? n * rsqrt(max(size, 1e-20f)) : toward;

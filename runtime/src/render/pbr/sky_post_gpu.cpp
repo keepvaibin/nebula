@@ -99,7 +99,7 @@ std::vector<GpuTarget> targets_of(PictureMode mode, const GpuView& v, const GpuS
         plane(I::OcclusionA, GpuFormat::Rgba16f, hw, hh, 1, true);
         plane(I::OcclusionB, GpuFormat::Rgba16f, hw, hh, 1, true);
         if (!c.whole) {
-            plane(I::SunRaw, GpuFormat::R8, w, h);
+            plane(I::SunRaw, GpuFormat::Rg8, w, h);
             plane(I::SunSeen, GpuFormat::R8, w, h);
             plane(I::Colour, GpuFormat::Rgba8, w, h);
             plane(I::Face, GpuFormat::R32ui, w, h);
@@ -284,6 +284,7 @@ std::uint32_t gpu_format_bytes(GpuFormat format) {
     switch (format) {
         case GpuFormat::Buffer:
         case GpuFormat::R8: return 1;
+        case GpuFormat::Rg8:
         case GpuFormat::R16:
         case GpuFormat::D16: return 2;
         case GpuFormat::Rg32f:
@@ -302,32 +303,46 @@ std::uint64_t GpuTarget::bytes() const {
 
 std::span<const GpuProgram> gpu_programs() {
     static constexpr GpuProgram kPrograms[]{
-        {"bent_gtao.hlsl", "main", false},
-        {"bent_gtao.hlsl", "settle", false},
-        {"celestial_sky.hlsl", "main", false},
-        {"celestial_sky.hlsl", "picture", false},
-        {"csm_shadows.hlsl", "even", false},
-        {"csm_shadows.hlsl", "main", false},
-        {"enhanced_shade.hlsl", "main", true},
-        {"enhanced_shade.hlsl", "surface", true},
-        {"enhanced_shade.hlsl", "whole", true},
-        {"hdr_exposure.hlsl", "histogram", false},
-        {"hdr_exposure.hlsl", "settle", false},
-        {"hdr_post_composite.hlsl", "finish", false},
-        {"hdr_post_composite.hlsl", "tone", false},
-        {"karis_bloom.hlsl", "down", false},
-        {"karis_bloom.hlsl", "mix", false},
-        {"karis_bloom.hlsl", "up", false},
-        {"local_shadows.hlsl", "main", true},
-        {"rcas_sharpen.hlsl", "main", false},
-        {"sky_stars.hlsl", "main", false},
-        {"sky_stars.hlsl", "picture", false},
-        {"ssr_trace.hlsl", "keep", false},
-        {"ssr_trace.hlsl", "main", false},
-        {"ssr_trace.hlsl", "pyramid", false},
-        {"ssr_trace.hlsl", "pyramid_first", false},
+        {"bent_gtao.hlsl", "main", "b0 t0 u0", false},
+        {"bent_gtao.hlsl", "settle", "b0 t0 t1 t2 t3 u1", false},
+        {"celestial_sky.hlsl", "main", "b0 t0 t1 u0 s0", false},
+        {"celestial_sky.hlsl", "picture", "b0 t0 u0 s0", false},
+        {"csm_shadows.hlsl", "even", "b0 t0 t2 u1", false},
+        {"csm_shadows.hlsl", "main", "b0 t0 t1 u0 s0 s1", false},
+        {"enhanced_shade.hlsl", "main", "t4* t5 t6 t9 t10 t11 t12 t13 t14 t15 t16 t17 t18* u0 s1", true},
+        {"enhanced_shade.hlsl", "surface", "t4* t6 u1 u2 u3 u4", true},
+        {"enhanced_shade.hlsl", "whole", "t4* t6 t10 t16 t17 t18* t19 t30 u0 s1 s2", true},
+        {"hdr_exposure.hlsl", "histogram", "b0 t0 u0*", false},
+        {"hdr_exposure.hlsl", "settle", "b0 t1 u0* u1*", false},
+        {"hdr_post_composite.hlsl", "finish", "b0 t0 t2 t3 u1", false},
+        {"hdr_post_composite.hlsl", "tone", "b0 t0 t1* u0", false},
+        {"karis_bloom.hlsl", "down", "b0 t0 u0 s0", false},
+        {"karis_bloom.hlsl", "mix", "b0 t0 t1 u0 s0", false},
+        {"karis_bloom.hlsl", "up", "b0 t0 t1 u0 s0", false},
+        {"local_shadows.hlsl", "main", "b1 t4* t5 t6 t12 t13 t14 t30 u0 s1 s2", true},
+        {"rcas_sharpen.hlsl", "main", "b0 t0 u0", false},
+        {"sky_stars.hlsl", "main", "b0 t0* t1* t2 t3 u0", false},
+        {"sky_stars.hlsl", "picture", "b0 t0* t1* t3 u0", false},
+        {"ssr_trace.hlsl", "keep", "b1 t5 u1", false},
+        {"ssr_trace.hlsl", "main", "b0 t1 t2 t3 t4 t5 u1 s0", false},
+        {"ssr_trace.hlsl", "pyramid", "b1 t1 u0", false},
+        {"ssr_trace.hlsl", "pyramid_first", "b0 b1 t0 u0", false},
     };
     return kPrograms;
+}
+
+std::vector<GpuRegister> gpu_registers(const GpuProgram& program) {
+    std::vector<GpuRegister> out;
+    for (const char* c = program.registers; *c != 0; ++c) {
+        if (*c == '*') {
+            out.back().buffer = true;
+        } else if (*c >= '0' && *c <= '9') {
+            out.back().number = out.back().number * 10 + static_cast<std::uint32_t>(*c - '0');
+        } else if (*c != ' ') {
+            out.push_back({*c == 'b' ? GpuUse::Constants : *c == 't' ? GpuUse::Read : *c == 'u' ? GpuUse::Write : GpuUse::Sampler, 0, false});
+        }
+    }
+    return out;
 }
 
 void SkyPostGpu::choose(const EnhancedChoices& choices) { enhanced_.choose(choices); }
@@ -435,7 +450,7 @@ GpuPlan SkyPostGpu::plan(PictureMode mode, const GpuView& v, const GpuStage& sta
         }
         if (!c.whole) {
             b.compute(GpuPart::SunShadow, "csm_shadows.hlsl", "main", {frame, b.read(0, I::Depth), b.read(1, I::SunMaps), smooth, nearer, b.write(0, I::SunRaw)}, across, down);
-            b.compute(GpuPart::SunShadow, "csm_shadows.hlsl", "even", {frame, b.read(0, I::Depth), b.read(2, I::SunRaw), b.write(0, I::SunSeen)}, across, down);
+            b.compute(GpuPart::SunShadow, "csm_shadows.hlsl", "even", {frame, b.read(0, I::Depth), b.read(2, I::SunRaw), b.write(1, I::SunSeen)}, across, down);
         }
         const I kept = v.eye.number % 2 == 0 ? I::OcclusionA : I::OcclusionB, before = kept == I::OcclusionA ? I::OcclusionB : I::OcclusionA;
         b.compute(GpuPart::Occlusion, "bent_gtao.hlsl", "main", {frame, b.read(0, I::Depths), b.write(0, I::OcclusionRaw)}, half_across, half_down);

@@ -79,7 +79,7 @@ enum class GpuImage : std::uint8_t {
 };
 const char* gpu_image_name(GpuImage image);
 
-enum class GpuFormat : std::uint8_t { Buffer, R8, R16, R32f, R32ui, D16, D32, Rgba8, Rg11b10f, Rgb9e5, Rg32f, Rgba16f };
+enum class GpuFormat : std::uint8_t { Buffer, R8, Rg8, R16, R32f, R32ui, D16, D32, Rgba8, Rg11b10f, Rgb9e5, Rg32f, Rgba16f };
 std::uint32_t gpu_format_bytes(GpuFormat format);
 
 enum class GpuShape : std::uint8_t { Plane, Array, Cube, Buffer };
@@ -156,9 +156,16 @@ struct GpuPass {
 struct GpuProgram {
     const char* file;
     const char* entry;
+    const char* registers;           // in space 0 beside the scene's own, "b0 t0* u0 s1", a star after a buffer's
     bool scene;                      // GpuPass::scene
 };
 std::span<const GpuProgram> gpu_programs();
+struct GpuRegister {
+    GpuUse use;
+    std::uint32_t number;
+    bool buffer;
+};
+std::vector<GpuRegister> gpu_registers(const GpuProgram& program);
 
 // Bytes from the CPU into an image.
 struct GpuFill {

@@ -99,7 +99,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float2 was = (found.pixel * 2.0f - motion_.Load(int3(met, 0))) / float2(frame_.size.xy);
                 const float2 in_ = saturate(min(was, 1.0f - was) * 20.0f);
                 const float level = pbr_cone_level(found.length_, rough, found.distance_, 0.5f / abs(frame_.ray.x));
-                const float share = found.share * smooth_ * in_.x * in_.y;
+                const float share = found.share * smooth_ * in_.x * in_.y * pbr_ssr_shown(pbr_face_of(face_.Load(int3(met, 0))), way);
                 const float3 light = max(light_.SampleLevel(linear_, was, level).rgb, 0.0f);
                 o = float4(min(light, 65000.0f) * share, share);
             }

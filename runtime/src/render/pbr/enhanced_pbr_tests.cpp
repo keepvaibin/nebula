@@ -830,10 +830,29 @@ void the_gpus_list(const std::string& folder) {
     const std::span<const GpuProgram> programs = gpu_programs();
     bool each = programs.size() == lines.size();
     for (std::size_t n = 0; n < programs.size() && each; ++n) {
-        const std::string name = std::string(programs[n].file) + " " + programs[n].entry + " ";
-        each = lines[n].starts_with(name) && lines[n].ends_with(" scene") == programs[n].scene;
+        std::string registers = programs[n].registers;
+        std::erase(registers, '*');
+        each = lines[n] == std::string(programs[n].file) + " " + programs[n].entry + " " + registers + (programs[n].scene ? " scene" : "");
     }
-    expect(each, "every program of the lists is made before the first frame");
+    expect(each, "every program of the lists is made before the first frame, with its registers");
+    // And each register is a buffer's or an image's as the lists have it.
+    std::string wrong;
+    for (const GpuPlan& p : all) {
+        for (const GpuPass& used : p.passes) {
+            const auto program = std::find_if(programs.begin(), programs.end(), [&](const GpuProgram& listed) { return std::string_view(listed.file) == used.file && std::string_view(listed.entry) == used.entry; });
+            if (program == programs.end()) {
+                continue;
+            }
+            const std::vector<GpuRegister> registers = gpu_registers(*program);
+            for (const GpuBind& b : used.binds) {
+                const bool buffer = std::any_of(p.targets.begin(), p.targets.end(), [&](const GpuTarget& target) { return target.image == b.image && target.shape == GpuShape::Buffer; });
+                if (std::none_of(registers.begin(), registers.end(), [&](const GpuRegister& r) { return r.use == b.use && r.number == b.number && r.buffer == buffer; })) {
+                    wrong = std::string(used.file) + " " + used.entry + ": " + gpu_image_name(b.image);
+                }
+            }
+        }
+    }
+    expect(wrong.empty(), "a register holds a buffer or an image as its program says: " + wrong);
 
     // The memory, at the sizes audit 05 section 13.12 has, for the images this list makes.
     const auto megabytes = [&](const EnhancedChoices& choices, std::uint32_t w, std::uint32_t h, std::uint32_t pw, std::uint32_t ph, std::initializer_list<GpuImage> images) {

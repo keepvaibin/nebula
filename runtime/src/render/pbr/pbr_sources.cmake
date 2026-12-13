@@ -12,6 +12,7 @@ add_library(galaxy_pbr STATIC
     "${galaxy_pbr_dir}/hdr_post.cpp"
     "${galaxy_pbr_dir}/irradiance_probes.cpp"
     "${galaxy_pbr_dir}/pbr_pak.cpp"
+    "${galaxy_pbr_dir}/pbr_shaders.cpp"
     "${galaxy_pbr_dir}/sky_cube.cpp"
     "${galaxy_pbr_dir}/sky_post_gpu.cpp"
     "${galaxy_pbr_dir}/surface_closure.cpp")
@@ -19,6 +20,26 @@ target_include_directories(galaxy_pbr PUBLIC "${galaxy_pbr_dir}/../../../include
 target_compile_features(galaxy_pbr PUBLIC cxx_std_20)
 if(MSVC)
     target_compile_options(galaxy_pbr PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
+endif()
+
+# The programs of the GPU's list: a build that has them (runtime/shaders/pbr/compile_pbr_shaders.py) sets
+# GALAXY_PBR_SHADER_DIR_DXIL and/or GALAXY_PBR_SHADER_DIR_SPIRV to the folder of pbr_shaders_dxil.h or
+# pbr_shaders_spirv.h; without them pbr_shaders.cpp holds no bytes and a back end says so when it starts.
+foreach(form DXIL SPIRV)
+    if(GALAXY_PBR_SHADER_DIR_${form})
+        target_include_directories(galaxy_pbr PRIVATE "${GALAXY_PBR_SHADER_DIR_${form}}")
+        target_compile_definitions(galaxy_pbr PRIVATE GALAXY_PBR_${form}=1)
+    endif()
+endforeach()
+
+if(WIN32)
+    # The list's back end for Direct3D 12.
+    target_sources(galaxy_pbr PRIVATE "${galaxy_pbr_dir}/sky_post_d3d12.cpp")
+endif()
+
+if(TARGET galaxy_render_vk)
+    # The list's back end for Vulkan: in the renderer's library, for its volk and its headers.
+    target_sources(galaxy_render_vk PRIVATE "${galaxy_pbr_dir}/sky_post_vk.cpp")
 endif()
 
 if(COMMAND galaxy_test)
@@ -34,4 +55,14 @@ if(COMMAND galaxy_test)
         "${galaxy_pbr_dir}/surface_hit_tests.cpp" "${galaxy_pbr_dir}/pbr_test_tools.cpp" "${galaxy_pbr_dir}/../rt/vis_buffer.cpp"
         LIBS galaxy_pbr ARGS "${galaxy_pbr_dir}")
     target_include_directories(galaxy_enhanced_pbr_tests PRIVATE "${galaxy_pbr_dir}/../..")
+    # The list walked by the back end with the game's own programs, on a device in software: the picture against looks
+    # from its pixels.
+    if(WIN32 AND GALAXY_PBR_SHADER_DIR_DXIL)
+        galaxy_test(galaxy_sky_post_d3d12_tests SOURCES "${galaxy_pbr_dir}/sky_post_d3d12_tests.cpp" "${galaxy_pbr_dir}/gpu_scene.cpp"
+            "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_pbr d3d12 dxgi dxguid d3dcompiler)
+    endif()
+    if(TARGET nebula_vulkan_deps AND GALAXY_PBR_SHADER_DIR_SPIRV AND NOT ANDROID)
+        galaxy_test(galaxy_sky_post_vk_tests SOURCES "${galaxy_pbr_dir}/sky_post_vk_tests.cpp" "${galaxy_pbr_dir}/sky_post_vk.cpp"
+            "${galaxy_pbr_dir}/gpu_scene.cpp" "${galaxy_pbr_dir}/pbr_test_tools.cpp" LIBS galaxy_pbr nebula_vulkan_deps ${CMAKE_DL_LIBS})
+    endif()
 endif()

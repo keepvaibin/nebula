@@ -1,0 +1,663 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The GPU's list walked on Vulkan with the game's own programs, with no window: the picture of a small scene against what
+// looks from the same pixels say of it (gpu_scene.h). On a device in software where there is one, else on the integrated
+// graphics, else on the graphics card; a computer with none of them runs nothing. The validation layer is on where the
+// loader finds it (VK_ADD_LAYER_PATH).
+#define VOLK_IMPLEMENTATION
+#include <volk.h>
+
+#include "gpu_scene.h"
+#include "pbr_tests.h"
+
+#include "galaxy/render/pbr/pbr_shaders.h"
+#include "galaxy/render/pbr/sky_post_vk.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <string_view>
+
+using namespace galaxy::pbr;
+using namespace pbr_tests;
+
+namespace {
+
+void must(VkResult r, const char* what) {
+    if (r != VK_SUCCESS) {
+        std::printf("FAILED: %s (%d)\n", what, static_cast<int>(r));
+        std::exit(1);
+    }
+}
+
+// struct Rows { float4 rows[4]; }; [[vk::push_constant]] Rows r;
+// float4 main([[vk::location(0)]] float4 p : POSITION) : SV_Position
+//   { return float4(dot(r.rows[0], p), dot(r.rows[1], p), dot(r.rows[2], p), dot(r.rows[3], p)); }
+const std::uint32_t kCasters[] = {
+#include "gpu_casters_spirv.inc"
+};
+
+class TestHost final : public VkHost {
+public:
+    // False: there is no Vulkan device that has what the passes need.
+    bool start(std::string_view wanted) {
+        if (volkInitialize() != VK_SUCCESS) {
+            return false;
+        }
+        std::uint32_t count = 0;
+        vkEnumerateInstanceLayerProperties(&count, nullptr);
+        std::vector<VkLayerProperties> layers(count);
+        vkEnumerateInstanceLayerProperties(&count, layers.data());
+        const char* const layer = "VK_LAYER_KHRONOS_validation";
+        checks_ = std::any_of(layers.begin(), layers.end(), [&](const VkLayerProperties& l) { return std::string_view(l.layerName) == layer; });
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.apiVersion = VK_API_VERSION_1_2;
+        const char* const utils = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+        VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ii.pApplicationInfo = &app;
+        ii.enabledLayerCount = ii.enabledExtensionCount = checks_ ? 1u : 0u;
+        ii.ppEnabledLayerNames = &layer;
+        ii.ppEnabledExtensionNames = &utils;
+        if (vkCreateInstance(&ii, nullptr, &instance_) != VK_SUCCESS) {
+            return false;
+        }
+        volkLoadInstance(instance_);
+        if (checks_) {
+            VkDebugUtilsMessengerCreateInfoEXT m{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+            m.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+            m.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+            m.pfnUserCallback = [](VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* d, void* me) -> VkBool32 {
+                static_cast<TestHost*>(me)->said_.push_back(d->pMessage);
+                return VK_FALSE;
+            };
+            m.pUserData = this;
+            must(vkCreateDebugUtilsMessengerEXT(instance_, &m, nullptr, &messenger_), "the checks' messages");
+        }
+        if (!choose(wanted)) {
+            return false;
+        }
+        vkGetDeviceQueue(device_, family_, 0, &queue_);
+        VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pi.queueFamilyIndex = family_;
+        must(vkCreateCommandPool(device_, &pi, nullptr, &pool_), "a command pool");
+        VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ca.commandPool = pool_;
+        ca.commandBufferCount = 1;
+        must(vkAllocateCommandBuffers(device_, &ca, &commands_), "a command buffer");
+        const VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        must(vkCreateFence(device_, &fi, nullptr, &fence_), "a fence");
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = kMarks;
+        must(vkCreateQueryPool(device_, &qi, nullptr, &queries_), "the times' queries");
+
+        const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 512}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024},
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512}, {VK_DESCRIPTOR_TYPE_SAMPLER, 512}};
+        VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        di.maxSets = 256;
+        di.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
+        di.pPoolSizes = sizes;
+        must(vkCreateDescriptorPool(device_, &di, nullptr, &sets_), "a descriptor pool");
+        // The scene's textures: none is bound, and no surface of the scene names one.
+        const VkDescriptorSetLayoutBinding slot{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 16, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+        const VkDescriptorBindingFlags partly = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+        VkDescriptorSetLayoutBindingFlagsCreateInfo bf{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+        bf.bindingCount = 1;
+        bf.pBindingFlags = &partly;
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, &bf};
+        li.bindingCount = 1;
+        li.pBindings = &slot;
+        must(vkCreateDescriptorSetLayout(device_, &li, nullptr, &textures_), "the textures' layout");
+
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size = kRoom;
+        bi.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        room_ = mapped(bi, false);
+
+        own(GpuImage::Depth, VK_FORMAT_R32_SFLOAT);
+        own(GpuImage::Visibility, VK_FORMAT_R32G32_UINT);
+        own(GpuImage::Motion, VK_FORMAT_R32G32_SFLOAT);
+        own(GpuImage::Interface, VK_FORMAT_R8G8B8A8_UNORM);
+        own(GpuImage::Upscaled, VK_FORMAT_R16G16B16A16_SFLOAT);
+        own(GpuImage::Output, VK_FORMAT_R8G8B8A8_UNORM);
+
+        std::string why;
+        if (!walker_.start(device_, pbr_shader_spirv, textures_, VK_NULL_HANDLE, why)) {
+            std::printf("FAILED: the passes do not start: %s\n", why.c_str());
+            std::exit(1);
+        }
+        casters_of(VK_FORMAT_D32_SFLOAT);
+        casters_of(VK_FORMAT_D16_UNORM);
+        for (const std::string& s : said_) {
+            std::printf("  %s\n", s.c_str());
+        }
+        expect(said_.empty(), "the passes' pipelines start with nothing said");
+        said_.clear();
+        return true;
+    }
+
+    Shown walk(const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) {
+        Shown out;
+        plan_ = &p, picture_ = &pic;
+        used_ = 0, marks_ = 0;
+        parts_.clear();
+        must(vkResetDescriptorPool(device_, sets_, 0), "the frame's sets");
+        must(vkResetCommandPool(device_, pool_, 0), "the frame's commands");
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        must(vkBeginCommandBuffer(commands_, &bi), "a command buffer");
+        vkCmdResetQueryPool(commands_, queries_, 0, kMarks);
+        if (fresh_) {
+            for (auto& [image, mine] : images_) {
+                move(mine.image, VK_IMAGE_LAYOUT_UNDEFINED, ready(image));
+            }
+            fresh_ = false;
+        }
+        const std::vector<float> corners = s.casters(v);
+        caster_count_ = static_cast<std::uint32_t>(corners.size() / 4);
+        caster_at_ = put(corners.data(), corners.size() * 4).offset;
+        const auto frame = s.frame_words(), items = s.items(), meshes = s.meshes(v);
+        tables_.frame = put(frame.data(), frame.size());
+        tables_.items = put(items.data(), items.size());
+        tables_.meshes = {};
+        tables_.meshes[0] = tables_.meshes[8] = put(meshes.data(), meshes.size());  // the first arena and the matrices; no other is
+        tables_.textures = set(textures_);
+
+        std::string why;
+        expect(walker_.run(commands_, p, *this, why), "the list is walked: " + why);
+        const Back shown = quiet ? Back{} : read_back(images_[GpuImage::Output].image, VK_IMAGE_LAYOUT_GENERAL, GpuScene::width, GpuScene::height, 4);
+        const VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr, 0, nullptr);
+        must(vkEndCommandBuffer(commands_), "the list is sound");
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &commands_;
+        must(vkQueueSubmit(queue_, 1, &si, fence_), "the list is taken");
+        must(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "the list is done");
+        must(vkResetFences(device_, 1, &fence_), "a fence");
+        times();
+        if (light_.bytes != nullptr) {
+            out.light.width = GpuScene::width, out.light.height = GpuScene::height;
+            out.light.texels = halves(light_);
+        }
+        if (about_.bytes != nullptr) {
+            out.about = halves(about_);
+        }
+        if (shown.bytes != nullptr) {
+            out.output.resize(shown.count / 4);
+            std::memcpy(out.output.data(), shown.bytes, shown.count);
+        }
+        light_ = about_ = {};
+        for (const Gone& g : gone_) {
+            destroy(g);
+        }
+        gone_.clear();
+        out.faults = static_cast<std::uint32_t>(said_.size());
+        out.fault = said_.empty() ? "" : said_.front();
+        said_.clear();
+        return out;
+    }
+    void forget() {
+        walker_.forget(*this);
+        for (const Gone& g : gone_) {
+            destroy(g);
+        }
+        gone_.clear();
+    }
+    void stop() {
+        walker_.stop(*this);
+        forget();
+        expect(said_.empty(), "the passes stop with nothing said: " + (said_.empty() ? std::string() : said_.front()));
+    }
+
+    // ---- What the walker asks for.
+    VkDescriptorSet set(VkDescriptorSetLayout layout) override {
+        VkDescriptorSetAllocateInfo a{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        a.descriptorPool = sets_;
+        a.descriptorSetCount = 1;
+        a.pSetLayouts = &layout;
+        VkDescriptorSet out = VK_NULL_HANDLE;
+        vkAllocateDescriptorSets(device_, &a, &out);
+        return out;
+    }
+    Room upload(std::size_t bytes, std::size_t align) override {
+        used_ = (used_ + align - 1) / align * align;
+        if (used_ + bytes > kRoom) {
+            return {};
+        }
+        const Room r{room_.at + used_, room_.buffer, used_};
+        used_ += bytes;
+        return r;
+    }
+    bool make(const VkImageCreateInfo& info, const char*, VkImage& image, void*& memory) override {
+        VkMemoryRequirements need;
+        if (vkCreateImage(device_, &info, nullptr, &image) != VK_SUCCESS) {
+            return false;
+        }
+        vkGetImageMemoryRequirements(device_, image, &need);
+        const VkDeviceMemory m = room_of(need, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        memory = reinterpret_cast<void*>(m);
+        return m != VK_NULL_HANDLE && vkBindImageMemory(device_, image, m, 0) == VK_SUCCESS;
+    }
+    bool make(const VkBufferCreateInfo& info, const char*, VkBuffer& buffer, void*& memory) override {
+        VkMemoryRequirements need;
+        if (vkCreateBuffer(device_, &info, nullptr, &buffer) != VK_SUCCESS) {
+            return false;
+        }
+        vkGetBufferMemoryRequirements(device_, buffer, &need);
+        const VkDeviceMemory m = room_of(need, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        memory = reinterpret_cast<void*>(m);
+        return m != VK_NULL_HANDLE && vkBindBufferMemory(device_, buffer, m, 0) == VK_SUCCESS;
+    }
+    void release(Gone gone) override { gone_.push_back(std::move(gone)); }
+    Image image(GpuImage image) override { return {images_.at(image).view, ready(image)}; }
+    Scene scene() override { return tables_; }
+    void step(VkCommandBuffer, const GpuPass& pass) override {
+        switch (pass.step) {
+            case RendererStep::Visibility:
+                if (quiet && filled_) {
+                    break;  // the same picture as the frame before's
+                }
+                fill(GpuImage::Depth, picture_->depth.data(), 4);
+                fill(GpuImage::Visibility, picture_->visibility.data(), 8);
+                fill(GpuImage::Motion, picture_->motion.data(), 8);
+                fill(GpuImage::Interface, picture_->interface_.data(), 4);
+                filled_ = true;
+                break;
+            case RendererStep::Trace: {
+                const auto about = std::find_if(plan_->targets.begin(), plan_->targets.end(), [](const GpuTarget& t) { return t.image == GpuImage::SkyPicture; });
+                about_ = read_back(walker_.image(GpuImage::SkyPicture), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, about->width, about->height, 8);
+                // The tracer's stand-in: one light over the whole picture.
+                const VkClearColorValue grey{{4.0f, 4.0f, 4.0f, 1.0f}};
+                const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                all_before();
+                vkCmdClearColorImage(commands_, walker_.image(GpuImage::Lit), VK_IMAGE_LAYOUT_GENERAL, &grey, 1, &whole);
+                all_before();
+                break;
+            }
+            case RendererStep::Upscale: {
+                const VkImage from = walker_.image(plan_->light), to = images_[GpuImage::Upscaled].image;
+                if (!quiet) {
+                    light_ = read_back(from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, GpuScene::width, GpuScene::height, 8);
+                }
+                move(from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                move(to, ready(GpuImage::Upscaled), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                VkImageCopy c{};
+                c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                c.extent = {GpuScene::width, GpuScene::height, 1};
+                vkCmdCopyImage(commands_, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+                move(to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, ready(GpuImage::Upscaled));
+                move(from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                break;
+            }
+            case RendererStep::Air:
+            case RendererStep::Mods:
+            case RendererStep::Show: break;
+        }
+    }
+    void draw_sun(VkCommandBuffer, const SunDraw& d) override { draw(d.clip, plan_->targets, GpuImage::SunMaps); }
+    void draw_lamp(VkCommandBuffer, const LampDraw& d) override { draw(d.clip, plan_->targets, GpuImage::LampAtlas); }
+    void mark(VkCommandBuffer, GpuPart part, bool end) override {
+        if (timed && marks_ < kMarks) {
+            vkCmdWriteTimestamp(commands_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries_, marks_++);
+            if (end) {
+                parts_.push_back(part);
+            }
+        }
+    }
+
+    bool checks() const { return checks_; }
+    const std::string& name() const { return name_; }
+    bool timed = false;   // every mark is a timestamp
+    bool quiet = false;   // nothing is read back, and the scene's images are filled once
+    std::array<double, static_cast<std::size_t>(GpuPart::Count)> took{};  // of the last list, ms
+
+private:
+    static constexpr std::size_t kRoom = std::size_t{512} << 20;
+    static constexpr std::uint32_t kMarks = 1024;
+    struct Mapped {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        std::byte* at = nullptr;
+    };
+    struct Back {
+        const std::byte* bytes = nullptr;
+        std::size_t count = 0;
+    };
+    struct Mine {
+        VkImage image = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+    };
+
+    static VkImageLayout ready(GpuImage image) { return image == GpuImage::Output ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; }
+
+    bool choose(std::string_view wanted) {
+        std::uint32_t count = 0;
+        vkEnumeratePhysicalDevices(instance_, &count, nullptr);
+        std::vector<VkPhysicalDevice> all(count);
+        vkEnumeratePhysicalDevices(instance_, &count, all.data());
+        const auto rank = [&](VkPhysicalDevice d) {
+            VkPhysicalDeviceProperties p;
+            vkGetPhysicalDeviceProperties(d, &p);
+            if (!wanted.empty()) {
+                return std::string_view(p.deviceName).find(wanted) != std::string_view::npos ? 0 : 9;
+            }
+            return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1 : 2;
+        };
+        std::stable_sort(all.begin(), all.end(), [&](VkPhysicalDevice a, VkPhysicalDevice b) { return rank(a) < rank(b); });
+        for (const VkPhysicalDevice d : all) {
+            VkPhysicalDeviceProperties p;
+            vkGetPhysicalDeviceProperties(d, &p);
+            VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &have12};
+            if (p.apiVersion < VK_API_VERSION_1_2 || rank(d) == 9) {
+                continue;
+            }
+            vkGetPhysicalDeviceFeatures2(d, &have);
+            VkPhysicalDeviceVulkan12Features want12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            VkPhysicalDeviceFeatures2 want{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &want12};
+            want.features.shaderStorageImageExtendedFormats = want.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+            want.features.depthClamp = VK_TRUE;
+            want12.runtimeDescriptorArray = want12.shaderSampledImageArrayNonUniformIndexing = want12.descriptorBindingPartiallyBound = VK_TRUE;
+            if (!have.features.shaderStorageImageExtendedFormats || !have.features.shaderStorageImageWriteWithoutFormat || !have.features.depthClamp || !have12.runtimeDescriptorArray || !have12.shaderSampledImageArrayNonUniformIndexing ||
+                !have12.descriptorBindingPartiallyBound) {
+                continue;
+            }
+            std::uint32_t families = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(d, &families, nullptr);
+            std::vector<VkQueueFamilyProperties> f(families);
+            vkGetPhysicalDeviceQueueFamilyProperties(d, &families, f.data());
+            const VkQueueFlags both = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+            const auto at = std::find_if(f.begin(), f.end(), [&](const VkQueueFamilyProperties& q) { return (q.queueFlags & both) == both; });
+            if (at == f.end()) {
+                continue;
+            }
+            family_ = static_cast<std::uint32_t>(at - f.begin());
+            const float one = 1.0f;
+            VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+            q.queueFamilyIndex = family_;
+            q.queueCount = 1;
+            q.pQueuePriorities = &one;
+            VkDeviceCreateInfo c{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &want};
+            c.queueCreateInfoCount = 1;
+            c.pQueueCreateInfos = &q;
+            if (vkCreateDevice(d, &c, nullptr, &device_) != VK_SUCCESS) {
+                continue;
+            }
+            volkLoadDevice(device_);
+            vkGetPhysicalDeviceMemoryProperties(d, &memory_);
+            tick_ = p.limits.timestampPeriod;
+            name_ = p.deviceName;
+            return true;
+        }
+        return false;
+    }
+    VkDeviceMemory room_of(const VkMemoryRequirements& need, VkMemoryPropertyFlags want) {
+        for (std::uint32_t n = 0; n < memory_.memoryTypeCount; ++n) {
+            if ((need.memoryTypeBits >> n & 1u) != 0 && (memory_.memoryTypes[n].propertyFlags & want) == want) {
+                const VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, need.size, n};
+                VkDeviceMemory m = VK_NULL_HANDLE;
+                if (vkAllocateMemory(device_, &a, nullptr, &m) == VK_SUCCESS) {
+                    return m;
+                }
+            }
+        }
+        return VK_NULL_HANDLE;
+    }
+    Mapped mapped(const VkBufferCreateInfo& info, bool read) {
+        Mapped out;
+        VkMemoryRequirements need;
+        must(vkCreateBuffer(device_, &info, nullptr, &out.buffer), "a buffer");
+        vkGetBufferMemoryRequirements(device_, out.buffer, &need);
+        const VkMemoryPropertyFlags seen = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        out.memory = room_of(need, seen | (read ? VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_HOST_CACHED_BIT} : 0u));
+        must(vkBindBufferMemory(device_, out.buffer, out.memory, 0), "a buffer's memory");
+        must(vkMapMemory(device_, out.memory, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&out.at)), "a buffer's memory");
+        return out;
+    }
+    void own(GpuImage image, VkFormat format) {
+        VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        i.imageType = VK_IMAGE_TYPE_2D;
+        i.format = format;
+        i.extent = {GpuScene::width, GpuScene::height, 1};
+        i.mipLevels = i.arrayLayers = 1;
+        i.samples = VK_SAMPLE_COUNT_1_BIT;
+        i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | (image == GpuImage::Output ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT);
+        Mine& m = images_[image];
+        void* memory = nullptr;
+        expect(make(i, "", m.image, memory), gpu_image_name(image));
+        VkImageViewCreateInfo v{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        v.image = m.image;
+        v.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        v.format = format;
+        v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        must(vkCreateImageView(device_, &v, nullptr, &m.view), "a view");
+    }
+    void destroy(const Gone& g) {
+        for (const VkFramebuffer f : g.framebuffers) {
+            vkDestroyFramebuffer(device_, f, nullptr);
+        }
+        for (const VkImageView v : g.views) {
+            vkDestroyImageView(device_, v, nullptr);
+        }
+        vkDestroyImage(device_, g.image, nullptr);
+        vkDestroyBuffer(device_, g.buffer, nullptr);
+        vkFreeMemory(device_, reinterpret_cast<VkDeviceMemory>(g.memory), nullptr);
+    }
+    void casters_of(VkFormat format) {
+        if (casters_layout_ == VK_NULL_HANDLE) {
+            const VkPushConstantRange rows{VK_SHADER_STAGE_VERTEX_BIT, 0, 64};
+            VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            l.pushConstantRangeCount = 1;
+            l.pPushConstantRanges = &rows;
+            must(vkCreatePipelineLayout(device_, &l, nullptr, &casters_layout_), "the casters' layout");
+        }
+        VkShaderModuleCreateInfo w{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        w.codeSize = sizeof kCasters;
+        w.pCode = kCasters;
+        VkShaderModule module = VK_NULL_HANDLE;
+        must(vkCreateShaderModule(device_, &w, nullptr, &module), "the casters' program");
+        VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stage.module = module;
+        stage.pName = "main";
+        const VkVertexInputBindingDescription row{0, 16, VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputAttributeDescription place{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0};
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        vi.vertexBindingDescriptionCount = vi.vertexAttributeDescriptionCount = 1;
+        vi.pVertexBindingDescriptions = &row;
+        vi.pVertexAttributeDescriptions = &place;
+        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo vs{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        vs.viewportCount = vs.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.depthClampEnable = VK_TRUE;   // what stands nearer the light than the map is held at its edge
+        rs.cullMode = VK_CULL_MODE_NONE;
+        rs.lineWidth = 1.0f;
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        ds.depthTestEnable = ds.depthWriteEnable = VK_TRUE;
+        ds.depthCompareOp = VK_COMPARE_OP_LESS;
+        const VkDynamicState moving[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dy.dynamicStateCount = 2;
+        dy.pDynamicStates = moving;
+        VkGraphicsPipelineCreateInfo g{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        g.stageCount = 1;
+        g.pStages = &stage;
+        g.pVertexInputState = &vi;
+        g.pInputAssemblyState = &ia;
+        g.pViewportState = &vs;
+        g.pRasterizationState = &rs;
+        g.pMultisampleState = &ms;
+        g.pDepthStencilState = &ds;
+        g.pDynamicState = &dy;
+        g.layout = casters_layout_;
+        g.renderPass = walker_.maps_pass(format);
+        must(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &g, nullptr, &casters_[format]), "the casters' pipeline");
+        vkDestroyShaderModule(device_, module, nullptr);
+    }
+
+    VkDescriptorBufferInfo put(const void* from, std::size_t bytes) {
+        const Room r = upload(bytes, 256);
+        std::memcpy(r.cpu, from, bytes);
+        return {r.buffer, r.offset, bytes};
+    }
+    void all_before() {
+        const VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+        vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &m, 0, nullptr, 0, nullptr);
+    }
+    void move(VkImage image, VkImageLayout from, VkImageLayout to) {
+        const VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, from, to,
+                                     VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCmdPipelineBarrier(commands_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    }
+    static VkBufferImageCopy whole(VkDeviceSize at, std::uint32_t width, std::uint32_t height) { return {at, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {width, height, 1}}; }
+    void fill(GpuImage image, const void* from, std::size_t texel) {
+        const VkImage to = images_.at(image).image;
+        const VkDescriptorBufferInfo r = put(from, std::size_t{GpuScene::width} * GpuScene::height * texel);
+        const VkBufferImageCopy c = whole(r.offset, GpuScene::width, GpuScene::height);
+        move(to, ready(image), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vkCmdCopyBufferToImage(commands_, r.buffer, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        move(to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, ready(image));
+    }
+    Back read_back(VkImage from, VkImageLayout layout, std::uint32_t width, std::uint32_t height, std::size_t texel) {
+        const std::size_t bytes = std::size_t{width} * height * texel;
+        Mapped& m = backs_[bytes];
+        if (m.buffer == VK_NULL_HANDLE) {
+            VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            b.size = bytes;
+            b.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            m = mapped(b, true);
+        }
+        const VkBufferImageCopy c = whole(0, width, height);
+        move(from, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        vkCmdCopyImageToBuffer(commands_, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m.buffer, 1, &c);
+        move(from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout);
+        return {m.at, bytes};
+    }
+    static std::vector<float> halves(const Back& b) {
+        std::vector<float> out(b.count / 2);
+        for (std::size_t n = 0; n < out.size(); ++n) {
+            std::uint16_t h;
+            std::memcpy(&h, b.bytes + n * 2, 2);
+            out[n] = half_value(h);
+        }
+        return out;
+    }
+    void draw(const float4 (&clip)[4], std::span<const GpuTarget> targets, GpuImage into) {
+        const auto t = std::find_if(targets.begin(), targets.end(), [into](const GpuTarget& g) { return g.image == into; });
+        vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, casters_.at(t->format == GpuFormat::D16 ? VK_FORMAT_D16_UNORM : VK_FORMAT_D32_SFLOAT));
+        vkCmdPushConstants(commands_, casters_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, 64, clip);
+        vkCmdBindVertexBuffers(commands_, 0, 1, &room_.buffer, &caster_at_);
+        vkCmdDraw(commands_, caster_count_, 1, 0, 0);
+    }
+    void times() {
+        took = {};
+        std::vector<std::uint64_t> at(marks_);
+        if (marks_ == 0 || vkGetQueryPoolResults(device_, queries_, 0, marks_, at.size() * 8, at.data(), 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+            return;
+        }
+        for (std::size_t n = 0; n < parts_.size() && n * 2 + 1 < at.size(); ++n) {
+            took[static_cast<std::size_t>(parts_[n])] += static_cast<double>(at[n * 2 + 1] - at[n * 2]) * tick_ * 1e-6;
+        }
+    }
+
+    VkInstance instance_ = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
+    std::vector<std::string> said_;
+    bool checks_ = false;
+    std::string name_;
+    VkPhysicalDeviceMemoryProperties memory_{};
+    float tick_ = 1.0f;
+    VkDevice device_ = VK_NULL_HANDLE;
+    std::uint32_t family_ = 0;
+    VkQueue queue_ = VK_NULL_HANDLE;
+    VkCommandPool pool_ = VK_NULL_HANDLE;
+    VkCommandBuffer commands_ = VK_NULL_HANDLE;
+    VkFence fence_ = VK_NULL_HANDLE;
+    VkQueryPool queries_ = VK_NULL_HANDLE;
+    std::uint32_t marks_ = 0;
+    std::vector<GpuPart> parts_;
+    VkDescriptorPool sets_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout textures_ = VK_NULL_HANDLE;
+    Mapped room_;
+    std::size_t used_ = 0;
+    std::map<std::size_t, Mapped> backs_;
+    std::map<GpuImage, Mine> images_;
+    bool fresh_ = true, filled_ = false;
+    VkPipelineLayout casters_layout_ = VK_NULL_HANDLE;
+    std::map<VkFormat, VkPipeline> casters_;
+    std::vector<Gone> gone_;
+    SkyPostVk walker_;
+
+    const GpuPlan* plan_ = nullptr;
+    const GpuScene::Picture* picture_ = nullptr;
+    Scene tables_{};
+    std::uint32_t caster_count_ = 0;
+    VkDeviceSize caster_at_ = 0;
+    Back light_, about_;
+};
+
+// The passes' times on the chosen device: "times DEVICE WIDTH HEIGHT desktop|handheld|phone". No test: a measurement.
+int the_times(char** argv) {
+    GpuScene::width = static_cast<std::uint32_t>(std::atoi(argv[3])), GpuScene::height = static_cast<std::uint32_t>(std::atoi(argv[4]));
+    const std::string_view kind = argv[5];
+    TestHost host;
+    if (!host.start(argv[2])) {
+        std::printf("no such device\n");
+        return 1;
+    }
+    host.timed = host.quiet = true;
+    const GpuScene scene;
+    const EnhancedChoices choices = kind == "phone" ? EnhancedChoices::phone() : kind == "handheld" ? EnhancedChoices::handheld() : EnhancedChoices::desktop();
+    SkyPostGpu gpu(choices);
+    const std::vector<Lamp> lamps = GpuScene::torches();
+    const GpuView first = scene.view(0.0f, 0, 1);
+    const GpuScene::Picture picture = scene.picture(first.eye, first.eye);
+    std::vector<std::array<double, static_cast<std::size_t>(GpuPart::Count)>> frames;
+    for (std::uint32_t n = 0; n < 60; ++n) {
+        GpuView v = scene.view(0.0f, n, 1);
+        host.walk(gpu.plan(PictureMode::Enhanced, v, scene.stage(), lamps, {}, {}), scene, picture, v.eye);
+        if (n >= 20) {
+            frames.push_back(host.took);
+        }
+    }
+    const char* const names[] = {"renderer", "surface", "sun maps", "lamp maps", "sun shadow", "lamps", "light", "occlusion", "mirrors", "sky", "eye", "bloom", "last"};
+    static_assert(std::size(names) == static_cast<std::size_t>(GpuPart::Count));
+    std::printf("%s, %u x %u, %s:", host.name().c_str(), GpuScene::width, GpuScene::height, argv[5]);
+    double all = 0.0;
+    for (std::size_t part = 1; part < std::size(names); ++part) {
+        std::vector<double> one;
+        for (const auto& f : frames) {
+            one.push_back(f[part]);
+        }
+        std::sort(one.begin(), one.end());
+        all += one[one.size() / 2];
+        std::printf(" %s %.3f", names[part], one[one.size() / 2]);
+    }
+    std::printf("; together %.3f ms\n", all);
+    host.stop();
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc == 6 && std::string_view(argv[1]) == "times") {
+        return the_times(argv);
+    }
+    TestHost host;
+    if (!host.start("")) {
+        std::printf("NOT RUN: no Vulkan 1.2 device here has what the passes need\n");
+        return 0;
+    }
+    std::printf("Vulkan on %s, the validation layer %s\n", host.name().c_str(), host.checks() ? "on" : "not found");
+    const WalkGpu walk = [&](const GpuPlan& p, const GpuScene& s, const GpuScene::Picture& pic, const EnhancedView& v) { return host.walk(p, s, pic, v); };
+    the_picture("vulkan", walk, [&] { host.forget(); }, argc > 1 ? argv[1] : "");
+    the_planted_list("vulkan", walk, [&] { host.forget(); }, host.checks());
+    host.stop();
+    return result();
+}

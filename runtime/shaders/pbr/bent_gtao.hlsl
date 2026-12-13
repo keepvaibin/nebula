@@ -35,7 +35,8 @@ float3 face_at(int2 p, float3 at) {
     const float2 c = float2(p) + 0.5f;
     const float3 l = at - d.place(c + float2(-1.0f, 0.0f), 0.0f), r = d.place(c + float2(1.0f, 0.0f), 0.0f) - at;
     const float3 u = at - d.place(c + float2(0.0f, -1.0f), 0.0f), w = d.place(c + float2(0.0f, 1.0f), 0.0f) - at;
-    const float3 n = cross(abs(u.z) < abs(w.z) ? u : w, abs(l.z) < abs(r.z) ? l : r);
+    const bool2 last = p == int2(frame_.size.zw) - 1;
+    const float3 n = cross(pbr_step_of(u, w, p.y == 0, last.y), pbr_step_of(l, r, p.x == 0, last.x));
     const float3 toward = -normalize(at);
     const float size = dot(n, n);
     const float3 unit_ = size > 1e-20f ? n * rsqrt(max(size, 1e-20f)) : toward;
