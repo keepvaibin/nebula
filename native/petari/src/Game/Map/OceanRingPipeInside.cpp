@@ -7,6 +7,7 @@
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Render/GameTexture.hpp"
@@ -22,6 +23,25 @@ namespace {
     const f32 sIndirectScale = 0.3f;
     const f32 sTexSpeedV0 = 0.0f;
     const f32 sTexSpeedV1 = 0.0f;
+    // 1024 repeats: below 2^10 a float holds a scroll to 2^-14 of a repeat (a sixteenth of a texel of a 1024 map), and a
+    // step of 0.001 keeps its rate within 3%.
+    const f32 cScrollBound = 1024.0f;
+    // T1/T2 (audit 01 2.5; audit 03 W3): a visual scroll or angle is a running sum, never wrapped, so the renderer's
+    // pictures between two game steps never sweep back across a repeat. It is kept within `bound`, a whole number of
+    // repeats chosen so the value stays exact to far under a texel (scrolls) or inside the range the shaders' sine and
+    // cosine are specified over (angles). Taking `bound` off is exact (Sterbenz: the value is within [bound, 2 bound])
+    // and shows the same texels and the same angle; `rRebased` is set on that step, so the owner can start a new motion
+    // life and the step is shown at its own value, never blended across the jump. No gameplay value reads these sums.
+    void advanceVisualSum(f32& rValue, f32 step, f32 bound, bool& rRebased) {
+        rValue += step;
+        if (rValue >= bound) {
+            rValue -= bound;
+            rRebased = true;
+        } else if (rValue <= -bound) {
+            rValue += bound;
+            rRebased = true;
+        }
+    }
 
     static NebulaColor8 sStageColor0 = {0x00, 0x1C, 0x00, 0xFF};
     static NebulaColor8 sStageColor1 = {0x78, 0xA0, 0xF6, 0xFF};
@@ -41,10 +61,14 @@ void OceanRingPipeInside::init(const TableIter& /*rIter*/) {
 }
 
 void OceanRingPipeInside::movement() {
-    mTexU0 = MR::repeat(mTexU0 + ::sTexSpeedU0, 0.0f, 1.0f);
-    mTexV0 = MR::repeat(mTexV0 + ::sTexSpeedV0, 0.0f, 1.0f);
-    mTexU1 = MR::repeat(mTexU1 + ::sTexSpeedU1, 0.0f, 1.0f);
-    mTexV1 = MR::repeat(mTexV1 + ::sTexSpeedV1, 0.0f, 1.0f);
+    bool rebased = false;
+    advanceVisualSum(mTexU0, ::sTexSpeedU0, ::cScrollBound, rebased);
+    advanceVisualSum(mTexV0, ::sTexSpeedV0, ::cScrollBound, rebased);
+    advanceVisualSum(mTexU1, ::sTexSpeedU1, ::cScrollBound, rebased);
+    advanceVisualSum(mTexV1, ::sTexSpeedV1, ::cScrollBound, rebased);
+    if (rebased) {
+        MotionSignal::newLife(this);
+    }
 }
 
 void OceanRingPipeInside::initMesh() {

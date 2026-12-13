@@ -18,6 +18,7 @@ pub mod gltf;
 pub mod modern_audio;
 pub mod formats;
 pub mod flac;
+pub mod fluid_bodies;
 pub mod fur;
 pub mod material;
 pub mod hit_record;

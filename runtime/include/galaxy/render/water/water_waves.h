@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// The water's waves (audit 03 §5.3, §11.7 O2-O4): the gameplay height functions (W0, ported from the game, never fed
+// back), the JONSWAP spectrum's initial field h~0 for the FFT cascades, the Stockham radix-4 transform the shader runs
+// (here as its reference), the cascade stagger by wave period (O3, T17), the player-zone amplitude cap (T4), and the
+// ripple simulation with its IceStep mask (O4, T15), each the CPU twin of its HLSL.
+
+#include "galaxy/render/water/water_types.h"
+
+#include <array>
+#include <complex>
+#include <cstdint>
+#include <vector>
+
+namespace galaxy::render::water {
+
+// ---------------------------------------------------------------------------------------------------------------
+// W0: the gameplay height functions, from the game's own constants.
+
+// OceanBowlPoint::calcHeightStatic (OceanBowlPoint.cpp): two sines, 30 high along x + z and 40 high along z, rates
+// 0.003; the bowl's phases mWaveX and mWaveZ each step by -0.04 per game step (OceanBowl.cpp). World x and z.
+[[nodiscard]] float bowl_height(float phase_x, float phase_z, float x, float z) noexcept;
+// Its gradient (d/dx, d/dz), for the waterline bound of the cap (T4).
+[[nodiscard]] Vec2 bowl_gradient(float phase_x, float phase_z, float x, float z) noexcept;
+// WaterPoint::calcHeight (WaterPoint.cpp): rate * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
+[[nodiscard]] float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
+                                float rate) noexcept;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The spectrum (Tessendorf 2001; JONSWAP, Hasselmann et al. 1973; Mitsuyasu spreading).
+
+// The angular frequency of a wave number in deep water and in depth d: w^2 = g k tanh(k d).
+[[nodiscard]] float dispersion(float k, float depth = 1.0e9f) noexcept;
+// S(w) of JONSWAP for the spectrum's wind and fetch (units^2 s).
+[[nodiscard]] float jonswap(const WaveSpectrum& spectrum, float omega) noexcept;
+// The directional spread D(theta) (normalised over [-pi, pi]).
+[[nodiscard]] float directional_spread(const WaveSpectrum& spectrum, float theta) noexcept;
+
+// The band of wave numbers a cascade carries, so no energy is counted twice: cascade 0 from its tile's fundamental up
+// to cascade 1's band start, and so on; the last up to its Nyquist.
+struct CascadeBand {
+    float k_min = 0.0f;
+    float k_max = 0.0f;
+};
+[[nodiscard]] std::array<CascadeBand, 3> cascade_bands() noexcept;
+
+// h~0(k) of one cascade, 256 x 256, row-major (index = kz * 256 + kx, k = 2 pi (n - 128) / L), complex FP32
+// (the "h~0 kept in FP32" of O2). Deterministic from the seed (Box-Muller over PCG32).
+[[nodiscard]] std::vector<std::complex<float>> initial_spectrum(const WaveSpectrum& spectrum, std::uint32_t cascade,
+                                                                std::uint32_t seed);
+
+// The cascade constants the shaders read: its tile, the energy-weighted wave number (for tanh(k d), §5.3), the
+// significant height (4 sqrt(m0)), the steepest slope's RMS, and the slope variance each mip level filters out
+// (LEAN roughness, §5.3 anti-aliasing).
+struct CascadeConstants {
+    float tile = 0.0f;
+    float k_mean = 0.0f;
+    float significant_height = 0.0f;
+    float slope_rms = 0.0f;
+    std::array<float, 9> filtered_slope_variance{};  // mip 0..8 of 256
+};
+[[nodiscard]] CascadeConstants cascade_constants(const std::vector<std::complex<float>>& h0, std::uint32_t cascade);
+
+// The shader's transform (water_fft_batched.hlsl): the inverse DFT of 256 points by Stockham radix 4, four stages,
+// 64 "threads" of 4 points each, autosorting (no bit reversal). out[x] = sum_k in[k] e^{+2 pi i k x / 256}.
+void stockham_radix4_inverse_256(std::array<std::complex<float>, 256>& data) noexcept;
+
+// The field of one cascade at time t on the 256^2 grid, as the shader's two passes leave it: displacement (Dx * lambda,
+// h, Dz * lambda, Jacobian) and slopes (dh/dx, dh/dz). The packing of O2 (Dx + i h, Dz + i dh/dx, dh/dz + i dDx/dx,
+// dDz/dz + i dDx/dz): four complex transforms for eight real fields.
+struct CascadeField {
+    std::vector<std::array<float, 4>> displacement;
+    std::vector<std::array<float, 2>> slopes;
+};
+[[nodiscard]] CascadeField evaluate_cascade(const std::vector<std::complex<float>>& h0, float tile, float t,
+                                            float choppiness);
+
+// ---------------------------------------------------------------------------------------------------------------
+// O3: the cascades staggered by wave period (T17).
+
+// The period of the cascade's tile wave: T = sqrt(2 pi L / g).
+[[nodiscard]] float cascade_period(float tile) noexcept;
+
+// A cascade is recomputed at a frame when skipping it would let the next update's phase jump exceed T / divisions
+// (40 divisions: 9 degrees). At 60 frames a second: 83 every frame, 397 every 2nd, 1931 every 5th (mean 1.7). The
+// count of frames scales with the display rate, so the work per second is constant.
+class CascadeStagger {
+public:
+    explicit CascadeStagger(float divisions = 40.0f) noexcept : divisions_(divisions) {}
+    // The cascades to recompute at a frame of time t whose interval from the last is dt (the next frame's expected).
+    std::array<bool, 3> plan(double t, double dt) noexcept;
+    // The data's time of each cascade (the time it was last computed).
+    [[nodiscard]] const std::array<double, 3>& computed_at() const noexcept { return computed_at_; }
+    void reset() noexcept;
+
+private:
+    float divisions_;
+    std::array<double, 3> computed_at_{-1.0e9, -1.0e9, -1.0e9};
+    bool started_ = false;
+};
+
+// The phase error (degrees) of the cascade's tile wave shown at time t from data computed at `computed`.
+[[nodiscard]] float stagger_phase_error_degrees(float tile, double t, double computed) noexcept;
+
+// ---------------------------------------------------------------------------------------------------------------
+// T4: the player-zone detail cap.
+
+inline constexpr float kPlayerZone = 600.0f;       // units around Mario and every floater
+inline constexpr float kPlayerZoneFade = 600.0f;   // the fade to the full spectrum beyond
+inline constexpr float kDetailCapMax = 12.0f;      // units
+inline constexpr float kDetailCapDepth = 0.2f;     // x the water depth
+
+// The cap at a point: min(12, 0.2 d) within 600 units of the nearest anchor, rising to `open_cap` (0: none) over the
+// next 600. Returns a negative value for no cap.
+[[nodiscard]] float detail_cap(float anchor_distance, float depth, float open_cap = 0.0f) noexcept;
+
+// The detail (FFT displacement + ripple height) as the shader caps it: one scale for the whole vector, so the shape is
+// kept, chosen so the waterline error |Dy| + s |Dxz| is within kWaterlineReserve x the cap and the sideways shift
+// |Dxz| within the cap, where s is the gameplay surface's slope bound at the point (bowl_slope_bound). The reserve is
+// the mesh's own error: ring 0's triangles (6.25 units) interpolate the curved gameplay surface within 0.01 units.
+inline constexpr float kWaterlineReserve = 0.995f;
+[[nodiscard]] Vec3 capped_detail(Vec3 displacement, float ripple, float cap, float h0_slope) noexcept;
+// The bowl's slope bound for the cap: |grad h0| plus half its curvature bound (100 x 0.003^2) times the cap, so the
+// waterline error stays within the cap to second order for any sideways shift up to the cap.
+inline constexpr float kBowlCurvature = 100.0f * 0.003f * 0.003f;
+[[nodiscard]] float bowl_slope_bound(float phase_x, float phase_z, float x, float z, float cap) noexcept;
+
+// ---------------------------------------------------------------------------------------------------------------
+// O4: the ripple simulation, and its IceStep mask (T15).
+
+inline constexpr std::uint32_t kRippleSize = 512;
+inline constexpr float kRippleTexel = 4.0f;    // units (2048 across)
+inline constexpr float kWakeTexel = 16.0f;     // units (8192 across)
+inline constexpr std::uint32_t kRippleSubsteps = 2;
+inline constexpr float kRippleSpeed = 160.0f;  // units/s
+inline constexpr float kRippleDamping = 0.012f;   // per substep
+inline constexpr float kWakeSpeed = 300.0f;    // units/s: faster injectors write the wake grid
+inline constexpr std::uint32_t kRippleTile = 16;
+inline constexpr std::uint32_t kRippleHalo = 2;   // one texel per fused substep
+
+// The Courant number of a grid: c dt / dx. The wave equation is stable below 1/sqrt(2).
+[[nodiscard]] float ripple_courant(float texel, float dt) noexcept;
+
+// The grid the shader runs, on the CPU: heights now and one substep before (the RG16F state), player-centred.
+struct RippleGrid {
+    std::uint32_t size = 0;
+    float texel = kRippleTexel;
+    Vec2 origin{};                  // world (x, z) of texel (0, 0)'s centre
+    std::vector<float> now;
+    std::vector<float> before;
+    std::vector<std::uint8_t> mask; // 1: held at zero (an IceStep tile's footprint)
+
+    RippleGrid(std::uint32_t n, float texel_units, Vec2 origin_world);
+    [[nodiscard]] float energy_under(const IceStepMask& tiles) const noexcept;
+    [[nodiscard]] float total_energy() const noexcept;
+};
+
+// Writes the footprints of the live tiles into the grid's mask (the shader evaluates the same test per texel).
+void rasterize_ice_mask(RippleGrid& grid, const IceStepMask& tiles) noexcept;
+// Adds the injectors' height impulses (a smooth cos^2 bump of the injector's radius).
+void inject_ripples(RippleGrid& grid, const std::vector<RippleInjector>& injectors) noexcept;
+// One substep of the damped wave equation, the mask a fixed zero boundary (water_ripple_fused.hlsl ripple_substep).
+void ripple_substep(RippleGrid& grid, float dt, bool use_mask = true) noexcept;
+
+}  // namespace galaxy::render::water

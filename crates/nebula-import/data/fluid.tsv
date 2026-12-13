@@ -1,0 +1,233 @@
+# The fluid registry: every fluid surface the disc's models carry, by the model's file stem and a material (a trailing *
+# matches names that begin so). fluid_bodies.rs (audit 03 §5.1, §7.6, §11) reads it to cook each stage's FluidBodies.tsv.
+# A row's class is written here and only here: the cooker never takes a class from a name (rule W4). A model named
+# "lava" can hold water (lavamazecubeplanet TopWaterMat_v), and a material named for its object can be no fluid at all.
+# The checks (fluid_bodies::Registry::verify) refuse a table that disagrees with the pinned facts, lists one pair twice,
+# or leaves out a row of the census families water, waterfall or foam, and fire or lava (rt_census.tsv).
+#
+# class: Water, Toxic, Lava, Honey, Quicksand, Mud (a fluid), or none (a row that is not a fluid: role solid, notfluid).
+# role:
+#   surface    the interface of a body, drawn by the native water engine from this mesh (body: its kind and label)
+#   lod        a lower level of detail of a surface's model: the body's own mesh at distance, never a second body
+#   fall       a waterfall sheet: a ribbon body (§6) whose lip and drop come from this mesh, flow from its scroll
+#   superseded a Wii mesh replaced by a code-drawn body of the kind in body (Bowl, Ring, Sphere) or by a fall's splash
+#   twin       a coplanar back-face or bloom copy of a surface (H6): deleted, the surface is one interface (W1)
+#   warp       a screen-warp layer standing in for refraction (H3): deleted (W2)
+#   bed        a bed layer warped to fake the light's wobble through water (H4): deleted, the bed is lit through the body
+#   mirror     a planar mirror standing in for a body's reflection (H5): deleted (W2), the body's interface reflects
+#   solid      an opaque, depth-writing wall in a water model: kept as geometry, never water (GxCupMat, Tube2_v, TubuOut_v)
+#   actor      a fluid carried or thrown by an actor (a tank, a jet, a bullet, a geyser): shaded as its class, no body
+#   notfluid   a census row of a fluid family that is no fluid surface (a fireball, a sun, a sky's painted water)
+#   unplaced   a fluid model no stage places (§11.3): the cooker refuses a stage that does
+# body: Kind or Kind:label. Rows of one placed model with one body make one body. Kinds: Pool, River, Tunnel, Globe,
+#   Bowl, Ring, Sphere, Fall; "-" where the role has none.
+# medium: the medium preset (fluid_bodies::MEDIA) the body's optics take; a water body's absorption is scaled by its
+#   stage's water clear (rt_stages.tsv). none where the role has no body.
+# waves: the share of the open sea's waves the surface takes (rt_water.tsv wave_scale), 0 to 1; "-" for none.
+model	material	class	role	body	medium	waves	note
+# Beach Bowl (HeavenlyBeachGalaxy): one bowl body (OceanBowl), a main fall, the cup's overflow curtain (audit 03 §2.2).
+heavenlybeachplanetwater	CxSeaMat	Water	superseded	Bowl	sea	0.45	the bowl's sea sheet: the OceanBowl body is the one interface
+heavenlybeachplanetwater	FxSeaMatBuckFace	Water	twin	Bowl	sea	0.45	CxSeaMat's back face
+heavenlybeachplanetwater	GxCupMat	none	solid	-	none	-	an opaque, depth-writing cup, not shallows (§2.2): a solid wall
+heavenlybeachplanetwater	BxCupMatBackFace	none	solid	-	none	-	the cup's back face: the same solid wall
+heavenlybeachplanetwater	DxFallMat_v_x	Water	fall	Fall:main	river	-	the main fall, y 1050 to 2350
+heavenlybeachplanetwater	ExFallMatSplash_v*	Water	superseded	Fall:main	river	-	the main fall's splash: the fall body's splash and mist (§6.4)
+heavenlybeachplanetwater	HxCupFallMat_v_x	Water	fall	Fall:curtain	river	-	the overflow curtain at r 7255 to 7317, y 5 to -37026
+heavenlybeachplanetwater	AxCupFallMatBackFace_v_x	Water	twin	Fall:curtain	river	-	the curtain's back face
+# Buoy Base (OceanFloaterLandGalaxy): the same cup set as Beach Bowl, around its own OceanBowl.
+floaterlandplanetwater	CxSeaMat_v_x	Water	superseded	Bowl	sea	1.0	the bowl's sea sheet: the OceanBowl body
+floaterlandplanetwater	FxSeaMatBuckFace_v	Water	twin	Bowl	sea	1.0	CxSeaMat_v_x's back face
+floaterlandplanetwater	GxCupMat	none	solid	-	none	-	the cup: opaque and depth-writing as Beach Bowl's
+floaterlandplanetwater	BxCupMatBackFace	none	solid	-	none	-	the cup's back face
+floaterlandplanetlow	water_upside_v	Water	superseded	Bowl	sea	1.0	the low planet's sea sheet: the OceanBowl body at distance
+# Sea Slide (OceanRingGalaxy): the ring channel is the OceanRing body; the channel's walls are solid.
+oceanringplanet	Tube2_v	none	solid	-	none	-	an opaque, depth-writing channel wall (§2.2)
+oceanringplanet	TubuOut_v	none	solid	-	none	-	an opaque, depth-writing channel wall (§2.2)
+oceanringpipematinside	WRingInnerMat	Water	unplaced	Pool	sea	-	no code loads it: OceanRingPipeInside draws the pipe's inside itself (OceanRing.arc WaterPipeInside.bti)
+# Honeyhive (HoneyBeeKingdomGalaxy): the river, the spring, the falls; honey is its own class.
+foresthomeplanet	WaterMat_v_x	Water	surface	River:main	river	1	the river
+foresthomeplanet	seal00_v_x	Water	superseded	River:main	river	-	a decal sheet on the river: the river body's foam
+foresthomeplanet	SpringMat_v_x	Water	surface	Pool:spring	spring	0.30	a spring, a still pool
+foresthomeplanet	FallMat_v_x	Water	fall	Fall:main	river	-	the falls
+foresthomeplanetindirect	FallBackFaceMat_v	Water	warp	Fall:main	river	-	the opaque screen-warp layer behind the falls (IndDummy)
+flowerroadplanet	WaterMat_v_x	Water	surface	Pool	pool	1
+forestbossplanet	WaterMat_v_x	Water	surface	Pool	pool	1
+honeyqueenplanet	WaterMat_v_x	Water	surface	Pool	pool	0.35
+honeyqueenplanetlow	water_v	Water	lod	Pool	pool	0.25
+# Gold Leaf (ReverseKingdomGalaxy).
+reversekingdomplanet	WaterMat_v_x	Water	surface	River:main	river	1	the river
+reversekingdomplanet	SpringMat_v_x	Water	surface	Pool:spring	spring	0.30
+reversekingdomplanet	FallMat_v_x	Water	fall	Fall:main	river	-
+reversekingdomplanet	taki_ike_v	Water	bed	River:main	river	-	the fall pool's bed with IndBendZara: lit through the body
+reversekingdomplanetindirect	FallBackFaceMat_v	Water	warp	Fall:main	river	-	the screen-warp layer behind the falls
+flowerplanet	Water	Water	surface	Pool	pool	1
+bumpappearplanet	water1_v	Water	surface	Pool	pool	1
+bumpappearplanet	mizu_soko_v_x	Water	bed	Pool	pool	0.25	the pool's bed sheet (mizu soko, the water's floor)
+poihanarelayplanet	water_v	Water	surface	Pool	pool	1
+# Gusty Garden (CosmosGardenGalaxy): "lava" in the model's name, water in its material (§7.6).
+lavamazecubeplanet	TopWaterMat_v	Water	surface	Pool	pool	1	water by its material; the name never sets a class
+# Deep Dark (OceanPhantomCaveGalaxy).
+ghostshipcaveplanet	WaterFace_v_x	Water	surface	Pool:cave	cave_sea	1	the cave sea
+ghostshipcaveplanet	WaterBack_v	Water	twin	Pool:cave	cave_sea	1	the cave sea's back face
+teresaroomplanet	WaterFace	Water	surface	Pool	cave_sea	1
+pukupukugambolplanet	water_up_v_x	Water	surface	Pool	cave_sea	1
+pukupukugambolplanet	water_insied	Water	twin	Pool	cave_sea	0.25	the inside face
+pukupukugambolplanetlow	water_insied	Water	twin	Pool	cave_sea	0.25	the low model's inside face
+# Bigmouth (FishTunnelGalaxy, §11.3): one tunnel volume; its eight OceanSpheres and three WaterCubes are placed bodies.
+underseatunnelplanet	WaterFace_v_x	Water	surface	Tunnel	sea	1.0	a closed body: the eye is inside
+underseatunnelplanet	WaterBack_v	Water	twin	Tunnel	sea	1.0	the tunnel's back face
+# Beach Bowl's ColdTwinFallZone (§11.4): the lake, its falls, the bed layers; the planar mirror is deleted.
+twinfalllakeplanet	mizu_shita_v_x	Water	surface	Pool:lake	pool	1	the lake (an IceStep host: MorphItemNeoIce in its zone)
+twinfalllakeplanet	mizunaka_renga_v	Water	bed	Pool:lake	pool	-	bricks under the water, drawn with the water's tint
+twinfalllakeplanet	mizunaka_tuchi_v	Water	bed	Pool:lake	pool	-	earth under the water, drawn with the water's tint
+twinfalllakeplanet	taki_v*	Water	fall	Fall:main	river	-	the twin falls: an opaque sheet (IndBendMud + Fall) and a blended one
+twinfalllakeplanetlow	mizu_shita_v_x	Water	lod	Pool:lake	pool	1
+twinfalllakeplanetlow	taki_v	Water	lod	Fall:main	river	-
+mirrormodeltwinfalllake	mizunaka_renga_v	Water	mirror	Pool:lake	pool	-	the mirrored copy of the lake's bricks for the planar mirror
+mirrorreflectiontwinfalllake	MirrorMat_v_x	Water	mirror	Pool:lake	pool	-	the planar mirror over the lake
+# Snow Cap (SnowCapsuleGalaxy, §11.2): a glass-water globe with no water area. FaceMat is the interface.
+lavatransparentplanet	FaceMat	Water	surface	Globe	globe	-	a visual globe: no physics owner, no waves
+lavatransparentplanet	BackMat	Water	warp	Globe	globe	-	the inner lens shell (IndDummy, IndBendLensGrassBall): deleted
+lavatransparentplanetlow	FaceMat	Water	lod	Globe	globe	-
+watersphereobj	OutsideMat	Water	unplaced	Globe	globe	-	no stage places WaterSphereObj and no code loads it
+# Other placed pools and streams.
+icewaterupdownparts	Mizu01	Water	surface	Pool:level	pool	1	Freezeflame's rising and falling water under the ice
+waterroadcaveplanet	stream_v_x	Water	surface	River	river	1
+waterroadcaveplanetlow	WaterRoadCaveStepA:PhantomCaveStepA_00_v*	Water	lod	River	river	-
+heavensdoormysteriousplanet	WaterMat_v_x	Water	surface	Pool	pool	1
+onimasuplanetwater	OnimasuWaterMat_v	Water	surface	Pool	pool	0.25
+cocotwinalow	water_low_v	Water	lod	Pool	pool	1
+cocotwinblow	water_v	Water	lod	Pool	pool	1
+submarinevolcanoplanetlow	Water	Water	superseded	Sphere	sea	1	the volcano planet's low water: the OceanSphere around it
+# The Comet Observatory (AstroGalaxy, AstroDome).
+astrobasea	SpringMat_v_x	Water	surface	Pool:spring	spring	0.25
+astrobasea	A_FallMat_v_x	Water	fall	Fall:spring	river	-
+astrodomewell	zz_SpringMat_v_x	Water	surface	Pool:well	spring	0.25
+astrodomewell	zz_FallMat_v_x	Water	fall	Fall:well	river	-
+astrodomesky*	WaterMat_v	none	notfluid	-	none	-	a sky dome's painted water: a picture, no surface
+# The dome's map globes (AstroDome layer c): miniature bodies at their own scale.
+minicosmosgardengalaxy	TopWaterMat_v	Water	surface	Pool:mini	pool	0.25
+miniheavenlybeachgalaxy	Water_v*	Water	surface	Pool:mini	pool	0.25
+minihoneybeekingdomgalaxy	water_v	Water	surface	Pool:mini	pool	0.25
+minioceanfloaterlandgalaxy	water1_v	Water	surface	Pool:mini	pool	0.25
+minioceanphantomcavegalaxy	WaterFace_v*	Water	surface	Pool:mini	cave_sea	0.25
+minioceanringgalaxy	Water_v	Water	surface	Pool:mini	pool	0.25
+miniskullsharkgalaxy	Water_v_x	Water	surface	Pool:mini	sea	0.25
+minihoneybeeexgalaxy	honey_v_x	Honey	surface	Pool:mini	honey	-
+minihoneybeekingdomgalaxy	BeeWallClimbPlanetA_0406e_honey_v_x	Honey	surface	Pool:minihoney	honey	-
+minicubebubbleexlv1galaxy	numa_v	Toxic	surface	Pool:mini	toxic	-
+minisandclockgalaxy	DeathSand_v	Quicksand	surface	Pool:mini	quicksand	-
+minifloaterotakinggalaxy	SunMat_v	none	notfluid	-	none	-	a sun
+minihellprominencegalaxy	SunMat_v	none	notfluid	-	none	-	a sun
+miniflippanelexgalaxy	Flame_00_v	none	notfluid	-	none	-	a flame decal
+minihatenagalaxy	FireBarCore_Mat_v	none	notfluid	-	none	-	a fire bar's core
+# Water an actor carries or throws: shaded as water on its own mesh, no body.
+waterbazooka*	WaterBazooka*	Water	actor	-	pool	-	the water bazooka's tank
+electricbazooka*	WaterBazooka*	Water	actor	-	pool	-	the electric bazooka's tank
+waterbullet	WaterBullet*	Water	actor	-	pool	-	a thrown water ball
+waterpressure	WaterPressure*	Water	actor	-	river	-	a water jet
+oceanpierfloatera	OceanPierFloaterAMat_v	none	notfluid	-	none	-	the floating pier's own surface, named for the object
+# Bubble Breeze (CubeBubbleExLv1Galaxy): the poison swamp.
+trialbubblesplanet	numa_v	Toxic	surface	Pool	toxic	-	the poison swamp (numa): toxic, never water
+# Mud.
+peanutmudplanet	MudMat_v	Mud	surface	Pool	mud	-
+# Honey: Bee Mario's climbing walls and the hive's honey.
+beewallclimbplaneta	honey_v_x	Honey	surface	Pool	honey	-
+beewallclimbplanetalow	honey_v	Honey	lod	Pool	honey	-
+beewallclimbplanetb	honey_0*	Honey	surface	Pool	honey	-	honey_01_v and honey_02_v
+beewallclimbplanetblow	honey_02_v	Honey	lod	Pool	honey	-
+beewallclimbplanetc	honey_0*	Honey	surface	Pool	honey	-	honey_00_v and honey_01_v
+beewallclimbplanetclow	honey_04_v	Honey	lod	Pool	honey	-
+forestbossplanet	honey_v	Honey	surface	Pool:honey	honey	-
+foresthomeplanet	honey_v	Honey	surface	Pool:honey	honey	-
+honeyqueenplanet	honey_v	Honey	surface	Pool:honey	honey	-
+honeyqueenplanetlow	honey_04_v	Honey	lod	Pool:honey	honey	-
+# Quicksand and the deadly sand: granular fluids.
+sandstreamsmallplanet	QuickSandMat_v	Quicksand	surface	River	quicksand	-	the quicksand flow
+quicksand2dplanet	lambert2_v	Quicksand	surface	River	quicksand	-	the 2D quicksand flow
+quicksand2dplanet	lambert5_v_x	Quicksand	surface	River	quicksand	-	the 2D quicksand flow's second layer
+desertmovingland	DeathSand_v	Quicksand	surface	Pool	quicksand	-	deadly sand
+desertmovinglandsmall	DeathSand_v	Quicksand	surface	Pool	quicksand	-	deadly sand
+holediskdeathsandplanet	SandDeath_v	Quicksand	surface	Pool	quicksand	-	deadly sand
+jumbodeathsandplanet	JumboDeathSandMat_v	Quicksand	surface	Pool	quicksand	-	deadly sand
+# Lava seas and flows.
+asteroidblockplanet	Lava_v	Lava	surface	Pool	lava	-
+bossplanetr50	yougan	Lava	unplaced	Pool	lava	-	yougan: lava; no stage places BossPlanetR50 and no code loads it
+dinopackunbattlelv2planet	Lava_v	Lava	surface	Pool	lava	-
+exterminatemerameraplanet	LavaMat_v	Lava	unplaced	Pool	lava	-	no stage places it and no code loads it
+floaterotakingplanet	Lava00_v	Lava	surface	Pool	lava	-
+hellballrotateparts*	lava_v	Lava	surface	Pool	lava	-	lava on the rotating balls
+koopabattlemapplanet	LavaMat_v	Lava	surface	Pool	lava	-
+koopabattlemapplanetvs2	LavaMat_v	Lava	surface	Pool	lava	-
+koopabattlemapplanetvs3lv3	LavaMat_v	Lava	surface	Pool	lava	-
+koopabattlemapplanetbloom	LavaMat_v	Lava	twin	Pool	lava	-	the glow copy
+koopabattlemapplanetvs2bloom	LavaMat_v	Lava	twin	Pool	lava	-	the glow copy
+koopabattlemapplanetvs3lv3bloom	LavaMat_v	Lava	twin	Pool	lava	-	the glow copy
+koopavs3cylinderinsideplanetlow	magma_lod_v	Lava	lod	Pool	lava	-
+koopavs3rotatestepd	lava00_v	Lava	surface	Pool	lava	-
+lavaballrisingplanetlava	Lava_v	Lava	surface	Pool	lava	-
+lavadomedplanet	LavaMat_v	Lava	surface	Pool	lava	-
+lavadomedplanetlow	LavaMat_v	Lava	lod	Pool	lava	-
+lavadomedplanetmiddle	LavaMat_v	Lava	lod	Pool	lava	-
+lavahomeplanet	LavaMat_v	Lava	surface	Pool	lava	-
+lavahomeplanetlow	LavaMat_v	Lava	lod	Pool	lava	-
+lavahomevolcanoflow	LavaMat	Lava	surface	River	lava	-	the volcano's flow
+lavahomevolcanoinnerflow	LavaMat_v	Lava	surface	River	lava	-	the volcano's inner flow
+lavahomevolcanoinnerflow	LavaEdgeMat_v	none	notfluid	-	none	-	the flow's glowing edge band
+lavajshapeplanet	Lava2_v	Lava	surface	Pool	lava	-
+lavajshapeplanetlow	Lava2_v	Lava	lod	Pool	lava	-
+lavameteoplanet	lava_m_v	Lava	surface	Pool	lava	-
+lavameteoplanetlow	lava_m_v	Lava	lod	Pool	lava	-
+lavameteoplanetmiddle	lava_m_v	Lava	lod	Pool	lava	-
+lavarotateplanet	LavaMat_v	Lava	surface	Pool	lava	-
+lavarotateplanetlow	LavaMat_v	Lava	lod	Pool	lava	-
+lavarotateplanetmiddle	LavaMat_v	Lava	lod	Pool	lava	-
+lavarotatestepsplanet	Lava1_v	Lava	surface	Pool	lava	-
+otakingmagma	Wave_v	Lava	surface	Pool	lava	-	King Kaliente's magma sea
+otakingmagmabloom	Wave_v	Lava	twin	Pool	lava	-	the glow copy
+otakingbath	ColdLavaMat_v	Lava	unplaced	Pool	lava	-	cooled lava; the stage places OtaKingBathPlanet, and no code loads OtaKingBath
+otakingbathplanet	ColdLavaMat_v	Lava	surface	Pool	lava	-	cooled lava
+reversegravityroomplanet	Magma_*	Lava	surface	Pool	lava	-
+icelavaislandlavamovablestepa	Lava_v	Lava	surface	Pool	lava	-
+iceringfireplanet	Lava_01_v	Lava	surface	Pool	lava	-
+# Lava an actor carries or throws.
+lavageyser	LavaMat_v	Lava	actor	-	lava	-	a geyser's column
+dinopackunflame	LavaMat_v	Lava	actor	-	lava	-	Dino Piranha's flame
+koopaplatedamage	LavaMat_v	Lava	actor	-	lava	-	a damaged plate's glow
+meteorstrike	lava_m_v	Lava	actor	-	lava	-	a falling meteor
+# Unplaced (§11.3): only the object name table names Bigmouth's J-shaped planet; no stage places it.
+oceanjshapeplanet	Water00_v	Water	unplaced	Pool	sea	1.0	shipped unused
+oceanjshapeplanet	Lava2_v	Lava	unplaced	Pool	lava	-	shipped unused
+oceanjshapeplanetlow	Lava2_v	Lava	unplaced	Pool	lava	-	shipped unused
+# Fire and suns in the fire or lava family: no fluid surface.
+bosskameckfireball	lambert1	none	notfluid	-	none	-	a fireball
+coinblock	FireBarCore_Mat_v	none	notfluid	-	none	-	a fire bar's core
+dinopackunfireball	FireBullet_Mat	none	notfluid	-	none	-	a fireball
+electricbullet	FireBullet_Mat	none	notfluid	-	none	-	a bullet
+fireball	FireBall_v	none	notfluid	-	none	-	a fireball
+firebarball	FireBarMat_v*	none	notfluid	-	none	-	a fire bar
+firebarcore	FireBarCore_Mat_v	none	notfluid	-	none	-	a fire bar's core
+firebubble	lambert*	none	notfluid	-	none	-	a fire bubble
+firebullet	FireBullet_Mat	none	notfluid	-	none	-	a fireball
+firepressure	FirePressure*	none	notfluid	-	none	-	a flame jet
+flippanelframe	Flame_00_v	none	notfluid	-	none	-	a flame decal
+heavensdoorinsideplanetpartsa	SunMat	none	notfluid	-	none	-	a sun
+koopabattlesunplanet	SunMat	none	notfluid	-	none	-	a sun
+koopafire	fire*	none	notfluid	-	none	-	Bowser's fire
+koopavs3holesuninsideplanet	SunMat_v	none	notfluid	-	none	-	a sun
+koopavs3holesunplanet	SunMat_v	none	notfluid	-	none	-	a sun
+lavajambosunplanet	SunMat_v	none	notfluid	-	none	-	a sun
+lavajambosunplanetlow	SunMat_v	none	notfluid	-	none	-	a sun
+lavaminisunplanet	SunMat	none	notfluid	-	none	-	a sun
+lavaminisunplanetlow	SunMat	none	notfluid	-	none	-	a sun
+lavaprominence	fire*	none	notfluid	-	none	-	a solar prominence's flame
+lavaprominenceenvironment	ProminenceMat_v_x	none	notfluid	-	none	-	a prominence
+lavaprominencetriple	ProminenceMat_v	none	notfluid	-	none	-	a prominence
+mariofireball	lambert1	none	notfluid	-	none	-	Fire Mario's fireball
+mechakoopapartsarmright	Flame_v	none	notfluid	-	none	-	a flame decal
+mechakoopapartsbody	Flame_v	none	notfluid	-	none	-	a flame decal
+mechakoopapartsbodylow	Flame_v	none	notfluid	-	none	-	a flame decal
+mechakoopapartsbreast	Flame_v	none	notfluid	-	none	-	a flame decal
+meramera	MiniIga23:MiniIga7:lambert20_v	none	notfluid	-	none	-	a fire enemy
+nearfire	lambert61	none	notfluid	-	none	-	a fire
+strongblock	FireBarCore_Mat_v	none	notfluid	-	none	-	a fire bar's core
