@@ -67,11 +67,15 @@ void test_camera_endpoints_and_arc() {
 
 void test_camera_cut() {
     const Affine34 a = camera(0.0f, 0.0f, 0.0f, 0.0f);
-    const Affine34 b = camera(2.0f, 0.0f, 0.0f, 0.0f);  // 115 degrees in one frame: a fast look (M-068)
+    const Affine34 b = camera(2.0f, 0.0f, 0.0f, 0.0f);  // 115 degrees in one step
     CameraMotion m;
     camera_motion(&a, &b, 0.0f, CameraCutLimits{}, m);
-    check(!m.cut, "a 115 degree turn in one step is motion, not a cut");
-    check(near_matrix(camera_at(m, 0.5f), camera(1.0f, 0.0f, 0.0f, 0.0f), 1e-4f), "a fast turn is shown halfway at t=0.5");
+    check(m.cut && m.turned, "F3: a 115 degree turn in one step is a cut");
+    check(near_matrix(camera_at(m, 0.5f), b), "F3: a turn cut shows the new view at once");
+    const Affine34 slow = camera(0.4f, 0.0f, 0.0f, 0.0f);  // 22.9 degrees
+    camera_motion(&a, &slow, 0.0f, CameraCutLimits{}, m);
+    check(!m.cut && !m.turned, "a 23 degree turn in one step is motion");
+    check(near_matrix(camera_at(m, 0.5f), camera(0.2f, 0.0f, 0.0f, 0.0f), 1e-4f), "a turn is shown halfway at t=0.5");
     const Affine34 c = camera(0.0f, 5000.0f, 0.0f, 0.0f);
     camera_motion(&a, &c, 0.0f, CameraCutLimits{}, m);
     check(m.cut, "a 5000 unit jump from rest is a cut");
@@ -158,6 +162,46 @@ void test_tex_matrices() {
     const float sb[12]{1.0f, 0.0f, 0.0f, 0.05f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     tex_matrix_at(sa, sb, false, 0.5f, out);
     check(near(out[3], 0.0f, 1e-4f) || near(out[3], 1.0f, 1e-4f), "a scroll wraps forward");
+    // T1/T3: the new form's translation in column 2 (the ocean ring, the pipes, WaterRoad, the projection BTKs).
+    const float ca[12]{1.0f, 0.0f, 0.95f, 0.0f, 0.0f, 1.0f, 0.10f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    const float cb[12]{1.0f, 0.0f, 0.05f, 0.0f, 0.0f, 1.0f, 0.12f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    tex_matrix_at(ca, cb, false, 0.5f, out);
+    check(near(out[2], 0.0f, 1e-4f) || near(out[2], 1.0f, 1e-4f), "T1: a column 2 scroll wraps forward, never back through the repeat");
+    check(near(out[6], 0.11f, 1e-4f), "T1: the other row's column 2 scroll still lerps");
+    // A two-row matrix (q row all zero): q is 1, its column 3 scroll unwraps.
+    const float ta[12]{1.0f, 0.0f, 0.0f, 0.9f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    const float tb[12]{1.0f, 0.0f, 0.0f, 0.1f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    tex_matrix_at(ta, tb, false, 0.25f, out);
+    check(near(out[3], 0.95f, 1e-4f), "a two-row matrix's scroll unwraps (q is 1)");
+    // A projective q: n / q is no whole repeat, so nothing unwraps and a jump steps to b.
+    const float qa[12]{1.0f, 0.0f, 0.0f, 0.95f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f};
+    const float qb[12]{1.0f, 0.0f, 0.0f, 0.05f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f};
+    tex_matrix_at(qa, qb, false, 0.5f, out);
+    check(out[3] == qb[3], "a projective matrix's jump is a step, not an unwrap");
+}
+
+// T1-T5: each row kind between two steps.
+void test_row_kinds() {
+    check(row_component_at(RowKind::Selector, 1.0f, 3.0f, 0.25f, 0.0f) == 3.0f,
+          "T4: a selector never blends (the newer step's from t > 0)");
+    check(row_component_at(RowKind::Selector, 1.0f, 3.0f, 0.0f, 0.0f) == 1.0f, "T4: at t = 0 a selector is the older step's");
+    check(row_component_at(RowKind::Size, 64.0f, 128.0f, 0.5f, 0.0f) == 128.0f,
+          "T5: a texture size is the texture's the picture samples (b's)");
+    check(near(row_component_at(RowKind::Continuous, 0.2f, 0.6f, 0.5f, 0.0f), 0.4f), "a colour lerps");
+    check(near(row_component_at(RowKind::RunningSum, 7.9f, 8.1f, 0.5f, 0.0f), 8.0f),
+          "T1: a running-sum scroll lerps straight past the repeat");
+    // T2: a wrapped angle crossing 2 pi moves the short way, never back almost a whole turn.
+    const float two_pi = 6.28318530718f;
+    const float mid = row_component_at(RowKind::Wrapped, 6.2f, 0.1f, 0.5f, two_pi);
+    check(near(mid, 6.2f + 0.5f * (0.1f + two_pi - 6.2f), 1e-4f), "T2: an angle wrapping past 2 pi moves forward");
+    check(near(row_component_at(RowKind::Wrapped, 0.1f, 6.2f, 0.5f, two_pi), 0.1f - 0.5f * (0.1f + two_pi - 6.2f), 1e-4f),
+          "T2: an angle wrapping back past 0 moves backward");
+    check(near(row_component_at(RowKind::Wrapped, 350.0f, 10.0f, 0.25f, 360.0f), 355.0f), "T2: degrees wrap too");
+    check(near(row_component_at(RowKind::Wrapped, 0.95f, 0.05f, 0.5f, 1.0f), 1.0f), "T1: a wrapped repeat moves forward");
+    check(row_component_at(RowKind::Continuous, std::nanf(""), 2.0f, 0.5f, 0.0f) == 2.0f, "a NaN end shows b");
+    float a4[4]{1.0f, 2.0f, 3.0f, 4.0f}, b4[4]{5.0f, 6.0f, 7.0f, 8.0f}, o4[4]{};
+    row_at(RowKind::Selector, a4, b4, 4u, 0.6f, 0.0f, o4);
+    check(o4[0] == 5.0f && o4[3] == 8.0f, "a whole selector row snaps together");
 }
 
 void test_light() {
@@ -223,6 +267,7 @@ void test_occlusion_budget_and_sky_direction() {
 }  // namespace
 
 int main() {
+    test_row_kinds();
     check(galaxy::presentation_grid_at(100, 114, 8) == 98, "presentation phase differs from app start phase");
     check(galaxy::presentation_grid_at(148, 114, 8) == 146, "skipped callbacks retain display phase");
     check(galaxy::presentation_grid_at(98, 114, 8) == 98, "exact presentation tick remains exact");

@@ -284,3 +284,8 @@ galaxy_test(galaxy_pipeline_part_state_tests SOURCES ${render_src}/core/pipeline
 # The pipeline cache files' headers (header-only; both backends' caches).
 galaxy_test(galaxy_pipeline_cache_file_tests SOURCES ${render_src}/core/pipeline_cache_file_tests.cpp)
 target_include_directories(galaxy_pipeline_cache_file_tests PRIVATE "${galaxy_root}/runtime/src")
+
+# The core frame model's contract: World Snapshot, Picture Request, the shot and its reset once per shot (F3, F5,
+# galaxy/render/frame_snapshot.h).
+galaxy_test(galaxy_frame_snapshot_tests SOURCES ${render_src}/frame_snapshot_tests.cpp ${render_src}/frame_snapshot.cpp
+    ${render_src}/frame_interpolation.cpp ${render_src}/affine.cpp)
