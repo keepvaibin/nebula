@@ -11,7 +11,10 @@ Each rule prints its findings as `rule: file:line: what`; exit 1 when there is o
   notices         Every license file under third_party/ is named in THIRD-PARTY-NOTICES.md, and every one it names exists. Every
                   source the build downloads (FetchContent_Declare, the pinned download lists) is named there by its address's
                   project. Every font file and font pak in the tree has its own section and its license beside it.
+  validator-doc   The document of the validator's rules says each rule and reason as the validator does, and the kept report's
+                  form is the one its description names (tools/verify/validator_doc.py; with --write it mends the document).
 """
+import importlib.util
 import os
 import pathlib
 import re
@@ -168,7 +171,32 @@ def notices(tree, say=print):
     return found
 
 
-RULES = {"removed-names": removed_names, "notices": notices}
+# ---- validator-doc ----
+
+# Why the document may differ for now; empty once it has been mended.
+OWED_DOC = "the documents: run tools/verify/validator_doc.py --write"
+
+
+def validator_doc(tree, say=print):
+    tree = pathlib.Path(tree)
+    spec = importlib.util.spec_from_file_location("validator_doc", pathlib.Path(__file__).resolve().parent / "validator_doc.py")
+    doc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(doc)
+    if not all((tree / name).is_file() for name in (doc.DOC, doc.TEXTS, doc.RULES, doc.SAVED)):
+        return ["validator-doc: %s: not there to check" % name for name in (doc.DOC, doc.TEXTS, doc.RULES, doc.SAVED) if not (tree / name).is_file()]
+    wrong = doc.differences(tree)
+    rows = [line for line in wrong if line[0] != doc.FORM_ROW]
+    found = ["validator-doc: %s" % what for key, what in wrong if key == doc.FORM_ROW]
+    if OWED_DOC and rows:
+        say("owed: %s: %d row(s) differ from the validator's (%s)" % (doc.DOC, len(rows), OWED_DOC))
+    elif OWED_DOC:
+        found.append("validator-doc: %s: says what the validator says; empty OWED_DOC (tools/verify/tier0_rules.py)" % doc.DOC)
+    else:
+        found += ["validator-doc: %s: %s: %s" % (doc.DOC, key, what) for key, what in rows]
+    return found
+
+
+RULES = {"removed-names": removed_names, "notices": notices, "validator-doc": validator_doc}
 
 
 def main(argv):

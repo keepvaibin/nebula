@@ -288,6 +288,10 @@ impl Store for PakStore {
         Some(table_view(&store_path(path.trim_start_matches('/')), &ir))
     }
 
+    fn text(&self, path: &str) -> Option<String> {
+        String::from_utf8(crate::cook::store::read_file(&self.pak, self.entry(&path.to_ascii_lowercase())?.path.as_str()).ok()?).ok()
+    }
+
     fn may_be_new(&self, path: &str) -> bool {
         may_be_new(path)
     }

@@ -47,7 +47,16 @@ impl Store for FakeStore {
         })
     }
     fn may_be_new(&self, path: &str) -> bool {
-        path.ends_with(".wav")
+        path.ends_with(".wav") || path.ends_with(".bdl")
+    }
+    fn text(&self, path: &str) -> Option<String> {
+        match path {
+            "NebulaData/Materials.tsv" => Some("signature\tonly\tsubstance\n00000000000000aa\t\tleaf-waxy\n\tkuribo/Body\tfur\n".into()),
+            "StageData/Beach/FluidBodies.tsv" => {
+                Some("# bodies\nrecord\tindex\tkind\tlabel\tclass\nbody\t0\tPool\tspring\tWater\nbody\t1\tFall\t-\tLava\nsuppress\t2\tBowl\t-\tWater\n".into())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -402,6 +411,8 @@ fn every_rule_has_a_broken_mod() {
     replacing.touches.replaces = vec!["objectdata/kuribo.arc".into()];
     let mut setting = other("other.mod");
     setting.touches.cells = vec!["stage/table.bcsv\u{1f}Alpha\u{1f}count".into()];
+    let mut surfaced = other("other.mod");
+    surfaced.touches.rows = vec!["NebulaData/Materials.tsv\u{1f}\u{1f}kuribo/body".into()];
     let same_id = other("test.mod");
     let shop_lib = kit_library();
     let needs_lib = ("needs", r#"[{"id": "lib.mod", "version": ">=1.0.0"}]"#);
@@ -468,6 +479,19 @@ fn every_rule_has_a_broken_mod() {
         (306, luma(&layer, &[file("layers/base/other/a.wav", b"x")]), NO_GAME),
         (306, luma(&layer, &[file("layers/base/textures/Kuribo/notes.txt", b"x")]), NO_GAME),
         (309, luma(&layer, &[file("layers/base/merge/ObjectData/Kuribo.arc/notes.txt", b"x")]), NO_GAME),
+        (311, merged("Materials", "only\tsubstance\nkuribo\tnothing\n"), NO_GAME),
+        (311, merged("RtStages", "stage\tair\nA\t7\n"), NO_GAME),
+        (312, merged("Materials", "only\tsubstance\tset\nkuribo\trock\talbedo=0,0,0\n"), NO_GAME),
+        (313, merged("Materials", "only\tsubstance\tset\nkuribo\tskin\tf0=art\n"), NO_GAME),
+        (313, merged("Materials", "only\tsubstance\nKuribo/body\tgold\n"), with_game_ref(&game)),
+        (313, merged("Materials", "signature\tonly\tsubstance\n00000000000000AA\t\tglass\n"), with_game_ref(&game)),
+        (314, merged("Water", "stage\tbody\tfluid\nBeach\tPool:spring\thoney\n"), NO_GAME),
+        (314, merged("Water", "stage\tbody\nBeach\tPool\n"), with_game_ref(&game)),
+        (314, merged("Water", "stage\tbody\nBeach\tFall\n"), with_game_ref(&game)),
+        (315, merged("Celestial", "stage\trow\ttoward\tradius\tlight\texposure\nA\tstage\t\t\t\t50 120\nA\tsun\t0 2 0\t1\t9 9 9\n"), NO_GAME),
+        (316, merged("RtWater", "model\tmaterial\twave_scale\nsea\tWater\t0.5\n"), NO_GAME),
+        (317, luma(&layer, &[file("layers/base/files/ObjectData/Mine.bdl", b"x")]), with_game_ref(&game)),
+        (318, merged("RtMaterials", "model\tmaterial\tclass\nkuribo\tbody\tgloss\n"), Setup { installed: std::slice::from_ref(&surfaced), ..NO_GAME }),
         (307, luma(&[("layers", r#"[{"name": "base", "when": {"code": true}}]"#)], &[file("layers/base/files/a.wav", b"x")]), NO_GAME),
         (308, luma(&layer, &[file("layers/base/files/ObjectData/Kuribo.arc/Nothing.bdl.model.json", br#"{"hide": true}"#)]), Setup { game: Some(&game), ..NO_GAME }),
         (400, luma(&layer, &[file(patch_file, b"{}")]), with_game_ref(&game)),
@@ -613,6 +637,33 @@ fn every_rule_has_a_broken_mod() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// A mod whose base layer merges the table `NebulaData/<name>.tsv`.
+fn merged(name: &str, text: &str) -> Vec<u8> {
+    luma(&[("layers", r#"[{"name": "base"}]"#)], &[file(&format!("layers/base/merge/NebulaData/{name}.tsv"), text.as_bytes())])
+}
+
+#[test]
+fn a_right_table_is_taken_and_its_rows_are_recorded() {
+    let store = FakeStore { case_insensitive: false };
+    let game = Game { nebula: Version::parse("2.0.0").unwrap(), region: Some("RMGE01"), extra_languages: &[], device_features: None, names: None, store: Some(&store) };
+    for (name, text, rows) in [
+        ("Materials", "only\tsubstance\tset\nkuribo\trock\nKuribo/Body\tfelt\trough=1\n", vec!["NebulaData/Materials.tsv\u{1f}\u{1f}kuribo", "NebulaData/Materials.tsv\u{1f}\u{1f}kuribo/body"]),
+        ("Water", "stage\tbody\twaves\nBeach\tpool:Spring\t0.2\n", vec!["NebulaData/Water.tsv\u{1f}beach\u{1f}pool:spring"]),
+    ] {
+        let report = check(&merged(name, text), &with_game_ref(&game));
+        assert!(report.findings.is_empty() && report.not_checked.is_empty(), "{name}: {:?} {:?}", report.findings, report.not_checked);
+        assert_eq!(report.touches.rows, rows);
+        // Without the player's game, the rules that ask it are said to be unchecked.
+        assert_eq!(check(&merged(name, text), &NO_GAME).not_checked.iter().map(|n| n.code).collect::<Vec<_>>(), [if name == "Water" { 314 } else { 313 }]);
+    }
+    // A model of the mod's own with a row for it, in the new table or an earlier one's.
+    for (table, text) in [("Materials", "only\tsubstance\nmine\trock\n"), ("RtMaterials", "model\tmaterial\tclass\nMine\tBody\tgloss\n")] {
+        let path = format!("layers/base/merge/NebulaData/{table}.tsv");
+        let bytes = luma(&[("layers", r#"[{"name": "base"}]"#)], &[file("layers/base/files/ObjectData/Mine.bdl", b"x"), file(&path, text.as_bytes())]);
+        assert!(!check(&bytes, &with_game_ref(&game)).findings.iter().any(|f| f.code == 317), "{table}");
+    }
+}
+
 fn with_game_ref<'a>(game: &'a Game<'a>) -> Setup<'a> {
     Setup { game: Some(game), ..NO_GAME }
 }
@@ -731,6 +782,9 @@ fn a_start_takes_the_whole_file_findings_from_the_kept_report_and_runs_the_rest(
     // Nor a form 7 report: its fingerprint was a sum of CRC-32 values, which can be made to order (M-10).
     let form7 = String::from_utf8(kept_form(&full, 7)).unwrap();
     assert!(Saved::parse(form7.as_bytes()).is_none());
+    // Nor a form 8 report (before `rows` touches): the rows of a mod's tables would be read as none.
+    let form8 = String::from_utf8(kept_form(&full, 8)).unwrap();
+    assert!(Saved::parse(form8.as_bytes()).is_none());
     assert!(Saved::parse(b"not a kept report").is_none());
     // Cut at any byte, or any byte changed: it does not read.
     let kept = Saved::from_report(&full, "game").to_bytes();

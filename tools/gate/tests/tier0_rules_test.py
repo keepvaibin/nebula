@@ -7,6 +7,7 @@ row; a license file without a section, a section without its file, a fetched sou
 without its license. Exit 0 when every case holds.
 """
 import pathlib
+import subprocess
 import sys
 import tempfile
 
@@ -46,6 +47,11 @@ GOOD = {
     "runtime/src/render/rt/rt_denoiser.cpp": "// the denoisers\nint standard = 1;\n",
     "assets/fonts/face/Face.ttf": "font",
     "assets/fonts/face/OFL.txt": "OFL",
+    "docs/modding/reference/validator-rules.md": "# Rules\n\n| Code | Level | Words |\n|---|---|---|\n| L100 | Error | {mod}: {why}. |\n| L101 | Note | {mod}. |\n\n"
+                                                 "### Other reasons\n\n| Key | Words |\n|---|---|\n| `A.One` | one |\n",
+    "localization/NebulaText.tsv": "id\tUsEnglish\nValidator.L100\t{mod}: {why}.\nValidator.L101\t{mod}.\nValidator.A.One\tone\n",
+    "crates/luma-validate/src/lib.rs": "pub const CODES: &[u16] = &[100, 101];\npub fn level_of(code: u16) -> Level {\n    match code {\n        101 => Level::Note,\n    }\n}\n",
+    "crates/luma-validate/src/saved.rs": "//! luma-saved\t3\npub const FORM: u32 = 3;\n",
 }
 FAULTS = (
     ("a shader that packs for the removed denoiser", "runtime/shaders/rt/rt_nrd_pack.hlsl", "// NRD front end\n", "removed-names"),
@@ -60,8 +66,15 @@ FAULTS = (
     ("a downloaded library nobody names", "runtime/src/vendor_download.cpp",
      'part.path = L"/Other/Library/releases/download/v1/a.zip";\n', "Other/Library"),
     ("a font without its license", "assets/fonts/plain/Plain.ttf", "font", "without its license"),
+    ("a kept report described in another form", "crates/luma-validate/src/saved.rs", "//! luma-saved\t2\npub const FORM: u32 = 3;\n", "describes form 2"),
+    ("a reason the document has not", "localization/NebulaText.tsv", GOOD["localization/NebulaText.tsv"] + "Validator.Rt.New\tnew words\n", "Rt.New: not in the document"),
+    ("a rule in other words", "localization/NebulaText.tsv", GOOD["localization/NebulaText.tsv"].replace("{why}.", "{why}!"), "L100: the document says"),
+    ("a rule at another level", "crates/luma-validate/src/lib.rs", GOOD["crates/luma-validate/src/lib.rs"].replace(" 101 =>", " 100 | 101 =>"), "L100: the document says"),
+    ("a reason the validator has not", "docs/modding/reference/validator-rules.md",
+     GOOD["docs/modding/reference/validator-rules.md"] + "| `B.Gone` | gone |\n", "B.Gone: no rule or reason"),
 )
 
+OWED_DOC, rules.OWED_DOC = rules.OWED_DOC, ""
 with tempfile.TemporaryDirectory() as tmp:
     for number, (what, name, text, says) in enumerate(((None, None, None, None), *FAULTS)):
         tree = pathlib.Path(tmp) / str(number)
@@ -78,6 +91,19 @@ with tempfile.TemporaryDirectory() as tmp:
         write(tree, name, text)
         lines = found(tree)
         check(lines and any(says in line for line in lines), "%s is refused: %s" % (what, lines))
+
+    # The document written again by the tool holds the rule, and one that is owed and whole is said.
+    for name, text in (("localization/NebulaText.tsv", GOOD["localization/NebulaText.tsv"] + "Validator.Rt.New\tnew | words\nValidator.A.Two\ttwo\n"),
+                       ("docs/modding/reference/validator-rules.md", GOOD["docs/modding/reference/validator-rules.md"] + "| `B.Gone` | gone |\n")):
+        write(tree, name, text)
+    (tree / "assets/fonts/plain/Plain.ttf").unlink(missing_ok=True)
+    write(tree, "crates/luma-validate/src/lib.rs", GOOD["crates/luma-validate/src/lib.rs"])
+    wrote = subprocess.run([sys.executable, "-X", "utf8", "-I", str(TREE / "tools/verify/validator_doc.py"), "--write", str(tree)], capture_output=True, text=True)
+    check(wrote.returncode == 0 and not rules.validator_doc(tree, quiet), "the tool mends the document: %s" % wrote.stdout)
+    check("### Tables of surfaces, lamps, water and skies" in (tree / "docs/modding/reference/validator-rules.md").read_text(encoding="utf-8"), "a new family has its heading")
+    rules.OWED_DOC = "x"
+    check(any("empty OWED_DOC" in line for line in rules.validator_doc(tree, quiet)), "an owed document that was mended is said")
+rules.OWED_DOC = OWED_DOC
 
 real = found(TREE)
 check(not real, "this tree holds every rule: %s" % real[:5])

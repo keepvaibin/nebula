@@ -147,6 +147,13 @@ pub(crate) fn check(ctx: &mut Ctx) {
         for path in touches.replaces.iter().filter(|p| replaced.contains(p.as_str())) {
             ctx.add(305, "luma.json", None, None, vec![("other", t(other.id.clone())), ("found", t(path.clone())), ("winner", t(winner.clone()))]);
         }
+        // L318: one row of a table of surfaces, lamps, water or skies given by both, the first MAX_CLASHES by name.
+        let their_rows = set(&theirs.rows);
+        for row in touches.rows.iter().filter(|r| their_rows.contains(r.as_str())).take(MAX_CLASHES) {
+            let (table, row) = row.split_once(SEP).unwrap_or((row.as_str(), ""));
+            let row = row.trim_start_matches(SEP).replace(SEP, " ");
+            ctx.add(318, "luma.json", None, None, vec![("other", t(other.id.clone())), ("target", t(table)), ("row", t(row)), ("winner", t(winner.clone()))]);
+        }
         let mut clashes = Clashes { other: &other.id, winner: &winner, count: 0, past: None };
         // One cell changed by both; then what only one of them names by its row, the other changing every row's column
         // (a selector) or the whole table (`rows`).

@@ -71,6 +71,7 @@
 #include "galaxy/mod_support.h"
 #include "galaxy/achievements.h"
 #include "galaxy/host_extension.h"
+#include "galaxy/luma_capture_service.h"
 #include "galaxy/stats.h"
 #include "galaxy/save_transfer.h"
 #if defined(NEBULA_UPDATE_CHECK)
@@ -5565,6 +5566,30 @@ void add_profile_buttons_locked(SettingsRow& row) {
     };
 }
 
+// The lines over the lists that name who listens or watches now, as many as the page last had (s_mods_mutex).
+unsigned s_device_rows = 0;
+
+// A line for each microphone and camera a mod has open. One that comes or goes while the lists show moves the rows under
+// the player's selection, which stays on the row it was on.
+void device_rows_locked(std::vector<SettingsRow>& rows, const std::vector<galaxy::mods::ModInfo>& mods) {
+    const unsigned above = static_cast<unsigned>(rows.size());
+    for (const galaxy::luma_capture::DeviceInUse& device : galaxy::luma_capture::devices_in_use()) {
+        const auto mod = std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == device.mod && m.enabled; });
+        SettingsRow line{galaxy::modlog::row_words(device.camera ? "Mods.UsesCamera" : "Mods.UsesMicrophone", device.mod,
+                                                   {{"mod", mod == mods.end() ? mods_ui_text(device.mod, 40u) : mod_title(*mod)}}),
+                         {}, nullptr, {}, true};
+        line.names = 1u;
+        rows.push_back(std::move(line));
+    }
+    const unsigned now = static_cast<unsigned>(rows.size()) - above;
+    const unsigned before = std::exchange(s_device_rows, now);
+    const unsigned at = s_native_settings_row.load(std::memory_order_relaxed);
+    if (now != before && at >= above + before && s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount == kModsTab) {
+        s_native_settings_row.store(at - before + now, std::memory_order_relaxed);
+    }
+    if (now != 0u) modscreen_facts_locked("nebula", "devices", rows.data() + above, now);
+}
+
 std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
 #if defined(__APPLE__)
     // Mods are not on Apple's systems: the page says so, and nothing on it is chosen.
@@ -5653,6 +5678,7 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
         rows.push_back(std::move(notice));
         modscreen_facts_locked("nebula", "list", &rows.back(), 1u);
     }
+    device_rows_locked(rows, mods);
     SettingsRow off{"DISABLED", {}, nullptr, {}, true};
     off.list = 1u;
     rows.push_back(std::move(off));

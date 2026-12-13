@@ -118,6 +118,7 @@ fn wanted(name: &str) -> bool {
         || name.starts_with("saves/")
         || name.starts_with("kit/")
         || (name.starts_with("layers/") && name.split('/').nth(2) == Some("patches"))
+        || super::tables::is_table(name)
 }
 
 pub(crate) fn check(ctx: &mut Ctx) {

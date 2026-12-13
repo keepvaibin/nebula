@@ -51,6 +51,7 @@ const EVERY_ROW: u8 = 7;
 /// A table a mod changes cells of, and one it replaces whole.
 const CELLS_OF: u8 = 8;
 const WHOLE: u8 = 9;
+const ROWS: u8 = 10;
 
 /// What else a mod's cells and whole tables share with another's (rules/mods.rs CellsOf): each as the kind it is
 /// recorded under, the kinds it meets, and the table and column.
@@ -86,7 +87,7 @@ pub fn plan(mods: &[Option<Facts>]) -> Vec<Vec<u32>> {
             conflicted_by.entry(c.as_str()).or_default().push(j);
         }
         let t = &m.touches;
-        for (kind, list) in [(REPLACES, &t.replaces), (CELLS, &t.cells), (FUNCTIONS, &t.functions), (ADDS, &t.adds), (REMOVES, &t.removes), (LINKS, &t.links)] {
+        for (kind, list) in [(REPLACES, &t.replaces), (CELLS, &t.cells), (FUNCTIONS, &t.functions), (ADDS, &t.adds), (REMOVES, &t.removes), (LINKS, &t.links), (ROWS, &t.rows)] {
             for key in list {
                 let at = touched.entry((kind, key.as_str(), "")).or_default();
                 if at.last() != Some(&j) {
@@ -151,6 +152,7 @@ pub fn plan(mods: &[Option<Facts>]) -> Vec<Vec<u32>> {
             (ADDS, &t.adds, REMOVES),
             (REMOVES, &t.removes, ADDS),
             (LINKS, &t.links, LINKS),
+            (ROWS, &t.rows, ROWS),
         ];
         for (_, list, theirs) in shared {
             for key in list {

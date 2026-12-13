@@ -28,6 +28,7 @@ use std::path::Path;
 
 pub use names::Names;
 pub use rules::{cooked_source, mergeable, save_problem, IGNORED_TABLES, SOURCE_ENDINGS, WHERE};
+pub mod tables;
 pub use saved::{About, Saved, FORM as KEPT_FORM};
 
 /// The validator's version: `<format major>.<rules minor>` (validator.md section 6).
@@ -228,6 +229,11 @@ pub trait Store {
     fn read_table(&self, _path: &str, _bytes: &[u8]) -> Option<Table> {
         None
     }
+    /// A file of text Nebula's own cook put in the store (`NebulaData/Materials.tsv`, a stage's FluidBodies.tsv). None when
+    /// the store has none, or cannot give it.
+    fn text(&self, _path: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What the validator knows of the game it checks against.
@@ -262,10 +268,11 @@ pub struct Installed {
     pub touches: Touches,
 }
 
-/// A Note that only says which of this mod's change and another's is used (L305 a file, L404 a cell): nothing to say
+/// A Note that only says which of this mod's change and another's is used (L305 a file, L318 a row of a table of surfaces,
+/// lamps, water or skies, L404 a cell): nothing to say
 /// for a mod that is off until it is on.
 pub fn overlap_note(code: u16) -> bool {
-    code == 305 || code == 404
+    matches!(code, 305 | 318 | 404)
 }
 
 /// What a mod changes in the game, so overlaps between mods can be named (L305, L404) without reading both again.
@@ -314,6 +321,9 @@ pub struct Touches {
     /// U+001F. A mod that imports the function has the permission in use (L218, MODQA-049); LumaLink's check reads the
     /// same comments (S0164).
     pub export_permissions: Vec<String>,
+    /// The rows its tables of surfaces, lamps, water and skies give (tables.rs): the table and what the row is for, joined
+    /// by U+001F (L318).
+    pub rows: Vec<String>,
 }
 
 /// The layers of a zone, and the folders whose tables the game links by key across them (table-keys.md section 13).
@@ -726,7 +736,7 @@ fn fill_by(template: &str, look: &dyn Fn(&str) -> Option<Val>, lang: usize, dept
 /// The level of each code (validator.md section 5): the Notes, everything else an Error.
 pub fn level_of(code: u16) -> Level {
     match code {
-        108 | 208 | 218 | 219 | 221 | 305 | 310 | 404 | 407 | 507 | 510 | 809 | 908 | 911 => Level::Note,
+        108 | 208 | 218 | 219 | 221 | 305 | 310 | 316 | 317 | 318 | 404 | 407 | 507 | 510 | 809 | 908 | 911 => Level::Note,
         _ => Level::Error,
     }
 }
@@ -734,7 +744,7 @@ pub fn level_of(code: u16) -> Level {
 /// Every code this validator can report, for the suite's "one broken mod per code" check.
 pub const CODES: &[u16] = &[
     100, 101, 102, 103, 104, 105, 106, 107, 108, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213,
-    214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 400, 401, 402, 403, 404, 405, 406, 407, 500, 501,
+    214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 400, 401, 402, 403, 404, 405, 406, 407, 500, 501,
     502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 700, 701, 702, 800, 801, 802, 803, 804, 805, 806, 807, 808,
     809, 900, 901, 902, 903, 904, 905, 906, 907, 908, 909, 910, 911, 912,
 ];

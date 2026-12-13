@@ -18,6 +18,8 @@ mod destination;
 mod disc_source;
 #[cfg(test)]
 mod disc_tests;
+#[cfg(test)]
+mod table_rules_tests;
 pub mod export_c;
 mod jni;
 pub mod patch_c;

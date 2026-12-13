@@ -2,22 +2,27 @@
 // The MODS page with Official Dev Mode's toolkit (--mandatory-mod): its row says it is the Dev toolkit and always on,
 // the player's mod it stands in for says it is off while Dev Mode runs, and the toolkit's page offers neither REMOVE nor
 // BLOCK (both shown unavailable), as the menu's view gives them to the game.
+#include "galaxy/luma_capture_service.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
+#include "galaxy/test_wait.h"
 #include "galaxy/ui/settings_threads.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <cstring>
 #include <functional>
+#include <luma_capture.h>
 #include <luma_modlog.h>
+#include <luma_service_provider.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -827,6 +832,109 @@ void code_question(const std::filesystem::path& root) {
     expect(!view().locked, "the code question: the restart question after it goes with Escape");
 }
 
+// A mod that opens the microphone or the camera has its line over the lists while the device is open, by the mod's own
+// title, and the player's selection stays on its mod as lines come and go. The devices are this test's.
+namespace devices {
+namespace capture = galaxy::luma_capture;
+
+const LumaServiceKernel& kernel() {
+    static const LumaServiceKernel k = [] {
+        LumaServiceKernel out{};
+        out.size = sizeof(out);
+        out.mod_id = [](const LumaMod* mod) { return reinterpret_cast<const char*>(mod); };
+        out.mod_order = [](const LumaMod*) -> std::int32_t { return 0; };
+        out.granted = [](const LumaMod*, const char*) -> std::int32_t { return 1; };
+        out.mod_live = [](const LumaMod*) -> std::int32_t { return 1; };
+        out.game_thread = []() -> std::int32_t { return 1; };
+        out.report = [](const LumaMod*, const char*, std::uint32_t, const char* const*, std::uint32_t) {};
+        out.post = [](LumaEventNode* node) -> std::int32_t {
+            node->drop(node);  // the mod's events are the capture service's own tests
+            return LUMA_OK;
+        };
+        out.call = [](const LumaMod*, const char*, LumaEventFn, void*, const LumaEvent*) -> std::int32_t { return LUMA_OK; };
+        out.unknown_mod = [](const char*) {};
+        out.copy_in = [](const LumaMod*, void* dest, const void* source, std::uint64_t size) -> std::int32_t {
+            std::memcpy(dest, source, static_cast<std::size_t>(size));
+            return LUMA_OK;
+        };
+        out.copy_out = out.copy_in;
+        out.mod_code = [](const LumaMod*, const void*) -> std::int32_t { return 1; };
+        return out;
+    }();
+    return k;
+}
+
+int lines_with(const NativeSettingsView& v, const std::string& part) {
+    return static_cast<int>(std::count_if(v.rows.begin(), v.rows.end(), [&](const auto& r) { return r.heading && r.label.find(part) != std::string::npos; }));
+}
+
+// The log's words of a row: here the row's own name and the mod it was given.
+std::uint32_t row_and_mod(const LumaModLogEntry* values, const char* row, char* out, std::uint32_t size) {
+    std::string words = row;
+    for (std::uint32_t i = 0; i < values->count; ++i) words += std::string(" ") + values->names[i] + "=" + values->values[i];
+    const auto bytes = std::min<std::uint32_t>(static_cast<std::uint32_t>(words.size()), size);
+    std::memcpy(out, words.data(), bytes);
+    return bytes;
+}
+
+void shown_on_the_page() {
+    galaxy::modlog::begin([](const char* name) -> void* {
+        return std::strcmp(name, "luma_modlog_row_words") == 0 ? reinterpret_cast<void*>(&row_and_mod) : nullptr;
+    }, 1u);
+    const LumaAudioMicrophoneService* microphone = nullptr;
+    const LumaCaptureCameraService* camera = nullptr;
+    for (const LumaServiceProvider* provider : capture::providers(nullptr)) {
+        provider->registered(provider->user, &kernel());
+        const std::string name = provider->name;
+        if (name == LUMA_AUDIO_MICROPHONE_NAME) microphone = reinterpret_cast<const LumaAudioMicrophoneService*>(provider->table);
+        if (name == LUMA_CAPTURE_CAMERA_NAME) camera = reinterpret_cast<const LumaCaptureCameraService*>(provider->table);
+    }
+    expect(microphone != nullptr && camera != nullptr, "the capture services are there");
+    if (microphone == nullptr || camera == nullptr) return;
+    capture::set_test_device([](const capture::TestDevice& device) -> std::int32_t {
+        device.opened();
+        while (!device.leave()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return LUMA_OK;
+    });
+    const auto who = [](const char* id) { return reinterpret_cast<const LumaMod*>(id); };
+    const auto quiet = [](void*, const LumaEvent*) {};
+    const auto in_use = [](std::size_t n) {
+        return galaxy::test_wait([&] { return capture::devices_in_use().size() == n; }, std::chrono::milliseconds(5), std::chrono::milliseconds(20000));
+    };
+    NativeSettingsView v = view();
+    const int lines = static_cast<int>(v.rows.size());
+    const int row = row_of(v, "Winner");
+    expect(row >= 0 && lines_with(v, "Mods.Uses") == 0, "nobody listens or watches: no line says so");
+    galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
+
+    LumaAudioMicrophoneDesc hear{};
+    hear.size = sizeof(hear);
+    hear.channels = 1u;
+    LumaHandle heard = 0;
+    expect(microphone->open(who("Loser"), &hear, quiet, nullptr, &heard) == LUMA_OK && in_use(1u), "a mod opens the microphone");
+    LumaCaptureCameraDesc see{};
+    see.size = sizeof(see);
+    LumaHandle seen = 0;
+    expect(camera->open(who("test-pack"), &see, quiet, nullptr, &seen) == LUMA_OK && in_use(2u), "another the camera");
+    v = view();
+    const bool both = static_cast<int>(v.rows.size()) == lines + 2 && v.rows[0].heading && v.rows[0].label == "Mods.UsesMicrophone mod=Loser Mod" &&
+                      v.rows[1].heading && v.rows[1].label == "Mods.UsesCamera mod=test-pack";
+    expect(both, "each has its line over the lists, with the mod's own name");
+    if (!both) dump(v);
+    expect(v.selected == static_cast<unsigned>(row + 2) && v.rows[v.selected].label.rfind("Winner", 0) == 0, "the mod that was selected still is");
+
+    expect(microphone->close(who("Loser"), heard) == LUMA_OK && in_use(1u), "the microphone closes");
+    v = view();
+    expect(static_cast<int>(v.rows.size()) == lines + 1 && v.rows[0].label == "Mods.UsesCamera mod=test-pack", "its line goes and the other's stays");
+    expect(v.rows[v.selected].label.rfind("Winner", 0) == 0, "with the selection where it was");
+    expect(camera->close(who("test-pack"), seen) == LUMA_OK && in_use(0u), "the camera closes");
+    v = view();
+    expect(static_cast<int>(v.rows.size()) == lines && v.rows[v.selected].label.rfind("Winner", 0) == 0, "and no line is left");
+    capture::set_test_device(nullptr);
+    galaxy::modlog::begin([](const char*) -> void* { return nullptr; }, 0u);
+}
+}  // namespace devices
+
 int main() {
     const std::filesystem::path root = galaxy::test_temp_path("nebula_settings_mods_toolkit");
     std::error_code ec;
@@ -950,6 +1058,7 @@ int main() {
     needs_and_overlaps();
     pack_contents();
     card();
+    devices::shown_on_the_page();
     log_open();
     import_finding_open(root / "dropped" / "drop-mod");
     lock_matrices(root / "dropped" / "drop-mod");

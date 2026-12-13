@@ -8,6 +8,7 @@ mod layers;
 pub(crate) mod manifest;
 mod mods;
 mod patches;
+pub(crate) mod tables;
 
 pub use layers::{cooked_source, mergeable, IGNORED_TABLES, SOURCE_ENDINGS, WHERE};
 pub use manifest::save_problem;
@@ -158,6 +159,7 @@ pub(crate) fn run_opened<'a>(input: &Input<'a>, mut m: Mod<'a>, start: Option<(&
         layers::check(&mut ctx);
         if saved.is_none() {
             patches::check(&mut ctx);
+            tables::check(&mut ctx);
         }
         code::check(&mut ctx);
         kit::check(&mut ctx);
