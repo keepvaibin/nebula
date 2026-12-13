@@ -67,6 +67,8 @@ inline float3 lerp(float3 a, float3 b, float t) { return a + (b - a) * t; }
 inline float3 lerp(float3 a, float3 b, float3 t) { return a + (b - a) * t; }
 constexpr float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
 constexpr float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+constexpr float3 cross(float3 a, float3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+inline float clamp(float v, float least, float most) { return min(max(v, least), most); }
 inline float3 normalize(float3 v) { return v / sqrt(dot(v, v)); }
 
 }  // namespace galaxy::pbr
