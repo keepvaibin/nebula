@@ -5,6 +5,10 @@
 #include <atomic>
 #include <cstring>
 #include <fstream>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <set>
 #include <string>
 #include <system_error>
 
@@ -38,12 +42,42 @@ SaveFolders save_folders(std::string_view code) {
     return {"/" + std::string(code)};
 }
 
+namespace {
+
+// What this process did to each save folder and file: the stale siblings of a crash cleaned once per folder (SV6),
+// and when each file's session backup was taken (SV4). Never destroyed: the save worker may use it at exit.
+struct Session {
+    std::mutex mutex;
+    std::set<std::filesystem::path> cleaned;
+    std::map<std::filesystem::path, std::chrono::steady_clock::time_point> backed_up;
+};
+
+Session& session() {
+    static Session* s = new Session;
+    return *s;
+}
+
+void clean_folder_once(const std::filesystem::path& folder) noexcept {
+    try {
+        Session& s = session();
+        {
+            const std::lock_guard<std::mutex> lock(s.mutex);
+            if (!s.cleaned.insert(folder).second) return;
+        }
+        (void)io::remove_stale_temporaries(folder);
+    } catch (...) {
+    }
+}
+
+}  // namespace
+
 Result read(const std::filesystem::path& folder, std::string_view name, void* buffer, std::uint32_t capacity,
             std::uint32_t* length) noexcept {
     try {
         if (!is_plain_name(name)) {
             return kFailed;
         }
+        clean_folder_once(folder);
         const std::filesystem::path path = folder / std::filesystem::path(name);
         std::error_code error;
         if (!std::filesystem::is_regular_file(path, error)) {
@@ -102,7 +136,60 @@ void keep_other_format(const std::filesystem::path& path, std::string_view conte
     }
 }
 
+// A whole copy, written as a save is (atomic_file.h): a reader of `to` sees the old copy or the new, never a part.
+bool copy_atomically(const std::filesystem::path& from, const std::filesystem::path& to) noexcept {
+    std::string bytes;
+    return io::read_file(from, bytes) == io::ReadResult::Read && io::write_file_atomically(to, bytes);
+}
+
+// SV4: the backups are spaced in time, so they guard against a mistake as well as a damaged file. <name>.1 is the
+// file as it was before this session's first write over it (taken again after a day in a session that long);
+// <name>.2 is <name>.1 again once that is a day newer than it, so it holds a file from a day or more before.
+void keep_backups(const std::filesystem::path& path) noexcept {
+    try {
+        Session& s = session();
+        const auto now = std::chrono::steady_clock::now();
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        const auto taken = s.backed_up.find(path);
+        if (taken != s.backed_up.end() && now - taken->second < kSessionBackupRefresh) return;
+        std::filesystem::path first = path;
+        first += ".1";
+        std::filesystem::path second = path;
+        second += ".2";
+        std::error_code error;
+        if (std::filesystem::is_regular_file(first, error)) {
+            std::error_code first_error, second_error;
+            const auto first_time = std::filesystem::last_write_time(first, first_error);
+            const bool has_second = std::filesystem::is_regular_file(second, second_error);
+            const auto second_time = has_second ? std::filesystem::last_write_time(second, second_error)
+                                                : std::filesystem::file_time_type{};
+            if ((!has_second || (!first_error && !second_error && first_time - second_time >= kDayBackupSpacing)) &&
+                !copy_atomically(first, second)) {
+                std::cerr << "[saves] the day backup of " << path.filename().string() << " could not be written\n";
+            }
+        }
+        if (copy_atomically(path, first)) {
+            s.backed_up[path] = now;
+        } else {
+            // Not marked taken: the next write tries again.
+            std::cerr << "[saves] the session backup of " << path.filename().string() << " could not be written\n";
+        }
+    } catch (...) {
+    }
+}
+
 }  // namespace
+
+namespace detail {
+
+void forget_session_backups_for_tests() noexcept {
+    Session& s = session();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    s.backed_up.clear();
+    s.cleaned.clear();
+}
+
+}  // namespace detail
 
 Result write(const std::filesystem::path& folder, std::string_view name, const void* data, std::uint32_t size,
              Backups backups) noexcept {
@@ -110,20 +197,13 @@ Result write(const std::filesystem::path& folder, std::string_view name, const v
         if (!is_plain_name(name)) {
             return kFailed;
         }
+        clean_folder_once(folder);
         const std::string_view contents(static_cast<const char*>(data), size);
         const std::filesystem::path path = folder / std::filesystem::path(name);
-        // The last two saves stay beside it, for a player whose newest file is damaged.
         std::error_code error;
         if (backups == Backups::kKeep && std::filesystem::is_regular_file(path, error)) {
             keep_other_format(path, contents);
-            std::filesystem::path first = path;
-            first += ".1";
-            std::filesystem::path second = path;
-            second += ".2";
-            if (std::filesystem::is_regular_file(first, error)) {
-                std::filesystem::rename(first, second, error);
-            }
-            std::filesystem::copy_file(path, first, std::filesystem::copy_options::overwrite_existing, error);
+            keep_backups(path);
         }
         return io::write_file_atomically(path, contents) ? kDone : kFailed;
     } catch (...) {
