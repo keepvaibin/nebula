@@ -12,7 +12,14 @@ Vulkan: registers keep their numbers within a kind (rt_bindings.hlsli): t at 0, 
 their space names.
 
 The bindings are one file. In a tree that also holds the host's copy (runtime/src/render/rt/rt_bindings.hlsli, which the
-host's binding test reads), the two must be the same bytes: a build with two different tables is refused here."""
+host's binding test reads), the two must be the same bytes: a build with two different tables is refused here.
+
+compile_rt_shaders.py query DXC [SPIRV_VAL]: the ray-query form (rt_query.hlsli) compiled for every output from its one
+source (audit 02 section 11.6, G-14): DXIL 6.9 with opacity micromaps (-D NEBULA_SM69), DXIL 6.6 without, and SPIR-V for Vulkan
+(validated by spirv-val where it is given; Metal translates that SPIR-V). Each must compile with no message; the 6.9
+DXIL must allocate its queries with the micromap flag (allocateRayQuery2) and the others must not; and no source may
+force micromaps to two states (RAY_FLAG_FORCE_OMM_2_STATE), which would let a micromap decide what the material alone
+decides elsewhere."""
 import os
 import subprocess
 import sys
@@ -21,6 +28,104 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SOURCES = os.path.join(ROOT, "runtime", "shaders", "rt")
 HOST_BINDINGS = os.path.join(ROOT, "runtime", "src", "render", "rt", "rt_bindings.hlsli")
 PROFILE = "cs_6_6"
+QUERY_HEADER = os.path.join(SOURCES, "rt_query.hlsli")
+
+# The query check's kernel: a nearest and an any query through rt_query.hlsli, a candidate tested by an alpha read.
+QUERY_KERNEL = r"""
+RaytracingAccelerationStructure g_scene : register(t0);
+ByteAddressBuffer g_alpha : register(t1);
+RWByteAddressBuffer g_out : register(u0);
+#include "rt_query.hlsli"
+bool rt_query_candidate(RtQueryCandidate c) {
+    const uint at = (c.instance_id * 4096u + c.primitive) * 4u;
+    const float alpha = asfloat(g_alpha.Load(at)) * (1.0f - c.barycentrics.x - c.barycentrics.y) +
+                        asfloat(g_alpha.Load(at + 4u)) * c.barycentrics.x + asfloat(g_alpha.Load(at + 8u)) * c.barycentrics.y;
+    return alpha >= 0.5f;
+}
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    RayDesc ray;
+    ray.Origin = float3(float(id.x), 0.0f, 0.0f);
+    ray.Direction = float3(0.0f, 0.0f, 1.0f);
+    ray.TMin = 0.0f;
+    ray.TMax = 1000.0f;
+    const RtQueryHit near_hit = rt_query_nearest(g_scene, ray, 0xFFu, (id.x & 1u) != 0u);
+    const bool blocked = rt_query_any(g_scene, ray, 0x0Fu);
+    g_out.Store4(id.x * 16u, uint4(near_hit.hit ? near_hit.primitive : 0xFFFFFFFFu, asuint(near_hit.t), blocked ? 1u : 0u,
+                                   kRtQueryMicromaps ? 1u : 0u));
+}
+"""
+
+
+def source_text(path):
+    """A shader source without its comments (a comment may name what the code must not use)."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    out, at = [], 0
+    while at < len(text):
+        if text.startswith("//", at):
+            end = text.find("\n", at)
+            at = len(text) if end < 0 else end
+        elif text.startswith("/*", at):
+            end = text.find("*/", at + 2)
+            at = len(text) if end < 0 else end + 2
+        else:
+            out.append(text[at])
+            at += 1
+    return "".join(out)
+
+
+def check_query(dxc, spirv_val):
+    """compile_rt_shaders.py query: the ray-query form for DXIL 6.9 (micromaps), DXIL 6.6 and SPIR-V, from one source."""
+    import tempfile
+    failures = []
+    for path in [os.path.join(SOURCES, n) for n in sorted(os.listdir(SOURCES)) if n.endswith((".hlsl", ".hlsli"))]:
+        if "RAY_FLAG_FORCE_OMM_2_STATE" in source_text(path):
+            failures.append("%s forces micromaps to two states (RAY_FLAG_FORCE_OMM_2_STATE)" % os.path.basename(path))
+    if not os.path.exists(QUERY_HEADER):
+        failures.append("rt_query.hlsli is missing")
+    work = tempfile.mkdtemp(prefix="rt_query_")
+    kernel = os.path.join(work, "rt_query_check.hlsl")
+    with open(kernel, "w", encoding="utf-8", newline="\n") as f:
+        f.write(QUERY_KERNEL)
+    outputs = [
+        ("dxil-6.9", ["-T", "cs_6_9", "-D", "NEBULA_SM69=1"], ".dxil", True),
+        ("dxil-6.6", ["-T", "cs_6_6"], ".dxil", False),
+        # NEBULA_SM69 set on purpose: the SPIR-V form must be 6.6's whatever the build asks.
+        ("spirv-vulkan1.2", ["-T", "cs_6_6", "-D", "NEBULA_SM69=1", "-spirv", "-fspv-target-env=vulkan1.2", "-fspv-entrypoint-name=main"],
+         ".spv", False),
+    ]
+    for label, flags, suffix, micromaps in outputs:
+        target = os.path.join(work, "check" + suffix)
+        listing = os.path.join(work, "check-" + label + ".txt")
+        command = [dxc, "-nologo", "-E", "main", "-O3", "-WX", "-HV", "2021", "-I", SOURCES] + flags + [kernel, "-Fo", target, "-Fc", listing]
+        done = subprocess.run(command, capture_output=True, text=True)
+        said = (done.stdout + done.stderr).strip()
+        if done.returncode != 0 or not os.path.exists(target) or said:
+            failures.append("%s: %s" % (label, said or "no output"))
+            continue
+        with open(listing, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if suffix == ".dxil":
+            flagged = "allocateRayQuery2" in text
+            if flagged != micromaps:
+                failures.append("%s: queries %s the micromap flag" % (label, "lack" if micromaps else "carry"))
+            if "allocateRayQuery" not in text:
+                failures.append("%s: no ray query allocated" % label)
+        else:
+            if "OpRayQueryProceedKHR" not in text or "OpRayQueryInitializeKHR" not in text:
+                failures.append("%s: no ray query in the module" % label)
+            if spirv_val:
+                checked = subprocess.run([spirv_val, "--target-env", "vulkan1.2", target], capture_output=True, text=True)
+                if checked.returncode != 0:
+                    failures.append("%s: spirv-val: %s" % (label, (checked.stdout + checked.stderr).strip()))
+        print("%s: compiled, %d bytes%s" % (label, os.path.getsize(target), ", micromaps allowed" if micromaps else ""))
+    if failures:
+        for line in failures:
+            sys.stderr.write(line + "\n")
+        return 1
+    print("query: 3 outputs from one source, 0 messages")
+    return 0
 
 
 def rows_of(path):
@@ -59,6 +164,8 @@ def same_bindings():
 
 
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "query":
+        return check_query(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     backend, dxc, out = sys.argv[1], sys.argv[2], sys.argv[3]
     if backend not in ("dxil", "spirv"):
         sys.stderr.write("compile_rt_shaders.py dxil|spirv DXC OUT.h\n")

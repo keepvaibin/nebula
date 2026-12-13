@@ -116,6 +116,8 @@ constexpr std::uint32_t kRtItemAdds = 1u << 27u;
 // Clear classes (nebula_model.h NEBULA_HIT_GLASS, NEBULA_HIT_WATER, NEBULA_HIT_WATER_FOAM; rt_frame.hlsli kClassGlass,
 // kClassWater, kClassWaterFoam): what the clear layer traces (rt_transmit.hlsl, rt_clear.hlsl) in place of their draws.
 constexpr std::uint32_t kRtClassGlass = 3u, kRtClassWater = 9u, kRtClassWaterFoam = 10u;
+// rt::faces_of_cull reads the material's cull mode by these numbers.
+static_assert(NEBULA_CULL_NONE == 0u && NEBULA_CULL_BACK == 1u && NEBULA_CULL_FRONT == 2u, "rt_scene.h faces_of_cull");
 constexpr bool rt_class_clear(std::uint32_t look_class) noexcept {
     return look_class == kRtClassGlass || look_class == kRtClassWater || look_class == kRtClassWaterFoam;
 }
@@ -923,9 +925,8 @@ const core::GpuMesh& rt_material_mesh(const core::Registries& registries, core::
     if (source == NEBULA_NONE32) {
         return mesh;
     }
-    const auto told = rt.material_told.find(item.pipeline);
-    if (told == rt.material_told.end() || told->second != source) {
-        rt.material_told[item.pipeline] = source;
+    // Once for each pipeline and mesh, however often it is drawn and whatever other mesh drew the pipeline between.
+    if (rt.material_told.insert(core::rt_material_told_key(item.pipeline, mesh_id)).second) {
         std::fprintf(stderr,
                      "[rt] a draw shows another model's material: mesh %u (model %u) takes mesh %u's (model %u; %u meshes named, %u "
                      "differing; %s)\n",
@@ -4929,6 +4930,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.
                 skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | rt::kMaskEarly | (glow_body ? rt::kMaskGlow : rt::kMaskSolid);
+                // Its faces as its material culls them, as a placed draw's below: a one-sided skinned leaf or cloth is
+                // met from its drawn side alone (101410: fluffleaf's cards folded back on themselves, both faces met).
+                skin.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
                 rt_->frame_blended += second ? 1u : 0u;
                 rt_->frame_framed_glass += framed_glass ? 1u : 0u;
                 rt_->frame_skins.push_back(skin);
@@ -4946,11 +4950,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // back of a one-sided draw, as Beach Bowl's ground seen from behind in front of the far sea.
             // Water, falling water and glass of the second layer are an interface a ray meets from either side (the
             // camera under the sea, a glass shell's far wall): both faces, their back-face twins left out (RtLook::twin).
-            const std::uint32_t cull = program.state >> 15u & 3u;
-            instance.faces = second && rt_class_clear(look_class) ? rt::Faces::Both
-                             : cull == NEBULA_CULL_BACK          ? rt::Faces::Front
-                             : cull == NEBULA_CULL_FRONT         ? rt::Faces::Back
-                                                                 : rt::Faces::Both;
+            instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
                             : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskGlow

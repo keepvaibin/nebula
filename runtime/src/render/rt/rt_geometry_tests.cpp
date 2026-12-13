@@ -4,7 +4,11 @@
 // released only when no frame can name it; a budget spreads builds over frames but never starves; a moving mesh is
 // refitted, rebuilt now and then, and forgotten when no frame names it; and nothing a real back end would refuse is
 // ever recorded. And the scene (rt_scene.h): its structure grows with its instances and the one it leaves goes only
-// when no frame can read it.
+// when no frame can read it. A skinned draw keeps its material's faces; and while the tracer runs, the raster's detail
+// never drops the curved surfaces the structures hold.
+#include "galaxy/render/detail_governor.h"
+#include "galaxy/render/rt/rt_active.h"
+#include "render/core/rt_walk.h"
 #include "render/rt/rt_backend_fake.h"
 #include "render/rt/rt_geometry.h"
 #include "render/rt/rt_scene.h"
@@ -368,6 +372,74 @@ bool a_scene_is_built_over_its_instances() {
     return ok;
 }
 
+// A skinned draw (posed into the world's space, placed from the view: rt_walk.cpp) shows the faces its material's cull
+// mode leaves, as a placed draw does: a one-sided skinned leaf traced from both sides put both faces of fluffleaf's 80
+// coplanar card pairs in every ray's way (101410, the leaf speckle). Planted fault: place_in_view ignoring its faces
+// (Faces::Both, as before) fails the front and back cases.
+bool a_skinned_draw_keeps_its_material_faces() {
+    Run run;
+    Scene scene{run.backend};
+    scene.begin();
+    bool ok = expect(faces_of_cull(1u, false) == Faces::Front && faces_of_cull(2u, false) == Faces::Back &&
+                         faces_of_cull(0u, false) == Faces::Both && faces_of_cull(3u, false) == Faces::Both,
+                     "a material's cull mode names the faces its draw shows (back culled: the front)");
+    ok &= expect(faces_of_cull(1u, true) == Faces::Both && faces_of_cull(2u, true) == Faces::Both,
+                 "a clear interface (water, glass) is met from both sides whatever it culls");
+    scene.place_in_view(1u, kMaskOpaque, 0x1234u, faces_of_cull(1u, false));
+    scene.place_in_view(2u, kMaskOpaque, 0x1234u, faces_of_cull(2u, false));
+    scene.place_in_view(3u, kMaskOpaque, 0x1234u, faces_of_cull(0u, false));
+    scene.place_in_view(4u, kMaskBlended, 0x1234u, faces_of_cull(1u, true), kKindCard);
+    const std::span<const PlacedInstance> placed = scene.placed();
+    ok &= expect(placed.size() == 4u, "every skinned draw is placed");
+    ok &= expect(placed[0].from == kPlaceFromView && placed[0].faces == 1u,
+                 "a skinned draw whose material culls its back faces is placed with its front alone, never both");
+    ok &= expect(placed[1].faces == 2u, "one that culls its front is placed with its back alone");
+    ok &= expect(placed[2].faces == 0u && placed[3].faces == 0u, "a two-sided one and a clear interface show both");
+    // The pass (rt_instances.hlsl) takes kInstanceNoCull off a one-sided placement: it must stand until then.
+    ok &= expect((placed[0].flags >> 24u & kInstanceNoCull) != 0u && (placed[3].flags >> 24u & kInstanceNotOpaque) != 0u,
+                 "its flags are a placed draw's until the pass turns them by the view");
+    return ok;
+}
+
+// While the tracer runs its structures hold every curved mesh refined (rt_geometry.cpp), and the raster may not stand
+// on a different surface: detail_deepest_level stops the governor at level 4, where the refined triangles are still
+// drawn, however long the GPU is over its budget (100329 / 100358 / 101205: the black diamonds and neon grass of a
+// raster dropped to plain triangles under curved structures). The resolution answers for the rest (lowest() at level
+// 4). Off, every level is reached as before. Planted fault: set_deepest ignored, or the traced limit set to the last
+// level, fails the first expectation.
+bool traced_detail_stops_at_level_four() {
+    using galaxy::render::DetailGovernor;
+    using galaxy::render::detail_deepest_level;
+    using galaxy::render::kDetailLevelCount;
+    const auto overloaded = [](DetailGovernor& detail, unsigned pictures) {
+        unsigned deepest = 0u;
+        for (unsigned i = 0; i < pictures; ++i) {
+            const unsigned level = detail.update(30.0, 16.6, 16.6, true);  // twice the budget, every picture
+            deepest = level > deepest ? level : deepest;
+        }
+        return deepest;
+    };
+    Backend backend;
+    bool ok = expect(backend.start(nullptr) && rt_active(), "the tracer runs");
+    DetailGovernor detail;
+    detail.set_deepest(detail_deepest_level(rt_active()));
+    ok &= expect(detail.deepest() == 4u, "while it runs the deepest level is 4");
+    ok &= expect(overloaded(detail, 2000u) == 4u && detail.level() == 4u && detail.lowest(),
+                 "far over budget the detail stops at level 4, and the resolution takes over there");
+    detail.set_level(kDetailLevelCount - 1u);
+    ok &= expect(detail.level() == 4u, "a test's level past it is held at it");
+    backend.stop();
+    ok &= expect(!rt_active(), "the tracer stopped");
+    detail.set_deepest(detail_deepest_level(rt_active()));
+    ok &= expect(overloaded(detail, 2000u) == kDetailLevelCount - 1u && detail.lowest(),
+                 "without it every level is reached, the last drawing the console's lists");
+    ok &= expect(backend.start(nullptr) && rt_active(), "the tracer starts again");
+    detail.set_deepest(detail_deepest_level(rt_active()));
+    ok &= expect(detail.level() == 4u, "and the level past the limit is left at once, without the settle wait");
+    backend.stop();
+    return ok;
+}
+
 // Past the ceiling the static structures no frame named for longest go; one named each frame stays, and a
 // released mesh is built again when wanted again.
 bool a_ceiling_releases_the_least_recently_named() {
@@ -420,6 +492,57 @@ bool the_ceiling_is_a_share_of_the_budget() {
                      run.geometry.stats().structures == 4u,
                  "past the ceiling, what the scene names stays");
     ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
+// A cooked micromap (the model's RTOM section, omm_bake.rs) read for one mesh is a micromap input give_micromap takes
+// as it is; a record that does not hold together is refused before any buffer is made of it.
+bool a_cooked_micromap_is_a_micromap_input() {
+    // One mesh of 100 triangles, its plain form only: the section's records (padded to 256), then the micromap laid out
+    // as the cook lays it: states, descriptors at 6400, indices at 7424.
+    const std::uint32_t triangles = 100u, triangles_at = 6400u, indices_at = 7424u;
+    const std::uint32_t at = 256u, size = indices_at + triangles * 4u;
+    std::vector<std::uint8_t> section(at + size, 0u);
+    const auto put = [&](std::size_t where, std::uint32_t v) {
+        for (unsigned k = 0; k < 4u; ++k) {
+            section[where + k] = static_cast<std::uint8_t>(v >> (8u * k));
+        }
+    };
+    put(0u, at);
+    put(4u, size);
+    put(8u, triangles_at);
+    put(12u, indices_at);
+    for (std::uint32_t t = 0; t < triangles; ++t) {
+        put(at + triangles_at + t * 8u, t * 64u);
+        put(at + triangles_at + t * 8u + 4u, 4u | 2u << 16u);
+        put(at + indices_at + t * 4u, t);
+    }
+    galaxy::render::core::RtCookedMicromap cooked;
+    bool ok = expect(galaxy::render::core::rt_cooked_micromap(section, 0u, false, triangles, cooked) && cooked.at == at && cooked.size == size &&
+                         cooked.triangles_at == triangles_at && cooked.indices_at == indices_at,
+                     "a mesh's cooked micromap is read");
+    ok &= expect(!galaxy::render::core::rt_cooked_micromap(section, 0u, true, triangles, cooked), "a form the cook gave none has none");
+    ok &= expect(!galaxy::render::core::rt_cooked_micromap(section, 0u, false, triangles + 1u, cooked), "nor one made for other triangles");
+    Run run;
+    run.geometry.want(1u, mesh(triangles));
+    run.step();
+    MicromapInput omm;
+    omm.buffer = 3u;  // the buffer made of section[at, at + size)
+    omm.triangles = triangles;
+    omm.level = galaxy::render::core::kRtCookedMicromapLevel;
+    omm.triangles_at = cooked.triangles_at;
+    omm.indices_at = cooked.indices_at;
+    ok &= expect(run.geometry.give_micromap(1u, omm, 77u), "and given to the mesh's structure as it is");
+    run.step();
+    ok &= expect(run.geometry.micromap_tag(1u) == 77u, "which builds over it");
+    // Planted: a descriptor at level 5, and offsets off 256.
+    std::vector<std::uint8_t> bad = section;
+    bad[at + triangles_at + 7u * 8u + 4u] = 5u;
+    ok &= expect(!galaxy::render::core::rt_cooked_micromap(bad, 0u, false, triangles, cooked), "a descriptor not at level 4 is refused");
+    bad = section;
+    bad[8u] = static_cast<std::uint8_t>((triangles_at + 4u) & 0xFFu);
+    bad[9u] = static_cast<std::uint8_t>((triangles_at + 4u) >> 8u);
+    ok &= expect(!galaxy::render::core::rt_cooked_micromap(bad, 0u, false, triangles, cooked), "descriptors off a multiple of 256 are refused");
     return ok;
 }
 
@@ -478,6 +601,9 @@ int main() {
     ok &= an_answer_waits_for_its_frame_slot();
     ok &= a_scene_is_built_over_its_instances();
     ok &= a_mesh_takes_a_micromap();
+    ok &= a_cooked_micromap_is_a_micromap_input();
+    ok &= a_skinned_draw_keeps_its_material_faces();
+    ok &= traced_detail_stops_at_level_four();
     if (ok) {
         std::cout << "rt geometry tests passed\n";
     }

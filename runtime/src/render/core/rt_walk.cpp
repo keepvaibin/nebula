@@ -915,7 +915,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             report.waiting += posed_[i];  // posed, its first build still to come
             continue;
         }
-        scene_.place_in_view(in.skins[i].id, in.skins[i].mask, name, in.skins[i].kind);
+        scene_.place_in_view(in.skins[i].id, in.skins[i].mask, name, in.skins[i].faces, in.skins[i].kind);
     }
     const std::span<const rt::PlacedInstance> placed = scene_.placed();
     report.instances = static_cast<std::uint32_t>(placed.size());
