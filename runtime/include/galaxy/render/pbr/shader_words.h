@@ -17,6 +17,11 @@ struct float2 {
     constexpr float2() = default;
     constexpr float2(float a, float b) : x(a), y(b) {}
 };
+struct uint2 {
+    uint x = 0, y = 0;
+    constexpr uint2() = default;
+    constexpr uint2(uint a, uint b) : x(a), y(b) {}
+};
 struct float3 {
     float x = 0.0f, y = 0.0f, z = 0.0f;
     constexpr float3() = default;
@@ -52,12 +57,15 @@ inline float sqrt(float v) { return std::sqrt(v); }
 inline float exp(float v) { return std::exp(v); }
 inline float cos(float v) { return std::cos(v); }
 inline float log2(float v) { return std::log2(v); }
+inline float exp2(float v) { return std::exp2(v); }
+inline float floor(float v) { return std::floor(v); }
 inline float pow(float a, float b) { return std::pow(a, b); }
 inline float3 pow(float3 a, float3 b) { return {pow(a.x, b.x), pow(a.y, b.y), pow(a.z, b.z)}; }
 inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
 inline float2 lerp(float2 a, float2 b, float t) { return a + (b - a) * t; }
 inline float3 lerp(float3 a, float3 b, float t) { return a + (b - a) * t; }
 inline float3 lerp(float3 a, float3 b, float3 t) { return a + (b - a) * t; }
+constexpr float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
 constexpr float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline float3 normalize(float3 v) { return v / sqrt(dot(v, v)); }
 

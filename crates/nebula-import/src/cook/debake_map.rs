@@ -590,13 +590,13 @@ impl Inputs for ArtAt<'_> {
 }
 
 impl Art<'_> {
-    fn colours(&self, mesh: &MeshStreams, v: usize) -> [[f64; 4]; 2] {
+    pub fn colours(&self, mesh: &MeshStreams, v: usize) -> [[f64; 4]; 2] {
         let open = |c: Option<&u32>| c.map_or([1.0; 4], |c| [24, 16, 8, 0].map(|s| f64::from(c >> s & 255) / 255.0));
         [open(mesh.colors.get(v)), open(mesh.colors1.get(v))]
     }
 
     /// Where a coordinate stands at a point: the mesh's own, through its matrix where that is a plain one.
-    fn coordinate(&self, shape: usize, coord: u8, at: &At) -> [f64; 2] {
+    pub fn coordinate(&self, shape: usize, coord: u8, at: &At) -> [f64; 2] {
         let (mesh, posed) = (&self.laid.meshes[shape], &self.laid.posed[shape]);
         let Some(c) = self.m.coords.get(usize::from(coord)) else { return [0.0; 2] };
         let of = |f: &dyn Fn(usize) -> [f64; 2]| -> [f64; 2] {

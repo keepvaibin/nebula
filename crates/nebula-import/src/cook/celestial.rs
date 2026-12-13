@@ -1,7 +1,8 @@
 //! Each stage's sun, moon and planets: one fixed record a stage, in the stage's own space (data/celestial.tsv), read
 //! once as the stage loads. Nothing in it knows the camera, the player or an area. The light a surface gets, the disc
 //! the eye sees, the flare and the shadow read the same direction, and that direction is held to the body the sky model
-//! paints (C-14). The renderer's side is runtime/include/galaxy/render/pbr/celestial.h: the same bytes.
+//! paints (C-14). The renderer's side is runtime/include/galaxy/render/pbr/celestial.h: the same bytes, in the pak's
+//! NPBR section (pbr_pack.rs).
 
 use super::debake::{cross, dot, luma, unit, V3};
 use super::debake_map::{Art, At, Laid};
@@ -30,6 +31,14 @@ const KINDS: [(&str, Kind); 6] = [
     ("moon", Kind::Moon),
     ("sky-sun", Kind::AuthoredSkySun),
 ];
+
+impl Kind {
+    /// A disc of its own in the sky that lights with a hard edge: a stage has one at most. The others fill a part of the
+    /// sky and light softly.
+    pub fn is_sun(self) -> bool {
+        matches!(self, Kind::Sun | Kind::Moon | Kind::AuthoredSkySun)
+    }
+}
 
 /// Where a body stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -292,7 +301,7 @@ pub fn place_of(stage: &Stage, body: &Body, skies: &SkyBodies) -> Result<(V3, f6
 }
 
 /// What is wrong with the stages' records against the game's own stages and skies (C-14): a stage with none, a record
-/// of no stage, a body off its painted disc.
+/// of no stage, a second sun, a body off its painted disc.
 pub fn faults(stages: &[Stage], game: &BTreeSet<String>, skies: &SkyBodies) -> Vec<String> {
     let have: BTreeSet<&str> = stages.iter().map(|s| s.name.as_str()).collect();
     let mut out: Vec<String> = game.iter().filter(|g| !have.contains(g.as_str())).map(|g| format!("{g}: no celestial record")).collect();
@@ -300,6 +309,10 @@ pub fn faults(stages: &[Stage], game: &BTreeSet<String>, skies: &SkyBodies) -> V
     for s in stages {
         if s.bodies.is_empty() && !s.interior {
             out.push(format!("{}: nothing lights it, and it is no room", s.name));
+        }
+        let suns = s.bodies.iter().filter(|b| b.kind.is_sun()).count();
+        if suns > 1 {
+            out.push(format!("{}: {suns} suns, and a stage has one", s.name));
         }
         for b in &s.bodies {
             match place_of(s, b, skies) {
@@ -312,78 +325,124 @@ pub fn faults(stages: &[Stage], game: &BTreeSet<String>, skies: &SkyBodies) -> V
     out
 }
 
-/// The cooked records: `NCEL`, version 1, how many stages, how many skies; the skies' names (32 bytes each); then each
-/// stage's name (32 bytes) and its `Celestial`, word for word celestial.h's. An error is a faulty stage: the cook stops.
-pub fn cook(stages: &[Stage], game: &BTreeSet<String>, skies: &SkyBodies) -> Result<Vec<u8>, String> {
-    let faults = faults(stages, game, skies);
-    if !faults.is_empty() {
-        return Err(faults.join("\n"));
+/// A stage's `Celestial`, word for word celestial.h's. `sky`: its sky's number among the cooked ones.
+pub fn record(s: &Stage, sky: Option<u32>, skies: &SkyBodies) -> Result<[u8; STAGE_BYTES], String> {
+    let mut out = Vec::with_capacity(STAGE_BYTES);
+    let f = |out: &mut Vec<u8>, v: f64| out.extend((v as f32).to_le_bytes());
+    let w = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
+    for k in 0..BODIES_MOST {
+        match s.bodies.get(k) {
+            Some(b) => {
+                let (toward, _, material) = place_of(s, b, skies)?;
+                toward.iter().for_each(|v| f(&mut out, *v));
+                f(&mut out, b.radius.to_radians());
+                b.light.iter().for_each(|v| f(&mut out, *v));
+                w(&mut out, b.kind as u32);
+                w(&mut out, material);
+                (0..3).for_each(|_| w(&mut out, 0));
+            }
+            None => out.extend([0u8; 48]),
+        }
     }
-    let names: BTreeSet<&str> = stages.iter().flat_map(|s| s.sky.iter().map(String::as_str)).collect();
-    let names: Vec<&str> = names.into_iter().collect();
-    let mut out = b"NCEL".to_vec();
-    [1u32, stages.len() as u32, names.len() as u32].iter().for_each(|w| out.extend(w.to_le_bytes()));
-    let named = |out: &mut Vec<u8>, n: &str| {
-        let mut cell = [0u8; 32];
-        cell[..n.len().min(31)].copy_from_slice(&n.as_bytes()[..n.len().min(31)]);
-        out.extend(cell);
-    };
-    names.iter().for_each(|n| named(&mut out, n));
-    for s in stages {
-        named(&mut out, &s.name);
-        let start = out.len();
-        let f = |out: &mut Vec<u8>, v: f64| out.extend((v as f32).to_le_bytes());
-        let w = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
-        for k in 0..BODIES_MOST {
-            match s.bodies.get(k) {
-                Some(b) => {
-                    let (toward, _, material) = place_of(s, b, skies)?;
-                    toward.iter().for_each(|v| f(&mut out, *v));
-                    f(&mut out, b.radius.to_radians());
-                    b.light.iter().for_each(|v| f(&mut out, *v));
-                    w(&mut out, b.kind as u32);
-                    w(&mut out, material);
-                    (0..3).for_each(|_| w(&mut out, 0));
-                }
-                None => out.extend([0u8; 48]),
+    for k in 0..PORTALS_MOST {
+        match s.portals.get(k) {
+            Some(p) => {
+                p.toward.iter().for_each(|v| f(&mut out, *v));
+                f(&mut out, p.radius.to_radians());
+                p.light.iter().for_each(|v| f(&mut out, *v));
+                w(&mut out, 0);
             }
+            None => out.extend([0u8; 32]),
         }
-        for k in 0..PORTALS_MOST {
-            match s.portals.get(k) {
-                Some(p) => {
-                    p.toward.iter().for_each(|v| f(&mut out, *v));
-                    f(&mut out, p.radius.to_radians());
-                    p.light.iter().for_each(|v| f(&mut out, *v));
-                    w(&mut out, 0);
-                }
-                None => out.extend([0u8; 32]),
-            }
-        }
-        for k in 0..PHASES_MOST {
-            match s.phases.get(k) {
-                Some(p) => {
-                    p.light.iter().for_each(|v| f(&mut out, *v));
-                    f(&mut out, p.sky);
-                    p.exposure.iter().for_each(|v| f(&mut out, *v));
-                    w(&mut out, p.id);
-                    w(&mut out, 0);
-                }
-                None => out.extend([0u8; 32]),
-            }
-        }
-        for row in turn_rows(s.turn) {
-            row.iter().for_each(|v| f(&mut out, *v));
-            f(&mut out, 0.0);
-        }
-        f(&mut out, s.scale);
-        s.exposure.iter().for_each(|v| f(&mut out, *v));
-        w(&mut out, s.sky.first().map_or(u32::MAX, |n| names.iter().position(|m| m == n).unwrap_or(0) as u32));
-        for v in [s.bodies.len(), s.portals.len(), s.phases.len(), usize::from(s.interior)] {
-            w(&mut out, v as u32);
-        }
-        debug_assert_eq!(out.len() - start, STAGE_BYTES);
     }
-    Ok(out)
+    for k in 0..PHASES_MOST {
+        match s.phases.get(k) {
+            Some(p) => {
+                p.light.iter().for_each(|v| f(&mut out, *v));
+                f(&mut out, p.sky);
+                p.exposure.iter().for_each(|v| f(&mut out, *v));
+                w(&mut out, p.id);
+                w(&mut out, 0);
+            }
+            None => out.extend([0u8; 32]),
+        }
+    }
+    for row in turn_rows(s.turn) {
+        row.iter().for_each(|v| f(&mut out, *v));
+        f(&mut out, 0.0);
+    }
+    f(&mut out, s.scale);
+    s.exposure.iter().for_each(|v| f(&mut out, *v));
+    w(&mut out, sky.unwrap_or(u32::MAX));
+    for v in [s.bodies.len(), s.portals.len(), s.phases.len(), usize::from(s.interior)] {
+        w(&mut out, v as u32);
+    }
+    out.try_into().map_err(|_| format!("{}: its record is of another length", s.name))
+}
+
+/// What is wrong with a record read back from a pak of `skies` skies (celestial.cpp `fault`, rule for rule).
+pub fn check(record: &[u8; STAGE_BYTES], skies: u32) -> Result<(), &'static str> {
+    let w = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().expect("four bytes"));
+    let f = |at: usize| f32::from_bits(w(at));
+    let f3 = |at: usize| [f(at), f(at + 4), f(at + 8)];
+    let unit = |v: [f32; 3]| (v.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-3;
+    let light = |v: [f32; 3]| v.iter().all(|v| v.is_finite() && *v >= 0.0);
+    let size = |v: f32| v > 0.0 && v < std::f32::consts::FRAC_PI_2;
+    let eye = |low: f32, high: f32| high.is_finite() && low > 0.0 && low <= high;
+    let (bodies, portals, phases, interior) = (w(COUNTS), w(COUNTS + 4), w(COUNTS + 8), w(COUNTS + 12) & 1 != 0);
+    if bodies as usize > BODIES_MOST || portals as usize > PORTALS_MOST || phases as usize > PHASES_MOST {
+        return Err("more bodies, portals or phases than a record holds");
+    }
+    for k in 0..bodies as usize {
+        let at = k * 48;
+        if !unit(f3(at)) || !size(f(at + 12)) || !light(f3(at + 16)) {
+            return Err("a body with no direction, size or light");
+        }
+        if w(at + 28) > Kind::AuthoredSkySun as u32 {
+            return Err("a body of an unknown kind");
+        }
+    }
+    if (0..bodies as usize).filter(|k| is_sun(w(k * 48 + 28))).count() > 1 {
+        return Err("more than one sun");
+    }
+    for k in 0..portals as usize {
+        let at = BODIES_MOST * 48 + k * 32;
+        if !unit(f3(at)) || !size(f(at + 12)) || !light(f3(at + 16)) {
+            return Err("a portal with no direction, size or light");
+        }
+    }
+    for k in 0..phases as usize {
+        let at = BODIES_MOST * 48 + PORTALS_MOST * 32 + k * 32;
+        if w(at + 24) == 0 || !light(f3(at)) || !(f(at + 12).is_finite() && f(at + 12) >= 0.0) || !eye(f(at + 16), f(at + 20)) {
+            return Err("a phase with no number, light or exposure");
+        }
+    }
+    if !eye(f(COUNTS - 12), f(COUNTS - 8)) || !(f(COUNTS - 16).is_finite() && f(COUNTS - 16) >= 0.0) {
+        return Err("no exposure");
+    }
+    if w(COUNTS - 4) != u32::MAX && w(COUNTS - 4) >= skies {
+        return Err("a sky the pak does not hold");
+    }
+    if interior != (bodies == 0) {
+        return Err("a room with a sun, or a stage with none");
+    }
+    if !(0..3).all(|k| unit(f3(COUNTS - 64 + k * 16))) {
+        return Err("a sky that is not turned but bent");
+    }
+    Ok(())
+}
+
+/// Where a record's counts stand, after its exposure.
+const COUNTS: usize = STAGE_BYTES - 16;
+
+fn is_sun(kind: u32) -> bool {
+    KINDS.iter().any(|k| k.1 as u32 == kind && k.1.is_sun())
+}
+
+/// Which body of a record is the stage's one sun; u32::MAX: none has a disc.
+pub fn sun_of(record: &[u8; STAGE_BYTES]) -> u32 {
+    let w = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().expect("four bytes"));
+    (0..w(COUNTS).min(BODIES_MOST as u32)).find(|&k| is_sun(w(k as usize * 48 + 28))).unwrap_or(u32::MAX)
 }
 
 /// The bytes of a stage's `Celestial`.
@@ -422,42 +481,23 @@ mod tests {
     fn a_stage_with_no_record_or_a_sun_off_its_disc_is_refused() {
         let game = BTreeSet::from(["One".to_string()]);
         let good = read("One\tstage\t\t\t\torbit\t30 0 0\t60 120\nOne\tsun\t0.0 0.5 -0.8660\t1\t314 300 280\torbit/Sun\n").unwrap();
-        let bytes = cook(&good, &game, &sky([0.0, 0.0, -1.0])).unwrap();
-        assert_eq!(bytes.len(), 16 + 32 + 32 + STAGE_BYTES);
+        assert_eq!(faults(&good, &game, &sky([0.0, 0.0, -1.0])), Vec::<String>::new());
+        assert_eq!(record(&good[0], Some(0), &sky([0.0, 0.0, -1.0])).unwrap().len(), STAGE_BYTES);
         // A disc a degree away.
-        let off = cook(&good, &game, &sky([0.0, 0.0175, -1.0])).unwrap_err();
+        let off = faults(&good, &game, &sky([0.0, 0.0175, -1.0])).join("; ");
         assert!(off.contains("off the disc"), "{off}");
         let two = BTreeSet::from(["One".to_string(), "Two".to_string()]);
-        assert!(cook(&good, &two, &sky([0.0, 0.0, -1.0])).unwrap_err().contains("Two: no celestial record"));
-        assert!(cook(&good, &BTreeSet::new(), &sky([0.0, 0.0, -1.0])).unwrap_err().contains("no such stage"));
+        assert!(faults(&good, &two, &sky([0.0, 0.0, -1.0])).join("; ").contains("Two: no celestial record"));
+        assert!(faults(&good, &BTreeSet::new(), &sky([0.0, 0.0, -1.0])).join("; ").contains("no such stage"));
+        // A second sun, as an area's own light would make it.
+        let mut twice = good.clone();
+        twice[0].bodies.push(Body { kind: Kind::AuthoredSkySun, toward: Toward::At([0.0, 1.0, 0.0]), painted: None, ..good[0].bodies[0].clone() });
+        assert!(faults(&twice, &game, &sky([0.0, 0.0, -1.0])).join("; ").contains("2 suns"));
+        twice[0].bodies[1].kind = Kind::PlanetShine;
+        assert!(faults(&twice, &game, &sky([0.0, 0.0, -1.0])).is_empty(), "a planet's shine beside the sun is no second sun");
         let mesh = read("One\tstage\t\t\t\torbit\t30 0 0\t60 120\nOne\tsun\tmesh\t1\t314 300 280\torbit/Sun\n").unwrap();
         let (toward, off, material) = place_of(&mesh[0], &mesh[0].bodies[0], &sky([0.0, 0.0, -1.0])).unwrap();
         assert!((toward[1] - 0.5).abs() < 1e-9 && off == 0.0 && material == 3);
-    }
-
-    /// Two stages, cooked: what celestial.h reads (runtime/src/render/pbr/pbr_tests.cpp), as words.
-    fn golden_words() -> String {
-        let stages = read(
-            "OrbitGalaxy\tstage\t\t\t\torbit\t30 0 0\t60 120\t80\nOrbitGalaxy\tsun\tmesh\t1\t314 300 280\torbit/Sun\nOrbitGalaxy\tsky-sun\t0 1 0\t0.5\t20 20 30\nOrbitGalaxy\tphase\t\t\t1 0.5 0.25\t1\t\t30 60\t0.5\nRoomGalaxy\tinterior\t\t\t\t\t\t40 90\nRoomGalaxy\tportal\t1 0 0\t20\t90 100 120\n",
-        )
-        .unwrap();
-        let game = stages.iter().map(|s| s.name.clone()).collect();
-        let bytes = cook(&stages, &game, &sky([0.0, 0.0, -1.0])).unwrap();
-        let words: Vec<String> = bytes.chunks_exact(4).map(|w| format!("{:08x}", u32::from_le_bytes(w.try_into().unwrap()))).collect();
-        let rows: Vec<String> = words.chunks(8).map(|r| r.join(" ")).collect();
-        format!("# Two stages' records as the importer cooks them: celestial.rs makes them and celestial.h reads them.\n{}\n", rows.join("\n"))
-    }
-
-    #[test]
-    fn the_cooked_records_are_the_golden_file_s() {
-        assert_eq!(golden_words(), include_str!("../../../../runtime/src/render/pbr/celestial_golden.txt").replace('\r', ""));
-    }
-
-    /// Writes celestial_golden.txt anew after the record is changed on purpose.
-    #[test]
-    #[ignore = "writes celestial_golden.txt"]
-    fn write_the_golden_stages() {
-        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/src/render/pbr/celestial_golden.txt"), golden_words()).unwrap();
     }
 
     #[test]

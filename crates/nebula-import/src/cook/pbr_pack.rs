@@ -1,0 +1,960 @@
+//! The pak's section of surfaces, stages and skies: `NPBR`, version 1. The renderer maps it and reads it where it lies
+//! (runtime/include/galaxy/render/pbr/pbr_pak.h): the surface records are one buffer a shader loads from by a number,
+//! four loads of four words, and nothing in it has to be opened, sorted or copied first.
+//!
+//! Little-endian; every section starts at a multiple of sixteen bytes and follows the one before it, so one content has
+//! one form: cooked twice, the bytes are the same. The header is 64 bytes, then 32 for each of the nine sections, in this
+//! order:
+//!
+//!   keys     16  a signature (materials_table.rs `signature`), its first record and how many it has, by signature
+//!   records  64  SurfaceRecord, by signature and then by their words; a map in one is a number of `maps`
+//!   uses     16  a model (`model_key`), a material of it, its record, by model and material
+//!   maps     16  a texture record's two hashes (nebula_cooked_texture.h), in order
+//!   stages  768  a name, its `Celestial` (celestial.h) and its `StageSky`, by name
+//!   skies    96  a name, its cube's shape, its stars, its mean light and the length and sum of its texels
+//!   mips     16  where each level of each cube's texels lies in the sky's own stream
+//!   cells     8  the first star and the count of each cell of each cube with stars
+//!   stars    16  a direction in the sky's space, and an illuminance of one shared exponent
+//!
+//! A sky's texels are large and are read one sky at a time, so they are a stream of their own (`SkyStream`): the levels
+//! one after another, the largest first, each six faces of rows of texels of one shared exponent (RGB9E5).
+
+use super::art_split::{self, Cover, Split};
+use super::celestial::{self, Painted, SkyBodies, Stage, STAGE_BYTES};
+use super::census_invariants::{albedo_range, each_model, pulses, stages, stem, walk, written, Tables};
+use super::debake::{luma, srgb_to_linear, V3};
+use super::debake_map::{clean_model, Art, Laid};
+use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, SurfaceRecord, ART_MOST, NO_TEXTURE};
+use super::model_ir::{self, ModelIr};
+use super::programs::Written;
+use super::sky_hdr::{Drawn, Sky, SIDE_MOST, STAR_CELLS};
+use super::texture::xxh64;
+use super::Stats;
+use anyhow::{bail, ensure, Context, Result};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+pub const MAGIC: [u8; 4] = *b"NPBR";
+pub const VERSION: u32 = 1;
+const HEADER: usize = 64;
+const SECTION: usize = 32;
+/// How long each section's rows are, in the file's order.
+pub const STRIDES: [usize; 9] = [16, 64, 16, 16, 768, 96, 16, 8, 16];
+const HEAD: usize = HEADER + SECTION * STRIDES.len();
+/// The most rows a section may have: what no cook comes near, and no faulty count passes.
+const MOST: [u64; 9] = [1 << 20, 1 << 20, 1 << 20, 1 << 19, 4096, 4096, 4096 * 13, 4096 * CELLS as u64, 1 << 26];
+/// A sky's cells, where it has stars.
+pub const CELLS: usize = 6 * STAR_CELLS * STAR_CELLS;
+/// The form of a sky's texels: three of nine bits and an exponent of five.
+const SHARED_EXPONENT: u32 = 1;
+const NAME: usize = 32;
+
+/// The sum the section and a sky's texels are held to: FNV-1a's 64 bits over their words.
+pub fn sum(bytes: &[u8]) -> u64 {
+    bytes.chunks_exact(4).fold(0xCBF2_9CE4_8422_2325, |h, w| (h ^ u64::from(u32::from_le_bytes([w[0], w[1], w[2], w[3]]))).wrapping_mul(0x100_0000_01B3))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub signature: u64,
+    pub first: u32,
+    pub count: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Use {
+    pub model: u64,
+    pub material: u32,
+    pub record: u32,
+}
+
+/// What a stage's air and its stars take from its sky: all in the stage's space and in cd/m2, the same for as long as
+/// the stage is there.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StageSky {
+    /// The sky's mean light overhead, about the horizon and underfoot, its bodies left out.
+    pub zenith: [f32; 3],
+    pub horizon: [f32; 3],
+    pub nadir: [f32; 3],
+    /// The tint an area of the stage may give its air, and nothing else of the light: between these, channel by channel,
+    /// over the stage's own air; and the most times its own density.
+    pub air_low: [f32; 3],
+    pub air_high: [f32; 3],
+    pub air_density: f32,
+    /// The catalogue's seed, and its stars a steradian.
+    pub star_seed: u32,
+    pub star_density: f32,
+    /// Which body is the stage's one sun; u32::MAX: none has a disc.
+    pub sun: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageRow {
+    pub name: String,
+    /// celestial.h `Celestial`.
+    pub celestial: Box<[u8; STAGE_BYTES]>,
+    pub sky: StageSky,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkyRow {
+    pub name: String,
+    pub side: u32,
+    pub mip_first: u32,
+    pub mip_count: u32,
+    pub cell_first: u32,
+    pub cell_count: u32,
+    pub star_first: u32,
+    pub star_count: u32,
+    /// Its mean light with its bodies left out, the art's white as 1.
+    pub fill: [f32; 3],
+    /// Its stream's length and sum.
+    pub bytes: u64,
+    pub sum: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mip {
+    pub at: u64,
+    pub side: u32,
+    pub bytes: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StarRow {
+    pub toward: [f32; 3],
+    pub light: u32,
+}
+
+/// The section, open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pack {
+    pub keys: Vec<Key>,
+    pub records: Vec<SurfaceRecord>,
+    pub uses: Vec<Use>,
+    pub maps: Vec<[u64; 2]>,
+    pub stages: Vec<StageRow>,
+    pub skies: Vec<SkyRow>,
+    pub mips: Vec<Mip>,
+    pub cells: Vec<[u32; 2]>,
+    pub stars: Vec<StarRow>,
+}
+
+/// A model as `uses` names it: its file's xxh64 and its name together, for two files of the disc hold the same bytes and
+/// are of different materials (a planet's and its twin's).
+pub fn model_key(name: &str, file: u64) -> u64 {
+    xxh64(&[&file.to_le_bytes(), name.as_bytes()].concat())
+}
+
+/// The texels of one sky, by its name.
+pub struct SkyStream {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+fn put_name(out: &mut Vec<u8>, name: &str) {
+    let mut cell = [0u8; NAME];
+    cell[..name.len()].copy_from_slice(name.as_bytes());
+    out.extend(cell);
+}
+fn put3(out: &mut Vec<u8>, v: [f32; 3]) {
+    v.iter().for_each(|v| out.extend(v.to_le_bytes()));
+}
+fn word(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().expect("four bytes"))
+}
+fn long(b: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(b[at..at + 8].try_into().expect("eight bytes"))
+}
+fn real(b: &[u8], at: usize) -> f32 {
+    f32::from_bits(word(b, at))
+}
+fn three(b: &[u8], at: usize) -> [f32; 3] {
+    [real(b, at), real(b, at + 4), real(b, at + 8)]
+}
+fn name(b: &[u8]) -> Result<String> {
+    let end = b[..NAME].iter().position(|&c| c == 0).filter(|&n| n > 0).context("a row has no name")?;
+    ensure!(b[end..NAME].iter().all(|&c| c == 0) && b[..end].is_ascii(), "a name ends in something");
+    Ok(String::from_utf8_lossy(&b[..end]).into_owned())
+}
+
+impl Pack {
+    /// The section's bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut parts: [Vec<u8>; 9] = Default::default();
+        for k in &self.keys {
+            parts[0].extend(k.signature.to_le_bytes());
+            parts[0].extend(k.first.to_le_bytes());
+            parts[0].extend(k.count.to_le_bytes());
+        }
+        self.records.iter().flat_map(|r| r.words).for_each(|w| parts[1].extend(w.to_le_bytes()));
+        for u in &self.uses {
+            parts[2].extend(u.model.to_le_bytes());
+            parts[2].extend(u.material.to_le_bytes());
+            parts[2].extend(u.record.to_le_bytes());
+        }
+        self.maps.iter().flatten().for_each(|h| parts[3].extend(h.to_le_bytes()));
+        for s in &self.stages {
+            let out = &mut parts[4];
+            put_name(out, &s.name);
+            out.extend(s.celestial.iter());
+            put3(out, s.sky.zenith);
+            out.extend(s.sky.star_density.to_le_bytes());
+            put3(out, s.sky.horizon);
+            out.extend(s.sky.star_seed.to_le_bytes());
+            put3(out, s.sky.nadir);
+            out.extend(s.sky.sun.to_le_bytes());
+            put3(out, s.sky.air_low);
+            out.extend(s.sky.air_density.to_le_bytes());
+            put3(out, s.sky.air_high);
+            out.extend([0; 4]);
+        }
+        for s in &self.skies {
+            let out = &mut parts[5];
+            put_name(out, &s.name);
+            for w in [s.side, SHARED_EXPONENT, s.mip_first, s.mip_count, s.cell_first, s.cell_count, s.star_first, s.star_count] {
+                out.extend(w.to_le_bytes());
+            }
+            put3(out, s.fill);
+            out.extend([0; 4]);
+            out.extend(s.bytes.to_le_bytes());
+            out.extend(s.sum.to_le_bytes());
+        }
+        for m in &self.mips {
+            parts[6].extend(m.at.to_le_bytes());
+            parts[6].extend(m.side.to_le_bytes());
+            parts[6].extend(m.bytes.to_le_bytes());
+        }
+        self.cells.iter().flatten().for_each(|w| parts[7].extend(w.to_le_bytes()));
+        for s in &self.stars {
+            put3(&mut parts[8], s.toward);
+            parts[8].extend(s.light.to_le_bytes());
+        }
+
+        let total = parts.iter().fold(HEAD, |at, p| (at + p.len()).next_multiple_of(16));
+        let mut body = Vec::with_capacity(total - HEADER);
+        let mut at = HEAD;
+        for (k, p) in parts.iter().enumerate() {
+            body.extend((k as u32 + 1).to_le_bytes());
+            body.extend((STRIDES[k] as u32).to_le_bytes());
+            for v in [p.len() / STRIDES[k], at, p.len()] {
+                body.extend((v as u64).to_le_bytes());
+            }
+            at = (at + p.len()).next_multiple_of(16);
+        }
+        for p in &parts {
+            body.extend(p);
+            body.resize(body.len().next_multiple_of(16), 0);
+        }
+        let mut out = Vec::with_capacity(total);
+        out.extend(MAGIC);
+        for w in [VERSION, HEAD as u32, STRIDES.len() as u32] {
+            out.extend(w.to_le_bytes());
+        }
+        out.extend((total as u64).to_le_bytes());
+        out.extend(sum(&body).to_le_bytes());
+        out.resize(HEADER, 0);
+        out.extend(body);
+        debug_assert_eq!(out.len(), total);
+        out
+    }
+
+    /// Opens a section. Every count, place and number in it is held to what the cook writes: a file cut short, changed
+    /// or made by hand is refused whole, with why. What opens is written again to the same bytes.
+    pub fn read(bytes: &[u8]) -> Result<Pack> {
+        ensure!(bytes.len() >= HEAD && bytes[..4] == MAGIC, "not a section of surfaces and skies");
+        ensure!(word(bytes, 4) == VERSION, "surfaces and skies of version {}, this build reads {VERSION}", word(bytes, 4));
+        ensure!(word(bytes, 8) as usize == HEAD && word(bytes, 12) as usize == STRIDES.len(), "a head of another shape");
+        ensure!(long(bytes, 16) == bytes.len() as u64 && bytes.len() % 16 == 0, "the section is {} bytes long and says {}", bytes.len(), long(bytes, 16));
+        ensure!(bytes[32..HEADER].iter().all(|&b| b == 0), "a spare word of the head is not zero");
+        ensure!(long(bytes, 24) == sum(&bytes[HEADER..]), "the section's sum is wrong: it is damaged");
+        let mut at = HEAD;
+        let mut parts: Vec<&[u8]> = Vec::new();
+        for (k, &stride) in STRIDES.iter().enumerate() {
+            let row = &bytes[HEADER + k * SECTION..][..SECTION];
+            let (kind, own, count, offset, size) = (word(row, 0), word(row, 4), long(row, 8), long(row, 16), long(row, 24));
+            ensure!(kind == k as u32 + 1 && own as usize == stride, "section {k} is of another kind");
+            ensure!(count <= MOST[k] && size == count * stride as u64, "section {k} cannot have {count} rows in {size} bytes");
+            ensure!(offset == at as u64 && size <= (bytes.len() - at) as u64, "section {k} lies outside its place");
+            parts.push(&bytes[at..at + size as usize]);
+            let end = at + size as usize;
+            at = end.next_multiple_of(16);
+            ensure!(at <= bytes.len() && bytes[end..at].iter().all(|&b| b == 0), "section {k} ends in something");
+        }
+        ensure!(at == bytes.len(), "there is more after the last section");
+
+        let rows = |k: usize| parts[k].chunks_exact(STRIDES[k]);
+        let mut out = Pack {
+            keys: rows(0).map(|b| Key { signature: long(b, 0), first: word(b, 8), count: word(b, 12) }).collect(),
+            records: rows(1)
+                .map(|b| {
+                    let mut words = [0u32; 16];
+                    words.iter_mut().enumerate().for_each(|(k, v)| *v = word(b, k * 4));
+                    SurfaceRecord { words }
+                })
+                .collect(),
+            uses: rows(2).map(|b| Use { model: long(b, 0), material: word(b, 8), record: word(b, 12) }).collect(),
+            maps: rows(3).map(|b| [long(b, 0), long(b, 8)]).collect(),
+            mips: rows(6).map(|b| Mip { at: long(b, 0), side: word(b, 8), bytes: word(b, 12) }).collect(),
+            cells: rows(7).map(|b| [word(b, 0), word(b, 4)]).collect(),
+            stars: rows(8).map(|b| StarRow { toward: three(b, 0), light: word(b, 12) }).collect(),
+            ..Pack::default()
+        };
+        for b in rows(4) {
+            let (record, sky) = b[NAME..].split_at(STAGE_BYTES);
+            ensure!(word(sky, 76) == 0, "a spare word of a stage is not zero");
+            out.stages.push(StageRow {
+                name: name(b)?,
+                celestial: Box::new(record.try_into().expect("a record")),
+                sky: StageSky {
+                    zenith: three(sky, 0),
+                    star_density: real(sky, 12),
+                    horizon: three(sky, 16),
+                    star_seed: word(sky, 28),
+                    nadir: three(sky, 32),
+                    sun: word(sky, 44),
+                    air_low: three(sky, 48),
+                    air_density: real(sky, 60),
+                    air_high: three(sky, 64),
+                },
+            });
+        }
+        for b in rows(5) {
+            let at = &b[NAME..];
+            ensure!(word(at, 4) == SHARED_EXPONENT && word(at, 44) == 0, "a sky of an unknown form");
+            out.skies.push(SkyRow {
+                name: name(b)?,
+                side: word(at, 0),
+                mip_first: word(at, 8),
+                mip_count: word(at, 12),
+                cell_first: word(at, 16),
+                cell_count: word(at, 20),
+                star_first: word(at, 24),
+                star_count: word(at, 28),
+                fill: three(at, 32),
+                bytes: long(at, 48),
+                sum: long(at, 56),
+            });
+        }
+        out.check()?;
+        Ok(out)
+    }
+
+    /// What the rows must be to each other; the cook holds itself to it too (pbr_pak.cpp `PbrPak::open`, rule for rule).
+    pub fn check(&self) -> Result<()> {
+        let mut at = 0u64;
+        for (n, k) in self.keys.iter().enumerate() {
+            ensure!(n == 0 || self.keys[n - 1].signature < k.signature, "signature {:016x} is out of its order", k.signature);
+            ensure!(k.count > 0 && u64::from(k.first) == at, "signature {:016x} has no records of its own", k.signature);
+            at += u64::from(k.count);
+        }
+        ensure!(at == self.records.len() as u64, "{at} records by the signatures and {} in the table", self.records.len());
+        for (n, r) in self.records.iter().enumerate() {
+            let held = |w: u32| w & NO_TEXTURE == NO_TEXTURE || ((w & NO_TEXTURE) as usize) < self.maps.len();
+            ensure!(r.words[11..15].iter().all(|&w| held(w)), "record {n} names a map the table does not hold");
+        }
+        ensure!(self.uses.windows(2).all(|w| (w[0].model, w[0].material) < (w[1].model, w[1].material)), "the uses are out of their order");
+        ensure!(self.uses.iter().all(|u| (u.record as usize) < self.records.len()), "a material of a record that is not there");
+        ensure!(self.maps.windows(2).all(|w| w[0] < w[1]), "the maps are out of their order");
+
+        let light = |v: [f32; 3]| v.iter().all(|v| v.is_finite() && *v >= 0.0);
+        ensure!(self.stages.windows(2).all(|w| w[0].name < w[1].name), "the stages are out of their order");
+        for s in &self.stages {
+            celestial::check(&s.celestial, self.skies.len() as u32).map_err(|e| anyhow::anyhow!("{}: {e}", s.name))?;
+            ensure!(s.sky.sun == celestial::sun_of(&s.celestial), "{}: its sun is not the one it names", s.name);
+            let stars = s.sky.star_density.is_finite() && s.sky.star_density >= 0.0;
+            ensure!(light(s.sky.zenith) && light(s.sky.horizon) && light(s.sky.nadir) && stars, "{}: its sky is no light", s.name);
+            let air = s.sky.air_low.iter().zip(s.sky.air_high).all(|(&low, high)| low > 0.0 && low <= 1.0 && high >= 1.0 && high.is_finite());
+            ensure!(air && s.sky.air_density.is_finite() && s.sky.air_density >= 1.0, "{}: its air has no bounds", s.name);
+        }
+        ensure!(self.skies.windows(2).all(|w| w[0].name < w[1].name), "the skies are out of their order");
+        let (mut mips, mut cells, mut stars) = (0u64, 0u64, 0u64);
+        for s in &self.skies {
+            ensure!(s.side.is_power_of_two() && s.side as usize <= SIDE_MOST, "{}: a sky of {} texels a side", s.name, s.side);
+            ensure!(light(s.fill), "{}: its mean is no light", s.name);
+            ensure!(u64::from(s.mip_first) == mips && s.mip_count == s.side.trailing_zeros() + 1, "{}: its levels are not its own", s.name);
+            mips += u64::from(s.mip_count);
+            ensure!(mips <= self.mips.len() as u64, "{}: levels the table does not hold", s.name);
+            let mut at = 0u64;
+            for (k, m) in self.mips[s.mip_first as usize..mips as usize].iter().enumerate() {
+                let bytes = 24 * u64::from(s.side >> k).pow(2);
+                ensure!(m.side == s.side >> k && u64::from(m.bytes) == bytes && m.at == at, "{}: level {k} is out of its place", s.name);
+                at = (at + bytes).next_multiple_of(16);
+            }
+            ensure!(s.bytes == at, "{}: its texels are {} bytes and {at} by its levels", s.name, s.bytes);
+            let count = if s.star_count > 0 { CELLS as u32 } else { 0 };
+            ensure!(u64::from(s.cell_first) == cells && s.cell_count == count && u64::from(s.star_first) == stars, "{}: its stars are not its own", s.name);
+            cells += u64::from(s.cell_count);
+            stars += u64::from(s.star_count);
+            ensure!(cells <= self.cells.len() as u64 && stars <= self.stars.len() as u64, "{}: stars the table does not hold", s.name);
+            let mut at = 0u64;
+            for c in &self.cells[s.cell_first as usize..cells as usize] {
+                ensure!(u64::from(c[0]) == at, "{}: a cell of stars out of its place", s.name);
+                at += u64::from(c[1]);
+            }
+            ensure!(at == u64::from(s.star_count), "{}: {at} stars by its cells and {} in all", s.name, s.star_count);
+        }
+        ensure!(
+            mips == self.mips.len() as u64 && cells == self.cells.len() as u64 && stars == self.stars.len() as u64,
+            "levels, cells or stars of no sky"
+        );
+        let unit = |v: [f32; 3]| (v.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-3;
+        ensure!(self.stars.iter().all(|s| unit(s.toward)), "a star with no direction");
+        Ok(())
+    }
+
+    /// Adds a cooked sky: its row, its levels, its stars; its texels are the stream that comes back. A sky's name is
+    /// past every one before it.
+    pub fn add_sky(&mut self, name: &str, sky: &Sky) -> SkyStream {
+        let (cells, stars) = if sky.stars.is_empty() { Default::default() } else { sky.cells() };
+        let mut row = SkyRow {
+            name: name.to_string(),
+            side: sky.side as u32,
+            mip_first: self.mips.len() as u32,
+            mip_count: 0,
+            cell_first: self.cells.len() as u32,
+            cell_count: cells.len() as u32,
+            star_first: self.stars.len() as u32,
+            star_count: stars.len() as u32,
+            fill: sky.fill().map(|v| v as f32),
+            bytes: 0,
+            sum: 0,
+        };
+        let mut bytes = Vec::with_capacity(sky.light.len() * 16 / 3 + 64);
+        let mut half: Option<Sky> = None;
+        loop {
+            let now = half.as_ref().unwrap_or(sky);
+            let at = bytes.len();
+            now.light.iter().for_each(|c| bytes.extend(shared_exponent(c.map(|v| v as f32)).to_le_bytes()));
+            self.mips.push(Mip { at: at as u64, side: now.side as u32, bytes: (bytes.len() - at) as u32 });
+            row.mip_count += 1;
+            bytes.resize(bytes.len().next_multiple_of(16), 0);
+            if now.side == 1 {
+                break;
+            }
+            let next = now.halved();
+            half = Some(next);
+        }
+        (row.bytes, row.sum) = (bytes.len() as u64, sum(&bytes));
+        self.cells.extend(cells);
+        self.stars.extend(stars.iter().map(|s| StarRow { toward: s.toward.map(|v| v as f32), light: shared_exponent(s.light.map(|v| v as f32)) }));
+        self.skies.push(row);
+        SkyStream { name: name.to_string(), bytes }
+    }
+}
+
+// ---- What a stage takes from its sky.
+
+/// The most times its own density an area may make a stage's air.
+const AIR_DENSITY: f32 = 2.0;
+/// How far a channel of the air's tint may go past what the sky itself shows somewhere.
+const AIR_ROOM: f64 = 1.25;
+
+/// `sky`: the stage's cooked sky, None where it has none; `record` its `Celestial`.
+pub fn stage_sky(stage: &Stage, sky: Option<&Sky>, record: &[u8; STAGE_BYTES]) -> StageSky {
+    let rows = celestial::turn_rows(stage.turn);
+    let about = |within: &dyn Fn(f64) -> bool| -> V3 {
+        let mean = sky.and_then(|s| s.mean(&|d| f64::from(u8::from(within(celestial::turned(&rows, d)[1])))));
+        mean.unwrap_or([0.0; 3]).map(|v| v * stage.scale)
+    };
+    // Within thirty degrees of straight up and of straight down, and within fifteen of the horizon.
+    let (zenith, horizon, nadir) = (about(&|up| up > 0.866), about(&|up| up.abs() < 0.2588), about(&|up| up < -0.866));
+    // The colours the stage's own air scatters: what its sky and its bodies (a room's windows) give, each at a luminance
+    // of one; an area's tint stays among these.
+    let given = stage.bodies.iter().map(|b| b.light).chain(stage.portals.iter().map(|p| p.light));
+    let seen: Vec<V3> = [zenith, horizon, nadir].into_iter().chain(given).filter(|c| luma(*c) > 1e-6).map(|c| c.map(|v| v / luma(c))).collect();
+    let end = |pick: &dyn Fn(f64, f64) -> f64| [0, 1, 2].map(|k: usize| seen.iter().fold(1.0, |a, c| pick(a, c[k])));
+    StageSky {
+        zenith: zenith.map(|v| v as f32),
+        horizon: horizon.map(|v| v as f32),
+        nadir: nadir.map(|v| v as f32),
+        air_low: end(&f64::min).map(|v| (v / AIR_ROOM).max(0.05) as f32),
+        air_high: end(&f64::max).map(|v| (v * AIR_ROOM).min(4.0) as f32),
+        air_density: AIR_DENSITY,
+        star_seed: star_seed(stage),
+        star_density: sky.map_or(0.0, |s| (s.stars.len() as f64 / (4.0 * std::f64::consts::PI)) as f32),
+        sun: celestial::sun_of(record),
+    }
+}
+
+/// A sky's catalogue hangs on its models alone: two stages under one sky see the same stars.
+pub fn star_seed(stage: &Stage) -> u32 {
+    xxh64(stage.sky.join(" ").as_bytes()) as u32
+}
+
+// ---- A surface's record.
+
+/// How a surface's record stands to the game's own art.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    /// The mean difference of the record's colour from the split art's, over the art's mean luminance.
+    pub off: f64,
+    pub map: bool,
+    pub vertex: bool,
+}
+
+/// Points a record's art is found over.
+const FIT_POINTS: usize = 1024;
+/// How much more of the art a map, the vertex colour or a base has to bring in to be worth its place in a record.
+const FIT_WORTH: f64 = 0.005;
+
+/// What a record holds of a material's colour.
+struct Colour {
+    /// The albedo's slot, its index the material's own map.
+    slot: u32,
+    art: ArtColour,
+    fit: Fit,
+}
+
+/// The `gain` and `base` of least squares for pairs (what the gain is times, what the base is times) and their targets.
+fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
+    let (mut aa, mut ab, mut bb, mut ay, mut by) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for ([a, b], y) in pairs {
+        aa += a * a;
+        ab += a * b;
+        bb += b * b;
+        ay += a * y;
+        by += b * y;
+    }
+    let most = f64::from(ART_MOST);
+    let alone = |xx: f64, xy: f64| if xx > 1e-9 { (xy / xx).clamp(-most, most) } else { 0.0 };
+    let d = aa * bb - ab * ab;
+    // Two that tell the same story are one.
+    if d <= 1e-6 * aa * bb || d <= 1e-12 {
+        return if aa >= bb { [alone(aa, ay), 0.0] } else { [0.0, alone(bb, by)] };
+    }
+    let gain = ((ay * bb - by * ab) / d).clamp(-most, most);
+    [gain, alone(bb, by - gain * ab)]
+}
+
+/// A material's art as a record holds it (ArtColour): one map of the mesh, the vertex colour or not, a gain and a base.
+/// The art's stages can mix more than one map; the record takes the map, and the form, that leave the least of it out,
+/// and `Fit::off` says how much that is. `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
+fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool) -> Colour {
+    let (points, _) = art.points(material, FIT_POINTS);
+    let first = |c: [f64; 4]| [c[0], c[1], c[2]];
+    let mut maps = BTreeSet::new();
+    art.split.art[..3].iter().for_each(|&id| art.split.full.maps(id, &mut maps));
+    let maps: BTreeSet<(u8, u8)> = maps.into_iter().map(|f| (f.map, f.coord)).collect();
+    let target: Vec<V3> =
+        points.iter().map(|(shape, at)| first(art.show(*shape, at, false)).map(|v| srgb_to_linear((v / over).clamp(0.0, 1.0)) * level.exp2())).collect();
+    let shown: Vec<V3> = target.iter().map(|t| t.map(encoded)).collect();
+    let vertex: Vec<V3> = points
+        .iter()
+        .map(|(shape, at)| {
+            let mut sum = [0.0; 3];
+            for (&v, share) in at.corner.iter().zip(at.share) {
+                let own = first(art.colours(&art.laid.meshes[*shape], v)[0]);
+                (0..3).for_each(|k| sum[k] += own[k] * share);
+            }
+            sum
+        })
+        .collect();
+    let whole = target.iter().map(|t| luma(*t)).sum::<f64>().max(1e-9);
+    let mut best: Option<(f64, Colour)> = None;
+    for map in std::iter::once(None).chain(maps.into_iter().map(Some)) {
+        let picture = map.and_then(|(map, _)| art.laid.picture(art.m, map));
+        let texels: Vec<V3> = points
+            .iter()
+            .map(|(shape, at)| match (map, picture) {
+                (Some((_, coord)), Some((p, wrap))) => first(p.at(art.coordinate(*shape, coord, at), wrap)),
+                _ => [1.0; 3],
+            })
+            .collect();
+        for (on_map, on_base, base) in [(false, false, false), (true, false, false), (false, false, true), (true, false, true), (false, true, true), (true, true, true)] {
+            // Without a map the gain is a colour, and a base says nothing new but beside the vertex colour.
+            if base && (!based || map.is_none() && on_map == on_base) {
+                continue;
+            }
+            let mut own = ArtColour { vertex_on_map: on_map, vertex_on_base: on_base, ..ArtColour::MAP };
+            for k in 0..3 {
+                let pairs: Vec<([f64; 2], f64)> = (0..points.len())
+                    .map(|n| {
+                        let a = texels[n][k] * if on_map { vertex[n][k] } else { 1.0 };
+                        let b = if !base { 0.0 } else if on_base { vertex[n][k] } else { 1.0 };
+                        ([a, b], shown[n][k])
+                    })
+                    .collect();
+                let [g, b] = least(&pairs);
+                (own.gain[k], own.base[k]) = (g as f32, b as f32);
+            }
+            let off = target
+                .iter()
+                .enumerate()
+                .map(|(n, t)| {
+                    let c = own.at(texels[n], vertex[n]);
+                    luma([0, 1, 2].map(|k: usize| (t[k] - c[k]).abs()))
+                })
+                .sum::<f64>()
+                / whole;
+            let cost = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(on_map || on_base) + u8::from(base));
+            if !matches!(&best, Some(b) if b.0 <= cost) {
+                let slot = map.map_or(NO_TEXTURE, |(map, coord)| {
+                    let source = art.m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
+                    texture_slot(u32::from(map), source.saturating_sub(4).min(7), picture.map_or([1, 1], |p| p.1))
+                });
+                best = Some((cost, Colour { slot, art: own, fit: Fit { off, map: map.is_some(), vertex: on_map || on_base } }));
+            }
+        }
+    }
+    best.expect("one choice at least").1
+}
+
+/// A cooked surface, its maps still the model's own.
+struct Made {
+    material: u32,
+    signature: u64,
+    surface: materials_table::Surface,
+    /// What each map of `surface` is: the two hashes of its record.
+    maps: [Option<[u64; 2]>; 4],
+    fit: Fit,
+}
+
+fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<Vec<Made>> {
+    let ir = laid.ir;
+    let splits: Vec<Option<Split>> = ir.materials.iter().map(|m| art_split::split(m).ok()).collect();
+    let found: Vec<_> = ir
+        .materials
+        .iter()
+        .zip(&splits)
+        .map(|(m, s)| {
+            let signature = laid.signature(m, s.as_ref()?).0;
+            let row = tables.materials.row(signature, model, &m.name)?;
+            Some((signature, row, tables.substances.get(&row.substance)?))
+        })
+        .collect();
+    let clean = clean_model(laid, &splits, &|i| albedo_range(found[i].as_ref()?.2));
+    let mut out = Vec::new();
+    for (i, m) in ir.materials.iter().enumerate() {
+        let (Some(split), Some((signature, row, substance))) = (&splits[i], &found[i]) else {
+            // C-01 lists it: the census's gate stops a disc that has one.
+            bail!("{model}/{}: no row of materials.tsv is its", m.name);
+        };
+        let based = substance.surface.metalness == 0.0 || row.set.f0_from_art;
+        let colour = colour_of(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based);
+        let mut s = materials_table::surface(row, substance, colour.art);
+        // A row's own colour stands in the art's place. The art lays its light out as it does its colour: one map is both.
+        s.texture[0] = if row.set.albedo.is_none() { colour.slot } else { NO_TEXTURE };
+        s.texture[3] = s.texture[0];
+        s.pulse = pulses(m, split, written);
+        s.two_sided = m.cull == 0;
+        s.cover = match split.cover {
+            Cover::Opaque => 0,
+            Cover::Cutout => 1,
+            Cover::Blend | Cover::Modulate => 2,
+            Cover::Add => 3,
+        };
+        let hashes = |slot: u32| -> Option<[u64; 2]> {
+            let n = *m.textures.get((slot & NO_TEXTURE) as usize)? as usize;
+            let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
+            Some([long(record, 32), long(record, 40)])
+        };
+        let maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
+        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit });
+    }
+    Ok(out)
+}
+
+/// What the cook has to say of itself.
+#[derive(Debug, Default)]
+pub struct Report {
+    /// Every surface by how its record stands to the art: model, material, fit.
+    pub fits: Vec<(String, u32, Fit)>,
+    /// Each sky: its name, the side its art asks for, its own stars and the faint ones.
+    pub skies: Vec<(String, usize, usize, usize)>,
+}
+
+type Models = Vec<(String, u64, Vec<Made>)>;
+
+/// Cooks the whole disc by the tables: the section, the skies' texels and what it did. `side_most`: the largest a sky's
+/// face may be (SIDE_MOST for the game; a test takes less).
+pub fn cook(disc: &Path, tables: &Tables, side_most: usize) -> Result<(Pack, Vec<SkyStream>, Report)> {
+    let written = written(disc)?;
+    let mut report = Report::default();
+    let made = each_model(disc, &|file, hash, ir| -> Result<(String, u64, Vec<Made>)> {
+        let model = stem(file);
+        let laid = Laid::new(ir).with_context(|| file.to_string())?;
+        let made = made_of(&model, &laid, tables, &written)?;
+        let key = model_key(&model, hash);
+        Ok((model, key, made))
+    })?;
+    let made = made.into_iter().collect::<Result<Models>>()?;
+    let mut pack = Pack::default();
+    surfaces(&mut pack, &made, &mut report);
+    let streams = skies(&mut pack, disc, tables, side_most, &mut report)?;
+    pack.check()?;
+    Ok((pack, streams, report))
+}
+
+/// The record table: one record for every one that is different, by signature and then by words.
+fn surfaces(pack: &mut Pack, made: &Models, report: &mut Report) {
+    let each = || made.iter().flat_map(|(model, key, made)| made.iter().map(move |m| (model, *key, m)));
+    let maps: BTreeSet<[u64; 2]> = each().flat_map(|(_, _, m)| m.maps).flatten().collect();
+    pack.maps = maps.into_iter().collect();
+    let record = |m: &Made| -> SurfaceRecord {
+        let mut s = m.surface;
+        for (slot, map) in s.texture.iter_mut().zip(m.maps) {
+            *slot = match map.and_then(|h| pack.maps.binary_search(&h).ok()) {
+                Some(n) => *slot & !NO_TEXTURE | n as u32,
+                None => NO_TEXTURE,
+            };
+        }
+        SurfaceRecord::pack(&s)
+    };
+    let mut table: BTreeMap<(u64, [u32; 16]), u32> = each().map(|(_, _, m)| ((m.signature, record(m).words), 0)).collect();
+    for (n, (key, at)) in table.iter_mut().enumerate() {
+        *at = n as u32;
+        match pack.keys.last_mut().filter(|k| k.signature == key.0) {
+            Some(k) => k.count += 1,
+            None => pack.keys.push(Key { signature: key.0, first: n as u32, count: 1 }),
+        }
+    }
+    // One model's file lies in more than one archive of the disc: the same bytes, the same rows.
+    let uses: BTreeSet<Use> = each().map(|(_, model, m)| Use { model, material: m.material, record: table[&(m.signature, record(m).words)] }).collect();
+    pack.records = table.keys().map(|k| SurfaceRecord { words: k.1 }).collect();
+    pack.uses = uses.into_iter().collect();
+    report.fits = each().map(|(model, _, m)| (model.clone(), m.material, m.fit)).collect();
+}
+
+/// The sky models the stages name, read whole.
+fn sky_models(disc: &Path, tables: &Tables) -> Result<BTreeMap<String, ModelIr>> {
+    let wanted: BTreeSet<&str> = tables.celestial.iter().flat_map(|s| s.sky.iter().map(String::as_str)).collect();
+    let mut models = BTreeMap::new();
+    walk(disc, &mut |file, bytes| {
+        let model = stem(file);
+        if wanted.contains(model.as_str()) && !models.contains_key(&model) {
+            let source = model_ir::Source::of(&bytes);
+            if source != model_ir::Source::Table {
+                // A clip or a table beside the model has its name and is no model.
+                if let Ok(ir) = model_ir::read_file(&bytes, source, &mut Stats::default()) {
+                    models.insert(model, ir);
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(models)
+}
+
+/// What makes two stages' skies one: the models, and the painted bodies that are drawn by the record or marked.
+type Shared = (Vec<String>, Vec<(Painted, celestial::Kind)>);
+
+/// Every sky's cube and every stage's record.
+fn skies(pack: &mut Pack, disc: &Path, tables: &Tables, side_most: usize, report: &mut Report) -> Result<Vec<SkyStream>> {
+    let models = sky_models(disc, tables)?;
+    let laid: BTreeMap<&str, Laid> = models.iter().map(|(n, ir)| Ok((n.as_str(), Laid::new(ir).with_context(|| n.clone())?))).collect::<Result<_>>()?;
+    let model = |name: &str| laid.get(name).with_context(|| format!("the disc has no sky {name}"));
+    let mut bodies = SkyBodies::new();
+    for p in tables.celestial.iter().flat_map(|s| &s.bodies).filter_map(|b| b.painted.as_ref()) {
+        let sky = model(&p.model)?;
+        if let Some(seen) = sky.ir.materials.iter().position(|m| m.name == p.material).and_then(|i| celestial::seen(sky, i)) {
+            bodies.insert(p.clone(), seen);
+        }
+    }
+    let faults = celestial::faults(&tables.celestial, &stages(disc)?, &bodies);
+    ensure!(faults.is_empty(), "{}", faults.join("\n"));
+
+    let shared = |s: &Stage| -> Shared { (s.sky.clone(), s.bodies.iter().filter_map(|b| Some((b.painted.clone()?, b.kind))).collect()) };
+    let mut groups: BTreeMap<Shared, Vec<&Stage>> = BTreeMap::new();
+    tables.celestial.iter().filter(|s| !s.sky.is_empty()).for_each(|s| groups.entry(shared(s)).or_default().push(s));
+    // A sky is called by its outermost model, and numbered where two would be alike.
+    let mut names: BTreeMap<String, &Shared> = BTreeMap::new();
+    for key in groups.keys() {
+        let called = (0..).map(|n| if n == 0 { key.0[0].clone() } else { format!("{}~{n}", key.0[0]) }).find(|n| !names.contains_key(n)).expect("a free name");
+        ensure!(called.len() < NAME, "{called}: a name of more than 31 letters");
+        names.insert(called, key);
+    }
+    let mut streams = Vec::new();
+    let mut rows: BTreeMap<&str, StageRow> = BTreeMap::new();
+    for (called, key) in names {
+        let parts: Vec<(&str, &Laid)> = key.0.iter().map(|m| Ok((m.as_str(), model(m)?))).collect::<Result<_>>()?;
+        let drawn = Drawn::new(&parts);
+        let (under, side) = (&groups[key], drawn.side());
+        let mut sky = drawn.cook(under[0], side.min(side_most));
+        let own = sky.stars.len();
+        let faint = sky.add_faint_stars(star_seed(under[0]));
+        report.skies.push((called.clone(), side, own, faint));
+        let number = pack.skies.len() as u32;
+        for s in under {
+            let record = celestial::record(s, Some(number), &bodies).map_err(anyhow::Error::msg)?;
+            rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, Some(&sky), &record), celestial: Box::new(record) });
+        }
+        streams.push(pack.add_sky(&called, &sky));
+    }
+    for s in tables.celestial.iter().filter(|s| s.sky.is_empty()) {
+        let record = celestial::record(s, None, &bodies).map_err(anyhow::Error::msg)?;
+        rows.insert(&s.name, StageRow { name: s.name.clone(), sky: stage_sky(s, None, &record), celestial: Box::new(record) });
+    }
+    pack.stages = rows.into_values().collect();
+    Ok(streams)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::sky_hdr::{Random, Star};
+    use super::*;
+
+    const HEAD_ROW: &str = "stage\trow\ttoward\tradius\tlight\tof\tturn\texposure\tsky\tnote\n";
+
+    /// Three surfaces of two signatures, two stages and one sky of eight texels a side with four stars: every section
+    /// has a row, and nothing in it needs a disc.
+    fn small() -> (Pack, Vec<SkyStream>) {
+        let stages = celestial::parse(&format!(
+            "{HEAD_ROW}OrbitGalaxy\tstage\t\t\t\torbit\t30 0 0\t60 120\t80\nOrbitGalaxy\tsun\tmesh\t1\t314 300 280\torbit/Sun\nOrbitGalaxy\tplanet-shine\t0 -1 0\t60\t20 20 30\nOrbitGalaxy\tphase\t\t\t1 0.5 0.25\t1\t\t30 60\t0.5\nRoomGalaxy\tinterior\t\t\t\t\t\t40 90\nRoomGalaxy\tportal\t1 0 0\t20\t90 100 120\n"
+        ))
+        .unwrap();
+        let seen = celestial::Seen { toward: [0.0, 0.0, -1.0], radius: 9.0, mean: [0.1; 3], material: 3 };
+        let bodies = SkyBodies::from([(Painted { model: "orbit".into(), material: "Sun".into() }, seen)]);
+        let part = |n: usize, by: usize| (n % by) as f64 / by as f64;
+        let mut sky = Sky { side: 8, light: (0..384).map(|n| [part(n, 7), 3.0 * part(n, 5), 0.25]).collect(), own: (0..384).map(|n| n % 3 == 0).collect(), stars: Vec::new() };
+        let mut random = Random(11);
+        sky.stars = (0..4).map(|n| Star { toward: random.direction(), light: [1e-4 * f64::from(n + 1), 2e-4, 3e-4] }).collect();
+
+        let mut pack = Pack { maps: vec![[1, 0], [1, 2], [0xFFFF_FFFF_FFFF_FFFF, 7]], ..Pack::default() };
+        let rock = materials_table::Surface { art: ArtColour { base: [0.1, 0.0, -0.2], ..ArtColour::even([0.4, 0.3, 0.2]) }, texture: [texture_slot(2, 1, [1, 2]), NO_TEXTURE, NO_TEXTURE, NO_TEXTURE], ..Default::default() };
+        let lamp = materials_table::Surface { art: ArtColour { gain: [2.0, 1.0, 0.5], vertex_on_map: true, ..ArtColour::MAP }, emission: [3000.0, 900.0, 40.0], texture: [0, NO_TEXTURE, NO_TEXTURE, 0], ..Default::default() };
+        pack.keys = vec![Key { signature: 0x11, first: 0, count: 2 }, Key { signature: 0xF000_0000_0000_0001, first: 2, count: 1 }];
+        pack.records = [materials_table::Surface { roughness: 0.2, ..rock }, rock, lamp].iter().map(SurfaceRecord::pack).collect();
+        pack.uses = vec![Use { model: 5, material: 0, record: 1 }, Use { model: 5, material: 1, record: 2 }, Use { model: 9, material: 0, record: 0 }];
+        for (s, sky) in stages.iter().zip([Some(&sky), None]) {
+            let record = celestial::record(s, sky.map(|_| 0), &bodies).unwrap();
+            pack.stages.push(StageRow { name: s.name.clone(), sky: stage_sky(s, sky, &record), celestial: Box::new(record) });
+        }
+        let stream = pack.add_sky("orbit", &sky);
+        (pack, vec![stream])
+    }
+
+    /// The bytes as pairs of words, a run of one pair as `pair*count`.
+    fn words(bytes: &[u8]) -> String {
+        let mut runs: Vec<([u32; 2], usize)> = Vec::new();
+        for w in bytes.chunks_exact(8).map(|w| [word(w, 0), word(w, 4)]) {
+            match runs.last_mut().filter(|l| l.0 == w) {
+                Some(l) => l.1 += 1,
+                None => runs.push((w, 1)),
+            }
+        }
+        let text: Vec<String> = runs.iter().map(|&([a, b], n)| if n > 1 { format!("{a:08x}{b:08x}*{n}") } else { format!("{a:08x}{b:08x}") }).collect();
+        text.chunks(6).map(|r| r.join(" ")).collect::<Vec<_>>().join("\n")
+    }
+
+    const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/src/render/pbr/pbr_pak_golden.txt");
+
+    fn golden() -> String {
+        let (pack, streams) = small();
+        format!(
+            "# A small NPBR section as the importer writes it (pbr_pack.rs) and the renderer reads it (pbr_pak.h), as pairs of words;\n# `*n` after a pair is n of it. Then, after the line `sky`, its one sky's texels.\n{}\nsky\n{}\n",
+            words(&pack.to_bytes()),
+            words(&streams[0].bytes)
+        )
+    }
+
+    #[test]
+    fn the_section_is_the_golden_file_s() {
+        assert_eq!(golden(), include_str!("../../../../runtime/src/render/pbr/pbr_pak_golden.txt").replace('\r', ""));
+    }
+
+    /// Writes pbr_pak_golden.txt anew after the section is changed on purpose.
+    #[test]
+    #[ignore = "writes pbr_pak_golden.txt"]
+    fn write_the_golden_section() {
+        std::fs::write(GOLDEN, golden()).unwrap();
+    }
+
+    #[test]
+    fn what_is_read_is_written_again_to_the_same_bytes() {
+        let (pack, streams) = small();
+        let bytes = pack.to_bytes();
+        assert_eq!((bytes.len() % 16, bytes.clone()), (0, small().0.to_bytes()), "made twice, one form");
+        let read = Pack::read(&bytes).unwrap();
+        assert_eq!(read, pack);
+        assert_eq!(read.to_bytes(), bytes);
+        assert_eq!((read.skies[0].bytes, read.skies[0].sum), (streams[0].bytes.len() as u64, sum(&streams[0].bytes)));
+        // 8, 4, 2 and 1 texels a side; the last is six texels and padding.
+        assert_eq!(read.mips.iter().map(|m| (m.at, m.side, m.bytes)).collect::<Vec<_>>(), [(0, 8, 1536), (1536, 4, 384), (1920, 2, 96), (2016, 1, 24)]);
+        assert_eq!(read.stages[0].sky.sun, 0);
+        assert_eq!(read.stages[1].sky.sun, u32::MAX, "a room has none");
+        assert_eq!(read.stages[1].sky.zenith, [0.0; 3]);
+        let empty = Pack::default();
+        assert_eq!(Pack::read(&empty.to_bytes()).unwrap(), empty);
+    }
+
+    /// Changes words of the section, puts its sum right again, and gives what the reader says.
+    fn after(plant: &dyn Fn(&mut Vec<u8>)) -> String {
+        let mut bytes = small().0.to_bytes();
+        plant(&mut bytes);
+        if bytes.len() >= HEADER {
+            let right = sum(&bytes[HEADER..]).to_le_bytes();
+            bytes[24..32].copy_from_slice(&right);
+        }
+        Pack::read(&bytes).expect_err("a planted fault is refused").to_string()
+    }
+
+    #[test]
+    fn a_damaged_section_is_refused() {
+        let put = |at: usize, v: u32| move |b: &mut Vec<u8>| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        let whole = small().0.to_bytes();
+        // Cut anywhere, it is refused and never read past its end.
+        for n in (0..whole.len()).step_by(977).chain([0, 3, 4, 63, 64, HEAD - 1, HEAD, whole.len() - 16, whole.len() - 1]) {
+            assert!(Pack::read(&whole[..n]).is_err(), "cut at {n}");
+        }
+        // One bit anywhere: its sum says so.
+        for n in (0..whole.len()).step_by(1009) {
+            let mut bad = whole.clone();
+            bad[n] ^= 0x10;
+            assert!(Pack::read(&bad).is_err(), "a bit of byte {n}");
+        }
+        // Faults that bring their own right sum.
+        assert!(after(&put(0, 0)).contains("not a section"));
+        assert!(after(&put(4, 2)).contains("version 2"));
+        assert!(after(&put(8, 64)).contains("another shape"));
+        assert!(after(&put(12, 10)).contains("another shape"));
+        assert!(after(&put(16, 64)).contains("bytes long"));
+        assert!(after(&put(40, 1)).contains("spare word"));
+        assert!(after(&|b| b.extend([0; 16])).contains("bytes long"));
+        let section = |k: usize| HEADER + k * SECTION;
+        let row = |k: usize| long(&whole, section(k) + 16) as usize;
+        assert!(after(&put(section(1), 7)).contains("another kind"));
+        assert!(after(&put(section(1) + 8, 4)).contains("cannot have"), "a row more than its bytes");
+        assert!(after(&|b| {
+            put(section(1) + 8, u32::MAX)(b);
+            put(section(1) + 12, u32::MAX)(b);
+        })
+        .contains("cannot have"), "a count that would run over");
+        assert!(after(&put(section(2) + 16, 0)).contains("outside its place"));
+        assert!(after(&put(row(0) + 8, 1)).contains("no records of its own"));
+        assert!(after(&put(row(0) + 4, u32::MAX)).contains("out of its order"));
+        assert!(after(&put(row(1) + 44, 3)).contains("a map the table does not hold"));
+        assert!(after(&put(row(2) + 12, 3)).contains("not there"));
+        assert!(after(&put(row(2), 6)).contains("out of their order"));
+        assert!(after(&put(row(3), 9)).contains("maps are out"));
+        let celestial = row(4) + NAME;
+        assert!(after(&put(celestial, 3f32.to_bits())).contains("no direction"));
+        assert!(after(&put(celestial, f32::NAN.to_bits())).contains("no direction"));
+        assert!(after(&put(celestial + 48 + 28, celestial::Kind::AuthoredSkySun as u32)).contains("more than one sun"));
+        assert!(after(&put(celestial + STAGE_BYTES - 20, 1)).contains("a sky the pak does not hold"));
+        assert!(after(&put(celestial + STAGE_BYTES + 44, 1)).contains("not the one it names"));
+        assert!(after(&put(celestial + STAGE_BYTES, (-1f32).to_bits())).contains("no light"));
+        assert!(after(&put(celestial + STAGE_BYTES + 48, 0)).contains("no bounds"));
+        assert!(after(&put(row(4), 0)).contains("no name"));
+        let sky = row(5) + NAME;
+        assert!(after(&put(sky, 9)).contains("texels a side"));
+        assert!(after(&put(sky, 16)).contains("levels are not its own"));
+        assert!(after(&put(sky + 4, 2)).contains("unknown form"));
+        assert!(after(&put(sky + 48, 5)).contains("by its levels"));
+        assert!(after(&put(sky + 28, 9)).contains("stars"));
+        assert!(after(&put(row(6) + 8, 4)).contains("out of its place"));
+        assert!(after(&put(row(7) + 4, 5)).contains("cell of stars"));
+        assert!(after(&put(row(8), 5f32.to_bits())).contains("no direction"));
+    }
+
+    #[test]
+    fn an_areas_tint_stays_among_the_skys_own_colours() {
+        let (pack, _) = small();
+        for s in &pack.stages {
+            assert!((0..3).all(|k| s.sky.air_low[k] > 0.0 && s.sky.air_low[k] <= 1.0 && s.sky.air_high[k] >= 1.0 && s.sky.air_high[k] <= 4.0), "{:?}", s.sky);
+        }
+        // The room's bluish window: its air may go to blue further than to red.
+        let room = &pack.stages[1].sky;
+        assert!(room.air_high[2] > room.air_high[0] && room.air_low[0] < room.air_low[2]);
+    }
+}

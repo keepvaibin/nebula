@@ -8,7 +8,6 @@
 use super::celestial::{Kind, Stage};
 use super::debake::{cross, dot, luma, srgb_to_linear, unit, V3};
 use super::debake_map::{Art, At, Laid};
-use super::materials_table::shared_exponent;
 use super::art_split::{self, Cover};
 
 /// The cells a side of a cube's face the stars are listed by (celestial_sky.hlsl kStarCells).
@@ -115,50 +114,107 @@ fn bounds(face: usize, side: usize, p: [V3; 3]) -> Option<[usize; 4]> {
     (lo[0] < hi[0]).then(|| [held(lo[0].floor()), held(hi[0].ceil()), held(lo[1].floor()), held(hi[1].ceil())]).filter(|b| b[0] < b[1] && b[2] < b[3])
 }
 
-/// Draws the sky's models on a cube, the outermost first, from where they all stand: the camera. `stage` says which
-/// painted bodies go and which stay marked.
-pub fn draw(stage: &Stage, models: &[(&str, &Laid)], side: usize) -> anyhow::Result<Sky> {
-    let count = 6 * side * side;
-    let mut sky = Sky { side, light: vec![[0.0; 3]; count], own: vec![false; count], stars: Vec::new() };
-    for (name, laid) in models {
-        let mut depth = vec![f64::MAX; count];
-        let order = |c: Cover| match c {
-            Cover::Opaque | Cover::Cutout => 0,
-            _ => 1,
-        };
-        let mut shapes: Vec<(u8, usize)> = Vec::new();
-        let splits: Vec<Option<art_split::Split>> = laid.ir.materials.iter().map(|m| art_split::split(m).ok()).collect();
-        for (k, s) in laid.ir.shapes.iter().enumerate() {
-            if let Some(split) = splits.get(s.material as usize).and_then(Option::as_ref) {
-                shapes.push((order(split.cover), k));
+/// The largest side a face is cooked at.
+pub const SIDE_MOST: usize = 4096;
+/// The smallest: a sky of plain colours.
+pub const SIDE_LEAST: usize = 64;
+
+/// A sky's models with their split stages, ready to draw.
+pub struct Drawn<'a> {
+    models: Vec<(&'a str, &'a Laid<'a>, Vec<Option<art_split::Split>>)>,
+}
+
+impl<'a> Drawn<'a> {
+    /// The models of a sky, the outermost first.
+    pub fn new(models: &[(&'a str, &'a Laid<'a>)]) -> Drawn<'a> {
+        Drawn { models: models.iter().map(|&(name, laid)| (name, laid, laid.ir.materials.iter().map(|m| art_split::split(m).ok()).collect())).collect() }
+    }
+
+    /// The side at which a face's texel is no larger than the finest of the art's (nine tenths of the sky's drawn area
+    /// counted), a power of two: what a larger cube would add is nothing but the same texels again.
+    pub fn side(&self) -> usize {
+        // (how many of its map's texels lie in a steradian, over how many steradians), a triangle.
+        let mut fine: Vec<(f64, f64)> = Vec::new();
+        for (_, laid, splits) in &self.models {
+            for (k, shape) in laid.ir.shapes.iter().enumerate() {
+                let index = shape.material as usize;
+                let (Some(m), Some(Some(split))) = (laid.ir.materials.get(index), splits.get(index)) else { continue };
+                let mut maps = std::collections::BTreeSet::new();
+                split.art.iter().for_each(|&id| split.full.maps(id, &mut maps));
+                let (mesh, posed) = (&laid.meshes[k], &laid.posed[k]);
+                let art = Art { laid, m, split };
+                for t in posed.indices.chunks_exact(3) {
+                    let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
+                    let p = corner.map(|c| posed.positions[c]);
+                    let solid = solid_angle(p);
+                    let most = maps
+                        .iter()
+                        .filter(|f| !mesh.indices.is_empty() && !f.warped)
+                        .filter_map(|f| {
+                            let (picture, _) = laid.picture(m, f.map)?;
+                            let at = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|share| art.coordinate(k, f.coord, &At { corner, share }));
+                            let side = |a: usize| [(at[a][0] - at[0][0]) * picture.width as f64, (at[a][1] - at[0][1]) * picture.height as f64];
+                            let (a, b) = (side(1), side(2));
+                            Some((a[0] * b[1] - a[1] * b[0]).abs() / 2.0)
+                        })
+                        .fold(0.0, f64::max);
+                    if solid > 1e-9 {
+                        fine.push((most / solid, solid));
+                    }
+                }
             }
         }
-        shapes.sort();
-        for (_, k) in shapes {
-            let index = laid.ir.shapes[k].material as usize;
-            let m = &laid.ir.materials[index];
-            let split = splits[index].as_ref().expect("kept above");
-            let body = stage.bodies.iter().find(|b| b.painted.as_ref().is_some_and(|p| p.model == *name && p.material == m.name));
-            if body.is_some_and(|b| !in_the_picture(b.kind)) {
-                continue;
+        fine.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let whole: f64 = fine.iter().map(|f| f.1).sum();
+        let mut under = 0.0;
+        let dense = fine.iter().find(|f| {
+            under += f.1;
+            under >= 0.9 * whole
+        });
+        // At a face's middle a texel spans 2 / side radians.
+        let side = dense.map_or(0.0, |d| 2.0 * d.0.sqrt());
+        (side.ceil().min(SIDE_MOST as f64) as usize).next_power_of_two().clamp(SIDE_LEAST, SIDE_MOST)
+    }
+
+    /// One face, from where the models all stand: the camera. `stage` says which painted bodies go and which stay
+    /// marked.
+    fn face(&self, stage: &Stage, face: usize, side: usize) -> (Vec<V3>, Vec<bool>) {
+        let count = side * side;
+        let (mut light, mut own) = (vec![[0.0; 3]; count], vec![false; count]);
+        for (name, laid, splits) in &self.models {
+            let mut depth = vec![f64::MAX; count];
+            let order = |c: Cover| u8::from(!matches!(c, Cover::Opaque | Cover::Cutout));
+            let mut shapes: Vec<(u8, usize)> = Vec::new();
+            for (k, s) in laid.ir.shapes.iter().enumerate() {
+                if let Some(split) = splits.get(s.material as usize).and_then(Option::as_ref) {
+                    shapes.push((order(split.cover), k));
+                }
             }
-            let art = Art { laid, m, split };
-            let posed = &laid.posed[k];
-            for t in posed.indices.chunks_exact(3) {
-                let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
-                let p = corner.map(|c| posed.positions[c]);
-                for face in 0..6 {
+            shapes.sort_unstable();
+            for (_, k) in shapes {
+                let index = laid.ir.shapes[k].material as usize;
+                let m = &laid.ir.materials[index];
+                let split = splits[index].as_ref().expect("kept above");
+                let body = stage.bodies.iter().find(|b| b.painted.as_ref().is_some_and(|p| p.model == *name && p.material == m.name));
+                if body.is_some_and(|b| !in_the_picture(b.kind)) {
+                    continue;
+                }
+                let art = Art { laid, m, split };
+                let posed = &laid.posed[k];
+                for t in posed.indices.chunks_exact(3) {
+                    let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
+                    let p = corner.map(|c| posed.positions[c]);
                     let Some([x0, x1, y0, y1]) = bounds(face, side, p) else { continue };
                     for y in y0..y1 {
                         for x in x0..x1 {
                             let d = direction(face, (x as f64 + 0.5) / side as f64, (y as f64 + 0.5) / side as f64);
-                            let n = (face * side + y) * side + x;
+                            let n = y * side + x;
                             let Some((far, share)) = meet(d, p).filter(|m| m.0 <= depth[n]) else { continue };
                             let [r, g, b, a] = art.show(k, &At { corner, share }, false);
                             let a = a.clamp(0.0, 1.0);
                             let c = [r, g, b].map(|v| srgb_to_linear(v.clamp(0.0, 1.0)));
-                            let under = sky.light[n];
-                            sky.light[n] = match split.cover {
+                            let under = light[n];
+                            light[n] = match split.cover {
                                 Cover::Opaque => c,
                                 Cover::Cutout if a < 0.5 => continue,
                                 Cover::Cutout => c,
@@ -169,24 +225,76 @@ pub fn draw(stage: &Stage, models: &[(&str, &Laid)], side: usize) -> anyhow::Res
                             };
                             if matches!(split.cover, Cover::Opaque | Cover::Cutout) {
                                 depth[n] = far;
-                                sky.own[n] = body.is_some();
+                                own[n] = body.is_some();
                             } else if a > 0.5 && body.is_some() {
-                                sky.own[n] = true;
+                                own[n] = true;
                             }
                         }
                     }
                 }
             }
         }
+        (light, own)
     }
-    Ok(sky)
+
+    /// The whole sky at a side, each face drawn at twice it and halved, its stars still in the picture.
+    pub fn draw(&self, stage: &Stage, side: usize) -> Sky {
+        let faces: Vec<(Vec<V3>, Vec<bool>)> = std::thread::scope(|scope| {
+            let drawn: Vec<_> = (0..6)
+                .map(|face| {
+                    scope.spawn(move || {
+                        let (light, own) = self.face(stage, face, side * 2);
+                        halve(side * 2, &light, &own)
+                    })
+                })
+                .collect();
+            drawn.into_iter().map(|d| d.join().expect("a face of the sky")).collect()
+        });
+        let mut sky = Sky { side, light: Vec::with_capacity(6 * side * side), own: Vec::with_capacity(6 * side * side), stars: Vec::new() };
+        for (light, own) in faces {
+            sky.light.extend(light);
+            sky.own.extend(own);
+        }
+        sky
+    }
+
+    /// A stage's sky, cooked: its stars taken out of the picture.
+    pub fn cook(&self, stage: &Stage, side: usize) -> Sky {
+        let mut sky = self.draw(stage, side);
+        sky.take_stars();
+        sky
+    }
 }
 
-/// A stage's sky, cooked: drawn at twice the side and halved, its stars taken out.
-pub fn cook(stage: &Stage, models: &[(&str, &Laid)], side: usize) -> anyhow::Result<Sky> {
-    let mut sky = draw(stage, models, side * 2)?.halved();
-    sky.take_stars();
-    Ok(sky)
+/// The solid angle of a triangle seen from the middle (Van Oosterom and Strackee 1983).
+fn solid_angle(p: [V3; 3]) -> f64 {
+    let d = p.map(unit);
+    let over = 1.0 + dot(d[0], d[1]) + dot(d[1], d[2]) + dot(d[2], d[0]);
+    2.0 * dot(d[0], cross(d[1], d[2])).abs().atan2(over)
+}
+
+/// Whole faces at half their side, each texel the mean of its four by their solid angles: drawn large and halved, a map
+/// finer than the cube's texels keeps its mean and does not alias.
+fn halve(from: usize, light: &[V3], own: &[bool]) -> (Vec<V3>, Vec<bool>) {
+    let side = from / 2;
+    let faces = light.len() / (from * from);
+    // Every face's texels have the same angles.
+    let angles: Vec<f64> = (0..from * from).map(|n| texel_angle(from, n % from, n / from)).collect();
+    let mut out = (Vec::with_capacity(faces * side * side), Vec::with_capacity(faces * side * side));
+    for n in 0..faces * side * side {
+        let (face, y, x) = (n / (side * side), n / side % side, n % side);
+        let (mut sum, mut over, mut marked) = ([0.0; 3], 0.0, 0);
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let on = (2 * y + dy) * from + 2 * x + dx;
+            let m = face * from * from + on;
+            over += angles[on];
+            marked += usize::from(own[m]);
+            (0..3).for_each(|k| sum[k] += light[m][k] * angles[on]);
+        }
+        out.0.push(sum.map(|v| v / over));
+        out.1.push(marked >= 2);
+    }
+    out
 }
 
 /// Whether a body stays painted in the sky (celestial_sky.hlsl in_the_cube): one that fills a part of it does; a sun's
@@ -201,25 +309,10 @@ impl Sky {
         texel_angle(self.side, on % self.side, on / self.side)
     }
 
-    /// The sky at half the side, each texel the mean of its four by their solid angles: drawn large and halved, a map
-    /// finer than the cube's texels keeps its mean and does not alias.
+    /// The sky at half the side.
     pub fn halved(&self) -> Sky {
-        let side = self.side / 2;
-        let mut out = Sky { side, light: Vec::with_capacity(6 * side * side), own: Vec::with_capacity(6 * side * side), stars: self.stars.clone() };
-        for n in 0..6 * side * side {
-            let (face, y, x) = (n / (side * side), n / side % side, n % side);
-            let (mut sum, mut over, mut own) = ([0.0; 3], 0.0, 0);
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let m = (face * self.side + 2 * y + dy) * self.side + 2 * x + dx;
-                let a = self.angle(m);
-                over += a;
-                own += usize::from(self.own[m]);
-                (0..3).for_each(|k| sum[k] += self.light[m][k] * a);
-            }
-            out.light.push(sum.map(|v| v / over));
-            out.own.push(own >= 2);
-        }
-        out
+        let (light, own) = halve(self.side, &self.light, &self.own);
+        Sky { side: self.side / 2, light, own, stars: self.stars.clone() }
     }
 
     /// All the light of the sky over the sphere, its stars with it.
@@ -337,28 +430,83 @@ impl Sky {
         (heads, stars)
     }
 
-    /// The cooked file: `NSKY`, version 1, the side, the stars' count, the sky's fill (three floats) and a spare; then
-    /// the texels, three of nine bits and an exponent of five; then a bit a texel for the bodies'; then the cells; then
-    /// the stars (place, light in the same form).
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let (cells, stars) = self.cells();
-        let mut out = Vec::with_capacity(32 + self.light.len() * 5 + cells.len() * 8 + stars.len() * 16);
-        out.extend(b"NSKY");
-        for w in [1, self.side as u32, stars.len() as u32] {
-            out.extend(w.to_le_bytes());
+    /// The mean light about a way of the sky, its bodies left out: every texel by its solid angle and by `weight` of its
+    /// direction. None where nothing is weighed.
+    pub fn mean(&self, weight: &dyn Fn(V3) -> f64) -> Option<V3> {
+        let (mut sum, mut over) = ([0.0; 3], 0.0);
+        let half = 0.5 / self.side as f64;
+        for (n, c) in self.light.iter().enumerate().filter(|n| !self.own[n.0]) {
+            let on = n % (self.side * self.side);
+            let d = direction(n / (self.side * self.side), (on % self.side) as f64 / self.side as f64 + half, (on / self.side) as f64 / self.side as f64 + half);
+            let w = weight(d) * self.angle(n);
+            if w > 0.0 {
+                over += w;
+                (0..3).for_each(|k| sum[k] += c[k] * w);
+            }
         }
-        self.fill().iter().chain([&0.0]).for_each(|v| out.extend((*v as f32).to_le_bytes()));
-        self.light.iter().for_each(|c| out.extend(shared_exponent(c.map(|v| v as f32)).to_le_bytes()));
-        for eight in self.own.chunks(8) {
-            out.push(eight.iter().enumerate().fold(0, |b, (k, &own)| b | u8::from(own) << k));
+        (over > 0.0).then(|| sum.map(|v| v / over))
+    }
+
+    /// Adds the faint stars that the art's texels were too large to show: a magnitude and a half under its faintest own
+    /// star, at half the light 2^1.5 times as many in all (stars spread evenly through space), in the colours of its own
+    /// stars, where the sky behind is dark and no body stands. The same seed gives the same stars on every machine:
+    /// whole numbers, and no function but the square root.
+    pub fn add_faint_stars(&mut self, seed: u32) -> usize {
+        let own = self.stars.len();
+        let Some(least) = self.stars.iter().map(|s| luma(s.light)).min_by(f64::total_cmp).filter(|_| own >= STARS_LEAST) else { return 0 };
+        let mut random = Random(u64::from(seed) << 32 | 0x9E37_79B9);
+        let mut light = least;
+        let mut count = own as f64;
+        for _ in 0..2 {
+            light *= 0.5;
+            let more = count * (2.0 * std::f64::consts::SQRT_2 - 1.0);
+            count += more;
+            for _ in 0..more as usize {
+                let d = random.direction();
+                let (face, u, v) = place(d);
+                let texel = |x: f64| ((x * self.side as f64) as usize).min(self.side - 1);
+                let n = (face * self.side + texel(v)) * self.side + texel(u);
+                let like = self.stars[(random.next() % own as u64) as usize].light;
+                // Between this step's light and the last's.
+                let light = light * (1.0 + random.share());
+                if !self.own[n] && luma(self.light[n]) < STAR_SKY_MOST {
+                    let over = light / luma(like).max(1e-30);
+                    self.stars.push(Star { toward: d, light: like.map(|v| v * over) });
+                }
+            }
         }
-        out.resize(out.len().next_multiple_of(4), 0);
-        cells.iter().flatten().for_each(|w| out.extend(w.to_le_bytes()));
-        for s in &stars {
-            s.toward.iter().for_each(|v| out.extend((*v as f32).to_le_bytes()));
-            out.extend(shared_exponent(s.light.map(|v| v as f32)).to_le_bytes());
+        self.stars.len() - own
+    }
+}
+
+/// A sky with fewer stars of its own than this is a day's or a room's, and gets no faint ones.
+pub const STARS_LEAST: usize = 64;
+/// The brightest sky a faint star shows before.
+const STAR_SKY_MOST: f64 = 0.05;
+
+/// SplitMix64 (Steele et al. 2014).
+pub struct Random(pub u64);
+
+impl Random {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = (self.0 ^ self.0 >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ z >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ z >> 31
+    }
+    /// 0 to 1.
+    pub fn share(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    /// Even over the sphere: a point of the ball, set on its surface.
+    pub fn direction(&mut self) -> V3 {
+        loop {
+            let p = [(); 3].map(|()| 2.0 * self.share() - 1.0);
+            let far = dot(p, p);
+            if (0.01..=1.0).contains(&far) {
+                return unit(p);
+            }
         }
-        out
     }
 }
 
@@ -413,21 +561,34 @@ mod tests {
             let c = cells[(face * STAR_CELLS + (v * 64.0) as usize) * STAR_CELLS + (u * 64.0) as usize];
             assert!(listed[c[0] as usize..(c[0] + c[1]) as usize].contains(s));
         }
-        let bytes = sky.to_bytes();
-        assert_eq!(bytes.len(), 32 + 6 * 64 * 64 * 4 + 6 * 64 * 64 / 8 + cells.len() * 8 + listed.len() * 16);
     }
 
     #[test]
-    fn the_bytes_are_the_renderers() {
-        // pbr_tests.cpp `a_sky_is_read` makes this sky by the same rule and has the same sum of its bytes, the mean
-        // light (words 4 to 7) left out of both.
-        let part = |n: usize, by: usize| (n % by) as f32 / by as f32;
-        let light = (0..384).map(|n| [part(n, 7), 3.0 * part(n, 5), 0.25].map(f64::from)).collect();
-        let sky = Sky { side: 8, light, own: (0..384).map(|n| n % 3 == 0).collect(), stars: Vec::new() };
-        let mut bytes = sky.to_bytes();
-        bytes[16..32].fill(0);
-        let sum = bytes.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3));
-        assert_eq!(sum, 0x71AA_9937_BEDE_D420);
+    fn faint_stars_are_the_same_every_time_and_few_in_light() {
+        let mut sky = dark(64);
+        for n in 0..200usize {
+            let mut random = Random(n as u64);
+            sky.stars.push(Star { toward: random.direction(), light: [1e-4, 1.1e-4, 1.3e-4].map(|v| v * (1.0 + n as f64 * 0.05)) });
+        }
+        // A body's face hides what is behind it.
+        sky.own[..64 * 64].fill(true);
+        let bare = sky.whole();
+        let mut again = Sky { side: 64, light: sky.light.clone(), own: sky.own.clone(), stars: sky.stars.clone() };
+        let added = sky.add_faint_stars(7);
+        // 200 (8 - 1) over the sphere, five of its six faces open.
+        assert!(added > 1100 && added < 1230, "{added}");
+        again.add_faint_stars(7);
+        assert_eq!(sky.stars, again.stars);
+        again.stars.truncate(200);
+        again.add_faint_stars(8);
+        assert_ne!(sky.stars, again.stars, "another seed, another sky");
+        let faintest = luma(sky.stars[0].light);
+        assert!(sky.stars[200..].iter().all(|s| luma(s.light) <= faintest && place(s.toward).0 != 0 && (dot(s.toward, s.toward) - 1.0).abs() < 1e-12));
+        let more = luma(sky.whole()) / luma(bare) - 1.0;
+        assert!(more > 0.0 && more < 0.6, "{more}");
+        // A day's sky has none.
+        let mut day = dark(64);
+        assert_eq!(day.add_faint_stars(7), 0);
     }
 
     #[test]
