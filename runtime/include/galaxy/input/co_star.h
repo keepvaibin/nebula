@@ -13,9 +13,11 @@
 namespace galaxy::host::controls {
 
 // `pads`: this sample's controllers (entries not connected are skipped); `newest`: the index in `pads` of the
-// controller attached last. With co-star mode on and two or more connected, that controller becomes player 2 and its
-// entry is cleared, so player 1's input no longer hears it. Its pointer moves at the speed of the stick its bindings
-// aim the pointer with, and stays where it was while co-star mode is off.
+// controller attached last. With co-star mode on and two or more connected, player 2 is the controller that was player
+// 2 while it stays connected, else the one attached last; its entry is cleared, so player 1's input no longer hears it.
+// IN2: its pointer moves as player 1's does (the same response curve at its controller's pointer speed, the same y
+// inversion and trigger level), and starts at the middle whenever player 2 begins (co-star turned on, another
+// controller).
 void update_co_star(std::span<LivePad> pads, std::size_t newest, const galaxy::input::ControlsConfig& config);
 
 }  // namespace galaxy::host::controls
