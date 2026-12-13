@@ -3,7 +3,6 @@
 // Reports are built byte by byte from the documented layouts (SDL's hidapi
 // PS4/PS5/Steam drivers); generic values as the HID parser returns them.
 
-#include "galaxy/controller_hid.h"
 #include "galaxy/controller_roster.h"
 #include "galaxy/generic_hid.h"
 #include "galaxy/input_bindings.h"
@@ -1591,135 +1590,6 @@ void test_report_mode_watch() {
 
 }  // namespace
 
-// CT2: the Switch 2's gyro is timed by its own clock. Once its timestamps are found to be microseconds, each sample's
-// imu_dt is the time since the last by those timestamps: 4 ms apart they read 4 ms however the reports arrive (a burst
-// over Bluetooth LE), a lost report reads 8 ms, a wrap of the 32-bit clock reads right, and a gap past a quarter second
-// reads 0 (the host's clock then applies).
-void test_switch2_imu_clock() {
-    namespace sw = galaxy::input::switch_hid;
-    const auto report = [](std::uint32_t timestamp) {
-        Bytes r(64, 0);
-        r[0] = 0x05;
-        r[0x2b] = static_cast<std::uint8_t>(timestamp);
-        r[0x2c] = static_cast<std::uint8_t>(timestamp >> 8);
-        r[0x2d] = static_cast<std::uint8_t>(timestamp >> 16);
-        r[0x2e] = static_cast<std::uint8_t>(timestamp >> 24);
-        r[0x37] = 0x10;  // a turn on the first gyro axis
-        return r;
-    };
-    for (const std::uint32_t start : {1000u, 0xFFFFFFFFu - 4000u * 110u}) {
-        sw::Switch2ImuState imu;
-        std::uint32_t timestamp = start;
-        sw::DecodedState state;
-        int decoded = 0;
-        while (!imu.ready && decoded < 200) {
-            state = {};
-            (void)sw::decode_switch2_report(report(timestamp), imu, state);
-            timestamp += 4000u;
-            ++decoded;
-        }
-        expect(imu.ready && imu.gyro_full_scale == 34.8f && imu.seconds_per_tick == 1e-6f,
-               "Switch 2: microsecond timestamps found");
-        bool steady = true;
-        for (int i = 0; i < 40; ++i) {  // past the wrap for the second start
-            state = {};
-            steady = steady && sw::decode_switch2_report(report(timestamp), imu, state) && state.imu_count == 1u &&
-                     std::fabs(state.imu_dt - 0.004f) < 1e-6f;
-            timestamp += 4000u;
-        }
-        expect(steady, "CT2: Switch 2 samples 4 ms apart by its clock read 4 ms (across a wrap too)");
-        timestamp += 4000u;  // one report lost
-        state = {};
-        (void)sw::decode_switch2_report(report(timestamp), imu, state);
-        expect(std::fabs(state.imu_dt - 0.008f) < 1e-6f, "CT2: a lost report reads 8 ms");
-        timestamp += 400000u;  // 0.4 s of nothing
-        state = {};
-        (void)sw::decode_switch2_report(report(timestamp), imu, state);
-        expect(state.imu_dt == 0.0f, "CT2: a gap past a quarter second reads 0 (the host's clock applies)");
-    }
-}
-
-// CT7: a trigger pulled and let go between two reads of a pad is pulled for the next read: the digital triggers' bits
-// and a normalised trigger's deepest pull are latched, and a read that consumes them starts afresh.
-void test_trigger_latch() {
-    galaxy::host::HidPadState state;
-    state.decoded.left_trigger = false;
-    state.trigger_pulled = {true, false};
-    galaxy::host::HidPadState read = state;
-    galaxy::host::apply_trigger_latch(read);
-    expect(read.decoded.left_trigger && !read.decoded.right_trigger, "CT7: a digital trigger tapped between reads is pulled");
-    galaxy::host::HidPadState normal;
-    normal.decoded.normalized = true;
-    normal.decoded.axes[static_cast<std::size_t>(PadAxis::RightTrigger)] = 0.0f;  // let go by the read
-    normal.trigger_peak = {0.1f, 0.8f};
-    galaxy::host::apply_trigger_latch(normal);
-    expect(normal.decoded.axes[static_cast<std::size_t>(PadAxis::RightTrigger)] == 0.8f &&
-               normal.decoded.axes[static_cast<std::size_t>(PadAxis::LeftTrigger)] == 0.1f,
-           "CT7: a normalised trigger reads its deepest pull since the last read");
-    galaxy::host::HidPadState held;
-    held.decoded.normalized = true;
-    held.decoded.axes[static_cast<std::size_t>(PadAxis::LeftTrigger)] = 0.9f;
-    held.trigger_peak = {0.5f, 0.0f};
-    galaxy::host::apply_trigger_latch(held);
-    expect(held.decoded.axes[static_cast<std::size_t>(PadAxis::LeftTrigger)] == 0.9f,
-           "CT7: a trigger held deeper than its latch reads as held");
-}
-
-// CT1: the real Wii Remote's motor. It runs only while the motor bit is on, fresh (set within 100 ms), the remote is the
-// input in use, the window has focus, no menu is open and the process is not stopping; a change is sent at once as a
-// rumble report. Planted: switching away mid-pulse sends the remote its rumble-off (the motor buzzed on before).
-void test_remote_motor() {
-    namespace wm = galaxy::input::wiimote;
-    wm::MotorGate gate;
-    gate.asked = true;
-    gate.asked_us = 1'000'000;
-    gate.now_us = 1'050'000;
-    gate.active = true;
-    expect(wm::motor_wanted(gate), "CT1: motor bit on, fresh, in use, focused: runs");
-    wm::MotorGate stalled = gate;
-    stalled.now_us = 1'200'000;
-    expect(!wm::motor_wanted(stalled), "CT1: no motor bit for over 100 ms (a stalled game): off");
-    wm::MotorGate away = gate;
-    away.active = false;
-    expect(!wm::motor_wanted(away), "CT1: switched away from the remote: off");
-    wm::MotorGate unfocused = gate;
-    unfocused.focused = false;
-    expect(!wm::motor_wanted(unfocused), "CT1: window without focus: off");
-    wm::MotorGate paused = gate;
-    paused.paused = true;
-    expect(!wm::motor_wanted(paused), "CT1: pause or HOME menu: off");
-    wm::MotorGate stopping = gate;
-    stopping.stopping = true;
-    expect(!wm::motor_wanted(stopping), "CT1: exit or crash: off");
-    wm::MotorGate future = gate;
-    future.asked_us = 2'000'000;
-    expect(!wm::motor_wanted(future), "CT1: a motor bit from the future is not trusted");
-
-    std::vector<Bytes> sent;
-    const auto send = [&sent](std::span<const std::uint8_t> report) {
-        sent.emplace_back(report.begin(), report.end());
-        return true;
-    };
-    wm::RemoteMotor motor;
-    expect(motor.apply(wm::motor_wanted(gate), send) && motor.on() && sent.size() == 1u && sent[0].size() >= 2u &&
-               sent[0][0] == 0x10u && (sent[0][1] & 1u) == 1u,
-           "CT1: the motor's start is sent at once (report 0x10, rumble bit on)");
-    expect(!motor.apply(wm::motor_wanted(gate), send) && sent.size() == 1u, "CT1: no report while nothing changes");
-    // The planted case: the player switches to a pad mid-pulse.
-    expect(motor.apply(wm::motor_wanted(away), send) && !motor.on() && sent.size() == 2u && sent[1][0] == 0x10u &&
-               (sent[1][1] & 1u) == 0u,
-           "CT1: switching away mid-pulse emits the rumble-off");
-    (void)motor.apply(true, send);
-    expect(motor.release(send) && !motor.on() && sent.back()[0] == 0x10u && (sent.back()[1] & 1u) == 0u,
-           "CT1: the worker letting the remote go sends its rumble-off");
-    bool refuse = true;
-    const auto failing = [&refuse](std::span<const std::uint8_t>) { return !refuse; };
-    (void)motor.apply(true, send);
-    expect(!motor.apply(false, failing) && motor.on(), "CT1: a rumble-off that did not go is still owed");
-    refuse = false;
-    expect(motor.apply(false, failing) && !motor.on(), "CT1: and is sent at the next call");
-}
-
 int main() {
     test_report_mode_watch();
     test_crc();
@@ -1748,9 +1618,6 @@ int main() {
     test_wii_u_pro();
     test_steam_classic_ble();
     test_switch2_ble();
-    test_switch2_imu_clock();
-    test_trigger_latch();
-    test_remote_motor();
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";
         return 1;
